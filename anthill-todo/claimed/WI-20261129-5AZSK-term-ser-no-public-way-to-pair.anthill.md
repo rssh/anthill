@@ -3,9 +3,9 @@
 - id: WI-20261129-5AZSK-term-ser-no-public-way-to-pair
 - created: 2026-11-29T13:35:21Z
 
-- status: Open
+- status: Claimed
 - status_agent: claude
-- status_at: 2026-11-29T13:35:21Z
+- status_at: 2026-11-29T13:36:01Z
 
 - acceptance: cargo-test
 

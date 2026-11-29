@@ -64,6 +64,9 @@ pub fn decode_value(kb: &mut KnowledgeBase, json: &serde_json::Value,
 pub fn encode_value(kb: &KnowledgeBase, value: &impl TermView,
                     ty: &impl TermView, opts: CodecOptions) -> Result<serde_json::Value, ValueError>;
 
+pub fn instance_of(kb: &mut KnowledgeBase, value: &impl TermView,
+                   ty: &impl TermView) -> Result<Value, ValueProblem>;
+
 pub fn type_from_text(kb: &mut KnowledgeBase, text: &str) -> Result<TermId, ValueError>;
 
 pub fn type_to_text(kb: &KnowledgeBase, ty: &impl TermView) -> Result<String, ValueError>;
@@ -96,6 +99,8 @@ The file readers and writers use the defaults with `variables` on, `wider_tuple:
 **`decode_value`** reads `json` as one value of type `ty` and returns its term. The term is hash-consed into `kb`'s term store. With `variables` on, its variables are fresh, and their scope is this one call. Nothing is asserted, so the KB's facts and rules are as they were. To pass the result to an operation, wrap it as `Value::term(id)`; a value at a sort with abstract values is passed at its declared type (`HostValue::typed`), since a host call reads a bare pair as the value it carries. A set and a map are read as the chains of their operations a fact writes, and a running `Map` operation takes a host handle and refuses the chain (see [Maps](#maps)).
 
 **`encode_value`** writes `value` at type `ty`. It reads `kb` and changes nothing. `value` may ride any carrier: a `TermId`, a `Value` an operation returned (`Value::Entity`, `Value::Tuple`, a scalar, `Value::Term`), or an occurrence. One term encodes to the same bytes on every carrier. A running map's handle encodes as the `put` chain of the same map does: the handle carries its own arena, so no interpreter is passed. A value that is not data, such as a closure, a stream or a cell handle, is refused.
+
+**`instance_of`** pairs a provider's `value` with the provider's dictionary at `ty`, a type headed by a sort with abstract values: `Instance(dict, value)`, the term `decode_value` reads for the same value with `spec_values: Instances`, given as a `Value` for a caller that builds its values on that side (a value generator) and lowers one to a term only where it needs one. `decode_value` pairs through it, so the two cannot pair one value apart (WI-20261129-5AZSK). It refuses as the reader refuses, `NoInstance` with the reason: a type that is no sort with abstract values, a value no provision answers for at `ty`, and a value that is a pair already.
 
 **The type** `ty` is a term on any carrier. An embedder takes it from the KB, as an operation's declared parameter or result type or an entity's field type (`KnowledgeBase::entity_field_types`), or reads it from text with `type_from_text`. A sort parameter it leaves unwritten takes its declared default (see [Mapping rules](#mapping-rules)). Any other type variable in it is refused.
 

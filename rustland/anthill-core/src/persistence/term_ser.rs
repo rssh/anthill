@@ -520,6 +520,54 @@ pub fn encode_value(
     Encoder::new(kb, opts, &value).value(&value, &ty)
 }
 
+/// A provider's `value` at `ty`, a type headed by a sort with abstract values (proposal 073 §2:
+/// a spec whose values are its providers' values), paired with the provider's dictionary there:
+/// `Instance(dict, value)`, the pair an operation body builds where it uses the provider's value
+/// at the abstract sort, and the one value a call at that sort takes. [`decode_value`] reads a
+/// value at such a type into this pair ([`SpecValues::Instances`]) through this function, so the
+/// two cannot pair one value apart (WI-20261129-5AZSK). It answers on the carrier-neutral side,
+/// for a caller that builds its values there (a value generator) and lowers one to a term only
+/// where it needs one; `value` and `ty` are on any carrier.
+///
+/// Refused, `NoInstance` with the reason: a type that is no sort with abstract values; a value
+/// no provision answers for at `ty` (a provider at another application, `Bike provides Sk[T =
+/// String]` at `Sk[T = Int64]`), or one at a type nothing fixes; a value that is a pair already,
+/// since a pair carries the one dictionary fixed where it was made. A parameter of `ty` nothing
+/// binds is refused by its name (`UnboundParameter`), as [`DeclaredType::closed_type`] refuses it.
+pub fn instance_of(kb: &mut KnowledgeBase, value: &impl TermView, ty: &impl TermView) -> Result<Value, ValueProblem> {
+    let place = DeclaredType::closed(ty).closed_type(kb)?;
+    instance_at(kb, owned(value), &place)
+}
+
+/// [`instance_of`] at `place`, a type that names no parameter.
+fn instance_at(kb: &mut KnowledgeBase, value: Value, place: &Value) -> Result<Value, ValueProblem> {
+    let no_instance = |reason: String| ValueProblem::NoInstance { reason };
+    let instance = kb
+        .try_resolve_symbol(INSTANCE)
+        .ok_or_else(|| no_instance(format!("this knowledge base never loaded `{INSTANCE}`")))?;
+    if let ViewHead::Functor {
+        functor,
+        pos_arity: 2,
+        named_arity: 0,
+    } = value.head(kb)
+    {
+        if functor.plain() == instance.plain() {
+            return Err(no_instance(
+                "the value is a pair already, `Instance(dict, value)`: a pair is made once, with the \
+                 dictionary fixed where it was made"
+                    .to_owned(),
+            ));
+        }
+    }
+    let dict = crate::kb::typing::instance_dictionary_of_read_value(kb, &value, place).map_err(no_instance)?;
+    // The pair as eval makes it: its two components positional.
+    Ok(Value::Entity {
+        functor: instance,
+        pos: vec![dict, value].into(),
+        named: Vec::new().into(),
+    })
+}
+
 /// Read a type from its text — how a value at `Type` is spelled, and `meta.entity`. Names
 /// are resolved at `<global>`, and one that is absent, ambiguous or `internal` is refused.
 /// The type is lowered as a declaration's type is, so it is the term the same type is in a
@@ -1659,26 +1707,18 @@ impl<'k> Decoder<'k> {
     /// provider's dictionary there, `Instance(dict, value)`: the pair an operation body builds
     /// where it uses the provider's value at the abstract sort (073 §2), which is the term a
     /// call at one takes. Refused where no provision answers at the place's type
-    /// (`NoInstance`).
+    /// (`NoInstance`). The one pairing, [`instance_of`]'s.
     fn paired(&mut self, value: TermId, ty: &DeclaredType) -> Result<TermId, ValueError> {
         let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
-        let value = Value::term(value);
-        let dict = crate::kb::typing::instance_dictionary_of_read_value(self.kb, &value, &place)
-            .map_err(|reason| self.err(ty, ValueProblem::NoInstance { reason }))?;
-        let no_instance = |me: &Self, reason: String| me.err(ty, ValueProblem::NoInstance { reason });
-        let instance = self
-            .kb
-            .try_resolve_symbol(INSTANCE)
-            .ok_or_else(|| no_instance(self, format!("this knowledge base never loaded `{INSTANCE}`")))?;
-        // The term the running pair lowers to: its two components positional, as eval makes it.
-        let pair = Value::Entity {
-            functor: instance,
-            pos: vec![dict, value].into(),
-            named: Vec::new().into(),
-        };
-        self.kb
-            .alloc_from_value(&pair)
-            .map_err(|e| no_instance(self, format!("the pair has no term: {e:?}")))
+        let pair = instance_at(self.kb, Value::term(value), &place).map_err(|p| self.err(ty, p))?;
+        self.kb.alloc_from_value(&pair).map_err(|e| {
+            self.err(
+                ty,
+                ValueProblem::NoInstance {
+                    reason: format!("the pair has no term: {e:?}"),
+                },
+            )
+        })
     }
 
     /// The constructed value `json` spells at `ty`: a tag, or a tag and its payload.
