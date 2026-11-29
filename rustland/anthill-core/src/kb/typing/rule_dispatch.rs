@@ -793,7 +793,7 @@ fn data_slot_arg_hints(
         None,
         None,
     );
-    let out: SmallVec<[Option<Value>; 8]> = pos_hints.into_iter().chain(named_hints).collect();
+    let mut out: SmallVec<[Option<Value>; 8]> = pos_hints.into_iter().chain(named_hints).collect();
     // ASSERTED, NOT PADDED. `for_each_child` yields `pos_args` then `named_args` and
     // `apply_arg_hints` returns them in that order, so the two lists are aligned by
     // construction — and a `resize` here would keep them aligned by SLIDING, which is how
@@ -809,6 +809,18 @@ fn data_slot_arg_hints(
         n_children,
         "WI-20260904-50B2K: a data term's hint list must be its child list, one per slot",
     );
+    // A QUOTE's content is held as written, and an operation's name there is that name
+    // (`check_bare_ref`'s quoted arm), whose `Term` this walk hands it as the operation-body
+    // walk does ([`quoted_field_hint`]; proposal 068 §1.3, WI-20261128-XFD17). The one entity
+    // field that is hinted: the operation-body twin hints it the same way, so the asymmetry
+    // above does not arise. The check below reads the field's `Term` as for any entity.
+    if kb.is_quote_functor(*functor) {
+        for (slot, (label, arg)) in out[pos_args.len()..].iter_mut().zip(named_args.iter()) {
+            if let Some(hint) = quoted_field_hint(kb, *functor, *label, arg) {
+                *slot = Some(hint);
+            }
+        }
+    }
     // AND THE DECLARATIONS, over the same `params` and through the CALL PATH'S OWN slot
     // owners — [`positional_param_indices`] (the rank-among-NOT-named rule,
     // WI-20260827-1F0QP) and [`match_named_arg_param`] (a written label against a

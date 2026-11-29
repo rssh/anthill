@@ -74,7 +74,7 @@ pub(super) fn yields_spec_application(
     }
 }
 
-/// The `Term` an entity's field `label` declares, handed to an operation's name written there,
+/// The `Term` a quote's own field declares, handed to an operation's name written there,
 /// which in a fact pattern is the term it spells (`check_bare_ref`'s quoted-field arm), or
 /// `None`. An entity constructor has no operation record for [`hof_arg_hint`] to read.
 pub(super) fn quoted_field_hint(
@@ -83,6 +83,12 @@ pub(super) fn quoted_field_hint(
     label: Symbol,
     arg: &Rc<NodeOccurrence>,
 ) -> Option<Value> {
+    // Only a quote's own field (`anthill.reflect.quoted`'s `term`, proposal 068 §1.3): a field
+    // declared `Term` reads as any other since WI-20261128-XFD17, so an operation's name there
+    // is read as at any other slot.
+    if !kb.is_quote_functor(entity) {
+        return None;
+    }
     let fields = kb.entity_field_types(entity)?;
     let (_, ty) = fields.iter().find(|(f, _)| same_label(kb, *f, label))?;
     (rule_operation_name(kb, arg) && is_reflect_term_type(kb, ty)).then(|| ty.clone())

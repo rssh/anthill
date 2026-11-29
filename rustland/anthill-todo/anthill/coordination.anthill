@@ -177,8 +177,9 @@ end
 -- and the line it is written on belong to the same feature.
 namespace anthill.stage0.document
   import anthill.stage0.{MirrorEntry}
+  import anthill.reflect.{quoted}
 
   fact SatelliteList(
-    functor: MirrorEntry, named: "mirrors",
+    functor: quoted(term: MirrorEntry), named: "mirrors",
     fields: ["target", "entry"], key: "workitem")
 end

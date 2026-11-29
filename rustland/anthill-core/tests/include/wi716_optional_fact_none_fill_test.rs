@@ -130,19 +130,20 @@ fn entity_deriving_rule_head_stores_none_for_omitted_optional() {
 const SRC_REFLECT: &str = r#"
     namespace test.wi716r
       import anthill.prelude.Option
-      import anthill.reflect.Term
+      import anthill.reflect.{Term, quoted}
       import anthill.prelude.Option.{none}
       entity Thing(id: String, note: Option[String])
       entity Holder(pat: Term)
 
-      rule get_pat(?p) :- Holder(pat: ?p)
-      fact Holder(pat: Thing(id: "z"))                -- Thing is a QUOTED pattern
+      rule get_pat(?p) :- Holder(pat: quoted(term: ?p))
+      fact Holder(pat: quoted(term: Thing(id: "z")))  -- Thing is a QUOTED pattern
     end
 "#;
 
-/// A reflect `Term`-typed field holds a quoted PATTERN, not a value: an omitted
-/// optional inside it must stay a VAR (so the pattern matches anything), NOT get
-/// defaulted to `none()` by the enclosing fact's value context. Otherwise a
+/// A QUOTE holds a PATTERN, not a value: an omitted optional inside it must stay a VAR (so the
+/// pattern matches anything), NOT get defaulted to `none()` by the enclosing fact's value
+/// context. (Since WI-20261128-XFD17 a field declared `Term` is no quote of its own; the
+/// pattern is written in `quoted(term: …)`.) Otherwise a
 /// stored `FactHolds(pattern: E(id: ?x))`-style query would silently match only
 /// `none()`-valued facts. This pins the stored pattern's `note` slot as a
 /// `Term::Var` — the regression the reflect-`Term` guard prevents.

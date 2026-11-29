@@ -725,10 +725,10 @@ namespace anthill.stage0.document
     decorate  : List[T = String])  -- head fields regenerated into the entry heading
 
   fact Chapter(
-    functor: WorkItem, field: "description", named: "description")
+    functor: quoted(term: WorkItem), field: "description", named: "description")
 
   fact ChapterGroup(
-    functor: Feedback, container: "Feedback",
+    functor: quoted(term: Feedback), container: "Feedback",
     field: "content", named_by: "at", decorate: ["author"])
 end
 ```

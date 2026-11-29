@@ -806,21 +806,23 @@ fn a_sort_has_one_reading_and_names_nothing_to_apply() {
             "`{decl}` is refused, once: {errs:?}"
         );
     }
-    // Inside a field declared `Term` the pattern is QUOTED, as written, in the fact and in
-    // the query that searches for it alike.
+    // Inside a QUOTE the pattern is held as written, in the fact and in the query that
+    // searches for it alike. (Since WI-20261128-XFD17 a field declared `Term` is no quote
+    // of its own, so the quote is written.)
     let mut quoted = load_kb_with(
         "namespace test.jb6rs.quoted\n  import anthill.prelude.{Int64, Eq}\n  \
-         import anthill.reflect.{Term}\n  entity holdsQ(pattern: Term)\n  \
-         fact holdsQ(pattern: Eq(T: 1))\nend\n",
+         import anthill.reflect.{Term, quoted}\n  entity holdsQ(pattern: Term)\n  \
+         fact holdsQ(pattern: quoted(term: Eq(T: 1)))\nend\n",
     );
-    let quoted_query =
-        anthill_core::parse::parse("fact test.jb6rs.quoted.holdsQ(pattern: anthill.prelude.Eq(T: 1))")
-            .expect("parses");
+    let quoted_query = anthill_core::parse::parse(
+        "fact test.jb6rs.quoted.holdsQ(pattern: anthill.reflect.quoted(term: anthill.prelude.Eq(T: 1)))",
+    )
+    .expect("parses");
     let quoted_scan: Vec<String> = anthill_core::kb::load::scan_query_definitions(&mut quoted, &[&quoted_query])
         .iter()
         .map(|e| e.to_string())
         .collect();
-    assert!(quoted_scan.is_empty(), "a quoted field is not judged in a query: {quoted_scan:?}");
+    assert!(quoted_scan.is_empty(), "a quote is not judged in a query: {quoted_scan:?}");
     let config = ResolveConfig {
         max_solutions: 4,
         ..ResolveConfig::default()

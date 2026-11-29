@@ -28,13 +28,13 @@ fn declaration_blocks(src: &str, names: &[&str]) -> (KnowledgeBase, Vec<Vec<Term
     let mut src = src.to_owned();
     src.push_str(
         "\nnamespace test.g9ea9.readers\n import anthill.prelude.{Int64}\n \
-         import anthill.reflect.{DeclarationMeta, Term}\n \
+         import anthill.reflect.{DeclarationMeta, Term, quoted}\n \
          entity Subject(key: Int64, name: Term)\n",
     );
     for (i, name) in names.iter().enumerate() {
         let (parent, local) = name.rsplit_once('.').expect("qualified name");
         src.push_str(&format!(
-            " import {parent}.{{{local}}}\n fact Subject(key: {i}, name: {local})\n \
+            " import {parent}.{{{local}}}\n fact Subject(key: {i}, name: quoted(term: {local}))\n \
              rule read{i}(?m) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)\n"
         ));
     }

@@ -343,18 +343,20 @@ end
 }
 
 #[test]
-fn a_name_in_a_quoted_field_is_not_refused() {
-    // A field declared `Term` holds a quoted term, whose names denote nothing by design.
+fn a_name_in_a_quote_is_not_refused() {
+    // A QUOTE holds what is written, whose names are not judged as references. Since
+    // WI-20261128-XFD17 a field declared `Term` is no quote of its own, so the quote is
+    // written (proposal 068 §1.3).
     let src = r#"
 namespace b4m.quoted
   import anthill.prelude.{Int64}
-  import anthill.reflect.{Term}
+  import anthill.reflect.{Term, quoted}
   entity Pattern(t: Term)
   rule holds(?x, ?p) :- true
   sort A
     entity mk
     operation h(x: Int64) -> Int64
-      requires holds(x, Pattern(t: some_symbol))
+      requires holds(x, Pattern(t: quoted(term: some_symbol)))
       = x + 6
   end
   operation go() -> Int64 = A.h(1)

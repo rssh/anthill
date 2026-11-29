@@ -25,8 +25,8 @@
 //!       call: `fact Item(code: Int64.add(1, 2))` printed "3". A call held as data is now
 //!       the ordinary entity `anthill.reflect.quoted(term: …)`, its own call-shaped parts
 //!       quoted too, on whatever carrier it rides: `make_fn` builds one, a value a call
-//!       returns is put in that shape (`quoted_code`), and the loader stores a head's
-//!       `Term` field so. The evaluation does not go into one; `<=>` unifies two as data;
+//!       returns is put in that shape (`quoted_code`), and a head holding one writes it
+//!       (since WI-20261128-XFD17 the loader wraps nothing). The evaluation does not go into one; `<=>` unifies two as data;
 //!       the code readers (`term_to_string`, `term_functor_name`, `term_field`) read the
 //!       code inside; a query whose goal is one runs the call (`lower_leaf`), and a quote
 //!       inside a goal stays data, as in the rule-body twin. Measured at
@@ -119,9 +119,9 @@ namespace t.mkfn
 
   entity Item(code: Term)
   entity Wrap(i: Item)
-  fact Item(code: Int64.add(1, 2))
-  fact Wrap(i: Item(code: Int64.add(3, 4)))
-  rule mk(Item(code: Int64.add(5, 6))) :- true
+  fact Item(code: quoted(term: Int64.add(1, 2)))
+  fact Wrap(i: Item(code: quoted(term: Int64.add(3, 4))))
+  rule mk(Item(code: quoted(term: Int64.add(5, 6)))) :- true
   rule fact_field(?s) :- Item(code: ?c), ?s <=> term_to_string(?c)
   rule fact_int(?s) :- Item(code: ?c), ?s <=> term_as_int(?c)
   rule fact_stored(?c) :- Item(code: ?c)
@@ -263,8 +263,11 @@ fn through_an_operation_it_is_the_term() {
     );
 }
 
-/// Q in a head: a call written in a field declared `Term` of a fact or a rule head is stored
-/// as the data it is there, and read back as the code — at any depth of the head.
+/// Q in a head: a call written in a QUOTE in a fact or a rule head is stored as the data it
+/// is there, and read back as the code — at any depth of the head. Since WI-20261128-XFD17
+/// (proposal 068 §1.3) a head is data and stores a call as written, with no wrapper, and the
+/// quote is written: a bare call in a head is a law about the operation
+/// (`wi_xfd17_a_head_is_data_test`).
 #[test]
 fn a_head_stores_a_call_in_a_term_field_as_data() {
     assert_eq!(

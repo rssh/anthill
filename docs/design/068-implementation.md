@@ -194,7 +194,7 @@ whose callee has no implementation:
 - **D7 — a call stuck only on a RIGID variable stays a symbolic term** (DECIDED; found by the
   census, §1.2). In a proof, `forall(?n)` introduces an eigenvariable — a rigid skolem — and the
   induction schemas' consequent `?P(add(?n, 1))` then holds `add(n, 1)`, which can never run: it
-  is neither SUSPENDED (no binding can reach a rigid variable) nor UNREDUCED (`add` has an
+  is neither BLOCKED (no binding can reach a rigid variable) nor UNREDUCED (`add` has an
   implementation), and it is the most precise name its value has. Proposed: such a call is kept
   as a SYMBOLIC term — not replaced by a fresh variable, since §1.2's pending equation could never
   be discharged — and compared structurally: identical subtrees are equal (§1.1's reflexivity),
@@ -216,7 +216,7 @@ whose callee has no implementation:
   delay site). The WI-938 hook's three declines split: an unbound argument is `Suspended`; no
   supplier and a tie are `Parked` with a named cause.
 - **Rows.** 35E14's bodied rows (`Colour.score(x, 3)`, `Colour.score(?v, ?r)`); the run-time half
-  of `Conv.tag(?s, ?r)`; a suspended goal evaluated once, not once per rotation (counted); a
+  of `Conv.tag(?s, ?r)`; a blocked goal evaluated once, not once per rotation (counted); a
   parked goal behind a failing sibling still refutes the clause.
 
 ### 4.1 As delivered (WI-20260926-CYNPE, 2026-09-30)
@@ -236,18 +236,18 @@ driven by `wi_cynpe_waiting_goals_test` (back-outs stated at its sites):
   passed over on its turn (`pass_over_waiting_goal`), with its wait unchanged. The sole-goal case
   residualizes through one helper, `yield_sole_goal`.
 - **UNREDUCED parks — unless a call beside it still waits.** An undecided answer over a UNIVERSAL
-  (`OpenWorldParameter`, `OpaqueSkolem`) and a FAULT are SUSPENDED on their blockers with their
+  (`OpenWorldParameter`, `OpaqueSkolem`) and a FAULT are BLOCKED on their blockers with their
   cause: a binding can still change such an answer (a Γ fact can match the goal then). An
-  UNREDUCED call never runs, but a SUSPENDED call in the same goal may, and turn out ABSENT — which
+  UNREDUCED call never runs, but a BLOCKED call in the same goal may, and turn out ABSENT — which
   outranks UNREDUCED (`Stuck::join`) and fails the goal: `Int64.div(1, ?z) = Conv.tag("km")`,
   `?z` later bound to `0`, must be asked again rather than parked (it then raises, and since
   2026-10-23 the raise marks the answer set incomplete instead of refuting the clause). So an UNREDUCED goal is PARKED only when no
   call written in its arguments holds an unbound variable (`unbound_vars_in_goal_calls` — a
   variable outside every call cannot matter, since no binding holds a call); otherwise it is
-  SUSPENDED on exactly those, with its cause. Found by this ticket's `/code-review`.
+  BLOCKED on exactly those, with its cause. Found by this ticket's `/code-review`.
 - **The WI-938 hook answers a stuck call with the call's state, on the goal as written.** A call
   that ran is routed to `unify(?r, value)` as before. One that did not is no longer sent to
-  candidate selection (where no clause is written for `f/n+1`): SUSPENDED and SYMBOLIC delay the
+  candidate selection (where no clause is written for `f/n+1`): BLOCKED and SYMBOLIC delay the
   goal, UNREDUCED is scheduled as undecided, ABSENT fails. The goal keeps its own spelling — not
   rewritten to `unify(?r, call)`, which the first cut did — so a re-ask evaluates the call ONCE, in
   the hook, where the first cut evaluated it twice (in the hook, then again in `<=>`). WI-1040's
@@ -270,7 +270,7 @@ driven by `wi_cynpe_waiting_goals_test` (back-outs stated at its sites):
   back, so no tail goal is asked before the assumptions are gone again — except one a binding
   WAKES (§2.2 wake on bind), which goes in front of the current goal. (A first cut reset the tail to `Ready` there; the
   review found it could never fire.)
-- **Counted, not timed:** `ResolveStats::goals_asked`. A goal suspended on a variable nothing binds,
+- **Counted, not timed:** `ResolveStats::goals_asked`. A goal blocked by a variable nothing binds,
   among three siblings that progress one at a time, is asked once (4 times before).
 - **What waiting costs where failing was free.** A functional-relation call over an argument
   nothing binds used to fail at once; it now waits, so a recursive clause that relied on the
@@ -287,13 +287,12 @@ driven by `wi_cynpe_waiting_goals_test` (back-outs stated at its sites):
 - **One function.** `normalize(value, σ)` walks a value bottom-up, evaluates every call that can
   run through `reduce_op_value` (the bridge), and returns the value with each STUCK call replaced
   by a fresh variable, plus the list of stuck calls — each with its fresh variable and its state:
-  suspended (blockers) or unreduced (cause). Identical stuck calls share one variable (068 §1.1,
+  blocked (blockers) or unreduced (cause). Identical stuck calls share one variable (068 §1.1,
   reflexivity). §1.2 is then not a special case of `<=>`: every consumer sees a value with holes.
 - **Consumers.**
   - `<=>`: normalize both sides, unify structurally, and return D2's result — the bindings and one
     `unify(?t, call)` per stuck call. A mismatch anywhere fails definitely.
-  - `=` / `neq` / `===` / cmp / arith: normalize; any unreduced call → `Unknown`; else any
-    suspended call → `Delay` with its blockers; else compare. `=` never binds.
+  - `=` / `neq` / `===` / cmp / arith: normalize; any unreduced call → `Unknown`; else any     blocked call → `Delay` with its blockers; else compare. `=` never binds.
   - A goal bound for candidate selection (D3): normalize its arguments in `step_init`, splice the pending equations after
     it, and query the discrim tree with the normalized goal — `p(C.tag(red()))` meets `fact p(1)`
     as `p(1)`.
@@ -316,7 +315,7 @@ driven by `wi_cynpe_waiting_goals_test` (back-outs stated at its sites):
   it is the pending equation itself, and `<=>` waits as it always did.
 - **A hole nothing reached pends nothing** — its variable neither bound nor inside a binding —
   which is how identical stuck calls unify by reflexivity.
-- **Four states, not two.** SUSPENDED and UNREDUCED as §2; SYMBOLIC (D7's rigid-variable call,
+- **Four states, not two.** BLOCKED (SUSPENDED until 2026-11-29, in the code too) and UNREDUCED as §2; SYMBOLIC (D7's rigid-variable call,
   and a ground call the evaluator declined — an effect row, a fault) is kept as the term and a
   test over it waits; ABSENT — an arithmetic builtin over NUMBERS with no answer — fails
   whatever reads it, as its relation fails. A zero divisor was the example here (`div(1, 0)`)
@@ -353,7 +352,7 @@ An `if`, a `let` or a `match` a rule body writes is a written call to the strate
 naming the form). Decided with the user: `if` is a fragment root beside `let` / `match`; a lambda
 stays a value; an in-body proof in a clause is a load error (`LoadError::ProofInClause`).
 
-- **Coarse, as D1.** A form that still names an unbound variable is not run: SUSPENDED, a hole
+- **Coarse, as D1.** A form that still names an unbound variable is not run: BLOCKED, a hole
   where a value is built. An unbound `?x` would be read inside the run by NAME, where a binder
   of the form spelled the same answers for it, so it is not handed over as a call's unknown is.
 - **Typed whole.** `call_dispatch_shape` hands an `if` to the operation-body typer as it hands a
@@ -379,9 +378,11 @@ stays a value; an in-body proof in a clause is a load error (`LoadError::ProofIn
 
 ### 5.3 A call held as data is `quoted(term: …)` (WI-20261102-ED298, 2026-11-02)
 
-Proposal 068 §1.3's amendment, decided with the user: an ordinary reflect entity, no carrier of
+Proposal 068 §1.3 (the quote as an entity, WI-20261102-ED298, decided with the user): an ordinary reflect entity, no carrier of
 its own and no mark a reader must know about — it rides every carrier, is stored as any term
 is, and is never built as a `TermId` where a value is (the mint builds an entity spine).
+
+*Decided 2026-11-29* (WI-20261128-XFD17, with the user; proposal 068 §1.3): a head is data, stored as written, so this section's head wrap retires; a goal and a query compute; a field or a parameter declared `Term` reads as any other; and `quoted(…)` is written where a call is held as data. The analysis, the census of what depends on today's reading and the measurements are in `docs/design/term-positions-and-quotes.md` and `docs/measurements/068-1.3-term-positions/` (with `quote-probe.patch`). The loader sites to change are the ones below and the `in_quoted_term` readers.
 
 - **The shape** (`evaluate.rs`, `quoted_code`): every application of an operation in a value
   stands inside a `quoted`, its own parts too. Made by `make_fn`, by `evaluate_call` and

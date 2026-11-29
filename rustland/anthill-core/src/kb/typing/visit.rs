@@ -987,9 +987,9 @@ pub(super) fn visit_type(
                     Some(records),
                     site.as_ref(),
                 );
-                // A fact pattern's quoted field hands its `Term` to an operation's name written
-                // there, which is the term it spells (`check_bare_ref`'s quoted-field arm): an
-                // entity constructor has no operation record to hint its fields from.
+                // A quote's own field hands its `Term` to an operation's name written there,
+                // which is the term it spells (`check_bare_ref`'s quoted arm): an entity
+                // constructor has no operation record to hint its fields from.
                 if !env.written_as_an_operation_body() && kb.is_entity_constructor(functor) {
                     for ((label, arg), hint) in named_args.iter().zip(named_hints.iter_mut()) {
                         if hint.is_none() {

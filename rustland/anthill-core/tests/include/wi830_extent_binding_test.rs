@@ -52,6 +52,7 @@ use crate::common::interp_for;
 const SRC: &str = r#"namespace test.wi830b
   import anthill.persistence.{ExtentBinding, FileStore}
   import anthill.persistence.ExtentRole.{mirror}
+  import anthill.persistence.filesystem.FileConvention.{flat}
   entity Alpha831
   entity Beta831
   entity Gamma831
@@ -79,6 +80,7 @@ fn src_with(binding: &str) -> String {
         "namespace test.wi830b\n  \
          import anthill.persistence.{{ExtentBinding, FileStore}}\n  \
          import anthill.persistence.ExtentRole.{{mirror, owner}}\n  \
+         import anthill.persistence.filesystem.FileConvention.{{flat}}\n  \
          entity Alpha831\n  \
          entity Beta831\n  \
          fact Alpha831()\n  \

@@ -214,30 +214,32 @@ end
 /// where it fires (the chain is typed there — a question of its own, open), or it finds that
 /// fact — and it never loads clean and finds nothing.
 ///
-/// GREEN under the back-out (refused, as before). RED with only the `in_quoted_term` gate
+/// The fixture writes a QUOTE in the replacement and the fact: since WI-20261128-XFD17 a field
+/// declared `Term` is no quote of its own, and a quote of a name is the name (proposal 068
+/// §1.3). GREEN under the back-out (refused, as before). RED with only the `in_quoted_term` gate
 /// taken out: the fired field holds `seven`, the load is clean, and `hit` has no answer.
 ///
 /// A refusal counts only where the replacement is written (line 9), and the same program
 /// with the one-segment `seven` there loads clean — so a fixture broken for another reason
 /// does not pass this row.
 #[test]
-fn a_quoted_field_in_a_replacement_is_never_a_silent_miss() {
-    let rewrite = "  rule r: f(?a) <=> Q(pattern: K.seven) @[simp]\n";
+fn a_quote_in_a_replacement_is_never_a_silent_miss() {
+    let rewrite = "  rule r: f(?a) <=> Q(pattern: quoted(term: K.seven)) @[simp]\n";
     let src = "\
 namespace byja
   import anthill.prelude.{Int64}
-  import anthill.reflect.{Term}
+  import anthill.reflect.{Term, quoted}
   sort K
     const seven: Int64 = 7
   end
   entity Q(pattern: Term)
   operation f(a: Int64) -> Q
-  rule r: f(?a) <=> Q(pattern: K.seven) @[simp]
-  fact held(q: Q(pattern: K.seven))
+  rule r: f(?a) <=> Q(pattern: quoted(term: K.seven)) @[simp]
+  fact held(q: Q(pattern: quoted(term: K.seven)))
   rule hit(1) :- ?q <=> f(1), held(q: ?q)
 end
 ";
-    let term_import = "  import anthill.reflect.{Term}\n";
+    let term_import = "  import anthill.reflect.{Term, quoted}\n";
     assert!(src.contains(rewrite) && src.contains(term_import), "the fixture is the one described");
     let twin = src
         .replace(rewrite, &rewrite.replace("K.seven", "seven"))

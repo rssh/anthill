@@ -1184,17 +1184,15 @@ object Loader:
     * `anthill.reflect.Term`, and the two containers whose element a quoted field may hold. */
   private case class QuotingTypes(term: TermSymbol, list: Option[TermSymbol], option: Option[TermSymbol])
 
-  /** WI-20261020-80VNX — record each entity field whose declared type QUOTES
-    * ([[KnowledgeBase.isQuotedField]]): `anthill.reflect.Term`, or a `List` or `Option` of
-    * a quoting type, as rustland reads a list's elements and an option's payload at
-    * their element type (`convert_arg_value`'s `is_reflect_term_type`, through
-    * `elem_expected` / `some_payload_hint`). Such a field holds a QUOTED pattern (§4.2;
-    * §6.3, "a field declared `anthill.reflect.Term` holds a QUOTED term"), so a clause's
-    * argument there is judged as written and not read: `fact holdsQ(pattern: Eq(T: 1))`
-    * holds the pattern, and `Eq(…)`'s refusal as an application of a sort
-    * ([[LoadError.SortAppliedAsData]]) does not reach inside it. Scaland, with no typer,
-    * records it for itself: the declared type is resolved here, where the entity is
-    * written. Any other field type is a verdict — not quoted — and not a skip. */
+  /** WI-20261020-80VNX — record the entity field that holds a QUOTE's content
+    * ([[KnowledgeBase.isQuotedField]]): `anthill.reflect.quoted`'s `term`, declared
+    * `anthill.reflect.Term`. Its content is the code the quote holds, as written (proposal 068
+    * §1.3), so a clause's argument there is judged as written and not read:
+    * `fact holdsQ(pattern: quoted(term: Eq(T: 1)))` holds the pattern, and `Eq(…)`'s refusal
+    * as an application of a sort ([[LoadError.SortAppliedAsData]]) does not reach inside it.
+    * Since WI-20261128-XFD17 a field declared `Term` elsewhere reads as any other, as in
+    * rustland. Scaland, with no typer, records the field for itself: the declared type is
+    * resolved here, where the entity is written. */
   private final class QuotedFieldPass(
     val kb: KnowledgeBase,
     val fileSym: SymbolTable,
@@ -1227,7 +1225,11 @@ object Loader:
             val (_, qualName, _) = declSite(kb, fileSym, entity.name.segments, prefix, scope)
             lookupDefined(kb, qualName, entity.name.span, "its quoted fields cannot be recorded", errors)
           }
-          for sym <- entitySym; field <- entity.fields if quotes(field.ty, scope) do
+          // Only a QUOTE's own field (`anthill.reflect.quoted`'s `term`, proposal 068 §1.3)
+          // holds what is written: since WI-20261128-XFD17 a field declared `Term` reads as
+          // any other, as rustland's `Loader::entity_field_is_quoted` reads it.
+          for sym <- entitySym if kb.qualifiedNameOf(sym) == "anthill.reflect.quoted"
+              field <- entity.fields if quotes(field.ty, scope) do
             kb.registerQuotedField(sym, kb.intern(fileSym.name(field.name)))
         case _ => ()
 
@@ -3579,6 +3581,41 @@ object Loader:
         case _ => return None
     Some(segments.reverse.mkString("."))
 
+  /** The NAME a quote holds, when its one argument is written as one, bare or dotted: a quote
+    * of a name is the name (proposal 068 §1.3; WI-20261128-XFD17). ONE level, the name's own,
+    * asked of what is WRITTEN inside the quote: `quoted(term: quoted(term: K))` is `quoted(term:
+    * K)`, where the converted argument is already the name, the walk running inside out. A
+    * dotted name is the declaration it resolves to (`inner.K`), which the data slot otherwise
+    * keeps as its chain. `None` for anything else, which keeps the quote. Rustland's
+    * `quoted_bare_name`, `Loader::quoted_dotted_name` and `Loader::quote_written_inside`. */
+  private def quotedName(
+    kb: KnowledgeBase,
+    fileTerms: SimpleTermStore,
+    fileSym: SymbolTable,
+    fn: Term.Fn[ParseTermId],
+    kbPos: IArray[TermId],
+    kbNamed: IArray[(TermSymbol, TermId)],
+    scope: kb.ScopeId
+  ): Option[TermId] =
+    val (written, built) =
+      if fn.posArgs.length == 1 && fn.namedArgs.isEmpty then (fn.posArgs(0), kbPos(0))
+      else if fn.posArgs.isEmpty && fn.namedArgs.length == 1 then (fn.namedArgs(0)._2, kbNamed(0)._2)
+      else return None
+    val writtenQuote = fileTerms.get(written) match
+      case inner: Term.Fn[ParseTermId] =>
+        lookupWritten(kb, fileSym.name(inner.functor), scope) match
+          case ResolveResult.Found(sym) => kb.isQuoteFunctor(sym)
+          case _ => false
+      case _ => false
+    if writtenQuote then None
+    else
+      kb.getTerm(built) match
+        case Term.Ref(_) | Term.Ident(_) => Some(built)
+        case _ =>
+          dottedCitationName(fileSym, fileTerms, written).map(lookupWritten(kb, _, scope)) match
+            case Some(ResolveResult.Found(sym)) => Some(kb.alloc(Term.Ref(sym)))
+            case _ => None
+
   /** Re-allocate a parse-time term into the KB's hash-consed store.
     * Uses varMap to share VarIds within a rule scope (same parse-time VarId → same KB VarId).
     *
@@ -3609,9 +3646,9 @@ object Loader:
     atGoal: Boolean = false,
     // Rustland admits an unresolved qualified subject, but not its data slots.
     atHead: Boolean = false,
-    /** WI-20261020-80VNX — is this node inside a field DECLARED `anthill.reflect.Term`
-      * ([[KnowledgeBase.isQuotedField]])? Such a field holds a quoted pattern, judged as
-      * written: `S(…)` is not refused there. Reaches every node below the field. */
+    /** WI-20261020-80VNX — is this node inside a quote's content
+      * ([[KnowledgeBase.isQuotedField]])? It is judged as written there: `S(…)` is not
+      * refused. Reaches every node below the field. */
     quoted: Boolean = false
   ): TermId =
     // WI-1009: refuse a PARSE-TIME MARKER before anything below reads its functor name.
@@ -3753,8 +3790,8 @@ object Loader:
         if atGoal && !atHead then refuseNamespaceGoal(kb, kbFunctor, fileTerms.spanOf(termId), errors)
         val goalSlots =
           if atGoal then kb.goalArgSlots(kbFunctor, fn.posArgs.length) else Set.empty[Int]
-        // A field declared `Term` holds what is written in it, quoted — named, or by
-        // position against the declared field order.
+        // A quote's own field holds what is written in it — named, or by position against the
+        // declared field order.
         def quotedField(field: Option[TermSymbol]): Boolean =
           quoted || field.exists(kb.isQuotedField(kbFunctor, _))
         val declaredFields = kb.entityFieldNames(kbFunctor)
@@ -3777,6 +3814,19 @@ object Loader:
           (kbKeySym, reallocTerm(kb, fileTerms, fileSym, id, scope, errors, varMap,
             quoted = quotedField(Some(kbKeySym))))
         })
+        // A QUOTE OF A NAME IS THE NAME (proposal 068 §1.3; WI-20261128-XFD17, decided with
+        // the user 2026-11-29): `quoted(term: tagged)` is `tagged`, and `quoted(term:
+        // Colour.red)` the constructor's name ([[quotedName]]). A call, and any other content,
+        // keeps the wrapper. Rustland strips it where a clause's term is STORED, a fact's or a
+        // rule's head, since its rule body has an occurrence beside the term that keeps the
+        // quote for the typer and a term view that sees through it; scaland has neither, so it
+        // strips it wherever a clause's term is built, and a goal reads as rustland's does.
+        // Rustland also keeps the quote in an equation's sides, whose bare names are consts
+        // for the bodies they are spliced into; scaland fires and splices no equation.
+        if kb.isQuoteFunctor(kbFunctor) then
+          quotedName(kb, fileTerms, fileSym, fn, kbPos, kbNamed, scope) match
+            case Some(name) => return name
+            case None => ()
         kb.alloc(Term.Fn(kbFunctor, kbPos, kbNamed))
       case Term.Ref(sym) =>
         val name = fileSym.name(sym)

@@ -393,21 +393,27 @@ fn a_compound_expression_in_a_fact_keeps_the_const_for_eval() {
     assert_eq!(definite(&mut kb, "kdmqs.ce.any"), 1);
 }
 
-/// CONTROL: a field declared `anthill.reflect.Term` holds a QUOTED pattern, and a const in
-/// it is what its author wrote, not a value. Matched by the symbol, not by the value.
+/// CONTROL: a QUOTE (`quoted(term: …)`) holds what its author wrote, so a const in it is the
+/// name and not a value — matched by the symbol, not by the value. A field declared
+/// `anthill.reflect.Term` is no quote of its own since WI-20261128-XFD17 (proposal 068 §1.3,
+/// decided with the user 2026-11-29): there a const is its value, as in any data slot.
+/// Backed out (a `Term` field quoting again), `by_value_unquoted` answers 0.
 #[test]
-fn a_quoted_term_field_keeps_the_const_as_written() {
+fn a_quote_keeps_the_const_as_written_and_a_term_field_does_not() {
     let mut kb = crate::common::load_kb_with(
         "namespace kdmqs.q\n  \
          import anthill.prelude.{Float}\n  \
-         import anthill.reflect.{Term}\n  \
+         import anthill.reflect.{Term, quoted}\n  \
          const D_MIN: Float = 1.5\n  \
-         sort Rec\n    entity f(v: Float)\n    entity holds(pattern: Term)\n  end\n  \
-         fact holds(pattern: f(v: D_MIN))\n  \
-         rule by_name(1) :- holds(pattern: f(v: D_MIN))\n  \
-         rule by_value(1) :- holds(pattern: f(v: 1.5))\n\
+         sort Rec\n    entity f(v: Float)\n    entity holds(pattern: Term)\n    entity holdsT(pattern: Term)\n  end\n  \
+         fact holds(pattern: quoted(term: f(v: D_MIN)))\n  \
+         fact holdsT(pattern: f(v: D_MIN))\n  \
+         rule by_name(1) :- holds(pattern: quoted(term: f(v: D_MIN)))\n  \
+         rule by_value(1) :- holds(pattern: quoted(term: f(v: 1.5)))\n  \
+         rule by_value_unquoted(1) :- holdsT(pattern: f(v: 1.5))\n\
          end\n",
     );
     assert_eq!(definite(&mut kb, "kdmqs.q.by_name"), 1);
     assert_eq!(definite(&mut kb, "kdmqs.q.by_value"), 0);
+    assert_eq!(definite(&mut kb, "kdmqs.q.by_value_unquoted"), 1, "a Term field holds the value");
 }

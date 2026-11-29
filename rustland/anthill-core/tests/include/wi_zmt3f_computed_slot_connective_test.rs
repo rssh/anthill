@@ -56,7 +56,7 @@ const SRC: &str = r#"
 namespace zmt3f
   import anthill.prelude.Bool.{or, and}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{Term, term_to_string}
+  import anthill.reflect.{Term, term_to_string, quoted}
   sort W
     entity Witness(goal: Term)
   end
@@ -91,7 +91,8 @@ namespace zmt3f
   rule disj(?k) :- p(n: 2) | p(n: 1), ?k <=> 1
   rule data(?k) :- holds(g: not(true)), ?k <=> 1
   rule data_read(?g) :- holds(g: ?g)
-  rule quoted(?r) :- ?r <=> Witness(goal: not(true))
+  rule held_quote(?r) :- ?r <=> Witness(goal: quoted(term: not(true)))
+  rule term_field(?r) :- ?r <=> Witness(goal: not(true))
   rule clause_defined(?k) :- known(not(true)), ?k <=> 1
 
   rule qualified(?k) :- anthill.prelude.Bool.not(true) = false, ?k <=> 1
@@ -208,10 +209,14 @@ fn a_data_slot_and_a_quoted_field_keep_the_reified_goal() {
     );
     assert_eq!(definite(&mut kb, "data_read"), ["not(true)"], "the fact holds the reified goal");
     assert_eq!(
-        definite(&mut kb, "quoted"),
-        ["Witness(goal: not(true))"],
-        "a field declared `Term` is a quote: its `not` is the goal"
+        definite(&mut kb, "held_quote"),
+        ["Witness(goal: quoted(term: not(true)))"],
+        "a quote holds the reified goal as written"
     );
+    // A field declared `Term` is no quote of its own since WI-20261128-XFD17 (proposal 068
+    // §1.3): in a computed slot its `not` is `Bool.not`, as any field's. Backed out (the field
+    // quoting again), this row is `Witness(goal: not(true))`.
+    assert_eq!(definite(&mut kb, "term_field"), ["Witness(goal: false)"]);
     assert_eq!(
         definite(&mut kb, "clause_defined"),
         ["1"],

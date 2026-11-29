@@ -1390,12 +1390,13 @@ pub(super) fn check_bare_ref(
             }
         }
     }
-    // A QUOTED FIELD OF A CLAUSE MATCHED AS WRITTEN (WI-20261030-4BXDW). A fact pattern's
-    // field declared `anthill.reflect.Term` holds the term written there, matched against
-    // the term its fact holds (`Loader::entity_field_is_quoted`), so an operation's name
-    // there is that name and no value: neither reading below applies. Refused as denoting
-    // nothing, `held(t: twice)` could not find `fact held(t: twice)`. Not under a call
-    // typed whole, whose arguments are evaluated.
+    // A QUOTE'S CONTENT MATCHED AS WRITTEN (WI-20261030-4BXDW). A quote holds the term written
+    // there, matched against the term its fact holds (`Loader::entity_field_is_quoted`), so an
+    // operation's name there is that name and no value: neither reading below applies.
+    // Refused as denoting nothing, `held(t: quoted(term: twice))` could not find the fact
+    // holding it. Not under a call typed whole, whose arguments are evaluated. The expected
+    // `Term` reaches here from `quoted_field_hint`, which hands it to a quote's own field
+    // only: a field declared `Term` reads as any other since WI-20261128-XFD17.
     if let Some(term) = expected.filter(|e| {
         !env.written_as_an_operation_body()
             && is_reflect_term_type(kb, *e)

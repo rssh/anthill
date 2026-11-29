@@ -19,7 +19,7 @@
 //! operation at run time (`applied_operation_name`). A relation's column is read with the
 //! call, as before: the dispatch walk types a goal on a relation without its column types.
 //!
-//! In a quoted `Term` field the name is the term, in a rule body as in a query: the rule
+//! In a quote the name is the term, in a rule body as in a query: the rule
 //! body's `q(t: seven)` met no `fact q(t: seven)`.
 //!
 //! ## Back-out
@@ -35,7 +35,7 @@
 //! | the walk's mark (`build_body_atom_occurrence_inner`'s tail) | `a_nullary_name_at_a_function_parameter_is_the_function`, `an_effectful_function_value_is_refused_by_its_row` |
 //! | the clause typing's position (`nullary_name_as_function`) | `a_nullary_name_at_a_function_parameter_is_the_function`, `an_effectful_function_value_is_refused_by_its_row` |
 //! | the reference applied (`applied_operation_name`'s `VarRef`) | `a_nullary_name_at_a_function_parameter_is_the_function` |
-//! | the quoted field's name (`body_resolved_name_expr`) | `a_nullary_name_in_a_quoted_term_field_is_the_term` |
+//! | the quoted name (`body_resolved_name_expr`) | `a_nullary_name_in_a_quote_is_the_term` |
 //! | a bracket binding's call read as its name (`query_type_context_binding`) | `a_nullary_name_in_a_bracket_binding_is_the_name` (measured on the tree before that arm, by the CLI) |
 //!
 //! CONTROLS, green under every back-out: `a_nullary_name_elsewhere_is_its_call`,
@@ -66,7 +66,7 @@ namespace test.nq
   operation applyFn(f: Function[A = Unit, B = Int64]) -> Int64 = f(())
   operation two(a: Int64, f: () -> Int64) -> Int64 = a + f()
   entity q(t: Term)
-  fact q(t: seven)
+  fact q(t: anthill.reflect.quoted(term: seven))
   fact isSeven(7)
   fact holdsName(seven)
   rule relHolds(?f, ?r) :- applyThunk(?f, ?r)
@@ -74,7 +74,7 @@ namespace test.nq
   rule bareValue(?r) :- ?r <=> seven
   rule atTypeParameter(?r) :- ?r <=> applyAny(seven)
   rule resultIsAFunction(?r) :- ?r <=> applyThunk(mkF)
-  rule quoted(?r) :- q(t: seven), ?r <=> 1
+  rule quoted(?r) :- q(t: anthill.reflect.quoted(term: seven)), ?r <=> 1
   rule viaName(?r) :- holdsName(seven), ?r <=> 1
 "#;
 
@@ -284,14 +284,15 @@ fn a_relation_column_reads_the_call() {
     );
 }
 
-/// In a field of type `Term` the name is the term it spells, in a rule body as in a query, and
-/// meets the fact that holds it. The rule body's goal met nothing.
+/// In a QUOTE the name is the term it spells, in a rule body as in a query, and meets the fact
+/// that holds it; the rule body's goal met nothing. A quote of a name is the name (proposal 068
+/// §1.3, WI-20261128-XFD17), and a field declared `Term` is no quote of its own since then.
 #[test]
-fn a_nullary_name_in_a_quoted_term_field_is_the_term() {
+fn a_nullary_name_in_a_quote_is_the_term() {
     let mut kb = loaded(false);
     assert_eq!(rows(&mut kb, "quoted"), one("1"));
     supply_invocation_imports(&mut kb, &["test.nq.*"]);
-    assert_holds(&mut kb, "q(t: seven)");
+    assert_holds(&mut kb, "q(t: anthill.reflect.quoted(term: seven))");
 }
 
 /// A relation's argument is a value slot, so the name is its call there and does not meet a

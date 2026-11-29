@@ -3,9 +3,9 @@
 - id: WI-20261128-XFD17-a-call-written-in-a-term-typed
 - created: 2026-11-28T21:19:12Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-11-29T16:21:19Z
+- status_at: 2026-11-29T20:08:22Z
 
 - acceptance: cargo-test, scaland-sbt-test
 

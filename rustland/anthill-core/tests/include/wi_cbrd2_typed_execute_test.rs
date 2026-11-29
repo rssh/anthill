@@ -40,7 +40,7 @@ namespace test.cbrd2.exec
   import anthill.prelude.{Int64, Bool, String, PartialEq, Eq, Option, List}
   import anthill.prelude.Option.{some, none}
   import anthill.prelude.Stream.{splitFirst}
-  import anthill.reflect.{Term, as_term, make_fn, fresh_var, ResolveStreamFailure}
+  import anthill.reflect.{Term, as_term, make_fn, fresh_var, ResolveStreamFailure, quoted}
   import anthill.reflect.KB.{kb, execute}
   import anthill.reflect.LogicalQuery.{pattern_query}
 
@@ -57,7 +57,7 @@ namespace test.cbrd2.exec
   rule sameR[A](?a: A, ?b: A) :- PartialEq[T = A], ?a = ?b
 
   entity Goal(g: Term)
-  fact Goal(g: pt(1, 2) = pt(1, 9))
+  fact Goal(g: quoted(term: pt(1, 2) = pt(1, 9)))
 
   operation ask(goal: Term) -> Int64 effects Error[ResolveStreamFailure] =
     match splitFirst(execute(kb(), pattern_query(term: goal)))
@@ -166,8 +166,9 @@ fn a_fault_at_a_goal_built_at_run_time_has_no_position() {
     }
 }
 
-/// `=` built at run time, and the same `=` stored as code in a `Term` field, answer through
-/// `Pt`'s own `eq`: `1` where a structural comparison gives `0`.
+/// `=` built at run time, and the same `=` stored as code in a quote (written so since
+/// WI-20261128-XFD17: a head wraps nothing), answer through `Pt`'s own `eq`: `1` where a
+/// structural comparison gives `0`.
 #[test]
 fn an_equality_built_at_run_time_answers_through_its_carriers_member() {
     match call("built") {

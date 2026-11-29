@@ -506,28 +506,28 @@ namespace anthill.stage0.document
 
   fact DocumentFormat(level: 2, attributes: "Attributes")
 
-  fact FlatRecord(functor: WorkItem, field: "last_status_change", prefix: "status")
+  fact FlatRecord(functor: quoted(term: WorkItem), field: "last_status_change", prefix: "status")
 
-  fact FieldGroup(functor: WorkItem, fields: ["id", "created"])
-  fact FieldGroup(functor: WorkItem, fields: ["status", "status_agent", "status_at"])
+  fact FieldGroup(functor: quoted(term: WorkItem), fields: ["id", "created"])
+  fact FieldGroup(functor: quoted(term: WorkItem), fields: ["status", "status_agent", "status_at"])
 
   fact ScalarForm(
-    sort: AcceptanceCriterion, constructor: ToolPasses, slot: "tool")
+    sort: quoted(term: AcceptanceCriterion), constructor: quoted(term: ToolPasses), slot: "tool")
 
-  fact Chapter(functor: WorkItem, field: "description",   named: "Description")
-  fact Chapter(functor: WorkItem, field: "status_reason", named: "Reason")
+  fact Chapter(functor: quoted(term: WorkItem), field: "description",   named: "Description")
+  fact Chapter(functor: quoted(term: WorkItem), field: "status_reason", named: "Reason")
 
   fact ChapterGroup(
-    functor: Feedback, container: "Changes", kind: "feedback",
+    functor: quoted(term: Feedback), container: "Changes", kind: "feedback",
     key: "workitem", heading: ["at", "author"], field: "content")
 
   fact SatelliteList(
-    functor: Tag, named: "tags", fields: ["name"], key: "workitem")
+    functor: quoted(term: Tag), named: "tags", fields: ["name"], key: "workitem")
 
   -- WI-1117, and declared beside the mirror rather than here: the entity and the
   -- line it is written on belong to the same feature.
   fact SatelliteList(
-    functor: MirrorEntry, named: "mirrors",
+    functor: quoted(term: MirrorEntry), named: "mirrors",
     fields: ["target", "entry"], key: "workitem")
 end
 ```

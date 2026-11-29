@@ -10,7 +10,7 @@
 -- resolves to nothing, while the rules below resolve — so a reader (here,
 -- `sql_store_example_test`) reaches the facts through a rule, not directly.
 namespace anthill.examples.persistence.sql.demo
-  import anthill.examples.persistence.sql.{SqlStore, QueryBinding, ColumnDef}
+  import anthill.examples.persistence.sql.{SqlStore, QueryBinding, ColumnDef, Quoted}
   import anthill.examples.persistence.sql.SqlDialect.{Postgresql}
   import anthill.prelude.List.{cons}
 

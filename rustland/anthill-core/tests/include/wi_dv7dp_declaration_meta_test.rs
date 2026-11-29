@@ -99,7 +99,7 @@ fn load_readers(src: &str, names: &[(&str, &str)]) -> KnowledgeBase {
     let mut src = src.to_owned();
     src.push_str(
         "\nnamespace test.dv7dp.readers\n import anthill.prelude.{Int64}\n \
-         import anthill.reflect.{DeclarationMeta, Term}\n \
+         import anthill.reflect.{DeclarationMeta, Term, quoted}\n \
          import anthill.reflect.MemberKind.{Sort, Enum, Constructor, Const, Constraint, Operation, Rule, Namespace}\n \
          entity Subject(key: Int64, name: Term)\n",
     );
@@ -115,7 +115,7 @@ fn load_readers(src: &str, names: &[(&str, &str)]) -> KnowledgeBase {
             None => name,
         };
         src.push_str(&format!(
-            " fact Subject(key: {i}, name: {local})\n \
+            " fact Subject(key: {i}, name: quoted(term: {local}))\n \
              rule subject{i}(?s) :- Subject(key: {i}, name: ?s)\n \
              rule read{i}(?m) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)\n \
              rule own{i}(?m) :- Subject(key: {i}, name: ?s), DeclarationMeta(name: ?s, kind: {kind}, meta: ?m)\n \

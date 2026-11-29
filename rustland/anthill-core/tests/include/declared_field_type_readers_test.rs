@@ -246,21 +246,26 @@ fn a_field_typed_by_an_alias_of_an_option_of_a_list_wraps_and_lowers() {
     assert_eq!(strings(&mut kb, "test.dfdeps.first"), ["a"]);
 }
 
-/// A field typed by an alias of `anthill.reflect.Term` holds a quoted pattern: a const
-/// in it is the name its author wrote, not its value.
+/// A field typed by an alias of `anthill.reflect.Term` reads as `Term` does, as any other
+/// field since WI-20261128-XFD17 (proposal 068 §1.3): a const in it is its value. In a QUOTE
+/// the const is the name its author wrote. Backed out (a `Term` field, through its alias,
+/// quoting again), `by_value` answers nothing.
 #[test]
-fn a_field_typed_by_an_alias_of_term_holds_a_quoted_pattern() {
+fn a_field_typed_by_an_alias_of_term_reads_as_term_does() {
     let mut kb = load_kb_with(&source(
         "dfquoted",
-        "  import anthill.reflect.{Term}\n  const D_MIN: Float = 1.5\n  \
+        "  import anthill.reflect.{Term, quoted}\n  const D_MIN: Float = 1.5\n  \
          sort Pattern = Term\n  \
          sort Rec\n    entity f(v: Float)\n    entity holds(pattern: Pattern)\n  end\n  \
          fact holds(pattern: f(v: D_MIN))\n  \
-         rule by_name(1) :- holds(pattern: f(v: D_MIN))\n  \
-         rule by_value(1) :- holds(pattern: f(v: 1.5))",
+         fact holds(pattern: quoted(term: f(v: D_MIN)))\n  \
+         rule by_value(1) :- holds(pattern: f(v: 1.5))\n  \
+         rule by_name(1) :- holds(pattern: quoted(term: f(v: D_MIN)))\n  \
+         rule by_quoted_value(1) :- holds(pattern: quoted(term: f(v: 1.5)))",
     ));
+    assert_eq!(ints(&mut kb, "test.dfquoted.by_value"), [1]);
     assert_eq!(ints(&mut kb, "test.dfquoted.by_name"), [1]);
-    assert_eq!(query_unary(&mut kb, "test.dfquoted.by_value").len(), 0);
+    assert_eq!(query_unary(&mut kb, "test.dfquoted.by_quoted_value").len(), 0);
 }
 
 /// A persisted name under a field typed by an alias of a sort is that sort's variant.

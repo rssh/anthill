@@ -115,6 +115,8 @@ mod wi_b6qya_constructor_bracket_test;
 mod wi_b6qya_variant_at_its_sort_test;
 #[path = "include/wi_b6qya_bracket_hints_test.rs"]
 mod wi_b6qya_bracket_hints_test;
+#[path = "include/wi_xfd17_a_head_is_data_test.rs"]
+mod wi_xfd17_a_head_is_data_test;
 #[path = "include/wi_zy11j_alias_typed_value_test.rs"]
 mod wi_zy11j_alias_typed_value_test;
 #[path = "include/wi_zy11j_provision_at_receiver_test.rs"]

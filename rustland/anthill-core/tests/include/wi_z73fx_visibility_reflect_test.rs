@@ -95,7 +95,7 @@ end
 const SPELLINGS: &str = r#"
 namespace test.z73fx.spell
   import anthill.prelude.Int64
-  import anthill.reflect.{DeclarationMeta, Term}
+  import anthill.reflect.{DeclarationMeta, Term, quoted}
   internal entity a(n: Int64)
   entity b(n: Int64) @[internal]
   entity c(n: Int64)
@@ -108,16 +108,16 @@ namespace test.z73fx.spell
   internal sort Shy = Int64
 
   entity Subject(key: Int64, name: Term)
-  fact Subject(key: 0, name: a)
-  fact Subject(key: 1, name: b)
-  fact Subject(key: 2, name: c)
-  fact Subject(key: 3, name: d)
-  fact Subject(key: 4, name: e)
-  fact Subject(key: 5, name: h)
-  fact Subject(key: 6, name: f)
-  fact Subject(key: 7, name: g)
-  fact Subject(key: 8, name: Hidden)
-  fact Subject(key: 9, name: Shy)
+  fact Subject(key: 0, name: quoted(term: a))
+  fact Subject(key: 1, name: quoted(term: b))
+  fact Subject(key: 2, name: quoted(term: c))
+  fact Subject(key: 3, name: quoted(term: d))
+  fact Subject(key: 4, name: quoted(term: e))
+  fact Subject(key: 5, name: quoted(term: h))
+  fact Subject(key: 6, name: quoted(term: f))
+  fact Subject(key: 7, name: quoted(term: g))
+  fact Subject(key: 8, name: quoted(term: Hidden))
+  fact Subject(key: 9, name: quoted(term: Shy))
   rule block0(?m) :- Subject(key: 0, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)
   rule block1(?m) :- Subject(key: 1, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)
   rule block2(?m) :- Subject(key: 2, name: ?s), DeclarationMeta(name: ?s, kind: ?, meta: ?m)

@@ -512,7 +512,7 @@ namespace {ns}
     provides Store[State = {state}]
   end
   entity Keys(outer: Term, inner: Term)
-  fact Keys(outer: State(), inner: {key}())
+  fact Keys(outer: anthill.reflect.quoted(term: State()), inner: anthill.reflect.quoted(term: {key}()))
   rule nested(?v)
     :- Keys(outer: ?ko, inner: ?ki),
        SortProvidesInfo(sort_ref: ?, spec: ?s),

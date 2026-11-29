@@ -7922,9 +7922,9 @@ fn query_arrow_errors(
 ///   the pattern's terms are handed to what the goal calls, and a raise of one would be
 ///   read as the runtime's account;
 /// * `S(…)` where `S` names only a type is refused ([`LoadError::SortAppliedAsData`],
-///   WI-20260902-JB6RS): `Eq(T: ?q)` is no spelling of `Eq[T = ?q]`. Not inside a field
-///   declared `anthill.reflect.Term`, a QUOTED pattern the clause keeps as written too, and
-///   not a bracket or a node the converter minted.
+///   WI-20260902-JB6RS): `Eq(T: ?q)` is no spelling of `Eq[T = ?q]`. Not inside a quote,
+///   whose content the clause keeps as written too, and not a bracket or a node the
+///   converter minted.
 fn query_application_errors(
     kb: &mut KnowledgeBase,
     file: &ParsedFile,
@@ -7944,21 +7944,15 @@ fn query_application_errors(
         };
         let name = file.symbols.local_name(*functor).to_string();
         let resolved = resolve_query_name(kb, &name, scope);
-        // A child is QUOTED under a field the resolved functor declares `Term`, or under
-        // a quoted parent.
-        let fields = kb.written_entity_field_names(resolved).map(|f| f.to_vec());
-        let quoted_field = |kb: &KnowledgeBase, field: Option<Symbol>| {
-            field
-                .and_then(|f| declared_field_type(kb, resolved, f))
-                .is_some_and(|ty| super::typing::is_reflect_term_type(kb, &ty))
-        };
-        for (i, &child) in pos_args.iter().enumerate() {
-            let field = fields.as_ref().and_then(|f| f.get(i).copied());
-            stack.push((child, quoted || quoted_field(kb, field)));
+        // A child is QUOTED under a quote (`anthill.reflect.quoted`, proposal 068 §1.3), or
+        // under a quoted parent. A field declared `Term` reads as any other
+        // (WI-20261128-XFD17).
+        let in_quote = quoted || kb.is_quote_functor(resolved);
+        for &child in pos_args.iter() {
+            stack.push((child, in_quote));
         }
-        for &(key, child) in named_args.iter() {
-            let field = kb.intern(file.symbols.local_name(key));
-            stack.push((child, quoted || quoted_field(kb, Some(field))));
+        for &(_, child) in named_args.iter() {
+            stack.push((child, in_quote));
         }
         if !pos_args.is_empty() || !named_args.is_empty() {
             if kb.runtime_account_of(resolved).is_some() {
@@ -28118,16 +28112,32 @@ fn value_alias_term(
     }
 }
 
-/// WI-20261001-KDMQS — a query child's const-fold state: `ConstFold::child`, except that a
-/// field declared `anthill.reflect.Term` holds a QUOTED pattern, the twin of
-/// `Loader::convert_arg_value`'s rule.
-fn query_child_fold(
+/// The bare name a quote's lowered arguments hold, when its one argument is a bare name
+/// (`Term::Ref` / `Term::Ident`): a quote of a bare NAME is the name (proposal 068 §1.3;
+/// WI-20261128-XFD17). `None` for any other content, which keeps the wrapper. Shared by the
+/// clause's term walk and the query walk, so a fact, a goal and a query build one term.
+fn quoted_bare_name(
     kb: &KnowledgeBase,
-    fold: ConstFold,
-    slot: Option<&super::GoalSlot>,
-    expected: Option<&Value>,
-) -> ConstFold {
-    if expected.is_some_and(|e| super::typing::is_reflect_term_type(kb, e)) {
+    pos: &[TermId],
+    named: &[(Symbol, TermId)],
+) -> Option<Term> {
+    let content = match (pos, named) {
+        ([only], []) => *only,
+        ([], [(_, only)]) => *only,
+        _ => return None,
+    };
+    match kb.get_term(content) {
+        t @ (Term::Ref(_) | Term::Ident(_)) => Some(t.clone()),
+        _ => None,
+    }
+}
+
+/// WI-20261001-KDMQS — a query child's const-fold state: `ConstFold::child`, except that a
+/// quote's own field holds the code it quotes, as written (`in_quote`, the twin of
+/// `Loader::convert_arg_value`'s rule). A field declared `anthill.reflect.Term` is no such
+/// field since WI-20261128-XFD17: a query reads it as a rule body does.
+fn query_child_fold(fold: ConstFold, slot: Option<&super::GoalSlot>, in_quote: bool) -> ConstFold {
+    if in_quote {
         return ConstFold::Off;
     }
     fold.child(slot)
@@ -28563,7 +28573,7 @@ fn convert_query_node(
             let kb_functor = resolve_query_name(kb, functor_name, scope);
             // WI-20261127-ZMT3F — a goal connective in a computed slot is the `Bool` value op,
             // as the clause walk reads it (`Loader::computed_slot_boolean`). `Data` only: a
-            // quoted `Term` slot converts `Off`, and its content is the code it holds.
+            // quote's content converts `Off`, and its content is the code it holds.
             let kb_functor = if computed && fold == ConstFold::Data {
                 kb.computed_slot_boolean(kb_functor, pos_args.len()).unwrap_or(kb_functor)
             } else {
@@ -28703,10 +28713,9 @@ fn convert_query_node(
                     }
                     let exp = pos_field_type(kb, i);
                     let child = query_child_fold(
-                        kb,
                         fold,
                         goal_slots.iter().find(|s| s.index == i),
-                        exp.as_ref(),
+                        kb.is_quote_functor(kb_functor),
                     );
                     let occ = convert_query_term_expecting(
                         kb,
@@ -28732,7 +28741,7 @@ fn convert_query_node(
                     let n = parse_symbols.local_name(sym);
                     let kb_sym = kb.intern(n);
                     let exp = declared_field_type(kb, kb_functor, kb_sym);
-                    let child = query_child_fold(kb, fold, None, exp.as_ref());
+                    let child = query_child_fold(fold, None, kb.is_quote_functor(kb_functor));
                     let occ = convert_query_term_expecting(
                         kb,
                         parsed,
@@ -28807,6 +28816,26 @@ fn convert_query_node(
                     false,
                     &mut new_named,
                 );
+            }
+
+            // A QUOTE OF A NAME IS THE NAME (proposal 068 §1.3, WI-20261128-XFD17), as a rule
+            // body reads it: the occurrence keeps the quote, a dotted name in it is held as its
+            // declaration's reference, and the term view sees through a quote of a bare name
+            // to the name (`term_view::quoted_name_inner`). So a query meets the fact the term
+            // walk stored bare, and a quote of a quote keeps one level, as in a clause.
+            if kb.is_quote_functor(kb_functor) && new_pos.is_empty() && new_named.len() == 1 {
+                if !matches!(new_named[0].1.as_expr(), Some(Expr::Ref(_) | Expr::Ident(_))) {
+                    let named_sym = arg_ids
+                        .last()
+                        .and_then(|&id| dotted_citation_name(parse_symbols, parse_terms, id))
+                        .and_then(|name| match resolve_name_in_kb(kb, &name, scope) {
+                            ResolveResult::Found(sym) => Some(sym),
+                            _ => None,
+                        });
+                    if let Some(sym) = named_sym {
+                        new_named[0].1 = expr_node(Expr::Ref(sym));
+                    }
+                }
             }
 
             // A TYPE APPLICATION in a data slot is the term the fact holding it was stored as
@@ -29140,7 +29169,7 @@ fn nullary_query_canon(
 }
 
 /// A resolved one-segment name in a query: a nullary operation's call where it is written
-/// alone, as a rule body's is ([`query_nullary_call`]); in a quoted `Term` field, and for
+/// alone, as a rule body's is ([`query_nullary_call`]); in a quote's content, and for
 /// any other name, its reference.
 fn query_resolved_name(kb: &KnowledgeBase, sym: Symbol, fold: ConstFold) -> Rc<NodeOccurrence> {
     if fold != ConstFold::Off && super::op_info::is_nullary_operation(kb, sym) {
@@ -29247,7 +29276,7 @@ fn query_function_value_arguments(
 
 /// A QUERY HAS NO TYPER, so an operation's call whose arguments do not fill its parameter list
 /// is refused here, by the verdict a clause's call gets at load
-/// ([`super::typing::query_call_arity_error`]). Not in a quoted `Term` field, which holds what
+/// ([`super::typing::query_call_arity_error`]). Not in a quote's content, which holds what
 /// is written; not for an entity constructor or a builtin, whose readings are their own.
 fn query_call_arity_refusal(
     kb: &mut KnowledgeBase,
@@ -31063,7 +31092,7 @@ enum ClauseSlot {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum ConstFold {
     /// Not inside a clause: an operation body, a type, a contract clause, a proof, a meta
-    /// block, a quoted `Term` field, an equation's subject or replacement. A const stays
+    /// block, a quote's content, an equation's subject or replacement. A const stays
     /// the symbol here. Where it is evaluated (an operation body) eval folds it on demand.
     Off,
     /// A GOAL position: a clause head itself, a body goal, a connective's goal slot. A
@@ -31394,7 +31423,7 @@ struct Loader<'a> {
     // ([`Self::computed_slot_boolean`]), since what stands there is evaluated and the
     // connective has no value. A predicate's argument is data and clears it: a term's
     // spelling is its identity there, so `holds(not(true))` keeps matching `fact
-    // holds(not(true))` (WI-20260825-P9Y67). So does a quoted `Term` field
+    // holds(not(true))` (WI-20260825-P9Y67). So does a quote
     // (`in_quoted_term`), whose content is the code it holds.
     //
     // BEFORE, MEASURED: `rule a1 :- not(true) = false` answered one conditional row with
@@ -31430,12 +31459,12 @@ struct Loader<'a> {
     // strip) and is not set for a FACT head at all — and a fact head is where the measured
     // anthill-todo failures lived.
     clause_head: Option<ClauseHead>,
-    // WI-20260904-B8ESG — active inside a reflect `Term`-typed field, whose content is a
-    // QUOTED PATTERN rather than a reference (§4.2). Names in there denote nothing by
-    // design, so the head-argument check does not judge them. Set by
-    // [`Self::convert_arg_value`] for the term walk, and by `entity_ctor_children` for
-    // the occurrence walk's re-walk of the same field — the two places the field's
-    // declared type is in hand.
+    // WI-20260904-B8ESG — active inside a QUOTE (`anthill.reflect.quoted(term: …)`), whose
+    // content is the code it holds, as written (proposal 068 §1.3). Names in there are not
+    // judged by the head-argument check. Set by [`Self::convert_arg_value`] for the term
+    // walk, and by `entity_ctor_children` for the occurrence walk's re-walk of the same field.
+    // A field declared `anthill.reflect.Term` sets it no more (WI-20261128-XFD17): it reads
+    // as any other field.
     in_quoted_term: bool,
     // WI-20261001-KDMQS — see [`ConstFold`]. `Off` outside a clause; the clause entry
     // points (`load_fact`, `load_rule_inner`, `load_constraint`) set `Goal`, and each walk
@@ -32637,8 +32666,8 @@ impl<'a> Loader<'a> {
 
     /// WI-20261127-ZMT3F — the THIRD position of §6.6's routing: a rule body's COMPUTED slot
     /// ([`Self::in_computed_slot`]) reads a goal connective as the `Bool` value op, as an
-    /// operation body does ([`Self::redirect_op_body_boolean`]). Not inside a quoted `Term`
-    /// field, whose content is the code it holds. A user's own `not` / `or` / `and` is a
+    /// operation body does ([`Self::redirect_op_body_boolean`]). Not inside a quote, whose content is the code
+    /// it holds. A user's own `not` / `or` / `and` is a
     /// different symbol and is untouched.
     fn computed_slot_boolean(&self, sym: Symbol, arity: usize) -> Symbol {
         if self.in_quoted_term {
@@ -34706,7 +34735,7 @@ impl<'a> Loader<'a> {
     /// The head check's exemptions, for its reasons: a node the converter MINTED (a marker,
     /// which the KB declares nothing under by construction); a call through a binder in the
     /// clause or through a requirement's name ([`Self::head_functor_is_a_binding`]); a
-    /// quoted `Term` field. And a functor whose resolution already said why it names nothing
+    /// quote's content. And a functor whose resolution already said why it names nothing
     /// (`reported`), so it is said once.
     ///
     /// `slot` is the node's OWN slot reading: by the time its functor is resolved the arm has
@@ -34741,7 +34770,7 @@ impl<'a> Loader<'a> {
     /// WI-20261126-78B4M — refuse a bare name `sym` that resolved to nothing, where it stands
     /// in a DATA slot of a contract clause ([`LoadError::UnresolvedContractName`]). Outside a
     /// contract clause an unresolved bare name is a symbolic constant (kernel-language.md
-    /// §5.3), and so is one inside a quoted `Term` field, whose names denote nothing by
+    /// §5.3), and so is one inside a quote's content, whose names denote nothing by
     /// design; in a GOAL slot it is a proposition, which the post-load goal check refuses
     /// ([`check_contract_clause_goals`]), so it is not reported twice. A name a binder form
     /// in the clause binds (`known(x, lambda (y: Int64) -> y + x)`) resolves to the binder's
@@ -35243,6 +35272,47 @@ impl<'a> Loader<'a> {
         (pos_args, named_args)
     }
 
+    /// Is a quote's one argument itself a QUOTE as written (`quoted(term: quoted(term: K))`)?
+    /// A quote of a name strips one level, the name's own: the outer quote keeps its wrapper,
+    /// so two levels written around a name hold `quoted(term: K)` (the user, 2026-11-29: a
+    /// pattern `quoted(term: ?c)` reads a fact written so). Asked of the WRITTEN argument, since
+    /// the converted one is already the name.
+    fn quote_written_inside(
+        &self,
+        pos_args: &[ParseTermId],
+        named_args: &[(Symbol, ParseTermId)],
+    ) -> bool {
+        let content = match (pos_args, named_args) {
+            ([only], []) => *only,
+            ([], [(_, only)]) => *only,
+            _ => return false,
+        };
+        let Term::Fn { functor, .. } = self.parsed.terms.get(content) else {
+            return false;
+        };
+        let name = self.parsed.symbols.local_name(*functor).to_string();
+        self.resolve_qualified_readonly(&name)
+            .is_some_and(|sym| self.kb.is_quote_functor(sym))
+    }
+
+    /// The declaration a quote's one argument NAMES when it is written as a dotted name
+    /// (`quoted(term: Tagged.tagged)`, `quoted(term: inner.K)`): a quote of a name is the name
+    /// (proposal 068 §1.3, WI-20261128-XFD17), the bare one or the dotted one alike. `None`
+    /// for anything else, a chain rooted at a binding included, which keeps the chain.
+    fn quoted_dotted_name(
+        &self,
+        pos_args: &[ParseTermId],
+        named_args: &[(Symbol, ParseTermId)],
+    ) -> Option<Symbol> {
+        let content = match (pos_args, named_args) {
+            ([only], []) => *only,
+            ([], [(_, only)]) => *only,
+            _ => return None,
+        };
+        let name = self.dotted_name_rooted_at_no_binding(content)?;
+        self.resolve_qualified_readonly(&name)
+    }
+
     /// The name a converter-minted dotted chain spells ([`dotted_citation_name`]) where a
     /// clause's own term is read, unless its root is a clause parameter or a local
     /// binder: such a chain is a projection on that binding and names nothing, however
@@ -35374,47 +35444,37 @@ impl<'a> Loader<'a> {
     }
 
     /// WI-716: convert a constructor ARGUMENT (a field value) under the value/pattern
-    /// context. A reflect `Term`-typed field holds a QUOTED pattern, not a value, so an
-    /// omitted optional inside it must var-fill ("match anything"), never default to
-    /// `none()` — otherwise a stored query pattern like `FactHolds(pattern: E(id: ?x))`
-    /// would silently match only `E`s whose optional field is `none()`. Clear
-    /// `in_value_position` for that field's subtree; every other field converts under
-    /// the ambient context.
+    /// context.
     ///
-    /// `in_quote`: the field is `anthill.reflect.quoted`'s own — its content is the code a
-    /// quote holds, already data, and is not quoted again.
+    /// `in_quote`: the field is `anthill.reflect.quoted`'s own, so its content is the code a
+    /// quote holds: data, converted as written (proposal 068 §1.3). Inside it a const keeps
+    /// its name (`ConstFold::Off`), a bare entity name is the name, a nested type application
+    /// is kept as written, and an omitted optional var-fills ("match anything"), since what
+    /// a quote holds is a pattern and not a value. Every other field converts under the
+    /// ambient context, a field declared `anthill.reflect.Term` included: since
+    /// WI-20261128-XFD17 (068 §1.3, decided with the user 2026-11-29) a `Term` field reads as
+    /// any other, and nothing is wrapped. BEFORE, a field declared `Term` was a quote context
+    /// of its own, and a call written in a head's `Term` field was stored as
+    /// `quoted(term: …)`, so the same spelling built three terms by where it was written:
+    /// wrapped in a fact head, computed in a rule-body goal, as written in a query.
     fn convert_arg_value(
         &mut self,
         parse_id: ParseTermId,
         expected: Option<Value>,
         in_quote: bool,
     ) -> TermId {
-        let quoted = expected
-            .as_ref()
-            .is_some_and(|e| super::typing::is_reflect_term_type(self.kb, e));
-        // WI-20260904-B8ESG — AND THE NAMES INSIDE IT DENOTE NOTHING BY DESIGN, which is
-        // why this flag is separate from the `in_value_position` clear below rather than
-        // folded into it: that one is conditional on already being in a value position,
-        // and a quoted field's interior is quoted wherever it is written. A reflect
-        // `Term`-typed field holds a QUOTED PATTERN (§4.2, and the spec's own "a field
-        // declared `anthill.reflect.Term` holds a quoted term"), so the head-argument name
-        // check must not judge what is inside one — the same class of exemption as
-        // WI-1058's "the interior of a type".
-        //
-        // MEASURED: this is what the 4 `Quoted("sql", "SELECT …")` reports in
-        // `examples/sql-store` were. `Quoted(language, source)` is a §4.2 kernel TERM FORM
-        // with no declaration anywhere in the implementation — and the example writes
-        // every one of them into a field declared `Term`, which is exactly the position
-        // that says "do not resolve this".
+        // WI-20260904-B8ESG — and the names inside a quote are not judged by the head-argument
+        // name check, which is why this flag is separate from the `in_value_position` clear
+        // below rather than folded into it: that one is conditional on already being in a
+        // value position, and a quote's content is data wherever it is written.
         let prev_quoted = self.in_quoted_term;
-        self.in_quoted_term = prev_quoted || quoted;
-        // WI-20261001-KDMQS — and a const inside one is QUOTED, not a value: a stored
-        // pattern `FactHolds(pattern: E(v: D_MIN))` means what its author wrote.
+        self.in_quoted_term = prev_quoted || in_quote;
+        // WI-20261001-KDMQS — a const inside a quote is the name written, not a value.
         let prev_fold = self.const_fold;
-        if quoted {
+        if in_quote {
             self.const_fold = ConstFold::Off;
         }
-        let r = if quoted && self.in_value_position {
+        let r = if in_quote && self.in_value_position {
             self.in_value_position = false;
             let r = self.convert_term_with_expected(parse_id, expected);
             self.in_value_position = true;
@@ -35424,23 +35484,6 @@ impl<'a> Loader<'a> {
         };
         self.in_quoted_term = prev_quoted;
         self.const_fold = prev_fold;
-        // A HEAD is a pattern, never evaluated (proposal 068 §5), so a call written in a
-        // head's field declared `Term` is stored as the data it is there — `fact Item(code:
-        // Int64.add(1, 2))` holds `quoted(term: add(1, 2))` — and a rule reading the field
-        // back reads the code, not a call (§1.3). The outermost quoted field only: what is
-        // inside it is shaped by the same walk. A body computes, as an operation body does,
-        // and is left alone.
-        // Not an equation's head (`lhs <=> rhs`): its replacement computes, and its subject
-        // matches the calls written in the bodies it rewrites.
-        if quoted
-            && !prev_quoted
-            && !in_quote
-            && self.clause_head.is_some_and(|h| h.connective.is_none())
-            && !self.in_body_occurrence
-            && !self.lowering_op_body_term
-        {
-            return self.kb.quoted_code_term(r);
-        }
         r
     }
 
@@ -36545,7 +36588,7 @@ impl<'a> Loader<'a> {
                 //
                 // A TYPE ALIAS'S APPLICATION is the sort the alias stands for, the bindings
                 // it fixes before the written ones, as in a type position (§5.1) — wherever
-                // a nested type application is read here but a quoted `Term` field. In a data slot the term is otherwise as written
+                // a nested type application is read here but a quote's content. In a data slot the term is otherwise as written
                 // (§5.4): `IntPair[B = String]` over `sort IntPair = Pair[A = Int64]` is the
                 // term `Pair[A = Int64, B = String]` is. An operation's equation reads its
                 // body through this walk as well as the occurrence walk does, which refuses
@@ -36607,7 +36650,7 @@ impl<'a> Loader<'a> {
                         // operation body. Every reader of a nested binding reads its named
                         // arguments, so a positional left here is a binding dropped —
                         // `requires Store[State = Buf[Int64]]` was a requirement at `Buf[]`.
-                        // A quoted `Term` field holds the text as written.
+                        // A quote's content holds the text as written.
                         let mut pos: Vec<TermId> = new_pos.drain(..).collect();
                         let mut named: Vec<(Symbol, TermId)> = new_named.drain(..).collect();
                         normalize_type_args(self.kb, owner, &mut pos, &mut named);
@@ -36737,10 +36780,47 @@ impl<'a> Loader<'a> {
                     self.record_type_application_site(owner, bindings, site, crate::kb::SiteOrigin::OperationRequires);
                 }
 
-                Term::Fn {
-                    functor: new_functor,
-                    pos_args: new_pos,
-                    named_args: new_named,
+                // A QUOTE OF A BARE NAME IS THE NAME (proposal 068 §1.3; WI-20261128-XFD17,
+                // decided with the user 2026-11-29). Quoting data changes nothing, and a
+                // reflection fact stores a declaration's name bare (`DeclarationMeta(name:
+                // …)`), so `quoted(term: tagged)` is `tagged`, and `quoted(term: K)` is the
+                // name `K`, a const kept as written inside the quote. A call, and any other
+                // content, keeps the wrapper. ONE level, the name's own, asked of what is
+                // WRITTEN inside ([`Self::quote_written_inside`]): `quoted(term: quoted(term:
+                // K))` is `quoted(term: K)`, where the converted content is already the name,
+                // the walk running inside out. In a HEAD, where the term is what is stored.
+                //
+                // AND ONLY WHERE A BARE NAME WOULD BE DATA TOO: where the quote's slot reads a
+                // const as its value (a fact's or a rule's head), or inside another quote,
+                // where nothing is computed (the inner level of two). An equation's sides keep
+                // a const as its name for the bodies they are spliced into (`ConstFold::Off`,
+                // [`Self::replacement_dotted_name_occurrence`]), so a bare name there is the
+                // const, read where it lands, and only the quote marks the name as data: it is
+                // kept, and its readers see through it (`quoted_name_inner`). MEASURED: stripped there, `f2(?a) <=> Q(pattern:
+                // quoted(term: seven)) @[simp]` spliced into an operation body gave
+                // `Q(pattern: 7)`, the quote lost and the name evaluated; kept, the fired
+                // replacement still meets `fact held2(q: Q(pattern: quoted(term: seven)))`. A rule body's occurrence keeps the
+                // quote for the typer and the term view sees through it (`quoted_name_inner`).
+                let in_stored_head = self.clause_head.is_some()
+                    && !self.in_body_occurrence
+                    && !self.lowering_op_body_term;
+                if let Some(name) = (in_quote
+                    && in_stored_head
+                    && (self.in_quoted_term || self.const_fold != ConstFold::Off)
+                    && !self.quote_written_inside(&pos_args, &named_args))
+                    .then(|| {
+                        quoted_bare_name(self.kb, &new_pos, &new_named)
+                            .or_else(|| self.quoted_dotted_name(&pos_args, &named_args).map(Term::Ref))
+                    })
+                    .flatten()
+                {
+                    name
+                } else {
+                    Term::Fn {
+                        functor: new_functor,
+                        pos_args: new_pos,
+                        named_args: new_named,
+                    }
                 }
             }
             // A dotted name's member is the name it spells ([`Self::member_name`]).
@@ -40448,11 +40528,16 @@ impl<'a> Loader<'a> {
     /// report it a second time. So does a namespace, which no rung reads and the typer
     /// refuses as the name it is (`dotted_name_without_value`).
     ///
-    /// NOT IN A QUOTED `Term` FIELD (`in_quoted_term`): there the name is the term its
-    /// author wrote, which the fact it is matched with holds as the chain. MEASURED with the
-    /// gate out, `f(?a) <=> Q(pattern: K.seven) @[simp]` beside `fact held(q: Q(pattern:
-    /// K.seven))`: the fired `Q(pattern: seven)` loaded clean and found no fact — a silent
-    /// miss where the chain kept is refused where it fires, as before.
+    /// NOT INSIDE A QUOTE (`in_quoted_term`): a quote's content is read by the quote's own
+    /// rule, under which a dotted name naming a declaration is that declaration's name
+    /// ([`Self::quoted_dotted_name`]; proposal 068 §1.3, WI-20261128-XFD17), as the fact it is
+    /// matched with holds it: `f3(?a) <=> Q(pattern: quoted(term: K.seven)) @[simp]` fires
+    /// `Q(pattern: quoted(term: seven))`, which meets `fact held3(q: Q(pattern: quoted(term:
+    /// K.seven)))`. A field declared `Term` is no quote since XFD17, so this reads the name
+    /// there as anywhere: `Q(pattern: K.seven)` fires `Q(pattern: seven)`, the const's name,
+    /// where the fact holds 7 — WI-20261126-GSTYS, a fired replacement keeping a const's
+    /// name in any field. (Before XFD17 such a field was a quote, the chain was kept, and the
+    /// typer refused it where the rule fired.)
     ///
     /// The clause's term is not moved: the stored head keeps the chain, as a compound
     /// expression's does ([`Self::compound_expression_occurrence`], whose memo this shares —
@@ -41201,16 +41286,13 @@ impl<'a> Loader<'a> {
     /// The child loops of [`Self::entity_ctor_expr`], split out only so the
     /// `descs_emitted_by_convert` save/restore around them cannot be skipped by an early
     /// `return` added later.
-    /// WI-20261001-KDMQS — is `functor`'s field `field` declared `anthill.reflect.Term`,
-    /// i.e. does it hold a QUOTED pattern? The same reading of the same declaration the
-    /// term walk takes for the field's expected type, so the two walks quote one set of
-    /// fields.
-    fn entity_field_is_quoted(&self, functor: Symbol, field: Symbol) -> bool {
-        let Some(ft) = self.kb.written_entity_field_types(functor) else {
-            return false;
-        };
-        ft.iter()
-            .any(|(s, t)| *s == field && super::typing::is_reflect_term_type(self.kb, t))
+    /// WI-20261001-KDMQS — does `functor`'s field `field` hold the code a quote holds? Only a
+    /// quote's own field does (`anthill.reflect.quoted`'s `term`, proposal 068 §1.3): a field
+    /// declared `anthill.reflect.Term` reads as any other since WI-20261128-XFD17. The same
+    /// reading the term walk takes ([`Self::convert_arg_value`]'s `in_quote`), so the two
+    /// walks quote one set of fields.
+    fn entity_field_is_quoted(&self, functor: Symbol, _field: Symbol) -> bool {
+        self.kb.is_quote_functor(functor)
     }
 
     fn entity_ctor_children(
@@ -41290,6 +41372,23 @@ impl<'a> Loader<'a> {
             self.const_fold = prev_fold;
             self.in_quoted_term = prev_quoted;
             named.push((field, occ));
+        }
+
+        // A QUOTE OF A NAME IS THE NAME (proposal 068 §1.3, WI-20261128-XFD17). The occurrence
+        // keeps the quote, so the typer reads what it holds as data (an operation's name is
+        // the name, `check_bare_ref`'s quoted arm), and the term view sees through a quote of a
+        // bare name to the name ([`crate::kb::term_view`]'s `quoted_name_inner`), so the goal
+        // meets the fact the term walk stored bare (`quoted_bare_name`). A dotted name that
+        // names a declaration is held as that declaration's reference, as the term walk holds
+        // it (`Self::quoted_dotted_name`).
+        if self.kb.is_quote_functor(functor) && pos.is_empty() && named.len() == 1 {
+            if !matches!(named[0].1.as_expr(), Some(Expr::Ref(_) | Expr::Ident(_))) {
+                let content = origins.iter().find(|(s, _)| *s == named[0].0).map(|&(_, pid)| pid);
+                if let Some(sym) = content.and_then(|pid| self.quoted_dotted_name(&[pid], &[])) {
+                    let at = named[0].1.span;
+                    named[0].1 = NodeOccurrence::new_expr(Expr::Ref(sym), at, self.current_owner);
+                }
+            }
         }
 
         Some(Expr::Apply {
@@ -41530,7 +41629,7 @@ impl<'a> Loader<'a> {
         match self.data_slot_const_value(sym, parse_id) {
             Some(lit) => Expr::Const(lit),
             None => self.body_bare_type_value(sym, span).unwrap_or_else(|| {
-                // A quoted `Term` field holds the name, as the fact it is matched with does.
+                // A quote's content holds the name, as the fact it is matched with does.
                 if self.const_fold == ConstFold::Off {
                     Expr::Ref(sym)
                 } else {

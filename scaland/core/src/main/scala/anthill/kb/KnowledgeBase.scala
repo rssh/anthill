@@ -732,6 +732,12 @@ class KnowledgeBase:
   def isQuotedField(functor: TermSymbol, field: TermSymbol): Boolean =
     !functor.isTypeFace && quotedFields_.get(Decl.of(functor)).exists(_.contains(field))
 
+  /** Is `functor` the QUOTE, `anthill.reflect.quoted` (proposal 068 §1.3)? The one entity whose
+    * field is recorded quoted ([[isQuotedField]]; `Loader.QuotedFieldPass`), so a hash read and
+    * not a name comparison per application. Rustland's `KnowledgeBase::is_quote_functor`. */
+  def isQuoteFunctor(functor: TermSymbol): Boolean =
+    !functor.isTypeFace && quotedFields_.contains(Decl.of(functor))
+
   /** The field names `functor`'s DECLARATION registers — a type face's are its
     * constructor's. Whether an application of `functor` CONSTRUCTS is a different question:
     * a face's never does. */

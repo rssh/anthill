@@ -248,10 +248,10 @@ end
 ///
 ///   * `twice` — a call through a LAMBDA-BOUND name remaps to the binder's unique symbol,
 ///     which declares nothing by construction and denotes the binding all the same.
-///   * `listed` / `optional` — a `Quoted` term written into a container of `Term`
-///     (`List[T = Term]`, `Option[T = Term]`) is as quoted as one written into a bare
-///     `Term` field: the list literal's elements and the `some` payload convert under the
-///     element type.
+///   * `listed` / `optional` — a `Quoted` term written in a QUOTE inside a container of
+///     `Term` (`List[T = Term]`, `Option[T = Term]`): a quote's content is held as written.
+///     Since WI-20261128-XFD17 a field declared `Term`, and a container of one, is no quote
+///     of its own, so the quote is written.
 #[test]
 fn a_local_binder_and_a_quoted_container_are_not_judged() {
     let errs = crate::common::try_load_kb_with(
@@ -259,12 +259,12 @@ fn a_local_binder_and_a_quoted_container_are_not_judged() {
 namespace test.b8esg.notjudged
   import anthill.prelude.{Int64, List, Option}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{Term}
+  import anthill.reflect.{Term, quoted}
   fact twice(lambda f -> lambda x -> f(f(x)))
   entity Listed(patterns: List[T = Term])
   entity Optional(pattern: Option[T = Term])
-  fact listed(Listed(patterns: [Quoted("sql", "SELECT 1")]))
-  fact optional(Optional(pattern: some(Quoted("sql", "SELECT 1"))))
+  fact listed(Listed(patterns: [quoted(term: Quoted("sql", "SELECT 1"))]))
+  fact optional(Optional(pattern: some(quoted(term: Quoted("sql", "SELECT 1")))))
 end
 "#,
     )

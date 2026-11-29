@@ -371,16 +371,20 @@ fn the_single_file_backend_is_untouched() {
 
 /// A store this build does not provide is a hard refusal naming both backends it does —
 /// never a fall back to a local file store, which would write a project's rows somewhere
-/// it did not ask for.
+/// it did not ask for. The store is one the standard library DECLARES and this build does
+/// not provide (`FileStore`): since WI-20261128-XFD17 a field declared `Term` reads as any
+/// other, so a store naming no declaration at all is refused at load, at its line, before
+/// the build is asked.
 #[test]
 fn an_unprovided_backend_is_refused_and_the_message_lists_both() {
     let tmp = tempfile::tempdir().expect("tempdir");
     let proj = setup_project(&tmp, "");
-    fs::write(
-        proj.join("anthill-todo/project.anthill"),
-        ITEM_PER_FILE_BINDING.replace("ItemPerFileStore", "GitHubBackedStore"),
-    )
-    .unwrap();
+    let unprovided = ITEM_PER_FILE_BINDING.replace(
+        "anthill.persistence.filesystem.ItemPerFileStore(\n    root: \".\",\n    status_field: \"last_status_change.status\",\n    id_field: \"id\",\n    ref_field: \"workitem\")",
+        "anthill.persistence.filesystem.FileStore(\n    root: \".\",\n    convention: anthill.persistence.filesystem.FileConvention.flat())",
+    );
+    assert_ne!(unprovided, ITEM_PER_FILE_BINDING, "the fixture's store was replaced");
+    fs::write(proj.join("anthill-todo/project.anthill"), unprovided).unwrap();
     let out = run_in(&proj, &["list"]);
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);

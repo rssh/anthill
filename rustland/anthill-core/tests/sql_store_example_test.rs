@@ -221,8 +221,10 @@ fn the_demo_store_carries_its_dialect_variant() {
 ///
 /// `Quoted(language, source)` (kernel spec §4.2) is what makes this binding writable
 /// with no SQL backend anywhere — the SQL is formal, just in another language, and
-/// opaque to the kernel. It reaches the rule head as an ordinary two-argument
-/// application, which is the whole claim: the fragment is carried, not interpreted.
+/// opaque to the kernel. The example declares it (`entity Quoted(language: String,
+/// source: String)`): since WI-20261128-XFD17 a field declared `Term` reads as any other,
+/// so a construction written there names a declaration. It reaches the rule head as that
+/// entity, which is the whole claim: the fragment is carried, not interpreted.
 #[test]
 fn the_demo_binding_carries_its_quoted_sql() {
     let mut kb = load_example();
@@ -248,7 +250,9 @@ fn the_demo_binding_carries_its_quoted_sql() {
         panic!("a Quoted fragment must ride as a term, got {:?}", sols[0].0)
     };
     let Term::Fn {
-        functor, pos_args, ..
+        functor,
+        named_args,
+        ..
     } = kb.get_term(id)
     else {
         panic!(
@@ -256,17 +260,21 @@ fn the_demo_binding_carries_its_quoted_sql() {
             kb.get_term(id)
         )
     };
-    let (functor, pos_args) = (*functor, pos_args.clone());
+    let (functor, named_args) = (*functor, named_args.clone());
     assert_eq!(
         kb.local_name_of(functor),
         "Quoted",
         "the fragment stays a `Quoted` term — nothing evaluates or unwraps it",
     );
+    let field = |name: &str| {
+        named_args
+            .iter()
+            .find(|(k, _)| kb.local_name_of(*k) == name)
+            .map(|&(_, v)| text_of(&kb, &Value::Term { id: v }))
+            .unwrap_or_else(|| panic!("`Quoted` has a `{name}` field: {named_args:?}"))
+    };
     assert_eq!(
-        (
-            text_of(&kb, &Value::Term { id: pos_args[0] }),
-            text_of(&kb, &Value::Term { id: pos_args[1] }),
-        ),
+        (field("language"), field("source")),
         (
             "sql".to_string(),
             "SELECT account, action, amount FROM audit_entries WHERE account = $1".to_string(),

@@ -612,10 +612,78 @@ fn ir_int(pf: &ParsedFile, args: &IrArgs, field: &str) -> Option<i64> {
 /// A field naming a FUNCTOR (`functor: WorkItem`) rather than holding a string.
 /// It is written as a bare name, which parses to a `Ref`/`Ident`.
 fn ir_name(pf: &ParsedFile, args: &IrArgs, field: &str) -> Option<String> {
-    match pf.terms.get(ir_arg(pf, args, field)?) {
+    ir_name_of(pf, ir_arg(pf, args, field)?)
+}
+
+/// The name a mapping field holds. A name held as data is written `quoted(term: WorkItem)`
+/// (proposal 068 §1.3; a field declared `Term` reads as any other since WI-20261128-XFD17), and
+/// a quote of a name is the name, ONE level, as the loader reads it: the quote is read through
+/// to the bare name it holds, and a quote holding anything else names nothing here (the caller
+/// says which field). This reads the file before any name is resolved, so the quote is matched
+/// by its two spellings, bare and qualified.
+fn ir_name_of(pf: &ParsedFile, id: ParseTermId) -> Option<String> {
+    let bare = |id: ParseTermId| match pf.terms.get(id) {
         Term::Ref(s) | Term::Ident(s) => Some(pf.symbols.local_name(*s).to_string()),
+        _ => None,
+    };
+    match pf.terms.get(id) {
+        Term::Ref(_) | Term::Ident(_) => bare(id),
+        Term::Fn {
+            functor, named_args, ..
+        } if matches!(pf.symbols.local_name(*functor), "quoted" | "anthill.reflect.quoted") => {
+            let (_, inner) = named_args
+                .iter()
+                .find(|(k, _)| pf.symbols.local_name(*k) == "term")?;
+            bare(*inner)
+        }
         Term::Fn { functor, .. } => Some(pf.symbols.local_name(*functor).to_string()),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod ir_name_tests {
+    use super::*;
+
+    /// The name each `fact F(functor: …)` of `src` holds, in order.
+    fn names(src: &str) -> Vec<Option<String>> {
+        let pf = parse::parse(src).expect("the fixture parses");
+        let mut out = Vec::new();
+        fn walk(pf: &ParsedFile, items: &[anthill_core::parse::ir::Item], out: &mut Vec<Option<String>>) {
+            use anthill_core::parse::ir::Item;
+            for item in items {
+                match item {
+                    Item::Namespace(ns) => walk(pf, &ns.items, out),
+                    Item::Fact(f) => {
+                        if let Term::Fn { named_args, .. } = pf.terms.get(f.term) {
+                            out.push(ir_name(pf, named_args, "functor"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        walk(&pf, &pf.items, &mut out);
+        out
+    }
+
+    /// A quote of a name is the name, written bare or qualified, and one level only: a quote
+    /// of a quote names nothing, as the loader holds it `quoted(term: WorkItem)`.
+    /// FAILS with the reader matching `quoted` alone (the second row reads the quote's own
+    /// name) or reading through every level (the third reads `WorkItem`).
+    #[test]
+    fn a_quote_of_a_name_is_the_name_one_level() {
+        assert_eq!(
+            names(
+                "namespace t\n\
+                   fact F(functor: quoted(term: WorkItem))\n\
+                   fact F(functor: anthill.reflect.quoted(term: WorkItem))\n\
+                   fact F(functor: quoted(term: quoted(term: WorkItem)))\n\
+                   fact F(functor: WorkItem)\n\
+                 end\n"
+            ),
+            [Some("WorkItem".to_string()), Some("WorkItem".to_string()), None, Some("WorkItem".to_string())],
+        );
     }
 }
 

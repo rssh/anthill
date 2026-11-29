@@ -121,7 +121,7 @@ namespace test.wi849.handwritten
   end
   fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
                      effects: nil(), requires: nil(), ensures: nil(),
-                     type_params: cons(head: 42, tail: nil()), meta: meta())
+                     type_params: cons(head: 42, tail: nil()), meta: anthill.reflect.quoted(term: meta()))
 end
 "#,
     )
@@ -180,7 +180,7 @@ namespace test.wi849.notalist
   end
   fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
                      effects: nil(), requires: nil(), ensures: nil(),
-                     type_params: 42, meta: meta())
+                     type_params: 42, meta: anthill.reflect.quoted(term: meta()))
 end
 "#,
     )
@@ -216,7 +216,7 @@ namespace test.wi849.handwritten_ok
     operation victim(n: Int64) -> Int64 = n
   end
   fact OperationInfo(name: Driver, params: nil(), return_type: Int64,
-                     effects: nil(), requires: nil(), ensures: nil(), meta: meta())
+                     effects: nil(), requires: nil(), ensures: nil(), meta: anthill.reflect.quoted(term: meta()))
 end
 "#,
     )

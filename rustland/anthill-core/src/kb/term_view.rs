@@ -1211,7 +1211,31 @@ fn pattern_named_child(
     })
 }
 
+/// The name a QUOTE OF A BARE NAME holds: `quoted(term: tagged)` is `tagged` (proposal 068
+/// §1.3, WI-20261128-XFD17). A rule body's occurrence keeps the quote for the typer, which reads
+/// its content as data; a structural reader sees the name, as the term walk stores it, so the
+/// goal and the fact build one term. `None` for any other occurrence.
+fn quoted_name_inner<'a>(occ: &'a NodeOccurrence, kb: &KnowledgeBase) -> Option<&'a Rc<NodeOccurrence>> {
+    let Some(Expr::Apply {
+        functor,
+        pos_args,
+        named_args,
+        ..
+    }) = occ.as_expr()
+    else {
+        return None;
+    };
+    if !pos_args.is_empty() || named_args.len() != 1 || !kb.is_quote_functor(*functor) {
+        return None;
+    }
+    let inner = &named_args[0].1;
+    matches!(inner.as_expr(), Some(Expr::Ref(_) | Expr::Ident(_))).then_some(inner)
+}
+
 fn occ_head(occ: &NodeOccurrence, kb: &KnowledgeBase) -> ViewHead {
+    if let Some(inner) = quoted_name_inner(occ, kb) {
+        return occ_head(inner, kb);
+    }
     // WI-342: a Value-carried Type / EffectExpression occurrence reads through
     // the same `ViewHead::Functor` as its hash-consed `Term::Fn` twin, so a
     // carrier-blind walker (resolver `match_view` today; the typer's
@@ -3253,6 +3277,9 @@ fn occ_view_pos_arg<'a>(
     kb: &'a KnowledgeBase,
     i: usize,
 ) -> Option<ViewItem<'a>> {
+    if let Some(inner) = quoted_name_inner(occ, kb) {
+        return occ_view_pos_arg(inner, kb, i);
+    }
     if let Some(v) = spliced_value(occ) {
         return v.pos_arg(kb, i);
     }
@@ -3273,6 +3300,9 @@ fn occ_view_named_arg<'a>(
     kb: &'a KnowledgeBase,
     sym: Symbol,
 ) -> Option<ViewItem<'a>> {
+    if let Some(inner) = quoted_name_inner(occ, kb) {
+        return occ_view_named_arg(inner, kb, sym);
+    }
     if let Some(v) = spliced_value(occ) {
         return v.named_arg(kb, sym);
     }
@@ -3296,6 +3326,9 @@ fn occ_view_named_arg<'a>(
 }
 
 fn occ_view_named_keys(occ: &Rc<NodeOccurrence>, kb: &KnowledgeBase) -> Vec<Symbol> {
+    if let Some(inner) = quoted_name_inner(occ, kb) {
+        return occ_view_named_keys(inner, kb);
+    }
     if let Some(v) = spliced_value(occ) {
         return v.named_keys(kb);
     }

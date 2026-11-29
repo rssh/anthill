@@ -138,15 +138,15 @@ const GENERIC: &str = r#"
 /// A fact pattern's field declared `Term` holds what is written there: the operation's name,
 /// dotted or by its one-segment name, matched against the fact holding it.
 const QUOTED: &str = r#"
-  import anthill.reflect.{Term}
+  import anthill.reflect.{Term, quoted}
   import test.dn.S.{twice}
   entity held(t: Term)
-  fact held(t: S.twice)
-  fact held(t: S.seven)
-  fact held(t: twice)
-  rule findTwice(?r) :- held(t: S.twice), ?r <=> 1
-  rule findSeven(?r) :- held(t: S.seven), ?r <=> 1
-  rule findOneSegment(?r) :- held(t: twice), ?r <=> 1
+  fact held(t: quoted(term: S.twice))
+  fact held(t: quoted(term: S.seven))
+  fact held(t: quoted(term: twice))
+  rule findTwice(?r) :- held(t: quoted(term: S.twice)), ?r <=> 1
+  rule findSeven(?r) :- held(t: quoted(term: S.seven)), ?r <=> 1
+  rule findOneSegment(?r) :- held(t: quoted(term: twice)), ?r <=> 1
 "#;
 
 /// The same inside a form.
@@ -320,9 +320,10 @@ end
     }
 }
 
-/// In a fact pattern a field declared `Term` holds the term written there, so an operation's
-/// name is that name, in both spellings, and finds the fact holding it (`check_bare_ref`'s
-/// quoted-field arm, and the hint that hands the field's `Term` to the name). Each goal on an
+/// In a fact pattern a QUOTE holds the term written there, so an operation's name is that
+/// name, in both spellings, and finds the fact holding it (`check_bare_ref`'s quoted arm, and
+/// the hint that hands the quote's `Term` to the name). A quote of a name is the name (proposal
+/// 068 §1.3, WI-20261128-XFD17); a field declared `Term` is no quote of its own since then. Each goal on an
 /// operation that takes arguments was refused at load — the dotted one with the internal-defect
 /// text, the one-segment one as denoting nothing — while the fact it searches for loaded.
 /// `findSeven` is the nullary operation's, which answered before (6Q43W). Found by

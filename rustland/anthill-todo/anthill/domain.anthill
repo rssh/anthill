@@ -276,7 +276,7 @@ end
 -- project has nothing new to write.
 namespace anthill.stage0.document
   import anthill.prelude.{List, String, Int64}
-  import anthill.reflect.{Term}
+  import anthill.reflect.{Term, quoted}
   import anthill.stage0.{WorkItem, Feedback, Tag, AcceptanceCriterion, ToolPasses}
   import anthill.stage0.{StatusChange}
 
@@ -384,22 +384,22 @@ namespace anthill.stage0.document
 
   fact DocumentFormat(level: 2, attributes: "Attributes")
 
-  fact FlatRecord(functor: WorkItem, field: "last_status_change", prefix: "status")
+  fact FlatRecord(functor: quoted(term: WorkItem), field: "last_status_change", prefix: "status")
 
   -- `id` and `created` are never rewritten, so nothing can conflict over them.
   -- The status group is the one that MUST be adjacent: two concurrent status
   -- edits should collide rather than interleave into a half-transition.
-  fact FieldGroup(functor: WorkItem, fields: ["id", "created"])
-  fact FieldGroup(functor: WorkItem, fields: ["status", "status_agent", "status_at"])
+  fact FieldGroup(functor: quoted(term: WorkItem), fields: ["id", "created"])
+  fact FieldGroup(functor: quoted(term: WorkItem), fields: ["status", "status_agent", "status_at"])
 
   -- `acceptance` is 100% `ToolPasses` — 1157 occurrences, 8 distinct values —
   -- so the whole field reads `cargo-test, scaland-sbt-test` and the rare
   -- `FactHolds` takes the backticked term spelling.
   fact ScalarForm(
-    sort: AcceptanceCriterion, constructor: ToolPasses, slot: "tool")
+    sort: quoted(term: AcceptanceCriterion), constructor: quoted(term: ToolPasses), slot: "tool")
 
-  fact Chapter(functor: WorkItem, field: "description",   named: "Description")
-  fact Chapter(functor: WorkItem, field: "status_reason", named: "Reason")
+  fact Chapter(functor: quoted(term: WorkItem), field: "description",   named: "Description")
+  fact Chapter(functor: quoted(term: WorkItem), field: "status_reason", named: "Reason")
 
   -- ENTRIES CARRY A KIND AND NOTHING IS SYNTHESIZED. `## Changes` holds only
   -- recorded feedback: real status history cannot be migrated, since 985 of 1127
@@ -408,11 +408,11 @@ namespace anthill.stage0.document
   -- short. The kind word is paid now so that status and tag entries are ADDITIVE
   -- when they begin to accumulate.
   fact ChapterGroup(
-    functor: Feedback, container: "Changes", kind: "feedback",
+    functor: quoted(term: Feedback), container: "Changes", kind: "feedback",
     key: "workitem", heading: ["at", "author"], field: "content")
 
   -- `Tag` carries no prose, so it is one comma-separated element of one
   -- attributes field rather than a chapter of its own.
   fact SatelliteList(
-    functor: Tag, named: "tags", fields: ["name"], key: "workitem")
+    functor: quoted(term: Tag), named: "tags", fields: ["name"], key: "workitem")
 end

@@ -321,40 +321,45 @@ class TypeFaceReadingTest extends munit.FunSuite:
       assertEquals(errs.count(_.contains(want)), 1, s"`$decl` is refused, once: $errs")
   }
 
-  /** Inside a field declared `anthill.reflect.Term` — or a `List` or `Option` of one — the
-    * pattern is QUOTED, as written, so `Tag(T: 1)` there is held, not refused — in a
-    * fact, and in the rule-body goal that searches for it alike. Rustland reads the field's declared type through its typer;
-    * scaland records it (`Loader.QuotedFieldPass`). The stdlib is loaded for
-    * `anthill.reflect.Term`. A field declared at any other type is no quote: the control. */
-  test("a field declared Term quotes what is written in it") {
+  /** Inside a QUOTE (`anthill.reflect.quoted(term: …)`) the pattern is held as written, so
+    * `Tag(T: 1)` there is held, not refused — in a fact, and in the rule-body goal that
+    * searches for it alike (proposal 068 §1.3). Rustland reads it through
+    * `Loader::entity_field_is_quoted`; scaland records the quote's field
+    * (`Loader.QuotedFieldPass`). The stdlib is loaded for `anthill.reflect.quoted`.
+    *
+    * WI-20261128-XFD17: a field DECLARED `Term` is no quote any more, and reads as any other —
+    * the first control. Backed out (`QuotedFieldPass` recording every `Term` field again), the
+    * control's `Term` field quotes and its refusal is lost: 2 errors where 3 are pinned. */
+  test("a quote holds what is written in it, and a field declared Term does not") {
     val kb = StdlibFixture.kbWith(LoadFixture.parsed(
       """namespace zzquoted
         |  import anthill.prelude.Int64
-        |  import anthill.reflect.Term
+        |  import anthill.reflect.{Term, quoted}
         |  sort Tag
         |    sort T = ?
         |  end
         |  entity holdsQ(pattern: Term)
-        |  entity holdsQs(patterns: List[T = Term], maybe: Option[T = Term])
-        |  fact holdsQ(pattern: Tag(T: 1))
-        |  fact holdsQ(Tag(T: 2))
-        |  fact holdsQs(patterns: [Tag(T: 3)], maybe: some(Tag(T: 4)))
-        |  rule found(1) :- holdsQ(pattern: Tag(T: 1))
+        |  fact holdsQ(pattern: quoted(term: Tag(T: 1)))
+        |  rule found(1) :- holdsQ(pattern: quoted(term: Tag(T: 1)))
         |end
         |""".stripMargin,
       "quoted.anthill",
     ))
     assertEquals(answers(kb, "zzquoted.found"), 1, "the goal's quoted pattern finds the fact's")
-    // THE CONTROL, over the stdlib too, so `anthill.reflect.Term` is declared and the
-    // field's type is what decides: an `Int64` field, and a `List` of one, quote nothing.
+    // THE CONTROLS, over the stdlib too, so `anthill.reflect.Term` is declared: a field
+    // declared `Term` written without a quote, an `Int64` field, and a `List` of one hold no
+    // quote, so `Tag(…)` is refused in each.
     val control = LoadFixture.parsed(
       """namespace zzunquoted
         |  import anthill.prelude.Int64
+        |  import anthill.reflect.Term
         |  sort Tag
         |    sort T = ?
         |  end
+        |  entity holdsT(pattern: Term)
         |  entity holdsI(pattern: Int64, patterns: List[T = Int64])
-        |  fact holdsI(pattern: Tag(T: 1), patterns: [Tag(T: 2)])
+        |  fact holdsT(pattern: Tag(T: 1))
+        |  fact holdsI(pattern: Tag(T: 2), patterns: [Tag(T: 3)])
         |end
         |""".stripMargin,
       "unquoted.anthill",
@@ -362,6 +367,6 @@ class TypeFaceReadingTest extends munit.FunSuite:
     val kb2 = KnowledgeBase()
     Prelude.register(kb2)
     val errs = Loader.loadProgram(kb2, StdlibFixture.parsed, IndexedSeq(control)).map(_.toString)
-    assertEquals(errs.count(_.contains("`Tag(…)` is an application")), 2,
-      s"an Int64 field quotes nothing, nor a list of them: $errs")
+    assertEquals(errs.count(_.contains("`Tag(…)` is an application")), 3,
+      s"a Term field, an Int64 field and a list of them quote nothing: $errs")
   }
