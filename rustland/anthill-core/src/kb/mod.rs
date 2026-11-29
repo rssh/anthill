@@ -12565,6 +12565,71 @@ impl KnowledgeBase {
             .and_then(|(value, _, _)| q(value))
     }
 
+    /// GOAL spelling → VALUE spelling for an application in a rule body's or a query's
+    /// COMPUTED slot (WI-20261127-ZMT3F, §6.6): an argument of an operation's application, a
+    /// comparison's operand among them. ARITY-CHECKED, as [`Self::goal_position_boolean`] is
+    /// and for its reason: the walks that ask hold the application, and a kernel name at
+    /// another arity is not the connective. `None` when `sym` at `arity` is not one.
+    pub(crate) fn computed_slot_boolean(&self, sym: Symbol, arity: usize) -> Option<Symbol> {
+        let q = |name: &str| self.symbols.by_qualified_name.get(name).copied();
+        Self::POSITION_DIRECTED_BOOLEANS
+            .iter()
+            .find(|(_, goal, at)| *at == arity && q(goal) == Some(sym))
+            .and_then(|(value, _, _)| q(value))
+    }
+
+    /// Are the arguments of `functor`'s application at `pos_arity` COMPUTED (§6.6,
+    /// WI-20261127-ZMT3F)? `at_goal` is whether the application is a goal, and `in_computed`
+    /// whether it stands in a computed slot.
+    ///
+    /// At a GOAL only a COMPARISON's are ([`Self::is_comparison_functor`]): any other
+    /// operation there may be a relation its clauses define — a body-less operation written
+    /// by its facts, `Set.contains`'s way — which is known only once every clause is loaded,
+    /// and a relation's argument is data whose spelling is its identity. MEASURED with every
+    /// operation's goal arguments computed: `operation known(g: Term) -> Bool` beside `fact
+    /// known(not(true))` answered NOTHING to `:- known(not(true))`, where it answers true.
+    /// Below a goal an operation's application is the call, so in a computed slot its
+    /// arguments are computed too, unless a slot is a goal the application proves (a
+    /// connective's). Outside one — inside a predicate's argument — it is data, as written.
+    pub(crate) fn computes_its_arguments(
+        &self,
+        functor: Symbol,
+        pos_arity: usize,
+        at_goal: bool,
+        in_computed: bool,
+    ) -> bool {
+        if at_goal {
+            return self.is_comparison_functor(functor);
+        }
+        in_computed
+            && self.has_kind(functor, SymbolKind::Operation)
+            && !self.has_kind(functor, SymbolKind::Entity)
+            && self.goal_slot_readings(functor, pos_arity).is_empty()
+    }
+
+    /// Is `functor` one of the comparisons the infix operators lower to — `=`, `!=`, `<=>`,
+    /// `===`, `!==`, `<`, `<=`, `>`, `>=` — whose operands a rule body evaluates (proposal 068
+    /// §1.1)? By their addresses, so a user's own `eq` is not one.
+    pub(crate) fn is_comparison_functor(&self, functor: Symbol) -> bool {
+        use crate::parse::pratt::{
+            EQ_FUNCTOR, GTE_FUNCTOR, GT_FUNCTOR, LTE_FUNCTOR, LT_FUNCTOR, NEQ_FUNCTOR,
+            STRUCT_EQ_FUNCTOR, STRUCT_NEQ_FUNCTOR, UNIFY_FUNCTOR,
+        };
+        [
+            EQ_FUNCTOR,
+            NEQ_FUNCTOR,
+            UNIFY_FUNCTOR,
+            STRUCT_EQ_FUNCTOR,
+            STRUCT_NEQ_FUNCTOR,
+            LT_FUNCTOR,
+            LTE_FUNCTOR,
+            GT_FUNCTOR,
+            GTE_FUNCTOR,
+        ]
+        .iter()
+        .any(|address| self.try_resolve_symbol(address.trim_start_matches("..")) == Some(functor))
+    }
+
     /// THE NAME LADDER AT `<global>` — what a HOST-supplied name (an extent owner's
     /// functor, a [`FactRef`](crate::kb::extent::FactRef)'s owner) denotes. The same
     /// question every other position asks, so the same function

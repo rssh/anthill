@@ -27268,6 +27268,7 @@ fn convert_query_term_unrouted(
         var_map,
         None,
         ConstFold::Goal,
+        false,
         &mut errors,
     );
     if !errors.is_empty() {
@@ -28281,6 +28282,9 @@ fn convert_query_term_expecting(
     // a goal, its arguments data slots, where a const is its value — so a pattern and the
     // fact it searches for fold alike.
     fold: ConstFold,
+    // WI-20261127-ZMT3F — the node is COMPUTED (`Loader::in_computed_slot`, §6.6): an argument
+    // of an operation's application, or a field of a construction standing in one.
+    computed: bool,
     // What lowering a compound expression refused ([`query_compound_expression`]).
     errors: &mut Vec<LoadError>,
 ) -> Rc<NodeOccurrence> {
@@ -28289,7 +28293,8 @@ fn convert_query_term_expecting(
             return conjunction;
         }
     }
-    let occ = convert_query_node(kb, parsed, parse_id, scope, var_map, expected, fold, errors);
+    let occ =
+        convert_query_node(kb, parsed, parse_id, scope, var_map, expected, fold, computed, errors);
     if fold != ConstFold::Goal {
         return occ;
     }
@@ -28373,7 +28378,9 @@ fn query_goal_list(
     let components: Vec<ParseTermId> = named_args.iter().map(|&(_, id)| id).collect();
     let mut goals: Vec<Rc<NodeOccurrence>> = components
         .into_iter()
-        .map(|id| convert_query_term_expecting(kb, parsed, id, scope, var_map, None, ConstFold::Goal, errors))
+        .map(|id| {
+            convert_query_term_expecting(kb, parsed, id, scope, var_map, None, ConstFold::Goal, false, errors)
+        })
         .collect();
     let Some(last) = goals.pop() else {
         return Some(expr_node(Expr::Const(Literal::Bool(true))));
@@ -28451,6 +28458,7 @@ fn convert_query_node(
     var_map: &mut HashMap<u32, VarId>,
     expected: Option<Value>,
     fold: ConstFold,
+    computed: bool,
     errors: &mut Vec<LoadError>,
 ) -> Rc<NodeOccurrence> {
     let parse_terms = &parsed.terms;
@@ -28501,7 +28509,7 @@ fn convert_query_node(
             // type declares are added around the pattern by `convert_query_term_unrouted`.
             if is_typed_variable_mark(parsed, parse_id) {
                 return convert_query_term_expecting(
-                    kb, parsed, pos_args[0], scope, var_map, expected, fold, errors,
+                    kb, parsed, pos_args[0], scope, var_map, expected, fold, computed, errors,
                 );
             }
             // WI-888 / WI-909: a QUERY pattern is the FOURTH functor producer, and it
@@ -28553,6 +28561,14 @@ fn convert_query_node(
             }
             let functor_name = parse_symbols.local_name(functor);
             let kb_functor = resolve_query_name(kb, functor_name, scope);
+            // WI-20261127-ZMT3F — a goal connective in a computed slot is the `Bool` value op,
+            // as the clause walk reads it (`Loader::computed_slot_boolean`). `Data` only: a
+            // quoted `Term` slot converts `Off`, and its content is the code it holds.
+            let kb_functor = if computed && fold == ConstFold::Data {
+                kb.computed_slot_boolean(kb_functor, pos_args.len()).unwrap_or(kb_functor)
+            } else {
+                kb_functor
+            };
             // A bracket on a relation's goal (`keep[A = Int64](?x, ?t)`) is no argument: it rides
             // on the goal as a rule-body goal's does, lowered by the clause walk's reader below,
             // and the query's routing reads it (proposal 073 §6.2).
@@ -28595,6 +28611,7 @@ fn convert_query_node(
                             var_map,
                             elem_expected.clone(),
                             child,
+                            computed,
                             errors,
                         );
                         query_data_slot_name(kb, occ, child)
@@ -28660,6 +28677,21 @@ fn convert_query_node(
             // a namespace wrote.
             let member_chain = parse_terms.is_minted(parse_id)
                 && parse_symbols.local_name(functor) == dt::FIELD_ACCESS;
+            // WI-20261127-ZMT3F — what the clause walk's `in_computed_slot` is for this node's
+            // children: a comparison's operands and a computed call's arguments are computed
+            // ([`KnowledgeBase::computes_its_arguments`]), a construction's fields take the slot
+            // it stands in, and anything else holds data or goals.
+            let child_computed = if written_entity_functor || kb.is_entity_constructor(kb_functor) {
+                computed
+            } else {
+                !member_chain
+                    && kb.computes_its_arguments(
+                        kb_functor,
+                        pos_args.len(),
+                        matches!(fold, ConstFold::Goal | ConstFold::GoalTuple),
+                        computed,
+                    )
+            };
             let mut new_pos: Vec<Rc<NodeOccurrence>> = pos_args
                 .iter()
                 .enumerate()
@@ -28684,6 +28716,7 @@ fn convert_query_node(
                         var_map,
                         exp,
                         child,
+                        child_computed,
                         errors,
                     );
                     if bracket {
@@ -28708,6 +28741,7 @@ fn convert_query_node(
                         var_map,
                         exp,
                         child,
+                        child_computed,
                         errors,
                     );
                     (kb_sym, if bracket { occ } else { query_data_slot_name(kb, occ, child) })
@@ -31350,6 +31384,25 @@ struct Loader<'a> {
     // body is (068 §3), so a type written in its arguments is built as the operation-body
     // walk builds it ([`Self::written_type_in_call_argument`]).
     in_call_argument: bool,
+    // WI-20261127-ZMT3F — the node the rule-body walk builds is COMPUTED (§6.6): an operand
+    // of a comparison (`=`, `!=`, `<=>`, `===`, `<` …), an equation's replacement, and —
+    // inside either — an argument of an operation's call and a field of a construction
+    // ([`KnowledgeBase::computes_its_arguments`], which says why another operation's GOAL
+    // keeps its arguments as data). A method call takes the slot it stands in, as a call
+    // does: `dot_apply_expr` leaves the flag as it finds it. There a goal connective (`not` / `!`,
+    // `or` / `|`, `and` / `&`) is the `Bool` value op it is in an operation body
+    // ([`Self::computed_slot_boolean`]), since what stands there is evaluated and the
+    // connective has no value. A predicate's argument is data and clears it: a term's
+    // spelling is its identity there, so `holds(not(true))` keeps matching `fact
+    // holds(not(true))` (WI-20260825-P9Y67). So does a quoted `Term` field
+    // (`in_quoted_term`), whose content is the code it holds.
+    //
+    // BEFORE, MEASURED: `rule a1 :- not(true) = false` answered one conditional row with
+    // residual `eq(not(true), false)`, `?r <=> not(true)` left `?r` unbound, and
+    // `or(not(?p), not(?r)) = true` stayed a residual at every assignment — the reified goal
+    // carried as an UNREDUCED call, silent, while `(true | false) = true` was refused.
+    // Kept for the descendants a node does not decide for, as `in_call_argument` is.
+    in_computed_slot: bool,
     // WI-605: set by the bare-arrow diagnostic arm when it substitutes a
     // `Term::Bottom` recovery leaf into the body being converted. Cleared at
     // `convert_expr_term` entry; read by `load_operation` / `load_const` to
@@ -31931,6 +31984,7 @@ impl<'a> Loader<'a> {
             in_non_value_role: false,
             in_member_name: false,
             in_call_argument: false,
+            in_computed_slot: false,
             expr_body_bottom_recovery: false,
             defined_sorts: Vec::new(),
             fact_rule_ids: Vec::new(),
@@ -32579,6 +32633,18 @@ impl<'a> Loader<'a> {
     fn route_body_goal_boolean(&mut self, sym: Symbol, arity: usize, span: Span) -> Symbol {
         let _ = span;
         self.kb.goal_position_boolean(sym, arity).unwrap_or(sym)
+    }
+
+    /// WI-20261127-ZMT3F — the THIRD position of §6.6's routing: a rule body's COMPUTED slot
+    /// ([`Self::in_computed_slot`]) reads a goal connective as the `Bool` value op, as an
+    /// operation body does ([`Self::redirect_op_body_boolean`]). Not inside a quoted `Term`
+    /// field, whose content is the code it holds. A user's own `not` / `or` / `and` is a
+    /// different symbol and is untouched.
+    fn computed_slot_boolean(&self, sym: Symbol, arity: usize) -> Symbol {
+        if self.in_quoted_term {
+            return sym;
+        }
+        self.kb.computed_slot_boolean(sym, arity).unwrap_or(sym)
     }
 
     /// WI-582 / WI-20260908-PW9A0 — what a name means when it is a type variable the
@@ -40224,6 +40290,7 @@ impl<'a> Loader<'a> {
         let saved_type_binding = self.in_type_binding;
         let saved_slot = self.binding_slot;
         let saved_call_argument = self.in_call_argument;
+        let saved_computed = self.in_computed_slot;
         let saved_body_occurrence = std::mem::replace(&mut self.in_body_occurrence, true);
         self.term_depth = saved + 1;
         let occ = match self.written_type_in_call_argument(parse_id) {
@@ -40236,6 +40303,7 @@ impl<'a> Loader<'a> {
         self.in_type_binding = saved_type_binding;
         self.binding_slot = saved_slot;
         self.in_call_argument = saved_call_argument;
+        self.in_computed_slot = saved_computed;
         occ
     }
 
@@ -40562,7 +40630,11 @@ impl<'a> Loader<'a> {
         let saved_descs = self.descs_emitted_by_convert;
         self.descs_emitted_by_convert = true;
         let saved_rhs = std::mem::replace(&mut self.lowering_equation_rhs, true);
+        // The replacement is computed: it is what a fire splices where the subject's value
+        // is read (WI-20261127-ZMT3F).
+        let saved_computed = std::mem::replace(&mut self.in_computed_slot, true);
         let occ = self.lowered_child_occurrence(rhs_pid, kb_rhs);
+        self.in_computed_slot = saved_computed;
         self.lowering_equation_rhs = saved_rhs;
         self.descs_emitted_by_convert = saved_descs;
         Some(occ)
@@ -41968,6 +42040,11 @@ impl<'a> Loader<'a> {
                         pos_args.len(),
                         self.parsed.terms.span(parse_id),
                     )
+                } else if !at_goal && self.in_computed_slot {
+                    // WI-20261127-ZMT3F — and the other way in a COMPUTED slot, which is not
+                    // the data slot the P9Y67 note above is about: what stands there is
+                    // evaluated, and a goal connective has no value to give.
+                    self.computed_slot_boolean(new_functor, pos_args.len())
                 } else {
                     new_functor
                 };
@@ -42122,6 +42199,19 @@ impl<'a> Loader<'a> {
                     {
                         self.in_call_argument = true;
                     }
+                    // WI-20261127-ZMT3F — a comparison's operands are computed, and so are the
+                    // arguments of a call standing in a computed slot
+                    // ([`KnowledgeBase::computes_its_arguments`]); every other application this
+                    // arm builds — a predicate, a connective, an operation's goal, a name that
+                    // resolved to nothing — holds data or goals. A constructor's fields are
+                    // built by the arms above, which leave the flag as its slot has it.
+                    self.in_computed_slot = !name_chain
+                        && self.kb.computes_its_arguments(
+                            new_functor,
+                            pos_args.len(),
+                            at_goal,
+                            self.in_computed_slot,
+                        );
                     let slots = if at_goal && !is_wrapper {
                         self.kb.goal_arg_slots(new_functor, pos_args.len())
                     } else {
