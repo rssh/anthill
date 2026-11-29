@@ -1,0 +1,11 @@
+namespace sym
+  import anthill.reflect.{Term, Symbol}
+  entity WorkItem(id: String, title: String)
+  entity ByTerm(functor: Term)
+  entity BySymbol(functor: Symbol)
+  entity ByAny(functor: WorkItem)
+  fact ByTerm(functor: WorkItem)
+  fact BySymbol(functor: WorkItem)
+  rule t(?f) :- ByTerm(functor: ?f)
+  rule s(?f) :- BySymbol(functor: ?f)
+end

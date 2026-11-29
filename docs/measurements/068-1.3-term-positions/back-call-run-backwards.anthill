@@ -1,0 +1,5 @@
+namespace back
+  import anthill.prelude.{Int64}
+  fact q(n: 2)
+  rule backwards(?x) :- q(n: Int64.add(?x, 1))
+end

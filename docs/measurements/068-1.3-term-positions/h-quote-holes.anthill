@@ -1,0 +1,25 @@
+namespace h
+  import anthill.prelude.{Int64, Error, Stream}
+  import anthill.prelude.Stream.{splitFirst}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.KB.{kb, execute}
+  import anthill.reflect.{ResolveStreamFailure, Term, quoted, term_to_string, make_fn, as_term}
+  import anthill.reflect.LogicalQuery.{pattern_query}
+  entity Witness(goal: Term)
+  fact p(n: 1)
+  operation found(goal: Term) -> Int64 effects Error[ResolveStreamFailure] =
+    match splitFirst(execute(kb(), pattern_query(term: goal)))
+      case none() -> 0
+      case some(_) -> 1
+
+  rule head_holes(?x, ?y, Witness(goal: Int64.add(?x, ?y))) :- true
+  rule head_built(?s) :- head_holes(1, 2, Witness(goal: ?g)), ?s <=> term_to_string(?g)
+
+  rule body_quote(?x, ?t) :- ?t <=> quoted(term: Int64.add(?x, 1))
+  rule body_quote_val(?s) :- body_quote(5, ?t), ?s <=> term_to_string(?t)
+
+  rule mf(?s) :- ?t <=> make_fn("anthill.prelude.Int64.add", [as_term(5), as_term(1)]), ?s <=> term_to_string(?t)
+
+  rule goal_hole(?n, ?r) :- ?q <=> quoted(term: p(n: ?n)), ?r <=> found(?q)
+  rule goal_hole_lt(?x, ?r) :- ?q <=> quoted(term: Int64.lt(?x, 2)), ?r <=> found(?q)
+end

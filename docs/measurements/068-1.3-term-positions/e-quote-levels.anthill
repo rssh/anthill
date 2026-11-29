@@ -1,0 +1,17 @@
+namespace e
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  entity Item(code: Term)
+  entity Tag(n: Int64, code: Term)
+  fact Tag(n: 1, code: Int64.add(1, 2))
+  fact Tag(n: 2, code: quoted(term: Int64.add(1, 2)))
+  fact Tag(n: 3, code: quoted(term: quoted(term: Int64.add(1, 2))))
+  fact Tag(n: 4, code: Int64.add(Int64.mul(2, 3), 1))
+  fact Tag(n: 5, code: quoted(term: Int64.add(Int64.mul(2, 3), 1)))
+  rule stored(?n, ?c) :- Tag(n: ?n, code: ?c)
+  rule printed(?n, ?s) :- Tag(n: ?n, code: ?c), ?s <=> term_to_string(?c)
+  rule same12(?n) :- Tag(n: 1, code: ?a), Tag(n: ?n, code: ?b), ?a === ?b
+  rule body_explicit(?n) :- Tag(n: ?n, code: quoted(term: Int64.add(1, 2)))
+  rule body_bind(?w) :- ?w <=> Item(code: quoted(term: Int64.add(1, 2)))
+  rule body_bind2(?w) :- ?w <=> Item(code: quoted(term: quoted(term: Int64.add(1, 2))))
+end

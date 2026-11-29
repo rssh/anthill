@@ -1,0 +1,16 @@
+namespace n
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  const K: Int64 = 5
+  entity WorkItem(id: String, title: String)
+  entity Item(n: Int64, code: Term)
+  fact Item(n: 1, code: quoted(term: WorkItem))
+  fact Item(n: 2, code: quoted(term: K))
+  rule stored(?n, ?c) :- Item(n: ?n, code: ?c)
+  rule body_name(?w) :- ?w <=> Item(n: 3, code: quoted(term: WorkItem))
+  rule body_const(?w) :- ?w <=> Item(n: 4, code: quoted(term: K))
+  operation op_const() -> Item = Item(n: 5, code: quoted(term: K))
+  rule r_op_const(?w) :- ?w <=> op_const()
+  rule goal_name(1) :- Item(n: 1, code: quoted(term: WorkItem))
+  rule goal_const(1) :- Item(n: 2, code: quoted(term: K))
+end

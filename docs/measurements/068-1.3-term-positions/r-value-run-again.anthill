@@ -1,0 +1,14 @@
+namespace r
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted}
+  operation id(n: Int64) -> Int64 = n
+  entity IntWrapper(x: Int64)
+  entity TW(x: Term)
+  fact IntWrapper(x: id(7))
+  fact TW(x: quoted(term: id(7)))
+  rule stored(?v) :- IntWrapper(x: ?v)
+  rule bound(?y) :- IntWrapper(x: ?v), ?y <=> ?v
+  rule wrapped(?y) :- IntWrapper(x: ?v), ?y <=> IntWrapper(x: ?v)
+  rule cmp(1) :- IntWrapper(x: ?v), ?v = 7
+  rule q_bound(?y) :- TW(x: ?v), ?y <=> ?v
+end

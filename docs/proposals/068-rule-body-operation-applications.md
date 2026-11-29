@@ -1,10 +1,36 @@
 # 068: An operation application in a rule body is a computation — typed as in an operation body, evaluated by value
 
-## Status: Draft (2026-09-26). Decided in discussion while reviewing WI-20260827-XBHX3; the term "functional fragment", the flex/rigid/concrete reading of the dictionary, and the SUSPENDED/UNREDUCED split (§2) are the user's. Decided in review: a value is what evaluation produces (§1); `===` reduces its operands (§5); an application that can never reduce is UNREDUCED, not suspended, and is never retried (§2); an operation call in a fact head is a pattern (§5); a comparison takes the state of its operands — SUSPENDED gives SUSPENDED, UNREDUCED gives UNREDUCED, and UNREDUCED wins (§2.2); the rule depends on no library sort's interpretation (§2.3). Decided in the second review round (WI-20260926-ACG10, 2026-09-26): (1) an operation call in a rule body is a computation at any depth, goal arguments included (§1); (2) ONE evaluation strategy serves `<=>`, `=` and goal arguments — evaluate each side until a variable, a SUSPENDED call or an UNREDUCED call, then work structurally (§1.1); (3) nothing stored in a binding is an unevaluated call — a suspended call met by a bind becomes a fresh variable and a pending equation (§1.2), which REPLACES the first round's "`<=>` binds the application itself, which keeps its mark"; (4) a call is DATA only inside a quote, whose contents are typed and not evaluated, and which produces a plain `Term` (§1.3); (5) heads stay patterns — an implicit quote (§5); (6) the way back from a `Term` to a typed value is a splice that evaluates, and a typed quote is deferred (§1.3). `@[simp]` does not fire inside the §1.1 evaluation (§5). §1.1–1.2 are implemented by WI-20260926-K4JGC (2026-09-30; `docs/design/068-implementation.md` §5.1), and §2.2's run-time scheduling — blockers, parking, the WI-938 hook waiting — by WI-20260926-CYNPE (2026-09-30; design §4.1); the rest is not. Decided with the user 2026-10-21 (WI-20261013-GGXCX, design §6.2): data is typed (§1's amendment), and fragments are typed with equations on (§3's reversal). The implementation design is [`docs/design/068-implementation.md`](../design/068-implementation.md) (reviewed 2026-09-29, decisions D1–D7).
+## Status: Draft (2026-09-26). Decided in discussion while reviewing WI-20260827-XBHX3; the term "functional fragment", the flex/rigid/concrete reading of the dictionary, and the BLOCKED/UNREDUCED split (§2) are the user's. Decided in review: a value is what evaluation produces (§1); `===` reduces its operands (§5); an application that can never reduce is UNREDUCED, not blocked, and is never retried (§2); an operation call in a fact head is a pattern (§5); a comparison takes the state of its operands — BLOCKED gives BLOCKED, UNREDUCED gives UNREDUCED, and UNREDUCED wins (§2.2); the rule depends on no library sort's interpretation (§2.3). Decided in the second review round (WI-20260926-ACG10, 2026-09-26): (1) an operation call in a rule body is a computation at any depth, goal arguments included (§1); (2) ONE evaluation strategy serves `<=>`, `=` and goal arguments — evaluate each side until a variable, a BLOCKED call or an UNREDUCED call, then work structurally (§1.1); (3) nothing stored in a binding is an unevaluated call — a blocked call met by a bind becomes a fresh variable and a pending equation (§1.2), which REPLACES the first round's "`<=>` binds the application itself, which keeps its mark"; (4) a call is DATA only inside a quote, whose contents are typed and not evaluated, and which produces a plain `Term` (§1.3); (5) heads stay patterns (§5); (6) the way back from a `Term` to a typed value is a splice that evaluates, and a typed quote is deferred (§1.3). `@[simp]` does not fire inside the §1.1 evaluation (§5). §1.1–1.2 are implemented by WI-20260926-K4JGC (2026-09-30; `docs/design/068-implementation.md` §5.1), and §2.2's run-time scheduling — blockers, parking, the WI-938 hook waiting — by WI-20260926-CYNPE (2026-09-30; design §4.1); the rest is not. Decided with the user 2026-10-21 (WI-20261013-GGXCX, design §6.2): data is typed (§1), and fragments are typed with equations on (§3). Decided with the user 2026-11-29 (WI-20261128-XFD17): a head is data, a goal computes, and a quote holds a call (§1.3). The implementation design is [`docs/design/068-implementation.md`](../design/068-implementation.md) (reviewed 2026-09-29, decisions D1–D7).
 
 ## Relates to: kernel-language §5.3 ("A rule body evaluates both a goal and a value slot"), §8.3 (`=` "reduces both operands"; `<=>`, whose "only evaluation is head-normalizing a node" §1.1 replaces), §5.4 (bare names); WI-189 (the `↑` / `↓` staging brackets) and WI-190 (quasi-quote patterns), both open, which §1.3 relies on; [049](049-equality-and-unification.md) (`<=>`), [051](051-structural-vs-semantic-equality.md) (semantic `=`), [058](058-modular-instances.md) (dictionaries), [060](060-clause-level-requirements-and-typed-heads.md) (clause-level requirements); `docs/design/abstract-interpreter-and-rules.md` §3.3 (the WI-580 unfold).
 
-## Tracked by: the `proposal-068` tag, in this order (2026-09-26). WI-20260926-ACG10 — the review, `docs/design/068-implementation.md` and §8 step 1's census; WI-20260926-CYNPE — resolver scheduling, blockers and parking (§2.2); WI-20260926-K4JGC — the evaluation strategy (§1.1–1.2), independent of CYNPE; WI-20260926-7D48J — one rule-clause typing for 060's inference and §3's fragments, after WI-20260925-P7VP4; WI-20260926-DSEXA — dictionary blockers, the per-consumer reductions retired, the unfold threading dictionaries (§8 steps 3–4), after K4JGC and 7D48J. WI-20260924-35E14 waits on CYNPE, WI-20260827-XBHX3 on DSEXA; WI-20260923-KCNA0, WI-20260908-FJG8B and WI-20260909-M8QWJ get their loud side (§2). The library route for `Set` is WI-20260926-QCJ0B; no library sort is a dependency of the rule (§2.3). Added 2026-10-11: WI-20261011-2S5FP — a compound expression in a value slot (an `if`, a `let`, a `match`), which §1.1's strategy as implemented does not evaluate; §1 names `lambda` / `let` / `match` as fragment roots and not `if`, to decide there. Added 2026-10-15: WI-20261015-ZPETZ — the bridge's host entry and the in-body dispatch as one dispatch, so a route taught to one is a route of both (found delivering a rule-body `Error.reify`). Also from that review: WI-20261015-8Z5TK — a function value reaching a clause through its head drops the match silently; WI-20261015-8JYER — a lambda in a constraint guard keeps the parser's pattern marker; WI-20261015-16DPK — the bridge runs with no step cap; WI-20261015-C9802 — `?f <=> lambda () -> body` parses as a function type. Added 2026-11-02: WI-20261102-ED298 — a term bound to a variable is read as a call wherever the binding is read, so a reflected term whose functor names an operation (`make_fn("anthill.prelude.Int64.add", …)`) answers nothing once it passes through a variable (§1.2–1.3).
+## Tracked by: the `proposal-068` tag, in this order (2026-09-26). WI-20260926-ACG10 — the review, `docs/design/068-implementation.md` and §8 step 1's census; WI-20260926-CYNPE — resolver scheduling, blockers and parking (§2.2); WI-20260926-K4JGC — the evaluation strategy (§1.1–1.2), independent of CYNPE; WI-20260926-7D48J — one rule-clause typing for 060's inference and §3's fragments, after WI-20260925-P7VP4; WI-20260926-DSEXA — dictionary blockers, the per-consumer reductions retired, the unfold threading dictionaries (§8 steps 3–4), after K4JGC and 7D48J. WI-20260924-35E14 waits on CYNPE, WI-20260827-XBHX3 on DSEXA; WI-20260923-KCNA0, WI-20260908-FJG8B and WI-20260909-M8QWJ get their loud side (§2). The library route for `Set` is WI-20260926-QCJ0B; no library sort is a dependency of the rule (§2.3). Added 2026-10-11: WI-20261011-2S5FP — a compound expression in a value slot (an `if`, a `let`, a `match`), which §1.1's strategy did not evaluate (delivered; decided 2026-10-26: an `if` is a fragment root, §1). Added 2026-10-15: WI-20261015-ZPETZ — the bridge's host entry and the in-body dispatch as one dispatch, so a route taught to one is a route of both (found delivering a rule-body `Error.reify`). Also from that review: WI-20261015-8Z5TK — a function value reaching a clause through its head drops the match silently; WI-20261015-8JYER — a lambda in a constraint guard keeps the parser's pattern marker; WI-20261015-16DPK — the bridge runs with no step cap; WI-20261015-C9802 — `?f <=> lambda () -> body` parses as a function type. Added 2026-11-02: WI-20261102-ED298 — a term bound to a variable is read as a call wherever the binding is read, so a reflected term whose functor names an operation (`make_fn("anthill.prelude.Int64.add", …)`) answers nothing once it passes through a variable (§1.2–1.3). Added 2026-11-29: WI-20261128-XFD17 — a call in a `Term` field is three terms by where it is written; decided 2026-11-29 (§1.3); the analysis is in `docs/design/term-positions-and-quotes.md`. WI-20261129-V7KRE: nothing inside a quote is computed in an operation body, and a quote is a `Term` to the typer. WI-20261129-37RSR: a term is never called implicitly — `eval[T]`, `call`, and no value run where it is read (§1.3).
+
+## Terms used here
+
+- **Head**: what a rule or a fact defines, to the left of `:-`, or the whole fact. A head is data
+  (§1.3).
+- **Goal**: what a rule body or a query has to prove, to the right of `:-`. A goal's ARGUMENTS
+  are the terms inside it: in `p(n: add(?x, 1))`, `add(?x, 1)`.
+- **Expression**: a value to compute. That is an operation's argument, an operand of `<=>`, `=`,
+  `===` or another comparison, an equation's replacement, or an operation body.
+- **Data**: a term whose value is itself. That is a literal, a construction (an entity applied), a
+  predicate applied, a connective (`not`, `and`, `or`) or a quote. In an expression, `not` /
+  `and` / `or` are the `Bool` operations (kernel-language §6.6).
+- **Call**: an application of an operation. Its value is what evaluation produces (§1).
+- **Functional fragment**: a maximal subtree of a rule body rooted at a call, at a binder form
+  (`lambda` / `let` / `match`) or at an `if`. It is the unit that is typed and evaluated (§1, §3).
+- **BLOCKED**: a call blocked BY A VARIABLE. It cannot be evaluated yet, because its evaluation
+  reads a variable that is still unbound, its BLOCKER, and it is evaluated once a blocker is bound
+  (§2). The GOAL that holds it is DELAYED: it waits behind its siblings (§2.2). Until 2026-11-29
+  this state was called SUSPENDED, a word proposal 076 also uses, for a deferred search branch. The
+  code still says it that way: a call `Suspend`s on its blockers (`suspended_on_blockers`), and the
+  resolver delays a goal (`delay_goal`, `DelayMode`).
+- **UNREDUCED**: a call that can NEVER be evaluated, because no implementation is reachable for
+  it: no body, no host function, no provider (§2).
+- **Quote**: `quoted(term: …)`, which holds a call as data. Nothing inside it is evaluated (§1.3).
+- **`eval[T](t)`, `call(t)`**: the operations that run a term. `eval` computes the value of the code a
+  term holds, and `call` proves the goal it holds. A term is never called implicitly (§1.3).
 
 ## The problem
 
@@ -13,7 +39,9 @@ both operands". §5.3: "A rule body evaluates both a goal and a value slot". An 
 entity constructor are distinct declarations, so — unlike Prolog, where `1+2` is legitimately a
 term — `C.tag(red())` is a computation and `box(v: 1)` is data.
 
-The implementation does not hold to it once the call is NESTED. MEASURED on `main` at `fa32695e`,
+The rows below were MEASURED before §1 and §2 were built (WI-20260926-K4JGC and WI-20260926-CYNPE,
+2026-09-30); they are the problem the rule answers. The implementation did not hold to it once the
+call was NESTED. MEASURED on `main` at `fa32695e`,
 with `C.tag` a bodied `match` operation (`tag(red()) = 1`) and `String.contains` host-mapped.
 `(total, definite)`:
 
@@ -102,11 +130,11 @@ providing `Score` (`score`: red 1, green 2, blue 3):
 and the WI-938 hook "falls through to ordinary candidate selection instead, which is the pre-WI-938
 behaviour (no answer)"; no clause is written for `score/2`, so the goal fails — no residual, no
 warning. The typed head's generator is appended after the body (060 §2.2), so in `late` the call runs
-before `x` is bound and never runs again. Under §2 the call is SUSPENDED with blocker `x`: it rotates,
-is asked again once `x` is bound, and answers `blue`; in `unbound` it stays suspended and ends as a
+before `x` is bound and never runs again. Under §2 the call is BLOCKED with blocker `x`: it rotates,
+is asked again once `x` is bound, and answers `blue`; in `unbound` it stays blocked and ends as a
 conditional answer carrying the call. The bridge declines for three reasons — an unbound argument, no
-supplier, a supplier tie — and today all three collapse into that one fall-through; under §2 the first
-is SUSPENDED and the other two UNREDUCED.
+supplier, a supplier tie — and at that commit all three collapsed into that one fall-through; under §2 the
+first is BLOCKED and the other two UNREDUCED.
 
 **The cause is that a rule body is an untyped term.** An operation body is checked by the
 bidirectional typer (`check_operation_bodies`): every call gets an inferred type and a `CallClass`
@@ -130,60 +158,58 @@ to a different depth:
 under an entity constructor, a tuple, a collection literal, or as the argument of a goal — exactly
 as it does in an operation body.** It is evaluated strictly, arguments first, by the evaluator that
 runs operation bodies, with the same dispatch, dictionaries and effect rules. The one exception is
-a quote (§1.3).
+a quote (§1.3). A head is not a body: it is data (§1.3).
 
 **A value is what evaluation produces** — no other notion is needed. An entity application and a
 literal evaluate to themselves; an operation application is replaced by its result. An application
-that has not been evaluated is not a value: it is SUSPENDED or UNREDUCED (§2), and it is never
-compared as data.
+in a body that has not been evaluated is not a value: it is BLOCKED or UNREDUCED (§2), and it is
+never compared as data.
 
 The unit is a **functional fragment**: a maximal subtree of a rule body rooted at an operation
-application or a binder form (`lambda` / `let` / `match`). The walk that finds fragments descends
-through goal connectives, predicate atoms, entity constructors and tuples, and never types those.
-In `C.bpick(?c) = box(v: C.tag(red()))` the fragments are `C.bpick(?c)` and `C.tag(red())`;
-`box(…)` is data.
+application, at a binder form (`lambda` / `let` / `match`) or at an `if`. A compound expression is
+evaluated where it is written (kernel-language §5.9), and a lambda's value is the function. The walk
+that finds fragments descends through goal connectives, predicate atoms, entity constructors and
+tuples. In `C.bpick(?c) = box(v: C.tag(red()))` the fragments are `C.bpick(?c)` and
+`C.tag(red())`; `box(…)` is data. An in-body proof is refused in a rule body (kernel-language
+§5.10).
 
-*Amended 2026-10-26* (WI-20261011-2S5FP): an `if` is a fragment root as well — a compound
-expression is evaluated where it is written (kernel-language §5.9) — and a lambda's value is
-the function. An in-body proof is refused in a rule body (kernel-language §5.10).
-
-*Amended 2026-10-21* (WI-20261013-GGXCX; `docs/design/068-implementation.md` §6.2): data is
-typed, not evaluated. An entity construction in a rule or a fact has each argument checked
-against its field and its type given to its position, and the clause's variables are typed as
-a whole from every position that declares a type. Nothing in data is rewritten.
+**Data is typed, not evaluated** (`docs/design/068-implementation.md` §6.2). An entity construction
+in a rule or a fact has each argument checked against its field and its type given to its
+position, and the clause's variables are typed as a whole from every position that declares a
+type. Nothing in data is rewritten.
 
 ### 1.1 One evaluation strategy
 
 Every consumer that reads an operand — `<=>`, `=` / `neq`, `===`, `cmp`, `arith`, and the
 arguments of a goal before its head is matched — first evaluates it by ONE strategy:
 
-**evaluate each side until what is left is a variable, a SUSPENDED call, or an UNREDUCED call**
-(§2), replacing every call that can run by its value. The consumer then works structurally on
-what is left. For `<=>`:
+**evaluate each side until what is left is a variable, a BLOCKED call, or an UNREDUCED call**
+(§2), replacing every call WRITTEN in it that can run by its value. A variable's value is not
+evaluated again: a term is never called implicitly (§1.3). The consumer then works structurally
+on what is left. For `<=>`:
 
 1. a functor or constant mismatch ANYWHERE fails, definitely — no value of a stuck call can
    repair a mismatch at another position;
 2. a variable binds, occurs-checked;
 3. a stuck call against anything is set aside as a PENDING pair;
-4. when a bind in step 2 bound a blocker of a pending SUSPENDED call, that call is evaluated
+4. when a bind in step 2 bound a blocker of a pending BLOCKED call, that call is evaluated
    again and its pair re-enters the walk — within the same goal. So
    `pair(?c, box(v: C.tag(?c))) <=> pair(red(), ?v)` answers `?v = box(v: 1)`, definite,
    although `?c` was unbound when evaluation first reached `C.tag(?c)`;
-5. no pending pair left: success, definite. A SUSPENDED pair left: success conditional on it,
+5. no pending pair left: success, definite. A BLOCKED pair left: success conditional on it,
    carrying its blockers (§2.2). An UNREDUCED pair left: undecided, never retried.
 
 Two stuck subtrees that are IDENTICAL unify by reflexivity: a pure operation applied to the same
 arguments has the same value, whatever it is.
 
-This replaces today's `<=>`, which evaluates only the node its walk is currently at and stops at
-a bind, so what a bind stores is never visited (the problem section's `?v <=> box(v:
-C.tag(red()))` row). `<=>` still never DISPATCHES: after evaluation it is structural unification,
-the same comparison head matching makes. `=` never binds, and runs the same evaluation before its
-test. `let ?v = e` stays sugar for `?v <=> e`.
+`<=>` never DISPATCHES: after evaluation it is structural unification, the same comparison head
+matching makes. `=` never binds, and runs the same evaluation before its test. `let ?v = e` stays
+sugar for `?v <=> e`.
 
-### 1.2 Nothing stored in a binding is an unevaluated call
+### 1.2 Evaluation stores no unevaluated call in a binding
 
-Where step 2 would bind a variable to a subtree that contains a SUSPENDED call, the call is
+Where step 2 would bind a variable to a subtree that contains a BLOCKED call (defined in §2:
+one that cannot be evaluated yet, because it reads a variable that is still unbound), the call is
 replaced by a fresh variable `?t`, and the pending equation `?t ≐ call`, with the call's blockers,
 joins the frame as a delayed goal:
 
@@ -191,65 +217,138 @@ joins the frame as a delayed goal:
 ?v <=> box(v: C.tag(?c))    ⇒    ?v = box(v: ?t),  pending  ?t ≐ C.tag(?c)  (blocker ?c)
 ```
 
-So no consumer can ever meet an unevaluated call inside a bound value and compare it as data —
-the WI-938 hook's "`?r` bound to the call and reported as a definite answer" is unrepresentable,
-not guarded against. The pending equation is an ordinary delayed goal: re-asked once `?c` is
-bound, residualized — a conditional answer — if nothing binds it. This replaces the first round's
-"`<=>` binds the application itself, which keeps its SUSPENDED / UNREDUCED mark": with nothing
-stored, there is no mark for a consumer to read.
+So no consumer can meet an unevaluated call inside a value evaluation bound and compare it as
+data. The WI-938 hook's "`?r` bound to the call and reported as a definite answer" is
+unrepresentable, not guarded against. The pending equation is an ordinary delayed goal: it is
+asked again once `?c` is bound, and residualized, a conditional answer, if nothing binds it.
+
+A binding made by MATCHING A HEAD can hold a call the head was written with, since a head is data
+(§1.3): `IntWrapper(x: ?v)` over `fact IntWrapper(x: id(7))` binds `?v = id(7)`. That call is a
+value, and a value is never run where it is read: `?y <=> ?v` binds `?y = id(7)`, and
+`eval[Int64](?v)` is `7` (§1.3). What `Int64.add(?v, 1)` answers, code where a number is
+needed, is open (§7).
+
+*History of §1.*
+- 2026-09-26, the second review round (WI-20260926-ACG10): the rule, §1.1 and §1.2. §1.1 replaced
+  a `<=>` that evaluated only the node its walk was at and stopped at a bind, so what a bind
+  stored was never visited (the problem section's `?v <=> box(v: C.tag(red()))` row). §1.2
+  replaced the first round's "`<=>` binds the application itself, which keeps its BLOCKED /
+  UNREDUCED mark".
+- 2026-10-21 (WI-20261013-GGXCX): data is typed. Before, the walk that found fragments never typed
+  data.
+- 2026-10-26 (WI-20261011-2S5FP): an `if` is a fragment root, a lambda's value is the function, and
+  an in-body proof is refused.
+- 2026-11-29 (WI-20261128-XFD17): a head is data (§1.3), so a binding made by matching one can hold
+  a call the head was written with.
 
 ### 1.3 Data is what is quoted
 
-**An operation call is DATA only inside a quote.** A quote's contents go through TYPING — names
-resolved, types and dispatch decided, by the fragment typer of §3 — but are not evaluated, and the
-quote produces a plain `anthill.reflect.Term`. A call to an operation with no implementation is
-not an error inside a quote: nothing calls it, so the load error of §2.2 is for call sites
-outside quotes.
+**A head is data.** A fact's, a rule's and a constraint's head is stored and matched as written:
+typed, never evaluated (§5), and nothing in it is wrapped. A construction, a predicate's
+application and a connective are patterns, nested freely. An operation's call in a head is a
+symbolic term. It is a LAW about the operation, ground or over variables, which an implementation
+or an override is to be proven to comply with. A law over a family of types is written once, in
+its spec, as `Ring`'s `distrib` is. A goal computes such a call where it can (§2), so a goal
+written the same way does not meet a head holding a call that can be computed. An equation's head
+is read as its rewrites need it.
 
-- The bracket is WI-189's `↑e` / `quote(e)` (open). Rules over terms need logic variables inside
-  it — `↑insert(?, ?y)` — which is WI-190's quasi-quote (open).
-- A slot declared `anthill.reflect.Term` is already a quote context (kernel-language: "a field
-  declared `anthill.reflect.Term` holds a QUOTED term").
-- A HEAD is an implicit quote: a pattern, typed and never evaluated (§5).
+**A goal computes** (§1). An operation's call in a goal's argument, in a query and in an expression
+is computed before the goal is matched, and one over an unbound variable waits (§2). A
+construction in a body computes its fields, as the same construction in an operation body does. A
+construction, a predicate's application and a connective themselves stay data. A query reads as a
+rule body does.
+
+**A quote holds a call as data where it would be computed.** A call held as data is the ordinary
+entity `anthill.reflect.quoted(term: …)`, a `Term`, on whatever carrier it rides, and it holds what
+is written: `quoted(term: add(mul(2, 3), 1))`. `make_fn` builds the same shape, and a call a call
+returns is held in one.
+
+**A term is never called implicitly** (the user, 2026-11-29: "We should not implicitly call term
+(it should be operation for it)"). A value is never run where it is read: a quote, a part a pattern
+takes out of one, and a call matched from a head alike. Only an operation runs it:
+- `eval[T](t)` computes the value of the code `t` holds, once, and checks at run time that it is a
+  `T`;
+- `call(t)` and `execute` prove the goal it holds.
+
+So `term_to_string(?a)`, over `?a = mul(2, 3)` taken out of a quote, is `"mul(2, 3)"`, and
+`eval[Int64](?a)` is `6`. Only code WRITTEN in a body or an expression is computed (§1). Whether a
+value came from a quote does not matter.
+
+- Nothing inside a quote is evaluated, in a rule body and in an operation body alike. Its contents
+  go through TYPING, names resolved and types and dispatch decided by the fragment typer of §3. A
+  call to an operation with no implementation is not an error inside a quote: nothing calls it,
+  so the load error of §2.2 is for call sites outside quotes.
+- In a head and in a goal's argument a quote is a construction like any other. Code held as data
+  is therefore written quoted on both sides: `fact held(w: Witness(goal: quoted(term: id(true))))`
+  meets the goal `held(w: Witness(goal: quoted(term: id(true))))`.
+- `<=>` unifies two quotes as data, and the code readers (`term_to_string`, `term_functor_name`,
+  `term_field`) read the code inside. A quote prints as itself, and reloads as the same data in any
+  position.
+- A logic variable inside a quote is a hole: `quoted(term: add(?x, 1))` with `?x = 5` is
+  `quoted(term: add(5, 1))`. The bracket `↑e` (WI-189) and quasi-quote patterns (WI-190) are open,
+  and until they exist a quote is written `quoted(term: …)`.
+- A field or a parameter declared `anthill.reflect.Term` reads as any other. A const in it is its
+  value, and a bare entity name is its construction. A name held as data is written
+  `quoted(term: WorkItem)`.
+- A quote of a NAME, bare or dotted, is the name itself (decided with the user 2026-11-29):
+  `quoted(term: tagged)` is `tagged`, `quoted(term: Tagged.tagged)` is the constructor's name, and
+  `quoted(term: K)` is the name `K`, not its value. So a name held as data meets the name a
+  reflection fact stores (`DeclarationMeta(name: …)`). A call, and any other content, keeps the
+  wrapper.
+- That strips ONE level, the name's own, and is asked of what is WRITTEN inside the quote. A quote
+  of a quote keeps the outer one: `quoted(term: quoted(term: K))` is `quoted(term: K)`. So a pattern
+  that takes a quote apart, `held(w: Witness(goal: quoted(term: ?c)))`, reads `?c = K` from a fact
+  written with two levels. A fact written with one level holds the bare `K`, which the pattern
+  does not meet; it is read bare, `held(w: Witness(goal: ?g))`.
+- `eval` removes one level likewise, and does not recurse. `eval[Term](quoted(term: quoted(term:
+  e)))` is `quoted(term: e)`, data, and a second `eval` runs `e`.
 - `as_term(e)` is NOT a quote: it reflects the VALUE of `e`, which §1 evaluates first.
 
-**The way back is a splice that evaluates.** `↓[T] t` (WI-189) checks `t` against `T` and returns
-a value of `T`. Since no value is an unevaluated call (§1.2), splicing a quoted call RUNS it:
-`↓[Int64] ↑C.tag(red())` is `1`. A plain `Term` need not be a well-formed `T`, so the check is at
+**Running a quote.** A query whose goal is a quote unwraps it once and proves the goal it holds
+(`execute`), and so does `call(t)` in a rule body, as Prolog's `call/1` does. A variable of type
+`Term` written alone as a goal is refused at load: a term is called by an operation, so the goal
+is written `call(?g)`. A variable of another type written as a goal is unchanged. A quote inside
+the goal stays data, as the same goal written in a rule body keeps it (§6).
+
+**The way back is a splice that evaluates.** `eval[T](t)` is the splice as an operation, and
+`↓[T] t` (WI-189) is its bracket. It checks `t` against `T` and returns a value of `T`, running a
+quoted call once: `↓[Int64] ↑C.tag(red())` is `1`. A plain `Term` need not be a well-formed `T`, so the check is at
 run time; `term_as_entity[E](t: Term) -> Option[T = E]` is today's partial, entity-only form of
-it. A TYPED quote — `Term[T]`, as Scala's `Expr[T]` — is deferred: it would make `↓` total and
-checked at load, and changes nothing above.
+it. A TYPED quote — `Term[T]`, as Scala's `Expr[T]` — is deferred: it would make the splice total
+and checked at load, and changes nothing above.
 
-With the rule, every row in the problem section answers its truth column — or undecided where
-the operation has no implementation (§2) — and `?v <=> box(v: C.tag(red()))` binds `box(v: 1)`.
+With the rule, every row in the problem section answers its truth column, or is undecided where
+the operation has no implementation (§2), and `?v <=> box(v: C.tag(red()))` binds `box(v: 1)`.
 
-*Amended 2026-11-02* (WI-20261102-ED298, decided with the user): the quote is a term. A `Term`
-whose functor names an operation has the shape of a written call, and σ is applied into a goal
-before the goal is evaluated, so a binding cannot say what it holds; the value says it. A call
-held as data is the ordinary entity `anthill.reflect.quoted(term: …)`, on whatever carrier it
-rides, and each call-shaped part inside it is quoted too — `quoted(term: add(quoted(term: mul(2,
-3)), 1))` — so a part a pattern takes out of one is quoted as well. `make_fn` builds that shape,
-a value a call returns is put in it, and a call written in a head's field declared `Term` is
-stored in it: a head is never evaluated (§5), and the field holds data. No evaluation goes into
-a quote, `<=>` unifies two as data, the code readers read the code inside, and a query whose
-goal is a quote runs the call — the splice of this section; a quote inside a goal stays data, as
-the same goal written in a rule body keeps it (§6). It prints as itself, and reloads as the same
-data in any position. A construction in a body computes its fields, as the same construction in
-an operation body does, and an equation's head is read as its rewrites need it, so a slot
-declared `Term` is a quote context in a pattern head only.
+Not part of the rule:
+- a hole takes a value; code is built from parts at compile time, by a macro's `make_apply`;
+- quote levels are what is written;
+- what a `Symbol` slot reads;
+- a source position on a quote;
 
-## 2. When an application does not reduce: SUSPENDED or UNREDUCED
+*History.*
+- 2026-09-26: the quote produced a plain `Term`, a slot declared `Term` was a quote context, and a
+  head was an implicit quote.
+- 2026-11-02 (WI-20261102-ED298): the quote became the entity `quoted(term: …)`, and a call written
+  in a head's `Term` field was stored in one.
+- 2026-11-29 (WI-20261128-XFD17, decided with the user; the analysis is in
+  `docs/design/term-positions-and-quotes.md`): a head is data and is never wrapped, and a `Term`
+  field reads as any other. A term is never called implicitly; `eval[T]`, `call` and `execute` run
+  it. A quote holds what is written: before, a head stored a written quote with each call inside
+  it quoted too, and `make_fn` built that shape.
+
+## 2. When an application does not reduce: BLOCKED or UNREDUCED
 
 An application that was not evaluated is in one of two states. They are close — neither is a value,
 neither is compared — but they are not the same, and treating them as one costs both diagnosis and
 time (§2.2).
 
-- **SUSPENDED** — it cannot be evaluated YET. Its evaluation **reads** a value that is an unbound
+- **BLOCKED** — it cannot be evaluated YET. Its evaluation **reads** a value that is an unbound
   variable — matches on it, compares it, computes with it, hands it to a host function, branches on
   it, dispatches on its carrier, calls through it, or needs a dictionary its type would decide — or
   its dictionary is a flex `?d` that a later goal may bind. It carries its **blockers**: those
   variables. Evaluating it again makes sense only after one of them is bound. An unbound variable an
-  argument holds and the evaluation does not read does not suspend it:
+  argument holds and the evaluation does not read does not block it:
   `List.splitFirst(cons(head: f(), tail: ?t))` evaluates to `some(pair(f(), ?t))`. (Decided with
   the user 2026-10-21, WI-20260925-SHED7: implemented first as "an argument holds an unbound variable
   anywhere", which made a check over a list being built wait for the whole list.)
@@ -261,7 +360,7 @@ time (§2.2).
 
 | dictionary | meaning | the application |
 |---|---|---|
-| **flex** — an unbound `?d` | a goal in this derivation may still bind it (a later `find_dictionary`, a clause condition) | **SUSPENDED**, with `?d` among its blockers |
+| **flex** — an unbound `?d` | a goal in this derivation may still bind it (a later `find_dictionary`, a clause condition) | **BLOCKED**, with `?d` among its blockers |
 | **rigid** — no instance is chosen and none will be | no implementation is reachable | **UNREDUCED** |
 | **concrete** — bound to a provider | the implementation is known | is **called**; a provider that lacks the member is a **loud error** |
 
@@ -278,7 +377,7 @@ requirements = [?d])` — and `?d` is the clause's implicit parameter: supplied 
 or derived by that goal (P7VP4's INFER decision). So:
 
 - a FLEX dictionary is a variable typing created and named, and the goal that may bind it is known
-  at typing too — a SUSPENDED call's dictionary blocker is read off the call, not discovered;
+  at typing too — a BLOCKED call's dictionary blocker is read off the call, not discovered;
 - what 060 refuses at typing — a `require` no anchor grounds (060 §3), a concrete carrier with no
   provision (WI-20260917-NR6FJ) — never reaches run time as a RIGID dictionary;
 - where the typer pinned the dictionary at a concrete carrier, nothing is generated and the call
@@ -288,32 +387,28 @@ or derived by that goal (P7VP4's INFER decision). So:
 
 ### 2.2 What each state does
 
-**CORRECTION OF INTENT (user, 2026-11-28; first said 2026-11-24, "when I think about delay, I think
-about delay in the current goal, not global").** "Behind its siblings" below was meant as: a goal
-that waits is delayed until the END OF THE CURRENT GOAL — behind the other goals of the body it
-was written in, and no further (the user: "looks like I miss 068 — I mean delay until the end of
-the current goal"). As implemented, the resolvent is flat, so the callers' goals stand behind the
-siblings and a waiting goal leaves its body. [076](076-goal-scope-in-the-search.md) §6 Stage B
-(draft, not built) is that correction: it waits in its own scope, is handed to the caller when the
-scope has nothing else left, and is the residual at the query's scope. The text below is kept as
-written and is reworded when Stage B is delivered.
-
-**SUSPENDED** rotates behind its siblings. When one of its blockers is bound it is **woken**: it is
-asked next, before any goal that is ready — those added since it suspended included — and the
+**BLOCKED waits until the end of the CURRENT GOAL**: behind the other goals of the body it was
+written in, and no further (the user, 2026-11-24 and 2026-11-28: "when I think about delay, I think
+about delay in the current goal, not global"). When one of its blockers is bound it is **woken**: it
+is asked next, before any goal that is ready — those added since it was blocked included — and the
 binding counts as progress toward the residualization gate. While none of its blockers is bound it
-is skipped WITHOUT being evaluated again; it residualizes when only waiting goals remain. (Decided
-with the user 2026-10-21, WI-20260925-SHED7: asked on its turn, a check waiting on a variable a
-generator binds saw only what the generator had finished — `splitFirst(?r3) <=> none()` over a list
-the typed head's `fill` was building rejected each finished list and never cut a longer one, so the
-search ended at the depth limit.)
+is skipped WITHOUT being evaluated again. When its goal has nothing else left it is handed to the
+caller, and at the query's scope it is the residual: a conditional answer. As built, the scope is
+not kept yet: a blocked goal waits behind every goal, its callers' included, and so leaves its body.
+[076](076-goal-scope-in-the-search.md) §6 Stage B keeps it in its own scope.
 
-Today there is no such check. `delay_goal` (`resolve.rs`) moves a delayed goal to the back and counts
-consecutive delays; every time a sibling makes progress the count resets and the goal is evaluated
-again from scratch — a reduction that can include a bridge run, and `run_in_bridge_interp` builds a
-fresh interpreter and registers the builtins on every call. The blockers are what make the retry
-cheap: the evaluator suspends BECAUSE it needed a particular variable, and names it.
+The blockers are what make the retry cheap: the evaluator blocks BECAUSE it needed a particular
+variable, and names it, so a goal is evaluated again only once that variable is bound. A bridge run
+still builds a fresh interpreter, registering the builtins, on every call
+(`run_in_bridge_interp`). WI-20261115-GSA4F removes that: a call made from a rule body is to cost
+what a goal costs.
 
-**UNREDUCED** is never retried.
+**UNREDUCED is never retried.** It is evaluated ONCE and PARKED on the frame with its cause. It stays
+behind its siblings — a sibling may still FAIL and refute the clause, and a refutation must win over
+an undecided answer — but it is never asked again, and it joins the residual as a NAMED cause
+(KCNA0's acceptance) or a fault. The resolver keeps the two answers apart: `BuiltinResult::Delay`
+is "a PROMISE: re-ask me", and `BuiltinResult::Unknown` is "an ANSWER: … nothing will ever
+instantiate it". A parked goal keeps its PLACE behind its siblings and is not evaluated again.
 
 - **At load, it is an ERROR at a CALL SITE whose implementation the typer can decide is
   unreachable** — the site, not the declaration: declaring a spec operation that providers are meant
@@ -332,28 +427,17 @@ cheap: the evaluator suspends BECAUSE it needed a particular variable, and names
   3. a spec operation called at the spec ITSELF, which nothing provides.
 - **At run time otherwise** — where the carrier depends on something the typer does not fix: a
   type variable of the rule (opened fresh at each use, so the dictionary is flex and the call is
-  SUSPENDED first), a variable whose type nothing determines (the WI-282 exemption), a projection
-  grounded only by the call's arguments (KCNA0's q1), an untyped carrier (§6). DECIDED
-  2026-10-14 (the user, with WI-20261013-GFS6A), replacing the rest of this item for a missing
-  PROVIDER: a missing provider is no undecided answer. Where the carrier turns out to provide no
-  instance, the requirement is known not to be available and the goal FAILS — a written
-  `require[X]` and the condition a call owes unwritten alike — and a call whose body reads a
-  requirement its arguments fix at such a type has no value (ABSENT). Where a provider exists,
-  its dictionary is threaded to the call. What follows is kept for the record of the first
-  reading. Once the dictionary
-  turns concrete and no provider supplies the member, the call is UNREDUCED: it is evaluated ONCE
-  and PARKED on the frame with its cause. It stays behind its siblings — a sibling may still FAIL
-  and refute the clause, and a refutation must win over an undecided answer — but it is never asked
-  again, and it joins the residual as a NAMED cause (KCNA0's acceptance) or a fault.
-
-The resolver already separates the two ANSWERS — `BuiltinResult::Delay` is "a PROMISE: re-ask me",
-`BuiltinResult::Unknown` is "an ANSWER: … nothing will ever instantiate it" — but schedules them
-alike: an `Unknown` "costs the same rotations a `Delay` does". What the rotation needs is the goal's
-PLACE behind its siblings, not its re-evaluation, so parking serves `Unknown` too.
+  BLOCKED first), a variable whose type nothing determines (the WI-282 exemption), a projection
+  grounded only by the call's arguments (KCNA0's q1), an untyped carrier (§6). Where the carrier
+  turns out to provide no instance, the requirement is known not to be available and the goal
+  FAILS — a written `require[X]` and the condition a call owes unwritten alike — and a call whose
+  body reads a requirement its arguments fix at such a type has no value (ABSENT). Where a
+  provider exists, its dictionary is threaded to the call. A missing provider is no undecided
+  answer (decided with the user 2026-10-14, WI-20261013-GFS6A).
 
 **A comparison takes the state of its operands** (decided in review). `=` / `neq`, `===`, `cmp`,
-`arith`, and `<=>` where it must compare rather than bind: an operand that is SUSPENDED makes the
-comparison SUSPENDED, carrying the operand's blockers; an operand that is UNREDUCED makes it
+`arith`, and `<=>` where it must compare rather than bind: an operand that is BLOCKED makes the
+comparison BLOCKED, carrying the operand's blockers; an operand that is UNREDUCED makes it
 UNREDUCED. Where both occur, UNREDUCED wins — no binding can make the comparison decidable. No
 consumer compares either kind as data, and none dispatches to a carrier's `eq` over one: dispatch
 reads the operand's value, and there is none yet.
@@ -365,19 +449,35 @@ the blockers, which are variables of this derivation — is recorded on the fram
 on the occurrence: occurrences are `Rc`-shared across derivations and branches, so a σ-dependent
 mark on one would leak into another.
 
+*History of §2.2.*
+- 2026-09-26: a blocked call (then SUSPENDED) "rotates behind its siblings", and a missing provider
+  made the call UNREDUCED, parked, and part of the residual as a named cause.
+- 2026-09-30 (WI-20260926-CYNPE): the blocker check and parking. Before, `delay_goal` (`resolve.rs`)
+  moved a delayed goal to the back and counted consecutive delays; every time a sibling made
+  progress the count reset and the goal was evaluated again from scratch; and an `Unknown` cost the
+  same rotations a `Delay` did.
+- 2026-10-14 (WI-20261013-GFS6A): a missing provider makes the goal fail, not undecided.
+- 2026-10-21 (WI-20260925-SHED7): a woken goal is asked next. Asked on its turn, a check waiting on a
+  variable a generator binds saw only what the generator had finished: `splitFirst(?r3) <=> none()`
+  over a list the typed head's `fill` was building rejected each finished list and never cut a
+  longer one, so the search ended at the depth limit.
+- 2026-11-24 / 2026-11-28 (the user): "behind its siblings" was meant as the end of the current
+  goal, not the end of the resolvent. 076 Stage B builds it.
+
 ### 2.3 Library code is not part of the rule
 
 The rule is stated without reference to any library sort, and no library sort's interpretation is
 an input to it (decided in review). An abstract spec whose operations have no implementation is
 legitimate: its applications are UNREDUCED, and a comparison over one is UNREDUCED, never false.
 
-One consequence is stated so it is not discovered: `Set`'s equality works today by comparing
-unevaluated `insert` / `empty` terms — its `eq` / `contains` / `subset` rules match them in their
-heads — so those comparisons (the five `wi616_semantic_eq_test` rows WI-1057 measured) become
-UNREDUCED. The library has two routes, neither a condition of the rule: give `Set` an
-implementation, or keep its algebra symbolic and QUOTE it (§1.3) — its rules then match quoted
-terms, `rule contains(↑insert(?, ?y), ?x)`, which needs WI-189's bracket and WI-190's holes. Step 1
-(§8) lists every such piece of library code.
+One consequence is stated so it is not discovered: `Set`'s operations have no implementation, and
+its equality is decided by comparing unevaluated `insert` / `empty` terms — its `eq` / `contains` /
+`subset` rules match them in their heads — so those comparisons (the five `wi616_semantic_eq_test`
+rows WI-1057 measured) are UNREDUCED (WI-20260926-QCJ0B, open). The library has two routes,
+neither a condition of the rule: give `Set` an implementation, or keep its algebra symbolic. A
+head is data (§1.3), so its rules are then laws about its operations, written as they are now,
+`rule contains(insert(?, ?y), ?x)`, with no quote and no bracket. Step 1 (§8) lists every such
+piece of library code.
 
 ## 3. Rule-body operation applications are typed as in an operation body
 
@@ -391,33 +491,34 @@ were about typing DATA nodes, and a fragment is not one:
    declared type (WI-20260904-50B2K's `declared` list) is the fragment's expectation where there
    is one.
 2. **Lost scope.** Binder forms are fragments themselves, so nothing is typed outside its binder.
-3. **Rewriting.** The rewrite came from `@[simp]` firing inside the typer. Fragments are typed with
-   simp OFF (the op-body entry, `type_check_node_gated_in_gamma`, already takes `simp_enabled`), so
-   the only rewrites are dispatch rewrites (dot → `Apply`, a spec-op pin), which the rule walk
-   already stores. `@[simp]` keeps firing at resolve time under `ResolveConfig { simplify }`.
-   *Reversed 2026-10-21* (WI-20261013-GGXCX; design §6.2, decision 4): fragments are typed with
-   equations ON, as an operation body is, and the stored fragment is the rewritten one. The
-   rewrite WI-1058 measured was of data, which is never rewritten; with equations off, an
-   operation whose only definition is its equation had nothing to run under a lambda, where its
-   operation-body twin ran. `@[simp]` still never fires inside §1.1's evaluation.
+3. **Rewriting.** The rewrite WI-1058 measured was of DATA, which is never rewritten (§1). A
+   fragment is typed with equations ON, as an operation body is, and the stored fragment is the
+   rewritten one: with equations off, an operation whose only definition is its equation has
+   nothing to run under a lambda, where its operation-body twin runs (design §6.2, decision 4).
+   `@[simp]` never fires inside §1.1's evaluation; it keeps firing at resolve time under
+   `ResolveConfig { simplify }`.
 
-**Consequence: new load errors.** A rule whose fragment is ill-typed — `?x = box(v: String.length(3))`
-— loads today and is refused. Dispatch (pins, supplier ties, refusals) is decided at load for every
-rule-body call, not only for spec-op calls (WI-1026 / WI-1043). A variable whose type nothing
-determines (the WI-282 exemption) leaves its fragment partially typed; such a call keeps a
-value-directed dispatch at run time.
+**Consequence: load errors.** A rule whose fragment is ill-typed, such as
+`?x = box(v: String.length(3))`, is refused at load. Dispatch (pins, supplier ties, refusals) is
+decided at load for every rule-body call, not only for spec-op calls (WI-1026 / WI-1043). A
+variable whose type nothing determines (the WI-282 exemption) leaves its fragment partially typed,
+and such a call keeps a value-directed dispatch at run time.
 
 Typing assigns types and dispatch classification. It does not decide call-versus-data and reduces
-nothing: whether an application reduces is §2's question — answered at load where the typer can see
+nothing. Whether an application reduces is §2's question: answered at load where the typer can see
 it (UNREDUCED as an error), and at run time otherwise.
 
-## 4. Evaluate, suspend, narrow — or unreduced
+*History of §3.* 2026-09-26: fragments were typed with simp OFF, so the only rewrites were dispatch
+rewrites (dot → `Apply`, a spec-op pin). Reversed 2026-10-21 (WI-20261013-GGXCX; design §6.2,
+decision 4), to equations ON.
+
+## 4. Evaluate, block, narrow — or unreduced
 
 At run time a fragment has four outcomes:
 
 - **evaluate** — what it needs is known: it runs through the operation-body evaluator (the SLD→eval
   bridge) and is replaced by its value;
-- **suspend** — its evaluation reads an unbound variable, or needs a flex dictionary: SUSPENDED with
+- **block** — its evaluation reads an unbound variable, or needs a flex dictionary: BLOCKED with
   its blockers (§2.2);
 - **narrow** — its evaluation stops on a `match` whose scrutinee is an unbound variable: the resolver
   may case-split one alternative per arm (design §3.3, "abstract-interpretation-on-suspend"), which
@@ -431,7 +532,7 @@ arms; the P1TPE residual check).
 
 ## 5. What does not change
 
-- Rule and fact HEADS are patterns — an implicit quote (§1.3): typed, never evaluated.
+- Rule and fact HEADS are patterns, and data (§1.3): typed, never evaluated, never wrapped.
   `rule contains(insert(?, ?y), ?x)` matches the term. That holds for an operation call in a fact
   head too — `fact p(C.tag(red()))` is a pattern, not evaluated (decided in review). What a head is
   matched AGAINST changes: a goal's arguments are evaluated first (§1.1), so `p(C.tag(red()))`
@@ -440,15 +541,15 @@ arms; the P1TPE residual check).
   by §1.1's strategy, which is the only evaluation either performs.
 - `@[simp]` does not fire inside §1.1's evaluation (decided in the second review round): it runs
   operations with a body or a host implementation, nothing else. `@[simp]` keeps firing at resolve
-  time under `ResolveConfig { simplify }`, as today; firing it inside `<=>` would make `<=>`
+  time under `ResolveConfig { simplify }`; firing it inside `<=>` would make `<=>`
   unification modulo the simp theory — 049's "E-unification" cell, which stays future work.
 - `===` compares the VALUES of its operands, as it already does at the top of an operand: "never
   dispatches" is about the comparison, not the operands — `eq_operands` reduces both sides, and
   `struct_eq(dbl(2), 4)` succeeds (the `BuiltinTag::Eq` doc, measured under WI-20260910-FDPJ8).
-  §1 extends that to every depth, so `box(v: C.tag(red())) === box(v: 1)` holds, where today it
-  answers 0. Decided in review (2026-09-26): the operands are reduced.
+  §1 extends that to every depth, so `box(v: C.tag(red())) === box(v: 1)` holds, where before §1 it
+  answered 0. Decided in review (2026-09-26): the operands are reduced.
 - The goal-position READINGS of §5.3: a `Bool` operation as a condition, `f(args, ?r)`. What changes is
-  their behaviour on a call that is not evaluated, which follows §2 — SUSPENDED rotates and is asked
+  their behaviour on a call that is not evaluated, which follows §2 — BLOCKED rotates and is asked
   again, UNREDUCED is parked — instead of falling through to an empty answer (WI-20260924-35E14).
 - Effects: an effectful operation is still declined by the bridge's empty effect registry (§5.3),
   and whether `Error` alone may run (WI-20260827-NFXPZ) stays open. The decline is reported, as
@@ -469,17 +570,24 @@ as the fallback for these carriers, and is held to the same outcomes.
 
 ## 7. Open questions
 
-1. **Cost.** The bridge builds a fresh interpreter per call today; evaluating per fragment makes
-   fewer calls. To be measured, not assumed. §1.1 also gives up 049's laziness — `f(…) <=> g(C.tag(
+1. **Cost.** The bridge builds a fresh interpreter per call (`run_in_bridge_interp`), and
+   WI-20261115-GSA4F removes it, so that a call made from a rule body costs what a goal costs.
+   Evaluating per fragment makes fewer calls. To be measured, not assumed. §1.1 also gives up 049's laziness — `f(…) <=> g(C.tag(
    red()))` evaluates `tag` before failing on `f ≠ g` — which changes the work, not the answer.
 2. **A typed quote** (`Term[T]`), deferred by §1.3. Adopting it would make `↓` total and checked
    at load; `Term` is an opaque, non-parametric sort today (`reflect.anthill`, `sort Term = ?`).
 3. **Splicing a plain `Term` against 058 §3.10.** A plain `Term` carries no dictionary (§2.1: a
-   quoted call generates no condition), so `↓[T] t` over a quoted call whose operation `requires`
+   quoted call generates no condition), so `eval[T](t)` (`↓[T] t`) over a quoted call whose operation `requires`
    would select an instance AT RUN TIME from the values — what 058 §3.10 ("instances are never
    chosen at run time") and 060's staging invariant forbid. Three ways out, to decide with WI-189:
    splice admits only calls that need no dictionary; the quote records the typer's pin in the
    `Term`; or the typed quote of item 2 carries the dictionaries.
+4. **Code where a value is needed.** A term is never called implicitly (§1.3), so what does a call
+   answer when its argument is code? `Int64.add(?v, 1)` over `?v = id(7)` is one case, and
+   `Int64.add(?a, 0)` over `?a = mul(2, 3)`, taken out of a quote, is another. Where the typer sees
+   that the argument is a `Term`, it is refused at load ("expected Int64, got Term"; write
+   `eval[Int64](?a)`). Where it does not, as for a field declared `Int64` whose fact holds a call,
+   the run-time answer is to be decided with WI-20261129-37RSR, which builds §1.3's rule.
 
 ## 8. Implementation — a sketch; `docs/design/068-implementation.md` owns it
 
@@ -487,7 +595,7 @@ as the fallback for these carriers, and is held to the same outcomes.
    across the corpus; check the stamps land on the stored occurrences; and list the library code that
    relies on comparing an unevaluated application as data (§2.3), each to be tracked on its own.
 2. **One walker, one evaluator:** a tree walker owning only the logical actions (walk data, apply σ,
-   evaluate / suspend / narrow / park per fragment, §1.1's pending pairs and §1.2's fresh variable
+   evaluate / block / narrow / park per fragment, §1.1's pending pairs and §1.2's fresh variable
    per stuck call), delegating every computation to the interpreter.
    The interpreter learns to CARRY a logic variable in bridge mode and to raise `Suspended` only where
    a value is needed, NAMING the variable — so the ground gate moves from "all arguments ground before

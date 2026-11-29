@@ -1,0 +1,12 @@
+namespace now
+  import anthill.prelude.{Int64}
+  operation id(n: Int64) -> Int64 = n
+  entity Box(v: Int64)
+  fact q(n: 2)
+  fact qs(n: Int64.add(1, 1))
+  fact b(x: Box(v: 2))
+  rule goal_value(1) :- q(n: Int64.add(1, 1))
+  rule goal_term(1) :- qs(n: Int64.add(1, 1))
+  rule goal_nested(1) :- b(x: Box(v: id(2)))
+  rule goal_wait(?x) :- q(n: Int64.add(?x, 1)), ?x <=> 1
+end

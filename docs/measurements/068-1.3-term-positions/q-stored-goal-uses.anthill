@@ -1,0 +1,25 @@
+namespace q
+  import anthill.prelude.{Int64, Error, Stream}
+  import anthill.prelude.Stream.{splitFirst}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.KB.{kb, execute}
+  import anthill.reflect.{ResolveStreamFailure, Term, quoted, term_to_string, term_functor_name}
+  import anthill.reflect.LogicalQuery.{pattern_query}
+  entity Witness(goal: Term)
+  fact p(n: 1)
+  operation id(b: Bool) -> Bool = b
+  fact held(w: Witness(goal: p(n: 1)))
+  fact held(w: Witness(goal: not(p(n: 2))))
+  fact held(w: Witness(goal: id(true)))
+  operation found(goal: Term) -> Int64 effects Error[ResolveStreamFailure] =
+    match splitFirst(execute(kb(), pattern_query(term: goal)))
+      case none() -> 0
+      case some(_) -> 1
+  rule stored(?g) :- held(w: Witness(goal: ?g))
+  rule as_goal(?g) :- held(w: Witness(goal: ?g)), ?g
+  rule executed(?g, ?n) :- held(w: Witness(goal: ?g)), ?n <=> found(?g)
+  rule printed(?s) :- held(w: Witness(goal: ?g)), ?s <=> term_to_string(?g)
+  rule functor(?s) :- held(w: Witness(goal: ?g)), ?s <=> term_functor_name(?g)
+  rule pat_bare(?x) :- held(w: Witness(goal: not(?x)))
+  rule pat_quoted(?x) :- held(w: Witness(goal: quoted(term: not(?x))))
+end

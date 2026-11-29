@@ -1,0 +1,7 @@
+namespace law
+  import anthill.prelude.{Int64}
+  operation times(a: Int64, b: Int64) -> Int64 = Int64.mul(a, b)
+  operation plus(a: Int64, b: Int64) -> Int64 = Int64.add(a, b)
+  rule distrib: times(?a, plus(?b, ?c)) <=> plus(times(?a, ?b), times(?a, ?c))
+  rule holds(1) :- times(2, plus(3, 4)) = plus(times(2, 3), times(2, 4))
+end

@@ -46,3 +46,7 @@ FROM WI-20261017-CK7PP (2026-10-23, d1633320): Set.empty() in an operation body 
 
 Measured 2026-11-16 on 7c63d768 (found in WI-20261105-CBRD2 part 5g): set literals are compared as written, not as sets. rule eqSets() :- {1, 2} = {2, 1} answers no solutions in a rule body, where rule eqSame() :- {1, 2} = {1, 2} holds; and requires eq(s, {1, 2}) at needy({2, 1}) is refused as an unsatisfied precondition.
 
+### 2026-11-29T16:19:47Z — feedback — user
+
+2026-11-29 (proposal 068 rewritten with the user on WI-20261128-XFD17): §2.3's second route changes. A head is data (§1.3), so keeping Set's algebra symbolic needs no quote, no ↑ bracket and no WI-190 holes: its rules are laws about its operations, written as they are now, rule contains(insert(?, ?y), ?x). The comparisons over Set's operations stay UNREDUCED, and the route this ticket takes is unchanged.
+

@@ -1,0 +1,5 @@
+namespace c2
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted}
+  const X: Term = quoted(term: Int64.add(1, 2))
+end

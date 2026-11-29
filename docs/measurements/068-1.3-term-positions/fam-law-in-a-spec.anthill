@@ -1,0 +1,25 @@
+namespace fam
+  import anthill.prelude.{Int64}
+  sort MyRing
+    sort T = ?
+    operation mul(a: T, b: T) -> T
+    operation add(a: T, b: T) -> T
+    rule distrib: mul(?a, add(?b, ?c)) <=> add(mul(?a, ?b), mul(?a, ?c))
+    rule square_of(mul(?a, ?a), ?a)
+  end
+  sort Num
+    entity num(v: Int64)
+  end
+  operation numMul(a: Num, b: Num) -> Num =
+    match a
+      case num(x) -> match b
+        case num(y) -> num(v: Int64.mul(x, y))
+  operation numAdd(a: Num, b: Num) -> Num =
+    match a
+      case num(x) -> match b
+        case num(y) -> num(v: Int64.add(x, y))
+  namespace Num
+    provides MyRing[T = Num, mul = numMul, add = numAdd]
+  end
+  rule uses(?r) :- ?r <=> numMul(num(v: 2), numAdd(num(v: 3), num(v: 4)))
+end

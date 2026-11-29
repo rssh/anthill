@@ -1,0 +1,19 @@
+namespace l
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, term_to_string}
+  entity TermWrapper(x: Term)
+  const K: Int64 = 5
+  operation let_var() -> TermWrapper =
+    let x = 5
+    TermWrapper(x: x)
+  operation let_call() -> TermWrapper =
+    let x = 5
+    TermWrapper(x: Int64.add(x, 1))
+  operation op_const() -> TermWrapper = TermWrapper(x: K)
+  rule r_let_var(?w) :- ?w <=> let_var()
+  rule r_let_call(?w) :- ?w <=> let_call()
+  rule r_op_const(?w) :- ?w <=> op_const()
+  rule body_var(?w) :- ?v <=> 5, ?w <=> TermWrapper(x: ?v)
+  rule body_const(?w) :- ?w <=> TermWrapper(x: K)
+  rule head_const(TermWrapper(x: K)) :- true
+end

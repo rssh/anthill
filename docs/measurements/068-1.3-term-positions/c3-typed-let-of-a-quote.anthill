@@ -1,0 +1,8 @@
+namespace c3
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted}
+  entity TermWrapper(x: Term)
+  operation viaLetTyped() -> TermWrapper =
+    let x: Term = quoted(term: Int64.add(1, 2))
+    TermWrapper(x: x)
+end

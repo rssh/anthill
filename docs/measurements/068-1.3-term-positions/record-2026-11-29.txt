@@ -1,0 +1,132 @@
+docs/design/term-positions-and-quotes.md — the record, 2026-11-29, on 62973762d (clean tree), debug CLI.
+# rerun: docs/measurements/068-1.3-term-positions/runs.sh rustland/target/debug/anthill
+# <fixture> | <query> | <answers joined by " ; ">; a refused load prints its error
+u-head-goal-query | u.e1(?x) | no solutions
+u-head-goal-query | u.e3(?x) | ?x = 1 ; 1 solution(s)
+u-head-goal-query | u.e2(?x) | ?x = Witness(goal: quoted(term: not(true))) ; ?x = Witness(goal: quoted(term: id(true))) ; ?x = Witness(goal: r) ; ?x = Witness(goal: true) ; 4 solution(s)
+u-head-goal-query | u.c_pred(?x) | ?x = 1 ; 1 solution(s)
+u-head-goal-query | u.c_lit(?x) | ?x = 1 ; 1 solution(s)
+u-head-goal-query | u.item_goal(?x) | no solutions
+u-head-goal-query | u.item_q(?x) | ?x = 1 ; 1 solution(s)
+u-head-goal-query | u.bind_not(?x) | ?x = Witness(goal: not(true)) ; 1 solution(s)
+u-head-goal-query | u.bind_id(?x) | ?x = Witness(goal: true) ; 1 solution(s)
+u-head-goal-query | u.bind_add(?x) | ?x = Item(code: 3) ; 1 solution(s)
+u-head-goal-query | u.via_var(?x) | no solutions
+u-head-goal-query | u.via_var_id(?x) | ?x = 1 ; 1 solution(s)
+u-head-goal-query | u.held(w: u.Witness(goal: not(true))) | no solutions
+u-head-goal-query | u.held(w: u.Witness(goal: u.id(true))) | no solutions
+u-head-goal-query | u.Item(code: anthill.prelude.Int64.add(1, 2)) | no solutions
+u-head-goal-query | ?x <=> u.Witness(goal: u.id(true)) | ?x = u.Witness(goal: true) ; 1 solution(s)
+v-call-in-a-term-field | v.e3(?x) | no solutions
+v-call-in-a-term-field | v.e3q(?x) | ?x = 1 ; 1 solution(s)
+v-call-in-a-term-field | v.nonterm(?x) | ?x = 1 ; 1 solution(s)
+v-call-in-a-term-field | v.held(w: v.Witness(goal: v.id(true))) | no solutions
+v-call-in-a-term-field | v.held(w: ?w) | ?w = Witness(goal: quoted(term: id(true))) ; 1 solution(s)
+w-term-parameter | w.k(?x) | ?x = not(true) ; ?x = id(true) ; 2 solution(s)
+w-term-parameter | w.k1(?x) | ?x = 1 ; 1 solution(s)
+w-term-parameter | w.k2(?x) | no solutions
+w-term-parameter | w.r1(?x) | no solutions
+w-term-parameter | w.r2(?x) | ?x = id(true) ; 1 solution(s)
+t-literal-const-call | t.stored(?x) | ?x = 5 ; ?x = K ; ?x = quoted(term: id(7)) ; 3 solution(s)
+t-literal-const-call | t.lit(?x) | ?x = 1 ; 1 solution(s)
+t-literal-const-call | t.konst(?x) | ?x = 1 ; 1 solution(s)
+t-literal-const-call | t.call(?x) | no solutions
+t-literal-const-call | t.call_value(?x) | no solutions
+t-literal-const-call | t.bind_lit(?x) | ?x = TermWrapper(x: 5) ; 1 solution(s)
+t-literal-const-call | t.bind_call(?x) | ?x = TermWrapper(x: 7) ; 1 solution(s)
+t-literal-const-call | t.int_stored(?x) | ?x = 5 ; ?x = id(7) ; 2 solution(s)
+t-literal-const-call | t.int_call(?x) | no solutions
+t-literal-const-call | t.TermWrapper(x: 5) | true ; 1 solution(s)
+t-literal-const-call | t.TermWrapper(x: t.id(7)) | no solutions
+k-const-name | k.by_name(?x) | ?x = 1 ; 1 solution(s)
+k-const-name | k.by_value(?x) | no solutions
+sym-name-in-a-symbol-field | sym.t(?f) | error: sym-name-in-a-symbol-field.anthill:8:8: type mismatch in BySymbol.functor (entity-field): expected Symbol, got WorkItem
+sym2-names-a-symbol-field-takes | sym2.held(?n, ?s) | error: sym2-names-a-symbol-field-takes.anthill:14:8: type mismatch in Holder.s (entity-field): expected Symbol, got Color ; error: sym2-names-a-symbol-field-takes.anthill:15:8: type mismatch in Holder.s (entity-field): expected Symbol, got WorkItem
+q-stored-goal-uses | q.stored(?g) | ?g = p(n: 1) ; ?g = quoted(term: not(p(n: 2))) ; ?g = quoted(term: id(true)) ; 3 solution(s)
+q-stored-goal-uses | q.as_goal(?g) | ?g = p(n: 1) ; 1 solution(s)
+q-stored-goal-uses | q.executed(?g, ?n) | ?g = p(n: 1), ?n = 1 ; ?g = quoted(term: not(p(n: 2))), ?n = 1 ; ?g = quoted(term: id(true)), ?n = 1 ; 3 solution(s)
+q-stored-goal-uses | q.printed(?s) | ?s = "p(n: 1)" ; ?s = "not(p(n: 2))" ; ?s = "id(true)" ; 3 solution(s)
+q-stored-goal-uses | q.functor(?s) | ?s = some(value: "p") ; ?s = some(value: "not") ; ?s = some(value: "id") ; 3 solution(s)
+q-stored-goal-uses | q.pat_bare(?x) | no solutions
+q-stored-goal-uses | q.pat_quoted(?x) | ?x = p(n: 2) ; 1 solution(s)
+h-quote-holes | h.head_holes(1, 2, ?w) | ?w = Witness(goal: quoted(term: add(1, 2))) ; 1 solution(s)
+h-quote-holes | h.head_built(?s) | ?s = "add(1, 2)" ; 1 solution(s)
+h-quote-holes | h.body_quote(5, ?t) | ?t = quoted(term: add(5, 1)) ; 1 solution(s)
+h-quote-holes | h.body_quote_val(?s) | ?s = "add(5, 1)" ; 1 solution(s)
+h-quote-holes | h.mf(?s) | ?s = "add(5, 1)" ; 1 solution(s)
+h-quote-holes | h.goal_hole(1, ?r) | ?r = 1 ; 1 solution(s)
+h-quote-holes | h.goal_hole(2, ?r) | ?r = 0 ; 1 solution(s)
+h-quote-holes | h.goal_hole_lt(1, ?r) | ?r = 1 ; 1 solution(s)
+h-quote-holes | h.goal_hole_lt(3, ?r) | ?r = 0 ; 1 solution(s)
+hr-code-in-a-hole | hr.body_quote_code(?s) | error: hr-code-in-a-hole.anthill:5:80: type mismatch in body_quote._1 (rule-column): expected Int64, got quoted
+l-let-and-const | l.r_let_var(?w) | ?w = TermWrapper(x: 5) ; 1 solution(s)
+l-let-and-const | l.r_let_call(?w) | ?w = TermWrapper(x: 6) ; 1 solution(s)
+l-let-and-const | l.r_op_const(?w) | ?w = TermWrapper(x: 5) ; 1 solution(s)
+l-let-and-const | l.body_var(?w) | ?w = TermWrapper(x: 5) ; 1 solution(s)
+l-let-and-const | l.body_const(?w) | ?w = TermWrapper(x: K) ; 1 solution(s)
+l-let-and-const | l.head_const(?w) | ?w = TermWrapper(x: K) ; 1 solution(s)
+c1-named-quote | c1.stored(?n, ?x) | ?n = 1, ?x = K ; ?n = 2, ?x = quoted(term: add(1, 2)) ; ?n = 3, ?x = quoted(term: add(1, 2)) ; 3 solution(s)
+c1-named-quote | c1.op_let(?w) | ?w = TermWrapper(n: 5, x: quoted(term: 3)) ; 1 solution(s)
+c2-term-const-of-a-quote | anthill.prelude.Bool.true | error: c2-term-const-of-a-quote.anthill:4:19: type mismatch in X.value (const): expected Term, got quoted
+c3-typed-let-of-a-quote | anthill.prelude.Bool.true | error: c3-typed-let-of-a-quote.anthill:6:19: type mismatch in x.annotation (let-binding): expected Term, got quoted
+e-quote-levels | e.stored(?n, ?c) | ?n = 1, ?c = quoted(term: add(1, 2)) ; ?n = 2, ?c = quoted(term: add(1, 2)) ; ?n = 3, ?c = quoted(term: quoted(term: quoted(term: add(1, 2)))) ; ?n = 4, ?c = quoted(term: add(quoted(term: mul(2, 3)), 1)) ; ?n = 5, ?c = quoted(term: add(quoted(term: mul(2, 3)), 1)) ; 5 solution(s)
+e-quote-levels | e.printed(?n, ?s) | ?n = 1, ?s = "add(1, 2)" ; ?n = 2, ?s = "add(1, 2)" ; ?n = 3, ?s = "add(1, 2)" ; ?n = 4, ?s = "add(mul(2, 3), 1)" ; ?n = 5, ?s = "add(mul(2, 3), 1)" ; 5 solution(s)
+e-quote-levels | e.same12(?n) | ?n = 1 ; ?n = 2 ; 2 solution(s)
+e-quote-levels | e.body_explicit(?n) | ?n = 1 ; ?n = 2 ; 2 solution(s)
+e-quote-levels | e.body_bind(?w) | ?w = Item(code: quoted(term: add(1, 2))) ; 1 solution(s)
+e-quote-levels | e.body_bind2(?w) | ?w = Item(code: quoted(term: quoted(term: add(1, 2)))) ; 1 solution(s)
+s-simp-over-code | s.tagged(?r) | ?r = 1 ; 1 solution(s)
+s-simp-over-code | s.plain_on_stored(?r) | ?r = ?_ ; residual: unify(?_, simpPlain(quoted(term: add(5, 0)))) ; ?r = ?_ ; residual: unify(?_, simpPlain(quoted(term: add(quoted(term: mul(7, 1)), 0)))) ; 2 solution(s), 2 conditional (residual goals undischarged)
+s-simp-over-code | s.quoted_on_stored(?r) | ?r = ?_ ; residual: unify(?_, simpQuoted(quoted(term: add(5, 0)))) ; ?r = ?_ ; residual: unify(?_, simpQuoted(quoted(term: add(quoted(term: mul(7, 1)), 0)))) ; 2 solution(s), 2 conditional (residual goals undischarged)
+s-simp-over-code | s.d_runtime(?r) | ?r = 6 ; 1 solution(s)
+s-simp-over-code | s.d_written(?r) | ?r = 6 ; 1 solution(s)
+s-simp-over-code | s.q_written(?r) | ?r = 5 ; 1 solution(s)
+s-simp-over-code | s.p_written(?r) | ?r = 5 ; 1 solution(s)
+s-simp-over-code | s.q_runtime(?r) | ?r = ?_ ; residual: unify(?_, simpQuoted(quoted(term: add(5, 0)))) ; 1 solution(s), 1 conditional (residual goals undischarged)
+n-name-in-a-quote | n.stored(?n, ?c) | ?n = 1, ?c = quoted(term: WorkItem) ; ?n = 2, ?c = quoted(term: K) ; 2 solution(s)
+n-name-in-a-quote | n.body_name(?w) | ?w = Item(n: 3, code: quoted(term: WorkItem)) ; 1 solution(s)
+n-name-in-a-quote | n.body_const(?w) | ?w = Item(n: 4, code: quoted(term: K)) ; 1 solution(s)
+n-name-in-a-quote | n.r_op_const(?w) | ?w = Item(n: 5, code: quoted(term: 5)) ; 1 solution(s)
+n-name-in-a-quote | n.goal_name(?x) | ?x = 1 ; 1 solution(s)
+n-name-in-a-quote | n.goal_const(?x) | ?x = 1 ; 1 solution(s)
+-- the n- rows were added later on 2026-11-29, same tree and binary. In that fixture, an operation that writes `quoted(term: WorkItem)` in its body is REFUSED at load: "`WorkItem` is constructed without its fields `id`, `title`". It was removed so the other rows can load.
+r-value-run-again | r.stored(?x) | ?x = id(7) ; 1 solution(s)
+r-value-run-again | r.bound(?x) | ?x = 7 ; 1 solution(s)
+r-value-run-again | r.wrapped(?x) | ?x = IntWrapper(x: 7) ; 1 solution(s)
+r-value-run-again | r.cmp(?x) | ?x = 1 ; 1 solution(s)
+r-value-run-again | r.q_bound(?x) | ?x = quoted(term: id(7)) ; 1 solution(s)
+-- the r- rows were added later on 2026-11-29, with the same tree and binary.
+rh-rule-head-call | rh.q_held(?x) | ?x = Witness(goal: quoted(term: not(true))) ; 1 solution(s)
+rh-rule-head-call | rh.q_iw(?x) | ?x = IntWrapper(x: id(7)) ; 1 solution(s)
+rh-rule-head-call | rh.q_iw_value(?x) | no solutions
+-- the rh- rows were added later on 2026-11-29, with the same tree and binary.
+r2-bound-call-in-an-expression | r2.plus(?x) | ?x = 8 ; 1 solution(s)
+-- the r2 row was added later on 2026-11-29, with the same tree and binary.
+now-goal-argument | now.goal_value(?x) | ?x = 1 ; 1 solution(s)
+now-goal-argument | now.goal_term(?x) | no solutions
+now-goal-argument | now.goal_nested(?x) | ?x = 1 ; 1 solution(s)
+now-goal-argument | now.goal_wait(?x) | ?x = 1 ; 1 solution(s)
+now-goal-argument | now.q(n: anthill.prelude.Int64.add(1, 1)) | true ; 1 solution(s)
+now-goal-argument | now.qs(n: anthill.prelude.Int64.add(1, 1)) | no solutions
+now-goal-argument | now.b(x: now.Box(v: now.id(2))) | true ; 1 solution(s)
+-- the now- rows were added later on 2026-11-29, with the same tree and binary.
+back-call-run-backwards | back.backwards(?x) | ?x = ?_ ; residual: unify(2, add(?_, 1)) ; 1 solution(s), 1 conditional (residual goals undischarged)
+-- the back row was added later on 2026-11-29, with the same tree and binary.
+sv-call-over-a-variable-in-a-head | sv.unbound(?x) | no solutions
+sv-call-over-a-variable-in-a-head | sv.ground(?x) | no solutions
+sv-call-over-a-variable-in-a-head | sv.bound_later(?x) | no solutions
+-- the sv- rows were added later on 2026-11-29, with the same tree and binary.
+law-distrib-over-bodied-operations | law.holds(?x) | ?x = 1 ; 1 solution(s)
+-- the law row was added later on 2026-11-29, with the same tree and binary. Written with `=`, the law is refused at load: "`=` is the semantic equality TEST … `<=>` is the connective that binds, and it is the only one admitted at a bodyless head".
+fam-law-in-a-spec | fam.uses(?r) | ?r = num(v: 14) ; 1 solution(s)
+-- the fam row was added later on 2026-11-29, with the same tree and binary. It loads: a spec with an equation law and a non-equation law, and a provider of the spec.
+gv-variable-as-a-goal | gv.run(?g) | ?g = p(n: 1) ; ?g = not(p(n: 2)) ; ?g = id(true) ; 3 solution(s)
+gv-variable-as-a-goal | gv.run_q(?g) | no solutions
+-- the gv- rows were added later on 2026-11-29, with the same tree and binary.
+xq-execute-a-quoted-goal | xq.stored(?k, ?g) | ?k = 1, ?g = quoted(term: p(n: 1)) ; ?k = 2, ?g = quoted(term: p(n: 2)) ; ?k = 3, ?g = quoted(term: id(true)) ; ?k = 4, ?g = quoted(term: id(false)) ; ?k = 5, ?g = quoted(term: not(p(n: 1))) ; 5 solution(s)
+xq-execute-a-quoted-goal | xq.executed(?k, ?n) | ?k = 1, ?n = 1 ; ?k = 2, ?n = 0 ; ?k = 3, ?n = 1 ; ?k = 4, ?n = 0 ; ?k = 5, ?n = 0 ; 5 solution(s)
+-- the xq- rows were added later on 2026-11-29, with the same tree and binary. execute unwraps the quote once and proves the goal it holds: the true goals give 1, the false ones (p(n: 2), id(false), not(p(n: 1))) give 0.
+pc-a-piece-taken-out-of-a-quote | pc.piece(?a) | ?a = mul(2, 3) ; 1 solution(s)
+pc-a-piece-taken-out-of-a-quote | pc.piece_printed(?s) | ?s = "6" ; 1 solution(s)
+pc-a-piece-taken-out-of-a-quote | pc.piece_used(?r) | ?r = 6 ; 1 solution(s)
+-- the pc rows were added later on 2026-11-29, with the same tree and binary.

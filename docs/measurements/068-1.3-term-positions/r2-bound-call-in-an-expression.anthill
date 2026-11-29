@@ -1,0 +1,7 @@
+namespace r2
+  import anthill.prelude.{Int64}
+  operation id(n: Int64) -> Int64 = n
+  entity IntWrapper(x: Int64)
+  fact IntWrapper(x: id(7))
+  rule plus(?y) :- IntWrapper(x: ?v), ?y <=> Int64.add(?v, 1)
+end

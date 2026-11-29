@@ -1,0 +1,28 @@
+namespace u
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, term_to_string, quoted}
+  sort W
+    entity Witness(goal: Term)
+  end
+  entity Item(code: Term)
+  operation id(b: Bool) -> Bool = b
+  fact r
+  fact held(w: Witness(goal: not(true)))
+  fact held(w: Witness(goal: id(true)))
+  fact held(w: Witness(goal: r))
+  fact held(w: Witness(goal: true))
+  fact Item(code: Int64.add(1, 2))
+
+  rule e1(1) :- held(w: Witness(goal: not(true)))
+  rule e3(1) :- held(w: Witness(goal: id(true)))
+  rule e2(?w) :- held(w: ?w)
+  rule c_pred(1) :- held(w: Witness(goal: r))
+  rule c_lit(1) :- held(w: Witness(goal: true))
+  rule item_goal(1) :- Item(code: Int64.add(1, 2))
+  rule item_q(1) :- Item(code: quoted(term: Int64.add(1, 2)))
+  rule bind_not(?x) :- ?x <=> Witness(goal: not(true))
+  rule bind_id(?x) :- ?x <=> Witness(goal: id(true))
+  rule bind_add(?x) :- ?x <=> Item(code: Int64.add(1, 2))
+  rule via_var(1) :- ?x <=> Witness(goal: not(true)), held(w: ?x)
+  rule via_var_id(1) :- ?x <=> Witness(goal: id(true)), held(w: ?x)
+end

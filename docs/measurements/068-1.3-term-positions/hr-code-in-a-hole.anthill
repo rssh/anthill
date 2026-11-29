@@ -1,0 +1,6 @@
+namespace hr
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  rule body_quote(?x, ?t) :- ?t <=> quoted(term: Int64.add(?x, 1))
+  rule body_quote_code(?s) :- ?c <=> quoted(term: Int64.mul(2, 3)), body_quote(?c, ?t), ?s <=> term_to_string(?t)
+end

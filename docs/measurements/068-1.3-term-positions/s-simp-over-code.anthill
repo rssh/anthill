@@ -1,0 +1,27 @@
+namespace s
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  entity Item(code: Term)
+  fact Item(code: Int64.add(5, 0))
+  fact Item(code: Int64.add(Int64.mul(7, 1), 0))
+
+  operation tag(i: Item) -> Int64
+  rule tag(Item(code: Int64.add(?a, ?b))) <=> ?a @[simp]
+  operation useTag() -> Int64 = tag(Item(code: Int64.add(1, 2)))
+  rule tagged(?v) :- ?v <=> useTag()
+
+  operation simpPlain(t: Term) -> Term
+  rule simpPlain(Int64.add(?x, 0)) <=> ?x @[simp]
+  operation simpQuoted(t: Term) -> Term
+  rule simpQuoted(quoted(term: Int64.add(?x, 0))) <=> ?x @[simp]
+
+  rule plain_on_stored(?r) :- Item(code: ?c), ?r <=> simpPlain(?c)
+  rule quoted_on_stored(?r) :- Item(code: ?c), ?r <=> simpQuoted(?c)
+  operation dbl(x: Int64) -> Int64
+  rule dbl(?x) <=> Int64.add(?x, ?x) @[simp]
+  rule d_runtime(?r) :- ?v <=> 3, ?r <=> dbl(?v)
+  rule d_written(?r) :- ?r <=> dbl(3)
+  rule q_written(?r) :- ?r <=> simpQuoted(quoted(term: Int64.add(5, 0)))
+  rule p_written(?r) :- ?r <=> simpPlain(Int64.add(5, 0))
+  rule q_runtime(?r) :- ?c <=> quoted(term: Int64.add(5, 0)), ?r <=> simpQuoted(?c)
+end

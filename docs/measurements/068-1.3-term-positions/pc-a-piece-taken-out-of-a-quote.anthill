@@ -1,0 +1,8 @@
+namespace pc
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  fact code(quoted(term: Int64.add(Int64.mul(2, 3), 1)))
+  rule piece(?a) :- code(quoted(term: Int64.add(?a, ?b)))
+  rule piece_printed(?s) :- code(quoted(term: Int64.add(?a, ?b))), ?s <=> term_to_string(?a)
+  rule piece_used(?r) :- code(quoted(term: Int64.add(?a, ?b))), ?r <=> Int64.add(?a, 0)
+end

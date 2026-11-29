@@ -1,0 +1,137 @@
+diff --git a/rustland/anthill-core/src/kb/load.rs b/rustland/anthill-core/src/kb/load.rs
+index a300c096a..873d318c0 100644
+--- a/rustland/anthill-core/src/kb/load.rs
++++ b/rustland/anthill-core/src/kb/load.rs
+@@ -34,6 +34,22 @@ use crate::parse::ir::*;
+ use crate::parse::pratt;
+ use crate::span::{LineIndex, SourceId, SourceSpan, Span};
+ 
++// XFD17 PROBE (temporary, backed out): where the `Term`-field reading changes what is built.
++pub(crate) fn quote_probe(parsed: &ParsedFile, span: Span, site: &str, ctx: &str, what: &str) {
++    let Ok(out) = std::env::var("ANTHILL_QUOTE_PROBE") else { return };
++    let src = &parsed.source;
++    let start = (span.start as usize).min(src.len());
++    let end = (span.end as usize).min(src.len()).max(start);
++    let line = src.as_bytes()[..start].iter().filter(|&&b| b == b'\n').count() + 1;
++    let text: String = src.get(start..end).unwrap_or("").chars().take(90).collect::<String>().replace('\n', " ");
++    let file = parsed.path.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "<synthetic>".into());
++    let test = std::thread::current().name().unwrap_or("main").to_string();
++    use std::io::Write;
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(out) {
++        let _ = writeln!(f, "{site}\t{ctx}\t{file}:{line}\t{test}\t{what}\t{text}");
++    }
++}
++
+ // ── Load result ──────────────────────────────────────────────
+ 
+ /// Result of loading a file or set of files.
+@@ -28702,6 +28718,9 @@ fn convert_query_node(
+                         }
+                     }
+                     let exp = pos_field_type(kb, i);
++                    if exp.as_ref().is_some_and(|e| super::typing::is_reflect_term_type(kb, e)) {
++                        quote_probe(parsed, parse_terms.span(id), "Q", "query", "query Term field, fold off");
++                    }
+                     let child = query_child_fold(
+                         kb,
+                         fold,
+@@ -28732,6 +28751,9 @@ fn convert_query_node(
+                     let n = parse_symbols.local_name(sym);
+                     let kb_sym = kb.intern(n);
+                     let exp = declared_field_type(kb, kb_functor, kb_sym);
++                    if exp.as_ref().is_some_and(|e| super::typing::is_reflect_term_type(kb, e)) {
++                        quote_probe(parsed, parsed.terms.span(id), "Q", "query", "query Term field, fold off");
++                    }
+                     let child = query_child_fold(kb, fold, None, exp.as_ref());
+                     let occ = convert_query_term_expecting(
+                         kb,
+@@ -32640,6 +32662,17 @@ impl<'a> Loader<'a> {
+     /// operation body does ([`Self::redirect_op_body_boolean`]). Not inside a quoted `Term`
+     /// field, whose content is the code it holds. A user's own `not` / `or` / `and` is a
+     /// different symbol and is untouched.
++    fn qp_ctx(&self) -> String {
++        format!(
++            "h={} eq={} bo={} ob={} cs={}",
++            self.clause_head.is_some() as u8,
++            self.clause_head.is_some_and(|h| h.connective.is_some()) as u8,
++            self.in_body_occurrence as u8,
++            self.lowering_op_body_term as u8,
++            self.in_computed_slot as u8
++        )
++    }
++
+     fn computed_slot_boolean(&self, sym: Symbol, arity: usize) -> Symbol {
+         if self.in_quoted_term {
+             return sym;
+@@ -34407,6 +34440,9 @@ impl<'a> Loader<'a> {
+     /// slot that asked for it, and the caller keeps the symbol: the load has failed, and
+     /// the stored shape no longer matters.
+     fn data_slot_const_value(&mut self, sym: Symbol, parse_id: ParseTermId) -> Option<Literal> {
++        if self.in_quoted_term && self.kb.has_kind(sym, SymbolKind::Const) {
++            quote_probe(self.parsed, self.parsed.terms.span(parse_id), "C", &self.qp_ctx(), "const kept as its name");
++        }
+         if self.const_fold != ConstFold::Data || !self.kb.has_kind(sym, SymbolKind::Const) {
+             return None;
+         }
+@@ -34451,6 +34487,13 @@ impl<'a> Loader<'a> {
+     /// A chain rooted at a clause parameter or a local binder is a projection on that
+     /// binding and never names a const, however its root is spelled.
+     fn data_slot_dotted_const(&self, parse_id: ParseTermId) -> Option<Symbol> {
++        if self.in_quoted_term {
++            if let Some(name) = self.dotted_name_rooted_at_no_binding(parse_id) {
++                if const_named(self.kb, &name, self.current_scope).is_some() {
++                    quote_probe(self.parsed, self.parsed.terms.span(parse_id), "D", &self.qp_ctx(), "dotted const kept as written");
++                }
++            }
++        }
+         if self.const_fold != ConstFold::Data {
+             return None;
+         }
+@@ -34937,6 +34980,9 @@ impl<'a> Loader<'a> {
+     /// the bracket's own arm builds from the name; and a rule head's bound and a quoted
+     /// `Term` are not data slots. Anything else is the name.
+     fn bare_name_term(&mut self, sym: Symbol, span: Span) -> Term {
++        if self.in_quoted_term && !self.in_type_binding && !sym.is_type_face() && self.kb.entity_field_names(sym).is_some() {
++            quote_probe(self.parsed, span, "E", &self.qp_ctx(), "bare entity name not expanded");
++        }
+         let instance = self.const_fold == ConstFold::Data
+             && !self.in_type_binding
+             && !self.in_quoted_term
+@@ -35439,7 +35485,11 @@ impl<'a> Loader<'a> {
+             && !self.in_body_occurrence
+             && !self.lowering_op_body_term
+         {
+-            return self.kb.quoted_code_term(r);
++            let wrapped = self.kb.quoted_code_term(r);
++            if wrapped != r {
++                quote_probe(self.parsed, self.parsed.terms.span(parse_id), "W", &self.qp_ctx(), "call wrapped as quoted");
++            }
++            return wrapped;
+         }
+         r
+     }
+@@ -35898,6 +35948,13 @@ impl<'a> Loader<'a> {
+                         });
+                     }
+                 }
++                if self.clause_head.is_some()
++                    && self.in_quoted_term
++                    && !self.parsed.terms.is_minted(parse_id)
++                    && !self.kb.symbols.is_resolved(new_functor)
++                {
++                    quote_probe(self.parsed, self.parsed.terms.span(parse_id), "H", &self.qp_ctx(), "unresolved name in a head Term field, not judged");
++                }
+                 if let Some(head) = self.clause_head.filter(|_| !self.in_quoted_term) {
+                     let at = self.source_span_of(parse_id);
+                     if let Some(position) = head.judged_position(parse_id, at) {
+@@ -36600,7 +36657,9 @@ impl<'a> Loader<'a> {
+                             detail,
+                             span: Some(self.parsed.terms.span(parse_id)),
+                         });
+-                    } else if !self.in_quoted_term {
++                    } else if self.in_quoted_term {
++                        quote_probe(self.parsed, self.parsed.terms.span(parse_id), "T", &self.qp_ctx(), "type application kept as written");
++                    } else {
+                         // The application is the one term its type is
+                         // ([`normalize_type_args`]) wherever this walk builds it: a
+                         // clause's data slot, an operation's `requires` and `ensures`, an

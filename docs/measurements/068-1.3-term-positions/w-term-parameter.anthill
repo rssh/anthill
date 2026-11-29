@@ -1,0 +1,14 @@
+namespace w
+  import anthill.reflect.{Term, quoted}
+  operation id(b: Bool) -> Bool = b
+  operation known(g: Term) -> Bool
+  fact known(not(true))
+  fact known(id(true))
+  rule k(?g) :- known(?g)
+  rule k1(1) :- known(not(true))
+  rule k2(1) :- known(id(true))
+  rule held(?g) :- known(?g)
+  fact rel(g: id(true))
+  rule r1(1) :- rel(g: id(true))
+  rule r2(?g) :- rel(g: ?g)
+end

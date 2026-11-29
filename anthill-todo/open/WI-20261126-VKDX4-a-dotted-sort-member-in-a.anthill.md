@@ -9,6 +9,8 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
+- depends_on: WI-20261128-XFD17-a-call-written-in-a-term-typed
+
 ## Description
 
 a dotted sort member in a reflect `Term` field of a `@[simp]` replacement is not the term it spells where the rule fires: `Q(pattern: K.seven)` (a const) is refused at load with the internal-defect message, and `Q(pattern: K.one)` (a nullary operation) loads and is fired as `Q(pattern: 1)`, missing the fact that holds it; the one-segment `seven` / `one` find it
@@ -17,4 +19,10 @@ WHAT HAPPENS. MEASURED 2026-11-26 on d87be1ccc with the anthill CLI, over `sort 
 WHY IT MATTERS. The const's message blames the loader, not the program; the operation's is a wrong answer with no diagnostic, against §8.3's "an operation's name in a field of type Term, written alone or dotted, [is] not a computation and stays the term it spells". The only way round either is the one-segment spelling, an import per member.
 WHAT IS ASKED. A dotted name in a Term field of a replacement read as the same text is where the rule fires. Fired by the resolver in a rule body, it is the term a fact holding the same text holds, so hit answers 1 for K.seven, K.one and a nested sort's K.In.eight. Spliced into an operation body, it is what that body's own construction of the same text gives (`Q(pattern: 7)` for K.seven today); if anthill decides instead that a replacement's quoted field is the written chain wherever it lands, it says so with the reason.
 DONE WHEN. Rows driving it: hit answers 1 for K.seven, K.one and K.In.eight in the replacement and the fact, read against the one-segment twins; g() spliced is what the body's own construction gives; a name with no reading in such a field keeps the treatment it has today (measured first); each row's back-out measured at its site.
+
+## Changes
+
+### 2026-11-29T16:19:49Z — feedback — user
+
+FOLDED INTO WI-20261128-XFD17 (2026-11-29, with the user). Proposal 068 §1.3, as rewritten, reads a field declared Term as any other, which reverses this item's expectation that Q(pattern: K.seven) keeps the dotted name as the term it spells. In a @[simp] replacement, a computed slot, K.seven is its value 7 and K.one is computed to 1; a name held as data is written quoted(term: K.seven). What stays a bug is the internal-defect refusal of Q(pattern: K.seven), and XFD17 removes the Term-field reading behind it. This item waits on XFD17 and is delivered with it, as a row in XFD17's tests.
 

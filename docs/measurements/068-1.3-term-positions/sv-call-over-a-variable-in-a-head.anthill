@@ -1,0 +1,8 @@
+namespace sv
+  import anthill.prelude.{Int64}
+  operation id(n: Int64) -> Int64 = n
+  rule pos(id(?x))
+  rule unbound(1) :- pos(id(?y))
+  rule ground(1) :- pos(id(3))
+  rule bound_later(?y) :- pos(id(?y)), ?y <=> 3
+end

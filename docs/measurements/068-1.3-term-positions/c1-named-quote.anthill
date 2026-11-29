@@ -1,0 +1,14 @@
+namespace c1
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted, term_to_string}
+  entity TermWrapper(n: Int64, x: Term)
+  const K: Int64 = 5
+  fact TermWrapper(n: 1, x: K)
+  fact TermWrapper(n: 2, x: quoted(term: Int64.add(1, 2)))
+  rule TermWrapper(n: 3, x: ?x) :- ?x <=> quoted(term: Int64.add(1, 2))
+  operation viaLet() -> TermWrapper =
+    let x = quoted(term: Int64.add(1, 2))
+    TermWrapper(n: 5, x: x)
+  rule stored(?n, ?x) :- TermWrapper(n: ?n, x: ?x)
+  rule op_let(?w) :- ?w <=> viaLet()
+end

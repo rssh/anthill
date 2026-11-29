@@ -1,0 +1,12 @@
+namespace gv
+  import anthill.reflect.{Term, quoted}
+  fact p(n: 1)
+  operation id(b: Bool) -> Bool = b
+  fact stored(p(n: 1))
+  fact stored(not(p(n: 2)))
+  fact stored(id(true))
+  fact stored_q(quoted(term: id(true)))
+  fact stored_q(quoted(term: not(p(n: 2))))
+  rule run(?g) :- stored(?g), ?g
+  rule run_q(?g) :- stored_q(?g), ?g
+end

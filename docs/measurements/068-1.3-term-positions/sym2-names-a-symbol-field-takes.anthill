@@ -1,0 +1,17 @@
+namespace sym2
+  import anthill.reflect.{Symbol}
+  sort Color
+    entity red
+    entity rgb(r: Int64)
+  end
+  entity WorkItem(id: String, title: String)
+  sort Plain
+  end
+  entity Holder(n: Int64, s: Symbol)
+  fact Holder(n: 1, s: red)
+  fact Holder(n: 2, s: Color)
+  fact Holder(n: 3, s: Plain)
+  fact Holder(n: 4, s: rgb)
+  fact Holder(n: 5, s: WorkItem)
+  rule held(?n, ?s) :- Holder(n: ?n, s: ?s)
+end

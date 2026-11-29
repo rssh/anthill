@@ -1,0 +1,11 @@
+namespace v
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, term_to_string, quoted}
+  entity Witness(goal: Term)
+  operation id(b: Bool) -> Bool = b
+  fact held(w: Witness(goal: id(true)))
+  fact flag(b: true)
+  rule e3(1) :- held(w: Witness(goal: id(true)))
+  rule e3q(1) :- held(w: Witness(goal: quoted(term: id(true))))
+  rule nonterm(1) :- flag(b: id(true))
+end

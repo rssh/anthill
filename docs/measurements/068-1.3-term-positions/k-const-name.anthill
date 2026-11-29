@@ -1,0 +1,9 @@
+namespace k
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term}
+  entity TermWrapper(x: Term)
+  const K: Int64 = 5
+  fact TermWrapper(x: K)
+  rule by_name(1) :- TermWrapper(x: K)
+  rule by_value(1) :- TermWrapper(x: 5)
+end

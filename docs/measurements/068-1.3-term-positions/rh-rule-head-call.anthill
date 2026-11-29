@@ -1,0 +1,14 @@
+namespace rh
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted}
+  operation id(n: Int64) -> Int64 = n
+  entity Witness(goal: Term)
+  entity IntWrapper(x: Int64)
+  fact do_something
+  fact p(n: 7)
+  rule held(w: Witness(goal: not(true))) :- do_something
+  rule iw(w: IntWrapper(x: id(?n))) :- p(n: ?n)
+  rule q_held(?w) :- held(w: ?w)
+  rule q_iw(?w) :- iw(w: ?w)
+  rule q_iw_value(1) :- iw(w: IntWrapper(x: 7))
+end

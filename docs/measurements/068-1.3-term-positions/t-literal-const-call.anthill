@@ -1,0 +1,22 @@
+namespace t
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Term, quoted}
+  entity TermWrapper(x: Term)
+  entity IntWrapper(x: Int64)
+  operation id(b: Int64) -> Int64 = b
+  const K: Int64 = 5
+  fact TermWrapper(x: 5)
+  fact TermWrapper(x: K)
+  fact TermWrapper(x: id(7))
+  fact IntWrapper(x: K)
+  fact IntWrapper(x: id(7))
+  rule stored(?x) :- TermWrapper(x: ?x)
+  rule lit(1) :- TermWrapper(x: 5)
+  rule konst(1) :- TermWrapper(x: K)
+  rule call(1) :- TermWrapper(x: id(7))
+  rule call_value(1) :- TermWrapper(x: 7)
+  rule bind_lit(?w) :- ?w <=> TermWrapper(x: 5)
+  rule bind_call(?w) :- ?w <=> TermWrapper(x: id(7))
+  rule int_stored(?x) :- IntWrapper(x: ?x)
+  rule int_call(1) :- IntWrapper(x: id(7))
+end
