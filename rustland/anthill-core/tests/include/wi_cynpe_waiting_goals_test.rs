@@ -165,7 +165,7 @@ fn residual_holds_call(kb: &KnowledgeBase, sol: &Solution, name: &str) -> bool {
 // ── the WI-938 hook: a call that did not run waits ────────────────────────────────────────
 
 /// 35E14's `late`: `Colour.score(x, 3)` runs before the typed head's generator binds `x`. The
-/// call is SUSPENDED on `x`, is asked again once the generator binds it, and the clause
+/// call is BLOCKED on `x`, is asked again once the generator binds it, and the clause
 /// answers `blue`, definitely. Before: no solutions — the hook sent the call to candidate
 /// selection, which has no clause for `score/2`.
 #[test]
@@ -185,7 +185,7 @@ fn a_call_that_never_gets_its_argument_is_a_conditional_answer() {
     assert!(residual_holds_call(&kb, &sols[0], "score"), "the residual carries the call");
     assert!(
         sols[0].undecided.is_empty(),
-        "a call waiting on a variable is SUSPENDED, not undecided; got {:?}",
+        "a call waiting on a variable is BLOCKED, not undecided; got {:?}",
         sols[0].undecided
     );
     assert!(stats.errors.is_empty(), "nothing faulted; got {:?}", stats.errors);
@@ -299,7 +299,7 @@ fn a_suspended_goal_is_asked_once() {
 }
 
 /// An UNREDUCED goal is never asked again — not even once a sibling binds a variable it
-/// holds (`?c`): no binding makes an implementation reachable. Suspended on its variables
+/// holds (`?c`): no binding makes an implementation reachable. Blocked on its variables
 /// instead, it was asked a second time when `?c` was bound.
 #[test]
 fn a_parked_goal_is_never_asked_again() {

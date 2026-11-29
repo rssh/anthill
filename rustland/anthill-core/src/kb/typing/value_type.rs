@@ -1409,7 +1409,7 @@ pub(super) fn simp_guard_decision(
     };
     match refusal {
         Some(refusal) => (FindDictOutcome::DontFire, Some(refusal)),
-        None if carriers.known.len() < carriers.count => (FindDictOutcome::Suspend, None),
+        None if carriers.known.len() < carriers.count => (FindDictOutcome::Blocked, None),
         None => (FindDictOutcome::Fire, None),
     }
 }
@@ -1737,7 +1737,7 @@ pub(crate) enum FindDictOutcome {
     DontFire,
     /// A carrier type is under-determined → suspend as residual; retry once the
     /// binding is determined.
-    Suspend,
+    Blocked,
 }
 
 /// Each witness argument's CARRIED TYPE (`value_type_term`, WI-578) — the same
@@ -1857,7 +1857,7 @@ fn anchor_guard(kb: &KnowledgeBase, spec_sort: Symbol, arg_types: &[Value]) -> F
         // answer nothing.
         Some(carrier) if carrier_provides_spec(kb, carrier, spec_sort) => FindDictOutcome::Fire,
         Some(_) => FindDictOutcome::DontFire,
-        None => FindDictOutcome::Suspend,
+        None => FindDictOutcome::Blocked,
     }
 }
 
@@ -2069,7 +2069,7 @@ pub(crate) fn fetch_dictionary_from_type(
     ) {
         Ok(goal) => goal,
         Err(TypeBoundVerdict::Refuted) => return FindDictFetch::Guard(FindDictOutcome::DontFire),
-        Err(TypeBoundVerdict::Suspend) => return FindDictFetch::Guard(FindDictOutcome::Suspend),
+        Err(TypeBoundVerdict::Blocked) => return FindDictFetch::Guard(FindDictOutcome::Blocked),
         Err(TypeBoundVerdict::Holds) => {
             unreachable!("building a requirement returns its goal on success")
         }
@@ -2679,7 +2679,7 @@ pub(crate) fn typed_pattern_bounds_hold(
                     return None;
                 }
             }
-            TypeBoundPin::Refuted | TypeBoundPin::Suspend => return None,
+            TypeBoundPin::Refuted | TypeBoundPin::Blocked => return None,
         }
     }
     for r in kb.rule_provider_requirements(rid).to_vec() {
@@ -2724,7 +2724,7 @@ pub(crate) enum TypeBoundVerdict {
     /// set and the wrong one: an arrow or a tuple is a fully determined type that
     /// [`types_compatible`] has an arm for, so withholding on it left rows the guard
     /// exists to reject standing as conditional answers. See [`type_bound_verdict`].
-    Suspend,
+    Blocked,
 }
 
 /// [`TypeBoundVerdict`] for one `(value, declared bound)` pair.
@@ -2792,7 +2792,7 @@ pub(crate) fn type_bound_verdict_view(
     // sides are determined types there is a verdict, and withholding one leaves a row
     // the guard was written to reject standing as a conditional answer.
     if type_is_undetermined(kb, &ty) || type_is_undetermined(kb, bound) {
-        return TypeBoundVerdict::Suspend; // WI-067 — never NAF-decide an open variable
+        return TypeBoundVerdict::Blocked; // WI-067 — never NAF-decide an open variable
     }
     // A spec over a parameter in a stored bound is the requirement a head wrote through
     // its member (`?x: Summable.T`) or a type variable: the matched value's sort provides
@@ -2841,8 +2841,8 @@ pub(crate) enum TypeBoundPin {
     /// (`[1, 2]` against `List[T = ?t]` where σ already holds `?t := String`).
     Refuted,
     /// The value's own type is not determined yet, so it cannot pin anything. Re-asked
-    /// by rotation, exactly as [`TypeBoundVerdict::Suspend`] is.
-    Suspend,
+    /// by rotation, exactly as [`TypeBoundVerdict::Blocked`] is.
+    Blocked,
 }
 
 /// [`TypeBoundPin`] for one `(value, bound)` pair — the (in, out) read.
@@ -2949,7 +2949,7 @@ fn pin_bound_as_a_bound(
         Some(value_type_term(kb, subst, value)).filter(|ty| !type_is_undetermined(kb, ty))
     };
     let Some(ty) = ty else {
-        return TypeBoundPin::Suspend;
+        return TypeBoundPin::Blocked;
     };
     // A carrier of the bound with provider requirements has them checked against the value's
     // type ([`carrier_requirements_hold`]), except one whose dictionary the clause was handed:

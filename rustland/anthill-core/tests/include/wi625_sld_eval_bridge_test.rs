@@ -13,7 +13,7 @@
 //!   * suspend — the scratch interpreter runs in `bridge_mode`, so a semantic
 //!     comparison that reaches a genuinely undecided point (a truncated proof or
 //!     an eq-overriding carrier buried under non-overriding structure) raises
-//!     `EvalError::Suspended` rather than importing a membership-wrong structural
+//!     `EvalError::Blocked` rather than importing a membership-wrong structural
 //!     verdict into resolution (`bridge_mode_suspends_on_buried_override`).
 
 use crate::common;
@@ -414,7 +414,7 @@ fn bridge_mode_suspends_on_buried_override() {
     );
     let r = bridged.call(EQ, &anthill_core::eval::HostValue::all(&[a, b])).map(|h| h.value);
     assert!(
-        matches!(r, Err(EvalError::Suspended { .. })),
+        matches!(r, Err(EvalError::Blocked { .. })),
         "under the resolver bridge an undecided inner `eq` must SUSPEND, got {r:?}",
     );
 }

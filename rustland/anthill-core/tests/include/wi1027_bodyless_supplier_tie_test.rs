@@ -291,7 +291,7 @@ fn a_witness_supplier_no_longer_silently_outranks_the_carriers_member() {
 }
 
 /// WI-1012's COST (3), the reason that ticket existed, on this half: a rule reaching the
-/// tie through an operation. `bridge_op_to_eval` residualizes every non-`Suspended` eval
+/// tie through an operation. `bridge_op_to_eval` residualizes every non-`Blocked` eval
 /// error to `None` (WI-483), so the refusal degraded to SILENCE — the rule reported the
 /// ambiguity by not answering.
 ///

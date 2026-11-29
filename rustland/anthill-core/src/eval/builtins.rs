@@ -1629,7 +1629,7 @@ fn named_tuple_eq(i: &mut Interpreter, args: &[Value]) -> Result<Value, EvalErro
             crate::kb::resolve::BridgeEqOutcome::Undecided { truncated } => {
                 let detail = "a component of a tuple's equality could not be decided".to_string();
                 return Err(if i.bridge_mode() {
-                    EvalError::Suspended { detail, truncated }
+                    EvalError::Blocked { detail, truncated }
                 } else {
                     EvalError::Internal(detail)
                 });
@@ -6653,7 +6653,7 @@ fn reflect_unify(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Eval
         // is documented as "the two terms do not unify" — a DEFINITE claim. An
         // operand the reduction could not decide licenses neither answer, so it
         // leaves through the channel that already means "cannot decide yet":
-        // `Suspended` is turned back into a resolver DELAY by `bridge_op_to_eval`
+        // `Blocked` is turned back into a resolver DELAY by `bridge_op_to_eval`
         // (its own doc: the evaluator is thereby interruptible), and surfaces
         // loudly at top-level eval, which never sets `bridge_mode`.
         //
@@ -6661,7 +6661,7 @@ fn reflect_unify(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Eval
         // the language is the real repair and is not this ticket's; until then a
         // loud suspend is the honest half of the pair, per CLAUDE.md's "prefer a
         // loud error over a silent skip".
-        TermUnification::Undecided => Err(EvalError::Suspended {
+        TermUnification::Undecided => Err(EvalError::Blocked {
             detail: format!(
                 "reflect.unify: an operand is an unevaluated call the reduction could not \
                  decide, so neither `some(σ)` nor `none` is true of this pair{}",

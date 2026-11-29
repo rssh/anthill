@@ -438,7 +438,7 @@ end
 ///
 /// (This pins the "not applicable" half of the split. The other decline — a macro
 /// whose EVALUATION fails with something that is neither a host rejection nor a
-/// raise — is `try_expand_macro`'s `Err(e) => Ok(None)` arm: a `Suspended` flounder
+/// raise — is `try_expand_macro`'s `Err(e) => Ok(None)` arm: a `Blocked` flounder
 /// is "not yet", and an unrelated evaluator error is not the author's to read.)
 #[test]
 fn a_macro_that_is_not_applicable_still_declines_quietly() {

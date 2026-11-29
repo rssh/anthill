@@ -264,7 +264,7 @@ end
 ///   * the bound value reached the next call σ-applied into the goal as a SPLICED
 ///     occurrence, so `apply1` bound its parameter to a node rather than a closure
 ///     ("unknown operation: …apply1.f") and `Map.size` refused its receiver — both rows
-///     SUSPENDED. The resolver→eval boundary (`Interpreter::call_op_bridged`) cancels
+///     BLOCKED. The resolver→eval boundary (`Interpreter::call_op_bridged`) cancels
 ///     the wrapper now, leaving the resolver's own builtins the carrier the goal holds;
 ///   * with that fixed, the closure rows PANICKED — `enter_closure` read the closure
 ///     through `self.closures`, the READING interpreter's arena (index out of bounds).

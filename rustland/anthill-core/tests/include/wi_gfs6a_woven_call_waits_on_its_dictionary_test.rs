@@ -1,4 +1,4 @@
-//! WI-20261013-GFS6A — proposal 068 §2.1–2.2, the dictionary half: a woven call is SUSPENDED
+//! WI-20261013-GFS6A — proposal 068 §2.1–2.2, the dictionary half: a woven call is BLOCKED
 //! on its dictionary, and the dictionary a provider has reaches it; where no provider has one
 //! the requirement is not available and the goal fails.
 //!
@@ -447,7 +447,7 @@ fn a_dictionary_never_bound_is_a_conditional_answer() {
             panic!("param: {param}: one row; got {} solutions", sols.len());
         };
         assert!(!sol.is_definite(), "param: {param}: the call waits for its carrier");
-        assert!(sol.undecided.is_empty(), "param: {param}: SUSPENDED, not undecided: {:?}", sol.undecided);
+        assert!(sol.undecided.is_empty(), "param: {param}: BLOCKED, not undecided: {:?}", sol.undecided);
         let held: Vec<String> = sol
             .residual
             .iter()

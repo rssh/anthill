@@ -165,7 +165,7 @@ fn spec_op_bare_goal_is_not_a_residual() {
             all.len(),
             1,
             "`{qn}` must produce exactly one solution — two means the goal routed but \
-             the bridge SUSPENDED on every Box (cause 2); got {all:?}"
+             the bridge was BLOCKED on every Box (cause 2); got {all:?}"
         );
         assert!(
             all[0].1,

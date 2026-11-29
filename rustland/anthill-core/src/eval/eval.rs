@@ -4808,7 +4808,7 @@ impl Interpreter {
             // `wi625_sld_eval_bridge_test::bridge_mode_suspends_on_buried_override` fails
             // without it: the typed `eq` at `Option[T = Set[…]]` reaches `Set.eq` here.
             crate::kb::resolve::PredicateProof::Undecided { fault: None, truncated } if self.bridge_mode() => {
-                Err(EvalError::Suspended {
+                Err(EvalError::Blocked {
                     detail: format!(
                         "bridge: rule-backed predicate `{}` is undecided at these arguments",
                         self.kb.local_name_of(pred)

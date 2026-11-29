@@ -176,7 +176,7 @@ pub enum EvalError {
     /// this bit a nested truncation would reach `bridge_eq_op_to_eval` as an
     /// indistinguishable flounder and the outer stream's `truncated` flag would
     /// stay clear — the exact WI-628 hole, one bridge level up.
-    Suspended {
+    Blocked {
         detail: String,
         truncated: bool,
     },
@@ -523,11 +523,11 @@ pub enum BridgeDisposition {
     /// A search BELOW was cut short, so this answer set is INCOMPLETE — but nothing
     /// here has a sentence worth printing.
     ///
-    /// Two producers: `EvalError::Suspended { truncated: true }`, a nested carrier-`eq`
+    /// Two producers: `EvalError::Blocked { truncated: true }`, a nested carrier-`eq`
     /// whose closed sub-proof hit its depth cap, and a raise of the runtime's
     /// `search_truncated`, a drain the callee ran whose search was cut. THE BRIDGE DROPPED
     /// THE FIRST ONE'S BIT — it
-    /// matched `Suspended { .. }` and returned `None`, so a truncation that
+    /// matched `Blocked { .. }` and returned `None`, so a truncation that
     /// [`crate::kb::KnowledgeBase::bridge_eq_op_to_eval`] reads through (WI-628) died
     /// at this bridge instead. An eager NAF/guard consumer then read the short result
     /// as a refutation, which is the WI-628 hole one bridge over.
@@ -632,8 +632,8 @@ impl EvalError {
             // when `EvalConfig::bridge_mode` is set … turned into a delay (the
             // resolver's own SUSPEND)". Its `truncated` bit is the one thing that must
             // still cross (WI-628).
-            EvalError::Suspended { truncated: false, .. } => BridgeDisposition::Schedule,
-            EvalError::Suspended { truncated: true, .. } => BridgeDisposition::Truncation,
+            EvalError::Blocked { truncated: false, .. } => BridgeDisposition::Schedule,
+            EvalError::Blocked { truncated: true, .. } => BridgeDisposition::Truncation,
             // AN OPERATION NOTHING RAN, reached at run time: the UNREDUCED population
             // (kernel-language.md §8.3) — a body-less spec operation at a carrier no
             // provider supplies, which the resolver PARKS as undecided so that a failing
@@ -980,7 +980,7 @@ impl std::fmt::Display for EvalError {
                 "const `{name}` has no value source in this build: it is host-supplied \
                  (bodyless) and no reflect builtin is registered for it"
             ),
-            EvalError::Suspended { detail, .. } => {
+            EvalError::Blocked { detail, .. } => {
                 write!(f, "semantic comparison suspended (undecided): {detail}")
             }
             // WI-843: neither message may say "the instances are incoherent" any

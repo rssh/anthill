@@ -3081,7 +3081,7 @@ pub(super) fn spec_at_an_unknown_carrier(
     (owed
         && matches!(
             spec_op_call_carrier_outcome(kb, functor, pos_args, named_args, spec).0,
-            FindDictOutcome::Suspend
+            FindDictOutcome::Blocked
         ))
     .then_some(spec)
 }

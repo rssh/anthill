@@ -106,7 +106,7 @@ pub struct EvalConfig {
     /// WI-625 gap 1 (SLD→eval bridge): this interpreter was lent to the resolver
     /// to run a host-bodied op at resolution. Because the resolver above CAN
     /// residualize (delay), a semantic comparison that reaches a genuinely
-    /// undecided point must SUSPEND (`EvalError::Suspended`) rather than force a
+    /// undecided point must SUSPEND (`EvalError::Blocked`) rather than force a
     /// possibly-membership-wrong structural verdict — the resolver then delays.
     /// Off for every top-level eval (which has nowhere to suspend *to*, so its
     /// structural fallback is the documented behaviour).
@@ -175,7 +175,7 @@ impl HostEnv {
         is_one_of(kb, &self.unfilled, v)
     }
 
-    /// Read the position `v` stands at: `Err(Suspended)` when it is one of the caller's
+    /// Read the position `v` stands at: `Err(Blocked)` when it is one of the caller's
     /// unfilled variables, so the call waits as a ground host function's does. `what`
     /// names the read, for the suspension's detail.
     pub fn read(&self, kb: &KnowledgeBase, v: &Value, what: &str) -> Result<(), EvalError> {
@@ -198,7 +198,7 @@ fn is_one_of(kb: &KnowledgeBase, unknowns: &[crate::kb::term::VarId], v: &Value)
 
 /// The suspension of a read of one of the caller's unfilled variables (068 §2).
 fn unfilled_read(what: &str) -> EvalError {
-    EvalError::Suspended {
+    EvalError::Blocked {
         detail: format!("bridge: {what} reads a variable the rule has not bound yet"),
         truncated: false,
     }
@@ -1508,7 +1508,7 @@ impl Interpreter {
         // `Node(Spliced(v))`; eval reads those values by carrier, and they refused it —
         // MEASURED, `adder(10) <=> ?f, apply1(?f, 1) = 11` bound the parameter to a node
         // ("unknown operation: …apply1.f") and `Map.put(..) <=> ?m, Map.size(?m) = 1`
-        // refused its receiver, both SUSPENDED. Cancelled here and not upstream in the
+        // refused its receiver, both BLOCKED. Cancelled here and not upstream in the
         // σ-walk: the resolver's own builtins (the occurrence readers) are handed the
         // carrier the goal holds, and read it as such. `Value::carried` strips every
         // wrapper layer, whichever path the argument came by.
@@ -1647,7 +1647,7 @@ impl Interpreter {
             ) {
                 BridgeRequirements::NoneNeeded => smallvec::SmallVec::new(),
                 BridgeRequirements::Unresolvable { detail } => {
-                    return Err(EvalError::Suspended {
+                    return Err(EvalError::Blocked {
                         detail: format!(
                             "bridge: cannot resolve a required dictionary for `{}` at these \
                          argument types: {detail}",
@@ -1669,7 +1669,7 @@ impl Interpreter {
                 // this arm adds only its `bridge:` prefix, the same division the
                 // `Unresolvable` arm above uses with typing.rs's `detail`. Two hand-kept
                 // copies of one message would drift, and only the `Display` copy is under
-                // test — MEASURED, nothing in the crate destructures `Suspended.detail`
+                // test — MEASURED, nothing in the crate destructures `Blocked.detail`
                 // at all (the bridge's two readers take `..` / `truncated`, `simp_rewrite`
                 // residualizes), so this text is the record left for whoever first
                 // surfaces one, not something a test could pin today.
@@ -1679,7 +1679,7 @@ impl Interpreter {
                         requirement,
                         candidates,
                     };
-                    return Err(EvalError::Suspended {
+                    return Err(EvalError::Blocked {
                         detail: format!("bridge: {tie}"),
                         // An ambiguity is a flounder, not a truncated search.
                         truncated: false,
@@ -1689,7 +1689,7 @@ impl Interpreter {
                     let p = crate::kb::typing::op_owner_provision(&self.kb, sym);
                     self.frame_requirements_from_trees(parent, p, &trees)
                         .map_err(|f| {
-                            EvalError::Suspended {
+                            EvalError::Blocked {
                                 detail: match f {
                                     FrameReqFailure::CallerScopeSlot(name) => format!(
                                         "bridge: requirement `{}` for `{}` resolved to a \
@@ -1726,7 +1726,7 @@ impl Interpreter {
     /// constructible and the slot is not at fault (WI-1045 — collapsing the second
     /// into the first reported a missing stdlib namespace as an unresolvable
     /// requirement, the WI-855 mis-attribution shape). The SPELLING of each is the
-    /// caller's: the WI-625 bridge residualizes (`Suspended`), WI-822's
+    /// caller's: the WI-625 bridge residualizes (`Blocked`), WI-822's
     /// value-directed dispatch raises (`Internal`). Both otherwise built this list
     /// identically, so it has one owner.
     fn frame_requirements_from_trees(
@@ -2011,7 +2011,7 @@ impl Interpreter {
 
     /// WI-625 gap 1: is this interpreter running as the resolver's op-body
     /// bridge? When set, semantic comparisons that reach an undecided point
-    /// suspend ([`EvalError::Suspended`]) instead of forcing a structural
+    /// suspend ([`EvalError::Blocked`]) instead of forcing a structural
     /// verdict. See [`EvalConfig::bridge_mode`].
     pub(crate) fn bridge_mode(&self) -> bool {
         self.config.bridge_mode

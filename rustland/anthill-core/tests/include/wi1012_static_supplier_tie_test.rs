@@ -10,7 +10,7 @@
 //!   1. `anthill check` passed on a program the interpreter refuses;
 //!   2. a tie in code that never RUNS never reported;
 //!   3. on the SLD path the refusal DEGRADED TO SILENCE — `bridge_op_to_eval`
-//!      residualizes every non-`Suspended` eval error to `None` (WI-483), so a rule
+//!      residualizes every non-`Blocked` eval error to `None` (WI-483), so a rule
 //!      reaching a 2-supplier defaulted op answered NOTHING.
 //!
 //! (3) is the reason the ticket exists, and it was MEASURED before any code changed:
@@ -175,7 +175,7 @@ fn a_concrete_carrier_tie_is_refused_at_load() {
 /// COST (3), THE REASON THIS TICKET EXISTS — and the measurement that found it.
 /// MEASURED BEFORE THE FIX: this exact program loaded CLEAN and `query_unary` on
 /// `answer` returned `[]`. The rule reported the tie by not answering, because
-/// `bridge_op_to_eval` residualizes every non-`Suspended` eval error to `None` (WI-483
+/// `bridge_op_to_eval` residualizes every non-`Blocked` eval error to `None` (WI-483
 /// substitution transparency) — inherited family policy, documented in
 /// `docs/kernel-language.md` §"Where the ambiguity error is raised", and exactly the
 /// "prefer a loud error over a silent skip" case.

@@ -260,7 +260,7 @@ fn a_field_reads_through_as_term() {
         interp.kb().local_name_of(*functor),
         "some",
         "`term_field(as_term(some(7)), \"value\")` answered {got:?} — at filing this \
-         SUSPENDED, because `as_term` yields a `Value::Entity` the reader refused"
+         was BLOCKED, because `as_term` yields a `Value::Entity` the reader refused"
     );
     let inner = named
         .iter()

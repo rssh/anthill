@@ -26,7 +26,7 @@ pub(crate) fn carrier_requirements_hold(
         return TypeBoundVerdict::Holds;
     }
     if type_is_undetermined(kb, ty) {
-        return TypeBoundVerdict::Suspend;
+        return TypeBoundVerdict::Blocked;
     }
     let mut scope_subst = Substitution::with_parent(subst.clone());
     scope_subst.bind_value(kb, carrier, ty.clone());
@@ -35,7 +35,7 @@ pub(crate) fn carrier_requirements_hold(
         match instance_at_carrier(kb, subst, ty, &instance) {
             InstanceVerdict::Holds(_) => {}
             InstanceVerdict::Refuted => return TypeBoundVerdict::Refuted,
-            InstanceVerdict::Suspend => return TypeBoundVerdict::Suspend,
+            InstanceVerdict::Blocked => return TypeBoundVerdict::Blocked,
         }
     }
     TypeBoundVerdict::Holds
@@ -46,7 +46,7 @@ pub(crate) fn carrier_requirements_hold(
 pub(crate) enum InstanceVerdict {
     Holds(SortGoal),
     Refuted,
-    Suspend,
+    Blocked,
 }
 
 /// Does `instance` hold at its carrier `ty`: the instance search a rule's guard reads, through
@@ -62,7 +62,7 @@ pub(crate) fn instance_at_carrier(
     let goal = match provider_requirement_goal(kb, subst, ty, instance) {
         Ok(goal) => goal,
         Err(TypeBoundVerdict::Refuted) => return InstanceVerdict::Refuted,
-        Err(TypeBoundVerdict::Suspend) => return InstanceVerdict::Suspend,
+        Err(TypeBoundVerdict::Blocked) => return InstanceVerdict::Blocked,
         Err(TypeBoundVerdict::Holds) => unreachable!("building a requirement returns its goal on success"),
     };
     resolved_instance(kb, goal)
@@ -72,7 +72,7 @@ fn resolved_instance(kb: &mut KnowledgeBase, goal: SortGoal) -> InstanceVerdict 
     match resolve_in_empty_scope(kb, &goal, DefaultRung::Consult) {
         ResolutionResult::Resolved(_) => InstanceVerdict::Holds(goal),
         ResolutionResult::NoMatch { .. } => InstanceVerdict::Refuted,
-        ResolutionResult::Ambiguous { .. } | ResolutionResult::Cyclic { .. } => InstanceVerdict::Suspend,
+        ResolutionResult::Ambiguous { .. } | ResolutionResult::Cyclic { .. } => InstanceVerdict::Blocked,
     }
 }
 
@@ -97,7 +97,7 @@ pub(crate) fn type_application_goal(
     let written = requirement_bracket(kb, &instance).written;
     if let Some(carrier_param) = spec_carrier_param_or_sole(kb, spec) {
         let Some((_, ty)) = written.iter().find(|(key, _)| same_label(kb, carrier_param, *key)) else {
-            return InstanceVerdict::Suspend;
+            return InstanceVerdict::Blocked;
         };
         // The effect-row kind anchor is satisfied structurally by an effect row, as type
         // checking reads it ([`effects_runtime_sym`]), and never resolved against providers.
@@ -109,7 +109,7 @@ pub(crate) fn type_application_goal(
                     carrier: None,
                     left_open: SmallVec::new(),
                 }),
-                _ if type_is_undetermined(kb, ty) => InstanceVerdict::Suspend,
+                _ if type_is_undetermined(kb, ty) => InstanceVerdict::Blocked,
                 _ => InstanceVerdict::Refuted,
             };
         }
@@ -118,13 +118,13 @@ pub(crate) fn type_application_goal(
         // σ-walked, so a global variable left in it is unbound; a rigid one is a type, which the
         // guard's check reads too.
         if type_is_undetermined(kb, ty) || mentions_unbound(kb, ty) {
-            return InstanceVerdict::Suspend;
+            return InstanceVerdict::Blocked;
         }
         let ty = ty.clone();
         return instance_at_carrier(kb, subst, &ty, &instance);
     }
     if written.iter().any(|(_, value)| mentions_unbound(kb, value)) {
-        return InstanceVerdict::Suspend;
+        return InstanceVerdict::Blocked;
     }
     let WitnessGoal { goal, .. } = sort_goal_with_wildcards(kb, spec, SmallVec::new(), None, &written);
     resolved_instance(kb, goal)
@@ -150,7 +150,7 @@ pub(crate) fn carrier_requirements_in_type(
             let actual = walk_type_deep_value(kb, subst, &ty);
             match carrier_requirements_hold(kb, subst, v, &actual) {
                 TypeBoundVerdict::Refuted => return TypeBoundVerdict::Refuted,
-                TypeBoundVerdict::Suspend => verdict = TypeBoundVerdict::Suspend,
+                TypeBoundVerdict::Blocked => verdict = TypeBoundVerdict::Blocked,
                 TypeBoundVerdict::Holds => {}
             }
         } else {
@@ -191,7 +191,7 @@ pub(crate) fn provider_requirement_goal_with_provider(
     provider: Option<Symbol>,
 ) -> Result<SortGoal, TypeBoundVerdict> {
     if type_is_undetermined(kb, ty) {
-        return Err(TypeBoundVerdict::Suspend);
+        return Err(TypeBoundVerdict::Blocked);
     }
     let Some(spec) = sort_functor_of_view(kb, instance) else {
         return Err(TypeBoundVerdict::Refuted);
@@ -210,7 +210,7 @@ pub(crate) fn provider_requirement_goal_with_provider(
     let Some(WitnessGoal { mut goal, .. }) =
         anchor_sort_goal(kb, spec, std::slice::from_ref(ty), &written.written)
     else {
-        return Err(TypeBoundVerdict::Suspend);
+        return Err(TypeBoundVerdict::Blocked);
     };
     for (key, _) in &mut goal.bindings {
         if carrier_param.is_some_and(|p| same_label(kb, p, *key)) {
@@ -251,7 +251,7 @@ pub(crate) fn provider_requirement_goal_with_provider(
         .collect();
     if !omitted.is_empty() {
         let Some(base) = provider.or_else(|| sort_functor_of_view(kb, ty)) else {
-            return Err(TypeBoundVerdict::Suspend);
+            return Err(TypeBoundVerdict::Blocked);
         };
         // No provision of the carrier's sort to read them off: they are read off the provisions
         // that answer the written elements, a witness's among them, as an operation's
@@ -263,19 +263,19 @@ pub(crate) fn provider_requirement_goal_with_provider(
         // another witness gives.
         let Some((view, _)) = subtype_provider_view(kb, base, spec) else {
             if provider.is_some() {
-                return Err(TypeBoundVerdict::Suspend);
+                return Err(TypeBoundVerdict::Blocked);
             }
             let mut open = goal.clone();
             open.bindings.retain(|(key, _)| !omitted.contains(key));
             open.left_open.extend(omitted.iter().copied());
             let said = match open_slots_said(kb, &open, &omitted) {
                 OpenSlotsSaid::One(said) => said,
-                OpenSlotsSaid::Apart(_) => return Err(TypeBoundVerdict::Suspend),
+                OpenSlotsSaid::Apart(_) => return Err(TypeBoundVerdict::Blocked),
                 OpenSlotsSaid::Nothing => return Err(TypeBoundVerdict::Refuted),
             };
             for (key, value) in omitted.iter().zip(said) {
                 let Some(value) = value else {
-                    return Err(TypeBoundVerdict::Suspend);
+                    return Err(TypeBoundVerdict::Blocked);
                 };
                 let slot = goal
                     .bindings
@@ -290,7 +290,7 @@ pub(crate) fn provider_requirement_goal_with_provider(
         let (view, _) = provider_view_at_instance(kb, subst, base, &args, view);
         for key in omitted {
             let Some((_, value)) = view.iter().find(|(k, _)| same_label(kb, *k, key)) else {
-                return Err(TypeBoundVerdict::Suspend);
+                return Err(TypeBoundVerdict::Blocked);
             };
             let slot = goal
                 .bindings

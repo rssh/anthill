@@ -1793,7 +1793,7 @@ fn stored_eq_operand_functor(kb: &KnowledgeBase, rid: RuleId, idx: usize) -> Opt
 /// wrong AND why. That is `Err(MacroRejection)` — the reason is known here and
 /// nowhere downstream, so it is carried out to be reported at the redex instead
 /// of being flattened into a decline. Every other `Err` still declines: a
-/// `Suspended` flounder is "not yet", and an unrelated evaluator error is not the
+/// `Blocked` flounder is "not yet", and an unrelated evaluator error is not the
 /// author's to read.
 fn try_expand_macro(
     kb: &mut KnowledgeBase,
@@ -1909,7 +1909,7 @@ fn try_expand_macro(
         }),
         // Any OTHER failure to produce an occurrence declines: the template call is
         // kept, and its downstream type-check surfaces the failure loudly at the
-        // redex. A `Suspended` flounder / runtime-domain error residualizes quietly;
+        // redex. A `Blocked` flounder / runtime-domain error residualizes quietly;
         // an `Internal` evaluator bug is asserted loudly, mirroring `bridge_op_to_eval`.
         Err(e) => {
             debug_assert!(

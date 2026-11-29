@@ -36,9 +36,9 @@ pub(super) enum Stuck {
     /// the test delays.
     Symbolic,
     /// It cannot run YET: an argument it needs is an unbound variable (068 §2's
-    /// SUSPENDED). Design D1: its blockers are the free variables of its arguments,
+    /// BLOCKED). Design D1: its blockers are the free variables of its arguments,
     /// which the goal carrying it mentions, so ordinary rotation re-asks it.
-    Suspended,
+    Blocked,
     /// It can never run: no implementation is reachable (068 §2's UNREDUCED) — the
     /// operation has none of any kind, or it is a body-less spec operation whose ground
     /// carrier no provider supplies. Undecided, never false.
@@ -53,7 +53,7 @@ pub(super) enum Stuck {
 impl Stuck {
     /// The state of a value holding stuck calls in two states. ABSENT wins — the value
     /// does not exist, whatever the others turn out to be; then UNREDUCED — no binding can
-    /// make the value decidable (068 §2.2); a SUSPENDED call may still run, so it wins over
+    /// make the value decidable (068 §2.2); a BLOCKED call may still run, so it wins over
     /// a SYMBOLIC one.
     pub(super) fn join(self, other: Stuck) -> Stuck {
         self.max(other)
@@ -67,7 +67,7 @@ impl Stuck {
             Stuck::Unreduced => BuiltinResult::Unknown {
                 cause: UnknownCause::Unreduced,
             },
-            Stuck::Suspended | Stuck::Symbolic => BuiltinResult::delay(),
+            Stuck::Blocked | Stuck::Symbolic => BuiltinResult::delay(),
         }
     }
 }
@@ -98,7 +98,7 @@ impl Holes {
 
 /// The walk's state: where a stuck call goes, and whether anything was replaced.
 struct EvalCtx<'h> {
-    /// `Some` — a stuck SUSPENDED / UNREDUCED call becomes a hole and the walk goes on (an
+    /// `Some` — a stuck BLOCKED / UNREDUCED call becomes a hole and the walk goes on (an
     /// ABSENT one still fails the value: it has nothing to wait for); `None` — any stuck
     /// call makes the whole value stuck.
     holes: Option<&'h mut Holes>,
@@ -212,7 +212,7 @@ impl KnowledgeBase {
         }
     }
 
-    /// Evaluate `v` under `subst`, replacing each SUSPENDED / UNREDUCED call by a hole
+    /// Evaluate `v` under `subst`, replacing each BLOCKED / UNREDUCED call by a hole
     /// ([`Holes`]) — the reading a value that is BUILT needs (`<=>`'s operands, a goal's
     /// arguments), since no binding may hold an unevaluated call (068 §1.2). A SYMBOLIC
     /// call stays in place (design D7). The second component says whether anything was
@@ -637,7 +637,7 @@ impl KnowledgeBase {
 
     /// A compound expression in a value slot ([`evaluated_form`]), run as the same text
     /// runs in an operation body ([`Self::bridge_form_to_eval`]). `Err` is why it did not
-    /// run: a variable it names that nothing has bound yet makes it SUSPENDED, whatever it
+    /// run: a variable it names that nothing has bound yet makes it BLOCKED, whatever it
     /// reads — coarse, as a call's blockers are (design D1).
     fn evaluate_form(
         &mut self,
@@ -835,7 +835,7 @@ impl KnowledgeBase {
     /// The unbound variables under `subst` of the calls written in the ARGUMENTS of the goal
     /// `goal` — the goal's own functor is not an operand, whether it is `unify`, `eq` or the
     /// functional-relation view's callee. What can still change an UNREDUCED verdict: the
-    /// unreduced call itself never runs, but a SUSPENDED call beside it can run once these
+    /// unreduced call itself never runs, but a BLOCKED call beside it can run once these
     /// are bound, and turn out ABSENT — which outranks UNREDUCED ([`Stuck::join`]) and fails
     /// the goal. A variable outside every call cannot: no binding holds a call (068 §1.2).
     pub(super) fn unbound_vars_in_goal_calls(
@@ -1155,7 +1155,7 @@ impl KnowledgeBase {
         let mut flex = Vec::new();
         self.collect_unbound_vars_value(call, subst, &mut flex);
         if !flex.is_empty() {
-            return Stuck::Suspended;
+            return Stuck::Blocked;
         }
         if self.value_has_rigid_var(call, subst) {
             return Stuck::Symbolic;

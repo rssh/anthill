@@ -394,7 +394,7 @@ fn nonlinear_head_inverse_orientation_binds() {
 
 /// (definite, undecided-residual) solution counts — the first is what a
 /// `definite_only` consumer (constraint guards, prove) would see; the second
-/// distinguishes SUSPENDED from FAILED.
+/// distinguishes BLOCKED from FAILED.
 fn solution_split(kb: &mut KnowledgeBase, pred: &str, a: &str, b: &str) -> (usize, usize) {
     let (definite, total) =
         crate::common::pattern_answer_counts(kb, &format!("test.wi616.{pred}({a}, {b})"));

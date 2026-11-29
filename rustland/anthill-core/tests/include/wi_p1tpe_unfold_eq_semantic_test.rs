@@ -328,7 +328,7 @@ fn naf_over_the_refutation_no_longer_proves_a_falsehood() {
 ///
 /// Both ground twins ANSWER: `Option`'s and `Wrap`'s derived `eq` compare the element
 /// and the field by `aeq` (WI-20261109-FEM1J), which reads `k` alone, so each holds. They
-/// SUSPENDED before, a buried override being delayed rather than dispatched. The unground
+/// were BLOCKED before, a buried override being delayed rather than dispatched. The unground
 /// rows still decline the unfold — a suspension, which is sound, and never the refutation
 /// the structural `unify` would give.
 ///

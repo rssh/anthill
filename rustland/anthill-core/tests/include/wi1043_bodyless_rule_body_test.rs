@@ -524,7 +524,7 @@ fn a_fact_route_supplier_answers_from_a_rule_body() {
 /// `reduction_left_body_less_call` was what stopped it, and this drives what replaced it:
 /// the goal must not answer with `?r` bound to a `describe(...)` node. It answered NOTHING
 /// until WI-20260926-CYNPE closed the WI-938 hook's open half: the hook now answers a
-/// stuck call with its state instead of sending it to candidate selection — a SUSPENDED
+/// stuck call with its state instead of sending it to candidate selection — a BLOCKED
 /// call delays the goal, and nothing binds `?r` to it — so the call WAITS on `?x` and the
 /// answer is CONDITIONAL, `?r` free, never a definite answer holding the call.
 ///

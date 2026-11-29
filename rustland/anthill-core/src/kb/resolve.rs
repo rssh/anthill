@@ -1576,7 +1576,7 @@ struct Goals {
     front_len: usize,
     back: GoalList,
     back_len: usize,
-    /// Has a SUSPENDED goal ever entered this continuation? Only [`Self::rotate_current`] puts
+    /// Has a BLOCKED goal ever entered this continuation? Only [`Self::rotate_current`] puts
     /// one in, and it is never cleared, so `false` says no goal here can wake and
     /// [`Self::wake`] need not look: a search that never waits does not walk its continuation
     /// at every step.
@@ -1966,7 +1966,7 @@ impl Goals {
     /// The current goal WAITS: it goes behind every other goal as `goal` (the value it was
     /// asked as, with its wait). Returns the goal it replaces.
     fn rotate_current(&mut self, goal: FrameGoal) -> FrameGoal {
-        self.waited |= matches!(goal.wait, Wait::Suspended { .. });
+        self.waited |= matches!(goal.wait, Wait::Blocked { .. });
         let removed = self.pop_current();
         if self.front_len == 0 {
             self.scopes.push(vec![goal], ScopeOpen::default());
@@ -2106,7 +2106,7 @@ impl Goals {
 enum Wait {
     /// Asked on its turn: not asked yet, or something it waited on has changed.
     Ready,
-    /// SUSPENDED: its last answer — a delay, an undecided answer over a universal, a
+    /// BLOCKED: its last answer — a delay, an undecided answer over a universal, a
     /// fault — could change only by binding one of `blockers`, so on its turn it is PASSED
     /// OVER, not asked, until one of them is bound.
     ///
@@ -2119,7 +2119,7 @@ enum Wait {
     ///
     /// `cause` is the answer's [`UnknownCause`] when it was undecided rather than delayed —
     /// what [`Solution::undecided`] reports if the goal is still waiting at the drain.
-    Suspended {
+    Blocked {
         blockers: Rc<[VarId]>,
         cause: Option<UnknownCause>,
     },
@@ -2138,7 +2138,7 @@ impl Wait {
     fn cause(&self) -> Option<UnknownCause> {
         match self {
             Wait::Ready => None,
-            Wait::Suspended { cause, .. } => *cause,
+            Wait::Blocked { cause, .. } => *cause,
             Wait::Parked => Some(UnknownCause::Unreduced),
         }
     }
@@ -2225,7 +2225,7 @@ pub enum TermUnification {
     NoUnifier,
     /// An operand is an unevaluated CALL that reduction could not decide, so no
     /// structural verdict may be committed either way. The term-level twin of the
-    /// resolver's delay; `reflect_unify` raises it as [`crate::eval::EvalError::Suspended`],
+    /// resolver's delay; `reflect_unify` raises it as [`crate::eval::EvalError::Blocked`],
     /// which the resolver bridge turns back into a delay and top-level eval reports
     /// loudly — never `none()`, which would be the definite claim above.
     Undecided,
@@ -3629,7 +3629,7 @@ impl SearchStream {
         }
 
         // WI-20260926-CYNPE (068 §2.2) — A WAITING GOAL IS PASSED OVER, NOT ASKED AGAIN.
-        // Its last answer said what could change it: a SUSPENDED goal nothing but a binding of
+        // Its last answer said what could change it: a BLOCKED goal nothing but a binding of
         // one of its blockers, a PARKED one nothing at all. So on its turn it rotates behind
         // the tail as a delay would — the turn still counts toward the residualization gate
         // below — without being walked or evaluated. Asked from scratch instead, it re-ran
@@ -4747,7 +4747,7 @@ impl SearchStream {
                     );
                 }
                 // WI-20260926-CYNPE — A CALL THAT DID NOT RUN IS THE GOAL'S ANSWER, in its
-                // state (068 §2): one waiting on an argument (SUSPENDED, or SYMBOLIC) waits
+                // state (068 §2): one waiting on an argument (BLOCKED, or SYMBOLIC) waits
                 // as a delay does, on its blockers, and is asked again — through this hook —
                 // once a later goal binds one: `rule late(x: Colour) :- Colour.score(x, 3)`
                 // answers `blue` though its typed head's generator runs after the call. One
@@ -4793,7 +4793,7 @@ impl SearchStream {
                             delay_mode,
                             Some(UnknownCause::Unreduced),
                         ),
-                        Stuck::Suspended | Stuck::Symbolic => {
+                        Stuck::Blocked | Stuck::Symbolic => {
                             self.delay_goal(kb, goal, None, depth, delay_mode)
                         }
                     };
@@ -5410,7 +5410,7 @@ impl SearchStream {
 
     /// Delay the current frame's `goals[0]`, asked as `goal` and answered with `cause`
     /// (`None` for a plain delay) — rotate it to the back, entering or continuing `Delayed`
-    /// mode, SUSPENDED on its blockers (068 §2.2) so it is asked again only once one of them
+    /// mode, BLOCKED on its blockers (068 §2.2) so it is asked again only once one of them
     /// is bound. If it is the ONLY goal in `Normal` mode, it is the answer's residual
     /// ([`Self::yield_sole_goal`]). The one delay path: a builtin's `Delay`, a call the
     /// WI-938 hook could not run, a bounded quantifier over an open spine and a NAF goal
@@ -5426,7 +5426,7 @@ impl SearchStream {
         if matches!(delay_mode, DelayMode::Normal) && self.stack.last().unwrap().goals.len() == 1 {
             return self.yield_sole_goal(goal, cause);
         }
-        let wait = self.suspended_on_blockers(kb, &goal, cause);
+        let wait = self.blocked_on_unbound_vars(kb, &goal, cause);
         self.rotate_first(
             FrameGoal { goal, wait, clause: None, depth, proof: ProofTag::NONE },
             next_consecutive(&delay_mode),
@@ -5454,10 +5454,10 @@ impl SearchStream {
         }))
     }
 
-    /// The SUSPENDED wait of `goal`, answered with `cause` (`None` for a delay): its
+    /// The BLOCKED wait of `goal`, answered with `cause` (`None` for a delay): its
     /// blockers are its unbound variables under the current frame's σ — design D1's coarse
-    /// blockers ([`Wait::Suspended`]).
-    fn suspended_on_blockers(
+    /// blockers ([`Wait::Blocked`]).
+    fn blocked_on_unbound_vars(
         &self,
         kb: &KnowledgeBase,
         goal: &Value,
@@ -5465,7 +5465,7 @@ impl SearchStream {
     ) -> Wait {
         let mut blockers = Vec::new();
         kb.collect_unbound_vars_value(goal, &self.stack.last().unwrap().subst, &mut blockers);
-        Wait::Suspended {
+        Wait::Blocked {
             blockers: Rc::from(blockers),
             cause,
         }
@@ -5502,7 +5502,7 @@ impl SearchStream {
         };
     }
 
-    /// 068 §2.2 — WAKE ON BIND: the first SUSPENDED goal behind `goals[0]` one of whose
+    /// 068 §2.2 — WAKE ON BIND: the first BLOCKED goal behind `goals[0]` one of whose
     /// blockers is now bound is moved to the front, so it is asked before every goal that is
     /// ready — the goals added since it suspended included. On its turn instead, it waited
     /// behind everything a generator pushed in front of it, and a check could reject only
@@ -5515,7 +5515,7 @@ impl SearchStream {
         let frame = self.stack.last_mut().unwrap();
         let subst = &frame.subst;
         frame.goals.wake(|g| match &g.wait {
-            Wait::Suspended { blockers, .. } => blockers
+            Wait::Blocked { blockers, .. } => blockers
                 .iter()
                 .any(|b| subst.resolve_as_value(*b).is_some()),
             Wait::Ready | Wait::Parked => false,
@@ -5532,7 +5532,7 @@ impl SearchStream {
         let frame = self.stack.last_mut().unwrap();
         let waiting = match &frame.goals.current().wait {
             Wait::Ready => false,
-            Wait::Suspended { blockers, .. } => !blockers
+            Wait::Blocked { blockers, .. } => !blockers
                 .iter()
                 .any(|b| frame.subst.resolve_as_value(*b).is_some()),
             Wait::Parked => true,
@@ -6208,7 +6208,7 @@ impl SearchStream {
     /// waits on a variable: `div(1, ?z) = Conv.tag("km")` is UNREDUCED until `?z` is bound
     /// to `0`, and then ABSENT, a failure that must refute the clause rather than leave it
     /// undecided. Such a goal, and anything else — an undecided answer over a universal, a
-    /// fault — is SUSPENDED on its blockers, since binding one may still change what it
+    /// fault — is BLOCKED on its blockers, since binding one may still change what it
     /// answers (a Γ fact can match it then).
     fn schedule_unanswerable_goal(
         &mut self,
@@ -6231,13 +6231,13 @@ impl SearchStream {
                 if in_calls.is_empty() {
                     Wait::Parked
                 } else {
-                    Wait::Suspended {
+                    Wait::Blocked {
                         blockers: Rc::from(in_calls),
                         cause,
                     }
                 }
             }
-            _ => self.suspended_on_blockers(kb, goal_val, cause),
+            _ => self.blocked_on_unbound_vars(kb, goal_val, cause),
         };
         let goal = FrameGoal { goal: goal_val.clone(), wait, clause: None, depth, proof: ProofTag::NONE };
         self.rotate_first(goal, next_consecutive(&delay_mode));
@@ -6368,7 +6368,7 @@ impl SearchStream {
                         if goals_len == 1 {
                             return self.yield_sole_goal(goal.clone(), drained.undecided);
                         }
-                        let wait = self.suspended_on_blockers(kb, goal, drained.undecided);
+                        let wait = self.blocked_on_unbound_vars(kb, goal, drained.undecided);
                         let parked = FrameGoal {
                             goal: goal.clone(),
                             wait,
@@ -6705,7 +6705,7 @@ impl SearchStream {
                     // the cause and the multi-goal one would silently drop it. `P` is
                     // ground, so the goal has no blockers and is never asked again
                     // (WI-20260926-CYNPE) — re-resolving it binds nothing new.
-                    let wait = self.suspended_on_blockers(kb, goal, v.undecided);
+                    let wait = self.blocked_on_unbound_vars(kb, goal, v.undecided);
                     // Rotate the undecided `not(P)` behind the tail — but THREAD the
                     // incoming `delay_mode` into the counter (like the groundness-gate
                     // Delayed branch above), NOT a hard `1`. A ground-floundering
@@ -7018,7 +7018,7 @@ impl SearchStream {
         // carry their own wait states — and with them any cause recorded before this
         // rotation, which the `cd >= goals.len()` gate this rotation continues toward reads.
         if let Candidate::Waiting(rid) = candidate {
-            let wait = self.suspended_on_blockers(kb, &original_goal, None);
+            let wait = self.blocked_on_unbound_vars(kb, &original_goal, None);
             let frame = self.stack.last().unwrap();
             // The goal the choice point answers keeps its depth behind the tail.
             let depth = frame.goals.current().depth;
@@ -9320,7 +9320,7 @@ impl KnowledgeBase {
                 return BuiltinResult::SuccessWithBindings(pin)
             }
             super::typing::TypeBoundPin::Refuted => return BuiltinResult::Failure,
-            super::typing::TypeBoundPin::Suspend => return undecided(self),
+            super::typing::TypeBoundPin::Blocked => return undecided(self),
         }
         let verdict = match *bound.carried() {
             Value::Term { id: bound_tid, .. } => {
@@ -9360,7 +9360,7 @@ impl KnowledgeBase {
         match verdict {
             super::typing::TypeBoundVerdict::Holds => BuiltinResult::Success,
             super::typing::TypeBoundVerdict::Refuted => BuiltinResult::Failure,
-            super::typing::TypeBoundVerdict::Suspend => undecided(self),
+            super::typing::TypeBoundVerdict::Blocked => undecided(self),
         }
     }
 }
@@ -9477,7 +9477,7 @@ impl KnowledgeBase {
                         bound_now = b;
                     }
                     super::typing::TypeBoundPin::Refuted => return ApplyDomainLowering::Fail,
-                    super::typing::TypeBoundPin::Suspend => return ApplyDomainLowering::NotYet,
+                    super::typing::TypeBoundPin::Blocked => return ApplyDomainLowering::NotYet,
                 }
                 conform = Some((x_now, bound_now.clone()));
             }
@@ -9576,7 +9576,7 @@ impl KnowledgeBase {
                 match super::typing::type_bound_verdict_view(self, scratch, &x_now, &bound_now) {
                     super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin },
                     super::typing::TypeBoundVerdict::Refuted => ApplyDomainLowering::Fail,
-                    super::typing::TypeBoundVerdict::Suspend => ApplyDomainLowering::NotYet,
+                    super::typing::TypeBoundVerdict::Blocked => ApplyDomainLowering::NotYet,
                 }
             }
             DomainEvidence::NoDomainType(_) if pos_arity == 3 => ApplyDomainLowering::NotYet,
@@ -9594,7 +9594,7 @@ impl KnowledgeBase {
                 match super::typing::type_bound_verdict_view(self, scratch, &x_now, &ty) {
                     super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin },
                     super::typing::TypeBoundVerdict::Refuted => ApplyDomainLowering::Fail,
-                    super::typing::TypeBoundVerdict::Suspend => ApplyDomainLowering::NotYet,
+                    super::typing::TypeBoundVerdict::Blocked => ApplyDomainLowering::NotYet,
                 }
             }
             DomainEvidence::NoDomain(why) => {
@@ -11945,7 +11945,7 @@ impl KnowledgeBase {
         let found = match super::typing::type_application_goal(self, subst, goal) {
             InstanceVerdict::Holds(found) => found,
             InstanceVerdict::Refuted => return BuiltinResult::Failure,
-            InstanceVerdict::Suspend => return BuiltinResult::delay(),
+            InstanceVerdict::Blocked => return BuiltinResult::delay(),
         };
         let written = super::typing::requirement_bracket(self, goal).written;
         let mut work = Substitution::with_parent(subst.clone());
@@ -12313,11 +12313,11 @@ impl KnowledgeBase {
             // DELAY, and the wake condition needs no new machinery: the goal
             // MENTIONS the witness value variables, so binding one re-fires it
             // through ordinary rotation. This is what replaced WI-300's bespoke
-            // `FindDictOutcome::Suspend` reading with the general mechanism.
+            // `FindDictOutcome::Blocked` reading with the general mechanism.
             // A dictionary passed in stands while the carried type is not readable: nothing local
             // can object to it, as where the local search is undecided (below).
-            FindDictFetch::Guard(FindDictOutcome::Suspend) if supplied => return BuiltinResult::Success,
-            FindDictFetch::Guard(FindDictOutcome::Suspend) => return BuiltinResult::delay(),
+            FindDictFetch::Guard(FindDictOutcome::Blocked) if supplied => return BuiltinResult::Success,
+            FindDictFetch::Guard(FindDictOutcome::Blocked) => return BuiltinResult::delay(),
             // THE ROW A SUPPLIED DICTIONARY DECIDES (060 §4): nothing local can object,
             // so the check holds and the clause runs on what it was handed. `out` is
             // already bound, so there is nothing to write.
@@ -14956,7 +14956,7 @@ impl KnowledgeBase {
     ///   `splitFirst`'s `effects s.E`) declare effects, which is what keeps them out.
     /// - **suspend** — the scratch interpreter runs in `bridge_mode`, so a
     ///   semantic comparison that reaches an undecided point (truncation, or a
-    ///   buried override) raises [`EvalError::Suspended`] → residualize, so an
+    ///   buried override) raises [`EvalError::Blocked`] → residualize, so an
     ///   undecided body delays rather than injecting a wrong definite answer.
     ///
     /// Returns `Some(value)` only when the interpreter DECIDED a concrete value.
@@ -15302,7 +15302,7 @@ impl KnowledgeBase {
         };
         match outcome {
             Ok(Value::Bool(v)) => Ok(BridgeEqOutcome::Decided(v)),
-            Err(EvalError::Suspended { truncated, .. }) => Ok(BridgeEqOutcome::Undecided { truncated }),
+            Err(EvalError::Blocked { truncated, .. }) => Ok(BridgeEqOutcome::Undecided { truncated }),
             Ok(other) => Err(EvalError::Internal(format!(
                 "`{}` answered a non-Bool: {other:?}",
                 self.qualified_name_of(member)
@@ -15365,7 +15365,7 @@ impl KnowledgeBase {
             // bit — a clean flounder is `false`, but a NESTED carrier-eq truncation
             // (surfaced as a Suspend by `eval::builtins::semantic_equal`) is `true`
             // and must propagate, so read it through rather than assuming complete.
-            Err(EvalError::Suspended { truncated, .. }) => {
+            Err(EvalError::Blocked { truncated, .. }) => {
                 Ok(BridgeEqOutcome::Undecided { truncated })
             }
             // A non-Bool return breaks the invariant that an eq op is declared
@@ -18894,7 +18894,7 @@ mod goals_tests {
 
     fn waiting(id: usize) -> FrameGoal {
         FrameGoal {
-            wait: Wait::Suspended {
+            wait: Wait::Blocked {
                 blockers: Rc::from(vec![]),
                 cause: None,
             },
@@ -19072,7 +19072,7 @@ mod goals_tests {
                     let pick = (ids.len() > 1).then(|| ids[1 + rnd(ids.len() - 1)]);
                     let suspended = pick.is_some_and(|p| was_waiting(&goals, p));
                     let woke = goals.wake(|g| {
-                        Some(g.depth) == pick && matches!(g.wait, Wait::Suspended { .. })
+                        Some(g.depth) == pick && matches!(g.wait, Wait::Blocked { .. })
                     });
                     assert_eq!(woke, suspended, "step {step}");
                     if suspended {
@@ -19130,7 +19130,7 @@ mod goals_tests {
     fn was_waiting(goals: &Goals, id: usize) -> bool {
         goals
             .iter()
-            .any(|g| g.depth == id && matches!(g.wait, Wait::Suspended { .. }))
+            .any(|g| g.depth == id && matches!(g.wait, Wait::Blocked { .. }))
     }
 
     /// A continuation as long as a deep recursion leaves is dropped without overflowing the

@@ -193,7 +193,7 @@ fn nested_container_law_fires_over_provider() {
     // `get(put(?m,?k,?v),?k)` — so the redex's carrier argument is a self-returning
     // spec-op subterm (`insert`/`put`) whose DECLARED return is the ABSTRACT sort.
     // Before WI-611 that subterm's `value_type_term` read a non-provider head
-    // (`sort_provides(Set, Set)` is not reflexive), so the guard SUSPENDED and the
+    // (`sort_provides(Set, Set)` is not reflexive), so the guard was BLOCKED and the
     // law stayed dormant — the catch-22 documented on WI-596: keep the spec functor
     // (so the inner `insert` pattern matches) and the subterm types abstract; or
     // override the op to refine its return and the `Set.insert`-keyed law can no

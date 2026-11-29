@@ -448,7 +448,7 @@ fn undecided_causes(
 
 /// The raw solution rows of `{ns}.answer`, for the three-valued distinctions
 /// [`one_definite`] flattens: `[]` is a goal that FAILED, one INDEFINITE row is a goal
-/// that SUSPENDED and residualized.
+/// that was BLOCKED and residualized.
 fn rows(ns: &str, decl: &str, query: &str) -> Vec<(Value, bool)> {
     let src = fixture(ns, &format!("{decl}  rule answer(?r) :- {query}\n"));
     let mut kb = crate::common::load_kb_with(&src);
