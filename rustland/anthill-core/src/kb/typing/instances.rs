@@ -856,6 +856,82 @@ fn bindings_through_provisions(
     None
 }
 
+/// The type a provider's value, read from outside any body, has at a place of type `place`
+/// headed by a sort with abstract values (073 §2): `value_ty`, the type the value reads as
+/// ([`host_value_type`]), with each parameter of its sort that the provisions from it to that
+/// sort tie to one of the sort's parameters read from the place's binding instead. So
+/// `cons(car(n: 1), nil)` at `Stream[T = Sp]` is a `List[T = Sp]` (`List provides Stream[T =
+/// T]`), its elements at `Sp`, not the `List[T = Car]` they read as; and `nil`, which fixes no
+/// `T`, is a `List[T = Int64]` at `Stream[T = Int64]` — as a body's typer types the same value,
+/// the expected type flowing in. A parameter the provisions leave free (`Bin provides Sq`, its
+/// `V`) is the value's; an effect row is the provision's. The value's own type where it is no
+/// provider's of a sort with abstract values at a place of one, which the place then refuses;
+/// `Err` where the place's binding contradicts the one a provision fixes.
+///
+/// THE INVERSE of [`bindings_through_provisions`]: the provider's parameters go through it as
+/// their canonical variables, and what comes out is unified with the place's bindings.
+pub(crate) fn provided_type_at_place(kb: &mut KnowledgeBase, value_ty: &Value, place: &Value) -> Result<Value, String> {
+    let (Some(spec), Some(head)) = (abstract_carrier_of(kb, place), sort_functor_of_view(kb, value_ty)) else {
+        return Ok(value_ty.clone());
+    };
+    let provider = kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head));
+    let params = kb.type_param_syms_of(provider).to_vec();
+    if params.is_empty() {
+        return Ok(value_ty.clone());
+    }
+    let canonical: Vec<(Symbol, Value)> = params
+        .iter()
+        .filter_map(|p| published_param_var(kb, provider, *p).map(|v| (*p, Value::term(v))))
+        .collect();
+    let mut visited: SmallVec<[Symbol; 4]> = SmallVec::new();
+    let Some(through) = bindings_through_provisions(kb, provider, spec, &canonical, &mut visited) else {
+        return Ok(value_ty.clone());
+    };
+    // A binding's parameter of `spec`, by the name it is keyed by or its position.
+    let spec_params = kb.type_param_syms_of(spec).to_vec();
+    let param_name = |kb: &KnowledgeBase, key: Symbol| -> String {
+        let label = kb.local_name_of(key);
+        crate::intern::positional_label_index(label)
+            .and_then(|i| spec_params.get(i))
+            .map_or_else(|| label.to_owned(), |p| kb.local_name_of(*p).to_owned())
+    };
+    let written = receiver_type_args(kb, place);
+    let mut subst = Substitution::new();
+    for (key, bound) in &through {
+        let name = param_name(kb, *key);
+        if sort_param_is_effect_row(kb, spec, &name) {
+            continue;
+        }
+        let Some((_, at)) = written.iter().find(|(k, _)| param_name(kb, *k) == name) else {
+            continue;
+        };
+        if !unify_types(kb, &mut subst, bound, at) {
+            return Err(format!("it is no `{}`", type_display_name_value(kb, place)));
+        }
+    }
+    // The parameters the provisions leave free: as the value reads them.
+    let own = receiver_type_args(kb, value_ty);
+    for (param, var) in &canonical {
+        let ViewHead::Var(Var::Global(vid)) = var.head(kb) else {
+            continue;
+        };
+        if subst.resolve_as_value(vid).is_some() {
+            continue;
+        }
+        let name = kb.local_name_of(*param).to_owned();
+        if let Some((_, read)) = own.iter().find(|(k, _)| kb.local_name_of(*k) == name) {
+            unify_types(kb, &mut subst, var, read);
+        }
+    }
+    let bindings = reconstruct_sort_params(kb, provider, &subst);
+    let base = kb.make_sort_ref(provider);
+    Ok(Value::term(if bindings.is_empty() {
+        base
+    } else {
+        kb.make_parameterized_type(base, &bindings)
+    }))
+}
+
 /// The conversion of the result of `member`, reached by a call of `spec_op` made on an
 /// instance (073 §2), to the result type the call was typed at: `spec_op`'s own, at the
 /// abstract sort. `Relation.splitFirst` answers `B = LogicalStream[…]` where `Stream.splitFirst`

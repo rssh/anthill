@@ -999,6 +999,14 @@ fn instance_dictionary_at_place(
     column: &Value,
     context: TypeErrorContext,
 ) -> Result<Value, String> {
+    let carrier = carrier_at_place(kb, ty, column, context)?;
+    instance_dictionary_at(kb, sort, carrier, ty, column)
+}
+
+/// The sort a value of the concrete type `ty` is an instance of at a place of type `column`, a
+/// type headed by a sort with abstract values: `ty`'s own sort, once `ty` is checked against the
+/// place's written type (see [`instance_dictionary_at_place`]).
+fn carrier_at_place(kb: &mut KnowledgeBase, ty: &Value, column: &Value, context: TypeErrorContext) -> Result<Symbol, String> {
     let fits = matches!(
         validate_arg_against_param(kb, &mut Substitution::new(), ty, column, None, context, None),
         ArgValidation::Ok
@@ -1008,35 +1016,32 @@ fn instance_dictionary_at_place(
     }
     let carrier = sort_functor_of_view(kb, ty)
         .ok_or_else(|| format!("`{}` names no sort", type_display_name_value(kb, ty)))?;
-    let carrier = kb.canonical_sort_sym(kb.type_arg_owner(carrier).unwrap_or(carrier));
-    instance_dictionary_at(kb, sort, carrier, ty, column)
+    Ok(kb.canonical_sort_sym(kb.type_arg_owner(carrier).unwrap_or(carrier)))
 }
 
-/// The dictionary `value`, read from outside any body at its declared type `column` — a type
-/// headed by a sort with abstract values (073 §2) — is paired with: the pair an operation body
-/// builds where a value of a provider is used at the abstract sort, and a rule body's argument at
-/// such a column ([`pack_instance_argument`]). For `term_ser`'s decoder. The value's type is the
-/// one a host's value reads as ([`host_value_type`]); refused where it is no `column`, or where no
-/// provision answers for it.
-pub(crate) fn instance_dictionary_of_read_value(
-    kb: &mut KnowledgeBase,
-    value: &Value,
-    column: &Value,
-) -> Result<Value, String> {
+/// The dictionary a value of type `ty`, read from outside any body at its declared type `column`
+/// — a type headed by a sort with abstract values (073 §2) — is paired with: the pair an
+/// operation body builds where a value of a provider is used at the abstract sort, and a rule
+/// body's argument at such a column ([`pack_instance_argument`]). For `term_ser`, whose decoder
+/// reads `ty` off the value ([`host_value_type`]) and whose `as_instance` reads it from the place
+/// as well ([`provided_type_at_place`]), since a value read from outside does not say every
+/// parameter its place fixes (`nil` at `Stream[T = Int64]`). Refused where `ty` is no `column`,
+/// where nothing fixes it, or where no provision answers for it.
+pub(crate) fn instance_dictionary_at_read_type(kb: &mut KnowledgeBase, ty: &Value, column: &Value) -> Result<Value, String> {
     let sort = abstract_carrier_of(kb, column).ok_or_else(|| {
         format!("`{}` is no sort with abstract values", type_display_name_value(kb, column))
     })?;
-    let ty = host_value_type(kb, value);
-    if !instance_is_concrete(kb, &ty) {
+    if !instance_is_concrete(kb, ty) {
         return Err(format!(
             "a value at `{}`, a type nothing fixes, so no instance of `{}` is known for it",
-            type_display_name_value(kb, &ty),
+            type_display_name_value(kb, ty),
             short_name_of(kb.qualified_name_of(sort)),
         ));
     }
     // No operation, rule or field is being checked: the place is the value's own.
     let context = TypeErrorContext::LetBinding { var: sort };
-    instance_dictionary_at_place(kb, sort, &ty, column, context)
+    let carrier = carrier_at_place(kb, ty, column, context)?;
+    instance_dictionary_at(kb, sort, carrier, ty, column)
 }
 
 /// Proposal 073 §2 — the body of `rid` with each argument of an operation's call at a parameter

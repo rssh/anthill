@@ -538,8 +538,8 @@ mod wi_cmqj4_declared_type_shape_test;
 mod wi_sry02_declared_closed_type_test;
 #[path = "include/wi_scpw9_set_map_spec_values_test.rs"]
 mod wi_scpw9_set_map_spec_values_test;
-#[path = "include/wi_5azsk_instance_of_test.rs"]
-mod wi_5azsk_instance_of_test;
+#[path = "include/wi_5azsk_as_instance_test.rs"]
+mod wi_5azsk_as_instance_test;
 #[path = "include/wi_9wvt7_clock_handler_test.rs"]
 mod wi_9wvt7_clock_handler_test;
 

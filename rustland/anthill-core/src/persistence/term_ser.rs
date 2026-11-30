@@ -252,7 +252,8 @@ pub enum ValueProblem {
     /// A type still holds a parameter after substitution and defaults.
     UnboundParameter { name: String },
     /// A variable where none has a spelling: any with variables off, a rigid or de Bruijn
-    /// one, one standing for a whole `Option`.
+    /// one, one standing for a whole `Option`. Any in a value [`as_instance`] walks: nothing in
+    /// a variable can be paired.
     Variable,
     /// A value with no spelling: `some(none())`, a list with a variable tail, a non-finite
     /// float.
@@ -520,46 +521,63 @@ pub fn encode_value(
     Encoder::new(kb, opts, &value).value(&value, &ty)
 }
 
-/// A provider's `value` at `ty`, a type headed by a sort with abstract values (proposal 073 §2:
-/// a spec whose values are its providers' values), paired with the provider's dictionary there:
-/// `Instance(dict, value)`, the pair an operation body builds where it uses the provider's value
-/// at the abstract sort, and the one value a call at that sort takes. [`decode_value`] reads a
-/// value at such a type into this pair ([`SpecValues::Instances`]) through this function, so the
-/// two cannot pair one value apart (WI-20261129-5AZSK). It answers on the carrier-neutral side,
-/// for a caller that builds its values there (a value generator) and lowers one to a term only
-/// where it needs one; `value` and `ty` are on any carrier.
+/// `value` as it is held at `ty`, each on any carrier: every place in it typed by a sort with
+/// abstract values (proposal 073 §2: a spec whose values are its providers' values) holding its
+/// provider's value paired with the provider's dictionary there, `Instance(dict, value)` — the
+/// pair an operation body builds where it uses a provider's value at the abstract sort, and the
+/// one value a call at that sort takes. `ty` may be such a sort itself (`car(n: 1)` at `Sp`) or
+/// hold one at any depth (`Fleet(xs: [car(n: 1), van(n: 2)])` at `Fleet`, whose `xs` is a
+/// `List[T = Sp]`). For a caller that builds its values on the carrier-neutral side (a value
+/// generator) and lowers one to a term only where it needs one (WI-20261129-5AZSK).
 ///
-/// Refused, `NoInstance` with the reason: a type that is no sort with abstract values; a value
-/// no provision answers for at `ty` (a provider at another application, `Bike provides Sk[T =
-/// String]` at `Sk[T = Int64]`), or one at a type nothing fixes; a value that is a pair already,
-/// since a pair carries the one dictionary fixed where it was made. A parameter of `ty` nothing
-/// binds is refused by its name (`UnboundParameter`), as [`DeclaredType::closed_type`] refuses it.
-pub fn instance_of(kb: &mut KnowledgeBase, value: &impl TermView, ty: &impl TermView) -> Result<Value, ValueProblem> {
-    let place = DeclaredType::closed(ty).closed_type(kb)?;
-    instance_at(kb, owned(value), &place)
+/// The value is walked at `ty` as [`decode_value`] walks a JSON value, and each place is paired
+/// by the decoder's own step, so the two cannot pair one value apart: where the value has a
+/// spelling and holds no pair made elsewhere, the result is the term `decode_value` reads for
+/// that spelling with [`SpecValues::Instances`]. A provider's value is walked at the type it has
+/// at its place — its sort, each parameter its provision ties to the place read from the place,
+/// the others from the value — and its dictionary is built at that type: `cons(car(n: 1), nil)`
+/// at `Stream[T = Sp]` is a `List[T = Sp]` (`List provides Stream[T = T]`), its element paired at
+/// `Sp`, and `nil` at `Stream[T = Int64]` a `List[T = Int64]`, as a body's typer types the same
+/// value, the expected type flowing in. The decoder, which types a provider's fields at the
+/// provider's defaults, refuses there a field typed in a parameter with none. A pair given in the
+/// value, at the top or inside, is kept as it was made, its value walked: its dictionary may hold
+/// what was chosen where it was made (a selection, a requirement of the enclosing chain), which no
+/// reading from outside builds again. It is held to the dictionary its place builds for its value
+/// in what can be held — the provider, and how many requirements it answers — and refused where
+/// they differ. A running map's handle is not rebuilt: an entry with a place in it that would
+/// change is refused. An absent `Option` field is `none()`, as the decoder reads
+/// one. A part in which nothing changes comes back as it is, on its carrier.
+///
+/// Refused, naming the place — the path of the value's long spelling (a constructor's tag and then
+/// its field, never the one-field shorthand; a set's element by its place in the order the set
+/// was built): a value of another shape than its declared type; a constructor that is not one of
+/// the type's — a provider at another application of the abstract sort among them (`bike`, of
+/// `Bike provides Sk[T = String]`, at `Sk[T = Int64]`), as the decoder refuses its tag; a field
+/// the value does not hold, other than an `Option` one, or one its constructor does not declare;
+/// a constructor reserved to the runtime; a type with no data spelling (a function type: a closure
+/// is not walked into); a value no provision answers for at its place, a pair whose dictionary is
+/// not the one its place builds, and a pair whose value is a pair (`NoInstance`); a type naming a
+/// parameter nothing binds (`UnboundParameter`), as a field's type written in its sort's
+/// parameters does. Also a variable, anywhere — a field's value, a pair's value or dictionary:
+/// nothing in one can be paired.
+pub fn as_instance(kb: &mut KnowledgeBase, value: &impl TermView, ty: &impl TermView) -> Result<Value, ValueError> {
+    let ty = DeclaredType::closed(ty);
+    let value = owned(value);
+    let held = Instancer { kb, path: Vec::new() }.value(&value, &ty)?;
+    Ok(held.unwrap_or(value))
 }
 
-/// [`instance_of`] at `place`, a type that names no parameter.
-fn instance_at(kb: &mut KnowledgeBase, value: Value, place: &Value) -> Result<Value, ValueProblem> {
+/// The one pairing: `value`, a provider's own value of the type `read`, at `place`, a type
+/// headed by a sort with abstract values that names no parameter, paired with the provider's
+/// dictionary there. The step [`Decoder::paired`] takes at each such place, `read` the type the
+/// value reads as, and [`as_instance`]'s walk, `read` the type the value has at the place
+/// ([`crate::kb::typing::provided_type_at_place`]).
+fn instance_at(kb: &mut KnowledgeBase, value: Value, read: &Value, place: &Value) -> Result<Value, ValueProblem> {
     let no_instance = |reason: String| ValueProblem::NoInstance { reason };
     let instance = kb
         .try_resolve_symbol(INSTANCE)
         .ok_or_else(|| no_instance(format!("this knowledge base never loaded `{INSTANCE}`")))?;
-    if let ViewHead::Functor {
-        functor,
-        pos_arity: 2,
-        named_arity: 0,
-    } = value.head(kb)
-    {
-        if functor.plain() == instance.plain() {
-            return Err(no_instance(
-                "the value is a pair already, `Instance(dict, value)`: a pair is made once, with the \
-                 dictionary fixed where it was made"
-                    .to_owned(),
-            ));
-        }
-    }
-    let dict = crate::kb::typing::instance_dictionary_of_read_value(kb, &value, place).map_err(no_instance)?;
+    let dict = crate::kb::typing::instance_dictionary_at_read_type(kb, read, place).map_err(no_instance)?;
     // The pair as eval makes it: its two components positional.
     Ok(Value::Entity {
         functor: instance,
@@ -1707,10 +1725,12 @@ impl<'k> Decoder<'k> {
     /// provider's dictionary there, `Instance(dict, value)`: the pair an operation body builds
     /// where it uses the provider's value at the abstract sort (073 §2), which is the term a
     /// call at one takes. Refused where no provision answers at the place's type
-    /// (`NoInstance`). The one pairing, [`instance_of`]'s.
+    /// (`NoInstance`). The one pairing, [`instance_at`], which [`as_instance`] takes too.
     fn paired(&mut self, value: TermId, ty: &DeclaredType) -> Result<TermId, ValueError> {
         let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
-        let pair = instance_at(self.kb, Value::term(value), &place).map_err(|p| self.err(ty, p))?;
+        let value = Value::term(value);
+        let read = crate::kb::typing::host_value_type(self.kb, &value);
+        let pair = instance_at(self.kb, value, &read, &place).map_err(|p| self.err(ty, p))?;
         self.kb.alloc_from_value(&pair).map_err(|e| {
             self.err(
                 ty,
@@ -2358,6 +2378,537 @@ impl<'k> Encoder<'k> {
         }
         Ok(object)
     }
+}
+
+// ── A value as it is held at its type ──────────────────────────
+
+/// [`as_instance`]'s walk: a value at its declared type, read as the [`Encoder`] reads one and
+/// checked as the [`Decoder`] checks a JSON value, each place at a sort with abstract values
+/// paired by [`instance_at`]. A step answers `None` where nothing at or under its place is
+/// paired, so a part left as it is is not rebuilt and keeps its carrier.
+struct Instancer<'k> {
+    kb: &'k mut KnowledgeBase,
+    path: Vec<PathStep>,
+}
+
+impl Instancer<'_> {
+    fn err(&self, ty: &DeclaredType, problem: ValueProblem) -> ValueError {
+        ValueError {
+            path: JsonPath(self.path.clone()),
+            expected: expected_text(self.kb, ty),
+            problem,
+        }
+    }
+
+    fn at<R>(&mut self, step: PathStep, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.path.push(step);
+        let r = f(self);
+        self.path.pop();
+        r
+    }
+
+    fn wrong(&self, ty: &DeclaredType, v: &Value) -> ValueError {
+        self.err(
+            ty,
+            ValueProblem::WrongShape {
+                found: describe_value(self.kb, v),
+            },
+        )
+    }
+
+    fn value(&mut self, v: &Value, ty: &DeclaredType) -> Result<Option<Value>, ValueError> {
+        // Before the type is read: a variable is refused as one, whatever it is at.
+        if let ViewHead::Var(_) = v.head(self.kb) {
+            return Err(self.err(ty, ValueProblem::Variable));
+        }
+        let shape = ty.shape(self.kb).map_err(|p| self.err(ty, p))?;
+        let kb = &*self.kb;
+        let fits = match shape {
+            TypeShape::String => v.literal_string(kb).is_some(),
+            TypeShape::Bool => v.literal_bool(kb).is_some(),
+            TypeShape::Int64 => v.literal_int64(kb).is_some(),
+            TypeShape::Float => v.literal_f64(kb).is_some(),
+            TypeShape::BigInt => v.literal_big_int(kb).is_some(),
+            TypeShape::Type => return type_text(kb, v).map(|_| None).map_err(|p| self.err(ty, p)),
+            TypeShape::Option(inner) => return self.option(v, ty, &inner),
+            TypeShape::List(elem) => return self.list(v, ty, &elem),
+            TypeShape::Set(elem) => return self.set(v, ty, &elem),
+            TypeShape::Map { key, value } => return self.map(v, ty, &key, &value),
+            TypeShape::Tuple(comps) => return self.tuple(v, ty, &comps),
+            TypeShape::Data(data) => return self.data(v, ty, &data),
+        };
+        if fits {
+            Ok(None)
+        } else {
+            Err(self.wrong(ty, v))
+        }
+    }
+
+    /// `none()`, or `some(x)` with `x` at the element's type.
+    fn option(&mut self, v: &Value, ty: &DeclaredType, inner: &DeclaredType) -> Result<Option<Value>, ValueError> {
+        let kb = &*self.kb;
+        let (some, present) = match v.head(kb) {
+            ViewHead::Functor {
+                functor,
+                pos_arity: 0,
+                named_arity: 0,
+            } if kb.qualified_name_of(functor) == OPTION_NONE => return Ok(None),
+            ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == OPTION_SOME => (
+                functor,
+                v.named_field(kb, "value").or_else(|| v.pos_arg(kb, 0)).map(|p| p.to_value()),
+            ),
+            _ => return Err(self.wrong(ty, v)),
+        };
+        let Some(present) = present else {
+            return Err(self.wrong(ty, v));
+        };
+        let Some(held) = self.value(&present, inner)? else {
+            return Ok(None);
+        };
+        let field = self.kb.entity_field_names(some).expect("`some` declares its field")[0];
+        Ok(Some(Value::Entity {
+            functor: some,
+            pos: Rc::from(Vec::new()),
+            named: Rc::from(vec![(field, held)]),
+        }))
+    }
+
+    /// A list's `cons` / `nil` chain, each element at the element's type. Walked along the
+    /// chain, not down it, so a long list costs no native stack; past the last element paired,
+    /// the chain is kept as it is.
+    fn list(&mut self, v: &Value, ty: &DeclaredType, elem: &DeclaredType) -> Result<Option<Value>, ValueError> {
+        let kb = &*self.kb;
+        // Each cell, its functor and its element, from the first.
+        let mut cells: Vec<(Value, Symbol, Value)> = Vec::new();
+        let mut cell = v.clone();
+        let nil = loop {
+            match cell.head(kb) {
+                ViewHead::Functor {
+                    functor,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } if kb.qualified_name_of(functor) == LIST_NIL => break cell,
+                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == LIST_CONS => {
+                    // By name, or by position as a positional application fills the fields.
+                    let (Some(head), Some(tail)) = (operand(kb, &cell, "head", 0), operand(kb, &cell, "tail", 1)) else {
+                        return Err(self.wrong(ty, &cell));
+                    };
+                    cells.push((cell, functor, head));
+                    cell = tail;
+                }
+                ViewHead::Var(_) => return Err(self.err(ty, ValueProblem::Variable)),
+                _ => return Err(self.wrong(ty, &cell)),
+            }
+        };
+        let mut held: Vec<Option<Value>> = Vec::with_capacity(cells.len());
+        for (i, (_, _, head)) in cells.iter().enumerate() {
+            held.push(self.at(PathStep::Index(i), |me| me.value(head, elem))?);
+        }
+        let Some(last) = held.iter().rposition(Option::is_some) else {
+            return Ok(None);
+        };
+        let mut list = cells.get(last + 1).map_or(nil, |(cell, _, _)| cell.clone());
+        for ((_, cons, head), held) in cells.into_iter().zip(held).take(last + 1).rev() {
+            let head = held.unwrap_or(head);
+            let named: Vec<(Symbol, Value)> = self
+                .kb
+                .entity_field_names(cons)
+                .expect("`cons` declares its fields")
+                .iter()
+                .map(|f| {
+                    let part = if self.kb.local_name_of(*f) == "head" { &head } else { &list };
+                    (*f, part.clone())
+                })
+                .collect();
+            list = Value::Entity {
+                functor: cons,
+                pos: Rc::from(Vec::new()),
+                named: named.into(),
+            };
+        }
+        Ok(Some(list))
+    }
+
+    /// A set's `insert` / `empty` chain, each element at the element's type, in the order the
+    /// set was built, the innermost `insert` first, as the encoder reads it. Rebuilt as the
+    /// decoder builds one, from the first element paired outwards.
+    fn set(&mut self, v: &Value, ty: &DeclaredType, elem: &DeclaredType) -> Result<Option<Value>, ValueError> {
+        let kb = &*self.kb;
+        // Each `insert`: its functor, the set it inserts into, its element; the outermost first.
+        let mut inserts: Vec<(Symbol, Value, Value)> = Vec::new();
+        let mut cell = v.clone();
+        loop {
+            match cell.head(kb) {
+                ViewHead::Functor {
+                    functor,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } if kb.qualified_name_of(functor) == SET_EMPTY => break,
+                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == SET_INSERT => {
+                    let (Some(rest), Some(member)) = (operand(kb, &cell, "s", 0), operand(kb, &cell, "x", 1)) else {
+                        return Err(self.wrong(ty, &cell));
+                    };
+                    inserts.push((functor, rest.clone(), member));
+                    cell = rest;
+                }
+                ViewHead::Var(_) => return Err(self.err(ty, ValueProblem::Variable)),
+                _ => return Err(self.wrong(ty, &cell)),
+            }
+        }
+        inserts.reverse();
+        let mut held: Vec<Option<Value>> = Vec::with_capacity(inserts.len());
+        for (i, (_, _, member)) in inserts.iter().enumerate() {
+            held.push(self.at(PathStep::Index(i), |me| me.value(member, elem))?);
+        }
+        let Some(first) = held.iter().position(Option::is_some) else {
+            return Ok(None);
+        };
+        let mut set = inserts[first].1.clone();
+        for ((insert, _, member), held) in inserts.into_iter().zip(held).skip(first) {
+            set = Value::Entity {
+                functor: insert,
+                pos: Rc::from(vec![set, held.unwrap_or(member)]),
+                named: Rc::from(Vec::new()),
+            };
+        }
+        Ok(Some(set))
+    }
+
+    /// A map's `put` / `empty` chain, each entry's key and value at the key's and the value's
+    /// types, the first `put` first, as the encoder reads it; rebuilt as the decoder builds
+    /// one. A running map's handle is not rebuilt here: each entry is walked as the chain's are,
+    /// and one with a place that would change (a provider's value unpaired) is refused there.
+    fn map(
+        &mut self,
+        v: &Value,
+        ty: &DeclaredType,
+        key: &DeclaredType,
+        value: &DeclaredType,
+    ) -> Result<Option<Value>, ValueError> {
+        if let Value::Map(handle) = v {
+            let entries: Vec<(Value, Value)> =
+                handle.with_body(|body| body.iter().map(|(k, x)| (k.to_value(), x.clone())).collect());
+            for (i, (k, x)) in entries.iter().enumerate() {
+                for (j, (part, at)) in [(k, key), (x, value)].into_iter().enumerate() {
+                    if self.at(PathStep::Index(i), |me| me.at(PathStep::Index(j), |me| me.value(part, at)))?.is_some() {
+                        let reason = "a running map holds it as it is not held at its type (a provider's \
+                                      value unpaired, or an `Option` field absent), and a running map \
+                                      is not rebuilt here: put it into the map as `as_instance` gives it"
+                            .to_owned();
+                        return Err(self.at(PathStep::Index(i), |me| {
+                            me.at(PathStep::Index(j), |me| me.err(at, ValueProblem::NoInstance { reason }))
+                        }));
+                    }
+                }
+            }
+            return Ok(None);
+        }
+        let kb = &*self.kb;
+        // Each `put`: its functor, the map it puts into, its key and its value; the outermost first.
+        let mut puts: Vec<(Symbol, Value, Value, Value)> = Vec::new();
+        let mut cell = v.clone();
+        loop {
+            match cell.head(kb) {
+                ViewHead::Functor {
+                    functor,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } if kb.qualified_name_of(functor) == MAP_EMPTY => break,
+                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == MAP_PUT => {
+                    let (Some(rest), Some(k), Some(x)) = (
+                        operand(kb, &cell, "m", 0),
+                        operand(kb, &cell, "key", 1),
+                        operand(kb, &cell, "value", 2),
+                    ) else {
+                        return Err(self.wrong(ty, &cell));
+                    };
+                    puts.push((functor, rest.clone(), k, x));
+                    cell = rest;
+                }
+                ViewHead::Var(_) => return Err(self.err(ty, ValueProblem::Variable)),
+                _ => return Err(self.wrong(ty, &cell)),
+            }
+        }
+        puts.reverse();
+        let mut held: Vec<(Option<Value>, Option<Value>)> = Vec::with_capacity(puts.len());
+        for (i, (_, _, k, x)) in puts.iter().enumerate() {
+            let k = self.at(PathStep::Index(i), |me| me.at(PathStep::Index(0), |me| me.value(k, key)))?;
+            let x = self.at(PathStep::Index(i), |me| me.at(PathStep::Index(1), |me| me.value(x, value)))?;
+            held.push((k, x));
+        }
+        let Some(first) = held.iter().position(|(k, x)| k.is_some() || x.is_some()) else {
+            return Ok(None);
+        };
+        let mut map = puts[first].1.clone();
+        for ((put, _, k, x), (hk, hx)) in puts.into_iter().zip(held).skip(first) {
+            map = Value::Entity {
+                functor: put,
+                pos: Rc::from(vec![map, hk.unwrap_or(k), hx.unwrap_or(x)]),
+                named: Rc::from(Vec::new()),
+            };
+        }
+        Ok(Some(map))
+    }
+
+    /// A tuple's components, each at its component's type; one the type does not name (a wider
+    /// tuple's, kernel §4.5) is kept as it is. Rebuilt in the value's own order, its identity,
+    /// and as a tuple value holds them: its positional run positional.
+    fn tuple(&mut self, v: &Value, ty: &DeclaredType, comps: &[(Symbol, DeclaredType)]) -> Result<Option<Value>, ValueError> {
+        let kb = &*self.kb;
+        match v.head(kb) {
+            ViewHead::Functor { functor, .. } if Some(functor) == tuple_functor(kb) => {}
+            _ => return Err(self.wrong(ty, v)),
+        }
+        if let Some((label, _)) = comps.iter().find(|(l, _)| v.named_field(kb, kb.local_name_of(*l)).is_none()) {
+            let name = kb.local_name_of(*label).to_owned();
+            return Err(self.err(ty, ValueProblem::MissingField { name }));
+        }
+        let positional = all_positional(kb, comps);
+        let keys = v.named_keys(kb);
+        // Each component: its key, its value, and its value held at its type.
+        let mut parts: Vec<(Symbol, Value, Option<Value>)> = Vec::with_capacity(keys.len());
+        for key in keys {
+            let name = self.kb.local_name_of(key).to_owned();
+            let component = v.named_arg(self.kb, key).expect("a key the value holds").to_value();
+            let held = match comps.iter().position(|(l, _)| self.kb.local_name_of(*l) == name) {
+                Some(i) => {
+                    let step = if positional { PathStep::Index(i) } else { PathStep::Key(name) };
+                    self.at(step, |me| me.value(&component, &comps[i].1))?
+                }
+                None => None,
+            };
+            parts.push((key, component, held));
+        }
+        if parts.iter().all(|(_, _, held)| held.is_none()) {
+            return Ok(None);
+        }
+        // As eval holds a tuple (`classify_ctor_arg`): its leading run of `_N` components positional.
+        let run = parts
+            .iter()
+            .enumerate()
+            .take_while(|(i, (key, _, _))| is_positional_label_at(self.kb.local_name_of(*key), *i))
+            .count();
+        let mut pos = Vec::with_capacity(run);
+        let mut named = Vec::with_capacity(parts.len() - run);
+        for (i, (key, component, held)) in parts.into_iter().enumerate() {
+            let component = held.unwrap_or(component);
+            if i < run {
+                pos.push(component);
+            } else {
+                named.push((key, component));
+            }
+        }
+        Ok(Some(Value::Tuple {
+            pos: pos.into(),
+            named: named.into(),
+        }))
+    }
+
+    /// A constructed value of the type, each field at its declared type. At a sort with
+    /// abstract values, a provider's value: walked at the type it has at the place — its own
+    /// sort, each parameter the provision ties to the place read from the place, the others from
+    /// the value ([`crate::kb::typing::provided_type_at_place`]) — and paired there, its
+    /// dictionary built at that type. A pair given is kept as it was made: its dictionary may hold
+    /// what was chosen where it was made (a selection, a requirement of the enclosing chain), which
+    /// no reading from outside builds again. It is held to the dictionary the place builds for its
+    /// value in what a dictionary says of its place — its provider, how many requirements it
+    /// answers ([`dictionary_disagreement`]) — and refused where they differ.
+    fn data(&mut self, v: &Value, ty: &DeclaredType, data: &DataShape) -> Result<Option<Value>, ValueError> {
+        if !data.is_abstract() {
+            return self.constructed(v, ty, data);
+        }
+        let no_instance = |me: &Self, reason: String| me.err(ty, ValueProblem::NoInstance { reason });
+        let kb = &*self.kb;
+        let given = crate::kb::typing::instance_dictionary_of(kb, v);
+        let provided = match &given {
+            Some(dict) => {
+                let provided = crate::kb::typing::instance_value_of(kb, v).expect("a pair holds its value");
+                if matches!(dict.head(kb), ViewHead::Var(_)) || matches!(provided.head(kb), ViewHead::Var(_)) {
+                    return Err(self.err(ty, ValueProblem::Variable));
+                }
+                if crate::kb::typing::instance_dictionary_of(kb, &provided).is_some() {
+                    let reason = "the pair's value is a pair itself, where a pair holds its provider's value".to_owned();
+                    return Err(no_instance(self, reason));
+                }
+                provided
+            }
+            None => v.clone(),
+        };
+        // A constructor the place does not admit — a provider at another application of the
+        // abstract sort — is refused as the reader refuses its tag.
+        if let ViewHead::Functor { functor, .. } = provided.head(kb) {
+            if kb.sort_of_constructor(functor).is_some() && !data.constructors().contains(&functor.plain()) {
+                return Err(self.err(
+                    ty,
+                    ValueProblem::UnknownConstructor {
+                        name: kb.qualified_name_of(functor).to_owned(),
+                        sort: kb.qualified_name_of(data.sort).to_owned(),
+                    },
+                ));
+            }
+        }
+        let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
+        let read = crate::kb::typing::host_value_type(self.kb, &provided);
+        let at_place = crate::kb::typing::provided_type_at_place(self.kb, &read, &place)
+            .map_err(|reason| no_instance(self, reason))?;
+        if crate::kb::typing::abstract_carrier_of(self.kb, &at_place).is_some() {
+            // Its type is a sort with abstract values: no provider is read from it.
+            return Err(self.wrong(ty, &provided));
+        }
+        let walked = self.value(&provided, &DeclaredType::closed(&at_place))?;
+        let Some(dict) = given else {
+            return instance_at(self.kb, walked.unwrap_or(provided), &at_place, &place)
+                .map(Some)
+                .map_err(|p| self.err(ty, p));
+        };
+        let built = crate::kb::typing::instance_dictionary_at_read_type(self.kb, &at_place, &place)
+            .map_err(|reason| no_instance(self, reason))?;
+        if let Some(reason) = dictionary_disagreement(self.kb, &dict, &built) {
+            return Err(no_instance(self, reason));
+        }
+        let ViewHead::Functor { functor: instance, .. } = v.head(self.kb) else {
+            unreachable!("a pair is headed by `Instance`")
+        };
+        Ok(walked.map(|provided| Value::Entity {
+            functor: instance,
+            pos: Rc::from(vec![dict, provided]),
+            named: Rc::from(Vec::new()),
+        }))
+    }
+
+    /// A value of one of the type's constructors, holding its declared fields and no other,
+    /// each at its declared type in the type's bindings; rebuilt with its fields in declared
+    /// order, as the decoder builds one.
+    fn constructed(&mut self, v: &Value, ty: &DeclaredType, data: &DataShape) -> Result<Option<Value>, ValueError> {
+        let kb = &*self.kb;
+        let ViewHead::Functor { functor, pos_arity, .. } = v.head(kb) else {
+            return Err(self.wrong(ty, v));
+        };
+        if functor.is_type_face() {
+            // A type is not an instance of the type it names.
+            return Err(self.wrong(ty, v));
+        }
+        let Some(ctor) = data.constructors().iter().copied().find(|c| *c == functor) else {
+            return Err(self.err(
+                ty,
+                ValueProblem::UnknownConstructor {
+                    name: kb.qualified_name_of(functor).to_owned(),
+                    sort: kb.qualified_name_of(data.sort).to_owned(),
+                },
+            ));
+        };
+        runtime_account(kb, ctor).map_err(|p| self.err(ty, p))?;
+        let declared = data.fields(kb, ctor).map_err(|p| self.err(ty, p))?;
+        let extra = v
+            .named_keys(kb)
+            .into_iter()
+            .map(|k| kb.local_name_of(k).to_owned())
+            .find(|k| !declared.iter().any(|(f, _)| kb.local_name_of(*f) == k.as_str()))
+            .or_else(|| (pos_arity > declared.len()).then(|| crate::intern::positional_label(declared.len())));
+        if declared.is_empty() && extra.is_none() {
+            return Ok(None);
+        }
+        // Under the constructor's tag, as the decoder reads its fields.
+        let tag = tag_of(kb, ctor, TagNames::default());
+        let ctor_ty = ty.within(Value::SymbolRef(kb.type_face_of(ctor)));
+        self.at(PathStep::Key(tag), |me| match extra {
+            Some(name) => Err(me.err(&ctor_ty, ValueProblem::UnknownField { name })),
+            None => me.fields(v, ctor, &declared, &ctor_ty),
+        })
+    }
+
+    fn fields(
+        &mut self,
+        v: &Value,
+        ctor: Symbol,
+        declared: &[(Symbol, DeclaredType)],
+        ty: &DeclaredType,
+    ) -> Result<Option<Value>, ValueError> {
+        let mut held: Vec<(Symbol, Value, Option<Value>)> = Vec::with_capacity(declared.len());
+        for (i, (field, fty)) in declared.iter().enumerate() {
+            let name = self.kb.local_name_of(*field).to_owned();
+            // A positional application fills the declared fields in order.
+            let given = v
+                .named_field(self.kb, &name)
+                .or_else(|| v.pos_arg(self.kb, i))
+                .map(|a| a.to_value());
+            let Some(arg) = given else {
+                // As the decoder reads an absent field: an `Option` one is `none()`, any other is
+                // missing, and one whose type cannot be read is refused by that, at the field.
+                match fty.shape(self.kb) {
+                    Ok(TypeShape::Option(_)) => {
+                        let none = Value::Entity {
+                            functor: self.kb.resolve_symbol(OPTION_NONE),
+                            pos: Rc::from(Vec::new()),
+                            named: Rc::from(Vec::new()),
+                        };
+                        held.push((*field, none.clone(), Some(none)));
+                        continue;
+                    }
+                    Ok(_) => return Err(self.err(ty, ValueProblem::MissingField { name })),
+                    Err(problem) => return Err(self.at(PathStep::Key(name), |me| me.err(fty, problem))),
+                }
+            };
+            let paired = self.at(PathStep::Key(name), |me| me.value(&arg, fty))?;
+            held.push((*field, arg, paired));
+        }
+        if held.iter().all(|(_, _, paired)| paired.is_none()) {
+            return Ok(None);
+        }
+        let named: Vec<(Symbol, Value)> = held
+            .into_iter()
+            .map(|(field, arg, paired)| (field, paired.unwrap_or(arg)))
+            .collect();
+        Ok(Some(Value::Entity {
+            functor: ctor,
+            pos: Rc::from(Vec::new()),
+            named: named.into(),
+        }))
+    }
+}
+
+/// Where `given`, the dictionary of a pair given in a value, says of its place another thing than
+/// `built`, the one the place builds for the pair's value: another provider (`impl`), or another
+/// number of requirements answered (a dictionary laid out for another spec's `requires`). The
+/// requirements' own dictionaries are the pair's: what was chosen where it was made, which a
+/// reading from outside builds as the default. `None` where the two agree.
+///
+/// Not compared, and why: the application a dictionary is for (`at`), which a dictionary holds
+/// only where its provider provides the spec at more than one application — and a sort with
+/// abstract values is provided at one by each provider, the load refusing a second (MEASURED
+/// 2026-11-30: `Wt provides Tg[T = Int64]` and `Tg[T = String]`, `Tg` receiving on itself, is
+/// "ambiguous instance … keep exactly one"). And the spec itself: a
+/// dictionary holds no types (proposal 074 §3), so one of the same provider and layout made for
+/// another spec the provider provides is not told apart.
+fn dictionary_disagreement(kb: &KnowledgeBase, given: &Value, built: &Value) -> Option<String> {
+    let provider = |d: &Value| {
+        d.named_field(kb, "impl").and_then(|i| match i.to_value().head(kb) {
+            ViewHead::Functor { functor, .. } => Some(kb.canonical_sort_sym(functor.plain())),
+            _ => None,
+        })
+    };
+    let named = |s: Option<Symbol>| s.map_or("no provider's".to_owned(), |s| format!("`{}`'s", kb.qualified_name_of(s)));
+    let (given_provider, built_provider) = (provider(given), provider(built));
+    if given_provider != built_provider {
+        return Some(format!(
+            "the pair's dictionary is {}, where this place builds {} for its value",
+            named(given_provider),
+            named(built_provider)
+        ));
+    }
+    let answered = |d: &Value| match d.head(kb) {
+        ViewHead::Functor { pos_arity, .. } => pos_arity,
+        _ => 0,
+    };
+    let (given_answers, built_answers) = (answered(given), answered(built));
+    if given_answers != built_answers {
+        return Some(format!(
+            "the pair's dictionary is {}, but answers {given_answers} requirements where this place's \
+             answers {built_answers}: it is laid out for another spec",
+            named(given_provider)
+        ));
+    }
+    None
 }
 
 // ── The data file: `meta` + `data` ─────────────────────────────
