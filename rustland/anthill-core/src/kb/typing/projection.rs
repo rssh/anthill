@@ -2721,13 +2721,22 @@ fn project_off_receiver(
     // declares for the receiver ([`declared_param_member`]). A field path whose field is typed by
     // one (`b.v` over `b: Box[T = P]`) too: its type is the parameter, whichever sort declares the
     // field.
-    let bounded = match cx.receivers {
-        Receivers::Own(Some(env)) => {
-            bounded_param_member(kb, env, &recv_ty, member, cx.ctx, cx.span)
+    //
+    // `x.Self` is no member a bound lends: it is the receiver's whole type, read below off any
+    // value (§5.2). Asked through the bound, it was refused "no `requires` bound … declares a
+    // member 'Self'" wherever the receiver's type was a bounded parameter (MEASURED, found by
+    // WI-20261104-G36KK's review: `k[P](x: P, y: x.Self) requires Storage[C = P]`).
+    let bounded = if kb.local_name_of(member) == crate::intern::SELF_TYPE_NAME {
+        None
+    } else {
+        match cx.receivers {
+            Receivers::Own(Some(env)) => {
+                bounded_param_member(kb, env, &recv_ty, member, cx.ctx, cx.span)
+            }
+            Receivers::Own(None) => declared_param_member(kb, value, Some(&recv_ty), member, cx),
+            Receivers::Call(_) => declared_param_member(kb, value, None, member, cx),
+            Receivers::Compared(_) => None,
         }
-        Receivers::Own(None) => declared_param_member(kb, value, Some(&recv_ty), member, cx),
-        Receivers::Call(_) => declared_param_member(kb, value, None, member, cx),
-        Receivers::Compared(_) => None,
     };
     if let Some(read) = bounded {
         return read.map(Some);
@@ -2838,18 +2847,51 @@ fn declared_param_member(
 ) -> Option<Result<Value, TypeError>> {
     let segs = receiver_path_segs(kb, value)?;
     let op = impl_parent_of_op(kb, segs[0])?;
+    // The path's type as the operation declares it: the head's declared type, each field read off
+    // it at that type. A field read off ANOTHER instance of the sort the operation is declared
+    // in — that sort with a parameter left out, a bare `t: State` — is typed by that value's own
+    // instance, whose `P` the argument says and the declaration does not: it is not this reading's
+    // (WI-430's reads it). Read here, `t.provider.Key` off a bare `t: State` was the sort's own `P`'s
+    // member, which a call read at what `s: Self` bound `P` to, taking a key of `s`'s provider for
+    // `t`'s (MEASURED, found by WI-20261104-G36KK's review).
+    let mut path_ty = crate::kb::op_info::lookup_operation_info(kb, op)
+        .and_then(|info| info.params.into_iter().find(|(p, _)| *p == segs[0]))
+        .map(|(_, ty)| ty);
+    if segs.len() > 1 {
+        let decl_sort = impl_parent_sort_of_op(kb, op);
+        for &field in &segs[1..] {
+            let Some(ty) = path_ty.take() else {
+                break;
+            };
+            if decl_sort.is_some_and(|sort| leaves_a_parameter_of(kb, &ty, sort)) {
+                return None;
+            }
+            path_ty = resolve_field_type(kb, &ty, field, cx.ctx, cx.span).ok().map(|read| read.0);
+        }
+    }
     let ty = match declared {
         Some(ty) => ty.clone(),
-        None => {
-            let info = crate::kb::op_info::lookup_operation_info(kb, op)?;
-            let (_, mut ty) = info.params.into_iter().find(|(p, _)| *p == segs[0])?;
-            for &field in &segs[1..] {
-                ty = resolve_field_type(kb, &ty, field, cx.ctx, cx.span).ok()?.0;
-            }
-            ty
-        }
+        None => path_ty?,
     };
     declared_bounded_param_member(kb, op, &ty, member, cx.ctx, cx.span)
+}
+
+/// Is `ty` the sort `sort` with one of its parameters left out — bare (`State`, any instance), or
+/// written at some of them only? Its own parameters (`Self`, `State[P = P]`), or every one at a
+/// type, leave none out.
+fn leaves_a_parameter_of(kb: &mut KnowledgeBase, ty: &Value, sort: Symbol) -> bool {
+    let Some((base, bindings)) = sort_application_parts(kb, ty) else {
+        return false;
+    };
+    if kb.canonical_sort_sym(base) != kb.canonical_sort_sym(sort) {
+        return false;
+    }
+    kb.type_param_syms_of(sort).iter().any(|param| {
+        let short = short_name_of(kb.local_name_of(*param));
+        !bindings
+            .iter()
+            .any(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)
+    })
 }
 
 /// [`bounded_param_member`] for a declared type: off a receiver whose type is a type parameter of
@@ -4472,6 +4514,12 @@ pub(super) fn member_through_lending_requirement(
 /// The member `name` of the instance `goal` states, read as the provisions answering the rest
 /// say it where the goal leaves it unwritten. Only the member is said: a slot the provisions name
 /// apart beside it does not leave it unread. `None` where it is not one type.
+///
+/// A placeholder is no type either (WI-20261104-G36KK): `box(v: "a")` leaves `Box`'s `F` as `?_`,
+/// a type compatible with anything, and read as the member, `let y: Bool = kr(box(v: "a"), "s")`
+/// loaded and failed at run time (MEASURED). What a call's own types fix that names a parameter —
+/// the caller's `Q`, a projection off it — is read off the carrier's own provision first
+/// ([`own_provision_member_at`]).
 fn goal_member(kb: &mut KnowledgeBase, mut goal: SortGoal, name: &str) -> Option<Value> {
     if let Some(open) = goal
         .left_open
@@ -4485,7 +4533,7 @@ fn goal_member(kb: &mut KnowledgeBase, mut goal: SortGoal, name: &str) -> Option
         .bindings
         .iter()
         .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == name)?;
-    (!view_contains_type_param(kb, v)).then(|| v.clone())
+    (!view_contains_type_param(kb, v) && !type_mentions_type_var(kb, v)).then(|| v.clone())
 }
 
 /// The bindings of the instance an instance member is taken off: `[C = ?p]` of `Storage[C =
@@ -4507,20 +4555,23 @@ pub(super) fn instance_member_bindings(
 }
 
 /// The concrete sort `subst` fixes an instance's carrier at — the binding of the spec's carrier
-/// parameter — or `None` while it is a variable or a type parameter.
+/// parameter — with the type it fixes it at, or `None` while it is a variable or a type parameter.
+/// Bare or applied: `Storage[C = ?p].Val` with `?p := Wrap[T = Int64]` is at `Wrap`, whose
+/// provision answers the instance at its `T = Int64` (WI-20261104-G36KK).
 pub(super) fn instance_member_carrier(
     kb: &KnowledgeBase,
     subst: &Substitution,
     spec: Symbol,
     bindings: &[(Symbol, Value)],
-) -> Option<Symbol> {
+) -> Option<(Symbol, Value)> {
     let carrier_param = clause_carrier_param(kb, spec)?;
     let short = short_name_of(kb.local_name_of(carrier_param));
     let (_, at) = bindings
         .iter()
         .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)?;
     let walked = walk_value_to_resolved(kb, subst, at.clone());
-    genuine_concrete_sort(kb, extract_sort_ref_sym(kb, &walked)?)
+    let carrier = genuine_concrete_sort(kb, sort_functor_of_view(kb, &walked)?)?;
+    Some((carrier, walked))
 }
 
 /// An instance member read where `subst` fixes its instance's carrier at a concrete sort, as a
@@ -4535,7 +4586,14 @@ pub(super) fn instance_member_at(
     bindings: &[(Symbol, Value)],
     member: Symbol,
 ) -> Option<Value> {
-    instance_member_carrier(kb, subst, spec, bindings)?;
+    let (carrier, recv) = instance_member_carrier(kb, subst, spec, bindings)?;
+    // The carrier's own provision first, at the argument's type arguments, as a call of the
+    // operation the value was made from reads it ([`own_provision_member_at`], WI-20261104-G36KK).
+    let name = kb.local_name_of(member).to_owned();
+    let recv = walk_type_deep_value(kb, subst, &recv);
+    if let Some(read) = own_provision_member_at(kb, carrier, &recv, spec, &name) {
+        return Some(read);
+    }
     let mut written: SmallVec<[(Symbol, Value); 2]> = SmallVec::new();
     for (k, v) in bindings {
         let walked = walk_type_deep_value(kb, subst, v);
@@ -4551,7 +4609,6 @@ pub(super) fn instance_member_at(
         carrier: None,
         left_open,
     };
-    let name = kb.local_name_of(member).to_owned();
     goal_member(kb, goal, &name)
 }
 

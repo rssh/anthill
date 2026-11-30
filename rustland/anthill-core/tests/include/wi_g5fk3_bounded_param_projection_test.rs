@@ -47,6 +47,12 @@
 //!    [`a_field_typed_by_another_sorts_parameter_is_that_sorts`] loads, `State`'s `P` read through
 //!    `H`'s bound on its own `P`.
 //!
+//! FOUND BY WI-20261104-G36KK'S REVIEW, and fixed there, each with a row: `x.Self` off a bounded
+//! parameter was refused through the bound ([`self_off_a_bounded_parameter_is_the_receivers_type`];
+//! backed out — the bound asked of `Self` — it fails alone); and at a call a field read off a bare
+//! `t: State` was read at the sort's own `P` ([`a_field_off_another_instance_of_the_sort_is_that_instances`];
+//! backed out — no check that the head is this instance — it fails alone).
+//!
 //! PASS EITHER WAY BY DESIGN, with the whole reading removed: the three controls —
 //! [`a_field_typed_by_another_sorts_parameter_is_that_sorts`],
 //! [`an_unbounded_parameter_and_another_carriers_bound_lend_nothing`] (an unbounded parameter's
@@ -450,4 +456,70 @@ fn a_sort_parameter_is_read_through_the_sorts_chain() {
         &decls("p.Key"),
         &["g.k (op-arg)", "cannot project 'Key' off an abstract receiver"],
     );
+}
+
+/// `x.Self` is the receiver's whole type (§5.2), off a value of a bounded parameter as off any
+/// value: no bound lends a member `Self`. Found by WI-20261104-G36KK's review: through the bound it
+/// was refused "no `requires` bound … declares a member 'Self'; cannot project 'P.Self'" in a
+/// signature, a `let` and a sort, where the unbounded twin loaded. The control: it IS the
+/// receiver's type — a `5` there is refused.
+#[test]
+fn self_off_a_bounded_parameter_is_the_receivers_type() {
+    assert_runs(&[
+        (
+            "self.signature",
+            "  operation k[P](x: P, y: x.Self) -> Int64 requires Storage[C = P] = 42
+  operation go() -> Int64 = k(mem(n: 1), mem(n: 2))",
+        ),
+        (
+            "self.let",
+            "  operation k[P](x: P, s: P.Key) -> Int64 requires Storage[C = P] =
+    let z: x.Self = x
+    if Storage.has(z, s) then 42 else 0
+  operation go() -> Int64 = k(mem(n: 40), 41)",
+        ),
+        (
+            "self.sort",
+            "  sort H
+    sort P = ?
+    requires Storage[C = P]
+    operation g(p: P, q: p.Self) -> Int64 = 42
+  end
+  operation go() -> Int64 = H.g(mem(n: 1), mem(n: 2))",
+        ),
+    ]);
+    assert_refused(
+        "self.control",
+        "  operation k[P](x: P, y: x.Self) -> Int64 requires Storage[C = P] = 42
+  operation go() -> Int64 = k(mem(n: 1), 5)",
+        &["expected Mem, got Int64"],
+    );
+}
+
+/// A field read off ANOTHER instance of the sort the operation is declared in is that instance's:
+/// over `check(s: Self, t: State, k: t.provider.Key)`, a bare `t: State` is any `State`, and `k`
+/// takes the `Key` of `t`'s own provider — a `String` where `t` holds an `SMem` — whatever `s`'s
+/// is. Found by WI-20261104-G36KK's review: at a call `t.provider.Key` was read as the sort's own
+/// `P.Key`, at what `s: Self` bound `P` to, so `41` was taken for `t`'s key and `"abc"` refused.
+#[test]
+fn a_field_off_another_instance_of_the_sort_is_that_instances() {
+    let decls = |k: &str| {
+        format!(
+            "  sort SMem
+    entity smem(s: String)
+    provides Storage[C = Self, Key = String]
+    operation has(c: Self, k: String) -> Bool = true
+  end
+  sort State
+    sort P = ?
+    requires Storage[C = P]
+    entity state(provider: P)
+    operation check(s: Self, t: State, k: t.provider.Key) -> Bool = true
+  end
+  operation go() -> Int64 =
+    if State.check(state(provider: mem(n: 1)), state(provider: smem(s: \"ab\")), {k}) then 42 else 0"
+        )
+    };
+    assert_runs(&[("field.other_instance", &decls("\"abc\""))]);
+    assert_refused("field.other_instance.int", &decls("41"), &["expected String, got Int64"]);
 }

@@ -70,8 +70,9 @@
 //! "expected Q.Val, got P.Val"); `g` as a function value (`app(g, mem)`, refused "undeclared
 //! effect: P.E", as `app(g, memStore)` over `-> P.Val` is refused "got P.Val"); a parametric
 //! provider writing the row to its own parameter (`provides Strm[C = Wrap, E = R]`, refused
-//! naming `P.E`, as `Val = T` is refused naming `P.Val`); `P.E` under a requirement writing the
-//! row to a sibling parameter (`requires Strm[C = P, E = R]`, kept neutral by
+//! naming `P.E`, as `Val = T` is refused naming `P.Val`; read at the argument's type since
+//! WI-20261104-G36KK); `P.E` under a requirement writing the row to a sibling parameter
+//! (`requires Strm[C = P, E = R]`, kept neutral by
 //! `resolve_rigid_projection` — `effects {R}` is the spelling that runs); and a spec operation's
 //! `effects {P.E}` read at a provision (`Car provides Sp[P = Mem]` overriding `Sp.h` with
 //! `effects {Error}` is refused "does not refine it", `check_override_refinement` reading no

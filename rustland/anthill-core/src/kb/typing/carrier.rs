@@ -3636,6 +3636,171 @@ fn carrier_param_leaf_binding<V: TermView>(
     }
 }
 
+/// WI-20261104-G36KK — `member` of `spec` at a receiver of type `recv` whose sort is `carrier`, read
+/// off the carrier's OWN provisions of `spec` as the spec's own call on that receiver reads them:
+/// each own provision whose carrier binding the receiver's type meets — the carrier bare (an
+/// instance of its own), at its own parameters (`Self`), or at an application the receiver is,
+/// met as [`witnesses_covering`] meets a witness's — at the receiver's type arguments
+/// ([`binding_at_receiver_arguments`]), where they say one type.
+///
+/// `None`, and the caller reads the provisions that answer the instance at the receiver
+/// ([`member_through_lending_requirement`]), which weighs every one of them: where a WITNESS
+/// provides `spec` at the receiver too — which provision the call's dictionary comes from is the
+/// call's to say, by a selection or a requirement of the caller's, and two naming the member
+/// apart leave it unread there; where no own provision meets the receiver; and where what they
+/// say is no one type. Read off the carrier's merged own view, as a bare sort's member was, a
+/// provision written at `Wrap[T = Int64]` was read at `Wrap[T = String]`, and one about every
+/// `Wrap` where the call's dictionary was a witness's at `Wrap[T = Int64]` (MEASURED: `g(mks()) +
+/// 1` and `g[Storage = W2](mkw()) + 1` loaded and failed at run time, and a pure `g(…)` raised
+/// the witness's `Error`).
+pub(super) fn own_provision_member_at(
+    kb: &mut KnowledgeBase,
+    carrier: Symbol,
+    recv: &Value,
+    spec: Symbol,
+    member: &str,
+) -> Option<Value> {
+    let carrier_param = clause_carrier_param(kb, spec)?;
+    let spec_canon = kb.canonical_sort_sym(spec);
+    let carrier_canon = kb.canonical_sort_sym(carrier);
+    let views: Vec<Value> = provides_rows_of_provider(kb, carrier)
+        .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
+        .map(|row| row.spec_view)
+        .collect();
+    let mut read: Option<Value> = None;
+    for view in &views {
+        // A provision names its carrier (WI-20260913-KXNEX). One this sort writes for another
+        // sort's values is not about the receiver, and one at an application the receiver is not
+        // does not answer it.
+        let at = provision_binding_value_at_param(kb, carrier_param, view)?;
+        if sort_functor_of_view(kb, &at).map(|s| kb.canonical_sort_sym(s)) != Some(carrier_canon)
+            || !unify_types(kb, &mut Substitution::new(), &at, recv)
+        {
+            continue;
+        }
+        let (_, said) = spec_view_bindings_value(kb, view)
+            .into_iter()
+            .find(|(k, _)| kb.local_name_of(*k) == member)?;
+        let said = binding_at_receiver_arguments(kb, &said, carrier, recv)?;
+        match &read {
+            None => read = Some(said),
+            Some(first) if views_structurally_equal(kb, first, &said) => {}
+            Some(_) => return None,
+        }
+    }
+    let read = read?;
+    witnesses_covering(kb, recv, carrier, spec).is_empty().then_some(read)
+}
+
+/// WI-20261104-G36KK — a provision's binding of one of its spec's parameters, read at the type
+/// `recv_ty` a call fills the provision's carrier with, as a call of the spec's own operation on
+/// that receiver reads it (WI-593, [`substitute_carrier_params`]): each parameter of
+/// `carrier_sym`'s own that the binding names is the receiver's argument for it, as the receiver
+/// writes it — a type, the caller's own parameter or a projection off one (`Wrap[T = Q.Val]`), the
+/// unknown a value's type opened for it (a bare `Wrap` is `Wrap[T = ?T]`), or a variable the call
+/// fixes later (`nil` of a `Stk[T = ?]`). `Wrap provides Storage[C = Wrap, Val = T]` read at
+/// `Wrap[T = Int64]` says `Val = Int64`, and the row `E = R` of `provides Strm[C = Wrap, E = R]`
+/// at `Wrap[R = {Error}]` says `{Error}`.
+///
+/// `None` where the binding says no one type at this call: it names a parameter of the carrier
+/// the receiver writes no argument for, or writes as a placeholder, which fixes nothing
+/// (`box(v: "a")`'s unwritten `F`, a type compatible with anything); it holds a variable of its
+/// own (`Val = ?e`, a `?T` named like a parameter) or another declaration's parameter, one for
+/// every call. A higher-kinded parameter of the carrier applied (`Val = G[T = Int64]`) is the
+/// receiver's constructor for it at those arguments ([`higher_kinded_at_receiver`]): `Option[T =
+/// Int64]` at `Wrap[G = Option]` — kept as written it was the declaration's `G`, and checked
+/// inside the sort declaring `G` the typer recursed without end (MEASURED). A binding naming none
+/// of these is the binding as written. Read on the receiver as it stands: a caller walks it
+/// through the call's substitution first.
+///
+/// THE READING OF A WALK, NOT OF A BINDER. [`provision_binding_at_receiver`] is what a call BINDS
+/// a spec parameter to: it opens what the binding leaves of its declaration as fresh variables of
+/// that one call ([`once_per_call`]). A projection is read by the grounding walk
+/// ([`walk_type_deep_g`]), asked of one type as often as a call reads it: it mints nothing, so
+/// two reads are one type, and what would need a fresh variable is a member it cannot read.
+pub(super) fn binding_at_receiver_arguments(
+    kb: &mut KnowledgeBase,
+    binding: &Value,
+    carrier_sym: Symbol,
+    recv_ty: &Value,
+) -> Option<Value> {
+    let own = own_params_of(kb, carrier_sym);
+    let recv_bindings = parameterized_vid_bindings(kb, recv_ty, carrier_sym);
+    let unread = std::cell::Cell::new(false);
+    let at = rewrite_binding_leaves(kb, binding, &|kb, leaf| {
+        let vid = match leaf.head(kb) {
+            // A variable is the carrier's parameter by IDENTITY only — a row's tail carries its
+            // row parameter so; one the provision wrote is the provision's.
+            ViewHead::Var(Var::Global(v)) if own.iter().any(|(_, o)| *o == v) => v,
+            ViewHead::Var(_) => {
+                unread.set(true);
+                return None;
+            }
+            ViewHead::Functor {
+                functor,
+                pos_arity,
+                named_arity,
+            } if pos_arity + named_arity > 0 && is_sort_param_symbol(kb, functor) => {
+                let applied =
+                    higher_kinded_at_receiver(kb, leaf, functor, pos_arity, carrier_sym, recv_ty);
+                if applied.is_none() {
+                    unread.set(true);
+                }
+                return applied;
+            }
+            // `Ref(T)` in a type-argument slot ([`carrier_param_leaf_binding`]'s other spelling).
+            _ => match typaram_ref_vid(kb, leaf, carrier_sym) {
+                Some(vid) => vid,
+                None => {
+                    if is_type_param_view(kb, leaf) {
+                        unread.set(true);
+                    }
+                    return None;
+                }
+            },
+        };
+        let arg = recv_bindings
+            .iter()
+            .find(|(v, _)| *v == vid)
+            .map(|(_, arg)| arg.clone())
+            .filter(|arg| !type_mentions_type_var(kb, arg));
+        if arg.is_none() {
+            unread.set(true);
+        }
+        arg
+    });
+    (!unread.get()).then(|| at.unwrap_or_else(|| binding.clone()))
+}
+
+/// [`binding_at_receiver_arguments`] of an application `app` headed by a higher-kinded parameter
+/// `head`: the receiver's constructor for `head` applied at `app`'s arguments, each read at the
+/// receiver too, as the grounding walk fills a marked carrier ([`walk_type_deep_g`], WI-453,
+/// [`apply_constructor`]). `None` where `head` is no parameter of the carrier, the receiver
+/// writes no constructor for it, or an argument is no type at this call.
+fn higher_kinded_at_receiver(
+    kb: &mut KnowledgeBase,
+    app: &Value,
+    head: Symbol,
+    pos_arity: usize,
+    carrier_sym: Symbol,
+    recv_ty: &Value,
+) -> Option<Value> {
+    if pos_arity > 0 {
+        return None;
+    }
+    let head_ref = kb.alloc(Term::Ref(head));
+    let vid = typaram_ref_vid(kb, &TermIdView(head_ref), carrier_sym)?;
+    let (_, arg) = parameterized_vid_bindings(kb, recv_ty, carrier_sym)
+        .into_iter()
+        .find(|(v, _)| *v == vid)?;
+    let ctor = constructor_of(kb, &arg)?;
+    let mut args: Vec<(Symbol, Value)> = Vec::new();
+    for (k, child) in view_named_children(kb, app) {
+        args.push((k, binding_at_receiver_arguments(kb, &child, carrier_sym, recv_ty)?));
+    }
+    apply_constructor(kb, &ctor, head, &args, crate::kb::node_occurrence::empty_span(), None)
+}
+
 /// WI-383 B — the LATE, GROUND-valued companion to [`bind_spec_params_from_carrier_param`].
 /// Binds a spec value-param that is STILL FREE after the argument loops to its GROUND
 /// provider-fact value (`fact Box[T = IntCell, V = Int64]` ⟹ `Box.V := Int64`). This is the
@@ -5439,6 +5604,11 @@ pub(super) fn typaram_occurrence_sym<V: TermView>(kb: &KnowledgeBase, v: &V) -> 
 /// Element = Foreign.Elem]` read `Foreign.Elem` as `Seq`'s own `Elem`, and a construction
 /// over a `Seq[Elem = Bool]` was held to an element of `Bool` the provision never named,
 /// where the twin written `Foreign.X` was not (MEASURED).
+///
+/// NOR IS A DECLARATION THAT ONLY SHARES ITS NAME (WI-20261104-G36KK): a sort `Key` declared beside
+/// a carrier whose parameter is `Key` is that sort. Taken for the parameter, `Wrap provides
+/// Storage[C = Wrap, Val = ns.Key]` at `Wrap[Key = Int64]` read `Val` as `Int64`: `let a: Int64 =
+/// g(mkw()); a + 1` loaded and failed at run time, and the spec's own call was refused (MEASURED).
 pub(super) fn typaram_ref_vid<V: TermView>(
     kb: &KnowledgeBase,
     v: &V,
@@ -5448,15 +5618,25 @@ pub(super) fn typaram_ref_vid<V: TermView>(
     let local = kb.local_name_of(name_sym);
     let declared = kb.type_param_sym_of(owner_sort, local)?;
     if name_sym != declared {
-        let foreign = kb.symbols.declaring_scope(name_sym).is_some_and(|scope| {
-            kb.symbols.is_type_param(scope, local)
-                && kb.canonical_sort_sym(scope.owner()) != kb.canonical_sort_sym(owner_sort)
+        let another = kb.symbols.declaring_scope(name_sym).is_some_and(|scope| {
+            !kb.symbols.is_type_param(scope, local)
+                || kb.canonical_sort_sym(scope.owner()) != kb.canonical_sort_sym(owner_sort)
         });
-        if foreign {
+        if another {
             return None;
         }
     }
-    type_param_global_var(kb, declared)
+    let vid = type_param_global_var(kb, declared)?;
+    // A variable is the parameter by IDENTITY, not by its name: a `?T` a provision writes is a
+    // variable of the provision's (WI-20261104-G36KK: `provides Storage[C = Wrap[T = Box[V =
+    // ?T]], Val = ?T]` read `Val` as the receiver's `T`, and a program typed by it failed at run
+    // time).
+    if let ViewHead::Var(Var::Global(x)) = v.head(kb) {
+        if x != vid {
+            return None;
+        }
+    }
+    Some(vid)
 }
 
 /// WI-210/WI-224 — find the unique impl operation symbol for a spec-op
