@@ -1116,15 +1116,31 @@ fn member_result_at_call(
     if !mentions {
         return member.return_type.clone();
     }
-    let Some(Expr::Apply { pos_args, .. }) = occ.as_expr() else {
-        return result;
+    let (pos_args, named_args) = match occ.as_expr() {
+        Some(Expr::Apply { pos_args, named_args, .. }) => (pos_args, named_args),
+        Some(Expr::ApplyWithin { args, named_args, .. }) => (args, named_args),
+        // No other node is classified as a call a member answers.
+        _ => return result,
     };
-    let mut sigma = Substitution::new();
+    // Each argument at the parameter it stands at: positionally, then a named one by its
+    // label. One with no type yet, or one that does not unify, binds nothing here; the
+    // parameter it leaves open is then refused where the result is converted, loudly, as it
+    // was before this read ("`Hash[T = HashSet.T]` beneath it does not hold").
+    let at = |name: Symbol| member.params.iter().find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(name));
+    let mut pairs: Vec<(Value, Value)> = Vec::new();
     for ((_, declared), arg) in member.params.iter().zip(pos_args.iter()) {
-        let Some(actual) = arg.inferred_type() else {
-            continue;
-        };
-        let (param, _) = instantiate_declared_type(kb, declared, &mut inst);
+        if let Some(actual) = arg.inferred_type() {
+            pairs.push((declared.clone(), actual));
+        }
+    }
+    for (label, arg) in named_args {
+        if let (Some((_, declared)), Some(actual)) = (at(*label), arg.inferred_type()) {
+            pairs.push((declared.clone(), actual));
+        }
+    }
+    let mut sigma = Substitution::new();
+    for (declared, actual) in pairs {
+        let (param, _) = instantiate_declared_type(kb, &declared, &mut inst);
         unify_types(kb, &mut sigma, &param, &actual);
     }
     crate::kb::node_occurrence::subst_value_type(kb, &result, &sigma).0

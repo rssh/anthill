@@ -53,6 +53,11 @@ namespace test.qcj0b
   operation same(a: Set[T = Int64], b: Set[T = Int64]) -> Bool = a = b
   operation sameAtSet() -> Bool = same({1, 2}, {2, 1})
   operation apartAtSet() -> Bool = same({1, 2}, {3})
+  operation emptyAtHashSet() -> HashSet[T = Int64] = {}
+  operation inEmptyHashSet() -> Bool = HashSet.contains(emptyAtHashSet(), 1)
+  operation letAtHashSet() -> Bool =
+    let s: HashSet[T = Int64] = {1, 2}
+    HashSet.contains(s, 2)
 
   rule rEq(1) :- {1, 2} = {2, 1}
   rule rEq13(1) :- {1, 2} = {1, 3}
@@ -73,6 +78,17 @@ const OWN_SRC: &str = r#"
 namespace test.qcj0b
   import anthill.prelude.{Set, HashSet, Int64, Bool}
   rule rOwn(?r) :- ?r <=> HashSet.contains(HashSet.intersection({1, 2}, {2}), 2)
+end
+"#;
+
+/// A set literal a fact holds is data (068 §1.3), the `SetLiteral` term it is written as, and
+/// names no provider of `Set`; a goal that hands it to a `Set` operation is undecided.
+const HELD_SRC: &str = r#"
+namespace test.qcj0b
+  import anthill.prelude.{Set, Int64}
+  fact held({1, 2})
+  rule hHas(1) :- held(?s), Set.contains(?s, 1)
+  rule hEq(1) :- held(?s), ?s = {2, 1}
 end
 "#;
 
@@ -147,6 +163,16 @@ fn equality_at_the_spec_compares_elements() {
     assert!(!run_bool(&mut i, "apartAtSet"), "same({{1, 2}}, {{3}})");
 }
 
+/// A literal expected at a provider's own type is built by that provider, and an empty one
+/// takes its element type from it (found by /code-review: `{}` at `HashSet[T = Int64]` was
+/// refused as an element type nothing fixes).
+#[test]
+fn a_literal_at_a_providers_type_is_built_by_it() {
+    let mut i = interp_for(SRC);
+    assert!(!run_bool(&mut i, "inEmptyHashSet"), "1 in `{{}}` at HashSet[T = Int64]");
+    assert!(run_bool(&mut i, "letAtHashSet"), "2 in `{{1, 2}}` let at HashSet[T = Int64]");
+}
+
 // ── a rule body ───────────────────────────────────────────────────────────
 
 /// A rule's own-term literal is built as an operation body's is, and evaluated whole.
@@ -184,6 +210,17 @@ fn what_a_rule_body_does_not_pair_is_undecided() {
     let mut kb = load_kb_with(SRC);
     assert_eq!(counts(&mut kb, "rInter"), UNDECIDED, "Set.intersection({{1, 2}}, {{2}}) = {{2}}");
     assert_eq!(counts(&mut kb, "rBound"), UNDECIDED, "?s <=> {{1, 2}}, Set.contains(?s, 1)");
+}
+
+/// A fact's literal is data, no provider's set: a `Set` operation over it, and `=` at it, are
+/// undecided, never false. PASSES EITHER WAY of the interim's check (036b8e4da), measured and
+/// then removed: with `Set`'s own rules gone nothing answers such a goal false, and no provider
+/// is named, so it is unreduced.
+#[test]
+fn a_set_operation_over_a_facts_literal_is_undecided() {
+    let mut kb = load_kb_with(HELD_SRC);
+    assert_eq!(counts(&mut kb, "hHas"), UNDECIDED, "held(?s), Set.contains(?s, 1)");
+    assert_eq!(counts(&mut kb, "hEq"), UNDECIDED, "held(?s), ?s = {{2, 1}}");
 }
 
 // ── refused at load ───────────────────────────────────────────────────────

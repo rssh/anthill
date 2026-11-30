@@ -557,12 +557,6 @@ impl TypingEnv {
         matches!(self.rule_body_dispatch, Some(RuleText::Term | RuleText::Fragment))
     }
 
-    /// The env the children of `occ` are typed in, where it is not this one: `occ` is a
-    /// compound expression written with its syntax ([`NodeOccurrence::is_compound_syntax`])
-    /// in a rule body's own term, or in a call of it. Its reflect constructor written as a
-    /// call is the rule's data, and its children stay the rule's text. Asked at each
-    /// descent of the typer's visit; the walk that hands a rule body's calls to the typer
-    /// hands it such an expression whole.
     /// This env for text written as an operation body is, where it is a rule's own term:
     /// a set literal there, desugared to its provider's construction and evaluated whole
     /// (WI-20260926-QCJ0B). `None` where this env types such text already.
@@ -575,6 +569,12 @@ impl TypingEnv {
         Some(env)
     }
 
+    /// The env the children of `occ` are typed in, where it is not this one: `occ` is a
+    /// compound expression written with its syntax ([`NodeOccurrence::is_compound_syntax`])
+    /// in a rule body's own term, or in a call of it. Its reflect constructor written as a
+    /// call is the rule's data, and its children stay the rule's text. Asked at each
+    /// descent of the typer's visit; the walk that hands a rule body's calls to the typer
+    /// hands it such an expression whole.
     pub(super) fn under(&self, occ: &NodeOccurrence) -> Option<TypingEnv> {
         if !self.in_rule_own_term() || !occ.is_compound_syntax() {
             return None;

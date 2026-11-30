@@ -8275,11 +8275,13 @@ fn answered_by_a_generic_provision(kb: &KnowledgeBase, target: Symbol, spec: Sym
     let mut rows = provides_rows_of_provider(kb, provider)
         .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
         .peekable();
+    let own_params: Vec<Symbol> =
+        kb.type_param_syms_of(provider).iter().map(|p| kb.canonical_sym(*p)).collect();
+    let own_param = |s: Symbol| own_params.contains(&kb.canonical_sym(s));
     rows.peek().is_some()
         && rows.all(|row| {
             provision_bindings(kb, &row.spec_view).iter().all(|(_, value)| {
-                matches!(type_head(kb, value), TypeHead::SortRef(s) if is_sort_param_symbol(kb, s))
-                    || matches!(type_head(kb, value), TypeHead::TypeVar(_))
+                matches!(type_head(kb, value), TypeHead::SortRef(s) if own_param(s))
             })
         })
 }
