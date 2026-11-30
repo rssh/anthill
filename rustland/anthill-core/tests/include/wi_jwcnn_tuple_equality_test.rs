@@ -221,12 +221,10 @@ fn a_tuples_law_is_its_components() {
 /// carried `PartialEq[F]`, which does not entail `Eq[F]`, and the sort was refused ("provides
 /// `NonEq` … but only under `Eq[T = F]`"); a tuple there reached it once a tuple as a type
 /// argument derived. Its equality answers at a lawful `F`: `same` by reflexivity, `apartByN`
-/// `false` at its `Int64` field (the derived equality driven to a decided answer), and `apart`
-/// reaches `Set.eq` with two set literals, which is refused as undecided (WI-20260926-QCJ0B's
-/// interim: a literal names no provider of `Set`). It answered `false` here before that, and
-/// for the wrong reason — `Set`'s own `eq` rules match no literal, so they called `{1, 2}` and
-/// `{2, 1}` apart too. WI-20261130-DYA44 builds the literal through `HashSet`, and `apart` is
-/// `false` again, decided.
+/// `false` at its `Int64` field, and `apart` `false` at its `Set` field, the two literals
+/// built through `HashSet` and compared by their elements (WI-20260926-QCJ0B). Before that ticket
+/// `apart` was `false` for the wrong reason — `Set`'s own `eq` rules matched no literal, so they
+/// called `{1, 2}` and `{2, 1}` apart too — and its interim refused it as undecided.
 #[test]
 fn a_sort_needing_a_lawful_parameter_loads() {
     for (n, key) in ["F", "(a: F, b: Int64)", "Pair[A = F, B = Int64]"].into_iter().enumerate() {
@@ -249,14 +247,7 @@ fn a_sort_needing_a_lawful_parameter_loads() {
     assert_eq!(run(&program, &format!("{ns}.same")), true);
     // The derived equality decided apart, field by field: `s` equal by reflexivity, `n` not.
     assert_eq!(run(&program, &format!("{ns}.apartByN")), false);
-    let mut interp = interp_for(&program);
-    match interp.call(&format!("{ns}.apart"), &anthill_core::eval::HostValue::all(&[])) {
-        Err(e) => assert!(
-            format!("{e:?}").contains("could not be decided"),
-            "{ns}.apart: refused as undecided, not another error; got {e:?}",
-        ),
-        Ok(h) => panic!("{ns}.apart: two set literals decided by `Set`'s own rules; got {:?}", h.value),
-    }
+    assert_eq!(run(&program, &format!("{ns}.apart")), false);
 }
 
 /// A rule's `=` at a tuple holding an unbound component is decided by a component that is: `(?a,

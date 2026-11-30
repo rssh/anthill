@@ -289,15 +289,17 @@ end
 
 #[test]
 fn the_shipped_prelude_still_loads() {
-    // THE CORPUS IS THE CONTROL. `Set.contains` / `Set.subset` / `Set.eq` are body-less
-    // operations carrying clauses; a check keyed on "has clauses" refuses the whole
-    // standard library, and every other row above would still pass.
+    // THE CORPUS IS THE CONTROL. `TotalFloat.eq` is a body-less operation carrying a clause
+    // (`rule eq(?a, ?b) :- ?a === ?b`); a check keyed on "has clauses" refuses the whole
+    // standard library, and every other row above would still pass. (`Set.contains` /
+    // `subset` / `eq` were this shape until WI-20260926-QCJ0B made `Set` a spec its providers
+    // implement.)
     //
     // PASSES EITHER WAY, BY DESIGN.
     let kb = crate::common::load_kb_with("namespace wi939d.corpus\nend\n");
     let member = kb
-        .try_resolve_symbol("anthill.prelude.Set.contains")
-        .expect("Set.contains must resolve");
+        .try_resolve_symbol("anthill.prelude.TotalFloat.eq")
+        .expect("TotalFloat.eq must resolve");
     assert!(
         !kb.program_clauses_by_functor(member).is_empty() && kb.op_body_node(member).is_none(),
         "the shape this control exists for: clauses, no body"

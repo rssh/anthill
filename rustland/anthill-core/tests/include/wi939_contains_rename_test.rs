@@ -121,69 +121,46 @@ end
     );
 }
 
-/// `Set.contains` is CLAUSE-defined (no body), and `Set` is an ABSTRACT typeclass —
-/// `empty` / `insert` have no runnable bodies, so its algebra lived in the SLD world over
-/// the symbolic `insert`/`empty` normal form.
-///
-/// SINCE WI-20260926-K4JGC (proposal 068 §2.3) that normal form is UNREDUCED calls, not
-/// data: a goal argument is evaluated before its head is matched, `insert(…)` cannot run,
-/// and a goal only the clauses answer is UNDECIDED — one conditional row, neither answered
-/// nor refuted. The renamed clauses' composition is re-driven when WI-20260926-QCJ0B gives
-/// `Set` a route back.
-///
-/// `yes` IS DECIDED AGAIN, BY THE LAW (WI-20261003-4DYR6). `contains(insert(?s, ?x), ?x)
-/// <=> true` is written in `Set` and its redex is a `Set`: a sort provides itself, by its
-/// own operations, so the law fires there. It did not while the guard asked the provider
-/// relation alone, which holds no row for a sort under itself. `no` meets no law — 9 is
-/// under neither `insert` — and stays with the clauses. FAILS with the guard's own-sort
-/// leg backed out: `yes` is one undecided row. FAILED with K4JGC backed out: `no` empty.
+/// `Set.contains` under its renamed name, answered by `Set`'s provider. Since
+/// WI-20260926-QCJ0B `Set` has no clauses of its own — it is a spec `HashSet` implements, and
+/// a set literal is built through `HashSet` — so both rows are DECIDED: 2 is in `{1, 2}`, 9 is
+/// not. (Before it `Set.contains` was clause-defined over the symbolic `insert` / `empty`
+/// algebra, and since WI-20260926-K4JGC a goal only those clauses answered was undecided; `yes`
+/// was decided by `Set`'s law `contains(insert(?s, ?x), ?x) <=> true`, whose own-sort leg
+/// `wi_4dyr6_every_sort_provides_itself_test` measures.)
 #[test]
 fn set_contains_answers_over_the_symbolic_algebra() {
     let src = r#"
 namespace cr4
   import anthill.prelude.{Set, Int64, Bool}
-  import anthill.prelude.Set.{empty, insert, contains}
-  rule yes(1) :- contains(insert(insert(empty(), 1), 2), 2)
-  rule no(1)  :- contains(insert(insert(empty(), 1), 2), 9)
+  rule yes(1) :- Set.contains({1, 2}, 2)
+  rule no(1)  :- Set.contains({1, 2}, 9)
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
     let yes = crate::common::query_unary(&mut kb, "cr4.yes");
-    assert!(
-        yes.len() == 1 && yes[0].1,
-        "cr4.yes: decided, by the law written in `Set`; got {yes:?}",
-    );
+    assert!(yes.len() == 1 && yes[0].1, "cr4.yes: decided, 2 is in the set; got {yes:?}");
     let no = crate::common::query_unary(&mut kb, "cr4.no");
-    assert!(
-        no.len() == 1 && !no[0].1,
-        "cr4.no: one UNDECIDED row over the symbolic algebra; got {no:?}",
-    );
+    assert!(no.is_empty(), "cr4.no: refuted, 9 is not in the set; got {no:?}");
 }
 
-/// THE CONTROL FOR THE ALGEBRA: `Set.eq` is defined THROUGH `subset`, and `subset`'s
-/// clause calls `contains` — so this was what proved the renamed clauses COMPOSE.
-///
-/// SINCE WI-20260926-K4JGC it is undecided in both directions, for the reason
-/// [`set_contains_answers_over_the_symbolic_algebra`] gives; the composition is re-driven
-/// with WI-20260926-QCJ0B. FAILS with K4JGC backed out: `same` is definite and
-/// `different` empty.
+/// THE CONTROL FOR THE COMPOSITION: set equality is `sameElements`, defined through `subset`,
+/// whose walk asks `Set.contains` — so this is what proves the renamed operation COMPOSES.
+/// Since WI-20260926-QCJ0B the composition is `HashSet`'s (`sameElements` → `subset` → `allIn`
+/// → `Set.contains`), and both rows are decided: `{1, 2}` and `{2, 1}` are one set, `{1}` and
+/// `{9}` are not.
 #[test]
 fn set_equality_still_decides_by_membership() {
     let src = r#"
 namespace cr5
   import anthill.prelude.{Set, Int64, Bool}
-  import anthill.prelude.Set.{empty, insert}
-  import anthill.prelude.PartialEq.{eq}
-  rule same(1) :- eq(insert(insert(empty(), 1), 2), insert(insert(empty(), 2), 1))
-  rule different(1) :- eq(insert(empty(), 1), insert(empty(), 9))
+  rule same(1) :- {1, 2} = {2, 1}
+  rule different(1) :- {1} = {9}
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
-    for rel in ["cr5.same", "cr5.different"] {
-        let rows = crate::common::query_unary(&mut kb, rel);
-        assert!(
-            rows.len() == 1 && !rows[0].1,
-            "{rel}: one UNDECIDED row over the symbolic algebra; got {rows:?}",
-        );
-    }
+    let same = crate::common::query_unary(&mut kb, "cr5.same");
+    assert!(same.len() == 1 && same[0].1, "cr5.same: decided equal; got {same:?}");
+    let different = crate::common::query_unary(&mut kb, "cr5.different");
+    assert!(different.is_empty(), "cr5.different: refuted; got {different:?}");
 }

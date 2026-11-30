@@ -30,6 +30,12 @@ enum anthill.prelude.HashSet
   provides PartialEq[T = HashSet[T = T]]
   provides Eq[T = HashSet[T = T]]
 
+  -- NO `Hash`, SO A SET OF SETS IS NO LITERAL YET: a `HashSet` holds a running map, and the
+  -- map arena keys no value holding one (`MapKey::of_value` refuses an opaque leaf), so a
+  -- `HashSet` of them failed at run time where its `hash` would have been read (measured,
+  -- `{{1, 2}, {3}} = {{3}, {2, 1}}`: "expected Map key … got Entity"). Without the
+  -- provision the literal is refused at load, naming the ladder.
+
   operation empty() -> HashSet[T = T] = hashSet(m: Map.empty())
   operation insert(s: HashSet[T = T], x: T) -> HashSet[T = T] = hashSet(m: Map.put(s.m, x, ()))
   operation contains(s: HashSet[T = T], x: T) -> Bool = Map.contains(s.m, x)

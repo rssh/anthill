@@ -658,6 +658,21 @@ pub(super) fn desugar_set_literal(
     let element_hint = declared_element_type(kb, SeqLiteral::Set, expected);
     let (elem, _) = seq_literal_element_type(kb, SeqLiteral::Set, element_hint, pos_results)?;
     let ctor = kb.resolve_symbol(dt::qualified(dt::SET_LITERAL));
+    // An element type nothing fixes — `{}` where nothing is expected — selects no provider:
+    // said as that, not as a type no rung provides.
+    if matches!(type_head(kb, &elem), TypeHead::TypeVar(_) | TypeHead::FlexVar(_)) {
+        return Err(TypeError::Other {
+            site: TypeError::here(),
+            span: Some(node.span.span),
+            context: TypeErrorContext::Construction { ctor },
+            expected: "a set literal whose element type is known where it is written".to_string(),
+            actual: "a set literal whose element type nothing here fixes, so no provider of \
+                     `Set` can be chosen to build it: write the type the set is expected at \
+                     (`let s: Set[T = Int64] = {}`), or build it through a provider \
+                     (`HashSet.empty[T = Int64]()`)"
+                .to_string(),
+        });
+    }
     let provider = set_literal_provider(kb, &elem).map_err(|why| TypeError::Other {
         site: TypeError::here(),
         span: Some(node.span.span),
@@ -715,7 +730,14 @@ pub(super) fn desugar_set_literal(
 /// [`SET_LITERAL_LADDER`]'s providers, or a type still to be inferred. Anything else keeps
 /// the literal as the `SetLiteral` term it is written as: the same `{…}` spells an effect row
 /// and a reflected form.
+///
+/// A knowledge base that declares no `anthill.prelude.Set` — one built by hand, with no prelude
+/// — has no provider to build a set with, and types the literal as it did before
+/// WI-20260926-QCJ0B, at `Set[T = …]` by name (decided with the user 2026-11-30).
 pub(super) fn literal_is_a_set_value(kb: &KnowledgeBase, expected: Option<&Value>) -> bool {
+    if kb.try_resolve_symbol(SeqLiteral::Set.base_name()).is_none() {
+        return false;
+    }
     let Some(exp) = expected else {
         return true;
     };

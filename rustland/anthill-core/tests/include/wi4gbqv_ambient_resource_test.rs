@@ -737,9 +737,15 @@ namespace test.wi4gbqv.literals
 end
 "#;
     let errs = refusals_of(src);
-    for told in ["the empty list `[]`", "the empty tuple `()`", "the empty set `{}`", "the list `[…]`"] {
+    for told in ["the empty list `[]`", "the empty tuple `()`", "the list `[…]`"] {
         assert!(told_as(&errs, &[told, "a value no name denotes"]), "{told}; got: {errs:#?}");
     }
+    // `{}` is refused before it reaches the argument: since WI-20260926-QCJ0B a set literal is
+    // built by the provider its element type selects, and nothing here fixes it.
+    assert!(
+        errs.iter().any(|e| e.contains("a set literal whose element type nothing here fixes")),
+        "the empty set `{{}}`; got: {errs:#?}"
+    );
     assert!(
         !errs.iter().any(|e| e.contains("anthill.reflect.")),
         "a literal is named as written, not by its reflect form; got: {errs:#?}"
