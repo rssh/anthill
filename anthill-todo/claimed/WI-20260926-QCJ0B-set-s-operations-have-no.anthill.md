@@ -3,9 +3,9 @@
 - id: WI-20260926-QCJ0B-set-s-operations-have-no
 - created: 2026-09-26T09:50:55Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-09-26T09:50:55Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-11-30T15:40:56Z
 
 - acceptance: cargo-test
 

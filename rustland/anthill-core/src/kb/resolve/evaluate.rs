@@ -318,6 +318,61 @@ impl KnowledgeBase {
         })
     }
 
+    /// Is `goal` a call of one of `Set`'s operations with a set LITERAL among its arguments
+    /// (under `subst`)? Such a goal is UNREDUCED: undecided, never false.
+    ///
+    /// WI-20260926-QCJ0B's INTERIM. `Set` is a spec with no implementation of its own, and
+    /// a literal names none of its providers, so the set it writes is not made, as
+    /// `Set.insert(Set.empty(), 1)` is not (068 §2.3). Before this the goal met `Set`'s
+    /// own `eq` / `subset` / `contains` rules, which match `insert` / `empty` chains and
+    /// never a literal, and FAILED: `{1, 2} = {2, 1}` answered no solutions, `not({1, 2} =
+    /// {2, 1})` held — a falsehood NAF proved — and an operation body's `{1, 2} = {2, 1}`
+    /// was `false`. Each reaches here: `=` and `neq` through the carrier's `eq` they
+    /// sub-resolve ([`KnowledgeBase::prove_rule_predicate`]), the operation body through
+    /// the bridge to the same, a written `Set.contains({1, 2}, 1)` as itself.
+    /// WI-20261130-DYA44 replaces this: typing builds the literal through the provider its
+    /// element type selects (`HashSet` where it provides `Hash`, else `SortedSet` where it
+    /// provides `Ord`; decided with the user 2026-11-30).
+    ///
+    /// Asked of `Set`'s operations ALONE, and not of every literal a value slot holds: the
+    /// same `{…}` spells an effect row (`arrow_effect(Int64, Int64, {Clock})`) and a
+    /// reflected form (`case SetLiteral(a, _, _)`), which are data and are read as written
+    /// (MEASURED: seven rows of `wi_tests` broke when every literal was unreduced).
+    ///
+    /// Only a literal AT an argument is asked about. One deeper is reached by the walk
+    /// that reads the argument: a `Set` call around it (`insert({1, 2}, 3)`) is itself
+    /// unreduced, and a comparison of elements that holds one meets `Set.eq` here.
+    pub(super) fn is_set_operation_over_a_literal(
+        &self,
+        goal: &Value,
+        subst: &Substitution,
+    ) -> bool {
+        let ViewHead::Functor {
+            functor, pos_arity, ..
+        } = goal.head(self)
+        else {
+            return false;
+        };
+        // The functor first: one comparison, false for nearly every goal the walk steps.
+        // The name is written out; a `Set` renamed or moved fails
+        // `wi_qcj0b_set_literal_interim_test` at its load, which imports it by this name.
+        if !self.qualified_name_of(functor).starts_with(SET_MEMBER_PREFIX) {
+            return false;
+        }
+        let is_literal = |c: Value| {
+            matches!(
+                self.chase_value(c, subst).head(self),
+                ViewHead::Functor { functor: g, .. }
+                    if self.qualified_name_of(g) == dt::qualified(dt::SET_LITERAL)
+            )
+        };
+        (0..pos_arity).any(|i| goal.pos_arg(self, i).is_some_and(|c| is_literal(c.to_value())))
+            || goal
+                .named_keys(self)
+                .into_iter()
+                .any(|k| goal.named_arg(self, k).is_some_and(|c| is_literal(c.to_value())))
+    }
+
     /// One child of a spine: its evaluated value when a call in it was replaced, else the
     /// child as it came (so an unchanged spine is not rebuilt).
     fn evaluate_child(
@@ -1256,6 +1311,10 @@ enum Implementation {
 /// The reflected expression forms' namespace — the twins a lambda, `let`, `match`, `if`,
 /// an unresolved dot and a binder reference read as through [`TermView`].
 const REFLECT_EXPR_PREFIX: &str = "anthill.reflect.Expr.";
+
+/// The prefix of the names of `Set`'s operations, the goals
+/// [`KnowledgeBase::is_set_operation_over_a_literal`] asks about.
+const SET_MEMBER_PREFIX: &str = "anthill.prelude.Set.";
 
 
 /// The keyword of a compound expression a rule body writes that is evaluated where it is
