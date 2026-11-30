@@ -13,14 +13,15 @@
 //! WI-400 increment C). A projection that does not read is refused wherever it is written; a
 //! binder among several of a lambda's parameters kept it raw in silence.
 //!
-//! STILL REFUSED, as the `let` and the signature refuse them, though the lambda loaded them
-//! unread: a projection off an un-annotated binder (`lambda x -> lambda (s: List[T = x.E])`) and
-//! off a type parameter whose only bound is a `requires` (`x.Key`, `x: P`, `requires Storage[C =
-//! P]`; WI-20261103-G5FK3). Off a spec's own carrier in its default body (`c.Elem`, `c: C`) it was
-//! refused here too, and reading it through `this_instance_member` was tried and backed out: with
-//! no gate for a projection an author writes, it loaded `let y: x.T = x` in a data sort. It reads
-//! now, through a gate, at every body reader (WI-20261103-95S43,
-//! `wi_95s43_own_carrier_projection_test`).
+//! STILL REFUSED, as the `let` refuses it, though the lambda loaded it unread: a projection off
+//! an un-annotated binder (`lambda x -> lambda (s: List[T = x.E])`). Off a spec's own carrier in
+//! its default body (`c.Elem`, `c: C`) it was refused here too, and reading it through
+//! `this_instance_member` was tried and backed out: with no gate for a projection an author
+//! writes, it loaded `let y: x.T = x` in a data sort. It reads now, through a gate, at every body
+//! reader (WI-20261103-95S43, `wi_95s43_own_carrier_projection_test`). Off a type parameter whose
+//! only bound is a `requires` (`x.Key`, `x: P`, `requires Storage[C = P]`) it was refused here and
+//! at the `let` alike, and reads now as the rigid `P.Key` (WI-20261103-G5FK3,
+//! `wi_g5fk3_bounded_param_projection_test`).
 //!
 //! BACK-OUTS, MEASURED — each ONE part put back, over this file's 10 rows:
 //!
@@ -400,16 +401,13 @@ fn a_member_the_receiver_does_not_declare_is_refused_at_the_binder() {
     );
 }
 
-/// A projection the `let` and the signature refuse is refused at a lambda's binder too, where it
-/// loaded unread: off an un-annotated binder, off a type parameter whose only bound is a
-/// `requires` (WI-20261103-G5FK3). Each beside its `let` spelling, refused for the same reason.
-/// Off a spec's own carrier it reads now (WI-20261103-95S43).
+/// A projection the `let` refuses is refused at a lambda's binder too, where it loaded unread: off
+/// an un-annotated binder, beside its `let` spelling, refused for the same reason. Off a spec's own
+/// carrier it reads now (WI-20261103-95S43), and off a type parameter a `requires` bounds
+/// (WI-20261103-G5FK3).
 #[test]
-fn projections_the_let_and_the_signature_refuse_are_refused_at_the_binder() {
+fn a_projection_the_let_refuses_is_refused_at_the_binder() {
     let unannotated = |inner: &str| format!("operation k() -> Bool =\n    let f = lambda x -> {inner}\n    true");
-    let required = |inner: &str| {
-        format!("operation k[P](x: P) -> Bool requires Storage[C = P] =\n    {inner}\n    true")
-    };
     let rows = [
         (
             "unannotated.lambda",
@@ -420,16 +418,6 @@ fn projections_the_let_and_the_signature_refuse_are_refused_at_the_binder() {
             "unannotated.let",
             unannotated("(let z: List[T = x.E] = []\n      true)"),
             "(let-binding): expected a well-formed type projection, got cannot project 'E' off an abstract receiver",
-        ),
-        (
-            "required.lambda",
-            required("let h = lambda (s: x.Key) -> true"),
-            "(binder-annotation): expected a well-formed type projection, got cannot project 'Key' off an abstract receiver",
-        ),
-        (
-            "required.let",
-            required("let z: Option[T = x.Key] = none"),
-            "(let-binding): expected a well-formed type projection, got cannot project 'Key' off an abstract receiver",
         ),
     ];
     for (tag, decl, refusal) in rows {

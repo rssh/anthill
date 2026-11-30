@@ -931,6 +931,22 @@ reproduce. The recorded (not scheduled) convergence: normalize such `ExprCarried
 neutrals to the var-keyed form, which makes carrier-precise `requires` matching
 (**WI-430**, promoted from WI-400's deferred list) hold by construction.
 
+**Delivered for the body's own parameters (WI-20261103-G5FK3, 2026-11-29).** Where the
+receiver's type is one of the type parameters of the body it is read in — an operation's
+bracket parameter or its sort's `sort P = ?`, as the body's rigid — and a `requires` of
+the declaration that declares it names it, the projection IS the var-keyed form: `x.Key`
+off `x: P` under `requires Storage[C = P]` is the `RigidTypeProjection` a written `P.Key`
+is (the same term), and under `Storage[C = P, Key = Int64]` it is `Int64`
+(`bounded_param_member`). The receiver may be a field path: `b.v.Key` over `b: Box[T =
+P]`, and `s.provider.K` off `s: Self` inside `State`, where `t.provider.K` is now the same
+type — the "fields typed by the same `P` instance share the member" verdict above. A call
+reads the callee's projection off the type the callee DECLARES for the receiver, so it is
+the callee's `P.Key`, read at what the call binds `P` to as a written one is — through the
+callee's bound, where reading it off the argument's type by name refused an argument whose
+sort provides two specs declaring the member. Not converged: a receiver whose type a field
+path opens fresh (`s: State` from outside, its `P` an instance variable of `s`) keeps the
+`ExprCarried` neutral and WI-430's gate.
+
 ### Groundedness stratification — the representation contract
 
 *(The invariant pressed in review 2026-06-10: "`Type` is term-backed for

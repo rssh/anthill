@@ -16,9 +16,10 @@
 //! either declaration order (the user, 2026-11-28; read off the one parameter `spec_carrier_param`
 //! answers, the verdict turned on the order). The spec is a sort with a dictionary (not a data
 //! sort, whose type-var is the type of a part: `Box`, `Pair2`), the member is not the receiver's
-//! own type-var, and no `requires` clause about that type-var binds the member to another type (`Storage[C = S, Key = Int64]` beside the sort's own `Key`, which is
-//! WI-20261103-G5FK3's) — a clause that binds it to the spec's own parameter
-//! (`requires Walk[C = C, Elem = Elem]`) agrees, and reads. The sibling call reads through the
+//! own type-var, and no `requires` clause about that type-var binds the member to another type
+//! (`Storage[C = S, Key = Int64]` beside the sort's own `Key`: there `s.Key` is the clause's
+//! `Int64`, read as the written `S.Key` is, WI-20261103-G5FK3) — a clause that binds it to the
+//! spec's own parameter (`requires Walk[C = C, Elem = Elem]`) agrees, and reads. The sibling call reads through the
 //! same gate, which closes it to a sort with values of its own (`Mk`'s `peek(a)` read `a.B`), to
 //! a type-var read as a member of itself, and to a clause that binds the member otherwise. A
 //! default body's declared row reads the same way (`effects c.E`).
@@ -52,7 +53,7 @@
 //!  * The receiver's-own-type-var gate removed — 2: [`a_type_var_is_no_member_of_itself`] (`let
 //!    y: x.T = x` loads) and [`a_sibling_call_reads_through_the_same_gate`] (`Sp`'s `peek(x)`
 //!    loads).
-//!  * The `requires` gate removed — 2: [`a_requires_that_binds_the_member_otherwise_is_not_read`]
+//!  * The `requires` gate removed — 2: [`a_requires_that_binds_the_member_otherwise_is_its_binding`]
 //!    (`let j: s.Key = k` loads, `s.Key` read as `H`'s own `Key`) and
 //!    [`a_sibling_call_reads_through_the_same_gate`] (`H`'s `look(s)` loads).
 //!  * Every clause about the type-var that declares the member stopping the reading, one binding
@@ -284,7 +285,8 @@ end
 /// `peek(a)` over `peek(a: A) -> a.B` in `Mk`, a sort with values of its own (one an operation
 /// returns), read `a.B` as `Mk`'s `B`; `peek(x)` over `peek(x: T) -> x.T` read a type-var as a
 /// member of itself; and `look(s)` over `look(s: S) -> s.Key` read `H`'s own `Key` under `requires
-/// Storage[C = S, Key = Int64]` (MEASURED, each loaded before).
+/// Storage[C = S, Key = Int64]` (MEASURED, each loaded before) — where it is the clause's `Int64`,
+/// which `g`'s `-> Key` refuses (WI-20261103-G5FK3).
 #[test]
 fn a_sibling_call_reads_through_the_same_gate() {
     let own_values = r#"
@@ -328,7 +330,7 @@ namespace wi95s43.sibling.rebound
   end
 end
 "#;
-    assert_refused(rebound, &["look.return", "cannot project 'Key' off an abstract receiver"], "`look(s)` in H");
+    assert_refused(rebound, &["g.return (op-return)", "got Int64"], "`look(s)` in H");
 }
 
 /// A SIBLING CALL READS ITS CALLEE ONLY AT THE SLOT ITS PARAMETER IS DECLARED AT: `pick(key(c))`
@@ -376,11 +378,13 @@ end
 }
 
 /// A `requires` CLAUSE THAT BINDS THE MEMBER TO ANOTHER TYPE makes the projection two types —
-/// the sort's own `Key` and the clause's `Int64` — and which is not this reading's to say
-/// (WI-20261103-G5FK3): `let j: s.Key = k` over `k: Key` stays refused, where read as the sort's
-/// own `Key` it loads.
+/// the sort's own `Key` and the clause's `Int64` — and which is not this reading's to say: it is
+/// the clause's, as the written `S.Key` reads (WI-20261103-G5FK3), so `let j: s.Key = k` over `k:
+/// Key` is refused, `expected Int64`, where read as the sort's own `Key` it loads.
+/// `wi_g5fk3_bounded_param_projection_test`'s `a_clause_that_binds_the_member_otherwise_is_read`
+/// runs it over `k: Int64`.
 #[test]
-fn a_requires_that_binds_the_member_otherwise_is_not_read() {
+fn a_requires_that_binds_the_member_otherwise_is_its_binding() {
     let src = r#"
 namespace wi95s43.rebound
   import anthill.prelude.{Int64, Bool}
@@ -399,7 +403,7 @@ namespace wi95s43.rebound
   end
 end
 "#;
-    assert_refused(src, &["cannot project 'Key' off an abstract receiver"], "`s.Key` under the clause");
+    assert_refused(src, &["j.annotation (let-binding)", "expected Int64"], "`s.Key` under the clause");
 }
 
 /// A `requires` CLAUSE THAT BINDS THE MEMBER TO THE SPEC'S OWN PARAMETER names one type, and the
