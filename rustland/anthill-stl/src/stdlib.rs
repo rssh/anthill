@@ -131,6 +131,12 @@ pub static SOURCES: &[(&str, &str)] = &[
         "anthill/prelude/sortedset",
         include_str!("../../../stdlib/anthill/prelude/sortedset.anthill"),
     ),
+    // WI-20260926-QCJ0B — `Set`'s provider for an element type with `Hash`, kept as a
+    // `Map`'s keys.
+    (
+        "anthill/prelude/hashset",
+        include_str!("../../../stdlib/anthill/prelude/hashset.anthill"),
+    ),
     (
         "anthill/prelude/map",
         include_str!("../../../stdlib/anthill/prelude/map.anthill"),

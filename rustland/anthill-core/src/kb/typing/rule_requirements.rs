@@ -3836,6 +3836,18 @@ pub(super) fn carrier_has_unbacked_eq_override(
     if !carrier_self_provides_eq(kb, carrier, syms) {
         return false;
     }
+    // A carrier its PROVIDERS implement (`HashSet provides Set`, WI-20260926-QCJ0B) has its
+    // `eq` supplied by each of them — `check_provider_operations` refuses a provider that
+    // backs none — and a comparison over one of its values reaches the value's provider's.
+    // A value no provider made (`Set.insert(Set.empty(), 1)`) is UNREDUCED, and its
+    // comparison undecided (068 §2.3), not misdecided. `Map` is no such carrier: its values
+    // are the host's, and nothing implements its `eq`.
+    let carrier_canon = kb.canonical_sort_sym(carrier);
+    if provides_rows_of_spec(kb, carrier)
+        .any(|row| kb.canonical_sort_sym(row.provider) != carrier_canon)
+    {
+        return false;
+    }
     let Some(own) = carrier_own_op(kb, carrier, syms.eq_spec, syms.eq_short) else {
         return false;
     };

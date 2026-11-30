@@ -1,0 +1,63 @@
+-- HashSet: a set kept as the keys of a `Map` (WI-20260926-QCJ0B), the stdlib's provider of
+-- `Set` for an element type with `Hash`. A value is `hashSet(m: …)`, its map holding each
+-- element once as a key, with `()` beside it; equal elements are one key, read through the
+-- element's `Hash` and `Eq`, as a map's keys are (map.anthill).
+--
+-- `empty` / `insert` / `contains` / `elements` read the map. The two-set operations take ANY
+-- `Set` second (set.anthill) and read it through `Set.contains` and `Set.elements`, so a
+-- `HashSet` meets a set of another provider as it meets its own.
+enum anthill.prelude.HashSet
+  import anthill.prelude.{Set, Map, List, Bool, Hash, Unit}
+  import anthill.prelude.List.{nil, cons}
+
+  sort T = ?
+  requires Hash[T = T]
+
+  entity hashSet(m: Map[K = T, V = Unit])
+
+  provides Set[T = T]
+  -- Written at `HashSet[T = T]`, as `SortedSet` writes its own: the row `Set`'s `provides
+  -- PartialEq[T = Self]` would give stands at a bare `HashSet`, which binds no `T`, so the
+  -- `Hash[T]` beneath it could not be read at a set of `Int64`s (measured: `{1, 2} != {2, 1}`
+  -- refused, "unresolved: Hash[T = HashSet.T]").
+  --
+  -- Its `eq` takes two `HashSet`s, as `PartialEq.eq` at one does, and asks `sameElements`,
+  -- whose second argument is any `Set`, from typed code, which pairs it. A call through the
+  -- `PartialEq` dictionary (`neq`'s default body, a composite's derived `eq`) hands the
+  -- member its operands as they are: one member taking a `Set` second met a plain `HashSet`
+  -- there and failed at run time (measured: "a value at the abstract type `Set` holds no
+  -- instance").
+  provides PartialEq[T = HashSet[T = T]]
+  provides Eq[T = HashSet[T = T]]
+
+  operation empty() -> HashSet[T = T] = hashSet(m: Map.empty())
+  operation insert(s: HashSet[T = T], x: T) -> HashSet[T = T] = hashSet(m: Map.put(s.m, x, ()))
+  operation contains(s: HashSet[T = T], x: T) -> Bool = Map.contains(s.m, x)
+  operation elements(s: HashSet[T = T]) -> List[T = T] = Map.keys(s.m)
+
+  operation subset(s1: HashSet[T = T], s2: Set[T = T]) -> Bool = allIn(elements(s1), s2)
+  operation sameElements(a: HashSet[T = T], b: Set[T = T]) -> Bool =
+    if subset(a, b) then allIn(Set.elements(b), a) else false
+  operation eq(a: HashSet[T = T], b: HashSet[T = T]) -> Bool = sameElements(a, b)
+  operation union(s1: HashSet[T = T], s2: Set[T = T]) -> HashSet[T = T] = insertAll(s1, Set.elements(s2))
+  operation intersection(s1: HashSet[T = T], s2: Set[T = T]) -> HashSet[T = T] = keep(elements(s1), s2, true, empty())
+  operation difference(s1: HashSet[T = T], s2: Set[T = T]) -> HashSet[T = T] = keep(elements(s1), s2, false, empty())
+
+  -- Does `s` contain every element of `xs`?
+  operation allIn(xs: List[T = T], s: Set[T = T]) -> Bool =
+    match xs
+      case nil() -> true
+      case cons(h, t) -> if Set.contains(s, h) then allIn(t, s) else false
+
+  operation insertAll(s: HashSet[T = T], xs: List[T = T]) -> HashSet[T = T] =
+    match xs
+      case nil() -> s
+      case cons(h, t) -> insertAll(insert(s, h), t)
+
+  -- `acc` with each element of `xs` whose membership in `s` is `wanted`.
+  operation keep(xs: List[T = T], s: Set[T = T], wanted: Bool, acc: HashSet[T = T]) -> HashSet[T = T] =
+    match xs
+      case nil() -> acc
+      case cons(h, t) ->
+        keep(t, s, wanted, if Set.contains(s, h) = wanted then insert(acc, h) else acc)
+end

@@ -1330,6 +1330,9 @@ pub(super) fn evaluated_form(o: &NodeOccurrence) -> Option<&'static str> {
         Expr::If { .. } => Some("if"),
         Expr::Let { .. } => Some("let"),
         Expr::Match { .. } => Some("match"),
+        // A rule body's set literal, desugared to its provider's construction
+        // (`NodeOccurrence::synthesized_compound_expr`, WI-20260926-QCJ0B).
+        Expr::Apply { .. } => Some("set literal"),
         _ => None,
     }
 }

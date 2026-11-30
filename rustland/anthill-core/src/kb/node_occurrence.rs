@@ -1031,6 +1031,30 @@ impl NodeOccurrence {
         owner: Option<Symbol>,
         paren_less: bool,
     ) -> Rc<Self> {
+        Self::synthesized(expr, from, by, owner, paren_less, false)
+    }
+
+    /// [`Self::synthesized_expr`] for a compound expression a pass builds in place of one
+    /// the author wrote with its syntax: evaluated whole, as the operation body it is
+    /// written as, wherever it stands — the construction a rule body's set literal is
+    /// desugared to (WI-20260926-QCJ0B; see the `compound_syntax` field).
+    pub(crate) fn synthesized_compound_expr(
+        expr: Expr,
+        from: Rc<NodeOccurrence>,
+        by: PassId,
+        owner: Option<Symbol>,
+    ) -> Rc<Self> {
+        Self::synthesized(expr, from, by, owner, false, true)
+    }
+
+    fn synthesized(
+        expr: Expr,
+        from: Rc<NodeOccurrence>,
+        by: PassId,
+        owner: Option<Symbol>,
+        paren_less: bool,
+        compound_syntax: bool,
+    ) -> Rc<Self> {
         let span = from.span;
         Rc::new(NodeOccurrence {
             kind: NodeKind::Expr {
@@ -1047,7 +1071,7 @@ impl NodeOccurrence {
                 // it is not the dot the author wrote even when it expands one.
                 dot_chain: false,
                 paren_less,
-                compound_syntax: false,
+                compound_syntax,
                 classification: RefCell::new(None),
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),

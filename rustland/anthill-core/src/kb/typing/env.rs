@@ -563,6 +563,18 @@ impl TypingEnv {
     /// call is the rule's data, and its children stay the rule's text. Asked at each
     /// descent of the typer's visit; the walk that hands a rule body's calls to the typer
     /// hands it such an expression whole.
+    /// This env for text written as an operation body is, where it is a rule's own term:
+    /// a set literal there, desugared to its provider's construction and evaluated whole
+    /// (WI-20260926-QCJ0B). `None` where this env types such text already.
+    pub(super) fn as_operation_body_text(&self) -> Option<TypingEnv> {
+        if !self.in_rule_own_term() {
+            return None;
+        }
+        let mut env = self.clone();
+        env.rule_body_dispatch = Some(RuleText::Expression);
+        Some(env)
+    }
+
     pub(super) fn under(&self, occ: &NodeOccurrence) -> Option<TypingEnv> {
         if !self.in_rule_own_term() || !occ.is_compound_syntax() {
             return None;
@@ -1234,6 +1246,14 @@ impl Env {
         Env {
             types: Rc::new(types),
             flow: self.flow.clone(),
+        }
+    }
+
+    /// This env for text written as an operation body is ([`TypingEnv::as_operation_body_text`]).
+    pub(super) fn as_operation_body_text(self) -> Self {
+        match self.types.as_operation_body_text() {
+            Some(types) => self.with_types(types),
+            None => self,
         }
     }
 
