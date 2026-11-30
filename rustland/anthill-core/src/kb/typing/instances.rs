@@ -856,6 +856,140 @@ fn bindings_through_provisions(
     None
 }
 
+/// The type a provider's `value`, read from outside any body, has at a place of type `place`
+/// headed by a sort with abstract values (073 §2): its sort, with each parameter that the
+/// provisions from it to that sort tie to one of the sort's parameters read from the place's
+/// binding, and each other one from the value ([`host_value_type`]). So `cons(car(n: 1), nil)` at
+/// `Stream[T = Sp]` is a `List[T = Sp]` (`List provides Stream[T = T]`), its elements at `Sp`,
+/// not the `List[T = Car]` they read as; and `nil`, which fixes no `T`, is a `List[T = Int64]` at
+/// `Stream[T = Int64]` — as a body's typer types the same value, the expected type flowing in.
+/// A parameter the provisions leave free (`Bin provides Sq`, its `V`), or one the place leaves
+/// unwritten, is the value's; an effect row is the provision's. The value's own type at a place
+/// that is no sort with abstract values, or where no provision leads to it, which the place then
+/// refuses.
+///
+/// The provider is read off the value's constructor, or the declared result of the operation
+/// it applies, and the value is typed only where a parameter is the value's: a long list at
+/// `Stream` costs no native stack (`host_value_type` recurses down a value's fields).
+///
+/// `Err` where the place's binding contradicts the one a provision fixes; where a parameter the
+/// value fixes is fixed by a pair it holds, which does not say the sort it is held at (a
+/// dictionary holds no types, 074 §3), so `bin(v: Instance(<Car's Sp>, car(n: 1)))` at `Sq` is
+/// refused naming `V`; and where the value's reading of a parameter does not unify with it.
+///
+/// THE INVERSE of [`bindings_through_provisions`]: the provider's parameters go through it as
+/// their canonical variables, and what comes out is unified with the place's bindings.
+pub(crate) fn provided_type_at_place(kb: &mut KnowledgeBase, value: &Value, place: &Value) -> Result<Value, String> {
+    let Some(spec) = abstract_carrier_of(kb, place) else {
+        return Ok(host_value_type(kb, value));
+    };
+    let read_off = match value.head(kb) {
+        ViewHead::Functor { functor, .. } => kb.sort_of_constructor(functor).or_else(|| {
+            crate::kb::op_info::lookup_operation_info(kb, functor).and_then(|rec| sort_functor_of_view(kb, &rec.return_type))
+        }),
+        _ => None,
+    };
+    let head = match read_off {
+        Some(head) => head,
+        None => {
+            let ty = host_value_type(kb, value);
+            match sort_functor_of_view(kb, &ty) {
+                Some(head) => head,
+                None => return Ok(ty),
+            }
+        }
+    };
+    let provider = kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head));
+    let params = kb.type_param_syms_of(provider).to_vec();
+    if params.is_empty() {
+        return Ok(Value::term(kb.make_sort_ref(provider)));
+    }
+    let canonical: Vec<(Symbol, Value)> = params
+        .iter()
+        .filter_map(|p| published_param_var(kb, provider, *p).map(|v| (*p, Value::term(v))))
+        .collect();
+    let mut visited: SmallVec<[Symbol; 4]> = SmallVec::new();
+    let Some(through) = bindings_through_provisions(kb, provider, spec, &canonical, &mut visited) else {
+        return Ok(host_value_type(kb, value));
+    };
+    // A binding's parameter of `spec`, by the name it is keyed by or its position.
+    let spec_params = kb.type_param_syms_of(spec).to_vec();
+    let param_name = |kb: &KnowledgeBase, key: Symbol| -> String {
+        let label = kb.local_name_of(key);
+        crate::intern::positional_label_index(label)
+            .and_then(|i| spec_params.get(i))
+            .map_or_else(|| label.to_owned(), |p| kb.local_name_of(*p).to_owned())
+    };
+    let written = receiver_type_args(kb, place);
+    let mut subst = Substitution::new();
+    for (key, bound) in &through {
+        let name = param_name(kb, *key);
+        if sort_param_is_effect_row(kb, spec, &name) {
+            continue;
+        }
+        // A parameter the place leaves unwritten ties nothing here: it is read from the value below.
+        let Some((_, at)) = written.iter().find(|(k, _)| param_name(kb, *k) == name) else {
+            continue;
+        };
+        if !unify_types(kb, &mut subst, bound, at) {
+            return Err(format!("it is no `{}`", type_display_name_value(kb, place)));
+        }
+    }
+    let unbound = |kb: &KnowledgeBase, subst: &Substitution, var: &Value| match var.head(kb) {
+        ViewHead::Var(Var::Global(vid)) => subst.resolve_as_value(vid).is_none(),
+        _ => false,
+    };
+    if canonical.iter().any(|(_, var)| unbound(kb, &subst, var)) {
+        // The parameters the place does not fix: as the value reads them.
+        let read = host_value_type(kb, value);
+        let own = receiver_type_args(kb, &read);
+        let instance = kb.try_resolve_symbol("anthill.realization.runtime.Instance");
+        for (param, var) in &canonical {
+            if !unbound(kb, &subst, var) {
+                continue;
+            }
+            let name = kb.local_name_of(*param).to_owned();
+            let Some((_, at)) = own.iter().find(|(k, _)| kb.local_name_of(*k) == name) else {
+                continue;
+            };
+            if instance.is_some_and(|i| type_mentions_sort(kb, at, i)) {
+                return Err(format!(
+                    "`{}`'s parameter `{name}` is fixed neither by the place nor by the value: the value \
+                     holds a pair there, which does not say the sort it is held at",
+                    kb.qualified_name_of(provider)
+                ));
+            }
+            if !unify_types(kb, &mut subst, var, at) {
+                return Err(format!(
+                    "`{}`'s parameter `{name}` does not read as `{}` from the value",
+                    kb.qualified_name_of(provider),
+                    type_display_name_value(kb, at)
+                ));
+            }
+        }
+    }
+    let bindings = reconstruct_sort_params(kb, provider, &subst);
+    let base = kb.make_sort_ref(provider);
+    Ok(Value::term(if bindings.is_empty() {
+        base
+    } else {
+        kb.make_parameterized_type(base, &bindings)
+    }))
+}
+
+/// Does the type `ty` name `sort` anywhere: as its head, or in a type it is applied to?
+fn type_mentions_sort(kb: &KnowledgeBase, ty: &Value, sort: Symbol) -> bool {
+    let ViewHead::Functor { functor, pos_arity, .. } = ty.head(kb) else {
+        return false;
+    };
+    functor.plain() == sort.plain()
+        || (0..pos_arity).any(|i| ty.pos_arg(kb, i).is_some_and(|a| type_mentions_sort(kb, &a.to_value(), sort)))
+        || ty
+            .named_keys(kb)
+            .into_iter()
+            .any(|k| ty.named_arg(kb, k).is_some_and(|a| type_mentions_sort(kb, &a.to_value(), sort)))
+}
+
 /// The conversion of the result of `member`, reached by a call of `spec_op` made on an
 /// instance (073 §2), to the result type the call was typed at: `spec_op`'s own, at the
 /// abstract sort. `Relation.splitFirst` answers `B = LogicalStream[…]` where `Stream.splitFirst`
