@@ -116,6 +116,33 @@ namespace test.io
     entity red
     entity blue
   end
+
+  -- A provider whose requirement has two rival answers, chosen by its maker through a named slot.
+  sort Show3
+    sort T = ?
+    operation sh(x: T) -> Int64
+  end
+  sort ShA
+    provides Show3[T = Int64, sh = ShA.s]
+    operation s(x: Int64) -> Int64 = 1
+  end
+  sort ShB
+    provides Show3[T = Int64, sh = ShB.s]
+    operation s(x: Int64) -> Int64 = 2
+  end
+  sort Bx3
+    requires O: Show3[T = Int64]
+    entity bx3(n: Int64)
+    provides Sp
+    operation size(b: Bx3) -> Int64 = Show3.sh(b.n)
+  end
+  operation chosen() -> Sp = bx3[O = ShA](n: 1)
+
+  -- A provider whose free parameter a body fixes at a sort with abstract values.
+  operation binOf(x: Sp) -> Sq = bin(v: x)
+
+  -- Fields given by name and by position.
+  entity Pt(x: Sp, n: Int64)
 end
 "#;
 
@@ -209,8 +236,7 @@ fn call(interp: &mut Interpreter, op: &str, args: &[HostValue]) -> i64 {
 /// FAILS when backed out (measured, one at a time): `as_instance` answering the value as given,
 /// unpaired (at the decoder's pair); the two components swapped in the one pairing, the decoder's
 /// with it (at the call, "holds no instance"; and `wi_scpw9`'s three spec-value rows). Passes by
-/// design under `as_instance` pairing its outermost value only: these values hold no place
-/// inside to pair.
+/// design under `as_instance` pairing its outermost value only: these values hold no place inside to pair.
 #[test]
 fn a_providers_value_is_paired_as_the_decoder_pairs_it() {
     let mut interp = interp();
@@ -243,12 +269,11 @@ fn a_providers_value_is_paired_as_the_decoder_pairs_it() {
 /// very value it is: its pairs are kept as they were made. The control: the plain fleet, on which
 /// the call fails.
 ///
-/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its
-/// outermost value only (at the decoder's fleet); the two components swapped (at the elements
-/// paired first: each pair opened, its "value" is the dictionary, which has no data spelling); a
-/// pair given rebuilt instead of kept (at the body's fleet: an equal fleet, rebuilt). Passes by
-/// design: the pairing at an abstract place not walking into the provider's value (`car`'s `n` is
-/// no place to pair).
+/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its outermost value only
+/// (at the decoder's fleet); the two components swapped (at the elements paired first: each pair
+/// opened, its "value" is the dictionary, which has no data spelling); a pair given rebuilt
+/// instead of kept (at the body's fleet: an equal fleet, rebuilt). Passes by design: the pairing
+/// at an abstract place not walking into the provider's value (`car`'s `n` is no place to pair).
 #[test]
 fn every_place_inside_the_value_is_paired() {
     let mut interp = interp();
@@ -281,10 +306,9 @@ fn every_place_inside_the_value_is_paired() {
 /// garage, so `two` reaches `Sp.size(g.c)` and answers `Car`'s 40, on the term the decoder reads
 /// from `{"garage": {"c": {"car": {"n": 1}}}}`.
 ///
-/// FAILS when backed out (measured): `as_instance` answering the value as given, pairing its
-/// outermost value only, or the pairing at an abstract place not walking into the provider's
-/// value (each at the decoder's garage); the two components swapped (at the call, "holds no
-/// instance").
+/// FAILS when backed out (measured): `as_instance` answering the value as given, pairing its outermost value only,
+/// or the pairing at an abstract place not walking into the provider's value (each at the
+/// decoder's garage); the two components swapped (at the call, "holds no instance").
 #[test]
 fn a_providers_field_at_a_sort_with_abstract_values_is_paired_too() {
     let mut interp = interp();
@@ -329,11 +353,11 @@ fn a_providers_own_parameter_is_read_from_its_value() {
 /// FAILS when backed out (measured): the kept pair's dictionary not held to the place's (the
 /// wrong pair kept: no refusal); its layout unchecked (the other layout kept); the pairing at an
 /// abstract place not walking into the provider's value (the garage's `c` never reached); a pair
-/// given rebuilt instead of kept (at the pair at the top: an equal one, rebuilt); `as_instance`
-/// pairing its outermost value only (at the pair at the top, refused as "a value at `Instance`, a
-/// type nothing fixes"); `as_instance` answering the value as given (at the van's dictionary,
-/// which its unpaired value does not hold); the two components swapped (at the pair at the top).
-/// The control holds under each, by design: it calls `one` on the hand-made pair directly.
+/// given rebuilt instead of kept (at the pair at the top: an equal one, rebuilt); `as_instance` pairing its outermost value only (at the
+/// pair at the top, refused as "a value at `Instance`, a type nothing fixes"); `as_instance`
+/// answering the value as given (at the van's dictionary, which its unpaired value does not hold);
+/// the two components swapped (at the pair at the top). The control holds under each, by design:
+/// it calls `one` on the hand-made pair directly.
 #[test]
 fn a_pair_given_is_kept_once_its_dictionary_is_its_values_providers() {
     let mut interp = interp();
@@ -402,10 +426,9 @@ fn a_pair_given_is_kept_once_its_dictionary_is_its_values_providers() {
 /// FAILS when backed out (measured): the provider's value typed from the value alone, not the
 /// place (at the element: the car left unpaired, the `List[T = Car]` it reads as); walked at the
 /// place's reading of its fields, the decoder's (refused, `UnboundParameter` at `$.cons.head`);
-/// the pairing not walking into the provider's value, or `as_instance` pairing its outermost value
-/// only (at the element, unpaired); a pair given rebuilt instead of kept (at the body's holder: an
-/// equal one, rebuilt); `as_instance` answering the value as given, or the two components swapped
-/// (at the pair's list).
+/// the pairing not walking into the provider's value, or `as_instance` pairing its outermost value only (at the element, unpaired); a
+/// pair given rebuilt instead of kept (at the body's holder: an equal one, rebuilt); `as_instance`
+/// answering the value as given, or the two components swapped (at the pair's list).
 #[test]
 fn a_providers_value_is_held_at_the_type_its_place_gives_it() {
     let mut interp = interp();
@@ -438,6 +461,169 @@ fn a_providers_value_is_held_at_the_type_its_place_gives_it() {
 }
 
 
+/// A long list held at a `Stream` costs no native stack: the provider (`List`) is read off its
+/// constructor and its `T` from the place, so the value is never typed down its fields (which
+/// recurses a level per cell). 100 000 elements, a term the decoder reads at `List[T = Int64]`,
+/// pair at `Stream[T = Int64]` with the very list inside.
+///
+/// FAILS when backed out (measured): the value typed down its fields first — or, the same, typed
+/// from the value alone, or `as_instance` pairing its outermost value only (each kills the test binary: "stack overflow"); the
+/// provider's value walked at the place's reading of its fields, the decoder's (refused,
+/// `UnboundParameter` at `$.cons.head`); `as_instance` answering the value as given (no pair);
+/// the two components swapped (at the very list: the dictionary stands in its place).
+#[test]
+fn a_long_list_at_a_stream_costs_no_native_stack() {
+    let mut interp = interp();
+    let kb = interp.kb_mut();
+    let ints = ty(kb, "anthill.prelude.List[T = anthill.prelude.Int64]");
+    let stream = ty(kb, "anthill.prelude.Stream[T = anthill.prelude.Int64]");
+    let items = serde_json::Value::Array((0..100_000).map(serde_json::Value::from).collect());
+    let list = term_ser::decode_value(kb, &items, &ints, CodecOptions::default()).expect("a list");
+    let pair = held(kb, &Value::term(list), &stream);
+    let inside = pair.pos_arg(kb, 1).expect("the pair's value").to_value();
+    assert_eq!(lowered(kb, &inside), list, "the very list");
+}
+
+/// A pair given whose dictionary the place builds none of from outside is held to its provider
+/// alone: `chosen()`'s body makes `bx3[O = ShA](n: 1)`, binding `Bx3`'s requirement slot `O` to
+/// one of two rival answers, and nothing but the pair's dictionary says which. It comes back as
+/// the very value it is, and `one` answers `ShA`'s 1 on it. The control: the same value with
+/// `Car`'s dictionary, refused — its provider is not the value's.
+///
+/// FAILS when backed out (measured): the pair refused wherever the place builds no dictionary for
+/// it, or a pair given rebuilt instead of kept ("a type nothing fixes": `O` is said by the pair's
+/// dictionary alone); `as_instance` pairing its outermost value only (at the pair, refused as "a value at `Instance`"); `as_instance`
+/// answering the value as given (at the control: the car unpaired, no dictionary to take); the two
+/// components swapped (at the control's reason).
+#[test]
+fn a_pair_whose_choice_only_its_dictionary_holds_is_kept() {
+    let mut interp = interp();
+    let made = interp.call("test.io.chosen", &[]).expect("chosen runs").value;
+    let kb = interp.kb_mut();
+    let sp = ty(kb, "test.io.Sp");
+    let kept = held(kb, &made, &sp);
+    assert!(the_very(&kept, &made), "the body's pair as it is: {kept:?}");
+    assert_eq!(call(&mut interp, "test.io.one", &[HostValue::typed(kept, Value::term(sp))]), 1);
+
+    let kb = interp.kb_mut();
+    let c = car(kb, 1);
+    let car_dict = held(kb, &c, &sp).pos_arg(kb, 0).expect("the car's dictionary").to_value();
+    let value = made.pos_arg(kb, 1).expect("the pair's value").to_value();
+    let instance = sym(kb, "anthill.realization.runtime.Instance");
+    let wrong = Value::Entity {
+        functor: instance,
+        pos: Rc::from(vec![car_dict, value]),
+        named: Rc::from(Vec::new()),
+    };
+    let err = term_ser::as_instance(kb, &wrong, &sp).expect_err("Car's dictionary");
+    assert!(
+        matches!(&err.problem, ValueProblem::NoInstance { reason } if reason.contains("test.io.Car") && reason.contains("test.io.Bx3")),
+        "{err}"
+    );
+}
+
+/// A parameter a pair would fix is refused by name: `binOf(car(n: 1))`'s body makes a `Bin[V = Sp]`
+/// holding the car's pair, and `Sq` ties no parameter of `Bin`, so `V` is the value's — whose `v`
+/// is a pair, which does not say the sort it is held at (a dictionary holds no types).
+///
+/// FAILS when backed out (measured): the parameter read from the pair as it reads, or the provider
+/// typed from the value alone (at `$.bin.v`: "the type has no data spelling", which names neither
+/// `V` nor why); `as_instance` pairing its outermost value only (refused as "a value at `Instance`", naming no parameter);
+/// `as_instance` answering the value as given (no refusal).
+#[test]
+fn a_parameter_a_pair_would_fix_is_refused_by_name() {
+    let mut interp = interp();
+    let c = car(interp.kb(), 1);
+    let kb = interp.kb_mut();
+    let sp = ty(kb, "test.io.Sp");
+    let pair = held(kb, &c, &sp);
+    let made = interp
+        .call("test.io.binOf", &[HostValue::typed(pair, Value::term(sp))])
+        .expect("binOf runs")
+        .value;
+    let kb = interp.kb_mut();
+    let sq = ty(kb, "test.io.Sq");
+    let err = term_ser::as_instance(kb, &made, &sq).expect_err("`V` fixed by a pair");
+    assert!(
+        matches!(&err.problem, ValueProblem::NoInstance { reason } if reason.contains("`V`") && reason.contains("a pair")),
+        "{err}"
+    );
+}
+
+/// A constructed value's positional arguments fill its fields as lowering fills them, by rank
+/// among the fields no argument names: `Pt(x: car(n: 1), 3)` gives `n` its 3 and is the decoder's
+/// `Pt`; `cons(head: car(n: 1), nil)` is a list; `car(1, n: 2)` has an argument no field takes,
+/// refused. A variable deep in a pair's dictionary is refused as a variable.
+///
+/// FAILS when backed out (measured): positional arguments matched to fields by their index (at
+/// `Pt`: `n` missing); a list's `cons` read by its fields' names only (at the cell given its tail
+/// by position: refused); an argument no field takes let through, or the pairing at an abstract
+/// place not walking into the provider's value (at `car(1, n: 2)`: no refusal); a pair's
+/// dictionary checked for a variable at its top only, or not at all (at the sub-dictionary's
+/// variable: `NoInstance`); `as_instance` answering the value as given, or `as_instance` pairing its outermost value only (at the
+/// decoder's `Pt`).
+#[test]
+fn positional_arguments_fill_fields_by_rank() {
+    let mut interp = interp();
+    let kb = interp.kb_mut();
+    let pt_ty = ty(kb, "test.io.Pt");
+    let pt = sym(kb, "test.io.Pt");
+    let x = kb.entity_field_names(pt).expect("Pt's fields")[0];
+    let mixed = Value::Entity {
+        functor: pt,
+        pos: Rc::from(vec![Value::Int(3)]),
+        named: Rc::from(vec![(x, car(kb, 1))]),
+    };
+    let held_pt = held(kb, &mixed, &pt_ty);
+    let read = decode(kb, r#"{"Pt": {"x": {"car": {"n": 1}}, "n": 3}}"#, &pt_ty);
+    assert_eq!(lowered(kb, &held_pt), read, "the decoder's Pt");
+
+    let xs_ty = ty(kb, "anthill.prelude.List[T = test.io.Sp]");
+    let cons = sym(kb, "anthill.prelude.List.cons");
+    let head = kb.entity_field_names(cons).expect("cons's fields")[0];
+    let nil = entity(sym(kb, "anthill.prelude.List.nil"), vec![]);
+    let one_cell = Value::Entity {
+        functor: cons,
+        pos: Rc::from(vec![nil]),
+        named: Rc::from(vec![(head, car(kb, 1))]),
+    };
+    let xs = held(kb, &one_cell, &xs_ty);
+    let read = decode(kb, r#"[{"car": {"n": 1}}]"#, &xs_ty);
+    assert_eq!(lowered(kb, &xs), read, "the decoder's list");
+
+    let sp = ty(kb, "test.io.Sp");
+    let car_sym = sym(kb, "test.io.Car.car");
+    let n = kb.entity_field_names(car_sym).expect("car's field")[0];
+    let over = Value::Entity {
+        functor: car_sym,
+        pos: Rc::from(vec![Value::Int(1)]),
+        named: Rc::from(vec![(n, Value::Int(2))]),
+    };
+    let err = term_ser::as_instance(kb, &over, &sp).expect_err("an argument no field takes");
+    assert!(matches!(err.problem, ValueProblem::UnknownField { .. }), "{err}");
+
+    let c = car(kb, 1);
+    let car_dict = held(kb, &c, &sp).pos_arg(kb, 0).expect("the car's dictionary").to_value();
+    let (dictionary, impl_key) = match &car_dict {
+        Value::Entity { functor, named, .. } => (*functor, named[0].clone()),
+        other => panic!("a dictionary is an entity: {other:?}"),
+    };
+    let s = kb.intern("s");
+    let open_sub = Value::Entity {
+        functor: dictionary,
+        pos: Rc::from(vec![Value::Var(Var::Global(kb.fresh_var(s)))]),
+        named: Rc::from(vec![impl_key]),
+    };
+    let instance = sym(kb, "anthill.realization.runtime.Instance");
+    let pair = Value::Entity {
+        functor: instance,
+        pos: Rc::from(vec![open_sub, c]),
+        named: Rc::from(Vec::new()),
+    };
+    let err = term_ser::as_instance(kb, &pair, &sp).expect_err("a variable in the dictionary");
+    assert!(matches!(err.problem, ValueProblem::Variable), "{err}");
+}
+
 /// Places under an option, a tuple and a map are paired: `Slot(o: some(car(n: 1)), t: (a:
 /// van(n: 2), n: 3))` is the term the decoder reads and `slotSize` answers 42 on it, and with `o`
 /// absent it is the decoder's slot with `o = none()`; `Lot`'s map as a `put` chain holding the
@@ -446,13 +632,13 @@ fn a_providers_value_is_held_at_the_type_its_place_gives_it() {
 /// plain car (`holdingAny(car(n: 1))`, a `Map[V = Car]` the host puts at `V = Sp`) is refused at
 /// its entry.
 ///
-/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its
-/// outermost value only (at the decoder's slot); the two components swapped (at `slotSize`'s
-/// call); an absent `Option` field refused (at the slot with `o` absent); a tuple's positional
-/// run kept positional only where it came as a tuple value (at the tuple from a term, all named);
-/// a running map's entries not walked (at the handle holding the plain car: no refusal); a pair
-/// given rebuilt instead of kept (at the map `lot()` returns, refused: its entry, paired by the
-/// body, would be rebuilt — under that rule no running map a body fills would pass).
+/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its outermost value only
+/// (at the decoder's slot); the two components swapped (at `slotSize`'s call); an absent `Option`
+/// field refused (at the slot with `o` absent); a tuple's positional run kept positional only
+/// where it came as a tuple value (at the tuple from a term, all named); a running map's entries
+/// not walked (at the handle holding the plain car: no refusal); a pair given rebuilt instead of
+/// kept (at the map `lot()` returns, refused: its entry, paired by the body, would be rebuilt —
+/// under that rule no running map a body fills would pass).
 #[test]
 fn places_under_an_option_a_tuple_and_a_map_are_paired() {
     let mut interp = interp();
@@ -521,11 +707,11 @@ fn places_under_an_option_a_tuple_and_a_map_are_paired() {
 /// Sp]`, which under `ANTHILL_TEST_NODE_CARRIER=1` rides an occurrence (measured both ways), holds
 /// the plain list as the decoder reads its spelling there — built by name, and by position.
 ///
-/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its
-/// outermost value only (at the decoder's list: `List` is no sort with abstract values, so the
-/// list came back unpaired); a list's `cons` read by its fields' names only (at the list built by
-/// position: refused). Passes by design under the two components swapped: it compares the walk
-/// with the decoder, which pair through the one step.
+/// FAILS when backed out (measured): `as_instance` answering the value as given, or pairing its outermost value only
+/// (at the decoder's list: `List` is no sort with abstract values, so the list came back
+/// unpaired); a list's `cons` read by its fields' names only (at the list built by position:
+/// refused). Passes by design under the two components swapped: it compares the walk with the
+/// decoder, which pair through the one step.
 #[test]
 fn a_type_from_the_kb_is_walked_on_its_carrier() {
     let mut interp = interp();
@@ -564,17 +750,17 @@ fn a_type_from_the_kb_is_walked_on_its_carrier() {
 /// pair by name.
 ///
 /// FAILS when backed out (measured): `as_instance` answering the value as given (at `bike`: no
-/// refusal); `as_instance` pairing its outermost value only (at `bike`: `NoInstance`, where the
-/// reader refuses `UnknownConstructor`); the check of fields a constructor does not declare (at
-/// `zz`); the pairing at an abstract place not walking into the provider's value (at `garage()`:
-/// it pairs, its absent field never read); the provider's value walked at the place's reading of
-/// its fields, the decoder's (at `c`: `WrongShape`, the reader's reason); an absent field whose
-/// type cannot be read refused as missing (at `bin`: `MissingField` at `$.bin`, where the reader
-/// says `UnboundParameter` at `$.bin.v`); an extra field of a constructor without fields placed
-/// at the root (at `red`: `$`, where the reader says `$.red`); a variable refused after its type
-/// is read (at `bin(v: ?x)`: `UnboundParameter`); a pair's variable dictionary or value let
-/// through (at its dictionary: "no provider's"); a pair inside a pair let through (at it: "no
-/// data spelling"). Passes by design under the two components swapped: a refusal pairs nothing.
+/// refusal); `as_instance` pairing its outermost value only (at `bike`: `NoInstance`, where the reader refuses `UnknownConstructor`);
+/// an argument no field takes let through (at `zz`); the pairing at an abstract place not walking
+/// into the provider's value (at `garage()`: it pairs, its absent field never read); the
+/// provider's value walked at the place's reading of its fields, the decoder's (at `c`:
+/// `WrongShape`, the reader's reason); an absent field whose type cannot be read refused as
+/// missing (at `bin`: `MissingField` at `$.bin`, where the reader says `UnboundParameter` at
+/// `$.bin.v`); an extra field of a constructor without fields placed at the root (at `red`: `$`,
+/// where the reader says `$.red`); a variable refused after its type is read (at `bin(v: ?x)`:
+/// `UnboundParameter`); a pair's variable dictionary or value let through (at its dictionary: "no
+/// provider's"); a pair inside a pair let through (at it: "no data spelling"). Passes by design
+/// under the two components swapped: a refusal pairs nothing.
 #[test]
 fn what_does_not_fit_is_refused_at_its_place() {
     let mut interp = interp();

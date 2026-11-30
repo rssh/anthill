@@ -544,13 +544,16 @@ pub fn encode_value(
 /// what was chosen where it was made (a selection, a requirement of the enclosing chain), which no
 /// reading from outside builds again. It is held to the dictionary its place builds for its value
 /// in what can be held — the provider, and how many requirements it answers — and refused where
-/// they differ. A running map's handle is not rebuilt: an entry with a place in it that would
+/// they differ; where the place builds none from outside (a named requirement slot the maker
+/// bound, `bx3[O = ShA](n: 1)`, which only the pair's dictionary says), to its provider alone. A running map's handle is not rebuilt: an entry with a place in it that would
 /// change is refused. An absent `Option` field is `none()`, as the decoder reads
 /// one. A part in which nothing changes comes back as it is, on its carrier.
 ///
 /// Refused, naming the place — the path of the value's long spelling (a constructor's tag and then
 /// its field, never the one-field shorthand; a set's element by its place in the order the set
-/// was built): a value of another shape than its declared type; a constructor that is not one of
+/// was built; a list, a set, a map or an option held at a sort with abstract values by its
+/// elements' places, `[0]`, as at its own type, not by the tags its encoding there writes): a
+/// value of another shape than its declared type; a constructor that is not one of
 /// the type's — a provider at another application of the abstract sort among them (`bike`, of
 /// `Bike provides Sk[T = String]`, at `Sk[T = Int64]`), as the decoder refuses its tag; a field
 /// the value does not hold, other than an `Option` one, or one its constructor does not declare;
@@ -2489,8 +2492,9 @@ impl Instancer<'_> {
                     named_arity: 0,
                 } if kb.qualified_name_of(functor) == LIST_NIL => break cell,
                 ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == LIST_CONS => {
-                    // By name, or by position as a positional application fills the fields.
-                    let (Some(head), Some(tail)) = (operand(kb, &cell, "head", 0), operand(kb, &cell, "tail", 1)) else {
+                    let args = arguments_by_field(kb, &cell, functor).unwrap_or_default();
+                    let field = |name: &str| args.iter().find(|(f, _)| kb.local_name_of(*f) == name).map(|(_, a)| a.clone());
+                    let (Some(head), Some(tail)) = (field("head"), field("tail")) else {
                         return Err(self.wrong(ty, &cell));
                     };
                     cells.push((cell, functor, head));
@@ -2712,7 +2716,9 @@ impl Instancer<'_> {
     /// what was chosen where it was made (a selection, a requirement of the enclosing chain), which
     /// no reading from outside builds again. It is held to the dictionary the place builds for its
     /// value in what a dictionary says of its place — its provider, how many requirements it
-    /// answers ([`dictionary_disagreement`]) — and refused where they differ.
+    /// answers ([`dictionary_disagreement`]) — and refused where they differ; where the place
+    /// builds none from outside (a requirement slot the maker bound, which only the pair says), to
+    /// its provider alone.
     fn data(&mut self, v: &Value, ty: &DeclaredType, data: &DataShape) -> Result<Option<Value>, ValueError> {
         if !data.is_abstract() {
             return self.constructed(v, ty, data);
@@ -2723,7 +2729,7 @@ impl Instancer<'_> {
         let provided = match &given {
             Some(dict) => {
                 let provided = crate::kb::typing::instance_value_of(kb, v).expect("a pair holds its value");
-                if matches!(dict.head(kb), ViewHead::Var(_)) || matches!(provided.head(kb), ViewHead::Var(_)) {
+                if holds_variable(kb, dict) || matches!(provided.head(kb), ViewHead::Var(_)) {
                     return Err(self.err(ty, ValueProblem::Variable));
                 }
                 if crate::kb::typing::instance_dictionary_of(kb, &provided).is_some() {
@@ -2748,8 +2754,7 @@ impl Instancer<'_> {
             }
         }
         let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
-        let read = crate::kb::typing::host_value_type(self.kb, &provided);
-        let at_place = crate::kb::typing::provided_type_at_place(self.kb, &read, &place)
+        let at_place = crate::kb::typing::provided_type_at_place(self.kb, &provided, &place)
             .map_err(|reason| no_instance(self, reason))?;
         if crate::kb::typing::abstract_carrier_of(self.kb, &at_place).is_some() {
             // Its type is a sort with abstract values: no provider is read from it.
@@ -2761,10 +2766,33 @@ impl Instancer<'_> {
                 .map(Some)
                 .map_err(|p| self.err(ty, p));
         };
-        let built = crate::kb::typing::instance_dictionary_at_read_type(self.kb, &at_place, &place)
-            .map_err(|reason| no_instance(self, reason))?;
-        if let Some(reason) = dictionary_disagreement(self.kb, &dict, &built) {
-            return Err(no_instance(self, reason));
+        match crate::kb::typing::instance_dictionary_at_read_type(self.kb, &at_place, &place) {
+            Ok(built) => {
+                if let Some(reason) = dictionary_disagreement(self.kb, &dict, &built) {
+                    return Err(no_instance(self, reason));
+                }
+            }
+            // The place builds no dictionary for the value from outside: what the pair's maker
+            // chose — a named requirement slot it bound, `bx3[O = ShA](n: 1)` — is in the pair's
+            // dictionary alone, and no outside reading decides it. What is held to the place then
+            // is the provider.
+            Err(why) => {
+                let provider = crate::kb::typing::sort_functor_of_view(self.kb, &at_place)
+                    .map(|s| self.kb.canonical_sort_sym(self.kb.type_arg_owner(s).unwrap_or(s)));
+                let holds = dictionary_provider(self.kb, &dict);
+                if holds.is_none() || holds != provider {
+                    let named = |s: Option<Symbol>| {
+                        s.map_or("no provider's".to_owned(), |s| format!("`{}`'s", self.kb.qualified_name_of(s)))
+                    };
+                    let reason = format!(
+                        "the pair's dictionary is {}, where its value is {} (and this place builds it no \
+                         dictionary from outside: {why})",
+                        named(holds),
+                        named(provider)
+                    );
+                    return Err(no_instance(self, reason));
+                }
+            }
         }
         let ViewHead::Functor { functor: instance, .. } = v.head(self.kb) else {
             unreachable!("a pair is headed by `Instance`")
@@ -2781,7 +2809,7 @@ impl Instancer<'_> {
     /// order, as the decoder builds one.
     fn constructed(&mut self, v: &Value, ty: &DeclaredType, data: &DataShape) -> Result<Option<Value>, ValueError> {
         let kb = &*self.kb;
-        let ViewHead::Functor { functor, pos_arity, .. } = v.head(kb) else {
+        let ViewHead::Functor { functor, .. } = v.head(kb) else {
             return Err(self.wrong(ty, v));
         };
         if functor.is_type_face() {
@@ -2799,39 +2827,32 @@ impl Instancer<'_> {
         };
         runtime_account(kb, ctor).map_err(|p| self.err(ty, p))?;
         let declared = data.fields(kb, ctor).map_err(|p| self.err(ty, p))?;
-        let extra = v
-            .named_keys(kb)
-            .into_iter()
-            .map(|k| kb.local_name_of(k).to_owned())
-            .find(|k| !declared.iter().any(|(f, _)| kb.local_name_of(*f) == k.as_str()))
-            .or_else(|| (pos_arity > declared.len()).then(|| crate::intern::positional_label(declared.len())));
-        if declared.is_empty() && extra.is_none() {
+        let args = arguments_by_field(kb, v, ctor);
+        if declared.is_empty() && args.is_ok() {
             return Ok(None);
         }
         // Under the constructor's tag, as the decoder reads its fields.
         let tag = tag_of(kb, ctor, TagNames::default());
         let ctor_ty = ty.within(Value::SymbolRef(kb.type_face_of(ctor)));
-        self.at(PathStep::Key(tag), |me| match extra {
-            Some(name) => Err(me.err(&ctor_ty, ValueProblem::UnknownField { name })),
-            None => me.fields(v, ctor, &declared, &ctor_ty),
+        self.at(PathStep::Key(tag), |me| match args {
+            Err(name) => Err(me.err(&ctor_ty, ValueProblem::UnknownField { name })),
+            Ok(args) => me.fields(&args, ctor, &declared, &ctor_ty),
         })
     }
 
+    /// Each declared field at its type, from `args`, the value's arguments by the field each
+    /// fills ([`arguments_by_field`]).
     fn fields(
         &mut self,
-        v: &Value,
+        args: &[(Symbol, Value)],
         ctor: Symbol,
         declared: &[(Symbol, DeclaredType)],
         ty: &DeclaredType,
     ) -> Result<Option<Value>, ValueError> {
         let mut held: Vec<(Symbol, Value, Option<Value>)> = Vec::with_capacity(declared.len());
-        for (i, (field, fty)) in declared.iter().enumerate() {
+        for (field, fty) in declared {
             let name = self.kb.local_name_of(*field).to_owned();
-            // A positional application fills the declared fields in order.
-            let given = v
-                .named_field(self.kb, &name)
-                .or_else(|| v.pos_arg(self.kb, i))
-                .map(|a| a.to_value());
+            let given = args.iter().find(|(f, _)| f == field).map(|(_, a)| a.clone());
             let Some(arg) = given else {
                 // As the decoder reads an absent field: an `Option` one is `none()`, any other is
                 // missing, and one whose type cannot be read is refused by that, at the field.
@@ -2867,6 +2888,49 @@ impl Instancer<'_> {
     }
 }
 
+/// A constructed value's arguments, each by the declared field it fills: a named one by its
+/// name, a positional one by the KB's rank rule — the i-th positional argument fills the i-th
+/// declared field no argument names, as lowering assigns it
+/// ([`KnowledgeBase::positional_to_named_plan`], WI-20260827-1F0QP), so `pair(a: 1, 2)` gives `b`
+/// its `2`. `Err` names an argument no field takes: a named one the constructor does not declare,
+/// or a positional one past the fields the names leave (by its label, `_N`).
+fn arguments_by_field(kb: &KnowledgeBase, v: &Value, ctor: Symbol) -> Result<Vec<(Symbol, Value)>, String> {
+    let declared: Vec<Symbol> = kb.entity_field_names(ctor).map(<[_]>::to_vec).unwrap_or_default();
+    let mut args: Vec<(Symbol, Value)> = Vec::new();
+    for key in v.named_keys(kb) {
+        let name = kb.local_name_of(key);
+        let Some(field) = declared.iter().copied().find(|f| kb.local_name_of(*f) == name) else {
+            return Err(name.to_owned());
+        };
+        args.push((field, v.named_arg(kb, key).expect("a key the value holds").to_value()));
+    }
+    let ViewHead::Functor { pos_arity, .. } = v.head(kb) else {
+        return Ok(args);
+    };
+    let named: Vec<Symbol> = args.iter().map(|(f, _)| *f).collect();
+    match kb.positional_to_named_plan(ctor, &named, pos_arity) {
+        crate::kb::resolve::PositionalPlan::Assign(fields) => {
+            for (i, field) in fields.into_iter().enumerate() {
+                let arg = v.pos_arg(kb, i).expect("a position the head counts").to_value();
+                args.push((field, arg));
+            }
+        }
+        crate::kb::resolve::PositionalPlan::Skip if pos_arity == 0 => {}
+        crate::kb::resolve::PositionalPlan::Skip | crate::kb::resolve::PositionalPlan::OverArity { .. } => {
+            return Err(crate::intern::positional_label(declared.len() - named.len()));
+        }
+    }
+    Ok(args)
+}
+
+/// The provider a dictionary is of, its `impl`, as a canonical sort.
+fn dictionary_provider(kb: &KnowledgeBase, dict: &Value) -> Option<Symbol> {
+    dict.named_field(kb, "impl").and_then(|i| match i.to_value().head(kb) {
+        ViewHead::Functor { functor, .. } => Some(kb.canonical_sort_sym(functor.plain())),
+        _ => None,
+    })
+}
+
 /// Where `given`, the dictionary of a pair given in a value, says of its place another thing than
 /// `built`, the one the place builds for the pair's value: another provider (`impl`), or another
 /// number of requirements answered (a dictionary laid out for another spec's `requires`). The
@@ -2881,14 +2945,8 @@ impl Instancer<'_> {
 /// dictionary holds no types (proposal 074 §3), so one of the same provider and layout made for
 /// another spec the provider provides is not told apart.
 fn dictionary_disagreement(kb: &KnowledgeBase, given: &Value, built: &Value) -> Option<String> {
-    let provider = |d: &Value| {
-        d.named_field(kb, "impl").and_then(|i| match i.to_value().head(kb) {
-            ViewHead::Functor { functor, .. } => Some(kb.canonical_sort_sym(functor.plain())),
-            _ => None,
-        })
-    };
     let named = |s: Option<Symbol>| s.map_or("no provider's".to_owned(), |s| format!("`{}`'s", kb.qualified_name_of(s)));
-    let (given_provider, built_provider) = (provider(given), provider(built));
+    let (given_provider, built_provider) = (dictionary_provider(kb, given), dictionary_provider(kb, built));
     if given_provider != built_provider {
         return Some(format!(
             "the pair's dictionary is {}, where this place builds {} for its value",
