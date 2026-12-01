@@ -1,55 +1,55 @@
--- Set: typeclass for set-like types. Self-representing (WI-596): the carrier is
--- `Set` itself — like Map / List / Stream, ops take `s: Set` — and `T` is the
--- element type. (Earlier Set carried a separate `sort S = ?` carrier parameter;
--- that made it the lone container spelled as a carrier-parameter typeclass. It is
--- now uniform with its sibling Map.)
+-- Set: the spec of a set of elements. Self-representing (WI-596): ops take `s: Set`,
+-- and `T` is the element type.
+--
+-- IT HAS NO IMPLEMENTATION OF ITS OWN; ITS PROVIDERS IMPLEMENT IT (WI-20260926-QCJ0B,
+-- decided with the user 2026-11-30). `HashSet` (hashset.anthill) is the stdlib's. Every
+-- operation but `empty` takes a set first and is dispatched on it: `Set.insert(s, x)`
+-- inserts into `s`, and `s`'s provider runs it. `empty` is the identity each provider
+-- supplies (proposal 039: an identity that differs by carrier is a nullary operation, not
+-- a `const`), so `Set.empty()` written alone names no provider and builds nothing — write
+-- `HashSet.empty()`. The second argument of a two-set operation is ANY `Set`: a provider
+-- reads one of another provider through `elements`.
+--
+-- Until WI-20260926-QCJ0B the operations had no provider and `eq` / `subset` / `contains`
+-- were relational rules over the unevaluated `insert` / `empty` algebra. Since proposal
+-- 068 a goal's argument is a value, so those rules no longer met a call (every
+-- comparison over an `insert` chain was undecided), they met a set literal never, and
+-- they took a provider's call and answered it false (`Set.contains(<a provider's value>,
+-- 1)`, measured): they are gone.
 sort anthill.prelude.Set
-  import anthill.prelude.{Eq, PartialEq}
+  import anthill.prelude.{Eq, PartialEq, List, Bool}
 
   sort T = ?         -- element type
   -- Enforced at every written `Set[T = …]`, by the rule `map.anthill`'s twin note
   -- states (`Set[T = Float]` is a load error; `Set[T = TotalFloat]` loads).
   requires Eq[T]
 
-  -- WI-616 (proposal 051 Phase 2): Set is the first NON-STRUCTURAL Eq carrier —
-  -- set equality is MEMBERSHIP (extensional) equality, not term structure
-  -- (`insert` is commutative + idempotent, so `{1,2}` and `{2,1}` are one set in
-  -- two spellings). `provides Eq[T = Set]` declares the instance; the own `eq`
-  -- below is the WI-350/WI-444 short-name override the resolver's semantic
-  -- `=`/`eq` dispatches to. Structural comparison of two sets is still `===`.
-  -- WI-644 / proposal 004: Set's extensional equality is lawful (reflexive), so
-  -- Set provides the total marker Eq AND its PartialEq base (Eq requires it). The
-  -- own `eq` below is the single impl both resolve to.
-  provides PartialEq[T = Self]
+  -- Set equality is MEMBERSHIP (extensional) equality, not term structure: `{1, 2}` and
+  -- `{2, 1}` are one set (WI-616). `provides PartialEq` / `Eq` at `Self` say every set has
+  -- it, lawful and reflexive (WI-644), and `sameElements` below is it, which each provider
+  -- supplies; since WI-20260926-QCJ0B no rule of `Set`'s own decides it. Structural
+  -- comparison of two sets is `===`.
+  --
+  -- NOT NAMED `eq` (user, 2026-11-30): a carrier's member named `eq` is its `PartialEq`
+  -- equality, over two values of ITS type, while this one takes any set second. A provider
+  -- writing one member for both met a plain value of its own at the `Set` parameter whenever
+  -- the call came through its `PartialEq` dictionary (`neq`, a composite's derived `eq`),
+  -- and failed at run time. A provider's own `eq`, when it writes one, compares two of its
+  -- own values.
+  provides PartialEq[T = Self, eq = sameElements]
   provides Eq[T = Self]
 
   operation empty() -> Self
   operation insert(s: Self, x: T) -> Self
-  operation eq(a: Self, b: Self) -> Bool
+  operation sameElements(a: Self, b: Self) -> Bool
   operation contains(s: Self, x: T) -> Bool
   operation subset(s1: Self, s2: Self) -> Bool
   operation union(s1: Self, s2: Self) -> Self
   operation intersection(s1: Self, s2: Self) -> Self
   operation difference(s1: Self, s2: Self) -> Self
-
-  -- WI-616: relational (`:-`) rules make `eq`/`subset`/`contains` COMPUTABLE by
-  -- ordinary SLD over the symbolic `insert`/`empty` algebra (the List.contains
-  -- precedent) — this is what the dispatched `eq` resolves against. Element
-  -- comparison goes through the SEMANTIC spec op `PartialEq.eq` (not structural
-  -- unification), so equality dispatches all the way down (`Set[Set[Int]]`
-  -- compares inner sets by membership too). The `@[simp]` laws below remain the
-  -- typer/rewriter face of the same algebra.
-  -- DOMAIN + COST: the instance decides values in `insert`/`empty` normal form;
-  -- an unreduced op-term (`union(s1, s2)` — no relational rules) has no proof,
-  -- so a compare against one reads not-equal exactly as the structural test
-  -- did (reduce via the laws first for a semantic answer). The derivation is
-  -- O(n·m) element compares per subset direction — fine for the rule-body
-  -- tests it serves; a hashed host-bodied `eq` is the WI-625 bridge's job.
-  rule eq(?a, ?b) :- subset(?a, ?b), subset(?b, ?a)
-  rule subset(empty(), ?) :- true
-  rule subset(insert(?s, ?x), ?s2) :- contains(?s2, ?x), subset(?s, ?s2)
-  rule contains(insert(?, ?y), ?x: T) :- PartialEq.eq(?x, ?y)
-  rule contains(insert(?s, ?), ?x) :- contains(?s, ?x)
+  -- The elements, each once, in an order the provider chooses: how a provider reads a set
+  -- of another provider.
+  operation elements(s: Self) -> List[T = T]
 
   -- Laws. The genuinely-reducing (terminating, LHS→RHS shrinking) laws are tagged
   -- @[simp] so the type-directed rewriter fires them once the redex's carrier is

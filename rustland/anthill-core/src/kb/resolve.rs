@@ -3448,21 +3448,7 @@ impl SearchStream {
         else {
             return None;
         };
-        if kb.is_goal_connective(f, pos_arity) {
-            return None;
-        }
-        // WI-20260926-QCJ0B's interim: a `Set` operation over a set literal is undecided —
-        // the literal names no provider (`is_set_operation_over_a_literal`).
-        if kb.is_set_operation_over_a_literal(goal_val, &self.stack.last().unwrap().subst) {
-            return Some(self.schedule_unanswerable_goal(
-                kb,
-                within.unwrap_or(goal_val),
-                depth,
-                delay_mode.clone(),
-                Some(UnknownCause::Unreduced),
-            ));
-        }
-        if !kb.goal_args_hold_call(goal_val) {
+        if kb.is_goal_connective(f, pos_arity) || !kb.goal_args_hold_call(goal_val) {
             return None;
         }
         let subst = self.stack.last().unwrap().subst.clone();

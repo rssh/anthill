@@ -40,6 +40,12 @@ impl PassId {
 /// no-match rather than a compile error.
 pub(crate) const MACRO_EXPAND_PASS_NAME: &str = "anthill.kb.passes.macro_expand";
 
+/// The `PassId` tagging a call the typer built for a set literal — `HashSet.insert(…
+/// HashSet.empty[T = X]() …, e)`, its provider's construction (WI-20260926-QCJ0B,
+/// `typing::desugar_set_literal`). In a rule body that construction is evaluated whole, as an
+/// `if` is, and the rule's evaluation tells it by this pass (`resolve::evaluate::evaluated_form`).
+pub(crate) const SET_LITERAL_PASS_NAME: &str = "anthill.kb.passes.set_literal";
+
 pub(crate) fn macro_expand_pass(kb: &mut crate::kb::KnowledgeBase) -> PassId {
     kb.register_pass(MACRO_EXPAND_PASS_NAME)
 }

@@ -557,6 +557,18 @@ impl TypingEnv {
         matches!(self.rule_body_dispatch, Some(RuleText::Term | RuleText::Fragment))
     }
 
+    /// This env for text written as an operation body is, where it is a rule's own term:
+    /// a set literal there, desugared to its provider's construction and evaluated whole
+    /// (WI-20260926-QCJ0B). `None` where this env types such text already.
+    pub(super) fn as_operation_body_text(&self) -> Option<TypingEnv> {
+        if !self.in_rule_own_term() {
+            return None;
+        }
+        let mut env = self.clone();
+        env.rule_body_dispatch = Some(RuleText::Expression);
+        Some(env)
+    }
+
     /// The env the children of `occ` are typed in, where it is not this one: `occ` is a
     /// compound expression written with its syntax ([`NodeOccurrence::is_compound_syntax`])
     /// in a rule body's own term, or in a call of it. Its reflect constructor written as a
@@ -1234,6 +1246,14 @@ impl Env {
         Env {
             types: Rc::new(types),
             flow: self.flow.clone(),
+        }
+    }
+
+    /// This env for text written as an operation body is ([`TypingEnv::as_operation_body_text`]).
+    pub(super) fn as_operation_body_text(self) -> Self {
+        match self.types.as_operation_body_text() {
+            Some(types) => self.with_types(types),
+            None => self,
         }
     }
 

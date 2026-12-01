@@ -218,7 +218,7 @@ fn the_dot_chain_bit_needs_no_table_in_a_collection_literal() {
     for (label, body, wants) in [
         ("bare — the control, green under every variant", "zz4n.inner.rel = 7", "eq.b (op-arg)"),
         ("in a list literal", "[zz4n.inner.rel] = 7", "List[T = Relation"),
-        ("in a set literal", "{zz4n.inner.rel} = 7", "Set[T = Relation"),
+        ("in a set literal", "{zz4n.inner.rel} = 7", "a set literal of `Relation[T = Unit"),
         ("in a tuple", "(zz4n.inner.rel, 1) = 7", "_1: Relation"),
         ("in an entity constructor argument — 2SZ88's row", "boxed2n(v: zz4n.inner.rel) = 7", "boxed2n.v (entity-field)"),
     ] {

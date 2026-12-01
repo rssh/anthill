@@ -25,3 +25,9 @@ WORK. Typing builds the literal through the ladder's provider, `empty` then `ins
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh; every row driven): `{1, 2} = {2, 1}` holds and `not(...)` over it fails, in a rule body and in an operation body; `{1, 2}` at `Set[T = Int64]` is a `HashSet`, at an `X` with `Ord` and no `Hash` a `SortedSet` ordered by `X`'s `Ord`, at a `Y` with `Eq` alone a load error naming `Y`; `wi_scpw9_set_map_spec_values_test`'s set rows restated. CONTROLS: `ListLiteral` and `TupleLiteral` unchanged; QCJ0B's interim rows now answer their truth.
 
+## Changes
+
+### 2026-11-30T20:57:43Z — feedback — user
+
+2026-11-30: the LADDER part moved into WI-20260926-QCJ0B (decided with the user): the typer desugars a set literal to HashSet's construction there, in operation and rule bodies. What stays here: the SortedSet rung (after WI-20261130-C77F3), a literal at a place typed by a provider, and the value codec (term_ser's Set.insert / Set.empty chain).
+

@@ -1099,6 +1099,53 @@ pub(super) fn stamp_instance_conversions(
     errors
 }
 
+/// The result `member` declares, at the call `occ`: each type parameter it mentions read off
+/// the call's arguments, by unifying the member's parameter types with their inferred types.
+/// The declared result alone holds the member's own parameters, at which nothing provides
+/// anything: `HashSet.intersection`'s `HashSet[T = T]` answering `Set.intersection({1, 2},
+/// {2})` is a `HashSet[T = Int64]`, and the conversion to the spec's `Set` reads its
+/// `Hash[T]` there (WI-20260926-QCJ0B; at the declaration it was refused, "`Hash[T =
+/// HashSet.T]` does not hold"). A parameter no argument fixes stays a variable.
+fn member_result_at_call(
+    kb: &mut KnowledgeBase,
+    member: &crate::kb::op_info::OpInfoRecord,
+    occ: &NodeOccurrence,
+) -> Value {
+    let mut inst = ParamInstantiation::new();
+    let (result, mentions) = instantiate_declared_type(kb, &member.return_type, &mut inst);
+    if !mentions {
+        return member.return_type.clone();
+    }
+    let (pos_args, named_args) = match occ.as_expr() {
+        Some(Expr::Apply { pos_args, named_args, .. }) => (pos_args, named_args),
+        Some(Expr::ApplyWithin { args, named_args, .. }) => (args, named_args),
+        // No other node is classified as a call a member answers.
+        _ => return result,
+    };
+    // Each argument at the parameter it stands at: positionally, then a named one by its
+    // label. One with no type yet, or one that does not unify, binds nothing here; the
+    // parameter it leaves open is then refused where the result is converted, loudly, as it
+    // was before this read ("`Hash[T = HashSet.T]` beneath it does not hold").
+    let at = |name: Symbol| member.params.iter().find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(name));
+    let mut pairs: Vec<(Value, Value)> = Vec::new();
+    for ((_, declared), arg) in member.params.iter().zip(pos_args.iter()) {
+        if let Some(actual) = arg.inferred_type() {
+            pairs.push((declared.clone(), actual));
+        }
+    }
+    for (label, arg) in named_args {
+        if let (Some((_, declared)), Some(actual)) = (at(*label), arg.inferred_type()) {
+            pairs.push((declared.clone(), actual));
+        }
+    }
+    let mut sigma = Substitution::new();
+    for (declared, actual) in pairs {
+        let (param, _) = instantiate_declared_type(kb, &declared, &mut inst);
+        unify_types(kb, &mut sigma, &param, &actual);
+    }
+    crate::kb::node_occurrence::subst_value_type(kb, &result, &sigma).0
+}
+
 struct InstanceWalk<'a> {
     chain: &'a DictChain,
     rigids: &'a [(VarId, TermId)],
@@ -1508,9 +1555,10 @@ impl InstanceWalk<'_> {
         ) else {
             return None;
         };
+        let member_result = member_result_at_call(kb, &member_info, occ);
         match conversion_between(
             kb,
-            &member_info.return_type,
+            &member_result,
             &spec_info.return_type,
             None,
             self.chain,

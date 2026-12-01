@@ -491,7 +491,9 @@ fn the_reading_survives_every_enclosing_atom() {
         (
             "in a set literal",
             "{zz4n.inner.rel} = 7",
-            "Set[T = Relation",
+            // A set literal is built by its element type's provider since WI-20260926-QCJ0B,
+            // and a `Relation` provides no `Hash`: one diagnosis still, naming the name read.
+            "a set literal of `Relation[T = Unit",
         ),
         ("in a tuple", "(zz4n.inner.rel, 1) = 7", "_1: Relation"),
         (

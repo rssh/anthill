@@ -59,6 +59,14 @@ pub(super) fn visit_type(
         // three literal arms below type the node. What this decides is the node the typed
         // tree keeps: eval constructs the constructor and has no case for the literal, and
         // a clause is matched on the literal. `()` is `Unit` on either node.
+        // WI-20260926-QCJ0B — a set literal that is a set's value, in a rule's own term too:
+        // written as an operation body is, so its constructor is desugared to the
+        // construction of the provider its element type selects, evaluated whole.
+        Expr::SetLit(_) if literal_is_a_set_value(kb, expected.as_ref()) => {
+            let env = env.as_operation_body_text();
+            let constructor = literal_as_constructor(kb, &occ);
+            visit_type(kb, constructor, env, expected, fuel, pos, solving, work, results);
+        }
         Expr::ListLit(_) | Expr::SetLit(_) | Expr::TupleLit { .. }
             if env.written_as_an_operation_body() =>
         {

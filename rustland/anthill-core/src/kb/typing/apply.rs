@@ -5415,6 +5415,35 @@ fn check_apply_call(
                     provided: spec_has_any_providers(kb, spec_sort),
                 });
             }
+            // A MEMBER THAT NAMES ITS SORT IN ITS RESULT ALONE, answered by a GENERIC
+            // provision — one that writes nothing at the spec's parameters but the provider's
+            // own (`HashSet provides Set[T = T]`), so the type expected of the result matched
+            // it at any binding and selected nothing: the call took the provider as a default.
+            // Refused as the call naming no provider it is (WI-20260926-QCJ0B, decided with
+            // the user 2026-11-30: `Set.empty()` written alone is refused; an empty set is
+            // `HashSet.empty()`, or `{}` where the literal's type is known). A provision at a
+            // binding of its own still answers (`IntBag provides Bag[T = Int64]` answers
+            // `Bag.empty()` at `Bag[T = Int64]`, CK7PP's row). MEASURED before: the call
+            // reached `HashSet.empty`, `T` unbound, and was refused for a `Hash[T = HashSet.T]`
+            // nothing holds.
+            if env.in_evaluated_body()
+                && signature_carrier(kb, fn_sym, spec_sort) == Some(SignatureCarrier::ResultOnly)
+                && nothing_in_scope_selects(kb, env, spec_sort)
+                && pinned_carrier.is_none_or(|c| same_sort_canonical(kb, c, spec_sort))
+                && matches!(&outcome, DispatchOutcome::Unique(target)
+                    if answered_by_a_generic_provision(kb, *target, spec_sort))
+            {
+                let canon = kb.canonical_sym(fn_sym);
+                return Err(TypeError::CallOfUnselectableSpecOperation {
+                    span,
+                    op: fn_sym,
+                    spec: spec_sort,
+                    reached: fn_sym,
+                    clauses: kb.has_clauses_under(canon) || kb.has_clauses_under(fn_sym),
+                    result_only: true,
+                    provided: true,
+                });
+            }
             // A CARRIER THAT SUPPLIES NO MEMBER, where the member called runs nothing
             // (kernel-language.md §5.4): the dispatch resolves the carrier's provision and
             // lands on `fn_sym` itself, which has no body, host mapping or builtin. MEASURED
@@ -8229,6 +8258,34 @@ fn tuple_component_without_equality(
 /// call is: `rule r(?t) :- ?t <=> Z.zz()` names `Z.T`, and so does `?t <=> Z.zz()` at a `?t: B`
 /// beside a guard `Z[A]`, which holds `A`'s instance. `None` for any other call, and for a
 /// callee the host implements, which serves every carrier.
+/// Is `target` — what a call of a member of `spec` resolved to — a member of a provider whose
+/// provision of `spec` is GENERIC: every binding it writes at `spec`'s parameters is a
+/// parameter of the provider's own (`HashSet provides Set[T = T]`), so it answers every
+/// binding alike and a binding selects nothing (WI-20260926-QCJ0B)? `false` for a member of
+/// `spec` itself, and for a provision that writes a type of its own at a parameter
+/// (`IntBag provides Bag[T = Int64]`).
+fn answered_by_a_generic_provision(kb: &KnowledgeBase, target: Symbol, spec: Symbol) -> bool {
+    let Some(provider) = impl_parent_of_op(kb, target) else {
+        return false;
+    };
+    if same_sort_canonical(kb, provider, spec) {
+        return false;
+    }
+    let spec_canon = kb.canonical_sort_sym(spec);
+    let mut rows = provides_rows_of_provider(kb, provider)
+        .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
+        .peekable();
+    let own_params: Vec<Symbol> =
+        kb.type_param_syms_of(provider).iter().map(|p| kb.canonical_sym(*p)).collect();
+    let own_param = |s: Symbol| own_params.contains(&kb.canonical_sym(s));
+    rows.peek().is_some()
+        && rows.all(|row| {
+            provision_bindings(kb, &row.spec_view).iter().all(|(_, value)| {
+                matches!(type_head(kb, value), TypeHead::SortRef(s) if own_param(s))
+            })
+        })
+}
+
 fn open_result_only_call(
     kb: &KnowledgeBase,
     env: &TypingEnv,

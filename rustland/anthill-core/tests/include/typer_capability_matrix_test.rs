@@ -2320,10 +2320,12 @@ end
         // the two members of this grid position genuinely differ on this route, which is
         // exactly what a table exists to show.
         (
-            "set literal (REFUSES — Set provides no Iterable chain)".into(),
+            // A set literal is a `HashSet` since WI-20260926-QCJ0B, and `HashSet` provides no
+            // `Iterable` either.
+            "set literal (REFUSES — HashSet provides no Iterable chain)".into(),
             "  operation c() -> Int64 = ti({1, 2})".into(),
             Verdict::RefusesLocated(
-                "requirement `anthill.prelude.Iterable[C = anthill.prelude.Set[T = anthill.prelude.Int64]]` cannot be supplied",
+                "requirement `anthill.prelude.Iterable[C = anthill.prelude.HashSet[T = anthill.prelude.Int64]]` cannot be supplied",
             ),
         ),
         // `match` — an argument position, which WI-20260829-YBBC3 made spellable. It was

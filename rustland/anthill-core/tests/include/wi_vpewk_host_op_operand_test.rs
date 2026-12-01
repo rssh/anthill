@@ -120,17 +120,21 @@ fn a_host_backed_bool_op_reduces_at_an_operand() {
 /// `reduce_op_value`'s `dispatch_body_less` flag kept `anthill.prelude.Set`'s `insert` /
 /// `empty` as DATA at an operand, and two identical spellings compared equal. Proposal 068
 /// §2.3 retired that reading on purpose: an operation application is a computation, the
-/// flag is on for every evaluated call, and `Set.insert` — no body, no host mapping, no
-/// provider — is an UNREDUCED call, so both comparisons are UNDECIDED. The row pins that,
-/// so a return to comparing the terms as data (or a refutation) still shows; `Set`'s route
-/// back is WI-20260926-QCJ0B's. FAILS with K4JGC backed out: `same` holds, `diff` is
-/// refuted.
+/// flag is on for every evaluated call, and a body-less operation nothing provides is an
+/// UNREDUCED call, so both comparisons are UNDECIDED. The row pins that, so a return to
+/// comparing the terms as data (or a refutation) still shows. Since WI-20260926-QCJ0B `Set`
+/// has a provider, `HashSet`, so the row reads `Bag`, a spec nothing provides, as `Set` was.
+/// FAILS with K4JGC backed out: `same` holds, `diff` is refuted.
 #[test]
 fn symbolic_algebra_at_an_operand_is_still_left_as_data() {
     let mut kb = crate::common::load_kb_with(
-        "namespace vpewkb\n  import anthill.prelude.{Set, Int64}\n  \
-         rule same(1) :- Set.insert(Set.empty(), 1) = Set.insert(Set.empty(), 1)\n  \
-         rule diff(1) :- Set.insert(Set.empty(), 1) = Set.insert(Set.empty(), 2)\nend\n",
+        "namespace vpewkb\n  import anthill.prelude.{Int64, Bool, Eq, PartialEq}\n  \
+         sort Bag\n    sort T = ?\n    requires Eq[T]\n    \
+         provides PartialEq[T = Self, eq = sameBag]\n    operation empty() -> Self\n    \
+         operation add(b: Self, x: T) -> Self\n    operation sameBag(a: Self, b: Self) -> Bool\n  \
+         end\n  \
+         rule same(1) :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 1)\n  \
+         rule diff(1) :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 2)\nend\n",
     );
     for rel in ["vpewkb.same", "vpewkb.diff"] {
         let rows = crate::common::query_unary(&mut kb, rel);

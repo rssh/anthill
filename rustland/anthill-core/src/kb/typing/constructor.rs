@@ -592,6 +592,206 @@ pub(super) fn check_seq_literal_constructor(
     })
 }
 
+/// The providers of `Set` a set literal may be built by, in the order the literal tries them
+/// (WI-20260926-QCJ0B, decided with the user 2026-11-30): the spec its element type must
+/// provide, and the provider. A rung whose provider provides no `Set` is skipped: `SortedSet`
+/// joins when it provides `Set` (WI-20261130-C77F3), at the element's `Ord`.
+const SET_LITERAL_LADDER: [(&str, &str); 1] = [("anthill.prelude.Hash", "anthill.prelude.HashSet")];
+
+/// The provider of `Set` a set literal of element type `elem`, expected at `expected`, is built
+/// by: the provider `expected` names, where it is one of [`SET_LITERAL_LADDER`]'s (`let s:
+/// HashSet[T = Int64] = {1, 2}`), else the first rung whose provider provides `Set` and whose
+/// spec `elem` provides. `Err` says why none is: there is no list-backed fallback (user,
+/// 2026-11-30: inefficient), and a ladder none of whose providers is loaded is said as that.
+pub(super) fn set_literal_provider(
+    kb: &mut KnowledgeBase,
+    elem: &Value,
+    expected: Option<&Value>,
+) -> Result<Symbol, String> {
+    let set = kb
+        .try_resolve_symbol(SeqLiteral::Set.base_name())
+        .ok_or_else(|| "this KB declares no `anthill.prelude.Set`".to_string())?;
+    let named = expected.and_then(|exp| match type_head(kb, exp) {
+        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => {
+            let qn = kb.qualified_name_of(s).to_string();
+            SET_LITERAL_LADDER.iter().find(|(_, p)| *p == qn).copied()
+        }
+        _ => None,
+    });
+    let rungs: Vec<(&str, &str)> = match named {
+        Some(rung) => vec![rung],
+        None => SET_LITERAL_LADDER.to_vec(),
+    };
+    let mut tried: Vec<String> = Vec::new();
+    for (spec_qn, provider_qn) in rungs {
+        let (Some(spec), Some(provider)) =
+            (kb.try_resolve_symbol(spec_qn), kb.try_resolve_symbol(provider_qn))
+        else {
+            continue;
+        };
+        let provider_canon = kb.canonical_sort_sym(provider);
+        if !provides_rows_of_spec(kb, set).any(|row| kb.canonical_sort_sym(row.provider) == provider_canon) {
+            continue;
+        }
+        if matches!(resolve_spec_at(kb, spec, elem), Some(ResolutionResult::Resolved(_))) {
+            return Ok(provider);
+        }
+        tried.push(format!("`{provider_qn}` where it provides `{spec_qn}`"));
+    }
+    if tried.is_empty() {
+        return Err(format!(
+            "a set literal has no provider of `Set` loaded to build it: none of {} is loaded as \
+             one",
+            SET_LITERAL_LADDER.iter().map(|(_, p)| format!("`{p}`")).collect::<Vec<_>>().join(", "),
+        ));
+    }
+    Err(format!(
+        "a set literal of `{}` has no provider of `Set` to build it: one is built by {}, and \
+         `{}` provides none of them. Give the element type that spec, or build the set through \
+         a provider of your own",
+        declared_type_display(kb, elem),
+        tried.join(", else "),
+        declared_type_display(kb, elem),
+    ))
+}
+
+/// A set literal `{e1, …, en}` in an operation body's text, desugared by typing to its
+/// provider's construction (kernel-language §2: "desugared by typing to concrete
+/// constructors"): `P.insert(… P.insert(P.empty[T = X](), e1) …, en)`, `P` the
+/// [`set_literal_provider`] of the element type `X`. The caller types the result again in the
+/// literal's place, so each call is dispatched, and handed the dictionary its provider's
+/// `requires` asks for at `X`, as a written one is. `node` is the literal's reassembled
+/// `constructor(SetLiteral, e…)`.
+///
+/// The empty call writes `T = X` twice: as the bracket, which binds `P`'s parameter for the
+/// requirement the call is handed, and as the companion receiver's type, which types its
+/// result — a bracket alone leaves a result-only member's result open (WI-20260829-W6JH0).
+///
+/// `whole`: the construction is a rule body's, built as a compound expression, which the
+/// rule's evaluation hands to the evaluator whole, as it does an `if`
+/// ([`NodeOccurrence::synthesized_compound_expr`]); its calls are typed as an operation
+/// body's, and are not the rule's goals.
+pub(super) fn desugar_set_literal(
+    kb: &mut KnowledgeBase,
+    pos_results: &[Result<TypeResult, TypeError>],
+    expected: Option<&Value>,
+    node: &Rc<NodeOccurrence>,
+    whole: bool,
+) -> Result<Rc<NodeOccurrence>, TypeError> {
+    collect_arg_errors(pos_results.iter())?;
+    let element_hint = set_literal_element_hint(kb, expected);
+    let (elem, _) = seq_literal_element_type(kb, SeqLiteral::Set, element_hint, pos_results)?;
+    let ctor = kb.resolve_symbol(dt::qualified(dt::SET_LITERAL));
+    // An element type nothing fixes — `{}` where nothing is expected — selects no provider:
+    // said as that, not as a type no rung provides.
+    if matches!(type_head(kb, &elem), TypeHead::TypeVar(_) | TypeHead::FlexVar(_)) {
+        return Err(TypeError::Other {
+            site: TypeError::here(),
+            span: Some(node.span.span),
+            context: TypeErrorContext::Construction { ctor },
+            expected: "a set literal whose element type is known where it is written".to_string(),
+            actual: "a set literal whose element type nothing here fixes, so no provider of \
+                     `Set` can be chosen to build it: write the type the set is expected at \
+                     (`let s: Set[T = Int64] = {}`), or build it through a provider \
+                     (`HashSet.empty[T = Int64]()`)"
+                .to_string(),
+        });
+    }
+    let provider = set_literal_provider(kb, &elem, expected).map_err(|why| TypeError::Other {
+        site: TypeError::here(),
+        span: Some(node.span.span),
+        context: TypeErrorContext::Construction { ctor },
+        expected: "a set literal its element type selects a provider of `Set` for".to_string(),
+        actual: why,
+    })?;
+    let Some(Expr::Constructor { pos_args: elements, .. }) = node.as_expr() else {
+        unreachable!("desugar_set_literal: the literal's node is its reassembled constructor");
+    };
+    let elements = elements.clone();
+    let provider_qn = kb.qualified_name_of(provider).to_string();
+    let empty = kb.resolve_symbol(&format!("{provider_qn}.empty"));
+    let insert = kb.resolve_symbol(&format!("{provider_qn}.insert"));
+    let t_sym = kb.intern("T");
+    let provider_ref = kb.make_sort_ref_by_name(&provider_qn);
+    let provider_ty = parameterized_value(kb, provider_ref, &[(t_sym, elem.clone())], node.span, node.owner);
+    let pass = kb.register_pass(crate::kb::occurrence::SET_LITERAL_PASS_NAME);
+    // The construction's outermost call is the compound expression where `whole` is set.
+    let count = elements.len();
+    let build = |call: Expr, outermost: bool| {
+        if whole && outermost {
+            NodeOccurrence::synthesized_compound_expr(call, Rc::clone(node), pass, node.owner)
+        } else {
+            NodeOccurrence::synthesized_expr(call, Rc::clone(node), pass, node.owner)
+        }
+    };
+    let mut built = build(
+        Expr::Apply {
+            functor: empty,
+            pos_args: Vec::new(),
+            named_args: Vec::new(),
+            type_args: vec![(Some(t_sym), elem)],
+            recv_type: Some(provider_ty),
+        },
+        count == 0,
+    );
+    for (i, element) in elements.into_iter().enumerate() {
+        built = build(
+            Expr::Apply {
+                functor: insert,
+                pos_args: vec![built, element],
+                named_args: Vec::new(),
+                type_args: Vec::new(),
+                recv_type: None,
+            },
+            i + 1 == count,
+        );
+    }
+    Ok(built)
+}
+
+/// Is a set literal expected at `expected` a set — built by a provider of `Set`
+/// ([`desugar_set_literal`]) — rather than data? Where nothing is expected, or a `Set`, one of
+/// [`SET_LITERAL_LADDER`]'s providers, or a type still to be inferred. Anything else keeps
+/// the literal as the `SetLiteral` term it is written as: the same `{…}` spells an effect row
+/// and a reflected form.
+///
+/// A knowledge base that declares no `anthill.prelude.Set` — one built by hand, with no prelude
+/// — has no provider to build a set with, and types the literal as it did before
+/// WI-20260926-QCJ0B, at `Set[T = …]` by name (decided with the user 2026-11-30).
+pub(super) fn literal_is_a_set_value(kb: &KnowledgeBase, expected: Option<&Value>) -> bool {
+    if kb.try_resolve_symbol(SeqLiteral::Set.base_name()).is_none() {
+        return false;
+    }
+    let Some(exp) = expected else {
+        return true;
+    };
+    match type_head(kb, exp) {
+        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => {
+            let qn = kb.qualified_name_of(s);
+            qn == SeqLiteral::Set.base_name() || SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn)
+        }
+        TypeHead::TypeVar(_) | TypeHead::FlexVar(_) => true,
+        _ => false,
+    }
+}
+
+/// The element type a set literal is expected at: `T` of an expected `Set` or of one of
+/// [`SET_LITERAL_LADDER`]'s providers (`{}` at `HashSet[T = Int64]` is a set of `Int64`s).
+fn set_literal_element_hint(kb: &KnowledgeBase, expected: Option<&Value>) -> Option<Value> {
+    let exp = expected?;
+    let base = match type_head(kb, exp) {
+        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => s,
+        _ => return None,
+    };
+    let qn = kb.qualified_name_of(base);
+    if qn != SeqLiteral::Set.base_name() && !SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn) {
+        return None;
+    }
+    extract_type_param(kb, exp, "T")
+}
+
+
+
 /// WI-594: is `member` (a short type-parameter name of `sort`) an EFFECT-ROW
 /// parameter (`effects E = ?`) rather than an ordinary sort parameter (`sort T =
 /// ?`)? The loader desugars `effects E = ?` to a `requires EffectsRuntime[Effects

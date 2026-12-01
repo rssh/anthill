@@ -413,7 +413,7 @@ end
 /// mints a `type_var`. Flipping it as the lambda's own rung 3 was flipped FAILED FOUR
 /// ROWS, all one error — "type mismatch in match.rule (rule): expected Int64, got ??pat" —
 /// on the shape `match s case anthill.reflect.SetLiteral(a, _, _) -> a` over a `Set[T = Int64]`.
-/// `SetLiteral` is a parse-level marker with NO declared field types, so its sub-patterns
+/// `ListLiteral` is a parse-level marker with NO declared field types, so its sub-patterns
 /// arrive with no context type and NOTHING CAN EVER PIN THEM. That site serves both
 /// questions at once: a tuple binder's component is a type to be INFERRED, an undeclared
 /// constructor's field is a type nobody can NAME. See the note at the mint.
@@ -642,13 +642,15 @@ namespace {ns}
 }
 
 /// **THE OTHER HALF OF THE SPLIT, AND IT IS WHAT THE FIRST ATTEMPT GOT WRONG.**
-/// `SetLiteral` is a parse-level marker with NO declared field types, so its sub-patterns
+/// `ListLiteral` is a parse-level marker with NO declared field types, so its sub-patterns
 /// arrive with no context type and nothing will EVER pin them. An inference variable here
 /// would stay unsolved and reach the op-return conformance unbound — the flip that failed
 /// four rows with "type mismatch in match.rule (rule): expected Int64, got ??pat".
 ///
-/// The scrutinee here is a CONCRETE `Set[T = Int64]`, which is the point: the absence is
+/// The scrutinee here is a CONCRETE `List[T = Int64]`, which is the point: the absence is
 /// the ENTITY's declaration, not the parent's type, so no parent could have supplied it.
+/// (`ListLiteral`'s, the twin of the `SetLiteral` over a `Set[T = Int64]` this row read until
+/// WI-20260926-QCJ0B refused a pattern over a set's value.)
 /// `bind_and_label_pattern`'s constructor arm therefore answers `Unnameable` outright
 /// rather than reading the scrutinee.
 ///
@@ -659,10 +661,10 @@ namespace {ns}
 /// and `wi844_sorted_set_driver_test::omitting_the_ordering_is_resolved_and_runs`.
 #[test]
 fn control_an_undeclared_constructors_field_stays_unnameable() {
-    let src = "namespace zz50b2k.setlit\n  import anthill.prelude.{Int64, Set}\n  \
-       operation first_of_three(s: Set[T = Int64]) -> Int64 =\n    \
-         match s\n      case anthill.reflect.SetLiteral(a, _, _) -> a\n      case _ -> 0\n  \
-       rule value(?r) :- ?r <=> first_of_three({10, 20, 30})\nend\n";
+    let src = "namespace zz50b2k.setlit\n  import anthill.prelude.{Int64, List}\n  \
+       operation first_of_three(s: List[T = Int64]) -> Int64 =\n    \
+         match s\n      case anthill.reflect.ListLiteral(a, _, _) -> a\n      case _ -> 0\n  \
+       rule value(?r) :- ?r <=> first_of_three([10, 20, 30])\nend\n";
     let mut kb = crate::common::try_load_kb_with(src)
         .unwrap_or_else(|errs| panic!("must load; got:\n{}", errs.join("\n")));
     // READ THROUGH BOTH CARRIERS, not `only_int`. The arm's result IS its bound pattern
@@ -672,7 +674,9 @@ fn control_an_undeclared_constructors_field_stays_unnameable() {
     // row measuring the mint, and it will keep passing when EMVCB lands.
     let mut vs = crate::common::definite_unary(&mut kb, "zz50b2k.setlit.value");
     assert_eq!(vs.len(), 1, "expected exactly one answer, got {vs:?}");
-    assert_eq!(int_through_any_carrier(&vs.pop().unwrap(), &kb), 10);
+    // The default arm's: a list's value is its `cons` spine, which the marker does not match
+    // when the call runs. The mint is a LOAD question, and loading is what the row measures.
+    assert_eq!(int_through_any_carrier(&vs.pop().unwrap(), &kb), 0);
 }
 
 /// The `Int64` a value carries, on ANY carrier — see the EMVCB note at the one caller.

@@ -624,6 +624,19 @@ pub(super) fn build_type(
                 }
                 node
             };
+            // WI-20260926-QCJ0B — a set literal in an operation body's text is built by the
+            // provider of `Set` its element type selects: typed again as that construction.
+            if env.written_as_an_operation_body()
+                && kb.qualified_name_of(ctor_sym) == dt::qualified(dt::SET_LITERAL)
+                && literal_is_a_set_value(kb, expected.as_ref())
+            {
+                let whole = env.in_rule_body_evaluation();
+                match desugar_set_literal(kb, &pos_results, expected.as_ref(), &node, whole) {
+                    Ok(built) => push_visit(work, built, env, expected, fuel),
+                    Err(e) => results.push(Err(e)),
+                }
+                return;
+            }
             let r = check_constructor_iter(
                 kb,
                 &*env,
