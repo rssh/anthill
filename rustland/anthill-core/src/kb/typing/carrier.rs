@@ -2747,6 +2747,7 @@ pub(super) fn bind_op_type_params_from_op_requires(
     op: &OperationInfoFull,
     fn_sym: Symbol,
     arg_tys: &[Option<Value>],
+    call_vars: &[VarId],
 ) {
     let own: Vec<VarId> = op
         .type_params
@@ -2790,6 +2791,7 @@ pub(super) fn bind_op_type_params_from_op_requires(
             &clause,
             &own,
             &recv_ty,
+            call_vars,
         );
     }
 }
@@ -2892,6 +2894,7 @@ pub(super) fn bind_sort_params_from_sort_requires(
     op: &OperationInfoFull,
     sort: Symbol,
     arg_tys: &dyn Fn(&KnowledgeBase, usize) -> Option<Value>,
+    call_vars: &[VarId],
 ) {
     let mut own: Option<Vec<VarId>> = None;
     let mut tys: Option<Vec<Option<Value>>> = None;
@@ -2919,6 +2922,7 @@ pub(super) fn bind_sort_params_from_sort_requires(
             &clause,
             own,
             &recv_ty,
+            call_vars,
         );
     }
 }
@@ -2962,7 +2966,7 @@ pub(super) fn bind_sort_params_from_sort_requires_at_construction(
                 .find(|(v, _)| *v == carrier_tp)
                 .map(|(_, ty)| ty.clone())
         };
-        bind_clause_params_at_carrier(kb, subst, env, entry.required_sort, &clause, own, &recv_ty);
+        bind_clause_params_at_carrier(kb, subst, env, entry.required_sort, &clause, own, &recv_ty, &[]);
     }
 }
 
@@ -3019,7 +3023,11 @@ fn sort_param_vids(kb: &KnowledgeBase, sort: Symbol) -> Vec<VarId> {
 /// `clause`: the clause's bindings, keyed by the spec parameter each is for, whichever
 /// scope resolved the key ([`type_param_vid_in_sort`] reads both). `recv_ty`: the type the
 /// call or the construction gave the type parameter the clause names as its carrier
-/// ([`clause_carrier_param`]).
+/// ([`clause_carrier_param`]). `call_vars`: the variables the call minted for what its
+/// constructed arguments leave free (WI-20261130-PNDTK, `CallOpening`) — at the carrier, a
+/// member the clause binds may be one of them, which is a type of the call and is bound as a
+/// determined one is.
+#[allow(clippy::too_many_arguments)]
 fn bind_clause_params_at_carrier(
     kb: &mut KnowledgeBase,
     subst: &mut Substitution,
@@ -3028,6 +3036,7 @@ fn bind_clause_params_at_carrier(
     clause: &[(Symbol, Value)],
     bindable: &[VarId],
     recv_ty: &dyn Fn(&KnowledgeBase, VarId) -> Option<Value>,
+    call_vars: &[VarId],
 ) {
     let Some(carrier_pvid) =
         clause_carrier_param(kb, spec).and_then(|p| type_param_vid_in_sort(kb, spec, p))
@@ -3102,7 +3111,12 @@ fn bind_clause_params_at_carrier(
         // row is an atom, and the parameter it lands on is a row's tail.
         //
         // ONLY A TYPE THE CARRIER DETERMINES. A parameter of the carrier the call left
-        // open, another sort's parameter a provision names: nothing to bind to.
+        // open, another sort's parameter a provision names: nothing to bind to. A variable
+        // the call minted for a slot its construction left free is a type of the call
+        // (`call_vars`): `requires Store2[C = P, Val = E]` over `addP(qnil, 5, [])` binds `E`
+        // to `qnil`'s opened `T`, which `5` then fixes. Skipped, `E` was fixed apart from the
+        // slot, the slot closed to `[]`'s placeholder, and a stack holding `5` left the call
+        // as a stack of every element (MEASURED, review of WI-20261130-PNDTK).
         //
         // DETERMINED AS THE TYPE READS, WHICHEVER CARRIER IT RIDES ([`type_is_determined`]):
         // nothing in it is a variable or a parameter. A row that names a place — `{Modify[k]}`,
@@ -3116,7 +3130,10 @@ fn bind_clause_params_at_carrier(
                 let bound = resolve_type_deep_value(kb, &instance, &bound);
                 effect_row_param_value(kb, spec, &member, bound)
             })
-            .filter(|said| type_is_determined(kb, said))
+            .filter(|said| {
+                type_is_determined(kb, said)
+                    || resolved_var(kb, said).is_some_and(|v| call_vars.contains(&v))
+            })
         else {
             continue;
         };
@@ -3717,7 +3734,11 @@ pub(super) fn own_provision_member_at(
 /// a spec parameter to: it opens what the binding leaves of its declaration as fresh variables of
 /// that one call ([`once_per_call`]). A projection is read by the grounding walk
 /// ([`walk_type_deep_g`]), asked of one type as often as a call reads it: it mints nothing, so
-/// two reads are one type, and what would need a fresh variable is a member it cannot read.
+/// two reads are one type, and what would need a fresh variable is a member it cannot read. A
+/// call mints one where it binds a type parameter to a CONSTRUCTED argument (WI-20261130-PNDTK,
+/// `CallOpening`): `nil`'s `Stk` binds `P` to `Stk[T = ?t]`, read here as `?t`. What the call
+/// leaves unfixed closes back to a placeholder once its arguments are read, and is unread here: the
+/// call reads its projections again then, and refuses a member that reads it.
 pub(super) fn binding_at_receiver_arguments(
     kb: &mut KnowledgeBase,
     binding: &Value,

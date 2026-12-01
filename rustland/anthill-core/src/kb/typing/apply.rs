@@ -572,6 +572,75 @@ fn check_apply_call(
         // parameter while the runtime bound it to another. `op.params` is the
         // inference-expanded list and `written_params` its clone, so ONE index serves both.
         let pos_call_params = positional_param_indices(kb, &op.params, pos_args.len(), named_args);
+        // WI-376/398: only ops whose signature actually carries a projection pay for the
+        // per-call elimination — the >99% that don't skip the param_to_arg_type clones
+        // and the rewrite walk entirely. WI-398 adds the PARAMETER positions: a param
+        // whose type projects another param (`check(s: State, k: s.provider.K)`).
+        let params_have_projection = op
+            .params
+            .iter()
+            .any(|(_, t)| value_contains_projection(kb, t));
+        let op_has_projection = params_have_projection
+            || value_contains_projection(kb, &op.return_type)
+            || op.effects.iter().any(|e| value_contains_projection(kb, e));
+        // WI-20260909-S8CBV — the REQUIRES chain is a fourth projection-bearing position,
+        // and it was not in the gate above. `operation pick(x: Box) requires Desc[T = x.E]`
+        // carries no projection in a param, the return or an effect, so `op_has_projection`
+        // is FALSE for it and `param_to_arg_type` stayed EMPTY — leaving
+        // [`build_op_scoped_dicts`] unable to tell a projection that GROUNDS at this call
+        // from one that does not, which is the whole of the verdict it now makes.
+        //
+        // A SEPARATE FLAG, not a widening of `op_has_projection`, because that one gates a
+        // SECOND thing: it SKIPS the ordinary argument/parameter unification for a
+        // projection-bearing PARAMETER (the argument loops' branch below). A requires-only
+        // projection must not move that branch — the parameters are ordinary and must unify
+        // as they always did.
+        // READ OFF THE NORMALIZED CHAIN, not `op.requires`, because the CONSUMER does.
+        // `build_op_scoped_dicts` δ-grounds `op_dict_entries(...).op_entries()`, whose
+        // spec is the normalized form; asking the DECLARED clause list here let the two
+        // disagree, and the disagreement is not symmetric — a projection present only in
+        // the normalized entry leaves this map EMPTY, δ is skipped, the projection
+        // survives, and the new refusal fires on a program that should load. One list,
+        // both readers: the WI-1033 discipline `build_op_scoped_dicts`' own header cites.
+        // Found by `/code-review`.
+        let requires_have_projection = op_dict_entries(kb, fn_sym)
+            .op_entries()
+            .iter()
+            .any(|e| value_contains_projection(kb, &e.spec));
+        // WI-20261130-PNDTK — A CONSTRUCTED argument that binds a type parameter a parameter reads
+        // a projection off binds it with the slots its construction leaves free as variables of
+        // this call ([`CallOpening`]): `push(nil, 5)` over `push[P](c: P, v: P.Val) requires
+        // Store[C = P]` binds `P` to `Stk[T = ?t]`, and `P.Val` reads `?t`, which `5` fixes — as
+        // the spec's own call `Store.put(nil, 5)` reads `Val`. Bound to the bare `Stk`, the
+        // grounding walk had no argument for the provision's `T` and minted none, and the call
+        // was refused "`P.Val` does not read at this call". Opened here, before the first binder
+        // below that reads an argument's type; read by the binders alone.
+        //
+        // NOT IN A RULE BODY: its variables are typed by the clause walk, which reads the call at
+        // the arguments as typed — `?s <=> addp(snil, 5)` left `?s`'s element free for a later
+        // goal to fix at another type, and the clause loaded and failed at run time (MEASURED,
+        // review of this change). There the call reads its arguments as written, as it did.
+        let opening = (params_have_projection && !env.in_rule_body())
+            .then(|| {
+                CallOpening::of(
+                    kb,
+                    &subst,
+                    &written_params,
+                    &pos_call_params,
+                    pos_results,
+                    named_args,
+                    named_results,
+                    callee_parent_sort,
+                )
+            })
+            .flatten();
+        // What the binders read: each argument's type, a constructed one as opened.
+        let (bind_pos, bind_named): (&[Result<TypeResult, TypeError>], &[Result<TypeResult, TypeError>]) =
+            match &opening {
+                Some(o) => (&o.pos, &o.named),
+                None => (pos_results, named_results),
+            };
+        let call_vars: Vec<VarId> = opening.as_ref().map(CallOpening::minted_vars).unwrap_or_default();
         let self_recv_spec = self_receiver_spec_sort(kb, &op, fn_sym);
         // A receiver naming a provider of a spec its providers ARE (`List.isEmpty(xs)`, the
         // call `Stream.isEmpty` at `List`): the arguments the spec types by itself are the
@@ -822,7 +891,7 @@ fn check_apply_call(
         if let Some(sort) = callee_parent_sort
             .filter(|s| pos_results.len() + named_results.len() > 1 && sort_params_join(kb, *s))
         {
-            let arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, pos_results, named_args, named_results);
+            let arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, bind_pos, named_args, bind_named);
             let refs: Vec<(Symbol, &Value, &Value)> = arg_pairs
                 .iter()
                 .filter(|(_, pty, _)| !value_contains_projection(kb, pty))
@@ -921,39 +990,34 @@ fn check_apply_call(
             // MATERIALIZED rather than passed as a closure, because the pass takes `&mut kb`
             // while [`supplied_arg_type`] reads it — and only here, so the >99% of calls the
             // gate above turns away never build it.
+            //
+            // A BINDER, so a constructed argument as opened ([`CallOpening`]): read as typed,
+            // `Store[C = P, Val = V]` bound `V` to `box(v: 1)`'s placeholder `F` while the
+            // arguments fixed the opened `F` apart, and `pv(box(v: 1), "a", 5)` loaded and failed
+            // at run time (MEASURED, review of WI-20261130-PNDTK). The sort's clauses below alike.
             let arg_tys: Vec<Option<Value>> = op
                 .params
                 .iter()
                 .enumerate()
                 .map(|(i, _)| {
-                    supplied_arg_type(
-                        kb,
-                        &op.params,
-                        &pos_call_params,
-                        i,
-                        pos_results,
-                        named_args,
-                        named_results,
-                    )
+                    supplied_arg_type(kb, &op.params, &pos_call_params, i, bind_pos, named_args, bind_named)
                 })
                 .collect();
-            bind_op_type_params_from_op_requires(kb, &mut subst, env, &op, fn_sym, &arg_tys);
+            bind_op_type_params_from_op_requires(kb, &mut subst, env, &op, fn_sym, &arg_tys, &call_vars);
         }
         // WI-20261005-KSSA4 — and the callee's SORT's parameters, from the sort's own
         // clauses, where no receiver of this call read a provision of that sort (the three
         // arms above, which own a spec operation's reading of its spec).
         if let Some(sort) = callee_parent_sort.filter(|_| !carrier_bound) {
-            bind_sort_params_from_sort_requires(kb, &mut subst, env, &op, sort, &|kb, i| {
-                supplied_arg_type(
-                    kb,
-                    &op.params,
-                    &pos_call_params,
-                    i,
-                    pos_results,
-                    named_args,
-                    named_results,
-                )
-            });
+            bind_sort_params_from_sort_requires(
+                kb,
+                &mut subst,
+                env,
+                &op,
+                sort,
+                &|kb, i| supplied_arg_type(kb, &op.params, &pos_call_params, i, bind_pos, named_args, bind_named),
+                &call_vars,
+            );
         }
         // WI-20260929-7XNSK — a parameter of a sort the join above does not instantiate (a
         // spec's) takes, in a slot one argument leaves open, what a later one says
@@ -964,7 +1028,7 @@ fn check_apply_call(
                 && !sort_params_join(kb, *s)
                 && !sort_type_params_as_pairs(kb, *s).is_empty()
         }) {
-            let arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, pos_results, named_args, named_results);
+            let arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, bind_pos, named_args, bind_named);
             let refs: Vec<(Symbol, &Value, &Value)> = arg_pairs
                 .iter()
                 .filter(|(_, pty, _)| !value_contains_projection(kb, pty))
@@ -984,41 +1048,6 @@ fn check_apply_call(
         // `Modify[c.rep]` is covered by `Modify[c]`, proposal 037), or NO PLACE, which the effect
         // re-key skips and [`placeless_modify`] judges.
         let mut places = ArgPlaces::default();
-        // WI-376/398: only ops whose signature actually carries a projection pay for the
-        // per-call elimination — the >99% that don't skip the param_to_arg_type clones
-        // and the rewrite walk entirely. WI-398 adds the PARAMETER positions: a param
-        // whose type projects another param (`check(s: State, k: s.provider.K)`).
-        let params_have_projection = op
-            .params
-            .iter()
-            .any(|(_, t)| value_contains_projection(kb, t));
-        let op_has_projection = params_have_projection
-            || value_contains_projection(kb, &op.return_type)
-            || op.effects.iter().any(|e| value_contains_projection(kb, e));
-        // WI-20260909-S8CBV — the REQUIRES chain is a fourth projection-bearing position,
-        // and it was not in the gate above. `operation pick(x: Box) requires Desc[T = x.E]`
-        // carries no projection in a param, the return or an effect, so `op_has_projection`
-        // is FALSE for it and `param_to_arg_type` stayed EMPTY — leaving
-        // [`build_op_scoped_dicts`] unable to tell a projection that GROUNDS at this call
-        // from one that does not, which is the whole of the verdict it now makes.
-        //
-        // A SEPARATE FLAG, not a widening of `op_has_projection`, because that one gates a
-        // SECOND thing: it SKIPS the ordinary argument/parameter unification for a
-        // projection-bearing PARAMETER (the branch just below). A requires-only projection
-        // must not move that branch — the parameters are ordinary and must unify as they
-        // always did.
-        // READ OFF THE NORMALIZED CHAIN, not `op.requires`, because the CONSUMER does.
-        // `build_op_scoped_dicts` δ-grounds `op_dict_entries(...).op_entries()`, whose
-        // spec is the normalized form; asking the DECLARED clause list here let the two
-        // disagree, and the disagreement is not symmetric — a projection present only in
-        // the normalized entry leaves this map EMPTY, δ is skipped, the projection
-        // survives, and the new refusal fires on a program that should load. One list,
-        // both readers: the WI-1033 discipline `build_op_scoped_dicts`' own header cites.
-        // Found by `/code-review`.
-        let requires_have_projection = op_dict_entries(kb, fn_sym)
-            .op_entries()
-            .iter()
-            .any(|e| value_contains_projection(kb, &e.spec));
         // WI-20260921-EE0EP — AND A PARAM-DERIVED SLOT, for the same reason S8CBV added the
         // chain: this map IS the channel. A `FromParam` slot is filled by READING the
         // argument's type ([`param_slot_witness`]), so an empty map here is not a slower
@@ -1056,7 +1085,7 @@ fn check_apply_call(
         // here BEFORE the loops below unify in parameter order — which is what made the first
         // argument decide it. A projection-bearing parameter is deferred there and here alike.
         if !op.type_params.is_empty() {
-            let mut arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, pos_results, named_args, named_results);
+            let mut arg_pairs = supplied_arg_pairs(kb, &op.params, &pos_call_params, bind_pos, named_args, bind_named);
             arg_pairs.retain(|(_, pty, _)| !(op_has_projection && value_contains_projection(kb, pty)));
             let refs: Vec<(Symbol, &Value, &Value)> = arg_pairs.iter().map(|(p, d, a)| (*p, d, a)).collect();
             if let Err(no_join) = join_repeated_type_params(kb, &mut subst, JoinCandidates::TypeParams(&op.type_params), &refs) {
@@ -1132,7 +1161,12 @@ fn check_apply_call(
                             .or_else(|| written_at[i].clone())
                     };
                     if !deferred && !waits {
+                        // A constructed argument binds at its opened type ([`CallOpening`]).
                         let arg_ty = at_slot.as_ref().unwrap_or(&arg_result.ty);
+                        let arg_ty = match (&at_slot, &bind_pos[i]) {
+                            (None, Ok(bound)) => &bound.ty,
+                            _ => arg_ty,
+                        };
                         // A callback slot whose row tail the discharge inference solves is
                         // unified at the argument's own row: the row is that pass's, which
                         // reads every argument naming the tail.
@@ -1222,6 +1256,10 @@ fn check_apply_call(
                     if !deferred && !waits {
                         let arg_ty = at_slot.as_ref().unwrap_or(&arg_result.ty);
                         // See the positional loop.
+                        let arg_ty = match (&at_slot, &bind_named[i]) {
+                            (None, Ok(bound)) => &bound.ty,
+                            _ => arg_ty,
+                        };
                         let slot =
                             slot_at_argument_row(kb, &subst, &op, *param_sym, param_type, arg_ty);
                         let refused_from = subst.occurs_refusals.len();
@@ -1426,6 +1464,9 @@ fn check_apply_call(
             } else {
                 (HashMap::new(), HashMap::new())
             };
+        // Did the opening close a slot the arguments left unfixed? The return is then read again
+        // as the parameters are, where it is read below.
+        let mut closed_unfixed = false;
         if params_have_projection {
             // WI-459: re-key a cross-param projection NEUTRAL to the caller's argument too —
             // by variables; a `denoted` beside it by the EFFECT re-key, in the same pass (see
@@ -1434,10 +1475,12 @@ fn check_apply_call(
             let denoted_syms = (!eff_rekey_map.is_empty()).then_some(&*eff_rekey_map);
             // Interned ONCE for the whole loop, not per parameter (review).
             let macro_pass = crate::kb::occurrence::macro_expand_pass(kb);
-            for (i, (param_sym, param_type)) in written_params.iter().enumerate() {
-                if !value_contains_projection(kb, param_type) {
-                    continue;
-                }
+            // A projection-bearing parameter's type as the call reads it: its projections
+            // eliminated and grounded, and refused where one does not read at this call.
+            let read_param = |kb: &mut KnowledgeBase,
+                              subst: &Substitution,
+                              param_type: &Value|
+             -> Result<Value, TypeError> {
                 // Computed BEFORE the call: `eliminate_type_projections` takes `kb`
                 // mutably, and only one of the two can hold it.
                 let surface = surface_of_with(kb, macro_pass, occ, fn_sym);
@@ -1468,12 +1511,19 @@ fn check_apply_call(
                     .eliminate(kb, param_type)
                     .map_err(|_| e)?,
                 };
-                let eff = ground_param_projections(kb, &subst, &eff);
-                if let Some(why) = UnreadProjection::find(kb, &subst, &eff)
+                let eff = ground_param_projections(kb, subst, &eff);
+                if let Some(why) = UnreadProjection::find(kb, subst, &eff)
                     .and_then(|unread| unread.why_unread(kb))
                 {
                     return Err(projection_type_error(&ctx, span, &why));
                 }
+                Ok(eff)
+            };
+            for (i, (param_sym, param_type)) in written_params.iter().enumerate() {
+                if !value_contains_projection(kb, param_type) {
+                    continue;
+                }
+                let eff = read_param(kb, &subst, param_type)?;
                 // `unify_types` borrows the arg type (it is `A: TermView`), so no clone.
                 if let Some(arg_ty) = param_to_arg_type.get(param_sym) {
                     // WI-20260904-34J8Z: taken ahead of the rule-6 step, as in the argument loops.
@@ -1484,7 +1534,17 @@ fn check_apply_call(
                         .and_then(|_| {
                             callback_at_slot(kb, env, &mut subst, *param_sym, &eff, arg_ty)
                         });
-                    let arg_ty = at_slot.as_ref().unwrap_or(arg_ty);
+                    // WI-20261130-PNDTK — A BINDER, so a constructed argument meets the slot as
+                    // opened ([`CallOpening`]). Read as typed, a `nil` here bound the call's `?t`
+                    // to the bare `Stk`, which every instance conforms to: `kr3(nil, nil, cons(h:
+                    // 1, t: nil))` over `kr3[P](x: P, s: P.Val, t: P.Val) -> P.Val` returned a bare
+                    // `Stk`, taken as a `Stk[T = String]` and failing at run time; a `[]` first
+                    // left the next parameter unread, so the verdict hung on the order (MEASURED,
+                    // review of this change).
+                    let opened = opening.as_ref().and_then(|_| {
+                        supplied_arg_type(kb, &op.params, &pos_call_params, i, bind_pos, named_args, bind_named)
+                    });
+                    let arg_ty = at_slot.as_ref().or(opened.as_ref()).unwrap_or(arg_ty);
                     // The row is the discharge inference's, as in the argument loops.
                     let slot = slot_at_argument_row(kb, &subst, &op, *param_sym, &eff, arg_ty);
                     let refused_from = subst.occurs_refusals.len();
@@ -1506,6 +1566,25 @@ fn check_apply_call(
                     }
                 }
                 effective_param_types.insert(*param_sym, eff);
+            }
+            // WI-20261130-PNDTK — the arguments have said what they say, every binder of the
+            // opened slots with them: a slot left unfixed closes back to what the construction
+            // wrote there ([`CallOpening::close_unfixed`]), and each projection is read again at
+            // what the call now holds. Read while its variable was still open, a member counted
+            // as read: "if nothing fixes it, the member does not read at the call"
+            // (kernel-language §8.7) went unenforced, and `tri(nil, [])` in `tri`'s own sort kept
+            // the callee's `P.Val`, the body's own, and loaded and failed at run time (MEASURED,
+            // review of this change). The return is read so too, below.
+            if let Some(opening) = &opening {
+                let callee = callee_variables(kb, &op, callee_parent_sort);
+                closed_unfixed = opening.close_unfixed(kb, &mut subst, &callee);
+                if closed_unfixed {
+                    for (_, param_type) in &written_params {
+                        if value_contains_projection(kb, param_type) {
+                            read_param(kb, &subst, param_type)?;
+                        }
+                    }
+                }
             }
         }
         // WI-20260929-0RP29: a PARAMETER type naming another parameter by value — a callback
@@ -1908,7 +1987,21 @@ fn check_apply_call(
                 Ok((rt, effs))
             });
             match eliminated {
-                Ok(eliminated) => eliminated,
+                Ok(eliminated) => {
+                    // WI-20261130-PNDTK — where the opening closed a slot, the return is read
+                    // again as the parameters were: a member the call left unfixed does not read
+                    // at the call. Kept, the callee's own `P.Val` left the call — read in the
+                    // callee's sort as the body's own (MEASURED, review of this change).
+                    if closed_unfixed {
+                        let rt = ground_param_projections(kb, &subst, &eliminated.0);
+                        if let Some(why) = UnreadProjection::find(kb, &subst, &rt)
+                            .and_then(|unread| unread.why_unread(kb))
+                        {
+                            return Err(projection_type_error(&ret_ctx, span, &why));
+                        }
+                    }
+                    eliminated
+                }
                 Err(e) => match concrete_override_threaded(
                     kb,
                     &op,
@@ -8065,6 +8158,334 @@ fn supplied_arg_pairs(
         }
     }
     pairs
+}
+
+/// WI-20261130-PNDTK — what a call opens of its CONSTRUCTED arguments: the slots a construction
+/// leaves free, as variables of this call ([`open_argument_slots`]), where the construction is what
+/// binds a type parameter a parameter of the callee reads a projection off. `push(nil, 5)` over
+/// `push[P](c: P, v: P.Val) requires Store[C = P]` binds `P` to `Stk[T = ?t]`, and `P.Val` reads the
+/// `?t` that `5` fixes.
+///
+/// Read by EVERY BINDER of the callee's parameters — the joins, the requirement clauses, the
+/// arguments' unification and the deferred pass of a projection-bearing parameter. One of them
+/// reading the argument as typed bound the variable apart from the rest: `kr3(nil, nil, cons(h: 1,
+/// t: nil))` returned a bare `Stk`, `pv(box(v: 1), "a", 5)` held `V` at a placeholder, and each
+/// loaded and failed at run time (MEASURED, review of this change). Every other reader reads an
+/// argument as it was typed: read opened, the WI-385 validation skipped a row's mismatch at the
+/// unbound variable, a requirement's `x.T` grounded to it past the S8CBV refusal, and a holder the
+/// hint recorded at one type was read at another (MEASURED, review of a first version).
+struct CallOpening {
+    /// The positional arguments' results as the binders read them.
+    pos: Vec<Result<TypeResult, TypeError>>,
+    /// The named arguments', in the call's order.
+    named: Vec<Result<TypeResult, TypeError>>,
+    /// Each variable minted.
+    minted: Vec<OpenedSlot>,
+}
+
+impl CallOpening {
+    /// The opening of a call — `None` where it opens nothing. A type parameter `P` opens where
+    ///
+    /// - a parameter is written `P` whole, and a parameter's type reads a projection off it (`c: P`
+    ///   beside `v: P.Val`): what a construction leaves free there is what the call reads;
+    /// - every parameter that writes `P` other than as a projection's receiver is written `P` whole,
+    ///   and given a construction ([`is_construction`]). Not below the top of a type (`b: Wrap[T =
+    ///   P]` given `wrap(v: nil)`), where a bare sort may hold a value; not beside an argument the
+    ///   join reads as typed (`a: X, b: X` given `nil` and a `cons[T = Int64]`): an opened argument
+    ///   dropped out of the join, and `two2(nil, c, …)` was refused where it had run (MEASURED,
+    ///   review of this change).
+    ///
+    /// Each construction at a parameter written such a `P` opens, and each at a parameter whose
+    /// type reads a projection off one, for the deferred pass that binds it there.
+    ///
+    /// Nothing opens at an operation of a spec with providers, whose carrier binders read the
+    /// receiver as typed: `Coll7.addAll(nil9, 5, [])` returned a `Stk9[T = ?_]` over a stack
+    /// holding `5` (MEASURED, review of this change). Nor where an argument holds a callable, a
+    /// lambda written anywhere in it — a field's included, `fb(f: lambda x -> …)` (MEASURED) — or
+    /// a variable still to be inferred: the hint typed a lambda's binder at a projection it could
+    /// not read, a wildcard nothing checks again once the call reads it; and a binder solved by the
+    /// call's unification is reported to the walk with the call's variable in it, which outlives
+    /// the call.
+    #[allow(clippy::too_many_arguments)]
+    fn of(
+        kb: &mut KnowledgeBase,
+        subst: &Substitution,
+        written_params: &[(Symbol, Value)],
+        pos_call_params: &[Option<usize>],
+        pos_results: &[Result<TypeResult, TypeError>],
+        named_args: &[(Symbol, Rc<NodeOccurrence>)],
+        named_results: &[Result<TypeResult, TypeError>],
+        callee_parent_sort: Option<Symbol>,
+    ) -> Option<CallOpening> {
+        if callee_parent_sort.is_some_and(|s| spec_has_any_providers(kb, s)) {
+            return None;
+        }
+        let args: Vec<&TypeResult> = pos_results
+            .iter()
+            .chain(named_results)
+            .map(|res| {
+                res.as_ref()
+                    .expect("WI-1104: every argument result is `Ok` past `collect_arg_errors`")
+            })
+            .collect();
+        if args.iter().any(|r| {
+            type_contains_callable(kb, &r.ty) || type_mentions_flex_var(kb, &r.ty) || holds_a_lambda(&r.node)
+        }) {
+            return None;
+        }
+        // The parameter each argument fills, positional then named.
+        let at: Vec<Option<usize>> = (0..pos_results.len())
+            .map(|i| pos_call_params.get(i).copied().flatten())
+            .chain(named_args.iter().map(|(label, _)| {
+                let param = match_named_arg_param(kb, written_params, *label)?;
+                written_params.iter().position(|p| std::ptr::eq(p, param))
+            }))
+            .collect();
+        let constructed: Vec<bool> = args.iter().map(|r| is_construction(kb, &r.node)).collect();
+        // The type parameter each parameter is written as whole, where the call has not fixed it.
+        let whole: Vec<Option<VarId>> = written_params
+            .iter()
+            .map(|(_, ty)| written_type_param(kb, ty).filter(|v| var_is_free(kb, subst, *v)))
+            .collect();
+        let given_construction = |p: usize| (0..args.len()).any(|i| at[i] == Some(p) && constructed[i]);
+        let mut opened: Vec<Option<(Value, Vec<OpenedSlot>)>> = (0..args.len()).map(|_| None).collect();
+        let mut open: Vec<VarId> = Vec::new();
+        for v in whole.iter().flatten() {
+            if open.contains(v) {
+                continue;
+            }
+            let read = written_params.iter().any(|(_, ty)| reads_projection_off(kb, ty, *v));
+            let only_whole = written_params.iter().enumerate().all(|(p, (_, ty))| {
+                !writes_type_param(kb, ty, *v) || (whole[p] == Some(*v) && given_construction(p))
+            });
+            if !(read && only_whole) {
+                continue;
+            }
+            // Every argument written `P` leaves a slot free, or none opens: one that leaves none
+            // (`wrap(v: 1)`, `cons(h: 1, t: nil)`) says `P` as typed, and the join reads the
+            // others beside it as typed too — opened, `nil` dropped out of that join, and `same(nil,
+            // wrap(v: 1), 5)` was refused as an argument mismatch rather than "no common type".
+            let at_v: Vec<usize> = (0..args.len()).filter(|i| at[*i].is_some_and(|p| whole[p] == Some(*v))).collect();
+            for &i in &at_v {
+                opened[i] = open_argument_slots(kb, &args[i].ty);
+            }
+            if at_v.iter().all(|i| opened[*i].is_some()) {
+                open.push(*v);
+            } else {
+                for &i in &at_v {
+                    opened[i] = None;
+                }
+            }
+        }
+        if open.is_empty() {
+            return None;
+        }
+        // A construction at a parameter that reads a projection off an opened `P`, for the
+        // deferred pass that binds it there.
+        for (i, r) in args.iter().enumerate() {
+            let reads = constructed[i]
+                && opened[i].is_none()
+                && at[i].is_some_and(|p| open.iter().any(|v| reads_projection_off(kb, &written_params[p].1, *v)));
+            if reads {
+                opened[i] = open_argument_slots(kb, &r.ty);
+            }
+        }
+        // The results the binders read, cloned only now that something opened.
+        let mut minted: Vec<OpenedSlot> = Vec::new();
+        let mut bound: Vec<Result<TypeResult, TypeError>> = Vec::with_capacity(args.len());
+        for (r, opened) in args.iter().zip(opened) {
+            bound.push(Ok(match opened {
+                Some((ty, slots)) => {
+                    minted.extend(slots);
+                    TypeResult { ty, ..(*r).clone() }
+                }
+                None => (*r).clone(),
+            }));
+        }
+        let named = bound.split_off(pos_results.len());
+        Some(CallOpening { pos: bound, named, minted })
+    }
+
+    /// The variables this call minted — a `requires` clause's member may be bound to one
+    /// ([`bind_op_type_params_from_op_requires`]).
+    fn minted_vars(&self) -> Vec<VarId> {
+        self.minted.iter().map(|m| m.vid).collect()
+    }
+
+    /// Each class of the variables minted that the arguments left unbound, closed back to what the
+    /// construction said there; `true` where it closed one. Asked once every binder of the
+    /// arguments has run, before a projection is read again and the return is read: what leaves
+    /// the call is then what the parent read. Left open, `let c = Cell.new(List.reverse([]))` took
+    /// a list of `Int64` and was read as a list of `String` at run time (MEASURED, review of a
+    /// first version).
+    ///
+    /// - A class holding a placeholder the construction WROTE closes to it — the first such the
+    ///   call minted, whichever variable came first: the parent bound to it what met the
+    ///   placeholder, the callee's own parameter included (`[]` at `xs: List[T = X]` is `X = ?T`).
+    ///   Taken from the first variable, the class closed to `nil`'s `?_` or to `[]`'s `?T` by the
+    ///   order of the arguments, and the verdict with it (MEASURED, review of this change).
+    /// - A class of unwritten slots alone closes to the anonymous `?_` where no variable of the
+    ///   callee's reaches it ([`callee_variables`]). One that does is the callee's: the parent bound
+    ///   nothing there, and the binders after the arguments — the expected type, a default, a
+    ///   sibling's placement — fix it, or WI-270 refuses it as unconstrained. Closed, each read it
+    ///   as fixed at the placeholder: a requirement on it was refused "no impl provides", and a
+    ///   crash (`DeferToRequirement`) and an unsound load went past WI-270 (MEASURED, review of this
+    ///   change).
+    fn close_unfixed(&self, kb: &mut KnowledgeBase, subst: &mut Substitution, callee: &[VarId]) -> bool {
+        let end = |kb: &KnowledgeBase, subst: &Substitution, v: VarId| {
+            resolved_var(kb, &walk_view(kb, subst, &Value::Var(Var::Global(v))))
+        };
+        let reached: Vec<VarId> = callee
+            .iter()
+            .filter(|v| !self.minted.iter().any(|m| m.vid == **v))
+            .filter_map(|v| end(kb, subst, *v))
+            .collect();
+        // Each class once, by the variable it ends at: what it closes to, and whether a placeholder
+        // the construction wrote said so.
+        let mut classes: Vec<(VarId, &Value, bool)> = Vec::new();
+        for m in &self.minted {
+            let Some(e) = end(kb, subst, m.vid) else {
+                continue;
+            };
+            match classes.iter_mut().find(|(x, _, _)| *x == e) {
+                Some(class) if !class.2 && m.written => *class = (e, &m.closes_to, true),
+                Some(_) => {}
+                None => classes.push((e, &m.closes_to, m.written)),
+            }
+        }
+        let mut closed = false;
+        for (e, to, written) in classes {
+            if !written && reached.contains(&e) {
+                continue;
+            }
+            subst.bind_value(kb, e, to.clone());
+            closed = true;
+        }
+        closed
+    }
+}
+
+/// The callee's own variables at this call ([`CallOpening::close_unfixed`]): its type parameters,
+/// its sort's — each by the canonical variable a reference to it walks to — and every variable its
+/// signature holds as the call expanded it (`d: Stk` is `Stk[T = ?d]`).
+fn callee_variables(kb: &KnowledgeBase, op: &OperationInfoFull, callee_parent_sort: Option<Symbol>) -> Vec<VarId> {
+    let mut out: Vec<VarId> = op
+        .type_params
+        .iter()
+        .filter_map(|(_, v)| match v {
+            Var::Global(vid) => Some(*vid),
+            _ => None,
+        })
+        .collect();
+    if let Some(sort) = callee_parent_sort {
+        out.extend(
+            sort_type_params_as_pairs(kb, sort)
+                .iter()
+                .filter_map(|(q, _)| type_param_global_var(kb, *q)),
+        );
+    }
+    for ty in op.params.iter().map(|(_, t)| t).chain(std::iter::once(&op.return_type)).chain(&op.effects) {
+        out.extend(kb.collect_vars(ty));
+    }
+    out
+}
+
+/// The type parameter `ty` is written as WHOLE — an operation's, its variable; a sort's, its name,
+/// by the canonical variable it walks to — or `None`.
+fn written_type_param(kb: &KnowledgeBase, ty: &Value) -> Option<VarId> {
+    if let Some(v) = resolved_var(kb, ty) {
+        return Some(v);
+    }
+    let sym = view_ref_symbol(kb, ty)?;
+    is_sort_param_symbol(kb, sym).then(|| type_param_global_var(kb, sym)).flatten()
+}
+
+/// Is `v` unbound under `subst` — a bracket wrote nothing for it?
+fn var_is_free(kb: &KnowledgeBase, subst: &Substitution, v: VarId) -> bool {
+    resolved_var(kb, &walk_view(kb, subst, &Value::Var(Var::Global(v)))) == Some(v)
+}
+
+/// Does `ty` read a projection off the type parameter `v` (`P.Val`)?
+fn reads_projection_off(kb: &KnowledgeBase, ty: &Value, v: VarId) -> bool {
+    type_any_part(kb, ty, &|te| match te {
+        TypeExtractor::RigidTypeProjection { sort, subject, .. } => {
+            Some(projection_receiver(kb, *sort, subject) == Some(v))
+        }
+        _ => None,
+    })
+}
+
+/// The type parameter a rigid projection `P.Val` is read off: an operation's by its bracket
+/// ([`declared_type_param_var`](crate::kb::op_info::declared_type_param_var), the variable the call
+/// binds), a sort's by its canonical variable — as [`UnreadProjection`] reads its carrier.
+fn projection_receiver(kb: &KnowledgeBase, sort: Symbol, subject: &Value) -> Option<VarId> {
+    let subj = view_ref_symbol(kb, subject)?;
+    if kb.has_kind(sort, crate::intern::SymbolKind::Operation) {
+        match crate::kb::op_info::declared_type_param_var(kb, sort, kb.local_name_of(subj))? {
+            Var::Global(v) => Some(v),
+            _ => None,
+        }
+    } else {
+        type_param_global_var(kb, subj)
+    }
+}
+
+/// Does `ty` write the type parameter `v` other than as a projection's receiver — whole, or in a
+/// slot (`Wrap[T = P]`), or applied?
+fn writes_type_param(kb: &KnowledgeBase, ty: &Value, v: VarId) -> bool {
+    let names = |s: Symbol| is_sort_param_symbol(kb, s) && type_param_global_var(kb, s) == Some(v);
+    type_any_part(kb, ty, &|te| match te {
+        TypeExtractor::RigidTypeProjection { .. } | TypeExtractor::ExprCarried { .. } => Some(false),
+        TypeExtractor::FlexVar { id, .. } => Some(*id == v.raw()),
+        TypeExtractor::SortRef(s) => Some(names(*s)),
+        TypeExtractor::Parameterized { base, .. } if names(*base) => Some(true),
+        _ => None,
+    })
+}
+
+/// Does `occ` hold a lambda anywhere — the argument itself, or a field of a construction in it
+/// ([`CallOpening`])?
+fn holds_a_lambda(occ: &Rc<NodeOccurrence>) -> bool {
+    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(occ)];
+    while let Some(node) = stack.pop() {
+        let Some(expr) = node.as_expr() else {
+            continue;
+        };
+        if matches!(expr, Expr::Lambda { .. }) {
+            return true;
+        }
+        crate::kb::node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
+    }
+    false
+}
+
+/// Is `occ` a CONSTRUCTION — a constructor applied or named, a literal — of such parts alone? The
+/// value's type then says of a slot the construction leaves free only that it is of every instance
+/// there ([`CallOpening`]).
+fn is_construction(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>) -> bool {
+    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(occ)];
+    while let Some(node) = stack.pop() {
+        let Some(expr) = node.as_expr() else {
+            return false;
+        };
+        let built = match expr {
+            Expr::Apply { functor, .. } => kb.is_constructor_symbol(*functor),
+            Expr::Constructor { .. }
+            | Expr::ListLit(_)
+            | Expr::SetLit(_)
+            | Expr::TupleLit { .. }
+            | Expr::Const(_) => true,
+            Expr::VarRef { name } | Expr::Ref(name) | Expr::Ident(name) => {
+                kb.is_constructor_symbol(*name)
+            }
+            _ => false,
+        };
+        if !built {
+            return false;
+        }
+        crate::kb::node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
+    }
+    true
 }
 
 /// [`check_apply_iter`]'s second check of its arguments. [`validate_arg_against_param`] checks

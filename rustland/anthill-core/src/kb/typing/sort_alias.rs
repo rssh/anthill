@@ -325,6 +325,150 @@ pub(super) fn expand_sorts_deep(kb: &mut KnowledgeBase, ty: &Value, slot: SlotVa
     expand_slots(kb, ty, how).unwrap_or_else(|| ty.clone())
 }
 
+/// WI-20261130-PNDTK — the type of a CONSTRUCTED argument as the call binds its callee's type
+/// parameters to it: each slot the construction leaves free a fresh variable of this call
+/// (kernel-language §8.1: "a construction leaves its sort's parameter free, for whatever consumes
+/// the value to fix — … a generic slot a sibling argument fixes"). Two slots are free there:
+///
+/// - a parameter the construction's own sort leaves unwritten at the TOP (`nil` is a bare `Stk`),
+///   but not a named requirement slot: its value names the provider the construction chose, which
+///   no variable of the call stands for, and the requirement's refusal names the slot unwritten;
+/// - a placeholder, at any depth (`[]` is `List[T = ?T]`, and `box(v: "a")` leaves `Box`'s `F` as
+///   `?_`): a value of every instance there, which no join leaves where a type was said.
+///
+/// NOT a sort left bare BELOW the top: a field's join can leave one that holds a value
+/// (`cons(h: cons(h: 1, t: nil), t: cons(h: nil, t: nil))` is a `Stk[T = Stk]` whose `Stk` holds an
+/// `Int64`), and opened, a sibling argument chose its type (MEASURED, review of a first version).
+/// Nor a HIGHER-KINDED slot, unwritten or a placeholder: a constructor goes there, which no
+/// variable of the call stands for — opened, `Hk3[G[T]]`'s unwritten `G` took the `Int64` a sibling
+/// gave `P.Val = G`, and the call ran (MEASURED, review of this change).
+///
+/// With each variable minted, what it closes back to where the call fixes nothing — the
+/// placeholder the construction wrote, an unwritten slot's being the anonymous `?_` — so what
+/// leaves the call is what the construction said (`CallOpening::close_unfixed`). `None` where
+/// nothing is free.
+pub(super) fn open_argument_slots(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+) -> Option<(Value, Vec<OpenedSlot>)> {
+    let mut minted: Vec<OpenedSlot> = Vec::new();
+    let top = open_top_level_slots(kb, ty, &mut minted);
+    let at = top.as_ref().unwrap_or(ty);
+    let placeholders = open_placeholders(kb, at, "T", &mut minted);
+    let opened = placeholders.or(top)?;
+    Some((opened, minted))
+}
+
+/// WI-20261130-PNDTK — a variable a call minted for a slot its constructed argument leaves free
+/// ([`open_argument_slots`]).
+pub(super) struct OpenedSlot {
+    pub(super) vid: VarId,
+    /// What it closes back to where the call fixes nothing: the placeholder the construction
+    /// wrote there, or the anonymous `?_` for a slot it left unwritten.
+    pub(super) closes_to: Value,
+    /// Did the construction WRITE a placeholder there (`[]`'s element, `box(v: "a")`'s `F`)? The
+    /// parent bound what met it to that placeholder, a callee's own parameter included; at an
+    /// unwritten slot (`nil`'s `T`) it bound nothing.
+    pub(super) written: bool,
+}
+
+/// [`open_argument_slots`]' top-level half: `ty`, a sort application, with each slot it leaves
+/// unwritten — not a named requirement slot, not a higher-kinded one — a fresh variable named
+/// after the slot, pushed to `minted` closing to the anonymous `?_`. `None` where it leaves none.
+fn open_top_level_slots(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    minted: &mut Vec<OpenedSlot>,
+) -> Option<Value> {
+    let (base, written) = sort_application_parts(kb, ty)?;
+    if is_sort_view_functor(kb, base) || effect_expr_form(kb, base).is_some() {
+        return None;
+    }
+    let declared: SmallVec<[Symbol; 4]> = sort_type_params_as_pairs(kb, base)
+        .iter()
+        .map(|(q, _)| *q)
+        .collect();
+    let provider_slots: SmallVec<[Symbol; 2]> = kb
+        .named_requirement_slots(kb.canonical_sort_sym(base))
+        .iter()
+        .map(|s| s.binder)
+        .collect();
+    let mut out: Vec<(Symbol, Value)> = written.clone();
+    let before = out.len();
+    for q in declared {
+        let short = short_name_of(kb.local_name_of(q)).to_owned();
+        let is_written = written
+            .iter()
+            .any(|(k, _)| short_name_of(kb.local_name_of(*k)) == short);
+        let names_a_provider = provider_slots.iter().any(|b| kb.local_name_of(*b) == short);
+        if is_written || names_a_provider || slot_is_higher_kinded(kb, base, q) {
+            continue;
+        }
+        let short_sym = kb.intern(&short);
+        let vid = kb.fresh_var(short_sym);
+        let anonymous = kb.intern("?_");
+        let closes_to = Value::term(kb.make_type_var(anonymous));
+        minted.push(OpenedSlot { vid, closes_to, written: false });
+        out.push((short_sym, Value::term(kb.alloc(Term::Var(Var::Global(vid))))));
+    }
+    if out.len() == before {
+        return None;
+    }
+    let (sp, owner) = site_of(ty);
+    let base_ref = kb.make_sort_ref(base);
+    Some(parameterized_value(kb, base_ref, &out, sp, owner))
+}
+
+/// [`open_argument_slots`]' placeholder half: `ty` with each placeholder in it a fresh variable
+/// named after the slot it stands in (`slot` at the top), pushed to `minted` closing back to that
+/// very placeholder. Walked as [`map_type_bottom_up`] walks a type — an effect-row slot a leaf — but
+/// for a higher-kinded slot, also a leaf, and an arrow, which no argument opened holds (a call
+/// with a callable opens nothing). `None` where it opens none.
+fn open_placeholders(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    slot: &str,
+    minted: &mut Vec<OpenedSlot>,
+) -> Option<Value> {
+    if let TypeHead::TypeVar(_) = type_head(kb, ty) {
+        let name = kb.intern(slot);
+        let vid = kb.fresh_var(name);
+        minted.push(OpenedSlot { vid, closes_to: ty.clone(), written: true });
+        return Some(Value::term(kb.alloc(Term::Var(Var::Global(vid)))));
+    }
+    let (sp, owner) = site_of(ty);
+    match extract_type(kb, ty) {
+        TypeExtractor::Parameterized { base, bindings }
+            if !is_sort_view_functor(kb, base) && effect_expr_form(kb, base).is_none() =>
+        {
+            let mut changed = false;
+            let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(bindings.len());
+            for (k, v) in bindings {
+                let short = short_name_of(kb.local_name_of(k)).to_owned();
+                let leaf = sort_param_is_effect_row(kb, base, &short) || slot_is_higher_kinded(kb, base, k);
+                let mapped = if leaf { None } else { open_placeholders(kb, &v, &short, minted) };
+                changed |= mapped.is_some();
+                out.push((k, mapped.unwrap_or(v)));
+            }
+            changed.then(|| {
+                let base_ref = kb.make_sort_ref(base);
+                parameterized_value(kb, base_ref, &out, sp, owner)
+            })
+        }
+        TypeExtractor::NamedTuple(fields) => {
+            let mut changed = false;
+            let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(fields.len());
+            for (k, v) in fields {
+                let mapped = open_placeholders(kb, &v, slot, minted);
+                changed |= mapped.is_some();
+                out.push((k, mapped.unwrap_or(v)));
+            }
+            changed.then(|| named_tuple_value(kb, &out, sp, owner))
+        }
+        _ => None,
+    }
+}
+
 /// Is `key` a HIGHER-KINDED parameter of `head`'s sort — one declaring parameters of its own
 /// (`F` of `sort Tagged[F[T], A]`), whose binding is a constructor unapplied?
 pub(crate) fn slot_is_higher_kinded(kb: &KnowledgeBase, head: Symbol, key: Symbol) -> bool {

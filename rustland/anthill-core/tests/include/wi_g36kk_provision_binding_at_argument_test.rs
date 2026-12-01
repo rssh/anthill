@@ -44,12 +44,14 @@
 //!
 //! Measured on the final tree over this file's 19 rows and the four suites the change reads
 //! through (`wi_g5fk3`, `wi_jgw88`, `wi_qgvb1`, `wi_dnx0e`, `wi_95s43`; 86 rows). Each fails the
-//! rows of this file named, and none of those suites':
+//! rows of this file named, and none of those suites'. Items 1, 5, 10 and 13 name the unfixed row,
+//! whose verdicts WI-20261130-PNDTK moved: the counts are measured again on that ticket's tree, and
+//! what this ticket's tree measured is said beside them.
 //!
 //! 1. **An operation's parameter read at a bare sort alone** (`ground_rigid_projection_if_concrete`
-//!    back to `extract_sort_ref_sym`): 13 — every row through `g[P]` but the unread, witness,
-//!    unfixed and provision-variable rows and the control, refused "does not read at this call" or
-//!    "got P.Val" where they run.
+//!    back to `extract_sort_ref_sym`): 14 — every row through `g[P]` but the unread, witness and
+//!    provision-variable rows and the control, refused "does not read at this call" or "got P.Val"
+//!    where they run (13 on this ticket's tree, the unfixed row refused either way).
 //! 2. **An own provision read at every application** (no meeting of its carrier binding):
 //!    [`a_provision_is_read_only_at_the_application_it_answers`] — the lone provision at `Wrap[T =
 //!    Int64]` read at `Wrap[T = String]`, refused only by the requirement's check.
@@ -57,7 +59,12 @@
 //! 4. **The binding read as written** (no substitution at the argument): 9, and the higher-kinded
 //!    row OVERFLOWS THE STACK (the test binary aborts; measured with that row skipped) —
 //!    `g(mks())` loads under `-> Int64`, the provider's declaration-wide `T` unifying with `Int64`.
-//! 5. **A placeholder argument read**: [`what_an_argument_leaves_unfixed_is_no_type`].
+//! 5. **A placeholder argument read**: none of this file's rows since WI-20261130-PNDTK, whose call
+//!    opens a constructed argument's placeholder before the walk reads it; that ticket's
+//!    `a_member_the_call_leaves_unfixed_does_not_read`, `a_slot_the_callee_reaches_is_left_to_it`
+//!    and `what_the_call_leaves_unfixed_closes_back` fail instead (a slot its call leaves unfixed
+//!    closes back to a placeholder, which this filter reads as unread). On this ticket's tree, the
+//!    unfixed row.
 //! 6. **A provision's own variables read**: [`a_provisions_own_variable_is_no_type_at_the_call`].
 //! 7. **A higher-kinded parameter left as written**: [`a_higher_kinded_parameter_is_the_arguments_constructor`]
 //!    overflows the stack; with it skipped, nothing else fails.
@@ -66,15 +73,15 @@
 //! 9. **The sort's own provision not read first**: 5 — through `Sp`, the caller's own parameter and
 //!    row, a projection argument and both open rows: the provisions answering the instance read
 //!    only a type with no parameter in it.
-//! 10. **A placeholder read through the requirement** (`goal_member`):
-//!     [`what_an_argument_leaves_unfixed_is_no_type`].
+//! 10. **A placeholder read through the requirement** (`goal_member`): as item 5 — since
+//!     WI-20261130-PNDTK its three rows there; on this ticket's tree, the unfixed row.
 //! 11. **A function value's carrier read at a bare sort alone** (`instance_member_carrier`): both
 //!     function-value rows.
 //! 12. **A function value's own provision not read first**:
 //!     [`a_function_value_reads_the_member_at_the_argument`] at `wrap(v: y)`, `y: Q.Val`.
-//! 13. **The unread check at a bare sort alone** (`UnreadProjection::find`): 5 — the unread,
-//!     application, provision-variable, witness and unfixed rows, each then refused only later, by
-//!     the requirement's check, or not at all.
+//! 13. **The unread check at a bare sort alone** (`UnreadProjection::find`): 4 — the unread,
+//!     application, provision-variable and witness rows, each then refused only later, by the
+//!     requirement's check, or not at all (5 on this ticket's tree, the unfixed row too).
 //! 14. **A read counted as unread** (no grounding in `find`): the recursion in
 //!     [`a_projection_off_the_callers_parameter_is_read_as_the_argument_writes_it`].
 //! 15. **A namesake taken for the parameter** (`typaram_ref_vid`):
@@ -88,11 +95,12 @@
 //! refused, `Store.put(nil, 5)` running), the unused open result, the refusals at `Mem`.
 //!
 //! NOT HERE, measured: an argument whose type writes nothing for the parameter (`nil`, a bare
-//! `Stk`) or writes a placeholder (`wrap(v: [])`) leaves the member unread, where the parent took
-//! the provider's declaration-wide variable or the neutral: `push(nil, 5)` is refused while
-//! `Store.put(nil, 5)` runs — the spec's call opens a variable of the call there, which the walk
-//! that reads a projection cannot mint. An explicit selection beside an own provision that names
-//! the member otherwise is refused, not read off the selected provision.
+//! `Stk`) or writes a placeholder (`wrap(v: [])`) left the member unread, where the parent took
+//! the provider's declaration-wide variable or the neutral: `push(nil, 5)` was refused while
+//! `Store.put(nil, 5)` ran — the spec's call opens a variable of the call there, which the walk
+//! that reads a projection cannot mint. WI-20261130-PNDTK opens it where the call reads its
+//! arguments, and both run (`wi_pndtk_open_slot_at_argument_test`). An explicit selection beside an
+//! own provision that names the member otherwise is refused, not read off the selected provision.
 
 use crate::common::{assert_refused_naming, load_errors_of, run_int64};
 
@@ -481,18 +489,20 @@ fn a_witness_beside_the_own_provision_leaves_the_member_unread() {
     }
 }
 
-/// What an argument's type leaves UNFIXED is no type the member can be read at, and the call is
-/// refused naming the projection — sound where the parent's reading was not:
+/// What an argument's type leaves UNFIXED is never read as a type that fixes nothing — sound where
+/// the parent's reading was not:
 ///
-/// - a placeholder, which fixes nothing (`box(v: "a")` leaves `Box`'s `F` as `?_`, compatible with
-///   anything): read as a type, `let y: Bool = kr(box(v: "a"), "s")` loaded and failed at run time
-///   (found by review);
+/// - a placeholder (`box(v: "a")` leaves `Box`'s `F` as `?_`, compatible with anything): read as a
+///   type, `let y: Bool = kr(box(v: "a"), "s")` loaded and failed at run time (found by review);
 /// - a parameter the argument's type does not write at all (`nil`, a bare `Stk`): the parent read
 ///   the provider's declaration-wide `T` there, which unified with whatever the call met it with.
-///   The spec's own call opens a variable of the call for it, which the walk that reads a projection
-///   cannot mint, so `push(nil, 5)` is refused where `Storage.put(nil, 5)` runs — the control.
+///
+/// This ticket refused both as unread. Since WI-20261130-PNDTK the call opens each as a variable of
+/// the call (kernel-language §8.1), one type which the arguments fix: `kr(box(v: "a"), "s")` is a
+/// `String`, refused where the `Bool` is asked, and `push(nil, 5)` runs, as the spec's own
+/// `Store.put(nil, 5)` does — the control. Its rows are `wi_pndtk_open_slot_at_argument_test`'s.
 #[test]
-fn what_an_argument_leaves_unfixed_is_no_type() {
+fn what_an_argument_leaves_unfixed_is_one_type_of_the_call() {
     let ns = "wi_g36kk.unfixed.placeholder";
     let decls = "  sort Store
     sort C = ?
@@ -509,7 +519,7 @@ fn what_an_argument_leaves_unfixed_is_no_type() {
   operation main() -> Int64 =
     let y: Bool = kr(box(v: \"a\"), \"s\")
     if y then 1 else 2";
-    assert_refused_once(&own_program(ns, decls), &["`P.Val` does not read at this call"], ns);
+    assert_refused_once(&own_program(ns, decls), &["y.annotation", "expected Bool, got String"], ns);
     let ns = "wi_g36kk.unfixed.bare";
     let decls = "  sort Store
     sort C = ?
@@ -524,13 +534,10 @@ fn what_an_argument_leaves_unfixed_is_no_type() {
     operation put(s: Self, v: T) -> Int64 = 7
   end
   operation push[P](c: P, v: P.Val) -> Int64 requires Store[C = P] = Store.put(c, v)";
-    let direct = format!("{decls}\n  operation main() -> Int64 = Store.put(nil, 5)");
-    assert_eq!(run_int64(&own_program(ns, &direct), &format!("{ns}.main")), Ok(7), "{ns}: direct");
-    assert_refused_once(
-        &own_program(ns, &format!("{decls}\n  operation main() -> Int64 = push(nil, 5)")),
-        &["`P.Val` does not read at this call"],
-        ns,
-    );
+    for (what, main) in [("direct", "Store.put(nil, 5)"), ("projection", "push(nil, 5)")] {
+        let src = own_program(ns, &format!("{decls}\n  operation main() -> Int64 = {main}"));
+        assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(7), "{ns}: {what}");
+    }
 }
 
 /// A variable a provision writes is the provision's — one for every call — and never the receiver's

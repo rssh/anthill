@@ -2370,7 +2370,11 @@ impl UnreadProjection {
                     continue;
                 }
             }
-            if let Some(unread) = Self::at_carrier(kb, subst, sort, &subject, member) {
+            if let Some(mut unread) = Self::at_carrier(kb, subst, sort, &subject, member) {
+                // The carrier as the call holds it: a variable the call bound is read as what it
+                // holds — `Two[A = Int64, B = ??_]`, not the call's own `Two[A = ?A, B = ?B]`, where
+                // a constructed argument's slots were opened (WI-20261130-PNDTK, review).
+                unread.carrier_ty = walk_type_deep_value(kb, subst, &unread.carrier_ty);
                 return Some(unread);
             }
         }
