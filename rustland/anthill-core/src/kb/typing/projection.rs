@@ -2516,8 +2516,9 @@ pub(super) fn declared_own_carrier_member(
 ///    `Int64`) — not the instance's `T`, which is the list.
 ///  * NO `requires` CLAUSE ABOUT THE RECEIVER'S TYPE-VAR BINDS `member` TO ANOTHER TYPE. Under
 ///    `requires Storage[C = S, Key = Int64]` beside the sort's own `sort Key = ?`, `s.Key` names
-///    two types, and read as the sort's own `let j: s.Key = k` over `k: Key` loaded. Which one it
-///    is is WI-20261103-G5FK3's to say. A clause that binds the member TO the spec's own
+///    two types, and read as the sort's own `let j: s.Key = k` over `k: Key` loaded. It is the
+///    clause's `Int64`, read as the written `S.Key` is ([`bounded_param_member`],
+///    WI-20261103-G5FK3). A clause that binds the member TO the spec's own
 ///    parameter (`FiniteCollection requires Iterable[C = C, Element = Element, …]`) names one
 ///    type, and leaves the reading as it is. A clause is about the type-var as
 ///    [`requires_entry_lends_member`] reads it; the spec's chain and `op`'s own clauses are asked.
@@ -2713,6 +2714,33 @@ fn project_off_receiver(
             return Ok(Some(v));
         }
     }
+    // WI-20261103-G5FK3 — off a value typed by a type parameter a `requires` bounds, the rigid
+    // projection off the parameter, read as a written `P.Key` is: in a body off the receiver's
+    // type, the body's rigid for one of its parameters ([`bounded_param_member`]); off an
+    // operation's declared signature, and a callee's at a call, off the type the operation
+    // declares for the receiver ([`declared_param_member`]). A field path whose field is typed by
+    // one (`b.v` over `b: Box[T = P]`) too: its type is the parameter, whichever sort declares the
+    // field.
+    //
+    // `x.Self` is no member a bound lends: it is the receiver's whole type, read below off any
+    // value (§5.2). Asked through the bound, it was refused "no `requires` bound … declares a
+    // member 'Self'" wherever the receiver's type was a bounded parameter (MEASURED, found by
+    // WI-20261104-G36KK's review: `k[P](x: P, y: x.Self) requires Storage[C = P]`).
+    let bounded = if kb.local_name_of(member) == crate::intern::SELF_TYPE_NAME {
+        None
+    } else {
+        match cx.receivers {
+            Receivers::Own(Some(env)) => {
+                bounded_param_member(kb, env, &recv_ty, member, cx.ctx, cx.span)
+            }
+            Receivers::Own(None) => declared_param_member(kb, value, Some(&recv_ty), member, cx),
+            Receivers::Call(_) => declared_param_member(kb, value, None, member, cx),
+            Receivers::Compared(_) => None,
+        }
+    };
+    if let Some(read) = bounded {
+        return read.map(Some);
+    }
     let member_str = kb.local_name_of(member).to_owned();
     let owner = projection_owner_spec(kb, value, &member_str)
         .or_else(|| field_path_owner_spec(kb, value, &member_str, cx.arg_types, cx.ctx, cx.span));
@@ -2753,6 +2781,195 @@ fn project_off_receiver(
             ProjResult::Neutral => rekeyed_neutral(kb, value, member, cx),
         },
     )
+}
+
+/// WI-20261103-G5FK3 — `x.Key` WHERE `x`'S TYPE IS A TYPE PARAMETER A `requires` BOUNDS: the
+/// rigid `P.Key`, read as the written one is ([`resolve_rigid_projection`]).
+///
+/// `operation k[P](x: P, s: x.Key) requires Storage[C = P]` says that `P` is a `Storage` carrier,
+/// and `Storage` declares `Key`, so `x.Key` is `P.Key`. Where the bound leaves the member open it
+/// is the rigid neutral `P.Key` itself, the term a written `P.Key` is: the two spellings are one
+/// type, and both are the member the instance at `P` leaves open
+/// ([`projection_is_instance_member`]). Where the bound fixes it (`Storage[C = P, Key = Int64]`),
+/// it is the binding. [`project_type_member`] has no such reading: off a receiver with no sort it
+/// asks the `requires` of the sort declaring a FIELD the receiver path reads (`s.provider.K`,
+/// WI-430), and a value typed by a parameter reads none — it refused "cannot project 'Key' off an
+/// abstract receiver with no concrete sort" where `P.Key` loaded (MEASURED: in a signature, a
+/// `let`'s annotation and a lambda's binder, off an operation's parameter and a sort's).
+///
+/// THE RECEIVER'S TYPE IS THE BODY'S RIGID FOR ONE OF ITS TYPE PARAMETERS
+/// ([`TypingEnv::param_rigids`]) — the sort's or the operation's own — and the bounds asked are
+/// the ones the written `P.Key` asks ([`rigid_projection_chain`]): the operation's own `requires`
+/// for its parameter, the sort's chain for the sort's. ONLY A BOUND WHOSE CARRIER IS THAT
+/// PARAMETER LENDS A MEMBER, as WI-430 reads a field path's. `None` where no bound names the
+/// parameter: the projection is not this reading's, and an unbounded parameter's stays refused (the
+/// written `T.Key`'s self-carrier licence, WI-383, is the type spelling's alone). A member no bound
+/// declares is refused, naming it.
+fn bounded_param_member(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    recv_ty: &Value,
+    member: Symbol,
+    ctx: &TypeErrorContext,
+    span: Option<Span>,
+) -> Option<Result<Value, TypeError>> {
+    let Value::Term { id: recv, .. } = recv_ty else {
+        return None;
+    };
+    let rigids = env.param_rigids();
+    let at = rigids.iter().position(|(_, r)| r == recv)?;
+    let vid = rigids[at].0;
+    let short = kb.local_name_of(kb.type_param_of_canonical_var(vid)?).to_owned();
+    let decl = if at < env.enclosing_instance_param_rigids().len() {
+        ParamDecl::Sort(env.enclosing_sort()?)
+    } else {
+        ParamDecl::Operation(env.enclosing_op()?)
+    };
+    bounded_param_projection(kb, decl, &short, SubjectKey::Var(vid.raw()), member, ctx, span)
+}
+
+/// [`bounded_param_member`] off the type an operation DECLARES for a receiver path — its head a
+/// parameter of the operation, its fields read at that type ([`resolve_field_type`]). `declared` is
+/// the path's type where the discharge reads the operation's own declared signature
+/// (`Receivers::Own(None)`: the `Eq` check of a key written in the body, [`read_projection_key`],
+/// so `Set[T = x.Key]` is judged as `Set[T = P.Key]` is). At a call the receivers' types are the
+/// ARGUMENTS', and the path is read off the callee's declaration instead: the projection is the
+/// callee's `P.Key`, which the call reads at what it binds `P` to, as it reads a written one —
+/// through the callee's bound. Read off the argument's type by name, `k(mem(n: 40), 41)` over
+/// `k[P](x: P, s: x.Key) requires Storage[C = P]` was refused where `Mem` provides another spec
+/// declaring a `Key` at another type, and ran with `s: P.Key` (MEASURED).
+fn declared_param_member(
+    kb: &mut KnowledgeBase,
+    value: &Value,
+    declared: Option<&Value>,
+    member: Symbol,
+    cx: &Discharge,
+) -> Option<Result<Value, TypeError>> {
+    let segs = receiver_path_segs(kb, value)?;
+    let op = impl_parent_of_op(kb, segs[0])?;
+    // The path's type as the operation declares it: the head's declared type, each field read off
+    // it at that type. A field read off ANOTHER instance of the sort the operation is declared
+    // in — that sort with a parameter left out, a bare `t: State` — is typed by that value's own
+    // instance, whose `P` the argument says and the declaration does not: it is not this reading's
+    // (WI-430's reads it). Read here, `t.provider.Key` off a bare `t: State` was the sort's own `P`'s
+    // member, which a call read at what `s: Self` bound `P` to, taking a key of `s`'s provider for
+    // `t`'s (MEASURED, found by WI-20261104-G36KK's review).
+    let mut path_ty = crate::kb::op_info::lookup_operation_info(kb, op)
+        .and_then(|info| info.params.into_iter().find(|(p, _)| *p == segs[0]))
+        .map(|(_, ty)| ty);
+    if segs.len() > 1 {
+        let decl_sort = impl_parent_sort_of_op(kb, op);
+        for &field in &segs[1..] {
+            let Some(ty) = path_ty.take() else {
+                break;
+            };
+            if decl_sort.is_some_and(|sort| leaves_a_parameter_of(kb, &ty, sort)) {
+                return None;
+            }
+            path_ty = resolve_field_type(kb, &ty, field, cx.ctx, cx.span).ok().map(|read| read.0);
+        }
+    }
+    let ty = match declared {
+        Some(ty) => ty.clone(),
+        None => path_ty?,
+    };
+    declared_bounded_param_member(kb, op, &ty, member, cx.ctx, cx.span)
+}
+
+/// Is `ty` the sort `sort` with one of its parameters left out — bare (`State`, any instance), or
+/// written at some of them only? Its own parameters (`Self`, `State[P = P]`), or every one at a
+/// type, leave none out.
+fn leaves_a_parameter_of(kb: &mut KnowledgeBase, ty: &Value, sort: Symbol) -> bool {
+    let Some((base, bindings)) = sort_application_parts(kb, ty) else {
+        return false;
+    };
+    if kb.canonical_sort_sym(base) != kb.canonical_sort_sym(sort) {
+        return false;
+    }
+    kb.type_param_syms_of(sort).iter().any(|param| {
+        let short = short_name_of(kb.local_name_of(*param));
+        !bindings
+            .iter()
+            .any(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)
+    })
+}
+
+/// [`bounded_param_member`] for a declared type: off a receiver whose type is a type parameter of
+/// `op` — its bracket's, or the sort's it is declared in — as `op`'s signature records it: a
+/// bracket's parameter as its canonical variable, a sort's by its name (`p: P` in `H` is `H.P`).
+fn declared_bounded_param_member(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    recv_ty: &Value,
+    member: Symbol,
+    ctx: &TypeErrorContext,
+    span: Option<Span>,
+) -> Option<Result<Value, TypeError>> {
+    let (short, key) = match recv_ty.head(kb) {
+        ViewHead::Var(Var::Global(vid)) => (
+            kb.local_name_of(kb.type_param_of_canonical_var(vid)?).to_owned(),
+            SubjectKey::Var(vid.raw()),
+        ),
+        _ => {
+            let param = view_ref_symbol(kb, recv_ty).filter(|s| is_sort_param_symbol(kb, *s))?;
+            (kb.local_name_of(param).to_owned(), sym_subject_key(kb, param))
+        }
+    };
+    let decl = if op_bracket_declares(kb, op, key) {
+        ParamDecl::Operation(op)
+    } else {
+        ParamDecl::Sort(impl_parent_sort_of_op(kb, op)?)
+    };
+    bounded_param_projection(kb, decl, &short, key, member, ctx, span)
+}
+
+/// The declaration a type parameter is declared by: an operation's bracket, or a sort's `sort P =
+/// ?` — the two whose `requires` a written `P.Key` reads ([`rigid_projection_chain`]).
+#[derive(Clone, Copy)]
+enum ParamDecl {
+    Operation(Symbol),
+    Sort(Symbol),
+}
+
+/// `P.member`, `P` the type parameter of `decl` named `short` whose spellings share `key`, read
+/// as the written one is — `None` where `decl` declares no such parameter or no bound of it names
+/// `P`. The core of [`bounded_param_member`] and [`declared_bounded_param_member`].
+fn bounded_param_projection(
+    kb: &mut KnowledgeBase,
+    decl: ParamDecl,
+    short: &str,
+    key: SubjectKey,
+    member: Symbol,
+    ctx: &TypeErrorContext,
+    span: Option<Span>,
+) -> Option<Result<Value, TypeError>> {
+    // The parameter as a written `P.Key` names it: the operation's own bracket symbol, the sort's
+    // declared one — so the projection built here IS the written one's term. The sort's of that
+    // name must be the one the receiver is typed by: a field path's type may be another sort's
+    // parameter of that name (`s.provider` over `s: State` in `H`, each declaring a `P`).
+    let (decl, param) = match decl {
+        ParamDecl::Operation(op) => (op, kb.operation_type_param_sym(op, short)?),
+        ParamDecl::Sort(sort) => {
+            let param = kb.type_param_sym_of(sort, short)?;
+            if !subject_keys_equal(kb, sym_subject_key(kb, param), key) {
+                return None;
+            }
+            (sort, param)
+        }
+    };
+    let key = sym_subject_key(kb, param);
+    let (chain, _) = rigid_projection_chain(kb, decl, key);
+    if !chain.iter().any(|e| spec_mentions_key(kb, &e.spec, key)) {
+        return None;
+    }
+    let subject = kb.alloc(Term::Ref(param));
+    // The member as a written `P.Key` holds it: by its short name.
+    let member = kb.intern(&kb.local_name_of(member).to_owned());
+    let read = resolve_rigid_projection(kb, decl, &Value::term(subject), member, ctx, span);
+    Some(read.map(|read| match read {
+        ProjResult::Grounded(v) => v,
+        ProjResult::Neutral => Value::term(kb.make_rigid_projection(decl, subject, member)),
+    }))
 }
 
 /// The neutral projection `value.member` with its receiver's HEAD re-keyed — to the argument's
@@ -4297,6 +4514,12 @@ pub(super) fn member_through_lending_requirement(
 /// The member `name` of the instance `goal` states, read as the provisions answering the rest
 /// say it where the goal leaves it unwritten. Only the member is said: a slot the provisions name
 /// apart beside it does not leave it unread. `None` where it is not one type.
+///
+/// A placeholder is no type either (WI-20261104-G36KK): `box(v: "a")` leaves `Box`'s `F` as `?_`,
+/// a type compatible with anything, and read as the member, `let y: Bool = kr(box(v: "a"), "s")`
+/// loaded and failed at run time (MEASURED). What a call's own types fix that names a parameter —
+/// the caller's `Q`, a projection off it — is read off the carrier's own provision first
+/// ([`own_provision_member_at`]).
 fn goal_member(kb: &mut KnowledgeBase, mut goal: SortGoal, name: &str) -> Option<Value> {
     if let Some(open) = goal
         .left_open
@@ -4310,7 +4533,7 @@ fn goal_member(kb: &mut KnowledgeBase, mut goal: SortGoal, name: &str) -> Option
         .bindings
         .iter()
         .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == name)?;
-    (!view_contains_type_param(kb, v)).then(|| v.clone())
+    (!view_contains_type_param(kb, v) && !type_mentions_type_var(kb, v)).then(|| v.clone())
 }
 
 /// The bindings of the instance an instance member is taken off: `[C = ?p]` of `Storage[C =
@@ -4332,20 +4555,23 @@ pub(super) fn instance_member_bindings(
 }
 
 /// The concrete sort `subst` fixes an instance's carrier at — the binding of the spec's carrier
-/// parameter — or `None` while it is a variable or a type parameter.
+/// parameter — with the type it fixes it at, or `None` while it is a variable or a type parameter.
+/// Bare or applied: `Storage[C = ?p].Val` with `?p := Wrap[T = Int64]` is at `Wrap`, whose
+/// provision answers the instance at its `T = Int64` (WI-20261104-G36KK).
 pub(super) fn instance_member_carrier(
     kb: &KnowledgeBase,
     subst: &Substitution,
     spec: Symbol,
     bindings: &[(Symbol, Value)],
-) -> Option<Symbol> {
+) -> Option<(Symbol, Value)> {
     let carrier_param = clause_carrier_param(kb, spec)?;
     let short = short_name_of(kb.local_name_of(carrier_param));
     let (_, at) = bindings
         .iter()
         .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)?;
     let walked = walk_value_to_resolved(kb, subst, at.clone());
-    genuine_concrete_sort(kb, extract_sort_ref_sym(kb, &walked)?)
+    let carrier = genuine_concrete_sort(kb, sort_functor_of_view(kb, &walked)?)?;
+    Some((carrier, walked))
 }
 
 /// An instance member read where `subst` fixes its instance's carrier at a concrete sort, as a
@@ -4360,7 +4586,14 @@ pub(super) fn instance_member_at(
     bindings: &[(Symbol, Value)],
     member: Symbol,
 ) -> Option<Value> {
-    instance_member_carrier(kb, subst, spec, bindings)?;
+    let (carrier, recv) = instance_member_carrier(kb, subst, spec, bindings)?;
+    // The carrier's own provision first, at the argument's type arguments, as a call of the
+    // operation the value was made from reads it ([`own_provision_member_at`], WI-20261104-G36KK).
+    let name = kb.local_name_of(member).to_owned();
+    let recv = walk_type_deep_value(kb, subst, &recv);
+    if let Some(read) = own_provision_member_at(kb, carrier, &recv, spec, &name) {
+        return Some(read);
+    }
     let mut written: SmallVec<[(Symbol, Value); 2]> = SmallVec::new();
     for (k, v) in bindings {
         let walked = walk_type_deep_value(kb, subst, v);
@@ -4376,7 +4609,6 @@ pub(super) fn instance_member_at(
         carrier: None,
         left_open,
     };
-    let name = kb.local_name_of(member).to_owned();
     goal_member(kb, goal, &name)
 }
 

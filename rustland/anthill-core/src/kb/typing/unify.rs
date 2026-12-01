@@ -2177,8 +2177,11 @@ fn ground_rigid_projection_if_concrete(
     let walked = walk_term_to_resolved(kb, subst, tp_var);
     // A genuine concrete sort only: never a sort-type-param (abstract carrier → forward),
     // and not an operation / other kind. WI-956 gave that test its one owner, shared with
-    // `constructor_of` which asks it in the same two lines.
-    let s = genuine_concrete_sort(kb, extract_sort_ref_sym(kb, &walked)?)?;
+    // `constructor_of` which asks it in the same two lines. Bare or APPLIED: the call binds
+    // `P` to `Wrap[T = Int64]` where the argument's type writes `Wrap`'s parameter, and the
+    // carrier is `Wrap` (WI-20261104-G36KK; a bare sort alone was read, and `P.Val` off that
+    // argument was left the neutral the caller was then refused on).
+    let s = genuine_concrete_sort(kb, sort_functor_of_view(kb, &walked)?)?;
     // SOUND grounding (WI-383 /code-review): read `member` ONLY through a spec that
     // LICENSES this projection — an op `requires Spec[C = subject]` clause that declares
     // `member` and mentions the subject — AND that the carrier `s` actually PROVIDES; then
@@ -2203,18 +2206,24 @@ fn ground_rigid_projection_if_concrete(
         {
             continue;
         }
-        let Some(bindings) = provider_spec_view_bindings(kb, s, e.required_sort) else {
+        // WI-20261104-G36KK — the carrier's own provision that answers the argument's type, its
+        // binding as that type reads it: one naming the provider's own parameter (`Wrap provides
+        // Storage[C = Wrap, Val = T]`) is the argument's type argument for it, as the spec's own
+        // call on that argument reads it — `Int64` at `Wrap[T = Int64]`, the caller's `Q` at
+        // `Wrap[T = Q]`, and at a bare `Wrap` the unknown the argument's type opened for `T`.
+        // Read off the carrier's merged own view, a provision at one application was read at
+        // every one, and the binding as written named the provider's declaration-wide parameter.
+        // Where a witness answers there too, or no own provision does, the requirement below is
+        // read through the provisions that answer the instance.
+        let recv = walk_type_deep_value(kb, subst, &walked);
+        let Some(b) = own_provision_member_at(kb, s, &recv, e.required_sort, &member_str) else {
             continue;
         };
-        // A term walk answers a term: the binding's, on whichever carrier the provision
-        // holds it — one written through a type alias is an occurrence. A provision's binding
-        // is a written type, which has a term form.
-        let Some((_, b)) = bindings.iter().find(|(n, _)| kb.local_name_of(*n) == member_str)
-        else {
-            continue;
-        };
-        let bound = crate::kb::node_occurrence::value_to_term(kb, b)
-            .expect("a provision's binding is a type, which has a term");
+        // A term walk answers a term: the binding's, on whichever carrier it rides — one written
+        // through a type alias is an occurrence.
+        let bound = crate::kb::node_occurrence::value_to_term(kb, &b).expect(
+            "a provision's binding at a receiver's type arguments is a type, which has a term",
+        );
         // WI-391: the provider binding is the canonical `Ref(S)` shape, so the grounded
         // member walks directly (the late nullary-`Fn` normalization is retired).
         return Some(walk_type_deep(kb, subst, bound));
@@ -2329,54 +2338,105 @@ pub(super) struct UnreadProjection {
     member: Symbol,
     /// The concrete sort the call bound the parameter to.
     carrier: Symbol,
+    /// The type it bound it at: the sort, or the sort applied (`Wrap[T = Int64]`), whose type
+    /// arguments say which provisions answer.
+    carrier_ty: Value,
 }
 
 impl UnreadProjection {
-    /// The first such projection in `ty`.
-    pub(super) fn find(kb: &KnowledgeBase, subst: &Substitution, ty: &Value) -> Option<Self> {
-        let found: std::cell::RefCell<Option<Self>> = std::cell::RefCell::new(None);
+    /// The first such projection in `ty`: a projection left in it that the call does not read
+    /// ([`ground_rigid_projection_if_concrete`]). One it reads is the reading itself — a recursive
+    /// call's own projection, which its argument writes back: in `g2`, `g2(n + 1, wrap(v: y), y)`
+    /// binds `g2`'s `P` to `Wrap[T = P.Val]`, and `P.Val` there reads as `P.Val` (WI-20261104-G36KK;
+    /// taken for unread, the recursion was refused "`P.Val` does not read at this call").
+    pub(super) fn find(kb: &mut KnowledgeBase, subst: &Substitution, ty: &Value) -> Option<Self> {
+        let left: std::cell::RefCell<Vec<(Symbol, Value, Symbol)>> =
+            std::cell::RefCell::new(Vec::new());
         type_any_part(kb, ty, &|te| {
-            let TypeExtractor::RigidTypeProjection {
+            if let TypeExtractor::RigidTypeProjection {
                 sort,
                 subject,
                 member,
             } = te
-            else {
-                return None;
-            };
-            if let Some(bindings) = instance_member_bindings(kb, *sort, subject) {
-                let carrier = instance_member_carrier(kb, subst, *sort, &bindings)?;
-                *found.borrow_mut() = Some(UnreadProjection {
-                    decl: *sort,
-                    subject: subject.clone(),
-                    member: *member,
-                    carrier,
-                });
-                return Some(true);
+            {
+                left.borrow_mut().push((*sort, subject.clone(), *member));
             }
-            let subj = view_ref_symbol(kb, subject)?;
-            let walked = if kb.has_kind(*sort, crate::intern::SymbolKind::Operation) {
-                let name = kb.local_name_of(subj).to_owned();
-                match crate::kb::op_info::declared_type_param_var(kb, *sort, &name)? {
-                    Var::Global(v) => {
-                        walk_value_to_resolved(kb, subst, subst.resolve_as_value(v)?.clone())
-                    }
-                    _ => return Some(false),
-                }
-            } else {
-                let var_t = kb.canonical_type_param_var(subj)?;
-                walk_term_to_resolved(kb, subst, var_t)
-            };
-            let carrier = genuine_concrete_sort(kb, extract_sort_ref_sym(kb, &walked)?)?;
-            *found.borrow_mut() = Some(UnreadProjection {
-                decl: *sort,
-                subject: subject.clone(),
-                member: *member,
-                carrier,
-            });
-            Some(true)
+            None
         });
-        found.into_inner()
+        for (sort, subject, member) in left.into_inner() {
+            if let Ok(subject_t) = crate::kb::node_occurrence::value_to_term(kb, &subject) {
+                let proj = kb.make_rigid_projection(sort, subject_t, member);
+                if ground_rigid_projection_if_concrete(kb, subst, proj).is_some() {
+                    continue;
+                }
+            }
+            if let Some(unread) = Self::at_carrier(kb, subst, sort, &subject, member) {
+                return Some(unread);
+            }
+        }
+        None
+    }
+
+    /// The projection `sort`'s `subject.member` as the call left it unread, where the call has bound
+    /// what it projects off to a concrete sort — bare or applied, as the grounding reads it.
+    fn at_carrier(
+        kb: &KnowledgeBase,
+        subst: &Substitution,
+        sort: Symbol,
+        subject: &Value,
+        member: Symbol,
+    ) -> Option<Self> {
+        if let Some(bindings) = instance_member_bindings(kb, sort, subject) {
+            let (carrier, carrier_ty) = instance_member_carrier(kb, subst, sort, &bindings)?;
+            return Some(UnreadProjection {
+                decl: sort,
+                subject: subject.clone(),
+                member,
+                carrier,
+                carrier_ty,
+            });
+        }
+        let subj = view_ref_symbol(kb, subject)?;
+        let walked = if kb.has_kind(sort, crate::intern::SymbolKind::Operation) {
+            let name = kb.local_name_of(subj).to_owned();
+            match crate::kb::op_info::declared_type_param_var(kb, sort, &name)? {
+                Var::Global(v) => {
+                    walk_value_to_resolved(kb, subst, subst.resolve_as_value(v)?.clone())
+                }
+                _ => return None,
+            }
+        } else {
+            let var_t = kb.canonical_type_param_var(subj)?;
+            walk_term_to_resolved(kb, subst, var_t)
+        };
+        let carrier = genuine_concrete_sort(kb, sort_functor_of_view(kb, &walked)?)?;
+        Some(UnreadProjection {
+            decl: sort,
+            subject: subject.clone(),
+            member,
+            carrier,
+            carrier_ty: walked,
+        })
+    }
+
+    /// The carrier as the refusal names it: the sort by its qualified name, an application of it
+    /// as the type it is (`Wrap[T = Int64]`) — its type arguments say which provisions answer.
+    fn carrier_shown(&self, kb: &KnowledgeBase) -> String {
+        if extract_sort_ref_sym(kb, &self.carrier_ty).is_some() {
+            kb.qualified_name_of(self.carrier).to_owned()
+        } else {
+            type_display_name_value(kb, &self.carrier_ty)
+        }
+    }
+
+    /// WI-20261104-G36KK — does any provision of `spec` answer the carrier at all, its own or a
+    /// witness's? Where none does the member names nothing at this call, and the refusal says so:
+    /// "write it in the requirement" sent the reader to a requirement nothing can answer.
+    fn carrier_provides(&self, kb: &mut KnowledgeBase, spec: Symbol) -> bool {
+        let spec_canon = kb.canonical_sort_sym(spec);
+        provides_rows_of_provider(kb, self.carrier)
+            .any(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
+            || !witnesses_covering(kb, &self.carrier_ty, self.carrier, spec).is_empty()
     }
 
     /// Why the call cannot read it, where a requirement lends it: that requirement leaves the
@@ -2392,11 +2452,18 @@ impl UnreadProjection {
         // instance, or those that do name no one type, the read fails the same way.
         if instance_member_bindings(kb, self.decl, &self.subject).is_some() {
             let instance = type_display_name_value(kb, &self.subject);
+            let carrier = self.carrier_shown(kb);
+            if !self.carrier_provides(kb, self.decl) {
+                return Some(format!(
+                    "`{instance}.{member}` does not read at this call, where its carrier is \
+                     `{carrier}`: nothing provides `{}` there",
+                    kb.qualified_name_of(self.decl),
+                ));
+            }
             return Some(format!(
-                "`{instance}.{member}` does not read at this call, where its carrier is `{}`: no \
-                 one provision answering `{instance}` names one type for `{member}` — write it \
-                 in the requirement that lends it",
-                kb.qualified_name_of(self.carrier),
+                "`{instance}.{member}` does not read at this call, where its carrier is \
+                 `{carrier}`: no one provision answering `{instance}` names one type for \
+                 `{member}` — write it in the requirement that lends it",
             ));
         }
         let chain: Vec<RequiresEntry> =
@@ -2411,8 +2478,15 @@ impl UnreadProjection {
             "`{}.{member}` does not read at this call, where `{}` is `{}`",
             type_display_name_value(kb, &self.subject),
             type_display_name_value(kb, &self.subject),
-            kb.qualified_name_of(self.carrier),
+            self.carrier_shown(kb),
         );
+        let spec = entry.required_sort;
+        if !self.carrier_provides(kb, spec) {
+            return Some(format!(
+                "{shown}: nothing provides `{}` there, so `{member}` names no type",
+                kb.qualified_name_of(spec),
+            ));
+        }
         let lender = render_requires_entry(kb, entry);
         Some(match spec_binding_value(kb, &entry.spec, &member) {
             None => format!(
@@ -2454,8 +2528,29 @@ fn ground_sort_param_projection(
     let subj_name = short_name_of(kb.local_name_of(subj_sym)).to_owned();
     let sigma = params_bound_by(kb, subst, &own);
     let (_, bound) = sigma.iter().find(|(n, _)| *n == subj_name)?;
-    genuine_concrete_sort(kb, extract_sort_ref_sym(kb, bound)?)?;
+    // Bare or applied, as an operation's parameter is ([`ground_rigid_projection_if_concrete`],
+    // WI-20261104-G36KK): the requirement's goal at `C = Wrap[T = Int64]` is answered by
+    // `Wrap`'s provision at its `T = Int64`.
+    let carrier = genuine_concrete_sort(kb, sort_functor_of_view(kb, bound)?)?;
     let chain = requires_chain(kb, decl);
+    // The carrier's own provision first, read at the argument's type arguments as an operation's
+    // parameter reads it ([`own_provision_member_at`]): what the argument writes for its own
+    // parameter — the caller's `Q`, a projection off it, a variable a later argument fixes — is
+    // the member, where the requirement's goal below reads only a type with no parameter in it
+    // (`h[Q](w: Wrap[T = Q]) -> Q = Sp.g(w)` was refused "expected ?Q, got P.Val").
+    let name = kb.local_name_of(member).to_owned();
+    let lender = subject_key_of(kb, subject)
+        .and_then(|key| lending_requirement(kb, &chain, key, &name))
+        .map(|entry| entry.required_sort);
+    if let Some(spec) = lender {
+        let recv = walk_type_deep_value(kb, subst, bound);
+        if let Some(read) = own_provision_member_at(kb, carrier, &recv, spec, &name) {
+            let read = crate::kb::node_occurrence::value_to_term(kb, &read).expect(
+                "a provision's binding at a receiver's type arguments is a type, which has a term",
+            );
+            return Some(walk_type_deep(kb, subst, read));
+        }
+    }
     let read = member_through_lending_requirement(kb, &chain, subject, member, &sigma)?;
     let read = crate::kb::node_occurrence::value_to_term(kb, &read)
         .expect("a requirement's binding is a type, which has a term");
