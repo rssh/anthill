@@ -540,6 +540,8 @@ mod wi_cmqj4_declared_type_shape_test;
 mod wi_sry02_declared_closed_type_test;
 #[path = "include/wi_scpw9_set_map_spec_values_test.rs"]
 mod wi_scpw9_set_map_spec_values_test;
+#[path = "include/wi_zy2bq_map_equality_test.rs"]
+mod wi_zy2bq_map_equality_test;
 #[path = "include/wi_qcj0b_set_providers_test.rs"]
 mod wi_qcj0b_set_providers_test;
 #[path = "include/wi_5azsk_as_instance_test.rs"]

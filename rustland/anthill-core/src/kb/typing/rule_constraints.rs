@@ -234,7 +234,7 @@ enum LatePosition {
 #[derive(Clone)]
 pub(super) struct CallResult {
     op: Symbol,
-    ty: Value,
+    pub(super) ty: Value,
     params: Vec<(Symbol, ArgType)>,
 }
 
@@ -282,12 +282,16 @@ pub(super) enum Misfit {
     /// Proposal 062 — a construction makes an instance of a sort at which one of the
     /// sort's goals over its parameters fails; the refusal, as the typer raises it.
     SortGoal { error: TypeError },
+    /// What the position needs and what it holds, said in words: a call's bracket that
+    /// names no parameter, leaves one open, or at which a requirement has no provider
+    /// (WI-20261129-ZY2BQ).
+    Said { expected: String, actual: String },
 }
 
 impl Misfit {
     /// The two types, each read to the end through `subst`, a sort's parameter in them by its
     /// name.
-    fn types(kb: &mut KnowledgeBase, subst: &Substitution, expected: &Value, actual: &Value) -> Self {
+    pub(super) fn types(kb: &mut KnowledgeBase, subst: &Substitution, expected: &Value, actual: &Value) -> Self {
         Self::types_quoting(kb, subst, expected, actual, None)
     }
 
@@ -395,6 +399,13 @@ impl ClauseDisagreement {
                 site: TypeError::here(),
             },
             Misfit::SortGoal { error } => error.clone(),
+            Misfit::Said { expected, actual } => TypeError::Other {
+                span,
+                context: self.context.clone(),
+                expected: expected.clone(),
+                actual: actual.clone(),
+                site: TypeError::here(),
+            },
         }
     }
 }

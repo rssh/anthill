@@ -668,10 +668,15 @@ fn places_under_an_option_a_tuple_and_a_map_are_paired() {
     let lot_sym = sym(kb, "test.io.Lot");
     let m = kb.entity_field_names(lot_sym).expect("Lot's field")[0];
     let put = sym(kb, "anthill.prelude.Map.put");
-    let empty = sym(kb, "anthill.prelude.Map.empty");
+    // The `empty` a map's chain starts from carries the map's type, `empty[K = String, V =
+    // Sp]()` (WI-20261129-ZY2BQ): read off the decoder's empty `Lot`, the spelling it writes.
+    let empty_lot = decode(kb, r#"{"Lot": []}"#, &lot_ty);
+    let empty = Value::term(
+        TermView::named_field(&empty_lot, kb, "m").and_then(|v| v.as_term_id()).expect("the empty lot's map"),
+    );
     let chain = Value::Entity {
         functor: put,
-        pos: Rc::from(vec![Value::SymbolRef(empty), Value::Str("a".to_owned()), car(kb, 1)]),
+        pos: Rc::from(vec![empty, Value::Str("a".to_owned()), car(kb, 1)]),
         named: Rc::from(Vec::new()),
     };
     let lot = held(kb, &entity(lot_sym, vec![(m, chain)]), &lot_ty);

@@ -693,18 +693,24 @@ fn typed_op_body_eq_over_set_float_rejected() {
 }
 
 #[test]
-fn typed_op_body_eq_over_map_rejected_nested_set_loads() {
-    // WI-650 reconciliation: `Map`'s relational eq apparatus was dropped (Map equality
-    // deferred to the WI-625 host bridge), so a typed `eq(mapA, mapB)` in an op body is
-    // now REJECTED by `check_eq_override_backing` — Map's own `eq` override is unbacked
-    // (the same guard `map_eq_error_test` locks in). The NESTED `Set[Set[Int64]]` case,
-    // whose element requirement recurses (`Eq[Set[Int64]]` → `Eq[Int64]`), still
-    // discharges and loads — Set keeps its subset-backed `eq`.
+fn typed_op_body_eq_over_map_and_nested_set_loads() {
+    // A typed `eq(mapA, mapB)` in an op body LOADS and DECIDES: `Map`'s equality is written in
+    // its provision (WI-20261129-ZY2BQ — the sizes, then each entry of one map looked up in
+    // the other). It was refused at load from WI-650 until then, `Map.eq` body-less and
+    // unimplemented (`check_eq_override_backing`). FAILS WHEN BACKED OUT (the provision): the Map
+    // source is refused at load — MEASURED, this row asserted that refusal and passed at the
+    // commit before ZY2BQ. The NESTED
+    // `Set[Set[Int64]]` case, whose element requirement recurses (`Eq[Set[Int64]]` →
+    // `Eq[Int64]`), loads either way.
     const MAP_SRC: &str = r#"
         namespace test.wi625.typedeqmap
           import anthill.prelude.{Map, Int64, Bool}
           import anthill.prelude.PartialEq.{eq}
           operation mapsEqual(a: Map[K = Int64, V = Int64], b: Map[K = Int64, V = Int64]) -> Bool = eq(a, b)
+          operation sameEntries() -> Bool =
+            mapsEqual(Map.put(Map.put(Map.empty(), 1, 10), 2, 20), Map.put(Map.put(Map.empty(), 2, 20), 1, 10))
+          operation otherValue() -> Bool =
+            mapsEqual(Map.put(Map.empty(), 1, 10), Map.put(Map.empty(), 1, 11))
         end
     "#;
     const NEST_SRC: &str = r#"
@@ -714,10 +720,12 @@ fn typed_op_body_eq_over_map_rejected_nested_set_loads() {
           operation nestEqual(a: Set[T = Set[T = Int64]], b: Set[T = Set[T = Int64]]) -> Bool = eq(a, b)
         end
     "#;
-    assert!(
-        common::try_load_kb_with(MAP_SRC).is_err(),
-        "typed eq over Map is now rejected — relational eq dropped (WI-650), Map.eq unbacked",
-    );
+    let mut interp = common::interp_for(MAP_SRC);
+    let call = |interp: &mut anthill_core::eval::Interpreter, op: &str| {
+        interp.call(&format!("test.wi625.typedeqmap.{op}"), &[]).map(|h| h.value)
+    };
+    assert!(matches!(call(&mut interp, "sameEntries"), Ok(anthill_core::eval::Value::Bool(true))));
+    assert!(matches!(call(&mut interp, "otherValue"), Ok(anthill_core::eval::Value::Bool(false))));
     assert!(
         common::try_load_kb_with(NEST_SRC).is_ok(),
         "typed eq over nested Set[Set[Int64]] must load"

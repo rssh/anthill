@@ -3014,6 +3014,16 @@ pub enum LoadError {
         detail: String,
         span: Option<Span>,
     },
+    /// WI-20261129-ZY2BQ: a call in a FACT with no argument and no bracket, of an operation
+    /// that runs on its own and requires an instance (`Map.empty()`). On a stored term it is
+    /// the NAME it is written with, which nothing runs, and it says no instance; `written` is
+    /// the spelling that does (`anthill.prelude.Map.empty[K = …, V = …]()`).
+    FactCallNamesNoInstance {
+        op: String,
+        name: String,
+        written: String,
+        span: Option<Span>,
+    },
     /// WI-839: a CALL-SITE type-argument bracket (`f[T = X](…)`, proposal 042's
     /// `type_args` channel) written where no lowering honours it. Parsed since
     /// WI-271, it is threaded onward from exactly two places — an OPERATION BODY's
@@ -3225,6 +3235,55 @@ pub enum CallTypeArgsPosition {
     NoChannel,
 }
 
+/// WI-20261129-ZY2BQ — `bracket` as a stored call carries it: each entry under the name of
+/// the parameter it binds, in `op`'s declaration order (`typing::bracket_param_names`), a
+/// positional one taking the next parameter no entry named. What binds no parameter follows,
+/// as written.
+pub(crate) fn canonical_bracket(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    bracket: Vec<(Option<Symbol>, Value)>,
+) -> Vec<(Option<Symbol>, Value)> {
+    let declared = super::typing::bracket_param_names(kb, op);
+    let named_written: Vec<String> =
+        bracket.iter().filter_map(|(n, _)| n.map(|n| kb.local_name_of(n).to_string())).collect();
+    let mut slots: Vec<Option<Value>> = vec![None; declared.len()];
+    let mut rest: Vec<(Option<Symbol>, Value)> = Vec::new();
+    let mut positional: Vec<Value> = Vec::new();
+    for (name, value) in bracket {
+        match name {
+            Some(n) => match declared.iter().position(|d| d.as_str() == kb.local_name_of(n)) {
+                Some(i) if slots[i].is_none() => slots[i] = Some(value),
+                _ => rest.push((Some(n), value)),
+            },
+            None => positional.push(value),
+        }
+    }
+    let mut free = (0..declared.len()).filter(|i| !named_written.contains(&declared[*i])).collect::<Vec<_>>().into_iter();
+    for value in positional {
+        match free.next() {
+            Some(i) => slots[i] = Some(value),
+            None => rest.push((None, value)),
+        }
+    }
+    let mut out: Vec<(Option<Symbol>, Value)> = Vec::with_capacity(declared.len() + rest.len());
+    for (i, slot) in slots.into_iter().enumerate() {
+        if let Some(value) = slot {
+            out.push((Some(kb.intern(&declared[i])), value));
+        }
+    }
+    out.extend(rest);
+    out
+}
+
+/// The one wording of [`LoadError::FactCallNamesNoInstance`], shared by its two renderings.
+fn fact_call_names_no_instance_detail(op: &str, name: &str, written: &str) -> String {
+    format!(
+        "`{op}()` in a fact is stored as the name `{name}`, which nothing runs, and it says no \
+         instance of what `{op}` requires; write the types it is made at: `{written}`"
+    )
+}
+
 /// The one wording of [`LoadError::QueryGoalRefused`], shared by its two renderings.
 fn query_goal_refused_detail(goal: &str, expected: &str, actual: &str) -> String {
     format!("the query's goal of `{goal}` needs {expected}, and {actual}")
@@ -3261,9 +3320,10 @@ fn call_type_args_unsupported_detail(callee: &str, position: CallTypeArgsPositio
             "call-site type arguments `{callee}[…](…)` are not supported here — the \
              binding is parsed and would then be silently dropped. The bracket is read \
              on a call in an OPERATION BODY, on a rule-body goal of a relation that \
-             declares type parameters, and, as a bare introducer, on a rule head; any \
-             other rule-body call, a `fact` head, a `constraint` and a `requires` / \
-             `ensures` contract expression have no channel for it. Where a rule body \
+             declares type parameters, on an operation's call in a `fact` (the instance \
+             the stored call is made at), and, as a bare introducer, on a rule head; any \
+             other rule-body call, the rest of a `fact` head, a `constraint` and a \
+             `requires` / `ensures` contract expression have no channel for it. Where a rule body \
              needs a chosen provider, declare it on the relation the goal calls (`rule \
              r[A](…) :- Spec[T = A], …`) and write the bracket on that goal, or call an \
              operation whose body carries the bracket"
@@ -3629,7 +3689,8 @@ impl LoadError {
             | LoadError::HostMappingOnBodiedOperation { span, .. }
             | LoadError::HostMappingDuplicate { span, .. }
             | LoadError::SimpDefinedProviderOperation { span, .. }
-            | LoadError::InvalidTypeArgument { span, .. } => *span,
+            | LoadError::InvalidTypeArgument { span, .. }
+            | LoadError::FactCallNamesNoInstance { span, .. } => *span,
             LoadError::Located { inner, .. } => inner.user_span(),
             _ => None,
         }
@@ -4822,6 +4883,13 @@ impl LoadError {
                 }
                 None => format!("invalid type argument: {}", detail),
             },
+            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
+                let detail = fact_call_names_no_instance_detail(op, name, written);
+                match span {
+                    Some(sp) => format!("{}: {detail}", loc.format_start(*sp)),
+                    None => detail,
+                }
+            }
             LoadError::QueryDotOnVariable {
                 receiver,
                 member,
@@ -6776,6 +6844,13 @@ impl std::fmt::Display for LoadError {
                 }
                 None => write!(f, "invalid type argument: {}", detail),
             },
+            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
+                let detail = fact_call_names_no_instance_detail(op, name, written);
+                match span {
+                    Some(sp) => write!(f, "{detail} at {}..{}", sp.start, sp.end),
+                    None => write!(f, "{detail}"),
+                }
+            }
             LoadError::QueryDotOnVariable {
                 receiver,
                 member,
@@ -31500,6 +31575,10 @@ struct Loader<'a> {
     // CLEARED inside a reflect `Term`-typed field, whose content is a quoted
     // pattern, not a value (see `convert_arg_value`).
     in_value_position: bool,
+    // WI-20261129-ZY2BQ: converting a FACT's head (`load_fact`), where a call is stored as
+    // the term it is written in and runs only where something evaluates it: a call there
+    // keeps its bracket ([`Self::fact_call_bracket`]).
+    in_fact_head: bool,
     // WI-582: per-head accumulator of (head variable, declared-type bound) pairs
     // collected while converting a typed rule head; drained by `load_rule` after
     // each head, mapped to DeBruijn indices, and installed on the RuleEntry as
@@ -32028,6 +32107,7 @@ impl<'a> Loader<'a> {
             binding_slot: None,
             term_depth: 0,
             in_value_position: false,
+            in_fact_head: false,
             rule_head_type_bounds: Vec::new(),
             rule_param_vars: HashMap::new(),
             rule_tvar_bounds: HashMap::new(),
@@ -36804,6 +36884,11 @@ impl<'a> Loader<'a> {
                 let in_stored_head = self.clause_head.is_some()
                     && !self.in_body_occurrence
                     && !self.lowering_op_body_term;
+                // WI-20261129-ZY2BQ — a call in a fact keeps its bracket, the instance it is
+                // made at (`Map.empty[K = String, V = Int64]()`).
+                if let Some(bracket) = self.fact_call_bracket(parse_id, new_functor, is_type_app, new_pos.is_empty() && new_named.is_empty()) {
+                    new_named.push(bracket);
+                }
                 if let Some(name) = (in_quote
                     && in_stored_head
                     && (self.in_quoted_term || self.const_fold != ConstFold::Off)
@@ -39855,6 +39940,86 @@ impl<'a> Loader<'a> {
                 span: Some(span),
             });
         }
+    }
+
+    /// WI-20261129-ZY2BQ — the bracket a call written in a FACT keeps, as the `type_arg` slot
+    /// a stored call carries it in ([`Self::type_args_term_handle`]), read where the call is
+    /// evaluated (`KnowledgeBase::reduce_op_value`). A fact is stored as the term it is
+    /// written in, with nothing of the typer's on it, so the bracket is the call's only
+    /// account of the instance it is made at: `Map.empty[K = String, V = Int64]()` is a map
+    /// keyed through `String`'s `Hash`.
+    ///
+    /// And a call written there with NO argument and no bracket, of an operation that runs on
+    /// its own (a body, or the host's: `typing::op_has_an_implementation`) and requires an
+    /// instance (`Map.empty()`, `requires Hash[T = K]`), is refused: on a stored term a call
+    /// with no argument is its NAME (the nullary canon), which nothing ever runs, and no
+    /// instance is said for it. The refusal names the bracket. A spec's body-less operation
+    /// (`Set.empty`, which its providers implement) is not refused here: what its chain in a
+    /// fact means is the codec's question (WI-20261130-DYA44). `None` for every other node,
+    /// and where the call writes no bracket.
+    fn fact_call_bracket(
+        &mut self,
+        parse_id: ParseTermId,
+        functor: Symbol,
+        is_type_app: bool,
+        nullary: bool,
+    ) -> Option<(Symbol, TermId)> {
+        if !self.in_fact_head
+            || is_type_app
+            // A quoted term, or a reflect `Term`-typed field's content, is a pattern written as
+            // data, not a call the fact stores to run.
+            || self.in_quoted_term
+            || !self.in_value_position
+            || self.in_body_occurrence
+            || self.lowering_op_body_term
+            || self.clause_head.is_some_and(|h| h.node == parse_id)
+            || self.kb.op_record(functor).is_none()
+        {
+            return None;
+        }
+        let bracket = self.build_call_type_args(parse_id);
+        if bracket.is_empty() {
+            // A call written with a companion receiver's bracket (`Map[K = …].empty()`) says
+            // its instance there, and that bracket's own refusal in a fact head is the one
+            // diagnostic (`check_unconsumed_recv_types`, WI-20260829-W6JH0).
+            if nullary
+                && self.read_parse_recv_type(parse_id).is_none()
+                && super::typing::op_has_an_implementation(self.kb, functor)
+                && !super::typing::op_dict_entries(self.kb, functor).is_empty()
+            {
+                let op = self.kb.qualified_name_of(functor).to_string();
+                let params = super::typing::bracket_param_names(self.kb, functor);
+                let written = if params.is_empty() {
+                    format!("{op}[…]()")
+                } else {
+                    format!("{op}[{}]()", params.iter().map(|p| format!("{p} = …")).collect::<Vec<_>>().join(", "))
+                };
+                self.errors.push(LoadError::FactCallNamesNoInstance {
+                    name: self.kb.local_name_of(functor).to_string(),
+                    op,
+                    written,
+                    span: Some(self.parsed.terms.span(parse_id)),
+                });
+            }
+            return None;
+        }
+        // ONE SPELLING PER INSTANCE: every entry NAMED, in the callee's declaration order
+        // (`[String, Int64]` is stored as `[K = String, V = Int64]`), so a map a fact writes
+        // and the one `decode_value` reads at the same type are one term. An entry that names
+        // nothing, or one positional entry too many, is kept as written, after them, for
+        // the typer to refuse.
+        let bracket = canonical_bracket(self.kb, functor, bracket);
+        if bracket.iter().any(|(_, v)| !matches!(v, Value::Term { .. })) {
+            self.errors.push(LoadError::InvalidTypeArgument {
+                detail: format!(
+                    "the bracket of `{}` in a fact binds a type a stored term cannot hold",
+                    self.kb.qualified_name_of(functor),
+                ),
+                span: Some(self.parsed.terms.span(parse_id)),
+            });
+            return None;
+        }
+        node_occurrence::stored_bracket_slot(self.kb, &bracket)
     }
 
     /// WI-342: build the vestigial term-side `type_args` handle — a cons-list of
@@ -49445,7 +49610,12 @@ impl<'a> Loader<'a> {
         // argument a data slot, where a const is its value.
         let prev_fold = std::mem::replace(&mut self.const_fold, ConstFold::Goal);
         let reported = self.errors.len();
+        // A `fact lhs <=> rhs` is an equation: its sides are rewrite patterns, spliced where
+        // it fires, not a value the fact stores (`equation_rhs_occurrence`).
+        let stored = parse_equation_rhs(&self.parsed.symbols, &self.parsed.terms, f.term).is_none();
+        let prev_fact_head = std::mem::replace(&mut self.in_fact_head, stored);
         let term = self.convert_subject_term(f.term);
+        self.in_fact_head = prev_fact_head;
         self.const_fold = prev_fold;
         self.clause_head = prev_clause_head;
         // `fact lhs <=> rhs` is an equation (below), and takes the tag as its `rule` spelling.

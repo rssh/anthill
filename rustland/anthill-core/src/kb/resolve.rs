@@ -14611,8 +14611,107 @@ impl KnowledgeBase {
             .flatten()
             .map(WovenDispatch::Stamped);
         let woven = woven.or(classified.as_ref()).or(stamped.as_ref());
+        // WI-20261129-ZY2BQ — A CALL THAT WRITES ITS BRACKET, AND CARRIES NOTHING OF THE
+        // TYPER'S, takes its callee's requirements from it: `put(empty[K = String, V =
+        // Int64], "a", 1)`, a map a fact holds or `decode_value` reads. `empty` has no
+        // argument to pin `K` from, and a host operation's channel is what its call hands
+        // it (`call_op_bridged`), so without this it ran with no `Hash` and faulted.
+        let bracketed = if woven.is_none() {
+            match self.bracket_requirement_slots(&occ, functor, op, &params, &param_args, subst, faults) {
+                Ok(slots) => slots.map(WovenDispatch::Slots),
+                Err(()) => return OpReduction::Value(v),
+            }
+        } else {
+            None
+        };
+        let woven = woven.or(bracketed.as_ref());
         self.bridge_op_to_eval(op, &params, &param_args, subst, woven, faults)
             .map_or(OpReduction::Value(v), OpReduction::Value)
+    }
+
+    /// The dictionaries `occ`'s own bracket gives `op`'s chain ([`Self::reduce_op_value`]),
+    /// one per slot in chain order (`op_dict_entries`). `Ok(None)` where the call writes no
+    /// bracket or the callee requires nothing; `Err` where the bracket does not resolve the
+    /// chain, every slot of it, which is a fault of the call, said in `faults`: the call is left
+    /// un-run. The bracket names the parameters of `written`, the operation the call is written
+    /// on; one the dispatch sent to another member (`op`) is a fault too, since nothing reads
+    /// one operation's bracket as another's.
+    #[allow(clippy::too_many_arguments)]
+    fn bracket_requirement_slots(
+        &mut self,
+        occ: &Rc<NodeOccurrence>,
+        written: Symbol,
+        op: Symbol,
+        params: &[Symbol],
+        param_args: &HashMap<Symbol, Value>,
+        subst: &Substitution,
+        faults: &mut ReduceFaults,
+    ) -> Result<Option<Vec<Option<crate::eval::value::Dictionary>>>, ()> {
+        let Some(Expr::Apply { type_args, .. }) = occ.as_expr() else {
+            return Ok(None);
+        };
+        if type_args.is_empty() {
+            return Ok(None);
+        }
+        let type_args = type_args.clone();
+        if op != written {
+            faults.fault(format!(
+                "`{}` could not be evaluated by the resolver: its bracket names `{}`'s type \
+                 parameters, and the call runs `{}`",
+                self.qualified_name_of(written),
+                self.qualified_name_of(written),
+                self.qualified_name_of(op)
+            ));
+            return Err(());
+        }
+        let args: Vec<Value> = params
+            .iter()
+            .filter_map(|p| param_args.get(p))
+            .map(|a| self.reify_value(a, subst))
+            .collect();
+        use super::typing::{BridgeRequirements, BridgeSlot};
+        let trees = match super::typing::resolve_bridge_requirements_bracketed(self, op, &args, &type_args) {
+            BridgeRequirements::NoneNeeded => return Ok(None),
+            BridgeRequirements::Resolved(_, trees) => trees,
+            BridgeRequirements::Unresolvable { detail } => {
+                faults.fault(format!(
+                    "`{}` could not be evaluated by the resolver: {detail}",
+                    self.qualified_name_of(op)
+                ));
+                return Err(());
+            }
+            BridgeRequirements::Ambiguous { requirement, candidates } => {
+                faults.fault(format!(
+                    "`{}` could not be evaluated by the resolver: its bracket leaves `{requirement}` \
+                     to {}, and names none of them",
+                    self.qualified_name_of(op),
+                    candidates.join(", ")
+                ));
+                return Err(());
+            }
+        };
+        let names = super::typing::op_dict_entries(self, op).names(self);
+        let mut slots: Vec<Option<crate::eval::value::Dictionary>> = Vec::with_capacity(names.len());
+        for name in names.iter() {
+            let dict = match trees.iter().find(|(n, _)| n == name).map(|(_, slot)| slot) {
+                Some(BridgeSlot::Resolved(tree)) => super::typing::dictionary_of_tree(self, tree),
+                Some(BridgeSlot::Supplied(dict)) => Some(dict.clone()),
+                Some(BridgeSlot::Absent { .. }) | None => None,
+            };
+            // Every slot is the bracket's to fill: what it leaves unfilled is named here, not
+            // left to a derivation from arguments `empty` has none of.
+            let Some(dict) = dict else {
+                faults.fault(format!(
+                    "`{}` could not be evaluated by the resolver: its bracket resolves no \
+                     dictionary for its requirement `{}`",
+                    self.qualified_name_of(op),
+                    self.local_name_of(*name)
+                ));
+                return Err(());
+            };
+            slots.push(Some(dict));
+        }
+        Ok(Some(slots))
     }
 
     /// The dictionary the TYPER built for `occ`, a call it classified `ConcreteApplyWithin`, and
