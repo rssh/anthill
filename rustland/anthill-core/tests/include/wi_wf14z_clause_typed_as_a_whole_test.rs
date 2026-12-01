@@ -183,8 +183,11 @@
 //!
 //! PASS EITHER WAY, BY DESIGN: `a_constructor_types_its_variable_in_either_goal_order` and
 //! `a_dot_on_a_typed_variable_answers_as_its_written_call` (both since WI-20260925-0RRQP),
-//! `a_column_nothing_in_its_clause_names_is_read_at_the_type_asked`, and the stated limits at
-//! the end of two rows.
+//! `a_column_nothing_in_its_clause_names_is_read_at_the_type_asked`, and the stated limit at the
+//! end of `a_goal_on_a_relation_of_its_cycle_reads_nothing`. (The second stated limit, at the end
+//! of `a_projection_in_a_result_is_read_off_the_argument`, is gone since WI-20261127-DAPCN S2:
+//! `hd` answers 7, which fails with a construction read through its sort's provision backed out —
+//! `wi_dapcn_s2_citation_fixes_types_test`'s back-out H, measured.)
 
 const CNT: &str = r#"
   import anthill.prelude.{Int64, Bool, String, List, Option, Result, Error, EmptyStream}
@@ -430,9 +433,11 @@ fn two_clauses_that_tie_their_columns_differently_are_generalized() {
 /// Self) -> s.T` at `?l: List[T = Int64]` is an `Int64`. Read as a type of its own the result
 /// made `?r` an `s.T`, and an `eq` beside it was refused (`wi818_executable_backing_test`).
 ///
-/// STATED LIMIT, PASSES EITHER WAY: a construction passed where the spec's carrier is
-/// declared (`head(cons(7, nil))`) is read at the spec's own parameter, which a `List` does
-/// not unify with — so `hd`'s `?r` stays untyped and its dot is data.
+/// A construction passed where the spec's carrier is declared (`head(cons(-7, nil))`) is read as
+/// the spec its sort provides, through `List`'s provision of `Stream`, as an operation's argument
+/// is (060.1 §8.20, WI-20261127-DAPCN S2, `constrain_constructed`): `hd`'s `?r` is an `Int64`, and
+/// its dot the call, `7`. A STATED LIMIT until then: read at the spec's own parameter, which a
+/// `List` does not unify with, `?r` stayed untyped and the dot was data, `-7.abs`.
 #[test]
 fn a_projection_in_a_result_is_read_off_the_argument() {
     let ns = "wiwf14z.proj";
@@ -446,8 +451,11 @@ fn a_projection_in_a_result_is_read_off_the_argument() {
         crate::common::one_definite_int(&mut kb, &format!("{ns}.q")),
         Some(7)
     );
-    let shown = crate::common::shown_rows(&mut kb, &format!("{ns}.hd"));
-    assert_eq!(shown, [("-7.abs".to_string(), true)], "the dot stays data");
+    assert_eq!(
+        crate::common::one_definite_int(&mut kb, &format!("{ns}.hd")),
+        Some(7),
+        "the construction read through its sort's provision: the dot is the call"
+    );
 }
 
 /// A TYPED HEAD ADMITS A VALUE WHOSE PART ITS BOUND FIXES AND THE VALUE DOES NOT CARRY. Found

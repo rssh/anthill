@@ -167,6 +167,30 @@ struct RouteSyms {
     unrouted: Symbol,
 }
 
+/// Whose query [`route_query_goals`] types — what decides whether a goal that leaves a type of
+/// its relation open is refused there (060.1 §9 item 2, WI-20261127-DAPCN S2).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum QueryReading {
+    /// One the program WROTE and the load reads: a query read from source or from the command
+    /// line. Held to §9 as a rule body's goals are — "a query is a rule body with no head"
+    /// (§8.15).
+    Written,
+    /// One read again from a value, which §9 does not refuse here:
+    ///
+    /// * a relation an operation body cites, its goals lowered from the citation's value and
+    ///   drained at run time (`execute`): its citation was held to §9 where it was typed, at
+    ///   load, and its arguments are values now — `tag3(e)` arrives as `tag3([], ?x)`;
+    /// * a constraint's guard, evaluated against the facts (`KnowledgeBase::check_guards`): the
+    ///   constraint was held to §9 where its `⊥ :- …` clause was typed, at load, and the guard's
+    ///   lowered form has lost what fixed its goals there — a `forall` body read under `not`, a
+    ///   receiver bracket, a variable's written type; read as written, `forall ?x: tagV(?x) -:
+    ///   isInt(?x)` was refused at `0..0` for what `isInt` fixes;
+    /// * a query a program builds at run time (`KB.execute`, a host's `refute` or guard). Not
+    ///   held to §9: S2 refuses at load only, and a run-time refusal is §8.24's, still open — its
+    ///   types are read off its values, as every query's were before §9.
+    Drained,
+}
+
 /// Proposal 073 §6.2 — a query is typed where it is read, as a rule body is: each goal of the
 /// conjunction `query` whose callee's clauses read a dictionary rides in its citation marker,
 /// as a rule body's goal does, carrying the dictionary the goal's own types build at load — its
@@ -177,6 +201,7 @@ struct RouteSyms {
 pub(crate) fn route_query_goals(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
+    reading: QueryReading,
 ) -> Result<Vec<Rc<NodeOccurrence>>, Vec<TypeError>> {
     let Some(mut routing) = Routing::new(kb) else {
         return Ok(query.to_vec());
@@ -185,10 +210,16 @@ pub(crate) fn route_query_goals(
     for goal in query {
         nested_goals(kb, goal, &mut sites);
     }
-    stamp_query_variable_types(kb, query, &sites);
+    // 060.1 §9 item 2 — a written query's goal that leaves a type of its relation open, or whose
+    // lambda does not fit its column, is refused as a rule body's is ([`QueryReading`]).
+    let written = reading == QueryReading::Written;
+    let unfixed = stamp_query_variable_types(kb, query, &sites, written);
     // A bracket nothing reads — on a goal of a relation that declares nothing for it, or on a
     // relation that is no goal — is refused, as in a rule body (060.1 §2), never dropped.
     let mut refused = Vec::new();
+    for d in &unfixed {
+        refused.push((d.to_type_error(kb), d.span.map(|s| s.source)));
+    }
     refuse_unread_brackets(kb, query, &sites, &mut refused);
     refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
     stamp_typed_variable_types(kb, query, &sites, &mut refused);
@@ -470,7 +501,8 @@ fn stamp_query_variable_types(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
-) {
+    written: bool,
+) -> Vec<ClauseDisagreement> {
     let mut types: HashMap<VarId, Option<Value>> = HashMap::new();
     for site in sites {
         let Some(Expr::Apply {
@@ -512,7 +544,7 @@ fn stamp_query_variable_types(
             }
         }
     }
-    let walked = query_goal_var_types(kb, query);
+    let (walked, unfixed) = query_goal_var_types(kb, query, written);
     for site in sites {
         for_each_var_leaf(site, &mut |var, leaf| {
             if let Var::Global(vid) = var {
@@ -526,6 +558,7 @@ fn stamp_query_variable_types(
             }
         });
     }
+    unfixed
 }
 
 /// The type of each variable of the query's goals `query` that the goals fix, read as a clause's
@@ -558,13 +591,14 @@ fn refuse_misfitting_typed_variables(
     for goal in query {
         conjuncts(kb, goal, &mut top_level);
     }
-    let whole = query_goal_var_types(kb, query);
+    // The goals' types alone: a goal left open is refused where the query is stamped.
+    let whole = query_goal_var_types(kb, query, false).0;
     for (check, var, bound, written_in) in typed {
         let own;
         let columns = if top_level.iter().any(|g| Rc::ptr_eq(g, &check)) {
             &whole
         } else {
-            own = query_goal_var_types(kb, std::slice::from_ref(&written_in));
+            own = query_goal_var_types(kb, std::slice::from_ref(&written_in), false).0;
             &own
         };
         let Some(column) = columns.get(&var.raw()) else {
@@ -735,13 +769,17 @@ pub(super) fn conjuncts(kb: &KnowledgeBase, goal: &Rc<NodeOccurrence>, out: &mut
     }
 }
 
-fn query_goal_var_types(kb: &mut KnowledgeBase, query: &[Rc<NodeOccurrence>]) -> HashMap<u32, Value> {
+fn query_goal_var_types(
+    kb: &mut KnowledgeBase,
+    query: &[Rc<NodeOccurrence>],
+    refuse: bool,
+) -> (HashMap<u32, Value>, Vec<ClauseDisagreement>) {
     let mut st = ClauseConstraints::new();
     for goal in query {
         collect_occurrence_type_constraints(kb, goal, None, BodyPos::Goal(GoalCommit::Top), true, &mut st);
     }
     if st.subst.is_contradiction() {
-        return HashMap::new();
+        return (HashMap::new(), Vec::new());
     }
     // What the walk leaves for after it — a call's result column (`Driver.flat(0, ?s)`), a
     // `<=>`'s call — read as a clause's body reads it, so a variable a call's result binds is at
@@ -751,10 +789,29 @@ fn query_goal_var_types(kb: &mut KnowledgeBase, query: &[Rc<NodeOccurrence>]) ->
     // call that owes an instance or takes dictionaries is refused at its misfit where the
     // query's calls are typed ([`typed_spec_op_calls`]); any other misfit a query's late
     // position finds was reported by nothing before this either, as no late position was read.
+    // The one channel this map has is what §9 item 2 refuses a written query for (`refuse`,
+    // [`QueryReading`]): a goal that leaves a type of its relation open
+    // ([`refuse_unfixed_relation_goals`]), and a lambda that does not fit its column, as a rule
+    // body's goal is refused for one ([`settle_copied_positions`]). Not read where nothing is
+    // refused for it — a drained query, the typed variables' check.
     let domain = kb.global_scope().owner();
-    settle_late_positions(kb, ClauseSite::Query { domain, goals: query }, &mut st, &mut Vec::new());
+    let mut found = Vec::new();
+    settle_late_positions(
+        kb,
+        ClauseSite::Query {
+            domain,
+            goals: query,
+            refuse,
+        },
+        &mut st,
+        &mut found,
+    );
+    found.retain(|d| {
+        matches!(d.misfit, Misfit::Unfixed { .. }) || matches!(d.context, TypeErrorContext::RuleColumn { .. })
+    });
     let subst = std::mem::take(&mut st.subst);
-    st.var_types
+    let types = st
+        .var_types
         .into_iter()
         .filter_map(|(var, mut ty)| {
             loop {
@@ -766,7 +823,8 @@ fn query_goal_var_types(kb: &mut KnowledgeBase, query: &[Rc<NodeOccurrence>]) ->
             }
             type_is_fixed(kb, &ty).then_some((var, ty))
         })
-        .collect()
+        .collect();
+    (types, found)
 }
 
 /// The concrete type every clause of `relation` gives its column `slot`, as the load typed it:

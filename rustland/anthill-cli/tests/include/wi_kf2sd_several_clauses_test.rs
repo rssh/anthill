@@ -54,6 +54,15 @@
 //!     lf1 AS IT WAS, whatever the emitter: it holds the model, not the reading.
 //! `the_verdicts_of_what_is_read_are_as_they_were` fails when EITHER is backed out: a
 //! failure is in its count (a refusal, now a COUNTEREXAMPLE), and lf1's fourteen are.
+//!
+//! The count above was measured before WI-20261127-DAPCN (proposal 060.1 §9), which
+//! refuses at LOAD a goal leaving a type in a rule's column open. Two rows' programs over
+//! `Option` hold such goals, and each row now reads them as a second program, refused at
+//! load: `a_constructor_in_the_head_selects_one_clause_with_a_body` and
+//! `a_clause_is_selected_by_the_frame_being_read_and_no_other`. The second of the two
+//! reads no selection any more: its two leaks are read over sorts with no parameter by
+//! `a_clause_is_selected_by_the_frame_being_read_through_a_column`. That change backed
+//! out (`ANTHILL_DAPCN_S2_BACKOUT=A`) fails both rows: their second programs load.
 
 use std::path::PathBuf;
 
@@ -152,6 +161,33 @@ fn refused_as_recursive(out: &Output, rule: &str, relation: &str, predicate: &st
          read: a recursive predicate is not unfolded"
     );
     assert!(said.contains(&recursive), "expected `{recursive}`, got:\n{said}");
+}
+
+/// WI-20261127-DAPCN (proposal 060.1 §9) — the program `src` is REFUSED AT LOAD, so no
+/// proof of it is read and no document written: each `(clause, goal, said)` is one of its
+/// errors, at the goal `goal` of the one line of `src` that holds `clause`, saying `said`;
+/// and there is no other.
+fn refused_at_load(out: &Output, src: &str, refusals: &[(&str, &str, &str)]) {
+    let said = errors(out);
+    assert_eq!(said.len(), refusals.len(), "stderr:\n{}", out.stderr);
+    for (clause, goal, text) in refusals {
+        let lines: Vec<(usize, &str)> = src
+            .lines()
+            .enumerate()
+            .filter(|(_, l)| l.contains(clause))
+            .collect();
+        let [(index, line)] = lines[..] else {
+            panic!("one line holds `{clause}` in:\n{src}");
+        };
+        let col = line.find(goal).unwrap_or_else(|| panic!("`{line}` holds `{goal}`")) + 1;
+        let located = format!(".anthill:{}:{col}: {text}", index + 1);
+        assert!(
+            said.iter().any(|e| e.contains(&located)),
+            "expected `{located}`; stderr:\n{}",
+            out.stderr
+        );
+    }
+    assert!(!out.stdout.contains("--- "), "no document is written:\n{}", out.stdout);
 }
 
 /// THE TICKET'S TWO CASES, as filed. Each proved; KF2SD refused each; WI-20261013-1KF32
@@ -288,21 +324,12 @@ fn a_ground_argument_selects_one_fact_and_a_variable_does_not() {
     assert_eq!(errors(&out), Vec::<&str>::new(), "stderr:\n{}", out.stderr);
 }
 
-/// A CONSTRUCTOR IN THE HEAD SELECTS AMONG CLAUSES WITH A BODY, as a ground argument
-/// does among facts — by the call's own argument, and by what its variable is bound to.
-/// The first bodied clause was read whatever the call, so `with_none` was "expects a
-/// concrete `…some` construction": a loud mismatch where the second clause answers. A
-/// variable nothing binds rules neither out — and KF2SD refused `with_var` for it.
-/// WI-20261013-1KF32 reads it in a world for each clause, and it is refused STILL, in the
-/// `some(?x)` clause's world: a free variable against a construction in a head is not
-/// bound to it (a construction would carry the clause's own variables into the caller's
-/// frame, WI-20261012-BR7P3), and that is WI-687's own refusal, naming the world.
-#[test]
-fn a_constructor_in_the_head_selects_one_clause_with_a_body() {
-    let out = dry_run(
-        "ctor",
-        r#"
+/// `gain` over `Option` and three claims its clauses answer, and `gain_of` over `OF`, an
+/// option sort with no parameter, with the claim `with_var_of`. The row closes the
+/// `namespace`, after `with_var` in the second of its two programs.
+const CTOR: &str = r#"
 namespace test.kf2sd.ctor
+  import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.Option.{some, none}
 
@@ -318,11 +345,44 @@ namespace test.kf2sd.ctor
   rule bound_some: gte(?r, 3.0) :- ?o = some(2.0), gain(?o, ?r)
   proof bound_some by z3 end
 
-  rule with_var: gte(?r, 0.0) :- gain(?o, ?r)
-  proof with_var by z3 end
-end
-"#,
-    );
+  sort OF
+    entity nf
+    entity sf(v: Float)
+  end
+  import test.kf2sd.ctor.OF.{nf, sf}
+
+  rule gain_of(sf(?x), ?r) :- ?r = ?x + 1.0
+  rule gain_of(nf, ?r) :- ?r = 0.0
+
+  rule with_var_of: gte(?r, 0.0) :- gain_of(?o, ?r)
+  proof with_var_of by z3 end
+"#;
+
+/// A CONSTRUCTOR IN THE HEAD SELECTS AMONG CLAUSES WITH A BODY, as a ground argument
+/// does among facts — by the call's own argument, and by what its variable is bound to.
+/// The first bodied clause was read whatever the call, so `with_none` was "expects a
+/// concrete `…some` construction": a loud mismatch where the second clause answers.
+///
+/// A variable nothing binds rules neither clause out — and KF2SD refused the call for
+/// it. WI-20261013-1KF32 reads it in a world for each clause, and it is refused STILL, in
+/// the world of the clause whose head is a construction: a free variable against a
+/// construction in a head is not bound to it (a construction would carry the clause's
+/// own variables into the caller's frame, WI-20261012-BR7P3), and that is WI-687's own
+/// refusal, naming the world. That is `with_var_of`, over `OF`.
+///
+/// Over `Option` the same claim, `with_var: gte(?r, 0.0) :- gain(?o, ?r)`, is refused at
+/// LOAD since WI-20261127-DAPCN (proposal 060.1 §9), before any world is read: `gain`'s
+/// column is `Option[T = ?column]`, and nothing in `with_var` fixes its `T`. A program
+/// that holds it loads nothing, so it is the second program here. (`with_var` was the
+/// row's WI-687 refusal until then; `with_var_of` is that refusal over a type with no
+/// variable in it, which no citation leaves open.)
+///
+/// Backed out (measured): 060.1 §9's refusal at a rule goal backed out
+/// (`ANTHILL_DAPCN_S2_BACKOUT=A`), the second program loads, and its claims are read —
+/// this row fails.
+#[test]
+fn a_constructor_in_the_head_selects_one_clause_with_a_body() {
+    let out = dry_run("ctor", &format!("{CTOR}end\n"));
     assert_eq!(
         assertions(&out, "test.kf2sd.ctor.with_some"),
         ["(assert (not (>= (+ 0.0 1.0) 1.0)))"]
@@ -335,18 +395,36 @@ end
         assertions(&out, "test.kf2sd.ctor.bound_some"),
         ["(assert (not (>= (+ 2.0 1.0) 3.0)))"]
     );
-    let said = refusal(&out, "test.kf2sd.ctor.with_var");
+    let said = refusal(&out, "test.kf2sd.ctor.with_var_of");
     assert!(
         said.contains(
-            "WI-687: 'test.kf2sd.ctor.gain' expects a concrete `anthill.prelude.Option.some` \
+            "WI-687: 'test.kf2sd.ctor.gain_of' expects a concrete `test.kf2sd.ctor.OF.sf` \
              construction at a constructor-shaped head arg"
         ) && said.contains(
-            "(in the world where `test.kf2sd.ctor.gain/2` (0 fact(s), 2 with a body) is \
+            "(in the world where `test.kf2sd.ctor.gain_of/2` (0 fact(s), 2 with a body) is \
              answered by its clause 1 of 2)"
         ),
         "{said}"
     );
     assert_eq!(errors(&out).len(), 1, "stderr:\n{}", out.stderr);
+
+    let src = format!(
+        "{CTOR}
+  rule with_var: gte(?r, 0.0) :- gain(?o, ?r)
+  proof with_var by z3 end
+end
+"
+    );
+    refused_at_load(
+        &dry_run("ctor_var", &src),
+        &src,
+        &[(
+            "rule with_var:",
+            "gain(?o, ?r)",
+            "the type of `gain`'s column `_1` is left open at this goal: it is \
+             `Option[T = ?column]`, and nothing fixes its `T`",
+        )],
+    );
 }
 
 /// A CLAUSE OF ANOTHER ARITY WAS NO CANDIDATE: `span/2` beside `span/3` was two
@@ -721,12 +799,26 @@ end
     );
 }
 
+/// `pick` over `Option[T = Option[T = Float]]`, `wrap`, which reads it, and `chosen`, whose
+/// call writes what selects. The row closes the `namespace`, after the two leaks in the
+/// second of its two programs.
 const FRAMES: &str = r#"
 namespace test.kf2sd.frames
   import anthill.prelude.{Float}
   import anthill.prelude.PartialOrd.{gte, lte}
   import anthill.prelude.Option.{some, none}
 
+  rule pick(some(none), ?r) :- ?r = -100.0
+  rule pick(some(some(?x)), ?r: Float) :- ?r = ?x
+  rule wrap(?o, ?r) :- ?z = some(1.0), pick(?o, ?r)
+
+  rule chosen: gte(?r, 0.0) :- wrap(some(some(3.0)), ?r)
+  proof chosen by z3 end
+"#;
+
+/// The two leaks of [`a_clause_is_selected_by_the_frame_being_read_and_no_other`], over
+/// `Option`.
+const FRAMES_LEAKS: &str = r#"
   rule gain(none, ?r) :- ?r = 0.0
   rule gain(some(?x), ?r) :- ?r = ?x + 1.0
   rule bound(?d) :- gain(?o, ?d)
@@ -734,16 +826,8 @@ namespace test.kf2sd.frames
   rule claim0: gte(?v, 1.0) :- ?s = some(2.0), bound(?v)
   proof claim0 by z3 end
 
-  rule pick(some(none), ?r) :- ?r = -100.0
-  rule pick(some(some(?x)), ?r: Float) :- ?r = ?x
-  rule wrap(?o, ?r) :- ?z = some(1.0), pick(?o, ?r)
-
   rule claim_a: gte(?r, 0.0) :- wrap(some(?y), ?r)
   proof claim_a by z3 end
-
-  rule chosen: gte(?r, 0.0) :- wrap(some(some(3.0)), ?r)
-  proof chosen by z3 end
-end
 "#;
 
 /// A CLAUSE IS SELECTED BY WHAT THE FRAME BEING READ KNOWS, AND BY NO OTHER FRAME'S.
@@ -761,49 +845,64 @@ end
 ///
 /// Both were refused by KF2SD: two clauses can answer. WI-20261013-1KF32 reads each in a
 /// world for each clause, and both are refused STILL, in the world of the clause whose
-/// head is `none`: the call's argument there is a variable the frame being read has bound
-/// to nothing (`?o`, free in `bound`) or a construction over the caller's (`some(?y)`),
-/// neither known to be `none`, which WI-687 refuses — and no world reads the leaked
-/// binding. `chosen` was the control that selection through an inlined rule still works
-/// where the call WRITES what selects.
+/// head is the nullary one: the call's argument there is a variable the frame being read
+/// has bound to nothing, or a construction over the caller's, neither known to be that
+/// constructor, which WI-687 refuses — and no world reads the leaked binding. That is
+/// read over `OF` and `OOF`, sorts with no parameter, by
+/// `a_clause_is_selected_by_the_frame_being_read_through_a_column`.
 ///
-/// `claim_a` AND `chosen` ARE REFUSED BEFORE ANY WORLD IS READ since WI-20261013-WF14Z
-/// (user decision 2026-10-22: an inferred bound is as written): `pick(?o, ?r)` types `wrap`'s
-/// column `?o` at `pick`'s, an `Option[T = Option[T = t]]`, a bound no SMT sort lowers — as
-/// the written `wrap(?o: Option[T = Option[T = ?t]], ?r)` was refused before. `claim0`'s
-/// `?o` is no column of `bound`, and is read as before.
+/// OVER `Option` BOTH LEAKS ARE REFUSED AT LOAD since WI-20261127-DAPCN (proposal 060.1
+/// §9), before any world is read: `?o` in `bound` and `?y` in `claim_a` are variables
+/// nothing in their clause gives a type, so `gain`'s column is left `Option[T = ?column]`
+/// and `wrap`'s `Option[T = Option[T = ?column]]`. A program that holds them loads
+/// nothing, so it is the second program here.
+///
+/// `chosen` IS REFUSED BEFORE ANY WORLD IS READ since WI-20261013-WF14Z (user decision
+/// 2026-10-22: an inferred bound is as written): `pick(?o, ?r)` types `wrap`'s column `?o`
+/// at `pick`'s, an `Option[T = Option[T = t]]`, a bound no SMT sort lowers — as the
+/// written `wrap(?o: Option[T = Option[T = ?t]], ?r)` was refused before.
+///
+/// This row reads no selection any more: the leaks are the next row's. Backed out
+/// (measured): 060.1 §9's refusal at a rule goal backed out (`ANTHILL_DAPCN_S2_BACKOUT=A`),
+/// the second program loads and its claims are read — this row fails.
 #[test]
 fn a_clause_is_selected_by_the_frame_being_read_and_no_other() {
-    let out = dry_run("frames", FRAMES);
-    for rule in ["claim_a", "chosen"] {
-        let said = refusal(&out, &format!("test.kf2sd.frames.{rule}"));
-        assert!(
-            said.contains("has no SMT sort: a bound is lowered when it is"),
-            "{said}"
-        );
-    }
-    for (rule, callee, inlined) in [("claim0", "gain", "bound")] {
-        let said = refusal(&out, &format!("test.kf2sd.frames.{rule}"));
-        assert!(
-            said.contains(&format!(
-                "WI-687: nullary head constructor `anthill.prelude.Option.none` inlining \
-                 'test.kf2sd.frames.{callee}' does not match the call argument"
-            )) && said.contains(&format!(
-                "(in the world where `test.kf2sd.frames.{callee}/2`, in the body of \
-                 `test.kf2sd.frames.{inlined}` (read inlined) (0 fact(s), 2 with a body) is \
-                 answered by its clause 1 of 2)"
-            )),
-            "{said}"
-        );
-    }
-    assert_eq!(errors(&out).len(), 3, "stderr:\n{}", out.stderr);
+    let out = dry_run("frames", &format!("{FRAMES}end\n"));
+    let said = refusal(&out, "test.kf2sd.frames.chosen");
+    assert!(
+        said.contains("has no SMT sort: a bound is lowered when it is"),
+        "{said}"
+    );
+    assert_eq!(errors(&out).len(), 1, "stderr:\n{}", out.stderr);
+
+    let src = format!("{FRAMES}{FRAMES_LEAKS}end\n");
+    refused_at_load(
+        &dry_run("frames_leaks", &src),
+        &src,
+        &[
+            (
+                "rule bound(",
+                "gain(?o, ?d)",
+                "the type of `gain`'s column `_1` is left open at this goal: it is \
+                 `Option[T = ?column]`, and nothing fixes its `T`",
+            ),
+            (
+                "rule claim_a:",
+                "wrap(some(?y), ?r)",
+                "the type of `wrap`'s column `_1` is left open at this goal: it is \
+                 `Option[T = Option[T = ?column]]`, and nothing fixes its `Option.T`",
+            ),
+        ],
+    );
 }
 
-/// `claim_a` and `chosen` over an option sort with no parameter, so `wrap`'s column is a
-/// `OOF`, a type with no variable in it, and gets no bound: the frames are read as the
-/// `Option` fixture's were before WI-20261013-WF14Z. `claim_a` is refused in the world of
-/// `pick`'s clause whose head is the nullary `nf`, and `chosen` selects by what its call
-/// writes.
+/// The two leaks of `a_clause_is_selected_by_the_frame_being_read_and_no_other`, and
+/// `chosen`, over option sorts with no parameter: `gain`'s column is an `OF` and `wrap`'s
+/// an `OOF`, types with no variable in them, so no citation leaves one open (060.1 §9)
+/// and neither gets a bound (WI-20261013-WF14Z). The frames are read as the `Option`
+/// fixture's were before those two: `claim0` and `claim_a` are refused in the world of
+/// the clause whose head is the nullary `nf`, and `chosen` selects by what its call
+/// writes. (`claim0` came here from the `Option` fixture with WI-20261127-DAPCN.)
 const FRAMES_NOMINAL: &str = r#"
 namespace test.kf2sd.framesn
   import anthill.prelude.{Float}
@@ -820,6 +919,13 @@ namespace test.kf2sd.framesn
   import test.kf2sd.framesn.OF.{nf, sf}
   import test.kf2sd.framesn.OOF.{nof, sof}
 
+  rule gain(nf, ?r) :- ?r = 0.0
+  rule gain(sf(?x), ?r) :- ?r = ?x + 1.0
+  rule bound(?d) :- gain(?o, ?d)
+
+  rule claim0: gte(?v, 1.0) :- ?s = sf(2.0), bound(?v)
+  proof claim0 by z3 end
+
   rule pick(sof(nf), ?r) :- ?r = -100.0
   rule pick(sof(sf(?x)), ?r) :- ?r = ?x
   rule wrap(?o, ?r) :- ?z = sof(sf(1.0)), pick(?o, ?r)
@@ -835,23 +941,25 @@ end
 #[test]
 fn a_clause_is_selected_by_the_frame_being_read_through_a_column() {
     let out = dry_run("framesn", FRAMES_NOMINAL);
-    let said = refusal(&out, "test.kf2sd.framesn.claim_a");
-    assert!(
-        said.contains(
-            "WI-687: nullary head constructor `test.kf2sd.framesn.OF.nf` inlining \
-             'test.kf2sd.framesn.pick' does not match the call argument"
-        ) && said.contains(
-            "(in the world where `test.kf2sd.framesn.pick/2`, in the body of \
-             `test.kf2sd.framesn.wrap` (read inlined) (0 fact(s), 2 with a body) is \
-             answered by its clause 1 of 2)"
-        ),
-        "{said}"
-    );
+    for (rule, callee, inlined) in [("claim0", "gain", "bound"), ("claim_a", "pick", "wrap")] {
+        let said = refusal(&out, &format!("test.kf2sd.framesn.{rule}"));
+        assert!(
+            said.contains(&format!(
+                "WI-687: nullary head constructor `test.kf2sd.framesn.OF.nf` inlining \
+                 'test.kf2sd.framesn.{callee}' does not match the call argument"
+            )) && said.contains(&format!(
+                "(in the world where `test.kf2sd.framesn.{callee}/2`, in the body of \
+                 `test.kf2sd.framesn.{inlined}` (read inlined) (0 fact(s), 2 with a body) is \
+                 answered by its clause 1 of 2)"
+            )),
+            "{said}"
+        );
+    }
     assert_eq!(
         assertions(&out, "test.kf2sd.framesn.chosen"),
         ["(assert (not (>= 3.0 0.0)))"]
     );
-    assert_eq!(errors(&out).len(), 1, "stderr:\n{}", out.stderr);
+    assert_eq!(errors(&out).len(), 2, "stderr:\n{}", out.stderr);
 }
 
 /// A NUMBER SELECTS AS A CONSTRUCTOR DOES — written in the call, or what the call's

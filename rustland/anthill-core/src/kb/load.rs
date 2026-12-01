@@ -968,6 +968,13 @@ pub enum LoadError {
         /// Where the goal is written.
         span: Span,
     },
+    /// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — a citation of a relation leaves a type of one
+    /// of its columns open ([`crate::kb::typing::TypeError::UnfixedRelationColumn`], whose
+    /// message this is).
+    UnfixedRelationColumn {
+        message: String,
+        span: Option<Span>,
+    },
     /// Proposal 062 — an instance of a sort at which a goal the sort declares over its
     /// parameters does not hold, or cannot be decided (`Text[Int64]` under `requires
     /// is_entity_of(Trust, TrustLevel)`). Load-blocking: a type whose substitution
@@ -3619,6 +3626,7 @@ impl LoadError {
             | LoadError::KeyWithoutEq { span, .. }
             | LoadError::KeyEqNotJudged { span, .. }
             | LoadError::SortGoalUnmet { span, .. }
+            | LoadError::UnfixedRelationColumn { span, .. }
             | LoadError::WrittenEffectRowLabel { span, .. }
             | LoadError::UnselectedInstance { span, .. }
             | LoadError::ChangesSealedCode { span, .. }
@@ -4259,6 +4267,10 @@ impl LoadError {
                     None => msg,
                 }
             }
+            LoadError::UnfixedRelationColumn { message, span } => match span {
+                Some(sp) => format!("{}: {}", loc.format_start(*sp), message),
+                None => message.clone(),
+            },
             LoadError::WrittenEffectRowLabel {
                 spec,
                 param,
@@ -6103,6 +6115,10 @@ impl std::fmt::Display for LoadError {
                     None => write!(f, "{}", msg),
                 }
             }
+            LoadError::UnfixedRelationColumn { message, span } => match span {
+                Some(sp) => write!(f, "{} at {}..{}", message, sp.start, sp.end),
+                None => write!(f, "{}", message),
+            },
             LoadError::SortAppliedAsData { sort, span } => write!(
                 f,
                 "{} at {}..{}",
@@ -26986,7 +27002,7 @@ pub fn convert_query_terms(
     // A query is typed where it is read: a goal of a relation whose clauses take a dictionary
     // is passed the one its own types build here, and one it leaves open is refused, as a rule
     // body's goal is. Nothing reads a value for it when the goal runs.
-    super::typing::route_query_goals(kb, &goals).map_err(|refused| {
+    super::typing::route_query_goals(kb, &goals, super::typing::QueryReading::Written).map_err(|refused| {
         refused
             .iter()
             .map(|e| match query_goal_refusal(e) {
@@ -27002,7 +27018,30 @@ pub fn convert_query_terms(
                         .expect("a query has a goal"),
                 }
                 .located_in(parsed),
-                None => e.to_load_error(kb),
+                // 060.1 §9 item 2 — a goal that leaves a type of its relation open, or whose
+                // lambda does not fit its column, located in the query as a refused goal is: at
+                // its own span, the first goal's where it carries none.
+                None => {
+                    let in_the_query = matches!(
+                        e,
+                        super::typing::TypeError::UnfixedRelationColumn { .. }
+                            | super::typing::TypeError::TypeMismatch {
+                                context: super::typing::TypeErrorContext::RuleColumn { .. },
+                                ..
+                            }
+                    );
+                    match e.to_load_error(kb) {
+                        LoadError::UnfixedRelationColumn { message, span } => LoadError::UnfixedRelationColumn {
+                            message,
+                            span: span
+                                .filter(|s| s.end > s.start)
+                                .or_else(|| spans.first().copied()),
+                        }
+                        .located_in(parsed),
+                        other if in_the_query => other.located_in(parsed),
+                        other => other,
+                    }
+                }
             })
             .collect()
     })

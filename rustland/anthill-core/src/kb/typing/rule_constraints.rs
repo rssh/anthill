@@ -78,6 +78,17 @@ pub(super) struct ClauseConstraints {
     /// compared ([`settle_equality_sides`]).
     pub(super) uncommitted: bool,
     pub(super) uncommitted_vars: HashSet<u32>,
+    /// 060.1 §8.20 (WI-20261127-DAPCN S2) — the variables a construction stands up for a
+    /// parameter of its sort that no field it writes names: `E` of `ok(value: "s")`, `T` of
+    /// `nil` or `none`. The value is one at every instance there, as `[]` is a `List` of every
+    /// element, so a goal's column met with one is fixed by it, as `lenOf([])` fixes its call's
+    /// `T` ([`refuse_unfixed_relation_goals`]).
+    pub(super) every_instance: Vec<VarId>,
+    /// Whether the occurrence the walk reads next is an argument of an operation's call — set by
+    /// the call for its argument, taken by the argument ([`walk_occurrence_type_constraints`]) —
+    /// so a lambda written there is met with its parameter as the call's check leaves it
+    /// ([`LambdaAt::OperationParameter`]).
+    lambda_at_operation: bool,
 }
 
 impl ClauseConstraints {
@@ -99,6 +110,8 @@ impl ClauseConstraints {
             uncommitted: false,
             uncommitted_vars: HashSet::new(),
             checks_constructions: true,
+            every_instance: Vec::new(),
+            lambda_at_operation: false,
         }
     }
 
@@ -124,6 +137,8 @@ impl ClauseConstraints {
             placeholder_clashes: self.placeholder_clashes.clone(),
             uncommitted: self.uncommitted,
             uncommitted_vars: self.uncommitted_vars.clone(),
+            every_instance: self.every_instance.clone(),
+            lambda_at_operation: self.lambda_at_operation,
         }
     }
 
@@ -146,7 +161,22 @@ impl ClauseConstraints {
         self.some_typed = trial.some_typed;
         self.placeholder_clashes = trial.placeholder_clashes;
         self.uncommitted_vars = trial.uncommitted_vars;
+        self.every_instance = trial.every_instance;
     }
+}
+
+/// Where a lambda of a goal is written ([`LatePosition::LambdaArg`]), which says what of the
+/// position its type is met with ([`settle_lambda_arg`]).
+#[derive(Clone, Copy)]
+enum LambdaAt {
+    /// A relation goal's column, as relation and label: met whole, and refused where it does not
+    /// fit, as any argument of the goal is.
+    Column { relation: Symbol, column: Symbol },
+    /// An operation's parameter, whose call the dispatch walk checks whole: met in its parameters
+    /// and result alone.
+    OperationParameter,
+    /// A construction's field or a collection's element: met whole, no call checking it there.
+    Value,
 }
 
 /// A position of a clause that types a variable and is read once the walk is done: on a
@@ -164,10 +194,11 @@ enum LatePosition {
         call: Rc<NodeOccurrence>,
     },
     /// `f(a₁…aₙ, ?r)` at goal position, read as the call (§5.3): the last argument is the
-    /// call's result.
+    /// call's result. `goal` is the goal written, whose call a lambda in it has typed whole.
     ResultColumn {
         arg: Rc<NodeOccurrence>,
         result: CallResult,
+        goal: Rc<NodeOccurrence>,
     },
     /// A goal on a relation: each argument is at the callee's column.
     RuleGoal {
@@ -194,6 +225,20 @@ enum LatePosition {
     LambdaValue {
         lambda: Rc<NodeOccurrence>,
         other: Rc<NodeOccurrence>,
+    },
+    /// 060.1 §8.19 / §8.21 (WI-20261127-DAPCN S2) — a lambda written where a position declares
+    /// a type: a relation goal's column (`cc(lambda () -> "x", ?r)`), an operation's parameter
+    /// (`Error.reify(lambda () -> KB.loaded(…), ?r)`), a construction's field or a collection's
+    /// element (`box2(f: lambda () -> "x")`, `[lambda () -> 5]`) — which `at` says. Typed by its
+    /// body once the clause types what the body reads, as an operation body types one, and met
+    /// with the position ([`settle_lambda_arg`]): a lambda whose body performs nothing is at the
+    /// empty row, and its result is the position's. Read as data, it typed nothing, and the
+    /// column's row and the call's result stayed open (`() -> String @ ?Rho`, `Result[T = ?X,
+    /// …]`).
+    LambdaArg {
+        lambda: Rc<NodeOccurrence>,
+        position: Value,
+        at: LambdaAt,
     },
     /// A variable on one side of an equality whose other side constructs a value (`?s <=>
     /// car(n: 1)`): the variable is of the construction's sort where its other positions are
@@ -282,6 +327,11 @@ pub(super) enum Misfit {
     /// Proposal 062 — a construction makes an instance of a sort at which one of the
     /// sort's goals over its parameters fails; the refusal, as the typer raises it.
     SortGoal { error: TypeError },
+    /// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — a goal leaves a type of the relation it cites
+    /// open: `ty` is the column's type as the clause leaves it, a variable nothing fixes in it,
+    /// and `slot` what of it is open, as the message names it ([`refuse_unfixed_relation_goals`],
+    /// [`open_slot_named`]).
+    Unfixed { ty: Value, slot: Option<String> },
 }
 
 impl Misfit {
@@ -311,7 +361,7 @@ impl Misfit {
 
 /// `ty` with each sort's parameter in it written by its name, as a message names it: the
 /// parameter's canonical variable reads as no name at all.
-fn parameters_named(kb: &mut KnowledgeBase, ty: &Value) -> Value {
+pub(super) fn parameters_named(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     let leaf = |kb: &mut KnowledgeBase, v: &Value| -> Option<Value> {
         let var = match v {
             Value::Term { id, .. } => match kb.get_term(*id) {
@@ -337,15 +387,22 @@ impl ClauseDisagreement {
         subst: &Substitution,
         rigids: &[(VarId, VarId)],
     ) -> Self {
-        if let Misfit::Types {
-            expected, actual, ..
-        } = &mut self.misfit
-        {
-            for ty in [expected, actual] {
+        match &mut self.misfit {
+            Misfit::Types {
+                expected, actual, ..
+            } => {
+                for ty in [expected, actual] {
+                    let walked = walk_type_deep_value(kb, subst, ty);
+                    let walked = unrigidify_clause_types(kb, rigids, &walked);
+                    *ty = parameters_named(kb, &walked);
+                }
+            }
+            Misfit::Unfixed { ty, .. } => {
                 let walked = walk_type_deep_value(kb, subst, ty);
                 let walked = unrigidify_clause_types(kb, rigids, &walked);
                 *ty = parameters_named(kb, &walked);
             }
+            _ => {}
         }
         self
     }
@@ -395,6 +452,19 @@ impl ClauseDisagreement {
                 site: TypeError::here(),
             },
             Misfit::SortGoal { error } => error.clone(),
+            Misfit::Unfixed { ty, slot } => {
+                let TypeErrorContext::RuleColumn { relation, column } = &self.context else {
+                    unreachable!("an unfixed column is a rule goal's column");
+                };
+                TypeError::UnfixedRelationColumn {
+                    span,
+                    relation: *relation,
+                    column: *column,
+                    ty: ty.clone(),
+                    slot: slot.clone(),
+                    cited_at: CitedAt::Goal,
+                }
+            }
         }
     }
 }
@@ -972,6 +1042,9 @@ fn walk_occurrence_type_constraints(
     committed: bool,
     st: &mut ClauseConstraints,
 ) {
+    // Whether `occ` is an argument of an operation's call: its parent says so for it alone, and
+    // nothing beneath it inherits it.
+    let at_operation = std::mem::take(&mut st.lambda_at_operation);
     // WI-298: descend into Pattern children so a var living in a pattern's
     // nested type-annotation Expr leaf gets the same op-arg / entity-field
     // constraint walk applied to the rest of the rule. Symmetric with
@@ -1118,6 +1191,7 @@ fn walk_occurrence_type_constraints(
                             st.late.push(LatePosition::ResultColumn {
                                 arg: Rc::clone(arg),
                                 result,
+                                goal: Rc::clone(occ),
                             });
                         }
                     }
@@ -1143,7 +1217,7 @@ fn walk_occurrence_type_constraints(
         None => {
             match expr {
                 Expr::Ref(name) => {
-                    constrain_constant_constructor(kb, *name, position, &mut st.subst)
+                    constrain_constant_constructor(kb, *name, position, st)
                 }
                 // A tuple is of the tuple of its components' types, as its reflect twin is
                 // ([`collection_literal_type`]): `?t <=> (1, 2)` makes `?t` an `(Int64, Int64)`.
@@ -1182,6 +1256,19 @@ fn walk_occurrence_type_constraints(
                         });
                     }
                 }
+                Expr::Lambda { .. } => {
+                    if let Some(position) = position.filter(|_| committed) {
+                        st.late.push(LatePosition::LambdaArg {
+                            lambda: Rc::clone(occ),
+                            position: position.clone(),
+                            at: if at_operation {
+                                LambdaAt::OperationParameter
+                            } else {
+                                LambdaAt::Value
+                            },
+                        });
+                    }
+                }
                 _ => {}
             }
             return_nested.take().unwrap_or_default()
@@ -1206,6 +1293,7 @@ fn walk_occurrence_type_constraints(
     let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
     for_each_child(expr, |c| children.push(Rc::clone(c)));
     let child_pos = child_body_positions(kb, expr, pos, children.len());
+    let operation_call = is_operation_call(kb, occ);
     for (index, (c, p)) in children.iter().zip(child_pos).enumerate() {
         let position = nested_position(&nested, index);
         let child_committed = match p {
@@ -1215,7 +1303,9 @@ fn walk_occurrence_type_constraints(
             BodyPos::Value => committed,
             BodyPos::Untyped => false,
         };
+        st.lambda_at_operation = operation_call;
         collect_occurrence_type_constraints(kb, c, position, p, child_committed, st);
+        st.lambda_at_operation = false;
     }
 }
 
@@ -1549,8 +1639,66 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
                 });
             }
         }
+        if let Some(sort) = kb.sort_of_constructor(functor) {
+            // A positional argument writes the field at its place, in declared order.
+            let written: Vec<Value> = field_types
+                .iter()
+                .enumerate()
+                .filter(|(i, (field, _))| {
+                    *i < pos_args.len() || named_args.iter().any(|(s, _)| s == field)
+                })
+                .map(|(_, (_, ty))| ty.clone())
+                .collect();
+            note_every_instance_slots(kb, sort, &written, &inst, st);
+        }
     }
     (nested, result)
+}
+
+/// 060.1 §8.20 (WI-20261127-DAPCN S2) — the variables `inst` stands a construction of `sort` up
+/// as, for each parameter of `sort` that no field the construction WRITES names (`written`,
+/// their declared types), recorded in [`ClauseConstraints::every_instance`]. `ok(value: "s")`
+/// writes `value: T` and so holds no `E`; `nil` writes nothing and holds no `T`. A parameter
+/// the construction never stood up — nothing met its type with a position — has no variable to
+/// record, and fixes nothing.
+fn note_every_instance_slots(
+    kb: &KnowledgeBase,
+    sort: Symbol,
+    written: &[Value],
+    inst: &ParamInstantiation,
+    st: &mut ClauseConstraints,
+) {
+    let named = std::cell::RefCell::new(HashSet::new());
+    for ty in written {
+        match ty {
+            Value::Term { id, .. } => {
+                term_any_subterm(kb, *id, &|t, _| {
+                    if let Some(v) = denoted_type_param_var(kb, t) {
+                        named.borrow_mut().insert(v.raw());
+                    }
+                    false
+                });
+            }
+            _ => {
+                let mut vars: Vec<VarId> = Vec::new();
+                let mut seen = HashSet::new();
+                crate::kb::node_occurrence::collect_value_type(kb, ty, &mut vars, &mut seen);
+                named.borrow_mut().extend(vars.iter().map(|v| v.raw()));
+            }
+        }
+    }
+    let named = named.into_inner();
+    for &param in kb.type_param_syms_of(sort) {
+        let Some(canonical) = kb.canonical_type_param_var(param) else { continue };
+        let Term::Var(Var::Global(canonical)) = kb.get_term(canonical) else { continue };
+        if named.contains(&canonical.raw()) {
+            continue;
+        }
+        let Some(&t) = inst.get(&canonical.raw()) else { continue };
+        if let Term::Var(Var::Global(v)) = kb.get_term(t) {
+            st.every_instance.push(*v);
+        }
+    }
 }
 
 /// Unify `position` with the sort `constructor` constructs, at the parameters `inst`
@@ -1586,6 +1734,25 @@ fn constrain_constructed(
     let mut trial = subst.clone();
     if unify_types(kb, &mut trial, position, &constructed) {
         *subst = trial;
+        return;
+    }
+    // 060.1 §8.20 (WI-20261127-DAPCN S2) — AT A SORT WITH ABSTRACT VALUES, a construction is the
+    // value of a provider (proposal 073 §2), and meets the position as an operation's argument
+    // meets its parameter: as the spec its sort provides reads it, through the provision
+    // ([`type_as_provided_spec`]). `intBag(n: 1)` at `Bag[E = ?e]`, under `IntBag`'s `provides
+    // Bag[E = N]`, fixes `?e` at `N`, as `f3(intBag(n: 1))` over `f3[E](x: Bag[E = E]) -> List[T
+    // = E]` is a `List[T = Int64]`. Unified alone, the two sorts met nowhere and the goal left
+    // `E` open.
+    let walked = walk_type_deep_value(kb, subst, position);
+    let Some(spec) = abstract_carrier_of(kb, &walked) else {
+        return;
+    };
+    let Some(provided) = type_as_provided_spec(kb, &constructed, spec) else {
+        return;
+    };
+    let mut through = subst.clone();
+    if unify_types(kb, &mut through, position, &provided) {
+        *subst = through;
     }
 }
 
@@ -1597,11 +1764,16 @@ pub(super) fn constrain_constant_constructor(
     kb: &mut KnowledgeBase,
     name: Symbol,
     position: Option<&Value>,
-    subst: &mut Substitution,
+    st: &mut ClauseConstraints,
 ) {
     let Some(position) = position else { return };
     if kb.entity_field_types(name).is_some_and(|fields| fields.is_empty()) {
-        constrain_constructed(kb, name, position, &mut ParamInstantiation::new(), subst);
+        let mut inst = ParamInstantiation::new();
+        constrain_constructed(kb, name, position, &mut inst, &mut st.subst);
+        // It writes no field, so it holds no parameter of its sort (060.1 §8.20).
+        if let Some(sort) = kb.sort_of_constructor(name) {
+            note_every_instance_slots(kb, sort, &[], &inst, st);
+        }
     }
 }
 
@@ -1963,6 +2135,13 @@ fn collection_literal_type<A: ConstrainedArg>(
     for (i, arg) in pos_args.iter().enumerate() {
         meet(kb, i, arg, &element, st);
     }
+    // An empty literal holds no element: it is a collection of every element type, as `nil`
+    // is (060.1 §8.20, [`ClauseConstraints::every_instance`]).
+    if pos_args.is_empty() {
+        if let Some(v) = resolved_var(kb, &element) {
+            st.every_instance.push(v);
+        }
+    }
     let span = crate::span::SourceSpan::new(crate::span::SourceId::from_raw(0), 0, 0);
     Some(seq_literal_type(kb, kind, element, span, None))
 }
@@ -2009,7 +2188,13 @@ pub(crate) fn is_structural_type_form(kb: &KnowledgeBase, functor: Symbol) -> bo
 #[derive(Clone, Copy)]
 pub(super) enum ClauseSite<'a> {
     Rule { rid: RuleId, head: TermId },
-    Query { domain: Symbol, goals: &'a [Rc<NodeOccurrence>] },
+    /// A query's goals; `refuse` where the query is held to §9 item 2 here — a written one, not a
+    /// drained one ([`QueryReading`]) — so its goals are read at their columns.
+    Query {
+        domain: Symbol,
+        goals: &'a [Rc<NodeOccurrence>],
+        refuse: bool,
+    },
 }
 
 impl ClauseSite<'_> {
@@ -2067,10 +2252,11 @@ pub(super) fn settle_late_positions(
 ) -> Vec<(VarId, VarId)> {
     let own = site.own(kb);
     let domain = site.domain(kb);
+    let frame = clause_type_frame(kb, site);
     let rigids = match site {
         ClauseSite::Rule { rid, .. } => {
             let span = kb.rule_head_span(rid);
-            settle_head_bounds(kb, rid, own, st, disagreements, span)
+            settle_head_bounds(kb, rid, own, st, disagreements, span, &frame)
         }
         ClauseSite::Query { .. } => Vec::new(),
     };
@@ -2094,6 +2280,14 @@ pub(super) fn settle_late_positions(
     let mut call_results: Vec<(Rc<NodeOccurrence>, CallResult, crate::span::SourceSpan)> = Vec::new();
     // A `<=>` / `===` goal's sides, compared after everything else ([`settle_equality_sides`]).
     let mut equality_sides: Vec<LatePosition> = Vec::new();
+    // 060.1 §9 item 2 (S2) — each goal on a relation with the columns it was read at, and a
+    // query's goals, read at their columns once the query is typed
+    // ([`refuse_unfixed_relation_goals`]).
+    let mut cited: Vec<CitedGoal> = Vec::new();
+    let mut query_goals: Vec<(Symbol, Rc<NodeOccurrence>)> = Vec::new();
+    // Goals on another relation of the clause's own cycle, which read nothing while the cycle's
+    // columns are read, and are held to §9 once they are ([`refuse_unfixed_cycle_goals`]).
+    let mut cycle_goals: Vec<(Symbol, Rc<NodeOccurrence>)> = Vec::new();
     while !st.late.is_empty() {
         for late in std::mem::take(&mut st.late) {
             if let LatePosition::CallResult { result, at, call, .. } = &late {
@@ -2109,14 +2303,35 @@ pub(super) fn settle_late_positions(
                 // some(3)`, is `Option[T = Int64]` here and leaves `T` open as stamped
                 // (wi_cbrd2_typed_query_variable_test, measured when this was settled for a
                 // query too).
-                let ClauseSite::Rule { .. } = site else { continue };
-                let Some(columns) = rule_goal_columns_at(kb, own, *functor) else {
+                let ClauseSite::Rule { .. } = site else {
+                    query_goals.push((*functor, Rc::clone(goal)));
+                    continue;
+                };
+                if own.is_some_and(|f| same_rule_goal_cycle(kb, f, *functor)) {
+                    note_unread_goal(kb, st, goal);
+                    cycle_goals.push((*functor, Rc::clone(goal)));
+                    continue;
+                }
+                let Some(GoalColumns {
+                    columns,
+                    unwritten_params,
+                }) = rule_goal_columns_at(kb, own, *functor, goal)
+                else {
                     note_unread_goal(kb, st, goal);
                     continue;
                 };
+                let columns = in_the_clause_terms(kb, &frame, &rigids, columns);
                 let mut trial = st.trial();
                 match constrain_goal_at_columns(kb, &mut trial, *functor, goal, &columns) {
-                    Ok(()) => st.commit(trial),
+                    Ok(()) => {
+                        st.commit(trial);
+                        cited.push(CitedGoal {
+                            functor: *functor,
+                            goal: Rc::clone(goal),
+                            columns,
+                            at_the_clause_instance: at_the_clause_instance(kb, site, *functor, unwritten_params),
+                        });
+                    }
                     Err((label, arg, column)) => {
                         let fixed = fits_once_parameters_vary(kb, st, &rigids, |kb, varying| {
                             constrain_goal_at_columns(kb, varying, *functor, goal, &columns)
@@ -2159,8 +2374,10 @@ pub(super) fn settle_late_positions(
             let computed = match &late {
                 // A call holding a lambda is typed whole once the clause types what the
                 // lambda's body reads (`Error.reify(lambda () -> loadBad())`'s error type is the
-                // lambda's row), as an operation body's call is.
+                // lambda's row), as an operation body's call is — written as a value, or as a
+                // goal with its result column (060.1 §8.21).
                 LatePosition::CallResult { call, .. } if holds_a_lambda(call) => true,
+                LatePosition::ResultColumn { goal, .. } if holds_a_lambda(goal) => true,
                 LatePosition::CallResult { result, .. }
                 | LatePosition::ResultColumn { result, .. } => {
                     value_contains_projection(kb, &result.ty)
@@ -2168,6 +2385,7 @@ pub(super) fn settle_late_positions(
                 }
                 LatePosition::DotResult { .. }
                 | LatePosition::LambdaValue { .. }
+                | LatePosition::LambdaArg { .. }
                 | LatePosition::Element { .. } => true,
                 LatePosition::RuleGoal { .. } => false,
                 LatePosition::EqualitySides { .. } => unreachable!("set aside above"),
@@ -2178,23 +2396,13 @@ pub(super) fn settle_late_positions(
                     continue;
                 }
             };
-            if computed || !settle_typed_position(kb, site, st, &late, &rigids, disagreements) {
+            if computed || !settle_typed_position(kb, site, st, &late, &rigids, false, disagreements) {
                 waiting.push(late);
             }
         }
     }
     // Each round reads what the last one made readable.
-    loop {
-        let before = waiting.len();
-        for late in std::mem::take(&mut waiting) {
-            if !settle_typed_position(kb, site, st, &late, &rigids, disagreements) {
-                waiting.push(late);
-            }
-        }
-        if waiting.is_empty() || waiting.len() == before {
-            break;
-        }
-    }
+    settle_in_rounds(kb, site, st, waiting, &rigids, disagreements);
     // Proposal 073 §1 — the patterns and variables a call at a carrier the clause knows is
     // matched against ([`carriers_member_result`]): a `<=>`'s other side, and the
     // constructions a variable that took such a result is matched against (`?o <=>
@@ -2275,7 +2483,260 @@ pub(super) fn settle_late_positions(
     }
     demands_on_some_type(kb, site, st);
     settle_equality_sides(kb, st, equality_sides, disagreements);
+    match site {
+        ClauseSite::Rule { .. } => {
+            refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
+            refuse_unfixed_cycle_goals(kb, site, st, cycle_goals, &frame, &rigids, disagreements);
+        }
+        // A drained query was held to §9 where its citation was typed: nothing to read here.
+        ClauseSite::Query { refuse: false, .. } => {}
+        ClauseSite::Query { goals, refuse: true, .. } => {
+            // A query's goals are read at their columns on a copy of its typing, which reads its
+            // variables at the columns the load stamped (above); what the copy's goals hold — a
+            // lambda, a call — is typed there too, as a clause's is.
+            let mut copy = st.trial();
+            seed_typed_query_variables(kb, goals, &mut copy);
+            for (functor, goal) in query_goals {
+                let Some(GoalColumns { columns, .. }) = rule_goal_columns_at(kb, own, functor, &goal) else {
+                    continue;
+                };
+                let mut trial = copy.trial();
+                if constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns).is_ok() {
+                    copy.commit(trial);
+                    cited.push(CitedGoal {
+                        functor,
+                        goal,
+                        columns,
+                        at_the_clause_instance: Vec::new(),
+                    });
+                }
+            }
+            let misfits = settle_copied_positions(kb, site, &mut copy, &rigids);
+            disagreements.extend(misfits);
+            refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
+        }
+    }
     rigids
+}
+
+/// 060.1 §8.15 — A QUERY'S TYPED VARIABLE FIXES THE COLUMNS IT IS AT, as a typed argument does
+/// (`tagV(?x: Wrap[T = Int64])`): its type is read into `copy`, the typing its goals are held to
+/// §9 on ([`refuse_unfixed_relation_goals`]), and nowhere else — the map the query's variables
+/// are stamped from is the goals' types alone, which [`refuse_misfitting_typed_variables`] holds
+/// the written type to. A variable typed at the query's top level only: one typed in a negand or
+/// a branch of `|` is typed there alone, and a goal there is no goal the query commits to.
+fn seed_typed_query_variables(kb: &mut KnowledgeBase, goals: &[Rc<NodeOccurrence>], copy: &mut ClauseConstraints) {
+    let mut top_level = Vec::new();
+    for goal in goals {
+        conjuncts(kb, goal, &mut top_level);
+    }
+    for goal in &top_level {
+        let Some((var, bound, _)) = typed_query_variable_of(kb, goal) else {
+            continue;
+        };
+        let bound = open_type_placeholders(kb, &bound);
+        let mut trial = copy.trial();
+        if constrain_var_at(kb, &mut trial, var.raw(), &bound) {
+            copy.commit(trial);
+        }
+    }
+}
+
+/// The clause's variables, by De Bruijn slot, as its typing reads a type that names them — a
+/// head's bound, a goal's receiver bracket: the enclosing sort's parameter its own canonical
+/// variable, any other fresh for this typing. Empty for a query, whose variables are no frame.
+fn clause_type_frame(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> Vec<VarId> {
+    let ClauseSite::Rule { rid, .. } = site else {
+        return Vec::new();
+    };
+    let globals: Vec<VarId> = kb.rule_globals(rid).to_vec();
+    globals
+        .iter()
+        .rev()
+        .map(|&v| {
+            if kb.is_canonical_type_param_var(v) {
+                v
+            } else {
+                kb.fresh_var(v.name())
+            }
+        })
+        .collect()
+}
+
+/// `columns`, a goal's, as the clause holds what a receiver bracket wrote there in its own terms
+/// (`Box[T = T].held(?b)`): a variable of the clause the bracket names is read through its
+/// `frame` — the enclosing sort's parameter, which the body stores as the clause's variable, is
+/// its own canonical variable —, and that parameter at the rigid the clause's head bounds read it
+/// at (`rigids`, [`settle_head_bounds`]): it is one type in the clause, its own, and met as its
+/// variable a bound's rigid took it for a parameter the body fixes ("expected `T`, got `?`").
+fn in_the_clause_terms(
+    kb: &mut KnowledgeBase,
+    frame: &[VarId],
+    rigids: &[(VarId, VarId)],
+    columns: Vec<(SlotKey, ColumnType)>,
+) -> Vec<(SlotKey, ColumnType)> {
+    let mut rigidify = Substitution::new();
+    for &(rigid, param) in rigids {
+        let term = kb.alloc(Term::Var(Var::Rigid(rigid)));
+        rigidify.bind_term(kb, param, term);
+    }
+    columns
+        .into_iter()
+        .map(|(slot, ty)| {
+            let ty = match ty {
+                ColumnType::Of(ty) => {
+                    let opened = if frame.is_empty() {
+                        ty
+                    } else {
+                        crate::kb::node_occurrence::open_value_type(kb, &ty, frame).0
+                    };
+                    ColumnType::Of(walk_type_deep_value(kb, &rigidify, &opened))
+                }
+                ColumnType::Some => ColumnType::Some,
+            };
+            (slot, ty)
+        })
+        .collect()
+}
+
+/// The parameters `unwritten` of a goal on `functor` that stand at the citing clause's own
+/// instance: those of a relation of the clause's own sort, or of a sort its sort is declared in,
+/// as an operation's sibling call stands at its caller's ([`place_sibling_call_at_callers_instance`]).
+/// `held(?b)` in `sort Box[T]` is `held` at the clause's `T`. None for another goal, nor a
+/// query's.
+fn at_the_clause_instance(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    functor: Symbol,
+    unwritten: Vec<VarId>,
+) -> Vec<VarId> {
+    let ClauseSite::Rule { rid, .. } = site else {
+        return Vec::new();
+    };
+    let Some(owner) = impl_parent_sort_of_op(kb, functor) else {
+        return Vec::new();
+    };
+    let mut sort = Some(kb.rule_domain(rid)).filter(|d| kb.has_kind(*d, crate::intern::SymbolKind::Sort));
+    while let Some(s) = sort {
+        if same_sort_canonical(kb, s, owner) {
+            return unwritten;
+        }
+        sort = impl_parent_sort_of_op(kb, s);
+    }
+    Vec::new()
+}
+
+/// 060.1 §9 item 2 — A GOAL ON ANOTHER RELATION OF THE CLAUSE'S OWN CYCLE is held to what any goal
+/// is, once the cycle's columns are read: while they are, such a goal reads nothing
+/// ([`rule_goal_columns_at`]), and its relation's columns are those each clause reads with the
+/// cycle's goals reading nothing ([`same_rule_goal_cycle`]) — what a goal from outside the cycle
+/// reads. Read on a copy of the clause's typing, as a query's goals are: the clause's types stay
+/// as the cycle's reading made them. Not while the clause's own relation's columns are being read,
+/// whose reading reports nothing.
+fn refuse_unfixed_cycle_goals(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &ClauseConstraints,
+    cycle_goals: Vec<(Symbol, Rc<NodeOccurrence>)>,
+    frame: &[VarId],
+    rigids: &[(VarId, VarId)],
+    disagreements: &mut Vec<ClauseDisagreement>,
+) {
+    let own = site.own(kb);
+    if cycle_goals.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
+        return;
+    }
+    let mut copy = st.trial();
+    let mut cited: Vec<CitedGoal> = Vec::new();
+    for (functor, goal) in cycle_goals {
+        let Some(GoalColumns {
+            columns,
+            unwritten_params,
+        }) = rule_goal_columns_at_goal(kb, functor, &goal)
+        else {
+            continue;
+        };
+        let columns = in_the_clause_terms(kb, frame, rigids, columns);
+        let mut trial = copy.trial();
+        if constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns).is_ok() {
+            copy.commit(trial);
+            cited.push(CitedGoal {
+                functor,
+                goal,
+                columns,
+                at_the_clause_instance: at_the_clause_instance(kb, site, functor, unwritten_params),
+            });
+        }
+    }
+    let _ = settle_copied_positions(kb, site, &mut copy, rigids);
+    refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
+}
+
+/// The positions [`constrain_goal_at_columns`] left on `st` — a call's result, a dot's, a
+/// lambda's, in a goal's argument — read as [`settle_late_positions`] reads them, on a copy of a
+/// query's typing ([`refuse_unfixed_relation_goals`]). Answers what does not fit a relation's
+/// column — a lambda the column does not take, which a query is refused for as a rule body's
+/// goal is (060.1 §8.15: "a query is a rule body with no head"). Any other misfit says nothing
+/// here, as a query's late positions said nothing before §9 ([`query_goal_var_types`]).
+fn settle_copied_positions(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &mut ClauseConstraints,
+    rigids: &[(VarId, VarId)],
+) -> Vec<ClauseDisagreement> {
+    let waiting: Vec<LatePosition> = std::mem::take(&mut st.late)
+        .into_iter()
+        .filter(|late| {
+            matches!(
+                late,
+                LatePosition::CallResult { .. }
+                    | LatePosition::ResultColumn { .. }
+                    | LatePosition::DotResult { .. }
+                    | LatePosition::LambdaArg { .. }
+                    | LatePosition::LambdaValue { .. }
+                    | LatePosition::Element { .. }
+            )
+        })
+        .collect();
+    let mut found = Vec::new();
+    settle_in_rounds(kb, site, st, waiting, rigids, &mut found);
+    found.retain(|d| matches!(d.context, TypeErrorContext::RuleColumn { .. }));
+    found
+}
+
+/// Read `waiting` in rounds, each reading what the last one made readable
+/// ([`settle_typed_position`]), until a round reads nothing; then once more, as the last round,
+/// and on again from what that made readable.
+fn settle_in_rounds(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &mut ClauseConstraints,
+    mut waiting: Vec<LatePosition>,
+    rigids: &[(VarId, VarId)],
+    disagreements: &mut Vec<ClauseDisagreement>,
+) {
+    loop {
+        loop {
+            let before = waiting.len();
+            for late in std::mem::take(&mut waiting) {
+                if !settle_typed_position(kb, site, st, &late, rigids, false, disagreements) {
+                    waiting.push(late);
+                }
+            }
+            if waiting.is_empty() || waiting.len() == before {
+                break;
+            }
+        }
+        let before = waiting.len();
+        for late in std::mem::take(&mut waiting) {
+            if !settle_typed_position(kb, site, st, &late, rigids, true, disagreements) {
+                waiting.push(late);
+            }
+        }
+        if waiting.is_empty() || waiting.len() == before {
+            return;
+        }
+    }
 }
 
 /// [`LatePosition::ConstructedValue`]: `var` is of `construction`'s type where its other
@@ -2344,13 +2805,16 @@ pub(super) fn provides_the_slot(
 
 /// Read one late position that types a slot by a type ([`LatePosition::CallResult`],
 /// [`LatePosition::ResultColumn`], [`LatePosition::DotResult`]), or answer `false` where that
-/// type cannot be read yet ([`settle_late_positions`]).
+/// type cannot be read yet ([`settle_late_positions`]). `last` is the round after the others
+/// stopped reading anything, where what waits on something no round types reads what it can
+/// without it.
 fn settle_typed_position(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
     st: &mut ClauseConstraints,
     late: &LatePosition,
     rigids: &[(VarId, VarId)],
+    last: bool,
     disagreements: &mut Vec<ClauseDisagreement>,
 ) -> bool {
     let (slot, ty, context, at) = match late {
@@ -2374,15 +2838,54 @@ fn settle_typed_position(
             };
             (SlotOf::Type(position), ty, context, *at)
         }
-        LatePosition::ResultColumn { arg, result } => {
-            let Some(ty) = computed_result_type(kb, site.domain(kb), st, result, arg.span) else {
-                return false;
+        LatePosition::ResultColumn { arg, result, goal } => {
+            // 060.1 §8.21 (WI-20261127-DAPCN S2) — a call holding a lambda is typed whole, as an
+            // operation body types it: `Error.reify(lambda () -> KB.loaded(…), ?r)` is a
+            // `Result[T = KB, E = LoadFailed]`, its error type the join of what the body raises.
+            // Read at its declared result alone it was a `Result[T = ?X, E = ?T1]`, and a goal
+            // `loads(?r)` with a `?r` of its own left both open. A call the operation typer does
+            // not type whole — it refuses it, where the dispatch walk reports that — is read at
+            // its declared result, as before.
+            // A whole typing holding an unknown of its own — the open component of a joined error,
+            // `(a: ?)` — is no type of the clause's ([`opened_for_the_clause`]), and the call is
+            // read at its declared result.
+            //
+            // NOT TYPED WHOLE YET IS NOT "NOT TYPED WHOLE": the call may read a receiver the
+            // clause types in a later round (`Error.reify(lambda () -> mayBoom(?p.v), ?r)`
+            // written before `?p <=> ?w.inner`), so it waits for it as a call's result does
+            // ([`LatePosition::CallResult`]), and is read at its declared result in the last
+            // round alone. Read there at once, the clause's signature depended on the order of
+            // its goals — the call before the dot left `Result`'s `E` open, and was refused.
+            let lambda = holds_a_lambda(goal);
+            let whole = lambda
+                .then(|| call_of_goal(goal))
+                .flatten()
+                .and_then(|call| dot_value_type(kb, site.domain(kb), st, &call))
+                .and_then(|ty| opened_for_the_clause(kb, &ty, rigids));
+            let ty = match whole {
+                Some(ty) => ty,
+                None if lambda && !last => return false,
+                None => match computed_result_type(kb, site.domain(kb), st, result, arg.span) {
+                    Some(ty) => ty,
+                    None => return false,
+                },
             };
             let context = TypeErrorContext::OperationReturn {
                 op_name: result.op,
                 surface: None,
             };
             (SlotOf::Arg(arg), ty, context, arg.span)
+        }
+        LatePosition::LambdaArg { lambda, position, at } => {
+            let Some(ty) = dot_value_type(kb, site.domain(kb), st, lambda) else {
+                return false;
+            };
+            // A lambda whose type holds an unknown of the operation typer's own says nothing here
+            // ([`opened_for_the_clause`]).
+            if let Some(ty) = opened_for_the_clause(kb, &ty, rigids) {
+                settle_lambda_arg(kb, st, lambda, position, &ty, *at, disagreements);
+            }
+            return true;
         }
         LatePosition::LambdaValue { lambda, other } => {
             let Some(ty) = dot_value_type(kb, site.domain(kb), st, lambda) else {
@@ -2474,6 +2977,137 @@ fn settle_typed_position(
         });
     }
     true
+}
+
+/// `ty`, a type the operation typer gave a call or a lambda of the clause ([`dot_value_type`]),
+/// as the clause can hold it: each placeholder that typing left for an unknown (the result of
+/// `[]`'s element, any type) a fresh variable of the clause's. `None` where the typing holds an
+/// unknown of its own — a skolem it minted, the open component of a joined error (`Result[E =
+/// (a: ?), …]` of a body raising `(a: Int64, b: String)` or `(a: String)`): no variable of the
+/// clause stands for it, a later typing of the same call mints another, and held as written the
+/// clause was refused for two unknowns it never wrote. The clause's own rigids, its sort's
+/// parameters (`rigids`), are its own.
+fn opened_for_the_clause(kb: &mut KnowledgeBase, ty: &Value, rigids: &[(VarId, VarId)]) -> Option<Value> {
+    let foreign = std::cell::Cell::new(false);
+    let mark = |kb: &mut KnowledgeBase, v: &Value| -> Option<Value> {
+        if let ViewHead::Var(Var::Rigid(r)) = v.head(kb) {
+            if !rigids.iter().any(|(own, _)| *own == r) {
+                foreign.set(true);
+            }
+        }
+        None
+    };
+    rewrite_type_leaves(kb, ty, &mark);
+    (!foreign.get()).then(|| open_type_placeholders(kb, ty))
+}
+
+/// The call a goal `f(a₁…aₙ, ?r)` writes, its result column dropped: `f(a₁…aₙ)`, as the dispatch
+/// walk reads it (`rewritten_functional_goal`). `None` for a goal that is no positional
+/// application.
+fn call_of_goal(goal: &Rc<NodeOccurrence>) -> Option<Rc<NodeOccurrence>> {
+    let Some(Expr::Apply {
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+        recv_type,
+    }) = goal.as_expr()
+    else {
+        return None;
+    };
+    let (_, args) = pos_args.split_last()?;
+    Some(goal.rebuilt_expr(Expr::Apply {
+        functor: *functor,
+        pos_args: args.to_vec(),
+        named_args: named_args.clone(),
+        type_args: type_args.clone(),
+        recv_type: recv_type.clone(),
+    }))
+}
+
+/// [`LatePosition::LambdaArg`]: `lambda`, of type `ty` as its body types it, met with the
+/// `position` it is written at, part by part: its parameters, its result, and — but at an
+/// operation's parameter — its row. The position is read as the clause has typed it so far: a
+/// collection's element is a variable the goal's column has given its type, and a position
+/// still a variable takes the lambda's.
+///
+/// BY CONFORMANCE, AS AN OPERATION'S ARGUMENT IS CHECKED (060.1 §8.20): the lambda's result
+/// fixes the position's where the two unify, and otherwise need only be at a type the position's
+/// conforms to (a `List` where a `Stream` is taken); its row is a subset of the position's
+/// ([`subtype_effect_rows`]), the position's open tail taking what the lambda raises beyond the
+/// labels it lists — none, for a body that performs nothing (060.1 §8.19). `cc(lambda () -> "x",
+/// ?r)` over `cc`'s `() -> String @ ?Rho` fixes `Rho` to the empty row; at `() -> String @
+/// {Error}` a pure lambda fits, as it fits the operation `cc` calls. Unified, the two were
+/// refused — "expected `() -> String @ {Error}`, got `() -> String @ {}`" — where the operation
+/// took the lambda.
+///
+/// A LAMBDA THAT DOES NOT FIT A COLUMN is refused there, as any argument of the goal is
+/// ([`constrain_goal_at_columns`]). At a construction's field or a collection's element it is
+/// the construction's to judge, and says nothing here.
+///
+/// AT AN OPERATION'S PARAMETER the row is not read: `Error.reify(lambda () -> KB.loaded(…),
+/// ?r)`'s `X` is `KB` (060.1 §8.21), and what the row says of the parameter's `{Error[T1], Rho}`
+/// is the call's to read — `T1` is the join of what the body raises, which a meeting of the two
+/// rows would take for the first error it met. A lambda that does not fit is the call's check to
+/// refuse.
+///
+/// WHAT THE BODY LEAVES UNKNOWN SAYS NOTHING: a placeholder the operation typer gives an
+/// unknown, and a result of `Nothing` — a body that never returns (`lambda () ->
+/// Error.raise(?p)`) is at every result type, as `Nothing` is below each, and fixing the
+/// position's result to it read `Result[T = Nothing, …]` where the run time checks a value.
+fn settle_lambda_arg(
+    kb: &mut KnowledgeBase,
+    st: &mut ClauseConstraints,
+    lambda: &Rc<NodeOccurrence>,
+    position: &Value,
+    ty: &Value,
+    at: LambdaAt,
+    disagreements: &mut Vec<ClauseDisagreement>,
+) {
+    let position = walk_type_deep_value(kb, &st.subst, position);
+    if resolved_var(kb, &position).is_some() {
+        // A position nothing has typed yet is the lambda's.
+        let mut trial = st.trial();
+        if unify_types(kb, &mut trial.subst, &position, ty) {
+            st.commit(trial);
+        }
+        return;
+    }
+    let Some(((position_params, position_result, position_row), (params, result, row))) =
+        function_parts_at_one_binders(kb, &position, ty)
+    else {
+        // A position that is no function type is the walk's to read, which reads none here.
+        return;
+    };
+    let returns = !matches!(type_head(kb, &result), TypeHead::Nothing);
+    let mut parts = st.trial();
+    let mut fits = match (&position_params, &params) {
+        (Some(p), Some(q)) => unify_arrow_params(kb, &mut parts.subst, p, q),
+        _ => true,
+    };
+    if fits && returns {
+        let mut exact = parts.subst.clone();
+        fits = if unify_types(kb, &mut exact, &position_result, &result) {
+            parts.subst = exact;
+            true
+        } else {
+            types_compatible(kb, &mut parts.subst, &result, &position_result)
+        };
+    }
+    if let (false, Some(p), Some(q)) = (matches!(at, LambdaAt::OperationParameter), position_row, row) {
+        let p = callable_row(kb, &position, p);
+        let q = callable_row(kb, ty, q);
+        fits = fits && subtype_effect_rows(kb, &mut parts.subst, &q, &p);
+    }
+    if fits {
+        st.commit(parts);
+    } else if let LambdaAt::Column { relation, column } = at {
+        disagreements.push(ClauseDisagreement {
+            span: Some(lambda.span),
+            context: TypeErrorContext::RuleColumn { relation, column },
+            misfit: Misfit::types(kb, &st.subst, &position, ty),
+        });
+    }
 }
 
 /// Record a goal's variable arguments when the goal reads nothing — each one's type, or the
@@ -2929,23 +3563,12 @@ fn settle_head_bounds(
     st: &mut ClauseConstraints,
     disagreements: &mut Vec<ClauseDisagreement>,
     span: Option<crate::span::SourceSpan>,
+    frame: &[VarId],
 ) -> Vec<(VarId, VarId)> {
     let stored = kb.rule_type_bounds(rid).to_vec();
     if stored.is_empty() {
         return Vec::new();
     }
-    let globals: Vec<VarId> = kb.rule_globals(rid).to_vec();
-    let frame: Vec<VarId> = globals
-        .iter()
-        .rev()
-        .map(|&v| {
-            if kb.is_canonical_type_param_var(v) {
-                v
-            } else {
-                kb.fresh_var(v.name())
-            }
-        })
-        .collect();
     let mut rigidify = Substitution::new();
     let mut rigids: Vec<(VarId, VarId)> = Vec::new();
     for (d, bound) in stored {
@@ -2958,7 +3581,7 @@ fn settle_head_bounds(
         {
             continue;
         }
-        let opened = crate::kb::node_occurrence::open_value_type(kb, &bound, &frame).0;
+        let opened = crate::kb::node_occurrence::open_value_type(kb, &bound, frame).0;
         let opened = parameters_by_their_variable(kb, &opened);
         let mut vars: Vec<VarId> = Vec::new();
         let mut seen = HashSet::new();
@@ -3194,6 +3817,19 @@ fn constrain_goal_at_columns(
         if is_occurrence_type(kb, ty) {
             continue;
         }
+        // A lambda is typed by its body once the clause types what the body reads
+        // ([`LatePosition::LambdaArg`]), and refused at the column where it does not fit.
+        if matches!(arg.as_expr(), Some(Expr::Lambda { .. })) {
+            st.late.push(LatePosition::LambdaArg {
+                lambda: Rc::clone(arg),
+                position: ty.clone(),
+                at: LambdaAt::Column {
+                    relation,
+                    column: label,
+                },
+            });
+            continue;
+        }
         if !constrain_occurrence_at(kb, st, arg, ty) {
             return Err((label, Rc::clone(arg), ty.clone()));
         }
@@ -3260,19 +3896,347 @@ fn demands_on_some_type(kb: &KnowledgeBase, site: ClauseSite<'_>, st: &mut Claus
     }
 }
 
-/// The columns a goal on `functor` reads from a clause of `own`: nothing for a goal on another
-/// relation of its cycle, and the callee's, opened fresh, for any other
-/// ([`rule_goal_columns`]). A goal on its own relation reads its columns as one type: while
-/// they are being read the goal reads nothing, and each clause's column is the relation's.
+/// The columns the goal `goal` on `functor` reads from a clause of `own`: nothing for a goal on
+/// another relation of its cycle, and the callee's, opened fresh at the goal's receiver bracket
+/// (`Box[T = Int64].twin(…)`, [`rule_goal_columns_at_goal`]), for any other. A goal on its own
+/// relation reads its columns as one type: while they are being read the goal reads nothing, and
+/// each clause's column is the relation's.
 fn rule_goal_columns_at(
     kb: &mut KnowledgeBase,
     own: Option<Symbol>,
     functor: Symbol,
-) -> Option<Vec<(SlotKey, ColumnType)>> {
+    goal: &Rc<NodeOccurrence>,
+) -> Option<GoalColumns> {
     if own.is_some_and(|f| same_rule_goal_cycle(kb, f, functor)) {
         return None;
     }
-    rule_goal_columns(kb, functor)
+    rule_goal_columns_at_goal(kb, functor, goal)
+}
+
+/// A goal on a relation, with the columns the clause read it at ([`refuse_unfixed_relation_goals`])
+/// and the goal's copies of its relation's sort parameters that stand at the clause's own instance
+/// ([`at_the_clause_instance`]).
+struct CitedGoal {
+    functor: Symbol,
+    goal: Rc<NodeOccurrence>,
+    columns: Vec<(SlotKey, ColumnType)>,
+    at_the_clause_instance: Vec<VarId>,
+}
+
+/// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — A GOAL FIXES THE TYPES OF THE RELATION IT CITES, as
+/// an operation's call fixes its type parameters ("same inference process as with operation",
+/// §8.20). A variable of a column's type — the `?t` a head's bound writes (`tagV(?x: Wrap[T =
+/// ?t])`), a slot it leaves unwritten, an open slot of an inferred column (`loads(?r)`'s `E` in
+/// `Result[T = KB, E = ?]`, §8.21) — is fixed where the clause, once typed, holds it at a type:
+/// through the goal's arguments, its receiver bracket, another of its goals, or a construction
+/// that is a value at every instance of the slot (`n2(ok(value: "s"))`, §8.20,
+/// [`ClauseConstraints::every_instance`]) — written at the goal or made a variable's value by a
+/// `<=>` (`?l <=> [], lst(?l)`). One the clause's head reaches is the clause's own citation's to
+/// fix ([`head_reached`]). The citing clause's own sort parameters are its own: one the goal's
+/// bracket names (`Box[T = T].held(?b)` in `sort Box`), and those a goal on a relation of the
+/// clause's sort leaves unwritten, which stand at the clause's instance
+/// ([`at_the_clause_instance`]). Any other is a type nothing at the goal fixes: the clause
+/// would read it off the value when it runs, which §9 withdraws, so the goal is refused at load,
+/// naming the column and the slot left open ([`open_slot_named`]).
+///
+/// A GOAL ALREADY REFUSED for what an argument writes — an argument, a call's result, a lambda
+/// that does not fit its column — is not refused again for what that leaves open.
+///
+/// NOT HERE, each by a decision of §9's: a goal over a relation whose clauses are all facts
+/// (§8.22 — such a relation has its type parameter only from S3); a column whose whole type is a
+/// variable (no clause types it, and no check reads it); a sort's named requirement slot (`O` of
+/// `Ranked[T = Int64, O = ?]`), which a citation fills only by writing it and is refused for
+/// where it does not (§8.2); a goal on a relation that declares type parameters — an
+/// introducer's, which §9's second half reads (the goal's own bracket, the parameter rigid in the
+/// body), and whose requirement's routing refuses a goal leaving one open; and a goal under a
+/// negation or in a branch of `|`, which the clause does not commit to and types for itself
+/// alone.
+fn refuse_unfixed_relation_goals(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &ClauseConstraints,
+    cited: &[CitedGoal],
+    disagreements: &mut Vec<ClauseDisagreement>,
+) {
+    if cited.is_empty() {
+        return;
+    }
+    let reached = head_reached(kb, site, st);
+    // The types the clause gives its variables: a construction's open slot that one of them is
+    // at holds that variable's value, which is no value at every instance. Not a variable a
+    // `<=>` makes the value of something other than a variable (`?l` of `?l <=> []`): its value
+    // is that side's, whose own variables are the clause's, read here in their turn.
+    let defined = defined_by_a_value(kb, site);
+    let mut held: Vec<VarId> = Vec::new();
+    let mut seen_held = HashSet::new();
+    let typed: Vec<Value> = st
+        .var_types
+        .iter()
+        .filter(|(d, _)| !defined.contains(*d))
+        .map(|(_, ty)| ty.clone())
+        .collect();
+    for ty in typed {
+        let ty = walk_type_deep_value(kb, &st.subst, &ty);
+        crate::kb::node_occurrence::collect_value_type(kb, &ty, &mut held, &mut seen_held);
+    }
+    let every: Vec<VarId> = st
+        .every_instance
+        .iter()
+        .filter_map(|v| walked_var(kb, &st.subst, *v))
+        .filter(|v| !held.iter().any(|h| h.raw() == v.raw()))
+        .collect();
+    for CitedGoal {
+        functor,
+        goal,
+        columns,
+        at_the_clause_instance,
+    } in cited
+    {
+        if relation_of_facts(kb, *functor) || relation_declares_type_params(kb, *functor) {
+            continue;
+        }
+        let extent = occurrence_extent(goal);
+        let refused_already = disagreements
+            .iter()
+            .chain(st.found.iter())
+            .any(|d| d.span.zip(extent).is_some_and(|(s, e)| span_within(s, e)));
+        if refused_already {
+            continue;
+        }
+        let placed: Vec<VarId> = at_the_clause_instance
+            .iter()
+            .filter_map(|v| walked_var(kb, &st.subst, *v))
+            .collect();
+        let mut open: Option<(SlotKey, Value, Vec<VarId>)> = None;
+        for (slot, column) in columns {
+            let ColumnType::Of(ty) = column else { continue };
+            if resolved_var(kb, ty).is_some() {
+                continue;
+            }
+            let walked = walk_type_deep_value(kb, &st.subst, ty);
+            let mut vars: Vec<VarId> = Vec::new();
+            type_vars_outside_requirement_slots(kb, &walked, &mut vars, &mut HashSet::new());
+            let among = |set: &[VarId], v: &VarId| set.iter().any(|x| x.raw() == v.raw());
+            let unfixed: Vec<VarId> = vars
+                .into_iter()
+                .filter(|v| {
+                    !among(&reached, v)
+                        && !among(&every, v)
+                        && !among(&placed, v)
+                        && !kb.is_canonical_type_param_var(*v)
+                })
+                .collect();
+            if !unfixed.is_empty() {
+                open = Some((*slot, walked, unfixed));
+                break;
+            }
+        }
+        let Some((slot, ty, unfixed)) = open else { continue };
+        let column = match slot {
+            SlotKey::Pos(i) => kb.intern(&crate::intern::positional_label(i)),
+            SlotKey::Named(k) => k,
+        };
+        let named = open_slot_named(kb, &ty, &unfixed);
+        disagreements.push(ClauseDisagreement {
+            span: Some(goal.span),
+            context: TypeErrorContext::RuleColumn {
+                relation: *functor,
+                column,
+            },
+            misfit: Misfit::Unfixed { ty, slot: named },
+        });
+    }
+}
+
+/// The variable `v` walks to in `subst`, where it walks to one.
+fn walked_var(kb: &mut KnowledgeBase, subst: &Substitution, v: VarId) -> Option<VarId> {
+    let at = Value::term(kb.alloc(Term::Var(Var::Global(v))));
+    let walked = walk_type_deep_value(kb, subst, &at);
+    resolved_var(kb, &walked)
+}
+
+/// Is `inner` written within `outer`?
+fn span_within(inner: crate::span::SourceSpan, outer: crate::span::SourceSpan) -> bool {
+    inner.source == outer.source && outer.span.start <= inner.span.start && inner.span.end <= outer.span.end
+}
+
+/// Where `occ` is written: its own span, or — for a node built off the source, as a query's goal
+/// is, whose span is empty — the extent of what it holds that has one. `None` where nothing does.
+fn occurrence_extent(occ: &Rc<NodeOccurrence>) -> Option<crate::span::SourceSpan> {
+    if occ.span.span.end > occ.span.span.start {
+        return Some(occ.span);
+    }
+    let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+    if let Some(expr) = occ.as_expr() {
+        for_each_child(expr, |c| children.push(Rc::clone(c)));
+    }
+    children
+        .iter()
+        .filter_map(occurrence_extent)
+        .reduce(|a, b| {
+            if a.source != b.source {
+                return a;
+            }
+            crate::span::SourceSpan::new(a.source, a.span.start.min(b.span.start), a.span.end.max(b.span.end))
+        })
+}
+
+/// The variables of the types the clause's head reaches, which the clause's own citation fixes
+/// ([`refuse_unfixed_relation_goals`]): those of a head column the relation's columns give a type.
+/// Not those of a column of SOME TYPE — the column of a relation whose clauses give it types with
+/// no join (`mix(?x) :- tagV(?x)` beside `mix(?x) :- ?x <=> 5`) —, which a citation reads no type
+/// at and so fixes nothing of; nor any of a head no goal cites — an entity's constructor, whose
+/// rule clause a goal reads as the entity's construction. Read off the relation's columns where
+/// they are read: while they are, the clause's reading reports nothing, and every head column
+/// counts.
+fn head_reached(kb: &mut KnowledgeBase, site: ClauseSite<'_>, st: &ClauseConstraints) -> Vec<VarId> {
+    let ClauseSite::Rule { head, .. } = site else {
+        return Vec::new();
+    };
+    let own = kb.head_functor(head);
+    if own.is_some_and(|f| kb.is_entity_constructor(f)) {
+        return Vec::new();
+    }
+    let reading = own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f));
+    let own_columns = own.filter(|_| !reading).and_then(|f| rule_goal_columns_unopened(kb, f));
+    let slots: Vec<(SlotKey, TermId)> = match kb.get_term(head) {
+        Term::Fn {
+            pos_args,
+            named_args,
+            ..
+        } => pos_args
+            .iter()
+            .enumerate()
+            .map(|(i, a)| (SlotKey::Pos(i), *a))
+            .chain(named_args.iter().map(|(k, a)| (SlotKey::Named(*k), *a)))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut reached: Vec<VarId> = Vec::new();
+    let mut seen = HashSet::new();
+    for (slot, arg) in slots {
+        let some_type = own_columns.as_ref().is_some_and(|columns| {
+            columns
+                .iter()
+                .any(|(s, c)| *s == slot && matches!(c, ColumnType::Some))
+        });
+        if some_type {
+            continue;
+        }
+        let mut keys: Vec<u32> = Vec::new();
+        head_var_keys(kb, arg, &mut keys);
+        for d in keys {
+            if let Some(ty) = st.var_types.get(&d) {
+                let ty = walk_type_deep_value(kb, &st.subst, ty);
+                crate::kb::node_occurrence::collect_value_type(kb, &ty, &mut reached, &mut seen);
+            }
+        }
+    }
+    reached
+}
+
+/// The clause's variables a committed `<=>` makes the value of something other than a variable —
+/// `?l` of `?l <=> []` — and, through a `<=>` between two variables, those one such is
+/// ([`refuse_unfixed_relation_goals`]'s `held`). A goal under a negation or in a branch of `|` is
+/// not the clause's, and makes none.
+fn defined_by_a_value(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> HashSet<u32> {
+    let mut goals: Vec<Rc<NodeOccurrence>> = Vec::new();
+    for g in site.body(kb) {
+        conjuncts(kb, &g, &mut goals);
+    }
+    let mut defined: HashSet<u32> = HashSet::new();
+    let mut aliases: Vec<(u32, u32)> = Vec::new();
+    for g in &goals {
+        let Some((functor, pos_args, named_args)) = g.as_expr().and_then(expr_call_parts) else {
+            continue;
+        };
+        let unify = matches!(kb.builtin_of(functor), Some(crate::kb::resolve::BuiltinTag::Unify));
+        let [a, b] = pos_args else { continue };
+        if !unify || !named_args.is_empty() {
+            continue;
+        }
+        match (a.var_key(kb), b.var_key(kb)) {
+            (Some(x), Some(y)) => aliases.push((x, y)),
+            (Some(x), None) | (None, Some(x)) => {
+                defined.insert(x);
+            }
+            (None, None) => {}
+        }
+    }
+    loop {
+        let before = defined.len();
+        for &(x, y) in &aliases {
+            if defined.contains(&x) || defined.contains(&y) {
+                defined.insert(x);
+                defined.insert(y);
+            }
+        }
+        if defined.len() == before {
+            return defined;
+        }
+    }
+}
+
+/// The De Bruijn slots of the variables the head term `head` holds, at any depth.
+fn head_var_keys(kb: &KnowledgeBase, head: TermId, out: &mut Vec<u32>) {
+    match kb.get_term(head) {
+        Term::Var(Var::DeBruijn(d)) => out.push(*d),
+        Term::Fn { pos_args, named_args, .. } => {
+            let args: Vec<TermId> = pos_args.iter().copied().chain(named_args.iter().map(|(_, a)| *a)).collect();
+            for a in args {
+                head_var_keys(kb, a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether every clause of `functor` is a FACT — no body and no type its head writes — a
+/// relation of facts, whose goals §9 leaves to S3 (060.1 §8.22): its columns are the types its
+/// values have, which S3 makes its type parameters. A clause whose head writes a type
+/// (`rule n2(?r: Result[T = String, E = ?e]) :- true`, its body folded away) declares its
+/// columns, as a rule does.
+///
+/// The clauses are the name's as a citation reads them, a rule's label first
+/// ([`KnowledgeBase::clause_ids_of`]): read by head functor alone, a label named no clause, and a
+/// citation by it (`tagL.takeN(5)` over `rule tagL: tagV(…) :- …`) passed for one of facts. A
+/// name with no clause is no relation of facts.
+pub(super) fn relation_of_facts(kb: &KnowledgeBase, functor: Symbol) -> bool {
+    let clauses = kb.clause_ids_of(functor);
+    !clauses.is_empty()
+        && clauses.iter().all(|&rid| {
+            kb.rule_body_nodes(rid).is_empty()
+                && kb.rule_type_bounds(rid).is_empty()
+                && kb.rule_type_params(rid).is_empty()
+        })
+}
+
+/// The variables of `ty` but for those only a sort's named requirement slot holds (`O` of
+/// `Ranked[T = Int64, O = ?o]`): a citation fills such a slot only by writing it, and is refused
+/// where it does not (060.1 §8.2).
+pub(super) fn type_vars_outside_requirement_slots(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    out: &mut Vec<VarId>,
+    seen: &mut HashSet<u32>,
+) {
+    match extract_type(kb, ty) {
+        TypeExtractor::Parameterized { base, bindings } => {
+            let slots: Vec<String> = kb
+                .named_requirement_slots(kb.canonical_sort_sym(base))
+                .iter()
+                .map(|s| kb.local_name_of(s.binder).to_string())
+                .collect();
+            for (key, arg) in bindings {
+                let short = short_name_of(kb.local_name_of(key)).to_owned();
+                if slots.iter().any(|s| *s == short) {
+                    continue;
+                }
+                type_vars_outside_requirement_slots(kb, &arg, out, seen);
+            }
+        }
+        _ => crate::kb::node_occurrence::collect_value_type(kb, ty, out, seen),
+    }
 }
 
 /// The type of the dot `dot`, or of a lambda, typed as the dispatch walk types it, at the types

@@ -790,6 +790,28 @@ pub(super) fn open_unwritten_params(
     }
 }
 
+/// 060.1 §8.20 (WI-20261127-DAPCN S2) — `ty`, a type at its sort, as the spec `spec` that sort
+/// provides reads it: `IntBag[N = ?n]` at `Bag` is `Bag[E = ?n]` under `IntBag provides Bag[E =
+/// N]`, read through the carrier's own provision or a chain of them
+/// ([`bindings_through_provisions`]). `None` where `ty` is no sort's application or no
+/// provision leads from its sort to `spec`.
+pub(super) fn type_as_provided_spec(kb: &mut KnowledgeBase, ty: &Value, spec: Symbol) -> Option<Value> {
+    let (carrier, args) = sort_application_parts(kb, ty)?;
+    let mut visited: SmallVec<[Symbol; 4]> = SmallVec::new();
+    let through = bindings_through_provisions(kb, carrier, spec, &args, &mut visited)?;
+    let spec_qn = kb.qualified_name_of(spec).to_string();
+    let named: Vec<(Symbol, Value)> = through
+        .into_iter()
+        .map(|(p, v)| {
+            let short = kb.local_name_of(p).to_owned();
+            (spec_param_key(kb, &spec_qn, &short, p), v)
+        })
+        .collect();
+    let base = kb.make_sort_ref(spec);
+    let (span, owner) = site_of(ty);
+    Some(parameterized_value(kb, base, &named, span, owner))
+}
+
 /// The parameters of `spec` as the provisions from `carrier` to it say them at a value of
 /// `carrier` whose type writes `args` (keyed by the parameter the type wrote, or positionally):
 /// the carrier's own provision (`List provides Stream[T = T, E = {}]` at `List[T = Int64]`), or

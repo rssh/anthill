@@ -1009,7 +1009,7 @@ impl KnowledgeBase {
         options: &ExecuteOptions,
     ) -> Result<SearchStream, LowerError> {
         let goals = self.lower_query(q)?;
-        let goals = self.type_query_goals(&goals)?;
+        let goals = self.type_query_goals(&goals, super::typing::QueryReading::Drained)?;
         Ok(self.resolve_lazy(&goals, &execute_config(options)))
     }
 
@@ -1056,7 +1056,7 @@ impl KnowledgeBase {
         options: &ExecuteOptions,
     ) -> Result<RefutationOutcome, LowerError> {
         let goals = self.lower_query(q)?;
-        let goals = self.type_query_goals(&goals)?;
+        let goals = self.type_query_goals(&goals, super::typing::QueryReading::Drained)?;
         let mut stream = self.resolve_lazy_goals_with_proof(goals, &execute_config(options));
         let mut conditional = Vec::new();
         let mut unbuilt: Option<ResolveError> = None;
@@ -1091,12 +1091,22 @@ impl KnowledgeBase {
     /// what it decided on the occurrence it reads (a call's member), so the goal that runs is
     /// that occurrence, whatever carrier the goal came on. An integrity guard's goals are typed
     /// so too, when the guard is checked ([`KnowledgeBase::check_guards_except`]).
-    pub(crate) fn type_query_goals(&mut self, goals: &[Value]) -> Result<Vec<Value>, LowerError> {
+    ///
+    /// `reading` says whose query it is ([`super::typing::QueryReading`]): every caller here
+    /// reads one again from a value — a relation a body drains, held to 060.1 §9 at its citation;
+    /// a guard's goals, held to it where the constraint's clause was typed; a query a program
+    /// builds at run time (`KB.execute`), which S2 does not refuse at run time. A written query
+    /// is typed where the load reads it (`load::convert_query_terms`).
+    pub(crate) fn type_query_goals(
+        &mut self,
+        goals: &[Value],
+        reading: super::typing::QueryReading,
+    ) -> Result<Vec<Value>, LowerError> {
         let occs: Vec<std::rc::Rc<super::node_occurrence::NodeOccurrence>> = goals
             .iter()
             .map(|g| super::node_occurrence::value_as_occurrence(self, g))
             .collect();
-        let routed = match super::typing::route_query_goals(self, &occs) {
+        let routed = match super::typing::route_query_goals(self, &occs, reading) {
             Ok(routed) => routed,
             Err(refused) => {
                 let details: Vec<String> = refused

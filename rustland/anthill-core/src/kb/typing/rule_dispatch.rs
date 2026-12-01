@@ -2310,7 +2310,7 @@ pub(super) fn collect_term_type_constraints(
         }
         Term::Ref(name) | Term::Ident(name) => {
             let name = *name;
-            constrain_constant_constructor(kb, name, position, &mut st.subst);
+            constrain_constant_constructor(kb, name, position, st);
         }
         _ => {}
     }

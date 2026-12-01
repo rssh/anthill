@@ -341,7 +341,6 @@ namespace atvc1.free
     rule again2(?z) :- again(?z)
     rule againOr(?y) :- dom(?y) | dom(?y)
     rule el(?x: T) :- src(?x)
-    rule counted(1) :- dom(?w)
     rule twice(?y) :- dom(?y), dom(?y)
     rule twice(?y) :- dom(?y)
     rule inner(?v) :- dom(wrap(?v))
@@ -369,27 +368,50 @@ fn free_op(name: &str, expr: &str) -> String {
 /// citation in an operation gets (`Wrap.dom` with no bracket). Refused: the bracket, no
 /// bracket, two rules deep, a goal under `|`, a rule outside the sort, a goal over facts
 /// (`bare`, which answered 3 before, as each value's type was read off the value), a bracket at
-/// a caller's own parameter, a variable of the body, a column inside a construction
-/// (`dom(wrap(?v))`, named in the refusal), and a relation reaching `dom` from three goals in
-/// two clauses (refused once). The clause is not refused: a citation
-/// that types the goal's argument answers — the column's type written (`againT`, 3), a value
-/// for it (1, two rules deep too, and outside the sort), the caller's own parameter carried by
-/// the value (1). FAILS under [M]: the refusals say "a variable of its body that nothing
-/// types", naming no column. FAILS under [U]: every refused program loads, and each floundered at run
-/// time (measured) but `bare`'s. The answering rows pass under every axis.
+/// a caller's own parameter, a column inside a construction (`dom(wrap(?v))`, named in the
+/// refusal), and a relation reaching `dom` from three goals in two clauses (refused once). The
+/// clause is not refused: a citation that types the goal's argument answers — the column's type
+/// written (`againT`, 3), a value for it (1, two rules deep too, and outside the sort), the
+/// caller's own parameter carried by the value (1). FAILS under [M]: the refusals say "a
+/// variable of its body that nothing types", naming no column. FAILS under [U]: every refused
+/// program loads, and each floundered at run time (measured) but `bare`'s. The answering rows
+/// pass under every axis.
+///
+/// SINCE 060.1 §9 (WI-20261127-DAPCN S2) a citation fixes the types of the relation it cites
+/// or is refused (`refuse_unfixed_citation`): where the cited column's type holds the free `T`
+/// — `again`'s `?y` is a `Wrap[T = ?]` — that is the refusal, at the same citation, naming the
+/// column; row (g)'s refusal answers where the column has no type at all (`againOr`'s `?y`
+/// under `|`, `bare`'s `?x`, `inner`'s `?v`). A goal on a relation of the clause's own sort stands
+/// at the clause's instance, as an operation's sibling call does: `rule counted(1) :- dom(?w)`
+/// reads `dom` at `counted`'s own `T`, which a citation of `counted` fixes by its bracket. It
+/// loads, as it did before §9; a citation of `counted` that fixes no `T` is §9's second half's
+/// (the parameter rigid in the body, fixed at each citation or refused). The first cut of S2
+/// refused it at its goal, reading `dom` at a `T` of its own (DAPCN's review: no spelling of a
+/// sibling goal then loaded).
 #[test]
 fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
-    let refused = [
-        ("Wrap[T = Colour].again.takeN(5).length()", "probe", "Wrap.again", "?y", "again"),
-        ("Wrap.again.takeN(5).length()", "noBracket", "Wrap.again", "?y", "again"),
-        ("Wrap[T = Colour].again2.takeN(5).length()", "twoDeep", "Wrap.again2", "?y", "again"),
+    let at_the_column = [
+        ("Wrap[T = Colour].again.takeN(5).length()", "probe", "again", "y"),
+        ("Wrap.again.takeN(5).length()", "noBracket", "again", "y"),
+        ("Wrap[T = Colour].again2.takeN(5).length()", "twoDeep", "again2", "z"),
+        ("anyDom.takeN(5).length()", "outside", "anyDom", "y"),
+        ("Wrap[T = Colour].twice.takeN(5).length()", "twice", "twice", "y"),
+    ];
+    for (expr, name, clause, column) in at_the_column {
+        let errs = crate::common::load_errors_of(&free(&free_op(name, expr)));
+        assert_eq!(errs.len(), 1, "{name}: one refusal, got {errs:?}");
+        crate::common::assert_refused_naming(
+            &errs,
+            &[&format!("`{clause}`'s column `{column}`"), "left open at this citation", "its `T`"],
+            name,
+        );
+    }
+    let untyped_column = [
         ("Wrap[T = Colour].againOr.takeN(5).length()", "orGoal", "Wrap.againOr", "?y", "againOr"),
-        ("anyDom.takeN(5).length()", "outside", "anyDom", "?y", "anyDom"),
         ("bare.takeN(5).length()", "facts", "bare", "?x", "bare"),
-        ("Wrap[T = Colour].twice.takeN(5).length()", "twice", "Wrap.twice", "?y", "twice"),
         ("Wrap[T = Colour].inner.takeN(5).length()", "inner", "Wrap.inner", "?v", "inner"),
     ];
-    for (expr, name, cited, column, clause) in refused {
+    for (expr, name, cited, column, clause) in untyped_column {
         let errs = crate::common::load_errors_of(&free(&free_op(name, expr)));
         assert_eq!(errs.len(), 1, "{name}: one refusal, got {errs:?}");
         crate::common::assert_refused_naming(
@@ -402,20 +424,31 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
             name,
         );
     }
-    let errs = crate::common::load_errors_of(&free(&free_op(
-        "deepWording",
-        "Wrap[T = Colour].again2.takeN(5).length()",
-    )));
-    crate::common::assert_refused_naming(&errs, &["or type the column of `again2` that passes it"], "deepWording");
     let errs = crate::common::load_errors_of(&free(
         "    operation atB[A]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[T = A] =\n      \
          Wrap[T = A].again.takeN(5).length()\n",
     ));
     assert_eq!(errs.len(), 1, "a bracket at the caller's parameter: {errs:?}");
-    crate::common::assert_refused_naming(&errs, &["citation of `atvc1.free.Wrap.again`"], "atB");
-    let errs = crate::common::load_errors_of(&free(&free_op("body", "Wrap[T = Colour].counted.takeN(5).length()")));
-    assert_eq!(errs.len(), 1, "a variable of the body: {errs:?}");
-    crate::common::assert_refused_naming(&errs, &["is given a variable of its body that nothing types"], "body");
+    crate::common::assert_refused_naming(&errs, &["`again`'s column `y`", "left open at this citation"], "atB");
+    let counted = free("").replace(
+        "    rule twice(?y) :- dom(?y), dom(?y)\n",
+        "    rule counted(1) :- dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
+    );
+    let errs = crate::common::load_errors_of(&counted);
+    assert_eq!(errs, Vec::<String>::new(), "a sibling goal stands at the clause's instance");
+    // Row (g)'s refusal of a variable of the body that nothing types answers where §9 does not
+    // read the goal — one under `|`, which the clause does not commit to.
+    let counted_or = free(&free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(5).length()")).replace(
+        "    rule twice(?y) :- dom(?y), dom(?y)\n",
+        "    rule countedOr(1) :- dom(?w) | dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
+    );
+    let errs = crate::common::load_errors_of(&counted_or);
+    assert_eq!(errs.len(), 1, "a variable of the body under `|`: {errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["in `countedOr` is given a variable of its body that nothing types"],
+        "countedOr",
+    );
 
     let ops = [
         free_op("typed", "Wrap[T = Colour].againT.takeN(5).length()"),

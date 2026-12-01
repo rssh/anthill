@@ -19,6 +19,12 @@ pub fn type_display_name_value(kb: &KnowledgeBase, v: &Value) -> String {
     value_display(kb, v, Spelling::Meaning)
 }
 
+/// `v` as [`type_display_name_value`] writes it, every arrow with its effect row
+/// ([`Spelling::Rows`]): for a message whose subject may be the row itself.
+pub(super) fn type_display_with_rows(kb: &KnowledgeBase, v: &Value) -> String {
+    value_display(kb, v, Spelling::Rows)
+}
+
 /// Which name a type written through an alias is shown by.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Spelling {

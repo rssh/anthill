@@ -126,18 +126,30 @@ fn the_goals_bracket_fixes_the_guards_sort_parameter() {
 }
 
 /// AN ARGUMENT AT A COLUMN TYPED WITH IT FIXES IT: over `?p: P`, `Box.g(red(), true, ?r)` is at
-/// `P = Bool`; with the bracket beside it, an argument of another type matches no solution.
+/// `P = Bool`. With the bracket beside it, an argument of another type is refused at load: the
+/// goal's receiver bracket is read where its clause is typed (060.1 §9, WI-20261127-DAPCN S2,
+/// `rule_goal_columns_at_goal`), so `Box[P = Bool].g(red(), 3, ?r)` gives `?p: Bool` an `Int64`,
+/// as the same call of an operation would. Until then the bracket was read at run time alone,
+/// and the goal loaded and matched no solution.
 #[test]
 fn an_argument_at_a_column_typed_with_it_fixes_it() {
     let g = "    rule g[A](?x: A, ?p: P, ?r) :- Sp[C = A, P = P], Sp.crecv(?x, ?r)\n";
     let tail = format!(
-        "{}  rule viaArg(?r) :- Box.g(red(), true, ?r)\n  rule both(?r) :- Box[P = Bool].g(red(), true, ?r)\n  rule other(?r) :- Box[P = Bool].g(red(), 3, ?r)\n",
+        "{}  rule viaArg(?r) :- Box.g(red(), true, ?r)\n  rule both(?r) :- Box[P = Bool].g(red(), true, ?r)\n",
         boxed("sort P = ?", g)
     );
     let src = program("test.z2p21.arg", &tail);
     assert_eq!(answers(&src, "test.z2p21.arg.viaArg"), vec![6]);
     assert_eq!(answers(&src, "test.z2p21.arg.both"), vec![6]);
-    assert_eq!(answers(&src, "test.z2p21.arg.other"), Vec::<i64>::new());
+    let other = program(
+        "test.z2p21.arg2",
+        &format!("{tail}  rule other(?r) :- Box[P = Bool].g(red(), 3, ?r)\n"),
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&other),
+        &["g._2", "expected Bool, got Int64"],
+        "an `Int64` at the column the bracket makes a `Bool`",
+    );
 }
 
 /// THE PARAMETER'S DEFAULT FIXES IT where the goal writes nothing.

@@ -851,6 +851,25 @@ pub enum TypeError {
         sort: Symbol,
         type_param: Symbol,
     },
+    /// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — a citation of a relation leaves a type of one
+    /// of its columns open: nothing at the citation — its arguments, its bracket, the type it
+    /// is expected at, another goal of its clause — fixes a variable of the column's type, so
+    /// the relation would read the type off a value when it runs, which §9 withdraws.
+    UnfixedRelationColumn {
+        span: Option<Span>,
+        /// The cited relation.
+        relation: Symbol,
+        /// The column whose type is left open.
+        column: Symbol,
+        /// The column's type as the citation leaves it.
+        ty: Value,
+        /// What in `ty` is open, as the message names it (`its \`T\``, `its effect row`): the
+        /// slot holding a variable nothing fixed, read where the refusal knows which those are
+        /// ([`open_slot_named`]); `None` where none is told apart.
+        slot: Option<String>,
+        /// Where the relation is cited, which says what fixes a type there.
+        cited_at: CitedAt,
+    },
     /// WI-325: a spec-op call left at least one type parameter abstract
     /// AND the enclosing operation's `requires` chain does not cover the
     /// spec sort. Without a covering `requires`, the runtime has no impl
@@ -2518,6 +2537,14 @@ impl TypeError {
                 type_param,
                 ..
             } => citation_param_message(kb, *relation, *sort, *type_param),
+            TypeError::UnfixedRelationColumn {
+                relation,
+                column,
+                ty,
+                slot,
+                cited_at,
+                ..
+            } => unfixed_relation_column_message(kb, *relation, *column, ty, slot.as_deref(), *cited_at),
             TypeError::MissingRequiresForSpecOp {
                 spec_op_sym,
                 spec_sort_sym,
@@ -2946,6 +2973,7 @@ impl TypeError {
             | TypeError::UnconstrainedTypeParam { span, .. }
             | TypeError::NoFiniteType { span, .. }
             | TypeError::UnconstrainedCitationParam { span, .. }
+            | TypeError::UnfixedRelationColumn { span, .. }
             | TypeError::MissingRequiresForSpecOp { span, .. }
             | TypeError::ProvisionConditionOutOfScope { span, .. }
             | TypeError::LicensedCallWithoutRoute { span, .. }
@@ -3476,6 +3504,24 @@ impl TypeError {
                     span: self.span(kb),
                 }
             }
+            TypeError::UnfixedRelationColumn {
+                span,
+                relation,
+                column,
+                ty,
+                slot,
+                cited_at,
+            } => LoadError::UnfixedRelationColumn {
+                message: unfixed_relation_column_message(
+                    kb,
+                    *relation,
+                    *column,
+                    ty,
+                    slot.as_deref(),
+                    *cited_at,
+                ),
+                span: *span,
+            },
             TypeError::UnconstrainedCitationParam {
                 relation,
                 sort,
@@ -4162,6 +4208,101 @@ fn citation_param_message(
         rel = kb.qualified_name_of(relation),
         rel_short = short_name_of(kb.qualified_name_of(relation)),
     )
+}
+
+/// Where a relation is cited, as [`TypeError::UnfixedRelationColumn`] names what fixes a type
+/// there (060.1 §9 item 2): a rule body's or a query's goal, or an operation body's citation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CitedAt {
+    /// A goal of a rule body, a query or a constraint.
+    Goal,
+    /// A citation in an operation's (or a `const`'s) body.
+    Citation,
+}
+
+/// The wording of [`TypeError::UnfixedRelationColumn`], ONE text for the typer's rendering and
+/// the load error's. Names the column, the type the citation leaves it at — with its rows, so an
+/// open effect row shows — and what is open there (`slot`, [`open_slot_named`]), what at the
+/// citation could have fixed it, and the repair.
+fn unfixed_relation_column_message(
+    kb: &KnowledgeBase,
+    relation: Symbol,
+    column: Symbol,
+    ty: &Value,
+    slot: Option<&str>,
+    cited_at: CitedAt,
+) -> String {
+    let rel = short_name_of(kb.qualified_name_of(relation));
+    let fixers = match cited_at {
+        CitedAt::Goal => "its arguments, its bracket, another goal of the clause",
+        CitedAt::Citation => "its arguments, its bracket, the type it is expected at",
+    };
+    format!(
+        "the type of `{rel}`'s column `{col}` is left open at this {what}: it is `{ty}`, and \
+         nothing fixes {open} — not {fixers}. A relation reads no type off a value (proposal \
+         060.1 §9): give the argument there a type, or write the column's type in `{rel}`'s head",
+        col = kb.local_name_of(column),
+        what = match cited_at {
+            CitedAt::Goal => "goal",
+            CitedAt::Citation => "citation",
+        },
+        ty = type_display_with_rows(kb, ty),
+        open = slot.unwrap_or("it"),
+    )
+}
+
+/// What of `ty` is open, as [`TypeError::UnfixedRelationColumn`]'s message names it: the slot
+/// holding one of the variables `open` — the ones nothing fixed — or an unknown of the operation
+/// typer's (a `TypeVar` placeholder), read breadth first, so the shallowest such slot and the
+/// first of a level in its written order. A slot at the top is named alone (`its \`T\``), one
+/// below by the sort whose slot it is (`its \`Wrap.T\`` in `List[T = Wrap[T = ?t]]`); an arrow
+/// whose row holds one is `its effect row` (`the effect row at its \`List.T\`` below the top).
+/// `None` where nothing of `ty` is told apart.
+pub(super) fn open_slot_named(kb: &mut KnowledgeBase, ty: &Value, open: &[VarId]) -> Option<String> {
+    let is_open = |kb: &mut KnowledgeBase, v: &Value| -> bool {
+        resolved_var(kb, v).is_some_and(|x| open.iter().any(|o| o.raw() == x.raw()))
+            || matches!(type_head(kb, v), TypeHead::TypeVar(_))
+    };
+    let row_open = |kb: &mut KnowledgeBase, row: &Value| -> bool {
+        let mut vars: Vec<VarId> = Vec::new();
+        crate::kb::node_occurrence::collect_value_type(kb, row, &mut vars, &mut HashSet::new());
+        vars.iter().any(|x| open.iter().any(|o| o.raw() == x.raw()))
+    };
+    // Each type of a level, with the slot it stands at (`None` at the top).
+    let mut level: Vec<(Value, Option<String>)> = vec![(ty.clone(), None)];
+    while !level.is_empty() {
+        let mut next: Vec<(Value, Option<String>)> = Vec::new();
+        for (v, at) in level {
+            if type_head_is_callable(kb, &v) {
+                if let Some((params, result, row)) = arrow_parts(kb, &v) {
+                    if row.as_ref().is_some_and(|r| row_open(kb, r)) {
+                        return Some(match at {
+                            None => "its effect row".to_string(),
+                            Some(at) => format!("the effect row at its `{at}`"),
+                        });
+                    }
+                    next.extend(params.into_iter().chain(std::iter::once(result)).map(|c| (c, at.clone())));
+                    continue;
+                }
+            }
+            let TypeExtractor::Parameterized { base, bindings } = extract_type(kb, &v) else {
+                continue;
+            };
+            for (key, arg) in &bindings {
+                let slot = short_name_of(kb.local_name_of(*key)).to_owned();
+                let name = match at {
+                    None => slot,
+                    Some(_) => format!("{}.{slot}", short_name_of(kb.qualified_name_of(base))),
+                };
+                if is_open(kb, arg) {
+                    return Some(format!("its `{name}`"));
+                }
+                next.push((arg.clone(), Some(name)));
+            }
+        }
+        level = next;
+    }
+    None
 }
 
 /// `A = Meters, B = anthill.prelude.Int64` — a [`TypeError::NoProvisionAtCarriers`]'s

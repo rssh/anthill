@@ -69,10 +69,31 @@
 //! `a_citation_outside_the_sort_reads_the_slot_its_argument_carries`.
 //!
 //! PASS EITHER WAY, BY DESIGN: `a_member_operation_answers_as_before`,
-//! `where_an_argument_fixes_it_the_other_instances_are_dropped`,
+//! `where_an_argument_fixes_it_the_other_instances_are_dropped` (but its rule goal's refusal,
+//! 060.1 §9's below),
 //! `a_bound_at_the_callers_parameter_is_checked_through_its_domain_only`,
 //! and the stated limits at
 //! the end of the file. Each says why at its site.
+//!
+//! ## 060.1 §9 (WI-20261127-DAPCN S2)
+//!
+//! A citation now fixes the types of the relation it cites, at load, or is refused: the
+//! variable `close_unfixed_clause_vars` opened as an unknown of the citation is refused where
+//! no argument's type is tied to it (`refuse_unfixed_citation`), and a rule goal that leaves one
+//! open is refused at the goal (`refuse_unfixed_relation_goals`). The table above measured the
+//! rows below under their old names, before that:
+//! `a_variable_the_citation_leaves_unfixed_is_an_unknown` is
+//! [`a_variable_the_citation_leaves_unfixed_is_refused`],
+//! `the_citation_whole_is_refused_at_a_written_instance` is
+//! [`the_citation_whole_is_at_the_instance_it_is_expected_at`] (the expected type fixes it now),
+//! and `a_value_whose_element_nothing_fixes_answers_conditionally` is
+//! [`a_value_whose_element_nothing_fixes_is_refused_at_its_goal`]; `fieldTwice` of
+//! [`two_clauses_that_take_a_sort_apart_are_one_relation`] and `untyped` of
+//! [`a_column_a_rule_goal_types_is_read_at_its_type`] are cited through a typed `let`, which
+//! fixes them. `a_variable_passed_to_a_spec_operation_gets_no_bound` passes unchanged: its
+//! `intBag(n: 1)` fixes `Bag`'s `E` through `IntBag`'s provision, as an operation's argument
+//! does (`constrain_constructed`). The capability's own rows and back-outs are
+//! `wi_dapcn_s2_citation_fixes_types_test`'s.
 //!
 //! WI-20261013-WF14Z's rows here, where a rule goal now types its arguments by the callee's
 //! columns: `a_column_a_rule_goal_types_is_read_at_its_type` (the stated limit that was
@@ -596,6 +617,10 @@ fn a_column_typed_by_a_constructor_is_checked_at_its_citation() {
 /// is the shape that was refused before this ticket — a column typed by an entity field at
 /// its sort's parameter; `ctorTwice` and `kind` are the shapes the constructor's typing
 /// would have added to it.
+///
+/// `fieldTwice`'s column is `holder`'s field at `Holder`'s own `E`, which nothing in its clauses
+/// fixes; since 060.1 §9 (WI-20261127-DAPCN S2) its citation fixes it — here by the typed `let`
+/// it is the value of — where `fieldTwice.takeN(5)` alone is refused.
 #[test]
 fn two_clauses_that_take_a_sort_apart_are_one_relation() {
     let ns = "wi0rrqp.join";
@@ -610,7 +635,9 @@ fn two_clauses_that_take_a_sort_apart_are_one_relation() {
              rule kind(?l, ?k) :- ?l <=> nil, ?k <=> 0\n  \
              rule kind(?l, ?k) :- ?l <=> cons(head: ?h, tail: ?t), ?k <=> 1\n  \
              sort Driver\n    \
-             operation fields() -> Int64 effects {{Error}} = fieldTwice.takeN(5).length()\n    \
+             operation fields() -> Int64 effects {{Error}} =\n      \
+             let r: Relation[T = (x: Wrap[T = Colour]), E = {{Error}}] = fieldTwice\n      \
+             r.takeN(5).length()\n    \
              operation ctors() -> Int64 effects {{Error}} = ctorTwice.takeN(5).length()\n    \
              operation kindOf(xs: List[T = Int64]) -> Int64 effects {{Error, Error[EmptyStream]}} =\n      \
              kind(xs).head.k\n    \
@@ -627,30 +654,29 @@ fn two_clauses_that_take_a_sort_apart_are_one_relation() {
 /// The two solutions `tag` has in every row below, at two instances of `Wrap`.
 const TWO_INSTANCES: &str = "  fact holder(h: wrap(1))\n  fact holder(h: wrap(red))\n";
 
-/// A VARIABLE OF THE CLAUSE THAT A CITATION LEAVES UNFIXED IS AN UNKNOWN (user decision
-/// 2026-10-21). `tag`'s solutions stand at two instances of `Wrap` — `wrap(1)` and
-/// `wrap(red)`, each `?t` read off its value — so what the citation's arguments do not fix
-/// is some `Wrap`: `tag.head.x` loads where nothing asks for its element and is refused
-/// returned as a `Wrap[T = Colour]`, in each way the clause can leave the element open. The
-/// bound's written variable and unwritten slot loaded, and `f` answered `wrap(v: 1)`
-/// whenever that solution came first (they come in no fixed order); the other spellings were
-/// refused only because the first call reading the citation (`.head`) opened a variable
-/// named like a written `?`.
+/// A VARIABLE OF THE CLAUSE THAT A CITATION LEAVES UNFIXED IS REFUSED (060.1 §9 item 2,
+/// WI-20261127-DAPCN S2). `tag`'s solutions stand at two instances of `Wrap` — `wrap(1)` and
+/// `wrap(red)` — so a citation that fixes no instance reads one off each value; until §9 it was
+/// an unknown of the citation (user decision 2026-10-21), so `tag.head.x` loaded where nothing
+/// asked for its element and was refused returned as a `Wrap[T = Colour]`. Now the bare citation
+/// is refused, read back either way, naming `tag`'s column — the bound's written variable, an
+/// unwritten slot, an open one and an inferred column alike —, and the citation that a typed
+/// `let` fixes at an instance loads and answers its solution there.
 ///
 /// Two spellings this row held are no unknown since WI-20261013-WF14Z: `gen(?y)` types `?y`
 /// by `gen`'s column, a `Colour`, so `rule tag(?x) :- gen(?y), ?x <=> wrap(?y)` — and its head
 /// bound `?x: Wrap` — read back as a `Wrap[T = Colour]` load and as a `Wrap[T = Int64]` are
 /// refused, naming `Colour` ([`a_rule_goal_fixes_what_the_citation_leaves_unfixed`]).
 #[test]
-fn a_variable_the_citation_leaves_unfixed_is_an_unknown() {
+fn a_variable_the_citation_leaves_unfixed_is_refused() {
     let spellings = [
-        ("wi0rrqp.u1", "rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)", "Wrap"),
-        ("wi0rrqp.u2", "rule tag(?x: Wrap) :- holder(h: ?x)", "Wrap"),
-        ("wi0rrqp.u3", "rule tag(?x: Wrap[T = ?]) :- holder(h: ?x)", "Wrap"),
-        ("wi0rrqp.u4", "rule tag(?x) :- holder(h: ?x)", "Wrap"),
-        ("wi0rrqp.u6", "rule tag(?x) :- ?x <=> none", "Option"),
+        ("wi0rrqp.u1", "rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
+        ("wi0rrqp.u2", "rule tag(?x: Wrap) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
+        ("wi0rrqp.u3", "rule tag(?x: Wrap[T = ?]) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
+        ("wi0rrqp.u4", "rule tag(?x) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
+        ("wi0rrqp.u6", "rule tag(?x) :- ?x <=> none", "Option", "Option[T = Colour]", "none"),
     ];
-    for (ns, rule, sort) in spellings {
+    for (ns, rule, sort, at, shown) in spellings {
         let read_back = |ns: &str, ret: &str| {
             program(
                 ns,
@@ -660,37 +686,48 @@ fn a_variable_the_citation_leaves_unfixed_is_an_unknown() {
                 ),
             )
         };
-        let errs = crate::common::load_errors_of(&read_back(ns, &format!("{sort}[T = Colour]")));
-        assert_eq!(errs.len(), 1, "`{rule}`: one refusal, got {errs:?}");
-        crate::common::assert_refused_naming(
-            &errs,
-            &["f.return", &format!("expected {sort}[T = Colour], got {sort}[T = ?")],
-            &format!("`{rule}` read back as a `{sort}[T = Colour]`"),
-        );
-        // The bound's written variable is named as written, where the body's unification
-        // met it with a variable of its own (`holder`'s field).
-        if rule.contains("?t") {
+        for ret in [at.to_string(), sort.to_string()] {
+            let errs = crate::common::load_errors_of(&read_back(&format!("{ns}r"), &ret));
+            assert_eq!(errs.len(), 1, "`{rule}` read back as a `{ret}`: one refusal, got {errs:?}");
             crate::common::assert_refused_naming(
                 &errs,
-                &["got Wrap[T = ?t]"],
-                "the author's `?t`, not the body's variable",
+                &["`tag`'s column `x`", "left open at this citation", "its `T`"],
+                &format!("`{rule}` read back as a `{ret}`"),
             );
+            // The bound's written variable is named as written, where the body's unification
+            // met it with a variable of its own (`holder`'s field): `unified_column_types`' `back`.
+            if rule.contains("?t") {
+                crate::common::assert_refused_naming(
+                    &errs,
+                    &["it is `Wrap[T = ?t]`"],
+                    "the author's `?t`, not the body's variable",
+                );
+            }
         }
         let ns = format!("{ns}ok");
-        let mut interp = crate::common::interp_for(&read_back(&ns, sort));
+        let src = program(
+            &ns,
+            &format!(
+                "{WRAP}{TWO_INSTANCES}  {rule}\n  \
+                 operation f() -> {at} effects {{Error, Error[EmptyStream]}} =\n    \
+                 let r: Relation[T = (x: {at}), E = {{Error}}] = tag\n    \
+                 r.head.x\n"
+            ),
+        );
+        let mut interp = crate::common::interp_for(&src);
         let out = interp
             .call(&format!("{ns}.f"), &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
-            .unwrap_or_else(|e| panic!("`{rule}` read back as a `{sort}`: {e:?}"));
+            .unwrap_or_else(|e| panic!("`{rule}` fixed at `{at}`: {e:?}"));
         let printer = anthill_core::persistence::print::TermPrinter::new(interp.kb());
         let rendered = match &out {
             Value::Node(occ) => printer.print_occurrence(occ),
             Value::Term { id, .. } => printer.print_term(*id),
             other => format!("{other:?}"),
         };
-        assert!(
-            rendered.contains("wrap") || rendered.contains("none"),
-            "`{rule}` read back as a `{sort}`: one of its solutions, got `{rendered}`"
-        );
+        assert!(rendered.contains(shown), "`{rule}` fixed at `{at}`: its solution there, got `{rendered}`");
+        if shown == "wrap" {
+            assert!(rendered.contains("red"), "`{rule}` fixed at `{at}`: the `Colour` one, got `{rendered}`");
+        }
     }
 }
 
@@ -735,91 +772,125 @@ fn a_rule_goal_fixes_what_the_citation_leaves_unfixed() {
     }
 }
 
-/// The citation itself, returned whole or passed at a written instance, is refused as its
-/// rows are: `.head` reads nothing the citation did not already say. Both loaded, and
-/// `r().head.x` was `wrap(v: 1)`. Passed at `Relation[T = (x: Wrap), …]` it loads and holds
-/// both solutions.
+/// The citation itself, returned whole or passed at a written instance, was refused as its rows
+/// were: `.head` reads nothing the citation did not already say. Both loaded before that, and
+/// `r().head.x` was `wrap(v: 1)`.
+///
+/// Since 060.1 §9 (WI-20261127-DAPCN S2) the type a citation is expected at fixes the clause's
+/// variable, as it fixes a call's type parameter (`take(mk())` over `mk[T]() -> List[T = T]`):
+/// returned as a `Relation[T = (x: Wrap[T = Colour]), …]`, or passed to a parameter of that
+/// type, `tag` is the relation at `Colour`, and loads; each answers the one solution there.
+/// Passed at `Relation[T = (x: Wrap), …]` — `Wrap` at an open slot, which fixes nothing, as
+/// `takeAny(mk())` over `takeAny(l: List)` fixes no `T` of `mk[T]` ("expected a type for 'T', got
+/// unconstrained") — it is refused, naming the column; it loaded and held both solutions. Where
+/// nothing is expected — the receiver of `.takeN` — it is refused too
+/// (`wi_dapcn_s2_citation_fixes_types_test`).
 #[test]
-fn the_citation_whole_is_refused_at_a_written_instance() {
-    let whole = |ns: &str, body: &str| {
-        wrap_errors(ns, &format!("{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n{body}"))
-    };
-    crate::common::assert_refused_naming(
-        &whole(
-            "wi0rrqp.w1",
-            "  operation r() -> Relation[T = (x: Wrap[T = Colour]), E = {Error}] = tag\n",
-        ),
-        &[
-            "r.return",
-            "expected Relation[T = (x: Wrap[T = Colour]), E = {Error}], got Relation[T = (x: Wrap[T = ?",
-        ],
-        "returned whole",
-    );
-    crate::common::assert_refused_naming(
-        &whole(
-            "wi0rrqp.w2",
-            "  operation take(r: Relation[T = (x: Wrap[T = Colour]), E = {Error}]) -> Int64 effects {Error} =\n    \
-             r.takeN(5).length()\n  \
-             operation f() -> Int64 effects {Error} = take(tag)\n",
-        ),
-        &["take.r", "expected Relation[T = (x: Wrap[T = Colour]), E = {Error}], got Relation[T = (x: Wrap[T = ?"],
-        "passed to a parameter at a written instance",
-    );
-    let ns = "wi0rrqp.w3";
+fn the_citation_whole_is_at_the_instance_it_is_expected_at() {
+    let ns = "wi0rrqp.w1";
     let src = program(
         ns,
         &format!(
             "{WRAP}{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  \
-             operation take(r: Relation[T = (x: Wrap), E = {{Error}}]) -> Int64 effects {{Error}} =\n    \
+             operation r() -> Relation[T = (x: Wrap[T = Colour]), E = {{Error}}] = tag\n  \
+             operation whole() -> Int64 effects {{Error}} = r().takeN(5).length()\n  \
+             operation take(r: Relation[T = (x: Wrap[T = Colour]), E = {{Error}}]) -> Int64 effects {{Error}} =\n    \
              r.takeN(5).length()\n  \
-             operation f() -> Int64 effects {{Error}} = take(tag)\n"
+             operation passed() -> Int64 effects {{Error}} = take(tag)\n"
         ),
     );
-    assert_eq!(drive(&src, &format!("{ns}.f")), 2, "both solutions, at no written instance");
+    let mut interp = crate::common::interp_for(&src);
+    assert_eq!(call_int(&mut interp, &format!("{ns}.whole")), 1, "returned whole, at `Colour`");
+    assert_eq!(call_int(&mut interp, &format!("{ns}.passed")), 1, "passed at `Colour`");
+    crate::common::assert_refused_naming(
+        &wrap_errors(
+            "wi0rrqp.w2",
+            &format!(
+                "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  \
+                 operation takeAny(r: Relation[T = (x: Wrap), E = {{Error}}]) -> Int64 effects {{Error}} =\n    \
+                 r.takeN(5).length()\n  \
+                 operation open() -> Int64 effects {{Error}} = takeAny(tag)\n"
+            ),
+        ),
+        &["`tag`'s column `x`", "left open at this citation"],
+        "passed at no written instance",
+    );
 }
 
 /// WHERE AN ARGUMENT FIXES IT, the citation reads the solutions at that instance, and the
 /// others are not its solutions: the typed head's domain check is handed the dictionary of
 /// `Wrap[T = Colour]` the citation built (060-implementation §7.3 S3a). `[]` holds no element,
-/// so no value fixes `?t` at run time; reached as a rule goal, where nothing hands the check
-/// a dictionary, the same rule answers both. PASSES EITHER WAY, BY DESIGN: the control that
-/// the unknown is minted only for what the citation leaves unfixed.
+/// so no value fixes `?t` at run time. Its first half PASSES EITHER WAY, BY DESIGN: the control
+/// that the unknown is minted only for what the citation leaves unfixed.
+///
+/// Reached as a rule goal, `rule q(?n) :- tag3([], ?x), ?n <=> 1`, nothing fixes `?t` — `[]` holds
+/// no element and `?x` is the clause's own — and the same rule answered both. Since 060.1 §9
+/// (WI-20261127-DAPCN S2) that goal is refused at load, naming `tag3`'s column and the `T` it
+/// leaves open: the second half FAILS with that refusal backed out (`refuse_unfixed_relation_goals`,
+/// `wi_dapcn_s2_citation_fixes_types_test`'s back-out A; measured).
 #[test]
 fn where_an_argument_fixes_it_the_other_instances_are_dropped() {
     let ns = "wi0rrqp.a1";
+    let tag3 = "  rule tag3(?w: List[T = Wrap[T = ?t]], ?x: Wrap[T = ?t]) :- holder(h: ?x)\n";
     let src = program(
         ns,
         &format!(
-            "{WRAP}{TWO_INSTANCES}  rule tag3(?w: List[T = Wrap[T = ?t]], ?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
-             rule q(?n) :- tag3([], ?x), ?n <=> 1\n  \
+            "{WRAP}{TWO_INSTANCES}{tag3}  \
              operation f(e: List[T = Wrap[T = Colour]]) -> Int64 effects {{Error}} = tag3(e).takeN(5).length()\n  \
-             operation g() -> Int64 effects {{Error}} = f([])\n  \
-             operation viaGoal() -> Int64 effects {{Error}} = q.takeN(5).length()\n"
+             operation g() -> Int64 effects {{Error}} = f([])\n"
         ),
     );
     let mut interp = crate::common::interp_for(&src);
     assert_eq!(call_int(&mut interp, &format!("{ns}.g")), 1, "the solution at `Colour`");
-    assert_eq!(call_int(&mut interp, &format!("{ns}.viaGoal")), 2, "both, through a rule goal");
+    crate::common::assert_refused_naming(
+        &wrap_errors("wi0rrqp.a2", &format!("{TWO_INSTANCES}{tag3}  rule q(?n) :- tag3([], ?x), ?n <=> 1\n")),
+        &["`tag3`'s column `_1`", "List[T = Wrap[T = ?t]]", "its `Wrap.T`"],
+        "a rule goal that fixes nothing of `?t`",
+    );
 }
 
 /// A COLUMN A RULE GOAL FILLS IS READ AT ITS TYPE (068-implementation §6.2, decision 1):
-/// `untyped(?x) :- tag(?x)` reads `?x` at `tag`'s column, a `Wrap`, so `untyped.head.x`
-/// returned as an `Int64` is refused. Read at no type — a rule goal typed none of its
+/// `untyped(?x) :- tag(?x)` reads `?x` at `tag`'s column, a `Wrap`, so `untyped`'s solutions
+/// returned as an `Int64` are refused. Read at no type — a rule goal typed none of its
 /// arguments — it loaded, and `f` answered a `wrap`. FAILS with the rule goal read as no
 /// position (`LatePosition::RuleGoal`).
+///
+/// Since 060.1 §9 (WI-20261127-DAPCN S2) the citation fixes the column's `T` — here through the
+/// typed `let` it is the value of — and the bare `untyped.head.x`, which fixes nothing, is
+/// refused at the citation (`wi_dapcn_s2_citation_fixes_types_test`). The typed `let` gives the
+/// citation its `Wrap[T = Colour]` by itself, so the refusal above holds whatever the goal typed;
+/// what tells the goal's typing apart is an argument at the column: `untyped(5)` is refused, a
+/// `5` being no `Wrap`, where a column typed by nothing takes it. That half FAILS with the rule
+/// goal read as no position (`LatePosition::RuleGoal`; measured).
 #[test]
 fn a_column_a_rule_goal_types_is_read_at_its_type() {
     let errs = wrap_errors(
         "wi0rrqp.l1",
         &format!(
             "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  rule untyped(?x) :- tag(?x)\n  \
-             operation f() -> Int64 effects {{Error, Error[EmptyStream]}} = untyped.head.x\n"
+             operation f() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
+             let r: Relation[T = (x: Wrap[T = Colour]), E = {{Error}}] = untyped\n    \
+             r.head.x\n"
         ),
     );
     crate::common::assert_refused_naming(
         &errs,
-        &["f.return", "expected Int64, got Wrap[T = ?"],
+        &["f.return", "expected Int64, got Wrap[T = Colour]"],
         "a `Wrap` column returned as an `Int64`",
+    );
+    let errs = wrap_errors(
+        "wi0rrqp.l2",
+        &format!(
+            "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)
+  rule untyped(?x) :- tag(?x)
+               operation g() -> Int64 effects {{Error}} = untyped(5).takeN(5).length()
+"
+        ),
+    );
+    crate::common::assert_refused_naming(
+        &errs,
+        &["argument binding column `x` has an incompatible type"],
+        "an `Int64` at a `Wrap` column",
     );
 }
 
@@ -906,16 +977,17 @@ fn a_free_part_at_a_fixed_instance_is_filled_from_its_domain() {
     assert_eq!(drive(&src, &format!("{ns}.n")), 2, "`wrap(red)` and `wrap(green)`");
 }
 
-/// A VALUE WHOSE ELEMENT NOTHING FIXES ANSWERS CONDITIONALLY (user, 2026-10-21: it loads).
-/// `gen` builds `?w <=> wrap(inner: ?i)`, a `Wrap[E = e]`, and `elemOfSum` reaches `gen` as a
-/// rule goal and never reads `?w`: nothing fixes `e`, so the column's check cannot fill `?i`
-/// and the answer `sum` stands on it. It was definite while the column had no check. The
-/// control, `elemT`, fixes the element at `genT`'s column and answers definitely. (The row
-/// handed a dictionary between the two rules as a value, `?d = require[Zeroable[?]]`, which
-/// proposal 060.1 §5 removed; measured on the earlier program, the same residual.)
+/// A VALUE WHOSE ELEMENT NOTHING FIXES IS REFUSED AT THE GOAL THAT LEAVES IT OPEN (060.1 §9,
+/// WI-20261127-DAPCN S2). `gen` builds `?w <=> wrap(inner: ?i)`, a `Wrap[E = e]`, and `elemOfSum`
+/// reaches `gen` as a rule goal and never reads `?w`: nothing fixes `e`. It loaded (user,
+/// 2026-10-21), and its answer stood on the column's check, which could not fill `?i` — conditional;
+/// the clause would read `e` off a value when it ran, which §9 withdraws. The control, `elemT`, fixes
+/// the element at `genT`'s column and answers definitely.
 #[test]
-fn a_value_whose_element_nothing_fixes_answers_conditionally() {
-    let src = r#"
+fn a_value_whose_element_nothing_fixes_is_refused_at_its_goal() {
+    let src = |extra: &str| {
+        format!(
+            r#"
 namespace wi0rrqp.g1
   import anthill.prelude.Int64
   sort Sum
@@ -925,18 +997,21 @@ namespace wi0rrqp.g1
     sort E = ?
     entity wrap(inner: E)
   end
-  import wi0rrqp.g1.Sum.{sum}
-  import wi0rrqp.g1.Wrap.{wrap}
+  import wi0rrqp.g1.Sum.{{sum}}
+  import wi0rrqp.g1.Wrap.{{wrap}}
   rule gen(?w) :- ?w <=> wrap(inner: ?i)
-  rule elemOfSum(?s) :- gen(?w), ?s <=> sum()
   rule genT(?w: Wrap[E = Sum]) :- ?w <=> wrap(inner: ?i)
   rule elemT(?s) :- genT(?w), ?s <=> sum()
-end
-"#;
-    let mut kb = crate::common::load_kb_with(src);
-    let all = crate::common::query_unary(&mut kb, "wi0rrqp.g1.elemOfSum");
-    assert_eq!(all.len(), 1, "one answer, got {all:?}");
-    assert!(!all[0].1, "conditional on `?w`'s check, got {all:?}");
+{extra}end
+"#
+        )
+    };
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src("  rule elemOfSum(?s) :- gen(?w), ?s <=> sum()\n")),
+        &["`gen`'s column `_1`", "Wrap[E = ?", "its `E`"],
+        "`gen(?w)` with `?w` the clause's own",
+    );
+    let mut kb = crate::common::load_kb_with(&src(""));
     let fixed = crate::common::query_unary(&mut kb, "wi0rrqp.g1.elemT");
     assert!(fixed.len() == 1 && fixed[0].1, "the element fixed at the column: definite, got {fixed:?}");
 }

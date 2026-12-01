@@ -35,7 +35,7 @@ pub(super) fn relation_reference_type(
         columns.iter().map(|c| (c.name, c.ty.clone())).collect();
     let ty = relation_type_from_columns(kb, sym, columns, occ.span, span)?;
     let opened_params = opened.as_ref().map(|(_, params)| params.clone()).unwrap_or_default();
-    let ty = settle_citation_type(
+    let (ty, expected_read) = settle_citation_type(
         kb,
         site.env,
         &mut subst,
@@ -45,13 +45,18 @@ pub(super) fn relation_reference_type(
         site.expected,
         ty,
     )?;
+    // A bare reference takes no bracket: the loader refuses one on a relation's name, and
+    // leaves the name — a citation whose type the refused bracket would have fixed, and whose
+    // open types and routes would be refused for being open, the same refusal said again.
+    let refused_bracket = kb.refused_bracket_sites.contains(&occ.span);
+    if !refused_bracket && expected_read != ExpectedRead::Refused {
+        refuse_unfixed_citation(kb, sym, span, &column_types, &[], &[], &subst)?;
+    }
     let ty = close_unfixed_clause_vars(kb, &column_types, &[], &subst, ty);
     // S2 — the bare citation's implicit arguments: no column is bound, so each read is
     // routed over the columns' own types at this citation — see [`PendingCitationRoutes`].
-    // A bare reference takes no bracket: the loader refuses one on a relation's name, and
-    // leaves the name — a citation whose type the refused bracket would have fixed, and whose
-    // routes would be refused for being open, the same refusal said again. Not routed.
-    if kb.refused_bracket_sites.contains(&occ.span) {
+    // Not routed where the bracket was refused (above).
+    if refused_bracket {
         return Ok(ty);
     }
     citation_routes(
@@ -344,6 +349,8 @@ fn met_with_column(
 /// The expected type is read in the body's own terms, as the bracket is
 /// ([`seed_citation_params`]): a parameter it names pins the citation to that parameter's
 /// rigid, which nothing else can then unify with.
+///
+/// Answers the citation's type and what its expected type did there ([`ExpectedRead`]).
 #[allow(clippy::too_many_arguments)]
 fn settle_citation_type(
     kb: &mut KnowledgeBase,
@@ -354,17 +361,27 @@ fn settle_citation_type(
     opened: Option<(Symbol, Vec<CitationParam>)>,
     expected: Option<&Value>,
     ty: Value,
-) -> Result<Value, TypeError> {
-    let Some((owner, params)) = opened else {
-        return Ok(ty);
-    };
+) -> Result<(Value, ExpectedRead), TypeError> {
+    // 060.1 §9 item 2 (WI-20261127-DAPCN S2) — the expected type pins the cited clauses' own
+    // variables as it pins the sort's parameters: `operation r() -> Relation[T = (x: Wrap[T =
+    // Colour]), …] = tag` over `rule tag(?x) :- holder(h: ?x)` is `tag` at `Colour`, as a call
+    // `mk()` of `mk[T]() -> List[T = T]` returned as a `List[T = Colour]` is. Read only for a
+    // relation of a sort with parameters, it fixed none of them, and the citation was refused
+    // for the return it left open.
+    let mut read = ExpectedRead::Absent;
     if let Some(expected) = expected {
         let expected = written_type_at_body_rigids(kb, env, expected);
         let mut trial = subst.clone();
-        if unify_types(kb, &mut trial, &ty, &expected) {
+        read = if unify_types(kb, &mut trial, &ty, &expected) {
             *subst = trial;
-        }
+            ExpectedRead::Adopted
+        } else {
+            ExpectedRead::Refused
+        };
     }
+    let Some((owner, params)) = opened else {
+        return Ok((walk_type_deep_value(kb, subst, &ty), read));
+    };
     for p in &params {
         let var_term = kb.alloc(Term::Var(Var::Global(p.var)));
         if resolved_var(kb, &walk_view(kb, subst, &TermIdView(var_term))).is_some() {
@@ -376,7 +393,23 @@ fn settle_citation_type(
             });
         }
     }
-    Ok(walk_type_deep_value(kb, subst, &ty))
+    Ok((walk_type_deep_value(kb, subst, &ty), read))
+}
+
+/// What a citation's expected type did ([`settle_citation_type`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExpectedRead {
+    /// No type was passed down.
+    Absent,
+    /// It unified with the citation's type, and fixed what it writes.
+    Adopted,
+    /// It did not unify: a mismatch, which the ordinary expected-type check reports. The
+    /// citation's open types are not refused beside it (060.1 §9 item 2): which slot the
+    /// expected type would have fixed is not known, and "nothing fixes its `T` — not the type
+    /// it is expected at" named a slot the expected type writes, sending the author to repair
+    /// the wrong thing (`-> Relation[T = (x: Wrap[T = Colour], n: String), …] = tagP` over an
+    /// `Int64` `n`).
+    Refused,
 }
 
 /// WI-20260911-WT8WG — the citation-site diagnostic for a `<Sort>.domain` that was
@@ -1097,7 +1130,7 @@ pub(super) fn relation_reference_type_applied(
         .collect();
     let ty = relation_type_from_columns(kb, sym, free, occ.span, span)?;
     let opened_params = opened.as_ref().map(|(_, params)| params.clone()).unwrap_or_default();
-    let ty = settle_citation_type(
+    let (ty, expected_read) = settle_citation_type(
         kb,
         site.env,
         &mut subst,
@@ -1107,6 +1140,14 @@ pub(super) fn relation_reference_type_applied(
         site.expected,
         ty,
     )?;
+    if expected_read != ExpectedRead::Refused {
+        let arg_types: Vec<Value> = pos_results
+            .iter()
+            .chain(named_results.iter())
+            .filter_map(|r| r.as_ref().ok().map(|a| a.ty.clone()))
+            .collect();
+        refuse_unfixed_citation(kb, sym, span, &column_types, &bound, &arg_types, &subst)?;
+    }
     let ty = close_unfixed_clause_vars(kb, &column_types, &bound, &subst, ty);
     citation_routes(
         kb,
@@ -1121,6 +1162,105 @@ pub(super) fn relation_reference_type_applied(
         selections,
     );
     Ok(ty)
+}
+
+/// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — AN OPERATION BODY'S CITATION FIXES THE TYPES OF THE
+/// RELATION IT CITES, as its call of an operation fixes the operation's type parameters (WI-270):
+/// a variable of the cited clauses' column types (`column_types`, fresh for this citation) that
+/// a free column holds and nothing fixed — not an argument (`arg_types`, which a variable tied
+/// to is the caller's to fix), the bracket, nor the expected type, each read into `subst` before
+/// this — is refused, naming the column and the type it leaves open. `tag.head.x` over `rule
+/// tag(?x: Wrap[T = ?t]) :- holder(h: ?x)` is refused; `tag[…]` nothing writes `?t` with, so the
+/// repair is an argument's type or the column's, written in the head. Until §9 such a variable
+/// was opened to a rigid of the citation, read off each value when the relation ran
+/// ([`close_unfixed_clause_vars`], which still opens one an argument's type is tied to).
+///
+/// A FREE COLUMN AN ARGUMENT'S UNKNOWN REACHES IS OPEN. A slot an argument writes as a value at
+/// every instance — the element of `[]`, which the operation typer types as an unknown — fixes
+/// the bound column it is at (060.1 §8.20), and nothing more: where a variable of the clauses
+/// carries that unknown into a free column, the free column's value is the relation's answer,
+/// not the argument, and its type would be read off it. `pairW(wrap(v: [])).head.b` over `rule
+/// pairW(?a: Wrap[T = ?t], ?b: Wrap[T = ?t]) :- stockW(w: ?b)` loaded and failed at run time
+/// reading `b` at the `Int64` an annotation gave it where the fact held a `List[T = String]`.
+///
+/// NOT HERE, as at a rule body's goal ([`refuse_unfixed_relation_goals`]): a relation whose
+/// clauses are all facts (060.1 §8.22), a column whose whole type is a variable, a sort's named
+/// requirement slot (§8.2), and a relation that declares type parameters — an introducer's,
+/// which §9's second half reads at its citations (the goal's own bracket, the parameter rigid in
+/// the body) and which a requirement's routing refuses where a citation leaves one open.
+#[allow(clippy::too_many_arguments)]
+fn refuse_unfixed_citation(
+    kb: &mut KnowledgeBase,
+    sym: Symbol,
+    span: Option<Span>,
+    column_types: &[(Symbol, Value)],
+    bound: &[Symbol],
+    arg_types: &[Value],
+    subst: &Substitution,
+) -> Result<(), TypeError> {
+    if relation_of_facts(kb, sym) || relation_declares_type_params(kb, sym) {
+        return Ok(());
+    }
+    let mut clause_vars: Vec<VarId> = Vec::new();
+    let mut seen = HashSet::new();
+    for (_, t) in column_types {
+        crate::kb::node_occurrence::collect_value_type(kb, t, &mut clause_vars, &mut seen);
+    }
+    if clause_vars.is_empty() {
+        return Ok(());
+    }
+    let mut tied: Vec<VarId> = Vec::new();
+    let mut seen_tied = HashSet::new();
+    for a in arg_types {
+        let a = walk_type_deep_value(kb, subst, a);
+        crate::kb::node_occurrence::collect_value_type(kb, &a, &mut tied, &mut seen_tied);
+    }
+    for (name, t) in column_types {
+        if bound.contains(name) {
+            continue;
+        }
+        let walked = walk_type_deep_value(kb, subst, t);
+        if resolved_var(kb, &walked).is_some() {
+            continue;
+        }
+        let mut vars: Vec<VarId> = Vec::new();
+        type_vars_outside_requirement_slots(kb, &walked, &mut vars, &mut HashSet::new());
+        let open: Vec<VarId> = vars
+            .into_iter()
+            .filter(|v| {
+                clause_vars.iter().any(|c| c.raw() == v.raw()) && !tied.iter().any(|c| c.raw() == v.raw())
+            })
+            .collect();
+        let unknown = holds_a_type_placeholder(kb, &walked) && !holds_a_type_placeholder(kb, t);
+        if open.is_empty() && !unknown {
+            continue;
+        }
+        let slot = open_slot_named(kb, &walked, &open);
+        let shown = parameters_named(kb, &walked);
+        return Err(TypeError::UnfixedRelationColumn {
+            span,
+            relation: sym,
+            column: *name,
+            ty: shown,
+            slot,
+            cited_at: CitedAt::Citation,
+        });
+    }
+    Ok(())
+}
+
+/// Does `ty` hold an unknown of the operation typer's — a reflect `TypeVar` placeholder, the
+/// element `[]` is typed with ([`open_type_placeholders`]' "not known")?
+pub(super) fn holds_a_type_placeholder(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+    let found = std::cell::Cell::new(false);
+    let mark = |kb: &mut KnowledgeBase, v: &Value| -> Option<Value> {
+        if matches!(type_head(kb, v), TypeHead::TypeVar(_)) {
+            found.set(true);
+        }
+        None
+    };
+    rewrite_type_leaves(kb, ty, &mark);
+    found.get()
 }
 
 /// A VARIABLE OF THE CLAUSE THAT A CITATION LEAVES UNFIXED IS AN UNKNOWN, opened to one rigid
@@ -5122,6 +5262,101 @@ pub(super) fn rule_goal_columns(
     kb: &mut KnowledgeBase,
     functor: Symbol,
 ) -> Option<Vec<(SlotKey, ColumnType)>> {
+    let columns = rule_goal_columns_unopened(kb, functor)?;
+    Some(freshen_columns(kb, &columns))
+}
+
+/// A goal's columns as [`rule_goal_columns_at_goal`] reads them for it.
+pub(super) struct GoalColumns {
+    pub(super) columns: Vec<(SlotKey, ColumnType)>,
+    /// The goal's own copies of the parameters of the sort its relation is declared in — those
+    /// a column mentions — that its receiver bracket does not write. A goal on a relation of the
+    /// citing clause's own sort stands there at the clause's instance, as an operation's sibling
+    /// call does ([`place_sibling_call_at_callers_instance`]).
+    pub(super) unwritten_params: Vec<VarId>,
+}
+
+/// 060.1 §9 (WI-20261127-DAPCN S2) — [`rule_goal_columns`] read at the goal's RECEIVER
+/// BRACKET: `Box[T = List[T = Int64]].twin(…)` reads `twin`'s columns with `Box`'s `T` as the
+/// bracket writes it, the rest opened fresh, as a citation's bracket is read
+/// ([`seed_citation_params`], through the one reader [`receiver_bracket_entries`]). A goal
+/// with no receiver bracket, or one on another sort than the relation's — which the goal's
+/// routing refuses where it is written —, reads the columns as [`rule_goal_columns`] does.
+///
+/// THE BRACKET IS READ IN THE CLAUSE'S OWN TERMS, AFTER THE COLUMNS ARE OPENED: a value naming
+/// the citing clause's sort parameter (`Box[T = T].held(?b)` in `sort Box`, `Box[T = U]` in
+/// `sort Outer[U]`) is that parameter's own variable, which the clause holds as its own, and it
+/// binds the goal's FRESH copy of the relation's parameter — a variable the value cannot
+/// mention. Read into the relation's own variable before the columns were opened, the value
+/// was renamed with them, and `Box[T = T]` fixed nothing; `Box[T = List[T = T]]` bound the
+/// variable to a type holding itself, and the walk of the columns overflowed the stack.
+pub(super) fn rule_goal_columns_at_goal(
+    kb: &mut KnowledgeBase,
+    functor: Symbol,
+    goal: &Rc<NodeOccurrence>,
+) -> Option<GoalColumns> {
+    let columns = rule_goal_columns_unopened(kb, functor)?;
+    let (columns, renaming) = freshen_columns_renaming(kb, &columns);
+    let Some(owner) = impl_parent_sort_of_op(kb, functor) else {
+        return Some(GoalColumns {
+            columns,
+            unwritten_params: Vec::new(),
+        });
+    };
+    // The goal's copy of each of the owner's parameters a column mentions.
+    let params: Vec<(Symbol, VarId)> = sort_type_params_as_pairs(kb, owner)
+        .iter()
+        .filter_map(|(param, var_term)| {
+            let Term::Var(Var::Global(canonical)) = kb.get_term(*var_term) else {
+                unreachable!("a published type parameter's canonical variable is a Var::Global term");
+            };
+            let copy = renaming.iter().find(|(v, _)| v.raw() == canonical.raw())?.1;
+            Some((*param, copy))
+        })
+        .collect();
+    let written = call_recv_type_of(goal).cloned().and_then(|rt| {
+        let (base, written) = sort_application_parts(kb, &rt)?;
+        same_sort_canonical(kb, base, owner).then_some(written)
+    });
+    let mut unwritten_params: Vec<VarId> = params.iter().map(|(_, copy)| *copy).collect();
+    let Some(written) = written else {
+        return Some(GoalColumns {
+            columns,
+            unwritten_params,
+        });
+    };
+    let mut bracket = Substitution::new();
+    for entry in receiver_bracket_entries(kb, &TypingEnv::empty(), owner, &written) {
+        let Some(&(_, copy)) = params.iter().find(|(param, _)| *param == entry.param) else {
+            continue;
+        };
+        // A fresh variable, minted for this goal alone: the value is read off the bracket's
+        // text, so it cannot mention it.
+        bracket.bind_value(kb, copy, entry.value);
+        unwritten_params.retain(|v| v.raw() != copy.raw());
+    }
+    let columns = columns
+        .into_iter()
+        .map(|(slot, ty)| {
+            let ty = match ty {
+                ColumnType::Of(ty) => ColumnType::Of(walk_type_deep_value(kb, &bracket, &ty)),
+                ColumnType::Some => ColumnType::Some,
+            };
+            (slot, ty)
+        })
+        .collect();
+    Some(GoalColumns {
+        columns,
+        unwritten_params,
+    })
+}
+
+/// [`rule_goal_columns`] before they are opened for a goal: the relation's columns as its
+/// clauses type them, each read once per typer run.
+pub(super) fn rule_goal_columns_unopened(
+    kb: &mut KnowledgeBase,
+    functor: Symbol,
+) -> Option<Rc<Vec<(SlotKey, ColumnType)>>> {
     if kb.rule_goal_columns_in_flight.borrow().contains(&functor) {
         // A goal on a relation being read — its own, or one of a cycle the walk of
         // [`same_rule_goal_cycle`] did not see — reads nothing, rather than typing its
@@ -5141,7 +5376,7 @@ pub(super) fn rule_goal_columns(
             columns?
         }
     };
-    Some(freshen_columns(kb, &columns))
+    Some(columns)
 }
 
 /// The type of a relation's column as a goal reads it: a type, or SOME TYPE — the column of a
@@ -5598,6 +5833,14 @@ fn freshen_columns(
     kb: &mut KnowledgeBase,
     columns: &[(SlotKey, ColumnType)],
 ) -> Vec<(SlotKey, ColumnType)> {
+    freshen_columns_renaming(kb, columns).0
+}
+
+/// [`freshen_columns`], with each variable renamed and its fresh copy: `(variable, copy)`.
+fn freshen_columns_renaming(
+    kb: &mut KnowledgeBase,
+    columns: &[(SlotKey, ColumnType)],
+) -> (Vec<(SlotKey, ColumnType)>, Vec<(VarId, VarId)>) {
     let mut vars: Vec<VarId> = Vec::new();
     let mut seen = HashSet::new();
     for (_, ty) in columns {
@@ -5606,15 +5849,17 @@ fn freshen_columns(
         }
     }
     if vars.is_empty() {
-        return columns.to_vec();
+        return (columns.to_vec(), Vec::new());
     }
     let mut renaming = Substitution::new();
+    let mut copies: Vec<(VarId, VarId)> = Vec::with_capacity(vars.len());
     for v in vars {
         let fresh = kb.fresh_var(v.name());
         let term = kb.alloc(Term::Var(Var::Global(fresh)));
         renaming.bind_term(kb, v, term);
+        copies.push((v, fresh));
     }
-    columns
+    let columns = columns
         .iter()
         .map(|(slot, ty)| {
             let ty = match ty {
@@ -5623,7 +5868,8 @@ fn freshen_columns(
             };
             (*slot, ty)
         })
-        .collect()
+        .collect();
+    (columns, copies)
 }
 
 /// Does a goal on `callee` from a clause of `caller` close a cycle — is `callee` a relation

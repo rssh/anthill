@@ -3080,7 +3080,7 @@ fn read_unknowns_from_bound(
 
 /// `ty` with every reflect `TypeVar` placeholder — [`value_type_term`]'s "not known" — replaced
 /// by a fresh logic variable a later pin can bind. See [`pin_bound_from_value_open`].
-fn open_type_placeholders(kb: &mut KnowledgeBase, ty: &Value) -> Value {
+pub(super) fn open_type_placeholders(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     match ty {
         Value::Term { id, .. } => Value::term(open_term_placeholders(
             kb,

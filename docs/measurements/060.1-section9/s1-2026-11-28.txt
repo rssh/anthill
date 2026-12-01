@@ -239,3 +239,35 @@ FIRST STEPS of S2, once AGR9S is delivered:
 OPEN, to decide before S4 (not S2): §8.24 — typed rules reached by goals no load typed
 (tests' hand-built `kb.resolve` terms, 34 rows): (i) `kb.resolve` types its goals as a query
 (the lean), or (ii) those rows move to a typed-query helper.
+
+
+5. S2 — THE FIRST HALF (2026-12-01, on de776da66)
+--------------------------------------------------
+
+BUILT (load only, 060.1 §9 item 2): a citation that leaves a type of a rule's column open is
+refused at load — a rule-body goal, a written query, a constraint's goal
+(`refuse_unfixed_relation_goals`, typing/rule_constraints.rs), an operation body's citation
+(`refuse_unfixed_citation`, typing/relation.rs) — naming the column, its type and the slot left
+open (`TypeError`/`LoadError::UnfixedRelationColumn`). What fixes a type is an operation call's
+inference (§8.19–§8.22); the module doc of
+rustland/anthill-core/tests/include/wi_dapcn_s2_citation_fixes_types_test.rs lists it, what is
+not refused and why, and the back-outs measured at each row.
+
+REVIEWED (/code-review max, 2026-12-01) and fixed before commit; the findings, the refuted ones and
+the decision left open are in the ticket's feedback of that day.
+
+NOT BUILT — S2's second half: an introducer with no guard (WI-582's refusal stands); a declared
+type parameter rigid in the body; the goal's own bracket at a declared parameter. Until then a
+relation that declares type parameters is not held to §9 item 2 (its requirement's routing
+refuses a goal leaving one open), and a sort parameter no column names is fixed at a citation by
+its bracket alone, unchecked.
+
+RESUME for the second half:
+  1. Read the ticket's feedback of 2026-12-01 and the S2 test file's module doc.
+  2. The introducer: remove WI-582's refusal of an unguarded introducer (load.rs), lower an
+     introducer's parameter as a rule-scoped type variable rigid in the body, fixed at each
+     citation by the goal's own bracket, its arguments, the expected type — or refused (lift the
+     declared-parameter exemption in `refuse_unfixed_relation_goals` / `refuse_unfixed_citation`,
+     backed out as P in the S2 file). S1's measurement 1 is the rows that then load.
+  3. The kernel-language text stays S5's, agreed with the user first; the sentences S2 made stale
+     are listed in the ticket's feedback of 2026-12-01.

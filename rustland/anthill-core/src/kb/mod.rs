@@ -6360,7 +6360,10 @@ impl KnowledgeBase {
             // No goals means trivially satisfied; count depends on context
             return Ok(GuardStatus::from_holds(min == 0));
         }
-        let goals = self.type_query_goals(&goals)?;
+        // A guard's goals are read again from the constraint's value: the constraint was held to
+        // 060.1 §9 where its `⊥ :- …` clause was typed, at load, and this form has lost what
+        // fixed its goals there (`typing::QueryReading::Drained`).
+        let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
 
         let config = resolve::ResolveConfig {
             // One extra to detect overflow. `saturating_add` guards `some_q`,
@@ -6442,7 +6445,9 @@ impl KnowledgeBase {
         if goals.is_empty() {
             return Ok(GuardStatus::Holds);
         }
-        let goals = self.type_query_goals(&goals)?;
+        // Read as a guard's goals are (above): the `forall`'s body under `not` fixes nothing of
+        // its condition here, as it did in the constraint's clause.
+        let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
 
         // If any DEFINITE solution exists, the forall is violated. WI-519: a
         // floundered residual must NOT count — counting it would report the
@@ -6482,7 +6487,7 @@ impl KnowledgeBase {
                 // negation of empty_query (always true) = false
                 return Ok(GuardStatus::Violated);
             }
-            let goals = self.type_query_goals(&goals)?;
+            let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
             let config = resolve::ResolveConfig {
                 max_solutions: 1,
                 // WI-519: only a DEFINITE inner solution refutes the negation; a

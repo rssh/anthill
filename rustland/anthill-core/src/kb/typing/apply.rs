@@ -8254,7 +8254,9 @@ impl CallOpening {
             if open.contains(v) {
                 continue;
             }
-            let read = written_params.iter().any(|(_, ty)| reads_projection_off(kb, ty, *v));
+            let read = written_params
+                .iter()
+                .any(|(_, ty)| reads_projection_off(kb, ty, *v, written_params));
             let only_whole = written_params.iter().enumerate().all(|(p, (_, ty))| {
                 !writes_type_param(kb, ty, *v) || (whole[p] == Some(*v) && given_construction(p))
             });
@@ -8285,7 +8287,10 @@ impl CallOpening {
         for (i, r) in args.iter().enumerate() {
             let reads = constructed[i]
                 && opened[i].is_none()
-                && at[i].is_some_and(|p| open.iter().any(|v| reads_projection_off(kb, &written_params[p].1, *v)));
+                && at[i].is_some_and(|p| {
+                    open.iter()
+                        .any(|v| reads_projection_off(kb, &written_params[p].1, *v, written_params))
+                });
             if reads {
                 opened[i] = open_argument_slots(kb, &r.ty);
             }
@@ -8405,11 +8410,23 @@ fn var_is_free(kb: &KnowledgeBase, subst: &Substitution, v: VarId) -> bool {
     resolved_var(kb, &walk_view(kb, subst, &Value::Var(Var::Global(v)))) == Some(v)
 }
 
-/// Does `ty` read a projection off the type parameter `v` (`P.Val`)?
-fn reads_projection_off(kb: &KnowledgeBase, ty: &Value, v: VarId) -> bool {
+/// Does `ty` read a projection off the type parameter `v` — written `P.Val`, or as the value path
+/// `c.Val` off a parameter of the callee's (`params`) written `P` whole: kernel-language §8.7 reads
+/// `x.Key` off `x: P` as `P.Key`, "the two spellings are one type", and a call opened at one
+/// spelling and not the other refused `push2[P](c: P, v: c.Val)`'s `push2(nil, 5)` where
+/// `push(nil, 5)` ran.
+fn reads_projection_off(kb: &KnowledgeBase, ty: &Value, v: VarId, params: &[(Symbol, Value)]) -> bool {
     type_any_part(kb, ty, &|te| match te {
         TypeExtractor::RigidTypeProjection { sort, subject, .. } => {
             Some(projection_receiver(kb, *sort, subject) == Some(v))
+        }
+        TypeExtractor::ExprCarried { value, .. } => {
+            let receiver = receiver_path_segs(kb, value).filter(|segs| segs.len() == 1).and_then(|segs| {
+                params
+                    .iter()
+                    .find(|(name, _)| kb.local_name_of(*name) == kb.local_name_of(segs[0]))
+            });
+            Some(receiver.and_then(|(_, declared)| written_type_param(kb, declared)) == Some(v))
         }
         _ => None,
     })

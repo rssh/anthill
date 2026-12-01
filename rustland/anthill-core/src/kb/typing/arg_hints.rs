@@ -1286,13 +1286,21 @@ pub(super) fn nested_call_arg_hint(
     param_type: Option<&Value>,
 ) -> Option<Value> {
     let pt = param_type?;
-    let is_call_arg = matches!(
-        &arg.kind,
+    // A bare citation of a relation is a call of it with no arguments (060.1 §9 item 2,
+    // WI-20261127-DAPCN S2): `take(tag)` at `r: Relation[T = (x: Wrap[T = Colour]), …]` fixes
+    // `tag`'s column at `Colour`, as `take(mk())` fixes `mk[T]`'s `T`. Unhinted, the citation
+    // left its column open and was refused for it.
+    let is_call_arg = match &arg.kind {
         NodeKind::Expr {
             expr: Expr::Apply { .. },
             ..
-        }
-    );
+        } => true,
+        NodeKind::Expr {
+            expr: Expr::Ref(sym) | Expr::VarRef { name: sym },
+            ..
+        } => kb.cites_a_relation(*sym),
+        _ => false,
+    };
     let pins_by_equality = resolved_type_is_ground(kb, pt) && !type_mentions_type_var(kb, pt);
     if is_call_arg && pins_by_equality {
         Some(pt.clone())

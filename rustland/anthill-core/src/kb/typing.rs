@@ -205,6 +205,7 @@ use trusted_columns::*;
 pub(crate) use rule_goal_routes::body_without_goal_markers;
 pub(crate) use rule_goal_routes::instance_dictionary_at_read_type;
 pub(crate) use rule_goal_routes::route_query_goals;
+pub(crate) use rule_goal_routes::QueryReading;
 pub(crate) use rule_requirements::*;
 pub use rules::is_typed_head_domain_goal;
 pub use rule_requirements::is_inferred_requirement_read;

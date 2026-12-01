@@ -368,6 +368,26 @@ fn a_value_path_reads_the_argument_as_typed() {
     assert_runs(&format!("{ns}.held"), held, "put3(Box3.mk(hold(s: nil), none()), 5)", 1);
 }
 
+/// A VALUE PATH OFF A PARAMETER WRITTEN `P` OPENS AS THE WRITTEN PROJECTION DOES: `push2[P](c: P, v:
+/// c.Val)` is `push` spelled the other way — kernel-language §8.7 reads `x.Key` off `x: P` as
+/// `P.Key`, "the two spellings are one type". Found by WI-20261127-DAPCN's review of this ticket:
+/// the gate counted the written projection alone, and `push2(nil, 5)` was refused "`P.Val` does not
+/// read at this call, where `P` is `Stk`" where `push(nil, 5)` ran, as was `push2(wrap(v: []),
+/// [1])`. Unlike [`a_value_path_reads_the_argument_as_typed`], whose paths are off parameters of
+/// concrete sorts. FAILS with the gate counting the written spelling alone (`reads_projection_off`'s
+/// value-path arm backed out): measured.
+#[test]
+fn a_value_path_projection_opens_as_the_written_one_does() {
+    let kinds = both_clause_kinds("wi_pndtk.vpath", "push2", "c: P, v: c.Val", "-> Int64", "Store.put(c, v)");
+    for (ns, decl, call) in kinds {
+        assert_runs(&ns, &decl, &format!("{call}(nil, 5)"), 7);
+        assert_runs(&ns, &decl, &format!("{call}(nil, 5) + {call}(nil, \"a\")"), 14);
+        assert_runs(&ns, &decl, &format!("{call}(wrap(v: []), [1])"), 9);
+        let bad = format!("{decl}\n  operation main() -> Int64 = {call}(cons(h: 1, t: nil), \"a\")");
+        assert_refused_once(&ns, &bad, &["push2.v (op-arg)", "expected Int64, got String"]);
+    }
+}
+
 /// NOTHING OPENS BESIDE A CALLABLE OR A VARIABLE STILL TO BE INFERRED. Found by review of a first
 /// version: the hint typed a lambda's binder at the `P.Val` it could not read, a wildcard nothing
 /// checked once the call read it, and `run(nil, 6, lambda x -> String.length(x))` loaded and failed
@@ -694,10 +714,12 @@ fn a_type_parameter_opens_only_where_each_argument_written_as_it_opens() {
 /// at run time where it runs. The spec's own call reads an unwritten slot through its provision
 /// binding, which opens a variable of the call where it needs one (`Store.put(nil, 5)`).
 ///
-/// Kept out twice, so it passes under each back-out alone by design, and fails with both: the gate
-/// counts a rigid projection, and `rest: List[T = c.Elem]` is a value path's; and an operation of
-/// a spec with providers opens nothing. A spec's own rigid `C.Elem` off its carrier is refused at
-/// its declaration unless a clause bounds `C`, and no program reaching the second was found.
+/// Kept out by one guard: an operation of a spec with providers opens nothing. The gate no longer
+/// keeps it out a second time — it reads `rest: List[T = c.Elem]` off `c: C` as `C.Elem`, the two
+/// spellings being one type (kernel-language §8.7; WI-20261127-DAPCN's review of this ticket found
+/// `push2[P](c: P, v: c.Val)` refused at `push2(nil, 5)` where `push(nil, 5)` ran,
+/// `a_value_path_projection_opens_as_the_written_one_does`). So this row fails with that guard
+/// backed out (measured).
 #[test]
 fn a_spec_operation_reads_its_carrier_as_typed() {
     let ns = "wi_pndtk.spec";
