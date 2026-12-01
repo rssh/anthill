@@ -473,11 +473,12 @@ legitimate: its applications are UNREDUCED, and a comparison over one is UNREDUC
 One consequence is stated so it is not discovered: `Set`'s operations have no implementation, and
 its equality is decided by comparing unevaluated `insert` / `empty` terms — its `eq` / `contains` /
 `subset` rules match them in their heads — so those comparisons (the five `wi616_semantic_eq_test`
-rows WI-1057 measured) are UNREDUCED (WI-20260926-QCJ0B, open). The library has two routes,
-neither a condition of the rule: give `Set` an implementation, or keep its algebra symbolic. A
-head is data (§1.3), so its rules are then laws about its operations, written as they are now,
-`rule contains(insert(?, ?y), ?x)`, with no quote and no bracket. Step 1 (§8) lists every such
-piece of library code.
+rows WI-1057 measured) are UNREDUCED. The library had two routes, neither a condition of the
+rule: give `Set` an implementation, or keep its algebra symbolic. WI-20260926-QCJ0B took a third,
+decided with the user 2026-11-30: `Set` is a spec its providers implement — `HashSet` the
+stdlib's — with no rules of its own, and a set literal is built by typing through the provider
+its element type selects. Its laws stay, about its operations (a head is data, §1.3); a
+comparison over a value no provider made stays UNREDUCED, as the rule says.
 
 ## 3. Rule-body operation applications are typed as in an operation body
 
