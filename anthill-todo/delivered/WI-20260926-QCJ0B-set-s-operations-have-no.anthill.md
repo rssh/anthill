@@ -3,9 +3,9 @@
 - id: WI-20260926-QCJ0B-set-s-operations-have-no
 - created: 2026-09-26T09:50:55Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-11-30T15:40:56Z
+- status_at: 2026-12-01T01:16:48Z
 
 - acceptance: cargo-test
 
@@ -69,4 +69,8 @@ CORRECTION 2026-11-30 to the route's point (1): `Set`'s `operation eq` STAYS, a 
 ### 2026-11-30T20:57:39Z — feedback — user
 
 STATE 2026-11-30, checkpoint on branch wi-qcj0b-set-providers (WIP, not green). DECIDED WITH THE USER since the split: (1) the literal ladder is folded into this ticket (it was WI-20261130-DYA44's): a set literal that is a set's value, in an operation body and a rule's own term, is desugared by typing to `HashSet.insert(… HashSet.empty[T = X]() …, e)` (constructor.rs desugar_set_literal / set_literal_provider / literal_is_a_set_value; in a rule body built as a compound expression evaluated whole); (2) `Set.empty()` written alone stays refused (decision 3 kept); (3) `Set.eq` is renamed `Set.sameElements` (option A): `Set provides PartialEq[T = Self, eq = sameElements]`, and a provider's own `eq` compares two of its own values (`HashSet.eq(a: HashSet, b: HashSet) = sameElements(a, b)`), since one member serving both met a plain value at its `Set` parameter through the PartialEq dictionary. Also in the tree: set.anthill without its relational rules, with `elements`; hashset.anthill (over `Map`, provisions written at `HashSet[T = T]`); WI-650's check exempting a carrier its providers implement (rule_requirements.rs); a member's result read at the call (instances.rs member_result_at_call). MEASURED: operation-body literals answer their truth (=, !=, contains, intersection, union, nesting, typed, empty, `=` at `Set`); rule-body =, !=, not, contains and nesting do. NOT HERE: a rule body pairing a provider member's result or a bound variable at a `Set` place, filed with the user as WI-20261130-VB19N; those rule-body cases stay undecided. REMAINING: 44 anthill-core rows (old expectations, SetLiteral patterns over a `Set`, rows written with bare `Set.empty()` / `Set.eq`, message changes, wi_swphb's `Box` without `Hash`, wi4gbqv's untyped `{}`, wi285's prelude-less KB, wi_3hn0n / wi_q0093 reading a literal's elements, the stdlib-only load controls wi931 / brt4y); spec text; /code-review.
+
+### 2026-12-01T01:16:45Z — feedback — user
+
+DELIVERED 2026-12-01 (merge 11ac7e087; branch commits 9f4f7023b, 09552c5cf, 9294fe0db, 050abc856; interim 036b8e4da). Set has no implementation of its own: a spec its providers implement, HashSet (over Map, requires Hash) the stdlib's; every operation but empty dispatched on its first argument; Set.eq renamed sameElements (Set provides PartialEq[T = Self, eq = sameElements]), a provider's own eq comparing two of its own values; the relational eq / subset / contains rules gone, the laws kept. A set literal that is a set's value is desugared by typing to its provider's construction (the ladder, folded in from WI-20261130-DYA44: HashSet where the element type provides Hash, the provider an expected type names, refused at load otherwise; in a rule body a compound expression evaluated whole). Set.empty() alone refused, a result-only member a generic provision answers being a call naming no provider; a pattern over a set's value refused. Typer: WI-650's check exempts a provider-implemented carrier; a member's result read at the call. Every acceptance row answers its truth in an operation body; in a rule body =, !=, not, contains and nesting do, while a Set call's result used as a Set and a bound variable passed at Set stay UNDECIDED, never false (WI-20261130-VB19N). A set of sets is no literal yet (HashSet holds a running map, which the map arena keys by nothing; no ticket filed). The interim check was removed, measured dead once Set's rules were gone. kernel-language (§2's literal row, §8.3, patterns) and proposal 068 §2.3 updated with the user. Rows: wi_qcj0b_set_providers_test 11, and the K4JGC-era rows restated (see 09552c5cf). Gate on the merged tree 13107 / 0 / 26; families green; scaland 815 passed.
 
