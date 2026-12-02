@@ -6461,8 +6461,10 @@ impl KnowledgeBase {
     /// bindings (§6.2). With NO condition — the bare binder, `forall ?x -: p(?x)` — nothing
     /// selects, the binder ranges over every value, and so does every variable of the body: a
     /// body with one is undecided, never read as "some `p` exists". A non-empty condition that
-    /// does not write the binder cannot be told from one that does, and its binder is read as
-    /// the body's own.
+    /// did not write the binder would leave it the body's own, read as "for some x": the loader
+    /// refuses one written in a file (WI-20261202-Q6WV3, `load::unselected_quantifier_binder`).
+    /// A guard a host registers ([`Self::add_guard`], reflect's `KB.add_guard`) passes no such
+    /// check — nor the loader's other form refusals — and is read as this one is.
     ///
     /// ONE STEP BUDGET for the body searches together, [`resolve::DEFAULT_MAX_STEPS`] as the
     /// one search had: each is given what the ones before it left, and a binding reached with

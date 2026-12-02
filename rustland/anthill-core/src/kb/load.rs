@@ -2958,6 +2958,20 @@ pub enum LoadError {
         detail: String,
         span: Span,
     },
+    /// WI-20261202-Q6WV3: a quantified constraint whose condition is written and has no
+    /// occurrence of its binder. The condition selects the binder's bindings (kernel-language
+    /// §6.2), so this one selects none. The guard knows the variable only as the goals write
+    /// it — the `LogicalQuery` slot carries its NAME — so `forall ?x: item(n: ?n) -:
+    /// owner(n: ?x)` read `?x` as the body's own ("for some x") and loaded over one owner.
+    /// Refused for all five quantifiers (decided with the user 2026-12-02). `binder` is the
+    /// name without its `?` (empty for an anonymous `?`); `condition` is the condition's text.
+    QuantifierBinderNotSelected {
+        label: String,
+        quantifier: &'static str,
+        binder: String,
+        condition: String,
+        span: Span,
+    },
     /// WI-366: a value-in-type binding (a denoted value like `Vector[Int64, 3]`, or
     /// a `Modify[c]` effect row) in a sort-relation position (`sort T = …`, a
     /// `requires` / `provides` spec). It rides faithfully as a `Value::Node` fact,
@@ -3611,6 +3625,7 @@ impl LoadError {
             | LoadError::ProofInClause { span }
             | LoadError::AggregationConstraintUnsupported { span, .. }
             | LoadError::UnsupportedConstraintForm { span, .. }
+            | LoadError::QuantifierBinderNotSelected { span, .. }
             | LoadError::WrittenFindDictionary { span, .. }
             | LoadError::UnresolvedTypeName { span, .. }
             | LoadError::CyclicArrowProjection { span, .. }
@@ -4834,6 +4849,17 @@ impl LoadError {
                     loc.format_start(*span),
                 )
             }
+            LoadError::QuantifierBinderNotSelected {
+                label,
+                quantifier,
+                binder,
+                condition,
+                span,
+            } => format!(
+                "{}: {}",
+                loc.format_start(*span),
+                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
+            ),
             LoadError::WrittenFindDictionary { name, span } => {
                 format!(
                     "{}: `{name}` is the kernel's dictionary read, which a program does not \
@@ -5471,7 +5497,9 @@ fn collect_constraint_body_goal_tids(body: &ConstraintBody, out: &mut Vec<ParseT
         ConstraintBody::Quantified {
             condition, body, ..
         } => {
-            out.extend(condition.iter().copied());
+            if let Some(condition) = condition {
+                out.extend(condition.goals.iter().copied());
+            }
             collect_constraint_body_goal_tids(body, out);
         }
         ConstraintBody::Patterns(p) => out.extend(p.iter().copied()),
@@ -5482,6 +5510,27 @@ fn collect_constraint_body_goal_tids(body: &ConstraintBody, out: &mut Vec<ParseT
             out.extend(body.iter().copied());
         }
     }
+}
+
+/// The text of [`LoadError::QuantifierBinderNotSelected`], in both of its renderings.
+fn quantifier_binder_not_selected_message(
+    label: &str,
+    quantifier: &str,
+    binder: &str,
+    condition: &str,
+) -> String {
+    if binder.is_empty() {
+        return format!(
+            "constraint '{label}': the binder of `{quantifier} ?` is anonymous, so \
+             `{condition}` selects no binding for it — a quantifier's condition selects its \
+             binder's values (§6.2): name the binder and write it in the condition"
+        );
+    }
+    format!(
+        "constraint '{label}': the condition of `{quantifier} ?{binder}` has no occurrence of \
+         `?{binder}` that the guard reads, so `{condition}` selects no binding for it — a \
+         quantifier's condition selects its binder's values (§6.2): write `?{binder}` in it"
+    )
 }
 
 /// WI-023: a quantifier body the guard evaluator cannot enforce CORRECTLY, with a
@@ -6788,6 +6837,19 @@ impl std::fmt::Display for LoadError {
                     span.start, span.end
                 )
             }
+            LoadError::QuantifierBinderNotSelected {
+                label,
+                quantifier,
+                binder,
+                condition,
+                span,
+            } => write!(
+                f,
+                "{} at {}..{}",
+                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
+                span.start,
+                span.end
+            ),
             LoadError::WrittenFindDictionary { name, span } => {
                 write!(
                     f,
@@ -52642,6 +52704,19 @@ impl<'a> Loader<'a> {
                     });
                     return;
                 }
+                // WI-20261202-Q6WV3: a condition that does not write its binder selects no
+                // binding for it, and the guard would read the binder as the body's own.
+                if let Some((quantifier, binder, condition)) = self.unselected_quantifier_binder(&c.body)
+                {
+                    self.errors.push(LoadError::QuantifierBinderNotSelected {
+                        label,
+                        quantifier: quantifier.keyword(),
+                        binder: binder.to_owned(),
+                        condition: condition.text.clone(),
+                        span: condition.span,
+                    });
+                    return;
+                }
                 // WI-023: lower to a `LogicalQuery` guard and register it. The guard
                 // is built as a hash-consed `TermId` (a stored structural reflect
                 // value, legitimately hash-consable) and handed to the carrier-
@@ -52860,6 +52935,58 @@ impl<'a> Loader<'a> {
         sym
     }
 
+    /// WI-20261202-Q6WV3: the first quantifier, outermost first, whose condition is written and
+    /// has no occurrence of its binder — its quantifier, binder name and condition. The
+    /// condition selects the binder's bindings (kernel-language §6.2), and the guard knows the
+    /// variable only as the goals write it ([`LoadError::QuantifierBinderNotSelected`] has what
+    /// it read instead). A binder with NO condition (`forall ?x -: p(?x)`) is not this: it ranges
+    /// over every value, and the guard reads it so. An anonymous binder (`?`) is never written.
+    ///
+    /// AN OCCURRENCE IS THE BINDER'S VARIABLE IN WHAT THE GUARD READS: the clause variable the
+    /// binder names (`binder`, by identity — not by name: a field a goal leaves out is filled
+    /// with a variable named after the field, so `?o` is not written by `owner(n: ?n)`), in a
+    /// condition goal AS CONVERTED, which is the term [`Self::build_logical_query`] puts in the
+    /// guard. So a variable's written type is not one — `val(?n: ?t)` converts to `val(?n)`,
+    /// the guard reading a typed variable without its type (§6.2). The goals were converted
+    /// when the constraint's contract check read them (`reject_binding_unify_in_contract`), and
+    /// a conversion is memoized: this adds nothing to the KB. It is an occurrence, not a
+    /// binding: a binder written only under `not` passes, and the guard reports the constraint
+    /// undecided where nothing binds it.
+    ///
+    /// A nested quantifier is refused before this is asked (`unsupported_quantifier_form`), so
+    /// the descent reaches one only once nesting loads.
+    fn unselected_quantifier_binder<'b>(
+        &mut self,
+        body: &'b ConstraintBody,
+    ) -> Option<(Quantifier, &'b str, &'b QuantifierCondition)> {
+        let ConstraintBody::Quantified {
+            quantifier,
+            binder,
+            condition,
+            body,
+        } = body
+        else {
+            return None;
+        };
+        if let Some(condition) = condition {
+            // The binder's KB variable: mapped where any occurrence of it was converted.
+            let kb_binder = match binder {
+                QuantifierBinder::Named { var: Some(v), .. } => self.var_map.get(&v.raw()).copied(),
+                QuantifierBinder::Named { var: None, .. } | QuantifierBinder::Anonymous => None,
+            };
+            let written = kb_binder.is_some_and(|kb_binder| {
+                condition.goals.iter().any(|&goal| {
+                    let goal = self.convert_term(goal);
+                    self.kb.collect_vars(&goal).contains(&kb_binder)
+                })
+            });
+            if !written {
+                return Some((*quantifier, binder.name(), condition));
+            }
+        }
+        self.unselected_quantifier_binder(body)
+    }
+
     /// WI-023: build the `LogicalQuery` guard term for a quantified/leaf body.
     /// Returns `None` (with a load error already pushed) if a needed reflect
     /// constructor is unavailable.
@@ -52867,16 +52994,19 @@ impl<'a> Loader<'a> {
         match body {
             ConstraintBody::Quantified {
                 quantifier,
-                var,
+                binder,
                 condition,
                 body,
             } => {
                 let ctor = self.logical_query_ctor(quantifier.logical_query_functor())?;
-                let cond_lq = self.build_patterns_lq(condition)?;
+                let goals = condition.as_ref().map_or(&[][..], |c| c.goals.as_slice());
+                let cond_lq = self.build_patterns_lq(goals)?;
                 let body_lq = self.build_logical_query(body)?;
                 // The `var` slot carries the binder name (the engine identifies the
-                // variable structurally, not by this name).
-                let var_term = self.kb.alloc(Term::Const(Literal::String(var.clone())));
+                // variable structurally, not by this name): a written condition writes it,
+                // or the load refused the constraint (`unselected_quantifier_binder`).
+                let var_term =
+                    self.kb.alloc(Term::Const(Literal::String(binder.name().to_owned())));
                 let var_sym = self.kb.intern("var");
                 let cond_sym = self.kb.intern("condition");
                 let body_sym = self.kb.intern("body");

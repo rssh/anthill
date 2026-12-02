@@ -5742,15 +5742,21 @@ impl<'a> Converter<'a> {
             Some("no") => Quantifier::No,
             _ => return None,
         };
-        // Two binder shapes (grammar): `?x: cond` and `?x`.
-        let var = self
-            .field(node, "var")
-            .map(|n| self.variable_name(n))
-            .unwrap_or_default();
-        let condition = self
-            .field(node, "condition")
-            .map(|b| self.convert_rule_body(b))
-            .unwrap_or_default();
+        // Two binder shapes (grammar): `?x: cond` and `?x`. The binder is opened over the
+        // condition and the body as a quantifier's is (WI-20261115-JY1XE), so a quantifier
+        // inside them cannot bind its name again — sharing its variable, an inner binding of
+        // `?x` would read as the condition writing it (WI-20261202-Q6WV3).
+        let var_node = self.field(node, "var");
+        let var = var_node.map(|n| self.variable_name(n)).unwrap_or_default();
+        let opened = match var_node {
+            Some(v) => self.open_quantifier_binders(&[v], node, BinderScope::Body),
+            None => Vec::new(),
+        };
+        let condition = self.field(node, "condition").map(|b| QuantifierCondition {
+            text: self.one_line_text(b),
+            goals: self.convert_rule_body(b),
+            span: self.span(b),
+        });
         let body_node = self.field(node, "body")?;
         // WI-023: a `:- guard` / `-: conclusion` on the quantifier's `-:` body
         // hoists (via the inlined `_constraint_body`) onto this node; the loader
@@ -5762,9 +5768,19 @@ impl<'a> Converter<'a> {
             );
         }
         let body = Box::new(self.convert_constraint_inner_body(body_node));
+        self.close_quantifier_binders(&opened);
+        // The clause variable the binder names, once the condition and the body have written
+        // theirs — looked up, not created: a name written nowhere else names none.
+        let binder = if var.is_empty() {
+            QuantifierBinder::Anonymous
+        } else {
+            let sym = self.intern(&var);
+            let var_id = self.var_scope.get(&sym).copied();
+            QuantifierBinder::Named { name: var, var: var_id }
+        };
         Some(ConstraintBody::Quantified {
             quantifier,
-            var,
+            binder,
             condition,
             body,
         })
@@ -5835,6 +5851,38 @@ impl<'a> Converter<'a> {
     /// Binder name: the variable's source text without its leading `?`.
     fn variable_name(&self, node: Node) -> String {
         self.text(node).strip_prefix('?').unwrap_or("").to_string()
+    }
+
+    /// `node`'s text on one line, for a message to quote: its comments dropped (extras, at any
+    /// depth) and each line break with the indentation around it read as one space. Leaves
+    /// are kept as written, so a string literal's text is.
+    fn one_line_text(&self, node: Node) -> String {
+        let mut out = String::new();
+        let mut prev_end: Option<usize> = None;
+        let mut cursor = node.walk();
+        let mut stack = vec![node];
+        while let Some(n) = stack.pop() {
+            if matches!(n.kind(), "line_comment" | "block_comment") {
+                continue;
+            }
+            if n.child_count() > 0 {
+                let children: Vec<Node> = n.children(&mut cursor).collect();
+                stack.extend(children.into_iter().rev());
+                continue;
+            }
+            if let Some(end) = prev_end {
+                let gap = &self.source[end..n.start_byte()];
+                if gap.chars().all(|c| c.is_whitespace() && c != '\n') {
+                    out.push_str(gap);
+                } else {
+                    // A line break, or a comment skipped between the two leaves.
+                    out.push(' ');
+                }
+            }
+            out.push_str(self.text(n));
+            prev_end = Some(n.end_byte());
+        }
+        out
     }
 
     // ── Sugar: blocks ───────────────────────────────────────────

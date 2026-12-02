@@ -5412,7 +5412,18 @@ with no invariant is `constraint name: false :- guard`.
 The quantified forms from proposal 023 are enforced through KB guards. The
 condition selects bindings for the variable; `some`, `one`, `lone`, and `no`
 require respectively at least one, exactly one, at most one, or zero satisfying
-bindings. `forall` requires the body for every selected binding, read as a rule body is: a
+bindings. A written condition must write the variable: one with no occurrence of it
+selects nothing for it, and the constraint is refused at load, naming the binder and
+the condition. `forall ?x: item(n: ?n) -: owner(n: ?x)` is refused, as it is under each
+of the other four quantifiers, and so is an anonymous binder `?` with a condition
+(WI-20261202-Q6WV3); a binder with no condition is not refused (below). An occurrence is
+the variable itself in a goal as the guard reads it: a variable's written type is not one
+(`val(?n: ?t)` does not write `?t`), nor is a field a goal leaves out, whatever its name
+(`owner(n: ?n)` does not write `?o`). It is an occurrence and not a binding: a variable
+written only under `not` is undecided where nothing binds it (§8.4). The binder is a
+quantifier's, as §5.3 has it for a rule body: a quantifier inside the condition or the body
+may not bind its name again.
+`forall` requires the body for every selected binding, read as a rule body is: a
 variable only the body writes is the body's own, so `forall ?x: item(n: ?x) -:
 owner(n: ?x)` asks each item for some `owner` row, whatever its other fields; a variable the
 condition and the body share ranges with the binding, and where the condition leaves it

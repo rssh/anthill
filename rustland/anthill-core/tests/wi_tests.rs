@@ -2753,3 +2753,5 @@ mod wi_yfd7f_trusted_columns_test;
 mod wi_zmt3f_computed_slot_connective_test;
 #[path = "include/wi_kdhqq_guard_reads_dropped_residual_test.rs"]
 mod wi_kdhqq_guard_reads_dropped_residual_test;
+#[path = "include/wi_q6wv3_quantifier_binder_selected_test.rs"]
+mod wi_q6wv3_quantifier_binder_selected_test;
