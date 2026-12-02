@@ -282,5 +282,6 @@ by conformance (a wider effect row); a label citation that names part of its rel
 S2 IS DONE. NEXT, per §9's stage table: S3 together with proposal 077's S3 (relations of facts
 parametrized and selected by type, each citation of a typed column passing its `SortDomain`), and
 §8.24 — a typed rule reached by a goal no load typed — to decide with the user before S4. The
-kernel-language text stays S5's, agreed with the user first; the sentences S2 made stale are listed
-in the ticket's feedback of 2026-12-01 and 2026-12-02.
+kernel-language text for what S2 built is written, agreed with the user (2026-12-02): §5.3's
+paragraph "An introducer needs no guard", and §8.1's rule half (a citation fixes a rule's type
+variable, never read off a value). The rest of the text stays S5's.
