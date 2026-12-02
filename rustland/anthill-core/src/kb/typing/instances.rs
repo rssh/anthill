@@ -738,6 +738,157 @@ pub(crate) fn provider_admitted_at(
     })
 }
 
+/// The functor of a value of an abstract type, `Instance(dict, value)` (073 §2).
+pub(crate) const INSTANCE_QNAME: &str = "anthill.realization.runtime.Instance";
+
+/// Is the application `functor(pos_args…, named_args…)` a pair, `Instance(dict, value)`?
+/// Asked of every application the typer meets, so the cheap tests come first.
+pub(super) fn is_instance_pair(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+) -> bool {
+    pos_args.len() == 2
+        && named_args.is_empty()
+        && kb.local_name_of(functor) == "Instance"
+        && kb.try_resolve_symbol(INSTANCE_QNAME) == Some(functor)
+}
+
+/// WI-20261129-AAGB8 — the type of a pair `occ`, `Instance(dict, value)`, that a goal holds
+/// as a value: one a host read with `term_ser::decode_value` (or made with `as_instance`) and
+/// built a goal of, term to term. The pair names its provider, not the sort it is held at —
+/// `Car`'s dictionary is the same at every spec `Car` provides — so its type is its PLACE's:
+/// `expected`, which must be headed by a sort with abstract values. It is held to that place as
+/// `term_ser::as_instance` holds a pair given to it (the one pairing): its dictionary is the one
+/// the place builds for its value, its value is of a provider at that place, and nothing in it
+/// is a variable. Its children are not typed: the dictionary is a value here, not the
+/// construction an elaborated body holds under the same functor.
+///
+/// Refused where no place gives it a type (a bare pair under `PartialEq.eq`, whose `T` nothing
+/// fixes — `?x: Sp` with `?x <=> pair` gives one), and where it does not fit the place.
+pub(super) fn type_instance_pair(
+    kb: &mut KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+    expected: Option<&Value>,
+    span: Option<Span>,
+) -> Result<Value, TypeError> {
+    let printed = |kb: &KnowledgeBase| crate::persistence::print::TermPrinter::new(kb).print_occurrence(occ);
+    let refusal = |expected: String, actual: String| TypeError::Other {
+        site: TypeError::here(),
+        span,
+        context: TypeErrorContext::InstancePair,
+        expected,
+        actual,
+    };
+    let Some(place) = expected.filter(|t| abstract_carrier_of(kb, t).is_some()) else {
+        let at = expected.map_or_else(
+            || "a place that gives it no type".to_owned(),
+            |t| format!("`{}`, which is no sort with abstract values", type_display_name_value(kb, t)),
+        );
+        return Err(refusal(
+            "a value of an abstract type at a place that gives its type — a parameter or a field \
+             typed at a sort with abstract values, or a variable declared at one (`?x: Sp`, with \
+             `?x <=> …`): the pair names its provider, not the sort it is held at"
+                .to_owned(),
+            format!("`{}` at {at}", printed(kb)),
+        ));
+    };
+    let pair = Value::Node(Rc::clone(occ));
+    match crate::persistence::term_ser::as_instance(kb, &pair, place) {
+        Ok(_) => Ok(place.clone()),
+        Err(e) => Err(refusal(
+            format!("a pair that fits its place, `{}`", type_display_name_value(kb, place)),
+            format!("`{}`: {e}", printed(kb)),
+        )),
+    }
+}
+
+/// How deep below an argument [`instance_pair_field_hints`] looks for a pair: deep enough for a
+/// pair under the parameter-typed fields of the data a decoded value nests it in (`Box(v: some(
+/// value: <pair>))`, `S(xs: cons(head: <pair>, …))`), and bounded so that a long spine built by
+/// name is walked a fixed number of levels at each constructor, not to its end at every one.
+const PAIR_HINT_DEPTH: usize = 4;
+
+/// Does `node` hold a pair `Instance(dict, value)` within [`PAIR_HINT_DEPTH`] levels of it?
+/// `instance` is the pair's functor.
+fn holds_instance_pair(instance: Symbol, node: &Rc<NodeOccurrence>) -> bool {
+    let mut stack = vec![(Rc::clone(node), 0)];
+    while let Some((n, depth)) = stack.pop() {
+        let Some(expr) = n.as_expr() else { continue };
+        if let Expr::Apply {
+            functor,
+            pos_args,
+            named_args,
+            ..
+        } = expr
+        {
+            if *functor == instance && pos_args.len() == 2 && named_args.is_empty() {
+                return true;
+            }
+        }
+        if depth < PAIR_HINT_DEPTH {
+            for_each_child(expr, |c| stack.push((Rc::clone(c), depth + 1)));
+        }
+    }
+    false
+}
+
+/// WI-20261129-AAGB8 — the hints an entity constructor written as an application, as a goal
+/// built term to term holds one (`Parked(v: <pair>)`), gives an argument that is or holds a
+/// pair: the field's type at the construction's instance, read off `expected` where the field is
+/// typed in the sort's parameters (`some(value: <pair>)` at `Option[T = Sp]`), the declared type
+/// where it names none (`v: Sp`). That is the place [`type_instance_pair`] types the pair at.
+/// A hint another reading already gave is kept, and only a ground type is given.
+///
+/// What it reaches is a goal holding a pair, which the typer refused whole before
+/// (`<bottom>.expr`), so no program that loaded reads anything new here. A pair deeper than
+/// [`PAIR_HINT_DEPTH`] below a field typed in the sort's parameters takes no place from it, and
+/// is refused asking for one.
+pub(super) fn instance_pair_field_hints(
+    kb: &mut KnowledgeBase,
+    ctor: Symbol,
+    pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    expected: &Option<Value>,
+    pos_hints: &mut [Option<Value>],
+    named_hints: &mut [Option<Value>],
+) {
+    let Some(instance) = kb.try_resolve_symbol(INSTANCE_QNAME) else {
+        return;
+    };
+    let holds = |a: &Rc<NodeOccurrence>| holds_instance_pair(instance, a);
+    let pos_holds: Vec<bool> = pos_args.iter().map(holds).collect();
+    let named_holds: Vec<bool> = named_args.iter().map(|(_, a)| holds(a)).collect();
+    if !pos_holds.iter().chain(&named_holds).any(|h| *h) {
+        return;
+    }
+    let Some(fields) = kb.entity_field_types(ctor).map(|f| f.to_vec()) else {
+        return;
+    };
+    let place = |kb: &mut KnowledgeBase, field: Symbol| -> Option<Value> {
+        let declared = fields.iter().find(|(f, _)| *f == field)?.1.clone();
+        let ground = |kb: &KnowledgeBase, t: &Value| resolved_type_is_ground(kb, t) && !type_mentions_type_var(kb, t);
+        ctor_field_expected(kb, ctor, field, expected)
+            .filter(|t| ground(kb, t))
+            .or_else(|| ground(kb, &declared).then_some(declared))
+    };
+    // A positional argument fills the fields no named one names, in declared order, as the
+    // construction fills them (`rank_positional_among_unnamed`).
+    let named: Vec<Symbol> = named_args.iter().map(|(s, _)| *s).collect();
+    let unnamed: Vec<Symbol> = fields.iter().map(|(f, _)| *f).filter(|f| !named.contains(f)).collect();
+    for ((holds, hint), field) in pos_holds.iter().zip(pos_hints.iter_mut()).zip(&unnamed) {
+        if hint.is_none() && *holds {
+            *hint = place(kb, *field);
+        }
+    }
+    for (((label, _), holds), hint) in named_args.iter().zip(&named_holds).zip(named_hints.iter_mut()) {
+        if hint.is_none() && *holds {
+            *hint = place(kb, *label);
+        }
+    }
+}
+
 /// `value` paired with `dict`, `Instance(dict, value)`, as a node at `value`'s place.
 pub(crate) fn instance_pair_node(
     instance: Symbol,

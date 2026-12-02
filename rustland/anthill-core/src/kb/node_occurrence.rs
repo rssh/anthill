@@ -5322,6 +5322,40 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
                 None => occ_build_fn(kb, *name, pos_args, named_args),
             };
         }
+        // WI-1045's third carrier, back to the first: a dictionary node lowers to the term
+        // `visit_fn` read it from, as the view presents it — positional sub-dictionaries, `impl`,
+        // a tuple's `labels` and an application's `at`, in the value's key order. A goal holding
+        // a pair `term_ser` read (`Instance(Dictionary(impl: Car), car(n: 1))`) is written so in
+        // a proof (WI-20261129-AAGB8); it had no term form.
+        Some(Expr::Dictionary {
+            impl_sort,
+            subs,
+            labels,
+            at,
+        }) => {
+            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_view_syms};
+            // A knowledge base that never loaded `Dictionary` builds none: no term form.
+            let (functor, impl_key) = dictionary_view_syms(kb)?;
+            let mut pos: smallvec::SmallVec<[TermId; 4]> = smallvec::SmallVec::new();
+            for sub in subs {
+                pos.push(try_occurrence_to_term(kb, sub)?);
+            }
+            let mut named: smallvec::SmallVec<[(Symbol, TermId); 2]> = smallvec::SmallVec::new();
+            named.push((impl_key, kb.alloc(Term::Ref(*impl_sort))));
+            if let Some(labels) = labels {
+                let value = crate::eval::dictionary::labels_value(labels);
+                named.push((dictionary_labels_key(kb)?, value_to_term(kb, &value).ok()?));
+            }
+            if let Some(at) = at {
+                named.push((dictionary_at_key(kb)?, *at));
+            }
+            kb.canonicalize_record_named_args(functor, &mut named);
+            kb.alloc(Term::Fn {
+                functor,
+                pos_args: pos,
+                named_args: named,
+            })
+        }
         Some(Expr::Instantiation {
             name,
             pos_args,

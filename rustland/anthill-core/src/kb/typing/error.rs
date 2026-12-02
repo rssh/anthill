@@ -1674,6 +1674,10 @@ pub enum TypeErrorContext {
     SpecInstance {
         spec: Symbol,
     },
+    /// Proposal 073 §2 — a pair `Instance(dict, value)` a goal holds as a value (one a host
+    /// read with `term_ser::decode_value` and built a goal of), at a place that gives it no type
+    /// or that it does not fit (WI-20261129-AAGB8).
+    InstancePair,
     /// Proposal 074 §2 — `Dictionary.instance[S]()` at an `S` that has no dictionary: a sort
     /// with constructors or with values of its own, a marker, an application leaving a
     /// parameter unwritten or fixed by nothing, or one no provision answers.
@@ -1780,6 +1784,7 @@ impl TypeErrorContext {
             TypeErrorContext::Construction { ctor } => kb.local_name_of(*ctor).to_string(),
             TypeErrorContext::SpecInstance { spec } => kb.local_name_of(*spec).to_string(),
             TypeErrorContext::DictionaryInstance => "Dictionary".to_string(),
+            TypeErrorContext::InstancePair => "Instance".to_string(),
             TypeErrorContext::RuleColumn { relation, .. } => {
                 kb.local_name_of(*relation).to_string()
             }
@@ -1821,6 +1826,7 @@ impl TypeErrorContext {
             TypeErrorContext::Construction { .. } => "construction",
             TypeErrorContext::SpecInstance { .. } => "instance",
             TypeErrorContext::DictionaryInstance => "dictionary-instance",
+            TypeErrorContext::InstancePair => "instance-pair",
             TypeErrorContext::RuleColumn { .. } => "rule-column",
             TypeErrorContext::RuleBound { .. } => "rule-bound",
             TypeErrorContext::SortParameter { .. } => "sort-parameter",
@@ -1857,6 +1863,7 @@ impl TypeErrorContext {
             TypeErrorContext::Construction { .. } => "construction".to_string(),
             TypeErrorContext::SpecInstance { .. } => "instance".to_string(),
             TypeErrorContext::DictionaryInstance => "instance".to_string(),
+            TypeErrorContext::InstancePair => "place".to_string(),
             TypeErrorContext::RuleColumn { column, .. } => kb.local_name_of(*column).to_string(),
             TypeErrorContext::RuleBound { var, .. } => kb.local_name_of(*var).to_string(),
             TypeErrorContext::SortParameter { param, .. } => kb.local_name_of(*param).to_string(),

@@ -684,6 +684,14 @@ pub(super) fn visit_type(
             recv_type,
             ..
         } => {
+            // A pair a goal holds as a value (WI-20261129-AAGB8): typed at its place, its
+            // dictionary not read as the construction it is in an elaborated body.
+            if is_instance_pair(kb, *functor, pos_args, named_args) {
+                let r = type_instance_pair(kb, &occ, expected.as_ref(), occ_span)
+                    .map(|ty| TypeResult::pure_value(ty, unwrap_env(env), Rc::clone(&occ)));
+                results.push(r);
+                return;
+            }
             if let Some(lambda) = spec_member_as_lambda(
                 kb,
                 &occ,
@@ -1004,6 +1012,19 @@ pub(super) fn visit_type(
                             *hint = quoted_field_hint(kb, functor, *label, arg);
                         }
                     }
+                }
+                // A field that holds a pair a goal was built with is the pair's place
+                // (WI-20261129-AAGB8).
+                if kb.is_entity_constructor(functor) {
+                    instance_pair_field_hints(
+                        kb,
+                        functor,
+                        pos_args,
+                        named_args,
+                        &expected,
+                        &mut pos_hints,
+                        &mut named_hints,
+                    );
                 }
                 // A `cons` / `nil` spine a rule body builds by its name, as the
                 // constructor arm hints the one an operation body builds (§4.6).

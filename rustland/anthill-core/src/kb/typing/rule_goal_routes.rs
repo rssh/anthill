@@ -345,6 +345,9 @@ fn typed_spec_op_calls(
         let mut applications = Vec::new();
         check_occ_spec_op_requirements(kb, &typed, fd, &[], &mut errors, &mut applications);
         errors.extend(applications.iter().filter_map(|a| a.refusal(kb)));
+        // A call on an instance reads the instance's own dictionary, as in a rule body; what
+        // is left to a clause after that is refused below (WI-20261129-AAGB8).
+        let typed = weave_query_instance_reads(kb, &typed, &declared);
         if errors.is_empty() {
             errors.extend(calls_left_to_a_clause(kb, &typed));
         }
@@ -432,6 +435,12 @@ fn calls_left_to_a_clause(kb: &KnowledgeBase, typed: &Rc<NodeOccurrence>) -> Vec
             (Some(ClauseCondition::Slots), _) => {
                 Some(format!("the requirements of `{}`", kb.qualified_name_of(*functor)))
             }
+            // A call the typer pinned to its member is decided at load, whatever the carrier
+            // reading below says of its arguments' sorts: `PartialEq.eq(?a, ?b)` at `?a: Sp`,
+            // where `SpEq provides PartialEq[T = Sp]`, is `SpEq.eq`, as the same goal in a rule
+            // body is — and that reading counts a sort with abstract values as no carrier
+            // (WI-20261129-AAGB8).
+            (None, Some(CallClass::PinNow { .. })) => None,
             (None, _) => spec_at_an_unknown_carrier(kb, *functor, pos_args, named_args).map(spec_text),
         };
         if let Some(requirement) = open {

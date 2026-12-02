@@ -546,6 +546,8 @@ mod wi_zy2bq_map_equality_test;
 mod wi_qcj0b_set_providers_test;
 #[path = "include/wi_5azsk_as_instance_test.rs"]
 mod wi_5azsk_as_instance_test;
+#[path = "include/wi_aagb8_abstract_value_goal_test.rs"]
+mod wi_aagb8_abstract_value_goal_test;
 #[path = "include/wi_9wvt7_clock_handler_test.rs"]
 mod wi_9wvt7_clock_handler_test;
 

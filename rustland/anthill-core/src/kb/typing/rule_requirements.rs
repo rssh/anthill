@@ -755,6 +755,150 @@ pub(super) fn infer_rule_body_requirements(
     refused
 }
 
+/// WI-20261129-AAGB8 — a query's goal `goal`, typed as a rule body's goal is, with each call of a
+/// spec operation it leaves to a clause at a carrier typed at the spec itself (`Sp.size(?x)` at
+/// `?x: Sp`, or at a pair a goal was built with) read off that carrier's instance, as
+/// [`infer_rule_body_requirements`] reads it in a rule body: `find_dictionary(Sp, Sp.size, ?x,
+/// out: ?d)` before the goal, and the call woven with `?d`. A value typed at a sort with abstract
+/// values is an instance, and its dictionary was fixed where it was made (proposal 073 §2), so the
+/// read chooses nothing; a value there that is no pair is an error where the read meets it, as in
+/// a rule body. A query has no caller, but this is no requirement a caller passes.
+///
+/// A carrier that is a variable is read so only where the query DECLARES it at the spec,
+/// `declared` (`?x: Sp`, read as a rule head's bound is read in its body, WI-20261124-C6VN0): a
+/// variable only another goal's column types there is no caller's, and stays refused (073 §6.2).
+/// Any other call left to a clause is left as it was, and `calls_left_to_a_clause` refuses it:
+/// one at a carrier of an open type, and one under a form (`let`, `match`, `if`, `lambda`),
+/// whose read a query has no slot for. `goal` itself where nothing is woven.
+pub(super) fn weave_query_instance_reads(
+    kb: &mut KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+    declared: &[VarId],
+) -> Rc<NodeOccurrence> {
+    let Some(fd_sym) = find_dictionary_symbol(kb) else {
+        return Rc::clone(goal);
+    };
+    // The walk `infer_rule_body_requirements` makes of one goal: the goal and its value
+    // positions, a form's calls apart.
+    let mut found: Vec<SpecDemand> = Vec::new();
+    let mut stack: Vec<(Rc<NodeOccurrence>, bool, bool)> = vec![(Rc::clone(goal), true, false)];
+    while let Some((o, top, in_form)) = stack.pop() {
+        let Some(expr) = o.as_expr() else { continue };
+        if top || demand_walk_enters(expr) {
+            let under_form = in_form
+                || matches!(expr, Expr::Let { .. } | Expr::Match { .. } | Expr::If { .. } | Expr::Lambda { .. });
+            let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
+            for_each_child(expr, |c| children.push(Rc::clone(c)));
+            let pos = if top { BodyPos::Goal(GoalCommit::Top) } else { BodyPos::Value };
+            let positions = child_body_positions(kb, expr, pos, children.len());
+            stack.extend(
+                children
+                    .into_iter()
+                    .zip(positions)
+                    .filter(|(_, p)| *p == BodyPos::Value)
+                    .map(|(c, _)| (c, false, under_form)),
+            );
+        }
+        let Expr::Apply {
+            functor,
+            pos_args,
+            named_args,
+            ..
+        } = expr
+        else {
+            continue;
+        };
+        if in_form || (top && !woven_goal_has_reader(kb, &o, *functor, pos_args, named_args)) {
+            continue;
+        }
+        let Some(demand) = inferred_demand(kb, &o, *functor, pos_args, named_args, &[]) else {
+            continue;
+        };
+        // At a carrier typed at the spec itself, as the rule body's `typed_at_the_spec`.
+        let typed_at_the_spec = !demand.of_the_sort
+            && demand.carriers.first().and_then(|c| c.inferred_type()).is_some_and(|ty| {
+                sort_functor_of_view(kb, &ty).is_some_and(|s| same_sort_canonical(kb, s, demand.spec))
+            });
+        let no_undeclared_variable = demand.carriers.iter().all(|c| match c.as_expr() {
+            Some(Expr::Var(Var::Global(v))) => declared.contains(v),
+            Some(Expr::Var(_)) => false,
+            _ => true,
+        });
+        if typed_at_the_spec && no_undeclared_variable {
+            found.push(demand);
+        }
+    }
+    if found.is_empty() {
+        return Rc::clone(goal);
+    }
+    // Source order, so a read shared by two calls is the first call's.
+    found.sort_by_key(|d| d.call.call.span.span.start);
+    let pass = inferred_requirement_pass(kb);
+    // A name no query writes: a query's variables are typed and answered by name, and the read's
+    // is the query's own, as the clause's `dict` is the clause's (a De Bruijn slot there).
+    let (out_label, dict_label) = (kb.intern(REQUIREMENT_OUT_LABEL), kb.intern("__instance_dict"));
+    let mut reads: Vec<Rc<NodeOccurrence>> = Vec::new();
+    // One read per spec and carrier arguments, as a clause shares one.
+    let mut groups: Vec<(Symbol, Vec<Rc<NodeOccurrence>>, Rc<NodeOccurrence>)> = Vec::new();
+    let mut targets: Vec<WeaveTarget> = Vec::new();
+    for demand in found {
+        let shared = groups.iter().find(|(spec, carriers, _)| {
+            *spec == demand.spec
+                && carriers.len() == demand.carriers.len()
+                && carriers.iter().zip(&demand.carriers).all(|(a, b)| views_structurally_equal(kb, a, b))
+        });
+        let out = match shared {
+            Some((_, _, out)) => Rc::clone(out),
+            None => {
+                let DemandCall { call, functor, args } = &demand.call;
+                let node = |e: Expr| NodeOccurrence::new_expr(e, call.span, call.owner);
+                // A variable of the query's own, as `inferred_read` adds one to the clause.
+                let out = node(Expr::Var(Var::Global(kb.fresh_var(dict_label))));
+                let mut read_args = vec![node(Expr::Ref(demand.spec)), node(Expr::Ref(*functor))];
+                read_args.extend(args.iter().cloned());
+                reads.push(NodeOccurrence::synthesized_expr(
+                    Expr::Apply {
+                        recv_type: None,
+                        functor: fd_sym,
+                        pos_args: read_args,
+                        named_args: vec![(out_label, Rc::clone(&out))],
+                        type_args: Vec::new(),
+                    },
+                    Rc::clone(call),
+                    pass,
+                    call.owner,
+                ));
+                groups.push((demand.spec, demand.carriers.clone(), Rc::clone(&out)));
+                out
+            }
+        };
+        targets.push((Rc::clone(&demand.call.call), vec![out], None));
+    }
+    let mut reached = vec![false; targets.len()];
+    let woven = weave_calls(goal, &targets, &mut reached);
+    // A read with no call to take it would leave the call refused for a reason that is not its
+    // own: the weave finding every call it chose is an invariant, held in every build.
+    assert!(reached.iter().all(|r| *r), "a query's woven call was not found in its goal");
+    let and_sym = kb
+        .try_resolve_symbol("anthill.kernel.and")
+        .expect("a query whose goal takes a read has the kernel's `and`");
+    let conjunction_pass = kb.register_pass(INFERRED_CONJUNCTION_PASS);
+    reads.into_iter().rev().fold(woven, |rest, read| {
+        NodeOccurrence::synthesized_expr(
+            Expr::Apply {
+                recv_type: None,
+                functor: and_sym,
+                pos_args: vec![read, rest],
+                named_args: Vec::new(),
+                type_args: Vec::new(),
+            },
+            Rc::clone(goal),
+            conjunction_pass,
+            goal.owner,
+        )
+    })
+}
+
 /// 060.1 §8.2 and §3 — does the sort clause `rid` is written in supply `spec` with nothing
 /// declared: the spec itself, whose laws read it at its own parameter, or a sort that
 /// requires it, whose rules read its requirement as its operations do?
@@ -2989,6 +3133,19 @@ pub(super) fn check_one_spec_op_requirement(
         return;
     }
     if !matches!(outcome, FindDictOutcome::DontFire) {
+        // An equality at a sort with abstract values that declares none is refused here, as an
+        // operation body's and a query's are, not left to fail where it runs: `=` at `Sp` is
+        // the equality the program declares for `Sp` (WI-20261129-AAGB8).
+        if is_semantic_equality(kb, functor) {
+            if let Some(carrier_sym) = unprovided_abstract_carrier(kb, functor, pos_args, named_args, spec_sort) {
+                errors.push(TypeError::UnfillableOperationRequirement {
+                    span: Some(occ.span.span),
+                    callee_op: functor,
+                    spec_sort_sym: spec_sort,
+                    carrier_sym,
+                });
+            }
+        }
         return;
     }
     // WI-883 — A CONCRETE CARRIER IS SAID SO. `MissingRequiresForSpecOp` is the ABSTRACT
@@ -3056,6 +3213,34 @@ pub(super) fn check_one_spec_op_requirement(
         abstract_params,
         site: RequiresSite::Clause,
     });
+}
+
+/// The sort with abstract values a call of a `spec` operation is at, where it provides no `spec`
+/// (WI-20261129-AAGB8): every carrier argument typed at that one sort, which is not `spec` itself
+/// (a call of `Sp`'s own operation on an `Sp` reads the instance) and has no provision of it.
+/// `None` for a carrier of an open type, of two sorts, or of one that provides the spec.
+///
+/// The carrier decision ([`known_call_carrier`]) reads such a sort as no carrier — its value
+/// is an instance, and a call of the sort's own operations reads the instance — so a call at it
+/// is never `DontFire` there. A spec the sort itself does not provide has no instance to read,
+/// and `=` at it is the equality the program declares for the sort, or none.
+fn unprovided_abstract_carrier(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    spec: Symbol,
+) -> Option<Symbol> {
+    let mut sorts = call_carrier_args(kb, functor, pos_args, named_args, kb.canonical_sort_sym(spec))
+        .iter()
+        .map(|a| a.inferred_type().and_then(|t| abstract_carrier_of(kb, &t)))
+        .collect::<Option<Vec<Symbol>>>()?
+        .into_iter();
+    let carrier = sorts.next()?;
+    (sorts.all(|s| s == carrier)
+        && !same_sort_canonical(kb, carrier, spec)
+        && !carrier_provides_spec(kb, carrier, kb.canonical_sort_sym(spec)))
+    .then_some(carrier)
 }
 
 /// The spec a call of spec operation `functor` leaves at a carrier load does not know — an
