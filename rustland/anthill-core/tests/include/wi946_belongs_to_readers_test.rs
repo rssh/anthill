@@ -20,7 +20,6 @@
 //!   - `check_value_against_parameterized` — silent accept
 //!   - `Pattern::Constructor` pattern subst — FALSE rejection
 //!   - `check_constructor` → `finish_constructor_type` — silent accept
-//!   - `head_result_carrier` (the WI-652 eq-override probe) — under-report
 //!   - `ctor_sort_sym` / `same_ctor_sort` (body_specialize.rs) — loud decline downstream
 //!
 //! CONVERTED WITHOUT ITS OWN SUBJECT, and said so rather than implied:
@@ -28,6 +27,12 @@
 //!     fails nothing; the strict/total difference is invisible through `value_type_term`,
 //!     which answers a bare sort ref for both spellings. Converted for the no-drift tie,
 //!     pinned by `the_value_typer_answers_both_spellings_alike`.
+//!
+//! GONE SINCE: `head_result_carrier`, the WI-652 eq-override probe, was converted here too
+//! (an under-report, section 5's subject). It went with the check that read it
+//! (WI-20261201-TX62Q), and section 5 with it: a carrier with constructors whose `eq` is
+//! left undefined is refused at that `eq`'s declaration, whichever spelling declares it
+//! (`map_eq_error_test::a_carriers_unimplemented_eq_is_refused` drives both, once each).
 //!
 //! NOT converted, measured and recorded at their sites:
 //!   - `tuple_field_expected_from_ctor` — no probe made the hint's absence observable
@@ -55,8 +60,7 @@ fn typed_errors(source: &str) -> Vec<TypeError> {
     type_check_sorts_typed(&mut kb, result.loaded())
 }
 
-/// Load-time errors (the channel that carries op-return conformance and
-/// `EqOverrideUnbacked`).
+/// Load-time errors (the channel that carries op-return conformance).
 fn load_errors(source: &str) -> Vec<String> {
     crate::common::try_load_kb_with(source)
         .err()
@@ -539,73 +543,6 @@ end
     assert!(
         errs.is_empty(),
         "the matching binding must still load, got {errs:?}"
-    );
-}
-
-// ── 5. head_result_carrier — the WI-652 eq-override-backing probe ───────────
-// Was an UNDER-REPORT: a constructor-headed operand of an eponymous carrier
-// resolved no carrier, so its unbacked `eq` override went unflagged.
-
-const UNBACKED_EQ_NESTED: &str = r#"
-namespace wi946.unbackedeq.nested
-  import anthill.prelude.{Bool, Int64, Eq, PartialEq}
-  sort Crate
-    entity Boxed(v: Int64)
-    operation eq(a: Crate, b: Crate) -> Bool
-    provides Eq[T = Crate]
-    provides PartialEq[T = Crate]
-  end
-  sort Drv
-    -- WI-20260825-KD9SW: imported HERE, not at namespace level — the carrier sort above
-    -- declares its own `eq`, and a namespace import would make that a 059 R4 capture.
-    import anthill.prelude.PartialEq.{eq}
-    operation same() -> Bool
-    rule same() :- eq(Boxed(v: 1), Boxed(v: 2))
-  end
-end
-"#;
-
-const UNBACKED_EQ_EPONYMOUS: &str = r#"
-namespace wi946.unbackedeq.eponymous
-  import anthill.prelude.{Bool, Int64, Eq, PartialEq}
-  sort Boxy
-    entity Boxy(v: Int64)
-    operation eq(a: Boxy, b: Boxy) -> Bool
-    provides Eq[T = Boxy]
-    provides PartialEq[T = Boxy]
-  end
-  sort Drv
-    -- WI-20260825-KD9SW: imported HERE, not at namespace level — the carrier sort above
-    -- declares its own `eq`, and a namespace import would make that a 059 R4 capture.
-    import anthill.prelude.PartialEq.{eq}
-    operation same() -> Bool
-    rule same() :- eq(Boxy(v: 1), Boxy(v: 2))
-  end
-end
-"#;
-
-fn flags_unbacked_eq(errs: &[String], carrier: &str) -> bool {
-    errs.iter()
-        .any(|e| e.contains("override declared but unimplemented") && e.contains(carrier))
-}
-
-#[test]
-fn control_a_nested_ctor_operand_flags_an_unbacked_eq_override() {
-    let errs = load_errors(UNBACKED_EQ_NESTED);
-    assert!(
-        flags_unbacked_eq(&errs, "Crate"),
-        "`eq(Boxed(..), Boxed(..))` over an unbacked `Crate.eq` must be refused: {errs:?}"
-    );
-}
-
-#[test]
-fn an_eponymous_ctor_operand_flags_an_unbacked_eq_override() {
-    let errs = load_errors(UNBACKED_EQ_EPONYMOUS);
-    assert!(
-        flags_unbacked_eq(&errs, "Boxy"),
-        "`eq(Boxy(..), Boxy(..))` loaded CLEAN — `head_result_carrier` resolved no carrier \
-         for the eponymous constructor, so the comparison that would silently misdecide at \
-         resolution was never named at load: {errs:?}"
     );
 }
 

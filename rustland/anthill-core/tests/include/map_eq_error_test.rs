@@ -8,12 +8,18 @@
 //! constraint's guard. Each row drives the comparison and asserts its verdict.
 //!
 //! FAILS WHEN BACKED OUT (the provision back to the body-less `eq`; MEASURED): the five
-//! `map_eq_*_decides` rows, at load, with `Eq[Map] declared but unimplemented`. The controls pass
-//! either way by design.
+//! `map_eq_*_decides` rows, at load — until WI-20261201-TX62Q with `Eq[Map] declared but
+//! unimplemented` at each comparison, the controls passing; since it with the LIBRARY refused at
+//! `Map.eq`'s declaration (the host makes `Map`'s values, so no provider can supply it), and
+//! every row of this file with it (2026-12-02).
 //!
 //! The controls load as before: `===` over maps, and `Set`'s `eq` in the shapes the WI-652
 //! channels read. And a carrier of the user's whose own `eq` is declared and left unimplemented
-//! is still refused at load.
+//! is still refused at load — ONCE, at that `eq`'s declaration (`OperationWithoutDefinition`).
+//! It was reported a second time at the comparison by WI-650's check, which
+//! WI-20261201-TX62Q removed (`wi_tx62q_carrier_eq_test` has the rest). FAILS WHEN BACKED OUT
+//! (the check restored): `a_carriers_unimplemented_eq_is_refused`, two errors where it wants
+//! one, under both spellings — MEASURED.
 use anthill_core::eval::{HostValue, Value};
 
 use anthill_core::kb::resolve::ResolveConfig;
@@ -127,10 +133,26 @@ fn map_eq_in_the_dot_form_decides() {
 }
 
 /// WI-652's quantifier constraint: its guard compares two maps at load, and decides — each map
-/// equals itself, so nothing violates `c` and the file loads.
+/// equals itself, so nothing violates `c` and the file loads, and `d`, which forbids a map equal
+/// to itself, is reported violated.
 #[test]
 fn map_eq_in_a_quantifier_constraint_decides() {
     assert_loads_clean(SRC);
+    let src = r#"
+namespace mapeq.violated
+  import anthill.prelude.{Map, Int64}
+  import anthill.prelude.PartialEq.{eq}
+  operation build_map(x: Int64) -> Map[K = Int64, V = Int64] = Map.put(Map.empty(), x, x)
+  fact num(1)
+  fact num(2)
+  constraint d: no ?x: num(?x) -: eq(build_map(?x), build_map(?x))
+end
+"#;
+    let errs = load_errors_of(src);
+    assert!(
+        matches!(errs.as_slice(), [e] if e.contains("integrity constraint 'd' is violated")),
+        "every map equals itself, so `d` is violated; got {errs:#?}"
+    );
 }
 
 // ── Controls ────────────────────────────────────────────────────────────────
@@ -210,22 +232,30 @@ fn abstract_spec_redeclaring_eq_loads_clean() {
 }
 
 /// A carrier whose own `eq` is declared and left unimplemented is refused at load, as `Map`'s
-/// was: comparing two of its values would reach no member.
+/// was: comparing two of its values would reach no member. Refused ONCE, at the `eq`'s
+/// declaration, whichever way the carrier's constructor is spelled (sort-nested `bag`, or the
+/// eponymous `Bag` of §6.3).
 #[test]
 fn a_carriers_unimplemented_eq_is_refused() {
-    let src = r#"
+    for ctor in ["bag", "Bag"] {
+        let src = r#"
         namespace mapeq.unbacked
           import anthill.prelude.{Bool, Int64, PartialEq, Eq}
           import anthill.prelude.PartialEq.{eq}
           sort Bag
-            entity bag(n: Int64)
+            entity CTOR(n: Int64)
             provides PartialEq[T = Self]
             provides Eq[T = Self]
             operation eq(a: Self, b: Self) -> Bool
           end
           operation same(a: Bag, b: Bag) -> Bool = eq(a, b)
         end
-    "#;
-    let errs = load_errors_of(src);
-    assert!(errs.iter().any(|e| e.contains("`mapeq.unbacked.Bag.eq` has no definition")), "{errs:?}");
+    "#
+        .replace("CTOR", ctor);
+        let errs = load_errors_of(&src);
+        assert!(
+            matches!(errs.as_slice(), [e] if e.contains("`mapeq.unbacked.Bag.eq` has no definition")),
+            "`{ctor}`: one defect, one report — at the declaration; got {errs:#?}"
+        );
+    }
 }

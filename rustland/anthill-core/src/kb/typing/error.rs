@@ -1154,20 +1154,6 @@ pub enum TypeError {
         bindings: String,
         reason: String,
     },
-    /// WI-650: an `PartialEq.eq`/`PartialEq.neq` (`=`/`neq`) call whose operand's sort declares
-    /// its OWN `eq` override with NO backing — no runnable body and no non-fact
-    /// rules (e.g. `Map` once the relational eq/binds/strip_is apparatus was
-    /// dropped: its `Eq` provision is real at the spec-op/builtin layer, but the
-    /// override op is a bodyless placeholder the WI-625 host bridge will fill).
-    /// Such a compare type-checks (`PartialEq.eq` is a total builtin — no missing
-    /// requirement) yet would SILENTLY misdecide at resolution: `sem_eq_dispatch`
-    /// targets the empty override, exhausts the sub-search, and returns
-    /// "not equal". `BuiltinResult` has no error channel (Success/Delay/Failure),
-    /// so this is the loud TYPE-TIME face. `carrier_sort` is the operand's sort.
-    EqOverrideUnbacked {
-        span: Option<Span>,
-        carrier_sort: Symbol,
-    },
     /// Bottom or other post-elaboration expression seen by the surface
     /// typer — emitted only by `req_insertion`, never user-written.
     BottomExpr {
@@ -2722,14 +2708,6 @@ impl TypeError {
                 reason,
                 ..
             } => crate::kb::load::sort_goal_unmet_message(sort, goal, bindings, reason),
-            TypeError::EqOverrideUnbacked { carrier_sort, .. } => {
-                let carrier_qn = kb.qualified_name_of(*carrier_sort);
-                format!(
-                    "Eq[{}] declared but unimplemented (pending WI-625 host bridge): comparing two `{}` values via `=`/`eq`/`neq` would silently misdecide — the carrier declares an `eq` override with no rules or runnable body",
-                    carrier_qn,
-                    short_name_of(carrier_qn),
-                )
-            }
             TypeError::BottomExpr { .. } => {
                 "bottom or post-elaboration expression in surface IR".to_string()
             }
@@ -2956,7 +2934,6 @@ impl TypeError {
             | TypeError::EquationSubjectInGoalPosition { span, .. }
             | TypeError::NamespaceAsGoal { span, .. }
             | TypeError::SortGoalUnmet { span, .. }
-            | TypeError::EqOverrideUnbacked { span, .. }
             | TypeError::DotDispatchNoMatch { span, .. }
             | TypeError::ForbiddenInternalField { span, .. }
             | TypeError::ForbiddenInternalMember { span, .. }
@@ -3774,20 +3751,6 @@ impl TypeError {
                 reason: reason.clone(),
                 span: *span,
             },
-            TypeError::EqOverrideUnbacked { carrier_sort, .. } => {
-                let carrier_qn = kb.qualified_name_of(*carrier_sort).to_string();
-                LoadError::TypeMismatch {
-                    origin: None,
-                    entity_name: carrier_qn.clone(),
-                    field_name: "eq".to_string(),
-                    expected_type: format!(
-                        "an implemented `Eq[{}]` instance (rules or a runnable `eq` body, or the WI-625 host bridge)",
-                        carrier_qn,
-                    ),
-                    actual_type: "`Eq` override declared but unimplemented — comparing two of these would silently misdecide".to_string(),
-                    span: self.span(kb),
-                }
-            }
             TypeError::BottomExpr { .. } => LoadError::TypeMismatch {
                 origin: None,
                 entity_name: "<bottom>".to_string(),

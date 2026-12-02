@@ -21,7 +21,9 @@
 //! `map_eq_error_test` and `wi839_call_bracket_channel_test` (43 rows). Named there:
 //! - (P) `map.anthill`'s `PartialEq` provision back to the body-less `eq`: every row whose
 //!   fixture compares two maps fails, the fixture refused at load (`Eq[Map] declared but
-//!   unimplemented`) — this file's `SRC` among them;
+//!   unimplemented`) — this file's `SRC` among them. Since WI-20261201-TX62Q the LIBRARY is
+//!   refused instead, at `Map.eq`'s declaration (the host makes `Map`'s values, so no
+//!   provider can supply it), and every row of this file with it — MEASURED 2026-12-02;
 //! - (R) the resolver ignoring a call's bracket (`bracket_requirement_slots`);
 //! - (M) the materializer reading a stored call's bracket as an argument (`push_unknown_fn`);
 //! - (C) the reader writing a bare `empty` (`map_empty_at`);
@@ -428,7 +430,8 @@ end
 /// A map of functions compared with `=` is refused at load.
 ///
 /// Refused either way; what moved is the reason, which the row asserts. FAILS WHEN BACKED OUT:
-/// (P) — refused as `Eq[Map] declared but unimplemented`, not by the provision's condition.
+/// (P) — refused as `Eq[Map] declared but unimplemented`, not by the provision's condition;
+/// since WI-20261201-TX62Q, the library refused at `Map.eq`'s declaration.
 #[test]
 fn a_map_of_functions_has_no_equality() {
     let src = r#"
@@ -439,5 +442,4 @@ end
 "#;
     let errs = load_errors_of(src);
     assert!(errs.iter().any(|e| e.contains("PartialEq")), "{errs:?}");
-    assert!(!errs.iter().any(|e| e.contains("declared but unimplemented")), "{errs:?}");
 }

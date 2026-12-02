@@ -2195,8 +2195,8 @@ pub enum LoadError {
     },
     /// WI-20260909-M8QWJ — a body-less operation that nothing can ever run: no body, no
     /// `@[host_implemented]` claim, no resolver builtin, no `@[simp]` defining equation,
-    /// no clause — and an owner no provider can supply it through (a namespace, or a sort
-    /// with constructors). Without this it loaded clean and every use of it failed when it
+    /// no clause — and an owner no provider can supply it through (a namespace, a sort
+    /// with constructors, or — for its `eq` — a sort whose values the host makes). Without this it loaded clean and every use of it failed when it
     /// ran: `OperationBodyMissing` from a body, a silently DECIDED comparison or a silent
     /// delay from a rule body.
     OperationWithoutDefinition {
@@ -17958,7 +17958,8 @@ fn host_implemented_unsupplied_message(op: &str, owner: &str, name: &str) -> Str
 /// WI-20260909-M8QWJ — why no provider can supply an operation
 /// [`LoadError::OperationWithoutDefinition`] refuses. A member of a sort that may be provided
 /// is not one of these: its carrier's provider supplies it, and that is judged at the
-/// provision (`check_provider_operations`) and at the call.
+/// provision (`check_provider_operations`) and at the call — save the `eq` of a sort whose
+/// values the host makes ([`Self::HostValued`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnprovidableOwner {
     /// Declared at namespace level, qualified name of the namespace. A provider supplies
@@ -17970,6 +17971,35 @@ pub enum UnprovidableOwner {
     /// A member of a sort with constructors, qualified name of the sort. Nothing
     /// provides a data sort (§5.1), so its operations are its own.
     DataSort(String),
+    /// WI-20261201-TX62Q — the `eq` a carrier's equality dispatches to, owned by a sort
+    /// whose values the host makes ([`crate::eval::eval::HostCarrier`]), qualified name of
+    /// the sort. Always refused as a carrier's `eq` (`carrier_eq`). A provider's `eq` compares the provider's values; the
+    /// host's values of the sort carry no provider, so their comparison reaches this one.
+    HostValued(String),
+}
+
+/// WI-20261201-TX62Q — [`operation_without_definition_message`] for the `eq` of a sort whose
+/// values the host makes ([`UnprovidableOwner::HostValued`]). No pattern names such a value,
+/// so its repair is a body or a host function, never cases.
+fn host_valued_eq_message(op: &str, sort: &str, inert_equations: usize) -> String {
+    let equations = match inert_equations {
+        0 => String::new(),
+        n => format!(
+            " {n} equation{s} with `{op}` as {subject} {verb} no definition of it, tagged \
+             `@[simp]` or not: a comparison calls this `eq`, it does not rewrite it.",
+            s = if n == 1 { "" } else { "s" },
+            subject = if n == 1 { "its subject" } else { "their subject" },
+            verb = if n == 1 { "is" } else { "are" },
+        ),
+    };
+    format!(
+        "operation `{op}` has no definition: no body, no `@[host_implemented]` claim, no \
+         builtin and no clause defines it, and it is the `eq` of `{sort}`, whose values the \
+         host makes. Those values are no provider's, so a comparison of two of them reaches \
+         this `eq` whatever provides `{sort}`, and nothing can supply it (kernel-language.md \
+         §5.4). A comparison that reaches it fails when it runs.{equations} Give it a body, or \
+         declare it `@[host_implemented]` and map it to a host function in an `operation_map`."
+    )
 }
 
 /// WI-20260909-M8QWJ — the ONE wording of [`LoadError::OperationWithoutDefinition`].
@@ -17991,6 +18021,10 @@ fn operation_without_definition_message(
             "it is a member of `{sort}`, a sort with constructors, which nothing provides \
              (kernel-language.md §5.1)"
         ),
+        // Its own wording: it runs by no clause, and none can be written for it.
+        UnprovidableOwner::HostValued(sort) => {
+            return host_valued_eq_message(op, sort, inert_equations);
+        }
     };
     if carrier_eq {
         // WI-885 — a `@[simp]` tag is no repair here, so the hint must not offer one.
@@ -22914,7 +22948,10 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
 /// a goal in a rule body (where the unreduced call was compared as DATA and decided, or
 /// delayed in silence), a function value, and a declaration nothing uses yet. A member of
 /// a sort that may be provided is judged where its carrier is known — at the provision
-/// (`check_provider_operations`) and at a call that names no carrier.
+/// (`check_provider_operations`) and at a call that names no carrier. Save one: the `eq` a
+/// sort whose values the HOST makes dispatches its equality to. Those values are no
+/// provider's, so no provider can supply it, and it is judged here
+/// ([`UnprovidableOwner::HostValued`], WI-20261201-TX62Q).
 ///
 /// PER PHASE, like [`check_host_implemented_claims`]: it judges the operations THIS phase
 /// declared ([`KnowledgeBase::op_decl_sites_iter`]), so an earlier batch is not re-reported,
@@ -22942,8 +22979,16 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
             continue;
         }
         let owner = match super::typing::impl_parent_sort_of_op(kb, op) {
-            // A member of a sort that may be provided: its carrier's provider supplies it.
-            Some(_) if super::typing::spec_op_parent_sort(kb, op).is_some() => continue,
+            // A member of a sort that may be provided: its carrier's provider supplies it —
+            // except the `eq` a HOST-VALUED carrier's equality dispatches to. The host makes
+            // that sort's values, no provider's `eq` ever compares them, and so nothing can
+            // supply it (WI-20261201-TX62Q: `Map`'s before WI-20261129-ZY2BQ).
+            Some(sort) if super::typing::spec_op_parent_sort(kb, op).is_some() => {
+                if host_valued_carrier_of_eq(kb, op).is_none() {
+                    continue;
+                }
+                UnprovidableOwner::HostValued(kb.qualified_name_of(sort).to_string())
+            }
             Some(sort) => UnprovidableOwner::DataSort(kb.qualified_name_of(sort).to_string()),
             None => match kb.declaring_scope_symbol(op).map(|s| kb.qualified_name_of(s)) {
                 Some(ns) if ns != crate::intern::GLOBAL_SCOPE_NAME => {
@@ -22963,7 +23008,8 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
         // and a `@[simp]` equation does not change that: the comparison dispatches, it is
         // not a redex of the member. It was skipped here as a route of its own, clauses or
         // not, and loaded clean to die at the first comparison (WI-1092's fixture).
-        let carrier_eq = kb.is_eq_dispatch_target(op);
+        let carrier_eq = matches!(owner, UnprovidableOwner::HostValued(_))
+            || kb.is_eq_dispatch_target(op);
         let census = super::simp_rewrite::equation_clause_census(kb, canon);
         if census.simp_tagged > 0 && !carrier_eq {
             continue;
@@ -22980,6 +23026,20 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
         );
     }
     errors
+}
+
+/// WI-20261201-TX62Q — the sort whose values the host makes ([`crate::eval::eval::HostCarrier`])
+/// and whose `eq` `op` is — its own member, or the operation a provision binds — if any. The
+/// declaration check judges that `eq` ([`UnprovidableOwner::HostValued`]), and the provision
+/// check leaves it to it. Asked of the carrier's `eq` member
+/// ([`KnowledgeBase::carrier_eq_member`]) rather than of the dispatch keys: a host carrier
+/// has no constructor, and `Function` no operation returning it, so its values key nothing.
+pub(crate) fn host_valued_carrier_of_eq(kb: &KnowledgeBase, op: Symbol) -> Option<Symbol> {
+    let sort = super::typing::impl_parent_sort_of_op(kb, op)?;
+    let member = kb.carrier_eq_member(sort)?;
+    (kb.canonical_sym(member) == kb.canonical_sym(op)
+        && crate::eval::eval::is_host_valued_carrier(kb, sort))
+    .then_some(sort)
 }
 
 /// WI-20260923-9R5HN — refuse a member realized TWICE in one language: two
@@ -24061,6 +24121,7 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         let generic = super::op_info::lookup_operation_info(kb, target)
             .is_some_and(|rec| !rec.type_params.is_empty());
         kb.note_eq_member(
+            sort_sym,
             target,
             if partial && kb.is_derived_member(target) {
                 super::EqLaw::ByItsFields
@@ -24266,9 +24327,9 @@ fn neq_supplier_is_the_carriers(
 /// never reach an assertion, and this one does not need to — a 0-ary member is not
 /// this spec op under any reading.
 ///
-/// This is NOT [`super::typing::carrier_has_unbacked_eq_override`]'s exclusion, which
-/// asks whether the carrier SELF-PROVIDES `Eq`/`PartialEq`. That question cannot be
-/// asked here: [`build_eq_dispatch_index`] runs BEFORE WI-1098's `Eq` derivation,
+/// The criterion is NOT whether the carrier SELF-PROVIDES `Eq`/`PartialEq` (the
+/// exclusion WI-650's comparison check used, removed by WI-20261201-TX62Q). That
+/// question cannot be asked here: [`build_eq_dispatch_index`] runs BEFORE WI-1098's `Eq` derivation,
 /// so a total composite that will provide `PartialEq` a few lines later still
 /// provides nothing at this point — and that composite (`sort C { entity c(n: Int64);
 /// operation neq(…) }`) is precisely the shape WI-1098's own row is about. A

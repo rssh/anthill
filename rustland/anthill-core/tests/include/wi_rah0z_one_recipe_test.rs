@@ -360,6 +360,12 @@ const PINNED: &[(&str, usize, &str)] = &[
         1,
         "registers a host function before the load, a counter that observes whether a thunk ran",
     ),
+    (
+        "include/wi_tx62q_carrier_eq_test.rs",
+        2,
+        "registers an embedder's host function before the load: the values of a carrier no provider \
+         makes; and loads the library in one call with one of its files rewritten: a refusal inside it",
+    ),
 ];
 
 /// This file, skipped because it carries the recognised spellings as STRING LITERALS.

@@ -901,11 +901,18 @@ pub(crate) struct SortOpsTable {
     /// typed comparison carries its member, and one no type reached is an error. Its values
     /// answer which operations are a carrier's `eq` ([`KnowledgeBase::is_eq_dispatch_target`]).
     eq_dispatch: HashMap<Symbol, Symbol>,
-    /// The members of [`Self::eq_dispatch`], each under its symbol and its canonical copy, with
-    /// whether every carrier whose `eq` it is provides `Eq` and the member is typed at it: then
+    /// Every carrier's `eq` member — keyed in [`Self::eq_dispatch`] or not — each under its
+    /// symbol and its canonical copy, with whether every carrier whose `eq` it is provides
+    /// `Eq` and the member is typed at it: then
     /// identical operands are equal by `eq_refl` and the member is not asked
     /// (kernel-language.md §8.3). Rebuilt by `load::build_eq_dispatch_index`.
     eq_members: HashMap<Symbol, EqLaw>,
+    /// WI-20261201-TX62Q — each carrier's `eq`, by the carrier's canonical symbol: its own
+    /// member or the operation a provision binds, for EVERY carrier
+    /// `load::build_eq_dispatch_index` finds one `eq` for — keyed by its values' shapes in
+    /// [`Self::eq_dispatch`] or not (a host carrier has no constructor, and `Function` no
+    /// operation returning it). Rebuilt with [`Self::eq_members`].
+    carrier_eq_member: HashMap<Symbol, Symbol>,
     /// Each sort that provides `Eq`, by its canonical symbol, and whether under a condition:
     /// the law at an instance a dictionary names ([`KnowledgeBase::dictionary_is_lawful`]).
     /// Rebuilt with [`Self::eq_members`].
@@ -6099,14 +6106,6 @@ impl KnowledgeBase {
         self.guards.len()
     }
 
-    /// WI-652 — every registered constraint/guard's `LogicalQuery` (cloned), for
-    /// the load-time unbacked-eq check. Guards live outside `self.rules`, so
-    /// `live_rule_ids` never visits them; this exposes their bodies for a
-    /// carrier-agnostic `TermView` walk.
-    pub(crate) fn guard_queries(&self) -> Vec<crate::eval::value::Value> {
-        self.guards.iter().map(|g| g.query.clone()).collect()
-    }
-
     /// Each guard written as a `constraint`, with where it is written.
     pub fn guard_sites(&self) -> Vec<(ConstraintId, crate::span::SourceSpan)> {
         self.guards
@@ -9386,11 +9385,22 @@ impl KnowledgeBase {
         self.sort_ops.eq_dispatch.insert(functor, target);
     }
 
+    /// The `eq` `carrier`'s equality dispatches to, whatever its values are made of
+    /// ([`SortOpsTable::carrier_eq_member`]); `None` for a carrier compared by structure or
+    /// with two suppliers.
+    pub(crate) fn carrier_eq_member(&self, carrier: Symbol) -> Option<Symbol> {
+        self.sort_ops
+            .carrier_eq_member
+            .get(&self.canonical_sort_sym(carrier))
+            .copied()
+    }
+
     /// Forget which members are a carrier's `eq` ([`Self::is_lawful_eq_member`]), ahead of the
     /// load's rebuild of the index, which may give a carrier `Eq`.
     pub(crate) fn clear_eq_members(&mut self) {
         self.sort_ops.eq_members.clear();
         self.sort_ops.eq_carriers.clear();
+        self.sort_ops.carrier_eq_member.clear();
     }
 
     /// Record that `sort` provides `Eq`, and how ([`Self::dictionary_is_lawful`]). Called only
@@ -9446,11 +9456,13 @@ impl KnowledgeBase {
         }
     }
 
-    /// Record `member` as the `eq` of one carrier, with where the law decides its call there.
+    /// Record `member` as the `eq` of `carrier`, with where the law decides its call there.
     /// A member several carriers share takes the narrowest. Keyed under the symbol and its
     /// canonical copy, so [`Self::eq_law_of_member`] reads the symbol a call holds without
     /// canonicalizing it. Called only by `load::build_eq_dispatch_index`.
-    pub(crate) fn note_eq_member(&mut self, member: Symbol, law: EqLaw) {
+    pub(crate) fn note_eq_member(&mut self, carrier: Symbol, member: Symbol, law: EqLaw) {
+        let carrier = self.canonical_sort_sym(carrier);
+        self.sort_ops.carrier_eq_member.insert(carrier, member);
         let canon = self.canonical_sym(member);
         for key in [member, canon] {
             let entry = self.sort_ops.eq_members.entry(key).or_insert(EqLaw::Always);

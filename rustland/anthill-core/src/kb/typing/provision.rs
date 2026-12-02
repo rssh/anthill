@@ -1913,73 +1913,6 @@ pub(super) fn merged_provision_bindings(
     out
 }
 
-/// WI-652 — op symbols that have an EQUATIONAL definition `op(args) = rhs`
-/// (guarded or not): the rule's head is `eq(op(args), rhs)`, so collect each LHS
-/// head functor. Must walk ALL rules, not `rules_by_functor`: WI-139 unindexes
-/// equational rules from the functor index (they're cite-required), so a functor
-/// walk would miss every one. `is_equation` is likewise unusable — it rejects
-/// guarded equations (`rule head(?s) = … :- …`), which are real definitions.
-/// Sole consumer: [`check_eq_override_backing`]'s [`eq_override_backed`] (its
-/// `eq=` leg) — WI-818 removed the other reader; [`op_backed`] no longer counts
-/// any rule shape as backing.
-pub(super) fn collect_eq_defined_ops(kb: &KnowledgeBase) -> std::collections::HashSet<Symbol> {
-    let mut eq_defined: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
-    for rid in kb.live_rule_ids() {
-        let Value::Term { id: head, .. } = *kb.rule_head_value(rid) else {
-            continue;
-        };
-        if !crate::kb::load::is_equational_head(kb, head) {
-            continue;
-        }
-        if let Term::Fn { pos_args, .. } = kb.get_term(head) {
-            if let Some(&lhs) = pos_args.first() {
-                if let Some(op) = head_functor_sym(kb, lhs) {
-                    eq_defined.insert(op);
-                }
-            }
-        }
-    }
-    eq_defined
-}
-
-/// WI-652 — is the carrier's own `eq` override backed? Sole probe of
-/// [`carrier_has_unbacked_eq_override`].
-///
-/// WI-818 narrowed [`op_backed`] to EXECUTABLE backing only (body │ builtin) and
-/// with it took away this helper's second caller, so the two flags that used to
-/// select between them (`allow_builtin`, `RuleBacking`) are gone — each had one
-/// reachable setting left. The legs kept here are the eq guard's own, and they are
-/// deliberately NOT [`op_backed`]'s:
-///   - the BUILTIN leg stays dropped — admitting `PartialEq.eq`'s builtin-ness
-///     would mask exactly the empty `Map.eq` override this guard exists to catch;
-///   - a HOST MAPPING counts — a scalar carrier's `eq` (`Int64.eq`) is its binding's
-///     `operation_map` entry, which is authorship as a body is;
-///   - the `eq=` leg stays admitted — a carrier backing `eq` via an equational
-///     `eq(?a, ?b) = rhs` (invisible to the general-clause probe, unindexed by
-///     WI-139) must not be flagged spuriously. This does not unmask Map, whose
-///     equational `get`-rewrite law contributes `get` (its LHS head), never
-///     `Map.eq`, to [`collect_eq_defined_ops`];
-///   - the RULE leg stays tightened to a GENERAL catch-all clause (all-var
-///     positional head), so Map's compound-headed `get`-rewrite law under `Map.eq`
-///     does not read as backing.
-///
-/// That this guard still counts rules while `op_backed` no longer does is not a
-/// drift: it asks a DIFFERENT question. `op_backed` asks "can the evaluator run
-/// this?"; this asks "did the author leave an override empty?" — a rule is
-/// evidence of authorship either way.
-pub(super) fn eq_override_backed(
-    kb: &KnowledgeBase,
-    op: Symbol,
-    eq_defined: &std::collections::HashSet<Symbol>,
-) -> bool {
-    op_has_runnable_body(kb, op)
-        || kb.is_host_mapped_op(op)
-        || eq_defined.contains(&op)
-        || kb
-            .rules_by_functor_iter(op)
-            .any(|r| !kb.is_fact(r) && rule_is_general_eq_clause(kb, r, op))
-}
-
 /// True iff the operation `op_short` (declared by the provided spec, as
 /// `spec_op`) is backed for carrier `X`. See [`check_provider_operations`] for
 /// the backing kinds. Conservative: any one source suffices.
@@ -2137,8 +2070,14 @@ pub(super) fn op_backed(
 /// Anything else is left alone, deliberately: a member merely declared, or defined by
 /// clauses, is what WI-876's gate reads as absent — the same-short-name collision (`sub`
 /// ↔ `Numeric.sub`) — and a member nothing defines is the declaration check's. That
-/// includes an `eq` slot no host implements yet, `Map.eq`, whose comparisons
-/// `check_eq_override_backing` refuses where they are written.
+/// includes the `eq` of a sort that may be provided and provides `PartialEq` itself, left
+/// with no body and no clause — unless the host makes the sort's values, which the
+/// declaration check refuses (`UnprovidableOwner::HostValued`). Of any other such sort with
+/// no provider nothing makes a value for a comparison to reach that `eq` with: no
+/// constructor, and a host result at it is refused for want of a provider to pair it with
+/// (proposal 073 §2). WI-20261201-TX62Q removed the load-time check that refused such a
+/// comparison where it was written: it read a second definition of "defined", and refused
+/// an `eq` written by cases.
 pub(super) fn defined_by_simp_alone(
     kb: &KnowledgeBase,
     op: Symbol,
@@ -2160,10 +2099,15 @@ pub(super) fn defined_by_simp_alone(
     if backed_or_refused(op) || backed_or_refused(canon) || kb.is_reify_operation(canon) {
         return false;
     }
+    let declared_in_this_load =
+        kb.op_decl_sites.contains_key(&op) || kb.op_decl_sites.contains_key(&canon);
+    // A host carrier's own `eq` is the declaration check's, `@[simp]` or not
+    // (WI-20261201-TX62Q): reported there, it is not reported here again.
+    if declared_in_this_load && crate::kb::load::host_valued_carrier_of_eq(kb, op).is_some() {
+        return false;
+    }
     if kb.is_eq_dispatch_target(op) {
         let clauses = kb.has_clauses_under(op) || kb.has_clauses_under(canon);
-        let declared_in_this_load =
-            kb.op_decl_sites.contains_key(&op) || kb.op_decl_sites.contains_key(&canon);
         if clauses || (declared_in_this_load && spec_op_parent_sort(kb, op).is_none()) {
             return false;
         }

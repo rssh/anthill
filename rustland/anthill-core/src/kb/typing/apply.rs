@@ -7750,8 +7750,8 @@ pub(crate) fn short_name_of(qn: &str) -> &str {
 /// correctly finds NO parent and the scope link answers the `<global>` pseudo-scope.
 ///
 /// That last group decides it — and say the strength of it plainly: a LATENT trap,
-/// not a live bug. A caller like [`own_eq_op_carrier`] does
-/// `impl_parent_of_op(functor)?` to reach a CARRIER SORT, so the scope link would
+/// not a live bug. A caller like [`spec_op_backed_by`] does
+/// `impl_parent_of_op(member)?` to reach a CARRIER SORT, so the scope link would
 /// hand it `<global>` where the split stops: a `?` meaning "no owner, give up" turned
 /// into a wrong answer that reads as a real one. But nothing in the tested surface
 /// can tell the two apart — MEASURED, with this body replaced by

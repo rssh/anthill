@@ -2087,6 +2087,8 @@ mod wi_5bp39_scalar_eq_members_test;
 mod wi_jee0e_neq_body_test;
 #[path = "include/wi_fem1j_derived_composite_eq_test.rs"]
 mod wi_fem1j_derived_composite_eq_test;
+#[path = "include/wi_tx62q_carrier_eq_test.rs"]
+mod wi_tx62q_carrier_eq_test;
 #[path = "include/wi_shed7_fillable_test.rs"]
 mod wi_shed7_fillable_test;
 #[path = "include/wi_shed7_reads_wait_test.rs"]

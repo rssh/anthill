@@ -697,9 +697,10 @@ fn typed_op_body_eq_over_map_and_nested_set_loads() {
     // A typed `eq(mapA, mapB)` in an op body LOADS and DECIDES: `Map`'s equality is written in
     // its provision (WI-20261129-ZY2BQ — the sizes, then each entry of one map looked up in
     // the other). It was refused at load from WI-650 until then, `Map.eq` body-less and
-    // unimplemented (`check_eq_override_backing`). FAILS WHEN BACKED OUT (the provision): the Map
-    // source is refused at load — MEASURED, this row asserted that refusal and passed at the
-    // commit before ZY2BQ. The NESTED
+    // unimplemented. FAILS WHEN BACKED OUT (the provision): the Map
+    // source was refused at load — MEASURED, this row asserted that refusal and passed at the
+    // commit before ZY2BQ — and since WI-20261201-TX62Q the library itself is, at `Map.eq`'s
+    // declaration (MEASURED 2026-12-02). The NESTED
     // `Set[Set[Int64]]` case, whose element requirement recurses (`Eq[Set[Int64]]` →
     // `Eq[Int64]`), loads either way.
     const MAP_SRC: &str = r#"
