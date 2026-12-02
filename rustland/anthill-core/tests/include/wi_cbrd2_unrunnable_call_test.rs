@@ -1,8 +1,9 @@
-//! A CALL NOTHING RUNS DERIVES NO DICTIONARY (WI-20261105-CBRD2; proposal 073 §1). `Set`'s
-//! operations have no body, no host mapping and no provider: `Set.insert(Set.empty(), 1)` is
-//! an unreduced call (kernel-language §8.3), and a comparison over one is undecided. The
+//! A CALL NOTHING RUNS DERIVES NO DICTIONARY (WI-20261105-CBRD2; proposal 073 §1). A spec's
+//! operations with no body, no host mapping and no provider — `Bag`'s here, `Set`'s until
+//! WI-20260926-QCJ0B gave it `HashSet` — make an unreduced call (`Bag.add(Bag[T =
+//! Int64].empty(), 1)`, kernel-language §8.3), and a comparison over one is undecided. The
 //! resolver's bridge still built each such call's dictionaries from its argument values first —
-//! `Set`'s `requires Eq[T]` at the element the values carry (`typing::resolve_bridge_requirements`,
+//! the spec's `requires Eq[T]` at the element the values carry (`typing::resolve_bridge_requirements`,
 //! `resolve::bridge_derivations_by_this_thread`) — and only then found nothing to enter: 84 of
 //! the gate's 100 derivations (wi616, wi625, wi939, vpewk, wi880, k4jgc).
 //!
@@ -56,17 +57,26 @@ fn rows(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<(String, bool
         .collect()
 }
 
-/// A comparison over `Set` calls is undecided — one conditional answer — and one beside a
+/// A comparison over `Bag` calls is undecided — one conditional answer — and one beside a
 /// failing goal has none; nothing is derived from the values for any of them.
 #[test]
 fn a_call_nothing_runs_derives_nothing() {
     let src = r#"
 namespace test.cbrd2.unrun
-  import anthill.prelude.{Int64, Set}
-  import anthill.prelude.Set.{intersection}
-  rule same(1) :- Set.insert(Set.empty(), 1) = Set.insert(Set.empty(), 1)
-  rule cut(1) :- intersection({1, 2}, {2}) = {2}
-  rule refuted(1) :- Set.insert(Set.empty(), 1) = Set.insert(Set.empty(), 2), 1 = 2
+  import anthill.prelude.{Int64, Bool, Eq, PartialEq}
+  -- A spec nothing provides, as `Set` was until WI-20260926-QCJ0B gave it `HashSet`.
+  sort Bag
+    sort T = ?
+    requires Eq[T]
+    provides PartialEq[T = Self, eq = sameBag]
+    operation empty() -> Self
+    operation add(b: Self, x: T) -> Self
+    operation both(a: Self, b: Self) -> Self
+    operation sameBag(a: Self, b: Self) -> Bool
+  end
+  rule same(1) :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 1)
+  rule cut(1) :- Bag.both(Bag.add(Bag[T = Int64].empty(), 1), Bag.add(Bag[T = Int64].empty(), 2)) = Bag.add(Bag[T = Int64].empty(), 2)
+  rule refuted(1) :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 2), 1 = 2
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -77,8 +87,8 @@ end
             rows(&mut kb, "test.cbrd2.unrun.refuted"),
         )
     });
-    assert_eq!(same, vec![("1".to_string(), false)], "undecided over an unreduced `insert`");
-    assert_eq!(cut, vec![("1".to_string(), false)], "undecided over an unreduced `intersection`");
+    assert_eq!(same, vec![("1".to_string(), false)], "undecided over an unreduced `add`");
+    assert_eq!(cut, vec![("1".to_string(), false)], "undecided over an unreduced `both`");
     assert_eq!(refuted, Vec::<(String, bool)>::new(), "a failing sibling refutes the clause");
     assert_eq!(derivations, 0, "a dictionary derived for a call nothing runs");
 }

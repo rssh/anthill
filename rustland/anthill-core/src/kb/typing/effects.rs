@@ -1023,7 +1023,7 @@ pub(super) fn var_ref_name_symbol(kb: &KnowledgeBase, named_args: &[(Symbol, Ter
 /// shadowed the very dispatch it was written to wait for: it short-circuited before
 /// `refute_guard` → [`prove_from_gamma`] → resolver, so a guard could never reach
 /// `SemEq`. The floor survives the removal because [`prove_from_gamma`] runs
-/// `definite_only`, under which a builtin `Delay` yields NO solution (`resolve.rs`
+/// `Residuals::Drop`, under which a builtin `Delay` yields NO solution (`resolve.rs`
 /// `step_init` / the `Delay` arm) — so every case the gate suspended still returns
 /// `false` here, now decided by the resolver rather than assumed by the typer.
 ///
@@ -1674,7 +1674,7 @@ fn view_scan_rigids<V: TermView>(
 /// PROVED — so this calls [`prove_from_gamma`] (not [`refute_guard`]) on σ(clause),
 /// canonicalizing a binder/parameter reference to its `var_ref` twin first (so the
 /// goal unifies with the flow-narrowed Γ fact AND is the open-world parameter the
-/// resolver flounders on — `definite_only` keeps an unestablished precondition
+/// resolver flounders on — `Residuals::Drop` keeps an unestablished precondition
 /// UNPROVED, the obligation default, never NAF-"true"). A literal argument grounds
 /// the goal and proves by evaluation; a symbolic one flounders ⇒ unproved ⇒ error.
 /// A multi-goal clause (`conjunction(…)`) holds iff EVERY conjunct proves.
@@ -1691,7 +1691,7 @@ pub(super) fn precondition_proved(
     // (split carrier-neutrally, WI-621). The clause carries `var_ref` for its
     // parameters from load (WI-552); σ substitutes a parameter variable whose actual
     // argument is concrete, and a parameter with no clean arg twin stays `var_ref` —
-    // floundering under `definite_only`, so the precondition is unproved (the
+    // floundering under `Residuals::Drop`, so the precondition is unproved (the
     // obligation default). `is_value_precondition_clause` already gated `clause` to a
     // functor-headed goal, so an unreadable carrier simply fails to prove (the same
     // conservative UNPROVED default as the dual `guarded_atom_refuted`'s `false`).

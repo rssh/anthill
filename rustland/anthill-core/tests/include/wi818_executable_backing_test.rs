@@ -449,15 +449,24 @@ namespace wi818.sld
   -- against `none` and `some(?v)` answers nothing — as the written `?r: Option[T = Int64]`
   -- did before this ticket. Here the call's derivations are what is counted.
   rule pickho(?k) :- headOption(cons(7, nil)) = ?r, ?k <=> 1
-  rule picktail(?r) :- tail(cons(7, nil)) = ?r
   rule pickie(?r) :- isEmpty(cons(7, nil)) = ?r
 end
 "#;
+    // `tail`'s row compared two `Stream`s, a sort with abstract values that declares no
+    // equality, and is refused at load since WI-20261129-AAGB8 (`=` there is the equality the
+    // program declares for the sort): it loaded, and its `=` could only suspend.
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src.replace(
+            "  rule pickie(?r)",
+            "  rule picktail(?r) :- tail(cons(7, nil)) = ?r\n  rule pickie(?r)",
+        )),
+        &["`anthill.prelude.Stream` provides no `anthill.prelude.PartialEq`"],
+        "`=` over two streams",
+    );
     let mut kb = crate::common::load_kb_with(src);
     for (rule, what) in [
         ("wi818.sld.pick7", "head"),
         ("wi818.sld.pickho", "headOption"),
-        ("wi818.sld.picktail", "tail"),
         ("wi818.sld.pickie", "isEmpty"),
     ] {
         let sols = query_unary(&mut kb, rule);

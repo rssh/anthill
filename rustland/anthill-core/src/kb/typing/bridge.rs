@@ -154,7 +154,7 @@ pub(crate) fn resolve_bridge_requirements_supplied(
     named_slot_ties: NamedSlotTies,
     supplied: &[Option<crate::eval::value::Dictionary>],
 ) -> BridgeRequirements {
-    let derived = derive_bridge_requirements(kb, op, args, named_slot_ties, supplied);
+    let derived = derive_bridge_requirements(kb, op, args, named_slot_ties, supplied, &[]);
     let from_the_values = match &derived {
         BridgeRequirements::NoneNeeded => false,
         BridgeRequirements::Resolved(_, slots) => slots.iter().any(|(_, s)| !matches!(s, BridgeSlot::Supplied(_))),
@@ -180,13 +180,102 @@ pub(crate) fn resolve_bridge_requirements_supplied(
     derived
 }
 
-/// [`resolve_bridge_requirements_supplied`]'s derivation.
+/// WI-20261129-ZY2BQ — [`resolve_bridge_requirements`] for a call that WRITES its bracket
+/// (`Map.empty[K = String, V = Int64]()`) and reaches the bridge with no stamp of the typer's:
+/// a call a fact holds, or one `decode_value` built. The bracket's bindings pin the
+/// callee's parameters as the argument types do, and before them, as the typer seeds them
+/// (`seed_op_type_args`), so a requirement over a parameter no argument names (`empty`'s
+/// `Hash[T = K]`, it has no argument) resolves. A binding that names no parameter of the
+/// callee, or one its arguments contradict, is `Unresolvable`, named.
+pub(crate) fn resolve_bridge_requirements_bracketed(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    args: &[Value],
+    bracket: &[(Option<Symbol>, Value)],
+) -> BridgeRequirements {
+    derive_bridge_requirements(kb, op, args, NamedSlotTies::Raise, &[], bracket)
+}
+
+/// WI-20261129-ZY2BQ — does `op` run on its own: a body, or the host's implementation
+/// (`Map.empty`)? Not a spec's body-less operation, which its providers implement
+/// (`Set.empty`), nor one answered by its instance's dictionary.
+pub(crate) fn op_has_an_implementation(kb: &KnowledgeBase, op: Symbol) -> bool {
+    op_has_runnable_body(kb, op) || host_implements(kb, op)
+}
+
+/// The short names of the type parameters a bracket on `op` may bind, in the order a
+/// positional entry takes them ([`call_bracket_scopes`]): `Map.empty`'s are `K`, `V`.
+pub(crate) fn bracket_param_names(kb: &mut KnowledgeBase, op: Symbol) -> Vec<String> {
+    let Some(info) = lookup_operation_info_full(kb, op) else {
+        return Vec::new();
+    };
+    call_bracket_scopes(kb, &info, op)
+        .into_iter()
+        .map(|(p, _)| kb.local_name_of(p).to_string())
+        .collect()
+}
+
+/// Bind each entry of `bracket` to the parameter of `op` it names, in `subst`: a named entry
+/// by the parameter's short name among the operation's own and then its sort's
+/// ([`call_bracket_scopes`], the list the typer reads a bracket against), a positional one
+/// to the next parameter no entry named. `Err` names the entry that binds nothing, or that
+/// the parameter's binding so far refuses.
+fn pin_params_from_bracket(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    bracket: &[(Option<Symbol>, Value)],
+    subst: &mut Substitution,
+) -> Result<(), String> {
+    if bracket.is_empty() {
+        return Ok(());
+    }
+    let Some(info) = lookup_operation_info_full(kb, op) else {
+        return Err(format!("`{}` has no recorded signature to read its bracket against", kb.qualified_name_of(op)));
+    };
+    let declared = call_bracket_scopes(kb, &info, op);
+    let named: Vec<Var> = bracket
+        .iter()
+        .filter_map(|(name, _)| *name)
+        .filter_map(|name| declared.iter().find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(name)).map(|(_, v)| *v))
+        .collect();
+    let mut positional = declared.iter().map(|(_, v)| *v).filter(|v| !named.contains(v));
+    for (name, value) in bracket {
+        let param = match name {
+            Some(name) => declared
+                .iter()
+                .find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(*name))
+                .map(|(_, v)| *v)
+                .ok_or_else(|| {
+                    format!(
+                        "the bracket of `{}` binds `{}`, which names no type parameter of it",
+                        kb.qualified_name_of(op),
+                        kb.local_name_of(*name)
+                    )
+                })?,
+            None => positional.next().ok_or_else(|| {
+                format!("the bracket of `{}` binds more types than it has parameters", kb.qualified_name_of(op))
+            })?,
+        };
+        let param_ty = Value::term(type_param_var_term(kb, param));
+        if !unify_types(kb, subst, &param_ty, value) {
+            return Err(format!(
+                "the bracket of `{}` binds a type its arguments contradict",
+                kb.qualified_name_of(op)
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// [`resolve_bridge_requirements_supplied`]'s derivation, with the call's own bracket where
+/// it writes one ([`resolve_bridge_requirements_bracketed`]).
 fn derive_bridge_requirements(
     kb: &mut KnowledgeBase,
     op: Symbol,
     args: &[Value],
     named_slot_ties: NamedSlotTies,
     supplied: &[Option<crate::eval::value::Dictionary>],
+    bracket: &[(Option<Symbol>, Value)],
 ) -> BridgeRequirements {
     let Some(parent) = impl_parent_of_op(kb, op) else {
         // A caller that SUPPLIED slots holds dictionaries for a chain this op must then have,
@@ -281,8 +370,12 @@ fn derive_bridge_requirements(
     // types the pinning loop already computes. Two readers of one rule; a second spelling
     // of the discharge would drift from it.
     let entries_have_projection = chain.iter().any(|e| value_contains_projection(kb, &e.spec));
+    let mut subst = Substitution::new();
+    if let Err(detail) = pin_params_from_bracket(kb, op, bracket, &mut subst) {
+        return BridgeRequirements::Unresolvable { detail };
+    }
     let (subst, param_arg_types) =
-        pin_params_from_args(kb, op, &rec.params, args, None, entries_have_projection);
+        pin_params_from_args_seeded(kb, op, &rec.params, args, None, entries_have_projection, subst);
     // One resolved tree per requires slot, keyed by the frame requirement-param name.
     let names = chain.names(kb);
     // WI-822 LEG 1 — where the OP half starts. A failure in the SORT half aborts the
@@ -793,7 +886,20 @@ pub(super) fn pin_params_from_args(
     arg_types: Option<&[Value]>,
     keep_arg_types: bool,
 ) -> (Substitution, HashMap<Symbol, Value>) {
-    let mut subst = Substitution::new();
+    pin_params_from_args_seeded(kb, op, params, args, arg_types, keep_arg_types, Substitution::new())
+}
+
+/// [`pin_params_from_args`] from what `subst` binds already: a call's bracket
+/// ([`pin_params_from_bracket`]).
+fn pin_params_from_args_seeded(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    params: &[(Symbol, Value)],
+    args: &[Value],
+    arg_types: Option<&[Value]>,
+    keep_arg_types: bool,
+    mut subst: Substitution,
+) -> (Substitution, HashMap<Symbol, Value>) {
     let empty = Substitution::new();
     let mut param_arg_types: HashMap<Symbol, Value> = HashMap::new();
     for (i, (pname, ptype)) in params.iter().enumerate() {

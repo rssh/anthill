@@ -20,6 +20,7 @@ use crate::common;
 use anthill_core::eval::{EvalConfig, EvalError, Interpreter, Value};
 use anthill_core::kb::resolve::ResolveConfig;
 use anthill_core::kb::term::{Literal, Term, TermId, Var};
+use anthill_core::kb::term_view::TermView;
 use anthill_core::kb::KnowledgeBase;
 use ordered_float::OrderedFloat;
 use smallvec::SmallVec;
@@ -234,62 +235,11 @@ fn recursive_host_bodied_op_runs_at_resolution() {
 
 const EQ: &str = "anthill.prelude.PartialEq.eq";
 
-fn set_term(kb: &mut KnowledgeBase, elems: &[i64]) -> TermId {
-    let empty = kb
-        .try_resolve_symbol("anthill.prelude.Set.empty")
-        .expect("Set.empty");
-    let insert = kb
-        .try_resolve_symbol("anthill.prelude.Set.insert")
-        .expect("Set.insert");
-    let mut s = kb.alloc(Term::Fn {
-        functor: empty,
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    });
-    for &e in elems {
-        let et = int_term(kb, e);
-        s = kb.alloc(Term::Fn {
-            functor: insert,
-            pos_args: SmallVec::from_slice(&[s, et]),
-            named_args: SmallVec::new(),
-        });
-    }
-    s
-}
 
 /// `some({elems…})` — an eq-overriding `Set` carrier BURIED under `Option.some`
 /// (whose own eq is structural), as a `Value`.
-fn some_of_set(kb: &mut KnowledgeBase, elems: &[i64]) -> Value {
-    let set = set_term(kb, elems);
-    let some = kb
-        .try_resolve_symbol("anthill.prelude.Option.some")
-        .expect("Option.some");
-    Value::term(kb.alloc(Term::Fn {
-        functor: some,
-        pos_args: SmallVec::from_slice(&[set]),
-        named_args: SmallVec::new(),
-    }))
-}
 
-fn plain_interp() -> Interpreter {
-    let kb = common::load_kb_with("namespace test.wi625.plain\nend\n");
-    let mut i = Interpreter::new(kb);
-    anthill_core::eval::builtins::register_standard_builtins(&mut i);
-    i
-}
 
-fn bridge_interp() -> Interpreter {
-    let kb = common::load_kb_with("namespace test.wi625.bridge\nend\n");
-    let mut i = Interpreter::with_config(
-        kb,
-        EvalConfig {
-            bridge_mode: true,
-            ..Default::default()
-        },
-    );
-    anthill_core::eval::builtins::register_standard_builtins(&mut i);
-    i
-}
 
 // ── WI-300 Tier B — transitive-requires rule (the integration goal) ──────────
 //
@@ -389,29 +339,59 @@ fn transitive_requires_guard_blocks_non_eq_element() {
     );
 }
 
+/// A carrier whose `eq` its clauses answer, and they cannot decide: `Bx.eq`'s one clause asks
+/// a comparison over `Bag`, a spec nothing provides, whose calls are UNREDUCED (068 §2). It
+/// stood for `Set` until WI-20260926-QCJ0B gave `Set` a provider, `HashSet`, whose equality
+/// decides.
+const BURIED_SRC: &str = r#"
+namespace test.wi625.buried
+  import anthill.prelude.{Int64, Bool, Eq, PartialEq, Option}
+  sort Bag
+    sort T = ?
+    requires Eq[T]
+    operation empty() -> Self
+    operation add(b: Self, x: T) -> Self
+    operation sameBag(a: Self, b: Self) -> Bool
+  end
+  sort Bx
+    entity bx(v: Int64)
+    provides PartialEq[T = Bx]
+    operation eq(a: Bx, b: Bx) -> Bool
+    rule eq(?a, ?b) :- Bag.sameBag(Bag.add(Bag[T = Int64].empty(), 1), Bag.add(Bag[T = Int64].empty(), 2))
+  end
+  operation one() -> Option[T = Bx] = Option.some(bx(v: 1))
+  operation two() -> Option[T = Bx] = Option.some(bx(v: 2))
+end
+"#;
+
 #[test]
 fn bridge_mode_suspends_on_buried_override() {
-    // {1,2} and {2,1} are one Set by membership but structurally distinct. Under
-    // `some(…)` `Option`'s derived `eq` compares the element by `Set.eq`
-    // (WI-20261109-FEM1J), which is undecided today (WI-20260926-K4JGC): top-level eval
-    // says so loudly — it answered the membership-wrong structural `false` before — and
+    // Under `some(…)` `Option`'s derived `eq` compares the element by `Bx.eq`
+    // (WI-20261109-FEM1J), which its clauses cannot decide: top-level eval says so loudly, and
     // under the resolver bridge (bridge_mode) eval SUSPENDS, so the resolver delays.
-    let mut plain = plain_interp();
-    let (a, b) = (
-        some_of_set(plain.kb_mut(), &[1, 2]),
-        some_of_set(plain.kb_mut(), &[2, 1]),
-    );
+    let buried = |i: &mut Interpreter, op: &str| {
+        i.call(&format!("test.wi625.buried.{op}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{op}(): {e:?}"))
+    };
+    let mut plain = Interpreter::new(common::load_kb_with(BURIED_SRC));
+    anthill_core::eval::builtins::register_standard_builtins(&mut plain);
+    let (a, b) = (buried(&mut plain, "one"), buried(&mut plain, "two"));
     let r = plain.call(EQ, &anthill_core::eval::HostValue::all(&[a, b])).map(|h| h.value);
     assert!(
         matches!(&r, Err(e) if format!("{e:?}").contains("could not be decided")),
-        "top-level eval reports the undecided `Set.eq`, got {r:?}",
+        "top-level eval reports the undecided `Bx.eq`, got {r:?}",
     );
 
-    let mut bridged = bridge_interp();
-    let (a, b) = (
-        some_of_set(bridged.kb_mut(), &[1, 2]),
-        some_of_set(bridged.kb_mut(), &[2, 1]),
+    let mut bridged = Interpreter::with_config(
+        common::load_kb_with(BURIED_SRC),
+        EvalConfig {
+            bridge_mode: true,
+            ..Default::default()
+        },
     );
+    anthill_core::eval::builtins::register_standard_builtins(&mut bridged);
+    let (a, b) = (buried(&mut bridged, "one"), buried(&mut bridged, "two"));
     let r = bridged.call(EQ, &anthill_core::eval::HostValue::all(&[a, b])).map(|h| h.value);
     assert!(
         matches!(r, Err(EvalError::Blocked { .. })),
@@ -670,6 +650,8 @@ const TYPED_SET_EQ_SRC: &str = r#"
       import anthill.prelude.{Set, Int64, Bool}
       import anthill.prelude.PartialEq.{eq}
       operation setsEqual(a: Set[T = Int64], b: Set[T = Int64]) -> Bool = eq(a, b)
+      operation same() -> Bool = setsEqual({1, 2}, {2, 1})
+      operation apart() -> Bool = setsEqual({1, 2}, {1, 3})
     end
 "#;
 
@@ -700,26 +682,36 @@ fn typed_op_body_eq_over_set_float_rejected() {
     let errs = common::try_load_kb_with(SRC)
         .err()
         .expect("eq over Set[Float] must be a LOAD error — Float has no lawful Eq");
+    // Refused where the type is written: `Set` requires `Eq` at `T`, and `Float` provides
+    // none. (Until WI-20260926-QCJ0B a `PartialEq.eq` dispatch failure was refused beside it,
+    // at `Set.eq`'s rules; `Set`'s comparison is now its providers'.)
     assert!(
-        errs.iter()
-            .any(|e| e.contains("PartialEq.eq") && e.contains("dispatch")),
-        "the rejection must be the PartialEq.eq dispatch failure, got: {errs:?}",
+        errs.iter().any(|e| e.contains("requires `anthill.prelude.Eq` at its parameter `T`")
+            && e.contains("anthill.prelude.Float")),
+        "the rejection must name `Set`'s `Eq` at `T = Float`, got: {errs:?}",
     );
 }
 
 #[test]
-fn typed_op_body_eq_over_map_rejected_nested_set_loads() {
-    // WI-650 reconciliation: `Map`'s relational eq apparatus was dropped (Map equality
-    // deferred to the WI-625 host bridge), so a typed `eq(mapA, mapB)` in an op body is
-    // now REJECTED by `check_eq_override_backing` — Map's own `eq` override is unbacked
-    // (the same guard `map_eq_error_test` locks in). The NESTED `Set[Set[Int64]]` case,
-    // whose element requirement recurses (`Eq[Set[Int64]]` → `Eq[Int64]`), still
-    // discharges and loads — Set keeps its subset-backed `eq`.
+fn typed_op_body_eq_over_map_and_nested_set_loads() {
+    // A typed `eq(mapA, mapB)` in an op body LOADS and DECIDES: `Map`'s equality is written in
+    // its provision (WI-20261129-ZY2BQ — the sizes, then each entry of one map looked up in
+    // the other). It was refused at load from WI-650 until then, `Map.eq` body-less and
+    // unimplemented. FAILS WHEN BACKED OUT (the provision): the Map
+    // source was refused at load — MEASURED, this row asserted that refusal and passed at the
+    // commit before ZY2BQ — and since WI-20261201-TX62Q the library itself is, at `Map.eq`'s
+    // declaration (MEASURED 2026-12-02). The NESTED
+    // `Set[Set[Int64]]` case, whose element requirement recurses (`Eq[Set[Int64]]` →
+    // `Eq[Int64]`), loads either way.
     const MAP_SRC: &str = r#"
         namespace test.wi625.typedeqmap
           import anthill.prelude.{Map, Int64, Bool}
           import anthill.prelude.PartialEq.{eq}
           operation mapsEqual(a: Map[K = Int64, V = Int64], b: Map[K = Int64, V = Int64]) -> Bool = eq(a, b)
+          operation sameEntries() -> Bool =
+            mapsEqual(Map.put(Map.put(Map.empty(), 1, 10), 2, 20), Map.put(Map.put(Map.empty(), 2, 20), 1, 10))
+          operation otherValue() -> Bool =
+            mapsEqual(Map.put(Map.empty(), 1, 10), Map.put(Map.empty(), 1, 11))
         end
     "#;
     const NEST_SRC: &str = r#"
@@ -729,10 +721,12 @@ fn typed_op_body_eq_over_map_rejected_nested_set_loads() {
           operation nestEqual(a: Set[T = Set[T = Int64]], b: Set[T = Set[T = Int64]]) -> Bool = eq(a, b)
         end
     "#;
-    assert!(
-        common::try_load_kb_with(MAP_SRC).is_err(),
-        "typed eq over Map is now rejected — relational eq dropped (WI-650), Map.eq unbacked",
-    );
+    let mut interp = common::interp_for(MAP_SRC);
+    let call = |interp: &mut anthill_core::eval::Interpreter, op: &str| {
+        interp.call(&format!("test.wi625.typedeqmap.{op}"), &[]).map(|h| h.value)
+    };
+    assert!(matches!(call(&mut interp, "sameEntries"), Ok(anthill_core::eval::Value::Bool(true))));
+    assert!(matches!(call(&mut interp, "otherValue"), Ok(anthill_core::eval::Value::Bool(false))));
     assert!(
         common::try_load_kb_with(NEST_SRC).is_ok(),
         "typed eq over nested Set[Set[Int64]] must load"
@@ -741,28 +735,21 @@ fn typed_op_body_eq_over_map_rejected_nested_set_loads() {
 
 #[test]
 fn typed_op_body_eq_over_set_evaluates_via_bridge() {
-    // END-TO-END: the LOAD fix makes gaps 4/5/6 reachable via the TYPED path. The
-    // op body's `eq(a, b)` dispatches to the carrier's rule-backed `Set.eq`, which
-    // the interpreter runs through the eval→SLD semantic-eq bridge.
-    //
-    // WI-20260926-K4JGC (proposal 068 §2.3): the bridge still RUNS — the typed dispatch
-    // reaches `Set.eq`'s rules — but those rules now meet the `insert` chains as UNREDUCED
-    // calls, so the comparison is undecided and the call is refused loudly, in both
-    // directions, rather than answering by membership. `Set`'s route back is
-    // WI-20260926-QCJ0B's. FAILS with K4JGC backed out: `Some(true)` / `Some(false)`.
+    // END-TO-END: the typed op body's `eq(a, b)` at `Set` is `Set.sameElements`, dispatched
+    // to `HashSet`'s member on the first argument (WI-20260926-QCJ0B). It was `Set.eq`, whose
+    // rules the interpreter ran through the eval→SLD bridge, undecided since
+    // WI-20260926-K4JGC; it decides again, in both directions.
     let kb = common::load_kb_with(TYPED_SET_EQ_SRC);
     let mut i = Interpreter::new(kb);
     anthill_core::eval::builtins::register_standard_builtins(&mut i);
-    for (x, y) in [(&[1, 2][..], &[2, 1][..]), (&[1, 2], &[1, 3])] {
-        let a = Value::term(set_term(i.kb_mut(), x));
-        let b = Value::term(set_term(i.kb_mut(), y));
-        match i.call("test.wi625.typedeq.setsEqual", &anthill_core::eval::HostValue::all(&[a, b])).map(|h| h.value) {
-            Err(e) => assert!(
-                format!("{e:?}").contains("could not be decided"),
-                "setsEqual({x:?}, {y:?}): an undecided comparison; got {e:?}",
-            ),
-            Ok(v) => panic!("setsEqual({x:?}, {y:?}) must not decide; got {v:?}"),
-        }
+    // Called from anthill: a host entry passes a value as it is, and a `HashSet` at a
+    // parameter typed `Set` is a pair only typed code makes (proposal 073 §2).
+    for (op, want) in [("same", true), ("apart", false)] {
+        let v = i
+            .call(&format!("test.wi625.typedeq.{op}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{op}(): {e:?}"));
+        assert_eq!(v.literal_bool(i.kb()), Some(want), "{op}()");
     }
 }
 

@@ -45,8 +45,19 @@ use smallvec::SmallVec;
 /// has one fact, `p(n: 1)`.
 const SRC: &str = r#"
 namespace k4jgc
-  import anthill.prelude.{Int64, String, Bool, WeakOrd, PartialEq, Set, List}
-  import anthill.prelude.Set.{union, intersection}
+  import anthill.prelude.{Int64, String, Bool, WeakOrd, PartialEq, Eq, List}
+
+  -- A spec nothing provides: its calls no implementation will ever run (068 §2). `Set` was
+  -- this until WI-20260926-QCJ0B gave it `HashSet`.
+  sort Bag
+    sort T = ?
+    requires Eq[T]
+    provides PartialEq[T = Self, eq = sameBag]
+    operation empty() -> Self
+    operation add(b: Self, x: T) -> Self
+    operation both(a: Self, b: Self) -> Self
+    operation sameBag(a: Self, b: Self) -> Bool
+  end
 
   sort C
     entity red
@@ -91,9 +102,9 @@ namespace k4jgc
   rule reflexive(1) :- box(v: C.tag(?c)) <=> box(v: C.tag(?c))
 
   -- a call no implementation will ever run
-  rule noImpl(1) :- intersection({1, 2}, {2}) = {2}
-  rule notNoImpl(1) :- not(intersection({1, 2}, {2}) = {2})
-  rule noImplUnion(1) :- union({1}, {2}) = {1, 2}
+  rule noImpl(1) :- Bag.both(Bag.add(Bag[T = Int64].empty(), 1), Bag.add(Bag[T = Int64].empty(), 2)) = Bag.add(Bag[T = Int64].empty(), 2)
+  rule notNoImpl(1) :- not(Bag.both(Bag.add(Bag[T = Int64].empty(), 1), Bag.add(Bag[T = Int64].empty(), 2)) = Bag.add(Bag[T = Int64].empty(), 2))
+  rule noImplUnion(1) :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 2)
 
   -- a body-less spec operation in a value slot
   rule compared(1) :- WeakOrd.compare(1, 5) = -1
@@ -260,8 +271,9 @@ fn identical_stuck_calls_unify_by_reflexivity() {
 
 // ── a call no implementation will ever run (068 §2) ───────────────────────────────────────
 
-/// `Set.intersection` / `union` have no body, no host mapping and no provider: their calls
-/// are UNREDUCED, so a comparison over one is UNDECIDED — a conditional answer whose cause is
+/// `Bag`'s operations have no body, no host mapping and no provider: their calls are
+/// UNREDUCED (this row read `Set.intersection` / `union` until WI-20260926-QCJ0B gave `Set` its
+/// provider), so a comparison over one is UNDECIDED — a conditional answer whose cause is
 /// named `Unreduced`, not a flounder — and `not(...)` over it is undecided too, never a
 /// proof. Before: `noImpl` and `noImplUnion` were definite refutations, and `notNoImpl`
 /// PROVED A FALSEHOOD, definitely.

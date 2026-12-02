@@ -21,11 +21,12 @@
 //! counted every `eq` dispatch target defined, clauses or not, and so let WI-1092's fixture
 //! load and die at its first comparison. An `eq` an EARLIER load declared is not judged there
 //! again — it was no `eq` dispatch target until a later provision bound it — so the
-//! provision check judges it, `@[simp]`-alone. NOT covered: the `eq` of a sort that may be
-//! provided with nothing behind it. `Map.eq` is one, and a comparison of two `Map`s is
-//! refused where it is written (`check_eq_override_backing`, which asks of a carrier's OWN
-//! `eq`); a witness's `eq` with no clause loads, and a comparison through it fails when it
-//! runs (`wi1092_dispatched_rule_defined_target_test`'s witness row drives that).
+//! provision check judges it, `@[simp]`-alone. The `eq` of a sort that may be provided with
+//! nothing behind it is judged at its declaration only where the host makes the sort's values
+//! (WI-20261201-TX62Q, `wi_tx62q_carrier_eq_test`); any other loads, and so does a witness's
+//! `eq` with no clause. A comparison through a witness's raises when an operation body runs
+//! it (`wi1092_dispatched_rule_defined_target_test`'s witness row drives that); a rule body
+//! or a guard leaves it undecided (WI-20261202-KDHQQ).
 //!
 //! BACKED OUT, MEASURED: see the table at the end of this header.
 //!

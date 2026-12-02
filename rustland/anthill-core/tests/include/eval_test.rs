@@ -741,7 +741,9 @@ end
 #[test]
 fn m2_user_defined_reduce_on_list_and_set() {
     // `reduce` isn't in stdlib yet (WI-064 tracks that). Define it in test
-    // code for both a cons-spine list and a positional SetLiteral. The
+    // code for a cons-spine list, and over a set through its elements (a set is
+    // read through its operations since WI-20260926-QCJ0B; it was matched as a
+    // positional `SetLiteral`). The
     // step function is a lambda that pattern-matches a pair tuple and
     // calls the `add` builtin — exercises the closure-calls-builtin path
     // called out in the WI-043 acceptance ("let f = λ(x) -> x+1 in f(2)").
@@ -755,15 +757,13 @@ namespace test.m2_reduce
       case nil() -> acc
       case cons(h, t) -> reduce_list(t, f((acc, h)), f)
 
-  operation reduce_set3(s: Set[T = Int64], acc: Int64, f: Function[(Int64, Int64), Int64]) -> Int64 =
-    match s
-      case anthill.reflect.SetLiteral(a, b, c) -> f((f((f((acc, a)), b)), c))
-      case _ -> acc
+  operation reduce_set(s: Set[T = Int64], acc: Int64, f: Function[(Int64, Int64), Int64]) -> Int64 =
+    reduce_list(Set.elements(s), acc, f)
 
   operation main() -> Int64 =
     let add_pair: Function[(Int64, Int64), Int64] = lambda (a, b) -> a + b
     let list_sum = reduce_list([1, 2, 3, 4], 0, add_pair)
-    reduce_set3({10, 20, 30}, list_sum, add_pair)
+    reduce_set({10, 20, 30}, list_sum, add_pair)
 end
 "#;
     let mut interp = crate::common::interp_for(src);
@@ -1468,24 +1468,18 @@ end
 
 #[test]
 fn m2_set_literal_dedupes_duplicates() {
-    // {10, 20, 20, 30} has four positional elements at parse time; after
-    // SetLiteral dedup (scalar_eq on Int64) it carries three. `count` uses
-    // arity-exact constructor patterns to report which cardinality the
-    // runtime actually produced.
+    // {10, 20, 20, 30} has four elements written; the set holds three. Read through its
+    // elements: since WI-20260926-QCJ0B a set literal is a `HashSet`, which keeps each element
+    // once (it was a `SetLiteral` entity deduplicated by the evaluator, matched by arity).
     let src = r#"
 namespace test.m2_set_dedup
-  import anthill.prelude.{Set}
+  import anthill.prelude.{Set, List, Int64}
 
-  operation count(s: Set[T = Int64]) -> Int64 =
-    match s
-      case anthill.reflect.SetLiteral(_, _, _) -> 3
-      case anthill.reflect.SetLiteral(_, _, _, _) -> 4
-      case _ -> 0
+  operation count(s: Set[T = Int64]) -> Int64 = List.length(Set.elements(s))
   operation main() -> Int64 = count({10, 20, 20, 30})
 end
 "#;
-    let kb = load_kb_with(src);
-    let mut interp = Interpreter::new(kb);
+    let mut interp = crate::common::interp_for(src);
     let result = interp
         .call("test.m2_set_dedup.main", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
         .expect("call main");
@@ -1494,25 +1488,29 @@ end
 
 #[test]
 fn m2_set_literal_as_entity() {
-    // `{1, 2, 3}` parses as SetLiteral entity. The evaluator wraps it as
-    // `Value::Entity { functor: SetLiteral, pos: [1,2,3], named: [] }`
-    // (generic entity path — no dedicated `Value::Set` yet). Destructuring
-    // via `SetLiteral(a, b, c)` binds positions in order.
+    // `{1, 2, 3}` is a set, read through its operations: since WI-20260926-QCJ0B a set literal
+    // is built by `Set`'s provider (`HashSet`), and a pattern over a set's value is refused at
+    // load — `case anthill.reflect.SetLiteral(a, _, _)`, which took it apart as an entity, too.
     let src = r#"
 namespace test.m2_set
-  import anthill.prelude.{Set}
+  import anthill.prelude.{Set, Int64, Bool}
 
-  operation first_of_three(s: Set[T = Int64]) -> Int64 =
-    match s
-      case anthill.reflect.SetLiteral(a, _, _) -> a
-      case _ -> 0
-  operation main() -> Int64 = first_of_three({10, 20, 30})
+  operation has(s: Set[T = Int64], x: Int64) -> Bool = Set.contains(s, x)
+  operation main() -> Bool = if has({10, 20, 30}, 10) then (if has({10, 20, 30}, 40) then false else true) else false
 end
 "#;
-    let kb = load_kb_with(src);
-    let mut interp = Interpreter::new(kb);
+    let mut interp = crate::common::interp_for(src);
     let result = interp.call("test.m2_set.main", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value).expect("call main");
-    assert_eq!(expect_int(result, interp.kb()), 10);
+    assert!(matches!(result, Value::Bool(true)), "10 in the set, 40 not: {result:?}");
+    let errs = crate::common::load_errors_of(
+        "namespace test.m2_set_pattern\n  import anthill.prelude.{Set, Int64}\n  \
+         operation first_of_three(s: Set[T = Int64]) -> Int64 =\n    match s\n      \
+         case anthill.reflect.SetLiteral(a, _, _) -> a\n      case _ -> 0\nend\n",
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("read only through its operations")),
+        "a pattern over a set refused at load; got {errs:?}",
+    );
 }
 
 // ─── from eval_m3_test.rs ───

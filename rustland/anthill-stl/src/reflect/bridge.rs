@@ -2006,7 +2006,7 @@ end
     /// THE OTHER HALF: a fault on a branch that yielded NOTHING, followed by exhaustion.
     /// `rule bad :- rank(green(), 1), 1 = 2` faults on its first goal, which WAITS — a call
     /// that did not run delays its goal (WI-20260926-CYNPE) — and its
-    /// sibling then FAILS the branch, so it yields nothing even with `definite_only` off.
+    /// sibling then FAILS the branch, so it yields nothing even with `Residuals::Yield`.
     /// (Written as `rank(green(), 1)` alone, as it was, the goal now RESIDUALIZES, and the
     /// fault displaces that answer at the first pull instead — the arm the row above
     /// drives. Before CYNPE the WI-938 hook sent the call to candidate selection, where

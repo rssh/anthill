@@ -96,9 +96,6 @@ pub(crate) struct EqClassification {
     partial: HashSet<Symbol>,
     /// Each composite's field sorts, canonical on both sides — the fixpoint's edges.
     field_sorts: Vec<(Symbol, Vec<Symbol>)>,
-    /// Field sorts, canonical, whose own `eq` is declared and left unimplemented (`Map`'s,
-    /// `typing::sorts_with_unbacked_eq`): a field of one is a field nothing decides.
-    unbacked_eq: HashSet<Symbol>,
 }
 
 /// WI-664 — compute the classification. Runs ONCE, at the EARLIER of the two
@@ -172,16 +169,11 @@ pub(crate) fn classify(kb: &mut KnowledgeBase) -> EqClassification {
         }
     }
 
-    let field_heads: HashSet<Symbol> =
-        field_sorts.iter().flat_map(|(_, fs)| fs.iter().copied()).collect();
-    let unbacked_eq = super::typing::sorts_with_unbacked_eq(kb, &field_heads);
-
     EqClassification {
         sorts,
         boundary,
         partial,
         field_sorts,
-        unbacked_eq,
     }
 }
 
@@ -290,7 +282,7 @@ pub(crate) fn derive_conditional_eq(kb: &mut KnowledgeBase, c: &EqClassification
                 spec == partial_eq || !c.partial.contains(&kb.canonical_sort_sym(s))
             })
             .collect();
-        let derived = conditional_rows(kb, &candidates, spec, &c.unbacked_eq, &spoken_for);
+        let derived = conditional_rows(kb, &candidates, spec, &spoken_for);
         for &s in &candidates {
             let Some(conds) = derived.get(&kb.canonical_sort_sym(s)).cloned() else {
                 continue;
@@ -321,7 +313,6 @@ fn conditional_rows(
     kb: &KnowledgeBase,
     candidates: &[Symbol],
     spec: Symbol,
-    unbacked_eq: &HashSet<Symbol>,
     equality_family: &EqualityProvisions,
 ) -> std::collections::HashMap<Symbol, Vec<Condition>> {
     let mut derived: std::collections::HashMap<Symbol, Vec<Condition>> = candidates
@@ -343,7 +334,7 @@ fn conditional_rows(
                     continue;
                 };
                 for (_, ftype) in fields.to_vec() {
-                    match field_conditions(kb, &ftype, spec, &params, &derived, unbacked_eq, equality_family) {
+                    match field_conditions(kb, &ftype, spec, &params, &derived, equality_family) {
                         Some(fc) => {
                             for x in fc {
                                 if !conds.contains(&x) {
@@ -411,7 +402,7 @@ pub(crate) fn derive_hash(kb: &mut KnowledgeBase, c: &EqClassification, given: &
         })
         .collect();
     let equality_family = EqualityProvisions::of(kb);
-    let derived = conditional_rows(kb, &candidates, hash, &c.unbacked_eq, &equality_family);
+    let derived = conditional_rows(kb, &candidates, hash, &equality_family);
     let mut out = Vec::new();
     for &s in &candidates {
         let Some(conds) = derived.get(&kb.canonical_sort_sym(s)).cloned() else {
@@ -429,8 +420,8 @@ pub(crate) fn derive_hash(kb: &mut KnowledgeBase, c: &EqClassification, given: &
 /// [`derived_eq_member_source`] gives a composite whose `PartialEq` this load derived, so every
 /// provision of `PartialEq` has a member and a typed `=` at the carrier calls it. `given` is
 /// the composites the derivation gave `PartialEq`, which have theirs. Refused, each naming its
-/// repair: one with a field whose equality nothing decides (a function, a sort whose `eq` is
-/// declared and not implemented), whose author writes the `eq`; and one with a field typed by a
+/// repair: one with a field whose equality nothing decides (a function), whose author writes
+/// the `eq`; and one with a field typed by a
 /// parameter whose provision states no condition, which the member's comparison at the
 /// parameter needs (`:- PartialEq[T]`).
 pub(crate) fn written_without_member(
@@ -461,7 +452,7 @@ pub(crate) fn written_without_member(
     let mut candidates = written.clone();
     candidates.extend(given.iter().copied());
     let equality_family = EqualityProvisions::of(kb);
-    let derived = conditional_rows(kb, &candidates, partial_eq, &c.unbacked_eq, &equality_family);
+    let derived = conditional_rows(kb, &candidates, partial_eq, &equality_family);
     let mut refusals = Vec::new();
     let mut members = Vec::new();
     for s in written {
@@ -505,7 +496,7 @@ pub(crate) fn written_without_member(
                 let at_a_boundary = super::typing::sort_functor_of_view(kb, ty)
                     .is_some_and(|h| c.boundary.contains(&kb.canonical_sort_sym(h)));
                 (!at_a_boundary
-                    && field_conditions(kb, ty, partial_eq, &params, &derived, &c.unbacked_eq, &equality_family).is_none())
+                    && field_conditions(kb, ty, partial_eq, &params, &derived, &equality_family).is_none())
                 .then(|| (*name, ty.clone()))
             })
         });
@@ -1030,7 +1021,6 @@ fn field_conditions(
     spec: Symbol,
     params: &[Symbol],
     derived: &std::collections::HashMap<Symbol, Vec<Condition>>,
-    unbacked_eq: &HashSet<Symbol>,
     equality_family: &EqualityProvisions,
 ) -> Option<Vec<Condition>> {
     // A field typed by a tuple: its conditions are its components', from which the tuple's
@@ -1038,7 +1028,7 @@ fn field_conditions(
     if let Some(components) = super::typing::schema_fields(kb, ty) {
         let mut out: Vec<Condition> = Vec::new();
         for (_, component) in components {
-            for x in field_conditions(kb, &component, spec, params, derived, unbacked_eq, equality_family)? {
+            for x in field_conditions(kb, &component, spec, params, derived, equality_family)? {
                 if !out.contains(&x) {
                     out.push(x);
                 }
@@ -1061,9 +1051,6 @@ fn field_conditions(
     }
     if super::typing::is_sort_param_symbol(kb, head) {
         // Some OTHER sort's parameter: nothing here decides it.
-        return None;
-    }
-    if unbacked_eq.contains(&kb.canonical_sort_sym(head)) {
         return None;
     }
     let h_params: Vec<Symbol> = kb.type_param_syms_of(head).to_vec();
@@ -1141,7 +1128,7 @@ fn field_conditions(
             .map(|it| it.to_value())?;
         // A tuple as a type argument is read as a field typed by it is: its components'
         // conditions, the tuple's instance built from theirs (proposal 004's extension).
-        let needs = field_conditions(kb, &arg, cspec, params, derived, unbacked_eq, equality_family)?;
+        let needs = field_conditions(kb, &arg, cspec, params, derived, equality_family)?;
         if !may_rest_on_a_parameter && !needs.is_empty() {
             return None;
         }

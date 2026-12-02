@@ -9,6 +9,7 @@ sort anthill.prelude.Map
   -- and a constructor in a HEAD ARGUMENT has no loud check — see the driven case at
   -- `stdlib/anthill/reflect/typing.anthill`.
   import anthill.prelude.Option.{some, none}
+  import anthill.prelude.List.{nil, cons}
 
   sort K = ?
   sort V = ?
@@ -19,37 +20,38 @@ sort anthill.prelude.Map
   -- components' types does.
   requires Hash[T = K]
 
-  -- WI-616 / WI-650 / WI-644: Map is a NON-STRUCTURAL Eq carrier — map equality is
-  -- same-domain + `Eq`-equal values at every key over the symbolic `put`/`empty`
-  -- algebra (put-ORDER of distinct keys is irrelevant; a later `put` of the same key
-  -- SHADOWS the earlier one) — a semantics no cheap terminating set of relational SLD
-  -- rules computes. The earlier version carried an O(n²) `map_eq`/`binds`/`strip_is`
-  -- apparatus (the Set precedent); WI-650 dropped it in favor of the WI-625 host bridge
-  -- (a hashed, host-bodied `eq`), the right home for it.
+  -- EQUALITY IS BY ENTRIES (WI-20261129-ZY2BQ): two maps are equal where they have the
+  -- same keys, each mapped to equal values. The order the keys were put in is no part of
+  -- it, and a later `put` of a key shadows the earlier one. A key is looked up through the
+  -- other map's own `Hash` and `Eq` (`get`), as every key is; a value is compared through
+  -- `V`'s `PartialEq`, which is why the provision holds only where `V` has one — a map of
+  -- functions has no `=`. Structural comparison is `===`.
   --
-  -- WI-644 / proposal 004: Map's extensional equality is lawful, so Map provides the
-  -- total marker `Eq` AND its `PartialEq` base (`Eq requires PartialEq`); both resolve
-  -- to the single own `eq` below.
+  -- WRITTEN IN THE PROVISION, as `SortedSet`'s `eq` is: `eq` and its worker read
+  -- `PartialEq[V]`, so they sit in the block whose condition supplies it. SIZE FIRST: a
+  -- map's `size` is O(1), so two maps of different sizes are decided without reading an
+  -- entry, and two of one size are equal where every entry of the first is in the second.
   --
-  -- The provisions DECLARE the instance and LOAD: the spec op `PartialEq.eq` is a
-  -- resolver builtin, so the provider-operations check (WI-343) counts the provision
-  -- backed. The bodyless `operation eq(a: Map, b: Map)` below is the WI-350/WI-444
-  -- short-name override slot the bridge will fill. Until then that override has NO
-  -- backing (no rules, no runnable body), so a `=`/`eq` over two `Map`s would SILENTLY
-  -- misdecide at resolution (`sem_eq_dispatch` sub-resolves the empty override,
-  -- exhausts, and returns "not equal"). `BuiltinResult` has no error channel, so the
-  -- typer names it loudly instead: `check_eq_override_backing` (typing.rs, WI-650)
-  -- rejects a rule/op body comparing two Maps with `=`/`eq` at LOAD with `Eq[Map]
-  -- declared but unimplemented`. The stdlib never compares maps, so it stays clean;
-  -- only user code does. The sibling `neq(map, map)` misdecide is the SAME hazard and
-  -- is caught the same way — `check_eq_override_backing` matches `PartialEq.neq` too
-  -- (post-WI-644 the `eq`/`neq` ops live on `PartialEq`), and both operands of a `neq`
-  -- over two Maps are stamped `Map` by the same WI-603 inference `eq` uses (WI-651
-  -- confirmed neq does NOT escape; its own key comparison `neq(?k, ?k2)` below is
-  -- correctly typed `K`, not `Map`, and not flagged). Structural comparison is `===`.
-  provides PartialEq[T = Self]
-  provides Eq[T = Self]
-  operation eq(a: Self, b: Self) -> Bool
+  -- It replaced a body-less `operation eq` that nothing implemented, which the typer
+  -- refused to compare through (WI-650's `Eq[Map] declared but unimplemented`).
+  provides PartialEq[T = Map[K = K, V = V]] :- PartialEq[T = V] where
+    operation eq(a: Map[K = K, V = V], b: Map[K = K, V = V]) -> Bool =
+      if PartialEq.eq(size(a), size(b)) then entriesIn(entries(a), b) else false
+  end
+  provides Eq[T = Map[K = K, V = V]] :- Eq[T = V]
+
+  -- Is each entry of `xs` an entry of `m`: its key there, mapped to an equal value?
+  internal operation entriesIn(xs: List[T = Pair[A = K, B = V]], m: Map[K = K, V = V]) -> Bool
+      requires PartialEq[T = V] =
+    match xs
+      case nil() -> true
+      case cons(e, t) -> if entryIn(e, m) then entriesIn(t, m) else false
+
+  internal operation entryIn(e: Pair[A = K, B = V], m: Map[K = K, V = V]) -> Bool
+      requires PartialEq[T = V] =
+    match get(m, e.fst)
+      case some(w) -> PartialEq.eq(e.snd, w)
+      case none() -> false
 
   -- WI-495: a Map is a GENUINE non-Stream Iterable — it can be walked (produces
   -- a Stream of its entries) but is NOT itself a Stream (it has no `splitFirst`

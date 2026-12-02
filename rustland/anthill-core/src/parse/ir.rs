@@ -13,7 +13,7 @@ use std::sync::Arc;
 use smallvec::SmallVec;
 
 use crate::intern::{Symbol, SymbolTable};
-use crate::kb::term::{Term, TermSource};
+use crate::kb::term::{Term, TermSource, VarId};
 use crate::span::Span;
 
 // ── Simple term store (parse-time only) ─────────────────────────
@@ -1077,14 +1077,15 @@ pub enum ConstraintBody {
         guard: Option<Vec<ParseTermId>>,
     },
     /// `forall/some/one/lone/no ?x [: condition] -: body`. `condition` is the
-    /// conjunction of patterns gating the binder (empty = no gate); `body` is
-    /// the nested constraint the bound rows must satisfy.
+    /// conjunction of patterns gating the binder (`None` = no gate, the bare binder);
+    /// `body` is the nested constraint the bound rows must satisfy.
     Quantified {
         quantifier: Quantifier,
-        /// Binder name (the `?x` without its `?`). Carried for reflection; the
-        /// guard engine identifies the variable structurally, not by this name.
-        var: String,
-        condition: Vec<ParseTermId>,
+        /// `?x`. Its name is carried for reflection; the guard engine identifies the variable
+        /// structurally, not by its name — so a written `condition` must write it, or the
+        /// loader refuses the constraint (WI-20261202-Q6WV3).
+        binder: QuantifierBinder,
+        condition: Option<QuantifierCondition>,
         body: Box<ConstraintBody>,
     },
     /// A leaf query body — a conjunction of patterns reached as the `-: body`
@@ -1104,6 +1105,44 @@ pub enum ConstraintBody {
     },
 }
 
+/// A quantifier's binder, the `?x` of `forall ?x …`.
+#[derive(Debug)]
+pub enum QuantifierBinder {
+    /// `?`: it names no variable, and no condition can write it.
+    Anonymous,
+    Named {
+        /// The name, without its `?`.
+        name: String,
+        /// The clause variable it names — the one every `?x` of the constraint shares (the
+        /// converter's variable scope; a quantifier inside the constraint cannot bind the name
+        /// again). `None` where the constraint writes the name nowhere else. The loader's
+        /// refusal compares THIS, not the name: a field a goal leaves out is filled with a
+        /// variable named after the field (WI-20261202-Q6WV3).
+        var: Option<VarId>,
+    },
+}
+
+impl QuantifierBinder {
+    /// The name as the `LogicalQuery`'s `var` slot carries it: empty for `?`.
+    pub fn name(&self) -> &str {
+        match self {
+            QuantifierBinder::Anonymous => "",
+            QuantifierBinder::Named { name, .. } => name,
+        }
+    }
+}
+
+/// A quantifier's written condition, `forall ?x: <condition> -: …`.
+#[derive(Debug)]
+pub struct QuantifierCondition {
+    /// Its goals, in written order (never empty: the grammar's `rule_body` is `commaSep1`).
+    pub goals: Vec<ParseTermId>,
+    /// The goals as written, on one line, comments dropped — for a refusal to quote
+    /// (WI-20261202-Q6WV3; a goal's own parse span does not cover a prefix operator).
+    pub text: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quantifier {
     Forall,
@@ -1114,6 +1153,17 @@ pub enum Quantifier {
 }
 
 impl Quantifier {
+    /// The keyword the quantifier is written with.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            Quantifier::Forall => "forall",
+            Quantifier::Some => "some",
+            Quantifier::One => "one",
+            Quantifier::Lone => "lone",
+            Quantifier::No => "no",
+        }
+    }
+
     /// The `LogicalQuery` constructor name this quantifier lowers to.
     pub fn logical_query_functor(self) -> &'static str {
         match self {

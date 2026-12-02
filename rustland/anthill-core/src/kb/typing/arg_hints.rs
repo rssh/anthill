@@ -1578,7 +1578,7 @@ pub(super) fn tuple_field_expected_from_ctor(
 /// only the tuple-typed answers. [`variant_field_expected_from_ctor`] wants the same walk
 /// and a different filter, and doing the unify twice in two spellings is how the two
 /// readings of one field would drift.
-fn ctor_field_expected(
+pub(super) fn ctor_field_expected(
     kb: &mut KnowledgeBase,
     ctor_sym: Symbol,
     field_sym: Symbol,

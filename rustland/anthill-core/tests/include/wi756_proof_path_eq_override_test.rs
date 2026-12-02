@@ -145,7 +145,7 @@ fn is_unsatisfied_precondition(errs: &[String], goal_functor: &str) -> bool {
 //
 // `needy` carries a value precondition over its `Color` parameter; the caller
 // passes `Green`. σ grounds the clause to `<goal>(Green, Red)`, which the
-// obligation must PROVE from Γ ∪ KB (`definite_only` — an undecided goal stays
+// obligation must PROVE from Γ ∪ KB (`Residuals::Drop` — an undecided goal stays
 // UNPROVED, the obligation default, never NAF-"satisfied").
 
 fn requires_src(ns: &str, color: &str, goal: &str) -> String {
@@ -254,7 +254,7 @@ fn custom_eq_requires_stays_unproved_for_a_symbolic_operand() {
     // The acceptance's NON-GROUND row, at the polarity where it bites: `neq` over
     // a symbolic argument. `caller(c)` forwards its own parameter, so σ leaves the
     // clause over an open-world `var_ref` the resolver DELAYS on, and
-    // `definite_only` maps that Delay to UNPROVED — the obligation default —
+    // `Residuals::Drop` maps that Delay to UNPROVED — the obligation default —
     // rather than to the structural verdict (which would be TRUE and would
     // wrongly discharge). Not a control for the override: it fails on the
     // structural carrier too, by floundering.
@@ -274,7 +274,7 @@ end
 "#
     );
     let errs = load_result(&src).expect_err(
-        "a symbolic argument leaves `neq(c, Red)` undecided; `definite_only` keeps \
+        "a symbolic argument leaves `neq(c, Red)` undecided; `Residuals::Drop` keeps \
          it UNPROVED (never structurally decided), so the call must not load",
     );
     assert!(

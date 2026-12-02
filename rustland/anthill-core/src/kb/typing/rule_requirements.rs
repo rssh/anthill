@@ -1,5 +1,5 @@
 //! Rule-body requirement checks: find-dictionary grounding, spec-op requirements,
-//! eq-override backing, covered calls.
+//! covered calls.
 
 use super::*;
 
@@ -753,6 +753,150 @@ pub(super) fn infer_rule_body_requirements(
         kb.set_rule_body_nodes(rid, body_out);
     }
     refused
+}
+
+/// WI-20261129-AAGB8 — a query's goal `goal`, typed as a rule body's goal is, with each call of a
+/// spec operation it leaves to a clause at a carrier typed at the spec itself (`Sp.size(?x)` at
+/// `?x: Sp`, or at a pair a goal was built with) read off that carrier's instance, as
+/// [`infer_rule_body_requirements`] reads it in a rule body: `find_dictionary(Sp, Sp.size, ?x,
+/// out: ?d)` before the goal, and the call woven with `?d`. A value typed at a sort with abstract
+/// values is an instance, and its dictionary was fixed where it was made (proposal 073 §2), so the
+/// read chooses nothing; a value there that is no pair is an error where the read meets it, as in
+/// a rule body. A query has no caller, but this is no requirement a caller passes.
+///
+/// A carrier that is a variable is read so only where the query DECLARES it at the spec,
+/// `declared` (`?x: Sp`, read as a rule head's bound is read in its body, WI-20261124-C6VN0): a
+/// variable only another goal's column types there is no caller's, and stays refused (073 §6.2).
+/// Any other call left to a clause is left as it was, and `calls_left_to_a_clause` refuses it:
+/// one at a carrier of an open type, and one under a form (`let`, `match`, `if`, `lambda`),
+/// whose read a query has no slot for. `goal` itself where nothing is woven.
+pub(super) fn weave_query_instance_reads(
+    kb: &mut KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+    declared: &[VarId],
+) -> Rc<NodeOccurrence> {
+    let Some(fd_sym) = find_dictionary_symbol(kb) else {
+        return Rc::clone(goal);
+    };
+    // The walk `infer_rule_body_requirements` makes of one goal: the goal and its value
+    // positions, a form's calls apart.
+    let mut found: Vec<SpecDemand> = Vec::new();
+    let mut stack: Vec<(Rc<NodeOccurrence>, bool, bool)> = vec![(Rc::clone(goal), true, false)];
+    while let Some((o, top, in_form)) = stack.pop() {
+        let Some(expr) = o.as_expr() else { continue };
+        if top || demand_walk_enters(expr) {
+            let under_form = in_form
+                || matches!(expr, Expr::Let { .. } | Expr::Match { .. } | Expr::If { .. } | Expr::Lambda { .. });
+            let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
+            for_each_child(expr, |c| children.push(Rc::clone(c)));
+            let pos = if top { BodyPos::Goal(GoalCommit::Top) } else { BodyPos::Value };
+            let positions = child_body_positions(kb, expr, pos, children.len());
+            stack.extend(
+                children
+                    .into_iter()
+                    .zip(positions)
+                    .filter(|(_, p)| *p == BodyPos::Value)
+                    .map(|(c, _)| (c, false, under_form)),
+            );
+        }
+        let Expr::Apply {
+            functor,
+            pos_args,
+            named_args,
+            ..
+        } = expr
+        else {
+            continue;
+        };
+        if in_form || (top && !woven_goal_has_reader(kb, &o, *functor, pos_args, named_args)) {
+            continue;
+        }
+        let Some(demand) = inferred_demand(kb, &o, *functor, pos_args, named_args, &[]) else {
+            continue;
+        };
+        // At a carrier typed at the spec itself, as the rule body's `typed_at_the_spec`.
+        let typed_at_the_spec = !demand.of_the_sort
+            && demand.carriers.first().and_then(|c| c.inferred_type()).is_some_and(|ty| {
+                sort_functor_of_view(kb, &ty).is_some_and(|s| same_sort_canonical(kb, s, demand.spec))
+            });
+        let no_undeclared_variable = demand.carriers.iter().all(|c| match c.as_expr() {
+            Some(Expr::Var(Var::Global(v))) => declared.contains(v),
+            Some(Expr::Var(_)) => false,
+            _ => true,
+        });
+        if typed_at_the_spec && no_undeclared_variable {
+            found.push(demand);
+        }
+    }
+    if found.is_empty() {
+        return Rc::clone(goal);
+    }
+    // Source order, so a read shared by two calls is the first call's.
+    found.sort_by_key(|d| d.call.call.span.span.start);
+    let pass = inferred_requirement_pass(kb);
+    // A name no query writes: a query's variables are typed and answered by name, and the read's
+    // is the query's own, as the clause's `dict` is the clause's (a De Bruijn slot there).
+    let (out_label, dict_label) = (kb.intern(REQUIREMENT_OUT_LABEL), kb.intern("__instance_dict"));
+    let mut reads: Vec<Rc<NodeOccurrence>> = Vec::new();
+    // One read per spec and carrier arguments, as a clause shares one.
+    let mut groups: Vec<(Symbol, Vec<Rc<NodeOccurrence>>, Rc<NodeOccurrence>)> = Vec::new();
+    let mut targets: Vec<WeaveTarget> = Vec::new();
+    for demand in found {
+        let shared = groups.iter().find(|(spec, carriers, _)| {
+            *spec == demand.spec
+                && carriers.len() == demand.carriers.len()
+                && carriers.iter().zip(&demand.carriers).all(|(a, b)| views_structurally_equal(kb, a, b))
+        });
+        let out = match shared {
+            Some((_, _, out)) => Rc::clone(out),
+            None => {
+                let DemandCall { call, functor, args } = &demand.call;
+                let node = |e: Expr| NodeOccurrence::new_expr(e, call.span, call.owner);
+                // A variable of the query's own, as `inferred_read` adds one to the clause.
+                let out = node(Expr::Var(Var::Global(kb.fresh_var(dict_label))));
+                let mut read_args = vec![node(Expr::Ref(demand.spec)), node(Expr::Ref(*functor))];
+                read_args.extend(args.iter().cloned());
+                reads.push(NodeOccurrence::synthesized_expr(
+                    Expr::Apply {
+                        recv_type: None,
+                        functor: fd_sym,
+                        pos_args: read_args,
+                        named_args: vec![(out_label, Rc::clone(&out))],
+                        type_args: Vec::new(),
+                    },
+                    Rc::clone(call),
+                    pass,
+                    call.owner,
+                ));
+                groups.push((demand.spec, demand.carriers.clone(), Rc::clone(&out)));
+                out
+            }
+        };
+        targets.push((Rc::clone(&demand.call.call), vec![out], None));
+    }
+    let mut reached = vec![false; targets.len()];
+    let woven = weave_calls(goal, &targets, &mut reached);
+    // A read with no call to take it would leave the call refused for a reason that is not its
+    // own: the weave finding every call it chose is an invariant, held in every build.
+    assert!(reached.iter().all(|r| *r), "a query's woven call was not found in its goal");
+    let and_sym = kb
+        .try_resolve_symbol("anthill.kernel.and")
+        .expect("a query whose goal takes a read has the kernel's `and`");
+    let conjunction_pass = kb.register_pass(INFERRED_CONJUNCTION_PASS);
+    reads.into_iter().rev().fold(woven, |rest, read| {
+        NodeOccurrence::synthesized_expr(
+            Expr::Apply {
+                recv_type: None,
+                functor: and_sym,
+                pos_args: vec![read, rest],
+                named_args: Vec::new(),
+                type_args: Vec::new(),
+            },
+            Rc::clone(goal),
+            conjunction_pass,
+            goal.owner,
+        )
+    })
 }
 
 /// 060.1 §8.2 and §3 — does the sort clause `rid` is written in supply `spec` with nothing
@@ -2989,6 +3133,19 @@ pub(super) fn check_one_spec_op_requirement(
         return;
     }
     if !matches!(outcome, FindDictOutcome::DontFire) {
+        // An equality at a sort with abstract values that declares none is refused here, as an
+        // operation body's and a query's are, not left to fail where it runs: `=` at `Sp` is
+        // the equality the program declares for `Sp` (WI-20261129-AAGB8).
+        if is_semantic_equality(kb, functor) {
+            if let Some(carrier_sym) = unprovided_abstract_carrier(kb, functor, pos_args, named_args, spec_sort) {
+                errors.push(TypeError::UnfillableOperationRequirement {
+                    span: Some(occ.span.span),
+                    callee_op: functor,
+                    spec_sort_sym: spec_sort,
+                    carrier_sym,
+                });
+            }
+        }
         return;
     }
     // WI-883 — A CONCRETE CARRIER IS SAID SO. `MissingRequiresForSpecOp` is the ABSTRACT
@@ -3056,6 +3213,34 @@ pub(super) fn check_one_spec_op_requirement(
         abstract_params,
         site: RequiresSite::Clause,
     });
+}
+
+/// The sort with abstract values a call of a `spec` operation is at, where it provides no `spec`
+/// (WI-20261129-AAGB8): every carrier argument typed at that one sort, which is not `spec` itself
+/// (a call of `Sp`'s own operation on an `Sp` reads the instance) and has no provision of it.
+/// `None` for a carrier of an open type, of two sorts, or of one that provides the spec.
+///
+/// The carrier decision ([`known_call_carrier`]) reads such a sort as no carrier — its value
+/// is an instance, and a call of the sort's own operations reads the instance — so a call at it
+/// is never `DontFire` there. A spec the sort itself does not provide has no instance to read,
+/// and `=` at it is the equality the program declares for the sort, or none.
+fn unprovided_abstract_carrier(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    spec: Symbol,
+) -> Option<Symbol> {
+    let mut sorts = call_carrier_args(kb, functor, pos_args, named_args, kb.canonical_sort_sym(spec))
+        .iter()
+        .map(|a| a.inferred_type().and_then(|t| abstract_carrier_of(kb, &t)))
+        .collect::<Option<Vec<Symbol>>>()?
+        .into_iter();
+    let carrier = sorts.next()?;
+    (sorts.all(|s| s == carrier)
+        && !same_sort_canonical(kb, carrier, spec)
+        && !carrier_provides_spec(kb, carrier, kb.canonical_sort_sym(spec)))
+    .then_some(carrier)
 }
 
 /// The spec a call of spec operation `functor` leaves at a carrier load does not know — an
@@ -3407,524 +3592,6 @@ fn witness_carriers_of(kb: &KnowledgeBase, spec_sort: Symbol) -> Vec<Symbol> {
 /// spec carrier alike.
 pub(super) fn view_is_sort_view(kb: &KnowledgeBase, spec: &impl TermView) -> bool {
     matches!(spec.head(kb), ViewHead::Functor { functor: f, .. } if is_sort_view_functor(kb, f))
-}
-
-/// The spec + short symbols for the `eq`/`neq` family, resolved once per
-/// [`check_eq_override_backing`] run. `eq_short` is the sort-ops key
-/// (`kb.intern("eq")`, as [`carrier_own_op`]'s callers use); the `*_spec`s are
-/// the canonical `PartialEq.eq`/`PartialEq.neq` builtins the call functor is matched against.
-/// Only the EQ override's backing is probed — a `neq` call is the negation of the
-/// carrier's `eq` (its body in `PartialEq`), so there is no distinct `neq` override to key.
-/// Since WI-1125 that last clause is ENFORCED rather than merely true in practice:
-/// a carrier supplying its own `neq` is refused at load
-/// ([`crate::kb::load::LoadError::CarrierSuppliesNeq`]), so no program reaching this
-/// pass can hold one for this probe to have missed.
-pub(super) struct EqFamilySyms {
-    eq_spec: Symbol,
-    eq_short: Symbol,
-    neq_spec: Option<Symbol>,
-    /// The `PartialEq` / `Eq` spec sorts. A carrier is only a genuine unbacked-eq
-    /// OVERRIDE if it SELF-PROVIDES one of these (Map's `provides Eq[T = Map]`); a
-    /// spec that merely DECLARES its own `eq` op does not, and must not be flagged.
-    partial_eq_sort: Option<Symbol>,
-    eq_sort: Option<Symbol>,
-}
-
-/// WI-650 — flag a semantic `PartialEq.eq`/`PartialEq.neq` (`=`/`neq`) call whose operand's
-/// inferred sort declares its OWN `eq` override with NO backing (a bodyless
-/// placeholder — `Map` once its relational eq/binds/strip_is apparatus was dropped
-/// in favor of the WI-625 host bridge). Such a call type-checks (`PartialEq.eq` is a total
-/// builtin, so [`check_one_spec_op_requirement`] — this pass's `is_builtin`-skipped
-/// sibling — never flags a missing requirement) yet would SILENTLY misdecide at
-/// resolution: `sem_eq_dispatch` targets the empty override, exhausts, and returns
-/// "not equal". `BuiltinResult` has no error channel, so this is the loud TYPE-TIME
-/// face (`EqOverrideUnbacked`).
-///
-/// Walks BOTH rule bodies (operand types stamped by [`type_rule_bodies`], WI-603)
-/// and operation bodies (stamped by the `push_visit` Stamp frame), reading each
-/// operand's `inferred_type` head exactly as `check_one_spec_op_requirement` reads
-/// its carrier args. Per use-site: the stdlib never compares maps, so it stays
-/// clean; only user code comparing an unbacked-override carrier errors.
-///
-/// Both `eq` AND `neq` over two Maps are flagged: `neq(?a, ?b)`'s var operands are
-/// stamped `Map` by the same WI-603 var-leaf inference `eq` uses, so a `neq(map, map)`
-/// goal or op body errors identically (WI-651 — an earlier worry that `neq`
-/// under-determines its operand to the abstract param `Map.K` was investigated and
-/// found false; that `Map.K` was Map's OWN key comparison `neq(?k, ?k2)`, where the
-/// operands genuinely ARE keys of type `K`).
-///
-/// Three detection channels close the WI-652 gaps over WI-650's original var-leaf
-/// case:
-///   - the STAMPED type of a var-leaf operand ([`operand_unbacked_eq_carrier`], A1);
-///   - a COMPOUND operand's head result sort (`put(…)`, `build_map(x)` — un-stamped
-///     in a rule body, A2), same helper;
-///   - a DOT-form `m.eq(n)`, rewritten to `Map.eq(m, n)` whose functor is the
-///     carrier's own `eq` op, read straight off the functor ([`own_eq_op_carrier`]).
-/// These run over rule bodies, op bodies, AND constraint/guard bodies (the last
-/// carrier-agnostically over the untyped `LogicalQuery` Value — [`check_value_eq_override_backing`]).
-///
-/// Two escape routes remain deliberately OPEN (both need a concrete operand sort
-/// this load-time check cannot see): a POLYMORPHIC operand typed by an abstract `T`
-/// (`same(a: T, b: T) = eq(a, b)` at `T = Map`) never concretizes to `Map`; and a
-/// BARE-VAR operand inside a CONSTRAINT (`constraint c :- eq(?m, ?n)`) has no stamped
-/// type — a guard stores an untyped `Value`, so only the compound/dot channels reach
-/// it. A future WI-625 host bridge that registers `Map.eq` AS a resolver builtin
-/// must update the backing predicate ([`eq_override_backed`] deliberately drops the
-/// builtin leg today, so it would then read a bridged `Map.eq` as still-unbacked).
-pub(super) fn check_eq_override_backing(kb: &mut KnowledgeBase) -> Vec<TypeError> {
-    let mut errors: Vec<TypeError> = Vec::new();
-    // The semantic eq/neq spec symbols. WI-644 split: the `eq`/`neq` ops live on
-    // `PartialEq` (Eq is the lawful marker that requires it), so a body `eq`/`neq`
-    // call carries `PartialEq.eq`/`PartialEq.neq` (== `kb.eq_functor()`), NOT the
-    // pre-split `Eq.eq`/`Eq.neq` — keying on `Eq.eq` here would resolve to `None`
-    // and silently disable the guard. Absent on a prelude-less minimal KB — then no
-    // call can be one of them, so bail. The short name keys `sort_ops` (mirroring
-    // `carrier_own_op`'s `kb.intern` callers); intern up front so the loops below
-    // stay `&self`-read-only.
-    let Some(eq_spec) = kb.try_resolve_symbol("anthill.prelude.PartialEq.eq") else {
-        return errors;
-    };
-    let neq_spec = kb.try_resolve_symbol("anthill.prelude.PartialEq.neq");
-    let syms = EqFamilySyms {
-        eq_spec,
-        eq_short: kb.intern("eq"),
-        neq_spec,
-        partial_eq_sort: impl_parent_of_op(kb, eq_spec),
-        eq_sort: kb.try_resolve_symbol("anthill.prelude.Eq"),
-    };
-    // `PartialEq.neq` is matched alongside `PartialEq.eq` so a `neq(map, map)` goal or op body is
-    // flagged identically — its var operands are stamped `Map` by the same WI-603
-    // inference `eq` uses, and it misdecides through the SAME empty `Map.eq`
-    // override (`sem_eq_dispatch` negates the verdict). WI-651 confirmed neq does
-    // not escape (the `Map.K` an earlier note worried about was Map's own KEY
-    // comparison `neq(?k, ?k2)`, correctly typed `K` and correctly not flagged).
-    let is_eq_call = |f: Symbol| f == syms.eq_spec || Some(f) == syms.neq_spec;
-    // WI-652 — equational-definition backing set (this guard's `eq=` leg; since
-    // WI-818 narrowed `op_backed` to body│builtin, [`eq_override_backed`] is its
-    // only reader), so a carrier that defines `eq` via `eq(?a,?b) = rhs` is not
-    // flagged spuriously.
-    let eq_defined = collect_eq_defined_ops(kb);
-    // Memo per carrier sort — the same sort recurs across many call sites, and
-    // the backing probe allocates a `rules_by_functor` Vec.
-    let mut memo: std::collections::HashMap<Symbol, bool> = std::collections::HashMap::new();
-
-    // Rule bodies (non-fact rules only; facts have no body to compare in).
-    for rid in kb.live_rule_ids() {
-        if kb.is_fact(rid) {
-            continue;
-        }
-        for node in kb.rule_body_nodes(rid) {
-            check_occ_eq_override_backing(
-                kb,
-                node,
-                &is_eq_call,
-                &syms,
-                &eq_defined,
-                &mut memo,
-                &mut errors,
-            );
-        }
-    }
-    // Operation bodies — free namespace-level ops and sort ops alike (every op
-    // with a body is type-checked and its occurrences stamped).
-    for (_, body) in kb.op_bodies_iter() {
-        check_occ_eq_override_backing(
-            kb,
-            body,
-            &is_eq_call,
-            &syms,
-            &eq_defined,
-            &mut memo,
-            &mut errors,
-        );
-    }
-    // WI-652 — constraint/guard bodies. A guard stores an untyped `LogicalQuery`
-    // Value (no `NodeOccurrence`, no stamped `inferred_type`), never visited by
-    // `live_rule_ids`, so it walks carrier-agnostically via `TermView`, reaching
-    // the compound-operand and dot-form/own-op channels (a bare-var operand there
-    // has no type to read — documented open above).
-    for query in kb.guard_queries() {
-        check_value_eq_override_backing(
-            kb,
-            &query,
-            &is_eq_call,
-            &syms,
-            &eq_defined,
-            &mut memo,
-            &mut errors,
-        );
-    }
-    errors
-}
-
-/// Walk `occ` for eq calls and push an `EqOverrideUnbacked` per call whose carrier
-/// has an unbacked own `eq` override (see [`check_eq_override_backing`]). Iterative
-/// (explicit stack) so a deeply-nested body cannot overflow the host stack. At most
-/// one error per call site.
-///
-/// Two channels: (B) the call's OWN functor is an unbacked carrier's `eq` override
-/// (`m.eq(n)` rewritten to `Map.eq(m, n)` — the dot-form gap), read via
-/// [`own_eq_op_carrier`]; else (A) a semantic `PartialEq.eq`/`neq` call, whose
-/// operands are probed by [`operand_unbacked_eq_carrier`] (stamped var-leaf type OR
-/// compound-operand head result sort).
-fn check_occ_eq_override_backing(
-    kb: &KnowledgeBase,
-    occ: &Rc<NodeOccurrence>,
-    is_eq_call: &impl Fn(Symbol) -> bool,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-    memo: &mut std::collections::HashMap<Symbol, bool>,
-    errors: &mut Vec<TypeError>,
-) {
-    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(occ)];
-    while let Some(o) = stack.pop() {
-        let Some(expr) = o.as_expr() else { continue };
-        // A functor-bearing form, in any of the three shapes `occ_head_symbol`
-        // recognizes (Apply, plus a Constructor/Instantiation that materialized a
-        // spec-op head).
-        if let Some((functor, pos_args, named_args)) = expr_call_parts(expr) {
-            // (B) dot-form / direct own-op call: carrier read off the functor.
-            if let Some(carrier) = own_eq_op_carrier(kb, functor, syms, eq_defined, memo) {
-                errors.push(TypeError::EqOverrideUnbacked {
-                    span: Some(o.span.span),
-                    carrier_sort: carrier,
-                });
-            } else if is_eq_call(functor) {
-                // (A) semantic eq/neq call: probe operands.
-                for operand in pos_args.iter().chain(named_args.iter().map(|(_, a)| a)) {
-                    if let Some(carrier) =
-                        operand_unbacked_eq_carrier(kb, operand, syms, eq_defined, memo)
-                    {
-                        errors.push(TypeError::EqOverrideUnbacked {
-                            span: Some(o.span.span),
-                            carrier_sort: carrier,
-                        });
-                        break; // one diagnostic per call site
-                    }
-                }
-            }
-        }
-        for_each_child(expr, |c| stack.push(Rc::clone(c)));
-    }
-}
-
-/// The operand's carrier sort IF it declares an unbacked own `eq` override
-/// ([`carrier_has_unbacked_eq_override`]), else `None`. The carrier is read from
-/// (A1) the operand's stamped `inferred_type` — a var leaf typed via a `Map`
-/// param, the common shape shared with `check_one_spec_op_requirement` — OR, when
-/// that is absent, (A2, WI-652) the operand HEAD's result sort for a COMPOUND
-/// operand (`put(…)`, `build_map(x)`), which WI-603 leaves un-stamped in a rule
-/// body. An abstract sort-param / abstract-spec carrier is ignored (a polymorphic
-/// `T` never concretizes to `Map` at load time — a documented WI-652 open gap),
-/// mirroring the sibling's operand filter.
-fn operand_unbacked_eq_carrier(
-    kb: &KnowledgeBase,
-    operand: &Rc<NodeOccurrence>,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-    memo: &mut std::collections::HashMap<Symbol, bool>,
-) -> Option<Symbol> {
-    let carrier = operand
-        .inferred_type()
-        .and_then(|ty| sort_functor_of_view(kb, &ty))
-        .or_else(|| operand_head_result_carrier(kb, operand))?;
-    unbacked_eq_carrier(kb, carrier, syms, eq_defined, memo)
-}
-
-/// WI-652 — `carrier` IF its own `eq` override is unbacked
-/// ([`carrier_has_unbacked_eq_override`], memoized), else `None`. Shared by ALL
-/// three detection channels (var-leaf / compound-head / dot-form own-op) so the
-/// eligibility rule and the memo cannot drift between them. The eligibility gate —
-/// the carrier must SELF-PROVIDE an Eq/PartialEq instance, which excludes an
-/// abstract sort-param `T` and a spec that merely declares its own `eq` — lives in
-/// [`carrier_has_unbacked_eq_override`] so the memo caches the full verdict.
-fn unbacked_eq_carrier(
-    kb: &KnowledgeBase,
-    carrier: Symbol,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-    memo: &mut std::collections::HashMap<Symbol, bool>,
-) -> Option<Symbol> {
-    let unbacked = *memo
-        .entry(carrier)
-        .or_insert_with(|| carrier_has_unbacked_eq_override(kb, carrier, syms, eq_defined));
-    unbacked.then_some(carrier)
-}
-
-/// WI-652 (compound-operand gap) — the sort an operand's HEAD produces, for a
-/// COMPOUND operand (`put(empty(), 1, 2)`, `build_map(x)`) that carries no stamped
-/// `inferred_type` (WI-603 stamps only var leaves in a rule body). An operation
-/// apply reads its declared `return_type`; a constructor/entity reads the sort it
-/// builds. `None` for a var leaf / literal / abstract-headed result (the latter
-/// correctly left unflagged — the abstract `T` open gap).
-fn operand_head_result_carrier(kb: &KnowledgeBase, operand: &Rc<NodeOccurrence>) -> Option<Symbol> {
-    let (head, _, _) = expr_call_parts(operand.as_expr()?)?;
-    head_result_carrier(kb, head)
-}
-
-/// WI-652 — the sort produced by an operand HEAD functor: an operation's declared
-/// `return_type`, or the sort a constructor/entity builds. Shared by the occurrence
-/// probe ([`operand_head_result_carrier`]) and the guard-Value probe
-/// ([`check_value_eq_override_backing`]). `None` for a functor that is neither an
-/// operation nor a constructor, or whose result is abstract.
-fn head_result_carrier(kb: &KnowledgeBase, head: Symbol) -> Option<Symbol> {
-    if let Some(rec) = crate::kb::op_info::lookup_operation_info(kb, head) {
-        return sort_functor_of_view(kb, &rec.return_type);
-    }
-    // BEHAVIOUR CHANGE, deliberate. This was
-    // `sort_functor_of_view(kb, &kb.strict_parent_sort(head)?)`, and the strict
-    // accessor then returned the parent TERM — usually the
-    // nullary `Fn{P}` that `type_head` classifies as `TypeHead::Error` ("a bare
-    // sort is `Ref(S)`, never `Fn{S}`"), so the branch answered `None`. But only
-    // USUALLY: when the parent symbol was itself a constructor, WI-511's canon
-    // stored `Ref(P)` and the same branch answered `Some(P)`. The result depended
-    // on registration ORDER — the exact defect this migration removes. A
-    // constructor's result carrier IS its sort (what the doc above already
-    // claims). Consequence to know: a constructor-headed operand can resolve a
-    // carrier in `check_value_eq_override_backing`, so a carrier with an unbacked
-    // `eq` override can raise `EqOverrideUnbacked` at load where it previously
-    // could not. The suite is green, i.e. no in-repo carrier is in that state.
-    //
-    // WI-946: the TOTAL belongs-to, and the "uniformly" this comment used to
-    // claim was FALSE until then — the strict view still answered `None` for an
-    // EPONYMOUS carrier, so exactly the under-report the migration set out to
-    // remove survived for one §6.3 spelling. Measured: `eq(Boxy(v: 1), Boxy(v:
-    // 2))` over a `sort Boxy { entity Boxy(…) }` whose own `eq` override is
-    // unbacked loaded clean, while the sort-nested spelling raised
-    // `EqOverrideUnbacked`.
-    kb.sort_of_constructor(head)
-}
-
-/// WI-652 — walk a constraint/guard's untyped `LogicalQuery` Value for eq calls,
-/// carrier-agnostically via [`TermView`]. A guard has no `NodeOccurrence` and no
-/// stamped operand types, so only two channels apply: (B) the call's own functor is
-/// an unbacked carrier's `eq` override ([`own_eq_op_carrier`]); and (A2) a
-/// `PartialEq.eq`/`neq` call with a COMPOUND operand whose head produces an
-/// unbacked-eq carrier ([`head_result_carrier`]). A bare-var operand
-/// (`constraint c :- eq(?m, ?n)`) carries no type here and is left unflagged — a
-/// documented WI-652 open gap. Iterative (explicit stack) to bound host-stack depth;
-/// guard-derived diagnostics carry no span (guards store no source occurrence).
-fn check_value_eq_override_backing(
-    kb: &KnowledgeBase,
-    query: &Value,
-    is_eq_call: &impl Fn(Symbol) -> bool,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-    memo: &mut std::collections::HashMap<Symbol, bool>,
-    errors: &mut Vec<TypeError>,
-) {
-    let mut stack: Vec<Value> = vec![query.clone()];
-    while let Some(v) = stack.pop() {
-        let ViewHead::Functor {
-            functor,
-            pos_arity,
-            ..
-        } = v.head(kb)
-        else {
-            continue;
-        };
-        // (B) dot-form / own-op call: carrier read off the functor. Else (A2) a
-        // semantic eq/neq call whose COMPOUND operand's head produces the carrier
-        // (Values carry no stamped var-leaf type, so channel A1 does not apply).
-        let mut probe_operands = false;
-        if let Some(carrier) = own_eq_op_carrier(kb, functor, syms, eq_defined, memo) {
-            errors.push(TypeError::EqOverrideUnbacked {
-                span: None,
-                carrier_sort: carrier,
-            });
-        } else if is_eq_call(functor) {
-            probe_operands = true;
-        }
-        // Single pass over positional args: probe each as an (A2) operand (until the
-        // one per-call-site diagnostic fires) AND push it for recursion.
-        let mut flagged_operand = false;
-        for i in 0..pos_arity {
-            let Some(operand) = v.pos_arg(kb, i).map(|it| it.to_value()) else {
-                continue;
-            };
-            if probe_operands && !flagged_operand {
-                if let Some(carrier) = operand
-                    .head(kb)
-                    .functor_sym()
-                    .and_then(|h| head_result_carrier(kb, h))
-                    .and_then(|c| unbacked_eq_carrier(kb, c, syms, eq_defined, memo))
-                {
-                    errors.push(TypeError::EqOverrideUnbacked {
-                        span: None,
-                        carrier_sort: carrier,
-                    });
-                    flagged_operand = true;
-                }
-            }
-            stack.push(operand);
-        }
-        for key in v.named_keys(kb) {
-            if let Some(item) = v.named_arg(kb, key) {
-                stack.push(item.to_value());
-            }
-        }
-    }
-}
-
-/// WI-652 (dot-form gap) — if `functor` is a carrier's OWN `eq` override that is
-/// UNBACKED, return that carrier, else `None`. A `receiver.eq(arg)` dot call is
-/// rewritten to `op(receiver, arg)` with `op` the carrier's own `eq` op (`Map.eq`,
-/// not `PartialEq.eq`), so the semantic `is_eq_call` functor test misses it; this
-/// reads the carrier straight off the functor via [`impl_parent_of_op`]. The
-/// `carrier_own_op` re-check pins `functor` as genuinely that carrier's `eq`
-/// override (not a coincidentally `eq`-named op elsewhere), then defers to the
-/// shared [`unbacked_eq_carrier`] — whose self-provides gate drops a spec that
-/// merely declares its own `eq` (a `PartialEq.eq` default target reached via a
-/// distinct spec's `MyEq.eq` functor) rather than spuriously flagging it.
-pub(super) fn own_eq_op_carrier(
-    kb: &KnowledgeBase,
-    functor: Symbol,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-    memo: &mut std::collections::HashMap<Symbol, bool>,
-) -> Option<Symbol> {
-    // Cheap pre-filter: only an op whose short name is `eq` can be an eq override.
-    if short_name_of(kb.qualified_name_of(functor)) != "eq" {
-        return None;
-    }
-    let carrier = impl_parent_of_op(kb, functor)?;
-    if carrier_own_op(kb, carrier, syms.eq_spec, syms.eq_short) != Some(functor) {
-        return None;
-    }
-    unbacked_eq_carrier(kb, carrier, syms, eq_defined, memo)
-}
-
-/// WI-650 — does `carrier` declare its OWN `eq` override (per [`carrier_own_op`])
-/// that is UNBACKED — no runnable body AND no GENERAL SLD clause defining it?
-///
-/// Only the EQ override is probed, for both `eq` and `neq` call sites: `neq`
-/// dispatches through the SAME carrier `eq` override (`sem_eq_dispatch` resolves
-/// `eq_dispatch_target` and negates the verdict), so an unbacked `eq` is exactly
-/// what makes a `neq(map, map)` misdecide too — there is no distinct carrier `neq`
-/// override to consult.
-///
-/// Deliberately does NOT consult the spec-op builtin path (`is_builtin`, as
-/// [`op_backed`] does): `PartialEq.eq` IS a resolver builtin, and admitting that backing
-/// would mask exactly the empty override this check exists to catch. The carrier's
-/// own op symbol (`Map.eq`) is itself never a builtin.
-///
-/// "Backed by rules" is NARROWER than "`rules_by_functor(own)` is non-empty" — see
-/// [`rule_is_general_eq_clause`]: a rule counts only if it is a CATCH-ALL clause
-/// (head positional args all variables), like `Set.eq`'s `eq(?a,?b) :- subset(…)`.
-/// A compound-headed rule does NOT count, because `rules_by_functor(Map.eq)` is
-/// polluted by Map's untagged `get(put(?m,?k2,?v),?k) = get(?m,?k) :- neq(?k,?k2)`
-/// rewrite law: that law's `=` connective resolves to the in-scope `Map.eq` (WI-627's
-/// short-name trap in reverse — `Map.eq` shadows `PartialEq.eq` inside the Map sort), so it
-/// lands under `Map.eq` with a `get`-shaped head. It fires only for `get`-shaped
-/// operands, never for two normal-form (`put`/`empty`) maps, so it provides no
-/// general map equality — Map.eq stays genuinely unbacked.
-///
-/// WI-652 — probes via [`eq_override_backed`], whose legs (eq= admitted, builtin
-/// dropped, rule tightened to a general clause) are documented there.
-pub(super) fn carrier_has_unbacked_eq_override(
-    kb: &KnowledgeBase,
-    carrier: Symbol,
-    syms: &EqFamilySyms,
-    eq_defined: &std::collections::HashSet<Symbol>,
-) -> bool {
-    // A genuine unbacked-eq OVERRIDE requires the carrier to SELF-PROVIDE an
-    // Eq/PartialEq instance (Map's `provides Eq[T = Map]`) — only then is its own
-    // bodyless `eq` op an unimplemented instance override. A sort that merely
-    // DECLARES its own `eq` (a spec's abstract requirement / default target — e.g.
-    // a user `sort MyEq` with `operation eq(a: T, b: T) -> Bool`, or an abstract `T`
-    // that provides nothing) is not a self-provided instance and must not be flagged.
-    if !carrier_self_provides_eq(kb, carrier, syms) {
-        return false;
-    }
-    let Some(own) = carrier_own_op(kb, carrier, syms.eq_spec, syms.eq_short) else {
-        return false;
-    };
-    !eq_override_backed(kb, own, eq_defined)
-}
-
-/// WI-652 — does `carrier` SELF-PROVIDE an `Eq` or `PartialEq` instance (a
-/// `provides Eq[T = carrier]` / `provides PartialEq[T = carrier]` fact)? Only then
-/// does its own bodyless `eq` op denote an unimplemented instance OVERRIDE (the
-/// `Map` case) rather than a spec's abstract `eq` DECLARATION. The check narrows the
-/// guard (never widens it): every carrier it excludes was never a self-provided
-/// instance, so no real misdecide is masked. `sort_provides` is transitive over
-/// `provides` edges, so a carrier providing `Eq[carrier]` satisfies the `Eq` leg.
-fn carrier_self_provides_eq(kb: &KnowledgeBase, carrier: Symbol, syms: &EqFamilySyms) -> bool {
-    syms.eq_sort.is_some_and(|e| sort_provides(kb, carrier, e))
-        || syms
-            .partial_eq_sort
-            .is_some_and(|pe| sort_provides(kb, carrier, pe))
-}
-
-/// Which of `sorts` declare an `eq` of their own for their own provision and leave it
-/// unimplemented (`Map`'s) — [`carrier_has_unbacked_eq_override`], the reading
-/// [`check_eq_override_backing`] refuses a comparison by. The equality derivation reads a
-/// field of such a sort as one nothing decides. The equational-definition scan the
-/// predicate needs is made only when a sort has an `eq` with no body and no host mapping.
-pub(crate) fn sorts_with_unbacked_eq(
-    kb: &KnowledgeBase,
-    sorts: &std::collections::HashSet<Symbol>,
-) -> std::collections::HashSet<Symbol> {
-    let (Some(eq_spec), Some(eq_short)) = (
-        kb.try_resolve_symbol("anthill.prelude.PartialEq.eq"),
-        kb.symbols.lookup("eq"),
-    ) else {
-        return std::collections::HashSet::new();
-    };
-    let syms = EqFamilySyms {
-        eq_spec,
-        eq_short,
-        neq_spec: None,
-        partial_eq_sort: impl_parent_of_op(kb, eq_spec),
-        eq_sort: kb.try_resolve_symbol("anthill.prelude.Eq"),
-    };
-    let suspects: Vec<Symbol> = sorts
-        .iter()
-        .copied()
-        .filter(|&s| {
-            carrier_own_op(kb, s, eq_spec, eq_short)
-                .is_some_and(|own| !op_has_runnable_body(kb, own) && !kb.is_host_mapped_op(own))
-        })
-        .collect();
-    if suspects.is_empty() {
-        return std::collections::HashSet::new();
-    }
-    let eq_defined = collect_eq_defined_ops(kb);
-    suspects
-        .into_iter()
-        .filter(|&s| carrier_has_unbacked_eq_override(kb, s, &syms, &eq_defined))
-        .collect()
-}
-
-/// WI-650 — is rule `r` a GENERAL clause defining `own`'s equality — head
-/// `own(a, b, …)` whose positional args are ALL variables, so it matches any
-/// operands (`Set.eq`'s `eq(?a, ?b) :- subset(…)`)? A compound-headed rule
-/// (`Map.eq(get(…), get(…))`, the mis-attributed `=` rewrite law — see
-/// [`carrier_has_unbacked_eq_override`]) is NOT general: it only fires for
-/// operands of that shape, so it does not back the carrier's equality. Named
-/// head args (none on the eq family) are ignored — a `?a`/`?b` positional eq
-/// never carries them. An empty positional list does NOT count as general — the
-/// `all` predicate is vacuously true over it, but a 0-ary `own` head is not an
-/// equality clause; the eq family is always binary.
-pub(super) fn rule_is_general_eq_clause(
-    kb: &KnowledgeBase,
-    r: crate::kb::RuleId,
-    own: Symbol,
-) -> bool {
-    let Value::Term { id, .. } = kb.rule_head_value(r) else {
-        return false;
-    };
-    let Term::Fn {
-        functor, pos_args, ..
-    } = kb.get_term(*id)
-    else {
-        return false;
-    };
-    *functor == own
-        && !pos_args.is_empty()
-        && pos_args
-            .iter()
-            .all(|&a| matches!(kb.get_term(a), Term::Var(_)))
 }
 
 /// The CARRIER ARGUMENTS of a call to one of `spec_canon`'s operations — the arguments

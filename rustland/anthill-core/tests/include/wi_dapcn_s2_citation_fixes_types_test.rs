@@ -258,10 +258,12 @@ fn a_written_query_that_leaves_a_column_open_is_refused() {
 }
 
 /// A CONSTRAINT'S GOALS ARE A HEADLESS CLAUSE'S (WI-20261023-76KZN): `false :- tagV(?x)` is
-/// refused at the goal. A goal its argument fixes is decided against the facts: `no ?w:
-/// tagV(wrap(v: 7)) -: true` loads and holds — there is no `wrap(v: 7)` — and its twin at
-/// `wrap(v: 1)`, which there is, is violated. (A labelled `false :- …` denial is stored and never
-/// evaluated, WI-20261023-76KZN, so it could say nothing of the second half.)
+/// refused at the goal. A goal its argument fixes is decided against the facts: `no ?v: tagV(wrap(v:
+/// ?v)), ?v = 7 -: true` loads and holds — there is no `wrap(v: 7)` — and its twin at `1`, which
+/// there is, is violated. The condition writes the binder, as a quantifier's must
+/// (WI-20261202-Q6WV3), inside the argument; the test `?v = 7` types it. (A labelled `false :- …`
+/// denial is stored and never evaluated, WI-20261023-76KZN, so it could say nothing of the second
+/// half.)
 #[test]
 fn a_constraint_goal_that_leaves_a_column_open_is_refused() {
     let ns = "dapcn.s2.constraint";
@@ -270,9 +272,9 @@ fn a_constraint_goal_that_leaves_a_column_open_is_refused() {
         &["`tagV`'s column `_1`", "left open at this goal"],
         "a constraint's goal",
     );
-    load_kb_with(&program(ns, "  constraint noSeven: no ?w: tagV(wrap(v: 7)) -: true\n"));
+    load_kb_with(&program(ns, "  constraint noSeven: no ?v: tagV(wrap(v: ?v)), ?v = 7 -: true\n"));
     assert_refused_naming(
-        &load_errors_of(&program(ns, "  constraint noOne: no ?w: tagV(wrap(v: 1)) -: true\n")),
+        &load_errors_of(&program(ns, "  constraint noOne: no ?v: tagV(wrap(v: ?v)), ?v = 1 -: true\n")),
         &["integrity constraint", "noOne", "violated"],
         "a goal its argument fixes, decided against the facts",
     );

@@ -124,6 +124,22 @@ fn assert_the_body_written_value(name: &str, src: &str) {
     );
 }
 
+/// [`assert_the_body_written_value`] for a set: the equation's and the body's are each a
+/// `HashSet` (WI-20260926-QCJ0B) holding its own map, so the two are compared as sets are, by
+/// their elements (`agree`), and the equation's against the set written out (`exact`).
+#[track_caller]
+fn assert_the_body_written_set(name: &str, src: &str) {
+    let mut interp = Interpreter::new(load_kb_with(src));
+    eval::builtins::register_standard_builtins(&mut interp);
+    for op in ["agree", "exact"] {
+        let v = interp
+            .call(&format!("test.{name}.{op}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{op}: {e:?}"));
+        assert!(matches!(v, Value::Bool(true)), "{name}.{op}: {v:?}");
+    }
+}
+
 #[track_caller]
 fn assert_answers_four(src: &str, rule: &str) {
     let mut kb = load_kb_with(src);
@@ -279,20 +295,20 @@ fn a_distributed_projection_is_the_body_written_value() {
 /// A set literal keeps one of each element, here as in an operation body.
 #[test]
 fn a_set_on_the_right_hand_side_is_the_body_written_set() {
-    assert_the_body_written_value(
+    assert_the_body_written_set(
         "hn0nvset",
         &ns(
             "hn0nvset",
-            "  operation both(a: Int64) -> Set[T = Int64]\n  rule both(?a) <=> {?a, 5, ?a} @[simp]\n  operation twin(a: Int64) -> Set[T = Int64] = {a, 5, a}\n  operation go() -> Set[T = Int64] = both(4)\n  operation gotwin() -> Set[T = Int64] = twin(4)",
+            "  operation both(a: Int64) -> Set[T = Int64]\n  rule both(?a) <=> {?a, 5, ?a} @[simp]\n  operation twin(a: Int64) -> Set[T = Int64] = {a, 5, a}\n  operation go() -> Set[T = Int64] = both(4)\n  operation gotwin() -> Set[T = Int64] = twin(4)\n  operation agree() -> Bool = go() = gotwin()\n  operation four() -> Set[T = Int64] = {4, 5}\n  operation exact() -> Bool = go() = four()",
         ),
     );
 }
 
 #[test]
 fn a_set_in_a_field_is_the_body_written_set() {
-    assert_the_body_written_value(
+    assert_the_body_written_set(
         "hn0nvsetf",
-        "namespace test.hn0nvsetf\n  import anthill.prelude.{Int64, Set}\n  sort H\n    entity holder(s: Set[T = Int64])\n  end\n  operation both(a: Int64) -> H\n  rule both(?a) <=> H.holder({?a, 5}) @[simp]\n  operation twin(a: Int64) -> H = H.holder({a, 5})\n  operation go() -> H = both(4)\n  operation gotwin() -> H = twin(4)\nend\n",
+        "namespace test.hn0nvsetf\n  import anthill.prelude.{Int64, Set, Bool}\n  sort H\n    entity holder(s: Set[T = Int64])\n  end\n  operation both(a: Int64) -> H\n  rule both(?a) <=> H.holder({?a, 5}) @[simp]\n  operation twin(a: Int64) -> H = H.holder({a, 5})\n  operation go() -> H = both(4)\n  operation gotwin() -> H = twin(4)\n  operation agree() -> Bool = go() = gotwin()\n  operation exact() -> Bool = go() = H.holder({4, 5})\nend\n",
     );
 }
 

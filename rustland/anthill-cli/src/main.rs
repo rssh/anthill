@@ -1699,7 +1699,7 @@ fn run_query(args: &QueryArgs) -> Result<(), i32> {
                             // Interactive query: keep residual solutions so
                             // `print_solutions` can DISPLAY the `residual:` line
                             // (floundered goals) rather than hide them (WI-519).
-                            definite_only: false,
+                            residuals: anthill_core::kb::resolve::Residuals::Yield,
                             // `gamma` (WI-537 Γ overlay) defaults to None; `..Default`
                             // fills it without naming that crate-private type here.
                             ..Default::default()

@@ -197,7 +197,8 @@ pub enum GuardCheck {
     /// with the invariant unenforced.
     Unsupported(GuardSource, String),
     /// WI-628 — the constraint's proof search TRUNCATED at the resolver depth
-    /// limit, or a goal of it faulted, so it can be neither confirmed nor refuted;
+    /// limit, or a goal of it faulted, or a branch of it ended with goals no answer
+    /// settled (WI-20261202-KDHQQ), so it can be neither confirmed nor refuted;
     /// the reason says which. Distinct
     /// from `Unsupported` (a malformed form): the form is fine, the SEARCH was
     /// incomplete. The loader routes this to a load-BLOCKING error rather than
@@ -221,8 +222,9 @@ enum GuardStatus {
     Holds,
     /// The constraint is violated (search ran to completion).
     Violated,
-    /// The search did not decide the constraint — it truncated at the depth limit, or
-    /// it reported a FAULT ([`crate::kb::resolve::ResolveError`]).
+    /// The search did not decide the constraint — it truncated at the depth limit, it
+    /// reported a FAULT ([`crate::kb::resolve::ResolveError`]), or it dropped a branch no
+    /// answer settled ([`resolve::ResolveStats::dropped_residual`], WI-20261202-KDHQQ).
     ///
     /// AN OWNED STRING, and it had to stop being `&'static str`. The static wording
     /// always named the depth budget, which is the wrong cause for a fault: a cross-sort
@@ -233,16 +235,48 @@ enum GuardStatus {
     Undecidable(String),
 }
 
-/// The reason an undecided guard reports — the resolver's OWN words where the search
-/// reported a fault, and the depth-budget wording only where it did not.
+/// Whether a guard's drained search may be MISSING answers, so that an empty result or a
+/// count is no verdict: a branch was cut (WI-628 — a fault marks the search cut too), or a
+/// branch ended with goals no answer settled and the definite-only search dropped it
+/// (WI-20261202-KDHQQ). The second is the one the guards did not read: a `no` constraint
+/// over an `eq` the carrier declares and nothing defines counted zero witnesses and held,
+/// though `red = red` — the comparison was undecided, and the branch was simply gone.
+///
+/// One reader for the three guards, so a fourth cannot read `truncated` alone.
+fn guard_search_incomplete(stats: &resolve::ResolveStats) -> bool {
+    stats.truncated || stats.dropped_residual.is_some()
+}
+
+/// The reason an undecided guard reports: WHY its search may be missing answers, every cause
+/// it has — where the search was CUT, the resolver's own words for the fault that cut it, else
+/// the budget it reached (the step budget where it ran out of fuel, the depth budget where a
+/// branch went too deep); and where it DROPPED a branch no answer settled, the goals that
+/// branch left (kernel-language §8.4).
+///
+/// A fault is named only where it cut the search — `ResolveStats::faults`, not `errors`: one
+/// recorded as a mere diagnostic (`SearchStream::note_error` — a faulted candidate beside one
+/// that proved the goal) decided nothing, and naming it would blame a fault that has nothing
+/// to do with the verdict.
 ///
 /// One builder for the three guards, so a fourth cannot quietly go back to blaming the
-/// depth limit for a fault that has nothing to do with it.
-fn guard_undecided_reason(kind: &str, errors: &[crate::kb::resolve::ResolveError]) -> String {
-    match errors.first() {
-        Some(err) => format!("{kind} constraint undecidable: {}", err.message),
-        None => format!("{kind} constraint undecidable within depth budget"),
+/// depth limit for a fault, or for a goal, that has nothing to do with it.
+fn guard_undecided_reason(
+    kb: &mut KnowledgeBase,
+    kind: &str,
+    stats: &resolve::ResolveStats,
+) -> String {
+    let mut causes: Vec<String> = Vec::new();
+    if stats.truncated {
+        causes.push(match stats.faults.first() {
+            Some(err) => err.message.clone(),
+            None if stats.out_of_fuel => "its search ran out of its step budget".to_string(),
+            None => "its search was cut at the depth budget".to_string(),
+        });
     }
+    if let Some(dropped) = &stats.dropped_residual {
+        causes.push(dropped.describe(kb));
+    }
+    format!("{kind} constraint undecidable: {}", causes.join("; and "))
 }
 
 impl GuardStatus {
@@ -258,8 +292,9 @@ impl GuardStatus {
     }
 
     /// WI-628 — map a guard whose verdict is "holds iff the search came back
-    /// EMPTY" (negation, forall) to a three-way verdict. If the search TRUNCATED
-    /// and is empty, the emptiness may be an artifact of the depth cut, so the
+    /// EMPTY" (negation, forall) to a three-way verdict. If the search is INCOMPLETE
+    /// ([`guard_search_incomplete`]: truncated, or a branch dropped undecided) and
+    /// empty, the emptiness may be an artifact of what was cut or dropped, so the
     /// verdict is `Undecidable(reason)` rather than a definite refutation. This is
     /// the check that MUST accompany every `is_empty()`-as-verdict read;
     /// centralizing it here (like the `drain_verdict` extraction on the resolver
@@ -270,8 +305,8 @@ impl GuardStatus {
     /// discards it. Passing the built string allocated a `format!` on every evaluation
     /// for a branch almost never taken — a cost the `&'static str` it replaced did not
     /// have.
-    fn from_emptiness(is_empty: bool, truncated: bool, reason: impl FnOnce() -> String) -> Self {
-        if truncated && is_empty {
+    fn from_emptiness(is_empty: bool, incomplete: bool, reason: impl FnOnce() -> String) -> Self {
+        if incomplete && is_empty {
             GuardStatus::Undecidable(reason())
         } else {
             GuardStatus::from_holds(is_empty)
@@ -901,11 +936,18 @@ pub(crate) struct SortOpsTable {
     /// typed comparison carries its member, and one no type reached is an error. Its values
     /// answer which operations are a carrier's `eq` ([`KnowledgeBase::is_eq_dispatch_target`]).
     eq_dispatch: HashMap<Symbol, Symbol>,
-    /// The members of [`Self::eq_dispatch`], each under its symbol and its canonical copy, with
-    /// whether every carrier whose `eq` it is provides `Eq` and the member is typed at it: then
+    /// Every carrier's `eq` member — keyed in [`Self::eq_dispatch`] or not — each under its
+    /// symbol and its canonical copy, with whether every carrier whose `eq` it is provides
+    /// `Eq` and the member is typed at it: then
     /// identical operands are equal by `eq_refl` and the member is not asked
     /// (kernel-language.md §8.3). Rebuilt by `load::build_eq_dispatch_index`.
     eq_members: HashMap<Symbol, EqLaw>,
+    /// WI-20261201-TX62Q — each carrier's `eq`, by the carrier's canonical symbol: its own
+    /// member or the operation a provision binds, for EVERY carrier
+    /// `load::build_eq_dispatch_index` finds one `eq` for — keyed by its values' shapes in
+    /// [`Self::eq_dispatch`] or not (a host carrier has no constructor, and `Function` no
+    /// operation returning it). Rebuilt with [`Self::eq_members`].
+    carrier_eq_member: HashMap<Symbol, Symbol>,
     /// Each sort that provides `Eq`, by its canonical symbol, and whether under a condition:
     /// the law at an instance a dictionary names ([`KnowledgeBase::dictionary_is_lawful`]).
     /// Rebuilt with [`Self::eq_members`].
@@ -6099,14 +6141,6 @@ impl KnowledgeBase {
         self.guards.len()
     }
 
-    /// WI-652 — every registered constraint/guard's `LogicalQuery` (cloned), for
-    /// the load-time unbacked-eq check. Guards live outside `self.rules`, so
-    /// `live_rule_ids` never visits them; this exposes their bodies for a
-    /// carrier-agnostic `TermView` walk.
-    pub(crate) fn guard_queries(&self) -> Vec<crate::eval::value::Value> {
-        self.guards.iter().map(|g| g.query.clone()).collect()
-    }
-
     /// Each guard written as a `constraint`, with where it is written.
     pub fn guard_sites(&self) -> Vec<(ConstraintId, crate::span::SourceSpan)> {
         self.guards
@@ -6373,7 +6407,7 @@ impl KnowledgeBase {
             max_solutions: max.saturating_add(1),
             // WI-519: count only DEFINITE solutions — a floundered residual
             // (an undischarged goal) must not inflate the quantifier count.
-            definite_only: true,
+            residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
         // `resolve_goals_with_stats`, not `resolve_goals_with_truncation`: the latter
@@ -6383,12 +6417,13 @@ impl KnowledgeBase {
         // through `as_bind_value`, which unwraps a spliced occurrence; these goals come
         // from a `LogicalQuery` and must take the path they always took.
         let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-        let truncated = stats.truncated;
+        let incomplete = guard_search_incomplete(&stats);
         let count = solutions.len();
         // WI-628: a TRUNCATED search UNDERCOUNTS — branches abandoned at the
         // depth limit could hold more solutions — so the true count lies in
-        // `[count, ∞)`. The verdict `min ≤ n ≤ max` is trustworthy only when
-        // truncation cannot flip it across that whole interval (n only grows):
+        // `[count, ∞)`. So does one that DROPPED a branch no answer settled
+        // (KDHQQ): that branch may be a witness. The verdict `min ≤ n ≤ max` is
+        // trustworthy only when neither can flip it across that whole interval (n only grows):
         //   - known VIOLATED iff `count > max` (already over; stays over)
         //   - known HOLDS    iff `count ≥ min` AND `max` is unbounded (stays in)
         // Otherwise the depth cut leaves the count UNDECIDED — e.g. a `no_q`
@@ -6396,17 +6431,55 @@ impl KnowledgeBase {
         // `one_q` (max = 1) that found exactly one might have missed a second.
         let known_violated = count > max;
         let known_holds = count >= min && max == usize::MAX;
-        if truncated && !known_violated && !known_holds {
+        if incomplete && !known_violated && !known_holds {
             return Ok(GuardStatus::Undecidable(guard_undecided_reason(
+                self,
                 "counting-quantifier",
-                &stats.errors,
+                &stats,
             )));
         }
         Ok(GuardStatus::from_holds(count >= min && count <= max))
     }
 
-    /// Evaluate forall_q(var, condition, body): condition AND body must hold
-    /// for all solutions. Equivalent to: no solutions of (condition AND NOT body).
+    /// Evaluate `forall_q(var, condition, body)`: for every binding the condition selects,
+    /// the body holds (kernel-language §6.2) — read as a Horn body is, so a variable the body
+    /// writes and the condition does not is EXISTENTIAL: `forall ?x: item(n: ?x) -:
+    /// owner(n: ?x)` asks that each item have SOME owner row, whatever its other fields.
+    ///
+    /// TWO SEARCHES, NOT `no ?x: condition, not(body)`, and the old shape is why
+    /// (WI-20261202-KDHQQ). Negating the body put its own variables under negation-as-
+    /// failure, which waits for them to be bound — and nothing binds a variable only the
+    /// body writes. That branch dropped, a `forall` over `owner(n: ?x)` HELD whether or not
+    /// the owner existed, then (with dropped branches read as undecided) refused to load
+    /// though it held (found by `/code-review`, measured). Here each answer of the condition
+    /// is put into the body, and the body is asked for ONE definite answer, its own variables
+    /// free: one decides the binding, a complete search with none is a definite VIOLATION,
+    /// and an incomplete one leaves the binding undecided.
+    ///
+    /// WHAT STAYS UNIVERSAL is what the condition ranges over: every variable the condition
+    /// and the body share. Where an answer leaves one of those unbound, the binding stands for
+    /// every value of it, which no single body answer can settle: undecided, never read as
+    /// existential. The quantified variable is identified STRUCTURALLY, as the loader says at
+    /// `build_logical_query` (the `var` slot carries only its name): the condition selects its
+    /// bindings (§6.2). With NO condition — the bare binder, `forall ?x -: p(?x)` — nothing
+    /// selects, the binder ranges over every value, and so does every variable of the body: a
+    /// body with one is undecided, never read as "some `p` exists". A non-empty condition that
+    /// did not write the binder would leave it the body's own, read as "for some x": the loader
+    /// refuses one written in a file (WI-20261202-Q6WV3, `load::unselected_quantifier_binder`).
+    /// A guard a host registers ([`Self::add_guard`], reflect's `KB.add_guard`) passes no such
+    /// check — nor the loader's other form refusals — and is read as this one is.
+    ///
+    /// ONE STEP BUDGET for the body searches together, [`resolve::DEFAULT_MAX_STEPS`] as the
+    /// one search had: each is given what the ones before it left, and a binding reached with
+    /// nothing left is undecided — so a guard over a thousand bindings whose bodies each run
+    /// out of fuel costs one budget, not a thousand. (The condition's own search has a budget
+    /// of its own: the guard's work is at most the two.)
+    ///
+    /// A definite violation decides at once, whatever was cut or left undecided before it. A
+    /// FAULT ends the condition's search where it is reported (`SearchStream::next_solution`),
+    /// so a binding past it is not reached: the verdict is then undecided, naming the fault,
+    /// and the condition's other incompleteness (a branch cut or dropped may select another
+    /// binding) leaves it undecided too.
     fn eval_forall_guard(
         &mut self,
         guard: &crate::eval::value::Value,
@@ -6415,62 +6488,127 @@ impl KnowledgeBase {
         let condition = self.guard_child(guard, syms.condition);
         let body = self.guard_child(guard, syms.body);
 
-        // forall x: P -: Q ≡ no x: P -: not(Q)
-        let mut goals: Vec<crate::eval::value::Value> = Vec::new();
+        let mut cond_goals: Vec<crate::eval::value::Value> = Vec::new();
         if let Some(c) = &condition {
-            goals.extend(self.lower_query_with(c, syms)?);
+            cond_goals.extend(self.lower_query_with(c, syms)?);
         }
+        let mut body_goals: Vec<crate::eval::value::Value> = Vec::new();
         if let Some(b) = &body {
-            let body_goals = self.lower_query_with(b, syms)?;
-            if !body_goals.is_empty() {
-                // Negate each body goal: `not(g)`, carrier-faithful (WI-518) — `g`
-                // may be a Term or an occurrence Node. Use the QUALIFIED NAF builtin
-                // symbol `anthill.kernel.not` (`syms.not`), the SAME symbol the
-                // shared lowerer's `negation` arm uses, so `get_builtin_view`
-                // classifies the goal as `BuiltinTag::Not` and NAF fires. A bare
-                // `intern("not")` is a DIFFERENT, unregistered symbol — `not(g)`
-                // would then resolve as an ordinary unmatched predicate (0
-                // solutions), so a VIOLATED forall would silently "hold" (the
-                // loud-over-silent rule's classic failure). Loud if the kernel's `not`
-                // is unavailable, mirroring the `negation` arm.
-                let not_sym = syms.not.ok_or(execute::LowerError::NotYetImplemented(
-                    "forall body negation without loaded anthill.kernel.not",
-                ))?;
-                for g in body_goals {
-                    goals.push(self.make_goal_value(not_sym, vec![g]));
-                }
-            }
+            body_goals.extend(self.lower_query_with(b, syms)?);
         }
-
-        if goals.is_empty() {
+        if body_goals.is_empty() {
             return Ok(GuardStatus::Holds);
         }
-        // Read as a guard's goals are (above): the `forall`'s body under `not` fixes nothing of
-        // its condition here, as it did in the constraint's clause.
-        let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
+        // Typed as ONE query, so a variable the two share is read at one type; read as a
+        // guard's goals are (above): the `forall`'s body under `not` fixes nothing of its
+        // condition here, as it did in the constraint's clause.
+        let n_cond = cond_goals.len();
+        let n_body = body_goals.len();
+        let typed = self.type_query_goals(&[cond_goals, body_goals].concat(), typing::QueryReading::Drained)?;
+        assert_eq!(
+            typed.len(),
+            n_cond + n_body,
+            "type_query_goals routes each goal to one occurrence, in order"
+        );
+        let (cond, body) = typed.split_at(n_cond);
 
-        // If any DEFINITE solution exists, the forall is violated. WI-519: a
-        // floundered residual must NOT count — counting it would report the
-        // forall violated on an undecided (undischarged) witness.
-        let config = resolve::ResolveConfig {
-            max_solutions: 1,
-            definite_only: true,
+        let empty = subst::Substitution::new();
+        let mut cond_vars: Vec<VarId> = Vec::new();
+        for g in cond {
+            self.collect_unbound_vars_value(g, &empty, &mut cond_vars);
+        }
+        let mut body_vars: Vec<VarId> = Vec::new();
+        for g in body {
+            self.collect_unbound_vars_value(g, &empty, &mut body_vars);
+        }
+        // No condition: every variable of the body ranges (the doc's bare binder).
+        let universal: Vec<VarId> = if cond.is_empty() {
+            body_vars
+        } else {
+            body_vars.iter().copied().filter(|v| cond_vars.contains(v)).collect()
+        };
+
+        let selecting = resolve::ResolveConfig {
+            max_solutions: 0,
+            residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
-        let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-        let truncated = stats.truncated;
-        // WI-628: a DEFINITE witness (non-empty) violates the forall regardless of
-        // truncation; an EMPTY result from a truncated search is UNDECIDED — the
-        // violating `(P ∧ not Q)` witness may lie in a branch cut at the depth
-        // limit — so it must NOT read as "holds". (step_naf flipped exactly this
-        // case from wrongly-VIOLATED to silently-HOLDS via the synthesized
-        // `not(Q)`, whose inner truncation now taints this outer search through
-        // WI-628(b); `from_emptiness` catches it.)
-        Ok(GuardStatus::from_emptiness(
-            solutions.is_empty(),
-            truncated,
-            || guard_undecided_reason("forall", &stats.errors),
-        ))
+        let mut fuel = resolve::DEFAULT_MAX_STEPS;
+        let mut undecided: Option<String> = None;
+        let mut stream = self.resolve_lazy_goals(cond.to_vec(), &selecting);
+        // `Err` ends the stream (a fault, or a cut search's end), and the stream's stats say
+        // which below.
+        while let Ok(Some(selected)) = stream.next_solution(self) {
+            let instance: Vec<crate::eval::value::Value> = body
+                .iter()
+                .map(|g| match g {
+                    crate::eval::value::Value::Node(occ) => crate::eval::value::Value::Node(
+                        node_occurrence::substitute_occurrence(self, occ, &selected.subst),
+                    ),
+                    other => self.reify_value(other, &selected.subst),
+                })
+                .collect();
+            // A shared variable is open where its value under the answer is not ground — the
+            // answer may bind it to a variable of its own, which the instance then carries.
+            let open = universal.iter().any(|v| {
+                let value = self.reify_value(
+                    &crate::eval::value::Value::Var(Var::Global(*v)),
+                    &selected.subst,
+                );
+                !self.value_is_ground(&value, &empty)
+            });
+            if open {
+                if undecided.is_none() {
+                    let printer = crate::persistence::print::TermPrinter::quoting_source(self);
+                    let shown: Vec<String> =
+                        instance.iter().map(|g| format!("`{}`", printer.print_value(g))).collect();
+                    let why = if cond.is_empty() {
+                        "it has no condition to select bindings"
+                    } else {
+                        "its condition selected a binding it left open"
+                    };
+                    undecided = Some(format!(
+                        "forall constraint undecidable: {why}, so {} must hold for every value \
+                         of it",
+                        shown.join(", ")
+                    ));
+                }
+                continue;
+            }
+            let answering = resolve::ResolveConfig {
+                max_solutions: 1,
+                max_steps: fuel,
+                residuals: resolve::Residuals::DropAndRecord,
+                // An EXISTENCE question: the first definite answer settles it.
+                dedup_answers: false,
+                ..resolve::ResolveConfig::default()
+            };
+            let (answers, stats) = self.resolve_goals_with_stats(instance, &answering);
+            fuel = fuel.saturating_sub(stats.steps);
+            if !answers.is_empty() {
+                continue;
+            }
+            if stats.out_of_fuel {
+                // The budget is spent: no binding after this one can be asked.
+                undecided.get_or_insert_with(|| guard_undecided_reason(self, "forall", &stats));
+                break;
+            }
+            if guard_search_incomplete(&stats) {
+                if undecided.is_none() {
+                    undecided = Some(guard_undecided_reason(self, "forall", &stats));
+                }
+                continue;
+            }
+            return Ok(GuardStatus::Violated);
+        }
+        let stats = stream.stats();
+        if undecided.is_none() && guard_search_incomplete(&stats) {
+            undecided = Some(guard_undecided_reason(self, "forall", &stats));
+        }
+        Ok(match undecided {
+            Some(reason) => GuardStatus::Undecidable(reason),
+            None => GuardStatus::Holds,
+        })
     }
 
     /// Evaluate negation(query): the inner query must have no solutions.
@@ -6492,11 +6630,10 @@ impl KnowledgeBase {
                 max_solutions: 1,
                 // WI-519: only a DEFINITE inner solution refutes the negation; a
                 // floundered residual is undecided, not a refutation.
-                definite_only: true,
+                residuals: resolve::Residuals::DropAndRecord,
                 ..resolve::ResolveConfig::default()
             };
             let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-            let truncated = stats.truncated;
             // WI-628: negation holds iff the inner query has no DEFINITE solution;
             // but an empty result from a TRUNCATED search is UNDECIDED (the
             // refuting solution may sit past the depth cut), so it must NOT read as
@@ -6504,8 +6641,8 @@ impl KnowledgeBase {
             // check so it cannot be forgotten.
             Ok(GuardStatus::from_emptiness(
                 solutions.is_empty(),
-                truncated,
-                || guard_undecided_reason("negation", &stats.errors),
+                guard_search_incomplete(&stats),
+                || guard_undecided_reason(self, "negation", &stats),
             ))
         } else {
             Ok(GuardStatus::Holds)
@@ -9391,11 +9528,22 @@ impl KnowledgeBase {
         self.sort_ops.eq_dispatch.insert(functor, target);
     }
 
+    /// The `eq` `carrier`'s equality dispatches to, whatever its values are made of
+    /// ([`SortOpsTable::carrier_eq_member`]); `None` for a carrier compared by structure or
+    /// with two suppliers.
+    pub(crate) fn carrier_eq_member(&self, carrier: Symbol) -> Option<Symbol> {
+        self.sort_ops
+            .carrier_eq_member
+            .get(&self.canonical_sort_sym(carrier))
+            .copied()
+    }
+
     /// Forget which members are a carrier's `eq` ([`Self::is_lawful_eq_member`]), ahead of the
     /// load's rebuild of the index, which may give a carrier `Eq`.
     pub(crate) fn clear_eq_members(&mut self) {
         self.sort_ops.eq_members.clear();
         self.sort_ops.eq_carriers.clear();
+        self.sort_ops.carrier_eq_member.clear();
     }
 
     /// Record that `sort` provides `Eq`, and how ([`Self::dictionary_is_lawful`]). Called only
@@ -9451,11 +9599,13 @@ impl KnowledgeBase {
         }
     }
 
-    /// Record `member` as the `eq` of one carrier, with where the law decides its call there.
+    /// Record `member` as the `eq` of `carrier`, with where the law decides its call there.
     /// A member several carriers share takes the narrowest. Keyed under the symbol and its
     /// canonical copy, so [`Self::eq_law_of_member`] reads the symbol a call holds without
     /// canonicalizing it. Called only by `load::build_eq_dispatch_index`.
-    pub(crate) fn note_eq_member(&mut self, member: Symbol, law: EqLaw) {
+    pub(crate) fn note_eq_member(&mut self, carrier: Symbol, member: Symbol, law: EqLaw) {
+        let carrier = self.canonical_sort_sym(carrier);
+        self.sort_ops.carrier_eq_member.insert(carrier, member);
         let canon = self.canonical_sym(member);
         for key in [member, canon] {
             let entry = self.sort_ops.eq_members.entry(key).or_insert(EqLaw::Always);
@@ -18600,12 +18750,19 @@ mod wi628_guard_truncation_tests {
         entity(kb, "no_q", vec![(condition, pq), (body, empty)])
     }
 
-    /// `forall_q(condition: pattern_query(term: leaf))` — no body, so no synthesized
-    /// `not(...)`; the CONDITION goals drive the (truncating) search.
+    /// `forall_q(condition: leaf, body: g(a))`: the CONDITION's goals drive the (truncating)
+    /// search. THE BODY IS WRITTEN, though this module's
+    /// rows are about the condition: a `forall` with no body holds for every binding, and
+    /// says nothing of its condition's search. It used to be read as `no ?x: condition`
+    /// (the old one-search shape negated the body's goals, and there were none), which this
+    /// row leaned on; the surface grammar writes no body-less `forall` (WI-20261202-KDHQQ).
     fn forall_condition_guard(kb: &mut KnowledgeBase, leaf: Value) -> Value {
         let condition = kb.intern("condition");
+        let body = kb.intern("body");
         let pq = pattern_query(kb, leaf);
-        entity(kb, "forall_q", vec![(condition, pq)])
+        let g = unary_leaf(kb, "g", "a");
+        let body_pq = pattern_query(kb, g);
+        entity(kb, "forall_q", vec![(body, body_pq), (condition, pq)])
     }
 
     /// Assert `check_all_guards` yielded exactly one `Undecidable(label, reason)`.

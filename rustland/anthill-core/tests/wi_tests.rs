@@ -540,8 +540,14 @@ mod wi_cmqj4_declared_type_shape_test;
 mod wi_sry02_declared_closed_type_test;
 #[path = "include/wi_scpw9_set_map_spec_values_test.rs"]
 mod wi_scpw9_set_map_spec_values_test;
+#[path = "include/wi_zy2bq_map_equality_test.rs"]
+mod wi_zy2bq_map_equality_test;
+#[path = "include/wi_qcj0b_set_providers_test.rs"]
+mod wi_qcj0b_set_providers_test;
 #[path = "include/wi_5azsk_as_instance_test.rs"]
 mod wi_5azsk_as_instance_test;
+#[path = "include/wi_aagb8_abstract_value_goal_test.rs"]
+mod wi_aagb8_abstract_value_goal_test;
 #[path = "include/wi_9wvt7_clock_handler_test.rs"]
 mod wi_9wvt7_clock_handler_test;
 
@@ -2087,6 +2093,8 @@ mod wi_5bp39_scalar_eq_members_test;
 mod wi_jee0e_neq_body_test;
 #[path = "include/wi_fem1j_derived_composite_eq_test.rs"]
 mod wi_fem1j_derived_composite_eq_test;
+#[path = "include/wi_tx62q_carrier_eq_test.rs"]
+mod wi_tx62q_carrier_eq_test;
 #[path = "include/wi_shed7_fillable_test.rs"]
 mod wi_shed7_fillable_test;
 #[path = "include/wi_shed7_reads_wait_test.rs"]
@@ -2749,3 +2757,7 @@ mod wi_yfd7f_unify_side_types_test;
 mod wi_yfd7f_trusted_columns_test;
 #[path = "include/wi_zmt3f_computed_slot_connective_test.rs"]
 mod wi_zmt3f_computed_slot_connective_test;
+#[path = "include/wi_kdhqq_guard_reads_dropped_residual_test.rs"]
+mod wi_kdhqq_guard_reads_dropped_residual_test;
+#[path = "include/wi_q6wv3_quantifier_binder_selected_test.rs"]
+mod wi_q6wv3_quantifier_binder_selected_test;

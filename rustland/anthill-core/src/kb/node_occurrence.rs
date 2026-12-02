@@ -1031,6 +1031,30 @@ impl NodeOccurrence {
         owner: Option<Symbol>,
         paren_less: bool,
     ) -> Rc<Self> {
+        Self::synthesized(expr, from, by, owner, paren_less, false)
+    }
+
+    /// [`Self::synthesized_expr`] for a compound expression a pass builds in place of one
+    /// the author wrote with its syntax: evaluated whole, as the operation body it is
+    /// written as, wherever it stands — the construction a rule body's set literal is
+    /// desugared to (WI-20260926-QCJ0B; see the `compound_syntax` field).
+    pub(crate) fn synthesized_compound_expr(
+        expr: Expr,
+        from: Rc<NodeOccurrence>,
+        by: PassId,
+        owner: Option<Symbol>,
+    ) -> Rc<Self> {
+        Self::synthesized(expr, from, by, owner, false, true)
+    }
+
+    fn synthesized(
+        expr: Expr,
+        from: Rc<NodeOccurrence>,
+        by: PassId,
+        owner: Option<Symbol>,
+        paren_less: bool,
+        compound_syntax: bool,
+    ) -> Rc<Self> {
         let span = from.span;
         Rc::new(NodeOccurrence {
             kind: NodeKind::Expr {
@@ -1047,7 +1071,7 @@ impl NodeOccurrence {
                 // it is not the dot the author wrote even when it expands one.
                 dot_chain: false,
                 paren_less,
-                compound_syntax: false,
+                compound_syntax,
                 classification: RefCell::new(None),
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),
@@ -5298,6 +5322,40 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
                 None => occ_build_fn(kb, *name, pos_args, named_args),
             };
         }
+        // WI-1045's third carrier, back to the first: a dictionary node lowers to the term
+        // `visit_fn` read it from, as the view presents it — positional sub-dictionaries, `impl`,
+        // a tuple's `labels` and an application's `at`, in the value's key order. A goal holding
+        // a pair `term_ser` read (`Instance(Dictionary(impl: Car), car(n: 1))`) is written so in
+        // a proof (WI-20261129-AAGB8); it had no term form.
+        Some(Expr::Dictionary {
+            impl_sort,
+            subs,
+            labels,
+            at,
+        }) => {
+            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_view_syms};
+            // A knowledge base that never loaded `Dictionary` builds none: no term form.
+            let (functor, impl_key) = dictionary_view_syms(kb)?;
+            let mut pos: smallvec::SmallVec<[TermId; 4]> = smallvec::SmallVec::new();
+            for sub in subs {
+                pos.push(try_occurrence_to_term(kb, sub)?);
+            }
+            let mut named: smallvec::SmallVec<[(Symbol, TermId); 2]> = smallvec::SmallVec::new();
+            named.push((impl_key, kb.alloc(Term::Ref(*impl_sort))));
+            if let Some(labels) = labels {
+                let value = crate::eval::dictionary::labels_value(labels);
+                named.push((dictionary_labels_key(kb)?, value_to_term(kb, &value).ok()?));
+            }
+            if let Some(at) = at {
+                named.push((dictionary_at_key(kb)?, *at));
+            }
+            kb.canonicalize_record_named_args(functor, &mut named);
+            kb.alloc(Term::Fn {
+                functor,
+                pos_args: pos,
+                named_args: named,
+            })
+        }
         Some(Expr::Instantiation {
             name,
             pos_args,
@@ -8355,6 +8413,9 @@ pub(crate) enum BuildFrame {
         /// own `is_dot_chain()` for a node the loader built, `false` for a materialized
         /// term (WI-753).
         dot_chain: bool,
+        /// The call's own bracket, read off the term's `anthill.reflect.type_arg` slot
+        /// ([`occ_build_apply`] writes it there; WI-20261129-ZY2BQ reads it back).
+        type_args: Vec<(Option<Symbol>, Value)>,
     },
 }
 
@@ -8852,7 +8913,21 @@ fn push_unknown_fn(
         return;
     }
     let pos_args = src.pos_args(kb);
-    let named_args = src.named_args(kb);
+    let mut named_args = src.named_args(kb);
+    // WI-20261129-ZY2BQ — A STORED CALL'S BRACKET IS ITS BRACKET AGAIN. [`occ_build_apply`]
+    // writes a call's type arguments under the `anthill.reflect.type_arg` key, which no
+    // argument label can spell; read back as an argument, the call would carry a
+    // parameter its operation does not have and could not be run (`put(empty[K = String,
+    // V = Int64], "a", 1)`, a map a fact holds). The inverse of that writer, so the two
+    // carriers of one call read alike.
+    let bracket_key = kb.try_resolve_symbol("anthill.reflect.type_arg");
+    let type_args = match bracket_key.and_then(|key| named_args.iter().position(|(k, _)| *k == key)) {
+        Some(at) => {
+            let (_, list) = named_args.remove(at);
+            collect_type_args_src(kb, Some(list))
+        }
+        None => Vec::new(),
+    };
     let pos_count = pos_args.len();
     let named_keys: Vec<Symbol> = named_args.iter().map(|(s, _)| *s).collect();
     work.push(WorkOp::Build(BuildFrame::UnknownFn {
@@ -8861,6 +8936,7 @@ fn push_unknown_fn(
         pos_count,
         named_keys,
         dot_chain,
+        type_args,
     }));
     for (_, v) in named_args.into_iter().rev() {
         work.push(WorkOp::Visit(v));
@@ -8938,6 +9014,29 @@ fn apply_arg_entries_src(kb: &KnowledgeBase, list: &Src) -> Vec<(Option<Symbol>,
         .collect()
 }
 
+
+/// WI-20261129-ZY2BQ — the bracket a STORED call carries in its `anthill.reflect.type_arg`
+/// slot ([`occ_build_apply`], and the loader's fact conversion), as the entries an
+/// occurrence's `type_args` holds. `None` for a term that is no application or carries none.
+pub(crate) fn stored_call_bracket(kb: &KnowledgeBase, term: TermId) -> Option<Vec<(Option<Symbol>, Value)>> {
+    let key = kb.try_resolve_symbol("anthill.reflect.type_arg")?;
+    let Term::Fn { named_args, .. } = kb.get_term(term) else {
+        return None;
+    };
+    let (_, list) = named_args.iter().find(|(k, _)| *k == key)?;
+    Some(collect_type_args_src(kb, Some(Src::Term(*list))))
+}
+
+/// WI-20261129-ZY2BQ — the slot a STORED call carries its bracket in: the resolved
+/// `anthill.reflect.type_arg` key and the `List[type_arg]` of `entries`, as
+/// [`occ_build_apply`] writes it. The ONE builder of a stored bracket: the loader's fact
+/// conversion and `decode_value` both write a map's `empty[K = …, V = …]` through it, so a
+/// map a fact holds and the one decoded at its type are one term. `None` where an entry's
+/// type has no term.
+pub(crate) fn stored_bracket_slot(kb: &mut KnowledgeBase, entries: &[(Option<Symbol>, Value)]) -> Option<(Symbol, TermId)> {
+    let key = kb.resolve_symbol("anthill.reflect.type_arg");
+    Some((key, type_args_list_term(kb, entries)?))
+}
 
 /// The `type_args` list of an `apply` / `apply_within`, on either carrier. A value read off a stored term is that ground
 /// `TermId` (WI-342 S4b — the term handle cannot carry a denoted occurrence); one read off an
@@ -9274,6 +9373,7 @@ pub(crate) fn build_frame(
             pos_count,
             named_keys,
             dot_chain,
+            type_args,
         } => {
             let (pos_args, named_args) = pop_apply_like(results, pos_count, named_keys);
             let expr = Expr::Apply {
@@ -9281,7 +9381,7 @@ pub(crate) fn build_frame(
                 functor,
                 pos_args,
                 named_args,
-                type_args: Vec::new(),
+                type_args,
             };
             results.push(NodeOccurrence::new_expr_dot_chain(
                 expr, span, None, dot_chain,

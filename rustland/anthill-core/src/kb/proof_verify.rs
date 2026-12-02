@@ -77,7 +77,7 @@ pub fn derivation_tree_hash(rule_qn: &str) -> String {
 /// Discharge a `proof <rule_qn> by derivation` obligation by bounded SLD
 /// resolution over the live KB (the proof's context: every scope / inherited /
 /// definition rule indexed under `rule_qn`). A fact head is trivially proved;
-/// otherwise the rule's body is resolved under `definite_only` so a floundered
+/// otherwise the rule's body is resolved under `Residuals::Drop` so a floundered
 /// residual is **not** mistaken for a derivation (WI-519). Mirrors the cli
 /// `dispatch_derivation` inner loop, which now delegates here.
 pub fn discharge_by_derivation(
@@ -100,7 +100,7 @@ pub fn discharge_by_derivation(
         simplify: true,
         // WI-519: a proof must be DEFINITE — a floundered residual is not a
         // derivation, so it must not yield a solution here.
-        definite_only: true,
+        residuals: crate::kb::resolve::Residuals::Drop,
         // `gamma` (the WI-537 overlay) is None for a top-level proof — its
         // context is the static KB, not a flow snapshot.
         ..Default::default()

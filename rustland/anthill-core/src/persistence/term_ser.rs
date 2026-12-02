@@ -45,6 +45,26 @@ const SET_EMPTY: &str = "anthill.prelude.Set.empty";
 const MAP: &str = "anthill.prelude.Map";
 const MAP_PUT: &str = "anthill.prelude.Map.put";
 const MAP_EMPTY: &str = "anthill.prelude.Map.empty";
+
+/// WI-20261129-ZY2BQ — is `cell` the `empty` a stored map's chain starts from: `Map.empty`
+/// carrying its bracket and nothing else (`empty[K = String, V = Int64]()`)? A bare `empty`
+/// is not: it names no instance, and nothing builds one any more (a fact refuses it, and the
+/// reader writes the bracket) — a chain ending in one is no map's spelling.
+/// What a chain whose `empty` names no type is, in a refusal: no map's spelling.
+fn map_empty_untyped() -> String {
+    "a map whose `empty` names no type (a stored map starts from `empty[K = …, V = …]()`)".to_owned()
+}
+
+fn is_map_empty_at_its_type(kb: &KnowledgeBase, cell: &Value, functor: Symbol) -> bool {
+    if kb.qualified_name_of(functor) != MAP_EMPTY {
+        return false;
+    }
+    let ViewHead::Functor { pos_arity: 0, named_arity: 1, .. } = cell.head(kb) else {
+        return false;
+    };
+    kb.try_resolve_symbol("anthill.reflect.type_arg")
+        .is_some_and(|key| cell.named_keys(kb).first() == Some(&key))
+}
 // A value at a sort with abstract values, as an operation body builds it (proposal 073 §2).
 const INSTANCE: &str = "anthill.realization.runtime.Instance";
 
@@ -1588,7 +1608,7 @@ impl<'k> Decoder<'k> {
         let put = self.kb.resolve_symbol(MAP_PUT);
         // Each key read so far, and the index of its entry.
         let mut keys: HashMap<TermId, usize> = HashMap::with_capacity(entries.len());
-        let mut map = self.kb.alloc(Term::Ref(empty));
+        let mut map = self.map_empty_at(empty, ty, key, value)?;
         for (i, entry) in entries.iter().enumerate() {
             let (k, v) = self.at(PathStep::Index(i), |me| match entry {
                 J::Array(pair) if pair.len() == 2 => {
@@ -1611,6 +1631,35 @@ impl<'k> Decoder<'k> {
             });
         }
         Ok(map)
+    }
+
+    /// WI-20261129-ZY2BQ — the `empty` a map's chain starts from, made at the map's type:
+    /// `empty[K = String, V = Int64]()`, the bracket the stored call carries the instance in,
+    /// as a fact writes it (`node_occurrence::stored_bracket_slot`, the one builder). A chain
+    /// whose `empty` named no type would be a map with no `Hash` to key it, which no operation
+    /// can run.
+    fn map_empty_at(
+        &mut self,
+        empty: Symbol,
+        ty: &DeclaredType,
+        key: &DeclaredType,
+        value: &DeclaredType,
+    ) -> Result<TermId, ValueError> {
+        let closed = |me: &Self, t: &DeclaredType| t.closed_type(me.kb).map_err(|problem| me.err(ty, problem));
+        let (k_ty, v_ty) = (closed(self, key)?, closed(self, value)?);
+        let (k_name, v_name) = (self.kb.intern("K"), self.kb.intern("V"));
+        let entries = [(Some(k_name), k_ty), (Some(v_name), v_ty)];
+        let Some(slot) = crate::kb::node_occurrence::stored_bracket_slot(self.kb, &entries) else {
+            return Err(self.err(
+                ty,
+                ValueProblem::Unrepresentable { what: "a map whose key or value type has no term".to_owned() },
+            ));
+        };
+        Ok(self.kb.alloc(Term::Fn {
+            functor: empty,
+            pos_args: SmallVec::new(),
+            named_args: SmallVec::from_elem(slot, 1),
+        }))
     }
 
     /// The variable `json` spells, with variables on: `"?name"`, or `"?"` for an anonymous one.
@@ -2125,11 +2174,7 @@ impl<'k> Encoder<'k> {
                 let mut cell = v.clone();
                 loop {
                     match cell.head(kb) {
-                        ViewHead::Functor {
-                            functor,
-                            pos_arity: 0,
-                            named_arity: 0,
-                        } if kb.qualified_name_of(functor) == MAP_EMPTY => break,
+                        ViewHead::Functor { functor, .. } if is_map_empty_at_its_type(kb, &cell, functor) => break,
                         ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == MAP_PUT => {
                             let (Some(rest), Some(k), Some(x)) = (
                                 operand(kb, &cell, "m", 0),
@@ -2148,6 +2193,9 @@ impl<'k> Encoder<'k> {
                                     what: "a map with a variable tail".to_owned(),
                                 },
                             ))
+                        }
+                        ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == MAP_EMPTY => {
+                            return Err(self.err(ty, ValueProblem::Unrepresentable { what: map_empty_untyped() }))
                         }
                         _ => return Err(self.wrong(ty, &cell)),
                     }
@@ -2613,11 +2661,7 @@ impl Instancer<'_> {
         let mut cell = v.clone();
         loop {
             match cell.head(kb) {
-                ViewHead::Functor {
-                    functor,
-                    pos_arity: 0,
-                    named_arity: 0,
-                } if kb.qualified_name_of(functor) == MAP_EMPTY => break,
+                ViewHead::Functor { functor, .. } if is_map_empty_at_its_type(kb, &cell, functor) => break,
                 ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == MAP_PUT => {
                     let (Some(rest), Some(k), Some(x)) = (
                         operand(kb, &cell, "m", 0),
@@ -2630,6 +2674,9 @@ impl Instancer<'_> {
                     cell = rest;
                 }
                 ViewHead::Var(_) => return Err(self.err(ty, ValueProblem::Variable)),
+                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == MAP_EMPTY => {
+                    return Err(self.err(ty, ValueProblem::Unrepresentable { what: map_empty_untyped() }))
+                }
                 _ => return Err(self.wrong(ty, &cell)),
             }
         }

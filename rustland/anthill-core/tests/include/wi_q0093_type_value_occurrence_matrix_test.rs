@@ -175,7 +175,7 @@ namespace test.q0093
 
   -- literals: collection, set and named-tuple element values
   operation list_elems() -> List[T = Type] = [Cell, Cell[V = Int64]]
-  operation set_elems() -> Set[T = Type] = {Cell, Cell[V = Int64]}
+  operation set_elems() -> List[T = Type] = Set.elements({Cell, Cell[V = Int64]})
   operation tuple_elems() -> (bare: Type, applied: Type) = (bare: Cell, applied: Cell[V = Int64])
 
   -- expression composition: parenthesized expression and infix operands
@@ -406,14 +406,16 @@ fn list_set_and_tuple_elements_denote() {
     let set = interp
         .call("test.q0093.set_elems", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
         .unwrap_or_else(|e| panic!("set_elems: {e:?}"));
-    match &set {
-        Value::Entity { pos, .. } => {
-            assert_eq!(pos.len(), 2, "two set elements, got {set:?}");
-            assert_bare_cell(interp.kb(), &pos[0], "set element 0");
-            assert_applied_cell(interp.kb(), &pos[1], "set element 1");
-        }
-        other => panic!("expected a set literal value, got {other:?}"),
-    }
+    // A set literal is a `HashSet` (WI-20260926-QCJ0B), read through its elements, in the order
+    // its map holds them: one element of each face.
+    let elems = list_heads(&set);
+    assert_eq!(elems.len(), 2, "two set elements, got {set:?}");
+    let (bare, applied): (Vec<Value>, Vec<Value>) = elems
+        .into_iter()
+        .partition(|e| bare_sort_name(interp.kb(), e).as_deref() == Some("Cell"));
+    assert_eq!((bare.len(), applied.len()), (1, 1), "one element of each face, got {set:?}");
+    assert_bare_cell(interp.kb(), &bare[0], "the bare set element");
+    assert_applied_cell(interp.kb(), &applied[0], "the applied set element");
 
     let tuple = interp
         .call("test.q0093.tuple_elems", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)

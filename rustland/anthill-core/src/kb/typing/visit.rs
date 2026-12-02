@@ -59,6 +59,14 @@ pub(super) fn visit_type(
         // three literal arms below type the node. What this decides is the node the typed
         // tree keeps: eval constructs the constructor and has no case for the literal, and
         // a clause is matched on the literal. `()` is `Unit` on either node.
+        // WI-20260926-QCJ0B — a set literal that is a set's value, in a rule's own term too:
+        // written as an operation body is, so its constructor is desugared to the
+        // construction of the provider its element type selects, evaluated whole.
+        Expr::SetLit(_) if literal_is_a_set_value(kb, expected.as_ref()) => {
+            let env = env.as_operation_body_text();
+            let constructor = literal_as_constructor(kb, &occ);
+            visit_type(kb, constructor, env, expected, fuel, pos, solving, work, results);
+        }
         Expr::ListLit(_) | Expr::SetLit(_) | Expr::TupleLit { .. }
             if env.written_as_an_operation_body() =>
         {
@@ -676,6 +684,14 @@ pub(super) fn visit_type(
             recv_type,
             ..
         } => {
+            // A pair a goal holds as a value (WI-20261129-AAGB8): typed at its place, its
+            // dictionary not read as the construction it is in an elaborated body.
+            if is_instance_pair(kb, *functor, pos_args, named_args) {
+                let r = type_instance_pair(kb, &occ, expected.as_ref(), occ_span)
+                    .map(|ty| TypeResult::pure_value(ty, unwrap_env(env), Rc::clone(&occ)));
+                results.push(r);
+                return;
+            }
             if let Some(lambda) = spec_member_as_lambda(
                 kb,
                 &occ,
@@ -996,6 +1012,19 @@ pub(super) fn visit_type(
                             *hint = quoted_field_hint(kb, functor, *label, arg);
                         }
                     }
+                }
+                // A field that holds a pair a goal was built with is the pair's place
+                // (WI-20261129-AAGB8).
+                if kb.is_entity_constructor(functor) {
+                    instance_pair_field_hints(
+                        kb,
+                        functor,
+                        pos_args,
+                        named_args,
+                        &expected,
+                        &mut pos_hints,
+                        &mut named_hints,
+                    );
                 }
                 // A `cons` / `nil` spine a rule body builds by its name, as the
                 // constructor arm hints the one an operation body builds (§4.6).

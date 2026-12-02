@@ -48,7 +48,7 @@
 //!     (the ticket's f1/f2/f4 and the `some(…)`-wrapped rows of its 2026-08-27 note, closed
 //!     by K4JGC and W1YKH), `wi880_guards_hold`, `a_call_the_bridge_decides_still_answers`
 //!     (the note's `pick(g())`, which the first attempt's gate turned into a suspension),
-//!     and the `Set` row of `a_form_and_an_unimplemented_call_are_no_values`.
+//!     and the `Bag` row of `a_form_and_an_unimplemented_call_are_no_values`.
 //!
 //! TWO ROWS ARE BLIND, recorded so they are not read as witnesses: `term_as_int(
 //! term_field(as_term(some(7)), "value"))` answers `none()` before the 068 evaluation and
@@ -339,8 +339,8 @@ end
 /// ticket's 2026-08-27 note recorded, unverified, that such an argument reaches
 /// `occurrence_to_term`'s assertion; it does not — the printer reads the form.
 ///
-/// `Set.insert` / `Set.empty` have no implementation — the shape the note asked a control
-/// to be built from. Written in a rule the call is UNREDUCED, no host function reads it,
+/// `Bag.add` / `Bag.empty` have no implementation — the shape the note asked a control to be
+/// built from (`Set`'s were, until WI-20260926-QCJ0B gave it `HashSet`). Written in a rule the call is UNREDUCED, no host function reads it,
 /// and no definite answer comes back, either way. (Written in an operation body it is
 /// refused at load, so the fold never meets it.)
 #[test]
@@ -348,12 +348,22 @@ fn a_form_and_an_unimplemented_call_are_no_values() {
     let mut kb = crate::common::load_kb_with(
         r#"
 namespace t4x.form
-  import anthill.prelude.{Int64, String, Bool, Set}
+  import anthill.prelude.{Int64, String, Bool, Eq, PartialEq}
   import anthill.reflect.{Term, term_to_string, as_term}
+  -- A spec nothing provides, as `Set` was until WI-20260926-QCJ0B gave it `HashSet`.
+  sort Bag
+    sort T = ?
+    requires Eq[T]
+    provides PartialEq[T = Self, eq = sameBag]
+    operation empty() -> Self
+    operation add(b: Self, x: T) -> Self
+    operation both(a: Self, b: Self) -> Self
+    operation sameBag(a: Self, b: Self) -> Bool
+  end
 
   operation viaIf() -> String = term_to_string(as_term(if Int64.gt(1, 0) then 1 else 2))
   rule iff(?r) :- ?r <=> viaIf()
-  rule set_rule(?r) :- ?r <=> term_to_string(as_term(Set.insert(Set.empty(), 1)))
+  rule set_rule(?r) :- ?r <=> term_to_string(as_term(Bag.add(Bag[T = Int64].empty(), 1)))
 end
 "#,
     );

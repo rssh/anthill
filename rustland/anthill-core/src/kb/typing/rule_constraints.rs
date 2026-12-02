@@ -279,7 +279,7 @@ enum LatePosition {
 #[derive(Clone)]
 pub(super) struct CallResult {
     op: Symbol,
-    ty: Value,
+    pub(super) ty: Value,
     params: Vec<(Symbol, ArgType)>,
 }
 
@@ -337,12 +337,16 @@ pub(super) enum Misfit {
         /// The relation's declared type parameter the open variable is (§9 items 1–2).
         parameter: Option<Symbol>,
     },
+    /// What the position needs and what it holds, said in words: a call's bracket that
+    /// names no parameter, leaves one open, or at which a requirement has no provider
+    /// (WI-20261129-ZY2BQ).
+    Said { expected: String, actual: String },
 }
 
 impl Misfit {
     /// The two types, each read to the end through `subst`, a sort's parameter in them by its
     /// name.
-    fn types(kb: &mut KnowledgeBase, subst: &Substitution, expected: &Value, actual: &Value) -> Self {
+    pub(super) fn types(kb: &mut KnowledgeBase, subst: &Substitution, expected: &Value, actual: &Value) -> Self {
         Self::types_quoting(kb, subst, expected, actual, None)
     }
 
@@ -495,6 +499,13 @@ impl ClauseDisagreement {
                     cited_at: CitedAt::Goal,
                 }
             }
+            Misfit::Said { expected, actual } => TypeError::Other {
+                span,
+                context: self.context.clone(),
+                expected: expected.clone(),
+                actual: actual.clone(),
+                site: TypeError::here(),
+            },
         }
     }
 }

@@ -872,25 +872,28 @@ fn known_gap_a_qualified_name_of_no_constructor_is_read_as_the_case() {
     );
 }
 
-/// `case anthill.reflect.SetLiteral(a, _, _)` over a `Set` is how a set's elements are
-/// taken apart. The marker is the collection it builds; it is no case of `Set`, so it is
-/// named as any other constructor is — qualified, or imported.
+/// The marker is the collection it builds; it is no case of `Set`, so it is named as any
+/// other constructor is — qualified, or imported. `case anthill.reflect.SetLiteral(a, _, _)`
+/// over a `Set` took a set's elements apart until WI-20260926-QCJ0B: a set is now read through
+/// its operations, and the pattern is refused in either spelling.
 #[test]
 fn a_collection_marker_is_the_collection_it_builds() {
-    answers(
+    // Over a `Set` the marker is refused in either spelling: since WI-20260926-QCJ0B a set is
+    // read through its operations, `Set` being a spec its providers implement. It answered 7.
+    refused(
         "wi80259.marker.qualified",
         "  operation f(s: Set[T = Int64]) -> Int64 =\n    \
            match s case anthill.reflect.SetLiteral(a, _, _) -> a case _ -> 0\n  \
          operation go() -> Int64 = f({7, 20, 30})",
-        7,
+        &["pattern.SetLiteral", "read only through its operations"],
     );
-    answers(
+    refused(
         "wi80259.marker.imported",
         "  import anthill.reflect.{SetLiteral}\n  \
          operation f(s: Set[T = Int64]) -> Int64 =\n    \
            match s case SetLiteral(a, _, _) -> a case _ -> 0\n  \
          operation go() -> Int64 = f({7, 20, 30})",
-        7,
+        &["pattern.SetLiteral", "read only through its operations"],
     );
     // Neither: the name denotes nothing. It ran, the matcher comparing last segments.
     refused(

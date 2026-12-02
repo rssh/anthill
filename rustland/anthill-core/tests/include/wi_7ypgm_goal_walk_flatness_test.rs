@@ -201,7 +201,7 @@ fn call(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
 /// Resolve a term conjunction, keeping only DEFINITE solutions — the WI-519 decision
 /// boundary, so a floundered residual cannot be counted as a proof.
 ///
-/// FILTERED, not `definite_only: true`, and the difference is measured: that flag
+/// FILTERED, not `Residuals::Drop`, and the difference is measured: that flag
 /// PRUNES the search as well as the answers, and the WI-580 case-split reaches its
 /// solution through a branch it drops (`eq(append(?a, [3]), [1,3])` answers 1 filtered
 /// and 0 pruned). `push_choice_test::wi668_term_carried_opcall_eq_case_splits` — this

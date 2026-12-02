@@ -6776,6 +6776,61 @@ pub(crate) fn spec_call_runtime_carrier(
     Some((spec_sort, carrier))
 }
 
+/// Declares [`HostCarrier`] and [`HostCarrier::ALL`] from ONE list, so that no carrier can be a
+/// variant and be missing from the list the load reads.
+macro_rules! host_carriers {
+    ($($variant:ident => $qualified:literal,)*) => {
+        /// WI-20261201-TX62Q — the sorts whose values the HOST makes: each a `Value` variant
+        /// of its own, which [`runtime_carrier_sort`] names by it — save `NamedTuple`, whose
+        /// values (`Value::Tuple`) are compared by the member its provision binds, through
+        /// the tuple's dictionary. Such a value is no provider's, so a comparison of two of
+        /// them reaches the sort's OWN `eq` whatever provides the sort, and the declaration
+        /// check (`load::check_operations_have_a_definition`) refuses that `eq` left
+        /// undefined, where a member of any other sort that may be provided is left to its
+        /// providers.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(crate) enum HostCarrier {
+            $($variant,)*
+        }
+        impl HostCarrier {
+            /// Every host carrier.
+            pub(crate) const ALL: &'static [HostCarrier] = &[$(HostCarrier::$variant,)*];
+            /// The carrier sort's qualified name.
+            pub(crate) const fn qualified_name(self) -> &'static str {
+                match self {
+                    $(HostCarrier::$variant => $qualified,)*
+                }
+            }
+        }
+    };
+}
+
+host_carriers! {
+    LogicalStream => "anthill.prelude.LogicalStream",
+    Map => "anthill.prelude.Map",
+    Cell => "anthill.prelude.Cell",
+    Kb => "anthill.reflect.KB",
+    FactRef => "anthill.reflect.FactRef",
+    Function => "anthill.prelude.Function",
+    Int64 => "anthill.prelude.Int64",
+    BigInt => "anthill.prelude.BigInt",
+    Float => "anthill.prelude.Float",
+    Str => "anthill.prelude.String",
+    Bool => "anthill.prelude.Bool",
+    Relation => "anthill.prelude.Relation",
+    NamedTuple => "anthill.prelude.NamedTuple",
+}
+
+/// Is `sort` one of [`HostCarrier::ALL`]? Each is resolved by qualified name exactly as
+/// [`runtime_carrier_sort`] resolves a value's carrier; a KB without the library has none.
+pub(crate) fn is_host_valued_carrier(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let sort = kb.canonical_sort_sym(sort);
+    HostCarrier::ALL.iter().any(|c| {
+        kb.try_resolve_symbol(c.qualified_name())
+            .is_some_and(|s| kb.canonical_sort_sym(s) == sort)
+    })
+}
+
 /// The prelude carrier sort a runtime VALUE names, for dynamic spec-op
 /// dispatch — the runtime twin of the typer's `carrier_sort_of_value` (which
 /// keys on a TYPE). `Entity` / `Term` values derive the carrier from their
@@ -6805,20 +6860,20 @@ pub(crate) fn runtime_carrier_sort(kb: &KnowledgeBase, value: &Value) -> Option<
     // rule this function's `Node` arm was widened to obey, applied to the other half.
     let value = value.carried();
     // Handle / scalar values: a FIXED prelude carrier sort per variant.
-    let qualified: Option<&str> = match value {
-        Value::Stream(_) => Some("anthill.prelude.LogicalStream"),
-        Value::Map(_) => Some("anthill.prelude.Map"),
-        Value::Cell(_) => Some("anthill.prelude.Cell"),
+    let host: Option<HostCarrier> = match value {
+        Value::Stream(_) => Some(HostCarrier::LogicalStream),
+        Value::Map(_) => Some(HostCarrier::Map),
+        Value::Cell(_) => Some(HostCarrier::Cell),
         // WI-SPGBP — a `KB.loaded` layer value IS an `anthill.reflect.KB`, which is what
         // lets `execute(loaded(sources), q)` typecheck against the declared signature.
-        Value::Kb(_) => Some("anthill.reflect.KB"),
-        Value::FactRef(_) => Some("anthill.reflect.FactRef"),
-        Value::Closure(_) | Value::OpRef { .. } => Some("anthill.prelude.Function"),
-        Value::Int(_) => Some("anthill.prelude.Int64"),
-        Value::BigInt(_) => Some("anthill.prelude.BigInt"),
-        Value::Float(_) => Some("anthill.prelude.Float"),
-        Value::Str(_) => Some("anthill.prelude.String"),
-        Value::Bool(_) => Some("anthill.prelude.Bool"),
+        Value::Kb(_) => Some(HostCarrier::Kb),
+        Value::FactRef(_) => Some(HostCarrier::FactRef),
+        Value::Closure(_) | Value::OpRef { .. } => Some(HostCarrier::Function),
+        Value::Int(_) => Some(HostCarrier::Int64),
+        Value::BigInt(_) => Some(HostCarrier::BigInt),
+        Value::Float(_) => Some(HostCarrier::Float),
+        Value::Str(_) => Some(HostCarrier::Str),
+        Value::Bool(_) => Some(HostCarrier::Bool),
         // Structured values: the carrier is the constructor's parent sort (below).
         // `SymbolRef` rides with them, not with the fixed-carrier handles: it is
         // the twin of a `Value::Term{Term::Ref(c)}`, which reaches the
@@ -6860,13 +6915,13 @@ pub(crate) fn runtime_carrier_sort(kb: &KnowledgeBase, value: &Value) -> Option<
         // inherited Stream API. Without this it would fall to `None` and dispatch
         // as `UnknownOperation` (the WI-435 widening class this exhaustive match
         // closes).
-        Value::Relation { .. } => Some("anthill.prelude.Relation"),
+        Value::Relation { .. } => Some(HostCarrier::Relation),
         // Values that never name a spec receiver — no carrier sort. Listed
         // explicitly (no `_` arm) so a new `Value` variant forces a decision.
         Value::Unit | Value::Tuple { .. } | Value::Substitution(_) | Value::Var(_) => return None,
     };
-    if let Some(qn) = qualified {
-        return kb.try_resolve_symbol(qn);
+    if let Some(host) = host {
+        return kb.try_resolve_symbol(host.qualified_name());
     }
     // WI-20260827-3ZNBC — A HANDLE THAT DENOTES A SCALAR NAMES THE SAME CARRIER ITS
     // NATIVE TWIN DOES. The five scalar rows above key on the `Value` VARIANT, so a
@@ -6890,13 +6945,14 @@ pub(crate) fn runtime_carrier_sort(kb: &KnowledgeBase, value: &Value) -> Option<
     // `Const`, so the gate loses nothing.
     if matches!(value, Value::Term { .. } | Value::Node(_)) {
         if let ViewHead::Const(lit) = value.head(kb) {
-            return kb.try_resolve_symbol(match lit {
-                Literal::Int(_) => "anthill.prelude.Int64",
-                Literal::BigInt(_) => "anthill.prelude.BigInt",
-                Literal::Float(_) => "anthill.prelude.Float",
-                Literal::String(_) => "anthill.prelude.String",
-                Literal::Bool(_) => "anthill.prelude.Bool",
-            });
+            let host = match lit {
+                Literal::Int(_) => HostCarrier::Int64,
+                Literal::BigInt(_) => HostCarrier::BigInt,
+                Literal::Float(_) => HostCarrier::Float,
+                Literal::String(_) => HostCarrier::Str,
+                Literal::Bool(_) => HostCarrier::Bool,
+            };
+            return kb.try_resolve_symbol(host.qualified_name());
         }
     }
     // Entity / Term: the carrier is the sort the constructor BELONGS TO — the

@@ -2275,6 +2275,181 @@ pub(super) fn finish_clause_typing(
     )
 }
 
+/// WI-20261129-ZY2BQ — the instances a STORED call's bracket binds its callee's type
+/// parameters to, as [`constrain_application`] takes a call's (`call_bracket_instances` reads
+/// an occurrence's): `None` where `term` carries no bracket. An entry naming no parameter of
+/// the callee, one positional entry too many, and a callee whose requirements do not resolve
+/// at the bracket are each a finding of the clause, and the bracket is read without them.
+fn stored_call_bracket_instances(
+    kb: &mut KnowledgeBase,
+    term: TermId,
+    functor: Symbol,
+    st: &mut ClauseConstraints,
+) -> Option<Vec<(VarId, TermId)>> {
+    let entries = crate::kb::node_occurrence::stored_call_bracket(kb, term)?;
+    let span = kb.term_span(term).or(st.at);
+    let context = TypeErrorContext::OperationTypeParams { op_name: functor };
+    let Some(op) = lookup_operation_info_full(kb, functor) else {
+        st.found.push(ClauseDisagreement {
+            span,
+            context,
+            misfit: Misfit::Said {
+                expected: "an operation, whose bracket binds its type parameters".to_string(),
+                actual: format!("`{}`, which declares none", kb.qualified_name_of(functor)),
+            },
+        });
+        return Some(Vec::new());
+    };
+    let declared = call_bracket_scopes(kb, &op, functor);
+    let named_params: Vec<Var> = entries
+        .iter()
+        .filter_map(|(name, _)| *name)
+        .filter_map(|name| declared.iter().find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(name)).map(|(_, v)| *v))
+        .collect();
+    let mut positional = declared.iter().map(|(_, v)| *v).filter(|v| !named_params.contains(v));
+    let mut instances: Vec<(VarId, TermId)> = Vec::new();
+    let mut misread = false;
+    for (name, value) in &entries {
+        let param = match name {
+            Some(name) => declared
+                .iter()
+                .find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(*name))
+                .map(|(_, v)| *v),
+            None => positional.next(),
+        };
+        let (Some(Var::Global(vid)), Value::Term { id, .. }) = (param, value) else {
+            let bound = match name {
+                Some(name) => format!("`{}`, which names no type parameter of it", kb.local_name_of(*name)),
+                None => "more types than it has type parameters".to_string(),
+            };
+            let params = bracket_param_names(kb, functor).join(", ");
+            st.found.push(ClauseDisagreement {
+                span,
+                context: context.clone(),
+                misfit: Misfit::Said {
+                    expected: format!(
+                        "a bracket binding `{}`'s type parameters ({params})",
+                        kb.qualified_name_of(functor),
+                    ),
+                    actual: format!("one binding {bound}"),
+                },
+            });
+            misread = true;
+            continue;
+        };
+        instances.push((vid, *id));
+    }
+    // What the bracket names must be what the callee's requirements resolve at: `Hash[T =
+    // K]` at `Map.empty[K = Float, …]` has no provider, and the map would be made with none.
+    // Read with the call's arguments where they are literals, as the run reads it with its
+    // evaluated ones (`reduce_op_value`), so a parameter an argument fixes is fixed here too;
+    // a bracket already refused above is not read again.
+    if misread {
+        return Some(instances);
+    }
+    let args = stored_call_literal_args(kb, term, functor);
+    let refused = match resolve_bridge_requirements_bracketed(kb, functor, &args, &entries) {
+        BridgeRequirements::Unresolvable { detail } => Some(detail),
+        BridgeRequirements::Ambiguous { requirement, candidates } => {
+            Some(format!("`{requirement}` is answered by {}, and the bracket names none", candidates.join(", ")))
+        }
+        BridgeRequirements::NoneNeeded | BridgeRequirements::Resolved(..) => None,
+    };
+    if let Some(detail) = refused {
+        st.found.push(ClauseDisagreement {
+            span,
+            context,
+            misfit: Misfit::Said {
+                expected: format!("a bracket at which `{}`'s requirements resolve", kb.qualified_name_of(functor)),
+                actual: detail,
+            },
+        });
+    }
+    Some(instances)
+}
+
+/// The arguments of the stored call `term`, in `functor`'s parameter order, as the bridge
+/// reads a call's ([`resolve_bridge_requirements_bracketed`]): a literal as itself, anything
+/// else — a call, a construction, a variable — as a fresh variable, which fixes no type. Empty
+/// where the arguments do not fill the parameters, which the call's own check reports.
+fn stored_call_literal_args(kb: &mut KnowledgeBase, term: TermId, functor: Symbol) -> Vec<Value> {
+    let Term::Fn { pos_args, named_args, .. } = kb.get_term(term).clone() else {
+        return Vec::new();
+    };
+    let bracket_key = kb.try_resolve_symbol("anthill.reflect.type_arg");
+    let params: Vec<Symbol> = kb.symbols.arg_places(functor).to_vec();
+    let mut slots: Vec<Option<TermId>> = vec![None; params.len()];
+    for (label, arg) in named_args.iter().filter(|(k, _)| Some(*k) != bracket_key) {
+        match params.iter().position(|p| kb.local_name_of(*p) == kb.local_name_of(*label)) {
+            Some(i) if slots[i].is_none() => slots[i] = Some(*arg),
+            _ => return Vec::new(),
+        }
+    }
+    let mut positional = pos_args.iter();
+    for slot in slots.iter_mut().filter(|s| s.is_none()) {
+        *slot = positional.next().copied();
+    }
+    if positional.next().is_some() || slots.iter().any(Option::is_none) {
+        return Vec::new();
+    }
+    slots
+        .into_iter()
+        .flatten()
+        .map(|arg| match kb.get_term(arg) {
+            Term::Const(_) => Value::term(arg),
+            _ => {
+                let name = kb.intern("_");
+                Value::Var(Var::Global(kb.fresh_var(name)))
+            }
+        })
+        .collect()
+}
+
+/// WI-20261129-ZY2BQ — a stored call's bracket says the type it is made at, all of it: the
+/// call's result at the bracket names no parameter the bracket left open (`Map.empty[K =
+/// String]()` says no `V`), and it fits the position the call fills (a field of `Map[K =
+/// String, V = Int64]` holds no `Map.empty[K = Int64, V = Int64]()`).
+fn stored_bracket_call_fits(
+    kb: &mut KnowledgeBase,
+    term: TermId,
+    functor: Symbol,
+    position: Option<&Value>,
+    result: Option<&CallResult>,
+    st: &mut ClauseConstraints,
+) {
+    let Some(result) = result else { return };
+    let span = kb.term_span(term).or(st.at);
+    let walked = walk_type_deep_value(kb, &st.subst, &result.ty);
+    if !kb.value_is_ground(&walked, &Substitution::new()) {
+        let names = bracket_param_names(kb, functor);
+        st.found.push(ClauseDisagreement {
+            span,
+            context: TypeErrorContext::OperationTypeParams { op_name: functor },
+            misfit: Misfit::Said {
+                expected: format!(
+                    "a bracket that says every type `{}` is made at ({})",
+                    kb.qualified_name_of(functor),
+                    names.join(", ")
+                ),
+                actual: format!("one that leaves its result `{}` open", type_display_name_value(kb, &walked)),
+            },
+        });
+        return;
+    }
+    let Some(position) = position else { return };
+    let mut trial = st.subst.clone();
+    if unify_types(kb, &mut trial, position, &result.ty) {
+        st.subst = trial;
+    } else {
+        let misfit = Misfit::types(kb, &st.subst, position, &result.ty);
+        st.found.push(ClauseDisagreement {
+            span,
+            context: TypeErrorContext::OperationReturn { op_name: functor, surface: None },
+            misfit,
+        });
+    }
+}
+
 /// Collect type constraints from a term: for each variable in an operation/entity
 /// argument position, record the expected type. `position` is the declared type of the
 /// position `term` fills, as [`collect_occurrence_type_constraints`] takes it.
@@ -2293,12 +2468,22 @@ pub(super) fn collect_term_type_constraints(
         } => {
             let functor = *functor;
             let pos_args = pos_args.clone();
-            let named_args = named_args.clone();
+            let mut named_args = named_args.clone();
+
+            // WI-20261129-ZY2BQ — a call a fact stores with its bracket
+            // (`Map.empty[K = String, V = Int64]()`) is made at what the bracket says.
+            let bracket = stored_call_bracket_instances(kb, term, functor, st);
+            if bracket.is_some() {
+                if let Some(key) = kb.try_resolve_symbol("anthill.reflect.type_arg") {
+                    named_args.retain(|(k, _)| *k != key);
+                }
+            }
+            let instances = bracket.as_deref().unwrap_or(&[]);
 
             // Expected types from operation params or entity fields — the dispatch the
             // body walker applies to an occurrence, on the head's `TermId` arguments.
-            let (nested, _) =
-                constrain_application(kb, functor, &pos_args, &named_args, &[], position, st);
+            let (nested, result) =
+                constrain_application(kb, functor, &pos_args, &named_args, instances, position, st);
 
             // Recurse into subterms, positional then named — the order
             // [`NestedPositions`] counts in.
@@ -2306,6 +2491,10 @@ pub(super) fn collect_term_type_constraints(
             for (index, &arg) in args.enumerate() {
                 let position = nested_position(&nested, index);
                 collect_term_type_constraints(kb, arg, position, st);
+            }
+            // After the arguments: a parameter a nested call's result fixes is fixed by now.
+            if bracket.is_some() {
+                stored_bracket_call_fits(kb, term, functor, position, result.as_ref(), st);
             }
         }
         Term::Ref(name) | Term::Ident(name) => {

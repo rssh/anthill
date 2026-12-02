@@ -244,15 +244,24 @@ fn a_nested_host_call_reduces() {
     let mut kb = crate::common::load_kb_with(
         r#"
 namespace wi880.refl2
-  import anthill.prelude.{Int64, Option, Set, Bool, String}
+  import anthill.prelude.{Int64, Option, Bool, String, Eq, PartialEq}
   import anthill.prelude.Option.{some, none}
-  import anthill.prelude.Set.{insert, empty}
+  -- A spec nothing provides, as `Set` was until WI-20260926-QCJ0B gave it `HashSet`.
+  sort Bag
+    sort T = ?
+    requires Eq[T]
+    provides PartialEq[T = Self, eq = sameBag]
+    operation empty() -> Self
+    operation add(b: Self, x: T) -> Self
+    operation both(a: Self, b: Self) -> Self
+    operation sameBag(a: Self, b: Self) -> Bool
+  end
   import anthill.reflect.{as_term, term_as_int}
   rule nested(1)   :- term_as_int(as_term(7)) = some(7)
   -- THE ROW THAT SEES THE WRONG VALUE. `nested` alone is blind to it.
   rule wrongval(1) :- term_as_int(as_term(7)) = none()
   -- GUARD: symbolic algebra must stay DATA (the wi616 five).
-  rule algebra(1)  :- Set.insert(Set.empty(), 1) = Set.insert(Set.empty(), 1)
+  rule algebra(1)  :- Bag.add(Bag[T = Int64].empty(), 1) = Bag.add(Bag[T = Int64].empty(), 1)
 end
 "#,
     );
@@ -277,7 +286,7 @@ end
     assert_eq!(
         (answers(&mut kb, "wi880.refl2.algebra(1)"), total(&mut kb, "wi880.refl2.algebra(1)")),
         (0, 1),
-        "THE GUARD: `Set.insert`/`Set.empty` have no implementation, so the comparison is \
+        "THE GUARD: `Bag.add`/`Bag.empty` have no implementation, so the comparison is \
          UNDECIDED (068 §2.3, WI-20260926-K4JGC) — neither decided as data nor refuted"
     );
 }

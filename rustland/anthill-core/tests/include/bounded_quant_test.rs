@@ -207,13 +207,13 @@ fn forall_over_nil_is_vacuously_true() {
     );
 }
 
-// definite_only: a floundered/delayed solution is NOT counted, so a `true`
+// `Residuals::Drop`: a floundered/delayed solution is NOT counted, so a `true`
 // result means the quantifier was actually DECIDED (the collection enumerated),
-// not just residualized (`resolve_one`, with `definite_only:false`, would count
+// not just residualized (`resolve_one`, with `Residuals::Yield`, would count
 // a residual and mask a delay).
 fn resolve_one_definite(kb: &mut KnowledgeBase, goal: TermId) -> bool {
     let cfg = ResolveConfig {
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
     !kb.resolve(&[goal], &cfg).is_empty()
@@ -340,10 +340,10 @@ fn unground_collection_is_not_a_definite_solution() {
     let mut kb = load_with(FIXTURE);
     let d = item(&mut kb, "a");
     let goal = make_call(&mut kb, "test.wi027.unground", &[d]);
-    // definite_only: a floundered residual (the un-ground forall) must NOT count
+    // `Residuals::Drop`: a floundered residual (the un-ground forall) must NOT count
     // as a definite solution — it is surfaced as undecided, never silently true.
     let cfg = ResolveConfig {
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
     let sols = kb.resolve(&[goal], &cfg);

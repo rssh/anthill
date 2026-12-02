@@ -2202,8 +2202,8 @@ pub enum LoadError {
     },
     /// WI-20260909-M8QWJ — a body-less operation that nothing can ever run: no body, no
     /// `@[host_implemented]` claim, no resolver builtin, no `@[simp]` defining equation,
-    /// no clause — and an owner no provider can supply it through (a namespace, or a sort
-    /// with constructors). Without this it loaded clean and every use of it failed when it
+    /// no clause — and an owner no provider can supply it through (a namespace, a sort
+    /// with constructors, or — for its `eq` — a sort whose values the host makes). Without this it loaded clean and every use of it failed when it
     /// ran: `OperationBodyMissing` from a body, a silently DECIDED comparison or a silent
     /// delay from a rule body.
     OperationWithoutDefinition {
@@ -2930,8 +2930,9 @@ pub enum LoadError {
         detail: String,
     },
     /// WI-628: a registered integrity constraint whose proof search did not decide it —
-    /// it TRUNCATED at the resolver depth limit, or a goal of it faulted — so it is
-    /// neither cleanly `Violated` nor safely `Holds`; `detail` says which.
+    /// it TRUNCATED at the resolver depth limit, a goal of it faulted, or a branch of it
+    /// ended with goals no answer settled (WI-20261202-KDHQQ) — so it is neither cleanly
+    /// `Violated` nor safely `Holds`; `detail` says which.
     /// Load-BLOCKING: admitting the KB while a constraint's verdict was decided
     /// from an incomplete search is the unsoundness WI-628 closes. Distinct from
     /// `ConstraintLoweringFailed` (a malformed constraint FORM — here the form is
@@ -2962,6 +2963,20 @@ pub enum LoadError {
     UnsupportedConstraintForm {
         label: String,
         detail: String,
+        span: Span,
+    },
+    /// WI-20261202-Q6WV3: a quantified constraint whose condition is written and has no
+    /// occurrence of its binder. The condition selects the binder's bindings (kernel-language
+    /// §6.2), so this one selects none. The guard knows the variable only as the goals write
+    /// it — the `LogicalQuery` slot carries its NAME — so `forall ?x: item(n: ?n) -:
+    /// owner(n: ?x)` read `?x` as the body's own ("for some x") and loaded over one owner.
+    /// Refused for all five quantifiers (decided with the user 2026-12-02). `binder` is the
+    /// name without its `?` (empty for an anonymous `?`); `condition` is the condition's text.
+    QuantifierBinderNotSelected {
+        label: String,
+        quantifier: &'static str,
+        binder: String,
+        condition: String,
         span: Span,
     },
     /// WI-366: a value-in-type binding (a denoted value like `Vector[Int64, 3]`, or
@@ -3019,6 +3034,16 @@ pub enum LoadError {
     /// all (`s: g[3]`, `g` an operation), which loaded with the argument dropped.
     InvalidTypeArgument {
         detail: String,
+        span: Option<Span>,
+    },
+    /// WI-20261129-ZY2BQ: a call in a FACT with no argument and no bracket, of an operation
+    /// that runs on its own and requires an instance (`Map.empty()`). On a stored term it is
+    /// the NAME it is written with, which nothing runs, and it says no instance; `written` is
+    /// the spelling that does (`anthill.prelude.Map.empty[K = …, V = …]()`).
+    FactCallNamesNoInstance {
+        op: String,
+        name: String,
+        written: String,
         span: Option<Span>,
     },
     /// WI-839: a CALL-SITE type-argument bracket (`f[T = X](…)`, proposal 042's
@@ -3232,6 +3257,55 @@ pub enum CallTypeArgsPosition {
     NoChannel,
 }
 
+/// WI-20261129-ZY2BQ — `bracket` as a stored call carries it: each entry under the name of
+/// the parameter it binds, in `op`'s declaration order (`typing::bracket_param_names`), a
+/// positional one taking the next parameter no entry named. What binds no parameter follows,
+/// as written.
+pub(crate) fn canonical_bracket(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    bracket: Vec<(Option<Symbol>, Value)>,
+) -> Vec<(Option<Symbol>, Value)> {
+    let declared = super::typing::bracket_param_names(kb, op);
+    let named_written: Vec<String> =
+        bracket.iter().filter_map(|(n, _)| n.map(|n| kb.local_name_of(n).to_string())).collect();
+    let mut slots: Vec<Option<Value>> = vec![None; declared.len()];
+    let mut rest: Vec<(Option<Symbol>, Value)> = Vec::new();
+    let mut positional: Vec<Value> = Vec::new();
+    for (name, value) in bracket {
+        match name {
+            Some(n) => match declared.iter().position(|d| d.as_str() == kb.local_name_of(n)) {
+                Some(i) if slots[i].is_none() => slots[i] = Some(value),
+                _ => rest.push((Some(n), value)),
+            },
+            None => positional.push(value),
+        }
+    }
+    let mut free = (0..declared.len()).filter(|i| !named_written.contains(&declared[*i])).collect::<Vec<_>>().into_iter();
+    for value in positional {
+        match free.next() {
+            Some(i) => slots[i] = Some(value),
+            None => rest.push((None, value)),
+        }
+    }
+    let mut out: Vec<(Option<Symbol>, Value)> = Vec::with_capacity(declared.len() + rest.len());
+    for (i, slot) in slots.into_iter().enumerate() {
+        if let Some(value) = slot {
+            out.push((Some(kb.intern(&declared[i])), value));
+        }
+    }
+    out.extend(rest);
+    out
+}
+
+/// The one wording of [`LoadError::FactCallNamesNoInstance`], shared by its two renderings.
+fn fact_call_names_no_instance_detail(op: &str, name: &str, written: &str) -> String {
+    format!(
+        "`{op}()` in a fact is stored as the name `{name}`, which nothing runs, and it says no \
+         instance of what `{op}` requires; write the types it is made at: `{written}`"
+    )
+}
+
 /// The one wording of [`LoadError::QueryGoalRefused`], shared by its two renderings.
 fn query_goal_refused_detail(goal: &str, expected: &str, actual: &str) -> String {
     format!("the query's goal of `{goal}` needs {expected}, and {actual}")
@@ -3268,9 +3342,10 @@ fn call_type_args_unsupported_detail(callee: &str, position: CallTypeArgsPositio
             "call-site type arguments `{callee}[…](…)` are not supported here — the \
              binding is parsed and would then be silently dropped. The bracket is read \
              on a call in an OPERATION BODY, on a rule-body goal of a relation that \
-             declares type parameters, and, as a bare introducer, on a rule head; any \
-             other rule-body call, a `fact` head, a `constraint` and a `requires` / \
-             `ensures` contract expression have no channel for it. Where a rule body \
+             declares type parameters, on an operation's call in a `fact` (the instance \
+             the stored call is made at), and, as a bare introducer, on a rule head; any \
+             other rule-body call, the rest of a `fact` head, a `constraint` and a \
+             `requires` / `ensures` contract expression have no channel for it. Where a rule body \
              needs a chosen provider, declare it on the relation the goal calls (`rule \
              r[A](…) :- Spec[T = A], …`) and write the bracket on that goal, or call an \
              operation whose body carries the bracket"
@@ -3557,6 +3632,7 @@ impl LoadError {
             | LoadError::ProofInClause { span }
             | LoadError::AggregationConstraintUnsupported { span, .. }
             | LoadError::UnsupportedConstraintForm { span, .. }
+            | LoadError::QuantifierBinderNotSelected { span, .. }
             | LoadError::WrittenFindDictionary { span, .. }
             | LoadError::UnresolvedTypeName { span, .. }
             | LoadError::CyclicArrowProjection { span, .. }
@@ -3637,7 +3713,8 @@ impl LoadError {
             | LoadError::HostMappingOnBodiedOperation { span, .. }
             | LoadError::HostMappingDuplicate { span, .. }
             | LoadError::SimpDefinedProviderOperation { span, .. }
-            | LoadError::InvalidTypeArgument { span, .. } => *span,
+            | LoadError::InvalidTypeArgument { span, .. }
+            | LoadError::FactCallNamesNoInstance { span, .. } => *span,
             LoadError::Located { inner, .. } => inner.user_span(),
             _ => None,
         }
@@ -4784,6 +4861,17 @@ impl LoadError {
                     loc.format_start(*span),
                 )
             }
+            LoadError::QuantifierBinderNotSelected {
+                label,
+                quantifier,
+                binder,
+                condition,
+                span,
+            } => format!(
+                "{}: {}",
+                loc.format_start(*span),
+                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
+            ),
             LoadError::WrittenFindDictionary { name, span } => {
                 format!(
                     "{}: `{name}` is the kernel's dictionary read, which a program does not \
@@ -4834,6 +4922,13 @@ impl LoadError {
                 }
                 None => format!("invalid type argument: {}", detail),
             },
+            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
+                let detail = fact_call_names_no_instance_detail(op, name, written);
+                match span {
+                    Some(sp) => format!("{}: {detail}", loc.format_start(*sp)),
+                    None => detail,
+                }
+            }
             LoadError::QueryDotOnVariable {
                 receiver,
                 member,
@@ -5414,7 +5509,9 @@ fn collect_constraint_body_goal_tids(body: &ConstraintBody, out: &mut Vec<ParseT
         ConstraintBody::Quantified {
             condition, body, ..
         } => {
-            out.extend(condition.iter().copied());
+            if let Some(condition) = condition {
+                out.extend(condition.goals.iter().copied());
+            }
             collect_constraint_body_goal_tids(body, out);
         }
         ConstraintBody::Patterns(p) => out.extend(p.iter().copied()),
@@ -5427,10 +5524,32 @@ fn collect_constraint_body_goal_tids(body: &ConstraintBody, out: &mut Vec<ParseT
     }
 }
 
+/// The text of [`LoadError::QuantifierBinderNotSelected`], in both of its renderings.
+fn quantifier_binder_not_selected_message(
+    label: &str,
+    quantifier: &str,
+    binder: &str,
+    condition: &str,
+) -> String {
+    if binder.is_empty() {
+        return format!(
+            "constraint '{label}': the binder of `{quantifier} ?` is anonymous, so \
+             `{condition}` selects no binding for it — a quantifier's condition selects its \
+             binder's values (§6.2): name the binder and write it in the condition"
+        );
+    }
+    format!(
+        "constraint '{label}': the condition of `{quantifier} ?{binder}` has no occurrence of \
+         `?{binder}` that the guard reads, so `{condition}` selects no binding for it — a \
+         quantifier's condition selects its binder's values (§6.2): write `?{binder}` in it"
+    )
+}
+
 /// WI-023: a quantifier body the guard evaluator cannot enforce CORRECTLY, with a
 /// human detail; `None` if the form is supported. Two cases: (1) a `forall` whose
-/// `-:` body is not a single pattern — its negation needs `¬(Q1 ∧ Q2)`, which the
-/// per-goal negation can't express (it would compute `¬Q1 ∧ ¬Q2`); (2) ANY
+/// `-:` body is not a single pattern — refused when the guard negated the body per goal
+/// (`¬Q1 ∧ ¬Q2` for `¬(Q1 ∧ Q2)`); since WI-20261202-KDHQQ it asks the body whole, and
+/// lifting this is an open decision; (2) ANY
 /// quantifier with a NESTED quantified/aggregation body — `lower_logical_query`
 /// only lowers a pattern conjunction, so a nested quantifier would be treated as a
 /// single opaque goal. Pattern-conjunction bodies of `no`/`some`/`one`/`lone` are
@@ -5446,9 +5565,8 @@ fn unsupported_quantifier_form(body: &ConstraintBody) -> Option<String> {
         ConstraintBody::Patterns(v) => {
             if *quantifier == Quantifier::Forall && v.len() != 1 {
                 Some(
-                    "`forall` with a multi-atom `-:` body is not yet supported \
-                      (its negation needs ¬(Q1 ∧ Q2)); use a single body atom or \
-                      split into separate constraints"
+                    "`forall` with a multi-atom `-:` body is not yet supported; \
+                      use a single body atom or split into separate constraints"
                         .to_string(),
                 )
             } else {
@@ -6735,6 +6853,19 @@ impl std::fmt::Display for LoadError {
                     span.start, span.end
                 )
             }
+            LoadError::QuantifierBinderNotSelected {
+                label,
+                quantifier,
+                binder,
+                condition,
+                span,
+            } => write!(
+                f,
+                "{} at {}..{}",
+                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
+                span.start,
+                span.end
+            ),
             LoadError::WrittenFindDictionary { name, span } => {
                 write!(
                     f,
@@ -6792,6 +6923,13 @@ impl std::fmt::Display for LoadError {
                 }
                 None => write!(f, "invalid type argument: {}", detail),
             },
+            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
+                let detail = fact_call_names_no_instance_detail(op, name, written);
+                match span {
+                    Some(sp) => write!(f, "{detail} at {}..{}", sp.start, sp.end),
+                    None => write!(f, "{detail}"),
+                }
+            }
             LoadError::QueryDotOnVariable {
                 receiver,
                 member,
@@ -17899,7 +18037,8 @@ fn host_implemented_unsupplied_message(op: &str, owner: &str, name: &str) -> Str
 /// WI-20260909-M8QWJ — why no provider can supply an operation
 /// [`LoadError::OperationWithoutDefinition`] refuses. A member of a sort that may be provided
 /// is not one of these: its carrier's provider supplies it, and that is judged at the
-/// provision (`check_provider_operations`) and at the call.
+/// provision (`check_provider_operations`) and at the call — save the `eq` of a sort whose
+/// values the host makes ([`Self::HostValued`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UnprovidableOwner {
     /// Declared at namespace level, qualified name of the namespace. A provider supplies
@@ -17911,6 +18050,35 @@ pub enum UnprovidableOwner {
     /// A member of a sort with constructors, qualified name of the sort. Nothing
     /// provides a data sort (§5.1), so its operations are its own.
     DataSort(String),
+    /// WI-20261201-TX62Q — the `eq` a carrier's equality dispatches to, owned by a sort
+    /// whose values the host makes ([`crate::eval::eval::HostCarrier`]), qualified name of
+    /// the sort. Always refused as a carrier's `eq` (`carrier_eq`). A provider's `eq` compares the provider's values; the
+    /// host's values of the sort carry no provider, so their comparison reaches this one.
+    HostValued(String),
+}
+
+/// WI-20261201-TX62Q — [`operation_without_definition_message`] for the `eq` of a sort whose
+/// values the host makes ([`UnprovidableOwner::HostValued`]). No pattern names such a value,
+/// so its repair is a body or a host function, never cases.
+fn host_valued_eq_message(op: &str, sort: &str, inert_equations: usize) -> String {
+    let equations = match inert_equations {
+        0 => String::new(),
+        n => format!(
+            " {n} equation{s} with `{op}` as {subject} {verb} no definition of it, tagged \
+             `@[simp]` or not: a comparison calls this `eq`, it does not rewrite it.",
+            s = if n == 1 { "" } else { "s" },
+            subject = if n == 1 { "its subject" } else { "their subject" },
+            verb = if n == 1 { "is" } else { "are" },
+        ),
+    };
+    format!(
+        "operation `{op}` has no definition: no body, no `@[host_implemented]` claim, no \
+         builtin and no clause defines it, and it is the `eq` of `{sort}`, whose values the \
+         host makes. Those values are no provider's, so a comparison of two of them reaches \
+         this `eq` whatever provides `{sort}`, and nothing can supply it (kernel-language.md \
+         §5.4). A comparison that reaches it fails when it runs.{equations} Give it a body, or \
+         declare it `@[host_implemented]` and map it to a host function in an `operation_map`."
+    )
 }
 
 /// WI-20260909-M8QWJ — the ONE wording of [`LoadError::OperationWithoutDefinition`].
@@ -17932,6 +18100,10 @@ fn operation_without_definition_message(
             "it is a member of `{sort}`, a sort with constructors, which nothing provides \
              (kernel-language.md §5.1)"
         ),
+        // Its own wording: it runs by no clause, and none can be written for it.
+        UnprovidableOwner::HostValued(sort) => {
+            return host_valued_eq_message(op, sort, inert_equations);
+        }
     };
     if carrier_eq {
         // WI-885 — a `@[simp]` tag is no repair here, so the hint must not offer one.
@@ -22855,7 +23027,10 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
 /// a goal in a rule body (where the unreduced call was compared as DATA and decided, or
 /// delayed in silence), a function value, and a declaration nothing uses yet. A member of
 /// a sort that may be provided is judged where its carrier is known — at the provision
-/// (`check_provider_operations`) and at a call that names no carrier.
+/// (`check_provider_operations`) and at a call that names no carrier. Save one: the `eq` a
+/// sort whose values the HOST makes dispatches its equality to. Those values are no
+/// provider's, so no provider can supply it, and it is judged here
+/// ([`UnprovidableOwner::HostValued`], WI-20261201-TX62Q).
 ///
 /// PER PHASE, like [`check_host_implemented_claims`]: it judges the operations THIS phase
 /// declared ([`KnowledgeBase::op_decl_sites_iter`]), so an earlier batch is not re-reported,
@@ -22883,8 +23058,16 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
             continue;
         }
         let owner = match super::typing::impl_parent_sort_of_op(kb, op) {
-            // A member of a sort that may be provided: its carrier's provider supplies it.
-            Some(_) if super::typing::spec_op_parent_sort(kb, op).is_some() => continue,
+            // A member of a sort that may be provided: its carrier's provider supplies it —
+            // except the `eq` a HOST-VALUED carrier's equality dispatches to. The host makes
+            // that sort's values, no provider's `eq` ever compares them, and so nothing can
+            // supply it (WI-20261201-TX62Q: `Map`'s before WI-20261129-ZY2BQ).
+            Some(sort) if super::typing::spec_op_parent_sort(kb, op).is_some() => {
+                if host_valued_carrier_of_eq(kb, op).is_none() {
+                    continue;
+                }
+                UnprovidableOwner::HostValued(kb.qualified_name_of(sort).to_string())
+            }
             Some(sort) => UnprovidableOwner::DataSort(kb.qualified_name_of(sort).to_string()),
             None => match kb.declaring_scope_symbol(op).map(|s| kb.qualified_name_of(s)) {
                 Some(ns) if ns != crate::intern::GLOBAL_SCOPE_NAME => {
@@ -22904,7 +23087,8 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
         // and a `@[simp]` equation does not change that: the comparison dispatches, it is
         // not a redex of the member. It was skipped here as a route of its own, clauses or
         // not, and loaded clean to die at the first comparison (WI-1092's fixture).
-        let carrier_eq = kb.is_eq_dispatch_target(op);
+        let carrier_eq = matches!(owner, UnprovidableOwner::HostValued(_))
+            || kb.is_eq_dispatch_target(op);
         let census = super::simp_rewrite::equation_clause_census(kb, canon);
         if census.simp_tagged > 0 && !carrier_eq {
             continue;
@@ -22921,6 +23105,20 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
         );
     }
     errors
+}
+
+/// WI-20261201-TX62Q — the sort whose values the host makes ([`crate::eval::eval::HostCarrier`])
+/// and whose `eq` `op` is — its own member, or the operation a provision binds — if any. The
+/// declaration check judges that `eq` ([`UnprovidableOwner::HostValued`]), and the provision
+/// check leaves it to it. Asked of the carrier's `eq` member
+/// ([`KnowledgeBase::carrier_eq_member`]) rather than of the dispatch keys: a host carrier
+/// has no constructor, and `Function` no operation returning it, so its values key nothing.
+pub(crate) fn host_valued_carrier_of_eq(kb: &KnowledgeBase, op: Symbol) -> Option<Symbol> {
+    let sort = super::typing::impl_parent_sort_of_op(kb, op)?;
+    let member = kb.carrier_eq_member(sort)?;
+    (kb.canonical_sym(member) == kb.canonical_sym(op)
+        && crate::eval::eval::is_host_valued_carrier(kb, sort))
+    .then_some(sort)
 }
 
 /// WI-20260923-9R5HN — refuse a member realized TWICE in one language: two
@@ -24002,6 +24200,7 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         let generic = super::op_info::lookup_operation_info(kb, target)
             .is_some_and(|rec| !rec.type_params.is_empty());
         kb.note_eq_member(
+            sort_sym,
             target,
             if partial && kb.is_derived_member(target) {
                 super::EqLaw::ByItsFields
@@ -24207,9 +24406,9 @@ fn neq_supplier_is_the_carriers(
 /// never reach an assertion, and this one does not need to — a 0-ary member is not
 /// this spec op under any reading.
 ///
-/// This is NOT [`super::typing::carrier_has_unbacked_eq_override`]'s exclusion, which
-/// asks whether the carrier SELF-PROVIDES `Eq`/`PartialEq`. That question cannot be
-/// asked here: [`build_eq_dispatch_index`] runs BEFORE WI-1098's `Eq` derivation,
+/// The criterion is NOT whether the carrier SELF-PROVIDES `Eq`/`PartialEq` (the
+/// exclusion WI-650's comparison check used, removed by WI-20261201-TX62Q). That
+/// question cannot be asked here: [`build_eq_dispatch_index`] runs BEFORE WI-1098's `Eq` derivation,
 /// so a total composite that will provide `PartialEq` a few lines later still
 /// provides nothing at this point — and that composite (`sort C { entity c(n: Int64);
 /// operation neq(…) }`) is precisely the shape WI-1098's own row is about. A
@@ -31540,6 +31739,10 @@ struct Loader<'a> {
     // CLEARED inside a reflect `Term`-typed field, whose content is a quoted
     // pattern, not a value (see `convert_arg_value`).
     in_value_position: bool,
+    // WI-20261129-ZY2BQ: converting a FACT's head (`load_fact`), where a call is stored as
+    // the term it is written in and runs only where something evaluates it: a call there
+    // keeps its bracket ([`Self::fact_call_bracket`]).
+    in_fact_head: bool,
     // WI-582: per-head accumulator of (head variable, declared-type bound) pairs
     // collected while converting a typed rule head; drained by `load_rule` after
     // each head, mapped to DeBruijn indices, and installed on the RuleEntry as
@@ -32078,6 +32281,7 @@ impl<'a> Loader<'a> {
             binding_slot: None,
             term_depth: 0,
             in_value_position: false,
+            in_fact_head: false,
             rule_head_type_bounds: Vec::new(),
             rule_param_vars: HashMap::new(),
             rule_tvar_bounds: HashMap::new(),
@@ -36875,6 +37079,11 @@ impl<'a> Loader<'a> {
                 let in_stored_head = self.clause_head.is_some()
                     && !self.in_body_occurrence
                     && !self.lowering_op_body_term;
+                // WI-20261129-ZY2BQ — a call in a fact keeps its bracket, the instance it is
+                // made at (`Map.empty[K = String, V = Int64]()`).
+                if let Some(bracket) = self.fact_call_bracket(parse_id, new_functor, is_type_app, new_pos.is_empty() && new_named.is_empty()) {
+                    new_named.push(bracket);
+                }
                 if let Some(name) = (in_quote
                     && in_stored_head
                     && (self.in_quoted_term || self.const_fold != ConstFold::Off)
@@ -39943,6 +40152,86 @@ impl<'a> Loader<'a> {
                 span: Some(span),
             });
         }
+    }
+
+    /// WI-20261129-ZY2BQ — the bracket a call written in a FACT keeps, as the `type_arg` slot
+    /// a stored call carries it in ([`Self::type_args_term_handle`]), read where the call is
+    /// evaluated (`KnowledgeBase::reduce_op_value`). A fact is stored as the term it is
+    /// written in, with nothing of the typer's on it, so the bracket is the call's only
+    /// account of the instance it is made at: `Map.empty[K = String, V = Int64]()` is a map
+    /// keyed through `String`'s `Hash`.
+    ///
+    /// And a call written there with NO argument and no bracket, of an operation that runs on
+    /// its own (a body, or the host's: `typing::op_has_an_implementation`) and requires an
+    /// instance (`Map.empty()`, `requires Hash[T = K]`), is refused: on a stored term a call
+    /// with no argument is its NAME (the nullary canon), which nothing ever runs, and no
+    /// instance is said for it. The refusal names the bracket. A spec's body-less operation
+    /// (`Set.empty`, which its providers implement) is not refused here: what its chain in a
+    /// fact means is the codec's question (WI-20261130-DYA44). `None` for every other node,
+    /// and where the call writes no bracket.
+    fn fact_call_bracket(
+        &mut self,
+        parse_id: ParseTermId,
+        functor: Symbol,
+        is_type_app: bool,
+        nullary: bool,
+    ) -> Option<(Symbol, TermId)> {
+        if !self.in_fact_head
+            || is_type_app
+            // A quoted term, or a reflect `Term`-typed field's content, is a pattern written as
+            // data, not a call the fact stores to run.
+            || self.in_quoted_term
+            || !self.in_value_position
+            || self.in_body_occurrence
+            || self.lowering_op_body_term
+            || self.clause_head.is_some_and(|h| h.node == parse_id)
+            || self.kb.op_record(functor).is_none()
+        {
+            return None;
+        }
+        let bracket = self.build_call_type_args(parse_id);
+        if bracket.is_empty() {
+            // A call written with a companion receiver's bracket (`Map[K = …].empty()`) says
+            // its instance there, and that bracket's own refusal in a fact head is the one
+            // diagnostic (`check_unconsumed_recv_types`, WI-20260829-W6JH0).
+            if nullary
+                && self.read_parse_recv_type(parse_id).is_none()
+                && super::typing::op_has_an_implementation(self.kb, functor)
+                && !super::typing::op_dict_entries(self.kb, functor).is_empty()
+            {
+                let op = self.kb.qualified_name_of(functor).to_string();
+                let params = super::typing::bracket_param_names(self.kb, functor);
+                let written = if params.is_empty() {
+                    format!("{op}[…]()")
+                } else {
+                    format!("{op}[{}]()", params.iter().map(|p| format!("{p} = …")).collect::<Vec<_>>().join(", "))
+                };
+                self.errors.push(LoadError::FactCallNamesNoInstance {
+                    name: self.kb.local_name_of(functor).to_string(),
+                    op,
+                    written,
+                    span: Some(self.parsed.terms.span(parse_id)),
+                });
+            }
+            return None;
+        }
+        // ONE SPELLING PER INSTANCE: every entry NAMED, in the callee's declaration order
+        // (`[String, Int64]` is stored as `[K = String, V = Int64]`), so a map a fact writes
+        // and the one `decode_value` reads at the same type are one term. An entry that names
+        // nothing, or one positional entry too many, is kept as written, after them, for
+        // the typer to refuse.
+        let bracket = canonical_bracket(self.kb, functor, bracket);
+        if bracket.iter().any(|(_, v)| !matches!(v, Value::Term { .. })) {
+            self.errors.push(LoadError::InvalidTypeArgument {
+                detail: format!(
+                    "the bracket of `{}` in a fact binds a type a stored term cannot hold",
+                    self.kb.qualified_name_of(functor),
+                ),
+                span: Some(self.parsed.terms.span(parse_id)),
+            });
+            return None;
+        }
+        node_occurrence::stored_bracket_slot(self.kb, &bracket)
     }
 
     /// WI-342: build the vestigial term-side `type_args` handle — a cons-list of
@@ -49541,7 +49830,12 @@ impl<'a> Loader<'a> {
         // argument a data slot, where a const is its value.
         let prev_fold = std::mem::replace(&mut self.const_fold, ConstFold::Goal);
         let reported = self.errors.len();
+        // A `fact lhs <=> rhs` is an equation: its sides are rewrite patterns, spliced where
+        // it fires, not a value the fact stores (`equation_rhs_occurrence`).
+        let stored = parse_equation_rhs(&self.parsed.symbols, &self.parsed.terms, f.term).is_none();
+        let prev_fact_head = std::mem::replace(&mut self.in_fact_head, stored);
         let term = self.convert_subject_term(f.term);
+        self.in_fact_head = prev_fact_head;
         self.const_fold = prev_fold;
         self.clause_head = prev_clause_head;
         // `fact lhs <=> rhs` is an equation (below), and takes the tag as its `rule` spelling.
@@ -52543,6 +52837,19 @@ impl<'a> Loader<'a> {
                     });
                     return;
                 }
+                // WI-20261202-Q6WV3: a condition that does not write its binder selects no
+                // binding for it, and the guard would read the binder as the body's own.
+                if let Some((quantifier, binder, condition)) = self.unselected_quantifier_binder(&c.body)
+                {
+                    self.errors.push(LoadError::QuantifierBinderNotSelected {
+                        label,
+                        quantifier: quantifier.keyword(),
+                        binder: binder.to_owned(),
+                        condition: condition.text.clone(),
+                        span: condition.span,
+                    });
+                    return;
+                }
                 // WI-023: lower to a `LogicalQuery` guard and register it. The guard
                 // is built as a hash-consed `TermId` (a stored structural reflect
                 // value, legitimately hash-consable) and handed to the carrier-
@@ -52761,6 +53068,58 @@ impl<'a> Loader<'a> {
         sym
     }
 
+    /// WI-20261202-Q6WV3: the first quantifier, outermost first, whose condition is written and
+    /// has no occurrence of its binder — its quantifier, binder name and condition. The
+    /// condition selects the binder's bindings (kernel-language §6.2), and the guard knows the
+    /// variable only as the goals write it ([`LoadError::QuantifierBinderNotSelected`] has what
+    /// it read instead). A binder with NO condition (`forall ?x -: p(?x)`) is not this: it ranges
+    /// over every value, and the guard reads it so. An anonymous binder (`?`) is never written.
+    ///
+    /// AN OCCURRENCE IS THE BINDER'S VARIABLE IN WHAT THE GUARD READS: the clause variable the
+    /// binder names (`binder`, by identity — not by name: a field a goal leaves out is filled
+    /// with a variable named after the field, so `?o` is not written by `owner(n: ?n)`), in a
+    /// condition goal AS CONVERTED, which is the term [`Self::build_logical_query`] puts in the
+    /// guard. So a variable's written type is not one — `val(?n: ?t)` converts to `val(?n)`,
+    /// the guard reading a typed variable without its type (§6.2). The goals were converted
+    /// when the constraint's contract check read them (`reject_binding_unify_in_contract`), and
+    /// a conversion is memoized: this adds nothing to the KB. It is an occurrence, not a
+    /// binding: a binder written only under `not` passes, and the guard reports the constraint
+    /// undecided where nothing binds it.
+    ///
+    /// A nested quantifier is refused before this is asked (`unsupported_quantifier_form`), so
+    /// the descent reaches one only once nesting loads.
+    fn unselected_quantifier_binder<'b>(
+        &mut self,
+        body: &'b ConstraintBody,
+    ) -> Option<(Quantifier, &'b str, &'b QuantifierCondition)> {
+        let ConstraintBody::Quantified {
+            quantifier,
+            binder,
+            condition,
+            body,
+        } = body
+        else {
+            return None;
+        };
+        if let Some(condition) = condition {
+            // The binder's KB variable: mapped where any occurrence of it was converted.
+            let kb_binder = match binder {
+                QuantifierBinder::Named { var: Some(v), .. } => self.var_map.get(&v.raw()).copied(),
+                QuantifierBinder::Named { var: None, .. } | QuantifierBinder::Anonymous => None,
+            };
+            let written = kb_binder.is_some_and(|kb_binder| {
+                condition.goals.iter().any(|&goal| {
+                    let goal = self.convert_term(goal);
+                    self.kb.collect_vars(&goal).contains(&kb_binder)
+                })
+            });
+            if !written {
+                return Some((*quantifier, binder.name(), condition));
+            }
+        }
+        self.unselected_quantifier_binder(body)
+    }
+
     /// WI-023: build the `LogicalQuery` guard term for a quantified/leaf body.
     /// Returns `None` (with a load error already pushed) if a needed reflect
     /// constructor is unavailable.
@@ -52768,16 +53127,19 @@ impl<'a> Loader<'a> {
         match body {
             ConstraintBody::Quantified {
                 quantifier,
-                var,
+                binder,
                 condition,
                 body,
             } => {
                 let ctor = self.logical_query_ctor(quantifier.logical_query_functor())?;
-                let cond_lq = self.build_patterns_lq(condition)?;
+                let goals = condition.as_ref().map_or(&[][..], |c| c.goals.as_slice());
+                let cond_lq = self.build_patterns_lq(goals)?;
                 let body_lq = self.build_logical_query(body)?;
                 // The `var` slot carries the binder name (the engine identifies the
-                // variable structurally, not by this name).
-                let var_term = self.kb.alloc(Term::Const(Literal::String(var.clone())));
+                // variable structurally, not by this name): a written condition writes it,
+                // or the load refused the constraint (`unselected_quantifier_binder`).
+                let var_term =
+                    self.kb.alloc(Term::Const(Literal::String(binder.name().to_owned())));
                 let var_sym = self.kb.intern("var");
                 let cond_sym = self.kb.intern("condition");
                 let body_sym = self.kb.intern("body");

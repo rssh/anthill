@@ -26,7 +26,7 @@
 //!   * non-ground operand ⇒ Delay;
 //!   * no override anywhere ⇒ the structural verdict, unchanged since WI-592.
 //!
-//! Every Delay reaches `prove_from_gamma` under `definite_only`, which yields no
+//! Every Delay reaches `prove_from_gamma` under `Residuals::Drop`, which yields no
 //! solution ⇒ unproved ⇒ unrefuted ⇒ the effect is KEPT. So WI-573's floor is
 //! intact; it is now the resolver's, and the cases the gate could only suspend are
 //! decided.
@@ -399,7 +399,7 @@ end
 // children the structural compare touches; the resolver now answers it as
 // `sem_eq_values` outcome 5 — no dispatch target at either head, but
 // `value_reaches_eq_override` finds one INSIDE, so it delays rather than
-// mis-decide, and `definite_only` turns that delay into "unrefuted". Same verdict,
+// mis-decide, and `Residuals::Drop` turns that delay into "unrefuted". Same verdict,
 // different scanner: these two rows pass either way and are the regression guard
 // on the resolver's scan reaching as deep as the typer's did. Their controls are
 // the `*_native_*` rows — without them "keeps" could equally mean "a container

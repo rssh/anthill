@@ -16,7 +16,7 @@ use super::*;
 
 /// Try to **prove** `goal` from Γ (`flow`) ∪ KB via one SLD search.
 ///
-/// `definite_only` (WI-519) is the floundering guard: a non-ground `not(P)`
+/// `Residuals::Drop` (WI-519) is the floundering guard: a non-ground `not(P)`
 /// residualizes and is *skipped*, so a goal ranging over an unknown runtime
 /// parameter stays UNPROVEN (the open-world reading), never a
 /// negation-as-failure "drop" (048 §"Discharge is constructive refutation, not
@@ -27,7 +27,7 @@ use super::*;
 /// `RigidVar(b)`); a *symbolic* `neq(b, 0)` with empty Γ flounders → unproven.
 pub fn prove_from_gamma(kb: &mut KnowledgeBase, flow: &FlowEnv, goal: &Value) -> bool {
     let config = crate::kb::resolve::ResolveConfig {
-        definite_only: true,
+        residuals: crate::kb::resolve::Residuals::Drop,
         max_solutions: 1,
         gamma: Some(flow.index()),
         opaque_skolems: Some(flow.skolems()),
@@ -114,7 +114,7 @@ pub enum GammaVerdict {
 /// wanted and where a diagnostic is about to be written anyway.
 ///
 /// WHY THE SECOND RESOLVE IS NEEDED AT ALL, rather than reading the first's solutions:
-/// the first sets `definite_only`, which SKIPS every non-definite branch outright
+/// the first sets `Residuals::Drop`, which SKIPS every non-definite branch outright
 /// (`step_init`'s residual gate) — an undecided answer is discarded before it can be
 /// yielded, so `prove_from_gamma` genuinely cannot see one. MEASURED before this
 /// function existed: an open-world goal fired `BuiltinResult::Unknown` and the same
@@ -141,7 +141,7 @@ pub fn prove_from_gamma_verdict(
         return GammaVerdict::Proved;
     }
     let config = crate::kb::resolve::ResolveConfig {
-        definite_only: false,
+        residuals: crate::kb::resolve::Residuals::Yield,
         max_solutions: 0,
         gamma: Some(flow.index()),
         opaque_skolems: Some(flow.skolems()),

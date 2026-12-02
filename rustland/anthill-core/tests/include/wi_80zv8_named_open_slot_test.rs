@@ -779,20 +779,22 @@ fn an_undetermined_type_in_a_named_value_is_not_the_bottom_type() {
 /// parameter's own unknown — `String.length` of it is refused. The first cut of the bottom
 /// fill read these as it reads a value's open slot: both loaded, and were then called with
 /// `[1]` and `some(1)` (MEASURED, found reviewing that cut). A `let` annotation over a value
-/// whose own type is not known — a `SetLiteral` binder's — is the same case.
+/// whose own type is not known — a `ListLiteral` binder's — is the same case. (It read a
+/// `SetLiteral` binder's over a `Set` until WI-20260926-QCJ0B, which refuses a pattern over a
+/// set's value: a set is read through its operations.)
 #[test]
 fn a_declared_binder_is_any_instance_not_the_bottom_type() {
     let program = |ns: &str, go: &str| {
         format!(
             r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, String, List, Option, Set}}
+  import anthill.prelude.{{Int64, String, List, Option}}
   import anthill.prelude.List.{{nil, cons}}
   import anthill.prelude.Option.{{none, some}}
   sort Each
     operation each(f: (o: Option) -> Int64) -> Int64 = f(some(1))
   end
-  operation go(s: Set[T = Int64]) -> Int64 =
+  operation go(s: List[T = Int64]) -> Int64 =
     {go}
 end
 "#
@@ -813,7 +815,7 @@ end
         ),
         (
             "wi80zv8n.q3",
-            "match s\n      case anthill.reflect.SetLiteral(a, _, _) ->\n        let xs: List = a\n        \
+            "match s\n      case anthill.reflect.ListLiteral(a, _, _) ->\n        let xs: List = a\n        \
              match xs\n          case cons(h, _) -> String.length(h)\n          case nil() -> 0",
             "length.s (op-arg): expected String, got xs.T",
         ),

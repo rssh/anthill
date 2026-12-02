@@ -431,8 +431,11 @@ end
     );
 }
 
-/// The same channel in a `fact` head and in a `constraint` — the term-converter path,
-/// which reads the channel nowhere at all.
+/// The same channel in a `fact` head and in a `constraint` — the term-converter path. An
+/// operation's call in a fact READS its bracket since WI-20261129-ZY2BQ (the instance the
+/// stored call is made at, `Map.empty[K = String, V = Int64]()`), and the fact's typer refuses a
+/// key that names no parameter of it; a constraint's still reads it nowhere. FAILS WHEN BACKED OUT
+/// (that typer check, `stored_call_bracket_instances`; MEASURED): the fact loads.
 #[test]
 fn a_fact_head_and_a_constraint_bracket_are_refused_too() {
     assert_refused_with(
@@ -445,8 +448,8 @@ namespace test.wi839.fact_head
   fact ok(plainp[Bogus = Int64](1))
 end
 "#,
-        "call-site type arguments `plainp[…](…)` are not supported here",
-        "a fact head's bracket is dropped",
+        "one binding `Bogus`, which names no type parameter of it",
+        "a fact's call reads its bracket and refuses a key naming nothing",
     );
     assert_refused_with(
         r#"

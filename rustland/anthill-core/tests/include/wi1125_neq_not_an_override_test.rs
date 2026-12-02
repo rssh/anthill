@@ -312,8 +312,8 @@ fn an_abstract_spec_declaring_the_family_is_not_a_carrier_override() {
     // `member_operands_are_the_carrier` separates them by asking whose values
     // the member compares — `T`, not `MyEq`.
     //
-    // The same false positive `typing::carrier_has_unbacked_eq_override` had to
-    // exclude for `eq`, and the same shape `map_eq_error_test::
+    // The same false positive WI-650's comparison check (removed by WI-20261201-TX62Q)
+    // had to exclude for `eq`, and the same shape `map_eq_error_test::
     // abstract_spec_redeclaring_eq_loads_clean` already carries — that row's `MyEq`
     // spells the second member `neq2` to stay clear of the eq family, so this one
     // spells it `neq` and is the row that actually stands on the filter.
@@ -428,8 +428,8 @@ end
 #[test]
 fn a_carrier_that_claims_no_equality_is_refused_too() {
     // FINDING 3, answered rather than excused. Review proposed gating the refusal on
-    // the carrier SELF-PROVIDING `Eq`/`PartialEq`, the way
-    // `typing::carrier_has_unbacked_eq_override` gates its own `eq` probe. That gate
+    // the carrier SELF-PROVIDING `Eq`/`PartialEq`, the way WI-650's comparison check
+    // (removed by WI-20261201-TX62Q) gated its own `eq` probe. That gate
     // cannot be asked here and must not be: `build_eq_dispatch_index` runs BEFORE
     // WI-1098's `Eq` derivation, so a total composite provides nothing YET — and
     // this fixture is `wi1098_derive_eq_total_test`'s own shape with different names.

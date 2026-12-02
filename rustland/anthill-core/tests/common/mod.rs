@@ -1186,20 +1186,34 @@ pub fn parses_clean(src: &str) {
 /// Is `e` one of the refusals the standard library gets loaded without its host binding
 /// layer: a `@[host_implemented]` claim no binding block supplies, or a comparison or an
 /// equality at a carrier whose order and equality are provisions of that layer (`Int64`,
-/// `String`, `BigInt`). Since WI-20260909-SM910 a comparison is its carrier's member, and since
+/// `String`, `BigInt`, and `Bool`, whose `=` `HashSet.keep` asks since WI-20260926-QCJ0B). Since WI-20260909-SM910 a comparison is its carrier's member, and since
 /// WI-20261105-CBRD2 an equality is, so the library's own `PartialOrd.gt` and `=` at `Int64`
 /// read the `PartialOrd[T = Int64]` and `PartialEq[T = Int64]` the layer provides; and since
 /// WI-20261109-5VM2G a host operation's guard is typed, so `BigInt.div`'s `eq(b, 0n)` reads
-/// the `PartialEq[T = BigInt]` it provides.
+/// the `PartialEq[T = BigInt]` it provides. And since WI-20260926-QCJ0B a library body calls
+/// a host operation the layer realizes (`HashSet.empty`'s `Map.empty()`): without the layer
+/// nothing runs it, which is a refusal of the same cause where `errs`, the load's whole list,
+/// holds the unsupplied claim of that very operation.
 #[allow(dead_code)]
-pub fn a_binding_less_stdlib_refusal(e: &str) -> bool {
-    let at_a_host_carrier = ["anthill.prelude.Int64", "anthill.prelude.String", "anthill.prelude.BigInt"]
-        .iter()
-        .any(|carrier| e.contains(&format!("[T = {carrier}]`")) || e.contains(&format!("carrier `{carrier}`")));
+pub fn a_binding_less_stdlib_refusal(e: &str, errs: &[String]) -> bool {
+    let at_a_host_carrier =
+        ["anthill.prelude.Int64", "anthill.prelude.String", "anthill.prelude.BigInt", "anthill.prelude.Bool"]
+            .iter()
+            .any(|carrier| e.contains(&format!("[T = {carrier}]`")) || e.contains(&format!("carrier `{carrier}`")));
     let of_a_comparison = ["anthill.prelude.PartialOrd.", "anthill.prelude.PartialEq."]
         .iter()
         .any(|spec| e.contains(&format!("cannot be supplied for call to `{spec}")) || e.contains(&format!("type mismatch in {spec}")));
-    e.contains("is declared `@[host_implemented]`, but no binding block") || (at_a_host_carrier && of_a_comparison)
+    let a_call_of_an_unsupplied_claim = e
+        .split_once("got a call of `")
+        .and_then(|(_, rest)| rest.split_once("` that nothing can run"))
+        .is_some_and(|(op, _)| {
+            errs.iter().any(|other| {
+                other.contains(&format!("operation `{op}` is declared `@[host_implemented]`, but no binding block"))
+            })
+        });
+    e.contains("is declared `@[host_implemented]`, but no binding block")
+        || (at_a_host_carrier && of_a_comparison)
+        || a_call_of_an_unsupplied_claim
 }
 
 /// The spec a standard-library key container requires of its key, by its last segment:

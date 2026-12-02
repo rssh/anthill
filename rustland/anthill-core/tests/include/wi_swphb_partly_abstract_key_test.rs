@@ -248,18 +248,33 @@ fn a_partly_abstract_key_is_judged_at_every_position() {
 /// What the declarations the key is written in require are assumed with `Eq`: under
 /// `requires Ord[T = F]` — at the operation, at the sort, at an operation over its sort's
 /// `F`, or as the condition of the provision block the operation is written in — `Box[T =
-/// F]` provides `Eq` and the key loads, and the operation runs. Without it nothing says
-/// `Ord[T = F]`, and the key is refused.
+/// F]` provides `Eq` and the key loads. Without it nothing says `Ord[T = F]`, and the key is
+/// refused. The operation ran over `{box(v: 1)}` until WI-20260926-QCJ0B: a set literal is now a
+/// `HashSet`, built only where the element type provides `Hash`, which `Box` does not, so the
+/// call is refused at load — naming the ladder, not the key — and the key's judgment, the row's
+/// subject, stands on the declaration alone.
 #[test]
 fn the_declarations_own_requirements_are_assumed() {
     let ns = "wi_swphb.declared.op";
     let src = program(
         ns,
         &format!(
+            "{BOX}\n  operation k[F](s: Set[T = Box[T = F]]) -> Int64 requires Ord[T = F] = 7"
+        ),
+    );
+    assert_loads(&src, "the operation's `requires Ord[T = F]`");
+    let called = program(
+        "wi_swphb.declared.call",
+        &format!(
             "{BOX}\n  operation k[F](s: Set[T = Box[T = F]]) -> Int64 requires Ord[T = F] = 7\n  operation main() -> Int64 = k({{box(v: 1)}})"
         ),
     );
-    assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(7));
+    let errs = load_errors_of(&called);
+    assert!(
+        !errs.is_empty()
+            && errs.iter().all(|e| e.contains("no provider of `Set` to build it") && e.contains("Box")),
+        "the call refused by the set literal's ladder alone, `Box` providing no `Hash`: {errs:#?}"
+    );
     assert_loads(
         &program(
             "wi_swphb.declared.sort",

@@ -42,9 +42,9 @@ namespace test.sc
   fact Ps(s: Set.insert(Set.insert(Set.empty(), P(id: 2, name: "b")), P(id: 1, name: "a")))
 
   entity Prices(m: Map[K = String, V = Int64])
-  fact Prices(m: Map.put(Map.put(Map.empty(), "b", 2), "a", 1))
+  fact Prices(m: Map.put(Map.put(Map.empty[K = String, V = Int64](), "b", 2), "a", 1))
   entity Shadowed(m: Map[K = String, V = Int64])
-  fact Shadowed(m: Map.put(Map.put(Map.empty(), "a", 1), "a", 3))
+  fact Shadowed(m: Map.put(Map.put(Map.empty[K = String, V = Int64](), "a", 1), "a", 3))
   operation prices() -> Map[K = String, V = Int64] = Map.put(Map.put(Map.empty(), "b", 2), "a", 1)
   operation shadowed() -> Map[K = String, V = Int64] = Map.put(Map.put(Map.empty(), "a", 1), "a", 3)
   operation byP() -> Map[K = P, V = Int64] =
@@ -278,7 +278,7 @@ fn what_a_set_refuses() {
 // ── Map ─────────────────────────────────────────────────────────
 
 /// A map is the array of its `[key, value]` entries: `[["b", 2], ["a", 1]]` reads as the fact
-/// `Prices(m: Map.put(Map.put(Map.empty(), "b", 2), "a", 1))`'s own `put` chain, and is written
+/// `Prices(m: Map.put(Map.put(Map.empty[K = String, V = Int64](), "b", 2), "a", 1))`'s own `put` chain, and is written
 /// in the order of its keys. A running map, a host handle with no term, is written the same as
 /// its chain, from the handle alone (it carries its own arena: no interpreter is passed). A later
 /// `put` of a key shadows an earlier one, in the chain and in the running map alike.

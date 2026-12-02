@@ -114,7 +114,7 @@ fn a_well_typed_comparison_reports_nothing() {
 
 // ── the CONSTRAINT GUARDS ─────────────────────────────────────────────────────
 //
-// The guards resolve with `definite_only: true`, so a faulted goal's residual never
+// The guards resolve with `Residuals::DropAndRecord`, so a faulted goal's residual never
 // reaches them and they decide from emptiness — guarded by `truncated`, which
 // `record_error` sets. That part was already right. What was wrong is what they SAY:
 // the reason was a `&'static str` naming the depth budget, so a cross-sort comparison
@@ -169,7 +169,7 @@ fn a_fault_on_a_branch_that_did_not_decide_does_not_mark_the_search_incomplete()
     // THE REGRESSION THIS PINS. Folding the sub-search's faults up is right (they die
     // with the sub-stream otherwise), but the first version of that fold went through
     // `record_error`, which also sets `truncated` — on every path, including this one.
-    // The eager guards all resolve `definite_only`, so `from_emptiness(true, truncated,
+    // The eager guards all resolve `Residuals::DropAndRecord`, so `from_emptiness(true, truncated,
     // …)` then reports UNDECIDABLE for a constraint that was definitively decided: a
     // load-time failure where there was none. `note_error` records the message and
     // leaves the completeness claim alone.

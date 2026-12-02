@@ -1493,10 +1493,66 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
                 return;
             }
         }
+        // WI-20261129-ZY2BQ — A STORED CALL'S BRACKET IS WRITTEN AS ONE, `Map.empty[K = String,
+        // V = Int64]()`: the `anthill.reflect.type_arg` slot it rides in is no argument, and
+        // its parentheses stay, since the bracket alone reads back as a type.
+        if self.write_stored_bracket_call(item, fname, pos_arity, buf) {
+            return;
+        }
         buf.push_str(fname);
         buf.push('(');
         self.write_args(item, pos_arity, buf);
         buf.push(')');
+    }
+
+    /// A call that carries its bracket in the `anthill.reflect.type_arg` slot, written `f[K =
+    /// T](args)` ([`Self::write_application`]). `false`, writing nothing, for any other item.
+    fn write_stored_bracket_call(&self, item: &V::Item, fname: &str, pos_arity: usize, buf: &mut String) -> bool {
+        let keys = self.view.named_keys(item);
+        let Some(bracket_key) = keys
+            .iter()
+            .copied()
+            .find(|k| self.view.qualified_name(*k) == "anthill.reflect.type_arg")
+        else {
+            return false;
+        };
+        let Some(entries) = self.view.named_arg(item, bracket_key).and_then(|l| self.unwrap_spine(&l)) else {
+            return false;
+        };
+        buf.push_str(fname);
+        buf.push('[');
+        for (i, entry) in entries.iter().enumerate() {
+            if i > 0 {
+                buf.push_str(", ");
+            }
+            if let Some(name) = self
+                .view
+                .named_child(entry, "name")
+                .and_then(|o| self.view.named_child(&o, "value"))
+            {
+                self.write_item(&name, buf);
+                buf.push_str(" = ");
+            }
+            match self.view.named_child(entry, "value") {
+                Some(ty) => self.write_type_item(&ty, buf),
+                None => buf.push('?'),
+            }
+        }
+        buf.push_str("](");
+        self.write_positional(item, pos_arity, buf);
+        for (i, key) in keys.into_iter().filter(|k| *k != bracket_key).enumerate() {
+            if pos_arity > 0 || i > 0 {
+                buf.push_str(", ");
+            }
+            buf.push_str(self.view.sym_name(key));
+            buf.push_str(": ");
+            match self.view.named_arg(item, key) {
+                Some(c) => self.write_item(&c, buf),
+                None => buf.push('?'),
+            }
+        }
+        buf.push(')');
+        true
     }
 
     /// The arguments of an application or a tuple, as DATA: the positional ones, then

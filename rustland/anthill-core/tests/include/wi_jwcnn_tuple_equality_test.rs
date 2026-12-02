@@ -220,7 +220,11 @@ fn a_tuples_law_is_its_components() {
 /// over one alike: the `NonEq` row derived beside it carries that condition as derived. It
 /// carried `PartialEq[F]`, which does not entail `Eq[F]`, and the sort was refused ("provides
 /// `NonEq` … but only under `Eq[T = F]`"); a tuple there reached it once a tuple as a type
-/// argument derived. Its equality answers at a lawful `F`.
+/// argument derived. Its equality answers at a lawful `F`: `same` by reflexivity, `apartByN`
+/// `false` at its `Int64` field, and `apart` `false` at its `Set` field, the two literals
+/// built through `HashSet` and compared by their elements (WI-20260926-QCJ0B). Before that ticket
+/// `apart` was `false` for the wrong reason — `Set`'s own `eq` rules matched no literal, so they
+/// called `{1, 2}` and `{2, 1}` apart too — and its interim refused it as undecided.
 #[test]
 fn a_sort_needing_a_lawful_parameter_loads() {
     for (n, key) in ["F", "(a: F, b: Int64)", "Pair[A = F, B = Int64]"].into_iter().enumerate() {
@@ -235,11 +239,14 @@ fn a_sort_needing_a_lawful_parameter_loads() {
     let ns = "test.jwcnn.lawfuleq";
     let program = format!(
         "namespace {ns}\n  import anthill.prelude.{{Int64, Bool, Set}}\n  \
-         sort G\n    sort F = ?\n    entity g(s: Set[T = F])\n  end\n  \
-         operation same() -> Bool = g(s: {{1, 2}}) = g(s: {{1, 2}})\n  \
-         operation apart() -> Bool = g(s: {{1, 2}}) = g(s: {{1, 3}})\nend\n"
+         sort G\n    sort F = ?\n    entity g(s: Set[T = F], n: Int64)\n  end\n  \
+         operation same() -> Bool = g(s: {{1, 2}}, n: 1) = g(s: {{1, 2}}, n: 1)\n  \
+         operation apartByN() -> Bool = g(s: {{1, 2}}, n: 1) = g(s: {{1, 2}}, n: 2)\n  \
+         operation apart() -> Bool = g(s: {{1, 2}}, n: 1) = g(s: {{1, 3}}, n: 1)\nend\n"
     );
     assert_eq!(run(&program, &format!("{ns}.same")), true);
+    // The derived equality decided apart, field by field: `s` equal by reflexivity, `n` not.
+    assert_eq!(run(&program, &format!("{ns}.apartByN")), false);
     assert_eq!(run(&program, &format!("{ns}.apart")), false);
 }
 

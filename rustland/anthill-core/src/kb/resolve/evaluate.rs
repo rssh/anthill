@@ -517,7 +517,7 @@ impl KnowledgeBase {
                 Some(Expr::ApplyWithin { .. }) => return true,
                 Some(Expr::Apply { functor, .. }) => return self.names_a_computation(*functor),
                 Some(Expr::Ref(_)) => return false,
-                Some(_) if evaluated_form(o).is_some() => return true,
+                Some(_) if evaluated_form(self, o).is_some() => return true,
                 _ => {}
             }
         }
@@ -572,7 +572,7 @@ impl KnowledgeBase {
         depth: usize,
     ) -> Result<Value, Stuck> {
         if let Value::Node(o) = &call {
-            if evaluated_form(o).is_some() {
+            if evaluated_form(self, o).is_some() {
                 return self.evaluate_form(&call, subst, faults);
             }
         }
@@ -1262,7 +1262,7 @@ const REFLECT_EXPR_PREFIX: &str = "anthill.reflect.Expr.";
 /// written — an `if`, a `let`, a `match` (kernel-language §5.9), built from its syntax
 /// ([`NodeOccurrence::is_compound_syntax`]). A lambda is not among them: its value is the
 /// function, run where it is applied. An in-body proof never stands in a rule body (§5.10).
-pub(super) fn evaluated_form(o: &NodeOccurrence) -> Option<&'static str> {
+pub(super) fn evaluated_form(kb: &KnowledgeBase, o: &NodeOccurrence) -> Option<&'static str> {
     // The reflect constructor written as a call builds the same node, and is data.
     if !o.is_compound_syntax() {
         return None;
@@ -1271,6 +1271,16 @@ pub(super) fn evaluated_form(o: &NodeOccurrence) -> Option<&'static str> {
         Expr::If { .. } => Some("if"),
         Expr::Let { .. } => Some("let"),
         Expr::Match { .. } => Some("match"),
+        // A rule body's set literal, desugared to its provider's construction
+        // (`NodeOccurrence::synthesized_compound_expr`, WI-20260926-QCJ0B): told by the pass that
+        // built it, not by its shape, since a rebuild keeps the bit of the node it rebuilds.
+        Expr::Apply { .. }
+            if o.synthesized_by().is_some_and(|pass| {
+                kb.qualified_name_of(pass.symbol()) == crate::kb::occurrence::SET_LITERAL_PASS_NAME
+            }) =>
+        {
+            Some("set literal")
+        }
         _ => None,
     }
 }

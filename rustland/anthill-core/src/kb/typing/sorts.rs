@@ -319,9 +319,8 @@ pub(super) fn type_check_sorts_collect(
     //
     // What a pass of this sweep reads of the bodies stays after them: the citation routes'
     // refusals ([`take_citation_refusals`] — the routes themselves are found where each
-    // citation is typed, the reads being there), the eq-override backing check (the
-    // op-body stamp), the unsuppliable-requirement report (the callee's body
-    // classifications), and the sealed-code refusals.
+    // citation is typed, the reads being there), the unsuppliable-requirement report (the
+    // callee's body classifications), and the sealed-code refusals.
     //
     // The signature-level checks first, as before the rule sweep: the operation and entity
     // metadata the rule collection and its dispatch read is settled by then.
@@ -420,16 +419,9 @@ pub(super) fn type_check_sorts_collect(
     // A bracket the loader refused was the load's: its bodies are typed.
     kb.refused_bracket_sites.clear();
 
-    // WI-650: flag a semantic `=`/`eq`/`neq` call whose operand's sort declares
-    // its OWN `eq` override with no backing (a bodyless placeholder — `Map` after
-    // its relational eq apparatus was dropped). Runs after `type_rule_bodies` (the
-    // rule-body operand `inferred_type` it reads) and `check_operation_bodies` (the
-    // op-body Stamp frame), so every operand carries its inferred sort.
-    errors.extend(check_eq_override_backing(kb));
-
-    // WI-745: the passes after the sort loop (signature/rule-body/provider/eq
-    // checks) push untagged errors — pad `sources` with `None` so it stays
-    // parallel to `errors`.
+    // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
+    // pairs, and the caller zips the two, so a refusal pushed above without its source would
+    // otherwise take the ones after it with it.
     sources.resize(errors.len(), None);
     // WI-20261010-9BKZ4 — the other thing a later load could have changed in a sealed
     // body: who answers its dispatches. LAST, and inside the run, so that every typer

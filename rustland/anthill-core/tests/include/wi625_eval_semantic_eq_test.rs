@@ -9,29 +9,39 @@
 //! `views_structurally_equal`), so the same program answered differently by
 //! backend (kernel-language.md documented the caveat).
 //!
-//! We feed the interpreter's `eq`/`neq` the symbolic set VALUES directly — the
-//! same `insert`/`empty` terms WI-616 builds at the resolver — rather than
-//! through a typed op body. Dispatching `eq` over `Set` in a typed body needs
-//! the typer to resolve `Set`'s `requires Eq[T]` ELEMENT dictionary (the
-//! requirement-dictionary tier, WI-300 Tier B), which is a SEPARATE gap; this
-//! slice is only about what the interpreter's `eq` does once two symbolic set
-//! values reach it (as `List.contains`'s abstract `eq(head, x)` does at runtime).
+//! The `Set` rows compare in a typed op body, over set literals — `HashSet`s since
+//! WI-20260926-QCJ0B, `Set` being a spec `HashSet` implements. They fed the interpreter's
+//! `eq`/`neq` the symbolic `insert`/`empty` terms WI-616 built at the resolver, directly; a
+//! provider's value has no such route — a host says no `T` of a `HashSet`, which its map
+//! holds, and a value at `Set` is a pair only typed code makes (proposal 073 §2).
 //!
 //! Two eval entry points are exercised:
 //!   * `PartialEq.eq`/`neq` — the registered builtin (`builtin_eq`/`neq` →
 //!     `semantic_equal`): the abstract-spec-op path (gap 5).
-//!   * `Set.eq` directly — a body-less, rule-backed Bool predicate the
-//!     interpreter cannot run itself; the eval→SLD bridge in the dispatch
-//!     fall-through proves it (gaps 4/6, the typed-PinNow shape).
+//!   * `Set.sameElements` directly — `Set`'s comparison, dispatched on its first argument to
+//!     its provider's member (it was `Set.eq`, a body-less predicate its rules backed through
+//!     the eval→SLD bridge, gaps 4/6).
 
 use anthill_core::eval::{Interpreter, Value};
 use anthill_core::kb::term::{Literal, Term, TermId};
 use anthill_core::kb::term_view::TermView;
 use smallvec::SmallVec;
 
+/// The stdlib, and the comparisons the `Set` rows make, each written in an operation body
+/// over set literals — `HashSet`s since WI-20260926-QCJ0B — and read back by [`compared`].
 fn interp() -> Interpreter {
-    // A trivial user namespace; the point is the full stdlib (Set/Map/PartialEq).
-    crate::common::interp_for("namespace test.wi625\nend\n")
+    crate::common::interp_for(
+        "namespace test.wi625\n  import anthill.prelude.{Set, HashSet, Int64, Bool, Option, PartialEq}\n  \
+         operation eqOrder() -> Bool = PartialEq.eq({1, 2}, {2, 1})\n  \
+         operation eqDup() -> Bool = PartialEq.eq({1}, {1, 1})\n  \
+         operation eqMembers() -> Bool = PartialEq.eq({1, 2}, {1, 3})\n  \
+         operation neqOrder() -> Bool = PartialEq.neq({1, 2}, {2, 1})\n  \
+         operation neqMembers() -> Bool = PartialEq.neq({1, 2}, {1, 3})\n  \
+         operation sameOrder() -> Bool = Set.sameElements({1, 2}, {2, 1})\n  \
+         operation sameMembers() -> Bool = Set.sameElements({1, 2}, {1, 3})\n  \
+         operation someOrder() -> Bool = PartialEq.eq(Option.some({1, 2}), Option.some({2, 1}))\n  \
+         operation someSame() -> Bool = PartialEq.eq(Option.some({1, 2}), Option.some({1, 2}))\nend\n",
+    )
 }
 
 fn int_term(i: &mut Interpreter, n: i64) -> TermId {
@@ -50,14 +60,13 @@ fn fn_term(i: &mut Interpreter, qualified: &str, args: &[TermId]) -> TermId {
     })
 }
 
-/// `insert(insert(… empty(), e1 …), en)` over `anthill.prelude.Set`, as a Value.
-fn set_val(i: &mut Interpreter, elems: &[i64]) -> Value {
-    let mut s = fn_term(i, "anthill.prelude.Set.empty", &[]);
-    for &e in elems {
-        let et = int_term(i, e);
-        s = fn_term(i, "anthill.prelude.Set.insert", &[s, et]);
-    }
-    Value::term(s)
+/// What the comparison `test.wi625.{op}` (declared by [`interp`]) answers.
+fn compared(i: &mut Interpreter, op: &str) -> bool {
+    let v = i
+        .call(&format!("test.wi625.{op}"), &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value)
+        .unwrap_or_else(|e| panic!("{op}(): {e:?}"));
+    v.literal_bool(i.kb()).unwrap_or_else(|| panic!("{op}(): not a Bool: {v:?}"))
 }
 
 /// `put(put(… empty(), k1, v1 …), kn, vn)` over `anthill.prelude.Map`, as a Value.
@@ -78,80 +87,59 @@ fn call2(i: &mut Interpreter, op: &str, a: Value, b: Value) -> bool {
         .unwrap_or_else(|| panic!("call {op}: not a Bool"))
 }
 
-/// WI-20260926-K4JGC (proposal 068 §2.3) — the call is refused LOUDLY as undecided: an
-/// `insert` / `empty` chain is an operation application no implementation runs, so the
-/// comparison `Set.eq`'s rules make over it has no verdict, and eval — which has no third
-/// truth value — must not invent one. `Set`'s route back is WI-20260926-QCJ0B's.
-fn call2_undecided(i: &mut Interpreter, op: &str, a: Value, b: Value) {
-    match i.call(op, &anthill_core::eval::HostValue::all(&[a, b])).map(|h| h.value) {
-        Err(e) => assert!(
-            format!("{e:?}").contains("could not be decided"),
-            "call {op}: an undecided comparison, not another error; got {e:?}",
-        ),
-        Ok(v) => panic!("call {op}: must not decide over the symbolic algebra; got {v:?}"),
-    }
-}
 
 const EQ: &str = "anthill.prelude.PartialEq.eq";
 const NEQ: &str = "anthill.prelude.PartialEq.neq";
-const SET_EQ: &str = "anthill.prelude.Set.eq";
 
 // ── Site A: the `PartialEq.eq`/`neq` builtin dispatches semantically ──────
 
-// ── Site A over `Set`: UNDECIDED since WI-20260926-K4JGC ──────────────────────
+// ── Site A over `Set`: by membership, through `HashSet` (WI-20260926-QCJ0B) ──────────
 //
-// These rows answered by membership through `Set.eq`'s relational rules over the
-// unevaluated `insert` terms. Under 068 §2.3 those terms are UNREDUCED calls, and every
-// row below is undecided — in both directions, so a regression to deciding either way
-// shows. FAILS with K4JGC backed out: each call returns its old Bool.
+// These rows answered by membership through `Set.eq`'s relational rules over unevaluated
+// `insert` terms until WI-20260926-K4JGC made those terms UNREDUCED and every row undecided.
+// Since WI-20260926-QCJ0B `Set` is a spec `HashSet` implements and a literal is a `HashSet`:
+// each row compares two of them, and answers by membership again.
 
 #[test]
 fn eval_eq_set_ignores_insertion_order() {
     let mut i = interp();
-    let (a, b) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[2, 1]));
-    call2_undecided(&mut i, EQ, a, b);
+    assert!(compared(&mut i, "eqOrder"), "{{1,2}} = {{2,1}}");
 }
 
 #[test]
 fn eval_eq_set_ignores_duplicates() {
     let mut i = interp();
-    let (a, b) = (set_val(&mut i, &[1]), set_val(&mut i, &[1, 1]));
-    call2_undecided(&mut i, EQ, a, b);
+    assert!(compared(&mut i, "eqDup"), "{{1}} = {{1,1}}");
 }
 
 #[test]
 fn eval_eq_set_distinguishes_members() {
     let mut i = interp();
-    let (a, b) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[1, 3]));
-    call2_undecided(&mut i, EQ, a, b);
+    assert!(!compared(&mut i, "eqMembers"), "{{1,2}} = {{1,3}}");
 }
 
 #[test]
 fn eval_neq_set() {
     let mut i = interp();
-    let (a, b) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[2, 1]));
-    call2_undecided(&mut i, NEQ, a, b);
-    let (c, d) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[1, 3]));
-    call2_undecided(&mut i, NEQ, c, d);
+    assert!(!compared(&mut i, "neqOrder"), "{{1,2}} != {{2,1}}");
+    assert!(compared(&mut i, "neqMembers"), "{{1,2}} != {{1,3}}");
 }
 
+/// A set of sets is no literal yet: `HashSet` provides no `Hash` — it holds a running map,
+/// which the map arena keys by nothing — so the ladder has no provider for its elements and the
+/// literal is refused at load, naming it. (Its rows compared `Set[T = Set[T = Int64]]` values by
+/// membership at every level; K4JGC left them undecided.)
 #[test]
 fn eval_eq_nested_set_dispatches_elementwise() {
-    let mut i = interp();
-    let i12 = set_term(&mut i, &[1, 2]);
-    let i21 = set_term(&mut i, &[2, 1]);
-    let i3 = set_term(&mut i, &[3]);
-    let a = Value::term(nest(&mut i, &[i12, i3]));
-    let b = Value::term(nest(&mut i, &[i3, i21]));
-    call2_undecided(&mut i, EQ, a, b);
+    let errs = crate::common::load_errors_of(
+        "namespace test.wi625.nest\n  import anthill.prelude.{Set, Int64, Bool}\n  \
+         operation n() -> Bool = {{1, 2}, {3}} = {{3}, {2, 1}}\nend\n",
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("no provider of `Set` to build it")),
+        "a set of sets refused, naming the ladder; got {errs:?}",
+    );
 }
-
-// WI-650 reconciliation: `eval_eq_map_honors_membership_and_shadowing` (map eq via
-// the relational `map_eq`/`binds`/`strip_is` apparatus) was DELETED — WI-650 dropped
-// that apparatus, deferring Map equality to the WI-625 host bridge. A typed `eq(map,
-// map)` is now a LOAD error (`check_eq_override_backing`), locked in by
-// `map_eq_error_test`; the eval-side membership/shadowing behavior returns with the
-// host bridge. (Set eq — subset-backed — is unaffected; see the nested-Set tests.)
 
 // ── ground structural uses keep their pre-WI-625 answers ─────────────────
 
@@ -168,17 +156,15 @@ fn eval_eq_ints_unchanged() {
     assert!(!call2(&mut i, NEQ, a, b), "neq(7,7)");
 }
 
-// ── Site B: `Set.eq`, a body-less rule-backed predicate, runs via the bridge ─
+// ── Site B: `Set.sameElements`, `Set`'s comparison, dispatched to `HashSet`'s ─────────
 
 #[test]
 fn eval_rule_backed_set_eq_runs_via_bridge() {
-    // `Set.eq` directly: the eval→SLD bridge still runs it, and the sub-proof is undecided
-    // for the same reason as the rows above (WI-20260926-K4JGC).
+    // `Set.sameElements` directly (`Set.eq` until WI-20260926-QCJ0B, a body-less predicate its
+    // rules backed through the bridge): dispatched on its first argument to `HashSet`'s member.
     let mut i = interp();
-    let (a, b) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[2, 1]));
-    call2_undecided(&mut i, SET_EQ, a, b);
-    let (c, d) = (set_val(&mut i, &[1, 2]), set_val(&mut i, &[1, 3]));
-    call2_undecided(&mut i, SET_EQ, c, d);
+    assert!(compared(&mut i, "sameOrder"), "sameElements({{1,2}}, {{2,1}})");
+    assert!(!compared(&mut i, "sameMembers"), "sameElements({{1,2}}, {{1,3}})");
 }
 
 // ── an override inside a composite: the composite's derived `eq` reaches it ──
@@ -186,43 +172,12 @@ fn eval_rule_backed_set_eq_runs_via_bridge() {
 #[test]
 fn eval_eq_reaches_an_override_inside_a_composite() {
     // `some({1,2})` vs `some({2,1})`: `Option`'s derived `eq` compares the element by the
-    // element type's `eq`, so the comparison is `Set.eq`'s — undecided today, as a direct
-    // `Set.eq` call is (`eval_rule_backed_set_eq_runs_via_bridge`). Before the derived
-    // members (WI-20261109-FEM1J) eval answered the structural `false`, which a
-    // membership-equal pair of sets made wrong.
+    // element type's `eq` — `HashSet`'s, by membership (WI-20260926-QCJ0B; undecided while
+    // `Set`'s rules met unreduced calls). Before the derived members (WI-20261109-FEM1J) eval
+    // answered the structural `false`, which a membership-equal pair of sets made wrong.
     let mut i = interp();
-    let s12 = set_term(&mut i, &[1, 2]);
-    let s21 = set_term(&mut i, &[2, 1]);
-    let some1 = Value::term(fn_term(&mut i, "anthill.prelude.Option.some", &[s12]));
-    let some2 = Value::term(fn_term(&mut i, "anthill.prelude.Option.some", &[s21]));
-    call2_undecided(&mut i, EQ, some1, some2);
-    // Identical spellings still hold, by `Eq`'s law: `Set` provides `Eq`.
-    let s12b = set_term(&mut i, &[1, 2]);
-    let s12c = set_term(&mut i, &[1, 2]);
-    let same1 = Value::term(fn_term(&mut i, "anthill.prelude.Option.some", &[s12b]));
-    let same2 = Value::term(fn_term(&mut i, "anthill.prelude.Option.some", &[s12c]));
-    assert!(
-        call2(&mut i, EQ, same1, same2),
-        "some({{1,2}}) == some({{1,2}}) by reflexivity"
-    );
-}
-
-// helpers for nested sets
-fn set_term(i: &mut Interpreter, elems: &[i64]) -> TermId {
-    let mut s = fn_term(i, "anthill.prelude.Set.empty", &[]);
-    for &e in elems {
-        let et = int_term(i, e);
-        s = fn_term(i, "anthill.prelude.Set.insert", &[s, et]);
-    }
-    s
-}
-
-fn nest(i: &mut Interpreter, elems: &[TermId]) -> TermId {
-    let mut s = fn_term(i, "anthill.prelude.Set.empty", &[]);
-    for &e in elems {
-        s = fn_term(i, "anthill.prelude.Set.insert", &[s, e]);
-    }
-    s
+    assert!(compared(&mut i, "someOrder"), "some({{1,2}}) == some({{2,1}})");
+    assert!(compared(&mut i, "someSame"), "some({{1,2}}) == some({{1,2}})");
 }
 
 // ── WI-625 gap 2 — retroactive instance-fact dispatch at eval ─────────────────
