@@ -3,9 +3,9 @@
 - id: WI-20261202-KDHQQ-a-no-constraint-reads-an
 - created: 2026-12-02T00:48:57Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-02T00:48:57Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-02T08:26:55Z
 
 - acceptance: cargo-test
 
@@ -18,4 +18,14 @@ MEASURED 2026-12-02 with the CLI on WI-20261201-TX62Q's tree (found by its /code
 WHAT IS ASKED. A guard whose body leaves a complete residual must not read it as holding. Either the guard answers `GuardStatus::Undecidable` with the residual's reason, as WI-628 does for truncation, or the builtins' "undecided for want of a definition" becomes an error the stream records (`BuiltinResult::Error` exists; the `Undefined` arm's comment that the resolver has no error channel is stale). Decide which with the user: the first moves every guard over a floundering body.
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh): the fixture's `d` is reported (violated or undecidable, as decided), the control as before, and the Ord no-order shape likewise; every other suite as before.
+
+## Changes
+
+### 2026-12-02T08:26:43Z — feedback — user
+
+Implemented 2026-12-02 (edae344b3). DECIDED WITH THE USER: the GUARD reads the residual (the ticket's first option), not each producer turning its delay into a fault; kernel-language §8.4 states it. ResolveConfig.definite_only is now residuals: Residuals {Yield, Drop, DropAndRecord}; the integrity guards resolve DropAndRecord, the first branch dropped is kept on ResolveStats::dropped_residual (goals, bindings, recorded causes), and guard_search_incomplete reads truncated || dropped_residual. Drop (prover, @[simp] guards, Γ proofs, sort goals) is unchanged.
+WIDER THAN THE TICKET: three producers loaded clean, all now undecidable — the undefined eq (the fixture), a call no implementation runs (Unknown{Unreduced}, K4JGC's Bag shape), and a plain flounder (gt(?x, ?y)). The Ord no-order arm was already covered: a fault, which marks the search truncated (WI-879).
+DONE: the fixture's d is reported undecidable naming eq(red, red); the control still violated; the Ord shape undecidable. wi_kdhqq_guard_reads_dropped_residual_test has 9 rows (back-outs measured, in the file). wi_9wvt7_review6's a_caught_account row asserted a forall over a goal with no answer LOADS — the unsound reading; it now asserts the same undecided verdict for split and viaOp, never a fault. Measured before the decision: option A across all of anthill-core moved that row and nothing else.
+/code-review: 7 findings, 6 fixed (important: an undecided not(P) dropped before its tail ran refused a constraint that holds — it now waits behind the tail). Not fixed, reported to the user: simp_rewrite's guard_verdict takes one definite solution as determining a rewrite while ignoring truncation and dropped branches (pre-existing; spec §5.3 says a definite witness fires regardless of truncation).
+Gate: scripts/test.sh, 36 binaries, 13129 passed / 0 failed / 26 ignored.
 
