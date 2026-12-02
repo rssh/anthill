@@ -22,7 +22,7 @@
 //!    row, because no guarded dot rule is written anywhere today — see the note at
 //!    its call, which says so rather than letting a green suite imply coverage).
 //! 3. AN UNDETERMINED GUARD SUSPENDS, IT DOES NOT DECIDE (WI-067). The guard search
-//!    is `Residuals::Drop`, so a floundered `not(…)` yields nothing and the redex is
+//!    drops residual answers, so a floundered `not(…)` yields nothing and the redex is
 //!    left standing (`an_undetermined_guard_suspends_rather_than_naf_deciding`); and a
 //!    guard over an OPEN-WORLD operand — a compile-time `var_ref` a scalar builtin
 //!    would read as a ground constant — declines before the search runs at all
@@ -31,12 +31,16 @@
 //!    and used in the right-hand side carries the guard's witness into the rewrite
 //!    (`a_variable_the_guard_binds_reaches_the_right_hand_side`) — before the fix it
 //!    carried an unbound variable, which is a wrong value rather than a missing one.
+//!    And it must be the ONLY answer: two witnesses, or one from a search that may have
+//!    missed a second, leave the redex standing
+//!    (`a_binding_guard_that_may_have_missed_a_witness_does_not_fire`).
 //!
 //! WHAT FAILS WHEN EACH PIECE IS BACKED OUT — RUN, not predicted. Each row below is the
 //! measured result of mutating that one site and re-running this file, over as many tests
 //! as it had when that row was taken: the file grew from 9 to 11 rows across the tickets
-//! that added rows, and WI-906 deleted one (10 now). Only the first row was re-run since,
-//! and it says so; the others' green counts are those of their own run.
+//! that added rows, WI-906 deleted one, and WI-20261202-KDHQQ added one (11 now). Only the
+//! first row was re-run since, and it says so; the others' green counts are those of their
+//! own run.
 //!
 //! | back out | red | green |
 //! |---|---|---|
@@ -46,6 +50,7 @@
 //! | the `@[simp]` tag on `indexed_seq.anthill`'s `nth_oob_lo` | 2: `stdlib_indexed_seq_…` and the tag census | the other 7 |
 //! | `guard_verdict`'s `HoldsWith` arm (drop the witness) | 1: `a_variable_the_guard_binds_reaches_the_right_hand_side` | the other 10 |
 //! | `guard_verdict`'s open-world test | 1: `a_guard_over_symbolic_parameters_declines_at_the_typer` | the other 10 |
+//! | `guard_verdict`'s decline of a binding guard over an incomplete search (WI-20261202-KDHQQ, 11 tests) | 1: `a_binding_guard_that_may_have_missed_a_witness_does_not_fire` | the other 10 |
 //!
 //! ONE PREDICATE SINCE WI-906. When this ticket landed, `is_directional_equation` (the
 //! resolver's) and `simp_rewrite::is_simp_equation` (the typer's) were separate
@@ -690,6 +695,87 @@ end
         kb.simplify(miss),
         miss,
         "no `src(2, ?p)` row, so the guard is refuted and nothing fires",
+    );
+}
+
+/// WI-20261202-KDHQQ — a guard that BINDS what the rewrite builds with fires only from a
+/// search that could not have missed a second witness. `src(1, ?p)` has the definite answer
+/// `42` and a second clause that FLOUNDERS (`?q` is bound by nothing), which may hold another:
+/// the rewrite would build with whichever the search reached first, so it declines, as it
+/// does for two witnesses. A guard over the same relation that only TESTS still fires — one
+/// witness is the whole answer there — and a second clause the search REFUTES leaves the
+/// binding guard firing: nothing was dropped.
+///
+/// BACK OUT the decline in `guard_verdict` (`guard_search_incomplete`) and the first
+/// assertion goes red (`pick(1)` fires to `wrap(v: 42)`); back out its `truncated` half alone
+/// and the third (the cut search) does; the second and the last pass either way, by design.
+#[test]
+fn a_binding_guard_that_may_have_missed_a_witness_does_not_fire() {
+    const SRC: &str = r#"
+namespace test.wi8rjk8unseen
+  import anthill.prelude.{Int64}
+
+  sort Boxed
+    entity wrap(v: Int64)
+  end
+
+  fact src(1, 42)
+  rule src(?a, ?p) :- Int64.lt(?p, ?q)
+
+  sort Lib
+    operation pick(x: Int64) -> Boxed
+    rule h: pick(?a) <=> wrap(v: ?p) :- src(?a, ?p) @[simp]
+    operation seen(x: Int64) -> Int64
+    rule s: seen(?a) <=> 7 :- src(?a, ?p) @[simp]
+  end
+end
+"#;
+    let mut kb = crate::common::load_kb_with(SRC);
+    let t = call_ints(&mut kb, "test.wi8rjk8unseen.Lib.pick", &[1]);
+    assert_eq!(
+        kb.simplify(t),
+        t,
+        "`src(1, ?p)` answered 42 and dropped a floundering branch that may hold another \
+         witness: the rewrite is not determined, so nothing fires",
+    );
+    let seen = call_ints(&mut kb, "test.wi8rjk8unseen.Lib.seen", &[1]);
+    let out = kb.simplify(seen);
+    assert_eq!(
+        kb.get_term(out),
+        &Term::Const(Literal::Int(7)),
+        "a guard that only TESTS fires on its one definite witness, whatever was dropped",
+    );
+
+    // A second clause CUT at the depth limit, nothing dropped: `deep` nests for ever. The
+    // search is truncated, a second witness may lie past the cut, and the rewrite declines as
+    // it does for a dropped branch.
+    let cut = SRC
+        .replace("namespace test.wi8rjk8unseen", "namespace test.wi8rjk8cut")
+        .replace(
+            "rule src(?a, ?p) :- Int64.lt(?p, ?q)",
+            "rule src(?a, ?p) :- deep(?a, ?p)\n  rule deep(?a, ?p) :- deep(?a, ?p)",
+        );
+    let mut kb = crate::common::load_kb_with(&cut);
+    let t = call_ints(&mut kb, "test.wi8rjk8cut.Lib.pick", &[1]);
+    assert_eq!(
+        kb.simplify(t),
+        t,
+        "`src(1, ?p)` answered 42 and its search was cut at the depth limit: nothing fires",
+    );
+
+    let refuted = SRC
+        .replace("namespace test.wi8rjk8unseen", "namespace test.wi8rjk8refuted")
+        .replace(
+            "rule src(?a, ?p) :- Int64.lt(?p, ?q)",
+            "fact other(2, 5)\n  rule src(?a, ?p) :- other(?a, ?p)",
+        );
+    let mut kb = crate::common::load_kb_with(&refuted);
+    let t = call_ints(&mut kb, "test.wi8rjk8refuted.Lib.pick", &[1]);
+    let out = kb.simplify(t);
+    assert_eq!(
+        head_name(&kb, out),
+        "test.wi8rjk8refuted.Boxed.wrap",
+        "a second clause the search REFUTES drops nothing, so the one witness determines it",
     );
 }
 

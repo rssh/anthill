@@ -516,9 +516,10 @@ fn a_cross_sort_literal_pair_is_undecided_and_diagnosed() {
 /// an empty result as refutation would decide from nothing — and this ticket's first draft
 /// returned a plain `delay()`, which protects only `step_naf`. The three EAGER consumers
 /// (`eval_negation_guard`, `eval_forall_guard`, the counting-quantifier config) resolve with
-/// `Residuals::Drop`, so the residual never reaches them and
+/// `Residuals::DropAndRecord`, so the residual never reaches them and
 /// `GuardStatus::from_emptiness` reads the empty result as a verdict unless `truncated` is
-/// set. Raised by /code-review; the arm now sets it.
+/// set (or, since WI-20261202-KDHQQ, a branch was dropped). Raised by /code-review; the arm
+/// now sets it.
 ///
 /// CONTROL, RUN: change the arm back to `BuiltinResult::delay()` and this program LOADS
 /// CLEAN with one registered guard — the constraint reporting HOLDS off a comparison that

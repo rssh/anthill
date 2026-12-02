@@ -3555,7 +3555,7 @@ n + n` and `rule twice(?n) = 0 :- lt(?n, 0) @[simp]`, `const t: Int64 = twice(-1
 
 **What the guard BINDS is part of the answer.** A variable bound only by the guard and used in the right-hand side — `headOption(?s) = some(fst(?p)) :- splitFirst(?s) <=> some(?p)`, the standard conditional-rewrite idiom (the guard is written `<=>` because it BINDS — the dispatched `=` is a test and binds nothing) — carries the guard's **witness** into the rewrite. Because the rewrite's result then depends on that witness, the guard must **determine** it: a guard with two different witnesses for a right-hand-side variable does not decide the rewrite and the rule declines, the same answer an under-determined guard gets. A guard variable the right-hand side does not mention is an ordinary existential and constrains nothing.
 
-**An UNDETERMINED guard suspends; it is never decided by negation-as-failure** (WI-067) — the three-valued reading a type bound already has, collapsed here to "fire" / "do not fire" because a rewrite has only two outcomes. The guard is discharged by an ordinary **definite-only** search, so an undischarged residual — a delayed goal over an unbound variable, a negation over an undecidable inner goal — yields nothing and the redex is left standing rather than rewritten. `not(p(?x))` over an undecidable `p` is the shape that makes this load-bearing: plain negation-as-failure would launder it into a fire. A **definite** witness fires regardless of truncation elsewhere in the search, truncation being able to hide only further solutions, never unmake the one already proved. And proving a guard may not itself require proving a guard: one level, past which the guard is undecided and the rule does not fire.
+**An UNDETERMINED guard suspends; it is never decided by negation-as-failure** (WI-067) — the three-valued reading a type bound already has, collapsed here to "fire" / "do not fire" because a rewrite has only two outcomes. The guard is discharged by an ordinary **definite-only** search, so an undischarged residual — a delayed goal over an unbound variable, a negation over an undecidable inner goal — yields nothing and the redex is left standing rather than rewritten. `not(p(?x))` over an undecidable `p` is the shape that makes this load-bearing: plain negation-as-failure would launder it into a fire. A **definite** witness of a guard that only tests fires regardless of truncation elsewhere in the search, truncation being able to hide only further solutions, never unmake the one already proved. A guard that **binds** a variable of the right-hand side the match left open computes the rewrite, so it must determine it: two witnesses leave the redex standing, and so does one found by a search that could have missed a second — a branch cut by a budget, or ended with a goal no answer settles (WI-20261202-KDHQQ). And proving a guard may not itself require proving a guard: one level, past which the guard is undecided and the rule does not fire.
 
 An **open-world operand** is undetermined in the same sense and declines before the search runs. At the typer a parameter reaches a guard as its compile-time stand-in, which a scalar builtin reads as an ordinary ground constant — so `neq(p, q)` over two parameters would succeed *structurally*, and a rule guarded on it would fire on a call whose two arguments may be equal at run time. Measured: `pick(?a, ?b) <=> ?a :- neq(?a, ?b) @[simp]` rewrote a body `pick(p, q)` to `p` while the ground `pick(1, 2)` beside it folded to `1`. The ground one still folds; the symbolic one is left standing.
 
@@ -5412,11 +5412,19 @@ with no invariant is `constraint name: false :- guard`.
 The quantified forms from proposal 023 are enforced through KB guards. The
 condition selects bindings for the variable; `some`, `one`, `lone`, and `no`
 require respectively at least one, exactly one, at most one, or zero satisfying
-bindings. `forall` requires the body for every selected binding.
+bindings. `forall` requires the body for every selected binding, read as a rule body is: a
+variable only the body writes is the body's own, so `forall ?x: item(n: ?x) -:
+owner(n: ?x)` asks each item for some `owner` row, whatever its other fields; a variable the
+condition and the body share ranges with the binding, and where the condition leaves it
+open the body must hold for every value of it, which no single answer settles — the
+constraint is undecided (§8.4). With no condition (`forall ?x -: p(?x)`) nothing selects,
+every variable of the body ranges, and the constraint is undecided unless its body is
+ground (WI-20261202-KDHQQ).
 
-The delivered `forall` guard can negate a single body atom. A multi-atom
-`forall` body is currently refused as an unsupported constraint form because
-negating a conjunction atom-by-atom would be unsound. Likewise, the grammar
+A multi-atom `forall` body is currently refused as an unsupported constraint
+form. The reason it was refused — the guard negated the body atom by atom, which
+is unsound for a conjunction — is gone: the guard now asks the body whole
+(WI-20261202-KDHQQ), and lifting the refusal is open. Likewise, the grammar
 recognizes `count`/`sum`/`min`/`max` aggregation constraints, but the loader
 refuses them explicitly: aggregate enforcement remains future work alongside
 the aggregation design in WI-712. These

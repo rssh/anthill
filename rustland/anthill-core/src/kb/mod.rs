@@ -253,10 +253,10 @@ fn guard_search_incomplete(stats: &resolve::ResolveStats) -> bool {
 /// branch went too deep); and where it DROPPED a branch no answer settled, the goals that
 /// branch left (kernel-language §8.4).
 ///
-/// A fault is named only where it cut the search: one recorded as a mere diagnostic
-/// (`SearchStream::note_error` — a faulted candidate beside one that proved the goal) decided
-/// nothing, and naming it for a guard a dropped branch left undecided would blame a fault that
-/// has nothing to do with it.
+/// A fault is named only where it cut the search — `ResolveStats::faults`, not `errors`: one
+/// recorded as a mere diagnostic (`SearchStream::note_error` — a faulted candidate beside one
+/// that proved the goal) decided nothing, and naming it would blame a fault that has nothing
+/// to do with the verdict.
 ///
 /// One builder for the three guards, so a fourth cannot quietly go back to blaming the
 /// depth limit for a fault, or for a goal, that has nothing to do with it.
@@ -267,7 +267,7 @@ fn guard_undecided_reason(
 ) -> String {
     let mut causes: Vec<String> = Vec::new();
     if stats.truncated {
-        causes.push(match stats.errors.first() {
+        causes.push(match stats.faults.first() {
             Some(err) => err.message.clone(),
             None if stats.out_of_fuel => "its search ran out of its step budget".to_string(),
             None => "its search was cut at the depth budget".to_string(),
@@ -6438,8 +6438,43 @@ impl KnowledgeBase {
         Ok(GuardStatus::from_holds(count >= min && count <= max))
     }
 
-    /// Evaluate forall_q(var, condition, body): condition AND body must hold
-    /// for all solutions. Equivalent to: no solutions of (condition AND NOT body).
+    /// Evaluate `forall_q(var, condition, body)`: for every binding the condition selects,
+    /// the body holds (kernel-language §6.2) — read as a Horn body is, so a variable the body
+    /// writes and the condition does not is EXISTENTIAL: `forall ?x: item(n: ?x) -:
+    /// owner(n: ?x)` asks that each item have SOME owner row, whatever its other fields.
+    ///
+    /// TWO SEARCHES, NOT `no ?x: condition, not(body)`, and the old shape is why
+    /// (WI-20261202-KDHQQ). Negating the body put its own variables under negation-as-
+    /// failure, which waits for them to be bound — and nothing binds a variable only the
+    /// body writes. That branch dropped, a `forall` over `owner(n: ?x)` HELD whether or not
+    /// the owner existed, then (with dropped branches read as undecided) refused to load
+    /// though it held (found by `/code-review`, measured). Here each answer of the condition
+    /// is put into the body, and the body is asked for ONE definite answer, its own variables
+    /// free: one decides the binding, a complete search with none is a definite VIOLATION,
+    /// and an incomplete one leaves the binding undecided.
+    ///
+    /// WHAT STAYS UNIVERSAL is what the condition ranges over: every variable the condition
+    /// and the body share. Where an answer leaves one of those unbound, the binding stands for
+    /// every value of it, which no single body answer can settle: undecided, never read as
+    /// existential. The quantified variable is identified STRUCTURALLY, as the loader says at
+    /// `build_logical_query` (the `var` slot carries only its name): the condition selects its
+    /// bindings (§6.2). With NO condition — the bare binder, `forall ?x -: p(?x)` — nothing
+    /// selects, the binder ranges over every value, and so does every variable of the body: a
+    /// body with one is undecided, never read as "some `p` exists". A non-empty condition that
+    /// does not write the binder cannot be told from one that does, and its binder is read as
+    /// the body's own.
+    ///
+    /// ONE STEP BUDGET for the body searches together, [`resolve::DEFAULT_MAX_STEPS`] as the
+    /// one search had: each is given what the ones before it left, and a binding reached with
+    /// nothing left is undecided — so a guard over a thousand bindings whose bodies each run
+    /// out of fuel costs one budget, not a thousand. (The condition's own search has a budget
+    /// of its own: the guard's work is at most the two.)
+    ///
+    /// A definite violation decides at once, whatever was cut or left undecided before it. A
+    /// FAULT ends the condition's search where it is reported (`SearchStream::next_solution`),
+    /// so a binding past it is not reached: the verdict is then undecided, naming the fault,
+    /// and the condition's other incompleteness (a branch cut or dropped may select another
+    /// binding) leaves it undecided too.
     fn eval_forall_guard(
         &mut self,
         guard: &crate::eval::value::Value,
@@ -6448,61 +6483,125 @@ impl KnowledgeBase {
         let condition = self.guard_child(guard, syms.condition);
         let body = self.guard_child(guard, syms.body);
 
-        // forall x: P -: Q ≡ no x: P -: not(Q)
-        let mut goals: Vec<crate::eval::value::Value> = Vec::new();
+        let mut cond_goals: Vec<crate::eval::value::Value> = Vec::new();
         if let Some(c) = &condition {
-            goals.extend(self.lower_query_with(c, syms)?);
+            cond_goals.extend(self.lower_query_with(c, syms)?);
         }
+        let mut body_goals: Vec<crate::eval::value::Value> = Vec::new();
         if let Some(b) = &body {
-            let body_goals = self.lower_query_with(b, syms)?;
-            if !body_goals.is_empty() {
-                // Negate each body goal: `not(g)`, carrier-faithful (WI-518) — `g`
-                // may be a Term or an occurrence Node. Use the QUALIFIED NAF builtin
-                // symbol `anthill.kernel.not` (`syms.not`), the SAME symbol the
-                // shared lowerer's `negation` arm uses, so `get_builtin_view`
-                // classifies the goal as `BuiltinTag::Not` and NAF fires. A bare
-                // `intern("not")` is a DIFFERENT, unregistered symbol — `not(g)`
-                // would then resolve as an ordinary unmatched predicate (0
-                // solutions), so a VIOLATED forall would silently "hold" (the
-                // loud-over-silent rule's classic failure). Loud if the kernel's `not`
-                // is unavailable, mirroring the `negation` arm.
-                let not_sym = syms.not.ok_or(execute::LowerError::NotYetImplemented(
-                    "forall body negation without loaded anthill.kernel.not",
-                ))?;
-                for g in body_goals {
-                    goals.push(self.make_goal_value(not_sym, vec![g]));
-                }
-            }
+            body_goals.extend(self.lower_query_with(b, syms)?);
         }
-
-        if goals.is_empty() {
+        if body_goals.is_empty() {
             return Ok(GuardStatus::Holds);
         }
-        let goals = self.type_query_goals(&goals)?;
+        // Typed as ONE query, so a variable the two share is read at one type.
+        let n_cond = cond_goals.len();
+        let n_body = body_goals.len();
+        let typed = self.type_query_goals(&[cond_goals, body_goals].concat())?;
+        assert_eq!(
+            typed.len(),
+            n_cond + n_body,
+            "type_query_goals routes each goal to one occurrence, in order"
+        );
+        let (cond, body) = typed.split_at(n_cond);
 
-        // If any DEFINITE solution exists, the forall is violated. WI-519: a
-        // floundered residual must NOT count — counting it would report the
-        // forall violated on an undecided (undischarged) witness.
-        let config = resolve::ResolveConfig {
-            max_solutions: 1,
+        let empty = subst::Substitution::new();
+        let mut cond_vars: Vec<VarId> = Vec::new();
+        for g in cond {
+            self.collect_unbound_vars_value(g, &empty, &mut cond_vars);
+        }
+        let mut body_vars: Vec<VarId> = Vec::new();
+        for g in body {
+            self.collect_unbound_vars_value(g, &empty, &mut body_vars);
+        }
+        // No condition: every variable of the body ranges (the doc's bare binder).
+        let universal: Vec<VarId> = if cond.is_empty() {
+            body_vars
+        } else {
+            body_vars.iter().copied().filter(|v| cond_vars.contains(v)).collect()
+        };
+
+        let selecting = resolve::ResolveConfig {
+            max_solutions: 0,
             residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
-        let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-        // WI-628: a DEFINITE witness (non-empty) violates the forall regardless of
-        // truncation; an EMPTY result from a truncated search is UNDECIDED — the
-        // violating `(P ∧ not Q)` witness may lie in a branch cut at the depth
-        // limit — so it must NOT read as "holds". (step_naf flipped exactly this
-        // case from wrongly-VIOLATED to silently-HOLDS via the synthesized
-        // `not(Q)`, whose inner truncation now taints this outer search through
-        // WI-628(b); `from_emptiness` catches it.) KDHQQ: and so is one whose `not(Q)`
-        // was left UNDECIDED — `Q` floundered, or compared by an `eq` nothing defines —
-        // which the definite-only search drops.
-        Ok(GuardStatus::from_emptiness(
-            solutions.is_empty(),
-            guard_search_incomplete(&stats),
-            || guard_undecided_reason(self, "forall", &stats),
-        ))
+        let mut fuel = resolve::DEFAULT_MAX_STEPS;
+        let mut undecided: Option<String> = None;
+        let mut stream = self.resolve_lazy_goals(cond.to_vec(), &selecting);
+        // `Err` ends the stream (a fault, or a cut search's end), and the stream's stats say
+        // which below.
+        while let Ok(Some(selected)) = stream.next_solution(self) {
+            let instance: Vec<crate::eval::value::Value> = body
+                .iter()
+                .map(|g| match g {
+                    crate::eval::value::Value::Node(occ) => crate::eval::value::Value::Node(
+                        node_occurrence::substitute_occurrence(self, occ, &selected.subst),
+                    ),
+                    other => self.reify_value(other, &selected.subst),
+                })
+                .collect();
+            // A shared variable is open where its value under the answer is not ground — the
+            // answer may bind it to a variable of its own, which the instance then carries.
+            let open = universal.iter().any(|v| {
+                let value = self.reify_value(
+                    &crate::eval::value::Value::Var(Var::Global(*v)),
+                    &selected.subst,
+                );
+                !self.value_is_ground(&value, &empty)
+            });
+            if open {
+                if undecided.is_none() {
+                    let printer = crate::persistence::print::TermPrinter::quoting_source(self);
+                    let shown: Vec<String> =
+                        instance.iter().map(|g| format!("`{}`", printer.print_value(g))).collect();
+                    let why = if cond.is_empty() {
+                        "it has no condition to select bindings"
+                    } else {
+                        "its condition selected a binding it left open"
+                    };
+                    undecided = Some(format!(
+                        "forall constraint undecidable: {why}, so {} must hold for every value \
+                         of it",
+                        shown.join(", ")
+                    ));
+                }
+                continue;
+            }
+            let answering = resolve::ResolveConfig {
+                max_solutions: 1,
+                max_steps: fuel,
+                residuals: resolve::Residuals::DropAndRecord,
+                // An EXISTENCE question: the first definite answer settles it.
+                dedup_answers: false,
+                ..resolve::ResolveConfig::default()
+            };
+            let (answers, stats) = self.resolve_goals_with_stats(instance, &answering);
+            fuel = fuel.saturating_sub(stats.steps);
+            if !answers.is_empty() {
+                continue;
+            }
+            if stats.out_of_fuel {
+                // The budget is spent: no binding after this one can be asked.
+                undecided.get_or_insert_with(|| guard_undecided_reason(self, "forall", &stats));
+                break;
+            }
+            if guard_search_incomplete(&stats) {
+                if undecided.is_none() {
+                    undecided = Some(guard_undecided_reason(self, "forall", &stats));
+                }
+                continue;
+            }
+            return Ok(GuardStatus::Violated);
+        }
+        let stats = stream.stats();
+        if undecided.is_none() && guard_search_incomplete(&stats) {
+            undecided = Some(guard_undecided_reason(self, "forall", &stats));
+        }
+        Ok(match undecided {
+            Some(reason) => GuardStatus::Undecidable(reason),
+            None => GuardStatus::Holds,
+        })
     }
 
     /// Evaluate negation(query): the inner query must have no solutions.
@@ -18644,12 +18743,19 @@ mod wi628_guard_truncation_tests {
         entity(kb, "no_q", vec![(condition, pq), (body, empty)])
     }
 
-    /// `forall_q(condition: pattern_query(term: leaf))` — no body, so no synthesized
-    /// `not(...)`; the CONDITION goals drive the (truncating) search.
+    /// `forall_q(condition: leaf, body: g(a))`: the CONDITION's goals drive the (truncating)
+    /// search. THE BODY IS WRITTEN, though this module's
+    /// rows are about the condition: a `forall` with no body holds for every binding, and
+    /// says nothing of its condition's search. It used to be read as `no ?x: condition`
+    /// (the old one-search shape negated the body's goals, and there were none), which this
+    /// row leaned on; the surface grammar writes no body-less `forall` (WI-20261202-KDHQQ).
     fn forall_condition_guard(kb: &mut KnowledgeBase, leaf: Value) -> Value {
         let condition = kb.intern("condition");
+        let body = kb.intern("body");
         let pq = pattern_query(kb, leaf);
-        entity(kb, "forall_q", vec![(condition, pq)])
+        let g = unary_leaf(kb, "g", "a");
+        let body_pq = pattern_query(kb, g);
+        entity(kb, "forall_q", vec![(body, body_pq), (condition, pq)])
     }
 
     /// Assert `check_all_guards` yielded exactly one `Undecidable(label, reason)`.

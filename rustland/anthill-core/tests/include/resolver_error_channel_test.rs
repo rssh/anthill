@@ -114,7 +114,7 @@ fn a_well_typed_comparison_reports_nothing() {
 
 // ── the CONSTRAINT GUARDS ─────────────────────────────────────────────────────
 //
-// The guards resolve with `Residuals::Drop`, so a faulted goal's residual never
+// The guards resolve with `Residuals::DropAndRecord`, so a faulted goal's residual never
 // reaches them and they decide from emptiness — guarded by `truncated`, which
 // `record_error` sets. That part was already right. What was wrong is what they SAY:
 // the reason was a `&'static str` naming the depth budget, so a cross-sort comparison

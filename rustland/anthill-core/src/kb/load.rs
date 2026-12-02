@@ -5486,8 +5486,9 @@ fn collect_constraint_body_goal_tids(body: &ConstraintBody, out: &mut Vec<ParseT
 
 /// WI-023: a quantifier body the guard evaluator cannot enforce CORRECTLY, with a
 /// human detail; `None` if the form is supported. Two cases: (1) a `forall` whose
-/// `-:` body is not a single pattern — its negation needs `¬(Q1 ∧ Q2)`, which the
-/// per-goal negation can't express (it would compute `¬Q1 ∧ ¬Q2`); (2) ANY
+/// `-:` body is not a single pattern — refused when the guard negated the body per goal
+/// (`¬Q1 ∧ ¬Q2` for `¬(Q1 ∧ Q2)`); since WI-20261202-KDHQQ it asks the body whole, and
+/// lifting this is an open decision; (2) ANY
 /// quantifier with a NESTED quantified/aggregation body — `lower_logical_query`
 /// only lowers a pattern conjunction, so a nested quantifier would be treated as a
 /// single opaque goal. Pattern-conjunction bodies of `no`/`some`/`one`/`lone` are
@@ -5503,9 +5504,8 @@ fn unsupported_quantifier_form(body: &ConstraintBody) -> Option<String> {
         ConstraintBody::Patterns(v) => {
             if *quantifier == Quantifier::Forall && v.len() != 1 {
                 Some(
-                    "`forall` with a multi-atom `-:` body is not yet supported \
-                      (its negation needs ¬(Q1 ∧ Q2)); use a single body atom or \
-                      split into separate constraints"
+                    "`forall` with a multi-atom `-:` body is not yet supported; \
+                      use a single body atom or split into separate constraints"
                         .to_string(),
                 )
             } else {

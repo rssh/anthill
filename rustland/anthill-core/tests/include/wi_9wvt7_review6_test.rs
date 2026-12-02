@@ -230,7 +230,8 @@ end
 /// asks for failed, and a raised account means no answer yet — so `forall` over it is neither
 /// satisfied nor violated. It LOADED before, the guard reading the branch its search dropped as
 /// a refutation of `not(split(1))`; what this row pins is what it pinned then — no fault, and
-/// nothing telling the author to reach for `Error.reify`.
+/// nothing telling the author to reach for `Error.reify`. The goal named is the one the body's
+/// search was left with (`forall` asks its body directly), inside `split` or `viaOp`.
 ///
 /// FAILS with the partition read off a mark on the raise (the reading before this review):
 /// `split` is reported as a fault. `readIt` and `viaOp` pass either way.
@@ -241,7 +242,9 @@ fn a_caught_account_is_read_and_raised_again_is_the_runtimes() {
         let messages = fault_messages(LOAD_BAD, goal);
         assert!(messages.is_empty(), "{goal}: the load's verdict is no fault: {messages:?}");
     }
-    for goal in ["split", "viaOp"] {
+    // The goal the body's search is left with: the failed load's account inside `split`, the
+    // call inside `viaOp`.
+    for (goal, left) in [("split", "load_failed"), ("viaOp", "unify(1, both)")] {
         let constrained = crate::common::replace_in_fixture(
             LOAD_BAD,
             "end\n",
@@ -251,10 +254,12 @@ fn a_caught_account_is_read_and_raised_again_is_the_runtimes() {
         let joined = errs.join("\n");
         assert!(
             errs.len() == 1
+                && joined.contains("integrity constraint 'all' is not decided")
                 && joined.contains("undecidable: a branch of its search ended with")
-                && joined.contains(&format!("{goal}(1)"))
+                && joined.contains(left)
                 && !joined.contains("Error.reify"),
-            "{goal}: undecided, naming the goal left without an answer — not a fault: {errs:?}"
+            "{goal}: undecided, naming the goal left without an answer (`{left}`) — not a \
+             fault: {errs:?}"
         );
     }
 }

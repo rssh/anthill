@@ -30,6 +30,14 @@
 //! MEASURED, the review fix alone backed out — an undecided `not(P)` with goals after it
 //! dropped and recorded at once, as `Residuals::Drop` drops it: only
 //! `a_branch_a_later_goal_refutes_is_not_left_undecided` fails.
+//!
+//! MEASURED, `forall` evaluated as one search again (`no ?x: condition, not(body)`): the three
+//! `a_forall_over_a_field_*` / `a_forall_whose_condition_*` rows fail — the owner constraints
+//! are undecidable, the open-variable one undecidable for the wrong reason. With the
+//! open-variable check alone off (every body variable read as existential): only
+//! `a_forall_whose_condition_leaves_a_shared_variable_open_is_undecidable` fails. With an
+//! empty condition's body variables read as existential (the bare binder): only
+//! `a_forall_with_no_condition_is_undecidable_over_a_variable` fails.
 
 fn undecidable(src: &str) -> String {
     let errs = crate::common::load_errors_of(src);
@@ -83,8 +91,8 @@ fn a_no_constraint_over_an_undefined_eq_is_undecidable() {
 
 #[test]
 fn a_forall_constraint_over_an_undefined_eq_is_undecidable() {
-    // `forall ?x: P -: Q` is `no ?x: P, not(Q)`: `not(eq(red, red))` is undecided because its
-    // inner goal is, and that branch is dropped by `step_naf` (a second drop site).
+    // The body `eq(red, red)` is asked for one answer for the binding `red`, and its search drops
+    // the branch the undefined `eq` leaves undecided.
     undecidable(&undefined_eq(
         "constraint f: forall ?x: col(?x) -: PartialEq.eq(?x, ?x)",
         "",
@@ -242,4 +250,91 @@ fn a_definite_witness_satisfies_a_some_constraint_whatever_was_dropped() {
     crate::common::load_kb_with(
         &MIXED.replace("CONSTRAINT", "constraint s: some ?x: num(n: ?x) -: big(?x)"),
     );
+}
+
+/// `owner` has a field the condition does not bind: in `forall ?x: item(n: ?x) -: owner(n: ?x)`
+/// the omitted `o` is the body's own variable, existential as a Horn body's is (§6.2: the body
+/// holds for every selected binding). `forall` was evaluated as `no ?x: item, not(owner)`, and
+/// negation-as-failure waits for `o` to be bound, which nothing does: the branch was dropped,
+/// so before this change the constraint HELD whether or not the owner existed, and with dropped
+/// branches read as undecided it refused to load though it held (found by `/code-review`,
+/// measured). It is now two searches — each selected binding put into the body, which is asked
+/// for one definite answer.
+fn owners(facts: &str, constraint: &str) -> String {
+    format!(
+        r#"
+namespace kdhqq.owners
+  import anthill.prelude.{{Int64}}
+
+  sort P
+    entity item(n: Int64)
+    entity owner(n: Int64, o: Int64)
+  end
+{facts}
+  {constraint}
+end
+"#
+    )
+}
+
+#[test]
+fn a_forall_over_a_field_the_condition_does_not_bind_holds_where_it_holds() {
+    for constraint in [
+        "constraint everyItemOwned: forall ?x: item(n: ?x) -: owner(n: ?x)",
+        "constraint everyItemOwned: forall ?x: item(n: ?x) -: owner(n: ?x, o: ?o)",
+    ] {
+        crate::common::load_kb_with(&owners(
+            "  fact item(n: 1)\n  fact owner(n: 1, o: 7)\n",
+            constraint,
+        ));
+    }
+}
+
+#[test]
+fn a_forall_over_a_field_the_condition_does_not_bind_is_violated_where_it_fails() {
+    // The control the old shape could not give: item 2 has no owner, and nothing undecided
+    // stands in the way — the body's search for `owner(n: 2, o: ?)` is complete and empty.
+    let errs = crate::common::load_errors_of(&owners(
+        "  fact item(n: 1)\n  fact item(n: 2)\n  fact owner(n: 1, o: 7)\n",
+        "constraint everyItemOwned: forall ?x: item(n: ?x) -: owner(n: ?x)",
+    ));
+    let joined = errs.join("\n");
+    assert!(
+        joined.contains("integrity constraint 'everyItemOwned' is violated"),
+        "item 2 has no owner; got:\n{joined}"
+    );
+}
+
+#[test]
+fn a_forall_whose_condition_leaves_a_shared_variable_open_is_undecidable() {
+    // `anyTag(1, ?k)` holds for EVERY `?k`, and the body shares `?k`: the binding stands for
+    // every value of it, which one body answer cannot settle. Universal, never read as
+    // existential.
+    let msg = undecidable(&owners(
+        "  fact item(n: 1)\n  fact owner(n: 1, o: 7)\n  rule anyTag(?n, ?k) :- item(n: ?n)\n",
+        "constraint c: forall ?x: anyTag(?x, ?k) -: owner(n: ?x, o: ?k)",
+    ));
+    assert!(msg.contains("left open"), "got:\n{msg}");
+}
+
+#[test]
+fn a_negation_over_an_undefined_eq_is_undecidable() {
+    // `not(eq(red, red))` is undecided because its inner goal is: `step_naf` drops the branch
+    // (its own drop site, recorded under `Residuals::DropAndRecord`) — the `no` constraint
+    // counted no witness and held before.
+    undecidable(&undefined_eq(
+        "constraint n: no ?x: col(?x) -: not(PartialEq.eq(?x, ?x))",
+        "",
+    ));
+}
+
+#[test]
+fn a_forall_with_no_condition_is_undecidable_over_a_variable() {
+    // The bare binder: nothing selects `?x`, so the body must hold for every value of it —
+    // which one `owner` row cannot settle. Read as "some owner exists", it held.
+    let msg = undecidable(&owners(
+        "  fact item(n: 1)\n  fact owner(n: 1, o: 7)\n",
+        "constraint c: forall ?x -: owner(n: ?x)",
+    ));
+    assert!(msg.contains("no condition to select bindings"), "got:\n{msg}");
 }

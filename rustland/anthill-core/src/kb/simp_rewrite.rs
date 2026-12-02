@@ -244,16 +244,19 @@ pub(super) enum GuardVerdict {
 /// depends on the witness, so a guard with two different witnesses does not DETERMINE
 /// the rewrite and the rule declines — the same WI-067 reading an under-determined
 /// guard gets. Two answers are enough to see that (`max_solutions: 2`); a third could
-/// not make an already-ambiguous guard determined.
+/// not make an already-ambiguous guard determined. And ONE answer is uniqueness only from
+/// a search that could not have missed a second (WI-20261202-KDHQQ): where a branch was
+/// cut (truncation) or dropped with goals no answer settled (`Residuals::DropAndRecord`
+/// records it), a second witness may sit there, and the guard declines as for two.
 ///
 /// THREE-VALUED, COLLAPSED TO "FIRE" / "DO NOT FIRE" (WI-067, the same collapse
 /// [`super::typing::typed_pattern_bounds_hold`] documents). The search runs
-/// `Residuals::Drop`, so a FLOUNDERED answer — an undischarged residual, a delayed
-/// goal over an unbound variable — is not yielded and the guard does not hold; an
-/// undetermined guard therefore leaves the redex standing instead of being decided
-/// by negation-as-failure. That matters for a NEGATED guard above all: `not(p(?x))`
-/// over an undecidable `p` must not launder into a fire, and under `Residuals::Drop`
-/// it does not (WI-628 taints the outer stream with the inner truncation).
+/// `Residuals::Drop` (`DropAndRecord` for a guard that binds), so a FLOUNDERED answer — an
+/// undischarged residual, a delayed goal over an unbound variable — is not yielded and the
+/// guard does not hold; an undetermined guard therefore leaves the redex standing instead of
+/// being decided by negation-as-failure. That matters for a NEGATED guard above all:
+/// `not(p(?x))` over an undecidable `p` must not launder into a fire, and under
+/// `Residuals::Drop` it does not (WI-628 taints the outer stream with the inner truncation).
 ///
 /// AN OPEN-WORLD OPERAND DECLINES BEFORE THE SEARCH RUNS (also found by
 /// `/code-review`). A scalar builtin reads a `var_ref` reflect term — the typer's
@@ -268,10 +271,11 @@ pub(super) enum GuardVerdict {
 /// folds to `1` either way — `wi_8rjk8_guarded_equation_fires_test::
 /// a_guard_over_symbolic_parameters_declines_at_the_typer`.
 ///
-/// A DEFINITE witness fires REGARDLESS of truncation elsewhere in the search — the
-/// same reading `eval_forall_guard` takes of its own witness, and for the same
-/// reason: truncation can only hide MORE solutions, so it cannot unmake the one
-/// already proved.
+/// A DEFINITE witness of a guard that only TESTS fires REGARDLESS of truncation
+/// elsewhere in the search — the same reading `eval_forall_guard` takes of its own
+/// witness, and for the same reason: truncation can only hide MORE solutions, so it
+/// cannot unmake the one already proved. A guard that BINDS is the exception, because
+/// there more solutions are exactly what unmake the rewrite (the uniqueness note above).
 ///
 /// A head var the match did NOT bind and the RHS does NOT mention (one that appears
 /// only in the guard — `r(?a) <=> ?a :- p(?a, ?b)`) rides into the goal as a free
@@ -330,11 +334,18 @@ pub(super) fn guard_verdict(
         .into_iter()
         .filter(|v| fresh.contains(v) && !msubst.bindings.contains_key(v))
         .collect();
+    let binds = !needed.is_empty();
     let config = super::resolve::ResolveConfig {
         // Two only when the witness DECIDES the result — see the doc's uniqueness note.
-        max_solutions: if needed.is_empty() { 1 } else { 2 },
-        // WI-519: only a DEFINITE solution discharges the guard.
-        residuals: super::resolve::Residuals::Drop,
+        max_solutions: if binds { 2 } else { 1 },
+        // WI-519: only a DEFINITE solution discharges the guard. A guard that BINDS also
+        // asks whether the search could have MISSED a second witness, so it records the
+        // branches it drops (WI-20261202-KDHQQ) — see the uniqueness note.
+        residuals: if binds {
+            super::resolve::Residuals::DropAndRecord
+        } else {
+            super::resolve::Residuals::Drop
+        },
         // The guard is proved as goals, not rewritten: leaving `simplify` off keeps
         // the nested search from re-entering `apply_eq_rules` at every candidate
         // step, which is the re-entry `SIMP_GUARD_MAX_DEPTH` would otherwise have to
@@ -342,14 +353,21 @@ pub(super) fn guard_verdict(
         ..super::resolve::ResolveConfig::default()
     };
     kb.simp_guard_depth += 1;
-    let (solutions, _truncated) = kb.resolve_goals_with_truncation(goals, &config);
+    let (solutions, stats) = kb.resolve_goals_with_stats(goals, &config);
     kb.simp_guard_depth -= 1;
     let [solution] = &solutions[..] else {
         // Zero: refuted or undetermined. Two: the guard does not determine the rewrite.
         return GuardVerdict::NotHeld;
     };
-    if needed.is_empty() {
+    if !binds {
         return GuardVerdict::HoldsUnchanged;
+    }
+    // WI-20261202-KDHQQ — ONE witness determines the rewrite only where the search could not
+    // have missed a second: a branch cut short, or one no answer settled, may hold another
+    // witness, and the rewrite would then build with whichever the search reached first.
+    // Declined, as two witnesses are.
+    if super::guard_search_incomplete(&stats) {
+        return GuardVerdict::NotHeld;
     }
     let mut extended = msubst.clone();
     for vid in needed {

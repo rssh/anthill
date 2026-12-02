@@ -1121,11 +1121,12 @@ pub const DEFAULT_MAX_STEPS: u64 = 10_000_000;
 /// THREE MODES, BECAUSE THREE CONSUMERS WANT THREE THINGS, and the third is why this is not a
 /// bool any more. A consumer that reads [`Solution::is_definite`] takes the residual answers
 /// ([`Self::Yield`]). One that asks only whether a definite answer EXISTS — a proof, a
-/// `@[simp]` guard's discharge, a Γ proof — has them dropped, and reads an empty result as
-/// "not proved", which is true of a dropped branch too ([`Self::Drop`]). One that reads an
-/// empty result or a COUNT as a VERDICT — an integrity guard — cannot: a dropped branch may be
-/// a witness, and a `no` constraint over an `eq` nothing defines held because its search had
-/// dropped the one branch that compared ([`Self::DropAndRecord`]).
+/// `@[simp]` guard that only tests, a Γ proof — has them dropped, and reads an empty result
+/// as "not proved", which is true of a dropped branch too ([`Self::Drop`]). One that reads an
+/// empty result, a COUNT or a single answer as a VERDICT — an integrity guard, a `@[simp]`
+/// guard whose answer the rewrite builds with — cannot: a dropped branch may be a witness, and
+/// a `no` constraint over an `eq` nothing defines held because its search had dropped the one
+/// branch that compared ([`Self::DropAndRecord`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Residuals {
     /// A residual answer is yielded, its goals in [`Solution::residual`].
@@ -1178,9 +1179,10 @@ pub struct ResolveConfig {
     /// a non-empty `residual` — an undischarged goal the search couldn't decide): yielded by
     /// default, for residual-honest consumers that inspect [`Solution::is_definite`] (and the
     /// resolver tests that pin the residual mechanism); dropped for the decision boundaries
-    /// that ask "is there a (definite) solution?" — the prover, the `@[simp]` guards — so the
-    /// cap counts only definite solutions; and dropped AND recorded for the constraint guards,
-    /// which read emptiness as a verdict. See [`Residuals`].
+    /// that ask "is there a (definite) solution?" — the prover, a `@[simp]` guard that only
+    /// tests — so the cap counts only definite solutions; and dropped AND recorded for the
+    /// consumers that read emptiness or uniqueness as a verdict — the constraint guards, a
+    /// `@[simp]` guard that binds. See [`Residuals`].
     pub residuals: Residuals,
     /// Proposal 050 (WI-537) — the local-interpretation context Γ: a
     /// discrimination-tree overlay of facts the typer narrowed at a program
@@ -2411,6 +2413,10 @@ pub struct ResolveStats {
     /// same reason: `resolve` has no `Err` channel to return them on. A lazy consumer
     /// gets the faults from [`SearchStream::split_first`]'s `Err` instead.
     pub errors: Vec<ResolveError>,
+    /// The subset of `errors` that CUT the search — what also set `truncated`
+    /// ([`SearchStream::faults`]) — beside the diagnostics that decided nothing. A reader that
+    /// names why a search is incomplete names one of these (WI-20261202-KDHQQ).
+    pub faults: Vec<ResolveError>,
     /// WI-20261202-KDHQQ — the first branch a [`Residuals::DropAndRecord`] search DROPPED
     /// because it ended with goals no answer settled; `None` when it dropped none, and always
     /// for a search in another mode.
@@ -3023,6 +3029,7 @@ impl SearchStream {
         stats.truncated = self.truncated;
         stats.out_of_fuel = self.out_of_fuel;
         stats.errors = self.errors.clone();
+        stats.faults = self.faults.clone();
         stats.dropped_residual = self.dropped_residual.clone();
         stats
     }
@@ -8038,7 +8045,7 @@ impl KnowledgeBase {
     /// from a truncated search is UNDECIDED, never a refutation, so the eager
     /// constraint / quantifier guards (`eval_negation_guard` / `eval_forall_guard`
     /// / `eval_count_guard`) consult this before reading `is_empty()` / a count as
-    /// a verdict — raising a loud "undecidable within depth budget" rather than
+    /// a verdict — raising a loud "undecidable" (naming the budget or the fault) rather than
     /// silently deciding from an incomplete search. Drains via
     /// [`SearchStream::drain_all`], which keeps the stream alive past exhaustion
     /// so the flag survives (the plain `split_first` loop dropped it).
@@ -17867,7 +17874,12 @@ impl KnowledgeBase {
     /// `Value::Entity` spine over `Value::Var` leaves (N20EZ), and its leaves
     /// count exactly as the rebuilt term's did; a `Node` descends through the
     /// occurrence walker; a scalar carries none.
-    fn collect_unbound_vars_value(&self, v: &Value, subst: &Substitution, out: &mut Vec<VarId>) {
+    pub(crate) fn collect_unbound_vars_value(
+        &self,
+        v: &Value,
+        subst: &Substitution,
+        out: &mut Vec<VarId>,
+    ) {
         let push = |out: &mut Vec<VarId>, w: VarId| {
             if !out.contains(&w) {
                 out.push(w);
