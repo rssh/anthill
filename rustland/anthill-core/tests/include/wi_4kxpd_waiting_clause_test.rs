@@ -14,7 +14,7 @@
 //! same relation written with a bodyless sibling did not. The rotated goal was the
 //! whole goal: it re-ran the clauses that had answered and floundered as the whole
 //! goal. And a proof that finished after any delay left through the flounder exit,
-//! past answer dedup and, under `definite_only`, dropped.
+//! past answer dedup and, under `Residuals::Drop`, dropped.
 //!
 //! CONTROLS, measured 2026-11-14 with this file run at the parent commit and with three
 //! temporary switches in one build, each backing out one part: the empty-goals exit
@@ -249,7 +249,7 @@ fn a_waiting_clause_answers_once_the_caller_binds_its_variable() {
 fn an_answer_found_after_a_rotation_is_definite() {
     let mut kb = crate::common::load_kb_with(CALLER_BINDS);
     let definite_only = ResolveConfig {
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
     let rows = rows(&mut kb, "test.kxpd_binds.both", 1, &definite_only);

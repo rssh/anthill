@@ -248,11 +248,11 @@ pub(super) enum GuardVerdict {
 ///
 /// THREE-VALUED, COLLAPSED TO "FIRE" / "DO NOT FIRE" (WI-067, the same collapse
 /// [`super::typing::typed_pattern_bounds_hold`] documents). The search runs
-/// `definite_only`, so a FLOUNDERED answer — an undischarged residual, a delayed
+/// `Residuals::Drop`, so a FLOUNDERED answer — an undischarged residual, a delayed
 /// goal over an unbound variable — is not yielded and the guard does not hold; an
 /// undetermined guard therefore leaves the redex standing instead of being decided
 /// by negation-as-failure. That matters for a NEGATED guard above all: `not(p(?x))`
-/// over an undecidable `p` must not launder into a fire, and under `definite_only`
+/// over an undecidable `p` must not launder into a fire, and under `Residuals::Drop`
 /// it does not (WI-628 taints the outer stream with the inner truncation).
 ///
 /// AN OPEN-WORLD OPERAND DECLINES BEFORE THE SEARCH RUNS (also found by
@@ -334,7 +334,7 @@ pub(super) fn guard_verdict(
         // Two only when the witness DECIDES the result — see the doc's uniqueness note.
         max_solutions: if needed.is_empty() { 1 } else { 2 },
         // WI-519: only a DEFINITE solution discharges the guard.
-        definite_only: true,
+        residuals: super::resolve::Residuals::Drop,
         // The guard is proved as goals, not rewritten: leaving `simplify` off keeps
         // the nested search from re-entering `apply_eq_rules` at every candidate
         // step, which is the re-entry `SIMP_GUARD_MAX_DEPTH` would otherwise have to

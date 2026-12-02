@@ -2923,8 +2923,9 @@ pub enum LoadError {
         detail: String,
     },
     /// WI-628: a registered integrity constraint whose proof search did not decide it —
-    /// it TRUNCATED at the resolver depth limit, or a goal of it faulted — so it is
-    /// neither cleanly `Violated` nor safely `Holds`; `detail` says which.
+    /// it TRUNCATED at the resolver depth limit, a goal of it faulted, or a branch of it
+    /// ended with goals no answer settled (WI-20261202-KDHQQ) — so it is neither cleanly
+    /// `Violated` nor safely `Holds`; `detail` says which.
     /// Load-BLOCKING: admitting the KB while a constraint's verdict was decided
     /// from an incomplete search is the unsoundness WI-628 closes. Distinct from
     /// `ConstraintLoweringFailed` (a malformed constraint FORM — here the form is

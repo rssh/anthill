@@ -120,7 +120,7 @@ fn gamma_fact_over_one_parameter_does_not_discharge_another() {
 #[test]
 fn symbolic_goal_with_empty_gamma_stays_unproven_via_floundering() {
     // No Γ fact, `b` symbolic: `neq(b, 0)` → `not(eq(b, 0))`, eq(b,0) is
-    // non-ground, so NAF flounders and `definite_only` drops it — UNPROVEN.
+    // non-ground, so NAF flounders and `Residuals::Drop` drops it — UNPROVEN.
     // This is the soundness guard: failure-to-prove never becomes a "drop".
     let mut kb = crate::common::load_kb_with("namespace wi537.flounder\nend\n");
     let neq = neq_sym(&mut kb);

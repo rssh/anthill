@@ -186,7 +186,7 @@ fn call(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
 /// Resolve a term conjunction, keeping only DEFINITE solutions — the WI-519 decision
 /// boundary, so a floundered residual cannot be counted as a proof.
 ///
-/// FILTERED, not `definite_only: true`: that flag PRUNES the search as well as the
+/// FILTERED, not `Residuals::Drop`: that flag PRUNES the search as well as the
 /// answers, and the WI-580 case-split reaches solutions through branches it drops.
 fn definite(kb: &mut KnowledgeBase, goals: &[TermId]) -> usize {
     let gs: Vec<Value> = goals.iter().map(|&t| Value::term(t)).collect();

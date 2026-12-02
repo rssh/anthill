@@ -1115,6 +1115,44 @@ pub struct OpaqueSkolems {
 /// under a minute.
 pub const DEFAULT_MAX_STEPS: u64 = 10_000_000;
 
+/// What a search does with an answer that left goals UNDISCHARGED — one no answer settled,
+/// which is neither a definite answer nor a refutation (WI-519, WI-20261202-KDHQQ).
+///
+/// THREE MODES, BECAUSE THREE CONSUMERS WANT THREE THINGS, and the third is why this is not a
+/// bool any more. A consumer that reads [`Solution::is_definite`] takes the residual answers
+/// ([`Self::Yield`]). One that asks only whether a definite answer EXISTS — a proof, a
+/// `@[simp]` guard's discharge, a Γ proof — has them dropped, and reads an empty result as
+/// "not proved", which is true of a dropped branch too ([`Self::Drop`]). One that reads an
+/// empty result or a COUNT as a VERDICT — an integrity guard — cannot: a dropped branch may be
+/// a witness, and a `no` constraint over an `eq` nothing defines held because its search had
+/// dropped the one branch that compared ([`Self::DropAndRecord`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Residuals {
+    /// A residual answer is yielded, its goals in [`Solution::residual`].
+    #[default]
+    Yield,
+    /// A residual answer is dropped: it never counts toward `max_solutions` and never
+    /// masquerades as a definite answer.
+    Drop,
+    /// Dropped as [`Self::Drop`] drops it, and the first branch dropped is kept on
+    /// [`ResolveStats::dropped_residual`] for the consumer to read as "the answers may be
+    /// more than these". So that the record is not a branch a later goal REFUTES, an
+    /// undecided goal with goals after it waits behind them until a branch is recorded, as
+    /// it does under [`Self::Yield`]; [`Self::Drop`] drops it at once, the later goals unrun,
+    /// which is the same "no definite answer" to its consumers and cheaper.
+    DropAndRecord,
+}
+
+impl Residuals {
+    /// A residual answer is not yielded.
+    pub fn drops(self) -> bool {
+        match self {
+            Residuals::Yield => false,
+            Residuals::Drop | Residuals::DropAndRecord => true,
+        }
+    }
+}
+
 /// Configuration for SLD resolution.
 pub struct ResolveConfig {
     /// The deepest a goal may be NESTED (default 100): a goal opened from a clause's body
@@ -1136,16 +1174,14 @@ pub struct ResolveConfig {
     pub max_solutions: usize,
     /// Whether to apply equational rewriting as fallback during resolution.
     pub simplify: bool,
-    /// WI-519 (residual honesty): when `true`, a FLOUNDERED solution (one with
-    /// a non-empty `residual` — an undischarged goal the search couldn't decide)
-    /// is NOT yielded; the search skips it and continues. So such a result never
-    /// counts toward `max_solutions` and never masquerades as a definite answer.
-    /// Decision boundaries that ask "is there a (definite) solution?" — the
-    /// prover, constraint guards — set this; the cap then counts only definite
-    /// solutions. Default `false`: residual solutions ARE returned, for
-    /// residual-honest consumers that inspect [`Solution::is_definite`] (and the
-    /// resolver tests that pin the residual mechanism).
-    pub definite_only: bool,
+    /// WI-519 (residual honesty) — what the search does with a FLOUNDERED solution (one with
+    /// a non-empty `residual` — an undischarged goal the search couldn't decide): yielded by
+    /// default, for residual-honest consumers that inspect [`Solution::is_definite`] (and the
+    /// resolver tests that pin the residual mechanism); dropped for the decision boundaries
+    /// that ask "is there a (definite) solution?" — the prover, the `@[simp]` guards — so the
+    /// cap counts only definite solutions; and dropped AND recorded for the constraint guards,
+    /// which read emptiness as a verdict. See [`Residuals`].
+    pub residuals: Residuals,
     /// Proposal 050 (WI-537) — the local-interpretation context Γ: a
     /// discrimination-tree overlay of facts the typer narrowed at a program
     /// point, consulted at the candidate step (`step_init`) exactly like the
@@ -1233,7 +1269,7 @@ impl Default for ResolveConfig {
             max_steps: DEFAULT_MAX_STEPS,
             max_solutions: 0,
             simplify: false,
-            definite_only: false,
+            residuals: Residuals::Yield,
             gamma: None,
             opaque_skolems: None,
             dedup_answers: true,
@@ -2375,6 +2411,64 @@ pub struct ResolveStats {
     /// same reason: `resolve` has no `Err` channel to return them on. A lazy consumer
     /// gets the faults from [`SearchStream::split_first`]'s `Err` instead.
     pub errors: Vec<ResolveError>,
+    /// WI-20261202-KDHQQ — the first branch a [`Residuals::DropAndRecord`] search DROPPED
+    /// because it ended with goals no answer settled; `None` when it dropped none, and always
+    /// for a search in another mode.
+    ///
+    /// A COMPLETENESS SIGNAL, beside `truncated` and for the same readers: the integrity
+    /// guards read an empty result or a count as a VERDICT, and a dropped branch is a witness
+    /// that was neither proved nor refuted. Without it a `no` constraint over an `eq` the
+    /// carrier declares and nothing defines counted no witness, and held. See
+    /// [`DroppedResidual`].
+    pub dropped_residual: Option<Rc<DroppedResidual>>,
+}
+
+/// WI-20261202-KDHQQ — a branch a [`Residuals::DropAndRecord`] search dropped with goals
+/// left: the goals, the substitution they stood under, and the goals among them the search
+/// recorded as having NO ANSWER, each with why ([`UnknownCause`]).
+///
+/// A goal of `goals` absent from `undecided` is an ordinary flounder — one waiting on a
+/// variable nothing bound — OR an undecided goal no producer gave a cause: a comparison by a
+/// carrier `eq` that is declared and defined by nothing comes back a plain delay
+/// ([`PredicateProof::Undefined`]). So absence is not "it waits on a variable"; the
+/// description claims no cause it was not given.
+#[derive(Clone, Debug)]
+pub struct DroppedResidual {
+    goals: Vec<Value>,
+    undecided: Vec<(Value, UnknownCause)>,
+    subst: Substitution,
+}
+
+impl DroppedResidual {
+    /// The branch, said for a diagnostic: its goals under the branch's bindings — the goal
+    /// the guard's search reached, `eq(red, red)`, not the `eq(?x, ?x)` it was written as —
+    /// and, for each goal the search recorded a cause for, that goal and its cause.
+    pub fn describe(&self, kb: &mut KnowledgeBase) -> String {
+        let goals: Vec<Value> = self.goals.iter().map(|g| kb.reify_value(g, &self.subst)).collect();
+        let undecided: Vec<(Value, UnknownCause)> = self
+            .undecided
+            .iter()
+            .map(|(g, c)| (kb.reify_value(g, &self.subst), *c))
+            .collect();
+        let printer = crate::persistence::print::TermPrinter::quoting_source(kb);
+        let shown: Vec<String> = goals
+            .iter()
+            .map(|g| format!("`{}`", printer.print_value(g)))
+            .collect();
+        let mut out = format!(
+            "a branch of its search ended with {} and no answer settled it",
+            shown.join(", ")
+        );
+        for (goal, cause) in &undecided {
+            let why = match cause {
+                UnknownCause::OpenWorldParameter => "ranges over an open-world parameter",
+                UnknownCause::OpaqueSkolem => "ranges over a universally quantified parameter",
+                UnknownCause::Unreduced => "holds a call no implementation runs",
+            };
+            out.push_str(&format!("; `{}` {why}", printer.print_value(goal)));
+        }
+        out
+    }
 }
 
 /// Lazy search stream that yields one solution at a time via
@@ -2485,6 +2579,9 @@ pub struct SearchStream {
     /// `config.max_solutions` as [`Self::drain_all`] does: a query limited to `n` answers
     /// ends after the `n`th, and that end is the one asked for, not a truncation.
     answers_yielded: usize,
+    /// WI-20261202-KDHQQ — see [`ResolveStats::dropped_residual`]. Written by
+    /// [`Self::note_dropped_residual`] alone.
+    dropped_residual: Option<Rc<DroppedResidual>>,
     /// WI-20261121-G8E02 — the proof record of a search in PROOF MODE
     /// ([`KnowledgeBase::resolve_lazy_goal_with_proof`]); `None` for every other search, and
     /// then every proof hook below does nothing. The query's one goal is node 1.
@@ -2782,7 +2879,7 @@ impl SearchStream {
     /// because an later candidate PROVED `P`. That answer is complete — an earlier
     /// candidate's faulted comparison did not contribute to it — so marking the outer
     /// stream truncated there makes the eager guards (`eval_negation_guard`,
-    /// `eval_forall_guard`, the counting config, all `definite_only`) read
+    /// `eval_forall_guard`, the counting config, all `Residuals::DropAndRecord`) read
     /// `from_emptiness(true, truncated, …)` as UNDECIDABLE for a constraint that was
     /// definitively decided: a load-time failure where there was none.
     ///
@@ -2926,6 +3023,7 @@ impl SearchStream {
         stats.truncated = self.truncated;
         stats.out_of_fuel = self.out_of_fuel;
         stats.errors = self.errors.clone();
+        stats.dropped_residual = self.dropped_residual.clone();
         stats
     }
 
@@ -3548,15 +3646,18 @@ impl SearchStream {
         // anything in its derivation waited (`reset` keeps the mode, at 0), so a proof that
         // finished after a delay met `0 >= 0` here and left as a FLOUNDERED branch with an
         // empty residual — past answer dedup (a second `?x = 5` from the same query) and,
-        // under `definite_only`, dropped: a `no` constraint over an answer found after a
-        // rotation held while the query answered it. A proof with no goals left is step 3's.
+        // under a mode that drops residuals, dropped: a `no` constraint over an answer found
+        // after a rotation held while the query answered it. A proof with no goals left is
+        // step 3's.
         if let DelayMode::Delayed { consecutive_delays } = &delay_mode {
             if !frame.goals.is_empty() && *consecutive_delays >= frame.goals.len() {
                 // WI-519: this is a FLOUNDERED branch (delay-and-rotate exhausted
                 // with goals still undischarged). In definite-only mode it is not
-                // a solution — skip it so it never counts toward `max_solutions`
-                // or masquerades as success.
-                if self.config.definite_only {
+                // a solution — it is dropped below, so it never counts toward
+                // `max_solutions` or masquerades as success. Once a branch is
+                // recorded as dropped (KDHQQ), this one changes nothing a reader sees,
+                // whether its goals are undecided or refuted: dropped at once.
+                if self.drops_unrecorded() {
                     self.stack.pop();
                     return Some(StepResult::Continue);
                 }
@@ -3592,6 +3693,14 @@ impl SearchStream {
                     .iter()
                     .filter_map(|g| g.wait.cause().map(|c| (g.goal.clone(), c)))
                     .collect();
+                // WI-20261202-KDHQQ — dropped, and recorded: no answer, and no refutation
+                // either. AFTER the residual is built, so a goal whose waiting clause no
+                // longer matches refutes the branch above rather than leaving it undecided.
+                if self.config.residuals.drops() {
+                    self.stack.pop();
+                    self.note_dropped_residual(residual, undecided, subst);
+                    return Some(StepResult::Continue);
+                }
                 let popped = self.stack.pop().unwrap();
                 // WI-20261121-G8E02 — proof mode: the goals left unchecked are the proof's
                 // residual leaves.
@@ -5436,14 +5545,14 @@ impl SearchStream {
 
     /// The current frame's only goal, which waits with nothing left to wait behind, IS the
     /// answer's residual: pop the frame and yield it — undecided with `cause` if it has one
-    /// — or, under `definite_only`, skip it (WI-519: a floundered residual is not a
-    /// definite solution).
+    /// — or, where the mode drops residuals, drop it (WI-519: a floundered residual is not a
+    /// definite solution; KDHQQ: nor a refutation, so the drop is recorded).
     fn yield_sole_goal(&mut self, goal: Value, cause: Option<UnknownCause>) -> Option<StepResult> {
+        if self.config.residuals.drops() {
+            return self.drop_undecided_goal(goal, cause);
+        }
         let popped = self.stack.pop().unwrap();
         let subst = popped.subst;
-        if self.config.definite_only {
-            return Some(StepResult::Continue);
-        }
         // WI-20261121-G8E02 — proof mode: the sole goal is the proof's residual leaf.
         let node = popped.goals.first().map_or(0, |g| g.proof.node);
         self.proof_note_yield(popped.path, vec![(node, goal.clone())]);
@@ -5452,6 +5561,57 @@ impl SearchStream {
             undecided: cause.map(|c| vec![(goal.clone(), c)]).unwrap_or_default(),
             residual: vec![goal],
         }))
+    }
+
+    /// WI-20261202-KDHQQ — pop the current frame, which ends with `goal` left undecided, under
+    /// a mode that drops residual answers: [`Self::note_dropped_residual`] over it, under the
+    /// frame's own bindings.
+    fn drop_undecided_goal(
+        &mut self,
+        goal: Value,
+        cause: Option<UnknownCause>,
+    ) -> Option<StepResult> {
+        let frame = self.stack.pop().unwrap();
+        let undecided = cause.map(|c| vec![(goal.clone(), c)]).unwrap_or_default();
+        self.note_dropped_residual(vec![goal], undecided, frame.subst);
+        Some(StepResult::Continue)
+    }
+
+    /// WI-20261202-KDHQQ — whether a branch left undecided may be dropped as soon as it is
+    /// seen, with the goals after it unrun and nothing built for it: every time under
+    /// [`Residuals::Drop`], and under [`Residuals::DropAndRecord`] once a drop is recorded —
+    /// a second one changes nothing [`ResolveStats::dropped_residual`] says. Before that, a
+    /// branch is dropped where it ENDS, so a goal after the undecided one may still refute it.
+    fn drops_unrecorded(&self) -> bool {
+        match self.config.residuals {
+            Residuals::Yield => false,
+            Residuals::Drop => true,
+            Residuals::DropAndRecord => self.dropped_residual.is_some(),
+        }
+    }
+
+    /// WI-20261202-KDHQQ — a search that drops residual answers dropped a branch that ended
+    /// with `goals` left, under `subst`, `undecided` naming the ones that had no answer and
+    /// why: not a definite answer, so not yielded (WI-519) — and not a refutation either, so
+    /// under [`Residuals::DropAndRecord`] the FIRST one is kept for
+    /// [`ResolveStats::dropped_residual`], whose readers take an empty result or a count as a
+    /// verdict.
+    ///
+    /// EVERY drop of a branch that reached its end with goals left calls this — the flounder
+    /// gate in `step_init`, and [`Self::drop_undecided_goal`] for a sole goal left undecided —
+    /// so none is dropped unrecorded. A branch REFUTED is not one: a waiting clause whose head
+    /// no longer matches pops as any failed branch does, and so does a branch a goal after the
+    /// undecided one fails, which is why that goal waits behind them
+    /// ([`Self::drops_unrecorded`]).
+    fn note_dropped_residual(
+        &mut self,
+        goals: Vec<Value>,
+        undecided: Vec<(Value, UnknownCause)>,
+        subst: Substitution,
+    ) {
+        if self.config.residuals == Residuals::DropAndRecord && self.dropped_residual.is_none() {
+            self.dropped_residual = Some(Rc::new(DroppedResidual { goals, undecided, subst }));
+        }
     }
 
     /// The BLOCKED wait of `goal`, answered with `cause` (`None` for a delay): its
@@ -6307,7 +6467,7 @@ impl SearchStream {
             max_steps: self.remaining_fuel(),
             max_solutions: 0,
             simplify: self.config.simplify,
-            definite_only: false,
+            residuals: Residuals::Yield,
             gamma: self.config.gamma.clone(),
             opaque_skolems: self.config.opaque_skolems.clone(),
             memory: self.config.memory.clone(),
@@ -6361,7 +6521,7 @@ impl SearchStream {
                         for err in drained.faults.iter().cloned() {
                             ResolveError::push_deduped(&mut self.faults, err);
                         }
-                        if self.config.definite_only {
+                        if self.drops_unrecorded() {
                             self.stack.pop();
                             return Some(StepResult::Continue);
                         }
@@ -6540,7 +6700,7 @@ impl SearchStream {
         } else {
             // Ground: classify the inner goal P — DEFINITE (P holds → not(P)
             // fails), FLOUNDERED or TRUNCATED (undecided → not(P) undecided), or
-            // COMPLETE-empty (P false → not(P) succeeds). `definite_only` is OFF
+            // COMPLETE-empty (P false → not(P) succeeds). Residuals are YIELDED
             // for this sub-search so residuals stay observable for the flounder
             // check (WI-519 three-way + WI-628 truncation).
             let goal_v = kb.reify_value(&inner, &subst);
@@ -6552,7 +6712,7 @@ impl SearchStream {
                 max_steps: self.remaining_fuel(),
                 max_solutions: 0,
                 simplify: self.config.simplify,
-                definite_only: false,
+                residuals: Residuals::Yield,
                 // WI-537: the inner `P` of `not(P)` must see Γ too, so a Γ fact
                 // proving `P` correctly fails `not(P)` (sound negation under Γ).
                 gamma: self.config.gamma.clone(),
@@ -6642,7 +6802,7 @@ impl SearchStream {
                 //
                 // WI-628(b): if the inner search TRUNCATED, taint the OUTER stream
                 // so the eager consumers see it. This is load-bearing under
-                // `definite_only`: the frame below is skipped WITHOUT yielding a
+                // a mode that drops residuals: the frame below is skipped WITHOUT yielding a
                 // residual, so the sub-stream's local `truncated` (dropped with
                 // `v`) would otherwise vanish — a nested `not(Q)` truncation would
                 // be invisible and a forall/negation/count guard would read the
@@ -6668,14 +6828,18 @@ impl SearchStream {
                 // yield in `step_init`, and the rotation terminates because a
                 // still-floundering `not(P)` re-enters here as the sole goal, or
                 // `consecutive_delays` reaches `goals.len()`).
-                if self.config.definite_only {
+                if self.drops_unrecorded() {
                     // A floundered/truncated `not(P)` can never be discharged
                     // DEFINITELY, and `P` is GROUND here (the `else`/ground branch)
                     // so re-resolving after the tail binds nothing stays undecided
                     // (a truncated search only loses budget as depth grows) — the
                     // whole conjunction is non-definite regardless of the tail.
                     // Skip the frame outright (no rotation, no residual yield).
-                    // WI-519 / WI-628.
+                    // WI-519 / WI-628. NOT where the drop is to be recorded
+                    // (`Residuals::DropAndRecord`, KDHQQ) and none is yet: a goal of the
+                    // tail may still REFUTE the branch, which is then no undecided one, so
+                    // `not(P)` waits behind the tail below and the branch is dropped where it
+                    // ends — as the sole goal, or at `step_init`'s exhaustion gate.
                     self.stack.pop();
                     return Some(StepResult::Continue);
                 }
@@ -7795,7 +7959,7 @@ impl KnowledgeBase {
                 simplify: config.simplify,
                 // WI-519: thread the residual-honesty mode into the stream's
                 // config so the step functions skip floundered yields.
-                definite_only: config.definite_only,
+                residuals: config.residuals,
                 // WI-537: the Γ overlay rides into the stream so `step_init`'s
                 // candidate step can consult it (an `Rc` clone — a refcount bump).
                 gamma: config.gamma.clone(),
@@ -7819,6 +7983,7 @@ impl KnowledgeBase {
             errors: Vec::new(),
             faults: Vec::new(),
             answers_yielded: 0,
+            dropped_residual: None,
             proof: None,
             pending_proof: None,
         }
@@ -11477,12 +11642,14 @@ impl KnowledgeBase {
             } => BuiltinResult::Delay { truncated },
             // WI-1092 — the carrier DECLARES this `eq` member and nothing defines it.
             // Not `sem_verdict(false)`: "these two are unequal" is a claim, and there
-            // is nothing here to make it with. The resolver has no error channel (an
-            // op's own runtime error residualizes here too, three lines up), so the
-            // goal stays undecided — complete, hence non-truncated: no branch was cut,
-            // the definition is missing. The LOUD verdict for the same target is the
-            // eval face's (`OperationBodyMissing`), which is where a program that runs
-            // it, rather than merely resolving over it, ends up.
+            // is nothing here to make it with. The goal stays undecided — complete, hence
+            // non-truncated: no branch was cut, the definition is missing. A query keeps it
+            // as its residual; an integrity guard, which resolves
+            // `Residuals::DropAndRecord`, drops the branch and reads the drop as undecided
+            // (`ResolveStats::dropped_residual`, WI-20261202-KDHQQ — it read it as refuted,
+            // and a `no` constraint over this `eq` held). The LOUD verdict for the same
+            // target is the eval face's (`OperationBodyMissing`), which is where a program
+            // that runs it, rather than merely resolving over it, ends up.
             PredicateProof::Undefined => BuiltinResult::delay(),
         }
     }
@@ -12960,7 +13127,7 @@ impl KnowledgeBase {
                 //   * the stream is still marked TRUNCATED, by `record_error`. That half
                 //     is what protects the three EAGER guard consumers —
                 //     `eval_negation_guard`, `eval_forall_guard`, the counting-quantifier
-                //     config — which resolve with `definite_only: true`, never see the
+                //     config — which resolve with `Residuals::DropAndRecord`, never see the
                 //     residual, and let `GuardStatus::from_emptiness` read the empty
                 //     result as a verdict unless the flag is set. Without it a
                 //     `constraint c :- negation(query(… gt(?a, ?b) …))` over a
@@ -19943,7 +20110,7 @@ mod tests {
         // WI-628(b) piece (a): a nested `not(P)` whose inner search TRUNCATES must
         // taint the OUTER stream's `truncated` flag, so an eager consumer sees it.
         // This is the exact mechanism the `forall` guard relies on — it synthesizes
-        // `not(body)` goals and resolves them under `definite_only: true`, where the
+        // `not(body)` goals and resolves them dropping residuals, where the
         // truncated `not(P)` frame is SKIPPED WITHOUT yielding a residual. Before
         // piece (a), the sub-stream's local `truncated` was dropped with the drained
         // verdict and the outer `resolve_goals_with_truncation` reported
@@ -19987,12 +20154,12 @@ mod tests {
         };
         let not_loop_1 = mk_not(&mut kb, loop_sym);
 
-        // definite_only: true is the guard/quantifier discharge mode — the frame is
+        // `Residuals::Drop` is the guard/quantifier discharge mode — the frame is
         // skipped WITHOUT a residual, so ONLY the surfaced `truncated` flag carries
         // the undecidedness.
         let config = ResolveConfig {
             max_depth: 8,
-            definite_only: true,
+            residuals: Residuals::Drop,
             ..Default::default()
         };
         let (sols, truncated) =
@@ -20100,11 +20267,11 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        // definite_only is the guard/quantifier discharge mode — the frame is skipped
+        // `Residuals::Drop` is the guard/quantifier discharge mode — the frame is skipped
         // WITHOUT a residual, so ONLY the surfaced `truncated` flag carries the
         // undecidedness. This is the exact path `eval_negation_guard` &co. drive.
         let config = ResolveConfig {
-            definite_only: true,
+            residuals: Residuals::Drop,
             ..Default::default()
         };
         let pinned = pinned_eq(&mut kb, eq_sym, myeq, eq_goal);
@@ -20154,10 +20321,10 @@ mod tests {
             "eq over unequal decided operands definitely fails — no solution"
         );
 
-        // Default (NON-definite_only) delay mode: the truncating eq RESIDUALIZES —
+        // Default (`Residuals::Yield`) delay mode: the truncating eq RESIDUALIZES —
         // it yields one solution carrying `eq(box(1),box(2))` as residual AND still
         // taints truncated (the fold runs before the delay_mode branch, so the flag
-        // is set on the residualize path too, not only under definite_only).
+        // is set on the residualize path too, not only where residuals are dropped).
         let default_cfg = ResolveConfig::default();
         let pinned = pinned_eq(&mut kb, eq_sym, myeq, eq_goal);
         let (sols_d, truncated_d) =
@@ -23517,7 +23684,7 @@ mod tests {
             max_depth: 20,
             max_solutions: 4,
             simplify: false,
-            definite_only: false,
+            residuals: Residuals::Yield,
             ..Default::default()
         };
         let solutions = kb.resolve(&[query], &config);
@@ -23858,7 +24025,7 @@ mod tests {
                     max_depth: usize::MAX,
                     max_solutions: 1,
                     simplify: false,
-                    definite_only: false,
+                    residuals: Residuals::Yield,
                     ..Default::default()
                 };
 
@@ -23953,7 +24120,7 @@ mod tests {
             max_depth: usize::MAX,
             max_solutions: 1,
             simplify: false,
-            definite_only: false,
+            residuals: Residuals::Yield,
             ..Default::default()
         };
         let (sols, stats) = kb.resolve_with_stats(&[query], &config);
@@ -23988,7 +24155,7 @@ mod tests {
                     max_depth: usize::MAX,
                     max_solutions: 1,
                     simplify: false,
-                    definite_only: false,
+                    residuals: Residuals::Yield,
                     ..Default::default()
                 };
 

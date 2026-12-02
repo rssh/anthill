@@ -197,7 +197,8 @@ pub enum GuardCheck {
     /// with the invariant unenforced.
     Unsupported(GuardSource, String),
     /// WI-628 — the constraint's proof search TRUNCATED at the resolver depth
-    /// limit, or a goal of it faulted, so it can be neither confirmed nor refuted;
+    /// limit, or a goal of it faulted, or a branch of it ended with goals no answer
+    /// settled (WI-20261202-KDHQQ), so it can be neither confirmed nor refuted;
     /// the reason says which. Distinct
     /// from `Unsupported` (a malformed form): the form is fine, the SEARCH was
     /// incomplete. The loader routes this to a load-BLOCKING error rather than
@@ -221,8 +222,9 @@ enum GuardStatus {
     Holds,
     /// The constraint is violated (search ran to completion).
     Violated,
-    /// The search did not decide the constraint — it truncated at the depth limit, or
-    /// it reported a FAULT ([`crate::kb::resolve::ResolveError`]).
+    /// The search did not decide the constraint — it truncated at the depth limit, it
+    /// reported a FAULT ([`crate::kb::resolve::ResolveError`]), or it dropped a branch no
+    /// answer settled ([`resolve::ResolveStats::dropped_residual`], WI-20261202-KDHQQ).
     ///
     /// AN OWNED STRING, and it had to stop being `&'static str`. The static wording
     /// always named the depth budget, which is the wrong cause for a fault: a cross-sort
@@ -233,16 +235,48 @@ enum GuardStatus {
     Undecidable(String),
 }
 
-/// The reason an undecided guard reports — the resolver's OWN words where the search
-/// reported a fault, and the depth-budget wording only where it did not.
+/// Whether a guard's drained search may be MISSING answers, so that an empty result or a
+/// count is no verdict: a branch was cut (WI-628 — a fault marks the search cut too), or a
+/// branch ended with goals no answer settled and the definite-only search dropped it
+/// (WI-20261202-KDHQQ). The second is the one the guards did not read: a `no` constraint
+/// over an `eq` the carrier declares and nothing defines counted zero witnesses and held,
+/// though `red = red` — the comparison was undecided, and the branch was simply gone.
+///
+/// One reader for the three guards, so a fourth cannot read `truncated` alone.
+fn guard_search_incomplete(stats: &resolve::ResolveStats) -> bool {
+    stats.truncated || stats.dropped_residual.is_some()
+}
+
+/// The reason an undecided guard reports: WHY its search may be missing answers, every cause
+/// it has — where the search was CUT, the resolver's own words for the fault that cut it, else
+/// the budget it reached (the step budget where it ran out of fuel, the depth budget where a
+/// branch went too deep); and where it DROPPED a branch no answer settled, the goals that
+/// branch left (kernel-language §8.4).
+///
+/// A fault is named only where it cut the search: one recorded as a mere diagnostic
+/// (`SearchStream::note_error` — a faulted candidate beside one that proved the goal) decided
+/// nothing, and naming it for a guard a dropped branch left undecided would blame a fault that
+/// has nothing to do with it.
 ///
 /// One builder for the three guards, so a fourth cannot quietly go back to blaming the
-/// depth limit for a fault that has nothing to do with it.
-fn guard_undecided_reason(kind: &str, errors: &[crate::kb::resolve::ResolveError]) -> String {
-    match errors.first() {
-        Some(err) => format!("{kind} constraint undecidable: {}", err.message),
-        None => format!("{kind} constraint undecidable within depth budget"),
+/// depth limit for a fault, or for a goal, that has nothing to do with it.
+fn guard_undecided_reason(
+    kb: &mut KnowledgeBase,
+    kind: &str,
+    stats: &resolve::ResolveStats,
+) -> String {
+    let mut causes: Vec<String> = Vec::new();
+    if stats.truncated {
+        causes.push(match stats.errors.first() {
+            Some(err) => err.message.clone(),
+            None if stats.out_of_fuel => "its search ran out of its step budget".to_string(),
+            None => "its search was cut at the depth budget".to_string(),
+        });
     }
+    if let Some(dropped) = &stats.dropped_residual {
+        causes.push(dropped.describe(kb));
+    }
+    format!("{kind} constraint undecidable: {}", causes.join("; and "))
 }
 
 impl GuardStatus {
@@ -258,8 +292,9 @@ impl GuardStatus {
     }
 
     /// WI-628 — map a guard whose verdict is "holds iff the search came back
-    /// EMPTY" (negation, forall) to a three-way verdict. If the search TRUNCATED
-    /// and is empty, the emptiness may be an artifact of the depth cut, so the
+    /// EMPTY" (negation, forall) to a three-way verdict. If the search is INCOMPLETE
+    /// ([`guard_search_incomplete`]: truncated, or a branch dropped undecided) and
+    /// empty, the emptiness may be an artifact of what was cut or dropped, so the
     /// verdict is `Undecidable(reason)` rather than a definite refutation. This is
     /// the check that MUST accompany every `is_empty()`-as-verdict read;
     /// centralizing it here (like the `drain_verdict` extraction on the resolver
@@ -270,8 +305,8 @@ impl GuardStatus {
     /// discards it. Passing the built string allocated a `format!` on every evaluation
     /// for a branch almost never taken — a cost the `&'static str` it replaced did not
     /// have.
-    fn from_emptiness(is_empty: bool, truncated: bool, reason: impl FnOnce() -> String) -> Self {
-        if truncated && is_empty {
+    fn from_emptiness(is_empty: bool, incomplete: bool, reason: impl FnOnce() -> String) -> Self {
+        if incomplete && is_empty {
             GuardStatus::Undecidable(reason())
         } else {
             GuardStatus::from_holds(is_empty)
@@ -6369,7 +6404,7 @@ impl KnowledgeBase {
             max_solutions: max.saturating_add(1),
             // WI-519: count only DEFINITE solutions — a floundered residual
             // (an undischarged goal) must not inflate the quantifier count.
-            definite_only: true,
+            residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
         // `resolve_goals_with_stats`, not `resolve_goals_with_truncation`: the latter
@@ -6379,12 +6414,13 @@ impl KnowledgeBase {
         // through `as_bind_value`, which unwraps a spliced occurrence; these goals come
         // from a `LogicalQuery` and must take the path they always took.
         let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-        let truncated = stats.truncated;
+        let incomplete = guard_search_incomplete(&stats);
         let count = solutions.len();
         // WI-628: a TRUNCATED search UNDERCOUNTS — branches abandoned at the
         // depth limit could hold more solutions — so the true count lies in
-        // `[count, ∞)`. The verdict `min ≤ n ≤ max` is trustworthy only when
-        // truncation cannot flip it across that whole interval (n only grows):
+        // `[count, ∞)`. So does one that DROPPED a branch no answer settled
+        // (KDHQQ): that branch may be a witness. The verdict `min ≤ n ≤ max` is
+        // trustworthy only when neither can flip it across that whole interval (n only grows):
         //   - known VIOLATED iff `count > max` (already over; stays over)
         //   - known HOLDS    iff `count ≥ min` AND `max` is unbounded (stays in)
         // Otherwise the depth cut leaves the count UNDECIDED — e.g. a `no_q`
@@ -6392,10 +6428,11 @@ impl KnowledgeBase {
         // `one_q` (max = 1) that found exactly one might have missed a second.
         let known_violated = count > max;
         let known_holds = count >= min && max == usize::MAX;
-        if truncated && !known_violated && !known_holds {
+        if incomplete && !known_violated && !known_holds {
             return Ok(GuardStatus::Undecidable(guard_undecided_reason(
+                self,
                 "counting-quantifier",
-                &stats.errors,
+                &stats,
             )));
         }
         Ok(GuardStatus::from_holds(count >= min && count <= max))
@@ -6448,22 +6485,23 @@ impl KnowledgeBase {
         // forall violated on an undecided (undischarged) witness.
         let config = resolve::ResolveConfig {
             max_solutions: 1,
-            definite_only: true,
+            residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
         let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-        let truncated = stats.truncated;
         // WI-628: a DEFINITE witness (non-empty) violates the forall regardless of
         // truncation; an EMPTY result from a truncated search is UNDECIDED — the
         // violating `(P ∧ not Q)` witness may lie in a branch cut at the depth
         // limit — so it must NOT read as "holds". (step_naf flipped exactly this
         // case from wrongly-VIOLATED to silently-HOLDS via the synthesized
         // `not(Q)`, whose inner truncation now taints this outer search through
-        // WI-628(b); `from_emptiness` catches it.)
+        // WI-628(b); `from_emptiness` catches it.) KDHQQ: and so is one whose `not(Q)`
+        // was left UNDECIDED — `Q` floundered, or compared by an `eq` nothing defines —
+        // which the definite-only search drops.
         Ok(GuardStatus::from_emptiness(
             solutions.is_empty(),
-            truncated,
-            || guard_undecided_reason("forall", &stats.errors),
+            guard_search_incomplete(&stats),
+            || guard_undecided_reason(self, "forall", &stats),
         ))
     }
 
@@ -6486,11 +6524,10 @@ impl KnowledgeBase {
                 max_solutions: 1,
                 // WI-519: only a DEFINITE inner solution refutes the negation; a
                 // floundered residual is undecided, not a refutation.
-                definite_only: true,
+                residuals: resolve::Residuals::DropAndRecord,
                 ..resolve::ResolveConfig::default()
             };
             let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
-            let truncated = stats.truncated;
             // WI-628: negation holds iff the inner query has no DEFINITE solution;
             // but an empty result from a TRUNCATED search is UNDECIDED (the
             // refuting solution may sit past the depth cut), so it must NOT read as
@@ -6498,8 +6535,8 @@ impl KnowledgeBase {
             // check so it cannot be forgotten.
             Ok(GuardStatus::from_emptiness(
                 solutions.is_empty(),
-                truncated,
-                || guard_undecided_reason("negation", &stats.errors),
+                guard_search_incomplete(&stats),
+                || guard_undecided_reason(self, "negation", &stats),
             ))
         } else {
             Ok(GuardStatus::Holds)

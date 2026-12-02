@@ -8,7 +8,7 @@
 //! not apply there. `dispatch_rule_body_dots` is ALSO a client of
 //! `check_apply_iter` (via `dispatch_calls_in_occ -> type_check_node`), with a
 //! structurally empty Γ. Before WI-557 a value precondition over a rule-body
-//! variable would float (`definite_only`) and raise a spurious
+//! variable would float (`Residuals::Drop`) and raise a spurious
 //! `UnsatisfiedPrecondition`, which `dispatch_calls_in_occ`'s `Err(_)` arm SWALLOWS
 //! — leaving the dot UNDISPATCHED (so the bug is observable as a missed dispatch,
 //! not as a surfaced error).

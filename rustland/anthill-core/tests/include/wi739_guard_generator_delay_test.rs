@@ -303,7 +303,7 @@ fn wi739_zero_head_param_spelling_still_proves() {
     // §"Relation shape": a zero-column relation's multiplicity IS its proof count).
     let cfg = ResolveConfig {
         max_solutions: 100,
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         dedup_answers: false,
         ..Default::default()
     };
@@ -327,7 +327,7 @@ fn wi739_zero_head_param_spelling_still_proves() {
 /// An earlier version of this test claimed the opposite — that dropping the gate
 /// would make it "wrongly come back proved" — which is false; the claim was
 /// written from reasoning and never checked. Asserting on the residual rather
-/// than on `definite_only` is what makes the outcome legible here.
+/// than on `Residuals::Drop` is what makes the outcome legible here.
 #[test]
 fn wi739_guard_on_unbindable_var_still_flounders_honestly() {
     let mut kb = load_kb();

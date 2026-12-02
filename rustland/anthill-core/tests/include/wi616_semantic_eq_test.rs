@@ -393,7 +393,7 @@ fn nonlinear_head_inverse_orientation_binds() {
 // ── soundness guards from the WI-616 code review ───────────────────────────
 
 /// (definite, undecided-residual) solution counts — the first is what a
-/// `definite_only` consumer (constraint guards, prove) would see; the second
+/// residual-dropping consumer (constraint guards, prove) would see; the second
 /// distinguishes BLOCKED from FAILED.
 fn solution_split(kb: &mut KnowledgeBase, pred: &str, a: &str, b: &str) -> (usize, usize) {
     let (definite, total) =

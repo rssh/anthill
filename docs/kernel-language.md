@@ -6782,8 +6782,17 @@ checked once after the complete source set has loaded and again when a fact that
 matches one of its trigger sorts is asserted:
 
 1. The post-load check blocks the load when the guard is violated, cannot be
-   lowered, or cannot be decided within the resolver budget. A constraint whose
-   text the load refuses is not checked.
+   lowered, or cannot be decided. A guard is undecided when its search was cut
+   by the resolver budget, when a goal of it faulted, or when a branch of it
+   ended with a goal no answer settles — a goal waiting on a variable nothing
+   binds, a call no implementation runs, a comparison by an `eq` the carrier
+   declares and nothing defines (WI-20261202-KDHQQ). A guard counts definite
+   answers, and such a branch is neither an answer nor a refutation, so a count
+   it could change is no verdict: `no ?x: col(?x) -: PartialEq.eq(?x, ?x)` over
+   an undefined `eq` is undecided, not satisfied. A definite answer still decides
+   what it decides — one witness violates a `no` and satisfies a `some` whatever
+   else the search left. The report names the goals the branch left. A
+   constraint whose text the load refuses is not checked.
 2. The per-assert check retracts and rejects a newly inserted fact when the guard
    is violated or undecidable.
 3. A labeled violation identifies the source constraint in its diagnostic.

@@ -198,7 +198,7 @@ fn decide_sort_goal(
     // The goal's own variables are existential, so one definite answer is the proof.
     let definite = ResolveConfig {
         max_solutions: 1,
-        definite_only: true,
+        residuals: crate::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
     let (solutions, stats) = kb.resolve_goals_with_stats(vec![substituted.clone()], &definite);

@@ -22,7 +22,7 @@
 //!    row, because no guarded dot rule is written anywhere today — see the note at
 //!    its call, which says so rather than letting a green suite imply coverage).
 //! 3. AN UNDETERMINED GUARD SUSPENDS, IT DOES NOT DECIDE (WI-067). The guard search
-//!    is `definite_only`, so a floundered `not(…)` yields nothing and the redex is
+//!    is `Residuals::Drop`, so a floundered `not(…)` yields nothing and the redex is
 //!    left standing (`an_undetermined_guard_suspends_rather_than_naf_deciding`); and a
 //!    guard over an OPEN-WORLD operand — a compile-time `var_ref` a scalar builtin
 //!    would read as a ground constant — declines before the search runs at all
@@ -42,7 +42,7 @@
 //! |---|---|---|
 //! | `has_equational_head` → `is_equation` in `is_directional_equation` (re-run for WI-906, 10 tests) | 9: everything but the control | `control_an_unguarded_…` |
 //! | the `guard_holds` call in `fire_simp_equation` | 5: `guard_decides_…`, `a_guard_reads_…`, `an_undetermined_…`, `a_value_guard_and_a_requires_guard_compose`, `stdlib_indexed_seq_…` | `control_…`, `the_typer_…`, the tag census, and a since-deleted `@[unfold]` row |
-//! | `definite_only: true` in `guard_holds` | 1: `an_undetermined_guard_suspends_rather_than_naf_deciding` | the other 8 — including its OWN two control rows, which is the point |
+//! | `Residuals::Drop` in `guard_holds` | 1: `an_undetermined_guard_suspends_rather_than_naf_deciding` | the other 8 — including its OWN two control rows, which is the point |
 //! | the `@[simp]` tag on `indexed_seq.anthill`'s `nth_oob_lo` | 2: `stdlib_indexed_seq_…` and the tag census | the other 7 |
 //! | `guard_verdict`'s `HoldsWith` arm (drop the witness) | 1: `a_variable_the_guard_binds_reaches_the_right_hand_side` | the other 10 |
 //! | `guard_verdict`'s open-world test | 1: `a_guard_over_symbolic_parameters_declines_at_the_typer` | the other 10 |
@@ -299,7 +299,7 @@ end
 
 // ── 3. an UNDETERMINED guard suspends ───────────────────────────────────
 
-/// THE SOUNDNESS ROW (WI-067) — the reason the guard search is `definite_only`.
+/// THE SOUNDNESS ROW (WI-067) — the reason the guard search is `Residuals::Drop`.
 ///
 /// `not(p_flounder(?a))` is the shape that laundered an undecidable goal into a
 /// success: `p_flounder`'s body is an undecidable `eq(?b, ?c)`, so the inner search
@@ -314,7 +314,7 @@ end
 ///   * `ctl(1, 2)` — `p_def(1)` holds, `not(…)` fails, and it does not.
 /// So the same negated guard fires, does not fire, and suspends, over one program.
 ///
-/// BACK OUT `definite_only: true` in `guard_holds` and the FIRST assertion below goes
+/// BACK OUT `Residuals::Drop` in `guard_holds` and the FIRST assertion below goes
 /// red while both control rows stay green — that is the whole point of the row.
 #[test]
 fn an_undetermined_guard_suspends_rather_than_naf_deciding() {

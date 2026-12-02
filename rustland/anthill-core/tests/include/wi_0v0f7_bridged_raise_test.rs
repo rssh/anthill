@@ -216,7 +216,7 @@ fn a_constraint_guard_over_a_raising_callee_blocks_the_load() {
     // THE CONSUMER THAT CAN STOP A PREVIOUSLY-LOADING PROGRAM, and the reason this
     // ticket says the decision had to be deliberate.
     //
-    // The eager guards resolve `definite_only: true`, so a faulted goal's residual
+    // The eager guards resolve `Residuals::Drop`, so a faulted goal's residual
     // never reaches them and they decide from EMPTINESS — guarded only by `truncated`,
     // which `ReduceFaults::fault` sets. Without that bit this constraint LOADS: the
     // quantified search comes back empty because the callee raised, and `no ?x: …`

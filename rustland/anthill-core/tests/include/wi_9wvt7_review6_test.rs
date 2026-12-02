@@ -225,8 +225,15 @@ end
 /// `Error.reify`, which it had, and a constraint over it did not load, while its one-operation
 /// twin `viaOp` was silent and loaded.
 ///
+/// A constraint over either goal is UNDECIDED since WI-20261202-KDHQQ, and that is the same
+/// verdict for the two, told as a goal left without an answer: `split(1)` has none — the load it
+/// asks for failed, and a raised account means no answer yet — so `forall` over it is neither
+/// satisfied nor violated. It LOADED before, the guard reading the branch its search dropped as
+/// a refutation of `not(split(1))`; what this row pins is what it pinned then — no fault, and
+/// nothing telling the author to reach for `Error.reify`.
+///
 /// FAILS with the partition read off a mark on the raise (the reading before this review):
-/// `split` is reported and its constraint refused. `readIt` and `viaOp` pass either way.
+/// `split` is reported as a fault. `readIt` and `viaOp` pass either way.
 #[test]
 fn a_caught_account_is_read_and_raised_again_is_the_runtimes() {
     assert_eq!(run_int64(LOAD_BAD, "test.r6.reraise.readIt"), Ok(7));
@@ -234,12 +241,22 @@ fn a_caught_account_is_read_and_raised_again_is_the_runtimes() {
         let messages = fault_messages(LOAD_BAD, goal);
         assert!(messages.is_empty(), "{goal}: the load's verdict is no fault: {messages:?}");
     }
-    let constrained = crate::common::replace_in_fixture(
-        LOAD_BAD,
-        "end\n",
-        "  fact item(1)\n  constraint allSplit: forall ?k: item(?k) -: split(?k)\nend\n",
-    );
-    assert_eq!(load_errors_of(&constrained), Vec::<String>::new());
+    for goal in ["split", "viaOp"] {
+        let constrained = crate::common::replace_in_fixture(
+            LOAD_BAD,
+            "end\n",
+            &format!("  fact item(1)\n  constraint all: forall ?k: item(?k) -: {goal}(?k)\nend\n"),
+        );
+        let errs = load_errors_of(&constrained);
+        let joined = errs.join("\n");
+        assert!(
+            errs.len() == 1
+                && joined.contains("undecidable: a branch of its search ended with")
+                && joined.contains(&format!("{goal}(1)"))
+                && !joined.contains("Error.reify"),
+            "{goal}: undecided, naming the goal left without an answer — not a fault: {errs:?}"
+        );
+    }
 }
 
 // ── C. the induction axiom's name ─────────────────────────────────────────────────────────

@@ -35,7 +35,7 @@
 //! RESIDUAL solution, and the Relation drain currently materializes that residual
 //! as though it were a definite row (WI-737 — the raise that fixes it is separate).
 //! So an eval-level `isEmpty` reads `false` both before and after this fix, for
-//! different reasons. `ResolveConfig.definite_only` is the honest lens: it is
+//! different reasons. `ResolveConfig.residuals` is the honest lens: it is
 //! exactly "a decision boundary that asks *is there a solution?*" (WI-519), and it
 //! separates "refuted / undecided" from "proved". Before the fix `not_diag(2,1)`
 //! produced a DEFINITE solution (the structural lie); after, it produces none.
@@ -94,14 +94,14 @@ fn goal(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
     })
 }
 
-/// Resolve with `definite_only` — the WI-519 decision boundary: a floundered
+/// Resolve with `Residuals::Drop` — the WI-519 decision boundary: a floundered
 /// residual is skipped, so a solution here means the goal was actually PROVED.
 fn definite_solutions(kb: &mut KnowledgeBase, qn: &str, args: &[i64]) -> Vec<Solution> {
     let ts: Vec<TermId> = args.iter().map(|&n| int(kb, n)).collect();
     let g = goal(kb, qn, &ts);
     let cfg = ResolveConfig {
         max_solutions: 10,
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..Default::default()
     };
     kb.resolve(&[g], &cfg)
@@ -227,7 +227,7 @@ fn wi738_term_carried_operand_also_delays() {
     let g = goal(&mut kb, "anthill.kernel.struct_neq", &[one, sub_call]);
     let cfg = ResolveConfig {
         max_solutions: 10,
-        definite_only: true,
+        residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..Default::default()
     };
     let sols = kb.resolve(&[g], &cfg);

@@ -6,7 +6,7 @@
 //! mechanism stays (a solution is still returned by default, for inspection),
 //! but `Solution::is_definite()` codifies "definite = empty residual", and a
 //! decision boundary that asks "is there a solution?" sets
-//! `ResolveConfig.definite_only` so a floundered residual is skipped (never
+//! `ResolveConfig.residuals` so a floundered residual is skipped (never
 //! counts toward `max_solutions`, never reported as success). NAF is made
 //! three-way honest: `not(P)` over a floundered `P` is itself undecided
 //! (residualizes), not a silent success/failure.
@@ -36,7 +36,11 @@ fn goal(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
 fn resolve(kb: &mut KnowledgeBase, g: TermId, definite_only: bool) -> Vec<Solution> {
     let cfg = ResolveConfig {
         max_solutions: 10,
-        definite_only,
+        residuals: if definite_only {
+            anthill_core::kb::resolve::Residuals::Drop
+        } else {
+            anthill_core::kb::resolve::Residuals::Yield
+        },
         ..Default::default()
     };
     kb.resolve(&[g], &cfg)

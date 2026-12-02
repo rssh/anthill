@@ -23,7 +23,7 @@ fn floundered_rule_with_hard_failing_conjunct_yields_zero() {
     //   nonvar(?y) delays on the unbound caller var ?y, so the open-time
     //   pre-check delays the ENTIRE rule before its body opens, and q(a)
     //   never runs to refute the branch. The residual is then yielded as a
-    //   spurious solution under the default definite_only:false.
+    //   spurious solution under the default `Residuals::Yield`.
     let source = r#"
 namespace test.wi670
   sort Thing
