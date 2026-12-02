@@ -21,7 +21,7 @@ pub(super) fn relation_reference_type(
     occ: &Rc<NodeOccurrence>,
     site: Option<CitationSite<'_>>,
 ) -> Result<Value, TypeError> {
-    let mut columns = relation_columns_across_clauses(kb, sym, span, site.is_some())?;
+    let (mut columns, params) = relation_columns_and_params(kb, sym, span, site.is_some())?;
     let Some(site) = site else {
         return relation_type_from_columns(kb, sym, columns, occ.span, span);
     };
@@ -50,7 +50,7 @@ pub(super) fn relation_reference_type(
     // open types and routes would be refused for being open, the same refusal said again.
     let refused_bracket = kb.refused_bracket_sites.contains(&occ.span);
     if !refused_bracket && expected_read != ExpectedRead::Refused {
-        refuse_unfixed_citation(kb, sym, span, &column_types, &[], &[], &subst)?;
+        refuse_unfixed_citation(kb, sym, span, &column_types, &[], &[], &params, &subst)?;
     }
     let ty = close_unfixed_clause_vars(kb, &column_types, &[], &subst, ty);
     // S2 — the bare citation's implicit arguments: no column is bound, so each read is
@@ -376,7 +376,13 @@ fn settle_citation_type(
             *subst = trial;
             ExpectedRead::Adopted
         } else {
-            ExpectedRead::Refused
+            let mut trial = subst.clone();
+            if adopted_by_conformance(kb, &mut trial, &ty, &expected) {
+                *subst = trial;
+                ExpectedRead::Adopted
+            } else {
+                ExpectedRead::Refused
+            }
         };
     }
     let Some((owner, params)) = opened else {
@@ -394,6 +400,40 @@ fn settle_citation_type(
         }
     }
     Ok((walk_type_deep_value(kb, subst, &ty), read))
+}
+
+/// The citation's type `ty` adopting `expected` where the two do not unify but `ty` conforms to
+/// it: an effect row by row subtyping — a relation that raises `{Error}` is one where `{Error,
+/// Error[Boom]}` is allowed, as an operation's call fixes its type parameters through a wider
+/// expected row (060.1 §8.20) — and every other argument unified, binding what it fixes.
+/// MEASURED before this: `let r: Relation[T = (x: Wrap[T = Int64]), E = {Error, Error[Boom]}] =
+/// tag` was refused as `Wrap[T = ?t]`, where `E = {Error}` loaded.
+fn adopted_by_conformance(kb: &mut KnowledgeBase, trial: &mut Substitution, ty: &Value, expected: &Value) -> bool {
+    let (
+        TypeExtractor::Parameterized { base: got_base, bindings: got },
+        TypeExtractor::Parameterized { base: want_base, bindings: want },
+    ) = (extract_type(kb, ty), extract_type(kb, expected))
+    else {
+        return false;
+    };
+    if !same_sort_canonical(kb, got_base, want_base) || got.len() != want.len() {
+        return false;
+    }
+    for (key, g) in &got {
+        let Some((_, w)) = want.iter().find(|(k, _)| kb.local_name_of(*k) == kb.local_name_of(*key)) else {
+            return false;
+        };
+        let rows = matches!(type_head(kb, g), TypeHead::EffectsRows) && matches!(type_head(kb, w), TypeHead::EffectsRows);
+        let fits = if rows {
+            subtype_effect_rows(kb, trial, g, w)
+        } else {
+            unify_types(kb, trial, g, w)
+        };
+        if !fits {
+            return false;
+        }
+    }
+    true
 }
 
 /// What a citation's expected type did ([`settle_citation_type`]).
@@ -1146,7 +1186,7 @@ pub(super) fn relation_reference_type_applied(
             .chain(named_results.iter())
             .filter_map(|r| r.as_ref().ok().map(|a| a.ty.clone()))
             .collect();
-        refuse_unfixed_citation(kb, sym, span, &column_types, &bound, &arg_types, &subst)?;
+        refuse_unfixed_citation(kb, sym, span, &column_types, &bound, &arg_types, &params, &subst)?;
     }
     let ty = close_unfixed_clause_vars(kb, &column_types, &bound, &subst, ty);
     citation_routes(
@@ -1183,11 +1223,15 @@ pub(super) fn relation_reference_type_applied(
 /// pairW(?a: Wrap[T = ?t], ?b: Wrap[T = ?t]) :- stockW(w: ?b)` loaded and failed at run time
 /// reading `b` at the `Int64` an annotation gave it where the fact held a `List[T = String]`.
 ///
+/// A TYPE PARAMETER THE RELATION DECLARES (§9 items 1–2), `params` — each declaring clause's
+/// variable for it, as the columns read it — is fixed as any variable of its columns is, its
+/// bracket (`tag[T = Int64]()`, [`seed_rule_citation_bracket`]) among what fixes it; one nothing
+/// fixes is refused naming the bracket to write. One a guard bounds is its requirement's: the
+/// routing fixes it at each citation or refuses it (060.1 §1, §8.10).
+///
 /// NOT HERE, as at a rule body's goal ([`refuse_unfixed_relation_goals`]): a relation whose
 /// clauses are all facts (060.1 §8.22), a column whose whole type is a variable, a sort's named
-/// requirement slot (§8.2), and a relation that declares type parameters — an introducer's,
-/// which §9's second half reads at its citations (the goal's own bracket, the parameter rigid in
-/// the body) and which a requirement's routing refuses where a citation leaves one open.
+/// requirement slot (§8.2).
 #[allow(clippy::too_many_arguments)]
 fn refuse_unfixed_citation(
     kb: &mut KnowledgeBase,
@@ -1196,10 +1240,37 @@ fn refuse_unfixed_citation(
     column_types: &[(Symbol, Value)],
     bound: &[Symbol],
     arg_types: &[Value],
+    params: &[(Symbol, Value)],
     subst: &Substitution,
 ) -> Result<(), TypeError> {
-    if relation_of_facts(kb, sym) || relation_declares_type_params(kb, sym) {
+    if relation_of_facts(kb, sym) {
         return Ok(());
+    }
+    // Each declared parameter's variable, walked, by name — and whether a guard bounds it. In a
+    // relation a guard bounds a parameter of, the requirement's routing reads its citations — a
+    // column's type may reach the parameter through the guard's spec alone (`rule keep[A](?x: A)
+    // :- src(?x), Show[A]`) — and only its parameters no guard bounds are held here.
+    let guarded: Vec<Symbol> = relation_type_params(kb, sym)
+        .into_iter()
+        .filter(|(_, _, guarded)| *guarded)
+        .map(|(name, _, _)| name)
+        .collect();
+    let routed = !guarded.is_empty();
+    let mut declared: Vec<(Symbol, VarId, bool)> = Vec::new();
+    // Each declared parameter an argument's unknown fills (`pairU([])`'s `A`, the element of
+    // `[]`), by the declaring clause's variable for it: a column that holds it is open at that
+    // parameter, and its bracket is what to write.
+    let mut filled_by_unknown: Vec<(Symbol, VarId, bool)> = Vec::new();
+    for (name, value) in params {
+        let walked = walk_type_deep_value(kb, subst, value);
+        let is_guarded = guarded.iter().any(|g| kb.local_name_of(*g) == kb.local_name_of(*name));
+        if let Some(v) = resolved_var(kb, &walked) {
+            declared.push((*name, v, is_guarded));
+        } else if let Some(own) = resolved_var(kb, value) {
+            if holds_a_type_placeholder(kb, &walked) {
+                filled_by_unknown.push((*name, own, is_guarded));
+            }
+        }
     }
     let mut clause_vars: Vec<VarId> = Vec::new();
     let mut seen = HashSet::new();
@@ -1220,7 +1291,12 @@ fn refuse_unfixed_citation(
             continue;
         }
         let walked = walk_type_deep_value(kb, subst, t);
-        if resolved_var(kb, &walked).is_some() {
+        // A column whose whole type is a variable no clause types says nothing; one whose whole
+        // type is a parameter the relation declares (`rule g[A](?a: A, …)`) is typed, at the
+        // parameter, and held as any column is.
+        let unguarded_parameter =
+            |v: VarId| declared.iter().any(|(_, d, guarded)| !*guarded && d.raw() == v.raw());
+        if resolved_var(kb, &walked).is_some_and(|v| !unguarded_parameter(v)) {
             continue;
         }
         let mut vars: Vec<VarId> = Vec::new();
@@ -1228,13 +1304,37 @@ fn refuse_unfixed_citation(
         let open: Vec<VarId> = vars
             .into_iter()
             .filter(|v| {
-                clause_vars.iter().any(|c| c.raw() == v.raw()) && !tied.iter().any(|c| c.raw() == v.raw())
+                clause_vars.iter().any(|c| c.raw() == v.raw())
+                    && !tied.iter().any(|c| c.raw() == v.raw())
+                    && (!routed || declared.iter().any(|(_, d, guarded)| !*guarded && d.raw() == v.raw()))
             })
             .collect();
-        let unknown = holds_a_type_placeholder(kb, &walked) && !holds_a_type_placeholder(kb, t);
+        // An argument's unknown at the column — held as an open variable is, under the same
+        // narrowing: in a relation a guard bounds a parameter of, only at a parameter no guard
+        // bounds. MEASURED before this: `pairAt([])`, whose `A` a guard bounds, was refused here
+        // in the routing's place, and `pairU([])` was told to write the column's type in the head
+        // its bound already wrote, not the bracket.
+        let mut column_vars: Vec<VarId> = Vec::new();
+        crate::kb::node_occurrence::collect_value_type(kb, t, &mut column_vars, &mut HashSet::new());
+        let unknown_parameter = filled_by_unknown
+            .iter()
+            .find(|(_, own, _)| column_vars.iter().any(|v| v.raw() == own.raw()))
+            .copied();
+        let unknown = holds_a_type_placeholder(kb, &walked)
+            && !holds_a_type_placeholder(kb, t)
+            && (!routed || unknown_parameter.is_some_and(|(_, _, guarded)| !guarded));
         if open.is_empty() && !unknown {
             continue;
         }
+        let parameter = declared
+            .iter()
+            .find(|(_, d, _)| open.iter().any(|v| v.raw() == d.raw()))
+            .map(|(name, _, _)| *name)
+            .or_else(|| {
+                unknown_parameter
+                    .filter(|(_, _, guarded)| !guarded)
+                    .map(|(name, _, _)| name)
+            });
         let slot = open_slot_named(kb, &walked, &open);
         let shown = parameters_named(kb, &walked);
         return Err(TypeError::UnfixedRelationColumn {
@@ -1243,6 +1343,7 @@ fn refuse_unfixed_citation(
             column: *name,
             ty: shown,
             slot,
+            parameter,
             cited_at: CitedAt::Citation,
         });
     }
@@ -2126,6 +2227,15 @@ fn goal_edge_citation(
     } else {
         Vec::new()
     };
+    // A bracket chooses a dictionary where a guard bounds a parameter it fixes. One that fixes
+    // only parameters no guard bounds chooses none, and an argument it does not fit is the clause
+    // typing's to refuse, which reads the goal's own bracket there (060.1 §9 item 2,
+    // [`rule_goal_columns_at_goal`]). MEASURED before this: `tag[T = Int64](?x), ?x <=> wrap(v:
+    // "s")` was refused twice, there and here.
+    let bracket_chooses = bracketed
+        && relation_type_params(kb, callee)
+            .iter()
+            .any(|(_, _, guarded)| *guarded);
     let unopened = unopened_citation_params(kb, goal, callee, opened.as_ref(), &env);
     let mut seen: HashSet<Symbol> = HashSet::new();
     let names: Vec<Symbol> = columns.iter().map(|c| c.name).filter(|n| seen.insert(*n)).collect();
@@ -2163,7 +2273,7 @@ fn goal_edge_citation(
                 let Some((met_subst, met)) = met_with_column(kb, &subst, &col.ty, &ty) else {
                     // Where the goal's bracket fixed the column, a solution at another type is
                     // read through the dictionary the bracket chose for this one: refused.
-                    if bracketed {
+                    if bracket_chooses {
                         return Err(TypeError::Other {
                             site: TypeError::here(),
                             span,
@@ -3565,6 +3675,7 @@ pub(super) fn sort_domain_route(
     resolve_route(kb, chain, param_rigids, subst, &built.goal, None, false, misfits)
 }
 
+
 /// WI-714 — the free-variable columns of a relation, merged across its clauses:
 /// compound-var heads rejected loudly, each column's type the **lub** of that SLOT
 /// across every clause (aligned by slot IDENTITY, not free-column index) — or of some
@@ -3572,19 +3683,9 @@ pub(super) fn sort_domain_route(
 /// heterogeneous free-slot interface rejected loudly. Shared by the bare
 /// ([`relation_reference_type`]) and applied ([`relation_reference_type_applied`])
 /// citation positions; before-dedup so the applied form can subtract bound slots.
-fn relation_columns_across_clauses(
-    kb: &mut KnowledgeBase,
-    sym: Symbol,
-    span: Option<Span>,
-    // A column of some type read at a rigid unknown, as in functional code
-    // ([`some_type_columns_at_citation`]).
-    rigid: bool,
-) -> Result<Vec<ClauseColumn>, TypeError> {
-    relation_columns_and_params(kb, sym, span, rigid).map(|(columns, _)| columns)
-}
-
-/// [`relation_columns_across_clauses`], and each declaring clause's variable for each type
-/// parameter it declares, as the columns read it ([`seed_rule_citation_bracket`]).
+///
+/// With the columns, each declaring clause's variable for each type parameter it declares, as
+/// the columns read it ([`seed_rule_citation_bracket`]).
 fn relation_columns_and_params(
     kb: &mut KnowledgeBase,
     sym: Symbol,
@@ -3640,6 +3741,29 @@ fn relation_columns_and_params(
                 "clauses with differing head functors (one label over multiple head \
                  predicates) are not yet supported",
             ));
+        }
+    }
+    // WI-714, the same divergence from the other side: the query runs EVERY clause of the
+    // functor, so a label that names only some of them is typed over those and answered by all
+    // of them. MEASURED before this: `rule l1: tagY[T](…)` beside `rule l2: tagY[T](…)`, cited
+    // `l1[T = String]()`, answered both facts — neither a `String` — the clause outside the
+    // label handed no dictionary its check reads; and `l3()` over `rule l3: pw(?x) :- ?x <=> 1`
+    // beside `rule l4: pw(?x) :- ?x <=> "s"` typed `x` as `Int64` and failed at run time.
+    if let Some(functor) = first_functor {
+        let outside = kb
+            .rules_by_functor_iter(functor)
+            .filter(|rid| !rids.contains(rid))
+            .count();
+        if outside > 0 {
+            let msg = format!(
+                "the label names {} of the {} clauses of `{}`, and a citation runs every clause \
+                 of it; cite `{}`, or give every clause of it the label",
+                rids.len(),
+                rids.len() + outside,
+                kb.qualified_name_of(functor),
+                kb.local_name_of(functor),
+            );
+            return Err(head_err(kb, &msg));
         }
     }
     // Columns come from the FIRST clause (the goal is built at its structure); each
@@ -3699,6 +3823,63 @@ pub(super) fn relation_declares_type_params(kb: &KnowledgeBase, relation: Symbol
     kb.rule_ids_by_qn(&qn)
         .iter()
         .any(|&rid| !kb.rule_type_params(rid).is_empty())
+}
+
+/// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — the ONE variable a relation's type parameter `name`
+/// stands at in the typing of each of its clauses (`clause_type_frame`): the first declaring
+/// clause's frame variable for it. So the relation's columns, read across its clauses
+/// ([`relation_goal_columns`]), hold the parameter as one variable, which a goal's own bracket
+/// binds ([`rule_goal_columns_at_goal`]). `None` where no clause declares `name`.
+pub(super) fn relation_type_param_var(kb: &KnowledgeBase, relation: Symbol, name: Symbol) -> Option<VarId> {
+    let short = kb.local_name_of(name).to_owned();
+    let qn = kb.qualified_name_of(relation).to_string();
+    kb.rule_ids_by_qn(&qn).into_iter().find_map(|rid| {
+        let &(_, d) = kb
+            .rule_type_params(rid)
+            .iter()
+            .find(|(n, _)| kb.local_name_of(*n) == short)?;
+        let globals = kb.rule_globals(rid);
+        globals.get(globals.len().checked_sub(1 + d as usize)?).copied()
+    })
+}
+
+/// Whether clause `rid`'s type parameter at frame slot `d` is a guard's — the carrier of a
+/// requirement (`A` of `rule cmp[A](…) :- WeakOrd[T = A]`) or a parameter it names at an element
+/// (`U` of `:- Conv[A = X, B = U]`, [`guard_element_vars`]), which the requirement's routing fixes
+/// at each citation or refuses (060.1 §1, §8.7, §8.10) — rather than one no guard bounds (§9 item
+/// 1). MEASURED before the element was counted: `U` was held rigid in the body, so `toS[X, U](…)
+/// :- Conv[A = X, B = U], ?u <=> "km", …`, which ran to 7, was refused, and an open citation was
+/// refused twice, here and by the routing.
+pub(super) fn type_param_is_guarded(kb: &KnowledgeBase, rid: RuleId, d: u32) -> bool {
+    kb.rule_provider_requirements(rid)
+        .iter()
+        .any(|r| r.carrier == d || guard_element_vars(kb, rid, r.instance, r.carrier).contains(&d))
+}
+
+/// The type parameters `relation` declares, by name, each with its one variable
+/// ([`relation_type_param_var`]) and whether a guard bounds it ([`type_param_is_guarded`]) in ANY
+/// clause that declares it: its routing then reads every citation of it (§8.4 lets a clause
+/// declare none, or other guards). MEASURED before this read every clause: the first declaring
+/// clause decided, so `p[E] :- holder(…)` beside `p[E] :- PartialEq[T = E], holder(…)` was
+/// refused once or twice, and its bracketed query refused or answered, by the clauses' order.
+pub(super) fn relation_type_params(kb: &KnowledgeBase, relation: Symbol) -> Vec<(Symbol, VarId, bool)> {
+    let qn = kb.qualified_name_of(relation).to_string();
+    let mut out: Vec<(Symbol, VarId, bool)> = Vec::new();
+    for rid in kb.rule_ids_by_qn(&qn) {
+        for &(name, d) in kb.rule_type_params(rid) {
+            let guarded = type_param_is_guarded(kb, rid, d);
+            if let Some(seen) = out
+                .iter_mut()
+                .find(|(n, _, _)| kb.local_name_of(*n) == kb.local_name_of(name))
+            {
+                seen.2 |= guarded;
+                continue;
+            }
+            let Some(var) = relation_type_param_var(kb, relation, name) else { continue };
+            out.push((name, var, guarded));
+        }
+    }
+    out
 }
 
 /// WI-714 — the lub of ONE column's type across two clauses, where a clause that
@@ -4836,7 +5017,7 @@ pub(crate) enum SlotKey {
 ///
 /// `some`: the column is of some type ([`ColumnType::Some`]) — its variable is one a column
 /// of some type gives and nothing else types, or the relation's clauses give it types with no
-/// join. [`relation_columns_across_clauses`] answers such a column with `ty` an unknown of the
+/// join. [`relation_columns_and_params`] answers such a column with `ty` an unknown of the
 /// citation's own ([`some_type_columns_at_citation`]); one clause's column says nothing there.
 pub(super) struct ClauseColumn {
     pub(super) slot: SlotKey,
@@ -4946,7 +5127,7 @@ fn relation_clause_columns(
     //
     // NOTHING IS MINTED FOR A CLAUSE WITH NO BOUNDS, which is nearly every clause a
     // citation names: the `is_empty` test comes FIRST because this runs once per clause
-    // per citation (`relation_columns_across_clauses` folds over all of them), and an
+    // per citation (`relation_columns_and_params` folds over all of them), and an
     // earlier cut allocated a whole frame of throwaway `VarId`s before ever looking at
     // `rule_type_bounds`. Found by `/code-review`.
     //
@@ -5274,6 +5455,10 @@ pub(super) struct GoalColumns {
     /// citing clause's own sort stands there at the clause's instance, as an operation's sibling
     /// call does ([`place_sibling_call_at_callers_instance`]).
     pub(super) unwritten_params: Vec<VarId>,
+    /// The goal's copy of each type parameter its relation declares (060.1 §9 items 1–2), by
+    /// name, and whether a guard bounds it: what its own bracket binds (`tag[T = Int64](?x)`), and
+    /// a guarded one its requirement's routing fixes.
+    pub(super) declared: Vec<(Symbol, VarId, bool)>,
 }
 
 /// 060.1 §9 (WI-20261127-DAPCN S2) — [`rule_goal_columns`] read at the goal's RECEIVER
@@ -5297,10 +5482,42 @@ pub(super) fn rule_goal_columns_at_goal(
 ) -> Option<GoalColumns> {
     let columns = rule_goal_columns_unopened(kb, functor)?;
     let (columns, renaming) = freshen_columns_renaming(kb, &columns);
+    let copy_of = |v: VarId| renaming.iter().find(|(x, _)| x.raw() == v.raw()).map(|(_, c)| *c);
+    // The goal's copy of each type parameter the relation declares, where a column holds it.
+    let declared: Vec<(Symbol, VarId, bool)> = relation_type_params(kb, functor)
+        .into_iter()
+        .filter_map(|(name, var, guarded)| Some((name, copy_of(var)?, guarded)))
+        .collect();
+    let mut bracket = Substitution::new();
+    // 060.1 §9 item 2 — the goal's own bracket on the parameters its relation declares that no
+    // guard bounds, read as a citation's is ([`seed_rule_citation_bracket`]). A guarded one is
+    // its requirement's: the goal's routing reads the bracket there and checks the arguments at
+    // it, and reading it here too refused one misfit twice. A bracket that does not read is
+    // refused where the goal is routed, which reads it the same way: a parameter it names is then
+    // held fixed here, not refused a second time.
+    let mut bracket_refused = false;
+    if call_type_args_of(goal).is_some() && declared.iter().any(|(_, _, guarded)| !guarded) {
+        let params: Vec<(Symbol, Value)> = declared
+            .iter()
+            .filter(|(_, _, guarded)| !guarded)
+            .map(|(name, copy, _)| (*name, Value::Var(Var::Global(*copy))))
+            .collect();
+        let mut seeded = Substitution::new();
+        match seed_rule_citation_bracket(kb, &mut seeded, &TypingEnv::empty(), goal, functor, &params, None) {
+            Ok(_) => bracket = seeded,
+            Err(_) => bracket_refused = true,
+        }
+    }
+    let declared: Vec<(Symbol, VarId, bool)> = declared
+        .into_iter()
+        .map(|(name, copy, guarded)| (name, copy, guarded || bracket_refused))
+        .collect();
     let Some(owner) = impl_parent_sort_of_op(kb, functor) else {
+        let columns = walk_goal_columns(kb, &bracket, columns);
         return Some(GoalColumns {
             columns,
             unwritten_params: Vec::new(),
+            declared,
         });
     };
     // The goal's copy of each of the owner's parameters a column mentions.
@@ -5310,8 +5527,7 @@ pub(super) fn rule_goal_columns_at_goal(
             let Term::Var(Var::Global(canonical)) = kb.get_term(*var_term) else {
                 unreachable!("a published type parameter's canonical variable is a Var::Global term");
             };
-            let copy = renaming.iter().find(|(v, _)| v.raw() == canonical.raw())?.1;
-            Some((*param, copy))
+            Some((*param, copy_of(*canonical)?))
         })
         .collect();
     let written = call_recv_type_of(goal).cloned().and_then(|rt| {
@@ -5319,36 +5535,44 @@ pub(super) fn rule_goal_columns_at_goal(
         same_sort_canonical(kb, base, owner).then_some(written)
     });
     let mut unwritten_params: Vec<VarId> = params.iter().map(|(_, copy)| *copy).collect();
-    let Some(written) = written else {
-        return Some(GoalColumns {
-            columns,
-            unwritten_params,
-        });
-    };
-    let mut bracket = Substitution::new();
-    for entry in receiver_bracket_entries(kb, &TypingEnv::empty(), owner, &written) {
-        let Some(&(_, copy)) = params.iter().find(|(param, _)| *param == entry.param) else {
-            continue;
-        };
-        // A fresh variable, minted for this goal alone: the value is read off the bracket's
-        // text, so it cannot mention it.
-        bracket.bind_value(kb, copy, entry.value);
-        unwritten_params.retain(|v| v.raw() != copy.raw());
+    if let Some(written) = written {
+        for entry in receiver_bracket_entries(kb, &TypingEnv::empty(), owner, &written) {
+            let Some(&(_, copy)) = params.iter().find(|(param, _)| *param == entry.param) else {
+                continue;
+            };
+            // A fresh variable, minted for this goal alone: the value is read off the bracket's
+            // text, so it cannot mention it.
+            bracket.bind_value(kb, copy, entry.value);
+            unwritten_params.retain(|v| v.raw() != copy.raw());
+        }
     }
-    let columns = columns
+    let columns = walk_goal_columns(kb, &bracket, columns);
+    Some(GoalColumns {
+        columns,
+        unwritten_params,
+        declared,
+    })
+}
+
+/// `columns` read through what a goal's brackets bound (`bracket`).
+fn walk_goal_columns(
+    kb: &mut KnowledgeBase,
+    bracket: &Substitution,
+    columns: Vec<(SlotKey, ColumnType)>,
+) -> Vec<(SlotKey, ColumnType)> {
+    if bracket.is_empty() {
+        return columns;
+    }
+    columns
         .into_iter()
         .map(|(slot, ty)| {
             let ty = match ty {
-                ColumnType::Of(ty) => ColumnType::Of(walk_type_deep_value(kb, &bracket, &ty)),
+                ColumnType::Of(ty) => ColumnType::Of(walk_type_deep_value(kb, bracket, &ty)),
                 ColumnType::Some => ColumnType::Some,
             };
             (slot, ty)
         })
-        .collect();
-    Some(GoalColumns {
-        columns,
-        unwritten_params,
-    })
+        .collect()
 }
 
 /// [`rule_goal_columns`] before they are opened for a goal: the relation's columns as its
@@ -5421,12 +5645,13 @@ pub(super) fn relation_columns_over(
             return None;
         }
     }
+    let keep = unguarded_param_vars(kb, &rids);
     let mut joined: Option<Vec<GoalColumn>> = None;
     for rid in rids {
         let columns = clause_goal_columns(kb, rid)?;
         joined = Some(match joined.take() {
             None => columns,
-            Some(previous) => generalize_columns(kb, &previous, &columns),
+            Some(previous) => generalize_columns(kb, &previous, &columns, &keep),
         });
     }
     Some(
@@ -5547,6 +5772,7 @@ fn generalize_columns(
     kb: &mut KnowledgeBase,
     a: &[GoalColumn],
     b: &[GoalColumn],
+    keep: &[VarId],
 ) -> Vec<GoalColumn> {
     let mut pairs: Vec<((TermId, TermId), TermId)> = Vec::new();
     let mut out = Vec::with_capacity(a.len());
@@ -5576,7 +5802,7 @@ fn generalize_columns(
         // Two types with no variable in them and no join, or a column already of some type,
         // make a column of some type — and so do two of different sorts with no join, a
         // variable in either: `List[T = t]` beside `Int64` is no instance of one type, as
-        // the citation reads it ([`relation_columns_across_clauses`]).
+        // the citation reads it ([`relation_columns_and_params`]).
         let apart = !ground
             && match (concrete_type_head(kb, ta), concrete_type_head(kb, tb)) {
                 (Some(ha), Some(hb)) => {
@@ -5585,7 +5811,7 @@ fn generalize_columns(
                 _ => false,
             };
         let some = ca.some || cb.some || (ground && joined.is_none()) || apart;
-        let ty = joined.unwrap_or_else(|| generalize_term(kb, ta, tb, &mut pairs));
+        let ty = joined.unwrap_or_else(|| generalize_term(kb, ta, tb, keep, &mut pairs));
         out.push(GoalColumn {
             slot: ca.slot,
             ty,
@@ -5594,6 +5820,23 @@ fn generalize_columns(
         });
     }
     out
+}
+
+/// The variables of the type parameters the relation of `rids` declares and no guard bounds
+/// ([`relation_type_params`]): what [`generalize_term`] keeps.
+fn unguarded_param_vars(kb: &KnowledgeBase, rids: &[RuleId]) -> Vec<VarId> {
+    let Some(functor) = rids
+        .first()
+        .and_then(|&rid| kb.fact_head_term(rid))
+        .and_then(|head| kb.head_functor(head))
+    else {
+        return Vec::new();
+    };
+    relation_type_params(kb, functor)
+        .into_iter()
+        .filter(|(_, _, guarded)| !guarded)
+        .map(|(_, var, _)| var)
+        .collect()
 }
 
 /// The sort a column's type is an application of, where it is one: no variable and no sort's
@@ -5607,14 +5850,50 @@ fn concrete_type_head(kb: &KnowledgeBase, t: TermId) -> Option<Symbol> {
 }
 
 /// [`generalize_columns`] below the top of a column.
+///
+/// A TYPE PARAMETER THE RELATION DECLARES STAYS ITS ONE VARIABLE (`keep`, 060.1 §9 item 2): a
+/// clause that declares none (§8.4's base case, `lenE(?l) :- ?l <=> nil()` beside `lenE[E](?l:
+/// List[T = E])`) types the column at an instance of it, and the goal's own bracket binds it
+/// ([`rule_goal_columns_at_goal`]). MEASURED before this: the parameter was generalized to a
+/// fresh variable beside the base case's, so `lenE[E = Int64](?l)` was refused as fixing
+/// nothing, and in a relation a guard bounds another parameter of, `mix(5, ?l)` loaded and
+/// answered at two types. A base case that types the column at a concrete instance does not fix
+/// the parameter for a goal: a goal passes the run time nothing for it, so the goal fixes it or
+/// is refused, and its bracket is checked against that clause where the goal is routed
+/// ([`seed_rule_citation_bracket`]: "a clause of `tag` fixes it to Int64").
 fn generalize_term(
     kb: &mut KnowledgeBase,
     a: TermId,
     b: TermId,
+    keep: &[VarId],
     pairs: &mut Vec<((TermId, TermId), TermId)>,
 ) -> TermId {
     if a == b {
         return a;
+    }
+    let kept = |kb: &KnowledgeBase, t: TermId| match kb.get_term(t) {
+        Term::Var(Var::Global(v)) => keep.iter().any(|k| k.raw() == v.raw()),
+        _ => false,
+    };
+    match (kept(kb, a), kept(kb, b)) {
+        (true, false) => return a,
+        (false, true) => return b,
+        _ => {}
+    }
+    // A clause that leaves the slot a variable (`nil()`'s element beside `allW[T](?l: List[T =
+    // Wrap[T = T]])`) types it at every instance, so the other side's type — which holds the
+    // parameter — stands there, as a column the clause says nothing of does.
+    if !keep.is_empty() {
+        let holds_kept = |kb: &KnowledgeBase, t: TermId| {
+            kb.mentions_var(&TermIdView(t), &|v| matches!(v, Var::Global(g) if keep.iter().any(|k| k.raw() == g.raw())))
+        };
+        let bare = |kb: &KnowledgeBase, t: TermId| matches!(kb.get_term(t), Term::Var(_));
+        if bare(kb, b) && holds_kept(kb, a) {
+            return a;
+        }
+        if bare(kb, a) && holds_kept(kb, b) {
+            return b;
+        }
     }
     if let (
         Term::Fn {
@@ -5629,28 +5908,35 @@ fn generalize_term(
         },
     ) = (kb.get_term(a), kb.get_term(b))
     {
-        if fa == fb
+        // The named arguments are paired by NAME: the two clauses may key a sort's parameter by
+        // different symbols of one name (the sort's own `T` in a written bound, an interned `T`
+        // in a construction's type). MEASURED before this: `Wrap[T = ?t]` beside a fact's
+        // `Wrap[T = Int64]` paired nothing, and the column was generalized to a bare variable —
+        // a column no clause types, which no goal on it is held to (060.1 §9 item 2), so
+        // `tag(5)` loaded and `tag(?x)` answered at two types.
+        let named: Option<Vec<(Symbol, TermId, TermId)>> = (fa == fb
             && pa.len() == pb.len()
-            && na.len() == nb.len()
-            && na
-                .iter()
-                .zip(nb.iter())
-                .all(|((ka, _), (kb_, _))| ka == kb_)
-        {
+            && na.len() == nb.len())
+        .then(|| {
+            na.iter()
+                .map(|(k, x)| {
+                    nb.iter()
+                        .find(|(k2, _)| kb.local_name_of(*k2) == kb.local_name_of(*k))
+                        .map(|(_, y)| (*k, *x, *y))
+                })
+                .collect()
+        })
+        .flatten();
+        if let Some(named) = named {
             let functor = *fa;
             let pos: Vec<(TermId, TermId)> = pa.iter().copied().zip(pb.iter().copied()).collect();
-            let named: Vec<(Symbol, TermId, TermId)> = na
-                .iter()
-                .zip(nb.iter())
-                .map(|((k, x), (_, y))| (*k, *x, *y))
-                .collect();
             let pos_args = pos
                 .into_iter()
-                .map(|(x, y)| generalize_term(kb, x, y, pairs))
+                .map(|(x, y)| generalize_term(kb, x, y, keep, pairs))
                 .collect();
             let named_args = named
                 .into_iter()
-                .map(|(k, x, y)| (k, generalize_term(kb, x, y, pairs)))
+                .map(|(k, x, y)| (k, generalize_term(kb, x, y, keep, pairs)))
                 .collect();
             return kb.alloc(Term::Fn {
                 functor,

@@ -145,7 +145,7 @@
 //! | backed out | fails |
 //! |---|---|
 //! | a woven call read as its call in the clause walk (`clause_call_parts`) | `a_later_load_reads_a_woven_call_as_its_call` |
-//! | two clauses' types with no join a column of some type (`relation_columns_across_clauses`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, `wi741…::wi741_a_genuinely_disjoint_pair_is_still_loud`, `wi741…::wi741_a_concretely_typed_clause_still_out_votes`, `wi_9c2pz…::wi9c2pz_the_inherited_type_reaches_the_published_schema`, `wi714…::wi714_disjoint_concrete_column_types_still_reject` — each refused at the citation, "disjoint types for column" |
+//! | two clauses' types with no join a column of some type (`relation_columns_and_params`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, `wi741…::wi741_a_genuinely_disjoint_pair_is_still_loud`, `wi741…::wi741_a_concretely_typed_clause_still_out_votes`, `wi_9c2pz…::wi9c2pz_the_inherited_type_reaches_the_published_schema`, `wi714…::wi714_disjoint_concrete_column_types_still_reject` — each refused at the citation, "disjoint types for column" |
 //! | a clause's variable of some type making its column one at a citation (`relation_clause_columns`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, by `anyHolds`, which loads |
 //! | the same for a rule goal's column (`clause_goal_columns`) | `a_relation_that_passes_a_column_of_some_type_on_is_of_some_type` |
 //! | an argument at a column of some type a filter (`relation_reference_type_applied`) | `a_column_of_some_type_is_an_unknown_at_each_citation`, by `mix("a")` |
@@ -573,7 +573,7 @@ fn a_clause_that_types_a_column_nowhere_says_nothing_of_it() {
 /// returned as an `Int64` and answered one of the two values — and the second was refused at the
 /// citation, "disjoint types for column `v`". FAILS with the clause's own reading backed out
 /// (`some` in `relation_clause_columns`): the `anyHolds` refusal, which loads; with the
-/// join's backed out (`relation_columns_across_clauses`): every `mix` citation, refused
+/// join's backed out (`relation_columns_and_params`): every `mix` citation, refused
 /// "disjoint types for column `v`"; with an argument there checked against the unknown
 /// (`relation_reference_type_applied`): `mix("a")`, refused "argument binding column `v` has
 /// an incompatible type".

@@ -11552,7 +11552,7 @@ impl KnowledgeBase {
     /// spell for itself.
     ///
     /// IT IS DERIVED, NOT STAMPED, and that is the point. A relation is a name with
-    /// CLAUSES INDEXED UNDER IT — that is what makes `relation_columns_across_clauses`
+    /// CLAUSES INDEXED UNDER IT — that is what makes `relation_columns_and_params`
     /// able to answer. `Goal`/`Rule` are the kinds a clause-owning head earns, so
     /// they pass directly. An `EquationFunctor` normally owns none (its clauses sit
     /// under the `eq`/`unify` connective) and so does NOT pass — the WI-898 fix. But a

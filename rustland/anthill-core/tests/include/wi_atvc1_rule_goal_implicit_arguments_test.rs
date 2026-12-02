@@ -383,11 +383,11 @@ fn free_op(name: &str, expr: &str) -> String {
 /// column; row (g)'s refusal answers where the column has no type at all (`againOr`'s `?y`
 /// under `|`, `bare`'s `?x`, `inner`'s `?v`). A goal on a relation of the clause's own sort stands
 /// at the clause's instance, as an operation's sibling call does: `rule counted(1) :- dom(?w)`
-/// reads `dom` at `counted`'s own `T`, which a citation of `counted` fixes by its bracket. It
-/// loads, as it did before §9; a citation of `counted` that fixes no `T` is §9's second half's
-/// (the parameter rigid in the body, fixed at each citation or refused). The first cut of S2
+/// reads `dom` at `counted`'s own `T`, and loads, as it did before §9. The first cut of S2
 /// refused it at its goal, reading `dom` at a `T` of its own (DAPCN's review: no spelling of a
-/// sibling goal then loaded).
+/// sibling goal then loaded). Cited from an operation body, bracket or not, it is row (g)'s: its
+/// `?w` is a variable of its body nothing types (MEASURED the same before §9, at S2's first half
+/// and at its second).
 #[test]
 fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
     let at_the_column = [
@@ -436,6 +436,20 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
     );
     let errs = crate::common::load_errors_of(&counted);
     assert_eq!(errs, Vec::<String>::new(), "a sibling goal stands at the clause's instance");
+    let counted_cited = free(&free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()")).replace(
+        "    rule twice(?y) :- dom(?y), dom(?y)\n",
+        "    rule counted(1) :- dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
+    );
+    let errs = crate::common::load_errors_of(&counted_cited);
+    assert_eq!(errs.len(), 1, "counted, cited: one refusal, got {errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &[
+            "is not determined at this citation of `atvc1.free.Wrap.counted`",
+            "in `counted` is given a variable of its body that nothing types",
+        ],
+        "counted, cited",
+    );
     // Row (g)'s refusal of a variable of the body that nothing types answers where §9 does not
     // read the goal — one under `|`, which the clause does not commit to.
     let counted_or = free(&free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(5).length()")).replace(

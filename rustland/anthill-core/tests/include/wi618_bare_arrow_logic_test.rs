@@ -207,11 +207,12 @@ end
     );
 }
 
-/// An UNBOUNDED `[t]` introducer under a body arrow gets only the accurate
-/// WI-582 "no bounding guard" diagnostic — not an additional, wrong-advice
-/// lambda hint (`t` is a declared type-var, not a lambda binder).
+/// An UNBOUNDED `[t]` introducer under a body arrow is the rule's type parameter (060.1 §9
+/// item 1), refused as the type of no head column — and gets no additional, wrong-advice
+/// lambda hint (`t` is a declared type-var, not a lambda binder). Until §9 the refusal was
+/// WI-582's "no bounding guard".
 #[test]
-fn unbounded_rule_type_var_gets_only_wi582_diagnostic() {
+fn unbounded_rule_type_var_gets_no_lambda_hint() {
     let errs = load_errors(
         r#"
 namespace test.wi618.unbounded
@@ -225,6 +226,10 @@ end
     assert!(
         !errs.iter().any(|e| e.contains(HINT)),
         "an unbounded rule tvar must not get the lambda hint; got: {errs:?}",
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("rule type parameter `t` is the type of no head column")),
+        "the introducer is refused as naming no column; got: {errs:?}",
     );
 }
 

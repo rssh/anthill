@@ -319,7 +319,7 @@ pub enum SymbolKind {
     ///
     /// IT IS NOT A RELATION, and that is the whole reason it is a separate kind.
     /// An equation's clauses are indexed under the `eq`/`unify` CONNECTIVE, not
-    /// under this functor — so every WI-714 reader (`relation_columns_across_clauses`
+    /// under this functor — so every WI-714 reader (`relation_columns_and_params`
     /// and friends) finds ZERO clauses for it and reports "unresolved name" about a
     /// name that resolved perfectly well. Borrowing `Goal` for it made that
     /// misdiagnosis reachable from the spelling WI-894 recommends.

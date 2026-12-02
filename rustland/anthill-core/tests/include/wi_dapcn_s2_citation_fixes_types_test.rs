@@ -31,12 +31,21 @@
 //!   * the EXPECTED TYPE of an operation body's citation, a `let`'s annotation or a parameter's
 //!     (`settle_citation_type`, `nested_call_arg_hint`), and a query's TYPED VARIABLE (§8.15).
 //!
+//! S2'S SECOND HALF (§9 items 1–2): AN INTRODUCER NEEDS NO GUARD. `rule tag[T](?x: Wrap[T = T]) :-
+//! holder(h: ?x)` declares the type parameter `T` — refused until §9 by WI-582 — and nothing
+//! else (`Loader::rule_tvar_vars`; an equation's keeps WI-582's refusal). It is one variable across
+//! the relation's clauses (`relation_type_param_var`), RIGID in each body as an enclosing sort's
+//! parameter is (a body that fixes it is refused, `rule-type-parameter`), and each citation fixes
+//! it — by its own bracket (`tag[T = Int64](?x)`, read into a goal's columns), its arguments, the
+//! type it is expected at — or is refused, naming the bracket to write.
+//!
 //! NOT HERE (§9's stages and decisions): a goal over a relation of facts (§8.22, S3 decides it
 //! with the tree); a column whose whole type is a variable, which no check reads; a sort's named
 //! requirement slot (§8.2's refusal); a goal under a negation or in a branch of `|`, which the
-//! clause does not commit to; a relation that declares type parameters — the introducer, the
-//! goal's own bracket and the parameter rigid in the body are S2's second half, and a
-//! requirement's routing refuses a goal that leaves one open; what is read again from a value
+//! clause does not commit to; a parameter a GUARD bounds — its requirement's routing reads a
+//! citation's bracket on it, fixes it or refuses — and, in a relation with one, any column
+//! variable but the relation's parameters no guard bounds, since a column may reach the guarded
+//! parameter through its spec alone (`rule keep[A](?x: A) :- src(?x), Show[A]`); what is read again from a value
 //! (`QueryReading::Drained`): the run-time typing of an operation's relation citation, which its
 //! load held, a constraint's guard, held where its clause was typed, and a query a program builds
 //! at run time (`KB.execute`), which S2 does not refuse at run time (§8.24 is open). The run
@@ -66,7 +75,6 @@
 //! | M — a name's clauses read by head functor alone, a label naming none (`relation_of_facts`) | [`a_citation_by_a_rules_label_is_held_to_it`] |
 //! | N — a goal on the clause's own sort read at an instance of its own (`at_the_clause_instance`) | [`a_goal_on_the_clauses_own_sort_stands_at_its_instance`]; `wi_atvc1…::a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused` (its `counted`) |
 //! | O — a bracket's variables read off the clause's frame and rigids (`in_the_clause_terms`) | [`a_goal_on_the_clauses_own_sort_stands_at_its_instance`] |
-//! | P — a relation that declares type parameters held to §9 item 2 | [`a_goal_on_a_relation_with_declared_parameters_is_the_second_halfs`]; `wi_cbrd2_no_typed_caller_test::a_composed_dictionary_answers_a_list_and_refuses_an_open_element` |
 //! | Q — a variable a `<=>` makes a value of read as at its construction's slot (`defined_by_a_value`) | [`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot`] |
 //! | R — a lambda at a column unified, not checked by conformance (`settle_lambda_arg`) | [`a_lambda_at_a_column_is_checked_as_an_argument_is`] |
 //! | S — a lambda's position read unwalked, its row met at a column alone (`settle_lambda_arg`) | [`a_lambda_in_a_collection_is_typed_by_its_body`] |
@@ -80,6 +88,46 @@
 //! | b — a written query's lambda misfit dropped (`settle_copied_positions`) | [`a_written_querys_lambda_is_held_to_its_column`] |
 //! | c — an argument's unknown at a free column not counted (`refuse_unfixed_citation`) | [`a_free_column_an_arguments_unknown_reaches_is_open`] |
 //! | d — a goal refused for an argument refused again as open (`refuse_unfixed_relation_goals`) | [`a_goal_refused_for_its_argument_is_refused_once`], [`a_lambda_at_a_column_is_checked_as_an_argument_is`] (its one refusal) |
+//!
+//! The second half, measured the same way over the 17 files it reaches (500 rows; 2026-12-02):
+//!
+//! | backed out | fails |
+//! |---|---|
+//! | n — an unguarded introducer refused again (WI-582, `Loader::rule_tvar_vars`) | [`an_introducer_needs_no_guard`], [`a_rules_type_parameter_is_rigid_in_its_body`], [`each_citation_fixes_a_rules_type_parameter_or_is_refused`], [`a_guarded_parameter_is_its_requirements`]; `wi_5g28a…::an_unbounded_introducer_is_the_rules_type_parameter`, `wi_pw9a0…::an_unbounded_introducer_is_fixed_at_each_citation` |
+//! | o — the parameter read as a variable of the clause's own, not rigid (`settle_head_bounds`) | [`a_rules_type_parameter_is_rigid_in_its_body`]; `wi_5g28a…::an_unbounded_introducer_is_the_rules_type_parameter` |
+//! | p — a variable of each clause's own for the parameter (`clause_type_frame`) | [`each_citation_fixes_a_rules_type_parameter_or_is_refused`], [`a_guarded_parameter_is_its_requirements`]; `wi_pw9a0…::an_unbounded_introducer_is_fixed_at_each_citation` |
+//! | q — the goal's own bracket not read into its columns (`rule_goal_columns_at_goal`) | [`each_citation_fixes_a_rules_type_parameter_or_is_refused`], [`a_guarded_parameter_is_its_requirements`]; `wi_pw9a0…::an_unbounded_introducer_is_fixed_at_each_citation` |
+//! | r — a relation that declares a parameter not held at all (the first half's exemption) | [`each_citation_fixes_a_rules_type_parameter_or_is_refused`], [`a_guarded_parameter_is_its_requirements`]; `wi_pw9a0…::an_unbounded_introducer_is_fixed_at_each_citation` |
+//! | s — a column whose whole type is the parameter read as one no clause types | [`each_citation_fixes_a_rules_type_parameter_or_is_refused`]; `wi_pw9a0…::an_unbounded_introducer_is_fixed_at_each_citation` |
+//! | t — a guarded parameter's bracket read by the clause's typing too | `wi_j9ssg…::a_rule_body_goals_bracket_is_refused_where_nothing_reads_it` (one misfit refused twice) |
+//! | u — a relation with a guarded parameter held at every column (the routed narrowing) | [`a_relation_with_guarded_parameters_is_its_routings`]; `wi_cbrd2_no_typed_caller_test::a_composed_dictionary_answers_a_list_and_refuses_an_open_element` |
+//!
+//!
+//! The fixes of the second half's review (2026-12-02), each backed out under a switch of its own,
+//! one build, over the 22 files they reach (635 rows; none backed out: 635 passed):
+//!
+//! | backed out | fails |
+//! |---|---|
+//! | a — the sigil-free `a: A` read as the parameter form (`Loader::parse_arg_is_rule_type_parameter`) | [`a_sigil_free_column_is_the_rules_type_parameter`] |
+//! | b — a rule's introducers cleared where it ends (`Loader::load_rule`) | [`a_rules_introducers_are_its_own`] |
+//! | c — a `===` law's introducer refused as an equation's, declaring nothing | [`a_laws_introducer_keeps_wi582s_refusal`] |
+//! | d — a bare name rebuilt as its reference (`entity_type_on_builders`' `SortRef` arm) | [`an_unresolved_type_in_a_body_lambda_is_reported`] |
+//! | e — the clause's own unguarded parameter read in a goal's bracket (`Loader::goal_call_type_args`) | [`a_goals_bracket_reads_the_clauses_own_parameter`] |
+//! | f — a guard's element counted as guarded (`type_param_is_guarded`) | [`a_guards_element_parameter_is_its_requirements`] |
+//! | g — guardedness read off every declaring clause (`relation_type_params`) | [`guardedness_is_read_off_every_clause`] |
+//! | h — the declared parameter kept in the clauses' join (`generalize_term`'s `keep`) | [`a_parameter_beside_a_clause_that_declares_none_is_kept`] |
+//! | t2 — the side holding it kept beside a variable slot (the same) | [`a_parameter_beside_a_clause_that_declares_none_is_kept`] (`lenE`) |
+//! | i — the routing's argument check only where the bracket chooses a dictionary (`goal_edge_citation`) | [`a_bracket_fault_is_refused_once`], [`a_goals_bracket_reads_the_clauses_own_parameter`] |
+//! | j — a parameter whose bracket is refused not held again (`refuse_unfixed_relation_goals`) | [`a_bracket_fault_is_refused_once`] |
+//! | k — a goal whose bracket is unread not held again (the same) | [`a_bracket_fault_is_refused_once`] |
+//! | l — a label naming part of its relation refused (`relation_columns_and_params`) | [`a_label_naming_part_of_a_relation_is_refused`] |
+//! | m — a cycle goal's misfits reported (`refuse_unfixed_cycle_goals`) | [`a_cycle_goals_misfit_is_reported`] |
+//! | n — named type arguments paired by name in the join (`generalize_term`) | [`a_base_clause_at_an_instance_leaves_the_column_open`] |
+//! | o — an expected type adopted by conformance (`adopted_by_conformance`) | [`a_wider_expected_row_fixes_the_citation`] |
+//! | p — the column a free variable carries the open type into named (`refuse_unfixed_relation_goals`) | [`the_refusal_names_the_free_column`]; `wi_0rrqp…::where_an_argument_fixes_it_the_other_instances_are_dropped` |
+//! | q — an argument's unknown held under the routed narrowing (`refuse_unfixed_citation`) | [`an_unknown_at_a_parameter_names_its_bracket`] |
+//! | r — the parameter an unknown fills named (the same) | [`an_unknown_at_a_parameter_names_its_bracket`] |
+//! | s — a rule's type parameter named in a misfit (`rule_parameters_named`) | [`a_rules_type_parameter_is_named_in_a_misfit`], [`a_goals_bracket_reads_the_clauses_own_parameter`] |
 //!
 //! PASS EITHER WAY, BY DESIGN: [`a_goal_over_a_relation_of_facts_is_left_to_s3`] (its relation is
 //! one of facts, under L too: no clause of its own leaves it open), and
@@ -124,6 +172,27 @@ const PRELUDE: &str = r#"
 
 fn program(ns: &str, body: &str) -> String {
     format!("namespace {ns}\n{}{}end\n", PRELUDE.replace("NS", ns), body.replace("NS", ns))
+}
+
+/// The definite answers the query `pattern` gives at its first argument, as printed.
+fn first_answers(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> Vec<String> {
+    use anthill_core::kb::term_view::{TermView, ViewHead};
+    let goal = crate::common::query_pattern_term(kb, pattern);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let first = match TermView::head(&written, kb) {
+        ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, 0)
+            .expect("the first argument is readable")
+            .to_value(),
+        other => panic!("`{pattern}` is no application with an argument: {other:?}"),
+    };
+    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    sols.iter()
+        .filter(|sol| sol.is_definite())
+        .map(|sol| {
+            let v = kb.reify_value(&first, &sol.subst);
+            anthill_core::persistence::print::TermPrinter::new(kb).print_value(&v)
+        })
+        .collect()
 }
 
 /// Call the nullary operation `entry` on a fresh interpreter, as an `Int64`.
@@ -434,13 +503,14 @@ fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     );
 }
 
-/// A GOAL ON A RELATION THAT DECLARES TYPE PARAMETERS IS §9's SECOND HALF'S (the introducer, the
-/// goal's own bracket, the parameter rigid in the body): `lenAt[A = Int64](?l)` loads and answers,
-/// as it did before §9, and `lenAt(?l)` is refused once, by the requirement's routing, which names
-/// the bracket to write. The first cut refused the first as leaving `A` open, reading no goal's
-/// own bracket, and added its refusal beside the routing's at the second.
+/// A RELATION WITH GUARDED PARAMETERS IS ITS ROUTING'S: `lenAt[A = Int64](?l)` loads and
+/// answers, as it did before §9, and `lenAt(?l)` is refused once, by the requirement's routing,
+/// which names the bracket to write. The first cut refused the first as leaving `A` open, reading
+/// no goal's own bracket, and added its refusal beside the routing's at the second; in the first
+/// half such a relation was not held to §9 at all, and since the second it is held at its
+/// parameters no guard bounds alone — `lenAt` has none.
 #[test]
-fn a_goal_on_a_relation_with_declared_parameters_is_the_second_halfs() {
+fn a_relation_with_guarded_parameters_is_its_routings() {
     let ns = "dapcn.s2.declared";
     let base = "  import anthill.prelude.{PartialEq}\n  \
                 rule lenAt[A](?l: List[T = A]) :- PartialEq[T = A], ?l <=> []\n";
@@ -626,11 +696,13 @@ fn a_constraint_guard_is_decided_as_its_clause_was_typed() {
 fn a_typed_query_variable_fixes_its_column() {
     let ns = "dapcn.s2.typedq";
     let mut kb = load_kb_with(&program(ns, ""));
-    for (at, value) in [("anthill.prelude.Int64", "1"), (&format!("{ns}.Colour") as &str, &format!("{ns}.Colour.red") as &str)] {
+    for (at, value) in [("anthill.prelude.Int64", "1"), (&format!("{ns}.Colour") as &str, "red")] {
         let typed = format!("{ns}.tagV(?x: {ns}.Wrap[T = {at}])");
         assert_eq!(query_pattern_refusals(&mut kb, &typed), Vec::<String>::new(), "{typed}");
-        assert_eq!(pattern_answer_counts(&mut kb, &typed), (1, 1), "{typed}");
-        let _ = value;
+        let shown = first_answers(&mut kb, &typed);
+        assert_eq!(shown.len(), 1, "{typed}: {shown:?}");
+        // The answer reads under the typed variable's check, `__domain_guard(wrap(v: 1), …)`.
+        assert!(shown[0].contains(&format!("wrap(v: {value})")), "{typed}: {shown:?}");
     }
 }
 
@@ -752,4 +824,490 @@ fn a_goal_refused_for_its_argument_is_refused_once() {
     ));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     assert_refused_naming(&errs, &["mkS.return"], "the call's mismatch");
+}
+
+// ── S2's second half: the introducer (060.1 §9 items 1–2) ────────────────────────────────────
+
+/// `tag` over the two instances, its type parameter declared with no guard (§9 measurement 1).
+const TAG: &str = "  rule tag[T](?x: Wrap[T = T]) :- holder(h: ?x)\n";
+
+/// AN INTRODUCER NEEDS NO GUARD (§9 item 1): `rule tag[T](?x: Wrap[T = T]) :- holder(h: ?x)` —
+/// §9's measurement 1, refused until §9 by WI-582 ("has no bounding guard") — declares the type
+/// parameter `T` and nothing else, in the sigil-free spelling too. Each citation fixes it by its
+/// bracket, and the column's check keeps the other instance out: `tag[T = Int64]` answers
+/// `wrap(1)` alone, `tag[T = Colour]` `wrap(red)` alone, as a rule-body goal and as a query. An
+/// introducer no column's type names is refused, as the type of no head column; an equation's
+/// keeps WI-582's refusal, its variable read through a guard's spec.
+#[test]
+fn an_introducer_needs_no_guard() {
+    let ns = "dapcn.s2.intro";
+    let src = program(
+        ns,
+        &format!(
+            "{TAG}  rule atInt(?x) :- tag[T = Int64](?x)\n  rule atColour(?x) :- tag[T = Colour](?x)\n  \
+             rule free[T](x: Wrap[T = T]) :- holder(h: x)\n  rule freeInt(?x) :- free[T = Int64](?x)\n"
+        ),
+    );
+    let mut kb = load_kb_with(&src);
+    for (rule, value) in [("atInt", "1"), ("atColour", "red"), ("freeInt", "1")] {
+        let rows = query_unary(&mut kb, &format!("{ns}.{rule}"));
+        assert_eq!(rows.len(), 1, "{rule}: one instance, got {rows:?}");
+        assert!(rows[0].1, "{rule}: definite");
+        let printer = anthill_core::persistence::print::TermPrinter::new(&kb);
+        let shown = printer.print_value(&rows[0].0);
+        assert!(shown.ends_with(&format!("wrap(v: {value})")), "{rule}: {shown}");
+    }
+    assert_eq!(
+        pattern_answer_counts(&mut kb, &format!("{ns}.tag[T = anthill.prelude.Int64]({ns}.Wrap.wrap(v: 1))")),
+        (1, 1),
+        "a written query at its bracket"
+    );
+    assert_refused_naming(
+        &load_errors_of(&program(ns, "  rule nocol[T](?x) :- holder(h: ?x)\n")),
+        &["rule type parameter `T` is the type of no head column"],
+        "a parameter no column's type names",
+    );
+    // The tag trails the equation it governs; written in front, it governed the rule before.
+    let errs = load_errors_of(&program(ns, "  rule idW[T](?x: Wrap[T = T]) <=> ?x @[simp]\n"));
+    assert_eq!(errs.len(), 1, "the equation's introducer alone: {errs:?}");
+    assert_refused_naming(&errs, &["WI-582: rule type-variable `T` has no bounding guard"], "an equation's introducer");
+}
+
+/// A RULE'S TYPE PARAMETER IS RIGID IN ITS BODY (§9 item 2), as an enclosing sort's is: the
+/// clause holds at every instance of it, so `rule pinned[T](?x: Wrap[T = T]) :- ?x <=> wrap(v:
+/// 5)` — a body that makes `T` an `Int64` — is refused, naming the parameter. Read as a variable
+/// of the clause's own, the body bound it and the rule loaded.
+#[test]
+fn a_rules_type_parameter_is_rigid_in_its_body() {
+    let ns = "dapcn.s2.rigid";
+    let errs = load_errors_of(&program(ns, "  rule pinned[T](?x: Wrap[T = T]) :- ?x <=> wrap(v: 5)\n"));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["pinned.T (rule-type-parameter)", "expected T, got Int64"], "the body's `Int64`");
+}
+
+/// EACH CITATION FIXES A RULE'S TYPE PARAMETER, OR IS REFUSED NAMING THE BRACKET (§9 item 2): by
+/// its bracket (`tag[T = Int64](?x)`, `tag[T = Int64]()` in an operation body), its argument
+/// (`tag(wrap(1))`), the type it is expected at (a `let`'s annotation). `tag(?x)`, `tag.takeN(5)`
+/// and the query `tag(?x)` fix none: each is refused, "nothing fixes `tag`'s type parameter `T`
+/// … write it in the bracket, `tag[T = …](…)`" — a column whose whole type is the parameter
+/// (`rule g[A](?a: A)`) too. The first half held no relation that declares a parameter, and
+/// each loaded, its `T` read off the value.
+#[test]
+fn each_citation_fixes_a_rules_type_parameter_or_is_refused() {
+    let ns = "dapcn.s2.fixes";
+    let fixed = program(
+        ns,
+        &format!(
+            "{TAG}  rule viaBracket(?n) :- tag[T = Int64](?x), ?n <=> 1\n  \
+             rule viaArg(?n) :- tag(wrap(1)), ?n <=> 1\n  \
+             operation opBracket() -> Int64 effects {{Error}} = tag[T = Int64]().takeN(5).length()\n  \
+             operation opExpected() -> Int64 effects {{Error}} =\n    \
+             let r: Relation[T = (x: Wrap[T = Int64]), E = {{Error}}] = tag\n    \
+             r.takeN(5).length()\n"
+        ),
+    );
+    for rule in ["viaBracket", "viaArg"] {
+        assert_eq!(ints(&fixed, &format!("{ns}.{rule}")), [1], "{rule}");
+    }
+    for op in ["opBracket", "opExpected"] {
+        assert_eq!(int(&fixed, &format!("{ns}.{op}")), 1, "{op}: the `Int64` instance alone");
+    }
+    let names = ["nothing fixes `tag`'s type parameter `T`", "`tag[T = …](…)`"];
+    assert_refused_naming(
+        &load_errors_of(&program(ns, &format!("{TAG}  rule viaNone(?n) :- tag(?x), ?n <=> 1\n"))),
+        &names,
+        "a goal",
+    );
+    assert_refused_naming(
+        &load_errors_of(&program(
+            ns,
+            &format!("{TAG}  operation bare() -> Int64 effects {{Error}} = tag.takeN(5).length()\n"),
+        )),
+        &names,
+        "an operation body's citation",
+    );
+    let mut kb = load_kb_with(&program(ns, TAG));
+    assert_refused_naming(&query_pattern_refusals(&mut kb, &format!("{ns}.tag(?x)")), &names, "a query");
+    assert_refused_naming(
+        &load_errors_of(&program(
+            ns,
+            "  fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](?a: A) :- anyV(?a)\n  \
+             rule viaWhole(?n) :- whole(?a), ?n <=> 1\n",
+        )),
+        &["nothing fixes `whole`'s type parameter `A`"],
+        "a column whose whole type is the parameter",
+    );
+}
+
+/// A PARAMETER A GUARD BOUNDS IS ITS REQUIREMENT'S: the routing reads a citation's bracket on it,
+/// fixes it or refuses (060.1 §1, §8.10). Beside one no guard bounds, only that one is held to
+/// item 2: `mix[T = Int64](5, ?x)` loads, `5` fixing the guarded `A`; `mix(5, ?x)` is refused for
+/// `T` alone.
+#[test]
+fn a_guarded_parameter_is_its_requirements() {
+    let ns = "dapcn.s2.mixed";
+    let base = "  import anthill.prelude.{PartialEq}\n  \
+                rule mix[A, T](?a: A, ?x: Wrap[T = T]) :- PartialEq[T = A], holder(h: ?x)\n";
+    let src = program(ns, &format!("{base}  rule viaMix(?n) :- mix[T = Int64](5, ?x), ?n <=> 1\n"));
+    assert_eq!(ints(&src, &format!("{ns}.viaMix")), [1]);
+    let errs = load_errors_of(&program(ns, &format!("{base}  rule viaNone(?n) :- mix(5, ?x), ?n <=> 1\n")));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["nothing fixes `mix`'s type parameter `T`"], "`T` alone");
+}
+
+// ── Found by the review of the second half (2026-12-02) ─────────────────────────────────────
+
+/// THE SIGIL-FREE SPELLING IS ONE PARAMETER FORM WITH THE SIGIL ONE (§9 item 1, kernel-language
+/// §5.3): `a: A` over the rule's own `[A]` is the column `?a: A`, so `g` and `gs` answer alike, and
+/// `whole[A](a: A)` names `A` in its column. Before, `a` was a label over the constant `A`: `g`
+/// loaded as a dead clause and `whole` was refused as naming `A` in no column.
+#[test]
+fn a_sigil_free_column_is_the_rules_type_parameter() {
+    let ns = "dapcn.s2.sigilfree";
+    let src = program(
+        ns,
+        "  fact pair(1, [1])\n  fact pair(\"a\", [\"a\"])\n  \
+         rule g[A](a: A, ?l: List[T = A]) :- pair(a, ?l)\n  \
+         rule gs[A](?a: A, ?l: List[T = A]) :- pair(?a, ?l)\n  \
+         fact anyV(1)\n  fact anyV(\"a\")\n  rule whole[A](a: A) :- anyV(a)\n",
+    );
+    let mut kb = load_kb_with(&src);
+    for rel in ["g", "gs"] {
+        let at = format!("{ns}.{rel}[A = anthill.prelude.Int64](?a, ?l)");
+        assert_eq!(pattern_answer_counts(&mut kb, &at), (1, 1), "{at}");
+    }
+    let at = format!("{ns}.whole[A = anthill.prelude.Int64](?a)");
+    assert_eq!(pattern_answer_counts(&mut kb, &at), (1, 1), "{at}");
+}
+
+/// A RULE'S INTRODUCERS ARE ITS OWN: a constraint written after `tag[T]` reads no `T` of `tag`'s —
+/// refused as an unresolved name, as written before it — and one after a guarded introducer is
+/// refused so too. Before, the loader kept the last rule's introducers: the first constraint
+/// loaded, and the second panicked ("the provider dictionary belongs to the rule frame").
+#[test]
+fn a_rules_introducers_are_its_own() {
+    let ns = "dapcn.s2.leak";
+    let errs = load_errors_of(&program(
+        ns,
+        &format!(
+            "{TAG}  rule isStr(?x: Wrap[T = String]) :- holder(h: ?x)\n  \
+             constraint c: false :- tagV(?x: Wrap[T = T]), isStr(?x)\n"
+        ),
+    ));
+    assert_refused_naming(&errs, &["unresolved name 'T'"], "the constraint's `T`");
+    let errs = load_errors_of(&program(
+        ns,
+        "  import anthill.prelude.{PartialEq}\n  \
+         rule g[A](?x: Wrap[T = A]) :- PartialEq[T = A], holder(h: ?x)\n  \
+         constraint c: false :- tagV(?x: Wrap[T = A])\n",
+    ));
+    assert_refused_naming(&errs, &["unresolved name 'A'"], "after a guarded introducer");
+}
+
+/// A `===` LAW'S INTRODUCER IS AN EQUATION'S (WI-582): no citation of the law fixes it, so one no
+/// guard bounds is refused, once, and declares nothing on the kernel's `struct_eq`. Before, it
+/// loaded with `T` declared there, and two such laws refused each other's parameter lists.
+#[test]
+fn a_laws_introducer_keeps_wi582s_refusal() {
+    let ns = "dapcn.s2.law";
+    let errs = load_errors_of(&program(ns, "  rule g[T](?x: Wrap[T = T]) === ?x :- holder(h: ?x)\n"));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["WI-582", "no bounding guard", "`===` law"], "the law's `T`");
+    let errs = load_errors_of(&program(
+        ns,
+        "  fact src([1, 2], 7)\n  rule g[T](?x: Wrap[T = T]) === ?x :- holder(h: ?x)\n  \
+         rule h[U](?y: List[T = U]) === ?y :- src(?y, 7)\n",
+    ));
+    assert_eq!(errs.len(), 2, "each law's introducer, and no parameter list: {errs:?}");
+}
+
+/// A NAME THE LOADER REPORTED IS NO PANIC OF THE TYPER'S: a body lambda over an unresolved type,
+/// in a relation cited with a bracket, is refused as the unresolved name — guarded or not. Before,
+/// the citation's typing rebuilt the name as a type and panicked ("a type's entity-carried child is
+/// no type").
+#[test]
+fn an_unresolved_type_in_a_body_lambda_is_reported() {
+    let ns = "dapcn.s2.lambda";
+    for guard in ["", "PartialEq[T = T], "] {
+        let errs = load_errors_of(&program(
+            ns,
+            &format!(
+                "  import anthill.prelude.{{PartialEq}}\n  \
+                 rule lam2[T](?x: Wrap[T = T], ?f) :- {guard}holder(h: ?x), ?f <=> lambda (y: Bogus) -> wrap(v: y)\n  \
+                 rule useL2(?f) :- lam2[T = Int64](?x, ?f)\n"
+            ),
+        ));
+        assert_refused_naming(&errs, &["unresolved name 'Bogus'"], guard);
+    }
+}
+
+/// A GOAL'S BRACKET READS THE CLAUSE'S OWN TYPE PARAMETER as an operation body's call reads its own
+/// `T` (§9 item 2): `tag[T = T](?)` cites `tag` at the clause's `T`, rigid there — `hasAt[T = Int64]`
+/// answers the `Int64` wrap, `hasAt[T = String]` none — and an argument the bracket puts at it that
+/// the body makes an `Int64` is refused. Before, the bracket was refused with a guarded parameter's
+/// reason, and the goal again as fixing nothing.
+#[test]
+fn a_goals_bracket_reads_the_clauses_own_parameter() {
+    let ns = "dapcn.s2.ownbracket";
+    let src = program(
+        ns,
+        &format!(
+            "{TAG}  rule hasAt[T](?w: Wrap[T = T]) :- holder(h: ?w), tag[T = T](?)\n  \
+             rule nested[U](?x: Wrap[T = List[T = U]]) :- tag[T = List[T = U]](?x)\n"
+        ),
+    );
+    let mut kb = load_kb_with(&src);
+    for (at, count) in [("anthill.prelude.Int64", 1), ("anthill.prelude.String", 0)] {
+        let goal = format!("{ns}.hasAt[T = {at}](?w)");
+        assert_eq!(pattern_answer_counts(&mut kb, &goal), (count, count), "{goal}");
+    }
+    let errs = load_errors_of(&program(
+        ns,
+        &format!("{TAG}  rule bad[T](?w: Wrap[T = T]) :- holder(h: ?w), tag[T = T](?y), ?y <=> wrap(v: 5)\n"),
+    ));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["expected Wrap[T = T], got Wrap[T = Int64]"], "the body's `Int64`");
+}
+
+/// The `Conv` spec of two parameters, and `Meters`'s provision of it at `String`.
+const CONV: &str = "  sort Conv\n    sort A = ?\n    sort B = ?\n    operation conv(a: A, b: B) -> Int64\n  end\n  \
+                    sort Meters\n    entity m(v: Int64)\n    provides Conv[A = Meters, B = String]\n    \
+                    operation conv(a: Meters, b: String) -> Int64 = 7\n  end\n  import NS.Meters.{m}\n";
+
+/// A PARAMETER A GUARD NAMES AT AN ELEMENT IS THE GUARD'S (060.1 §8.7): `U` of `:- Conv[A = X, B =
+/// U]` is the requirement's routing's, not held rigid in the body, so `toS`, whose body makes `?u`
+/// a `String`, answers 7; a citation that fixes no `U` is refused once, by the routing. Before, `U`
+/// was read as a parameter no guard bounds: `toS` was refused, and the open citation twice.
+#[test]
+fn a_guards_element_parameter_is_its_requirements() {
+    let ns = "dapcn.s2.element";
+    let src = program(
+        ns,
+        &format!(
+            "{CONV}  rule toS[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], ?u <=> \"km\", Conv.conv(?x, ?u, ?r)\n  \
+             rule go(?r) :- toS(m(v: 3), \"km\", ?r)\n"
+        ),
+    );
+    assert_eq!(ints(&src, &format!("{ns}.go")), [7]);
+    let errs = load_errors_of(&program(
+        ns,
+        &format!(
+            "{CONV}  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n  \
+             rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n"
+        ),
+    ));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["fix no type at the guard's elements"], "the routing's");
+}
+
+/// WHETHER A GUARD BOUNDS A PARAMETER IS READ OFF EVERY CLAUSE THAT DECLARES IT (§8.4): `p[E]`, one
+/// clause guarding `E` and one not, is the routing's in either order — the query `p[E = Int64](?x)`
+/// answers the `Int64` wrap, and `p(?x)` is refused once. Before, the first declaring clause decided,
+/// and the two orders gave a refusal and an answer, one refusal and two.
+#[test]
+fn guardedness_is_read_off_every_clause() {
+    let ns = "dapcn.s2.order";
+    let open = "  rule p[E](?x: Wrap[T = E]) :- holder(h: ?x)\n";
+    let guarded = "  rule p[E](?x: Wrap[T = E]) :- PartialEq[T = E], holder(h: ?x)\n";
+    for (first, second) in [(open, guarded), (guarded, open)] {
+        let clauses = format!("  import anthill.prelude.{{PartialEq}}\n{first}{second}");
+        let mut kb = load_kb_with(&program(ns, &clauses));
+        let goal = format!("{ns}.p[E = anthill.prelude.Int64](?x)");
+        assert_eq!(pattern_answer_counts(&mut kb, &goal), (1, 1), "{goal}, {first}");
+        let errs = load_errors_of(&program(ns, &format!("{clauses}  rule viaNone(?n) :- p(?x), ?n <=> 1\n")));
+        assert_eq!(errs.len(), 1, "one refusal, {first}: {errs:?}");
+    }
+}
+
+/// A PARAMETER STAYS THE RELATION'S BESIDE A CLAUSE THAT DECLARES NONE (§8.4's base case): `tag[T]`
+/// beside `tag(?x: Wrap[T = Int64]) :- ?x <=> wrap(v: 7)` is cited by its bracket — `tag[T = Int64]`
+/// answers both `Int64` wraps, `tag[T = String]` is refused as that clause fixes `T`, `tag(?x)` as
+/// fixing nothing; `lenE[E = Int64](?l)` beside a `nil()` base loads; and `mix(5, ?l)`, whose `T` a
+/// base case leaves open, is refused though a guard bounds `mix`'s `A`. Before, the parameter was
+/// generalized away: the bracket was refused as fixing nothing, and `mix(5, ?l)` loaded and answered
+/// at two types.
+#[test]
+fn a_parameter_beside_a_clause_that_declares_none_is_kept() {
+    let ns = "dapcn.s2.basecase";
+    let src = program(ns, &format!("{TAG}  rule tag(?x: Wrap[T = Int64]) :- ?x <=> wrap(v: 7)\n"));
+    let mut kb = load_kb_with(&src);
+    assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.tag[T = anthill.prelude.Int64](?x)")), (2, 2));
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.tag[T = anthill.prelude.String](?x)")),
+        &["the bracket binds `T` to String", "fixes it to Int64"],
+        "a bracket the base case does not admit",
+    );
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.tag(?x)")),
+        &["nothing fixes `tag`'s type parameter `T`"],
+        "no bracket",
+    );
+    load_kb_with(&program(
+        ns,
+        "  import anthill.prelude.List.{cons}\n  \
+         rule lenE(?l) :- ?l <=> nil()\n  rule lenE[E](?l: List[T = E]) :- ?l <=> cons(?h, ?t), lenE(?t)\n  \
+         rule viaBr(?n) :- lenE[E = Int64](?l), ?n <=> 1\n",
+    ));
+    let errs = load_errors_of(&program(
+        ns,
+        "  import anthill.prelude.{PartialEq}\n  import anthill.prelude.List.{cons}\n  \
+         rule mix[A, T](?a: A, ?l: List[T = Wrap[T = T]]) :- PartialEq[T = A], ?l <=> cons(?h, ?t), holder(h: ?h)\n  \
+         rule mix(?a, ?l) :- ?l <=> nil(), ?a <=> 0\n  rule viaNone(?n) :- mix(5, ?l), ?n <=> 1\n",
+    ));
+    assert_refused_naming(&errs, &["nothing fixes `mix`'s type parameter `T`"], "the routed relation's `T`");
+}
+
+/// ONE FAULT AT A BRACKET IS REFUSED ONCE: an argument the bracket of a parameter no guard bounds
+/// does not admit is the clause typing's, a key that names nothing the bracket's own, and a bracket
+/// on a relation that declares nothing the unread bracket's. Before, each was refused twice — the
+/// routing's argument check, "write it in the bracket" beside the key, "nothing fixes its `T`"
+/// beside the unread bracket.
+#[test]
+fn a_bracket_fault_is_refused_once() {
+    let ns = "dapcn.s2.once";
+    for (body, names) in [
+        ("tag[T = Int64](?x), ?x <=> wrap(v: \"s\")", &["expected Wrap[T = Int64], got Wrap[T = String]"][..]),
+        ("tag[Bogus = Int64](?x)", &["unknown type-param 'Bogus'"][..]),
+        ("tagV[T = Int64](?x)", &["no type-parameter list"][..]),
+    ] {
+        let errs = load_errors_of(&program(ns, &format!("{TAG}  rule viaBr(?n) :- {body}, ?n <=> 1\n")));
+        assert_eq!(errs.len(), 1, "{body}: one refusal: {errs:?}");
+        assert_refused_naming(&errs, names, body);
+    }
+}
+
+/// A CITATION BY A LABEL THAT NAMES SOME OF A RELATION'S CLAUSES IS REFUSED (WI-714's divergence):
+/// the citation runs every clause of the relation, so it would be typed over some and answered by
+/// all. A label every clause carries is cited as the relation is. Before, `l1[T = String]()` over
+/// two labelled clauses answered both facts — neither a `String` — and `l3()` typed `x` as the
+/// `Int64` of its own clause and failed at run time on the other's `String`.
+#[test]
+fn a_label_naming_part_of_a_relation_is_refused() {
+    let ns = "dapcn.s2.partlabel";
+    for body in [
+        "  rule l1: tagY[T](?x: Wrap[T = T]) :- holder(h: ?x)\n  rule l2: tagY[T](?x: Wrap[T = T]) :- holder(h: ?x)\n  \
+         operation c() -> Int64 effects {Error} = l1[T = String]().takeN(5).length()\n",
+        "  rule l3: pw(?x) :- ?x <=> 1\n  rule l4: pw(?x) :- ?x <=> \"s\"\n  \
+         operation c() -> Int64 effects {Error} = l3().takeN(5).length()\n",
+    ] {
+        let errs = load_errors_of(&program(ns, body));
+        assert_refused_naming(&errs, &["the label names 1 of the 2 clauses", "a citation runs every clause"], body);
+    }
+    let src = program(
+        ns,
+        "  rule both: tagY[T](?x: Wrap[T = T]) :- holder(h: ?x)\n  rule both: tagY[T](?x: Wrap[T = T]) :- holder(h: ?x)\n  \
+         operation c() -> Int64 effects {Error} = both[T = String]().takeN(5).length()\n",
+    );
+    assert_eq!(int(&src, &format!("{ns}.c")), 0, "a label on every clause: no `String` wrap");
+}
+
+/// A GOAL OF THE CLAUSE'S OWN CYCLE IS HELD TO ITS COLUMNS as any goal is: a lambda its column does
+/// not take, an argument at another type, and a goal through which the body would fix its rule's
+/// rigid parameter are refused. Before, the cycle's goals were read for open columns only, what did
+/// not fit dropped: `viaA(?r)` answered `?r = 1` out of a `-> String` operation, and `ping[T]` fixed
+/// its `T` to `String` through `pongS`.
+#[test]
+fn a_cycle_goals_misfit_is_reported() {
+    let ns = "dapcn.s2.cyclemisfit";
+    let errs = load_errors_of(&program(
+        ns,
+        "  operation applyE(f: () -> String @ {Error}) -> String effects {Error} = f()\n  \
+         rule ceA(?f, ?r) :- applyE(?f, ?r)\n  rule ceA(?f, ?r) :- ceB(lambda () -> 1, ?r)\n  \
+         rule ceB(?f, ?r) :- applyE(?f, ?r)\n  rule ceB(?f, ?r) :- ceA(?f, ?r)\n  \
+         rule viaA(?r) :- ceA(lambda () -> \"x\", ?r)\n",
+    ));
+    assert_refused_naming(&errs, &["ceB._1 (rule-column)", "expected () -> String, got () -> Int64"], "the cycle's lambda");
+    let errs = load_errors_of(&program(
+        ns,
+        "  rule ping[T](?x: Wrap[T = T]) :- pongS(?x)\n  rule pongS(?x: Wrap[T = String]) :- holder(h: ?x)\n  \
+         rule pongS(?x: Wrap[T = String]) :- ping(?x), holder(h: ?x)\n",
+    ));
+    assert_refused_naming(&errs, &["ping.T (rule-type-parameter)", "expected T, got String"], "through the cycle");
+}
+
+/// A CLAUSE THAT TYPES A COLUMN AT AN INSTANCE DOES NOT CLOSE IT: `tag2`, beside `fact tag2(wrap(v:
+/// 7))`, still leaves its `T` open — the join is `Wrap[T = ?]` — and so does `allV` beside its
+/// `nil()` base; a goal on either that fixes nothing is refused. Before, the join paired `Wrap`'s
+/// `T` by symbol, found the fact's apart from the rule's, and made the column a bare variable,
+/// which no goal is held to: both loaded, and `tag2(?x)` answered at two types.
+#[test]
+fn a_base_clause_at_an_instance_leaves_the_column_open() {
+    let ns = "dapcn.s2.instance";
+    for body in [
+        "  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  fact tag2(wrap(v: 7))\n  rule viaNone(?n) :- tag2(?x), ?n <=> 1\n",
+        "  import anthill.prelude.List.{cons}\n  \
+         rule allV(?l: List[T = Wrap[T = ?t]]) :- ?l <=> cons(?h, ?r), holder(h: ?h), allV(?r)\n  \
+         rule allV(?l) :- ?l <=> nil()\n  rule viaNone(?n) :- allV(?l), ?n <=> 1\n",
+    ] {
+        let errs = load_errors_of(&program(ns, body));
+        assert_eq!(errs.len(), 1, "{body}: one refusal: {errs:?}");
+        assert_refused_naming(&errs, &["left open at this goal"], body);
+    }
+}
+
+/// AN EXPECTED TYPE THAT A CITATION CONFORMS TO FIXES IT, a wider effect row too: `tag` at
+/// `Relation[T = (x: Wrap[T = Int64]), E = {Error, Error[Boom]}]` is `tag` at `Int64`, as an
+/// operation's call fixes its type parameters through a wider expected row. Before, the expected
+/// type was adopted only where it unified, and the citation was refused as `Wrap[T = ?t]`.
+#[test]
+fn a_wider_expected_row_fixes_the_citation() {
+    let ns = "dapcn.s2.widerrow";
+    let src = program(
+        ns,
+        "  sort Boom\n    entity boom(why: String)\n  end\n  rule tag2(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
+         operation wider() -> Int64 effects {Error, Error[Boom]} =\n    \
+         let r: Relation[T = (x: Wrap[T = Int64]), E = {Error, Error[Boom]}] = tag2\n    \
+         r.takeN(5).length()\n",
+    );
+    assert_eq!(int(&src, &format!("{ns}.wider")), 1, "the `Int64` instance alone");
+}
+
+/// THE REFUSAL NAMES THE COLUMN A FREE VARIABLE CARRIES THE OPEN TYPE INTO: `?x <=> wrap(v: []),
+/// pairW(?x, ?y)` leaves `pairW`'s `_2` open — `_1`'s argument is a value at every instance of its
+/// element, which fixes `_1` and nothing more — as the operation body's citation names `b`. Before,
+/// the first column holding the variable was named, `_1`, "not its arguments".
+#[test]
+fn the_refusal_names_the_free_column() {
+    let ns = "dapcn.s2.freecol";
+    let errs = load_errors_of(&program(
+        ns,
+        "  sort StockW\n    entity stockW(w: Wrap)\n  end\n  import NS.StockW.{stockW}\n  \
+         fact stockW(w: wrap(v: [1]))\n  fact stockW(w: wrap(v: [\"a\"]))\n  \
+         rule pairW(?a: Wrap[T = ?t], ?b: Wrap[T = ?t]) :- stockW(w: ?b)\n  \
+         rule viaGoal(?n) :- ?x <=> wrap(v: []), pairW(?x, ?y), ?n <=> 1\n",
+    ));
+    assert_refused_naming(&errs, &["`pairW`'s column `_2`", "left open at this goal"], "the free column");
+}
+
+/// AN ARGUMENT'S UNKNOWN AT A PARAMETER IS HELD AS AN OPEN VARIABLE IS: `pairU([])` leaves `pairU`'s
+/// `A` open, refused naming the bracket; `pairAt([])`, whose `A` a guard bounds, is the routing's.
+/// Before, the empty list's element was held at any column, the routing's refusal replaced, and
+/// the author told to write a type the head writes already.
+#[test]
+fn an_unknown_at_a_parameter_names_its_bracket() {
+    let ns = "dapcn.s2.unknownparam";
+    let errs = load_errors_of(&program(
+        ns,
+        "  rule pairU[A](?l: List[T = A], ?m: List[T = A]) :- ?l <=> ?m\n  \
+         operation op() -> Int64 effects {Error} = pairU([]).takeN(1).length()\n",
+    ));
+    assert_refused_naming(&errs, &["nothing fixes `pairU`'s type parameter `A`"], "the unguarded `A`");
+    let errs = load_errors_of(&program(
+        ns,
+        "  import anthill.prelude.{PartialEq}\n  \
+         rule pairAt[A](?l: List[T = A], ?m: List[T = A]) :- PartialEq[T = A], ?l <=> ?m\n  \
+         operation op() -> Int64 effects {Error} = pairAt([]).takeN(1).length()\n",
+    ));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
+    assert_refused_naming(&errs, &["cannot be supplied for the citation"], "the guarded `A`, the routing's");
+}
+
+/// A RULE'S TYPE PARAMETER IS NAMED IN A MISFIT as a sort's is: `pinnedD[T](?a: T, ?b: Int64) :- ?a
+/// <=> ?b` says "got T". Before, it was shown as `?T`, an unknown nothing fixed.
+#[test]
+fn a_rules_type_parameter_is_named_in_a_misfit() {
+    let ns = "dapcn.s2.named";
+    let errs = load_errors_of(&program(ns, "  rule pinnedD[T](?a: T, ?b: Int64) :- ?a <=> ?b\n"));
+    assert_refused_naming(&errs, &["expected Int64, got T"], "the parameter by its name");
+    assert!(!errs.iter().any(|e| e.contains("?T")), "no `?T`: {errs:?}");
 }

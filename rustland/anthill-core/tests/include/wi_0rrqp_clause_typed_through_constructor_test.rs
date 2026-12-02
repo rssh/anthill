@@ -825,9 +825,11 @@ fn the_citation_whole_is_at_the_instance_it_is_expected_at() {
 ///
 /// Reached as a rule goal, `rule q(?n) :- tag3([], ?x), ?n <=> 1`, nothing fixes `?t` — `[]` holds
 /// no element and `?x` is the clause's own — and the same rule answered both. Since 060.1 §9
-/// (WI-20261127-DAPCN S2) that goal is refused at load, naming `tag3`'s column and the `T` it
-/// leaves open: the second half FAILS with that refusal backed out (`refuse_unfixed_relation_goals`,
-/// `wi_dapcn_s2_citation_fixes_types_test`'s back-out A; measured).
+/// (WI-20261127-DAPCN S2) that goal is refused at load, naming the column the free `?x` carries
+/// the open `T` into, `_2` — `[]` fixes the column it is at and nothing more (until the review of
+/// S2's second half it named `_1`, "not its arguments"): the second half FAILS with that refusal
+/// backed out (`refuse_unfixed_relation_goals`, `wi_dapcn_s2_citation_fixes_types_test`'s back-out
+/// A; measured), and with the column it names backed out to the first (its back-out p).
 #[test]
 fn where_an_argument_fixes_it_the_other_instances_are_dropped() {
     let ns = "wi0rrqp.a1";
@@ -844,7 +846,7 @@ fn where_an_argument_fixes_it_the_other_instances_are_dropped() {
     assert_eq!(call_int(&mut interp, &format!("{ns}.g")), 1, "the solution at `Colour`");
     crate::common::assert_refused_naming(
         &wrap_errors("wi0rrqp.a2", &format!("{TWO_INSTANCES}{tag3}  rule q(?n) :- tag3([], ?x), ?n <=> 1\n")),
-        &["`tag3`'s column `_1`", "List[T = Wrap[T = ?t]]", "its `Wrap.T`"],
+        &["`tag3`'s column `_2`", "it is `Wrap[T = ?t]`", "nothing fixes its `T`"],
         "a rule goal that fixes nothing of `?t`",
     );
 }

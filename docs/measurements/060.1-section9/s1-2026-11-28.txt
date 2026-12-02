@@ -256,18 +256,31 @@ not refused and why, and the back-outs measured at each row.
 REVIEWED (/code-review max, 2026-12-01) and fixed before commit; the findings, the refuted ones and
 the decision left open are in the ticket's feedback of that day.
 
-NOT BUILT — S2's second half: an introducer with no guard (WI-582's refusal stands); a declared
-type parameter rigid in the body; the goal's own bracket at a declared parameter. Until then a
-relation that declares type parameters is not held to §9 item 2 (its requirement's routing
-refuses a goal leaving one open), and a sort parameter no column names is fixed at a citation by
-its bracket alone, unchecked.
+THE SECOND HALF (2026-12-02): an introducer with no guard declares the rule's type parameter
+(WI-582's refusal goes for a relational clause; an equation's stays): one variable across the
+relation's clauses (`relation_type_param_var`), rigid in each body (`settle_head_bounds`; a body
+that fixes it is refused as a `rule-type-parameter` mismatch), fixed at each citation by its own
+bracket (read into a goal's columns, `rule_goal_columns_at_goal`), its arguments or the expected
+type, or refused naming the bracket. A parameter a guard bounds stays its requirement's routing's;
+in a relation with one, only its unguarded parameters are held to item 2. Measurement 1
+(`rule tag[T](x: Wrap[T = T]) :- holder(h: x)`) loads, and `tag[T = Int64]` answers `wrap(1)`
+alone. The S2 test file's module doc has the rows and the back-outs (n–u).
 
-RESUME for the second half:
-  1. Read the ticket's feedback of 2026-12-01 and the S2 test file's module doc.
-  2. The introducer: remove WI-582's refusal of an unguarded introducer (load.rs), lower an
-     introducer's parameter as a rule-scoped type variable rigid in the body, fixed at each
-     citation by the goal's own bracket, its arguments, the expected type — or refused (lift the
-     declared-parameter exemption in `refuse_unfixed_relation_goals` / `refuse_unfixed_citation`,
-     backed out as P in the S2 file). S1's measurement 1 is the rows that then load.
-  3. The kernel-language text stays S5's, agreed with the user first; the sentences S2 made stale
-     are listed in the ticket's feedback of 2026-12-01.
+REVIEWED (/code-review max, 2026-12-02, over the second half and the committed first half
+ef7aeca3f) and fixed before commit: 15 findings reported, each fixed with a row and a measured
+back-out (a–s in the same doc), the rest in the ticket's feedback of 2026-12-02. Among them: the
+sigil-free `a: A` read as the parameter form; a rule's introducers cleared where it ends (a later
+constraint read them); a `===` law's introducer refused as an equation's; a guard's element
+parameter (`U` of `Conv[A = X, B = U]`) the routing's, as its carrier is; guardedness read off
+every declaring clause; a declared parameter kept in the clauses' join beside a clause that
+declares none (`lenE[E]` beside its `nil()` base); a goal's bracket reading the clause's own
+unguarded parameter (`tag[T = T](?)`), as an operation body's call reads its own; a cycle goal's
+misfits reported; a column's named type arguments paired by name in the join (a fact or a `nil()`
+base clause no longer makes a column a bare variable no goal is held to); an expected type adopted
+by conformance (a wider effect row); a label citation that names part of its relation refused.
+
+S2 IS DONE. NEXT, per §9's stage table: S3 together with proposal 077's S3 (relations of facts
+parametrized and selected by type, each citation of a typed column passing its `SortDomain`), and
+§8.24 — a typed rule reached by a goal no load typed — to decide with the user before S4. The
+kernel-language text stays S5's, agreed with the user first; the sentences S2 made stale are listed
+in the ticket's feedback of 2026-12-01 and 2026-12-02.

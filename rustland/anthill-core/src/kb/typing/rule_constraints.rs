@@ -331,7 +331,12 @@ pub(super) enum Misfit {
     /// open: `ty` is the column's type as the clause leaves it, a variable nothing fixes in it,
     /// and `slot` what of it is open, as the message names it ([`refuse_unfixed_relation_goals`],
     /// [`open_slot_named`]).
-    Unfixed { ty: Value, slot: Option<String> },
+    Unfixed {
+        ty: Value,
+        slot: Option<String>,
+        /// The relation's declared type parameter the open variable is (§9 items 1–2).
+        parameter: Option<Symbol>,
+    },
 }
 
 impl Misfit {
@@ -377,6 +382,28 @@ pub(super) fn parameters_named(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     rewrite_type_leaves(kb, ty, &leaf).unwrap_or_else(|| ty.clone())
 }
 
+/// `ty` with each of the clause's own type parameters a RULE declares (060.1 §9 item 1) — held
+/// in `rigids` beside its sort's, which [`parameters_named`] names — written by its name, as a
+/// sort's is. MEASURED before this: `rule pinnedD[T](?a: T, ?b: Int64) :- ?a <=> ?b` said "expected
+/// Int64, got ?T", an unknown nothing fixed, where the sort's twin says "got E".
+fn rule_parameters_named(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -> Value {
+    let leaf = |kb: &mut KnowledgeBase, v: &Value| -> Option<Value> {
+        let var = match v {
+            Value::Term { id, .. } => match kb.get_term(*id) {
+                Term::Var(Var::Global(g)) => *g,
+                _ => return None,
+            },
+            Value::Var(Var::Global(g)) => *g,
+            _ => return None,
+        };
+        if kb.is_canonical_type_param_var(var) || !rigids.iter().any(|(_, param)| param.raw() == var.raw()) {
+            return None;
+        }
+        Some(Value::term(kb.make_name_term_from_sym(var.name())))
+    };
+    rewrite_type_leaves(kb, ty, &leaf).unwrap_or_else(|| ty.clone())
+}
+
 impl ClauseDisagreement {
     /// The disagreement with its types as the whole clause leaves them, `subst` its
     /// substitution and `rigids` the parameters its bounds were read at: a variable a later
@@ -394,13 +421,15 @@ impl ClauseDisagreement {
                 for ty in [expected, actual] {
                     let walked = walk_type_deep_value(kb, subst, ty);
                     let walked = unrigidify_clause_types(kb, rigids, &walked);
-                    *ty = parameters_named(kb, &walked);
+                    let named = parameters_named(kb, &walked);
+                    *ty = rule_parameters_named(kb, rigids, &named);
                 }
             }
             Misfit::Unfixed { ty, .. } => {
                 let walked = walk_type_deep_value(kb, subst, ty);
                 let walked = unrigidify_clause_types(kb, rigids, &walked);
-                *ty = parameters_named(kb, &walked);
+                let named = parameters_named(kb, &walked);
+                *ty = rule_parameters_named(kb, rigids, &named);
             }
             _ => {}
         }
@@ -452,7 +481,7 @@ impl ClauseDisagreement {
                 site: TypeError::here(),
             },
             Misfit::SortGoal { error } => error.clone(),
-            Misfit::Unfixed { ty, slot } => {
+            Misfit::Unfixed { ty, slot, parameter } => {
                 let TypeErrorContext::RuleColumn { relation, column } = &self.context else {
                     unreachable!("an unfixed column is a rule goal's column");
                 };
@@ -462,6 +491,7 @@ impl ClauseDisagreement {
                     column: *column,
                     ty: ty.clone(),
                     slot: slot.clone(),
+                    parameter: *parameter,
                     cited_at: CitedAt::Goal,
                 }
             }
@@ -2315,6 +2345,7 @@ pub(super) fn settle_late_positions(
                 let Some(GoalColumns {
                     columns,
                     unwritten_params,
+                    declared,
                 }) = rule_goal_columns_at(kb, own, *functor, goal)
                 else {
                     note_unread_goal(kb, st, goal);
@@ -2330,6 +2361,7 @@ pub(super) fn settle_late_positions(
                             goal: Rc::clone(goal),
                             columns,
                             at_the_clause_instance: at_the_clause_instance(kb, site, *functor, unwritten_params),
+                            declared,
                         });
                     }
                     Err((label, arg, column)) => {
@@ -2339,7 +2371,7 @@ pub(super) fn settle_late_positions(
                         });
                         let span = Some(arg.span);
                         disagreements.push(match fixed {
-                            Some(fixed) => fixed.disagreement(kb, span),
+                            Some(fixed) => fixed.disagreement(kb, own, span),
                             None => {
                                 // The column as the goal's other arguments left it, against
                                 // what the rest of the clause gives the argument.
@@ -2497,7 +2529,7 @@ pub(super) fn settle_late_positions(
             let mut copy = st.trial();
             seed_typed_query_variables(kb, goals, &mut copy);
             for (functor, goal) in query_goals {
-                let Some(GoalColumns { columns, .. }) = rule_goal_columns_at(kb, own, functor, &goal) else {
+                let Some(GoalColumns { columns, declared, .. }) = rule_goal_columns_at(kb, own, functor, &goal) else {
                     continue;
                 };
                 let mut trial = copy.trial();
@@ -2508,6 +2540,7 @@ pub(super) fn settle_late_positions(
                         goal,
                         columns,
                         at_the_clause_instance: Vec::new(),
+                        declared,
                     });
                 }
             }
@@ -2546,11 +2579,11 @@ fn seed_typed_query_variables(kb: &mut KnowledgeBase, goals: &[Rc<NodeOccurrence
 /// head's bound, a goal's receiver bracket: the enclosing sort's parameter its own canonical
 /// variable, any other fresh for this typing. Empty for a query, whose variables are no frame.
 fn clause_type_frame(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> Vec<VarId> {
-    let ClauseSite::Rule { rid, .. } = site else {
+    let ClauseSite::Rule { rid, head } = site else {
         return Vec::new();
     };
     let globals: Vec<VarId> = kb.rule_globals(rid).to_vec();
-    globals
+    let mut frame: Vec<VarId> = globals
         .iter()
         .rev()
         .map(|&v| {
@@ -2560,7 +2593,18 @@ fn clause_type_frame(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> Vec<VarId>
                 kb.fresh_var(v.name())
             }
         })
-        .collect()
+        .collect();
+    // 060.1 §9 item 2 — a type parameter the clause declares is at its relation's one variable
+    // for it ([`relation_type_param_var`]), in every clause: the relation's columns then hold it
+    // as one variable, which a goal's bracket binds.
+    if let Some(relation) = kb.head_functor(head) {
+        for (name, d) in kb.rule_type_params(rid).to_vec() {
+            if let (Some(var), Some(slot)) = (relation_type_param_var(kb, relation, name), frame.get_mut(d as usize)) {
+                *slot = var;
+            }
+        }
+    }
+    frame
 }
 
 /// `columns`, a goal's, as the clause holds what a receiver bracket wrote there in its own terms
@@ -2652,23 +2696,58 @@ fn refuse_unfixed_cycle_goals(
         let Some(GoalColumns {
             columns,
             unwritten_params,
+            declared,
         }) = rule_goal_columns_at_goal(kb, functor, &goal)
         else {
             continue;
         };
         let columns = in_the_clause_terms(kb, frame, rigids, columns);
         let mut trial = copy.trial();
-        if constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns).is_ok() {
-            copy.commit(trial);
-            cited.push(CitedGoal {
-                functor,
-                goal,
-                columns,
-                at_the_clause_instance: at_the_clause_instance(kb, site, functor, unwritten_params),
-            });
+        match constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns) {
+            Ok(()) => {
+                copy.commit(trial);
+                cited.push(CitedGoal {
+                    functor,
+                    goal,
+                    columns,
+                    at_the_clause_instance: at_the_clause_instance(kb, site, functor, unwritten_params),
+                    declared,
+                });
+            }
+            // A goal of the clause's own cycle is held to its columns as any goal is, once they
+            // are read: the misfit reported as the main pass reports one. MEASURED before this
+            // was reported: dropped, so a body fixed its rule's rigid type parameter through a
+            // goal of its cycle (`ping[T](?x: Wrap[T = T]) :- pongS(?x)`, `pongS` at `String` and
+            // calling `ping` back) and loaded, as `ping(?x: Wrap[T = Int64])` beside the same
+            // `pongS` loaded before §9, where either clause without the cycle is refused.
+            Err((label, arg, column)) => {
+                let fixed = fits_once_parameters_vary(kb, &copy, rigids, |kb, varying| {
+                    constrain_goal_at_columns(kb, varying, functor, &goal, &columns).is_ok()
+                });
+                let span = Some(arg.span);
+                disagreements.push(match fixed {
+                    Some(fixed) => fixed.disagreement(kb, own, span),
+                    None => {
+                        let actual = argument_type(kb, &copy, &arg);
+                        let actual = walk_type_deep_value(kb, &copy.subst, &actual);
+                        ClauseDisagreement {
+                            span,
+                            context: TypeErrorContext::RuleColumn {
+                                relation: functor,
+                                column: label,
+                            },
+                            misfit: Misfit::types(kb, &trial.subst, &column, &actual),
+                        }
+                    }
+                });
+            }
         }
     }
-    let _ = settle_copied_positions(kb, site, &mut copy, rigids);
+    // What a cycle goal's late positions do not fit — a lambda its column does not take — is
+    // the clause's misfit, as the main pass's is for any other goal. MEASURED before this was
+    // reported: `viaA(?r) :- ceA(lambda () -> "x", ?r)` over a cycle whose goal hands
+    // `lambda () -> 1` to a `-> String` operation loaded and answered `?r = 1`.
+    disagreements.extend(settle_copied_positions(kb, site, &mut copy, rigids));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
 }
 
@@ -2959,7 +3038,10 @@ fn settle_typed_position(
             }
         });
         disagreements.push(match fixed {
-            Some(fixed) => fixed.disagreement(kb, Some(at)),
+            Some(fixed) => {
+                let own = site.own(kb);
+                fixed.disagreement(kb, own, Some(at))
+            }
             None => {
                 // The call's result, or the dot's value, against what the clause says of the
                 // slot it fills — its declared type, or the argument the result is — as an
@@ -3168,25 +3250,31 @@ struct FixedParameter {
 }
 
 impl FixedParameter {
-    /// The load error: the parameter, rigid in the clause, against what the body makes it.
+    /// The load error: the parameter, rigid in the clause, against what the body makes it — an
+    /// enclosing sort's, or a type parameter the clause's relation `own` declares (060.1 §9 item 2).
     fn disagreement(
         &self,
         kb: &mut KnowledgeBase,
+        own: Option<Symbol>,
         span: Option<crate::span::SourceSpan>,
     ) -> ClauseDisagreement {
-        let param_sym = kb
-            .type_param_of_canonical_var(self.param)
-            .expect("a rigid of a clause stands for a sort's parameter");
-        let sort = impl_parent_of_op(kb, param_sym).expect("a sort's parameter has its sort");
+        let (context, param_sym) = match kb.type_param_of_canonical_var(self.param) {
+            Some(param_sym) => {
+                let sort = impl_parent_of_op(kb, param_sym).expect("a sort's parameter has its sort");
+                (TypeErrorContext::SortParameter { sort, param: param_sym }, param_sym)
+            }
+            None => {
+                let param_sym = self.param.name();
+                let rule = own.expect("a rigid that is no sort's parameter is a type parameter its rule declares");
+                (TypeErrorContext::RuleTypeParameter { rule, param: param_sym }, param_sym)
+            }
+        };
         // The parameter by its name: the clause holds at every instance, so it is no type
         // the body may make.
         let param = Value::term(kb.make_name_term_from_sym(param_sym));
         ClauseDisagreement {
             span,
-            context: TypeErrorContext::SortParameter {
-                sort,
-                param: param_sym,
-            },
+            context,
             misfit: Misfit::Types {
                 expected: param,
                 actual: parameters_named(kb, &self.to),
@@ -3569,6 +3657,17 @@ fn settle_head_bounds(
     if stored.is_empty() {
         return Vec::new();
     }
+    // 060.1 §9 item 2 — a type parameter the clause declares that no guard bounds is rigid in
+    // the body as the enclosing sort's parameter is: the clause holds at every instance of it, so
+    // its body may not fix it (`rule pinned[T](?x: Wrap[T = T]) :- ?x <=> wrap(v: 5)`, "expected
+    // T, got Int64"). A guarded one is its requirement's, read as before.
+    let declared: Vec<VarId> = kb
+        .rule_type_params(rid)
+        .to_vec()
+        .into_iter()
+        .filter(|&(_, d)| !type_param_is_guarded(kb, rid, d))
+        .filter_map(|(_, d)| frame.get(d as usize).copied())
+        .collect();
     let mut rigidify = Substitution::new();
     let mut rigids: Vec<(VarId, VarId)> = Vec::new();
     for (d, bound) in stored {
@@ -3587,7 +3686,8 @@ fn settle_head_bounds(
         let mut seen = HashSet::new();
         crate::kb::node_occurrence::collect_value_type(kb, &opened, &mut vars, &mut seen);
         for v in vars {
-            if kb.is_canonical_type_param_var(v) && !rigids.iter().any(|(_, p)| *p == v) {
+            let parameter = kb.is_canonical_type_param_var(v) || declared.iter().any(|d| d.raw() == v.raw());
+            if parameter && !rigids.iter().any(|(_, p)| *p == v) {
                 let r = kb.fresh_var(v.name());
                 let rigid = kb.alloc(Term::Var(Var::Rigid(r)));
                 rigidify.bind_term(kb, v, rigid);
@@ -3608,7 +3708,7 @@ fn settle_head_bounds(
             None
         };
         disagreements.push(match fixed {
-            Some(fixed) => fixed.disagreement(kb, span),
+            Some(fixed) => fixed.disagreement(kb, own, span),
             None => {
                 let has = st
                     .var_types
@@ -3921,6 +4021,8 @@ struct CitedGoal {
     goal: Rc<NodeOccurrence>,
     columns: Vec<(SlotKey, ColumnType)>,
     at_the_clause_instance: Vec<VarId>,
+    /// The goal's copy of each type parameter its relation declares ([`GoalColumns::declared`]).
+    declared: Vec<(Symbol, VarId, bool)>,
 }
 
 /// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — A GOAL FIXES THE TYPES OF THE RELATION IT CITES, as
@@ -3946,11 +4048,10 @@ struct CitedGoal {
 /// (§8.22 — such a relation has its type parameter only from S3); a column whose whole type is a
 /// variable (no clause types it, and no check reads it); a sort's named requirement slot (`O` of
 /// `Ranked[T = Int64, O = ?]`), which a citation fills only by writing it and is refused for
-/// where it does not (§8.2); a goal on a relation that declares type parameters — an
-/// introducer's, which §9's second half reads (the goal's own bracket, the parameter rigid in the
-/// body), and whose requirement's routing refuses a goal leaving one open; and a goal under a
-/// negation or in a branch of `|`, which the clause does not commit to and types for itself
-/// alone.
+/// where it does not (§8.2); in a relation a guard bounds a parameter of, any variable but its
+/// parameters no guard bounds — the requirement's routing reads such a goal, and a column's type
+/// may reach the guarded parameter through its spec alone; and a goal under a negation or in a
+/// branch of `|`, which the clause does not commit to and types for itself alone.
 fn refuse_unfixed_relation_goals(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
@@ -3990,9 +4091,16 @@ fn refuse_unfixed_relation_goals(
         goal,
         columns,
         at_the_clause_instance,
+        declared,
     } in cited
     {
-        if relation_of_facts(kb, *functor) || relation_declares_type_params(kb, *functor) {
+        if relation_of_facts(kb, *functor) {
+            continue;
+        }
+        // A bracket on a relation that declares no type parameter is refused where it is
+        // written (`refuse_unread_brackets`), once: the column it fails to fix is that refusal's.
+        // MEASURED before this: `tagV[T = Int64](?x)` was refused twice, here as fixing nothing.
+        if call_type_args_of(goal).is_some() && !relation_declares_type_params(kb, *functor) {
             continue;
         }
         let extent = occurrence_extent(goal);
@@ -4007,10 +4115,28 @@ fn refuse_unfixed_relation_goals(
             .iter()
             .filter_map(|v| walked_var(kb, &st.subst, *v))
             .collect();
-        let mut open: Option<(SlotKey, Value, Vec<VarId>)> = None;
+        // Each declared type parameter where it walks to a variable still, by name. In a relation a
+        // guard bounds a parameter of, the requirement's routing reads its goals — a column's type
+        // may reach the parameter through the guard's spec alone (`rule keep[A](?x: A) :- src(?x),
+        // Show[A]`) — and only its parameters no guard bounds are held here (060.1 §1, §8.10).
+        let cited_declared = declared;
+        let declared: Vec<(Symbol, VarId, bool)> = declared
+            .iter()
+            .filter_map(|(name, copy, guarded)| Some((*name, walked_var(kb, &st.subst, *copy)?, *guarded)))
+            .collect();
+        let routed = relation_type_params(kb, *functor).iter().any(|(_, _, guarded)| *guarded);
+        let mut open: Vec<(SlotKey, Value, Vec<VarId>)> = Vec::new();
         for (slot, column) in columns {
             let ColumnType::Of(ty) = column else { continue };
-            if resolved_var(kb, ty).is_some() {
+            // A column whose whole type is a variable no clause types says nothing; one whose
+            // whole type is a parameter the relation declares (`rule g[A](?a: A, …)`) is typed,
+            // at the parameter, and held as any column is.
+            let unguarded_parameter = |v: VarId| {
+                cited_declared
+                    .iter()
+                    .any(|(_, copy, guarded)| !*guarded && copy.raw() == v.raw())
+            };
+            if resolved_var(kb, ty).is_some_and(|v| !unguarded_parameter(v)) {
                 continue;
             }
             let walked = walk_type_deep_value(kb, &st.subst, ty);
@@ -4024,26 +4150,60 @@ fn refuse_unfixed_relation_goals(
                         && !among(&every, v)
                         && !among(&placed, v)
                         && !kb.is_canonical_type_param_var(*v)
+                        && (!routed || declared.iter().any(|(_, d, guarded)| !*guarded && d.raw() == v.raw()))
+                        // A parameter the goal's bracket names and does not read is refused where
+                        // the goal is routed; held here too, one bracket was refused twice, the
+                        // second time telling the author to write the bracket they wrote.
+                        && !declared.iter().any(|(_, d, guarded)| *guarded && d.raw() == v.raw())
                 })
                 .collect();
             if !unfixed.is_empty() {
-                open = Some((*slot, walked, unfixed));
-                break;
+                open.push((*slot, walked, unfixed));
             }
         }
-        let Some((slot, ty, unfixed)) = open else { continue };
+        // The column named is one a free variable of the clause carries the open type into,
+        // before one whose argument is a value — written, or a variable a `<=>` makes one —
+        // which fixes the column it is at (§8.20) and nothing more, as an operation body's
+        // citation names a free column ([`refuse_unfixed_citation`]). MEASURED before this:
+        // `?x <=> wrap(v: []), pairW(?x, ?y)` named `pairW`'s `_1`, "not its arguments".
+        let free_argument = |kb: &KnowledgeBase, slot: &SlotKey| {
+            let Some((_, pos_args, named_args)) = goal.as_expr().and_then(expr_call_parts) else {
+                return false;
+            };
+            let arg = match slot {
+                SlotKey::Pos(i) => pos_args.get(*i),
+                SlotKey::Named(k) => named_args
+                    .iter()
+                    .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
+                    .map(|(_, a)| a),
+            };
+            arg.and_then(|a| a.var_key(kb)).is_some_and(|d| !defined.contains(&d))
+        };
+        let chosen = open.iter().position(|(slot, _, _)| free_argument(kb, slot)).unwrap_or(0);
+        if open.is_empty() {
+            continue;
+        }
+        let (slot, ty, unfixed) = open.swap_remove(chosen);
         let column = match slot {
             SlotKey::Pos(i) => kb.intern(&crate::intern::positional_label(i)),
             SlotKey::Named(k) => k,
         };
         let named = open_slot_named(kb, &ty, &unfixed);
+        let parameter = declared
+            .iter()
+            .find(|(_, d, _)| unfixed.iter().any(|v| v.raw() == d.raw()))
+            .map(|(name, _, _)| *name);
         disagreements.push(ClauseDisagreement {
             span: Some(goal.span),
             context: TypeErrorContext::RuleColumn {
                 relation: *functor,
                 column,
             },
-            misfit: Misfit::Unfixed { ty, slot: named },
+            misfit: Misfit::Unfixed {
+                ty,
+                slot: named,
+                parameter,
+            },
         });
     }
 }

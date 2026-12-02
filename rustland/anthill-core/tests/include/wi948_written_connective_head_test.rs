@@ -156,11 +156,13 @@ namespace wi948.unbounded
 end
 "#,
     );
+    // Since 060.1 §9 (WI-20261127-DAPCN S2) an introducer needs no guard: the one found here is
+    // refused for being the type of no head column, by name (it was WI-582's "no bounding guard").
     assert!(
         unbounded
             .iter()
-            .any(|e| e.contains("no bounding guard") && e.contains("`t`")),
-        "the introducer must be COLLECTED and then found unbounded, and the message \
+            .any(|e| e.contains("rule type parameter `t` is the type of no head column")),
+        "the introducer must be COLLECTED and then found to type no column, and the message \
          must name `t` — read off the argument `?x` instead it is found nowhere and the \
          WI-582 scan never runs. Got: {unbounded:?}",
     );

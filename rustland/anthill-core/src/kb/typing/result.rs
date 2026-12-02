@@ -463,6 +463,12 @@ pub(super) fn entity_type_on_builders(kb: &mut KnowledgeBase, v: &Value) -> Resu
                 kb.make_poly_type_occ(binders, context, b, sp, owner),
             ))
         }
+        // A bare name, rebuilt as the reference the term carrier holds it as (the nullary
+        // canon, WI-20260902-JB6RS) — a sort's, or a name the loader resolved to nothing and
+        // reported where it was written. MEASURED before this arm: `lambda (y: Bogus) -> …` in
+        // the body of a relation cited with a bracket panicked here — the loader's report of
+        // `Bogus` was the program's fault, the panic the typer's.
+        TypeExtractor::SortRef(name) => Ok(Value::term(kb.alloc(Term::Ref(name)))),
         _ => Err("an entity-carried value that is not a type".to_string()),
     }
 }

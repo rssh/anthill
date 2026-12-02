@@ -867,6 +867,9 @@ pub enum TypeError {
         /// slot holding a variable nothing fixed, read where the refusal knows which those are
         /// ([`open_slot_named`]); `None` where none is told apart.
         slot: Option<String>,
+        /// The type parameter the relation declares (`rule tag[T](…)`, 060.1 §9 items 1–2) that
+        /// the open variable is, where it is one: the repair is then the citation's bracket.
+        parameter: Option<Symbol>,
         /// Where the relation is cited, which says what fixes a type there.
         cited_at: CitedAt,
     },
@@ -1729,6 +1732,12 @@ pub enum TypeErrorContext {
         sort: Symbol,
         param: Symbol,
     },
+    /// 060.1 §9 item 2 (WI-20261127-DAPCN S2) — a type parameter a rule declares (`rule tag[T](…)`),
+    /// which its clauses hold at every instance of, fixed by a clause's body.
+    RuleTypeParameter {
+        rule: Symbol,
+        param: Symbol,
+    },
     /// The type a `domain(?x, T)` goal written in a clause asks about.
     DomainGoal,
 }
@@ -1818,6 +1827,7 @@ impl TypeErrorContext {
             }
             TypeErrorContext::RuleBound { rule, .. } => kb.local_name_of(*rule).to_string(),
             TypeErrorContext::SortParameter { sort, .. } => kb.local_name_of(*sort).to_string(),
+            TypeErrorContext::RuleTypeParameter { rule, .. } => kb.local_name_of(*rule).to_string(),
             TypeErrorContext::DomainGoal => "domain".to_string(),
         }
     }
@@ -1857,6 +1867,7 @@ impl TypeErrorContext {
             TypeErrorContext::RuleColumn { .. } => "rule-column",
             TypeErrorContext::RuleBound { .. } => "rule-bound",
             TypeErrorContext::SortParameter { .. } => "sort-parameter",
+            TypeErrorContext::RuleTypeParameter { .. } => "rule-type-parameter",
             TypeErrorContext::DomainGoal => "domain-goal",
         }
     }
@@ -1893,6 +1904,7 @@ impl TypeErrorContext {
             TypeErrorContext::RuleColumn { column, .. } => kb.local_name_of(*column).to_string(),
             TypeErrorContext::RuleBound { var, .. } => kb.local_name_of(*var).to_string(),
             TypeErrorContext::SortParameter { param, .. } => kb.local_name_of(*param).to_string(),
+            TypeErrorContext::RuleTypeParameter { param, .. } => kb.local_name_of(*param).to_string(),
             TypeErrorContext::DomainGoal => "type".to_string(),
         }
     }
@@ -2542,9 +2554,10 @@ impl TypeError {
                 column,
                 ty,
                 slot,
+                parameter,
                 cited_at,
                 ..
-            } => unfixed_relation_column_message(kb, *relation, *column, ty, slot.as_deref(), *cited_at),
+            } => unfixed_relation_column_message(kb, *relation, *column, ty, slot.as_deref(), *parameter, *cited_at),
             TypeError::MissingRequiresForSpecOp {
                 spec_op_sym,
                 spec_sort_sym,
@@ -3510,6 +3523,7 @@ impl TypeError {
                 column,
                 ty,
                 slot,
+                parameter,
                 cited_at,
             } => LoadError::UnfixedRelationColumn {
                 message: unfixed_relation_column_message(
@@ -3518,6 +3532,7 @@ impl TypeError {
                     *column,
                     ty,
                     slot.as_deref(),
+                    *parameter,
                     *cited_at,
                 ),
                 span: *span,
@@ -4230,6 +4245,7 @@ fn unfixed_relation_column_message(
     column: Symbol,
     ty: &Value,
     slot: Option<&str>,
+    parameter: Option<Symbol>,
     cited_at: CitedAt,
 ) -> String {
     let rel = short_name_of(kb.qualified_name_of(relation));
@@ -4237,6 +4253,22 @@ fn unfixed_relation_column_message(
         CitedAt::Goal => "its arguments, its bracket, another goal of the clause",
         CitedAt::Citation => "its arguments, its bracket, the type it is expected at",
     };
+    // 060.1 §9 item 2 — a type parameter the relation declares is fixed by the citation's
+    // bracket, which is the repair to name.
+    if let Some(parameter) = parameter {
+        let param = short_name_of(kb.local_name_of(parameter));
+        return format!(
+            "the type of `{rel}`'s column `{col}` is left open at this {what}: it is `{ty}`, and \
+             nothing fixes `{rel}`'s type parameter `{param}` — not {fixers}. A relation reads no \
+             type off a value (proposal 060.1 §9): write it in the bracket, `{rel}[{param} = …](…)`",
+            col = kb.local_name_of(column),
+            what = match cited_at {
+                CitedAt::Goal => "goal",
+                CitedAt::Citation => "citation",
+            },
+            ty = type_display_with_rows(kb, ty),
+        );
+    }
     format!(
         "the type of `{rel}`'s column `{col}` is left open at this {what}: it is `{ty}`, and \
          nothing fixes {open} — not {fixers}. A relation reads no type off a value (proposal \

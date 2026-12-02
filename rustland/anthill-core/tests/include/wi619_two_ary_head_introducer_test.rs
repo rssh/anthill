@@ -24,10 +24,11 @@ fn load_errors(src: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// A 2-ary predicate head with an UNBOUNDED `[t]` introducer must now get the
-/// WI-582 "no bounding guard" diagnostic — proof the introducer is collected.
-/// Before the fix this loaded with ZERO errors (the introducer was read off the
-/// argument `?x`, found nothing, and the whole WI-582 scan was skipped).
+/// A 2-ary predicate head with an UNBOUNDED `[t]` introducer must be diagnosed — proof the
+/// introducer is collected. Before the fix this loaded with ZERO errors (the introducer was
+/// read off the argument `?x`, found nothing, and the whole WI-582 scan was skipped). Since
+/// 060.1 §9 (WI-20261127-DAPCN S2) an introducer needs no guard, and the diagnostic is that `t`
+/// is the type of no head column; it was WI-582's "no bounding guard".
 #[test]
 fn two_ary_predicate_head_unbounded_introducer_is_diagnosed() {
     let errs = load_errors(
@@ -40,7 +41,7 @@ end
     );
     assert!(
         errs.iter()
-            .any(|e| e.contains("no bounding guard") && e.contains('t')),
+            .any(|e| e.contains("rule type parameter `t` is the type of no head column")),
         "a 2-ary head's `[t]` introducer must be collected (and, unbounded, \
          diagnosed); got: {errs:?}",
     );

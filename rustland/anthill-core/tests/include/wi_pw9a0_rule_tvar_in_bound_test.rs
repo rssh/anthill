@@ -13,27 +13,32 @@
 //! and in both spellings without either one naming a `TypeExpr` shape.
 //!
 //! WHICH ROWS FAIL WHEN THE CHANGE IS BACKED OUT — FOUR SEPARABLE AXES, each MEASURED
-//! by mutating its own site and re-running this file (the counts below are that run's):
+//! by mutating its own site and re-running this file when it had 11 rows (the counts below
+//! are that run's, on WI-582's reading). 060.1 §9 (WI-20261127-DAPCN S2) withdrew that
+//! reading for the unbounded introducer: [`an_unbounded_introducer_is_fixed_at_each_citation`]
+//! replaced the row the relocation, filter and seeding axes named, and reads the parameter at
+//! a door of its own (`Loader::rule_head_bound_var`) ahead of the relocated one, so those axes
+//! were not measured again on it — its back-outs are DAPCN's (n, p, q, r, s, the table of
+//! `wi_dapcn_s2_citation_fixes_types_test`). The other rows are as they were measured:
 //!
 //!  * **The substitution's RELOCATION** — `rule_head_bound_alias` returning `None` at the
 //!    three resolution funnels, with the `TypeExpr::Simple` special case restored: the
-//!    pre-ticket code. **8 of 11 fail** — everything except
-//!    [`the_control_a_bare_introducer_drives`],
-//!    [`a_concrete_bound_with_no_nominal_head_suspends`] and
+//!    pre-ticket code. **8 of 11 failed** — everything except
+//!    [`the_control_a_bare_introducer_drives`], the concrete-bound row (then
+//!    `…_suspends`, now [`a_concrete_bound_with_no_nominal_head_restricts`]) and
 //!    [`the_sigil_free_bare_spelling_was_a_dead_clause`] (that last one is on the FILTER
 //!    axis, not this one, which is what tells the two apart). `wi582` and `wi619` stay
 //!    green under it — that is what makes it a back-out of the RELOCATION and not of
 //!    WI-582 itself.
 //!  * **`convert_rule_head_with_params`' ParseAux FILTER** (restore the blanket decline).
-//!    **3 fail**, and only one is about a compound bound:
+//!    **3 failed**, and only one is about a compound bound:
 //!    [`the_sigil_free_spelling_answers_identically`],
 //!    [`the_sigil_free_bare_spelling_was_a_dead_clause`] — which goes back to answering 0
-//!    from a CLEAN load, the row that shows why the decline had to go — and
-//!    [`an_unbounded_introducer_reports_one_fault_not_two`] (its sigil-free row reports
-//!    twice again). It is also the only axis `wi742`'s own
+//!    from a CLEAN load, the row that shows why the decline had to go — and the unbounded
+//!    introducer's row as it was then. It is also the only axis `wi742`'s own
 //!    `a_head_carrying_a_type_var_introducer_is_reclassified_like_any_other` fails on.
-//!  * **Seeding `rule_tvar_bounds` with the UNBOUNDED introducers.** **Exactly 1 fails**:
-//!    [`an_unbounded_introducer_reports_one_fault_not_two`] (2 load errors, not 1).
+//!  * **Seeding `rule_tvar_bounds` with the UNBOUNDED introducers.** **Exactly 1 failed**:
+//!    the unbounded introducer's row as it was then (2 load errors, not 1).
 //!  * **The SHADOWING refusal** in `load_rule`. **Exactly 1 fails**:
 //!    [`an_introducer_may_not_shadow_a_name_in_scope`]. Its own axis, and separate from
 //!    the relocation on purpose — the relocation is what makes the shadowing reach depth,
@@ -469,29 +474,35 @@ end
     crate::common::load_kb_with(&PROG.replace("<=> ?x :- item", "= ?x :- item"));
 }
 
-/// THE DIAGNOSTIC HALF. An introducer with no `:- Spec[A]` guard is ONE fault, and it
-/// already had an accurate message naming the variable and the repair. Written inside a
-/// bound it also drew `unresolved name 'A'` — the same misdirection this ticket is
-/// about, whose repair (declare or import `A`) is wrong for a name the head introduced.
+/// AN INTRODUCER NO GUARD BOUNDS IS THE RULE'S TYPE PARAMETER, in all three spellings — the
+/// bound bare (`?a: A`), inside a parameter's type (`?a: List[T = A]`), sigil-free — since 060.1
+/// §9 item 1 (WI-20261127-DAPCN S2): each loads, and each citation fixes `A` by its bracket or is
+/// refused naming it. `g[A = Int64]` (or `[A = List[T = Int64]]`, bare) answers the `[1, 2]` row
+/// alone, the bound's check keeping the `[true]` one out; `g(?a, ?b)` fixes nothing and is refused.
 ///
-/// All three spellings, because the fault reaches the three resolution funnels by three
-/// different routes and a fix at one of them would leave the others reporting twice.
+/// Until §9 the three were refused by WI-582 ("no bounding guard"), and this row held that the
+/// fault was reported ONCE: the three spellings reach the three resolution funnels by three
+/// routes, and in a bound it also drew `unresolved name 'A'`. The funnels now read the name as
+/// the parameter's variable first (`Loader::rule_head_bound_var`), and a door that asks for a
+/// sort's name is refused naming the parameter.
 #[test]
-fn an_unbounded_introducer_reports_one_fault_not_two() {
-    for (ns, rule) in [
-        ("ub_bare", "rule g[A](?a: A, ?b: Int64) :- src(?a, ?b)"),
-        (
-            "ub_param",
-            "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b)",
-        ),
-        (
-            "ub_sigilfree",
-            "rule g[A](a: List[T = A], b: Int64) :- src(a, b)",
-        ),
+fn an_unbounded_introducer_is_fixed_at_each_citation() {
+    for (ns, rule, at) in [
+        ("ub_bare", "rule g[A](?a: A, ?b: Int64) :- src(?a, ?b)", "List[T = Int64]"),
+        ("ub_param", "rule g[A](?a: List[T = A], ?b: Int64) :- src(?a, ?b)", "Int64"),
+        ("ub_sigilfree", "rule g[A](a: List[T = A], b: Int64) :- src(a, b)", "Int64"),
     ] {
-        crate::common::expect_load_errors(
-            crate::common::try_load_kb_with(&list_src(ns, rule)),
-            &["WI-582: rule type-variable `A` has no bounding guard"],
+        let tail = format!("{rule}\n  rule at(?b) :- g[A = {at}](?a, ?b)");
+        let mut kb = crate::common::load_kb_with(&list_src(ns, &tail));
+        let rows = crate::common::query_unary(&mut kb, &format!("test.pw9a0.{ns}.at"));
+        assert!(
+            matches!(rows.as_slice(), [(anthill_core::eval::Value::Int(7), true)]),
+            "{ns}: the `[1, 2]` row alone, got {rows:?}"
+        );
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&list_src(ns, &format!("{rule}\n  rule none(?b) :- g(?a, ?b)"))),
+            &["nothing fixes `g`'s type parameter `A`", "`g[A = …](…)`"],
+            ns,
         );
     }
 }

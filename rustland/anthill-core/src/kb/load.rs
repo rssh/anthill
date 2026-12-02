@@ -30950,9 +30950,10 @@ enum RuleTvar {
     /// A body guard `:- Spec[A]` bounds it. Inside a rule-head bound the variable
     /// Denotes the provider requirement, including its written instance bindings.
     Bounded(RuleProviderRequirement),
-    /// The head declared it and no guard bounds it. `load_rule` has already reported
-    /// that by name; this case exists so the SECOND, wrong-repair rendering of the same
-    /// fault (`unresolved name 'A'`) is not also emitted.
+    /// The head declared it and no guard bounds it: the rule's own type parameter (060.1 §9
+    /// item 1, [`Loader::rule_tvar_vars`]), which a head bound naming it reads. An equation's
+    /// is refused by `load_rule` (WI-582); this case also keeps the wrong-repair rendering
+    /// of that fault (`unresolved name 'A'`) from being emitted beside it.
     Unbounded,
 }
 
@@ -31569,6 +31570,11 @@ struct Loader<'a> {
     // decides whether an unresolved name is a typo, and "what does it denote" is only
     // askable of the bounded half.
     rule_tvar_bounds: HashMap<String, Option<RuleProviderRequirement>>,
+    // 060.1 §9 item 1 (WI-20261127-DAPCN S2) — the variable an introducer NO guard bounds
+    // stands for: the rule's type parameter, which a head bound naming it reads as this
+    // variable (`rule tag[T](?x: Wrap[T = T])`), minted as a guard's carrier is for a
+    // bounded one. Cleared per rule with `rule_tvar_bounds`.
+    rule_tvar_vars: HashMap<String, VarId>,
     // 060.1 §8.5: the guards of an introducer after its first (`rule p[A](…) :- WeakOrd[T =
     // A], Eq[T = A]`), each a requirement of the carrier the first gives
     // ([`Loader::register_further_guards`]). Cleared per rule with `rule_tvar_bounds`.
@@ -31582,6 +31588,11 @@ struct Loader<'a> {
     // where the reasoning lives. Everywhere else in the same rule (a body goal, a data
     // slot) the name means what it always meant.
     in_rule_head_bound: bool,
+    // 060.1 §9 item 2: are we lowering a rule-body goal's own bracket (`tag[T = T](?)`)? The
+    // rule's type parameters no guard bounds are read there as the clause's own
+    // ([`Loader::rule_head_bound_var`]), as an operation body reads its own `T` in a call's
+    // bracket; nothing else of a head bound's reading applies.
+    in_goal_own_bracket: bool,
     // WI-20261005-KSSA4: the specs the rule-head bound being lowered reached as a
     // REQUIREMENT on its variable rather than as a written type — through a
     // head-introduced type variable's guard ([`Loader::rule_head_bound_alias`]) or through
@@ -32070,9 +32081,11 @@ impl<'a> Loader<'a> {
             rule_head_type_bounds: Vec::new(),
             rule_param_vars: HashMap::new(),
             rule_tvar_bounds: HashMap::new(),
+            rule_tvar_vars: HashMap::new(),
             rule_tvar_further_guards: Vec::new(),
             rule_named_requirements: Vec::new(),
             in_rule_head_bound: false,
+            in_goal_own_bracket: false,
             rule_head_bound_anchors: Vec::new(),
             in_op_contract_clause: false,
             contract_clause: None,
@@ -32770,6 +32783,19 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// 060.1 §9 item 1 — the variable `name` stands for in a rule-head bound being lowered, where
+    /// it is a type parameter the head introduced and no guard bounds (`rule tag[T](?x: Wrap[T =
+    /// T])`): the rule's own type parameter ([`Self::rule_tvar_vars`]); and in a body goal's own
+    /// bracket (`tag[T = T](?)`, §9 item 2), where the clause cites at its own parameter. `None`
+    /// elsewhere — in a body goal or a data slot the name means what it always meant — and for
+    /// any other name.
+    fn rule_head_bound_var(&self, name: &str) -> Option<VarId> {
+        if !self.in_rule_head_bound && !self.in_goal_own_bracket {
+            return None;
+        }
+        self.rule_tvar_vars.get(name).copied()
+    }
+
     /// WI-20261005-KSSA4 — the bound a spec MEMBER named in a rule head lowers to
     /// (`?x: Summable.T`): the spec, as the requirement anchor on the variable. Records
     /// the use for `typing::check_rule_sort_uses`, which is where "is `T` the
@@ -33177,31 +33203,19 @@ impl<'a> Loader<'a> {
                 });
                 Some(requirement.spec)
             }
-            // NO `unresolved name` HERE, AND NO SECOND ERROR EITHER. An unbounded
-            // introducer is a fault `load_rule` has ALREADY reported, by name and with
-            // the repair ("expected a `:- Spec[A]` clause to bound it"), before this head
-            // was converted — so the load fails whatever this returns. What this arm
-            // removes is the second, MISDIRECTING rendering of that one fault: the
-            // unresolved-name message, whose repair is to declare or import `A`.
-            // MEASURED: `rule g[A](?a: A, ?b: Int64) :- one(?a, ?b)` reported both, the
-            // wrong one last.
-            //
-            // THE COUPLING IS UNENFORCED AND SO IS ASSERTED. What comes back is a bare
-            // unresolved symbol, which `type_expr_to_child_inner` will then mint a sort
-            // ref from — harmless only because the load has ALREADY failed at
-            // `load_rule`'s unbounded-introducer report, ~30 lines above the seed that
-            // put this `None` in the map. Every `None` there has been reported, by that
-            // loop, unconditionally; if a future change makes that report conditional,
-            // an unresolved bare symbol would flow into an installed bound instead. The
-            // assert is on the necessary condition rather than on the message, so
-            // rewording the diagnostic cannot trip it.
+            // 060.1 §9 item 1 — an introducer no guard bounds is the rule's type parameter, which
+            // a bound reads as its variable wherever a TYPE is written there
+            // ([`Self::rule_head_bound_var`], read first at each door). One that reaches a door
+            // asking for a sort's NAME — the head of an application, `T[A = Int64]` — names no
+            // sort: refused there, not minted into a sort that resolves to nothing.
             RuleTvar::Unbounded => {
-                debug_assert!(
-                    !self.errors.is_empty(),
-                    "an unbounded rule type-variable reached a bound with no error \
-                     recorded: `load_rule`'s unbounded-introducer report is what makes \
-                     suppressing the unresolved-name message safe",
-                );
+                self.errors.push(LoadError::Other {
+                    message: format!(
+                        "rule type parameter `{name}` is written where a sort is named (`{name}[…]` \
+                         applies a sort); a type parameter is a type, written alone: `?x: {name}`, \
+                         `?l: List[T = {name}]`"
+                    ),
+                });
                 Some(self.kb.symbols.intern(name))
             }
         }
@@ -34268,6 +34282,7 @@ impl<'a> Loader<'a> {
             return false;
         }
         self.parse_arg_is_self_type(value)
+            || self.parse_arg_is_rule_type_parameter(value)
             || self
                 .parse_arg_type_name(value)
                 .and_then(|name| self.parse_arg_sort_symbol(&name))
@@ -34372,6 +34387,22 @@ impl<'a> Loader<'a> {
             && self.enclosing_sort_for_self().is_some()
     }
 
+    /// 060.1 §9 item 1 — is this rule-head argument's written type the rule's own type
+    /// parameter, one no guard bounds (`a: A` in `rule g[A](a: A, …)`)? Then `a: A` is the
+    /// PARAMETER form, as `?a: A` is, and its bound reads the parameter's variable
+    /// ([`Self::rule_head_bound_var`]). Asked apart from [`Self::parse_arg_sort_symbol`] for
+    /// `Self`'s reason: the parameter is no sort, and that one answers a sort's symbol.
+    ///
+    /// An applied one (`a: A[T = Int64]`) is the parameter form too, so its bound is lowered
+    /// and refused as the sigil spelling's is ([`Self::rule_head_bound_alias`]: `A[…]` applies
+    /// a sort). MEASURED before this: `rule g[A](a: A, ?l: List[T = A]) :- pair(a, ?l)` loaded
+    /// as `g(?l, a: A)` — `a` a label over the constant `A` — and answered nothing where the
+    /// sigil twin answered; `rule whole[A](a: A)` was refused as naming `A` in no column.
+    fn parse_arg_is_rule_type_parameter(&self, value: ParseTermId) -> bool {
+        self.parse_arg_type_name(value)
+            .is_some_and(|name| self.rule_head_tvar(&name) == Some(RuleTvar::Unbounded))
+    }
+
     /// WI-742 §2.1 — the SORT SYMBOL a rule-head parameter's written type name denotes,
     /// or `None` when the name denotes no sort (so the argument is not the parameter
     /// form at all: `rule f(from: ?a)`, `fact palette(c: red())`).
@@ -34386,8 +34417,9 @@ impl<'a> Loader<'a> {
     /// THAT CASE IS THE INTRODUCER, and it is asked FIRST: a type variable this rule's
     /// head introduced (`g[A](a: A, …)`) denotes the sort its `:- Spec[A]` guard bounds
     /// it with — [`Self::rule_head_tvar`] owns the rule and the reasoning. An UNBOUNDED
-    /// introducer answers `None` on purpose: it denotes nothing, `load_rule` has already
-    /// said so by name, and the argument keeps whatever reading it would have had.
+    /// introducer answers `None`: it is the rule's own type parameter (060.1 §9 item 1),
+    /// which is no sort — the parameter form asks for it apart
+    /// ([`Self::parse_arg_is_rule_type_parameter`]), and a guard's binding never names one.
     fn parse_arg_sort_symbol(&self, name: &str) -> Option<Symbol> {
         if let Some(RuleTvar::Bounded(requirement)) = self.rule_head_tvar(name) {
             return Some(requirement.spec);
@@ -36866,6 +36898,12 @@ impl<'a> Loader<'a> {
             Term::Ref(sym) | Term::Ident(sym) if self.in_member_name => {
                 Term::Ident(self.member_name(sym))
             }
+            Term::Ref(sym) if self.rule_head_bound_var(self.parsed.symbols.local_name(sym)).is_some() => {
+                let var = self
+                    .rule_head_bound_var(self.parsed.symbols.local_name(sym))
+                    .expect("the guard read it");
+                Term::Var(Var::Global(var))
+            }
             Term::Ref(sym) => {
                 let span = self.parsed.terms.span(parse_id);
                 // WI-20260909-S8CBV — THE PROJECTION RUNG IN A CONTRACT CLAUSE.
@@ -36921,6 +36959,9 @@ impl<'a> Loader<'a> {
                     .rule_param_vars
                     .get(self.parsed.symbols.local_name(sym))
                 {
+                    Term::Var(Var::Global(vid))
+                } else if let Some(vid) = self.rule_head_bound_var(self.parsed.symbols.local_name(sym)) {
+                    // 060.1 §9 item 1 — the rule's type parameter, in a head bound.
                     Term::Var(Var::Global(vid))
                 } else {
                     let span = self.parsed.terms.span(parse_id);
@@ -39679,21 +39720,29 @@ impl<'a> Loader<'a> {
     }
 
     /// A rule-body goal's bracket (060.1 §2), built as a call's is — except an entry whose
-    /// value is a type parameter the clause's own head introduces (`cmp[A = A](…)` in `rule
-    /// outer[A](…)`), which no reader binds: refused, naming the spelling that passes the
-    /// clause's requirement, an argument of the goal typed at it.
+    /// value is a type parameter the clause's own head introduces and a guard bounds
+    /// (`cmp[A = A](…)` in `rule outer[A](…) :- WeakOrd[T = A]`), which no reader binds:
+    /// refused, naming the spelling that passes the clause's requirement, an argument of the
+    /// goal typed at it. One no guard bounds is the clause's own type parameter, read as an
+    /// operation body reads its own `T` in a call's bracket (§9 item 2): `tag[T = T](?)` cites
+    /// `tag` at the clause's `T`, held rigid there as the clause's head columns hold it.
+    /// MEASURED before this: it was refused with the guarded parameter's reason, and the goal
+    /// then refused again as fixing nothing, naming the bracket to write.
     fn goal_call_type_args(&mut self, parse_id: ParseTermId) -> Vec<(Option<Symbol>, crate::eval::value::Value)> {
         let own = self.read_parse_call_type_args(parse_id).and_then(|bindings| {
             bindings.iter().find_map(|b| match &b.bound {
                 crate::parse::ir::TypeExpr::Simple(n) if n.segments.len() == 1 => {
                     let name = self.parsed.symbols.local_name(n.segments[0]).to_owned();
-                    self.rule_head_tvar(&name).is_some().then_some(name)
+                    matches!(self.rule_head_tvar(&name), Some(RuleTvar::Bounded(_))).then_some(name)
                 }
                 _ => None,
             })
         });
         let Some(name) = own else {
-            return self.build_call_type_args(parse_id);
+            let saved = std::mem::replace(&mut self.in_goal_own_bracket, true);
+            let args = self.build_call_type_args(parse_id);
+            self.in_goal_own_bracket = saved;
+            return args;
         };
         self.consumed_call_type_args.insert(parse_id);
         self.errors.push(LoadError::InvalidTypeArgument {
@@ -46016,6 +46065,14 @@ impl<'a> Loader<'a> {
                         return node_occurrence::TypeChild::Interned(bound);
                     }
                 }
+                if name.segments.len() == 1 {
+                    let name = self.parsed.symbols.local_name(name.segments[0]);
+                    // 060.1 §9 items 1–2 — the rule's type parameter, which no guard bounds, in a
+                    // head bound and in a body goal's own bracket.
+                    if let Some(var) = self.rule_head_bound_var(name) {
+                        return node_occurrence::TypeChild::Interned(self.kb.alloc(Term::Var(Var::Global(var))));
+                    }
+                }
                 if self.in_rule_head_bound && name.segments.len() == 1 {
                     let name = self.parsed.symbols.local_name(name.segments[0]);
                     if let Some(RuleTvar::Bounded(requirement)) = self.rule_head_tvar(name) {
@@ -50167,8 +50224,8 @@ impl<'a> Loader<'a> {
         self.collect_rule_tvar_names(head, &mut introducers);
         if !introducers.is_empty() {
             return Some(
-                "A `[t]` type-variable introducer can only be bounded by a body's \
-                 `:- Spec[t]` guard (WI-582), and this rule has no body.",
+                "A `[t]` type-variable introducer declares a type parameter of a relation's \
+                 columns (060.1 §9), and this declaration has no clause to hold one.",
             );
         }
         // BOTH SPELLINGS OF ONE ANNOTATION (WI-20260910-7NBZX). The marker test answers
@@ -50206,6 +50263,15 @@ impl<'a> Loader<'a> {
         self.rule_param_vars.clear();
         self.load_rule_inner(r, domain);
         self.rule_param_vars.clear();
+        // The head's introducers are this rule's alone. Left in place, a later item that lowers
+        // a typed variable — a constraint's goal (`?x: Wrap[T = T]`) — read the last rule's `T`
+        // as its own: MEASURED, the constraint loaded beside a sort whose own `T` it named, and a
+        // guarded rule's left the constraint's clause a dictionary of a frame it does not have
+        // (the panic "the provider dictionary belongs to the rule frame").
+        self.rule_tvar_bounds.clear();
+        self.rule_tvar_vars.clear();
+        self.rule_tvar_further_guards.clear();
+        self.rule_named_requirements.clear();
     }
 
     fn load_rule_inner(&mut self, r: &Rule, domain: Symbol) {
@@ -50430,6 +50496,7 @@ impl<'a> Loader<'a> {
         // from the body. The inline `?x: Spec` form needs none of this — the
         // introducer set is empty and `rule_tvar_bounds` stays empty.
         self.rule_tvar_bounds.clear();
+        self.rule_tvar_vars.clear();
         self.rule_tvar_further_guards.clear();
         self.rule_named_requirements.clear();
         let mut folded_guard_ids: std::collections::HashSet<ParseTermId> =
@@ -50568,38 +50635,26 @@ impl<'a> Loader<'a> {
                         }
                     }
                 }
-                // An introduced type-var with no bounding guard would yield a
-                // non-nominal bound that never fires — flag it loudly rather than
-                // silently load a rule that can never apply.
-                //
-                // WI-20260911-5G28A DECIDED NOT TO LIFT THIS, and named the OTHER spelling
-                // in the message instead. The two constructs answer different questions
-                // and must not merge. WI-582's guard records the SPEC
-                // (`rule_head_bound_alias` substitutes the introducer by the spec's own
-                // symbol, so `rule g[A](?a: A) :- Eq[A]` installs the NOMINAL bound
-                // `?a: Eq`), which is proposal 060 §3's requirement anchor. 5G28A's `?t`
-                // is a TIE between two columns with nothing required of it — an ordinary
-                // unification variable on the rule's frame. Letting an UNBOUNDED
-                // introducer mean the tie would give one spelling two readings, decided by
-                // whether a guard happens to appear elsewhere in the clause; adding a
-                // `:- Spec[A]` guard to a working rule would then change what its bound
-                // MEANS rather than narrowing it.
+                // 060.1 §9 item 1 (WI-20261127-DAPCN S2) — AN INTRODUCER NEEDS NO GUARD: one no
+                // guard bounds declares the rule's type parameter and nothing else, as an
+                // operation's `[T]` does, and a guard is written only for a requirement. A head
+                // bound naming it reads this variable (`rule tag[T](?x: Wrap[T = T])`), minted as
+                // a guard's carrier is; the clause's typing holds it rigid in the body, and each
+                // citation fixes it — by its own bracket (`tag[T = Int64](?x)`), its arguments,
+                // the type it is expected at — or is refused (§9 item 2). Until §9 such an
+                // introducer was refused (WI-582: "has no bounding guard"), for a reading
+                // 5G28A kept apart — the bound a TIE between columns, read off the value —
+                // which §9 withdraws: the parameter is fixed at the citation, never read off a
+                // value.
                 let unbounded: Vec<String> = introducers
                     .iter()
                     .filter(|tv| self.rule_head_tvar(tv) == Some(RuleTvar::Unbounded))
                     .cloned()
                     .collect();
                 for tv in unbounded {
-                    self.errors.push(LoadError::Other {
-                        message: format!(
-                            "WI-582: rule type-variable `{tv}` has no bounding guard \
-                             (expected a `:- Spec[{tv}]` clause to bound it). To TIE two \
-                             head columns to one unwritten type instead of requiring a \
-                             spec, write the variable in the bound itself — \
-                             `?x: List[T = ?{tv}]` — which needs no introducer \
-                             (WI-20260911-5G28A)"
-                        ),
-                    });
+                    let label = self.kb.intern(&tv);
+                    let var = self.kb.fresh_var(label);
+                    self.rule_tvar_vars.insert(tv, var);
                 }
             }
         }
@@ -50641,9 +50696,10 @@ impl<'a> Loader<'a> {
         // WI-618: rule type-vars (`[t]` introducers) live in rule_tvar_bounds,
         // never the symbol table — exempt them from the bare-arrow leaf test
         // so `?y <=> (t -> t)` over a rule tvar loads. ALL introducers are
-        // exempt, not just bounded ones: an unbounded `[t]` already gets the
-        // accurate WI-582 "no bounding guard" diagnostic above, and a second,
-        // wrong-advice lambda hint on the same name would only mislead.
+        // exempt, not just bounded ones: an unbounded `[t]` is the rule's type
+        // parameter (060.1 §9 item 1), refused below where no head column names
+        // it, and a second, wrong-advice lambda hint on the same name would only
+        // mislead.
         let arrow_bound: HashSet<String> = introducers;
 
         // Single pass: build positive heads, detect any `⊥` head.
@@ -50954,6 +51010,13 @@ impl<'a> Loader<'a> {
         {
             self.refuse_rewrite_tags(r.meta.as_ref(), declaration);
         }
+        let kb_heads_equational = kb_heads.iter().any(|&h| is_equational_head(self.kb, h));
+        // An introducer no guard bounds declares a parameter of a RELATION only: an equation's,
+        // or a `===` law's, is refused below (WI-582) and declares nothing, so the refusal is the
+        // one report — declared on the kernel's `struct_eq`, two laws' `[T]` and `[U]` were
+        // refused again as two parameter lists.
+        let declares_unguarded =
+            !kb_heads_equational && positive_head_nondefining.iter().all(Option::is_none);
         // 060.1 §2 — each declared type parameter with the frame variable its occurrences
         // share, and whether some head's frame holds it.
         let declared_params: Vec<(String, Option<VarId>)> = introducer_order
@@ -50961,13 +51024,15 @@ impl<'a> Loader<'a> {
             .map(|name| {
                 let carrier = match self.rule_head_tvar(name) {
                     Some(RuleTvar::Bounded(requirement)) => requirement.carrier,
-                    _ => None,
+                    Some(RuleTvar::Unbounded) if declares_unguarded => {
+                        self.rule_tvar_vars.get(name).copied()
+                    }
+                    Some(RuleTvar::Unbounded) | None => None,
                 };
                 (name.clone(), carrier)
             })
             .collect();
         let mut params_held = vec![false; declared_params.len()];
-        let kb_heads_equational = kb_heads.iter().any(|&h| is_equational_head(self.kb, h));
         let mut rule_rids: Vec<crate::kb::RuleId> = Vec::new();
         for (head_idx, kb_head) in kb_heads.into_iter().enumerate() {
             // WI-20260911-5G28A — THIS HEAD'S BOUNDS CONTRIBUTE THEIR OWN VARIABLES TO
@@ -51181,17 +51246,46 @@ impl<'a> Loader<'a> {
         // reading it. An equation's introducer is its rewrite's (WI-582), and a citation reads
         // no equation.
         let relational = !kb_heads_equational;
+        // A `===` law (`rule g[T](?x: Wrap[T = T]) === ?x :- …`) is a clause of the kernel's
+        // `struct_eq` (§8.3), which no citation of the law's own fixes a `T` at: its unguarded
+        // introducer is refused as an equation's is, not declared a parameter. MEASURED before
+        // this: `T` was declared on `struct_eq`, `?a === ?b` answered at two types, and two such
+        // laws refused each other's parameter lists.
+        let law = positive_head_nondefining.iter().any(Option::is_some);
         for ((name, carrier), held) in declared_params.iter().zip(&params_held) {
-            if relational && carrier.is_some() && !held {
+            let at = positive_head_spans
+                .first()
+                .map_or_else(String::new, |s| format!(" (the rule at {})", render_decl_site(self.kb, *s)));
+            let guarded = matches!(self.rule_head_tvar(name), Some(RuleTvar::Bounded(_)));
+            if relational && carrier.is_some() && !held && guarded {
                 guard_refused = true;
-                let at = positive_head_spans
-                    .first()
-                    .map_or_else(String::new, |s| format!(" (the rule at {})", render_decl_site(self.kb, *s)));
                 self.errors.push(LoadError::Other {
                     message: format!(
                         "rule type-variable `{name}` is the type of no head column{at}, so its \
                          guard requires a spec at a type no value of the clause has; write \
                          it in a column's type (`?x: {name}`, `?l: List[T = {name}]`)"
+                    ),
+                });
+            } else if relational && !law && carrier.is_some() && !held {
+                // 060.1 §9 item 1 — a type parameter no column's type names is one nothing at a
+                // citation but its bracket could fix, and nothing in the clause reads.
+                self.errors.push(LoadError::Other {
+                    message: format!(
+                        "rule type parameter `{name}` is the type of no head column{at}; write it \
+                         in a column's type (`?x: {name}`, `?l: List[T = {name}]`), or leave it out"
+                    ),
+                });
+            } else if (!relational || law) && !guarded {
+                // An equation's introducer is its rewrite's (WI-582), which reads its variable
+                // through the guard's spec — a `===` law's too: one with no guard is no parameter
+                // of a relation, and is refused as before §9.
+                self.errors.push(LoadError::Other {
+                    message: format!(
+                        "WI-582: rule type-variable `{name}` has no bounding guard (expected a \
+                         `:- Spec[{name}]` clause to bound it). An equation's or a `===` law's type variable is \
+                         read through its guard's spec; to TIE two of its columns to one \
+                         unwritten type, write the variable in the bound itself — `?x: List[T = \
+                         ?{name}]` (WI-20260911-5G28A)"
                     ),
                 });
             }

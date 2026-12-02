@@ -371,21 +371,21 @@ fn an_undetermined_element_type_delays_rather_than_enumerating() {
     assert_eq!(definite, [true, false, false], "`[]`, then skeletons waiting on `?t`");
 }
 
-// ── DECISION A: the `[T]` introducer keeps its refusal, and names the other spelling ──
+// ── DECISION A, REVERSED BY 060.1 §9 item 1: the `[T]` introducer is the rule's type parameter ──
 
 #[test]
-fn an_unbounded_introducer_names_the_tie_spelling_as_its_repair() {
-    // THE DECISION THE TICKET ASKED TO SETTLE. WI-582's `[T]` + `:- Spec[T]` records the
-    // SPEC — `rule_head_bound_alias` substitutes the introducer by the spec's own symbol,
-    // so the installed bound is nominal and the annotation is proposal 060 §3's requirement
-    // anchor. This ticket's `?t` is a TIE with nothing required of it. Merging them would
-    // let ONE spelling mean "same type as" in one clause and "provides this spec" in
-    // another, decided by whether a guard appears elsewhere — so the refusal stands, and
-    // what changes is that an author who wanted the tie is now TOLD which spelling it is.
+fn an_unbounded_introducer_is_the_rules_type_parameter() {
+    // THE DECISION THIS TICKET SETTLED, AND §9 REVERSED (WI-20261127-DAPCN S2). This ticket kept
+    // WI-582's refusal of an introducer no guard bounds, naming the TIE spelling `?A` as the
+    // repair: the guarded `[T]` records the SPEC (a nominal bound, proposal 060 §3's anchor),
+    // `?t` a tie with nothing required, and one spelling must not mean both. 060.1 §9 item 1
+    // decided it the other way: an introducer declares the rule's TYPE PARAMETER and nothing
+    // else, a guard being written only for a requirement; rigid in the body and fixed at each
+    // citation (item 2). So `rule g[A](?a: A, ?b) :- one(?a, ?b)` over `one(1, 2)` is refused —
+    // its body fixes `A` at `Int64` — and the tie spelling, which fixes nothing, loads.
     //
-    // The back-out for this row is the message itself; the refusal half is
-    // `wi_pw9a0_rule_tvar_in_bound_test::an_unbounded_introducer_reports_one_fault_not_two`,
-    // which asserts the same error by its prefix and passes either way BY DESIGN.
+    // FAILS with the introducer refused as before (WI-582's message), and with the parameter
+    // read as a variable of the clause's own (the body's `Int64` then binds it).
     crate::common::expect_load_errors(
         crate::common::try_load_kb_with(
             "namespace zz5g28ai\n\
@@ -394,13 +394,18 @@ fn an_unbounded_introducer_names_the_tie_spelling_as_its_repair() {
              \x20 rule one(1, 2) :- true\n\
              end\n",
         ),
-        // ONE error, so ONE expected string: `expect_load_errors` pairs them positionally
-        // and asserts the COUNT, so three substrings would demand three separate errors.
-        // The repair clause is the half this row is about; the refusal half is
-        // `wi_pw9a0_rule_tvar_in_bound_test::an_unbounded_introducer_reports_one_fault_not_two`,
-        // which also pins that this fault is reported exactly ONCE.
-        &["write the variable in the bound itself — `?x: List[T = ?A]`"],
+        &["type mismatch in g.A (rule-type-parameter): expected A, got Int64"],
     );
+    // The tie spelling: `?A` is no introducer, read off the value as before §9's S3. PASSES EITHER
+    // WAY, BY DESIGN — a control that the change touches nothing but the introducer.
+    let mut kb = crate::common::load_kb_with(
+        "namespace zz5g28aj\n\
+         \x20 import anthill.prelude.{Int64, List}\n\
+         \x20 rule g(?a: List[T = ?A], ?b) :- one(?a, ?b)\n\
+         \x20 rule one([1], 2) :- true\n\
+         end\n",
+    );
+    assert_eq!(crate::common::pattern_last_ints(&mut kb, "zz5g28aj.g([1], ?b)"), [2]);
 }
 
 // ── F. THE CORPUS CENSUS, asserted rather than grepped ─────────────────────────
