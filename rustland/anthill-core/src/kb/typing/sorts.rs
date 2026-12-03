@@ -504,6 +504,11 @@ fn elaborate_rules(
     // exists to enforce.
     install_typed_head_domain_goals(kb);
 
+    // Proposal 077 S2b: a conditional `SortDomain` block's member goals, read through the
+    // dictionary its `fill` is handed — after the typer has read them as written, before the
+    // routing refuses a spec's rule goal no clause answers (`block_members`).
+    lower_block_condition_goals(kb);
+
     // A rule's declared requirements — the head introducer's guards — compiled into reads
     // of their dictionaries, each covered call woven through its own.
     errors.extend(install_rule_provider_dictionaries(kb));

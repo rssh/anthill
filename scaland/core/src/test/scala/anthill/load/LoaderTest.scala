@@ -101,10 +101,11 @@ class LoaderTest extends munit.FunSuite:
     assert(kb.hasQualifiedName("anthill.reflect.Entity"))
   }
 
-  /** Proposal 077 S2a (WI-20261127-V69PS): a rule in a provision's `where` block parses and is
-    * refused by name at load until S2b loads it, as rustland refuses it — not dropped. Fails
-    * with the refusal backed out: the load is clean and the clause is gone. */
-  test("proposal 077: a rule in a provision's `where` block is refused at load until S2b") {
+  /** Proposal 077 (WI-20261127-V69PS): a rule in a provision's `where` block parses and is
+    * refused by name at scaland's load — rustland loads it, scaland has no domain machinery to
+    * read it into — not dropped. Fails with the refusal backed out: the load is clean and the
+    * clause is gone. */
+  test("proposal 077: a rule in a provision's `where` block is refused at scaland's load") {
     val kb = KnowledgeBase()
     Prelude.register(kb)
     val parsed = Parser.parse(
@@ -119,7 +120,7 @@ class LoaderTest extends munit.FunSuite:
     val errors = Loader.loadAll(kb, IndexedSeq(parsed))
     assert(
       errors.exists {
-        case LoadError.Other(msg, _) => msg.contains("is not loaded yet") && msg.contains("077")
+        case LoadError.Other(msg, _) => msg.contains("is not loaded by scaland") && msg.contains("077")
         case _ => false
       },
       s"the block's rule must be refused by name: $errors")

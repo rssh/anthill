@@ -88,3 +88,87 @@ clauses clauses of the spec's declaration.
   (§9's `checkCase`) is the block's too. The one difference from a sort is that a block's clause
   never adds to a relation outside the block. Bodies resolve names as in a sort.
 - Not taken: the ordinary ladder, with the carrier's members and the spec's member skipped.
+
+## Progress (2026-12-03)
+
+**S2a — done** (00beca82b): a `where` block parses rules in both parsers.
+
+**S2b, first slice — built:** an UNCONDITIONAL `SortDomain` block on its own carrier is the
+carrier's written domain. How, as built:
+
+- The converter names each rule of a block, and every application of such a name in the block's
+  rules, `name#Spec` (`fill` → `fill#SortDomain`; `Converter::block_rule_names_of`,
+  `block_rule_name`), and marks each rule with its provision (`Rule.provision`: the spec, its
+  conditions, the names the block's rules have). The rules then go through the ordinary pipeline as
+  rules of the carrier's scope under a name no program can spell — which is the decided semantics:
+  no name outside the block reaches them, no clause of the block lands outside it, and bodies
+  resolve every other name as in a sort. No new scope kind was needed.
+- The loader admits the rules of an unconditional `SortDomain` block written with the spec's own
+  name on its carrier (`Loader::admit_block_rule`), and refuses by name, once per block, every other
+  block: another spec's (S2c), one on another sort than its carrier (open question 5), one with
+  conditions (the next slice), one without `fill`.
+- `derive_sort_domains` takes the block's `fill#SortDomain` as the sort's written domain, as it
+  takes a written `domain`; a sort with both is refused; the value face `<Sort>.domain` is declined
+  with a reason.
+- Rows: `wi_v69ps_provision_rule_members_test` (Colour 2 not 3, the carrier's own `fill` apart,
+  Nat in order, nine refusals; back-outs at its site).
+- Reviewed (/code-review high, 2026-12-03): a nullary head and a written label in a block were
+  names outside it, and two `SortDomain` blocks at one carrier joined their clauses — each is now
+  refused; a parameterised carrier's block has a message of its own. Left: a name a block rule has
+  is renamed in every application in the block's rules, a data position included (a constructor
+  named like a block rule).
+
+**S2b, second slice — built:** a CONDITIONAL block, `Box`'s, reads its element's domain
+through its provision's condition. How, as built:
+
+- `derive_sort_domains` reads the block's conditions off its provision's row
+  (`load::sort_domain_block_conditions`), in the order written: that is the order the typer lays
+  the dictionary's subs out in. Each must be `SortDomain` at one of the carrier's parameters. The
+  entry records them and their `sub_offset`, as a derived entry does
+  (`fill_derive::WrittenDomain`). The parameterised-carrier refusal is gone: an unconditional
+  block on `Opt[T]` answers what it writes.
+- Refused there, each by name, the block's clauses then taken out (so a goal in them is not
+  refused again as unread): a condition at a concrete type or of another spec; a carrier that
+  provides `SortDomain` in another clause too, conditional or not (MEASURED: the typer then lays
+  the clauses out as alternatives, with no condition slot, and the existing layout check said "1
+  sub where 2 are read"); a `fill` not of one argument (found while building: `fill(red, ?y)` and
+  `fill()` loaded and answered nothing).
+- A typer pass, `typing::lower_block_condition_goals` (`typing/block_members.rs`), after the
+  typed-head goals and before the routing, writes the block's clause in the derived shape: a goal
+  `SortDomain[T = P].fill(x)` at condition `k` becomes `apply_domain(__domain_sub(?self,
+  sub_offset + k), x)`, and `find_dictionary(SortDomain, SortDomain, <the head's value>, out:
+  ?self)` goes in front. The resolver needed no change: `fill_goal`'s Written arm hands the
+  dictionary to that read.
+- Rows (`a_conditional_blocks_fill_reads_its_conditions`): `Box` answers 4 / 2 / 3 at `Colour` /
+  `One` / `Box[T = One]` at a typed column, and 2 / 4 through `countAt`'s requirement (a
+  dictionary built from the provision's row); `Pair`'s conditions written `B` before `A` are read
+  so (its values through `countAt`'s dictionary); a derived `Holder[A]` with a `Box[T = A]` field
+  answers through the block; `Opt`'s unconditional block answers `none`. Refusals in
+  `a_block_this_stage_does_not_load_is_refused`, one error each. Back-outs measured at the row:
+  conditions not recorded, goals not lowered, `sub_offset` 0, conditions in the parameters'
+  order (this one passed while the rows counted values, and fails since `pairList` shows them).
+- Reviewed (/code-review high, 2026-12-03): two stale docs (`admit_block_rule` still refusing
+  conditions; `SortDomainEntry.conditions` "in declaration order"), fixed; the routing's
+  unread-bracket refusal at a type parameter (`SortDomain[T = B].fill(?b)` in a block whose
+  provision takes no `B`) advised a typed rule, and now names the provision's condition. A
+  witness of `SortDomain` on another sort for a block's carrier, conditional or not, was measured
+  harmless: `countAt` answers the block's values beside it.
+- Left: a goal in a block at a parameter the provision takes no condition at, or at a concrete
+  type, is refused by the routing's unread-bracket refusal; a goal nested in `not` or a
+  disjunction is not lowered (refused the same way); a block's helper rule that reads a condition
+  is not lowered (refused the same way) — it is handed no dictionary until S2c's dispatch. The
+  block's own read runs as a goal, where a derived `fill`'s is trusted (WI-20261115-YR3N7): a
+  cost, not an answer.
+
+Not yet, against the plan above: the member table (`rule_members`) — S2c's, where a dispatch needs
+it; this slice finds the block's `fill` by its name, which only a block defines.
+
+## RESUME — S2c: the member table and the dispatch
+
+S2b is built (both slices). Next, per the plan above: every domain — derived, primitive, written,
+a block's — filed in a member table keyed by spec member (S1 (c): not by short name); a builtin
+`apply_member(D, member, args…)` lowered in the resolver from the dictionary's provider and the
+member, `apply_domain` its `Fillable.fill` case; the typer weaving a rule-member goal covered by
+a declared requirement into it (a guarded rule's `Pick[T = A].pick(?x)`); a block of another spec
+than `SortDomain` loaded (today refused, "is not dispatched yet"). Rows: the plan's `Pick`; `Box`
+still 4 / 2 / 3 through the derived `Colour` member.

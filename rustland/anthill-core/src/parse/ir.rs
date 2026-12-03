@@ -839,6 +839,18 @@ pub struct FieldDecl {
 
 // ── Rule ────────────────────────────────────────────────────────
 
+/// Proposal 077 §1–§2 — the provision a rule's `where` block belongs to: its spec and its
+/// conditions as the clause writes them (`provides SortDomain[T = Box[T = T]] :- SortDomain[T =
+/// T] where …`).
+#[derive(Debug, Clone)]
+pub struct RuleProvision {
+    pub spec: TypeExpr,
+    pub conditions: Vec<TypeExpr>,
+    /// The names the block's rules have, as written (`fill`, a helper's): what the block
+    /// implements, read before any of its rules loads.
+    pub names: Vec<Symbol>,
+}
+
 #[derive(Debug)]
 pub struct Rule {
     /// The rule's citation label: the one written, or — for a rule that stores a clause
@@ -871,6 +883,13 @@ pub struct Rule {
     pub head_captures: Vec<Option<usize>>,
     pub body: Option<Vec<ParseTermId>>,
     pub meta: Option<MetaBlock>,
+    /// Proposal 077 §1–§2 (WI-20261127-V69PS S2b) — the provision whose `where` block this rule is
+    /// written in, as written (`SortDomain[T = Colour]`); `None` for every other rule. A block's
+    /// rule is a rule of the block's own sort: the converter names it, and every application in
+    /// the block's rules of a name a rule of the block has, `name#Spec` — a name no program can
+    /// spell — so no name outside the block reaches it and no clause of it lands on a relation
+    /// outside the block (077 §2, decided 2026-12-03).
+    pub provision: Option<RuleProvision>,
     pub span: Span,
 }
 
@@ -1385,11 +1404,6 @@ pub struct ProvidesClause {
     /// fallback; the carrier is not written here because 058 §3.6 derives it from the
     /// provision itself, which is precisely this clause.
     pub is_default: bool,
-    /// Proposal 077 §1–§2 (WI-20261127-V69PS S2) — the RULES its `where` block holds: a
-    /// provision is an anonymous sort, and a rule written in its block is a rule of that sort,
-    /// not of the carrier — kept here, never flattened into the carrier's items as the block's
-    /// operations are (066). Empty for a clause with no block, or a block of operations only.
-    pub rules: Vec<Rule>,
     pub span: Span,
 }
 

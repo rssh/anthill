@@ -3525,12 +3525,26 @@ fn refuse_unread_brackets(
         let actual = if goal {
             // A spec's rule: what answers it is a provider's clause, and a goal reaches none.
             let fill = kb.try_resolve_symbol("anthill.reflect.Fillable.fill");
-            let domain = if fill.map(|f| kb.canonical_sym(f)) == Some(kb.canonical_sym(relation)) {
-                "; a variable typed at the sort is filled by its `SortDomain` — write \
-                 `rule colours(?x: Colour) :- true` and the goal `colours(?x)` for \
-                 `SortDomain[T = Colour].fill(?x)`"
-            } else {
-                ""
+            let is_fill = fill.map(|f| kb.canonical_sym(f)) == Some(kb.canonical_sym(relation));
+            // At a type parameter (`SortDomain[T = B]`), what reads its domain is a condition of
+            // the sort's `SortDomain` block, which hands its `fill` that domain (proposal 077 S2b).
+            let at_parameter = matches!(
+                node.as_expr(),
+                Some(Expr::Apply { recv_type: Some(recv), .. })
+                    if recv.named_field(kb, "T").is_some_and(|t| matches!(t.head(kb), ViewHead::Var(_)))
+            );
+            let domain = match (is_fill, at_parameter) {
+                (true, true) => {
+                    "; a parameter's domain is read in its sort's `SortDomain` block, through a \
+                     condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = \
+                     B] where …` — or at a column typed at it"
+                }
+                (true, false) => {
+                    "; a variable typed at the sort is filled by its `SortDomain` — write \
+                     `rule colours(?x: Colour) :- true` and the goal `colours(?x)` for \
+                     `SortDomain[T = Colour].fill(?x)`"
+                }
+                (false, _) => "",
             };
             format!(
                 "a sort's type bracket on `{name}` in a rule body is not read — `{name}` has no \

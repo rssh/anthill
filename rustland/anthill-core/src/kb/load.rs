@@ -23250,7 +23250,8 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // last case is why the table is KB state (`domain_params`) rather than a map
     // built from this batch's jobs — a user file loaded into a KB that already holds the
     // stdlib must still repair a `List` field.
-    let mut pending: Vec<(DomainJob, Option<Symbol>)> = Vec::with_capacity(jobs.len());
+    let mut pending: Vec<(DomainJob, Option<super::fill_derive::WrittenDomain>)> =
+        Vec::with_capacity(jobs.len());
     // WI-20261009-4ZRTG — ONE job a sort in a batch. A type declared twice (R1 refuses it,
     // and loading goes on to collect the other diagnostics) queues a job for each
     // declaration, and the guard below — "it has a domain already" — does not stop the
@@ -23338,7 +23339,75 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                     .iter()
                     .any(|&rid| arity_of(kb, rid) == Some(1))
             });
-        if hand_sym.is_some() {
+        // Proposal 077 S2b (WI-20261127-V69PS) — A `SortDomain` BLOCK'S `fill` IS THE SORT'S
+        // WRITTEN DOMAIN: `provides SortDomain[T = Colour] where rule fill(red) :- true … end`
+        // replaces the derivation as a written `domain` does (077 §1). Its rules are the block's
+        // own, named so no program can (`fill#SortDomain`, the converter's), so the name is the
+        // block's alone. One domain per carrier (077 §5.1): a sort writing both is refused.
+        let block_sym = kb
+            .symbols
+            .by_qualified_name
+            .get(&format!("{sort_qn}.fill#SortDomain"))
+            .copied()
+            .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
+            .filter(|&sym| !kb.rules_by_functor(sym).is_empty());
+        // A block is read at the conditions its provision writes (077 S2b): `sort Box[T] …
+        // provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end`.
+        let mut block: Option<super::fill_derive::WrittenDomain> = None;
+        if let Some(fill) = block_sym {
+            let not_one_ary = kb.rules_by_functor(fill).into_iter().find(|&rid| {
+                !matches!(
+                    kb.rule_head_value(rid).head(kb),
+                    ViewHead::Functor {
+                        pos_arity: 1,
+                        named_arity: 0,
+                        ..
+                    }
+                )
+            });
+            let refusal = if hand_sym.is_some() {
+                Some(format!(
+                    "`{sort_qn}` writes its domain twice — a `domain` rule and a `SortDomain` \
+                     block: a type has one domain (proposal 077 §5.1). Keep the block"
+                ))
+            } else if let Some(rid) = not_one_ary {
+                let at = kb
+                    .rule_head_span(rid)
+                    .map(|span| format!(" (at {})", render_decl_site(kb, span)))
+                    .unwrap_or_default();
+                Some(format!(
+                    "`{sort_qn}`'s `SortDomain` block: its `fill`{at} takes one argument, the \
+                     value it fills — `fill(red)`, `fill(?x)`"
+                ))
+            } else {
+                match sort_domain_block_conditions(kb, job.sort, &job.params) {
+                    Ok(conditions) => {
+                        block = Some(super::fill_derive::WrittenDomain { fill, conditions });
+                        None
+                    }
+                    Err(why) => Some(format!("`{sort_qn}`'s `SortDomain` block: {why}")),
+                }
+            };
+            if let Some(message) = refusal {
+                errors.push(LoadError::Other { message });
+                // A refused block loads nothing: its clauses are taken out, so a member goal in
+                // them is not refused a second time, as unread, by the typer.
+                for rid in kb.rules_by_functor(fill) {
+                    kb.retract(rid);
+                }
+                continue;
+            }
+            kb.record_domain_value_face_declined(
+                job.sort,
+                format!(
+                    "`{sort_qn}`'s domain is written in its `SortDomain` block, whose rules no \
+                     name outside the block reaches; a domain wanted as a value is a typed rule \
+                     cited by name (`rule all(?x: {}) :- true`)",
+                    kb.local_name_of(job.sort)
+                ),
+            );
+        }
+        if block.is_none() && hand_sym.is_some() {
             if !job.params.is_empty() {
                 errors.push(LoadError::Other {
                     message: format!(
@@ -23369,8 +23438,14 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             // `SortDomain` entry this pass records (`SortDomainKind::Written`), never
             // whether a rule is called `domain`.
         }
+        let written = block.or_else(|| {
+            hand_sym.map(|fill| super::fill_derive::WrittenDomain {
+                fill,
+                conditions: Vec::new(),
+            })
+        });
         kb.record_domain_params(job.sort, job.params.clone());
-        pending.push((job, hand_sym));
+        pending.push((job, written));
     }
 
     // PASS 2 — WI-20260925-SHED7: every sort's `SortDomain` — its `fill` relation, derived
@@ -23379,6 +23454,83 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // parameterised sort bare can be repaired against its declaration.
     errors.extend(super::fill_derive::run(kb, pending));
     errors
+}
+
+/// Proposal 077 S2b (WI-20261127-V69PS) — the CONDITIONS of `sort`'s `SortDomain` block, as
+/// indices into its parameters `params`, in the order its provision writes them: `sort Box[T] …
+/// provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end` gives `[0]`. They are
+/// read off the provision's row, which is what the typer lays the dictionary out from, so the
+/// block's clauses read each where a dictionary built for a typed column holds it.
+///
+/// Refused, with the reason: a condition that is not `SortDomain` at one of the carrier's
+/// parameters — a dictionary built from a type holds that and nothing else there
+/// (`KnowledgeBase::domain_evidence`); and a carrier that provides `SortDomain` in another
+/// clause too — the typer then reads the clauses as alternatives and lays out no condition, so
+/// the block would read a slot no dictionary has. A type has one domain (077 §5.1).
+fn sort_domain_block_conditions(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    params: &[super::fill_derive::DomainParam],
+) -> Result<Vec<usize>, String> {
+    let spec = kb
+        .try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC)
+        .map(|s| kb.canonical_sort_sym(s))
+        .expect("a `SortDomain` block is loaded only where `SortDomain` resolves");
+    let groups: Vec<super::typing::ProvisionConditions> = super::typing::provision_conditions(kb, sort)
+        .into_iter()
+        .filter(|g| kb.canonical_sort_sym(g.provided) == spec)
+        .collect();
+    let another = "it provides `SortDomain` in another clause too, and a type has one domain \
+                   (proposal 077 §5.1)";
+    let written: &[Value] = match groups.as_slice() {
+        [] => &[],
+        [one] => &one.conditions,
+        _ => return Err(another.to_string()),
+    };
+    let mut conditions: Vec<usize> = Vec::with_capacity(written.len());
+    for c in written {
+        let at_sort_domain = super::typing::spec_base_functor(kb, c).map(|h| kb.canonical_sort_sym(h)) == Some(spec);
+        let param = at_sort_domain
+            .then(|| c.named_field(kb, "T"))
+            .flatten()
+            .and_then(|arg| match arg.head(kb) {
+                ViewHead::Var(v) => params
+                    .iter()
+                    .position(|p| matches!(kb.get_term(p.var), Term::Var(pv) if *pv == v)),
+                // The parameter by its declared name — a provision row's spelling, a bare name
+                // or its nullary application.
+                ViewHead::Ident(s)
+                | ViewHead::Functor {
+                    functor: s,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } => params
+                    .iter()
+                    .position(|p| kb.canonical_sym(p.decl) == kb.canonical_sym(s)),
+                _ => None,
+            });
+        match param {
+            Some(j) => conditions.push(j),
+            None => {
+                return Err(format!(
+                    "its condition `{}` is not `SortDomain` at one of `{}`'s parameters, the \
+                     condition a `SortDomain` block reads (proposal 077 S2b)",
+                    spec_display_text(kb, c).unwrap_or_else(|| super::typing::type_display_name_value(kb, c)),
+                    kb.local_name_of(sort),
+                ));
+            }
+        }
+    }
+    // The typer's layout of the dictionary — the spec's chain, the sort's `requires`, then the
+    // conditions of the ONE clause that provides it — must hold the block's conditions where
+    // the block reads them; it holds none where the carrier provides `SortDomain` twice.
+    if !conditions.is_empty() {
+        let want = super::typing::sort_domain_sub_offset(kb, sort) + conditions.len();
+        if super::typing::sort_domain_dict_len(kb, sort) != Some(want) {
+            return Err(another.to_string());
+        }
+    }
+    Ok(conditions)
 }
 
 
@@ -31778,6 +31930,12 @@ struct Loader<'a> {
     // variable (`rule tag[T](?x: Wrap[T = T])`), minted as a guard's carrier is for a
     // bounded one. Cleared per rule with `rule_tvar_bounds`.
     rule_tvar_vars: HashMap<String, VarId>,
+    /// Proposal 077 S2b — per provision `where` block (its sort, and where its spec is written),
+    /// whether its rules load ([`Loader::admit_block_rule`]); asked once per block.
+    block_verdicts: HashMap<(Symbol, u32), bool>,
+    /// Proposal 077 §5.1 — the `SortDomain` block each carrier has (where its spec is written):
+    /// a second is refused ([`Loader::admit_block_rule`]).
+    sort_domain_blocks: HashMap<Symbol, u32>,
     // 060.1 §8.5: the guards of an introducer after its first (`rule p[A](…) :- WeakOrd[T =
     // A], Eq[T = A]`), each a requirement of the carrier the first gives
     // ([`Loader::register_further_guards`]). Cleared per rule with `rule_tvar_bounds`.
@@ -32286,6 +32444,8 @@ impl<'a> Loader<'a> {
             rule_param_vars: HashMap::new(),
             rule_tvar_bounds: HashMap::new(),
             rule_tvar_vars: HashMap::new(),
+            block_verdicts: HashMap::new(),
+            sort_domain_blocks: HashMap::new(),
             rule_tvar_further_guards: Vec::new(),
             rule_named_requirements: Vec::new(),
             in_rule_head_bound: false,
@@ -50541,6 +50701,125 @@ impl<'a> Loader<'a> {
         )
     }
 
+    /// Proposal 077 S2b (WI-20261127-V69PS) — is a rule of a provision's `where` block (`block`,
+    /// in the sort `domain`) one this stage loads? A block of `SortDomain` on its own carrier
+    /// (`sort Colour … provides SortDomain[T = Colour] where rule fill(…) … end`) — its `fill` is
+    /// the carrier's domain, read where a written `domain` is, at the conditions its provision
+    /// writes (`derive_sort_domains`, which refuses what it cannot read). Every other block is
+    /// refused by name, once, and its rules load nothing: a block of another spec (its members
+    /// are dispatched from S2c), a `SortDomain` block written on another sort than its carrier
+    /// (077 open question 5: a domain is written on its carrier), one with no `fill` (a
+    /// provision lacking its member).
+    fn admit_block_rule(&mut self, r: &Rule, block: &RuleProvision, domain: Symbol) -> bool {
+        let spec_name = match &block.spec {
+            TypeExpr::Simple(name) | TypeExpr::Parameterized { name, .. } => Some(name),
+            _ => None,
+        };
+        let key = (domain, spec_name.map_or(r.span.start as u32, |n| n.span.start as u32));
+        if let Some(&verdict) = self.block_verdicts.get(&key) {
+            return verdict;
+        }
+        let mut refusal = self.block_refusal(block, spec_name, domain);
+        // A type has one domain (077 §5.1): a second `SortDomain` block at the carrier is refused,
+        // where its clauses would otherwise join the first's.
+        if refusal.is_none() {
+            let carrier = self.kb.canonical_sort_sym(domain);
+            match self.sort_domain_blocks.get(&carrier) {
+                Some(&first) if first != key.1 => {
+                    refusal = Some(format!(
+                        "`{}` has a `SortDomain` block already: a type has one domain (proposal 077 \
+                         §5.1)",
+                        self.kb.qualified_name_of(domain)
+                    ));
+                }
+                Some(_) => {}
+                None => {
+                    self.sort_domain_blocks.insert(carrier, key.1);
+                }
+            }
+        }
+        if let Some(why) = &refusal {
+            let at = render_decl_site(self.kb, SourceSpan::from_span(self.source_id, r.span));
+            self.errors.push(LoadError::Other {
+                message: format!("the `where` block of the provision at {at}: {why}"),
+            });
+        }
+        self.block_verdicts.insert(key, refusal.is_none());
+        refusal.is_none()
+    }
+
+    /// Why a provision's `where` block's rules are not loaded ([`Self::admit_block_rule`]), or
+    /// `None` where they are.
+    fn block_refusal(&mut self, block: &RuleProvision, spec_name: Option<&Name>, domain: Symbol) -> Option<String> {
+        let Some(spec_name) = spec_name else {
+            return Some("a rule member is implemented only for a spec written by name".to_string());
+        };
+        let written = join_segments(&self.parsed.symbols, &spec_name.segments);
+        let sort_domain = self.kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC);
+        let spec = match self.resolve_parse_arg_name(&written) {
+            ResolveResult::Found(s) => Some(s),
+            _ => None,
+        };
+        let is_sort_domain = match (spec, sort_domain) {
+            (Some(s), Some(sd)) => self.kb.canonical_sort_sym(s) == self.kb.canonical_sort_sym(sd),
+            _ => false,
+        };
+        if !is_sort_domain {
+            return Some(format!(
+                "a rule member of `{written}` is not dispatched yet — proposal 077 loads the \
+                 rules of a `SortDomain` block now, and a rule member of any other spec from its \
+                 stage S2c"
+            ));
+        }
+        // The block's rules are named after the spec as written (`fill#SortDomain`, the
+        // converter's), which is where the domain is looked up: an alias of the spec would hide
+        // them there.
+        if self.parsed.symbols.local_name(*spec_name.segments.last().expect("a name")) != "SortDomain" {
+            return Some(format!(
+                "a `SortDomain` block is written with the spec's own name, not `{written}`"
+            ));
+        }
+        // The carrier: the sort `T` names, its head.
+        let carrier_name = match &block.spec {
+            TypeExpr::Parameterized { bindings, .. } => bindings
+                .iter()
+                .find(|b| {
+                    b.param
+                        .as_ref()
+                        .is_none_or(|p| self.parsed.symbols.local_name(*p.segments.last().expect("a name")) == "T")
+                })
+                .and_then(|b| match &b.bound {
+                    TypeExpr::Simple(n) | TypeExpr::Parameterized { name: n, .. } => Some(n),
+                    _ => None,
+                }),
+            _ => None,
+        };
+        let carrier = carrier_name.and_then(|n| {
+            let written = join_segments(&self.parsed.symbols, &n.segments);
+            match self.resolve_parse_arg_name(&written) {
+                ResolveResult::Found(s) => Some(s),
+                _ => None,
+            }
+        });
+        let on_its_carrier = carrier.is_some_and(|c| self.kb.canonical_sort_sym(c) == self.kb.canonical_sort_sym(domain));
+        if !on_its_carrier {
+            return Some(format!(
+                "a `SortDomain` is written on its carrier (proposal 077 §5.1): the block in \
+                 `{}` is not at `SortDomain[T = {}]`",
+                self.kb.qualified_name_of(domain),
+                self.kb.local_name_of(domain),
+            ));
+        }
+        if !block.names.iter().any(|n| self.parsed.symbols.local_name(*n) == "fill") {
+            return Some(
+                "a `SortDomain` block implements `fill`, its member: this block writes no rule \
+                 `fill`"
+                    .to_string(),
+            );
+        }
+        None
+    }
+
     /// WI-742 §2.1 — the clause-parameter map's LIFETIME, made structural.
     ///
     /// `rule_param_vars` is loader state that SHADOWS resolved symbols (that is what
@@ -50554,6 +50833,11 @@ impl<'a> Loader<'a> {
     /// any single clear site is one a refusal path can skip. Cleared on ENTRY as well as
     /// exit so a leak from anywhere else cannot reach this rule either.
     fn load_rule(&mut self, r: &Rule, domain: Symbol) {
+        if let Some(block) = &r.provision {
+            if !self.admit_block_rule(r, block, domain) {
+                return;
+            }
+        }
         self.rule_param_vars.clear();
         self.load_rule_inner(r, domain);
         self.rule_param_vars.clear();
@@ -54166,18 +54450,6 @@ impl<'a> Loader<'a> {
     /// `Specialization` ProofRecords pointing at the supporting
     /// proofs.
     fn load_provides_clause(&mut self, pc: &ProvidesClause, domain: Symbol, clause: usize) {
-        // Proposal 077 S2a (WI-20261127-V69PS) — a rule in a provision's `where` block PARSES;
-        // it is loaded as a rule of the block's own sort from S2b. Refused until then, by name,
-        // rather than dropped: a dropped clause would read as a provision that answers nothing.
-        if let Some(first) = pc.rules.first() {
-            let at = render_decl_site(self.kb, SourceSpan::from_span(self.source_id, first.span));
-            self.errors.push(LoadError::Other {
-                message: format!(
-                    "a rule in a provision's `where` block ({at}) is not loaded yet: proposal 077 \
-                     reads it as a rule of the block's own sort from its stage S2b"
-                ),
-            });
-        }
         // WI-20260924-FS8M3 — a provider that is a type ALIAS: see
         // [`LoadError::ProvidesAtAliasAddress`]. First, so nothing is filed about it.
         // Either map may be the only one to know an alias: `alias_heads` misses one whose
