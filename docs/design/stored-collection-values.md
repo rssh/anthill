@@ -20,8 +20,10 @@ text is agreed with the user first.
 - **`Map` is an interface** — library/001's split (`MapReadable`, `PersistentMap`, `SortedMap`,
   `MutableMap`), so `Set` and `Map` take one shape (§1.2), and storage builds on 001's phases
   (§6).
+- **A `MutableMap` is serialized and recreated (§3.3)** — stored as its contents, read back as a
+  fresh map with them.
 
-Open: §5's decisions A and B.
+Open: §5's decisions A–E.
 
 ## 0. The requirement
 
@@ -34,6 +36,11 @@ and the round trip owes the value, not how it was built. And a value of τ: seri
 and reading it back gives a `Set` again, whose operations run on it. A plain data type standing
 in for a collection (`SetData[T]`, `MapData[K, V]`) fails the second half by construction — the
 value read back is of another type — and was rejected for that.
+
+**A resource is recreated.** A type with reference semantics — `MutableMap` (§3.3) — compares by
+identity, and no identity survives a file. For it the round trip gives a fresh resource of τ with
+the same contents: equal by contents, not identical (decided with the user 2026-12-03:
+"MutableMap should be serialized and recreated").
 
 ## 1. Two places a value lives
 
@@ -141,11 +148,23 @@ operations, which call `PersistentMap`'s, inherit the acceptance.
 
 The constructor's name and the canonical order are §5's decision B.
 
-### 3.3 `MutableMap` is not a value
+### 3.3 `MutableMap` is serialized and recreated
 
 A `MutableMap` has reference semantics (library/001; proposal 037: a modifiable resource, handle
-identity). It has no value to serialize, and storing one is refused, naming the sort. A program
-that wants its contents stored freezes it into a `PersistentMap` first (001 Open Q 1's `freeze`).
+identity). It is stored as **its contents** — its entries, in §3.2's spelling — and **recreated**
+on read: a fresh map holding them, as `new()` followed by `setMany` builds one (decided with the
+user 2026-12-03). The recreated map is equal to the stored one by contents and is not the same
+map: the identity of a resource does not survive a file (§0).
+
+Two consequences:
+
+- **Recreating is an allocation.** `new()` declares `Modify[result]` (proposal 027.1), so the read
+  that recreates a mutable map carries that effect, as the program's own `new()` would; a term
+  holding the contents does not — it is data, and the map exists once something reads it into
+  evaluation.
+- **Aliasing within one stored value** — two fields, or two elements, holding one mutable map:
+  recreated as one map, the stored value keeping a reference between its places, or as two?
+  That is §5's decision E.
 
 ### 3.4 A value at an interface
 
@@ -205,15 +224,18 @@ ordering. That is §5's decision A.
 - **C. How source writes a stored map** — the constructor of B directly, or a literal.
 - **D. A tree provider's canonical spelling (§3.1)** — the tree as built, or rebuilt from the
   ascending elements where one term per value is wanted.
+- **E. A mutable map held twice in one stored value (§3.3)** — recreated as one map (the stored
+  form keeps a reference between the two places) or as two.
 
 ## 6. Order of work
 
 Storage builds on library/001, not on today's `Map`:
 
 1. 001's phases: `MapReadable`, `PersistentMap` (with `Hash`, phase 2a, already in the stdlib),
-   `SortedMap`, the rename of today's `Map`.
+   `SortedMap`, the rename of today's `Map`, `MutableMap` (phase 4).
 2. B: `PersistentMap`'s entries spelling, accepted by its host operations; `HashSet` over it.
-3. A: the codec at an interface, and the retirement of the chains (ZY2BQ, DYA44, SCPW9).
+3. A: the codec at an interface, and the retirement of the chains (ZY2BQ, DYA44, SCPW9); a
+   `MutableMap` recreated on read (§3.3, E).
 4. The facts' side: C, and what a set literal in a fact holds.
 
 ## 7. Tickets this reaches
