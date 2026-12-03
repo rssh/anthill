@@ -5,13 +5,35 @@
 Draft for review, 2026-12-03. Raised by the user after WI-20261130-DYA44: "When we store a set
 in a file, I think we need just store the underlying collection which implements the set", and
 "Does storing the unevaluated form give us something?". This document lays out what a term holds
-for a collection value today, what that buys and costs, and the decisions to make. It changes
-no language rule by itself; where a decision reaches kernel-language or a proposal, that text is
-agreed with the user first.
+for a collection value today, what that buys and costs, and the shape storage takes once `Map`
+becomes an interface as [library proposal 001](../proposals/library/001-map.md) makes it. It
+changes no language rule by itself; where a decision reaches kernel-language or a proposal, that
+text is agreed with the user first.
 
-**Decided with the user 2026-12-03:** §5.1 — yes. A collection in a term is data that is its
-value; the stored call chains of WI-20261129-ZY2BQ (`Map`) and WI-20261130-DYA44 (`Set`'s codec)
-are retired. §5.2–5.6 are open.
+**Decided with the user 2026-12-03:**
+
+- **The requirement (§0)** — a round trip comes back at the type it started from, equal by that
+  type's `=`. Separate plain types (`SetData`, `MapData`) were considered and rejected for it.
+- **Data, not a construction (§3)** — a collection in a term is data that is its value; the
+  stored call chains of WI-20261129-ZY2BQ (`Map`) and WI-20261130-DYA44 (`Set`'s codec) are
+  retired.
+- **`Map` is an interface** — library/001's split (`MapReadable`, `PersistentMap`, `SortedMap`,
+  `MutableMap`), so `Set` and `Map` take one shape (§1.2), and storage builds on 001's phases
+  (§6).
+
+Open: §5's decisions A and B.
+
+## 0. The requirement
+
+At a declared type τ:
+
+> `decode_τ(encode_τ(x)) = x`, by τ's own `=`, and the result is a value of τ.
+
+By `=`, not by structural `===`: a set built in two insertion orders is one value and two terms,
+and the round trip owes the value, not how it was built. And a value of τ: serializing a `Set`
+and reading it back gives a `Set` again, whose operations run on it. A plain data type standing
+in for a collection (`SetData[T]`, `MapData[K, V]`) fails the second half by construction — the
+value read back is of another type — and was rejected for that.
 
 ## 1. Two places a value lives
 
@@ -24,12 +46,12 @@ For most values the two are one thing. A `List` is `cons`/`nil` in both; an `Opt
 an entity of the program's own sorts are their constructors in both. Evaluation builds the term
 and a term is the value.
 
-Two collections are not:
+### 1.1 Today
 
-| Collection | In evaluation | In a term today |
+| Collection | In evaluation | In a term |
 |---|---|---|
-| `Map[K, V]` | a host handle into the map arena (`Value::Map`) | the call chain `Map.put(Map.empty[K = …, V = …](), k, v)` (WI-20261129-ZY2BQ) |
-| `HashSet[T]` | `hashSet(m: <map handle>)` | the call chain `HashSet.insert(HashSet.empty[T = …](), x)` (WI-20261130-DYA44) |
+| `Map[K, V]` | a host handle into the map arena (`Value::Map`) | the call chain `Map.put(Map.empty[K = …, V = …](), k, v)` (ZY2BQ) |
+| `HashSet[T]` | `hashSet(m: <map handle>)` | the call chain `HashSet.insert(HashSet.empty[T = …](), x)` (DYA44) |
 | `SortedSet[T, O]` | the tree `bin(n, elem, left, right)` / `tip` — plain constructors | the call chain `SortedSet.insert(SortedSet.empty[T = …, O = …](), x)` (DYA44) |
 | a value at `Set[T]` | `Instance(dict, <provider's value>)` (proposal 073 §2) | a set literal written in a fact: `SetLiteral(…)`, data (QCJ0B); read by the codec: the provider's chain, paired (DYA44) |
 
@@ -37,12 +59,20 @@ A host handle cannot be in a term, and that is the root of the split: the chain 
 spelling ZY2BQ found for a `Map`, and DYA44 followed it for `Set`. `SortedSet`'s tree needs no
 handle and was given a chain only for uniformity.
 
-**`Map` reads as an interface and is not one yet.** Its header calls it an "abstract key-value
-association", and its laws are written over its operations as `Set`'s were; but no sort provides
-it, its operations (`empty`, `put`, `get`, …) are `@[host_implemented]` on `Map` itself, and its
-values are host handles — the state `Set` was in before WI-20260926-QCJ0B made it a spec its
-providers implement. Whether `Map` takes the same step (§5.6) decides which of §3.2 and §3.3
-applies to it.
+Today's `Map` is host-realized: its header calls it an "abstract key-value association", but no
+sort provides it and its operations are `@[host_implemented]` on `Map` itself.
+
+### 1.2 After library/001
+
+Library proposal 001 (draft, amended 2026-11-17, not yet landed) splits `Map` into an interface
+and its providers, and picks the default map by `K` as `Set`'s literal picks its provider:
+
+| Interface | Providers | Default, by the element or key type |
+|---|---|---|
+| `Set[T]` (QCJ0B) | `HashSet` (over a hash map), `SortedSet` (a tree, `O: WeakOrd[T]`) | `Hash` → `HashSet`, else `Ord` → `SortedSet` |
+| `MapReadable[M, K, V]` (001) | `PersistentMap` (host, `imbl`), `SortedMap` (a tree, `O: Ord[T = K]`), `MutableMap` (the arena handle) | `Hash` → hash map, else `Ord` → `SortedMap` (001 §Key discipline; its Open Q 14 owns the spelling) |
+
+So a value at either interface is a provider's value, and storage is one question for both.
 
 ## 2. What the stored chain is, by the language's own rules
 
@@ -61,124 +91,136 @@ What the chain gives:
 3. **The as-built round trip** of a data file (`CollectionOrder::AsBuilt`): the fact reloads as
    the same chain, insertion order and repeats included.
 
-What it costs — each MEASURED:
+What it costs — each MEASURED on dd8189749:
 
 1. **It does not run.** A decoded set handed to an operation by a host call meets the
-   unevaluated `insert(…)` term ("field_access: entity has no field 'm'", dd8189749); a decoded
-   map is refused at the same call ("TypeMismatch { expected: \"Map\", got: \"Term\" }",
-   dd8189749). In a rule body a map chain is evaluated by the resolver where the bracket names
-   its instance (ZY2BQ's `reduce_op_value` path); a set chain at `Set` is not paired, so
-   `Ints(?s), Set.contains(?s, 2)` is undecided (dd8189749).
+   unevaluated `insert(…)` term ("field_access: entity has no field 'm'"); a decoded map is
+   refused at the same call ("TypeMismatch { expected: \"Map\", got: \"Term\" }"). In a rule body
+   a map chain is evaluated by the resolver where the bracket names its instance (ZY2BQ's
+   `reduce_op_value` path); a set chain at `Set` is not paired, so `Ints(?s), Set.contains(?s,
+   2)` is undecided.
 2. **One value, many terms.** `insert(insert(e, 1), 2)` and `insert(insert(e, 2), 1)` are one
-   set and two terms, so term equality is not value equality, and the codec carries two orders
-   (`Canonical`, `AsBuilt`) and a refusal for a chain its reader would read back otherwise
-   (DYA44).
+   set and two terms, so the codec carries two orders (`Canonical`, `AsBuilt`) and a refusal for
+   a chain its reader would read back otherwise (DYA44).
 3. **The type rides in a bracket.** The instance must be in the `empty`'s bracket, which a fact
-   cannot always write: `SortedSet.empty[T = Int64, O = Descending]()` is refused in a fact
-   where `Int64`'s own ordering also exists (the bracket is not read as a selection), and
-   `Map.empty[K = Int64, V = Unit]()` is refused ("binds a type a stored term cannot hold",
-   dd8189749).
+   cannot always write: `SortedSet.empty[T = Int64, O = Descending]()` is refused in a fact where
+   `Int64`'s own ordering also exists (the bracket is not read as a selection), and
+   `Map.empty[K = Int64, V = Unit]()` is refused ("binds a type a stored term cannot hold").
 
-## 3. The direction: store data, not a construction
+## 3. Data, not a construction
 
-**A collection in a term is data that is its value**, in one canonical spelling per value, and
-the step from that data to the running value is a conversion at the boundary — never the
-evaluation of a stored call. This is how `List` already works, and it is what the user's
-"store the underlying collection" asks.
+**A collection in a term is data that is its value**, and nothing in the language evaluates a
+stored call to get one. This is how `List` already works, and it is what the user's "store the
+underlying collection" asks. What that data is depends on the provider.
 
-### 3.1 `SortedSet`
+### 3.1 A provider that is data: `SortedSet`, `SortedMap`
 
-Its underlying collection is its tree, which is plain data: stored as is, the stored term *is*
-the running value, and there is no boundary. Two caveats:
+`SortedSet`'s underlying collection is its tree, plain constructors; so is `SortedMap`'s where it
+is written as a tree in Anthill (library/001 leaves `imbl::OrdMap` or a tree of its own open; a
+tree of its own makes it this case). Stored as is, the stored term *is* the running value: no
+conversion, anywhere.
 
-- The tree's shape depends on insertion order (a weight-balanced tree), so one set has several
-  trees. A canonical spelling is the tree built from the elements in ascending order — or the
-  elements themselves (§3.3).
-- The ordering `O` is in no tree: it is in the value's type. Held at its own type
-  (`SortedSet[T = Int64, O = Descending]`) the type says it; held at `Set` nothing does (§3.3).
+The tree's shape depends on insertion order, so one set has several trees and term equality is
+not value equality; §0 asks only `=`, which both sorts give extensionally (WI-456), so the round
+trip holds. A canonical spelling — the tree built from the elements in ascending order — is
+available where one term per value is wanted (a data file's dedup, a fact's identity), and is
+§5's small decision D.
 
-### 3.2 `Map`, and `HashSet` over it
+### 3.2 A provider the host implements: `PersistentMap`, and `HashSet` over it
 
-As `Map` is today (§1), its underlying collection is a host structure, so it needs a data spelling
-of its own:
-its entries, in one canonical order (by key, as the codec's `Canonical` writer orders them),
-under a data constructor that is not a call. Reading one (a fact's field, a binding, a decoded
-value) at a place where it is evaluated builds the handle; writing a handle into a term writes
-its entries.
+`PersistentMap`'s structure is the host's (`imbl::HashMap`, library/001 §Rust runtime backing).
+Its data spelling is its **canonical entries** — each key once, in one order — under a data
+constructor of `PersistentMap`, not a call. And **its own operations accept that spelling as a
+value**: a host operation meeting it builds the `imbl` body (and may keep it), as it does from a
+handle. The data is then a genuine `PersistentMap` value whose operations run, and no conversion
+is needed in the language — not at a host call, not in the bridge, not when a rule body reads a
+fact. Writing a running map into a term writes its entries.
 
-`HashSet` is `hashSet(m: <map>)`, so with a map spelling its underlying collection is stored as
-`hashSet(m: <map data>)`, and the same conversion serves it.
+`HashSet` is `hashSet(m: <PersistentMap>)`, so its stored form is `hashSet(m: <entries>)` and its
+operations, which call `PersistentMap`'s, inherit the acceptance.
 
-If `Map` becomes an interface with providers (§5.6) — a host-backed `HashMap`, perhaps a
-`TreeMap` — a value at `Map` is a provider's, and §3.3's question is `Map`'s too: the provider's
-data, or the entries alone, read back by a provider the place's type or a ladder selects. The
-host-backed provider still needs §3.2's data spelling for its own structure.
+The constructor's name and the canonical order are §5's decision B.
 
-### 3.3 A value at `Set`
+### 3.3 `MutableMap` is not a value
 
-`Set` has no implementation of its own; a value held at it is some provider's. Two spellings:
+A `MutableMap` has reference semantics (library/001; proposal 037: a modifiable resource, handle
+identity). It has no value to serialize, and storing one is refused, naming the sort. A program
+that wants its contents stored freezes it into a `PersistentMap` first (001 Open Q 1's `freeze`).
 
-- **(a) The provider's data**, as §3.1–3.2: the constructor names the provider (`hashSet` /
-  `bin`, `tip`), so the reader knows it. A `SortedSet`'s `O` must then be held beside the tree —
-  in the pair's dictionary (`Instance(dict, tree)`), or in a wrapper.
-- **(b) The elements**, canonical (ascending by the codec's order, each once), naming no
-  provider — the data a `{1, 2}` written in a fact already is (`SetLiteral`, QCJ0B). Read back
-  through the set literal's ladder (`HashSet` where the element type has a `Hash`, else
-  `SortedSet` at its own `Ord`), or by the provider a place's type names. One term per set. The
-  provider is not kept — and `Set`'s operations cannot observe which provider holds a set, save
-  the order `elements` returns.
+### 3.4 A value at an interface
 
-At a provider's own type the type names the provider, so (b) loses nothing there either: a
-`SortedSet[T = Int64, O = Descending]` field could hold its elements too and rebuild the tree.
+A value held at `Set`, `MapReadable` or the default map is some provider's. It is stored as **the
+provider's value with its type** — `SortedSet[T = Int64, O = Descending]` with the set's data,
+`PersistentMap[K = String, V = Int64]` with its entries:
 
-### 3.4 The boundary
+- **In a term** the pair `Instance(dict, value)` (proposal 073 §2) already names the provider and
+  every witness it was built with through its dictionary, which is made of sort references; the
+  value is §3.1's or §3.2's data.
+- **In JSON** the codec writes the type as its text, as it writes any value of `Type` today
+  (`type_text`), beside the provider's data; reading resolves the names in the loaded program
+  (`type_from_text`, refusing a name that is absent, ambiguous or `internal`) and builds the
+  provider's data at that type.
 
-A conversion from data to the running value is needed wherever a term enters evaluation:
+So an ordering and a hash are stored **by name**: a `SortedSet`'s `O` is the witness sort bound
+at the slot; a `HashSet`'s hash is its element type's own `Hash` provision, and a provider that
+took a hash witness in a named slot would store it as `O` is. No function is stored — a closure
+has no data spelling, and none is needed.
 
-- a host call's argument (`Interpreter::call`);
-- the eval bridge, a rule body's computation (`reduce_op_value`);
-- a value at a sort with abstract values, which must also be paired (proposal 073 §2) —
-  WI-20261130-VB19N's shapes, where a rule body hands a provider's plain value to `Set`.
+The round trip then holds in the strong sense: the same provider, the same ordering, equal by
+`=`. The cost is that a stored file depends on the program's names — rename `Descending` and the
+file no longer loads, with an error naming the sort — as a data file already depends on its
+constructors' names through their tags.
 
-And the reverse wherever a running value becomes a term: a binding a rule body stores, a fact
-asserted at run time, `encode_value`.
+The alternative is to store **the elements alone** and read them back through the default ladder
+(or the provider a place's type names). It meets §0 too — `=` at `Set` is `sameElements`, which
+compares across providers — and needs no names, but loses which provider held the value and its
+ordering. That is §5's decision A.
 
-## 4. What it would change
+## 4. What it changes
 
-- **The codec.** `decode_value` builds the data spelling, not a chain; `encode_value` reads
-  it (and running values, as now); `AsBuilt` has nothing to keep for a collection whose
-  spelling is canonical. DYA44's chain reader and SCPW9's chain spelling are retired; ZY2BQ's
-  map chain too, with its `empty[K = …, V = …]` bracket in a fact.
-- **Facts.** A fact holds a collection as data. How it is written in source: a set literal
-  already is data (§3.3 (b)); a map needs a written spelling (a literal, or the constructor of
-  §3.2). A call in a fact stays what 068 §1.3 says — a law, data, not a value.
-- **The rule body and the host call.** One conversion at the boundary (§3.4), replacing the
-  resolver's evaluation of bracketed map chains.
-- **Equality.** With one canonical spelling per value, `=` over two stored collections of the
-  same provider is decidable on the terms; across providers it stays the providers' (`Set`'s
-  `sameElements`).
+- **The codec.** `decode_value` builds §3's data — at an interface, the provider's value with its
+  type — not a chain; `encode_value` writes it from data and from running values; at an
+  interface it writes the type beside the data. DYA44's chain reader, SCPW9's chain spelling and
+  ZY2BQ's map chain are retired. `AsBuilt` keeps a meaning only for a provider whose spelling is
+  not canonical (§3.1).
+- **Facts.** A fact holds a collection as data: a tree, or a host-backed provider's entries
+  constructor (§3.2). How source writes a map's entries, and whether a set literal in a fact is
+  read as the default provider's data or kept as `SetLiteral` data (QCJ0B), follow from A and B.
+  A call in a fact stays what 068 §1.3 says — a law, data, not a value.
+- **The rule body and the host call.** Nothing to convert (§3.2): the providers' own operations
+  accept their data. What remains is pairing a provider's value at an interface —
+  WI-20261130-VB19N's shapes and WI-20261203-HDZJ4 — which is about the dictionary, not the
+  representation.
+- **Equality.** `=` is each type's, as now. Structural equality of two stored values of one
+  provider holds where its spelling is canonical (§3.2, and §3.1 under D).
 
 ## 5. Decisions for the user
 
-1. **Data, not a stored construction (§3)?** DECIDED 2026-12-03: yes; the chains of ZY2BQ and
-   DYA44 are retired.
-2. **A value at `Set`: the provider's data (§3.3 (a)) or its elements (§3.3 (b))?** (b) is
-   one term per set and loses only which provider held it; (a) keeps the provider and needs the
-   `SortedSet`'s `O` held beside its tree.
-3. **`SortedSet` at its own type: its tree as is, or its elements (rebuilt)?** The tree is the
-   running value; the elements are canonical.
-4. **`Map`'s data spelling:** a data constructor over its entries, and how a fact writes one.
-5. **Where the boundary conversion lives** (§3.4), and whether it is one place for the host
-   call and the bridge (WI-20261015-ZPETZ made those one dispatch).
-6. **Is `Map` an interface sort with providers, as `Set` became?** Its header and laws read as
-   one; its implementation is the host's, on `Map` itself (§1). If yes, §3.3's decision 2 covers
-   it, and the host map becomes one provider.
+- **A. A value at an interface: the provider's value with its type (§3.4), or its elements
+  alone?** The first keeps the provider and its ordering, by name, and makes files depend on the
+  program's names; the second needs no names and loses both.
+- **B. A host-implemented provider's data (§3.2):** its constructor (e.g. an entries constructor
+  of `PersistentMap`), the canonical order of its entries, and that its host operations accept
+  it as a value.
+- **C. How source writes a stored map** — the constructor of B directly, or a literal.
+- **D. A tree provider's canonical spelling (§3.1)** — the tree as built, or rebuilt from the
+  ascending elements where one term per value is wanted.
 
-## 6. Tickets this reaches
+## 6. Order of work
 
-- WI-20261130-VB19N — a rule body's provider value at `Set`, unpaired (§3.4).
+Storage builds on library/001, not on today's `Map`:
+
+1. 001's phases: `MapReadable`, `PersistentMap` (with `Hash`, phase 2a, already in the stdlib),
+   `SortedMap`, the rename of today's `Map`.
+2. B: `PersistentMap`'s entries spelling, accepted by its host operations; `HashSet` over it.
+3. A: the codec at an interface, and the retirement of the chains (ZY2BQ, DYA44, SCPW9).
+4. The facts' side: C, and what a set literal in a fact holds.
+
+## 7. Tickets this reaches
+
+- WI-20261130-VB19N — a rule body's provider value at `Set`, unpaired (§4).
 - WI-20261203-HDZJ4 — that value reaching a host call through the bridge, an internal error.
-- WI-20261202-MF32K — `as_instance` and a map chain whose `empty` names no type (moot if the
+- WI-20261202-MF32K — `as_instance` and a map chain whose `empty` names no type (moot once the
   chain is retired).
-- The decoded-chain defect measured on dd8189749 (§2, cost 1) — held, not filed, until §5.1 is
-  decided.
+- The decoded-chain defect measured on dd8189749 (§2, cost 1) — not filed: this design retires
+  the chain it is about.
