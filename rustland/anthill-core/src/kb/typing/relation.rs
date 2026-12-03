@@ -2073,6 +2073,7 @@ fn refuse_goal_left_free(
         &pending.subst,
         pending.chain.clone(),
         pending.param_rigids.clone(),
+        false,
     ) else {
         return;
     };
@@ -2127,15 +2128,19 @@ fn refuse_goal_left_free(
 /// frame, so each route is a construction or none, as the same citation written in an
 /// operation that holds no `requires` would get. What the edge refuses is in `misfits`; a goal
 /// no citation could be made of is refused with why, since its bracket would be read by no one.
+///
+/// `query`: the goal is a query's, whose arguments no clause typing reads at the bracket — the
+/// edge refuses one the bracket does not fit ([`goal_edge_citation`]).
 pub(super) fn bracketed_goal_routes(
     kb: &mut KnowledgeBase,
     goal: &Rc<NodeOccurrence>,
     callee: Symbol,
+    query: bool,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Result<(SmallVec<[Option<TermId>; 2]>, Vec<CitedParam>), TypeError> {
     // A parameter the bracket leaves free is not refused here: a rule body's goal owes its
     // callee nothing at load, and the callee derives what no route gives.
-    let edge = rule_goal_edge(kb, goal, callee)?;
+    let edge = rule_goal_edge(kb, goal, callee, query)?;
     let params = cited_param_values(kb, &edge);
     Ok((citation_requirement_routes(kb, &edge, misfits), params))
 }
@@ -2153,7 +2158,7 @@ pub(super) fn goal_sort_param_values(
     if !parametric {
         return Ok(Vec::new());
     }
-    let edge = rule_goal_edge(kb, goal, callee)?;
+    let edge = rule_goal_edge(kb, goal, callee, false)?;
     Ok(cited_param_values(kb, &edge))
 }
 
@@ -2163,6 +2168,7 @@ fn rule_goal_edge(
     kb: &mut KnowledgeBase,
     goal: &Rc<NodeOccurrence>,
     callee: Symbol,
+    query: bool,
 ) -> Result<PendingCitationRoutes, TypeError> {
     // A construction written in the goal is at its arguments' types (`pr(a: 4, b: 5)` at
     // `Pair2[T = Int64, U = Int64]`), as the goal's guard routes read it.
@@ -2178,6 +2184,7 @@ fn rule_goal_edge(
         &Substitution::new(),
         DictChain::empty(),
         Vec::new(),
+        query,
     )?;
     Ok(edge)
 }
@@ -2190,6 +2197,11 @@ fn rule_goal_edge(
 /// column interface a citation could read, the bracket names another sort, or the goal's
 /// arguments do not align to its columns. Beside the edge, the first parameter of the callee's
 /// sort that the bracket and the arguments leave free, with the variable it stands at.
+///
+/// `query`: the goal is a query's. An argument the goal's bracket does not fit is then refused
+/// here, where a guard bounds the parameter. A clause's goal is refused by the clause typing
+/// instead, which reads the bracket on every parameter its relation declares
+/// ([`rule_goal_columns_at_goal`]), once.
 #[allow(clippy::too_many_arguments)]
 fn goal_edge_citation(
     kb: &mut KnowledgeBase,
@@ -2199,6 +2211,7 @@ fn goal_edge_citation(
     base: &Substitution,
     chain: DictChain,
     param_rigids: Vec<(VarId, TermId)>,
+    query: bool,
 ) -> Result<(PendingCitationRoutes, Option<(Symbol, Symbol, VarId)>), TypeError> {
     let Some(Expr::Apply {
         pos_args,
@@ -2227,12 +2240,12 @@ fn goal_edge_citation(
     } else {
         Vec::new()
     };
-    // A bracket chooses a dictionary where a guard bounds a parameter it fixes. One that fixes
-    // only parameters no guard bounds chooses none, and an argument it does not fit is the clause
-    // typing's to refuse, which reads the goal's own bracket there (060.1 §9 item 2,
-    // [`rule_goal_columns_at_goal`]). MEASURED before this: `tag[T = Int64](?x), ?x <=> wrap(v:
-    // "s")` was refused twice, there and here.
-    let bracket_chooses = bracketed
+    // A query's bracket chooses a dictionary where a guard bounds a parameter it fixes, and no
+    // clause typing reads its arguments at the bracket: one the bracket does not fit is refused
+    // below. MEASURED (077 S3.1 review): with this check gone for every goal, the query
+    // `cmp[A = Int64]("a", "b", ?c)` loaded.
+    let bracket_chooses = query
+        && bracketed
         && relation_type_params(kb, callee)
             .iter()
             .any(|(_, _, guarded)| *guarded);
@@ -2267,12 +2280,15 @@ fn goal_edge_citation(
         // tie to another column. Unified both ways, so a variable of either side reads the
         // other's. An argument that does not unify with its column matches no solution of it
         // (`Wrap[T = Int64].el("a")`), and the column's own type stands: a column's type is a
-        // data sort's or a variable's, and no other type is a subtype of a data sort.
+        // data sort's or a variable's, and no other type is a subtype of a data sort. One the
+        // goal's bracket put at another type is refused: a query's here, a clause's by the clause
+        // typing, which reads the bracket on every parameter the relation declares
+        // ([`rule_goal_columns_at_goal`]). MEASURED: a clause's was refused here too before 077
+        // S3.1, for a guarded parameter, and before 060.1 §9 item 2 for any — `tag[T =
+        // Int64](?x), ?x <=> wrap(v: "s")` was refused twice.
         let ty = match columns.iter().find(|c| c.name == *name && !c.some) {
             Some(col) => {
                 let Some((met_subst, met)) = met_with_column(kb, &subst, &col.ty, &ty) else {
-                    // Where the goal's bracket fixed the column, a solution at another type is
-                    // read through the dictionary the bracket chose for this one: refused.
                     if bracket_chooses {
                         return Err(TypeError::Other {
                             site: TypeError::here(),
@@ -5489,17 +5505,19 @@ pub(super) fn rule_goal_columns_at_goal(
         .filter_map(|(name, var, guarded)| Some((name, copy_of(var)?, guarded)))
         .collect();
     let mut bracket = Substitution::new();
-    // 060.1 §9 item 2 — the goal's own bracket on the parameters its relation declares that no
-    // guard bounds, read as a citation's is ([`seed_rule_citation_bracket`]). A guarded one is
-    // its requirement's: the goal's routing reads the bracket there and checks the arguments at
-    // it, and reading it here too refused one misfit twice. A bracket that does not read is
-    // refused where the goal is routed, which reads it the same way: a parameter it names is then
-    // held fixed here, not refused a second time.
+    // 060.1 §9 item 2 — the goal's own bracket on the parameters its relation declares, read as
+    // a citation's is ([`seed_rule_citation_bracket`]): a guarded one too, whose requirement the
+    // goal's routing builds at the same type (077 S3.1). The arguments are checked at the
+    // columns it fixes HERE, and only here: the routing reads each argument at the type this
+    // typing gave it. MEASURED before 077 S3.1, when a guarded parameter was the routing's alone:
+    // `rule viaColour(?w) :- declaredSD[A = Colour](?w)` typed its column `List[T = ?A]`, and the
+    // query `viaColour(?w)` was refused, its column "left open" by the bracket that fixes it. A
+    // bracket that does not read is refused where the goal is routed, which reads it the same
+    // way: a parameter it names is then held fixed here, not refused a second time.
     let mut bracket_refused = false;
-    if call_type_args_of(goal).is_some() && declared.iter().any(|(_, _, guarded)| !guarded) {
+    if call_type_args_of(goal).is_some() && !declared.is_empty() {
         let params: Vec<(Symbol, Value)> = declared
             .iter()
-            .filter(|(_, _, guarded)| !guarded)
             .map(|(name, copy, _)| (*name, Value::Var(Var::Global(*copy))))
             .collect();
         let mut seeded = Substitution::new();

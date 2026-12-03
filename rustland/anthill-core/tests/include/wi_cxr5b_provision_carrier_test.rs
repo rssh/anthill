@@ -103,7 +103,9 @@ fn a_provision_is_at_one_carrier_whichever_type_var_is_declared_first() {
 /// bindings for a spec with a dictionary, the provider for a self-representing one — `Holder`
 /// included, whose `peek(c: C)` beside `joinTwo(a: Self, …)` makes it self-representing
 /// (decision 8). Before: `Colour`, `Foo` twice, `Box` for both `Holder` providers, and the
-/// bare provider for the stdlib's three.
+/// bare provider for the stdlib's three. The `SortDomain` row is `Colour`'s own: a witness `W`
+/// wrote it here until proposal 077 S3.1 refused one at load (question 5), its row `W |
+/// SortDomain | SortDomain[T = Colour]`.
 #[test]
 fn a_provisions_carrier_is_its_substituted_sort() {
     let src = r#"
@@ -112,11 +114,9 @@ namespace wicxr5b.table
   import anthill.reflect.{SortDomain}
   sort Colour
     entity red
-  end
-  sort W
-    entity w
-    provides SortDomain[T = Colour]
-    rule domain(?x) :- ?x <=> red()
+    provides SortDomain[T = Colour] where
+      rule fill(red) :- true
+    end
   end
   sort Coll
     sort C = ?
@@ -159,7 +159,7 @@ end
     let mut kb = load_kb_with(src);
     let rows = relation_rows(&mut kb, "provision_carrier", 3);
     for want in [
-        "W | SortDomain | SortDomain[T = Colour]",
+        "Colour | SortDomain | SortDomain[T = Colour]",
         "W1 | Coll | Coll[C = Foo, Elem = Int64]",
         "W2 | Coll | Coll[C = Foo, Elem = String]",
         "BoxHolder | Holder | BoxHolder",

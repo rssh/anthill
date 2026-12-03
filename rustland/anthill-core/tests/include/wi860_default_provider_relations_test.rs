@@ -138,13 +138,16 @@ fn index_rows(kb: &KnowledgeBase) -> Vec<String> {
 /// can never be the subject of a question about what a fixture wrote.
 /// `Hash` joins them too: a composite whose `Eq` is derived derives `Hash` beside it
 /// (library proposal 001-map, phase 2a).
+/// Proposal 077 S3.1 — `SortDomain` and `Fillable` join them: derived for every sort with a
+/// domain, eagerly (077 §5.3, decided 2026-12-02), where a demand gate derived them only for a
+/// program that asked.
 fn index_rows_for(kb: &KnowledgeBase, carrier_qn: &str) -> Vec<String> {
     kb.default_provider_index()
         .expect("a loaded KB must carry the default-provider index")
         .rendered_rows_for_carrier(kb, carrier_qn)
         .into_iter()
         .filter(|r| {
-            !["PartialEq | ", "Eq | ", "NonEq | ", "Hash | ", "TypeValue | "]
+            !["PartialEq | ", "Eq | ", "NonEq | ", "Hash | ", "TypeValue | ", "SortDomain | ", "Fillable | "]
                 .iter()
                 .any(|spec| r.starts_with(spec))
         })

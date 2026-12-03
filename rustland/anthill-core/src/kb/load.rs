@@ -1340,6 +1340,20 @@ pub enum LoadError {
         /// The tuple type it is written at, displayed.
         tuple: String,
     },
+    /// Proposal 077 §5.1, its question 5 — a `provides anthill.reflect.SortDomain[T = …]` whose
+    /// `T` is not headed by the sort that writes it (`typing::sort_domain_off_its_carrier`, asked
+    /// where the clause is loaded, which then files nothing of it): a type's domain is written on
+    /// its carrier, the sort the type is, and a witness would give the type a second one.
+    SortDomainOffItsCarrier {
+        /// The sort the provision is written on, qualified.
+        provider: String,
+        /// The type it is written at, displayed.
+        at: String,
+        /// Whether that type is an arrow's, which has no sort to write a domain in.
+        arrow: bool,
+        /// The `provides` clause.
+        span: Span,
+    },
     /// Proposal 071 §1.2 — a `provides anthill.reflect.TypePattern[…]` other than its one
     /// row, `TypeValuePattern`'s `provides TypePattern[T = T] :- TypeValue[T = T]` at its own
     /// `T` (`typing::written_type_pattern_provisions`). Refused wherever it is written, as
@@ -3677,6 +3691,7 @@ impl LoadError {
             | LoadError::UnknownEntityField { span, .. }
             | LoadError::SecondaryEntryContent { span, .. }
             | LoadError::ProvidesNamesDataSort { span, .. }
+            | LoadError::SortDomainOffItsCarrier { span, .. }
             | LoadError::RequiresNamesDataSort { span, .. }
             | LoadError::ProvidesAtAliasAddress { span, .. }
             | LoadError::SpecAliasRefused { span, .. }
@@ -4287,6 +4302,9 @@ impl LoadError {
             }
             LoadError::SortDomainWrittenAtTuple { provider, tuple } => {
                 format!("'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, but a tuple's `SortDomain` is derived from its components' and none may be written at a tuple type: the derived one answers there, and a written one would never be read. Delete the clause.")
+            }
+            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
+                format!("{}: {}", loc.format_start(*span), sort_domain_off_its_carrier_message(provider, at, *arrow))
             }
             LoadError::HandWrittenTypePattern { provider } => {
                 format!("a `provides anthill.reflect.TypePattern[…]` is written for '{}', but `TypePattern` has one row, `TypeValuePattern`'s, and no other may be written: a written `admits` would make what a type pattern admits a claim instead of a fact. Delete the clause: a type with a `TypeValue` instance is already a pattern.",
@@ -7087,6 +7105,15 @@ impl std::fmt::Display for LoadError {
                     "'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, \
                      but a tuple's `SortDomain` is derived from its components' and none may \
                      be written at a tuple type",
+                )
+            }
+            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
+                write!(
+                    f,
+                    "{} at {}..{}",
+                    sort_domain_off_its_carrier_message(provider, at, *arrow),
+                    span.start,
+                    span.end
                 )
             }
             LoadError::HandWrittenTypePattern { provider } => {
@@ -10429,6 +10456,27 @@ fn provided_spec_symbol(
         }
         _ => Ok(None),
     }
+}
+
+/// Proposal 077 §5.1, question 5 — the sentence for [`LoadError::SortDomainOffItsCarrier`], one
+/// owner for its two rendering paths.
+fn sort_domain_off_its_carrier_message(provider: &str, at: &str, arrow: bool) -> String {
+    if arrow {
+        // An arrow is no sort: the advice to write the domain in the type's own sort would send
+        // the author nowhere (077 S3.1 review).
+        return format!(
+            "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but an arrow \
+             type is no sort, and no `SortDomain` is written for it (proposal 077 §5.1). Delete \
+             this clause."
+        );
+    }
+    format!(
+        "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but a `SortDomain` is \
+         written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one \
+         domain, and this clause would give `{at}` a second one. Write the domain in the type's \
+         own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this \
+         clause."
+    )
 }
 
 /// WI-1106 — the sentence for [`LoadError::ProvidesNamesDataSort`]. One owner, for the
@@ -23207,6 +23255,16 @@ pub(crate) struct BlockJob {
     pub(crate) names: Vec<String>,
     /// Where the block's first rule is written, for its refusals.
     pub(crate) site: SourceSpan,
+}
+
+/// Why a provision's `where` block's rules do not load (`Loader::block_refusal`).
+enum BlockRefusal {
+    /// Said at the block, once.
+    Said(String),
+    /// A `SortDomain` block on another sort than its carrier (proposal 077 question 5). Its
+    /// provision is a witness, refused where it is loaded (`Loader::load_provides_clause`), which
+    /// says so once; the block says nothing of its own.
+    Witness,
 }
 
 /// WI-743 (proposal 060 §2.2) — one sort's collected derivation, built during the item
@@ -50962,15 +51020,17 @@ impl<'a> Loader<'a> {
         )
     }
 
-    /// Proposal 077 S2b (WI-20261127-V69PS) — is a rule of a provision's `where` block (`block`,
-    /// in the sort `domain`) one this stage loads? A block of `SortDomain` on its own carrier
-    /// (`sort Colour … provides SortDomain[T = Colour] where rule fill(…) … end`) — its `fill` is
-    /// the carrier's domain, read where a written `domain` is, at the conditions its provision
-    /// writes (`derive_sort_domains`, which refuses what it cannot read). Every other block is
-    /// refused by name, once, and its rules load nothing: a block of another spec (its members
-    /// are dispatched from S2c), a `SortDomain` block written on another sort than its carrier
-    /// (077 open question 5: a domain is written on its carrier), one with no `fill` (a
-    /// provision lacking its member).
+    /// Proposal 077 S2 (WI-20261127-V69PS) — does a rule of a provision's `where` block (`block`,
+    /// in the sort `domain`) load? A block of `SortDomain` on its own carrier (`sort Colour …
+    /// provides SortDomain[T = Colour] where rule fill(…) … end`) does — its `fill` is the
+    /// carrier's domain, read where a written `domain` is, at the conditions its provision writes
+    /// (`derive_sort_domains`, which refuses what it cannot read). So does a block of any other
+    /// spec written by name, filed at the drain ([`file_block_members`]). Every other block is
+    /// refused by name, once, and its rules load nothing: a spec not written by name, a
+    /// `SortDomain` block with no `fill`, a second block of a spec at a provider. A `SortDomain`
+    /// block written on another sort than its carrier loads nothing either, and says nothing:
+    /// its provision is a witness, refused where it is loaded (`Loader::load_provides_clause`;
+    /// 077 question 5, S3.1).
     fn admit_block_rule(&mut self, r: &Rule, block: &RuleProvision, domain: Symbol) -> bool {
         let spec_name = match &block.spec {
             TypeExpr::Simple(name) | TypeExpr::Parameterized { name, .. } => Some(name),
@@ -50981,7 +51041,10 @@ impl<'a> Loader<'a> {
             return verdict;
         }
         let verdict = self.block_refusal(block, spec_name, domain);
-        let mut refusal = verdict.as_ref().err().cloned();
+        let mut refusal = match &verdict {
+            Err(BlockRefusal::Said(why)) => Some(why.clone()),
+            _ => None,
+        };
         // One block of a spec at a carrier: a second's rules would join the first's under one
         // name, and for `SortDomain` a type has one domain (077 §5.1).
         let block_spec = match verdict {
@@ -51037,30 +51100,33 @@ impl<'a> Loader<'a> {
                 message: format!("the `where` block of the provision at {at}: {why}"),
             });
         }
-        self.block_verdicts.insert(key, refusal.is_none());
-        refusal.is_none()
+        let admitted = verdict.is_ok() && refusal.is_none();
+        self.block_verdicts.insert(key, admitted);
+        admitted
     }
 
     /// Whether a provision's `where` block's rules load ([`Self::admit_block_rule`]): `Ok(None)`
-    /// for a `SortDomain` block, `Ok(Some(spec))` for a block of any other spec, the reason
-    /// where they do not.
+    /// for a `SortDomain` block, `Ok(Some(spec))` for a block of any other spec, why not where
+    /// they do not.
     fn block_refusal(
         &mut self,
         block: &RuleProvision,
         spec_name: Option<&Name>,
         domain: Symbol,
-    ) -> Result<Option<Symbol>, String> {
+    ) -> Result<Option<Symbol>, BlockRefusal> {
         let Some(spec_name) = spec_name else {
-            return Err("a rule member is implemented only for a spec written by name".to_string());
+            return Err(BlockRefusal::Said(
+                "a rule member is implemented only for a spec written by name".to_string(),
+            ));
         };
         let written = join_segments(&self.parsed.symbols, &spec_name.segments);
         let sort_domain = self.kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC);
         let spec = match self.resolve_parse_arg_name(&written) {
             ResolveResult::Found(s) => s,
             _ => {
-                return Err(format!(
+                return Err(BlockRefusal::Said(format!(
                     "`{written}` names no spec, so the block's rules implement nothing"
-                ));
+                )));
             }
         };
         let is_sort_domain = sort_domain
@@ -51072,9 +51138,9 @@ impl<'a> Loader<'a> {
         // converter's), which is where the domain is looked up: an alias of the spec would hide
         // them there.
         if self.parsed.symbols.local_name(*spec_name.segments.last().expect("a name")) != "SortDomain" {
-            return Err(format!(
+            return Err(BlockRefusal::Said(format!(
                 "a `SortDomain` block is written with the spec's own name, not `{written}`"
-            ));
+            )));
         }
         // The carrier: the sort `T` names, its head.
         let carrier_name = match &block.spec {
@@ -51091,28 +51157,28 @@ impl<'a> Loader<'a> {
                 }),
             _ => None,
         };
+        // An alias names its target's head, as the provision's own check reads it
+        // (`typing::sort_domain_off_its_carrier`): the two must agree, since a witness's block is
+        // dropped in silence and its provision refused. MEASURED (077 S3.1 review): read as
+        // written, `provides SortDomain[T = Hue] where …` in `Colour`, `sort Hue = Colour`,
+        // loaded clean, its block dropped and the derived domain answering.
         let carrier = carrier_name.and_then(|n| {
             let written = join_segments(&self.parsed.symbols, &n.segments);
             match self.resolve_parse_arg_name(&written) {
-                ResolveResult::Found(s) => Some(s),
+                ResolveResult::Found(s) => Some(self.kb.alias_head(s).unwrap_or(s)),
                 _ => None,
             }
         });
         let on_its_carrier = carrier.is_some_and(|c| self.kb.canonical_sort_sym(c) == self.kb.canonical_sort_sym(domain));
         if !on_its_carrier {
-            return Err(format!(
-                "a `SortDomain` is written on its carrier (proposal 077 §5.1): the block in \
-                 `{}` is not at `SortDomain[T = {}]`",
-                self.kb.qualified_name_of(domain),
-                self.kb.local_name_of(domain),
-            ));
+            return Err(BlockRefusal::Witness);
         }
         if !block.names.iter().any(|n| self.parsed.symbols.local_name(*n) == "fill") {
-            return Err(
+            return Err(BlockRefusal::Said(
                 "a `SortDomain` block implements `fill`, its member: this block writes no rule \
                  `fill`"
                     .to_string(),
-            );
+            ));
         }
         Ok(None)
     }
@@ -54832,15 +54898,6 @@ impl<'a> Loader<'a> {
                 return;
             }
         }
-        // WI-862 (058 §3.6, §4) — the `default` modifier's whole implementation: it
-        // desugars to the `DefaultProvider` row the defaults substrate already
-        // arbitrates, and adds NO second channel. Emitted before the provision itself so
-        // that a `default provides` whose spec has no readable name is refused with the
-        // sugar named, rather than silently marking nothing.
-        if pc.is_default {
-            self.emit_default_provider_row(domain, named_spec);
-        }
-        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
         // The carrier pre-scan's lowering when it made one (a bracketed spec in a sort
         // body or a `namespace <Sort>` entry): one clause is lowered ONCE, since the
         // lowering is not side-effect free (`prelowered_provision_specs`).
@@ -54851,16 +54908,39 @@ impl<'a> Loader<'a> {
             Some(prelowered) => prelowered,
             None => self.sort_inst_to_value(&pc.spec),
         };
-
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let spec_sym = self.kb.intern("spec");
-        self.kb
-            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
         // The spec on the carrier its fact holds it on, as a requirement's is
         // ([`Self::clause_spec_to_store`]): a term where it is one, and the value itself
         // where a binding was written through a type alias.
         use crate::eval::value::Value;
         let spec_value = self.clause_spec_to_store(spec_value, "provides", &pc.spec);
+        // Proposal 077 §5.1, its question 5 (S3.1) — a `SortDomain` is written on its carrier: a
+        // witness is refused, and nothing of it is filed — no row, no condition, no default —
+        // so no pass reads it. MEASURED, refused at its row once the rows were filed: `sort
+        // W[A] … provides SortDomain[T = A]`, a row at every type, gave three errors beside its
+        // refusal (the domain layout check; two cyclic `Fillable` resolutions, through the row
+        // the forwarding had made of it).
+        if let Some((at, arrow)) = super::typing::sort_domain_off_its_carrier(self.kb, domain, &spec_value) {
+            self.errors.push(LoadError::SortDomainOffItsCarrier {
+                provider: self.kb.qualified_name_of(domain).to_string(),
+                at,
+                arrow,
+                span: pc.span,
+            });
+            return;
+        }
+        // WI-862 (058 §3.6, §4) — the `default` modifier's whole implementation: it
+        // desugars to the `DefaultProvider` row the defaults substrate already
+        // arbitrates, and adds NO second channel. Emitted before the provision itself so
+        // that a `default provides` whose spec has no readable name is refused with the
+        // sugar named, rather than silently marking nothing.
+        if pc.is_default {
+            self.emit_default_provider_row(domain, named_spec);
+        }
+        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
+        let sort_ref_sym = self.kb.intern("sort_ref");
+        let spec_sym = self.kb.intern("spec");
+        self.kb
+            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
         // `sort_ref` is the providing sort as a term; the domain is its name.
         let domain_term = self.kb.make_name_term_from_sym(domain);
         // WI-869 (058 §3.8) / WI-1033 — the `:- goals` tail, emitted BEFORE the

@@ -639,3 +639,154 @@ pub(super) fn refuse_uncovered_member_goals(
     }
     refused
 }
+
+/// Proposal 077 S3.1 (WI-20261127-V69PS) — a spec's rule member at a CONCRETE bracket, a goal of
+/// any clause: `SortDomain[T = Colour].fill(?x)`, `Pick[T = Letter].pick(?x)`. The bracket names
+/// one provision — a type has one `SortDomain`, its carrier's (077 §5.1), and a spec's member is
+/// answered by the provider the bracket's type selects — so its dictionary is built at load, as a
+/// guard's at a concrete type is ([`fetch_at_goal`]), and the goal reads it: `apply_domain(D, x)`
+/// for `fill` under `SortDomain`, `apply_member(D, Spec, member, x…)` otherwise
+/// ([`member_weave`]). Refused, located at the goal: a bracket at which the provisions build no
+/// dictionary, with what the fetch says; `fill` under another spec than `SortDomain`, as under a
+/// requirement. Left to the routing's bracket check (`refuse_unread_brackets`): a bracket naming a
+/// type variable — a block's condition reads it ([`lower_block_condition_goals`]), and the check
+/// refuses any other —, the member applied where it is no goal, and a directional equation's
+/// goal, which the rewriter runs. A query's pattern takes no receiver bracket yet (`load`'s query
+/// conversion refuses one).
+///
+/// AFTER the typer has read the goal as written, which typed its arguments at the bracket; BEFORE
+/// the routing, whose bracket check refused every such goal before S3.1. Idempotent: a lowered
+/// goal is no member goal, and a sealed load's clauses were lowered in that load.
+pub(super) fn lower_concrete_member_goals(
+    kb: &mut KnowledgeBase,
+) -> Vec<(TypeError, Option<crate::span::SourceId>)> {
+    let mut refused = Vec::new();
+    for rid in kb.live_rule_ids() {
+        if kb.is_fact(rid)
+            || rule_body_is_typed_once(kb, rid)
+            || kb.is_clause_of_a_refused_load(rid)
+            || kb.is_directional_equation(rid)
+        {
+            continue;
+        }
+        let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
+        for site in goal_sites(kb, rid) {
+            match lower_concrete_member_goal(kb, &site) {
+                Some(Ok(lowered)) => wraps.push((site, lowered)),
+                Some(Err(refusal)) => refused.push(refusal),
+                None => {}
+            }
+        }
+        if wraps.is_empty() {
+            continue;
+        }
+        let body: Vec<Rc<NodeOccurrence>> = kb
+            .rule_body_nodes(rid)
+            .to_vec()
+            .iter()
+            .map(|goal| {
+                map_proved_goals(kb, goal, &|_, n| {
+                    wraps.iter().find(|(site, _)| Rc::ptr_eq(site, n)).map(|(_, w)| Rc::clone(w))
+                })
+            })
+            .collect();
+        kb.set_rule_body_nodes(rid, body);
+    }
+    refused
+}
+
+/// A rule-member goal whose bracket names no variable, read by [`lower_concrete_member_goals`]:
+/// the bracket's spec, which reaches the member's ([`spec_reaches`]), the member, and the bracket.
+/// `None` for any other node.
+pub(super) fn concrete_member_goal(
+    kb: &mut KnowledgeBase,
+    node: &NodeOccurrence,
+) -> Option<(Symbol, Symbol, Value)> {
+    let Some(Expr::Apply {
+        functor,
+        named_args,
+        type_args,
+        recv_type: Some(recv),
+        ..
+    }) = node.as_expr()
+    else {
+        return None;
+    };
+    if !named_args.is_empty() || !type_args.is_empty() {
+        return None;
+    }
+    let owner = rule_member_spec(kb, *functor)?;
+    let spec = kb.canonical_sort_sym(recv.head(kb).functor_sym()?);
+    if !spec_reaches(kb, spec, owner) || !instance_is_concrete(kb, recv) {
+        return None;
+    }
+    Some((spec, kb.canonical_sym(*functor), recv.clone()))
+}
+
+/// The goal `site` lowered ([`lower_concrete_member_goals`]), or its refusal; `None` for a goal
+/// [`concrete_member_goal`] does not read.
+fn lower_concrete_member_goal(
+    kb: &mut KnowledgeBase,
+    site: &Rc<NodeOccurrence>,
+) -> Option<Result<Rc<NodeOccurrence>, (TypeError, Option<crate::span::SourceId>)>> {
+    let (spec, member, bracket) = concrete_member_goal(kb, site)?;
+    let Some(Expr::Apply { pos_args, .. }) = site.as_expr() else {
+        unreachable!("a member goal is an application");
+    };
+    let refuse = |kb: &KnowledgeBase, why: String| {
+        let spec_name = kb.local_name_of(spec).to_string();
+        Err((
+            TypeError::Other {
+                site: TypeError::here(),
+                span: Some(site.span.span),
+                context: TypeErrorContext::Rule {
+                    name: member,
+                    field: RuleField::Body,
+                },
+                expected: format!(
+                    "a `{spec_name}` the provisions build at the goal's bracket, `{}`",
+                    type_display_name_value(kb, &bracket),
+                ),
+                actual: why,
+            },
+            Some(site.span.source),
+        ))
+    };
+    let pass = kb.register_pass(RULE_MEMBER_WEAVE_PASS);
+    let (apply, spec_member) = match member_weave(kb, spec, member, pass) {
+        Ok(Weave::Member { apply, spec_member, .. }) => (apply, spec_member),
+        Ok(_) => unreachable!("a member is woven as one"),
+        Err(why) => return Some(refuse(kb, why)),
+    };
+    // The provider is the bracket's type's: the spec's type variable, bound there.
+    let carrier = sort_carrier(kb, spec)
+        .type_vars
+        .first()
+        .and_then(|tv| bracket.named_field(kb, kb.local_name_of(*tv)).map(|t| t.to_value()));
+    let Some(at) = carrier else {
+        return Some(refuse(kb, "the bracket binds no type the spec is provided at".to_string()));
+    };
+    let dictionary = match fetch_at_goal(kb, &bracket, &at) {
+        Ok(dict) => dict,
+        Err(why) => return Some(refuse(kb, why)),
+    };
+    let leaf = |e: Expr| NodeOccurrence::new_expr(e, site.span, site.owner);
+    let mut operands = vec![leaf(Expr::Spliced(dictionary))];
+    if let Some((spec, member)) = spec_member {
+        operands.push(leaf(Expr::Ref(spec)));
+        operands.push(leaf(Expr::Ref(member)));
+    }
+    operands.extend(pos_args.iter().cloned());
+    Some(Ok(NodeOccurrence::synthesized_expr(
+        Expr::Apply {
+            recv_type: None,
+            functor: apply,
+            pos_args: operands,
+            named_args: Vec::new(),
+            type_args: Vec::new(),
+        },
+        Rc::clone(site),
+        pass,
+        site.owner,
+    )))
+}

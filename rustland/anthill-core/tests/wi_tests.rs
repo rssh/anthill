@@ -2767,3 +2767,5 @@ mod wi_kdhqq_guard_reads_dropped_residual_test;
 mod wi_q6wv3_quantifier_binder_selected_test;
 #[path = "include/wi_v69ps_provision_rule_members_test.rs"]
 mod wi_v69ps_provision_rule_members_test;
+#[path = "include/wi_v69ps_s3_domain_by_head_test.rs"]
+mod wi_v69ps_s3_domain_by_head_test;

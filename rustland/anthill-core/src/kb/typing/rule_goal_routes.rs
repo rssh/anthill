@@ -80,7 +80,7 @@ pub(super) fn route_rule_goal_requirements(
                 let mut written: Vec<Rc<NodeOccurrence>> =
                     if law { Vec::new() } else { kb.rule_body_nodes(rid).to_vec() };
                 written.extend(kb.rule_equation_rhs_node(rid));
-                refuse_unread_brackets(kb, &written, &[], &mut refused);
+                refuse_unread_brackets(kb, &written, &[], false, &mut refused);
             }
             if !law {
                 continue;
@@ -104,7 +104,7 @@ pub(super) fn route_rule_goal_requirements(
     for (rid, relation) in clauses {
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), &mut refused);
+            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, &mut refused);
         }
         route_clause_goals(kb, &mut routing, rid, relation, &mut refused);
     }
@@ -220,7 +220,7 @@ pub(crate) fn route_query_goals(
     for d in &unfixed {
         refused.push((d.to_type_error(kb), d.span.map(|s| s.source)));
     }
-    refuse_unread_brackets(kb, query, &sites, &mut refused);
+    refuse_unread_brackets(kb, query, &sites, false, &mut refused);
     refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
     stamp_typed_variable_types(kb, query, &sites, &mut refused);
     // A goal riding in its citation marker was routed where its citation was typed — a
@@ -1425,7 +1425,7 @@ fn route_goal(
     let bracketed = call_recv_type_of(site).is_some() || call_type_args_of(site).is_some();
     let (built, mut sort_params): (_, Option<Vec<CitedParam>>) = if bracketed {
         let mut misfits = Vec::new();
-        let (routes, params) = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
+        let (routes, params) = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
             Ok(routes) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -1669,7 +1669,7 @@ fn route_goal(
     let mut carried_built: SmallVec<[Option<TermId>; 2]> = SmallVec::new();
     if !carried.is_empty() {
         let mut misfits = Vec::new();
-        let routes = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
+        let routes = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
             Ok((routes, _)) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -3467,10 +3467,15 @@ fn same_instance_at_the_goal(
 /// (`?r <=> Wrap[T = Int64].el`), or as a goal of a relation with no clause of its own
 /// (`SortDomain[T = Colour].fill(?x)`, a spec's rule). Refused: read by no one, the relation
 /// would answer at every instance.
+///
+/// `members_lowered`: whether [`lower_concrete_member_goals`] has read `written`'s goals — a
+/// clause's, which it lowered or refused. A rule member's goal at a concrete bracket is then its
+/// to answer for, and not refused again here. Nothing lowers a query's goals, nor an equation's.
 fn refuse_unread_brackets(
     kb: &mut KnowledgeBase,
     written: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
+    members_lowered: bool,
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
     let mut stack: Vec<Rc<NodeOccurrence>> = written.to_vec();
@@ -3487,7 +3492,13 @@ fn refuse_unread_brackets(
             let relation = kb.cites_a_relation(*functor)
                 && !kb.has_kind(*functor, crate::intern::SymbolKind::Operation);
             let goal = relation && sites.iter().any(|s| Rc::ptr_eq(s, &node));
-            if relation && recv_type.is_some() && (!goal || !kb.has_clauses_under(*functor)) {
+            // A clause's member goal at a concrete bracket was lowered, or refused where it could
+            // not be (077 S3.1): one refusal, not two. MEASURED with the lowering off and this
+            // skip kept, such a goal loaded and answered nothing — so the skip reads the flag,
+            // never the goal's shape alone. A query's goal is lowered by no one; its pattern takes
+            // no receiver bracket today (`load`'s query conversion refuses one).
+            let lowered_there = members_lowered && goal && concrete_member_goal(kb, &node).is_some();
+            if relation && recv_type.is_some() && !lowered_there && (!goal || !kb.has_clauses_under(*functor)) {
                 unread.push((Rc::clone(&node), *functor, goal));
             }
             // The goal's own bracket (060.1 §2) is read where the goal is routed, on a relation
@@ -3587,7 +3598,7 @@ fn refuse_unread_brackets(
 /// The goals of clause `rid` a marker may stand for: the body's own and every goal in a
 /// connective's proved slot beneath them, in the order [`infer_rule_body_requirements`] takes
 /// them.
-fn goal_sites(kb: &KnowledgeBase, rid: RuleId) -> Vec<Rc<NodeOccurrence>> {
+pub(super) fn goal_sites(kb: &KnowledgeBase, rid: RuleId) -> Vec<Rc<NodeOccurrence>> {
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
     let mut sites = body.clone();
     for goal in &body {

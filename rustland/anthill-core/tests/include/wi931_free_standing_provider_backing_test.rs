@@ -77,10 +77,12 @@ fn sql_store_shape() -> String {
 /// honest — it is derived from the carrier's own fields — so `SqlStore provides
 /// PartialEq` is not a backend claim and must not read as one. `Vec3`'s derived
 /// `PartialEq`/`NonEq` rows have been in this population since WI-664 for the same
-/// reason; WI-1098 only widened it to the total half.
+/// reason; WI-1098 only widened it to the total half. The domain family is outside it too:
+/// every sort with a domain derives `SortDomain` and `Fillable` (proposal 077 S3.1), which is
+/// no backend claim either.
 fn provisions(kb: &KnowledgeBase) -> Vec<(String, String)> {
     let short = |s: String| s.rsplit('.').next().unwrap_or("").to_string();
-    crate::common::sort_provisions_outside_equality(kb)
+    crate::common::sort_provisions_outside_derived(kb)
         .into_iter()
         .map(|(c, s)| (short(c), short(s)))
         .collect()

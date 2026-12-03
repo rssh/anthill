@@ -609,12 +609,46 @@ impl ProvisionsOfSpec {
 /// { …; provides PartialEq }` then gave each stdlib composite an equality-closure error beside
 /// its one refusal — about 150 of them.
 fn dictionary_carrier_bucket(kb: &KnowledgeBase, tv: Symbol, row: &ProvidesRow) -> Option<CarrierBucket> {
-    // Bindings live on the `SortView` wrapper alone; a bare spec reference binds nothing.
-    let binding = view_is_sort_view(kb, &row.spec_view)
-        .then(|| provision_binding_value_at_param(kb, tv, &row.spec_view))
-        .flatten();
-    match binding {
+    match carrier_binding(kb, tv, &row.spec_view) {
         Some(binding) => carrier_view_bucket(kb, &binding),
         None => Some(CarrierBucket::Sort(kb.canonical_sort_sym(row.provider))),
+    }
+}
+
+/// A provision's binding of its spec's one type-var `tv`, read off the spec as written
+/// (`spec_view`); `None` where it binds none.
+fn carrier_binding(kb: &KnowledgeBase, tv: Symbol, spec_view: &Value) -> Option<Value> {
+    // Bindings live on the `SortView` wrapper alone; a bare spec reference binds nothing.
+    view_is_sort_view(kb, spec_view)
+        .then(|| provision_binding_value_at_param(kb, tv, spec_view))
+        .flatten()
+}
+
+/// Proposal 077 §5.1, its question 5 (WI-20261127-V69PS S3.1) — is `provider`'s provision of
+/// `spec_view` a `SortDomain` written OFF ITS CARRIER? The type it is written at, displayed, where
+/// it is; `None` for any other provision. A type has one domain, its carrier's — the sort the type
+/// is — and a WITNESS (`sort W … provides SortDomain[T = Colour]`) would give `Colour` a second
+/// one; so would a sort that writes its parameter's domain (`sort W[A] … provides SortDomain[T =
+/// A]`), at every type.
+///
+/// The carrier is read as the derivations read it ([`dictionary_carrier_bucket`]): the binding's
+/// head, or the provider where the provision binds nothing. A tuple is no sort's and has its own
+/// refusal ([`written_tuple_provisions`]): `None` here, so a provision is refused once. Beside
+/// the type, whether it is an arrow's, which has no sort to write a domain in.
+pub(crate) fn sort_domain_off_its_carrier(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec_view: &Value,
+) -> Option<(String, bool)> {
+    let sort_domain = kb.canonical_sort_sym(kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?);
+    if spec_base_functor(kb, spec_view).map(|s| kb.canonical_sort_sym(s)) != Some(sort_domain) {
+        return None;
+    }
+    let &tv = sort_carrier(kb, sort_domain).type_vars.first()?;
+    let binding = carrier_binding(kb, tv, spec_view)?;
+    match carrier_view_bucket(kb, &binding) {
+        Some(CarrierBucket::Tuple) => None,
+        Some(CarrierBucket::Sort(s)) if s == kb.canonical_sort_sym(provider) => None,
+        bucket => Some((type_display_name_value(kb, &binding), bucket == Some(CarrierBucket::Arrow))),
     }
 }

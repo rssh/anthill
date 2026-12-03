@@ -198,13 +198,15 @@ fn eval_int(src: &str, ns: &str, why: &str) -> i64 {
 /// whose inferred rows are true and are not this file's subject).
 /// WI-20260919-HXGXF — and `TypeValue`, derived for EVERY sort (proposal 065 §2), so its
 /// inferred row stands at every carrier in every fixture.
+/// Proposal 077 S3.1 — and `SortDomain` and `Fillable`, derived for every sort with a domain
+/// (077 §5.3, decided 2026-12-02: eagerly).
 fn index_rows_for(kb: &KnowledgeBase, carrier_qn: &str) -> Vec<String> {
     kb.default_provider_index()
         .expect("a loaded KB must carry the default-provider index")
         .rendered_rows_for_carrier(kb, carrier_qn)
         .into_iter()
         .filter(|r| {
-            !["PartialEq | ", "Eq | ", "NonEq | ", "Hash | ", "TypeValue | "]
+            !["PartialEq | ", "Eq | ", "NonEq | ", "Hash | ", "TypeValue | ", "SortDomain | ", "Fillable | "]
                 .iter()
                 .any(|spec| r.starts_with(spec))
         })
