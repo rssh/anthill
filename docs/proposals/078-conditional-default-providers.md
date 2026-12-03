@@ -1,6 +1,6 @@
 # 078: A spec declares its default providers, each under the requirements it needs — and a named slot no longer names its own carrier
 
-## Status: Draft (2026-12-03), written with the user after WI-20261015-H6323, while amending WI-20261203-JFXS6. Nothing is built. Decided in the discussion: the default is DECLARED IN THE STDLIB, not a rule of the typer; each row WRITES the requirements it depends on (a bare list of providers hides why one is chosen); the word `default` keeps one meaning; no entity is added whose only role is to stand for "the obvious provider"; the spelling `O = Int64` — a named slot bound to the element type itself — is REMOVED. Open questions in §6.
+## Status: Draft (2026-12-03), written with the user after WI-20261015-H6323, while amending WI-20261203-JFXS6. Nothing is built. Decided in the discussion: the default is DECLARED IN THE STDLIB, not a rule of the typer; each row WRITES the requirements it depends on (a bare list of providers hides why one is chosen); the word `default` keeps one meaning; no entity is added whose only role is to stand for "the obvious provider"; the spelling `O = Int64` — a named slot bound to the element type itself — is REMOVED; a row's condition only LICENSES, as every `:-` does, and a slot the row leaves out is filled as at a construction (2026-12-04: a condition that defined a slot would be a new mechanism, §2.1). Open questions in §6.
 
 ## Amends: [058](058-modular-instances.md) §3.6 (a spec's default provider: one unconditional row per carrier), kernel-language §8.7 (*At most one default per carrier*, *Which one a call gets*) and its named-slot section (*omitting it means two different things*).
 
@@ -27,17 +27,17 @@ sort Set
   sort T = ?
   …
   default
-    HashSet[T]      :- require Hash[T]
-    SortedSet[T, O] :- require O: Ord[T]
+    HashSet[T]   :- require Hash[T]
+    SortedSet[T] :- require Ord[T]
   end
 end
 ```
 
-Read as written: by default a `Set` of `T` is a `HashSet` where a `Hash` of `T` is found, and otherwise a `SortedSet` whose ordering `O` is the `Ord` of `T` that is found.
+Read as written: by default a `Set` of `T` is a `HashSet` where `T` has a `Hash`, and otherwise a `SortedSet` where `T` has an `Ord`.
 
-**A row** is a provider applied to the spec's parameters, and the requirements under which it is the default. A row's requirement is written as a clause's is (060.1's `require`): anonymous (`require Hash[T]`), or naming a slot of the provider (`require O: Ord[T]`), which binds that slot to the provider the requirement resolves to. Nothing names a provider's value: `O` is bound, never spelled.
+**A row** is a provider applied to the spec's parameters, and the requirements under which it is the default, written as a clause's are (060.1's `require`). The condition only LICENSES the row — it says why the row applies, as every `:-` does (a provision's condition, a rule's guard) — and gives no slot a value. A slot of the provider the row leaves out is filled as at a construction that leaves it out (WI-1094): `SortedSet[T]`'s `O` is bound by resolving `SortedSet`'s own `requires O: WeakOrd[T]`, which at `Int64` finds `Int64`'s own provision. Nothing writes a provider's value, and no `O = T` appears.
 
-**The choice.** Where a call must choose a provider of the spec and nothing selects one, the first row whose requirements resolve at the call's types is chosen, its slots bound as resolved. At `Int64` (both `Hash` and `Ord`) that is `HashSet`; at a sort that provides `Ord` and no `Hash`, `HashSet`'s row does not resolve and `SortedSet`'s does; at a type with neither, no row resolves and the call is refused, naming each row's requirement. Which provider a requirement resolves to is its ordinary resolution (058's ladder): where two tie and none is the default, the row does not resolve.
+**The choice.** Where a call must choose a provider of the spec and nothing selects one, the first row whose requirements resolve at the call's types, and whose provider's provision of the spec then holds with its left-out slots filled, is chosen. At `Int64` (both `Hash` and `Ord`) that is `HashSet`; at a sort that provides `Ord` and no `Hash`, `HashSet`'s row does not resolve and `SortedSet`'s does; at a type with neither, no row resolves and the call is refused, naming each row's requirement. Which provider fills a left-out slot is the construction's ordinary resolution (058's ladder): where two tie and none is the default, the row does not resolve; where the one found does not meet the provider's provision — a `WeakOrd` at `O` where `SortedSet` is a `Set` only at a full `Ord` (C77F3) — the row does not hold.
 
 **Where it is consulted.** Only where a provider must be chosen with no value to dispatch on:
 - an unselected call of a spec's operation that takes no value of the spec — `Set.empty()` (JFXS6), `Map.empty()` (7ZGNY);
@@ -49,9 +49,13 @@ Never on a value: `Set.insert(s, x)` is answered by `s`'s provider, and a two-se
 **What it is not.** It does not rewrite a call, and it changes no other mechanism: 058's per-carrier default rows, specificity, a written bracket (`[Set = SortedSet]`) and dispatch on a value answer as before. The block answers only where those leave a call with no provider — where it is refused today.
 
 **Load checks.**
-1. A row's requirements make its provider's provision of the spec hold at the row's parameters. `SortedSet[T, O] :- require O: Ord[T]` is accepted because `SortedSet`'s provision is `provides Set[T = T] :- O: Ord[T]`; `SortedSet[T, O] :- require Hash[T]` is refused — it would name a default that fails at every call.
+1. A row's requirements make its provider's provision of the spec hold at the row's parameters, its left-out slots filled as at a construction. `SortedSet[T] :- require Ord[T]` is accepted: under `Ord[T]` the slot `O`, filled from `SortedSet`'s `requires O: WeakOrd[T]`, is `T`'s own provision, a full `Ord`, which `provides Set[T = T] :- O: Ord[T]` asks. `SortedSet[T] :- require Hash[T]` is refused — it would name a default that fails at every call.
 2. A row names a provider of this spec; a provider is named as anywhere (an import), and the stdlib's rows name providers in other files of the same load.
 3. One `default` block per spec. A later load adds no row to a sealed spec's block (kernel-language §8.3: a later load does not change who answers a dispatch at the stdlib's types).
+
+### 2.1 Why a row's condition does not bind a slot
+
+An earlier draft wrote `SortedSet[T, O] :- require O: Ord[T]`: `O` introduced on the left, given its value by the condition on the right. The language has that only where a `requires` clause is a DECLARATION's: an operation's clause binds its own type parameters from the carrier's provision (WI-70XVH, kernel-language "The clause **determines** as well as licenses": `map[Sc, S, EffS](s: Sc, …) requires Iterable[C = Sc, Element = S, E = EffS]` grounds `S` and `EffS` over a `List[T = Int64]`), and a construction binds a named slot it leaves out (WI-1094). Every `:-` only asks: a provision's condition (`provides Set[T = T] :- O: Ord[T]` tests the provider the carrier's type already fixed at `O`), and a rule's guard (060.1 §9: a rule's type parameters are fixed at each citation, never by its body). A row whose condition defined a slot would be the first `:-` that does — a new mechanism. Leaving the slot out and filling it as a construction does needs none.
 
 ## 3. Removing `O = <its own carrier>`
 
@@ -59,7 +63,7 @@ A named slot's value is a provider. Writing as that value the type whose own pro
 
 **Where the form arises today and what replaces it there:**
 - A construction that leaves `O` out (`SortedSet.empty[T = Int64]()`) binds the slot (WI-1094). It still does — to the provider the resolution finds — and the value's type holds that provider; it is never written.
-- The default block (§2) binds `O` through `require O: Ord[T]`.
+- The default block (§2) leaves `O` out; it is filled as at a construction.
 - A diagnostic that shows such a type shows the slot by what bound it (§6, Q3).
 
 ### 3.1 What a program writes for "ordered by `T`'s own `Ord`" — OPEN
@@ -71,7 +75,7 @@ A written type needs a spelling where it states the natural ordering: a return t
 Candidates, each within the decisions above (no new entity, `default` with one meaning):
 - **(a) A named requirement at a concrete type is resolved where it is declared.** `requires OI: Ord[T = Int64]` on `s12` names the provider the resolution finds at `Int64`, as the default block's `require` does; it is no type parameter a caller fixes, and the body's construction binds `O` to the same provider. The spelling is the one a sort already uses for a parametric `E` (`first(s: SortedSet[T = E, O = OE])` under `requires OE: Ord[E]`), at a concrete type.
 - **(b) A requirement written in the type argument.** `SortedSet[T = Int64, O: Ord[T = Int64]]` — the default row's `O: Ord[T]` written where the slot is. Shorter, and new syntax in a type.
-- **(c) `Default[X]` — the provider the resolution finds for `X`** (the user, 2026-12-03, after Scala's `summon[X]`). `SortedSet[T = Int64, O = Default[Ord[T = Int64]]]` is the set ordered by `Int64`'s own `Ord`; `SortedSet[T = T, O = Default[Ord[T = T]]]` the same at a parameter. One form for every spec, not an entity per provider; `default` in its one meaning, the provider taken when the program names none. At a ground argument it is resolved where it is written; at an argument holding a parameter it is a requirement of the enclosing declaration, as a `requires` is, and resolved at each instance. It is also how a construction that leaves `O` out shows its bound slot (Q3), and how a stored value names the element's own ordering (§3.2). The default row may then write it directly: `SortedSet[T, O = Default[Ord[T]]]`, whose requirement is `Default`'s own.
+- **(c) `Default[X]` — the provider the resolution finds for `X`** (the user, 2026-12-03, after Scala's `summon[X]`). `SortedSet[T = Int64, O = Default[Ord[T = Int64]]]` is the set ordered by `Int64`'s own `Ord`; `SortedSet[T = T, O = Default[Ord[T = T]]]` the same at a parameter. One form for every spec, not an entity per provider; `default` in its one meaning, the provider taken when the program names none. At a ground argument it is resolved where it is written; at an argument holding a parameter it is a requirement of the enclosing declaration, as a `requires` is, and resolved at each instance. It is also how a construction that leaves `O` out shows its bound slot (Q3), and how a stored value names the element's own ordering (§3.2). A default row does not need it: the row leaves `O` out (§2).
 
 ### 3.2 What else reads the form
 
@@ -97,6 +101,6 @@ Candidates, each within the decisions above (no new entity, `default` with one m
 
 1. **The block's spelling.** `default … end` inside the spec, rows `Provider[params] :- require …`. The word is the one 058 uses for a default provider (`default provides`), in the same meaning: the provider taken when the program names none.
 2. **The type of a default's value** (001 Open Q 14): the provider's or the interface's.
-3. **§3.1:** (a), (b) or (c) — and how a diagnostic shows a slot bound by a requirement, which (c) answers by the same spelling. For (c): what `Default[X]` resolves to where `X` has two providers and none is the default (proposed: refused there, as the requirement is), and whether a default row writes `O = Default[Ord[T]]` or keeps `:- require O: Ord[T]`.
+3. **§3.1:** (a), (b) or (c) — and how a diagnostic shows a slot bound by a requirement, which (c) answers by the same spelling. For (c): what `Default[X]` resolves to where `X` has two providers and none is the default (proposed: refused there, as the requirement is).
 4. **A later load that adds `Hash` to an earlier sort** flips the default for that sort at call sites typed after it, while sites typed before keep `SortedSet`: two sets equal by `sameElements`, iterating in different orders. Refuse such a load (as a sealed load refuses a later change to its bodies), or accept it?
 5. **Order against 058's per-carrier default.** Proposed: the block is asked only where 058's rows leave the call with no provider, so a carrier's own provision or a `DefaultProvider` row still answers first. Is there a case where the block should answer first?
