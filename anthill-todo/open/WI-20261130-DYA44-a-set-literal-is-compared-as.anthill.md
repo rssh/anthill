@@ -31,3 +31,7 @@ ACCEPTANCE (cargo-test via rustland/scripts/test.sh; every row driven): `{1, 2} 
 
 2026-11-30: the LADDER part moved into WI-20260926-QCJ0B (decided with the user): the typer desugars a set literal to HashSet's construction there, in operation and rule bodies. What stays here: the SortedSet rung (after WI-20261130-C77F3), a literal at a place typed by a provider, and the value codec (term_ser's Set.insert / Set.empty chain).
 
+### 2026-12-03T07:33:50Z — feedback — user
+
+2026-12-03: the SortedSet rung landed with WI-20261130-C77F3 (ce2c0d1de): a literal of an element type with an Ord and no Hash is a SortedSet ordered by that Ord, and the refusal names both rungs. What stays here: (1) a literal at a place typed by a provider, measured on ce2c0d1de: `let s: SortedSet[T = Int64, O = Descending] = {1, 3, 2}` is refused ('expected SortedSet[T = Int64, O = Descending], got SortedSet[T = Int64, O = Int64]') — desugar_set_literal builds SortedSet.empty[T = elem]() and its recv_type without the expected type's O, and the rung asks Ord of the element where SortedSet[O = W] needs only W's WeakOrd (found by /code-review on C77F3); the decision the description names is still the user's; (2) the value codec (term_ser's Set.insert / Set.empty chain), now with two providers to read and write.
+
