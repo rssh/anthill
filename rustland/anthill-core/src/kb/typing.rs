@@ -164,6 +164,7 @@ pub use carrier::*;
 pub use checked_provisions::*;
 pub use coherence::*;
 use constructor::*;
+pub(crate) use constructor::set_construction_of;
 use contract_renaming::*;
 pub use dep_projection::*;
 pub use dict::*;

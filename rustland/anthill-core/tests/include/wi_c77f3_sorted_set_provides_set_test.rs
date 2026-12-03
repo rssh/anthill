@@ -37,7 +37,6 @@
 
 use anthill_core::eval::HostValue;
 use anthill_core::kb::term_view::TermView;
-use anthill_core::kb::KnowledgeBase;
 
 use crate::common::{interp_for, load_errors_of, load_kb_with, pattern_answer_counts};
 

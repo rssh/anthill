@@ -38,13 +38,202 @@ const LIST: &str = "anthill.prelude.List";
 const LIST_CONS: &str = "anthill.prelude.List.cons";
 const LIST_NIL: &str = "anthill.prelude.List.nil";
 // A set's and a map's values in a term are the chains of their operations a fact writes
-// (`insert(insert(empty, 2), 1)`, `put(empty, "a", 1)`); a running map is a host handle.
+// (`insert(insert(empty[T = Int64](), 2), 1)`, `put(empty[K = …, V = …](), "a", 1)`); a running
+// map is a host handle. `Set` has no implementation of its own (WI-20260926-QCJ0B): a set is its
+// provider's value, a chain from a `HashSet`'s or a `SortedSet`'s `empty` — its inserts the
+// provider's or `Set.insert`, which its first argument's provider runs — or the running value one
+// builds (WI-20261130-DYA44). `Set.empty()` names no provider, and is recognized to be refused.
 const SET: &str = "anthill.prelude.Set";
 const SET_INSERT: &str = "anthill.prelude.Set.insert";
 const SET_EMPTY: &str = "anthill.prelude.Set.empty";
+const SET_PROVIDERS: [&str; 2] = ["anthill.prelude.HashSet", "anthill.prelude.SortedSet"];
+const HASH_SET_NODE: &str = "anthill.prelude.HashSet.hashSet";
+const SORTED_SET_TIP: &str = "anthill.prelude.SortedSet.tip";
+const SORTED_SET_BIN: &str = "anthill.prelude.SortedSet.bin";
 const MAP: &str = "anthill.prelude.Map";
 const MAP_PUT: &str = "anthill.prelude.Map.put";
 const MAP_EMPTY: &str = "anthill.prelude.Map.empty";
+
+/// WI-20261130-DYA44 — a value at `Set`, as one of the stdlib's providers holds it.
+enum SetValue {
+    /// A provider's stored chain, `P.insert(… P.empty[T = …]() …, e)`: the provider its `empty`
+    /// names, that `empty` as written, and each `insert` — its functor, the set it inserts into,
+    /// its element — the innermost first.
+    Chain {
+        provider: Symbol,
+        empty: Value,
+        inserts: Vec<(Symbol, Value, Value)>,
+    },
+    /// A running provider's value — a `HashSet` over its map, a `SortedSet`'s tree — and its
+    /// elements in the order it holds them: the map's, the tree's ascending one.
+    Running { provider: Symbol, elements: Vec<Value> },
+}
+
+/// Why [`read_set_value`] read no set.
+enum SetReadError {
+    /// A chain whose rest is a variable.
+    Variable,
+    /// A value with no spelling as a set, said why.
+    Problem(ValueProblem),
+    /// A value of another shape, the cell where it was met.
+    Wrong(Value),
+}
+
+/// The provider whose `op` (`insert` / `empty`) `functor` is, among [`SET_PROVIDERS`].
+fn set_provider_op(kb: &KnowledgeBase, functor: Symbol, op: &str) -> Option<Symbol> {
+    let qn = kb.qualified_name_of(functor);
+    let provider = SET_PROVIDERS.iter().find(|p| qn.strip_prefix(**p).and_then(|r| r.strip_prefix('.')) == Some(op))?;
+    kb.try_resolve_symbol(provider)
+}
+
+/// `v`, a value at `Set`, as its provider holds it: a provider's chain, or a running `HashSet` or
+/// `SortedSet`. A pair is read by its caller ([`crate::kb::typing::instance_value_of`]). A chain
+/// from `Set.empty()` names no provider and is refused saying so, and so is a chain whose inserts
+/// name another provider than its `empty`.
+fn read_set_value(kb: &KnowledgeBase, v: &Value) -> Result<SetValue, SetReadError> {
+    let mut inserts: Vec<(Symbol, Value, Value)> = Vec::new();
+    // The provider a provider's own `insert` named, where one did (`Set.insert` names none).
+    let mut named: Option<Symbol> = None;
+    let mut cell = v.clone();
+    loop {
+        let functor = match cell.head(kb) {
+            ViewHead::Var(_) => return Err(SetReadError::Variable),
+            ViewHead::Functor { functor, .. } => functor,
+            _ => return Err(SetReadError::Wrong(cell)),
+        };
+        if kb.qualified_name_of(functor) == SET_EMPTY {
+            return Err(SetReadError::Problem(ValueProblem::Unrepresentable {
+                what: "a set from `Set.empty()`, which names no provider (a stored set starts from its \
+                       provider's `empty`, `HashSet.empty[T = …]()` or `SortedSet.empty[T = …, O = …]()`)"
+                    .to_owned(),
+            }));
+        }
+        let same = |p: Symbol, q: Option<Symbol>| q.is_none_or(|q| kb.canonical_sort_sym(q) == kb.canonical_sort_sym(p));
+        if let Some(p) = set_provider_op(kb, functor, "empty") {
+            if !same(p, named) {
+                return Err(SetReadError::Wrong(cell));
+            }
+            inserts.reverse();
+            return Ok(SetValue::Chain { provider: p, empty: cell, inserts });
+        }
+        let insert_of = set_provider_op(kb, functor, "insert");
+        if insert_of.is_some() || kb.qualified_name_of(functor) == SET_INSERT {
+            if let Some(p) = insert_of {
+                if !same(p, named) {
+                    return Err(SetReadError::Wrong(cell));
+                }
+                named = Some(p);
+            }
+            let (Some(rest), Some(member)) = (operand(kb, &cell, "s", 0), operand(kb, &cell, "x", 1)) else {
+                return Err(SetReadError::Wrong(cell));
+            };
+            inserts.push((functor, rest.clone(), member));
+            cell = rest;
+            continue;
+        }
+        if !inserts.is_empty() {
+            return Err(SetReadError::Wrong(cell));
+        }
+        return running_set_value(kb, &cell).ok_or(SetReadError::Wrong(cell));
+    }
+}
+
+/// A running `HashSet` (its map's keys, in the map's order, the map a host handle or a stored
+/// chain) or `SortedSet` (its tree, ascending).
+fn running_set_value(kb: &KnowledgeBase, v: &Value) -> Option<SetValue> {
+    let ViewHead::Functor { functor, .. } = v.head(kb) else {
+        return None;
+    };
+    match kb.qualified_name_of(functor) {
+        HASH_SET_NODE => {
+            let elements = match operand(kb, v, "m", 0)? {
+                Value::Map(handle) => handle.with_body(|body| body.iter().map(|(k, _)| k.to_value()).collect()),
+                chain => map_chain_keys(kb, &chain)?,
+            };
+            Some(SetValue::Running { provider: kb.try_resolve_symbol(SET_PROVIDERS[0])?, elements })
+        }
+        SORTED_SET_TIP | SORTED_SET_BIN => {
+            fn walk(kb: &KnowledgeBase, t: &Value, out: &mut Vec<Value>) -> Option<()> {
+                let ViewHead::Functor { functor, .. } = t.head(kb) else {
+                    return None;
+                };
+                match kb.qualified_name_of(functor) {
+                    SORTED_SET_TIP => Some(()),
+                    SORTED_SET_BIN => {
+                        walk(kb, &operand(kb, t, "left", 2)?, out)?;
+                        out.push(operand(kb, t, "elem", 1)?);
+                        walk(kb, &operand(kb, t, "right", 3)?, out)
+                    }
+                    _ => None,
+                }
+            }
+            let mut elements = Vec::new();
+            walk(kb, v, &mut elements)?;
+            Some(SetValue::Running { provider: kb.try_resolve_symbol(SET_PROVIDERS[1])?, elements })
+        }
+        _ => None,
+    }
+}
+
+/// The keys of a stored map's `put` chain from its typed `empty`, each once, in the order first
+/// put — a `HashSet`'s elements where its map is a chain.
+fn map_chain_keys(kb: &KnowledgeBase, m: &Value) -> Option<Vec<Value>> {
+    let mut keys: Vec<Value> = Vec::new();
+    let mut cell = m.clone();
+    loop {
+        let ViewHead::Functor { functor, .. } = cell.head(kb) else {
+            return None;
+        };
+        if is_map_empty_at_its_type(kb, &cell, functor) {
+            break;
+        }
+        if kb.qualified_name_of(functor) != MAP_PUT {
+            return None;
+        }
+        keys.push(operand(kb, &cell, "key", 1)?);
+        cell = operand(kb, &cell, "m", 0)?;
+    }
+    keys.reverse();
+    let mut once: Vec<Value> = Vec::with_capacity(keys.len());
+    for k in keys {
+        if !once.iter().any(|o| crate::kb::term_view::views_structurally_equal(kb, o, &k)) {
+            once.push(k);
+        }
+    }
+    Some(once)
+}
+
+/// The bindings a set chain's `empty[…]` writes, by short name: `T`, and a `SortedSet`'s `O`.
+/// Empty for an `empty` with no bracket. `Err` for one that cannot be read — not on a term, or an
+/// entry with no name — said, not skipped.
+fn set_empty_bracket(kb: &KnowledgeBase, empty: &Value) -> Result<Vec<(String, Value)>, String> {
+    let Value::Term { id, .. } = empty else {
+        return Err("its `empty` is held on no term, so its bracket cannot be read".to_owned());
+    };
+    let Some(entries) = crate::kb::node_occurrence::stored_call_bracket(kb, *id) else {
+        return Ok(Vec::new());
+    };
+    entries
+        .into_iter()
+        .map(|(name, value)| match name {
+            Some(n) => Ok((short_name_of_sym(kb, n), value)),
+            None => Err("its `empty`'s bracket holds an entry with no name".to_owned()),
+        })
+        .collect()
+}
+
+fn short_name_of_sym(kb: &KnowledgeBase, s: Symbol) -> String {
+    let name = kb.local_name_of(s);
+    name.rsplit('.').next().unwrap_or(name).to_owned()
+}
+
+/// The sort a type's head names.
+fn type_head_sort(kb: &KnowledgeBase, ty: &Value) -> Option<Symbol> {
+    match ty.head(kb) {
+        ViewHead::Functor { functor, .. } => Some(functor),
+        _ => None,
+    }
+}
 
 /// WI-20261129-ZY2BQ — is `cell` the `empty` a stored map's chain starts from: `Map.empty`
 /// carrying its bracket and nothing else (`empty[K = String, V = Int64]()`)? A bare `empty`
@@ -1564,16 +1753,50 @@ impl<'k> Decoder<'k> {
         }
     }
 
-    /// A set from the array of its elements: `insert(insert(empty, 2), 1)` from `[2, 1]`, each
-    /// element inserted in the array's order, as a fact writing that chain builds it. An element
-    /// written twice — the same term, however spelled — is refused at its second place, but with
-    /// [`CollectionOrder::AsBuilt`], whose writer writes a chain that inserts one twice.
+    /// A set from the array of its elements, built by the provider of `Set` its element type
+    /// selects, as a set literal is (WI-20261130-DYA44): `HashSet.insert(HashSet.insert(
+    /// HashSet.empty[T = Int64](), 2), 1)` from `[2, 1]`, each element inserted in the array's
+    /// order, the `empty` made at the set's type as a stored chain's is (`SortedSet`'s at the
+    /// element's own `Ord`, `O = …`). An element written twice — the same term, however spelled
+    /// — is refused at its second place, but with [`CollectionOrder::AsBuilt`], whose writer
+    /// writes a chain that inserts one twice. With [`SpecValues::Instances`] the chain is paired
+    /// with its provider's dictionary at `Set`, as a value at any sort with abstract values is.
     fn set(&mut self, items: &[serde_json::Value], ty: &DeclaredType, elem: &DeclaredType) -> Result<TermId, ValueError> {
-        let empty = self.kb.resolve_symbol(SET_EMPTY);
-        let insert = self.kb.resolve_symbol(SET_INSERT);
+        let elem_ty = elem.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
+        let construction = crate::kb::typing::set_construction_of(self.kb, &elem_ty).map_err(|_| {
+            let elem_text = type_display_name_value(self.kb, &elem_ty);
+            self.err(
+                ty,
+                ValueProblem::Unrepresentable {
+                    what: format!(
+                        "a set of `{elem_text}`, which no provider of `Set` the reader builds by holds — \
+                         `HashSet` where the element type provides `Hash`, else `SortedSet` where it \
+                         provides one `Ord` —"
+                    ),
+                },
+            )
+        })?;
+        let provider_qn = self.kb.qualified_name_of(construction.provider).to_owned();
+        let empty = self.kb.resolve_symbol(&format!("{provider_qn}.empty"));
+        let insert = self.kb.resolve_symbol(&format!("{provider_qn}.insert"));
+        let entries: Vec<(Option<Symbol>, Value)> = construction
+            .bindings
+            .iter()
+            .map(|(k, t)| (Some(*k), Value::term(*t)))
+            .collect();
+        let Some(slot) = crate::kb::node_occurrence::stored_bracket_slot(self.kb, &entries) else {
+            return Err(self.err(
+                ty,
+                ValueProblem::Unrepresentable { what: "a set whose element type has no term".to_owned() },
+            ));
+        };
         // Each element read so far, and the index it was read at.
         let mut members: HashMap<TermId, usize> = HashMap::with_capacity(items.len());
-        let mut set = self.kb.alloc(Term::Ref(empty));
+        let mut set = self.kb.alloc(Term::Fn {
+            functor: empty,
+            pos_args: SmallVec::new(),
+            named_args: SmallVec::from_elem(slot, 1),
+        });
         for (i, item) in items.iter().enumerate() {
             let member = self.at(PathStep::Index(i), |me| me.value(item, elem))?;
             if let Some(&first) = members.get(&member) {
@@ -1588,7 +1811,20 @@ impl<'k> Decoder<'k> {
                 named_args: SmallVec::new(),
             });
         }
-        Ok(set)
+        if self.opts.spec_values == SpecValues::Plain {
+            return Ok(set);
+        }
+        let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
+        let read = Value::term(construction.provider_type(self.kb));
+        let pair = instance_at(self.kb, Value::term(set), &read, &place).map_err(|p| self.err(ty, p))?;
+        self.kb.alloc_from_value(&pair).map_err(|e| {
+            self.err(
+                ty,
+                ValueProblem::NoInstance {
+                    reason: format!("the pair has no term: {e:?}"),
+                },
+            )
+        })
     }
 
     /// A map from the array of its `[key, value]` entries: `put(put(empty, k1, v1), k2, v2)`,
@@ -2104,40 +2340,32 @@ impl<'k> Encoder<'k> {
 
     /// A set as the array of its elements, in [`json_order`] and each once, so one set is one
     /// text whatever order its `insert`s were made in or how often one was; with
-    /// [`CollectionOrder::AsBuilt`], in the order they were inserted, each time. Read off its
-    /// `insert` / `empty` chain; an element's error is at its place in the order the set was
-    /// built, the innermost `insert` first. A chain of another operation (`union(s1, s2)`, not
-    /// reduced) has no spelling.
+    /// [`CollectionOrder::AsBuilt`], in the order they were inserted, each time. Read off any of
+    /// the stdlib's providers' values (WI-20261130-DYA44, [`read_set_value`]) — a `HashSet` or
+    /// `SortedSet` chain, a running `HashSet` or `SortedSet`, either paired with its dictionary;
+    /// an element's error is at its place in the order the set was built, the innermost `insert`
+    /// first. A chain of another operation (`union(s1, s2)`, not reduced) has no spelling, nor
+    /// has the retired `Set.insert` / `Set.empty` chain.
     fn set(&mut self, v: &Value, ty: &DeclaredType, elem: &DeclaredType) -> Result<serde_json::Value, ValueError> {
         let kb = self.kb;
-        let mut members: Vec<Value> = Vec::new();
-        let mut cell = v.clone();
-        loop {
-            match cell.head(kb) {
-                ViewHead::Functor {
-                    functor,
-                    pos_arity: 0,
-                    named_arity: 0,
-                } if kb.qualified_name_of(functor) == SET_EMPTY => break,
-                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == SET_INSERT => {
-                    let (Some(rest), Some(member)) = (operand(kb, &cell, "s", 0), operand(kb, &cell, "x", 1)) else {
-                        return Err(self.wrong(ty, &cell));
-                    };
-                    members.push(member);
-                    cell = rest;
-                }
-                ViewHead::Var(_) => {
-                    return Err(self.err(
-                        ty,
-                        ValueProblem::Unrepresentable {
-                            what: "a set with a variable tail".to_owned(),
-                        },
-                    ))
-                }
-                _ => return Err(self.wrong(ty, &cell)),
+        let v = crate::kb::typing::instance_value_of(kb, v).unwrap_or_else(|| v.clone());
+        let members: Vec<Value> = match read_set_value(kb, &v) {
+            Ok(SetValue::Chain { provider, empty, inserts }) => {
+                self.set_chain_at_place(provider, &empty, ty, elem)?;
+                inserts.into_iter().map(|(_, _, member)| member).collect()
             }
-        }
-        members.reverse();
+            Ok(SetValue::Running { elements, .. }) => elements,
+            Err(SetReadError::Variable) => {
+                return Err(self.err(
+                    ty,
+                    ValueProblem::Unrepresentable {
+                        what: "a set with a variable tail".to_owned(),
+                    },
+                ))
+            }
+            Err(SetReadError::Problem(problem)) => return Err(self.err(ty, problem)),
+            Err(SetReadError::Wrong(cell)) => return Err(self.wrong(ty, &cell)),
+        };
         let mut items = Vec::with_capacity(members.len());
         for (i, member) in members.iter().enumerate() {
             items.push(self.at(PathStep::Index(i), |me| me.value(member, elem))?);
@@ -2147,6 +2375,79 @@ impl<'k> Encoder<'k> {
             items.dedup();
         }
         Ok(serde_json::Value::Array(items))
+    }
+
+    /// WI-20261130-DYA44 — a set's chain held to the place it is written at, before its elements:
+    /// its `empty`'s `T` is the place's element type; a `SortedSet`'s `O` provides an `Ord` — one
+    /// ordered by a coarse `WeakOrd` is no `Set` (WI-20261130-C77F3), as `as_instance` refuses it;
+    /// and in a data file ([`CollectionOrder::AsBuilt`]) the chain is the one the reader builds
+    /// for the element type, which is how the fact reads back as itself — a `SortedSet` where the
+    /// reader builds a `HashSet`, or at another `O`, would reload as another fact, and is refused.
+    fn set_chain_at_place(
+        &self,
+        provider: Symbol,
+        empty: &Value,
+        ty: &DeclaredType,
+        elem: &DeclaredType,
+    ) -> Result<(), ValueError> {
+        let kb = self.kb;
+        let unrepresentable = |what: String| self.err(ty, ValueProblem::Unrepresentable { what });
+        let bracket = set_empty_bracket(kb, empty).map_err(|why| unrepresentable(format!("a set whose `empty` is unreadable: {why},")))?;
+        let elem_ty = elem.closed_type(kb).map_err(|p| self.err(ty, p))?;
+        let written = |name: &str| bracket.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        if let Some(t) = written("T") {
+            if !crate::kb::term_view::views_structurally_equal(kb, &t, &elem_ty) {
+                return Err(self.wrong(ty, empty));
+            }
+        }
+        let sorted = kb.qualified_name_of(provider) == SET_PROVIDERS[1];
+        let ord = kb.try_resolve_symbol("anthill.prelude.Ord");
+        let o = written("O").and_then(|o| type_head_sort(kb, &o));
+        if sorted {
+            if let (Some(o), Some(ord)) = (o, ord) {
+                if !kb.sort_provides(o, ord) {
+                    return Err(self.err(
+                        ty,
+                        ValueProblem::NoInstance {
+                            reason: format!(
+                                "a `SortedSet` ordered by `{}`, which provides no `Ord`, is no `Set`",
+                                kb.qualified_name_of(o)
+                            ),
+                        },
+                    ));
+                }
+            }
+        }
+        if self.opts.collection_order != CollectionOrder::AsBuilt {
+            return Ok(());
+        }
+        // What the reader builds for the element type (`set_construction_of`), asked of the
+        // provisions as they stand: `HashSet` where it has a `Hash`, else `SortedSet` at its own
+        // `Ord`.
+        let elem_sort = type_head_sort(kb, &elem_ty);
+        let has = |spec: &str| {
+            elem_sort
+                .zip(kb.try_resolve_symbol(spec))
+                .is_some_and(|(e, s)| kb.sort_provides(e, s))
+        };
+        let read_back = if !sorted {
+            has("anthill.prelude.Hash")
+        } else {
+            !has("anthill.prelude.Hash")
+                && has("anthill.prelude.Ord")
+                && o.zip(elem_sort).is_some_and(|(o, e)| kb.canonical_sort_sym(o) == kb.canonical_sort_sym(e))
+        };
+        if read_back {
+            return Ok(());
+        }
+        Err(unrepresentable(format!(
+            "in a data file, a set held by `{}`{}, which the reader reads back as another chain — it \
+             builds a set of `{}` by `HashSet` where the element type has a `Hash`, else by `SortedSet` \
+             at its own `Ord` — so the fact would reload as another fact,",
+            kb.qualified_name_of(provider),
+            o.map(|o| format!(" ordered by `{}`", kb.qualified_name_of(o))).unwrap_or_default(),
+            type_display_name_value(kb, &elem_ty),
+        )))
     }
 
     /// A map as the array of its `[key, value]` entries, in [`json_order`] of their keys, so one
@@ -2581,49 +2882,160 @@ impl Instancer<'_> {
         Ok(Some(list))
     }
 
-    /// A set's `insert` / `empty` chain, each element at the element's type, in the order the
-    /// set was built, the innermost `insert` first, as the encoder reads it. Rebuilt as the
-    /// decoder builds one, from the first element paired outwards.
+    /// WI-20261130-DYA44 — a value at `Set`, held at its place: its provider's value
+    /// ([`read_set_value`]) paired with the provider's dictionary there, as a value at any sort
+    /// with abstract values is ([`Self::data`]), and a pair given in the value held to the
+    /// dictionary its place builds. Each element is walked at the element's type, in the order the
+    /// set was built, the innermost `insert` first, as the encoder reads it; a chain is rebuilt
+    /// where an element changes, as the decoder builds one, and a running value is not, so an
+    /// element that would change in one is refused. The provider's type is read off the value:
+    /// `T` from the place, and a `SortedSet`'s `O` from its chain's `empty[…]`, the one place it
+    /// is written — a running `SortedSet`'s tree carries none, so one not paired already has no
+    /// dictionary to be paired with, and is refused.
     fn set(&mut self, v: &Value, ty: &DeclaredType, elem: &DeclaredType) -> Result<Option<Value>, ValueError> {
+        let no_instance = |me: &Self, reason: String| me.err(ty, ValueProblem::NoInstance { reason });
         let kb = &*self.kb;
-        // Each `insert`: its functor, the set it inserts into, its element; the outermost first.
-        let mut inserts: Vec<(Symbol, Value, Value)> = Vec::new();
-        let mut cell = v.clone();
-        loop {
-            match cell.head(kb) {
-                ViewHead::Functor {
-                    functor,
-                    pos_arity: 0,
-                    named_arity: 0,
-                } if kb.qualified_name_of(functor) == SET_EMPTY => break,
-                ViewHead::Functor { functor, .. } if kb.qualified_name_of(functor) == SET_INSERT => {
-                    let (Some(rest), Some(member)) = (operand(kb, &cell, "s", 0), operand(kb, &cell, "x", 1)) else {
-                        return Err(self.wrong(ty, &cell));
-                    };
-                    inserts.push((functor, rest.clone(), member));
-                    cell = rest;
+        let given = crate::kb::typing::instance_dictionary_of(kb, v);
+        let provided = match &given {
+            Some(dict) => {
+                let provided = crate::kb::typing::instance_value_of(kb, v).expect("a pair holds its value");
+                if holds_variable(kb, dict) || matches!(provided.head(kb), ViewHead::Var(_)) {
+                    return Err(self.err(ty, ValueProblem::Variable));
                 }
-                ViewHead::Var(_) => return Err(self.err(ty, ValueProblem::Variable)),
-                _ => return Err(self.wrong(ty, &cell)),
+                if crate::kb::typing::instance_dictionary_of(kb, &provided).is_some() {
+                    let reason = "the pair's value is a pair itself, where a pair holds its provider's value".to_owned();
+                    return Err(no_instance(self, reason));
+                }
+                provided
+            }
+            None => v.clone(),
+        };
+        let read = match read_set_value(kb, &provided) {
+            Ok(read) => read,
+            Err(SetReadError::Variable) => return Err(self.err(ty, ValueProblem::Variable)),
+            Err(SetReadError::Problem(problem)) => return Err(self.err(ty, problem)),
+            Err(SetReadError::Wrong(cell)) => return Err(self.wrong(ty, &cell)),
+        };
+        let elem_ty = elem.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
+        let elem_term = crate::kb::node_occurrence::value_to_term(self.kb, &elem_ty).map_err(|_| {
+            self.err(ty, ValueProblem::Unrepresentable { what: "a set whose element type has no term".to_owned() })
+        })?;
+        let t_key = self.kb.intern("T");
+        let (provider, walked, slot_bindings) = match read {
+            SetValue::Chain { provider, empty, inserts } => {
+                let mut held: Vec<Option<Value>> = Vec::with_capacity(inserts.len());
+                for (i, (_, _, member)) in inserts.iter().enumerate() {
+                    held.push(self.at(PathStep::Index(i), |me| me.value(member, elem))?);
+                }
+                // The bracket's bindings: `T` held to the place's, which the read type takes; the
+                // rest kept — `O` of a `SortedSet`. One that cannot be read is said, not skipped.
+                let bracket = set_empty_bracket(self.kb, &empty).map_err(|why| {
+                    self.err(ty, ValueProblem::Unrepresentable { what: format!("a set whose `empty` is unreadable: {why},") })
+                })?;
+                let mut slots: Vec<(Symbol, TermId)> = Vec::new();
+                for (name, value) in bracket {
+                    if name == "T" {
+                        if !crate::kb::term_view::views_structurally_equal(self.kb, &value, &elem_ty) {
+                            return Err(self.wrong(ty, &empty));
+                        }
+                        continue;
+                    }
+                    let term = crate::kb::node_occurrence::value_to_term(self.kb, &value).map_err(|_| {
+                        self.err(
+                            ty,
+                            ValueProblem::Unrepresentable {
+                                what: format!("a set whose `empty` writes `{name}` at a type with no term"),
+                            },
+                        )
+                    })?;
+                    slots.push((self.kb.intern(&name), term));
+                }
+                let walked = held.iter().position(Option::is_some).map(|first| {
+                    let mut set = inserts[first].1.clone();
+                    for ((insert, _, member), held) in inserts.into_iter().zip(held).skip(first) {
+                        set = Value::Entity {
+                            functor: insert,
+                            pos: Rc::from(vec![set, held.unwrap_or(member)]),
+                            named: Rc::from(Vec::new()),
+                        };
+                    }
+                    set
+                });
+                (provider, walked, slots)
+            }
+            SetValue::Running { provider, elements } => {
+                for (i, member) in elements.iter().enumerate() {
+                    if self.at(PathStep::Index(i), |me| me.value(member, elem))?.is_some() {
+                        return Err(self.at(PathStep::Index(i), |me| {
+                            me.err(
+                                ty,
+                                ValueProblem::Unrepresentable {
+                                    what: "an element of a running set that would be paired, which the set \
+                                           cannot be rebuilt to hold"
+                                        .to_owned(),
+                                },
+                            )
+                        }));
+                    }
+                }
+                (provider, None, Vec::new())
+            }
+        };
+        let sorted = self.kb.qualified_name_of(provider) == SET_PROVIDERS[1];
+        let place = ty.closed_type(self.kb).map_err(|p| self.err(ty, p))?;
+        let read_type = if sorted && !slot_bindings.iter().any(|(k, _)| self.kb.local_name_of(*k) == "O") {
+            None
+        } else {
+            let mut bindings = vec![(t_key, elem_term)];
+            bindings.extend(slot_bindings);
+            let base = self.kb.make_sort_ref(provider);
+            Some(Value::term(self.kb.make_parameterized_type(base, &bindings)))
+        };
+        let Some(dict) = given else {
+            let Some(read_type) = read_type else {
+                return Err(no_instance(
+                    self,
+                    "a `SortedSet` whose ordering is written nowhere: its tree carries no `O`, and a \
+                     stored one names it in its `empty[T = …, O = …]()`"
+                        .to_owned(),
+                ));
+            };
+            return instance_at(self.kb, walked.unwrap_or(provided), &read_type, &place)
+                .map(Some)
+                .map_err(|p| self.err(ty, p));
+        };
+        let held_to = match read_type {
+            Some(read_type) => crate::kb::typing::instance_dictionary_at_read_type(self.kb, &read_type, &place),
+            None => Err("its tree carries no `O`".to_owned()),
+        };
+        match held_to {
+            Ok(built) => {
+                if let Some(reason) = dictionary_disagreement(self.kb, &dict, &built) {
+                    return Err(no_instance(self, reason));
+                }
+            }
+            // No dictionary is built from outside: the pair's own says what its maker chose,
+            // and what is held to the place is the provider.
+            Err(why) => {
+                let holds = dictionary_provider(self.kb, &dict);
+                if holds.is_none_or(|h| self.kb.canonical_sort_sym(h) != self.kb.canonical_sort_sym(provider)) {
+                    let reason = format!(
+                        "the pair's dictionary is not `{}`'s, where its value is (and this place builds it no \
+                         dictionary from outside: {why})",
+                        self.kb.qualified_name_of(provider)
+                    );
+                    return Err(no_instance(self, reason));
+                }
             }
         }
-        inserts.reverse();
-        let mut held: Vec<Option<Value>> = Vec::with_capacity(inserts.len());
-        for (i, (_, _, member)) in inserts.iter().enumerate() {
-            held.push(self.at(PathStep::Index(i), |me| me.value(member, elem))?);
-        }
-        let Some(first) = held.iter().position(Option::is_some) else {
-            return Ok(None);
+        let ViewHead::Functor { functor: instance, .. } = v.head(self.kb) else {
+            unreachable!("a pair is headed by `Instance`")
         };
-        let mut set = inserts[first].1.clone();
-        for ((insert, _, member), held) in inserts.into_iter().zip(held).skip(first) {
-            set = Value::Entity {
-                functor: insert,
-                pos: Rc::from(vec![set, held.unwrap_or(member)]),
-                named: Rc::from(Vec::new()),
-            };
-        }
-        Ok(Some(set))
+        Ok(walked.map(|provided| Value::Entity {
+            functor: instance,
+            pos: Rc::from(vec![dict, provided]),
+            named: Rc::from(Vec::new()),
+        }))
     }
 
     /// A map's `put` / `empty` chain, each entry's key and value at the key's and the value's
