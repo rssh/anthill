@@ -9,6 +9,10 @@ for a collection value today, what that buys and costs, and the decisions to mak
 no language rule by itself; where a decision reaches kernel-language or a proposal, that text is
 agreed with the user first.
 
+**Decided with the user 2026-12-03:** §5.1 — yes. A collection in a term is data that is its
+value; the stored call chains of WI-20261129-ZY2BQ (`Map`) and WI-20261130-DYA44 (`Set`'s codec)
+are retired. §5.2–5.6 are open.
+
 ## 1. Two places a value lives
 
 A value lives either in **evaluation** — an operation body, a host call, the evaluator a rule
@@ -156,7 +160,8 @@ asserted at run time, `encode_value`.
 
 ## 5. Decisions for the user
 
-1. **Data, not a stored construction (§3)?** If yes, the chains of ZY2BQ and DYA44 are retired.
+1. **Data, not a stored construction (§3)?** DECIDED 2026-12-03: yes; the chains of ZY2BQ and
+   DYA44 are retired.
 2. **A value at `Set`: the provider's data (§3.3 (a)) or its elements (§3.3 (b))?** (b) is
    one term per set and loses only which provider held it; (a) keeps the provider and needs the
    `SortedSet`'s `O` held beside its tree.
