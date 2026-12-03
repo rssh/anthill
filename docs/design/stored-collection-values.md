@@ -28,7 +28,11 @@ text is agreed with the user first.
   with that constructor; a tree is kept as built, and rebuilt from its ascending elements only
   where one term per value is wanted.
 
-Open: §5's E.
+- **§5's E**: a mutable map held in several places of one stored value is one map, by an id local
+  to that value; every read creates fresh maps; a durable identity is the program's own data
+  (library/005).
+
+Nothing is open; the work is §6's.
 
 ## 0. The requirement
 
@@ -244,10 +248,10 @@ then also owes the contents — a snapshot — is the provider's to decide when 
 - **D. A tree provider's canonical spelling (§3.1)** — DECIDED 2026-12-03: the tree as built;
   rebuilt from its ascending elements only where one term per value is wanted (a data file's
   dedup, a fact's identity).
-- **E. A mutable map held twice in one stored value (§3.3)** — OPEN. Recommended: identity local
+- **E. A mutable map held twice in one stored value (§3.3)** — DECIDED 2026-12-03: identity local
   to the stored value — the first place holds the contents, later places refer to it by an id the
   document mints, and a read creates one fresh map per id; nothing is looked up outside the
-  document, and each read creates fresh maps. Not recommended: a durable identity looked up at
+  document, and each read creates fresh maps. Rejected: a durable identity looked up at
   read ("reuse the map if one with this identity exists"): an arena handle is session-local and
   its slots are reused, so it needs a durable id minted at `new()` and a registry; a file whose
   contents differ from the live map's either loses to it in silence or writes into it, an effect
@@ -262,7 +266,7 @@ Storage builds on library/001, not on today's `Map`:
    `SortedMap`, the rename of today's `Map`, `MutableMap` (phase 4).
 2. B: `PersistentMap`'s entries spelling, accepted by its host operations; `HashSet` over it.
 3. A: the codec at an interface, and the retirement of the chains (ZY2BQ, DYA44, SCPW9); a
-   `MutableMap` recreated on read (§3.3, E).
+   `MutableMap` recreated on read (§3.3; E: one map per document-local id).
 4. The facts' side: C, and what a set literal in a fact holds.
 
 ## 7. Tickets this reaches
