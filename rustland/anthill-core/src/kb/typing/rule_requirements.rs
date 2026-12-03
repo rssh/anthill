@@ -2097,7 +2097,7 @@ fn inferred_demand(
     // is a computation (proposal 068 §1) and a woven call is dispatched through its
     // dictionary (`reduce_op_value`).
     let reader = kb.functional_relation_arity(functor).is_some()
-        || kb.body_less_relation_arity(functor).is_some()
+        || kb.body_less_weavable_arity(functor).is_some()
         || is_semantic_equality(kb, functor);
     if !reader {
         return None;
@@ -3789,7 +3789,7 @@ pub(super) fn collect_covered_calls(
         }
         // A reader must exist for the woven goal: a rule-less BODIED op
         // (`functional_relation_arity`), or a BODY-LESS spec op
-        // (`body_less_relation_arity`, WI-1057's woven-head arm in `step_init`). A
+        // (`body_less_weavable_arity`, WI-1057's woven-head arm in `step_init`). A
         // builtin-tagged op answers neither — `body_less_relation_arity` bails on
         // `self.builtins.get(&f).is_some()` — which is what keeps WI-1040's measured
         // regression out: `require[PartialEq[T]], eq(?x, ?y)` went from ONE solution to
@@ -3807,7 +3807,7 @@ pub(super) fn collect_covered_calls(
         // population did not, and weaving a host op is unmeasured.
         let bodied =
             kb.op_body_node(*functor).is_some() && kb.functional_relation_arity(*functor).is_some();
-        if !bodied && kb.body_less_relation_arity(*functor).is_none() {
+        if !bodied && kb.body_less_weavable_arity(*functor).is_none() {
             continue;
         }
         // …and a CARRIER-BEARING call only AT THE DICTIONARY'S CARRIER — one of its

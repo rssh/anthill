@@ -73,6 +73,8 @@ object EmbeddedStdlib:
     "anthill.prelude.indexed_seq",
     "anthill.prelude.list",
     "anthill.prelude.set",
+    // Library proposal 001-map, phases 1–2 (WI-20261015-H6323): `Map` provides it.
+    "anthill.prelude.map_readable",
     "anthill.prelude.map",
     "anthill.prelude.stream",
     // combinators defines MappedStream/FilteredStream — imported by iterable.

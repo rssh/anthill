@@ -137,6 +137,12 @@ pub static SOURCES: &[(&str, &str)] = &[
         "anthill/prelude/hashset",
         include_str!("../../../stdlib/anthill/prelude/hashset.anthill"),
     ),
+    // Library proposal 001-map, phases 1–2 (WI-20261015-H6323): the read-only map interface
+    // `Map` provides.
+    (
+        "anthill/prelude/map_readable",
+        include_str!("../../../stdlib/anthill/prelude/map_readable.anthill"),
+    ),
     (
         "anthill/prelude/map",
         include_str!("../../../stdlib/anthill/prelude/map.anthill"),
