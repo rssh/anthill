@@ -3,13 +3,13 @@
 - id: WI-20261127-V69PS-proposal-077-a-spec-s-rule
 - created: 2026-11-27T22:40:56Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-11-27T22:40:56Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-02T20:37:08Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is, WI-20261127-DAPCN-proposal-060-1-9-a-rule-s
+- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is
 
 - tags: proposal-077, typing
 
@@ -35,4 +35,16 @@ DONE WHEN. S1 reported first and the plan revised with the user on it. Then, eac
 ### 2026-11-27T22:48:58Z — feedback — claude
 
 Question 3 of proposal 077 is DECIDED (user, 2026-11-28), no longer 'taken as agreed, not confirmed' as the description says: coherence by carrier is SortDomain's alone, stated in the spec text; a declaration any spec may write waits for a second spec that needs it.
+
+### 2026-12-02T20:54:27Z — feedback — user
+
+S1 MEASURED (2026-12-02, on cc818a4bd; nothing built): docs/measurements/077-section8/s1-2026-12-02.txt, its probes as patches beside it. (a) SortDomain and Fillable rows for every sort cost ~5% of a load on the release CLI, min of 9 - the stdlib's load 370.8 -> 390.1 ms, github-todo's 60.6 -> 64.5, anthill-todo's 614.1 -> 641.3 - in type_check_sorts and check_provider_requires; the demand gate's own 3.6-6.7 ms goes with it; the 115 ms debug figure does not stand. (b) not measured: 060.1 section 9 supersedes 5.2. (c) a rule member filed by short name collides in 9 sorts, all in examples/guardians (an operation check), none in the stdlib or anthill-todo; the member table keyed by spec member is needed. (d) a tuple's instances (SortDomain, Fillable, TypeValue, PartialEq, Eq, Hash) are synthesized at the goal by tuple_instance, found by head, no row filed - open question 4's per-shape provision is that; an arrow has no instance (a column typed by an arrow flounders). (e) the deep check in front of a typed head's body moves no anthill-core row (12139/0/9): today's guard already reads a well-formed value's whole type, and a value whose parts disagree cannot be built by a program, so the check guards the host's entry alone. FOR THE USER: section 5.3 - rows for every sort eagerly, or filed lazily per carrier.
+
+### 2026-12-02T21:03:59Z — feedback — user
+
+DECIDED (user, 2026-12-02): 077 section 5.3 - the SortDomain and Fillable rows are derived EAGERLY for every sort (S1: ~5% of a load on the release CLI; the demand gate's own cost goes with it); no lazy filing. Written into 077 section 5.3. S2 started: its plan is being drawn from the code.
+
+### 2026-12-03T04:13:12Z — feedback — user
+
+DECIDED (user, 2026-12-03): a rule head written in a provision's where block always names the block's own rule - not looked up outside the block, so a carrier's own rule fill and an imported Fillable.fill take none of its clauses; the one difference from a sort is that a block's clause never adds to a relation outside it; bodies resolve as in a sort. Written into 077 section 2. S2's plan, its ten defaults and this decision: docs/design/077-s2-rule-members.md. Next: S2a (parsing).
 

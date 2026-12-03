@@ -1385,6 +1385,11 @@ pub struct ProvidesClause {
     /// fallback; the carrier is not written here because 058 §3.6 derives it from the
     /// provision itself, which is precisely this clause.
     pub is_default: bool,
+    /// Proposal 077 §1–§2 (WI-20261127-V69PS S2) — the RULES its `where` block holds: a
+    /// provision is an anonymous sort, and a rule written in its block is a rule of that sort,
+    /// not of the carrier — kept here, never flattened into the carrier's items as the block's
+    /// operations are (066). Empty for a clause with no block, or a block of operations only.
+    pub rules: Vec<Rule>,
     pub span: Span,
 }
 

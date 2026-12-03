@@ -1,0 +1,46 @@
+diff --git a/rustland/anthill-core/src/kb/resolve.rs b/rustland/anthill-core/src/kb/resolve.rs
+index 0dd30971c..9a8c480df 100644
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -9431,6 +9431,24 @@ impl KnowledgeBase {
+         if self.value_is_unbound_var(&value) {
+             return BuiltinResult::delay();
+         }
++        // 077 S1 PROBE (e): the deep check in front of a typed head's body, at a ground value
++        // and a ground bound, where the shallow test lets the value through.
++        if guard && std::env::var("ANTHILL_077_DEEP_CHECK").is_ok() && self.value_is_ground(&value, subst) {
++            let ground_bound = match *bound.carried() {
++                Value::Term { id, .. } => !self.mentions_var(&TermIdView(id), &|_| true),
++                _ => false,
++            };
++            if ground_bound {
++                let resolved = self.reify_value(&value, subst);
++                if let Ok(tid) = crate::kb::node_occurrence::value_to_term(self, &resolved) {
++                    let ty = bound.carried().clone();
++                    if !super::typing::probe_077_deep_check(self, tid, &ty) {
++                        eprintln!("[077-deep-check] refused");
++                        return BuiltinResult::Failure;
++                    }
++                }
++            }
++        }
+         // A value at a sort with abstract values is an instance (073 §2), the pair of its
+         // dictionary and its provider's value, whose type is the type that value has.
+         let value = match super::typing::instance_value_of(self, &value) {
+diff --git a/rustland/anthill-core/src/kb/typing/sorts.rs b/rustland/anthill-core/src/kb/typing/sorts.rs
+index 0e1104fb7..5938c6d4d 100644
+--- a/rustland/anthill-core/src/kb/typing/sorts.rs
++++ b/rustland/anthill-core/src/kb/typing/sorts.rs
+@@ -1643,6 +1643,12 @@ fn extract_sym_list(kb: &KnowledgeBase, list_tid: TermId) -> Vec<Symbol> {
+         .collect()
+ }
+ 
++/// 077 S1 PROBE (e): the deep check — the load's field-by-field value check, at run time.
++pub(crate) fn probe_077_deep_check(kb: &mut KnowledgeBase, value: TermId, ty: &Value) -> bool {
++    let dummy = kb.intern("__probe_077");
++    check_value_against_type(kb, value, ty, dummy, dummy, None).is_none()
++}
++
+ /// Check a value against a declared type. Returns Some(TypeError) on mismatch.
+ ///
+ /// Takes `&mut KnowledgeBase` because the parameterized-spec path runs

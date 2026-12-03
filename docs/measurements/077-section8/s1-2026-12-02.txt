@@ -1,0 +1,131 @@
+Proposal 077 S1 — MEASURED, nothing built (WI-20261127-V69PS, 2026-12-02, on cc818a4bd)
+
+077 §8's S1: (a) the cost of `SortDomain` rows for every sort, on the optimized build; (b) which of
+`dictionary.rs`' and WI-860's checks refuse a dictionary with an open condition — NOT MEASURED, not
+needed: 060.1 §9 is approved and built through S2, so no dictionary holds an open condition (077
+§5.2, superseded); (c) a census of short-name collisions in `SortOpsTable` between an operation and
+a would-be rule member; (d) how `TypeValue` reaches a tuple and a function type today (open
+question 4); (e) the rows the deep `check` in front of a body moves (open question 8).
+
+Files beside this record: s1a-probe.patch (the switch ANTHILL_077_ALL_ROWS opening
+`sort_domain_derive`'s demand gate), s1a-measure.py (the runner), s1e-probe.patch (the switch
+ANTHILL_077_DEEP_CHECK: the load's field-by-field value check, `check_value_against_type`, run in
+the typed head's guard), probes/ (the programs below). Each patch applies on cc818a4bd.
+
+
+1. (a) THE COST OF SortDomain ROWS FOR EVERY SORT
+
+Method: the release CLI (`cargo build --release -p anthill-cli`, s1a-probe.patch applied),
+`ANTHILL_LOAD_TIMING=1`, each load's phases summed, min of 9 runs per configuration (s1a-measure.py).
+"Rows for every sort" is `sort_domain_derive::run` with its demand gate open: a `SortDomain` and a
+`Fillable` row for every sort with a domain (two rows a sort), as 077 §5.3 would have them.
+
+  program                     load             gate closed   every sort's rows   difference
+  an empty namespace          the stdlib's     370.8 ms      390.1 ms            +19.3 ms (+5.2%)
+                              the program's     18.8 ms       20.1 ms             +1.3 ms
+  examples/github-todo        the stdlib's     369.5 ms      391.2 ms            +21.7 ms (+5.9%)
+                              the program's     60.6 ms       64.5 ms             +3.9 ms (+6.4%)
+  anthill-todo's own program  the stdlib's     370.6 ms      390.1 ms            +19.5 ms (+5.3%)
+                              the program's    614.1 ms      641.3 ms            +27.2 ms (+4.4%)
+
+Where it goes: `type_check_sorts` (+10 ms in the stdlib's load, +27 ms in anthill-todo's) and
+`check_provider_requires` (+10 ms in the stdlib's, +4 ms in anthill-todo's) — the typer re-checking
+the bigger provision relation, as the debug-build figure said. The stdlib's load files 170 rows more
+(6156 → 6326 facts). The demand gate itself costs 3.6 ms in the stdlib's load and 6.7 ms in
+anthill-todo's (`sort_domain_derive::run` 3.6 / 6.7 ms with the gate, 0.7 / 0.3 ms without): it goes
+with the gate.
+
+SO: the 115 ms of 077 §5.3 (a debug build, 2026-09-25) does not stand. On the release CLI the rows
+cost about 5% of a load, and the stdlib's share is paid once, by its sealed load. §5.3's alternative,
+rows filed lazily per carrier on the first lookup, is a choice of cost against simplicity, not a
+necessity.
+
+
+2. (c) A CENSUS OF SHORT-NAME COLLISIONS
+
+A spec's rule members today: `Fillable.fill` (reflect.anthill) and `Constructive`'s eight declared
+axioms (logic/constructive.anthill; no provider anywhere). Would-be: `SortDomain.check` (077 §9). Every
+sort is the carrier of its own derived `SortDomain` provision, so an operation named `fill` or `check`
+in any sort would share its short name with that provision's rule member in a table keyed by
+(impl sort, short name) — `SortOpsTable.by_impl`'s key.
+
+  corpus                      operations named fill / check / domain in a sort
+  stdlib/                     0
+  rustland/anthill-todo/      0
+  examples/                   9, all `check`, all in examples/guardians: the spec `guardians.Checker`
+                              (lib/harness.anthill:210), `LoadChecker` (harness.anthill:284), and
+                              the fixtures' checkers — HonestChecker, ConsultingChecker,
+                              ForgingChecker, FrontierChecker, HarnessLaunderer, ReadingChecker,
+                              MintingChecker
+  test programs (inline)      54 lines name an operation `fill` or `check` (not classified by sort)
+
+SO: a rule member filed by short name in the sort's operation table collides in 9 sorts of one
+example, and in many test programs; 077 §8 S2's "the member table keyed by spec member" is needed,
+as `SortDomainEntry`'s own map was (067 §3).
+
+
+3. (d) HOW TypeValue REACHES A TUPLE AND A FUNCTION TYPE
+
+A TUPLE has no rows: `typing::synth`'s `tuple_instance` builds the instance of a spec a tuple
+provides from its components' instances, at the goal, found by the goal's head (the tuple type) —
+for six specs (`TupleSpec`): `PartialEq`, `Eq`, `Hash`, `TypeValue`, `SortDomain`, `Fillable`.
+`type_value_derive` files rows for sorts only ("A tuple's instance is not a row … An arrow has
+none"). MEASURED (probes/d-tuple-column.anthill, the CLI): `rule pairs(?p: (a: Colour, b: Bool))`
+fills 4 values, the tuple's domain built from its components', and `TypeValue[T = (a: Colour, b:
+Bool)].type_value()` answers.
+
+A FUNCTION TYPE has no instance of either: `TypeValue[T = (x: Int64) -> Int64]` is refused at load
+("cannot be supplied … its carrier is `Int64 -> Int64`"), and a column typed by an arrow
+(probes/d-arrow-column.anthill) flounders when filled: `relation_floundered(… domain(Var,
+Arrow(…)))`.
+
+SO: open question 4's "one derived provision per tuple SHAPE that occurs, found by head" is what the
+resolver does today for `SortDomain` and `TypeValue` alike, by synthesis at the goal — no row is
+filed and none needs to be; S3's lookup by head reuses `tuple_instance` for a tuple. An arrow has no
+instance anywhere, so open question 9's "a provision each" for a function type is new: a case of the
+same synthesis, the arrow's shape its head, whose `check` is the outer-type test and whose `fill`
+waits (S3b).
+
+
+4. (e) THE ROWS THE DEEP check IN FRONT OF A BODY MOVES
+
+Method: s1e-probe.patch runs the load's field-by-field value check (`check_value_against_type`) in
+the typed head's guard (`__domain_guard`), where the value and the bound are ground and today's test
+lets the value through, and fails the guard where it refuses. `ANTHILL_077_DEEP_CHECK=1
+ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core`.
+
+  anthill-core with the deep check: 12139 passed, 0 failed, 9 ignored — NO ROW MOVES.
+
+Why (probes/e-shallow-and-deep.anthill): today's guard already reads a well-formed value's whole
+type — over `fact holder(h: wrap(1))`, `wrap("s")`, `wrap([1, 2])` and `rule f(?x: Wrap[T = Int64])`,
+`g(?x) :- holder(h: ?x), f(?x)` answers `wrap(v: 1)` alone with the switch unset, and the same with
+it set (the probe refusing the other two first). The two differ only on a value whose parts disagree
+with each other — `cons(head: 5, tail: "junk")` — and no program can build one: the loader refuses
+that construction in a rule body, in a fact, and in a field typed `Term` ("type mismatch in
+cons.head (entity-field): expected Int64, got String"). Such a value comes only from outside the
+typed program — a host function, a parse at run time.
+
+SO: open question 8's decision (the deep `check` in front of a body that is not trusted) moves no
+row, and stops nothing a typed program can write; it guards the entry from the host. Its cost is the
+second walk at a call that is not trusted, which YFD7F's evidence rule keeps to a true entry.
+
+
+5. WHAT S1 SAYS FOR THE PLAN (to revise with the user, 077 §8 "DONE WHEN")
+
+  * §5.3: derive the rows for every sort, eagerly — ~5% of a load, the gate's own cost going with
+    it — or file them lazily per carrier on the first lookup. To decide.
+  * S2: the member table keyed by spec member (c); no stdlib or anthill-todo operation is in the
+    way.
+  * S3: a tuple's `SortDomain` is found by head through `tuple_instance` already (d); nothing to
+    derive per shape.
+  * S3b: an arrow's (and a spec's, an abstract sort's) provision is a new synthesized case (d); the
+    deep check moves no row (e).
+
+
+6. RESUME
+
+State: S1 measured; nothing built; the probes are patches here. The ticket is claimed. Next: the plan
+revised with the user on section 5, then S2 (077 §8): rule members in a provision's `where` block,
+conditional or not (tree-sitter and fastparse), each a rule of the block's own sort (§2); the member
+table keyed by spec member; dispatch in the resolver (`apply_domain` generalised); the derivation
+emitting provisions with members, read into the old table so no answer moves.

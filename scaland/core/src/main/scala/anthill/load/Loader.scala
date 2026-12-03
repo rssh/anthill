@@ -1102,6 +1102,14 @@ object Loader:
         case Item.ProvidesClauseItem(pc) =>
           processProvidesConditions(kb, pc, fileSym, scope, errors)
           processProvidesHead(kb, pc, fileSym, scope, errors)
+          // Proposal 077 S2a: a rule in a provision's `where` block parses; it is loaded as a
+          // rule of the block's own sort from S2b, by rustland. Refused here rather than
+          // dropped, as rustland refuses it until then.
+          pc.rules.headOption.foreach { r =>
+            errors += LoadError.Other(
+              "a rule in a provision's `where` block is not loaded yet: proposal 077 reads it " +
+              "as a rule of the block's own sort from its stage S2b", r.span)
+          }
 
         // WI-727 (proposal 056): "at most one variadic capture parameter, and
         // trailing" is checked HERE and not in the parser — the diagnostic quotes the

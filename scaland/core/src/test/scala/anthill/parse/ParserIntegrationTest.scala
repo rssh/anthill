@@ -639,6 +639,55 @@ class ParserIntegrationTest extends munit.FunSuite:
       assert(provides.forall(_.members.isEmpty))
   }
 
+  /** Proposal 077 §1–§2 (WI-20261127-V69PS S2a): a block's RULES stay on its clause — a rule
+    * there is a rule of the block's own sort, not the carrier's — while its operations flatten
+    * into the carrier as before. Fails with `providesMember` back to operations only (a parse
+    * error), or with the rules flattened into the carrier (the sort's rule count). */
+  test("proposal 077: a `where` block's rules stay on the clause, both forms") {
+    for (open, close) <- List(("where", "end"), ("where {", "}")) do
+      val src =
+        s"""sort Colour
+           |  entity red
+           |  entity green
+           |  provides SortDomain[T = Colour] $open
+           |    rule fill(red) :- true
+           |    rule fill(green) :- true
+           |  $close
+           |end""".stripMargin
+      val pf = Parser.parse(src, "<provision-rules>")
+        .getOrElse(fail(s"`$open … $close` should parse"))
+      val sort = pf.items.collectFirst { case Item.SortWithBodyItem(s) => s }.get
+      val pc = sort.items.collectFirst { case Item.ProvidesClauseItem(p) => p }.get
+      assertEquals(pc.rules.length, 2)
+      assert(!sort.items.exists(_.isInstanceOf[Item.RuleItem]), "no rule of the carrier's own")
+  }
+
+  /** Proposal 077 S2a: a block holding only rules is refused where a block of operations is —
+    * outside a sort, and inside a `provides … language` binding block — as rustland's
+    * converter refuses it. Fails with the `pc.rules.nonEmpty` / `rules.nonEmpty` halves of
+    * the two refusals backed out: the block then parses clean here. */
+  test("proposal 077: a `where` block of rules only is refused where an operations block is") {
+    val outside =
+      """namespace n
+        |  provides SortDomain[T = Nothing] where
+        |    rule fill(?x) :- true
+        |  end
+        |end""".stripMargin
+    Parser.parse(outside, "<rules-ns>") match
+      case Left(errs) => assert(errs.exists(_.message.contains("admitted only in a sort or enum body")), errs)
+      case Right(_) => fail("a namespace-level block of rules must be a parse error")
+    val inBinding =
+      """provides Stack[T = Int]
+        |  language anthill
+        |  provides PartialEq[T = Stack] where
+        |    rule helper(?x) :- true
+        |  end
+        |end""".stripMargin
+    Parser.parse(inBinding, "<rules-binding>") match
+      case Left(errs) => assert(errs.exists(_.message.contains("binding block")), errs)
+      case Right(_) => fail("a block of rules inside a binding block must be a parse error")
+  }
+
   test("proposal 066: a `where` member block outside a sort or enum body is refused") {
     val src =
       """namespace n

@@ -6331,7 +6331,7 @@ impl<'a> Converter<'a> {
     /// ([`Operation::provision`]). Admitted in a sort or enum body only: a member is an
     /// operation OF THE CARRIER, and a namespace body has none to own it.
     fn convert_provides_clause_items(&mut self, node: Node, owner: ItemOwner) -> Vec<Item> {
-        let Some(pc) = self.convert_provides_clause(node) else {
+        let Some(mut pc) = self.convert_provides_clause(node) else {
             return Vec::new();
         };
         let Some(members) = self.field(node, "members") else {
@@ -6340,7 +6340,7 @@ impl<'a> Converter<'a> {
         if matches!(owner, ItemOwner::NotASort) {
             self.err(
                 "a provision's `where` member block is admitted only in a sort or enum \
-                 body — its operations are the carrier's (proposal 066)"
+                 body — its operations are the carrier's (proposal 066), its rules the provision's own (077)"
                     .to_string(),
                 members,
             );
@@ -6354,6 +6354,12 @@ impl<'a> Converter<'a> {
                     if let Some(mut op) = self.convert_operation(child) {
                         op.provision = Some(pc.spec.clone());
                         items.push(Item::Operation(op));
+                    }
+                }
+                // Proposal 077 §2: a rule of the block's own sort, kept on the clause.
+                "rule_declaration" => {
+                    if let Some(rule) = self.convert_rule(child) {
+                        pc.rules.push(rule);
                     }
                 }
                 "line_comment" | "block_comment" => {}
@@ -6392,6 +6398,7 @@ impl<'a> Converter<'a> {
             spec,
             conditions,
             is_default,
+            rules: Vec::new(),
             span,
         })
     }

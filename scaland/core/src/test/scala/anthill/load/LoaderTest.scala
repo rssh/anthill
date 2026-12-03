@@ -101,6 +101,30 @@ class LoaderTest extends munit.FunSuite:
     assert(kb.hasQualifiedName("anthill.reflect.Entity"))
   }
 
+  /** Proposal 077 S2a (WI-20261127-V69PS): a rule in a provision's `where` block parses and is
+    * refused by name at load until S2b loads it, as rustland refuses it — not dropped. Fails
+    * with the refusal backed out: the load is clean and the clause is gone. */
+  test("proposal 077: a rule in a provision's `where` block is refused at load until S2b") {
+    val kb = KnowledgeBase()
+    Prelude.register(kb)
+    val parsed = Parser.parse(
+      """namespace v69ps
+        |  sort Colour
+        |    entity red
+        |    provides SortDomain[T = Colour] where
+        |      rule fill(red) :- true
+        |    end
+        |  end
+        |end""".stripMargin, "<v69ps-s2a>").getOrElse(fail("the block should parse"))
+    val errors = Loader.loadAll(kb, IndexedSeq(parsed))
+    assert(
+      errors.exists {
+        case LoadError.Other(msg, _) => msg.contains("is not loaded yet") && msg.contains("077")
+        case _ => false
+      },
+      s"the block's rule must be refused by name: $errors")
+  }
+
   test("load facts into KB") {
     val kb = KnowledgeBase()
     Prelude.register(kb)

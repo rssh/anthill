@@ -2761,3 +2761,5 @@ mod wi_zmt3f_computed_slot_connective_test;
 mod wi_kdhqq_guard_reads_dropped_residual_test;
 #[path = "include/wi_q6wv3_quantifier_binder_selected_test.rs"]
 mod wi_q6wv3_quantifier_binder_selected_test;
+#[path = "include/wi_v69ps_provision_rule_members_test.rs"]
+mod wi_v69ps_provision_rule_members_test;

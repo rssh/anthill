@@ -1,0 +1,10 @@
+namespace d2
+  import anthill.prelude.{Int64, Bool, String, Error, EmptyStream, List}
+  rule fns(?f: (x: Int64) -> Int64) :- true
+  operation nFns() -> Int64 effects {Error} = fns.takeN(3).length()
+  sort App
+    entity app
+    requires anthill.cli.Main
+    operation main(args: List[String]) -> Int64 effects {Error} = nFns()
+  end
+end

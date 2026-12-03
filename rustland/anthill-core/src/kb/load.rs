@@ -54166,6 +54166,18 @@ impl<'a> Loader<'a> {
     /// `Specialization` ProofRecords pointing at the supporting
     /// proofs.
     fn load_provides_clause(&mut self, pc: &ProvidesClause, domain: Symbol, clause: usize) {
+        // Proposal 077 S2a (WI-20261127-V69PS) — a rule in a provision's `where` block PARSES;
+        // it is loaded as a rule of the block's own sort from S2b. Refused until then, by name,
+        // rather than dropped: a dropped clause would read as a provision that answers nothing.
+        if let Some(first) = pc.rules.first() {
+            let at = render_decl_site(self.kb, SourceSpan::from_span(self.source_id, first.span));
+            self.errors.push(LoadError::Other {
+                message: format!(
+                    "a rule in a provision's `where` block ({at}) is not loaded yet: proposal 077 \
+                     reads it as a rule of the block's own sort from its stage S2b"
+                ),
+            });
+        }
         // WI-20260924-FS8M3 — a provider that is a type ALIAS: see
         // [`LoadError::ProvidesAtAliasAddress`]. First, so nothing is filed about it.
         // Either map may be the only one to know an alias: `alias_heads` misses one whose

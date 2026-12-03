@@ -1074,14 +1074,19 @@ module.exports = grammar({
     // reads its conditions without restating them (it conforms to the spec's signature
     // unchanged) and no other body of the carrier can. `where` opens it because a bare
     // `provides X :- g … end` would leave `end` closing either the block or the sort.
-    // The two body forms of a sort body; OPERATIONS ONLY (066 §3).
+    // The two body forms of a sort body. Operations (066 §3) and, since proposal 077 §1–§2
+    // (WI-20261127-V69PS S2), RULES: a provision is an anonymous sort, and a rule written in its
+    // block is a rule of that sort — `provides SortDomain[T = Colour] where rule fill(red) :- true
+    // end`. Which relation a head names is the loader's question (077 §2: always the block's own).
     provides_members: $ => seq(
       'where',
       choice(
-        seq('{', repeat($.operation_declaration), '}'),
-        seq(repeat($.operation_declaration), 'end'),
+        seq('{', repeat($._provides_member), '}'),
+        seq(repeat($._provides_member), 'end'),
       ),
     ),
+
+    _provides_member: $ => choice($.operation_declaration, $.rule_declaration),
 
     provides_block: $ => seq(
       repeat(field('description', $.description_block)),

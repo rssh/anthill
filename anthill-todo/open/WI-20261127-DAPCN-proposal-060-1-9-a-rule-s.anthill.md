@@ -3,13 +3,13 @@
 - id: WI-20261127-DAPCN-proposal-060-1-9-a-rule-s
 - created: 2026-11-27T18:23:40Z
 
-- status: Claimed
-- status_agent: claude
-- status_at: 2026-12-01T00:26:23Z
+- status: Open
+- status_agent: user
+- status_at: 2026-12-02T20:36:57Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is
+- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is, WI-20261127-V69PS-proposal-077-a-spec-s-rule
 
 - tags: typing, proposal-060.1
 
@@ -90,4 +90,8 @@ STALE in kernel-language.md now, for S5 (agreed with the user first): line ~6448
 ### 2026-12-02T19:43:09Z — feedback — user
 
 KERNEL-LANGUAGE TEXT FOR S2 WRITTEN (2026-12-02, wording agreed with the user): section 5.3 gains the paragraph 'An introducer needs no guard' (an introducer no guard bounds declares a type parameter of the relation; rigid in the body; fixed at each citation by its bracket, an argument or the expected type, or the citation refused naming the bracket; a goal's bracket may name the clause's own parameter, tag[T = T](?); a guard's parameter, at its carrier or an element, stays the guard's; an equation's or a === law's introducer still needs a guard). The stale sentences of the 2026-12-01 and 2026-12-02 entries are rewritten: section 5.3's 'an introducer with no bounding guard is one fault'; the declaration refusal's 'no body goal to bound a [t]'; section 8.1's rule half - the type variable flows from a body goal or a citation, never a value's runtime type; the bullet 'It is read off the value, never guessed' is now 'A citation fixes it' (my_rule(?x, ?r) refused; relations of facts not held yet); the unknowns paragraph (tag.takeN(5).length() refused, the expected type fixes the citation, gen reached by a goal that never reads ?w refused); the rule-bracket introducer paragraph ('stays a load error' gone). The guarded-relation exemption for a written tie is unchanged (the user, 2026-12-02).
+
+### 2026-12-02T20:36:50Z — feedback — user
+
+RESUME (2026-12-02): S1 and S2 done and pushed (664ad6e28 code with the review's fixes, e3bfbd6f5 kernel-language text, cc818a4bd merge). Next by the user's order across 060.1 section 9, 076 and 077: 077's S1-S2 (WI-20261127-V69PS); this ticket's S3-S4 land with 077's S3, in that ticket's work, and its S5 text after. The edge now runs this way: V69PS no longer waits on this ticket (its S1-S2 condition is met), and this ticket waits on V69PS. Where to start, the machinery and what is not held yet: docs/measurements/060.1-section9/s1-2026-11-28.txt section 6 (RESUME).
 

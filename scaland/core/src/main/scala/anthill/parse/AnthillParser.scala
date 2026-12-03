@@ -2968,8 +2968,8 @@ private class AnthillParserImpl(
     * and a mark keys a provision row it has not got. */
   private def providesDecl[$: P]: P[Item] =
     P(located(providesPrefix ~ providesRest)).map {
-      case ((dflt, spec, Left((conds, members))), span) =>
-        Item.ProvidesClauseItem(ProvidesClause(spec, conds, dflt.isDefined, span, members))
+      case ((dflt, spec, Left((conds, (members, rules)))), span) =>
+        Item.ProvidesClauseItem(ProvidesClause(spec, conds, dflt.isDefined, span, members, rules))
       case ((dflt, spec, Right((lang, items))), span) =>
         if dflt.isDefined then
           errors += ParseError(
@@ -2987,33 +2987,38 @@ private class AnthillParserImpl(
     P(keyword("default").!.? ~ keyword("provides") ~/ typeExpr)
 
   private def providesRest[$: P]
-    : P[Either[(IndexedSeq[TypeExpr], IndexedSeq[Operation]), (TermSymbol, IndexedSeq[ProvidesItem])]] =
+    : P[Either[(IndexedSeq[TypeExpr], (IndexedSeq[Operation], IndexedSeq[Rule])), (TermSymbol, IndexedSeq[ProvidesItem])]] =
     P(
       (keyword("language") ~/ ident ~ providesContent.rep ~ keyword("end"))
         .map { case (lang, items) => Right((lang, items.toIndexedSeq)) } |
       (providesConditions ~ providesMembers.?).map { case (conds, members) =>
-        Left((conds, members.getOrElse(IndexedSeq.empty)))
+        Left((conds, members.getOrElse((IndexedSeq.empty, IndexedSeq.empty))))
       }
     )
 
   /** Proposal 066: a provision's `where` member block — the two body forms of a sort
-    * body, holding operations only. `where` opens it because a bare `provides X :- g …
-    * end` would leave `end` closing either the block or the sort. */
-  private def providesMembers[$: P]: P[IndexedSeq[Operation]] =
+    * body, holding operations and, since proposal 077 §1–§2, rules. `where` opens it because
+    * a bare `provides X :- g … end` would leave `end` closing either the block or the sort.
+    * The operations and the rules, each in written order. */
+  private def providesMembers[$: P]: P[(IndexedSeq[Operation], IndexedSeq[Rule])] =
     P(
       keyword("where") ~/ (
         ("{" ~/ providesMember.rep ~ "}") |
         (providesMember.rep ~ keyword("end"))
       )
-    ).map(_.toIndexedSeq)
+    ).map { members =>
+      (members.collect { case Left(op) => op }.toIndexedSeq, members.collect { case Right(r) => r }.toIndexedSeq)
+    }
 
   /** One member: an `operation` declaration, leading visibility included — the same
     * `visibility? 'operation' …` shape rustland's block admits (`operation_declaration`),
-    * threaded onto the entry as [[operationDecl]] threads it. */
-  private def providesMember[$: P]: P[Operation] =
+    * threaded onto the entry as [[operationDecl]] threads it — or a `rule` (077 §2), the
+    * single-rule shape rustland's block admits (`rule_declaration`). */
+  private def providesMember[$: P]: P[Either[Operation, Rule]] =
     P(located(visibility.? ~ keyword("operation") ~/ operationEntry)).map {
-      case ((vis, op), span) => op.copy(visibility = op.visibility.orElse(vis), span = span)
-    }
+      case ((vis, op), span) => Left(op.copy(visibility = op.visibility.orElse(vis), span = span))
+    } |
+    P(located(keyword("rule") ~/ ruleEntry)).map { case (rule, span) => Right(rule.copy(span = span)) }
 
   /** Proposal 066 — a sort / enum body's provision member blocks, flattened into the
     * carrier's own operations after the clause that declared them. Mirrors rustland's
@@ -3030,10 +3035,10 @@ private class AnthillParserImpl(
     * operations. Refused loudly, as rustland's converter refuses it. */
   private def refuseProvisionMembers(items: Seq[Item]): Unit =
     items.foreach {
-      case Item.ProvidesClauseItem(pc) if pc.members.nonEmpty =>
+      case Item.ProvidesClauseItem(pc) if pc.members.nonEmpty || pc.rules.nonEmpty =>
         errors += ParseError(
           "a provision's `where` member block is admitted only in a sort or enum body " +
-          "— its operations are the carrier's (proposal 066)", pc.span)
+          "— its operations are the carrier's (proposal 066), its rules the provision's own (077)", pc.span)
       case _ => ()
     }
 
@@ -3072,7 +3077,7 @@ private class AnthillParserImpl(
       case ((dflt, spec, conds, members), span) =>
         // Proposal 066: a binding block holds no operations, so a member block has
         // nowhere to put its members.
-        if members.exists(_.nonEmpty) then
+        if members.exists { case (ops, rules) => ops.nonEmpty || rules.nonEmpty } then
           errors += ParseError(
             "a provision's `where` member block is not admitted inside a " +
             "`provides … language …` binding block (proposal 066)", span)

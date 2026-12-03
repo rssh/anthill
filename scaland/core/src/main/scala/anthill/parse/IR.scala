@@ -764,7 +764,12 @@ case class ProvidesClause(
     * member with the provision it belongs to, which its typer reads to scope the
     * provision's conditions to the member's body; scaland has no typer to read it, so
     * the membership stops here — the parser accepts every program rustland accepts. */
-  members: IndexedSeq[Operation] = IndexedSeq.empty
+  members: IndexedSeq[Operation] = IndexedSeq.empty,
+  /** Proposal 077 §1–§2 (WI-20261127-V69PS S2) — the RULES of the `where` block: a provision
+    * is an anonymous sort, and a rule written in its block is a rule of that sort, so it stays
+    * on the clause and is never flattened into the carrier as the block's operations are.
+    * Rustland's IR keeps it the same way (`ProvidesClause.rules`). */
+  rules: IndexedSeq[Rule] = IndexedSeq.empty
 )
 
 /** Standalone `provides Spec language <lang> ... end` block. */
