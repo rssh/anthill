@@ -163,6 +163,84 @@ through its provision's condition. How, as built:
 Not yet, against the plan above: the member table (`rule_members`) — S2c's, where a dispatch needs
 it; this slice finds the block's `fill` by its name, which only a block defines.
 
+## S2c — the plan as built against the code (2026-12-03)
+
+Measured first, on 18a6819c9: `rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)` over a spec
+`Pick` with `rule pick(?x)` LOADS and answers nothing — `Pick.pick` has no clause, and the guard's
+dictionary reaches no goal (the operation weave, `collect_covered_calls`, takes operations only).
+Rule-member goals are rare in the corpus: the stdlib and the examples write none; the tests, only
+S2b's rows and `wi_atvc1`'s refusal of `SortDomain[T = Colour].fill(?x)`.
+
+**S2c-1 — the table, the dispatch, the weave, a block of any spec.**
+
+- A KB table `rule_members`: (provider, spec member) → the relation and the spec whose reads it is
+  handed the dictionary on. Filed for every domain (the sort, `Fillable.fill`) → its `fill`, where
+  the entry is recorded; and for every block's rule that implements a member of its spec (or of a
+  spec in its chain), keyed by the provider the block is written in — the dictionary's `impl`.
+- A builtin `apply_member(D, member, args…)`, lowered in place in the resolver beside
+  `apply_domain`: the dictionary's `impl` and the member find the relation in the table, and the
+  goal is handed `D` on its reads of the spec. `Fillable.fill` is `apply_domain`'s case — a
+  `SortDomain` dictionary, type evidence, tuples, rounds — checked against the table in a debug
+  build.
+- The typer weaves a member goal a declared requirement covers — `Pick.pick(?x)` under `Pick[T =
+  A]` — into `apply_member(?d, Pick.pick, ?x)`; `SortDomain.fill(?x)` under `SortDomain[T = A]` into
+  `apply_domain(?d, ?x)`.
+- The loader loads the block of any spec written by name; the block must implement every rule
+  member its spec declares; a block rule its spec does not declare is a helper of the block (§2).
+- Rows: `Pick` provided by `Colour` and `Letter` with blocks, `picks[A]` cited at each, from a rule
+  and from an operation body; `rule fillAt[A](?x) :- SortDomain[T = A], SortDomain.fill(?x)` at
+  `Colour`; the refusals below.
+
+**S2c-1 — built and reviewed (2026-12-03).** As planned, with these refinements:
+
+- The table is keyed by (provider, SPEC, member), not (provider, member): a relation reads one
+  spec's dictionary, and keying by the spec too means no dispatch hands it another's, laid out
+  otherwise. So `apply_member` carries the spec: `apply_member(D, Spec, member, args…)`.
+- Domains are not filed in the table: nothing reads them there yet — `SortDomain`'s `fill` stays
+  `apply_domain`, which the weave writes for it. They are filed when the `SortDomain` table goes
+  (S4).
+- A block's members are filed at the drain (`load::file_block_members`), from a queue the loader
+  fills (`KnowledgeBase::block_jobs`): which rules of a spec are members — declared predicates
+  with no clause of their own (`spec_rule_members`) — is known once every file's clauses are in.
+- A rule member is a declared predicate of a spec WITH A TYPE PARAMETER (`typing::rule_member_spec`):
+  a parameterless sort's declared relation may take its rows from a later load, as a namespace's
+  does (guardians' `in_org`), and its goals keep today's reading.
+- One block of a spec at a provider (a second's rules would join the first's): `SortDomain`'s
+  one-block refusal generalised.
+- The guards' pass now returns its refusals located (line and column), as the uncovered-goal
+  sweep's are.
+- Rows: `a_rule_member_is_read_through_its_requirements_dictionary` (`Colour`'s `Pick` block
+  answers `red`, `blue`; `Letter`'s `b`; `SortDomain.fill` under a guard, `Colour`'s three), and
+  eight refusals in `a_block_this_stage_does_not_load_is_refused`. Back-outs measured at the rows.
+- Reviewed (/code-review high): a loader panic where a member's relation name did not resolve
+  (now a refusal); a block of a parameterless spec held to members no goal reaches (now refused);
+  a member goal in a directional equation's right side woven into a dispatch nothing runs (now
+  refused) — and, found checking it, one in the equation's guard loaded and failed silently, the
+  rewriter handing a guard no dictionary (now refused).
+- Left: the named form of a requirement (`require s: Pick[…]`, `s.pick(?x)`) for a rule member;
+  a member goal written with a bracket is the routing's to refuse, as before; a witness's block
+  (default 4) is not driven by a row yet.
+
+**S2c-2 — a conditional block of any spec.** The block-condition pass generalised from `SortDomain`
+to any spec: a goal `C[T = P].m(x)` at the block's condition `k` read through slot `sub_offset +
+k` of the block's own dictionary, the layout the typer gives the provision; a block helper that
+reads a condition handed the dictionary. Rows: a `Pick` block on `Box[T]` reading its element's
+`Pick`; `Box`'s `SortDomain` through the table, 4 / 2 / 3.
+
+Taken by default (each follows from a principle already stated; say if one should go otherwise):
+
+1. A member goal NO requirement covers — `Pick.pick(?x)` in a rule with no `Pick` requirement, no
+   bracket — is refused at load. It answers nothing today, in silence (WI-642 refuses the same for
+   an operation).
+2. Two requirements of the spec covering one goal: refused, naming them, as for an operation.
+3. `Fillable.fill` under a `Fillable` requirement: refused, by name, until S3 — a `Fillable`
+   dictionary is laid out without `SortDomain`'s chain slot, so the `fill` relations, which read
+   a `SortDomain` dictionary, would read its conditions one slot off. The form that works is
+   `SortDomain[T = A]`.
+4. A block on a witness sort of a spec other than `SortDomain` is the witness's: filed under the
+   witness, the provider a dictionary of its provision names (`SortDomain` keeps open question 5's
+   refusal).
+
 ## RESUME — S2c: the member table and the dispatch
 
 S2b is built (both slices). Next, per the plan above: every domain — derived, primitive, written,

@@ -298,9 +298,8 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
     );
 }
 
-/// A BLOCK THIS STAGE DOES NOT LOAD IS REFUSED BY NAME, its rules loading nothing: a block of
-/// another spec than `SortDomain` (its members are dispatched from S2c), a `SortDomain` block on
-/// another sort than its carrier (077 open question 5), one with no `fill`; a sort writing its
+/// A BLOCK THIS STAGE DOES NOT LOAD IS REFUSED BY NAME, its rules loading nothing: a `SortDomain`
+/// block on another sort than its carrier (077 open question 5), one with no `fill`; a sort writing its
 /// domain twice, a `domain` rule and a block, or two blocks (077 §5.1); a block rule with a label
 /// or a head the block does not rename, whose name would reach outside the block (077 §2). Before
 /// the review, the label and the nullary `flag` loaded, reachable from outside, and the two
@@ -309,15 +308,57 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// provides `SortDomain` in another clause too, conditional or not (the typer then lays the
 /// dictionary out as alternatives, with no condition slot); and a goal at a parameter the
 /// provision takes no condition at is refused as unread, as a spec's rule goal is outside a block.
+/// S2c's: a block of another spec that leaves a member of its spec unwritten, or a second block
+/// of one spec at a provider (its clauses would join the first's); a member goal no requirement
+/// of the clause covers (it loaded and answered nothing before S2c), or two do; `fill` under a
+/// `Fillable` requirement, whose dictionary a `fill` relation reads one slot off. Measured with
+/// each check off (2026-12-03): the uncovered goal loads with `typing::refuse_uncovered_member_goals`
+/// off; the second block with `Loader::admit_block_rule`'s one-block check off; the two
+/// requirements and the `Fillable` one are refused no longer as such with the member weave off
+/// (`collect_covered_member_goals`); the review's three load clean with their checks off — the
+/// parameterless spec's block (`load::file_block_members`), the equation's right side (the
+/// guards' pass), and its guard (`typing::refuse_uncovered_member_goals` reading an equation).
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
-        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n{body}end\n"
+        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain, Fillable}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
     );
     for (body, said) in [
+        // S2c: a block of another spec implements every rule member its spec declares, once at a
+        // provider; a member goal is read through a requirement the clause states, one, and
+        // `fill` through a `SortDomain` one.
         (
-            "  sort M\n    entity m\n    provides Named[T = M] where\n      operation name(x: M) -> String = \"m\"\n      rule helper(?x) :- ?x <=> m()\n    end\n  end\n",
-            "is not dispatched yet",
+            "  sort L2\n    entity c\n    provides Pick[T = L2] where\n      rule helper(?x) :- true\n    end\n  end\n",
+            "`Pick` declares the rule `pick`, and the block writes no rule `pick`",
+        ),
+        (
+            "  sort L3\n    entity c\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n  end\n",
+            "has a `Pick` block already",
+        ),
+        ("  rule bad(?x) :- Pick.pick(?x)\n", "no requirement of the clause covers this goal"),
+        (
+            "  rule two[A, B](?x: A, ?y: B) :- Pick[T = A], Pick[T = B], Pick.pick(?x)\n",
+            "covered by distinct carrier requirements",
+        ),
+        (
+            "  rule f[A](?x: A) :- Fillable[T = A], Fillable.fill(?x)\n",
+            "`fill` under a `Fillable` requirement is not dispatched yet",
+        ),
+        // Found by the review of S2c's first slice: a block of a spec with no type parameter wrote
+        // rules no requirement could read; a member goal in a directional equation's right side
+        // was woven into a dispatch nothing runs, and in its guard loaded, never handed a
+        // dictionary.
+        (
+            "  sort NoParam\n    rule nop(?x)\n  end\n  sort Q\n    entity q\n    provides NoParam where\n      rule nop(q) :- true\n    end\n  end\n",
+            "`NoParam` has no type parameter",
+        ),
+        (
+            "  operation pickOne[A](x: A) -> A\n  rule pickOne[A](?x: A) <=> Pick.pick(?x) :- Pick[T = A] @[simp]\n",
+            "an equation's side is a term nothing runs as one",
+        ),
+        (
+            "  operation pickOne[A](x: A) -> A\n  rule pickOne[A](?x: A) <=> ?x :- Pick[T = A], Pick.pick(?x) @[simp]\n",
+            "an equation's guard is run by the rewriter, which hands it none",
         ),
         (
             "  sort Colour\n    entity red\n  end\n  sort W\n    entity w\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- true\n    end\n  end\n",
@@ -396,6 +437,72 @@ fn a_block_this_stage_does_not_load_is_refused() {
         crate::common::assert_refused_naming(&errs, &[said], body);
         // Once: no refusal is joined by another for the same fault.
         assert_eq!(errs.len(), 1, "{body}: one refusal, got {errs:#?}");
+    }
+}
+
+
+/// The program of S2c's rows: a spec `Pick` with one rule member, provided by `Colour` and
+/// `Letter` with blocks; a guarded relation over each member, `picks` over `Pick.pick` and
+/// `fillAt` over `SortDomain`'s `fill`; operations that cite them at a type, handing the
+/// dictionary a requirement at it is built from.
+const MEMBERS: &str = "namespace v69ps.s2c
+  import anthill.prelude.{Int64, Error, EmptyStream, List}
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    entity blue
+    provides Pick[T = Colour] where
+      rule pick(red) :- true
+      rule pick(?x) :- ?x <=> blue()
+    end
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+  rule fillAt[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
+  sort Driver
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+      picks[A = X]().takeN(10).collect()
+    operation listFill[X]() -> List[T = (x: X)] effects {Error} requires SortDomain[T = X] =
+      fillAt[A = X]().takeN(10).collect()
+    operation colourPicks() -> List[T = (x: Colour)] effects {Error} = listPicks[X = Colour]()
+    operation letterPicks() -> List[T = (x: Letter)] effects {Error} = listPicks[X = Letter]()
+    operation colours() -> List[T = (x: Colour)] effects {Error} = listFill[X = Colour]()
+  end
+end
+";
+
+/// A SPEC'S RULE MEMBER IS READ THROUGH ITS REQUIREMENT'S DICTIONARY (077 S2c): under `Pick[T =
+/// A]`, `Pick.pick(?x)` runs the relation the provider the dictionary names writes in its block —
+/// `Colour`'s two clauses, `red` and `blue`, at `Colour`; `Letter`'s `b` at `Letter` — and under
+/// `SortDomain[T = A]`, `SortDomain.fill(?x)` runs the provider's domain, `Colour`'s three values.
+/// Before S2c both relations loaded and answered nothing (`Pick.pick` has no clause). FAILS with
+/// the goals not woven (`typing::collect_covered_member_goals`: the load is refused, each goal
+/// uncovered) and with the blocks' members not filed (`load::file_block_members`: `apply_member`
+/// finds no relation, and the picks answer nothing).
+#[test]
+fn a_rule_member_is_read_through_its_requirements_dictionary() {
+    let mut interp = crate::common::interp_for(MEMBERS);
+    for (entry, want) in [
+        ("colourPicks", "[(x: red), (x: blue)]"),
+        ("letterPicks", "[(x: b)]"),
+        ("colours", "[(x: red), (x: green), (x: blue)]"),
+    ] {
+        let got = interp
+            .call(&format!("v69ps.s2c.Driver.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+        assert_eq!(crate::common::show_value(interp.kb(), &got), want, "{entry}");
     }
 }
 

@@ -209,3 +209,197 @@ fn lower_clause(
     }
     kb.set_rule_body_nodes(rid, lowered);
 }
+
+/// Proposal 077 S2c — the pass that stamps a woven rule-member goal (`rule_requirements`'
+/// `Weave::Member`).
+pub(super) const RULE_MEMBER_WEAVE_PASS: &str = "anthill.kb.passes.rule_member_weave";
+
+/// Proposal 077 S2c (WI-20261127-V69PS) — the spec whose RULE MEMBER `rule` is: a predicate
+/// DECLARED in a SPEC — a sort that may be provided (one with no constructors, kernel-language
+/// §5.1) and has a type parameter to be provided at — with no clause of its own: what only a
+/// provider's relation answers (`Fillable.fill`, `Pick.pick`). `None` for any other symbol. A
+/// sort with no type parameter is no spec here: a relation it declares may take its rows from a
+/// later load, as a namespace's does (proposal 061, guardians' `in_org`).
+pub(crate) fn rule_member_spec(kb: &KnowledgeBase, rule: Symbol) -> Option<Symbol> {
+    if kb.predicate_declarations_of(rule).is_empty() || !kb.rules_by_functor(rule).is_empty() {
+        return None;
+    }
+    let owner = impl_parent_sort_of_op(kb, rule)?;
+    (sort_may_be_provided(kb, owner) && sort_is_parametric(kb, owner)).then(|| kb.canonical_sort_sym(owner))
+}
+
+/// Does a requirement of `spec` reach the members of `owner`: is `owner` the spec, or a spec it
+/// provides, transitively (`SortDomain` provides `Fillable`, whose `fill` a `SortDomain`
+/// dictionary answers)?
+pub(crate) fn spec_reaches(kb: &KnowledgeBase, spec: Symbol, owner: Symbol) -> bool {
+    let target = kb.symbols.scope_id(kb.canonical_sort_sym(owner));
+    let mut seen: HashSet<crate::intern::ScopeId> = HashSet::new();
+    let mut stack = vec![kb.symbols.scope_id(kb.canonical_sort_sym(spec))];
+    while let Some(scope) = stack.pop() {
+        if scope == target {
+            return true;
+        }
+        if seen.insert(scope) {
+            stack.extend(kb.symbols.provision_parents(scope));
+        }
+    }
+    false
+}
+
+/// Proposal 077 S2c — the RULE MEMBER goals in `body_nodes` a requirement of `spec` covers, each
+/// with its member: a positional goal of a member the spec reaches ([`spec_reaches`]),
+/// `Pick.pick(?x)`, `SortDomain.fill(?x)`. A goal written with a bracket is its own selection, not
+/// the requirement's: it is left to the routing's bracket check (`refuse_unread_brackets`).
+pub(super) fn collect_covered_member_goals(
+    kb: &KnowledgeBase,
+    body_nodes: &[Rc<NodeOccurrence>],
+    spec: Symbol,
+) -> Vec<(Rc<NodeOccurrence>, Symbol)> {
+    let mut out: Vec<(Rc<NodeOccurrence>, Symbol)> = Vec::new();
+    let mut stack: Vec<Rc<NodeOccurrence>> = body_nodes.to_vec();
+    while let Some(node) = stack.pop() {
+        let Some(expr) = node.as_expr() else { continue };
+        for_each_child(expr, |c| stack.push(Rc::clone(c)));
+        let Expr::Apply {
+            functor,
+            named_args,
+            type_args,
+            recv_type: None,
+            ..
+        } = expr
+        else {
+            continue;
+        };
+        if !named_args.is_empty() || !type_args.is_empty() {
+            continue;
+        }
+        if rule_member_spec(kb, *functor).is_some_and(|owner| spec_reaches(kb, spec, owner)) {
+            out.push((Rc::clone(&node), *functor));
+        }
+    }
+    out
+}
+
+/// Proposal 077 S2c — how a member goal a requirement of `spec` covers is woven: `apply_member(D,
+/// Spec, member, args…)`, or `apply_domain(D, x)` for `fill` under `SortDomain` — `apply_domain`
+/// is that member's dispatch, reading a `SortDomain` dictionary. `fill` under any other
+/// requirement (`Fillable[T = A]`) is refused: a `Fillable` dictionary has no `SortDomain` chain
+/// slot, so a `fill` relation would read its conditions one slot off.
+pub(super) fn member_weave(
+    kb: &mut KnowledgeBase,
+    spec: Symbol,
+    member: Symbol,
+    pass: crate::kb::occurrence::PassId,
+) -> Result<Weave, String> {
+    let fill = kb
+        .try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"))
+        .map(|f| kb.canonical_sym(f));
+    if fill == Some(kb.canonical_sym(member)) {
+        let sort_domain = kb
+            .try_resolve_symbol(SORT_DOMAIN_SPEC)
+            .map(|s| kb.canonical_sort_sym(s));
+        if sort_domain != Some(spec) {
+            return Err(format!(
+                "`fill` under a `{}` requirement is not dispatched yet (proposal 077): a `fill` \
+                 relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
+                kb.local_name_of(spec),
+            ));
+        }
+        return Ok(Weave::Member {
+            apply: kb
+                .try_resolve_symbol(APPLY_DOMAIN_GOAL)
+                .expect("`apply_domain` is a bootstrap builtin"),
+            spec_member: None,
+            pass,
+        });
+    }
+    Ok(Weave::Member {
+        apply: kb
+            .try_resolve_symbol(APPLY_MEMBER_GOAL)
+            .expect("`apply_member` is a bootstrap builtin"),
+        spec_member: Some((spec, member)),
+        pass,
+    })
+}
+
+/// Proposal 077 S2c — refuse a rule MEMBER goal no requirement covers: `Pick.pick(?x)` in a rule
+/// that states no `Pick` requirement reaches no clause — only a provider's relation answers it,
+/// through a dictionary (`apply_member`) — and loaded and answered nothing before. Asked after
+/// the guard pass has woven the covered ones; a goal written with a bracket is the routing's to
+/// refuse (`refuse_unread_brackets`).
+pub(super) fn refuse_uncovered_member_goals(
+    kb: &mut KnowledgeBase,
+) -> Vec<(TypeError, Option<crate::span::SourceId>)> {
+    let mut refused = Vec::new();
+    for rid in kb.live_rule_ids() {
+        if kb.is_fact(rid) || rule_body_is_typed_once(kb, rid) || kb.is_clause_of_a_refused_load(rid) {
+            continue;
+        }
+        // The specs the clause's requirements are at: a goal one of them reaches is the guards'
+        // pass's — woven there, or refused there with its own reason. Not in a directional
+        // equation's guard: the rewriter runs it, and hands it no dictionary (the guards' pass
+        // reads none into it).
+        let equation = kb.is_directional_equation(rid);
+        let required: Vec<Symbol> = if equation {
+            Vec::new()
+        } else {
+            kb.rule_provider_requirements(rid)
+                .iter()
+                .filter_map(|r| sort_functor_of_view(kb, &Value::term(r.instance)))
+                .map(|s| kb.canonical_sort_sym(s))
+                .collect()
+        };
+        let mut stack: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+        while let Some(node) = stack.pop() {
+            let Some(expr) = node.as_expr() else { continue };
+            for_each_child(expr, |c| stack.push(Rc::clone(c)));
+            let Expr::Apply {
+                functor,
+                recv_type: None,
+                ..
+            } = expr
+            else {
+                continue;
+            };
+            let Some(owner) = rule_member_spec(kb, *functor) else {
+                continue;
+            };
+            if required.iter().any(|&spec| spec_reaches(kb, spec, owner)) {
+                continue;
+            }
+            let spec = kb.local_name_of(owner).to_string();
+            refused.push((
+                TypeError::Other {
+                    site: TypeError::here(),
+                    span: Some(node.span.span),
+                    context: TypeErrorContext::Rule {
+                        name: *functor,
+                        field: RuleField::Body,
+                    },
+                    expected: format!(
+                        "a requirement of `{spec}` the clause states, `:- {spec}[T = …]`, its \
+                         dictionary reading the goal"
+                    ),
+                    actual: if equation {
+                        format!(
+                            "`{}` is a rule member of `{spec}`, answered by a provider's relation \
+                             through a dictionary, and an equation's guard is run by the \
+                             rewriter, which hands it none",
+                            kb.qualified_name_of(*functor),
+                        )
+                    } else {
+                        format!(
+                            "`{}` is a rule member of `{spec}`, answered by a provider's relation \
+                             through a dictionary, and no requirement of the clause covers this \
+                             goal (a goal at a requirement is written positionally, with no \
+                             bracket)",
+                            kb.qualified_name_of(*functor),
+                        )
+                    },
+                },
+                Some(node.span.source),
+            ));
+        }
+    }
+    refused
+}

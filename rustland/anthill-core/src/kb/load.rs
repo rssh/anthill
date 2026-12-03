@@ -19952,6 +19952,10 @@ fn load_phase_inner(
     // same KB behind.
     all_errors.extend(derive_sort_domains(kb));
     mark!("derive_sort_domains");
+    // Proposal 077 S2c — every provision block's rule members, filed for `apply_member`: after
+    // every file's clauses are asserted, as a spec's members are read off its declarations.
+    all_errors.extend(file_block_members(kb));
+    mark!("file_block_members");
     // WI-20260911-5G28A (proposal 060 §2.2) — a rule-head bound's UNWRITTEN type
     // parameters become rule-scoped type variables.
     //
@@ -23188,6 +23192,23 @@ fn check_host_mapping_duplicates(kb: &KnowledgeBase, phase_first_rule: usize) ->
     errors
 }
 
+/// Proposal 077 S2c (WI-20261127-V69PS) — one admitted provision block of a spec other than
+/// `SortDomain`, collected by `Loader::admit_block_rule` and drained by [`file_block_members`].
+#[derive(Clone)]
+pub(crate) struct BlockJob {
+    /// The sort the block is written in: the provision's provider, a dictionary's `impl`.
+    pub(crate) provider: Symbol,
+    /// The spec the provision names.
+    pub(crate) spec: Symbol,
+    /// The spec's name as written, the suffix the converter gives the block's rules
+    /// (`pick#Pick`).
+    pub(crate) spec_written: String,
+    /// The block's rules, by the names written.
+    pub(crate) names: Vec<String>,
+    /// Where the block's first rule is written, for its refusals.
+    pub(crate) site: SourceSpan,
+}
+
 /// WI-743 (proposal 060 §2.2) — one sort's collected derivation, built during the item
 /// walk and consumed by [`derive_sort_domains`].
 #[derive(Clone)]
@@ -23454,6 +23475,124 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // parameterised sort bare can be repaired against its declaration.
     errors.extend(super::fill_derive::run(kb, pending));
     errors
+}
+
+/// Proposal 077 S2c (WI-20261127-V69PS) — FILE EVERY ADMITTED BLOCK'S MEMBERS
+/// ([`KnowledgeBase::rule_members`]). For each provision block of a spec other than `SortDomain`
+/// (`sort Colour … provides Pick[T = Colour] where rule pick(red) :- true end`), each rule member
+/// its spec declares ([`spec_rule_members`]) is answered by the block's rule of that name
+/// (`Colour.pick#Pick`), filed under the block's provider — the `impl` of a dictionary of its
+/// provision — and the spec. A block rule its spec does not declare is a helper of the block (077
+/// §2). A member the block writes no rule for is refused, as a provision missing an operation
+/// is, and the block's clauses are taken out: it loads nothing.
+///
+/// At the drain, after every file's clauses are asserted: a spec may be declared in a later file
+/// of the load, and which of its rules are members — declared, with no clause of their own — is
+/// known only then.
+pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let mut errors = Vec::new();
+    for job in std::mem::take(&mut kb.block_jobs) {
+        let provider_qn = kb.qualified_name_of(job.provider).to_string();
+        let relations: Vec<Option<Symbol>> = job
+            .names
+            .iter()
+            .map(|n| {
+                kb.symbols
+                    .by_qualified_name
+                    .get(&format!("{provider_qn}.{n}#{}", job.spec_written))
+                    .copied()
+            })
+            .collect();
+        let spec = kb.local_name_of(job.spec).to_string();
+        let members = spec_rule_members(kb, job.spec);
+        // Each member, the relation the block's rule of its name is; a refusal, the first fault.
+        let mut filed: Vec<(Symbol, Symbol)> = Vec::with_capacity(members.len());
+        let mut refusal: Option<String> = None;
+        if kb.type_param_syms_of(job.spec).is_empty() {
+            // A member goal is read through a dictionary of the spec at a type
+            // (`typing::rule_member_spec`), and this spec has no type to be provided at.
+            refusal = Some(format!(
+                "`{spec}` has no type parameter, so no requirement of it reads a rule — a block's \
+                 rules implement the members of a spec provided at a type (proposal 077)"
+            ));
+        }
+        for (short, member) in &members {
+            if refusal.is_some() {
+                break;
+            }
+            match job.names.iter().position(|n| n == short) {
+                None => {
+                    refusal = Some(format!(
+                        "`{spec}` declares the rule `{short}`, and the block writes no rule \
+                         `{short}` — a provision implements every member of its spec"
+                    ));
+                }
+                Some(i) => match relations[i] {
+                    Some(relation) => filed.push((*member, relation)),
+                    None => {
+                        refusal = Some(format!(
+                            "its rule `{short}` names no relation of `{provider_qn}` (`{short}#{}`), \
+                             so `{spec}`'s `{short}` has nothing to answer it",
+                            job.spec_written
+                        ));
+                    }
+                },
+            }
+        }
+        if let Some(why) = refusal {
+            errors.push(LoadError::Other {
+                message: format!(
+                    "the `where` block of the provision at {}: {why}",
+                    render_decl_site(kb, job.site),
+                ),
+            });
+            // A refused block loads nothing.
+            let clauses: Vec<crate::kb::RuleId> = relations
+                .iter()
+                .flatten()
+                .flat_map(|&rel| kb.rules_by_functor(rel))
+                .collect();
+            for rid in clauses {
+                kb.retract(rid);
+            }
+            continue;
+        }
+        for (member, relation) in filed {
+            let before = kb.record_rule_member(job.provider, job.spec, member, relation);
+            debug_assert!(
+                before.is_none_or(|b| b == relation),
+                "one block of a spec at a provider (`Loader::admit_block_rule`)",
+            );
+        }
+    }
+    errors
+}
+
+/// Proposal 077 S2c — the RULE MEMBERS `spec` declares, by short name: each predicate DECLARED
+/// in its scope, or in the scope of a spec it provides (`SortDomain`'s `fill` is `Fillable`'s),
+/// that no clause of its own answers — `rule pick(?x)`. In name order.
+pub(crate) fn spec_rule_members(kb: &KnowledgeBase, spec: Symbol) -> Vec<(String, Symbol)> {
+    let mut out: Vec<(String, Symbol)> = Vec::new();
+    let mut seen: HashSet<crate::intern::ScopeId> = HashSet::new();
+    let mut stack = vec![kb.symbols.scope_id(spec)];
+    while let Some(scope) = stack.pop() {
+        if !seen.insert(scope) {
+            continue;
+        }
+        if let Some(sc) = kb.symbols.scope(scope) {
+            for (name, &sym) in &sc.locals {
+                if !kb.predicate_declarations_of(sym).is_empty()
+                    && kb.rules_by_functor(sym).is_empty()
+                    && !out.iter().any(|(n, _)| n == name)
+                {
+                    out.push((name.clone(), sym));
+                }
+            }
+        }
+        stack.extend(kb.symbols.provision_parents(scope));
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// Proposal 077 S2b (WI-20261127-V69PS) — the CONDITIONS of `sort`'s `SortDomain` block, as
@@ -31933,9 +32072,10 @@ struct Loader<'a> {
     /// Proposal 077 S2b — per provision `where` block (its sort, and where its spec is written),
     /// whether its rules load ([`Loader::admit_block_rule`]); asked once per block.
     block_verdicts: HashMap<(Symbol, u32), bool>,
-    /// Proposal 077 §5.1 — the `SortDomain` block each carrier has (where its spec is written):
-    /// a second is refused ([`Loader::admit_block_rule`]).
-    sort_domain_blocks: HashMap<Symbol, u32>,
+    /// Proposal 077 §5.1, S2c — the block each carrier has of each spec (where its spec is
+    /// written): a second is refused ([`Loader::admit_block_rule`]), as its rules would join the
+    /// first's under one name (`pick#Pick`).
+    spec_blocks: HashMap<(Symbol, Symbol), u32>,
     // 060.1 §8.5: the guards of an introducer after its first (`rule p[A](…) :- WeakOrd[T =
     // A], Eq[T = A]`), each a requirement of the carrier the first gives
     // ([`Loader::register_further_guards`]). Cleared per rule with `rule_tvar_bounds`.
@@ -32445,7 +32585,7 @@ impl<'a> Loader<'a> {
             rule_tvar_bounds: HashMap::new(),
             rule_tvar_vars: HashMap::new(),
             block_verdicts: HashMap::new(),
-            sort_domain_blocks: HashMap::new(),
+            spec_blocks: HashMap::new(),
             rule_tvar_further_guards: Vec::new(),
             rule_named_requirements: Vec::new(),
             in_rule_head_bound: false,
@@ -50719,24 +50859,55 @@ impl<'a> Loader<'a> {
         if let Some(&verdict) = self.block_verdicts.get(&key) {
             return verdict;
         }
-        let mut refusal = self.block_refusal(block, spec_name, domain);
-        // A type has one domain (077 §5.1): a second `SortDomain` block at the carrier is refused,
-        // where its clauses would otherwise join the first's.
-        if refusal.is_none() {
-            let carrier = self.kb.canonical_sort_sym(domain);
-            match self.sort_domain_blocks.get(&carrier) {
+        let verdict = self.block_refusal(block, spec_name, domain);
+        let mut refusal = verdict.as_ref().err().cloned();
+        // One block of a spec at a carrier: a second's rules would join the first's under one
+        // name, and for `SortDomain` a type has one domain (077 §5.1).
+        let block_spec = match verdict {
+            Ok(Some(spec)) => Some(spec),
+            Ok(None) => self.kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC),
+            Err(_) => None,
+        };
+        if let Some(spec) = block_spec {
+            let at = (self.kb.canonical_sort_sym(domain), self.kb.canonical_sort_sym(spec));
+            match self.spec_blocks.get(&at) {
                 Some(&first) if first != key.1 => {
                     refusal = Some(format!(
-                        "`{}` has a `SortDomain` block already: a type has one domain (proposal 077 \
-                         §5.1)",
-                        self.kb.qualified_name_of(domain)
+                        "`{}` has a `{}` block already: a provider implements a spec once{}",
+                        self.kb.qualified_name_of(domain),
+                        self.kb.local_name_of(spec),
+                        if matches!(verdict, Ok(None)) {
+                            ", and a type has one domain (proposal 077 §5.1)"
+                        } else {
+                            ""
+                        },
                     ));
                 }
                 Some(_) => {}
                 None => {
-                    self.sort_domain_blocks.insert(carrier, key.1);
+                    self.spec_blocks.insert(at, key.1);
                 }
             }
+        }
+        // A block of another spec than `SortDomain` is filed once every file of the load is in,
+        // its rules checked against the members its spec declares (`file_block_members`).
+        if let (Ok(Some(spec)), None) = (&verdict, &refusal) {
+            let spec_written = spec_name
+                .and_then(|n| n.segments.last())
+                .map(|s| self.parsed.symbols.local_name(*s).to_owned())
+                .expect("a spec resolved from a written name");
+            let names = block
+                .names
+                .iter()
+                .map(|n| self.parsed.symbols.local_name(*n).to_owned())
+                .collect();
+            self.kb.block_jobs.push(BlockJob {
+                provider: domain,
+                spec: *spec,
+                spec_written,
+                names,
+                site: SourceSpan::from_span(self.source_id, r.span),
+            });
         }
         if let Some(why) = &refusal {
             let at = render_decl_site(self.kb, SourceSpan::from_span(self.source_id, r.span));
@@ -50748,34 +50919,38 @@ impl<'a> Loader<'a> {
         refusal.is_none()
     }
 
-    /// Why a provision's `where` block's rules are not loaded ([`Self::admit_block_rule`]), or
-    /// `None` where they are.
-    fn block_refusal(&mut self, block: &RuleProvision, spec_name: Option<&Name>, domain: Symbol) -> Option<String> {
+    /// Whether a provision's `where` block's rules load ([`Self::admit_block_rule`]): `Ok(None)`
+    /// for a `SortDomain` block, `Ok(Some(spec))` for a block of any other spec, the reason
+    /// where they do not.
+    fn block_refusal(
+        &mut self,
+        block: &RuleProvision,
+        spec_name: Option<&Name>,
+        domain: Symbol,
+    ) -> Result<Option<Symbol>, String> {
         let Some(spec_name) = spec_name else {
-            return Some("a rule member is implemented only for a spec written by name".to_string());
+            return Err("a rule member is implemented only for a spec written by name".to_string());
         };
         let written = join_segments(&self.parsed.symbols, &spec_name.segments);
         let sort_domain = self.kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC);
         let spec = match self.resolve_parse_arg_name(&written) {
-            ResolveResult::Found(s) => Some(s),
-            _ => None,
+            ResolveResult::Found(s) => s,
+            _ => {
+                return Err(format!(
+                    "`{written}` names no spec, so the block's rules implement nothing"
+                ));
+            }
         };
-        let is_sort_domain = match (spec, sort_domain) {
-            (Some(s), Some(sd)) => self.kb.canonical_sort_sym(s) == self.kb.canonical_sort_sym(sd),
-            _ => false,
-        };
+        let is_sort_domain = sort_domain
+            .is_some_and(|sd| self.kb.canonical_sort_sym(spec) == self.kb.canonical_sort_sym(sd));
         if !is_sort_domain {
-            return Some(format!(
-                "a rule member of `{written}` is not dispatched yet — proposal 077 loads the \
-                 rules of a `SortDomain` block now, and a rule member of any other spec from its \
-                 stage S2c"
-            ));
+            return Ok(Some(spec));
         }
         // The block's rules are named after the spec as written (`fill#SortDomain`, the
         // converter's), which is where the domain is looked up: an alias of the spec would hide
         // them there.
         if self.parsed.symbols.local_name(*spec_name.segments.last().expect("a name")) != "SortDomain" {
-            return Some(format!(
+            return Err(format!(
                 "a `SortDomain` block is written with the spec's own name, not `{written}`"
             ));
         }
@@ -50803,7 +50978,7 @@ impl<'a> Loader<'a> {
         });
         let on_its_carrier = carrier.is_some_and(|c| self.kb.canonical_sort_sym(c) == self.kb.canonical_sort_sym(domain));
         if !on_its_carrier {
-            return Some(format!(
+            return Err(format!(
                 "a `SortDomain` is written on its carrier (proposal 077 §5.1): the block in \
                  `{}` is not at `SortDomain[T = {}]`",
                 self.kb.qualified_name_of(domain),
@@ -50811,13 +50986,13 @@ impl<'a> Loader<'a> {
             ));
         }
         if !block.names.iter().any(|n| self.parsed.symbols.local_name(*n) == "fill") {
-            return Some(
+            return Err(
                 "a `SortDomain` block implements `fill`, its member: this block writes no rule \
                  `fill`"
                     .to_string(),
             );
         }
-        None
+        Ok(None)
     }
 
     /// WI-742 §2.1 — the clause-parameter map's LIFETIME, made structural.

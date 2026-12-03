@@ -2027,6 +2027,24 @@ pub struct KnowledgeBase {
     /// Draining after the walk is what makes every referenced sort's parameters known.
     pub(crate) domain_jobs: Vec<load::DomainJob>,
 
+    /// Proposal 077 S2c (WI-20261127-V69PS) — the RULE MEMBERS a provider implements:
+    /// (provider, spec, member) → the relation whose clauses answer the member, which
+    /// `apply_member(D, spec, member, args…)` dispatches to through a dictionary of that spec
+    /// whose `impl` is the provider. Keyed by the member SYMBOL, never its short name (077 S1
+    /// (c): a short name collides with an operation's), and by the spec, so a relation that
+    /// reads one spec's dictionary is never handed another's, laid out otherwise (a
+    /// `Fillable` dictionary has no `SortDomain` chain slot). Filed by
+    /// [`load::file_block_members`] for every rule a provision's `where` block writes for a
+    /// member of its spec.
+    pub(crate) rule_members: HashMap<(Decl, Symbol, Symbol), Symbol>,
+
+    /// Proposal 077 S2c — every provision block of a spec other than `SortDomain` the loader
+    /// admitted, collected during the item walk and drained ONCE by
+    /// [`load::file_block_members`], after every file's clauses are asserted: which rules of
+    /// its spec a block must implement is read off the spec's declarations, and a spec may be
+    /// declared in a later file of the same load.
+    pub(crate) block_jobs: Vec<load::BlockJob>,
+
     /// WI-20260911-WT8WG — the sorts that HAVE a domain but NO `<Sort>.domain` VALUE face,
     /// with the reason, keyed by canonical sort symbol: something else already holds the
     /// name — an operation, a const, the author's own relation at another arity — so the
@@ -3426,6 +3444,8 @@ impl KnowledgeBase {
             sort_domains: HashMap::new(),
             fill_relations: HashMap::new(),
             domain_jobs: Vec::new(),
+            rule_members: HashMap::new(),
+            block_jobs: Vec::new(),
             sort_domain_declined: HashMap::new(),
             domain_value_face_declined: HashMap::new(),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
@@ -4255,6 +4275,35 @@ impl KnowledgeBase {
     /// WI-20260925-SHED7 — `sort`'s `SortDomain` entry, or `None` when it has no domain.
     pub(crate) fn sort_domain(&self, sort: Symbol) -> Option<&fill_derive::SortDomainEntry> {
         self.sort_domains.get(&Decl::of(self.canonical_sort_sym(sort)))
+    }
+
+    /// Proposal 077 S2c — file `relation` as `provider`'s implementation of `spec`'s rule
+    /// `member` ([`Self::rule_members`]); the relation filed before it under the same key, if
+    /// any.
+    pub(crate) fn record_rule_member(
+        &mut self,
+        provider: Symbol,
+        spec: Symbol,
+        member: Symbol,
+        relation: Symbol,
+    ) -> Option<Symbol> {
+        let key = (
+            Decl::of(self.canonical_sort_sym(provider)),
+            self.canonical_sort_sym(spec),
+            self.canonical_sym(member),
+        );
+        self.rule_members.insert(key, relation)
+    }
+
+    /// Proposal 077 S2c — the relation that answers `spec`'s rule `member` at `provider`, or
+    /// `None` where the provider implements none ([`Self::rule_members`]).
+    pub(crate) fn rule_member(&self, provider: Symbol, spec: Symbol, member: Symbol) -> Option<Symbol> {
+        let key = (
+            Decl::of(self.canonical_sort_sym(provider)),
+            self.canonical_sort_sym(spec),
+            self.canonical_sym(member),
+        );
+        self.rule_members.get(&key).copied()
     }
 
     /// WI-20260925-SHED7 — record `sort`'s `SortDomain`, and its `fill` relation's way back
@@ -14694,6 +14743,12 @@ impl KnowledgeBase {
         self.register_builtin_tag(
             crate::kb::typing::APPLY_DOMAIN_GOAL,
             BuiltinTag::ApplyDomain,
+        );
+        // Proposal 077 S2c — a spec's rule member, reached through a dictionary. Minted by the
+        // typer, never by the converter. See [`BuiltinTag::ApplyMember`].
+        self.register_builtin_tag(
+            crate::kb::typing::APPLY_MEMBER_GOAL,
+            BuiltinTag::ApplyMember,
         );
         // WI-20260925-SHED7 — the sub-dictionary selector a derived `fill` clause writes in
         // `apply_domain`'s operand. Never a goal; see [`BuiltinTag::DomainSub`].

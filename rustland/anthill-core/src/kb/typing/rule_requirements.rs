@@ -13,12 +13,15 @@ fn call_functor(call: &NodeOccurrence) -> Option<Symbol> {
 
 /// Compile carrier obligations into reads of their separate dictionary slots.
 /// Written dictionary calls have already been woven and retain their selection.
-pub(super) fn install_rule_provider_dictionaries(kb: &mut KnowledgeBase) -> Vec<TypeError> {
+pub(super) fn install_rule_provider_dictionaries(
+    kb: &mut KnowledgeBase,
+) -> Vec<(TypeError, Option<crate::span::SourceId>)> {
     let mut errors = Vec::new();
     let Some(fd) = find_dictionary_symbol(kb) else {
         return errors;
     };
     let pass = kb.register_pass("anthill.kb.passes.carrier_provider_dictionary");
+    let member_pass = kb.register_pass(RULE_MEMBER_WEAVE_PASS);
     let out_label = kb.intern("out");
     let carrier_label = kb.intern(PROVIDER_CARRIER_TYPE_LABEL);
     for rid in kb.live_rule_ids() {
@@ -61,7 +64,55 @@ pub(super) fn install_rule_provider_dictionaries(kb: &mut KnowledgeBase) -> Vec<
             let at: Vec<_> = kb.rule_type_bounds(rid).iter().filter_map(|(v,t)|
                 matches!(t.head(kb), ViewHead::Var(Var::DeBruijn(i)) if i == requirement.carrier)
                     .then(|| NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(*v)), anchor.span, anchor.owner))).collect();
-            for call in collect_covered_calls(kb, &body, kb.canonical_sort_sym(spec), &at) {
+            let spec_canon = kb.canonical_sort_sym(spec);
+            let mut covered: Vec<(Rc<NodeOccurrence>, Weave)> = collect_covered_calls(kb, &body, spec_canon, &at)
+                .into_iter()
+                .map(|call| (call, Weave::Within(None)))
+                .collect();
+            // Proposal 077 S2c — and the spec's RULE MEMBER goals: `Pick.pick(?x)` under `Pick[T =
+            // A]` is read through the requirement's dictionary (`apply_member`).
+            for (goal, member) in collect_covered_member_goals(kb, &body, spec_canon) {
+                // An equation's side is a term the rewriter builds, and a member is a goal: a
+                // dispatch woven there would run nowhere.
+                if equation {
+                    errors.push((
+                        TypeError::Other {
+                            site: TypeError::here(),
+                            span: Some(goal.span.span),
+                            context: TypeErrorContext::Rule {
+                                name: member,
+                                field: RuleField::Body,
+                            },
+                            expected: "a rule member written as a goal of the guard".into(),
+                            actual: format!(
+                                "`{}` is a rule of `{}`, a goal, and an equation's side is a term \
+                                 nothing runs as one",
+                                kb.qualified_name_of(member),
+                                kb.local_name_of(spec_canon),
+                            ),
+                        },
+                        Some(goal.span.source),
+                    ));
+                    continue;
+                }
+                match member_weave(kb, spec_canon, member, member_pass) {
+                    Ok(weave) => covered.push((goal, weave)),
+                    Err(why) => errors.push((
+                        TypeError::Other {
+                            site: TypeError::here(),
+                            span: Some(goal.span.span),
+                            context: TypeErrorContext::Rule {
+                                name: member,
+                                field: RuleField::Body,
+                            },
+                            expected: "a `fill` read through a `SortDomain` requirement".into(),
+                            actual: why,
+                        },
+                        Some(goal.span.source),
+                    )),
+                }
+            }
+            for (call, weave) in covered {
                 if let Some(at) = targets
                     .iter()
                     .position(|(previous, _, _)| Rc::ptr_eq(previous, &call))
@@ -77,7 +128,7 @@ pub(super) fn install_rule_provider_dictionaries(kb: &mut KnowledgeBase) -> Vec<
                     // operation's body call under two named `requires` lines is refused.
                     if let (Some(first), Some(second)) = (first_name, requirement.name) {
                         let member = kb.local_name_of(call_functor(&call).unwrap_or(spec)).to_string();
-                        errors.push(TypeError::Other {
+                        errors.push((TypeError::Other {
                             site: TypeError::here(),
                             span: Some(call.span.span),
                             context: TypeErrorContext::Rule {
@@ -92,10 +143,10 @@ pub(super) fn install_rule_provider_dictionaries(kb: &mut KnowledgeBase) -> Vec<
                                 f = kb.local_name_of(first),
                                 s = kb.local_name_of(second),
                             ),
-                        });
+                        }, Some(call.span.source)));
                         continue;
                     }
-                    errors.push(TypeError::Other {
+                    errors.push((TypeError::Other {
                         site: TypeError::here(),
                         span: Some(call.span.span),
                         context: TypeErrorContext::Rule {
@@ -111,9 +162,9 @@ pub(super) fn install_rule_provider_dictionaries(kb: &mut KnowledgeBase) -> Vec<
                                 spec = short_name_of(kb.qualified_name_of(spec)),
                             )
                         },
-                    });
+                    }, Some(call.span.source)));
                 } else {
-                    targets.push((call, vec![out.clone()], None));
+                    targets.push((call, vec![out.clone()], weave));
                     target_instances.push((instance, requirement.name));
                 }
             }
@@ -465,7 +516,7 @@ pub(super) fn infer_rule_body_requirements(
         let mut picked_reads: Vec<(Symbol, TermId, Rc<NodeOccurrence>)> = Vec::new();
         for (gi, demand) in demands {
             if let Some(out) = declared_guard_of(kb, rid, &guards, &demand) {
-                guarded.push((demand.call.call, vec![out], None));
+                guarded.push((demand.call.call, vec![out], Weave::Within(None)));
                 continue;
             }
             // At an instance a provision builds from the guards (`Box[T = A]` under
@@ -478,7 +529,7 @@ pub(super) fn infer_rule_body_requirements(
                     composed_from_guards(kb, rid, &guards, demand.spec, &at, &demand.call.call, &mut reads)
                 {
                     reads_before[gi].extend(reads);
-                    guarded.push((demand.call.call, vec![dict], None));
+                    guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
                     continue;
                 }
             }
@@ -530,7 +581,7 @@ pub(super) fn infer_rule_body_requirements(
                                     out
                                 }
                             };
-                            guarded.push((demand.call.call, vec![out], None));
+                            guarded.push((demand.call.call, vec![out], Weave::Within(None)));
                             continue;
                         }
                         SortCallRequirement::Unpicked => {}
@@ -555,7 +606,7 @@ pub(super) fn infer_rule_body_requirements(
                     ) {
                         sort_reads.extend(placed);
                         reads_before[gi].extend(reads);
-                        guarded.push((demand.call.call, vec![dict], None));
+                        guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
                         continue;
                     }
                 }
@@ -575,7 +626,7 @@ pub(super) fn infer_rule_body_requirements(
                     Ok(dict) => {
                         let call = &demand.call.call;
                         let built = NodeOccurrence::new_expr(Expr::Spliced(dict), call.span, call.owner);
-                        guarded.push((Rc::clone(call), vec![built], None));
+                        guarded.push((Rc::clone(call), vec![built], Weave::Within(None)));
                     }
                     Err(why) => {
                         if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
@@ -655,7 +706,7 @@ pub(super) fn infer_rule_body_requirements(
             );
             reads_before[gi].push(read);
             for call in calls {
-                targets.push((call, vec![Rc::clone(&out)], None));
+                targets.push((call, vec![Rc::clone(&out)], Weave::Within(None)));
             }
         }
         // A SLOT demand gets one read per slot of the callee's chain, and the call carries
@@ -711,7 +762,7 @@ pub(super) fn infer_rule_body_requirements(
                 reads_before[gi].push(read);
                 outs.push(out);
             }
-            targets.push((demand.call.call, outs, Some(slots_pass)));
+            targets.push((demand.call.call, outs, Weave::Within(Some(slots_pass))));
         }
         // ONE pass over the ORIGINAL body, every target matched by identity there. Weaving
         // call after call instead lost any call whose subtree an earlier weave had rebuilt —
@@ -872,7 +923,7 @@ pub(super) fn weave_query_instance_reads(
                 out
             }
         };
-        targets.push((Rc::clone(&demand.call.call), vec![out], None));
+        targets.push((Rc::clone(&demand.call.call), vec![out], Weave::Within(None)));
     }
     let mut reached = vec![false; targets.len()];
     let woven = weave_calls(goal, &targets, &mut reached);
@@ -1881,11 +1932,26 @@ fn inferred_read(
     (read, out)
 }
 
-/// A call to weave, by identity in the original body, and the requirements it carries.
-/// A call to weave, by identity in the original body, the requirements it carries, and — for a
-/// call carrying the SLOTS of its chain rather than one dispatch dictionary — the pass that
-/// marks it so ([`woven_slots_pass`]).
-type WeaveTarget = (Rc<NodeOccurrence>, Vec<Rc<NodeOccurrence>>, Option<crate::kb::occurrence::PassId>);
+/// A call to weave, by identity in the original body, the requirements it carries, and how it
+/// is woven ([`Weave`]).
+type WeaveTarget = (Rc<NodeOccurrence>, Vec<Rc<NodeOccurrence>>, Weave);
+
+/// How [`weave_calls`] weaves a target.
+#[derive(Clone, Copy)]
+pub(super) enum Weave {
+    /// `apply_within(fn = f, args, requirements)`: one dispatch dictionary per spec-op call or,
+    /// for a call carrying the SLOTS of its chain, the pass that marks it so
+    /// ([`woven_slots_pass`]).
+    Within(Option<crate::kb::occurrence::PassId>),
+    /// Proposal 077 S2c — a spec's RULE MEMBER goal, read through the one dictionary it
+    /// carries: `apply_member(D, Spec, member, args…)`, or, for `SortDomain`'s `fill`,
+    /// `apply_domain(D, x)` (`spec_member` `None`). Stamped by the pass.
+    Member {
+        apply: Symbol,
+        spec_member: Option<(Symbol, Symbol)>,
+        pass: crate::kb::occurrence::PassId,
+    },
+}
 
 /// Weave every target under `node` in ONE walk of the original tree, a target's own
 /// arguments included — so a woven call nested in another woven call is found either way
@@ -1929,6 +1995,28 @@ fn weave_calls(
     ) = (targets.iter().position(|(t, _, _)| Rc::ptr_eq(t, node)), expr)
     {
         reached[i] = true;
+        if let Weave::Member {
+            apply,
+            spec_member,
+            pass,
+        } = targets[i].2
+        {
+            let leaf = |e: Expr| NodeOccurrence::new_expr(e, node.span, node.owner);
+            let mut args: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(&targets[i].1[0])];
+            if let Some((spec, member)) = spec_member {
+                args.push(leaf(Expr::Ref(spec)));
+                args.push(leaf(Expr::Ref(member)));
+            }
+            args.extend(pos_args.iter().map(|a| weave_calls(a, targets, reached)));
+            let woven = Expr::Apply {
+                recv_type: None,
+                functor: apply,
+                pos_args: args,
+                named_args: Vec::new(),
+                type_args: Vec::new(),
+            };
+            return NodeOccurrence::synthesized_expr(woven, Rc::clone(node), pass, node.owner);
+        }
         let woven = Expr::ApplyWithin {
             functor: *functor,
             args: pos_args.iter().map(|a| weave_calls(a, targets, reached)).collect(),
@@ -1940,8 +2028,9 @@ fn weave_calls(
             type_args: type_args.clone(),
         };
         return match targets[i].2 {
-            None => node.rebuilt_expr(woven),
-            Some(pass) => {
+            Weave::Within(None) => node.rebuilt_expr(woven),
+            Weave::Member { .. } => unreachable!("woven above"),
+            Weave::Within(Some(pass)) => {
                 let marked = NodeOccurrence::synthesized_expr(woven, Rc::clone(node), pass, node.owner);
                 marked.carry_typer_stamps_from(node);
                 marked
