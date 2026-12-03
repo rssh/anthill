@@ -1,5 +1,5 @@
-//! Proposal 077 S2b (WI-20261127-V69PS) — A CONDITIONAL `SortDomain` BLOCK'S MEMBER GOALS, READ
-//! THROUGH ITS OWN DICTIONARY.
+//! Proposal 077 S2b–S2c (WI-20261127-V69PS) — A CONDITIONAL BLOCK'S MEMBER GOALS, READ THROUGH ITS
+//! OWN DICTIONARY; and a spec's rule member read through a requirement's (S2c).
 //!
 //! ```text
 //! sort Box[T]
@@ -33,11 +33,13 @@ use super::*;
 const BLOCK_CONDITION_PASS: &str = "anthill.kb.passes.block_condition_goals";
 
 /// The symbols a lowered clause is spelled with — `None` in a KB that never loaded them, where
-/// no block has conditions to read (`load::derive_sort_domains` refuses one first).
+/// no block has conditions to read.
 struct BlockSyms {
-    fill_member: Symbol,
-    spec: Symbol,
-    apply: Symbol,
+    /// `Fillable.fill` and `SortDomain`, canonical: the member and spec `apply_domain` reads.
+    fill_member: Option<Symbol>,
+    sort_domain: Option<Symbol>,
+    apply_domain: Symbol,
+    apply_member: Symbol,
     find_dictionary: Symbol,
     sub: Symbol,
     out_label: Symbol,
@@ -45,12 +47,15 @@ struct BlockSyms {
 
 impl BlockSyms {
     fn resolve(kb: &mut KnowledgeBase) -> Option<Self> {
-        let fill_member = kb.try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"))?;
-        let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
         Some(Self {
-            fill_member: kb.canonical_sym(fill_member),
-            spec: kb.canonical_sort_sym(spec),
-            apply: kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?,
+            fill_member: kb
+                .try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"))
+                .map(|f| kb.canonical_sym(f)),
+            sort_domain: kb
+                .try_resolve_symbol(SORT_DOMAIN_SPEC)
+                .map(|s| kb.canonical_sort_sym(s)),
+            apply_domain: kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?,
+            apply_member: kb.try_resolve_symbol(APPLY_MEMBER_GOAL)?,
             find_dictionary: find_dictionary_symbol(kb)?,
             sub: kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_SUB)?,
             out_label: kb.intern(REQUIREMENT_OUT_LABEL),
@@ -58,98 +63,356 @@ impl BlockSyms {
     }
 }
 
-/// Lower every member goal at a condition in the clauses of each conditional `SortDomain`
-/// block's `fill` — a written domain with conditions, which only a block has
-/// (`fill_derive::WrittenDomain`). Idempotent: a lowered goal is no member goal, so a second run
-/// finds nothing; a sealed load's clauses were lowered in that load.
-pub(super) fn lower_block_condition_goals(kb: &mut KnowledgeBase) {
-    let mut blocks: Vec<(Symbol, crate::kb::fill_derive::SortDomainEntry)> = kb
-        .sort_domains
-        .iter()
-        .filter(|(_, e)| e.kind == crate::kb::fill_derive::SortDomainKind::Written && !e.conditions.is_empty())
-        .map(|(s, e)| (s.sym(), e.clone()))
-        .collect();
-    if blocks.is_empty() {
-        return;
+/// One CONDITIONAL provision block, as this pass reads it: the spec of its provision (what its
+/// clauses' own dictionary is a dictionary of), the relations its rules answer the spec's
+/// members with, the provision's conditions in the order written, and where they start among the
+/// dictionary's subs.
+struct Block {
+    spec: Symbol,
+    /// Each relation and the member it answers.
+    relations: Vec<(Symbol, Symbol)>,
+    conditions: Vec<BlockCondition>,
+    sub_offset: usize,
+}
+
+/// One condition of a block's provision, as a goal's bracket is matched against it: the spec it
+/// asks (canonical), and each binding it asks it at — the key, and the provider's parameter by
+/// its canonical variable. `None` where a binding is no parameter of the provider, or the
+/// condition is on a named slot's provider (`O: Ord[T]`): such a condition matches no goal, which
+/// the routing's bracket check then refuses.
+struct BlockCondition {
+    spec: Option<Symbol>,
+    bindings: Option<Vec<(String, Var)>>,
+}
+
+/// Proposal 077 S2c — the conditions of `spec`'s provision by `provider`, in the order written,
+/// and where they start among a dictionary's subs: after the spec's own chain and the provider's
+/// sort-level `requires` (the typer's layout, as `sort_domain_sub_offset` says for `SortDomain`).
+/// `Err` where the typer lays the dictionary out otherwise — the provider provides `spec` in more
+/// than one clause, conditional or not, read as alternatives with no condition slot. An
+/// unconditional provision has no conditions, at offset 0.
+pub(crate) fn block_layout(
+    kb: &mut KnowledgeBase,
+    provider: Symbol,
+    spec: Symbol,
+) -> Result<(Vec<crate::kb::ProvisionCondition>, usize), String> {
+    let spec = kb.canonical_sort_sym(spec);
+    let mut groups: Vec<crate::kb::ProvisionCondition> = Vec::new();
+    let mut found = 0;
+    for g in provision_conditions(kb, provider) {
+        if kb.canonical_sort_sym(g.provided) == spec {
+            found += 1;
+            groups = g.conditions;
+        }
     }
-    // In the sorts' interning order, so the frames grow alike on every run.
-    blocks.sort_by_key(|(s, _)| s.to_bits());
+    let another = format!(
+        "`{}` provides `{}` in another clause too, so a dictionary of it holds no condition the \
+         block could read",
+        kb.qualified_name_of(provider),
+        kb.local_name_of(spec),
+    );
+    if found > 1 {
+        return Err(another);
+    }
+    if groups.is_empty() {
+        return Ok((groups, 0));
+    }
+    let sub_offset = direct_requires_chain_rc(kb, spec).len()
+        + provider_dict_entries(kb, provider, None).entries.len();
+    let layout = dict_layout(kb, spec, provider, None);
+    if layout.spec_len + layout.provider_len != sub_offset + groups.len() {
+        return Err(another);
+    }
+    Ok((groups, sub_offset))
+}
+
+/// Every conditional block: a `SortDomain` block's `fill` (a written domain with conditions,
+/// which only a block has, `fill_derive::WrittenDomain`) and every other spec's block, by its
+/// filed members ([`KnowledgeBase::rule_members`]). In the providers' and specs' interning order,
+/// so the frames grow alike on every run. A block whose layout is refused is the drain's to
+/// refuse (`load::file_block_members`, `load::sort_domain_block_conditions`), and is skipped.
+fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
+    let mut groups: Vec<((Symbol, Symbol), Vec<(Symbol, Symbol)>)> = Vec::new();
+    let mut add = |provider: Symbol, spec: Symbol, relation: Symbol, member: Symbol| {
+        match groups.iter_mut().find(|(key, _)| *key == (provider, spec)) {
+            Some((_, relations)) if !relations.iter().any(|(r, _)| *r == relation) => {
+                relations.push((relation, member))
+            }
+            Some(_) => {}
+            None => groups.push(((provider, spec), vec![(relation, member)])),
+        }
+    };
+    if let (Some(sort_domain), Some(fill)) = (syms.sort_domain, syms.fill_member) {
+        for (decl, entry) in &kb.sort_domains {
+            if entry.kind == crate::kb::fill_derive::SortDomainKind::Written && !entry.conditions.is_empty() {
+                add(decl.sym(), sort_domain, entry.fill, fill);
+            }
+        }
+    }
+    for (&(provider, spec, member), &relation) in &kb.rule_members {
+        add(provider.sym(), spec, relation, member);
+    }
+    groups.sort_by_key(|((provider, spec), _)| (provider.to_bits(), spec.to_bits()));
+    let mut blocks = Vec::new();
+    for ((provider, spec), relations) in groups {
+        let Ok((conditions, sub_offset)) = block_layout(kb, provider, spec) else {
+            continue;
+        };
+        if conditions.is_empty() {
+            continue;
+        }
+        let conditions = conditions
+            .iter()
+            .map(|c| block_condition(kb, c))
+            .collect();
+        blocks.push(Block {
+            spec,
+            relations,
+            conditions,
+            sub_offset,
+        });
+    }
+    blocks
+}
+
+/// A provision's condition as a goal's bracket is matched against it ([`BlockCondition`]).
+fn block_condition(kb: &KnowledgeBase, condition: &crate::kb::ProvisionCondition) -> BlockCondition {
+    let c = condition.spec();
+    let spec = spec_base_functor(kb, c).map(|s| kb.canonical_sort_sym(s));
+    let bindings = match condition {
+        crate::kb::ProvisionCondition::AtSlot { .. } => None,
+        crate::kb::ProvisionCondition::Spec(c) => unwrap_spec_view_value(kb, c).and_then(|(_, bindings)| {
+            bindings
+                .iter()
+                .map(|(key, value)| {
+                    let decl = match value.head(kb) {
+                        ViewHead::Ident(s)
+                        | ViewHead::Functor {
+                            functor: s,
+                            pos_arity: 0,
+                            named_arity: 0,
+                        } => s,
+                        _ => return None,
+                    };
+                    let var = kb.canonical_type_param_var(decl)?;
+                    match kb.get_term(var) {
+                        Term::Var(v) => Some((kb.local_name_of(*key).to_string(), *v)),
+                        _ => None,
+                    }
+                })
+                .collect()
+        }),
+    };
+    BlockCondition { spec, bindings }
+}
+
+/// Lower every goal at a condition in the clauses of each conditional block's relations
+/// ([`conditional_blocks`]). Idempotent: a lowered goal is no member goal, so a second run finds
+/// nothing; a sealed load's clauses were lowered in that load.
+pub(super) fn lower_block_condition_goals(kb: &mut KnowledgeBase) {
     let Some(syms) = BlockSyms::resolve(kb) else {
         return;
     };
+    let blocks = conditional_blocks(kb, &syms);
+    if blocks.is_empty() {
+        return;
+    }
     let pass = kb.register_pass(BLOCK_CONDITION_PASS);
-    for (_, entry) in blocks {
-        for rid in kb.rules_by_functor(entry.fill) {
-            if kb.is_fact(rid) || rule_body_is_typed_once(kb, rid) {
-                continue;
+    for block in &blocks {
+        for &(relation, _) in &block.relations {
+            for rid in kb.rules_by_functor(relation) {
+                if kb.is_fact(rid) || rule_body_is_typed_once(kb, rid) {
+                    continue;
+                }
+                lower_clause(kb, rid, block, &syms, pass);
             }
-            lower_clause(kb, rid, &entry, &syms, pass);
         }
     }
 }
 
-/// The condition `k` a body goal fills at — `SortDomain[T = P].fill(x)`, `P` the parameter of
-/// `entry`'s condition `k` — or `None` for any other goal.
-fn condition_goal(
+/// What a goal of a conditional block's clause is read as, through the clause's own dictionary.
+enum Lowered {
+    /// `C[T = P].m(x…)`, its bracket condition `k`'s: read through slot `k` of the dictionary,
+    /// `fill` at a `SortDomain` condition by `apply_domain`.
+    Condition { k: usize, spec: Symbol, member: Symbol, fill: bool },
+    /// A call of the block's own member relation (`pick(?l)` in `pick`'s own clause, its
+    /// recursion): read through the dictionary the clause was handed, as a derived clause
+    /// recurses (`fill_derive`'s `SelfDict`) — at the block's own type.
+    Own { member: Symbol, fill: bool },
+}
+
+/// What `node` is read as in a clause of `block` ([`Lowered`]), or `None` for any other node.
+fn lowered_goal(
     kb: &KnowledgeBase,
     node: &Rc<NodeOccurrence>,
+    block: &Block,
     syms: &BlockSyms,
-    entry: &crate::kb::fill_derive::SortDomainEntry,
-) -> Option<usize> {
+) -> Option<Lowered> {
     let Some(Expr::Apply {
         functor,
         pos_args,
         named_args,
         type_args,
-        recv_type: Some(recv),
+        recv_type,
     }) = node.as_expr()
     else {
         return None;
     };
-    if kb.canonical_sym(*functor) != syms.fill_member
-        || pos_args.len() != 1
-        || !named_args.is_empty()
-        || !type_args.is_empty()
-    {
+    if !named_args.is_empty() || !type_args.is_empty() {
         return None;
     }
-    let head = recv.head(kb).functor_sym()?;
-    if kb.canonical_sort_sym(head) != syms.spec {
-        return None;
-    }
-    let ViewHead::Var(v) = recv.named_field(kb, "T")?.head(kb) else {
+    let Some(recv) = recv_type else {
+        let relation = kb.canonical_sym(*functor);
+        let &(_, member) = block
+            .relations
+            .iter()
+            .find(|(r, _)| kb.canonical_sym(*r) == relation)?;
+        let fill = syms.fill_member == Some(member) && syms.sort_domain == Some(block.spec) && pos_args.len() == 1;
+        return Some(Lowered::Own { member, fill });
+    };
+    let ViewHead::Functor {
+        functor: head,
+        named_arity,
+        ..
+    } = recv.head(kb)
+    else {
         return None;
     };
-    let j = entry
-        .params
-        .iter()
-        .position(|p| matches!(kb.get_term(p.var), Term::Var(pv) if *pv == v))?;
-    entry.conditions.iter().position(|&c| c == j)
+    let head = kb.canonical_sort_sym(head);
+    let owner = rule_member_spec(kb, *functor)?;
+    let k = block.conditions.iter().position(|c| {
+        c.spec == Some(head)
+            && spec_reaches(kb, head, owner)
+            && c.bindings.as_ref().is_some_and(|bindings| {
+                bindings.len() == named_arity
+                    && bindings.iter().all(|(key, var)| {
+                        recv.named_field(kb, key)
+                            .is_some_and(|arg| matches!(arg.head(kb), ViewHead::Var(v) if v == *var))
+                    })
+            })
+    })?;
+    let member = kb.canonical_sym(*functor);
+    let fill = syms.fill_member == Some(member) && syms.sort_domain == Some(head) && pos_args.len() == 1;
+    Some(Lowered::Condition {
+        k,
+        spec: head,
+        member,
+        fill,
+    })
 }
 
-/// Lower the member goals of one clause of a block's `fill`, and give it its read.
+/// The first node under `nodes`, at any depth, a clause of `block` reads through its dictionary.
+fn first_lowered(
+    kb: &KnowledgeBase,
+    nodes: &[Rc<NodeOccurrence>],
+    block: &Block,
+    syms: &BlockSyms,
+) -> Option<Rc<NodeOccurrence>> {
+    let mut stack: Vec<Rc<NodeOccurrence>> = nodes.iter().rev().cloned().collect();
+    while let Some(node) = stack.pop() {
+        if lowered_goal(kb, &node, block, syms).is_some() {
+            return Some(node);
+        }
+        if let Some(expr) = node.as_expr() {
+            let mut children = Vec::new();
+            for_each_child(expr, |c| children.push(Rc::clone(c)));
+            stack.extend(children.into_iter().rev());
+        }
+    }
+    None
+}
+
+/// What [`lower_node`] writes with.
+struct LowerCx<'a> {
+    block: &'a Block,
+    syms: &'a BlockSyms,
+    pass: crate::kb::occurrence::PassId,
+    self_index: u32,
+}
+
+/// `node` with every goal under it a clause of `block` reads through its dictionary rewritten
+/// so ([`Lowered`]), at any depth — a goal under `not` or a disjunction runs where the clause's
+/// read has bound the dictionary.
+fn lower_node(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc<NodeOccurrence> {
+    let Some(expr) = node.as_expr() else {
+        return Rc::clone(node);
+    };
+    if let Some(lowered) = lowered_goal(kb, node, cx.block, cx.syms) {
+        let Expr::Apply { pos_args, .. } = expr else {
+            unreachable!("a lowered goal is an application");
+        };
+        let at = |e: Expr| NodeOccurrence::new_expr(e, node.span, node.owner);
+        let synthesized = |e: Expr| NodeOccurrence::synthesized_expr(e, Rc::clone(node), cx.pass, node.owner);
+        let own = || at(Expr::Var(Var::DeBruijn(cx.self_index)));
+        let (dictionary, spec, member, fill) = match lowered {
+            Lowered::Condition { k, spec, member, fill } => {
+                let slot = synthesized(Expr::Apply {
+                    recv_type: None,
+                    functor: cx.syms.sub,
+                    pos_args: vec![
+                        own(),
+                        at(Expr::Const(Literal::Int((cx.block.sub_offset + k) as i64))),
+                    ],
+                    named_args: Vec::new(),
+                    type_args: Vec::new(),
+                });
+                (slot, spec, member, fill)
+            }
+            Lowered::Own { member, fill } => (own(), cx.block.spec, member, fill),
+        };
+        let args: Vec<Rc<NodeOccurrence>> = pos_args.iter().map(|a| lower_node(kb, a, cx)).collect();
+        let (functor, operands) = if fill {
+            (cx.syms.apply_domain, vec![dictionary, Rc::clone(&args[0])])
+        } else {
+            let mut operands = vec![dictionary, at(Expr::Ref(spec)), at(Expr::Ref(member))];
+            operands.extend(args);
+            (cx.syms.apply_member, operands)
+        };
+        return synthesized(Expr::Apply {
+            recv_type: None,
+            functor,
+            pos_args: operands,
+            named_args: Vec::new(),
+            type_args: Vec::new(),
+        });
+    }
+    let mut children = Vec::new();
+    for_each_child(expr, |c| children.push(Rc::clone(c)));
+    if children.is_empty() {
+        return Rc::clone(node);
+    }
+    let lowered: Vec<Rc<NodeOccurrence>> = children.iter().map(|c| lower_node(kb, c, cx)).collect();
+    if lowered.iter().zip(&children).all(|(a, b)| Rc::ptr_eq(a, b)) {
+        return Rc::clone(node);
+    }
+    crate::kb::simp_rewrite::reassemble(node, &lowered)
+}
+
+/// Lower the goals one clause of a block's relation reads through its dictionary, and give it
+/// its read.
 fn lower_clause(
     kb: &mut KnowledgeBase,
     rid: RuleId,
-    entry: &crate::kb::fill_derive::SortDomainEntry,
+    block: &Block,
     syms: &BlockSyms,
     pass: crate::kb::occurrence::PassId,
 ) {
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-    let at: Vec<Option<usize>> = body.iter().map(|n| condition_goal(kb, n, syms, entry)).collect();
-    let Some(first) = at.iter().position(Option::is_some) else {
+    let Some(anchor) = first_lowered(kb, &body, block, syms) else {
         return;
     };
-    let anchor = Rc::clone(&body[first]);
-    let owner = anchor.owner;
-    let span = anchor.span;
-    // The witness: the value the head matched, which a read handed no dictionary builds one from.
+    // The witness: the value the head matched, which a read handed no dictionary builds one
+    // from. A relation of no argument has none, and its goals are left to the bracket check.
     let head = kb.rule_head_value(rid).clone();
-    let witness = head
+    let Some(witness) = head
         .pos_arg(kb, 0)
         .map(|item| item.to_value())
         .and_then(|v| crate::kb::node_occurrence::value_to_term(kb, &v).ok())
-        .expect("a block's `fill` clause has one argument, a value with a term");
+    else {
+        return;
+    };
+    let owner = anchor.owner;
+    let span = anchor.span;
     let witness = crate::kb::node_occurrence::materialize_at(kb, witness, span);
     // The clause's own dictionary: a new clause variable, appended to the frame as the
     // typed-head pass appends its own (`implicit_domain_goals`).
@@ -159,54 +422,27 @@ fn lower_clause(
     let bounds = kb.rule_type_bounds(rid).to_vec();
     kb.extend_rule_frame_with_bounds(rid, &[self_var], bounds);
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let synthesized = |e: Expr, anchor: &Rc<NodeOccurrence>| {
-        NodeOccurrence::synthesized_expr(e, Rc::clone(anchor), pass, owner)
-    };
-    let read = synthesized(
+    let read = NodeOccurrence::synthesized_expr(
         Expr::Apply {
             recv_type: None,
             functor: syms.find_dictionary,
-            pos_args: vec![node(Expr::Ref(syms.spec)), node(Expr::Ref(syms.spec)), witness],
+            pos_args: vec![node(Expr::Ref(block.spec)), node(Expr::Ref(block.spec)), witness],
             named_args: vec![(syms.out_label, node(Expr::Var(Var::DeBruijn(self_index))))],
             type_args: Vec::new(),
         },
-        &anchor,
+        Rc::clone(&anchor),
+        pass,
+        owner,
     );
+    let cx = LowerCx {
+        block,
+        syms,
+        pass,
+        self_index,
+    };
     let mut lowered: Vec<Rc<NodeOccurrence>> = Vec::with_capacity(body.len() + 1);
     lowered.push(read);
-    for (goal, k) in body.into_iter().zip(at) {
-        let Some(k) = k else {
-            lowered.push(goal);
-            continue;
-        };
-        let Some(Expr::Apply { pos_args, .. }) = goal.as_expr() else {
-            unreachable!("a condition goal is an application");
-        };
-        let value = Rc::clone(&pos_args[0]);
-        let slot = synthesized(
-            Expr::Apply {
-                recv_type: None,
-                functor: syms.sub,
-                pos_args: vec![
-                    node(Expr::Var(Var::DeBruijn(self_index))),
-                    node(Expr::Const(Literal::Int((entry.sub_offset + k) as i64))),
-                ],
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
-            &goal,
-        );
-        lowered.push(synthesized(
-            Expr::Apply {
-                recv_type: None,
-                functor: syms.apply,
-                pos_args: vec![slot, value],
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
-            &goal,
-        ));
-    }
+    lowered.extend(body.iter().map(|n| lower_node(kb, n, &cx)));
     kb.set_rule_body_nodes(rid, lowered);
 }
 

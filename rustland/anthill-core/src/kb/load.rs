@@ -23504,6 +23504,29 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             })
             .collect();
         let spec = kb.local_name_of(job.spec).to_string();
+        // A `SortDomain` block's member is its `fill`, read where its domain is
+        // (`derive_sort_domains`): only its helpers are this pass's to check.
+        let sort_domain = kb
+            .try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC)
+            .map(|s| kb.canonical_sort_sym(s));
+        if sort_domain == Some(kb.canonical_sort_sym(job.spec)) {
+            let conditional = kb.sort_domain(job.provider).is_some_and(|e| {
+                e.kind == super::fill_derive::SortDomainKind::Written && !e.conditions.is_empty()
+            });
+            let fill: Vec<Symbol> = job
+                .names
+                .iter()
+                .zip(&relations)
+                .filter(|(n, _)| n.as_str() == "fill")
+                .filter_map(|(_, r)| *r)
+                .collect();
+            if conditional {
+                if let Some(why) = helper_reaching_a_member(kb, &job.names, &relations, &fill) {
+                    refuse_block(kb, &mut errors, &job, &relations, why);
+                }
+            }
+            continue;
+        }
         let members = spec_rule_members(kb, job.spec);
         // Each member, the relation the block's rule of its name is; a refusal, the first fault.
         let mut filed: Vec<(Symbol, Symbol)> = Vec::with_capacity(members.len());
@@ -23557,6 +23580,23 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             }
             continue;
         }
+        // A conditional block's goals read its conditions in the slots the typer lays them out
+        // in (`typing::block_layout`): a provider whose provision of the spec the typer reads as
+        // alternatives has none to read. And its helpers are handed no dictionary.
+        match super::typing::block_layout(kb, job.provider, job.spec) {
+            Err(why) => {
+                refuse_block(kb, &mut errors, &job, &relations, why);
+                continue;
+            }
+            Ok((conditions, _)) if !conditions.is_empty() => {
+                let members: Vec<Symbol> = filed.iter().map(|&(_, relation)| relation).collect();
+                if let Some(why) = helper_reaching_a_member(kb, &job.names, &relations, &members) {
+                    refuse_block(kb, &mut errors, &job, &relations, why);
+                    continue;
+                }
+            }
+            Ok(_) => {}
+        }
         for (member, relation) in filed {
             let before = kb.record_rule_member(job.provider, job.spec, member, relation);
             debug_assert!(
@@ -23566,6 +23606,71 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         }
     }
     errors
+}
+
+/// Proposal 077 S2c — refuse a provision block, with `why`: the error, and its clauses taken out —
+/// a refused block loads nothing.
+fn refuse_block(
+    kb: &mut KnowledgeBase,
+    errors: &mut Vec<LoadError>,
+    job: &BlockJob,
+    relations: &[Option<Symbol>],
+    why: String,
+) {
+    errors.push(LoadError::Other {
+        message: format!(
+            "the `where` block of the provision at {}: {why}",
+            render_decl_site(kb, job.site),
+        ),
+    });
+    let clauses: Vec<crate::kb::RuleId> = relations
+        .iter()
+        .flatten()
+        .flat_map(|&rel| kb.rules_by_functor(rel))
+        .collect();
+    for rid in clauses {
+        kb.retract(rid);
+    }
+}
+
+/// Proposal 077 S2c — why a CONDITIONAL block is refused for a helper: a rule of the block that
+/// answers no member of its spec and calls one of its `members`' relations. A member's clause
+/// reads the dictionary it is handed (its conditions, its own recursion, `typing::block_members`),
+/// and nothing hands a helper one, so the call would read a dictionary built from a value's type,
+/// its element unknown. A chain of helpers that reaches a member ends in one that calls it, so the
+/// direct call is the one to find. `None` where no helper calls one.
+fn helper_reaching_a_member(
+    kb: &KnowledgeBase,
+    names: &[String],
+    relations: &[Option<Symbol>],
+    members: &[Symbol],
+) -> Option<String> {
+    let members: Vec<Symbol> = members.iter().map(|&m| kb.canonical_sym(m)).collect();
+    for (name, helper) in names.iter().zip(relations) {
+        let Some(helper) = *helper else { continue };
+        if members.contains(&kb.canonical_sym(helper)) {
+            continue;
+        }
+        for rid in kb.rules_by_functor(helper) {
+            let mut stack: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+            while let Some(node) = stack.pop() {
+                let Some(expr) = node.as_expr() else { continue };
+                if let Expr::Apply { functor, .. } = expr {
+                    if members.contains(&kb.canonical_sym(*functor)) {
+                        let member = kb.local_name_of(*functor);
+                        let member = member.split('#').next().unwrap_or(member);
+                        return Some(format!(
+                            "its helper rule `{name}` calls `{member}`, which reads the block's \
+                             dictionary, and a helper of a conditional block is handed none — \
+                             write the goal in a member's own clause (proposal 077 S2c)"
+                        ));
+                    }
+                }
+                node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
+            }
+        }
+    }
+    None
 }
 
 /// Proposal 077 S2c — the RULE MEMBERS `spec` declares, by short name: each predicate DECLARED
@@ -50907,7 +51012,8 @@ impl<'a> Loader<'a> {
         }
         // A block of another spec than `SortDomain` is filed once every file of the load is in,
         // its rules checked against the members its spec declares (`file_block_members`).
-        if let (Ok(Some(spec)), None) = (&verdict, &refusal) {
+        if let (Ok(_), None, Some(spec)) = (&verdict, &refusal, block_spec) {
+            let spec = &spec;
             let spec_written = spec_name
                 .and_then(|n| n.segments.last())
                 .map(|s| self.parsed.symbols.local_name(*s).to_owned())

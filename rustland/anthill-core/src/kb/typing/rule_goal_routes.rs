@@ -3533,18 +3533,27 @@ fn refuse_unread_brackets(
                 Some(Expr::Apply { recv_type: Some(recv), .. })
                     if recv.named_field(kb, "T").is_some_and(|t| matches!(t.head(kb), ViewHead::Var(_)))
             );
-            let domain = match (is_fill, at_parameter) {
-                (true, true) => {
-                    "; a parameter's domain is read in its sort's `SortDomain` block, through a \
-                     condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = \
-                     B] where …` — or at a column typed at it"
+            // The spec whose condition reads it: the bracket's own (`SortDomain` for `fill`).
+            let bracket_spec = match node.as_expr() {
+                Some(Expr::Apply { recv_type: Some(recv), .. }) => recv.head(kb).functor_sym(),
+                _ => None,
+            };
+            let member_of_a_spec = rule_member_spec(kb, relation).is_some();
+            let domain = match (is_fill, at_parameter, bracket_spec) {
+                (_, true, Some(spec)) if is_fill || member_of_a_spec => {
+                    let spec = kb.local_name_of(spec).to_string();
+                    format!(
+                        "; a parameter's `{spec}` is read in its sort's `{spec}` block, through a \
+                         condition of the provision — `provides {spec}[T = …] :- {spec}[T = B] \
+                         where …` — or, written without the bracket, through a requirement the \
+                         clause states (`:- {spec}[T = A]`)"
+                    )
                 }
-                (true, false) => {
-                    "; a variable typed at the sort is filled by its `SortDomain` — write \
-                     `rule colours(?x: Colour) :- true` and the goal `colours(?x)` for \
-                     `SortDomain[T = Colour].fill(?x)`"
-                }
-                (false, _) => "",
+                (true, false, _) => "; a variable typed at the sort is filled by its \
+                     `SortDomain` — write `rule colours(?x: Colour) :- true` and the goal \
+                     `colours(?x)` for `SortDomain[T = Colour].fill(?x)`"
+                    .to_string(),
+                _ => String::new(),
             };
             format!(
                 "a sort's type bracket on `{name}` in a rule body is not read — `{name}` has no \

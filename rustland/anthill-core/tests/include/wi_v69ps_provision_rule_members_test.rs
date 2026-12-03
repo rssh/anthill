@@ -344,6 +344,27 @@ fn a_block_this_stage_does_not_load_is_refused() {
             "  rule f[A](?x: A) :- Fillable[T = A], Fillable.fill(?x)\n",
             "`fill` under a `Fillable` requirement is not dispatched yet",
         ),
+        // S2c's conditional slice: a goal at a parameter the provision takes no condition at is
+        // read by no one; a provider that provides the spec in another clause too has no slot
+        // for the block to read.
+        (
+            "  sort Box[T]\n    entity box(v: T)\n    provides Pick[T = Box[T = T]] where\n      rule pick(box(v: ?v)) :- Pick[T = T].pick(?v)\n    end\n  end\n",
+            "through a condition of the provision",
+        ),
+        (
+            "  sort Box[T]\n    entity box(v: T)\n    provides Pick[T = Box[T = T]] :- Pick[T = T] where\n      rule pick(box(v: ?v)) :- Pick[T = T].pick(?v)\n    end\n    provides Pick[T = Box[T = T]]\n  end\n",
+            "provides `Pick` in another clause too",
+        ),
+        // Found building S2c's second slice: a helper of a conditional block that calls a member
+        // relation calls it with no dictionary.
+        (
+            "  sort L[T]\n    entity lnil\n    entity lcons(h: T, t: L[T = T])\n    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where\n      rule fill(lnil) :- true\n      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), rest(?t)\n      rule rest(?t) :- fill(?t)\n    end\n  end\n",
+            "its helper rule `rest` calls `fill`",
+        ),
+        (
+            "  sort Tr[T]\n    entity leaf(v: T)\n    entity node(l: Tr[T = T])\n    provides Pick[T = Tr[T = T]] :- Pick[T = T] where\n      rule pick(leaf(v: ?v)) :- Pick[T = T].pick(?v)\n      rule pick(node(l: ?l)) :- down(?l)\n      rule down(?l) :- pick(?l)\n    end\n  end\n",
+            "its helper rule `down` calls `pick`",
+        ),
         // Found by the review of S2c's first slice: a block of a spec with no type parameter wrote
         // rules no requirement could read; a member goal in a directional equation's right side
         // was woven into a dispatch nothing runs, and in its guard loaded, never handed a
@@ -506,3 +527,169 @@ fn a_rule_member_is_read_through_its_requirements_dictionary() {
     }
 }
 
+
+/// The program of S2c's conditional rows: `Pick` blocks on parameterised carriers, each reading
+/// its condition — `Box` its element's `Pick`, `Bag` its element's `SortDomain`, `Pair` two
+/// `Pick` conditions written `B` before `A`.
+const COND_MEMBERS: &str = "namespace v69ps.s2c2
+  import anthill.prelude.{Int64, Error, EmptyStream, List}
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    entity blue
+    provides Pick[T = Colour] where
+      rule pick(red) :- true
+      rule pick(?x) :- ?x <=> blue()
+    end
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+      rule pick(nobox) :- true
+      rule pick(box(v: ?v)) :- Pick[T = T].pick(?v)
+    end
+  end
+  sort Bag[T]
+    entity bag(v: T)
+    provides Pick[T = Bag[T = T]] :- SortDomain[T = T] where
+      rule pick(bag(v: ?v)) :- SortDomain[T = T].fill(?v)
+    end
+  end
+  sort Pair[A, B]
+    entity pair(a: A, b: B)
+    provides Pick[T = Pair[A = A, B = B]] :- Pick[T = B], Pick[T = A] where
+      rule pick(pair(a: ?a, b: ?b)) :- Pick[T = A].pick(?a), Pick[T = B].pick(?b)
+    end
+  end
+  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+  sort Driver
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+      picks[A = X]().takeN(10).collect()
+    operation boxes() -> List[T = (x: Box[T = Colour])] effects {Error} = listPicks[X = Box[T = Colour]]()
+    operation bags() -> List[T = (x: Bag[T = Colour])] effects {Error} = listPicks[X = Bag[T = Colour]]()
+    operation pairs() -> List[T = (x: Pair[A = Colour, B = Letter])] effects {Error} =
+      listPicks[X = Pair[A = Colour, B = Letter]]()
+  end
+end
+";
+
+/// A CONDITIONAL BLOCK OF ANY SPEC READS ITS CONDITIONS (077 S2c): `Box`'s `Pick[T = T].pick(?v)`
+/// is read through slot `k` of the block's own dictionary — the `Pick` dictionary of its element,
+/// which the requirement machinery laid out there — so `Box[T = Colour]` picks `nobox` and
+/// `Colour`'s `red` and `blue`; `Bag`'s `SortDomain[T = T].fill(?v)` fills from its element's
+/// domain, `Colour`'s three values; `Pair`'s conditions are read in the order its provision
+/// writes them, `a` from `Colour`'s picks and `b` from `Letter`'s. FAILS with the pass reading
+/// `SortDomain` blocks alone (`typing::lower_block_condition_goals`: the goals are refused as
+/// unread), with `apply_member` not reading a slot (`lower_apply_member`: no dictionary there),
+/// and with the conditions read in reverse (`pairs`: `a` from `Letter`'s).
+#[test]
+fn a_conditional_block_of_any_spec_reads_its_conditions() {
+    let mut interp = crate::common::interp_for(COND_MEMBERS);
+    for (entry, want) in [
+        ("boxes", "[(x: nobox), (x: box(v: red)), (x: box(v: blue))]"),
+        ("bags", "[(x: bag(v: red)), (x: bag(v: green)), (x: bag(v: blue))]"),
+        ("pairs", "[(x: pair(a: red, b: b)), (x: pair(a: blue, b: b))]"),
+    ] {
+        let got = interp
+            .call(&format!("v69ps.s2c2.Driver.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+        assert_eq!(crate::common::show_value(interp.kb(), &got), want, "{entry}");
+    }
+}
+
+/// The program of the recursion rows: a list whose `SortDomain` block recurses on its tail, a tree
+/// whose `Pick` block recurses on its children, and a `Pick` block whose condition goal stands
+/// under a disjunction.
+const RECURSIVE: &str = "namespace v69ps.rec
+  import anthill.prelude.{Int64, Error, EmptyStream, List}
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Pick[T = Colour] where
+      rule pick(red) :- true
+    end
+  end
+  sort L[T]
+    entity lnil
+    entity lcons(h: T, t: L[T = T])
+    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where
+      rule fill(lnil) :- true
+      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), fill(?t)
+    end
+  end
+  sort Tr[T]
+    entity leaf(v: T)
+    entity node(l: Tr[T = T], r: Tr[T = T])
+    provides Pick[T = Tr[T = T]] :- Pick[T = T] where
+      rule pick(leaf(v: ?v)) :- Pick[T = T].pick(?v)
+      rule pick(node(l: ?l, r: ?r)) :- pick(?l), pick(?r)
+    end
+  end
+  sort Or[T]
+    entity or(v: T)
+    provides Pick[T = Or[T = T]] :- Pick[T = T] where
+      rule pick(or(v: ?v)) :- (Pick[T = T].pick(?v) | ?v <=> green())
+    end
+  end
+  rule lists(?x: L[T = Colour]) :- true
+  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+  sort Driver
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+      picks[A = X]().takeN(3).collect()
+    operation trees() -> List[T = (x: Tr[T = Colour])] effects {Error} = listPicks[X = Tr[T = Colour]]()
+    operation ors() -> List[T = (x: Or[T = Colour])] effects {Error} = listPicks[X = Or[T = Colour]]()
+  end
+end
+";
+
+/// A CONDITIONAL BLOCK'S OWN RECURSION READS THE DICTIONARY IT WAS HANDED (077 S2c): `fill(?t)` in
+/// `L`'s block and `pick(?l)` in `Tr`'s are its own member at its own type, read through the
+/// clause's dictionary as a derived clause recurses — so the list's tail is filled from `Colour`'s
+/// domain at every depth, and the tree's leaves from `Colour`'s picks. A condition goal under a
+/// disjunction is read there too (`Or`: `red`, and `green` from the other branch). FOUND building
+/// S2c's second slice, in S2b's committed code: the recursive call carried no dictionary, so its
+/// read built one from the value's type, its element unknown — the list answered `lcons(h: red,
+/// t: lcons(h: ?_, t: lnil))` and the tree raised. FAILS with the own-member calls not lowered
+/// (`typing::block_members`' `Lowered::Own`): the same two answers. The disjunction FAILS with
+/// the lowering at the top level only (the goal under it is refused as unread).
+#[test]
+fn a_conditional_blocks_recursion_reads_its_own_dictionary() {
+    let mut kb = crate::common::load_kb_with(RECURSIVE);
+    assert_eq!(
+        shown_n(&mut kb, "v69ps.rec.lists", 3),
+        ["lnil", "lcons(h: red, t: lnil)", "lcons(h: red, t: lcons(h: red, t: lnil))"]
+    );
+    let mut interp = crate::common::interp_for(RECURSIVE);
+    for (entry, want) in [
+        (
+            "trees",
+            "[(x: leaf(v: red)), (x: node(l: leaf(v: red), r: leaf(v: red))), (x: node(l: leaf(v: red), r: node(l: leaf(v: red), r: leaf(v: red))))]",
+        ),
+        ("ors", "[(x: or(v: red)), (x: or(v: green))]"),
+    ] {
+        let got = interp
+            .call(&format!("v69ps.rec.Driver.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+        assert_eq!(crate::common::show_value(interp.kb(), &got), want, "{entry}");
+    }
+}

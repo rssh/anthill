@@ -9630,7 +9630,7 @@ impl KnowledgeBase {
                 "apply_member: the goal names no spec and member".to_string(),
             );
         };
-        let d = match self.walk_arg(goal.pos_arg(self, 0), subst) {
+        let mut d = match self.walk_arg(goal.pos_arg(self, 0), subst) {
             Some(d) if self.value_is_unbound_var(&d) => return ApplyDomainLowering::NotYet,
             Some(d) => d.carried().clone(),
             None => {
@@ -9639,6 +9639,42 @@ impl KnowledgeBase {
                 );
             }
         };
+        // A block's condition goal reads a SLOT of its clause's own dictionary,
+        // `__domain_sub(?self, k)` (`typing::block_members`): the dictionary there is the
+        // `k`-th sub, built by the requirement machinery whole, as a condition's is.
+        while let ViewHead::Functor {
+            functor,
+            pos_arity: 2,
+            ..
+        } = d.head(self)
+        {
+            if self.builtin_of(functor) != Some(BuiltinTag::DomainSub) {
+                break;
+            }
+            let inner = match self.walk_arg(d.pos_arg(self, 0), subst) {
+                Some(inner) if self.value_is_unbound_var(&inner) => return ApplyDomainLowering::NotYet,
+                Some(inner) => inner.carried().clone(),
+                None => {
+                    return ApplyDomainLowering::Error(
+                        "apply_member: a `__domain_sub` with no dictionary".to_string(),
+                    );
+                }
+            };
+            let Some(ViewHead::Const(Literal::Int(k))) = d.pos_arg(self, 1).map(|i| i.head(self)) else {
+                return ApplyDomainLowering::Error(
+                    "apply_member: a `__domain_sub` with no index".to_string(),
+                );
+            };
+            d = match self.walk_arg(inner.pos_arg(self, k as usize), subst) {
+                Some(sub) if self.value_is_unbound_var(&sub) => return ApplyDomainLowering::NotYet,
+                Some(sub) => sub.carried().clone(),
+                None => {
+                    return ApplyDomainLowering::Error(format!(
+                        "apply_member: the dictionary has no sub-dictionary {k}"
+                    ));
+                }
+            };
+        }
         let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
             return ApplyDomainLowering::Error(
                 "apply_member: this KB never loaded `anthill.realization.runtime.Dictionary`"

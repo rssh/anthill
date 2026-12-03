@@ -156,7 +156,7 @@ use call_shape::*;
 pub use apply::*;
 use arg_hints::*;
 pub(crate) use args::*;
-use block_members::*;
+pub(crate) use block_members::*;
 pub(crate) use bridge::*;
 pub(crate) use build::*;
 pub use call_class::*;

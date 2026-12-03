@@ -228,6 +228,37 @@ k` of the block's own dictionary, the layout the typer gives the provision; a bl
 reads a condition handed the dictionary. Rows: a `Pick` block on `Box[T]` reading its element's
 `Pick`; `Box`'s `SortDomain` through the table, 4 / 2 / 3.
 
+**S2c-2 — built (2026-12-03).** The block-condition pass (`typing/block_members.rs`) reads every
+conditional block alike: a `SortDomain` block's `fill` from the domain table, any other spec's
+from its filed members; each block's conditions off its provision's row in the order written,
+from the offset the typer lays them at (`typing::block_layout`: the spec's own chain, then the
+provider's sort-level `requires`; refused where the typer reads the provision as alternatives,
+which the drain now checks for every spec). A goal `C[T = P].m(x…)` whose bracket is condition
+`k`'s — its spec, and each binding at the provider's parameter — is read through slot `k` of
+the clause's own dictionary: `apply_domain(__domain_sub(?self, k), x)` for `SortDomain`'s `fill`,
+`apply_member(__domain_sub(?self, k), C, m, x…)` otherwise, `apply_member` reading the slot. A
+condition on a named slot's provider (C77F3's `O: Ord[T]`) matches no goal. The routing's
+unread-bracket refusal names the condition for any spec's member. Rows:
+`a_conditional_block_of_any_spec_reads_its_conditions` (`Box`'s element's `Pick`; a `Pick` block
+reading `SortDomain`; `Pair`'s two conditions in written order) and two refusals; S2b's rows
+unchanged, now read through the same pass. Back-outs measured at the rows.
+
+FOUND building it, in S2b's committed code (18a6819c9): a conditional block's RECURSION — `fill(?t)`
+in a list's `SortDomain` block, `pick(?l)` in a tree's `Pick` block — called its own relation with
+no dictionary, so the read built one from the value's type, its element unknown: the list
+answered `lcons(h: red, t: lcons(h: ?_, t: lnil))`, the tree raised. Now a call of the block's own
+member in its clauses is read through the dictionary the clause was handed (`Lowered::Own`), as a
+derived clause recurses — at the block's own type (a call at another instance of the carrier, a
+polymorphic recursion, would read the wrong one: no row writes one). The pass lowers at any depth,
+so a goal under a disjunction or `not` is read there too (S2b's left item). A helper of a
+conditional block that calls a member relation is refused at the drain (`helper_reaching_a_member`):
+nothing hands a helper the dictionary. Rows: `a_conditional_blocks_recursion_reads_its_own_dictionary`
+and the helper refusals, back-outs measured. Reviewed (/code-review high): the unread-bracket hint
+now says to drop the bracket under a requirement; the first-argument witness of a block's read is
+reached by no unfilled read now. Left: a helper that reads the block's dictionary (routing the
+calling clause's to it); a written block's generation by size (its own clauses spend no round's
+budget, so a recursive block enumerates depth first, its clause order the order).
+
 Taken by default (each follows from a principle already stated; say if one should go otherwise):
 
 1. A member goal NO requirement covers — `Pick.pick(?x)` in a rule with no `Pick` requirement, no
