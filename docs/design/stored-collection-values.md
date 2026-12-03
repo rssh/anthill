@@ -22,8 +22,13 @@ text is agreed with the user first.
   (§6).
 - **A `MutableMap` is serialized and recreated (§3.3)** — stored as its contents, read back as a
   fresh map with them.
+- **§5's A–D**, each as §5 now states it: a value at an interface is stored as its provider's
+  value with its type; a host-implemented provider's data is a constructor of its canonical
+  entries, sorted by key, which its own operations accept as a value; source writes a stored map
+  with that constructor; a tree is kept as built, and rebuilt from its ascending elements only
+  where one term per value is wanted.
 
-Open: §5's decisions A–E.
+Open: §5's E.
 
 ## 0. The requirement
 
@@ -80,6 +85,12 @@ and its providers, and picks the default map by `K` as `Set`'s literal picks its
 | `MapReadable[M, K, V]` (001) | `PersistentMap` (host, `imbl`), `SortedMap` (a tree, `O: Ord[T = K]`), `MutableMap` (the arena handle) | `Hash` → hash map, else `Ord` → `SortedMap` (001 §Key discipline; its Open Q 14 owns the spelling) |
 
 So a value at either interface is a provider's value, and storage is one question for both.
+
+**More providers to come** (the user, 2026-12-03): `PersistentHashMap` — the hash map, 001's
+`PersistentMap` named for its key discipline — and `PersistentStoredMap`, a persistent map whose
+entries live in a store (001's DB-backed `MapReadable`, access effect `{ Error, -Branch }`). The
+design leaves room for both: §3.2 serves any host-implemented provider, and a store-backed one's
+stored value is its own question (§3.5).
 
 ## 2. What the stored chain is, by the language's own rules
 
@@ -195,6 +206,14 @@ The alternative is to store **the elements alone** and read them back through th
 compares across providers — and needs no names, but loses which provider held the value and its
 ordering. That is §5's decision A.
 
+### 3.5 A store-backed map
+
+A `PersistentStoredMap`'s entries live in its store, not in the value, so its contents are not
+what it naturally serializes to: the store already holds them. Its stored form is the store's
+durable identifier of the map, which library/005 puts in the row's ordinary value (a session
+`FactRef` is never serialized); reading it back opens the map in the store. Whether a round trip
+then also owes the contents — a snapshot — is the provider's to decide when it is designed.
+
 ## 4. What it changes
 
 - **The codec.** `decode_value` builds §3's data — at an interface, the provider's value with its
@@ -215,17 +234,25 @@ ordering. That is §5's decision A.
 
 ## 5. Decisions for the user
 
-- **A. A value at an interface: the provider's value with its type (§3.4), or its elements
-  alone?** The first keeps the provider and its ordering, by name, and makes files depend on the
-  program's names; the second needs no names and loses both.
-- **B. A host-implemented provider's data (§3.2):** its constructor (e.g. an entries constructor
-  of `PersistentMap`), the canonical order of its entries, and that its host operations accept
-  it as a value.
-- **C. How source writes a stored map** — the constructor of B directly, or a literal.
-- **D. A tree provider's canonical spelling (§3.1)** — the tree as built, or rebuilt from the
-  ascending elements where one term per value is wanted.
-- **E. A mutable map held twice in one stored value (§3.3)** — recreated as one map (the stored
-  form keeps a reference between the two places) or as two.
+- **A. A value at an interface** — DECIDED 2026-12-03: the provider's value with its type (§3.4);
+  orderings and hashes by sort name, files depending on the program's names.
+- **B. A host-implemented provider's data (§3.2)** — DECIDED 2026-12-03: a constructor of the
+  provider over its canonical entries, sorted by key, each once; its host operations accept it as
+  a value.
+- **C. How source writes a stored map** — DECIDED 2026-12-03: with B's constructor; a literal may
+  come later.
+- **D. A tree provider's canonical spelling (§3.1)** — DECIDED 2026-12-03: the tree as built;
+  rebuilt from its ascending elements only where one term per value is wanted (a data file's
+  dedup, a fact's identity).
+- **E. A mutable map held twice in one stored value (§3.3)** — OPEN. Recommended: identity local
+  to the stored value — the first place holds the contents, later places refer to it by an id the
+  document mints, and a read creates one fresh map per id; nothing is looked up outside the
+  document, and each read creates fresh maps. Not recommended: a durable identity looked up at
+  read ("reuse the map if one with this identity exists"): an arena handle is session-local and
+  its slots are reused, so it needs a durable id minted at `new()` and a registry; a file whose
+  contents differ from the live map's either loses to it in silence or writes into it, an effect
+  the read does not declare; and it is a persistent heap, proposal 037's territory. Library/005's
+  precedent: a durable identifier is the program's own data, never a serialized handle.
 
 ## 6. Order of work
 
