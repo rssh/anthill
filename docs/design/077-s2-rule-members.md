@@ -273,12 +273,15 @@ Taken by default (each follows from a principle already stated; say if one shoul
    witness, the provider a dictionary of its provision names (`SortDomain` keeps open question 5's
    refusal).
 
-## RESUME — S2c: the member table and the dispatch
+## RESUME — S2 done; next, 077 S3 with WI-20261127-DAPCN's S3–S4
 
-S2b is built (both slices). Next, per the plan above: every domain — derived, primitive, written,
-a block's — filed in a member table keyed by spec member (S1 (c): not by short name); a builtin
-`apply_member(D, member, args…)` lowered in the resolver from the dictionary's provider and the
-member, `apply_domain` its `Fillable.fill` case; the typer weaving a rule-member goal covered by
-a declared requirement into it (a guarded rule's `Pick[T = A].pick(?x)`); a block of another spec
-than `SortDomain` loaded (today refused, "is not dispatched yet"). Rows: the plan's `Pick`; `Box`
-still 4 / 2 / 3 through the derived `Colour` member.
+S2 is built: S2a (00beca82b), S2b (18a6819c9), S2c (3ae814a42, 3957433e7), the merge of
+origin/main between (17e8449a3, pushed). What it leaves is listed above, each slice's "Left".
+
+Next by the order the user set (077's status line, the ticket): 077 S3 — a rule member at a
+concrete type by lookup by head, the `SortDomain` and `Fillable` rows derived EAGERLY for every
+sort (decided 2026-12-02, S1 (a)), typed columns through the requirement machinery — together with
+DAPCN's S3 (relations of facts parametrised and selected by type; 060.1 §8.13 decided there) and
+S4 (nothing read off a value; 060.1 §8.24 to decide with the user before it). Start by drawing
+S3's plan against the code, as this document drew S2's, and go through its open questions with the
+user before building.
