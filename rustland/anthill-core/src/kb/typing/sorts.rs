@@ -504,9 +504,23 @@ fn elaborate_rules(
     // exists to enforce.
     install_typed_head_domain_goals(kb);
 
+    // Proposal 077 S2b: a conditional `SortDomain` block's member goals, read through the
+    // dictionary its `fill` is handed — after the typer has read them as written, before the
+    // routing refuses a spec's rule goal no clause answers (`block_members`).
+    lower_block_condition_goals(kb);
+
     // A rule's declared requirements — the head introducer's guards — compiled into reads
     // of their dictionaries, each covered call woven through its own.
-    errors.extend(install_rule_provider_dictionaries(kb));
+    // Each refusal located at its call (proposal 077 S2c gave the pass a refusal of its own).
+    let installed = install_rule_provider_dictionaries(kb);
+    // Proposal 077 S2c: a rule member goal no requirement covers reaches nothing — refused, now
+    // that the guards' pass above has woven the covered ones (`block_members`).
+    let uncovered = refuse_uncovered_member_goals(kb);
+    sources.resize(errors.len(), None);
+    for (err, src) in installed.into_iter().chain(uncovered) {
+        errors.push(err);
+        sources.push(src);
+    }
     // WI-642: this flags a rule-body spec-op call whose requirement is neither declared nor
     // satisfiable by a provision — statically missing, so the call would fail at
     // resolution for a reason no message names. Runs after the guards' reads are installed

@@ -839,6 +839,18 @@ pub struct FieldDecl {
 
 // ── Rule ────────────────────────────────────────────────────────
 
+/// Proposal 077 §1–§2 — the provision a rule's `where` block belongs to: its spec as the clause
+/// writes it (`provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where …`), and the names
+/// the block's rules have. The provision's conditions are read off its row, where the typer reads
+/// them (`load::sort_domain_block_conditions`).
+#[derive(Debug, Clone)]
+pub struct RuleProvision {
+    pub spec: TypeExpr,
+    /// The names the block's rules have, as written (`fill`, a helper's): what the block
+    /// implements, read before any of its rules loads.
+    pub names: Vec<Symbol>,
+}
+
 #[derive(Debug)]
 pub struct Rule {
     /// The rule's citation label: the one written, or — for a rule that stores a clause
@@ -871,6 +883,13 @@ pub struct Rule {
     pub head_captures: Vec<Option<usize>>,
     pub body: Option<Vec<ParseTermId>>,
     pub meta: Option<MetaBlock>,
+    /// Proposal 077 §1–§2 (WI-20261127-V69PS S2b) — the provision whose `where` block this rule is
+    /// written in, as written (`SortDomain[T = Colour]`); `None` for every other rule. A block's
+    /// rule is a rule of the block's own sort: the converter names it, and every application in
+    /// the block's rules of a name a rule of the block has, `name#Spec` — a name no program can
+    /// spell — so no name outside the block reaches it and no clause of it lands on a relation
+    /// outside the block (077 §2, decided 2026-12-03).
+    pub provision: Option<RuleProvision>,
     pub span: Span,
 }
 

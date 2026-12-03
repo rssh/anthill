@@ -505,6 +505,17 @@ pub enum BuiltinTag {
     /// re-asks it; still undecided at the drain, it flounders loudly.
     ApplyDomain,
 
+    /// Proposal 077 S2c (WI-20261127-V69PS) — `apply_member(D, Spec, member, args…)`: the rule
+    /// `member` of the spec `Spec`, at the provider the dictionary `D` names. Like
+    /// [`Self::ApplyDomain`], A METACALL WITH A DETERMINATE FUNCTOR: `step_init` REPLACES it with
+    /// the goal of the relation that answers the member at that provider
+    /// (`KnowledgeBase::rule_members`, [`KnowledgeBase::lower_apply_member`]), handed `D` on its
+    /// reads of `Spec`, and asks it in the same step. The typer writes it for a member goal a
+    /// clause's requirement covers: `Pick.pick(?x)` under `Pick[T = A]`.
+    ///
+    /// Reached here only when `D` is still a variable: the goal DELAYS, and rotation re-asks it.
+    ApplyMember,
+
     /// WI-20260925-SHED7 — `__domain_sub(?self, k)`: "the `k`-th sub-dictionary of `?self`",
     /// the one spelling a derived `fill` clause writes for a parameter's condition
     /// (`kb::fill_derive`). NEVER A GOAL: `apply_domain` evaluates it where it stands, as its
@@ -4129,12 +4140,19 @@ impl SearchStream {
             // CONFORMS, and its pin (the bound's variables, read off the value) is merged
             // into σ here, occurs-checked as a builtin's bindings are. A goal that cannot be
             // lowered yet falls through to the builtin, which delays it.
-            if tag == BuiltinTag::ApplyDomain {
+            if tag == BuiltinTag::ApplyDomain || tag == BuiltinTag::ApplyMember {
                 let subst = frame.subst.clone();
                 // `Some((goal, pin))` when decided: the `fill` goal to run next (none when
                 // the bound held with nothing left to run), and the conform pin.
+                // `apply_member` (proposal 077 S2c) lowers to its relation's goal the same way,
+                // with no conform and no rounds.
+                let lowering = if tag == BuiltinTag::ApplyMember {
+                    kb.lower_apply_member(&goal_val, &subst)
+                } else {
+                    kb.lower_apply_domain(&goal_val, &subst)
+                };
                 let decided: Option<(Option<(Value, bool)>, Option<Substitution>)> =
-                    match kb.lower_apply_domain(&goal_val, &subst) {
+                    match lowering {
                         ApplyDomainLowering::Goal { goal, pin, rounds } => {
                             Some((Some((goal, rounds)), pin))
                         }
@@ -8777,6 +8795,8 @@ impl KnowledgeBase {
             // type is still unpinned, a value with no domain still unbound), and every fault the
             // evidence could name was the lowering's to report.
             BuiltinTag::ApplyDomain => BuiltinResult::delay(),
+            // `apply_member` likewise: reached only while its dictionary is still a variable.
+            BuiltinTag::ApplyMember => BuiltinResult::delay(),
             BuiltinTag::DomainSub => BuiltinResult::Error(ResolveError::new(
                 "`__domain_sub` is `apply_domain`'s dictionary operand, not a goal".to_string(),
             )),
@@ -9598,6 +9618,131 @@ fn view_has_type_variable<V: TermView + ?Sized>(kb: &KnowledgeBase, v: &V) -> bo
 }
 
 impl KnowledgeBase {
+    /// Proposal 077 S2c (WI-20261127-V69PS) — what an `apply_member(D, Spec, member, args…)` goal
+    /// lowers to: the goal of the relation that answers `Spec`'s rule `member` at the provider
+    /// `D` names ([`KnowledgeBase::rule_members`]), handed `D` on its reads of `Spec`. `D` still
+    /// a variable waits; a value that is no dictionary, or a provider that implements no such
+    /// member, is a fault, reported as a builtin's is.
+    pub(crate) fn lower_apply_member(&mut self, goal: &Value, subst: &Substitution) -> ApplyDomainLowering {
+        let ViewHead::Functor { pos_arity, .. } = goal.head(self) else {
+            return ApplyDomainLowering::Error("apply_member: not an application".to_string());
+        };
+        let named = |kb: &Self, i: usize| -> Option<Symbol> {
+            match goal.pos_arg(kb, i)?.head(kb) {
+                ViewHead::Ident(s)
+                | ViewHead::Functor {
+                    functor: s,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } => Some(s),
+                _ => None,
+            }
+        };
+        let (Some(spec), Some(member)) = (named(self, 1), named(self, 2)) else {
+            return ApplyDomainLowering::Error(
+                "apply_member: the goal names no spec and member".to_string(),
+            );
+        };
+        let mut d = match self.walk_arg(goal.pos_arg(self, 0), subst) {
+            Some(d) if self.value_is_unbound_var(&d) => return ApplyDomainLowering::NotYet,
+            Some(d) => d.carried().clone(),
+            None => {
+                return ApplyDomainLowering::Error(
+                    "apply_member: the goal carries no dictionary operand".to_string(),
+                );
+            }
+        };
+        // A block's condition goal reads a SLOT of its clause's own dictionary,
+        // `__domain_sub(?self, k)` (`typing::block_members`): the dictionary there is the
+        // `k`-th sub, built by the requirement machinery whole, as a condition's is.
+        while let ViewHead::Functor {
+            functor,
+            pos_arity: 2,
+            ..
+        } = d.head(self)
+        {
+            if self.builtin_of(functor) != Some(BuiltinTag::DomainSub) {
+                break;
+            }
+            let inner = match self.walk_arg(d.pos_arg(self, 0), subst) {
+                Some(inner) if self.value_is_unbound_var(&inner) => return ApplyDomainLowering::NotYet,
+                Some(inner) => inner.carried().clone(),
+                None => {
+                    return ApplyDomainLowering::Error(
+                        "apply_member: a `__domain_sub` with no dictionary".to_string(),
+                    );
+                }
+            };
+            let Some(ViewHead::Const(Literal::Int(k))) = d.pos_arg(self, 1).map(|i| i.head(self)) else {
+                return ApplyDomainLowering::Error(
+                    "apply_member: a `__domain_sub` with no index".to_string(),
+                );
+            };
+            d = match self.walk_arg(inner.pos_arg(self, k as usize), subst) {
+                Some(sub) if self.value_is_unbound_var(&sub) => return ApplyDomainLowering::NotYet,
+                Some(sub) => sub.carried().clone(),
+                None => {
+                    return ApplyDomainLowering::Error(format!(
+                        "apply_member: the dictionary has no sub-dictionary {k}"
+                    ));
+                }
+            };
+        }
+        let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
+            return ApplyDomainLowering::Error(
+                "apply_member: this KB never loaded `anthill.realization.runtime.Dictionary`"
+                    .to_string(),
+            );
+        };
+        let provider = match d.head(self) {
+            ViewHead::Functor { functor, .. } if functor == ctor => self.dictionary_impl(&d, impl_key).ok(),
+            _ => None,
+        };
+        let Some(provider) = provider else {
+            return ApplyDomainLowering::Error(format!(
+                "apply_member: `{}`'s `{}` is read through `{}`, which is no dictionary of a provider",
+                self.local_name_of(spec),
+                self.local_name_of(member),
+                crate::persistence::print::TermPrinter::new(self).print_value(&d),
+            ));
+        };
+        let Some(relation) = self.rule_member(provider, spec, member) else {
+            return ApplyDomainLowering::Error(format!(
+                "apply_member: `{}` implements no rule `{}` of `{}`",
+                self.qualified_name_of(provider),
+                self.local_name_of(member),
+                self.local_name_of(spec),
+            ));
+        };
+        let args: Vec<Value> = (3..pos_arity)
+            .filter_map(|i| goal.pos_arg(self, i).map(|a| a.to_value()))
+            .collect();
+        let call = self.make_goal_value(relation, args);
+        // The relation's reads of the spec are handed the dictionary, as a `SortDomain` block's
+        // `fill` is handed its own (`fill_goal`'s Written arm); any other read is the routing's.
+        let spec_canon = self.canonical_sort_sym(spec);
+        let dicts: Vec<Value> = super::typing::requirement_read_specs(self, relation)
+            .into_iter()
+            .map(|s| {
+                if s.is_some_and(|s| self.canonical_sort_sym(s) == spec_canon) {
+                    d.clone()
+                } else {
+                    unrouted_read(self)
+                }
+            })
+            .collect();
+        let goal = if dicts.iter().any(|x| !is_unrouted_read(self, x)) {
+            within_requirements_goal(self, call, relation, dicts)
+        } else {
+            call
+        };
+        ApplyDomainLowering::Goal {
+            goal,
+            pin: None,
+            rounds: false,
+        }
+    }
+
     /// WI-20260925-SHED7 (proposal 060 §2.3, 067 §3) — what an `apply_domain` goal lowers
     /// to: the provider's `fill` goal, handed its dictionary.
     ///

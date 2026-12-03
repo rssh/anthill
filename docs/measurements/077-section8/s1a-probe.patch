@@ -1,0 +1,15 @@
+diff --git a/rustland/anthill-core/src/kb/sort_domain_derive.rs b/rustland/anthill-core/src/kb/sort_domain_derive.rs
+index 5ced9bffe..eb6fba7e6 100644
+--- a/rustland/anthill-core/src/kb/sort_domain_derive.rs
++++ b/rustland/anthill-core/src/kb/sort_domain_derive.rs
+@@ -53,7 +53,9 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
+     };
+     let fillable = kb.try_resolve_symbol(super::typing::FILLABLE_SPEC);
+     let asked: Vec<Symbol> = std::iter::once(spec).chain(fillable).collect();
+-    if !super::typing::any_requirement_names_one_of(kb, &asked) {
++    // 077 S1 PROBE (a): every sort's rows, whatever is asked.
++    let all_rows = std::env::var("ANTHILL_077_ALL_ROWS").is_ok();
++    if !all_rows && !super::typing::any_requirement_names_one_of(kb, &asked) {
+         return Vec::new();
+     }
+     // The provision relation's obligation, `derive_forwarded_provisions`' at its load site:

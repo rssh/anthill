@@ -348,6 +348,11 @@ pub(super) struct Converter<'a> {
     /// ([`Self::note_variable_occurrence`]); cleared with the variable scope and at every
     /// item, so no state reaches a clause that did not write it.
     quantifier_binders: HashMap<Symbol, BinderScope>,
+    /// Proposal 077 §2 (WI-20261127-V69PS S2b) — while a provision's `where` block's rules are
+    /// converted, each name a rule of the block has, with the name the block's rule takes
+    /// (`fill` → `fill#SortDomain`): an application of the name in those rules names the
+    /// block's own rule ([`Self::block_rule_name`]). Empty everywhere else.
+    block_rule_names: Vec<(Symbol, Symbol)>,
     /// Each named variable of the item written outside every quantifier that binds it,
     /// with that occurrence's position (`line:col`) for the refusal that names it.
     free_var_uses: HashMap<Symbol, String>,
@@ -382,6 +387,7 @@ impl<'a> Converter<'a> {
             pending_rest_args: Vec::new(),
             quantifier_binders: HashMap::new(),
             free_var_uses: HashMap::new(),
+            block_rule_names: Vec::new(),
         }
     }
 
@@ -1685,7 +1691,8 @@ impl<'a> Converter<'a> {
             self.intern(dt::HO_APPLY)
         } else {
             let name = self.convert_name(name_node);
-            self.intern_name(&name)
+            let functor = self.intern_name(&name);
+            self.block_rule_name(&name).unwrap_or(functor)
         };
 
         // Side-channel for the typer at `Name[bindings](args)` callees.
@@ -4946,6 +4953,7 @@ impl<'a> Converter<'a> {
             head_captures,
             body,
             meta,
+            provision: None,
             span,
         };
         rule.label = self.label_of_rule(&rule, node);
@@ -5928,6 +5936,7 @@ impl<'a> Converter<'a> {
             head_captures,
             body,
             meta,
+            provision: None,
             span,
         };
         rule.label = self.label_of_rule(&rule, node);
@@ -6278,6 +6287,7 @@ impl<'a> Converter<'a> {
             head_captures,
             body,
             meta,
+            provision: None,
             span,
         };
         Some(ProofStep {
@@ -6340,13 +6350,15 @@ impl<'a> Converter<'a> {
         if matches!(owner, ItemOwner::NotASort) {
             self.err(
                 "a provision's `where` member block is admitted only in a sort or enum \
-                 body — its operations are the carrier's (proposal 066)"
+                 body — its operations are the carrier's (proposal 066), its rules the provision's own (077)"
                     .to_string(),
                 members,
             );
             return vec![Item::ProvidesClause(pc)];
         }
         let mut items = Vec::new();
+        let names = self.block_rule_names_of(members, &pc.spec);
+        let saved_names = std::mem::replace(&mut self.block_rule_names, names);
         let mut cursor = members.walk();
         for child in members.named_children(&mut cursor) {
             match child.kind() {
@@ -6356,6 +6368,40 @@ impl<'a> Converter<'a> {
                         items.push(Item::Operation(op));
                     }
                 }
+                // Proposal 077 §2: a rule of the block's own sort — named the block's own, and
+                // marked with its provision for the loader.
+                "rule_declaration" => {
+                    // Its name is the block's alone (077 §2): a written label would be a name
+                    // outside the block reaching it, and a head the block does not rename — no
+                    // application (`rule flag :- …`), or a dotted one — would land outside it.
+                    if self.field(child, "label").is_some() {
+                        self.err(
+                            "a rule in a provision's `where` block takes no label: a label is a \
+                             name outside the block, and a block's rule is reached through the \
+                             provision alone (proposal 077 §2)"
+                                .to_string(),
+                            child,
+                        );
+                        continue;
+                    }
+                    if !self.block_rule_heads_renamed(child) {
+                        self.err(
+                            "a rule in a provision's `where` block is written with an application \
+                             as each head, `name(…)` — its name is then the block's own (proposal \
+                             077 §2)"
+                                .to_string(),
+                            child,
+                        );
+                        continue;
+                    }
+                    if let Some(mut rule) = self.convert_rule(child) {
+                        rule.provision = Some(RuleProvision {
+                            spec: pc.spec.clone(),
+                            names: self.block_rule_names.iter().map(|(original, _)| *original).collect(),
+                        });
+                        items.push(Item::Rule(rule));
+                    }
+                }
                 "line_comment" | "block_comment" => {}
                 other => self.err(
                     format!("unexpected node in a provision's `where` block: {other}"),
@@ -6363,8 +6409,91 @@ impl<'a> Converter<'a> {
                 ),
             }
         }
+        self.block_rule_names = saved_names;
         items.insert(0, Item::ProvidesClause(pc));
         items
+    }
+
+    /// Proposal 077 §2 — the names the rules of a provision's `where` block (`members`) have,
+    /// each with the name its rule takes there: `fill#SortDomain` for `fill` in a block of
+    /// `SortDomain`. Read off each rule's written heads, before any is converted, so a body can
+    /// name a rule written after it. A dotted head names no rule of the block.
+    fn block_rule_names_of(&mut self, members: Node, spec: &TypeExpr) -> Vec<(Symbol, Symbol)> {
+        let spec_name = match spec {
+            TypeExpr::Simple(name) | TypeExpr::Parameterized { name, .. } => name.segments.last().copied(),
+            _ => None,
+        };
+        let Some(spec_name) = spec_name else {
+            return Vec::new();
+        };
+        let spec_short = self.symbols.local_name(spec_name).to_owned();
+        let mut out: Vec<(Symbol, Symbol)> = Vec::new();
+        let mut cursor = members.walk();
+        let rules: Vec<Node> = members
+            .named_children(&mut cursor)
+            .filter(|c| c.kind() == "rule_declaration")
+            .collect();
+        for rule in rules {
+            let Some(heads) = self.field(rule, "heads") else { continue };
+            let mut hc = heads.walk();
+            let head_nodes: Vec<Node> = heads.named_children(&mut hc).collect();
+            for head in head_nodes {
+                if head.kind() != "fn_term" {
+                    continue;
+                }
+                let Some(name_node) = self.field(head, "name") else { continue };
+                if name_node.kind() != "name" {
+                    continue;
+                }
+                let written = self.text(name_node).trim().to_owned();
+                if written.contains('.') {
+                    continue;
+                }
+                let original = self.intern(&written);
+                if out.iter().any(|(o, _)| *o == original) {
+                    continue;
+                }
+                let renamed = self.intern(&format!("{written}#{spec_short}"));
+                out.push((original, renamed));
+            }
+        }
+        out
+    }
+
+    /// Is every head of the block rule `rule` an application whose name the block renames
+    /// ([`Self::block_rule_names_of`])?
+    fn block_rule_heads_renamed(&self, rule: Node) -> bool {
+        let Some(heads) = self.field(rule, "heads") else {
+            return false;
+        };
+        let mut hc = heads.walk();
+        let head_nodes: Vec<Node> = heads.named_children(&mut hc).collect();
+        !head_nodes.is_empty()
+            && head_nodes.iter().all(|head| {
+                head.kind() == "fn_term"
+                    && self.field(*head, "name").is_some_and(|n| {
+                        n.kind() == "name" && {
+                            let written = self.text(n).trim();
+                            !written.contains('.')
+                                && self
+                                    .block_rule_names
+                                    .iter()
+                                    .any(|(original, _)| self.symbols.local_name(*original) == written)
+                        }
+                    })
+            })
+    }
+
+    /// The block's own name for `name`, where a provision's block's rules are converted and
+    /// `name` is the name of one of its rules ([`Self::block_rule_names`]).
+    fn block_rule_name(&self, name: &Name) -> Option<Symbol> {
+        let [segment] = name.segments.as_slice() else {
+            return None;
+        };
+        self.block_rule_names
+            .iter()
+            .find(|(original, _)| self.symbols.local_name(*original) == self.symbols.local_name(*segment))
+            .map(|(_, renamed)| *renamed)
     }
 
     fn convert_provides_clause(&mut self, node: Node) -> Option<ProvidesClause> {

@@ -95,8 +95,9 @@ pub(crate) enum SortDomainKind {
     /// Derived here, one clause per case: from the sort's constructors, or from a finite
     /// primitive's literals ([`FINITE_PRIMITIVES`]).
     Derived,
-    /// The sort's own written `domain(?x)` — it IS the generator, and replaces the
-    /// derivation (060 §2.2).
+    /// The sort's own written `domain(?x)`, or its `SortDomain` block's `fill` (proposal 077
+    /// §1) — it IS the generator, and replaces the derivation (060 §2.2). A block's may have
+    /// conditions, which its clauses read where a derived clause does ([`WrittenDomain`]).
     Written,
     /// An INFINITE literal sort: `fill` is the waiting type check.
     Primitive,
@@ -145,9 +146,12 @@ pub(crate) struct SortDomainEntry {
     pub(crate) fill: Symbol,
     /// The sort's declared type parameters in declaration order.
     pub(crate) params: Vec<DomainParam>,
-    /// The CONDITIONS — the parameters some field fills — as indices into `params`, in
-    /// declaration order: the dictionary's sub `sub_offset + k` is the evidence for
-    /// `params[conditions[k]]`.
+    /// The CONDITIONS, as indices into `params`, in the order the dictionary holds them: the
+    /// dictionary's sub `sub_offset + k` is the evidence for `params[conditions[k]]`. A derived
+    /// entry's are the parameters some field fills, in declaration order; a `SortDomain`
+    /// block's are its provision's, in the order written — the typer's layout
+    /// ([`WrittenDomain`]), which declaration order would not be (`Pair[A, B] … :-
+    /// SortDomain[T = B], SortDomain[T = A]`).
     pub(crate) conditions: Vec<usize>,
     /// Where the conditions start among the dictionary's subs — after `SortDomain`'s own
     /// chain and the sort's sort-level `requires`, the TYPER's layout
@@ -180,6 +184,17 @@ impl SortDomainEntry {
     }
 }
 
+/// A sort's WRITTEN domain, as `load::derive_sort_domains` classified it: the relation its
+/// `fill` runs, and the conditions it reads — empty for a `domain` rule, which is refused on a
+/// parameterised sort; for a `SortDomain` block, the conditions its provision writes, as
+/// indices into the sort's parameters in the order written (proposal 077 S2b). The block's
+/// clauses read them through their own dictionary, as a derived clause does
+/// (`typing::lower_block_condition_goals`).
+pub(crate) struct WrittenDomain {
+    pub(crate) fill: Symbol,
+    pub(crate) conditions: Vec<usize>,
+}
+
 /// A derivation candidate: a sort with constructors and no written domain.
 struct Candidate {
     job: DomainJob,
@@ -197,22 +212,28 @@ struct Candidate {
 /// reference does not have at its use site (WI-743).
 pub(crate) fn run(
     kb: &mut KnowledgeBase,
-    pending: Vec<(DomainJob, Option<Symbol>)>,
+    pending: Vec<(DomainJob, Option<WrittenDomain>)>,
 ) -> Vec<LoadError> {
     let mut errors = Vec::new();
     derive_primitives(kb, &mut errors);
     let mut candidates: Vec<Candidate> = Vec::new();
-    for (job, hand) in pending {
-        if let Some(fill) = hand {
-            // A WRITTEN domain is the sort's `fill` as it stands; a parametric one is refused
-            // upstream, so it has no conditions.
+    for (job, written) in pending {
+        if let Some(WrittenDomain { fill, conditions }) = written {
+            // A WRITTEN domain is the sort's `fill` as it stands, read at the conditions it
+            // writes — where the typer lays them out, after `SortDomain`'s own chain and the
+            // sort's sort-level `requires`, as for a derived one.
+            let sub_offset = if conditions.is_empty() {
+                0
+            } else {
+                crate::kb::typing::sort_domain_sub_offset(kb, job.sort)
+            };
             kb.record_sort_domain(
                 job.sort,
                 SortDomainEntry {
                     fill,
                     params: job.params.clone(),
-                    conditions: Vec::new(),
-                    sub_offset: 0,
+                    conditions,
+                    sub_offset,
                     kind: SortDomainKind::Written,
                     reads: 0,
                     fielded: false,

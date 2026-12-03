@@ -1,0 +1,20 @@
+namespace d1
+  import anthill.prelude.{Int64, Bool, String, Error, EmptyStream, List}
+  import anthill.reflect.{TypeValue, SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  import d1.Colour.{red, green}
+  rule pairs(?p: (a: Colour, b: Bool)) :- true
+  operation nPairs() -> Int64 effects {Error} = pairs.takeN(10).length()
+  operation tupleType() -> Int64 =
+    let t = TypeValue[T = (a: Colour, b: Bool)].type_value()
+    1
+  sort App
+    entity app
+    requires anthill.cli.Main
+    operation main(args: List[String]) -> Int64 effects {Error} = { println(console(), nPairs() * 10 + tupleType())
+      0 }
+  end
+end

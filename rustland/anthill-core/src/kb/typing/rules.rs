@@ -825,6 +825,11 @@ pub(crate) const TYPE_DOMAIN_GUARD: &str = "anthill.kernel.__domain_guard";
 /// dictionary `?d` names. See [`crate::kb::resolve::BuiltinTag::ApplyDomain`].
 pub(crate) const APPLY_DOMAIN_GOAL: &str = "anthill.kernel.apply_domain";
 
+/// Proposal 077 S2c (WI-20261127-V69PS) — the metacall a spec's RULE MEMBER is reached through:
+/// `apply_member(?d, Spec, member, args…)` runs the relation that answers `Spec`'s `member` at
+/// the provider the dictionary `?d` names. See [`crate::kb::resolve::BuiltinTag::ApplyMember`].
+pub(crate) const APPLY_MEMBER_GOAL: &str = "anthill.kernel.apply_member";
+
 /// WI-20260911-5G28A S3 (proposal 060 §2.2) — the kernel spec whose member is a sort's
 /// `domain`: evidence that `T` has one. Declared in `anthill/reflect/reflect.anthill`;
 /// every instance is derived (`kb::sort_domain_derive`).

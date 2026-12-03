@@ -285,3 +285,37 @@ parametrized and selected by type, each citation of a typed column passing its `
 kernel-language text for what S2 built is written, agreed with the user (2026-12-02): §5.3's
 paragraph "An introducer needs no guard", and §8.1's rule half (a citation fixes a rule's type
 variable, never read off a value). The rest of the text stays S5's.
+
+6. RESUME — S3, for the session that takes it up (2026-12-02, after 664ad6e28, e3bfbd6f5, cc818a4bd)
+
+STATE. S1 and S2 are done and pushed: the code (664ad6e28, the review's fixes with it), the
+kernel-language text for them (e3bfbd6f5), merged with origin (cc818a4bd). The ticket is Open
+behind WI-20261127-V69PS (proposal 077): by the order across 060.1 §9, 076 and 077 (077's status
+line, the user's), 077's S1–S2 come next, and §9's S3–S4 land with 077's S3, in that ticket's
+work; what is left here after it is S5's text.
+
+READ FIRST. Proposal 060.1 §9 — items 3–6, the stage table's S3 and S4 rows, §8.16–§8.24; proposal
+077 §4–§6 and §8; this record's §3 (what S1 says of S3–S4) and §5.
+
+WHERE S2'S MACHINERY IS. The refusal at a rule-body goal, a query and a constraint
+(`refuse_unfixed_relation_goals`, `refuse_unfixed_cycle_goals`, typing/rule_constraints.rs) and at
+an operation body's citation (`refuse_unfixed_citation`, typing/relation.rs); the rule's type
+parameter (`Loader::rule_tvar_vars`, `relation_type_param_var`, `relation_type_params`,
+`type_param_is_guarded`, `settle_head_bounds`); a goal's columns (`rule_goal_columns_at_goal`,
+`relation_columns_over` and `generalize_term`'s `keep`); the expected type (`settle_citation_type`,
+`adopted_by_conformance`). The rows: wi_dapcn_s2_citation_fixes_types_test, its module doc's
+back-out tables (A–d, n–u, a–s).
+
+NOT HELD YET, S3'S AND S4'S. A goal over a relation whose clauses are all facts (`relation_of_facts`,
+§8.22): S3 files each fact under its type and selects through the tree. The run time's reading of a
+type off a value: S4's (S1's 93 run-time rows, s1-rows-run.tsv). A citation at a caller's own
+parameter with no `SortDomain` (S4's refusal, the 0RRQP row's stated limit).
+
+FIRST STEPS OF S3. Apply s1-probe.patch again (s1-runs.sh, s1-analyze.py) in load mode on the tree
+of that day and list the open-fact rows S2 left (§8.22's three); decide question 13 with the tree
+(§8.22); then 077 S3's lookup by head, the typed columns through the requirement machinery, each
+citation of a typed column passing its `SortDomain`.
+
+OPEN WITH THE USER. §8.24 (a typed rule reached by a goal no load typed) before S4. The
+guarded-relation exemption of a written tie no spec reaches (the ticket's 2026-12-02 entry): kept as
+it is (the user, 2026-12-02).

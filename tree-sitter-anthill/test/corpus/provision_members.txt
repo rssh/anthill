@@ -161,3 +161,58 @@ end
             (simple_type
               (name
                 (identifier)))))))))
+
+==================
+provision member block holding rules (077 S2)
+==================
+
+sort Colour
+  entity red
+  entity green
+  provides SortDomain[T = Colour] where
+    rule fill(red) :- true
+    rule fill(green) :- true
+  end
+end
+
+---
+
+(source_file
+  (sort_with_body
+    (name
+      (identifier))
+    (entity_declaration
+      (name
+        (identifier)))
+    (entity_declaration
+      (name
+        (identifier)))
+    (provides_clause
+      (application
+        (name
+          (identifier))
+        (sort_binding
+          (name
+            (identifier))
+          (simple_type
+            (name
+              (identifier)))))
+      (provides_members
+        (rule_declaration
+          (rule_heads
+            (fn_term
+              (name
+                (identifier))
+              (name
+                (identifier))))
+          (rule_body
+            (boolean_literal)))
+        (rule_declaration
+          (rule_heads
+            (fn_term
+              (name
+                (identifier))
+              (name
+                (identifier))))
+          (rule_body
+            (boolean_literal)))))))

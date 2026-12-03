@@ -146,6 +146,11 @@ providing sort (`List.fill`, which an earlier draft of this section said) nor an
 
 - **A rule written in a provision's block is a rule of the block's sort**: written there, scoped
   there. `fill(?t)` inside it names the block's own `fill`, as a rule in a sort names its sibling.
+  **DECIDED (user, 2026-12-03): a head in a block always names the block's own rule.** It is not
+  looked up outside the block, so a carrier's own `rule fill` and an imported `Fillable.fill` take
+  none of the block's clauses. The one difference from a sort: a block's clause never adds to a
+  relation outside the block. Bodies resolve names as in a sort
+  (`docs/design/077-s2-rule-members.md`).
 - **A body-less one is a DECLARATION** (061), exactly as in a sort: a case is written `:- true`.
 - **The provision's conditions are in scope for the rules of its block, and only for them** — 066's
   rule for operations. They are those rules' declared requirements (060.1), supplied by whoever
@@ -222,6 +227,9 @@ nearly every program, so the rows are derived for every sort with a domain. The 
 debug-build figure from before the optimized gate and the provider index (WI-20261010-ANK4X); it is
 re-measured first (§8, S1). If it stands, rows are filed lazily per carrier on first lookup —
 possible because §5.1 makes the lookup a function of the head.
+**DECIDED (user, 2026-12-02): eagerly, for every sort.** S1 measured the rows at ~5% of a load on
+the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), and the demand gate's
+own cost goes with them; nothing is filed lazily.
 
 ## 6. What goes
 
@@ -252,7 +260,7 @@ refused at load).
 
 | stage | what | flips |
 |---|---|---|
-| **S1** | MEASURE, nothing built: (a) the cost of `SortDomain` rows for every sort, on the optimized build; (b) which of `dictionary.rs`' and WI-860's checks refuse a dictionary with an open condition (not needed if 060.1 §9 is approved); (c) a census of short-name collisions in `SortOpsTable` between an operation and a would-be rule member; (d) how `TypeValue` reaches a tuple and a function type today (open question 4); (e) the rows the deep `check` in front of a body moves (open question 8) | nothing — decides §5.2's form and §5.3's lazy filing |
+| **S1** | MEASURE, nothing built: (a) the cost of `SortDomain` rows for every sort, on the optimized build; (b) which of `dictionary.rs`' and WI-860's checks refuse a dictionary with an open condition (not needed if 060.1 §9 is approved); (c) a census of short-name collisions in `SortOpsTable` between an operation and a would-be rule member; (d) how `TypeValue` reaches a tuple and a function type today (open question 4); (e) the rows the deep `check` in front of a body moves (open question 8) | nothing — decides §5.2's form and §5.3's lazy filing. MEASURED 2026-12-02 (`docs/measurements/077-section8/s1-2026-12-02.txt`): (a) rows for every sort cost ~5% of a load on the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), not 115 ms; (b) not measured, §5.2 superseded; (c) 9 sorts, all in examples/guardians, have an operation `check`, none in the stdlib; (d) a tuple's instances, `SortDomain`'s and `TypeValue`'s among them, are synthesized at the goal by `tuple_instance`, found by head, no row filed; an arrow has none; (e) the deep check moves no anthill-core row |
 | **S2** | rule members in a provision's `where` block, conditional or not (tree-sitter and fastparse), each a rule of the block's own sort (§2); the member table keyed by spec member; dispatch in the resolver (`apply_domain` generalised); the derivation EMITS provisions with members, read into the old table so no answer moves | a written `provides SortDomain[…] where rule fill(…) … end` loads and answers |
 | **S3** | §5.1 lookup by head, §5.2 open conditions (dropped if 060.1 §9 is approved: its S3–S4 land with this stage instead, so §5.2 is never built), §5.3 rows; typed columns resolve through the requirement machinery (§4) | row 1's witness answers one count on every path; row 2's rule loads and answers |
 | **S3b** | §9: `check` derived beside `fill` from one walk of the constructors, its waiting clause (`nonvar`, §9); the outer-type test's provisions for the types with no constructors; a written `anthill.kernel.domain` becomes `SortDomain[T = T].check`; a citation at a caller's rigid without `requires SortDomain[T = X]` refused at load; a citation from an operation body trusted where the typer has the argument | §9's row 2 (`isT(true)`) answers 1; row 4's `noDict` is refused at load; row 1's junk list refused by a `check`-only column |

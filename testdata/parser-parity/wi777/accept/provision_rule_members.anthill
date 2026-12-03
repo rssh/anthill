@@ -1,0 +1,29 @@
+namespace parity.v69ps.block
+  -- Proposal 077 §1–§2 (WI-20261127-V69PS S2): a provision's `where` block holds rules as
+  -- well as operations, in both body forms, a conditional provision's too. A rule there is a
+  -- rule of the block's own sort — which relation its head names is the loader's question,
+  -- not the parser's.
+  sort Colour
+    entity red
+    entity green
+    provides SortDomain[T = Colour] where
+      rule fill(red) :- true
+      rule fill(green) :- true
+    end
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where {
+      rule fill(nobox) :- true
+      rule fill(box(v: ?v)) :- SortDomain[T = T].fill(?v)
+    }
+  end
+  sort Mixed
+    entity m
+    provides Show[T = Mixed] where
+      operation show(x: Mixed) -> String = "m"
+      rule helper(?x) :- ?x <=> m()
+    end
+  end
+end

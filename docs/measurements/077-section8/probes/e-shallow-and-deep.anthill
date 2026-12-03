@@ -1,0 +1,13 @@
+namespace e2
+  import anthill.prelude.{Int64, String, List}
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+  import e2.Wrap.{wrap}
+  entity holder(h: Wrap)
+  fact holder(h: wrap(1))
+  fact holder(h: wrap("s"))
+  fact holder(h: wrap([1, 2]))
+  rule f(?x: Wrap[T = Int64]) :- true
+  rule g(?x) :- holder(h: ?x), f(?x)
+end
