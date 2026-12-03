@@ -269,11 +269,22 @@ Storage builds on library/001, not on today's `Map`:
    `MutableMap` recreated on read (§3.3; E: one map per document-local id).
 4. The facts' side: C, and what a set literal in a fact holds.
 
+Filed with the user 2026-12-03, tagged `library-001-map`:
+
+- **WI-20261203-KGJJV** — `PersistentMap`'s entries spelling, accepted by its host operations;
+  `HashSet` over it (B, C). After WI-20261015-01QWM (001 phase 3).
+- **WI-20261203-B7W00** — the codec at an interface: a provider's value with its type, a tree as
+  itself, the chains retired (A, D). After KGJJV and WI-20261118-7ZGNY (001 phase 2b).
+- **WI-20261203-7R2VR** — facts hold a collection as data; what a set literal in a fact holds.
+  After KGJJV.
+- **WI-20261203-5AZ6W** — a `MutableMap` serialized and recreated, one map per document-local id
+  (§3.3, E). After WI-20261015-WTX15 (001 phase 4) and B7W00.
+
 ## 7. Tickets this reaches
 
 - WI-20261130-VB19N — a rule body's provider value at `Set`, unpaired (§4).
 - WI-20261203-HDZJ4 — that value reaching a host call through the bridge, an internal error.
 - WI-20261202-MF32K — `as_instance` and a map chain whose `empty` names no type (moot once the
   chain is retired).
-- The decoded-chain defect measured on dd8189749 (§2, cost 1) — not filed: this design retires
-  the chain it is about.
+- The decoded-chain defect measured on dd8189749 (§2, cost 1) — not filed on its own: this design
+  retires the chain it is about (KGJJV, B7W00).
