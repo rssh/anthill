@@ -7519,6 +7519,8 @@ end
         let provided_field = kb.intern("provided");
         let condition_field = kb.intern("condition");
         let clause_field = kb.intern("clause");
+        // WI-20261130-C77F3: a plain condition's `slot` is `none()`.
+        let slot_field = kb.intern("slot");
         kb.register_entity_fields(
             cond_sym,
             vec![
@@ -7526,8 +7528,10 @@ end
                 provided_field,
                 condition_field,
                 clause_field,
+                slot_field,
             ],
         );
+        let no_slot = Value::term(crate::kb::load::build_none(&mut kb));
         let sortview = kb.resolve_symbol("anthill.reflect.SortView");
         let k = kb.intern("k");
         let sort_ref = Value::term(kb.make_name_term_from_sym(plain));
@@ -7554,6 +7558,7 @@ end
                 (provided_field, provided),
                 (condition_field, condition),
                 (clause_field, clause),
+                (slot_field, no_slot),
             ],
             ClauseKind::Requirement,
             plain,

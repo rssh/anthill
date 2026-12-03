@@ -1318,16 +1318,57 @@ fn build_dispatching_dict_from_chain(
         // WI-828: have Strategy 3 hand out its terminal failure so a refusal
         // is explained from what the search itself saw, not a re-run.
         // Requested only where the explanation has a consumer.
+        // WI-20261130-C77F3 — A SLOT CONDITION IS ASKED OF ITS SLOT'S PROVIDER, the one the
+        // call holds for the named slot it reads (`O: Ord[T]` at `[O = ByLength]` asks
+        // `ByLength`). Searched, it was answered by any provider of the spec — `String`'s
+        // own `Ord` at a set ordered `ByLength` (MEASURED: a member of the provision's
+        // `where` block called directly loaded there).
+        let slot_pin: Option<InstanceSelection> = match dep.supply {
+            SupplySource::SlotWitness { slot } => {
+                match slot_condition_selection(kb, selected, slot, dep.required_sort) {
+                    Some(selection) => Some(selection),
+                    None if require_complete => {
+                        return Err(Box::new(RequirementRefusal {
+                            account_names_every_repair: false,
+                            no_scope_route: false,
+                            construction_carries_repair: false,
+                            dep_text: render_requires_entry(kb, dep),
+                            unconstrained: Vec::new(),
+                            refused_covers: Vec::new(),
+                            construction: format!(
+                                "it is a condition on the provider the named slot `{0}` binds, \
+                                 and this call binds `{0}` to no provider sort it can ask: write \
+                                 the provider in the type the value is used at (`[{0} = …]`)",
+                                short_name_of(kb.local_name_of(slot)),
+                            ),
+                            pinned: None,
+                            unprovided: None,
+                            untied: None,
+                        })
+                        .into());
+                    }
+                    // The diagnostic-only route drops what it cannot project.
+                    None => continue,
+                }
+            }
+            SupplySource::Required
+            | SupplySource::SelfSupplied
+            | SupplySource::FromParam { .. }
+            | SupplySource::Instance { .. } => None,
+        };
         // WI-20261013-0K8WD: the selection for THIS requirement of the callee, by its
         // name where it has one — `callee_spec_sort` owns the chain, so `j` says which.
-        let pin = selection_for_chain_entry(
-            kb,
-            selected,
-            callee_spec_sort,
-            callee_provision,
-            j,
-            dep.required_sort,
-        );
+        let pin = match &slot_pin {
+            Some(selection) => Some(selection),
+            None => selection_for_chain_entry(
+                kb,
+                selected,
+                callee_spec_sort,
+                callee_provision,
+                j,
+                dep.required_sort,
+            ),
+        };
         // WI-20261013-50ZMN — and what the caller's frame says about the dep BY NAME: a
         // requirement of the enclosing declaration the call named for it, or two that
         // cover it with the call naming neither ([`forward_by_name`]). Asked where a
@@ -1377,6 +1418,31 @@ fn build_dispatching_dict_from_chain(
         match projected {
             Some(t) => proj_terms.push(t),
             None if require_complete => {
+                // WI-20261130-C77F3 — a slot condition whose provider does not provide its
+                // spec: nothing was selected, the provider is the one the value's type binds at
+                // the slot, so the refusal says that and not "drop the selection".
+                if let (SupplySource::SlotWitness { slot }, Some(w)) = (dep.supply, pinned_witness) {
+                    return Err(Box::new(RequirementRefusal {
+                        account_names_every_repair: false,
+                        no_scope_route: false,
+                        construction_carries_repair: true,
+                        dep_text: render_requires_entry(kb, dep),
+                        unconstrained: Vec::new(),
+                        refused_covers: Vec::new(),
+                        construction: format!(
+                            "it is the condition `{0}: {1}` of the provision the call reaches, \
+                             asked of the provider the type binds at the named slot `{0}`, \
+                             `{2}`, which provides no `{1}` there: bind `{0}` to a provider of it",
+                            short_name_of(kb.local_name_of(slot)),
+                            kb.qualified_name_of(dep.required_sort),
+                            kb.qualified_name_of(w),
+                        ),
+                        pinned: None,
+                        unprovided: None,
+                        untied: None,
+                    })
+                    .into());
+                }
                 // WI-841: the call NAMED a provider for this dep and it did not land.
                 // Unconditional — `Ok(None)` would classify a dict-less call that
                 // loads clean and dies at eval, which is the WI-828 shape with an
@@ -2309,6 +2375,11 @@ pub(super) fn param_supplied_slot(
         SupplySource::Required | SupplySource::SelfSupplied | SupplySource::Instance { .. } => {
             false
         }
+        // A provision's slot condition (WI-20261130-C77F3) is laid out in a PROVIDER's chain,
+        // never in an operation's own.
+        SupplySource::SlotWitness { .. } => {
+            unreachable!("a provision's slot condition in an operation's own chain")
+        }
     })
 }
 
@@ -2767,6 +2838,11 @@ pub(super) fn build_op_scoped_dicts(
             ),
             SupplySource::Instance { .. } => {
                 unreachable!("an instance parameter's slot is skipped at the top of the loop")
+            }
+            // A provision's slot condition (WI-20261130-C77F3) is laid out in a PROVIDER's
+            // chain; this loop walks an operation's own.
+            SupplySource::SlotWitness { .. } => {
+                unreachable!("a provision's slot condition in an operation's own chain")
             }
         };
         // WI-20261013-50ZMN — by name first, as the sort half asks ([`forward_by_name`]).

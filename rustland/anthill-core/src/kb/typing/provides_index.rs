@@ -1172,10 +1172,15 @@ pub(super) fn provides_rows_of_spec_in(
 /// bucket AND invisible to both readers, which is the agreement that matters. The `clause`
 /// index is NOT read here: only `provision_conditions` needs it, and it is the one field
 /// whose absence is tolerated (it defaults) rather than disqualifying.
+///
+/// WI-20261130-C77F3 — `slot` decides which [`ProvisionCondition`] the row is: `none()` a plain
+/// one, `some(O)` one on the named slot `O`. A row whose `slot` is missing or reads as neither
+/// — a fact WRITTEN of the relation, whose omitted field the loader fills with a variable — is
+/// no condition, as a row missing any other field is.
 pub(super) fn decoded_condition_row(
     kb: &KnowledgeBase,
     rid: crate::kb::RuleId,
-) -> Option<(Symbol, Symbol, Value)> {
+) -> Option<(Symbol, Symbol, ProvisionCondition)> {
     if !kb.is_fact(rid) {
         return None;
     }
@@ -1185,7 +1190,35 @@ pub(super) fn decoded_condition_row(
     let provided = crate::kb::op_info::head_field_value(kb, head, "provided")?;
     let condition = crate::kb::op_info::head_field_value(kb, head, "condition")?;
     let provided_base = spec_base_functor(kb, &provided)?;
+    let slot = crate::kb::op_info::head_field_term(kb, head, "slot")?;
+    let condition = match condition_slot(kb, slot)? {
+        None => ProvisionCondition::Spec(condition),
+        Some(slot) => ProvisionCondition::AtSlot {
+            slot,
+            spec: condition,
+        },
+    };
     Some((owner, provided_base, condition))
+}
+
+/// A `ProvidesConditionInfo` row's `slot`: `Some(None)` for `none()`, `Some(Some(O))` for
+/// `some(O)` — `O` the slot's parameter — `None` for anything else.
+fn condition_slot(kb: &KnowledgeBase, slot: TermId) -> Option<Option<Symbol>> {
+    match kb.get_term(slot) {
+        Term::Ref(f) if kb.qualified_name_of(*f) == "anthill.prelude.Option.none" => Some(None),
+        Term::Fn {
+            functor,
+            pos_args,
+            named_args,
+        } if kb.qualified_name_of(*functor) == "anthill.prelude.Option.some" => {
+            let value = match (pos_args.as_slice(), named_args.as_slice()) {
+                ([v], []) | ([], [(_, v)]) => *v,
+                _ => return None,
+            };
+            Some(Some(view_ref_symbol(kb, &TermIdView(value))?))
+        }
+        _ => None,
+    }
 }
 
 /// WI-20260920-E3DC5 — the `ProvidesConditionInfo`-fact rids for a CARRIER-keyed lookup:
@@ -1664,8 +1697,8 @@ fn decoded_provision_rows(kb: &KnowledgeBase) -> Vec<DecodedProvision> {
 /// fact order. Empty for a row with no conditioned clause at its view, which holds
 /// outright. Read off the row's view and not off its (provider, spec) pair, so a provider
 /// that writes one spec at two applications, one of them conditioned, gives each its own.
-fn clauses_at_row(kb: &KnowledgeBase, row: &DecodedProvision) -> Vec<Vec<Value>> {
-    let mut out: Vec<(i64, Vec<Value>)> = Vec::new();
+fn clauses_at_row(kb: &KnowledgeBase, row: &DecodedProvision) -> Vec<Vec<ProvisionCondition>> {
+    let mut out: Vec<(i64, Vec<ProvisionCondition>)> = Vec::new();
     for rid in condition_rids_by_carrier(kb, row.carrier) {
         let Some((owner, base, condition)) = decoded_condition_row(kb, rid) else {
             continue;
@@ -1887,7 +1920,7 @@ pub(super) struct ForwardedRow {
     pub(super) operations: Vec<(String, Value)>,
     /// The source row's conditioned clauses, each a conjunction of goals, copied as they are
     /// ([`clauses_at_row`]). Empty for a source that holds outright.
-    pub(super) clauses: Vec<Vec<Value>>,
+    pub(super) clauses: Vec<Vec<ProvisionCondition>>,
     /// Whether the source provision also has a clause with no condition, which the derived
     /// one is then given too: a provision reads as holding outright where one does.
     pub(super) unconditioned_too: bool,
@@ -2069,9 +2102,10 @@ fn assert_forwarded_conditions(kb: &mut KnowledgeBase, row: &ForwardedRow, view:
     let provided_sym = kb.intern("provided");
     let condition_sym = kb.intern("condition");
     let clause_sym = kb.intern("clause");
+    let slot_sym = kb.intern("slot");
     kb.register_entity_fields(
         cond_sym,
-        vec![sort_ref_sym, provided_sym, condition_sym, clause_sym],
+        vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
     );
     let carrier_term = kb.make_name_term_from_sym(row.carrier);
     let scope = kb.symbols.scope_id(row.carrier);
@@ -2079,14 +2113,18 @@ fn assert_forwarded_conditions(kb: &mut KnowledgeBase, row: &ForwardedRow, view:
         let clause = kb.next_provides_clause_index(scope);
         let clause_term = kb.alloc(Term::Const(Literal::Int(clause as i64)));
         for condition in conditions {
+            // WI-20261130-C77F3 — a slot condition keeps its slot: the forwarded row is the
+            // same carrier's, so its named slot is the one the source's condition reads.
+            let slot_term = crate::kb::load::condition_slot_term(kb, condition);
             kb.assert_fact_carrier(
                 cond_sym,
                 Vec::new(),
                 vec![
                     (sort_ref_sym, Value::term(carrier_term)),
                     (provided_sym, view.clone()),
-                    (condition_sym, condition.clone()),
+                    (condition_sym, condition.spec().clone()),
                     (clause_sym, Value::term(clause_term)),
+                    (slot_sym, Value::term(slot_term)),
                 ],
                 crate::kb::ClauseKind::Requirement,
                 row.carrier,

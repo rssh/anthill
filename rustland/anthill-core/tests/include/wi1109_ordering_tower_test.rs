@@ -257,7 +257,7 @@ fn the_class_collapses_and_the_incumbent_survives() {
     );
 }
 
-/// …and `union` keeps the LEFT operand's representative, so it is NOT commutative under
+/// …and `merge` keeps the LEFT operand's representative, so it is NOT commutative under
 /// a coarse kernel. Both directions, because one alone cannot show a bias.
 #[test]
 fn union_is_left_biased_in_both_directions() {
@@ -269,7 +269,7 @@ fn union_is_left_biased_in_both_directions() {
                  operation go(n: Int64) -> String =\n      \
                  let a = SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"zz\")\n      \
                  let b = SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"aa\")\n      \
-                 Read.first(SortedSet.toList(SortedSet.union({order})))\n  end"
+                 Read.first(SortedSet.toList(SortedSet.merge({order})))\n  end"
             ),
         );
         eval_str(&src, &format!("{ns}.D.go"))

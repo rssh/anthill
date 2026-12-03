@@ -4,7 +4,11 @@
 //! (measured on 8ed4765f3 through anthill-traces' test binary).
 //!
 //! - A set is the array of its elements, read as the `insert` / `empty` chain a fact writes and
-//!   written in one order, each element once.
+//!   written in one order, each element once. Since WI-20261130-DYA44 the chain is its
+//!   provider's — `HashSet`'s, or `SortedSet`'s at an element with an `Ord` and no `Hash`, as the
+//!   set literal's ladder selects — paired with the provider's dictionary by default; it is
+//!   written from any of the stdlib providers' values, running ones included, and the retired
+//!   `Set.insert` / `Set.empty` chain is refused.
 //! - A map is the array of its `[key, value]` entries, read as the `put` / `empty` chain a fact
 //!   writes; written from that chain or from a running map's handle, in the order of its keys.
 //! - A value at `Sp` (providers `Car`, `Van`) is tagged by its constructor among the providers';
@@ -30,16 +34,54 @@ use crate::common::interp_for;
 
 const SRC: &str = r#"
 namespace test.sc
-  import anthill.prelude.{Set, Map, List, Int64, String}
+  import anthill.prelude.{Set, HashSet, SortedSet, Map, List, Int64, String, Bool, PartialEq, Eq,
+                          PartialOrd, Ord, WeakOrd}
 
   entity P(id: Int64, name: String)
 
+  -- WI-20261130-DYA44: a stored set is its provider's chain, from an `empty` at its type.
   entity Ints(s: Set[T = Int64])
-  fact Ints(s: Set.insert(Set.insert(Set.insert(Set.empty(), 2), 10), 1))
+  fact Ints(s: HashSet.insert(HashSet.insert(HashSet.insert(HashSet.empty[T = Int64](), 2), 10), 1))
   entity Again(s: Set[T = Int64])
-  fact Again(s: Set.insert(Set.insert(Set.insert(Set.insert(Set.empty(), 1), 10), 2), 1))
+  fact Again(s: HashSet.insert(HashSet.insert(HashSet.insert(HashSet.insert(HashSet.empty[T = Int64](), 1), 10), 2), 1))
   entity Ps(s: Set[T = P])
-  fact Ps(s: Set.insert(Set.insert(Set.empty(), P(id: 2, name: "b")), P(id: 1, name: "a")))
+  fact Ps(s: HashSet.insert(HashSet.insert(HashSet.empty[T = P](), P(id: 2, name: "b")), P(id: 1, name: "a")))
+  -- The chain `Set` had before WI-20260926-QCJ0B: `Set.empty()` names no provider.
+  entity Retired(s: Set[T = Int64])
+  fact Retired(s: Set.insert(Set.empty(), 1))
+  -- A `SortedSet` at an element the reader builds a `HashSet` of.
+  entity Own(s: Set[T = Int64])
+  fact Own(s: SortedSet.insert(SortedSet.insert(SortedSet.empty[T = Int64, O = Int64](), 2), 1))
+  -- A `SortedSet` ordered by a coarse `WeakOrd`, which is no `Set` (WI-20261130-C77F3).
+  sort Word
+    entity word(s: String)
+    provides PartialOrd[T = Self]
+  end
+  sort ByWordLength
+    provides WeakOrd[T = Word]
+    operation compare(a: Word, b: Word) -> Int64 = String.length(a.s) - String.length(b.s)
+  end
+  entity Coarse(s: Set[T = Word])
+  fact Coarse(s: SortedSet.insert(SortedSet.empty[T = Word, O = ByWordLength](), word(s: "aa")))
+  entity Strs(s: Set[T = String])
+  fact Strs(s: HashSet.insert(HashSet.empty[T = String](), "a"))
+  operation hasTwo(s: Set[T = Int64]) -> Bool = Set.contains(s, 2)
+  operation hashed() -> HashSet[T = Int64] = HashSet.insert(HashSet.insert(HashSet.insert(HashSet.empty[T = Int64](), 2), 10), 1)
+  operation sorted() -> SortedSet[T = Int64, O = Int64] =
+    SortedSet.insert(SortedSet.insert(SortedSet.insert(SortedSet.empty[T = Int64, O = Int64](), 2), 10), 1)
+
+  -- An element with an `Ord` and no `Hash`: its own `eq`, and no `hash`.
+  sort Rank
+    entity rank(k: Int64)
+    provides PartialEq[T = Rank]
+    provides Eq[T = Rank]
+    provides PartialOrd[T = Rank]
+    provides Ord[T = Rank]
+    operation eq(a: Rank, b: Rank) -> Bool = a.k = b.k
+    operation compare(a: Rank, b: Rank) -> Int64 = a.k - b.k
+  end
+  entity Ranks(s: Set[T = Rank])
+  fact Ranks(s: SortedSet.insert(SortedSet.insert(SortedSet.empty[T = Rank, O = Rank](), rank(k: 3)), rank(k: 1)))
 
   entity Prices(m: Map[K = String, V = Int64])
   fact Prices(m: Map.put(Map.put(Map.empty[K = String, V = Int64](), "b", 2), "a", 1))
@@ -174,12 +216,33 @@ fn decode_err(kb: &mut KnowledgeBase, value: &str, at: &impl TermView, opts: Cod
 
 // ── Set ─────────────────────────────────────────────────────────
 
-/// A set is the array of its elements: `[2, 10, 1]` reads as the very term the fact
-/// `Ints(s: Set.insert(Set.insert(Set.insert(Set.empty(), 2), 10), 1))` holds (each element
-/// inserted in the array's order), and the set is written in one order whatever order it was
-/// built in or how often an element was inserted: the fact, a set read in another order, and a
-/// set that inserts `1` twice (`Again`) are each `[1,2,10]` — by value, not by text (`10` after
-/// `2`) — every time.
+/// The value a pair `Instance(dict, value)` holds, as a term.
+fn paired_value(kb: &KnowledgeBase, pair: &Value) -> Option<TermId> {
+    let instance = kb.try_resolve_symbol("anthill.realization.runtime.Instance")?;
+    match pair.head(kb) {
+        anthill_core::kb::term_view::ViewHead::Functor { functor, .. } if functor == instance => {
+            pair.pos_arg(kb, 1)?.as_term_id()
+        }
+        _ => None,
+    }
+}
+
+fn plain() -> CodecOptions {
+    CodecOptions {
+        spec_values: SpecValues::Plain,
+        ..opts()
+    }
+}
+
+/// A set is the array of its elements. `[2, 10, 1]` reads, with `SpecValues::Plain`, as the very
+/// term the fact `Ints(s: HashSet.insert(HashSet.insert(HashSet.insert(HashSet.empty[T =
+/// Int64](), 2), 10), 1))` holds — each element inserted in the array's order, by the provider
+/// the literal's ladder selects for `Int64` (WI-20261130-DYA44) — and by default as that chain
+/// paired with `HashSet`'s dictionary at `Set`, as a value at any sort with abstract values is.
+/// The set is written in one order whatever order it was built in, how often an element was
+/// inserted, or whether it is paired: the fact, a set read in another order, and a set that
+/// inserts `1` twice (`Again`) are each `[1,2,10]` — by value, not by text (`10` after `2`) —
+/// every time.
 ///
 /// FAILS when backed out (measured): the `Set` shape (`NoDataSpelling` at both ends); the
 /// writer's order; the writer's dedup (`Again`'s `1` is written twice); ordering by the text of
@@ -190,18 +253,28 @@ fn a_set_is_the_array_of_its_elements() {
     let kb = interp.kb_mut();
     let set_ty = field_type(kb, "test.sc.Ints", "s");
     let source = fact_field(kb, "test.sc.Ints", "s");
-    let read = term_ser::decode_value(kb, &json("[2, 10, 1]"), &set_ty, opts()).expect("the set decodes");
+    let read = term_ser::decode_value(kb, &json("[2, 10, 1]"), &set_ty, plain()).expect("the set decodes");
     assert_eq!(read, source, "`[2, 10, 1]` is the fact's own `insert` chain");
+    let paired = term_ser::decode_value(kb, &json("[2, 10, 1]"), &set_ty, opts()).expect("the set decodes paired");
+    assert_eq!(
+        paired_value(kb, &Value::term(paired)),
+        Some(source),
+        "by default, the chain paired with its provider's dictionary",
+    );
 
-    let other = term_ser::decode_value(kb, &json("[1, 2, 10]"), &set_ty, opts()).expect("another order decodes");
+    let other = term_ser::decode_value(kb, &json("[1, 2, 10]"), &set_ty, plain()).expect("another order decodes");
     assert_ne!(other, source, "another order is another chain");
     let again = fact_field(kb, "test.sc.Again", "s");
-    for (what, set) in [("the fact", source), ("another order", other), ("`1` inserted twice", again)] {
+    for (what, set) in [("the fact", source), ("another order", other), ("`1` inserted twice", again), ("the pair", paired)] {
         for _ in 0..2 {
             let written = term_ser::encode_value(kb, &set, &set_ty, opts()).unwrap_or_else(|e| panic!("{what}: {e}"));
             assert_eq!(text(&written), "[1,2,10]", "{what} is written in one order, each element once");
         }
     }
+    // What was read is the stored chain a fact holds, paired, not a running set: a host call
+    // hands its operation the chain unevaluated, as it hands a map's (`hasTwo` meets no field `m`,
+    // measured). A running set paired at `Set` is run on below
+    // (`as_instance_pairs_a_set_with_its_providers_dictionary`).
 }
 
 /// A set of entities is the array of their tagged spellings, read as the fact's chain and
@@ -220,15 +293,94 @@ fn a_set_of_entities() {
         r#"[{"P":{"id":1,"name":"a"}},{"P":{"id":2,"name":"b"}}]"#
     );
     let in_fact_order = json(r#"[{"P":{"id":2,"name":"b"}},{"P":{"id":1,"name":"a"}}]"#);
-    let read = term_ser::decode_value(kb, &in_fact_order, &set_ty, opts()).expect("decodes");
+    let read = term_ser::decode_value(kb, &in_fact_order, &set_ty, plain()).expect("decodes");
     assert_eq!(read, source, "read in the fact's order, the fact's own term");
     let back = term_ser::decode_value(kb, &written, &set_ty, opts()).expect("the written set decodes");
     assert_eq!(text(&term_ser::encode_value(kb, &back, &set_ty, opts()).unwrap()), text(&written));
 }
 
+/// WI-20261130-DYA44 — a set of an element type with an `Ord` and no `Hash` is read through the
+/// literal's ladder's other rung: a `SortedSet` chain whose `empty` names the element's own
+/// ordering, `SortedSet.empty[T = Rank, O = Rank]()`, and the set is written from it ascending.
+/// An element with neither is refused, naming both rungs.
+///
+/// FAILS when backed out (measured, WI-20261130-DYA44): the reader building every set through
+/// `HashSet`, whose chain is not the fact's.
+#[test]
+fn a_set_of_an_ordered_element_without_a_hash_is_a_sorted_set() {
+    let mut interp = interp();
+    let kb = interp.kb_mut();
+    let ranks = field_type(kb, "test.sc.Ranks", "s");
+    let read = term_ser::decode_value(kb, &json(r#"[{"rank": {"k": 3}}, {"rank": {"k": 1}}]"#), &ranks, plain())
+        .expect("the set decodes");
+    assert_eq!(read, fact_field(kb, "test.sc.Ranks", "s"), "a `SortedSet` chain at `Rank`'s own `Ord`");
+    let written = term_ser::encode_value(kb, &read, &ranks, opts()).expect("encodes");
+    assert_eq!(text(&written), r#"[{"rank":1},{"rank":3}]"#);
+
+    let err = decode_err(kb, "[[1, 2]]", &field_type(kb, "test.sc.Ints", "s"), opts());
+    assert_eq!(err.path.to_string(), "$[0]", "{err}");
+}
+
+/// WI-20261130-DYA44 — a set is written from any of the stdlib's providers' values: a running
+/// `HashSet` (its map's keys) and a running `SortedSet` (its tree, ascending), at `Set` and at
+/// the provider's own type alike.
+///
+/// FAILS when backed out (measured, WI-20261130-DYA44): running values not read
+/// (`running_set_value` answering `None`), each refused `WrongShape`.
+#[test]
+fn a_running_set_is_written_from_its_provider() {
+    let mut interp = interp();
+    let set_ty = field_type(interp.kb(), "test.sc.Ints", "s");
+    for op in ["test.sc.hashed", "test.sc.sorted"] {
+        let running = interp.call(op, &[]).unwrap_or_else(|e| panic!("{op}: {e:?}")).value;
+        let written = term_ser::encode_value(interp.kb(), &running, &set_ty, opts()).unwrap_or_else(|e| panic!("{op}: {e}"));
+        assert_eq!(text(&written), "[1,2,10]", "{op}");
+    }
+}
+
+/// WI-20261130-DYA44 — `as_instance` holds a set at `Set` as its provider's value paired with the
+/// provider's dictionary, read off the value: `HashSet`'s at `T`, `SortedSet`'s at the `O` its
+/// chain's `empty` writes. A stored chain paired is the pair the reader builds; a running
+/// `HashSet` paired is a set a call at `Set` runs on. A running `SortedSet`'s tree writes no `O`,
+/// so one not paired is refused, and so is a chain from `Set.empty()`, which names no provider.
+///
+/// FAILS when backed out (measured, WI-20261130-DYA44): running values not read — the running
+/// `HashSet` is refused `WrongShape`.
+#[test]
+fn as_instance_pairs_a_set_with_its_providers_dictionary() {
+    let mut interp = interp();
+    let kb = interp.kb_mut();
+    let set_ty = field_type(kb, "test.sc.Ints", "s");
+    let source = fact_field(kb, "test.sc.Ints", "s");
+    let held = term_ser::as_instance(kb, &Value::term(source), &set_ty).expect("a `HashSet` chain at `Set`");
+    assert_eq!(paired_value(kb, &held), Some(source), "the chain, paired");
+    let held_term = kb.alloc_from_value(&held).expect("the pair lowers");
+    let decoded = term_ser::decode_value(kb, &json("[2, 10, 1]"), &set_ty, opts()).expect("decodes");
+    assert_eq!(held_term, decoded, "the pair the reader builds");
+    // A running `HashSet` held at `Set` is a set a call at `Set` takes.
+    let running = interp.call("test.sc.hashed", &[]).expect("hashed runs").value;
+    let held = term_ser::as_instance(interp.kb_mut(), &running, &set_ty).expect("a running `HashSet` at `Set`");
+    let has = interp.call("test.sc.hasTwo", &[HostValue::typed(held, set_ty.clone())]).expect("`hasTwo` runs");
+    assert_eq!(has.value.literal_bool(interp.kb()), Some(true));
+
+    let tree = interp.call("test.sc.sorted", &[]).expect("sorted runs").value;
+    let err = term_ser::as_instance(interp.kb_mut(), &tree, &set_ty).expect_err("a tree names no `O`");
+    assert!(
+        matches!(&err.problem, ValueProblem::NoInstance { reason } if reason.contains("ordering is written nowhere")),
+        "{err}"
+    );
+    let retired = fact_field(interp.kb(), "test.sc.Retired", "s");
+    let err = term_ser::as_instance(interp.kb_mut(), &Value::term(retired), &set_ty).expect_err("names no provider");
+    assert!(
+        matches!(&err.problem, ValueProblem::Unrepresentable { what } if what.contains("`Set.empty()`")),
+        "{err}"
+    );
+}
+
 /// What a set refuses: an element written twice (the same term, however it is spelled: the
-/// single-field shorthand is the same `P`), not an array, an element of another type, and a
-/// set with a variable tail.
+/// single-field shorthand is the same `P`), not an array, an element of another type, a set with
+/// a variable tail, and — WI-20261130-DYA44 — a chain from `Set.empty()`, which names no
+/// provider.
 ///
 /// FAILS when backed out (measured): the repeated-element check (`[1, 2, 1]` decodes); the `Set`
 /// shape.
@@ -256,7 +408,7 @@ fn what_a_set_refuses() {
     assert_eq!(err.expected, "Int64", "{err}");
 
     // `insert(?s, 1)`: no array holds its unknown rest.
-    let insert = sym(kb, "anthill.prelude.Set.insert");
+    let insert = sym(kb, "anthill.prelude.HashSet.insert");
     let s = kb.intern("s");
     let var = kb.fresh_var(s);
     let rest = kb.alloc(Term::Var(Var::Global(var)));
@@ -273,6 +425,51 @@ fn what_a_set_refuses() {
             what: "a set with a variable tail".into()
         }
     );
+
+    let retired = fact_field(kb, "test.sc.Retired", "s");
+    let err = term_ser::encode_value(kb, &retired, &ints, opts()).expect_err("the retired chain");
+    assert!(
+        matches!(&err.problem, ValueProblem::Unrepresentable { what } if what.contains("`Set.empty()`")),
+        "{err}"
+    );
+}
+
+/// WI-20261130-DYA44 — a set's chain is held to the place it is written at: a chain of another
+/// element type (`HashSet.empty[T = String]()` at `Set[T = Int64]`) is refused by the writer and
+/// by `as_instance`; a `SortedSet` ordered by a coarse `WeakOrd` is no `Set`, and the writer
+/// refuses it as `as_instance` does; and a data file refuses a chain its reader would read back
+/// as another — a `SortedSet` of `Int64`s, which the reader builds by `HashSet` — while the
+/// canonical text of the same set is written. FOUND BY /code-review: each was written, and the
+/// data file's row reloaded as another fact.
+///
+/// FAILS when backed out (measured): `set_chain_at_place` answering `Ok(())` (each refusal is a
+/// write).
+#[test]
+fn the_writer_holds_a_set_chain_to_its_place() {
+    let mut interp = interp();
+    let kb = interp.kb_mut();
+    let at_ints = ty(kb, "anthill.prelude.Set[T = anthill.prelude.Int64]");
+    let strs = fact_field(kb, "test.sc.Strs", "s");
+    let err = term_ser::encode_value(kb, &strs, &at_ints, opts()).expect_err("a set of strings at `Int64`");
+    assert!(matches!(err.problem, ValueProblem::WrongShape { .. }), "{err}");
+    let err = term_ser::as_instance(kb, &Value::term(strs), &at_ints).expect_err("a set of strings at `Int64`");
+    assert!(matches!(err.problem, ValueProblem::WrongShape { .. }), "{err}");
+
+    let coarse = fact_field(kb, "test.sc.Coarse", "s");
+    let at_words = field_type(kb, "test.sc.Coarse", "s");
+    let err = term_ser::encode_value(kb, &coarse, &at_words, opts()).expect_err("a coarse `SortedSet`");
+    assert!(
+        matches!(&err.problem, ValueProblem::NoInstance { reason } if reason.contains("provides no `Ord`")),
+        "{err}"
+    );
+
+    let own = fact_field(kb, "test.sc.Own", "s");
+    let at_own = field_type(kb, "test.sc.Own", "s");
+    let written = term_ser::encode_value(kb, &own, &at_own, opts()).expect("the canonical text");
+    assert_eq!(text(&written), "[1,2]");
+    let rows = kb.rules_by_functor(sym(kb, "test.sc.Own"));
+    let err = term_ser::serialize_json(kb, "test.sc.Own", &rows).expect_err("reloads as another fact");
+    assert!(err.to_string().contains("reads back as another chain"), "{err}");
 }
 
 // ── Map ─────────────────────────────────────────────────────────

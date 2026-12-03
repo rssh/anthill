@@ -199,7 +199,7 @@ fn a_bracketless_set_takes_the_ladders_answer() {
 /// here, so the discriminating question is asked the other way round: does the
 /// downstream call see a PIN?
 ///
-/// It does, and the observable is that `union` — §3.4's merge check — now REFUSES to
+/// It does, and the observable is that `merge` — §3.4's merge check — now REFUSES to
 /// merge the inferred set with a `Descending` one. Two differently-ordered sets have two
 /// TYPES, and that check can only fire if the inferred `O` reached the type at all. A
 /// value typed "any `O`" would merge silently, which is the exact mismatch WI-861 refused
@@ -213,7 +213,7 @@ fn the_inferred_binding_is_in_the_type_not_just_the_dictionary() {
          operation mixed(n: Int64) -> List[T = Int64] =\n      \
          let a = SortedSet.empty[T = Int64]()\n      \
          let b = SortedSet.empty[T = Int64, O = Descending]()\n      \
-         SortedSet.toList(SortedSet.union(a, b))\n  end",
+         SortedSet.toList(SortedSet.merge(a, b))\n  end",
     );
     let errs = load_errs(&src);
     assert!(
@@ -230,7 +230,7 @@ fn the_inferred_binding_is_in_the_type_not_just_the_dictionary() {
 }
 
 /// …and the same claim from the accepting side, so the arm above is not passing on a
-/// `union` that refuses everything: two sets whose `O` was inferred the SAME way merge
+/// `merge` that refuses everything: two sets whose `O` was inferred the SAME way merge
 /// fine, and the merged set is still ascending.
 #[test]
 fn two_inferred_sets_agree_and_merge() {
@@ -245,7 +245,7 @@ fn two_inferred_sets_agree_and_merge() {
          operation run(n: Int64) -> Int64 =\n      \
          let a = SortedSet.insert(SortedSet.empty[T = Int64](), 7)\n      \
          let b = SortedSet.insert(SortedSet.empty[T = Int64](), 3)\n      \
-         head(SortedSet.toList(SortedSet.union(a, b)))\n  end",
+         head(SortedSet.toList(SortedSet.merge(a, b)))\n  end",
     );
     assert_eq!(
         eval_int(&src, "wi1094.merge.ok.Driver.run", "the union must run"),

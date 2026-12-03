@@ -1289,11 +1289,19 @@ namespace anthill.reflect
   -- conditions are a CONJUNCTION within a clause and a DISJUNCTION across clauses
   -- (`provides Lo[D] :- SA[P]` beside `provides Lo[D] :- SB[Q]` is two ways for
   -- `Lo[D]` to hold), and neither the provided view nor fact adjacency separates them.
+  --
+  -- `slot` (WI-20261130-C77F3) says WHO must provide the condition's spec. `none()` for
+  -- `provides S :- Ord[T]`: whichever provider resolves `Ord[T = …]`. `some(O)` for
+  -- `provides S :- O: Ord[T]`: the provider a carrier's type binds at the providing
+  -- sort's named requirement slot `O`, and no other — `SortedSet[T = String, O =
+  -- ByLength]` does not meet it because `String` has an `Ord`. A reader of `condition`
+  -- alone reads the second as the first, and widens the provision.
   entity ProvidesConditionInfo(
     sort_ref  : Term,                               -- the providing sort
     provided  : Term,                               -- the provision's spec view
     condition : Term,                               -- one condition's spec view
-    clause    : Int64                               -- which `provides` clause
+    clause    : Int64,                              -- which `provides` clause
+    slot      : Option[T = Symbol]                  -- whose provision answers it
   )
 
   -- ProvisionMemberInfo: an operation written inside a provision's `where` member

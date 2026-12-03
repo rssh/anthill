@@ -835,40 +835,120 @@ pub(crate) fn check_provision_binding_names(
 ) -> Vec<crate::kb::load::LoadError> {
     let mut errors = Vec::new();
     for clause in clauses {
-        if !view_is_sort_view(kb, &clause.spec_view) {
-            continue;
-        }
-        let params: Vec<String> = kb
-            .type_param_syms_of(clause.spec)
-            .iter()
-            .map(|p| short_name_of(kb.local_name_of(*p)).to_string())
-            .collect();
-        for key in clause.spec_view.named_keys(kb) {
-            let name = short_name_of(kb.local_name_of(key));
-            if params.iter().any(|p| p == name)
-                || crate::kb::typing::spec_reaches_operation_named(kb, clause.spec, name)
-            {
-                continue;
+        let site = crate::kb::load::render_decl_site(kb, clause.span);
+        let provider = kb.qualified_name_of(clause.provider);
+        let spec = kb.qualified_name_of(clause.spec);
+        if view_is_sort_view(kb, &clause.spec_view) {
+            for (name, declared) in unread_binding_names(kb, clause.spec, &clause.spec_view) {
+                errors.push(crate::kb::load::LoadError::Other {
+                    message: format!(
+                        "{site}: `provides {spec}[…]` on `{provider}` binds `{name}`, which is no \
+                         parameter of `{spec}` and no operation of it or of a spec it provides, \
+                         so nothing reads the binding ({declared}; an operation is bound by its \
+                         name)",
+                    ),
+                });
             }
-            let spec = kb.qualified_name_of(clause.spec);
-            let declared = if params.is_empty() {
-                "it declares no parameter".to_string()
-            } else {
-                let params: Vec<String> = params.iter().map(|p| format!("`{p}`")).collect();
-                format!("its parameters are {}", params.join(", "))
-            };
-            errors.push(crate::kb::load::LoadError::Other {
-                message: format!(
-                    "{site}: `provides {spec}[…]` on `{provider}` binds `{name}`, which is no \
-                     parameter of `{spec}` and no operation of it or of a spec it provides, so \
-                     nothing reads the binding ({declared}; an operation is bound by its name)",
-                    site = crate::kb::load::render_decl_site(kb, clause.span),
-                    provider = kb.qualified_name_of(clause.provider),
-                ),
-            });
+        }
+        // A condition's bindings are held to its spec as the provided spec's are: MEASURED
+        // before, `provides Bag[T = T] :- Ord[T = T, Foo = O]` loaded with `Foo` read by nothing.
+        for condition in &clause.conditions {
+            let view = condition.spec();
+            if let Some(cspec) = spec_base_functor(kb, view).filter(|_| view_is_sort_view(kb, view)) {
+                let cname = kb.qualified_name_of(cspec);
+                for (name, declared) in unread_binding_names(kb, cspec, view) {
+                    errors.push(crate::kb::load::LoadError::Other {
+                        message: format!(
+                            "{site}: the condition `{cname}[…]` of `provides {spec}[…]` on \
+                             `{provider}` binds `{name}`, which is no parameter of `{cname}` and \
+                             no operation of it or of a spec it provides, so nothing reads the \
+                             binding ({declared})",
+                        ),
+                    });
+                }
+            }
+            if let &crate::kb::ProvisionCondition::AtSlot { slot, .. } = condition {
+                if let Some(refusal) = slot_condition_refusal(kb, clause.provider, slot) {
+                    errors.push(crate::kb::load::LoadError::Other {
+                        message: format!(
+                            "{site}: the condition `{}: …` of `provides {spec}[…]` on \
+                             `{provider}` {refusal}",
+                            short_name_of(kb.local_name_of(slot)),
+                        ),
+                    });
+                }
+            }
         }
     }
     errors
+}
+
+/// The names `view`, a view of `spec`, binds that are no type parameter of `spec` and no
+/// operation it or a spec it provides declares — each with what `spec` does declare.
+fn unread_binding_names(kb: &KnowledgeBase, spec: Symbol, view: &Value) -> Vec<(String, String)> {
+    let params: Vec<String> = kb
+        .type_param_syms_of(spec)
+        .iter()
+        .map(|p| short_name_of(kb.local_name_of(*p)).to_string())
+        .collect();
+    let mut out = Vec::new();
+    for key in view.named_keys(kb) {
+        let name = short_name_of(kb.local_name_of(key));
+        if params.iter().any(|p| p == name)
+            || crate::kb::typing::spec_reaches_operation_named(kb, spec, name)
+        {
+            continue;
+        }
+        let declared = if params.is_empty() {
+            "it declares no parameter".to_string()
+        } else {
+            let params: Vec<String> = params.iter().map(|p| format!("`{p}`")).collect();
+            format!("its parameters are {}", params.join(", "))
+        };
+        out.push((name.to_string(), declared));
+    }
+    out
+}
+
+/// WI-20261130-C77F3 — why a slot condition's `slot` is not one of `provider`'s named
+/// requirement slots, or `None` where it is. A slot condition asks about the provider a type
+/// binds at the slot, and only a named requirement slot (`requires O: WeakOrd[T]`) binds one: a
+/// plain type parameter (`sort P = ?`) is a type, and a name that is no parameter of `provider`
+/// is no slot of it.
+fn slot_condition_refusal(kb: &KnowledgeBase, provider: Symbol, slot: Symbol) -> Option<String> {
+    let named: Vec<String> = kb
+        .named_requirement_slots(provider)
+        .iter()
+        .map(|s| short_name_of(kb.local_name_of(s.binder)).to_string())
+        .collect();
+    let has = if named.is_empty() {
+        format!("`{}` names no requirement slot", kb.qualified_name_of(provider))
+    } else {
+        let named: Vec<String> = named.iter().map(|n| format!("`{n}`")).collect();
+        format!("its named requirement slots are {}", named.join(", "))
+    };
+    let param = Some(slot).filter(|p| {
+        kb.type_param_syms_of(provider)
+            .iter()
+            .any(|q| kb.canonical_sort_sym(*q) == kb.canonical_sort_sym(*p))
+    });
+    let Some(param) = param else {
+        return Some(format!(
+            "names no type parameter of `{}`: a slot condition asks about the provider a named \
+             requirement slot binds ({has})",
+            kb.qualified_name_of(provider),
+        ));
+    };
+    let short = short_name_of(kb.local_name_of(param));
+    if named.iter().any(|n| n == short) {
+        return None;
+    }
+    Some(format!(
+        "names `{short}`, a type parameter of `{}` and no named requirement slot: a slot condition \
+         asks about the provider a slot `requires {short}: …` binds, and a type parameter binds a \
+         type ({has}); to ask about the type, drop `{short}:` and write the spec over it",
+        kb.qualified_name_of(provider),
+    ))
 }
 
 /// Proposal 074 stage 8 (§6, H4's rule; kernel-language §5.4) — a `provides` clause binding a
@@ -2296,11 +2376,49 @@ pub(super) fn requirement_goal(
         let substituted = substitute(kb, v);
         bindings.push((*k, substituted));
     }
+    let carrier = match entry.supply {
+        SupplySource::SlotWitness { slot } => Some(slot_witness_carrier(kb, slot, substitute)),
+        SupplySource::Required
+        | SupplySource::SelfSupplied
+        | SupplySource::FromParam { .. }
+        | SupplySource::Instance { .. } => None,
+    };
     SortGoal {
         spec_sort: required,
         bindings,
-        carrier: None,
+        carrier,
         left_open: unwritten_requires_slots(kb, required, &entry_bindings),
+    }
+}
+
+/// WI-20261130-C77F3 — the provider a slot condition (`O: Ord[T]`) is asked at: the
+/// provider's named slot `slot`, through `substitute` — the witness the carrier's type binds
+/// there (`SortedSet[T = String, O = ByLength]`'s `ByLength`). The goal is then answered by
+/// that provider's provisions and no other's (`collect_provides_candidates`' carrier filter).
+///
+/// A slot the substitution leaves a parameter — the carrier's `O` is a type parameter of an
+/// enclosing declaration, or the provision is read at its own parameters — names no provider:
+/// the carrier is that parameter, which no provision is by, so the goal is answered by none.
+/// Refused, then, not searched: a search answers `Ord[T = String]` by `String`'s own provision
+/// whatever `O` is.
+fn slot_witness_carrier(
+    kb: &mut KnowledgeBase,
+    slot: Symbol,
+    substitute: &impl Fn(&mut KnowledgeBase, &Value) -> Value,
+) -> GoalCarrier {
+    let reference = Value::term(kb.make_sort_ref(slot));
+    let witness = substitute(kb, &reference);
+    let Some(head) = sort_functor_of_view(kb, &witness) else {
+        return GoalCarrier {
+            at_slot: true,
+            ..GoalCarrier::bare(slot)
+        };
+    };
+    let head = kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head));
+    GoalCarrier {
+        sort: head,
+        args: receiver_type_args(kb, &witness),
+        at_slot: true,
     }
 }
 

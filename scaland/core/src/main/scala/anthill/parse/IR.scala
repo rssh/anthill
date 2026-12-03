@@ -754,7 +754,7 @@ case class MappingEntry(source: Name, target: String)
   * the parser accept every program rustland accepts, and waits for a reader. */
 case class ProvidesClause(
   spec: TypeExpr,
-  conditions: IndexedSeq[TypeExpr],
+  conditions: IndexedSeq[ProvisionCondition],
   isDefault: Boolean,
   span: Span,
   /** Proposal 066 (WI-20260919-1Z3E7) — the operations of the provision's `where`
@@ -771,6 +771,13 @@ case class ProvidesClause(
     * Rustland's IR keeps it the same way (`ProvidesClause.rules`). */
   rules: IndexedSeq[Rule] = IndexedSeq.empty
 )
+
+/** One condition of a `provides … :- …` tail. WI-20261130-C77F3 — `slot` is `Some(O)` for
+  * `O: Ord[T]`: the condition holds where the provider a type binds at the providing sort's
+  * named requirement slot `O` provides the spec, and `None` for a plain `Ord[T]`. Carried for
+  * rustland's typer, which reads which provider answers; scaland's loader links the spec's
+  * scope for either, and keys a provision by both. */
+case class ProvisionCondition(slot: Option[Name], spec: TypeExpr)
 
 /** Standalone `provides Spec language <lang> ... end` block. */
 case class ProvidesBlock(

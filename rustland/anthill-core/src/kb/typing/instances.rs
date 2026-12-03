@@ -172,7 +172,7 @@ pub(super) fn carrier_own_instance_goal(
     Some(SortGoal {
         spec_sort: provider,
         bindings,
-        carrier: Some(GoalCarrier { sort: head, args }),
+        carrier: Some(GoalCarrier { sort: head, args, at_slot: false }),
         left_open: SmallVec::new(),
     })
 }
@@ -462,6 +462,7 @@ fn abstract_instance_goal(
         carrier: Some(GoalCarrier {
             sort: carrier,
             args,
+            at_slot: false,
         }),
         left_open: SmallVec::new(),
     }

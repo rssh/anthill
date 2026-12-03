@@ -98,8 +98,9 @@ carrier's written domain. How, as built:
 
 - The converter names each rule of a block, and every application of such a name in the block's
   rules, `name#Spec` (`fill` → `fill#SortDomain`; `Converter::block_rule_names_of`,
-  `block_rule_name`), and marks each rule with its provision (`Rule.provision`: the spec, its
-  conditions, the names the block's rules have). The rules then go through the ordinary pipeline as
+  `block_rule_name`), and marks each rule with its provision (`Rule.provision`: the spec and
+  the names the block's rules have; since the merge of C77F3's named-slot conditions the
+  conditions are read off the provision's row alone). The rules then go through the ordinary pipeline as
   rules of the carrier's scope under a name no program can spell — which is the decided semantics:
   no name outside the block reaches them, no clause of the block lands outside it, and bodies
   resolve every other name as in a sort. No new scope kind was needed.

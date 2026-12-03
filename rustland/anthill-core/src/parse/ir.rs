@@ -839,13 +839,13 @@ pub struct FieldDecl {
 
 // ── Rule ────────────────────────────────────────────────────────
 
-/// Proposal 077 §1–§2 — the provision a rule's `where` block belongs to: its spec and its
-/// conditions as the clause writes them (`provides SortDomain[T = Box[T = T]] :- SortDomain[T =
-/// T] where …`).
+/// Proposal 077 §1–§2 — the provision a rule's `where` block belongs to: its spec as the clause
+/// writes it (`provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where …`), and the names
+/// the block's rules have. The provision's conditions are read off its row, where the typer reads
+/// them (`load::sort_domain_block_conditions`).
 #[derive(Debug, Clone)]
 pub struct RuleProvision {
     pub spec: TypeExpr,
-    pub conditions: Vec<TypeExpr>,
     /// The names the block's rules have, as written (`fill`, a helper's): what the block
     /// implements, read before any of its rules loads.
     pub names: Vec<Symbol>,
@@ -1398,13 +1398,24 @@ pub struct ProvidesClause {
     /// WI-869 (058 §3.8) — the `:- goals` tail: conditions scoped to THIS provision
     /// instead of to the whole sort. Empty for the unconditioned form, which is what
     /// keeps every existing provision byte-identical.
-    pub conditions: Vec<TypeExpr>,
+    pub conditions: Vec<ProvisionConditionDecl>,
     /// WI-862 (058 §3.6, §4) — the `default` leading modifier. Sugar for the
     /// `DefaultProvider` row naming the ENCLOSING sort as this `(spec, carrier)`'s
     /// fallback; the carrier is not written here because 058 §3.6 derives it from the
     /// provision itself, which is precisely this clause.
     pub is_default: bool,
     pub span: Span,
+}
+
+/// One condition of a `provides … :- …` tail.
+#[derive(Debug)]
+pub struct ProvisionConditionDecl {
+    /// WI-20261130-C77F3 — `Some(O)` for `O: Ord[T]`: the condition holds where the
+    /// provider a type binds at the providing sort's named requirement slot `O` provides
+    /// the spec. `None` for the plain `Ord[T]`, a requirement of the provision any
+    /// provider answers.
+    pub slot: Option<Name>,
+    pub spec: TypeExpr,
 }
 
 /// Standalone `provides Spec language <lang> ... end` block.

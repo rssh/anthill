@@ -832,3 +832,62 @@ end
             (identifier)))
         body: (name
           (identifier))))))
+
+=====================================
+Slot condition — a condition on a named slot's witness (WI-20261130-C77F3)
+=====================================
+
+namespace test
+  sort SortedSet
+    requires O: WeakOrd[T]
+    provides Set[T = T] :- O: Ord[T], Hash[T]
+  end
+end
+
+---
+
+; `O: Ord[T]` is a `slot_condition` and `Hash[T]` beside it stays the plain
+; condition it always was: the two forms share one comma list, in either order.
+(source_file
+  (namespace_declaration
+    name: (name
+      (identifier))
+    (sort_with_body
+      name: (name
+        (identifier))
+      (requires_declaration
+        binder: (identifier)
+        type: (application
+          name: (name
+            (identifier))
+          (sort_binding
+            type: (simple_type
+              (name
+                (identifier))))))
+      (provides_clause
+        spec: (application
+          name: (name
+            (identifier))
+          (sort_binding
+            param: (name
+              (identifier))
+            type: (simple_type
+              (name
+                (identifier)))))
+        conditions: (provides_conditions
+          (slot_condition
+            slot: (identifier)
+            spec: (application
+              name: (name
+                (identifier))
+              (sort_binding
+                type: (simple_type
+                  (name
+                    (identifier))))))
+          (application
+            name: (name
+              (identifier))
+            (sort_binding
+              type: (simple_type
+                (name
+                  (identifier))))))))))

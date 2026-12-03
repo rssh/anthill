@@ -366,6 +366,20 @@ impl Copier {
         vs.iter().map(|v| self.value(v)).collect()
     }
 
+    /// A provision's conditions, each value by [`Self::value`].
+    fn provision_conditions(&mut self, cs: &[crate::kb::ProvisionCondition]) -> Vec<crate::kb::ProvisionCondition> {
+        use crate::kb::ProvisionCondition;
+        cs.iter()
+            .map(|c| match c {
+                ProvisionCondition::Spec(spec) => ProvisionCondition::Spec(self.value(spec)),
+                ProvisionCondition::AtSlot { slot, spec } => ProvisionCondition::AtSlot {
+                    slot: plain(slot),
+                    spec: self.value(spec),
+                },
+            })
+            .collect()
+    }
+
     /// `(key, value)` rows — named arguments, bindings, type arguments, fields — each
     /// key copied as the plain thing it is and each value by [`Self::value`].
     fn keyed_values<'a, K, C>(&mut self, rows: impl IntoIterator<Item = &'a (K, Value)>) -> C
@@ -1091,12 +1105,14 @@ impl Copier {
             provider,
             spec,
             spec_view,
+            conditions,
             span,
         } = clause;
         WrittenProvidesClause {
             provider: plain(provider),
             spec: plain(spec),
             spec_view: self.value(spec_view),
+            conditions: self.provision_conditions(conditions),
             span: plain(span),
         }
     }
@@ -1325,7 +1341,7 @@ impl KnowledgeBase {
                     let clauses = clauses
                         .iter()
                         .map(|clause| crate::kb::ProvisionClause {
-                            conditions: c.value_vec(&clause.conditions),
+                            conditions: c.provision_conditions(&clause.conditions),
                             spec_view: c.value(&clause.spec_view),
                             site: plain(&clause.site),
                         })

@@ -3690,6 +3690,16 @@ fn handed_answering(
                 format!("the clause `requires {}`", render_requires_entry(kb, &entry)),
                 false,
             ),
+            // A provision's slot condition (WI-20261130-C77F3), in the frame of a member of the
+            // provision's `where` block: a condition the frame holds, as a clause is.
+            SupplySource::SlotWitness { slot } => (
+                format!(
+                    "the condition `{}: {}`",
+                    short_name_of(kb.local_name_of(slot)),
+                    render_requires_entry(kb, &entry)
+                ),
+                false,
+            ),
         };
         if covers(kb, &entry) {
             answering.push(described);
@@ -3746,7 +3756,13 @@ pub(super) fn handed_providers_pair(
             SupplySource::Instance { param } => {
                 handed.push(format!("the parameter `{}`", kb.local_name_of(param)))
             }
-            _ => handed.push(match entry.binder {
+            // WI-20261130-C77F3 — a provision's slot condition, in a `where` member's frame.
+            SupplySource::SlotWitness { slot } => handed.push(format!(
+                "the condition `{}: {}`",
+                short_name_of(kb.local_name_of(slot)),
+                kb.local_name_of(spec)
+            )),
+            SupplySource::Required | SupplySource::SelfSupplied | SupplySource::FromParam { .. } => handed.push(match entry.binder {
                 Some(name) => format!(
                     "the clause `requires {}: {}`",
                     kb.local_name_of(name),

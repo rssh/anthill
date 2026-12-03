@@ -198,6 +198,7 @@ pub fn sort_goal_from_subst(
             .iter()
             .map(|(k, v)| (*k, resolve_type_deep_value(kb, subst, v)))
             .collect(),
+        at_slot: c.at_slot,
     });
     SortGoal {
         spec_sort,
@@ -250,6 +251,7 @@ pub(super) fn receiver_carrier(
             Some(sort) => ReceiverCarrier::Concrete(GoalCarrier {
                 sort,
                 args: receiver_type_args(kb, &ty),
+                at_slot: false,
             }),
             None => ReceiverCarrier::Abstract,
         },

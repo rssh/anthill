@@ -2987,7 +2987,7 @@ private class AnthillParserImpl(
     P(keyword("default").!.? ~ keyword("provides") ~/ typeExpr)
 
   private def providesRest[$: P]
-    : P[Either[(IndexedSeq[TypeExpr], (IndexedSeq[Operation], IndexedSeq[Rule])), (TermSymbol, IndexedSeq[ProvidesItem])]] =
+    : P[Either[(IndexedSeq[ProvisionCondition], (IndexedSeq[Operation], IndexedSeq[Rule])), (TermSymbol, IndexedSeq[ProvidesItem])]] =
     P(
       (keyword("language") ~/ ident ~ providesContent.rep ~ keyword("end"))
         .map { case (lang, items) => Right((lang, items.toIndexedSeq)) } |
@@ -3044,12 +3044,18 @@ private class AnthillParserImpl(
 
   /** WI-869: the `:- goals` tail. Each goal is a SPEC INSTANTIATION over the
     * declaring sort's own parameters, never a rule-body goal — a condition must be
-    * something a dictionary slot can hold. */
-  private def providesConditions[$: P]: P[IndexedSeq[TypeExpr]] =
+    * something a dictionary slot can hold. WI-20261130-C77F3: one may name a named
+    * requirement slot first (`O: Ord[T]`), the binder spelling of `requires O: …`. */
+  private def providesConditions[$: P]: P[IndexedSeq[ProvisionCondition]] =
     P(
-      (":-" ~/ typeExpr.rep(1, sep = ",")).map(_.toIndexedSeq) |
-      Pass.map(_ => IndexedSeq.empty[TypeExpr])
+      (":-" ~/ provisionCondition.rep(1, sep = ",")).map(_.toIndexedSeq) |
+      Pass.map(_ => IndexedSeq.empty[ProvisionCondition])
     )
+
+  private def provisionCondition[$: P]: P[ProvisionCondition] =
+    P((located(ident) ~ ":").? ~ typeExpr).map { case (slot, te) =>
+      ProvisionCondition(slot.map { case (s, sSpan) => Name(IndexedSeq(s), sSpan) }, te)
+    }
 
   private def providesContent[$: P]: P[ProvidesItem] =
     P(

@@ -264,7 +264,7 @@ sort CoinEqAlt  provides PartialEq[T = Coin]  operation eq(a: Coin, b: Coin) -> 
 -- an ordered container: choose at construction, thread by type
 let a = SortedSet.empty[T = String, O = ByLength]()
 SortedSet.insert(a, "zz")          -- no bracket: a's TYPE says which
-SortedSet.union(a, b)              -- b Alphabetical ⇒ TYPE ERROR naming both orderings
+SortedSet.merge(a, b)              -- b Alphabetical ⇒ TYPE ERROR naming both orderings (`union` until WI-20261130-C77F3)
 
 -- …and the SHIPPED driver (prelude/pair.anthill + wi858_pair_orderings_test). The
 -- prelude gives `Pair` componentwise `PartialEq`/`Eq` and NO ordering, so the two

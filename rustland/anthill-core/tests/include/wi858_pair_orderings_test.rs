@@ -429,7 +429,7 @@ fn a_bracketless_pair_set_takes_the_prelude_ordering() {
 }
 
 /// §3.4's merge safety, over two RIVALS — two differently-ordered sets have two TYPES,
-/// so `union` is a type error before it is a wrong answer. Two locally-declared
+/// so `merge` is a type error before it is a wrong answer. Two locally-declared
 /// witnesses rather than "canonical vs rival", since the canonical one cannot be named
 /// while a rival exists (above).
 #[test]
@@ -441,7 +441,7 @@ fn union_across_two_orderings_is_a_type_error() {
              operation mixed(n: Int64) -> List[T = Pair[Int64, Int64]] =\n      \
              let a = SortedSet.empty[T = Pair[Int64, Int64], O = BySnd]()\n      \
              let b = SortedSet.empty[T = Pair[Int64, Int64], O = ByFst]()\n      \
-             SortedSet.toList(SortedSet.union(a, b))\n  end"
+             SortedSet.toList(SortedSet.merge(a, b))\n  end"
         ),
     );
     let errs = load_errs(&src);
@@ -456,7 +456,7 @@ fn union_across_two_orderings_is_a_type_error() {
 }
 
 /// …and the control that makes the refusal attributable to the ORDERING rather than to
-/// `union` being unusable over pairs: two sets that AGREE merge, and merge correctly.
+/// `merge` being unusable over pairs: two sets that AGREE merge, and merge correctly.
 #[test]
 fn union_within_one_ordering_merges() {
     let src = program(
@@ -468,7 +468,7 @@ fn union_within_one_ordering_merges() {
              SortedSet.empty[T = Pair[Int64, Int64], O = ByFst](), pair(fst: 1, snd: 9))\n      \
              let b = SortedSet.insert(\n        \
              SortedSet.empty[T = Pair[Int64, Int64], O = ByFst](), pair(fst: 2, snd: 1))\n      \
-             render(SortedSet.toList(SortedSet.union(a, b)))\n  end"
+             render(SortedSet.toList(SortedSet.merge(a, b)))\n  end"
         ),
     );
     assert_eq!(
@@ -480,7 +480,7 @@ fn union_within_one_ordering_merges() {
 /// … AND THROUGH TWO PARAMETERS (WI-20261001-80ZV8): a provider named in a requirement slot
 /// is one ordering wherever it is written. `both(a: SortedSet[T = Pair[Int64, Int64], O =
 /// ByFst], b: …)` types two parameters at the very type the two `let`s above have, and
-/// `union(a, b)` merges them.
+/// `merge(a, b)` merges them.
 ///
 /// It did not load before: the walk that closes a parameter's unwritten slots descended
 /// into `O`'s binding and minted `ByFst`'s own `A`, `B`, `OA`, `OB` once per parameter — the
@@ -500,7 +500,7 @@ fn union_of_two_parameters_at_one_ordering_merges() {
             "{BY_FST}  end\n  sort Driver\n{RENDER}    \
              operation both(a: SortedSet[T = Pair[Int64, Int64], O = ByFst], \
              b: SortedSet[T = Pair[Int64, Int64], O = ByFst]) -> String =\n      \
-             render(SortedSet.toList(SortedSet.union(a, b)))\n    \
+             render(SortedSet.toList(SortedSet.merge(a, b)))\n    \
              operation same(n: Int64) -> String =\n      \
              both(SortedSet.insert(\n        \
              SortedSet.empty[T = Pair[Int64, Int64], O = ByFst](), pair(fst: 1, snd: 9)),\n        \

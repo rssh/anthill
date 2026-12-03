@@ -303,7 +303,8 @@ pub struct InstanceTie {
     pub at_call_goal: bool,
     /// WI-456 — which NAMED slot of which provider this sub-goal was filling, when it
     /// was filling one. `None` at a call's own goal, and at a sub-goal that fills a
-    /// provision CONDITION (§4's `:- goals` tail admits no binder) or an ANONYMOUS
+    /// provision CONDITION (§4's `:- goals` tail mints no binder; a slot condition names an
+    /// existing slot's provider, WI-20261130-C77F3) or an ANONYMOUS
     /// `requires`.
     ///
     /// It does NOT re-attribute the tie — `spec` and `candidates` stay the sub-goal's

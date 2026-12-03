@@ -1601,11 +1601,12 @@ class BootstrapTest extends munit.FunSuite:
       s"the witness must reach the body as a `using` parameter:\n$src")
     // EVERY operation, not the ones a reader guesses need it: a sort-level `requires`
     // "supplies every body's evidence" (kernel §8.7), so the signature that omitted it
-    // would be the one an implementor cannot write. `SortedSet` has twenty-two: its surface
+    // would be the one an implementor cannot write. `SortedSet` has thirty-three: its surface
     // (WI-456 added `iterator` / `collect` / `size` / `eq` with the collection and
-    // equality provisions, library proposal 001-map `hash`) plus the weight-balanced tree's
-    // own workers.
-    assertEquals(src.linesIterator.count(_.contains("(using O)")), 22,
+    // equality provisions, library proposal 001-map `hash`; WI-20261130-C77F3 the eleven of
+    // its `Set` provision and their workers, `union` the `Set` one and the tree's `merge`)
+    // plus the weight-balanced tree's own workers.
+    assertEquals(src.linesIterator.count(_.contains("(using O)")), 33,
       s"every operation of the sort takes the dictionary:\n$src")
     // The parameter is a BINDER here and an ARGUMENT at every use, so the bound must
     // appear on the declaration and nowhere else — `SortedSet[T, O <: Ord[T]]` in a
@@ -1631,9 +1632,10 @@ class BootstrapTest extends munit.FunSuite:
     // DRIVEN, not read: the closure compiles. `Ord` and `List` are siblings, and
     // their own closures come with them. WI-456: `iterator` returns a `Stream`, which
     // brings `stream` and — as for the iterable closure — `iterable` and `combinators`.
+    // WI-20261130-C77F3: the `Set` members take a `Set` second, which brings `set`.
     ScalaCompile.assertCompiles("sortedset.anthill's emission",
       files ++ preludeClosure("ordered", "eq", "list", "option", "pair", "iterable", "stream",
-        "combinators"))
+        "combinators", "set"))
 
     // WHAT THE SLOT COSTS A CONSUMER, stated because it is a limit and not a rule
     // (found in review): `SortedSet` is now published as a TWO-parameter type, so

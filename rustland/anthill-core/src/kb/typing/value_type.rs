@@ -1917,6 +1917,7 @@ pub(super) fn anchor_sort_goal(
         let carrier = GoalCarrier {
             sort,
             args: receiver_type_args(kb, &carrier_ty),
+            at_slot: false,
         };
         return Some(sort_goal_with_wildcards(
             kb,
@@ -2243,6 +2244,7 @@ pub(super) fn witness_sort_goal(
             carrier = Some(GoalCarrier {
                 sort,
                 args: receiver_type_args(kb, &arg_ty),
+                at_slot: false,
             });
             continue;
         }

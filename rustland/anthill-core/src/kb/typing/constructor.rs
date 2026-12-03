@@ -232,10 +232,18 @@ pub(super) fn declared_element_type(
         TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => s,
         _ => return None,
     };
-    if kb.qualified_name_of(base) != kind.base_name() {
+    // A `{…}` at one of `Set`'s literal providers is that provider's set (WI-20261130-DYA44),
+    // whose `T` is the element type, as `Set`'s is.
+    let qn = kb.qualified_name_of(base);
+    if qn != kind.base_name() && !(kind == SeqLiteral::Set && is_set_literal_provider(qn)) {
         return None;
     }
     extract_type_param(kb, exp, "T")
+}
+
+/// Is `qn` one of [`SET_LITERAL_LADDER`]'s providers?
+fn is_set_literal_provider(qn: &str) -> bool {
+    SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn)
 }
 
 /// Is `ctor` one of `List`'s two constructors, which a `[…]` is lowered to (§4.6)?
@@ -594,14 +602,18 @@ pub(super) fn check_seq_literal_constructor(
 
 /// The providers of `Set` a set literal may be built by, in the order the literal tries them
 /// (WI-20260926-QCJ0B, decided with the user 2026-11-30): the spec its element type must
-/// provide, and the provider. A rung whose provider provides no `Set` is skipped: `SortedSet`
-/// joins when it provides `Set` (WI-20261130-C77F3), at the element's `Ord`.
-const SET_LITERAL_LADDER: [(&str, &str); 1] = [("anthill.prelude.Hash", "anthill.prelude.HashSet")];
+/// provide, and the provider — `HashSet` where it has a `Hash`, else `SortedSet` where it has an
+/// `Ord` (WI-20261130-C77F3), ordered by that `Ord`. A rung whose provider provides no `Set` is
+/// skipped.
+const SET_LITERAL_LADDER: [(&str, &str); 2] = [
+    ("anthill.prelude.Hash", "anthill.prelude.HashSet"),
+    ("anthill.prelude.Ord", "anthill.prelude.SortedSet"),
+];
 
 /// The provider of `Set` a set literal of element type `elem`, expected at `expected`, is built
 /// by: the provider `expected` names, where it is one of [`SET_LITERAL_LADDER`]'s (`let s:
-/// HashSet[T = Int64] = {1, 2}`), else the first rung whose provider provides `Set` and whose
-/// spec `elem` provides. `Err` says why none is: there is no list-backed fallback (user,
+/// HashSet[T = Int64] = {1, 2}`), whatever spec the element type provides, else the first rung
+/// whose provider provides `Set` and whose spec `elem` provides. `Err` says why none is: there is no list-backed fallback (user,
 /// 2026-11-30: inefficient), and a ladder none of whose providers is loaded is said as that.
 pub(super) fn set_literal_provider(
     kb: &mut KnowledgeBase,
@@ -618,10 +630,16 @@ pub(super) fn set_literal_provider(
         }
         _ => None,
     });
-    let rungs: Vec<(&str, &str)> = match named {
-        Some(rung) => vec![rung],
-        None => SET_LITERAL_LADDER.to_vec(),
-    };
+    // A place typed by a provider names the provider: the literal is built by it, at what the
+    // place writes (WI-20261130-DYA44, decided with the user 2026-12-03), and the provider's
+    // own `requires` are its construction's to meet — `SortedSet[T = String, O = ByLength]`
+    // asks `ByLength`'s `WeakOrd`, not the element's `Ord` the ladder's rung asks.
+    if let Some((_, provider_qn)) = named {
+        return kb
+            .try_resolve_symbol(provider_qn)
+            .ok_or_else(|| format!("a set literal at `{provider_qn}`, which is not loaded"));
+    }
+    let rungs: Vec<(&str, &str)> = SET_LITERAL_LADDER.to_vec();
     let mut tried: Vec<String> = Vec::new();
     for (spec_qn, provider_qn) in rungs {
         let (Some(spec), Some(provider)) =
@@ -653,6 +671,47 @@ pub(super) fn set_literal_provider(
         tried.join(", else "),
         declared_type_display(kb, elem),
     ))
+}
+
+/// WI-20261130-DYA44 — how a set of `elem`s is built where no place names its provider, for the
+/// value codec (`persistence::term_ser`): the provider the literal's ladder selects
+/// ([`set_literal_provider`]) and the bindings its `empty` is made at — `T`, and for `SortedSet`
+/// the `O` the element's own `Ord` is provided by, which is what the literal's construction
+/// infers. The bindings are terms, as a stored chain's bracket holds them.
+pub(crate) struct SetConstruction {
+    pub(crate) provider: Symbol,
+    pub(crate) bindings: Vec<(Symbol, TermId)>,
+}
+
+impl SetConstruction {
+    /// The provider at the bindings, the type a chain built with them has (`HashSet[T =
+    /// Int64]`).
+    pub(crate) fn provider_type(&self, kb: &mut KnowledgeBase) -> TermId {
+        let base = kb.make_sort_ref(self.provider);
+        kb.make_parameterized_type(base, &self.bindings)
+    }
+}
+
+pub(crate) fn set_construction_of(kb: &mut KnowledgeBase, elem: &Value) -> Result<SetConstruction, String> {
+    let provider = set_literal_provider(kb, elem, None)?;
+    let elem_term = crate::kb::node_occurrence::value_to_term(kb, elem)
+        .map_err(|_| format!("the element type `{}` has no term", declared_type_display(kb, elem)))?;
+    let mut bindings = vec![(kb.intern("T"), elem_term)];
+    if kb.qualified_name_of(provider) == "anthill.prelude.SortedSet" {
+        let ord = kb
+            .try_resolve_symbol("anthill.prelude.Ord")
+            .ok_or_else(|| "this knowledge base declares no `anthill.prelude.Ord`".to_string())?;
+        let witness = match resolve_spec_at(kb, ord, elem) {
+            Some(ResolutionResult::Resolved(tree)) => tree.impl_sort(),
+            _ => None,
+        }
+        .ok_or_else(|| {
+            format!("`{}` names no one provider of `Ord` to order the set by", declared_type_display(kb, elem))
+        })?;
+        let o = kb.make_sort_ref(witness);
+        bindings.push((kb.intern("O"), o));
+    }
+    Ok(SetConstruction { provider, bindings })
 }
 
 /// A set literal `{e1, …, en}` in an operation body's text, desugared by typing to its
@@ -712,8 +771,35 @@ pub(super) fn desugar_set_literal(
     let empty = kb.resolve_symbol(&format!("{provider_qn}.empty"));
     let insert = kb.resolve_symbol(&format!("{provider_qn}.insert"));
     let t_sym = kb.intern("T");
+    // The provider's parameters a place typed by it writes, beside `T` (WI-20261130-DYA44,
+    // decided with the user 2026-12-03): `let s: SortedSet[T = Int64, O = Descending] = {1, 3,
+    // 2}` is built at `O = Descending`. MEASURED before: built at the element's own `Ord`, and
+    // refused against the place ("expected … O = Descending, got … O = Int64"). A parameter the
+    // place leaves open is left to the construction's inference, as a bracket-less
+    // `SortedSet.empty[T = Int64]()` leaves it.
+    let mut bindings: Vec<(Symbol, Value)> = vec![(t_sym, elem.clone())];
+    if let Some(exp) = expected.filter(|exp| {
+        matches!(type_head(kb, *exp), TypeHead::SortRef(s) | TypeHead::Parameterized { base: s }
+            if same_sort_canonical(kb, s, provider))
+    }) {
+        let params: Vec<String> = kb
+            .type_param_syms_of(provider)
+            .iter()
+            .map(|p| short_name_of(kb.local_name_of(*p)).to_string())
+            .filter(|p| p != "T")
+            .collect();
+        for param in params {
+            let Some(written) = extract_type_param(kb, exp, &param) else {
+                continue;
+            };
+            if matches!(type_head(kb, &written), TypeHead::FlexVar(_)) {
+                continue;
+            }
+            bindings.push((kb.intern(&param), written));
+        }
+    }
     let provider_ref = kb.make_sort_ref_by_name(&provider_qn);
-    let provider_ty = parameterized_value(kb, provider_ref, &[(t_sym, elem.clone())], node.span, node.owner);
+    let provider_ty = parameterized_value(kb, provider_ref, &bindings, node.span, node.owner);
     let pass = kb.register_pass(crate::kb::occurrence::SET_LITERAL_PASS_NAME);
     // The construction's outermost call is the compound expression where `whole` is set.
     let count = elements.len();
@@ -729,7 +815,7 @@ pub(super) fn desugar_set_literal(
             functor: empty,
             pos_args: Vec::new(),
             named_args: Vec::new(),
-            type_args: vec![(Some(t_sym), elem)],
+            type_args: bindings.into_iter().map(|(k, v)| (Some(k), v)).collect(),
             recv_type: Some(provider_ty),
         },
         count == 0,
@@ -768,7 +854,7 @@ pub(super) fn literal_is_a_set_value(kb: &KnowledgeBase, expected: Option<&Value
     match type_head(kb, exp) {
         TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => {
             let qn = kb.qualified_name_of(s);
-            qn == SeqLiteral::Set.base_name() || SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn)
+            qn == SeqLiteral::Set.base_name() || is_set_literal_provider(qn)
         }
         TypeHead::TypeVar(_) | TypeHead::FlexVar(_) => true,
         _ => false,
@@ -778,16 +864,7 @@ pub(super) fn literal_is_a_set_value(kb: &KnowledgeBase, expected: Option<&Value
 /// The element type a set literal is expected at: `T` of an expected `Set` or of one of
 /// [`SET_LITERAL_LADDER`]'s providers (`{}` at `HashSet[T = Int64]` is a set of `Int64`s).
 fn set_literal_element_hint(kb: &KnowledgeBase, expected: Option<&Value>) -> Option<Value> {
-    let exp = expected?;
-    let base = match type_head(kb, exp) {
-        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => s,
-        _ => return None,
-    };
-    let qn = kb.qualified_name_of(base);
-    if qn != SeqLiteral::Set.base_name() && !SET_LITERAL_LADDER.iter().any(|(_, p)| *p == qn) {
-        return None;
-    }
-    extract_type_param(kb, exp, "T")
+    declared_element_type(kb, SeqLiteral::Set, expected)
 }
 
 

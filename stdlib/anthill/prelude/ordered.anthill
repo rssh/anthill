@@ -26,7 +26,7 @@
 -- WHAT SEPARATES THE TOP TWO, concretely. `ByLength` (wi844) compares `String` by
 -- length: `compare("zz", "aa") = 0` while `eq("zz", "aa")` is false. It is a lawful
 -- `WeakOrd[String]` and NOT an `Ord[String]`. A `SortedSet` under it stores classes —
--- {"zz","aa","b"} has two elements, and `union` keeps the LEFT operand's
+-- {"zz","aa","b"} has two elements, and `merge` keeps the LEFT operand's
 -- representative, so it is not commutative. That behaviour is correct for a weak
 -- order and is why `SortedSet` requires `WeakOrd`; a consumer wanting no silent
 -- collapse requires `Ord` and gets it checked.
@@ -136,7 +136,7 @@ sort anthill.prelude.WeakOrd
   -- equal without being equal, and THE FIRST OPERAND WINS BOTH — `gte`/`lte` each hold
   -- at a tie, so the `then` branch is taken and that branch is `a`. Which representative
   -- comes back is therefore observable under `WeakOrd` and not under `Ord`, the same way
-  -- `SortedSet.union` is left-biased. Stated so it is contract rather than discovery.
+  -- `SortedSet.merge` is left-biased. Stated so it is contract rather than discovery.
   operation {
     max(a: T, b: T) -> T = if gte(a, b) then a else b
     min(a: T, b: T) -> T = if lte(a, b) then a else b
