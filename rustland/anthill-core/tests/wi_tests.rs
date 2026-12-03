@@ -544,6 +544,8 @@ mod wi_scpw9_set_map_spec_values_test;
 mod wi_zy2bq_map_equality_test;
 #[path = "include/wi_qcj0b_set_providers_test.rs"]
 mod wi_qcj0b_set_providers_test;
+#[path = "include/wi_c77f3_sorted_set_provides_set_test.rs"]
+mod wi_c77f3_sorted_set_provides_set_test;
 #[path = "include/wi_5azsk_as_instance_test.rs"]
 mod wi_5azsk_as_instance_test;
 #[path = "include/wi_aagb8_abstract_value_goal_test.rs"]

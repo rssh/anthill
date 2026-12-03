@@ -101,6 +101,11 @@ pub struct GoalCarrier {
     /// a single sort that join is exact, and it is the same join [`impl_param_symbols`]
     /// already makes.
     pub args: SmallVec<[(Symbol, Value); 2]>,
+    /// WI-20261130-C77F3 — the goal is a provision's SLOT CONDITION (`O: Ord[T]`), asked of
+    /// the provider a carrier binds at the named slot, which `sort` is. Only that provider
+    /// answers it: no provision of another, and no requirement in scope but one about the
+    /// same provider ([`requires_entry_covers_goal`]). Part of the goal's identity.
+    pub at_slot: bool,
 }
 
 /// The identity of a list of bindings, for [`SortGoal`]'s and [`GoalCarrier`]'s `==` and
@@ -111,7 +116,9 @@ fn bindings_identity(bindings: &[(Symbol, Value)]) -> impl Iterator<Item = (Symb
 
 impl PartialEq for GoalCarrier {
     fn eq(&self, other: &Self) -> bool {
-        self.sort == other.sort && bindings_identity(&self.args).eq(bindings_identity(&other.args))
+        self.sort == other.sort
+            && self.at_slot == other.at_slot
+            && bindings_identity(&self.args).eq(bindings_identity(&other.args))
     }
 }
 
@@ -120,6 +127,7 @@ impl Eq for GoalCarrier {}
 impl std::hash::Hash for GoalCarrier {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.sort.hash(state);
+        self.at_slot.hash(state);
         for entry in bindings_identity(&self.args) {
             entry.hash(state);
         }
@@ -157,6 +165,7 @@ impl GoalCarrier {
         GoalCarrier {
             sort,
             args: SmallVec::new(),
+            at_slot: false,
         }
     }
 }
@@ -2214,6 +2223,31 @@ pub(super) fn resolve_inner<'a>(
             None if let Some(unfixed) = UnfixedAtInstances::of(kb, goal, scope.sigma) => {
                 unfixed.account(kb.qualified_name_of(goal.spec_sort))
             }
+            // WI-20261130-C77F3 — a goal of a dictionary spec held to ONE provider: a slot
+            // condition's (`O: Ord[T]`), asked of the provider a type binds at `O`. "No impl
+            // provides `Ord`" read as the spec's having no provider at all, beside `String`'s
+            // own `Ord` at the very binding; it is that provider that has none.
+            None if let Some(carrier) = goal.carrier.as_ref().filter(|c| {
+                c.at_slot && (is_sort_param_symbol(kb, c.sort) || !kb.has_kind(c.sort, crate::kb::SymbolKind::Sort))
+            }) =>
+            {
+                format!(
+                    "`{0}` is a type parameter, and no provider: the goal is a slot condition, \
+                     asked of the provider the type binds at the named slot, and a slot bound to a \
+                     parameter names none to ask; bind the slot to a provider of `{1}`",
+                    kb.local_name_of(carrier.sort),
+                    kb.qualified_name_of(goal.spec_sort),
+                )
+            }
+            None if let Some(carrier) = goal.carrier.as_ref().filter(|c| c.at_slot) => {
+                format!(
+                    "`{0}` provides no `{1}` there: the goal is asked of that provider alone — \
+                     the one a named requirement slot binds — and not of any other that \
+                     provides `{1}`; bind the slot to a provider of it",
+                    kb.qualified_name_of(carrier.sort),
+                    kb.qualified_name_of(goal.spec_sort),
+                )
+            }
             // `provides`, not `fact`: WI-20260917-S8JYF retired `fact Spec[…]` as a
             // provision, so advising it sent the author back to this same `NoMatch`.
             None => {
@@ -3095,6 +3129,20 @@ pub(super) fn requires_entry_covers_goal(
     goal: &SortGoal,
     sigma: Option<&SigmaCtx>,
 ) -> bool {
+    // WI-20261130-C77F3 — A SLOT CONDITION'S GOAL IS ANSWERED BY ITS PROVIDER ALONE (the
+    // resolver's carrier filter), and in scope only by the same slot's condition, which a
+    // provision's contract check assumes (`coherence::ProvisionScope`). A requirement in scope
+    // says that some provider answers the spec, not that the slot's does: an anonymous
+    // `requires Ord[T = X]` let a set ordered `ByLength` through as a `Set`, its `contains`
+    // answering by class (MEASURED, review).
+    if let Some(carrier) = goal.carrier.as_ref().filter(|c| c.at_slot) {
+        let SupplySource::SlotWitness { slot } = entry.supply else {
+            return false;
+        };
+        if !same_sort_canonical(kb, slot, carrier.sort) {
+            return false;
+        }
+    }
     let Some((_, entry_bindings)) = unwrap_spec_view_value(kb, &entry.spec) else {
         return false;
     };
@@ -3554,7 +3602,17 @@ pub(super) fn open_parameters_read(kb: &mut KnowledgeBase, c: &Candidate, spec: 
         .collect();
     for p in provision_conditions(kb, c.impl_sort) {
         if same_sort_canonical(kb, p.provided, spec) {
-            reads.extend(p.conditions);
+            for condition in p.conditions {
+                match condition {
+                    ProvisionCondition::Spec(spec) => reads.push(spec),
+                    // The slot is a named requirement slot, which the filter below leaves
+                    // out; its spec reads the provider's parameters as a plain one's does.
+                    ProvisionCondition::AtSlot { slot, spec } => {
+                        reads.push(Value::term(kb.make_sort_ref(slot)));
+                        reads.push(spec);
+                    }
+                }
+            }
         }
     }
     shorts

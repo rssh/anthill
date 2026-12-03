@@ -600,7 +600,9 @@ object Loader:
                 bindings.find(b => b.param.exists(p => joinSegments(fileSym, p.segments) == "T")).orElse(bindings.headOption).foreach { b =>
                   base(b.bound, scope).foreach { c =>
                     state.providers += ((c, prefix))
-                    add(c, prefix + ":" + ty(pc.spec, scope) + pc.conditions.map(ty(_, scope)).sorted.mkString(":-", ",", ""), pc.span)
+                    add(c, prefix + ":" + ty(pc.spec, scope) + pc.conditions.map(cond =>
+                      cond.slot.fold("")(s => joinSegments(fileSym, s.segments) + ": ") + ty(cond.spec, scope)
+                    ).sorted.mkString(":-", ",", ""), pc.span)
                   }
                 }
               case _ => ()
@@ -2965,7 +2967,7 @@ object Loader:
     errors: ArrayBuffer[LoadError]
   ): Unit =
     pc.conditions.foreach(c =>
-      linkSpecScope(kb, c, pc.span, "provides … :-", fileSym, scope, errors,
+      linkSpecScope(kb, c.spec, pc.span, "provides … :-", fileSym, scope, errors,
         ImportOrigin.Declaration))
 
   /** WI-1110 — a SPEC's `provides` is a CONVERSION, and a conversion lends its names

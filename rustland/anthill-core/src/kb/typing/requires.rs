@@ -176,6 +176,16 @@ pub enum SupplySource {
         /// The parameter whose value is the instance.
         param: Symbol,
     },
+    /// WI-20261130-C77F3 — a provision's SLOT CONDITION (`provides Set[T = T] :- O:
+    /// Ord[T]`): the dictionary is the one the provider the carrier binds at its named
+    /// requirement slot `slot` holds for the spec, and only that provider's. Its goal is
+    /// asked AT that provider ([`requirement_goal`] makes it the goal's carrier), never
+    /// searched: `SortedSet[T = String, O = ByLength]` does not meet `O: Ord[T]` because
+    /// `String` has an `Ord`.
+    SlotWitness {
+        /// The providing sort's parameter the named slot is (`SortedSet.O`).
+        slot: Symbol,
+    },
 }
 
 impl SupplySource {
@@ -200,9 +210,13 @@ impl SupplySource {
     pub(crate) fn witness_in_argument_type(self) -> Option<(Symbol, Symbol)> {
         match self {
             SupplySource::FromParam { param, binder, .. } => Some((param, binder)),
-            SupplySource::Required | SupplySource::SelfSupplied | SupplySource::Instance { .. } => {
-                None
-            }
+            // A slot condition's provider is read off the CARRIER's type at the dispatch, not
+            // off an argument's: a frame entered with no type to read it from answers it as
+            // a requirement, by the search.
+            SupplySource::Required
+            | SupplySource::SelfSupplied
+            | SupplySource::Instance { .. }
+            | SupplySource::SlotWitness { .. } => None,
         }
     }
 }
@@ -583,36 +597,10 @@ pub(super) fn provider_dict_chain(
         if !same_sort_canonical(kb, prov.provided, p) {
             continue;
         }
-        for spec in &prov.conditions {
-            // Loud, not a skip: the loader refuses a condition whose spec has no
-            // readable base (`load_provides_clause`), so reaching here is an internal
-            // disagreement between the two decoders.
-            let Some(required_sort) = spec_base_functor(kb, spec) else {
-                debug_assert!(
-                    false,
-                    "WI-869: a `provides … :- …` condition of `{}` has no readable \
-                     spec head, so it conditions nothing",
-                    kb.qualified_name_of(sort_sym),
-                );
-                continue;
-            };
-            // Dedup STRUCTURALLY (`views_structurally_equal`, WI-486's single owner), not
-            // through `RequiresEntry`'s own `PartialEq` — that one is the `resolve_cache`
-            // key and prefers a false miss, and a false miss here is a DUPLICATED SLOT
-            // the namer cannot split.
-            if entries.iter().any(|e| {
-                e.required_sort == required_sort
-                    && crate::kb::term_view::views_structurally_equal(kb, &e.spec, spec)
-            }) {
-                continue;
+        for condition in &prov.conditions {
+            if let Some(entry) = condition_requires_entry(kb, sort_sym, condition, &entries) {
+                entries.push(entry);
             }
-            entries.push(RequiresEntry {
-                required_sort,
-                spec: spec.clone(),
-                // A per-provision condition is inbound, like every `:- goals` tail.
-                supply: SupplySource::Required,
-                binder: None,
-            });
         }
     }
     let rc = Rc::new(entries);
@@ -620,6 +608,74 @@ pub(super) fn provider_dict_chain(
         .borrow_mut()
         .insert((sort_sym, p), rc.clone());
     rc
+}
+
+/// The chain entry a provision's `condition` lays out beside `placed`, or `None` where one of
+/// `placed` already is it — shared by the layout ([`provider_dict_chain`]) and the
+/// alternatives (`alternative_condition_goals`), so the two read a condition one way.
+///
+/// A plain condition is a requirement (`SupplySource::Required`) and restates an entry of the
+/// same spec. A slot condition is `SupplySource::SlotWitness` (WI-20261130-C77F3) and restates
+/// only the named slot it is about: `O: WeakOrd[T]` beside `requires O: WeakOrd[T]` is that
+/// slot, pinned to the same provider, while beside an anonymous `requires WeakOrd[T]` it is a
+/// question that requirement does not answer.
+pub(super) fn condition_requires_entry(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    condition: &ProvisionCondition,
+    placed: &[RequiresEntry],
+) -> Option<RequiresEntry> {
+    let spec = condition.spec();
+    // Loud, not a skip: the loader refuses a condition whose spec has no readable base
+    // (`load_provides_clause`), so reaching here is an internal disagreement between the two
+    // decoders.
+    let Some(required_sort) = spec_base_functor(kb, spec) else {
+        debug_assert!(
+            false,
+            "WI-869: a `provides … :- …` condition of `{}` has no readable spec head, so it \
+             conditions nothing",
+            kb.qualified_name_of(provider),
+        );
+        return None;
+    };
+    // Dedup STRUCTURALLY (`views_structurally_equal`, WI-486's single owner), not through
+    // `RequiresEntry`'s own `PartialEq` — that one is the `resolve_cache` key and prefers a
+    // false miss, and a false miss here is a DUPLICATED SLOT the namer cannot split.
+    let same_spec = |e: &RequiresEntry| {
+        e.required_sort == required_sort && crate::kb::term_view::views_structurally_equal(kb, &e.spec, spec)
+    };
+    let supply = match condition {
+        ProvisionCondition::Spec(_) => {
+            if placed
+                .iter()
+                .any(|e| !matches!(e.supply, SupplySource::SlotWitness { .. }) && same_spec(e))
+            {
+                return None;
+            }
+            SupplySource::Required
+        }
+        &ProvisionCondition::AtSlot { slot, .. } => {
+            let short = short_name_of(kb.local_name_of(slot));
+            let restated = placed.iter().any(|e| {
+                same_spec(e)
+                    && match e.supply {
+                        SupplySource::SlotWitness { slot: other } => other == slot,
+                        _ => e.binder.is_some_and(|b| kb.local_name_of(b) == short),
+                    }
+            });
+            if restated {
+                return None;
+            }
+            SupplySource::SlotWitness { slot }
+        }
+    };
+    Some(RequiresEntry {
+        required_sort,
+        spec: spec.clone(),
+        // A per-provision condition is inbound, like every `:- goals` tail.
+        supply,
+        binder: None,
+    })
 }
 
 /// The chain the provider half of a dictionary of `spec` at `provider` is laid out by: the
@@ -1059,7 +1115,7 @@ pub(crate) fn hidden_conditions_over(
     let spec_canon = kb.canonical_sort_sym(spec_sort);
     for prov in provision_conditions(kb, sort) {
         let over_spec = prov.conditions.iter().any(|c| {
-            spec_base_functor(kb, c).is_some_and(|b| kb.canonical_sort_sym(b) == spec_canon)
+            spec_base_functor(kb, c.spec()).is_some_and(|b| kb.canonical_sort_sym(b) == spec_canon)
         });
         let visible = own
             .entries()
@@ -1299,8 +1355,8 @@ pub(crate) struct ProvisionConditions {
     /// Which `provides` clause of the carrier, in source order. Two clauses may provide
     /// one spec, and their condition lists are ALTERNATIVES.
     pub(crate) clause: i64,
-    /// The condition views of THIS clause, in fact order. A conjunction.
-    pub(crate) conditions: Vec<Value>,
+    /// The conditions of THIS clause, in fact order. A conjunction.
+    pub(crate) conditions: Vec<ProvisionCondition>,
 }
 
 /// WI-869 — does a body owned by `sort` READ requirement slots, i.e. must a call

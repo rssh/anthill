@@ -1067,7 +1067,21 @@ module.exports = grammar({
       optional(field('members', $.provides_members)),
     ),
 
-    provides_conditions: $ => commaSep1($._spec_instantiation),
+    provides_conditions: $ => commaSep1(choice($._spec_instantiation, $.slot_condition)),
+
+    // WI-20261130-C77F3: a condition on a NAMED requirement slot's witness —
+    // `provides Set[T = T] :- O: Ord[T]` holds where the provider the type binds at
+    // `O` provides `Ord[T]`. The binder spelling of `requires O: WeakOrd[T]`, read as
+    // a question about the slot rather than a declaration of one. A plain condition
+    // (`:- Ord[T]`) asks about `T` and cannot say it: the provider a type binds at a
+    // named slot is not a type any other spelling reaches. Its own node, beside the
+    // plain one rather than wrapping it, so every condition written before it keeps
+    // its tree.
+    slot_condition: $ => seq(
+      field('slot', $.identifier),
+      ':',
+      field('spec', $._spec_instantiation),
+    ),
 
     // Proposal 066 (WI-20260919-1Z3E7): a provision's MEMBER block. A provision's
     // `:- goals` are in scope for exactly the operations written here, so a member

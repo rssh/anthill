@@ -16,12 +16,12 @@
 //!
 //!  * the construction site worked — `SortedSet.empty[T = String, O = ByLength]()`
 //!    selects, via WI-841's sort-level seeding leg;
-//!  * `union` of two differently-ordered sets was already the exact refusal §5.3
+//!  * `merge` of two differently-ordered sets was already the exact refusal §5.3
 //!    promises, WI-836 having landed: `expected SortedSet[T = String, O = ByLength],
 //!    got SortedSet[T = String, O = Alphabetical]`;
 //!  * but the very next line of §5.3's own program, `SortedSet.insert(a, "zz")`,
 //!    FAILED TO LOAD: *"constructing `Ord[T = String]` is ambiguous among
-//!    providers: String, ByLength, Alphabetical"*. And so did `union(a, b)` on two
+//!    providers: String, ByLength, Alphabetical"*. And so did `merge(a, b)` on two
 //!    AGREEING sets — the program that must work. The pin was read only off the call's
 //!    own BRACKET (WI-841), never off the type an argument already carried, so the
 //!    driver was writable only by repeating `[T = String, O = ByLength]` at every
@@ -257,7 +257,7 @@ fn a_bare_compare_takes_the_hosts_own_ordering() {
     );
 }
 
-/// THE HEADLINE (§5.3): `union` of a `ByLength` set and an `Alphabetical` one is a
+/// THE HEADLINE (§5.3): `merge` of a `ByLength` set and an `Alphabetical` one is a
 /// TYPE error, in the words §5.3 wrote before the mechanism existed. This is WI-836's
 /// acceptance surfacing on a real program — before that ticket the identical shape
 /// loaded clean and merged sets ordered by different comparators.
@@ -269,7 +269,7 @@ fn union_across_two_orderings_is_a_type_error() {
          operation mixed(n: Int64) -> List[T = String] =\n      \
          let a = SortedSet.empty[T = String, O = ByLength]()\n      \
          let b = SortedSet.empty[T = String, O = Alphabetical]()\n      \
-         SortedSet.toList(SortedSet.union(a, b))\n  end",
+         SortedSet.toList(SortedSet.merge(a, b))\n  end",
     );
     let errs = load_errs(&src);
     assert!(
@@ -283,8 +283,8 @@ fn union_across_two_orderings_is_a_type_error() {
 }
 
 /// …and the CONTROL that makes the refusal attributable to the ordering rather than to
-/// `union` being unusable: the same call on two sets that AGREE loads. Without this,
-/// deleting the ordering from `union`'s signature would leave the test above passing.
+/// `merge` being unusable: the same call on two sets that AGREE loads. Without this,
+/// deleting the ordering from `merge`'s signature would leave the test above passing.
 #[test]
 fn union_within_one_ordering_loads() {
     loads_clean(
@@ -294,7 +294,7 @@ fn union_within_one_ordering_loads() {
              operation same(n: Int64) -> List[T = String] =\n      \
              let a = SortedSet.empty[T = String, O = ByLength]()\n      \
              let b = SortedSet.empty[T = String, O = ByLength]()\n      \
-             SortedSet.toList(SortedSet.union(a, b))\n  end",
+             SortedSet.toList(SortedSet.merge(a, b))\n  end",
         ),
         "two sets of the SAME ordering merge — MEASURED refused before WI-844 \
          (`constructing Ord[T = String] is ambiguous`), which is why the mismatch \
@@ -302,7 +302,7 @@ fn union_within_one_ordering_loads() {
     );
 }
 
-/// …and it merges CORRECTLY. `union` is a single-pass merge over the two operands'
+/// …and it merges CORRECTLY. `merge` is a single-pass merge over the two operands'
 /// shared invariant (ascending under `O`, duplicate-free) rather than a fold of
 /// `insert`, so its result is worth an assertion and not just a load: `{1,3,5} ∪
 /// {2,3,4}` must be `{1,2,3,4,5}` — sorted, with the shared `3` appearing ONCE.
@@ -332,12 +332,12 @@ fn union_merges_ascending_and_deduplicates() {
          operation b() -> SortedSet[T = Int64, O = Ascending] =\n      \
          let s = SortedSet.empty[T = Int64, O = Ascending]()\n      \
          SortedSet.insert(SortedSet.insert(SortedSet.insert(s, 4), 3), 2)\n    \
-         operation ab(n: Int64) -> String = render(SortedSet.toList(SortedSet.union(a(), b())))\n    \
-         operation ba(n: Int64) -> String = render(SortedSet.toList(SortedSet.union(b(), a())))\n    \
+         operation ab(n: Int64) -> String = render(SortedSet.toList(SortedSet.merge(a(), b())))\n    \
+         operation ba(n: Int64) -> String = render(SortedSet.toList(SortedSet.merge(b(), a())))\n    \
          operation aEmpty(n: Int64) -> String =\n      \
-         render(SortedSet.toList(SortedSet.union(a(), SortedSet.empty[T = Int64, O = Ascending]())))\n    \
+         render(SortedSet.toList(SortedSet.merge(a(), SortedSet.empty[T = Int64, O = Ascending]())))\n    \
          operation emptyA(n: Int64) -> String =\n      \
-         render(SortedSet.toList(SortedSet.union(SortedSet.empty[T = Int64, O = Ascending](), a())))\n  end",
+         render(SortedSet.toList(SortedSet.merge(SortedSet.empty[T = Int64, O = Ascending](), a())))\n  end",
     );
     assert_eq!(
         eval_str(&src, "wi844.merge.Driver.ab", "{1,3,5} u {2,3,4}"),

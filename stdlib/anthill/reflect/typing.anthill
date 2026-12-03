@@ -5,6 +5,8 @@ namespace anthill.reflect.typing
   -- backstop — WI-1034 covers a body GOAL and WI-1058 a body TERM, neither reaches
   -- here — so without this import the rule loads clean and silently matches nothing.
   import anthill.prelude.List.{cons}
+  -- `provides_when` / `provides_when_at_slot` match a condition's `slot` field.
+  import anthill.prelude.Option.{some, none}
   -- Sorts named in the variance facts below (`Covariant`/`Contravariant`).
   -- WI-CBRSW's landmine applies to every name added here: scaland loads this file
   -- from `EmbeddedStdlib.stdlibPaths`, which does not carry every prelude file, so a
@@ -92,8 +94,18 @@ namespace anthill.reflect.typing
   -- provision with two goals answers twice. `provides` above still holds
   -- unconditionally — the two are a pair, not alternatives: `provides` says the claim
   -- was written, `provides_when` says under what.
+  --
+  -- A PLAIN condition only (`slot: none()`): one any provider of `C_inst` meets. A
+  -- condition on a named slot's witness (`provides S :- O: Ord[T]`, WI-20261130-C77F3)
+  -- holds only where the provider the type binds at `O` meets it, which `C_inst` alone
+  -- does not say — read here it would widen the provision. It is `provides_when_at_slot`.
   rule provides_when(?A, ?S_inst, ?C_inst)
-    :- ProvidesConditionInfo(sort_ref: ?A, provided: ?S_inst, condition: ?C_inst)
+    :- ProvidesConditionInfo(sort_ref: ?A, provided: ?S_inst, condition: ?C_inst, slot: none())
+
+  -- provides_when_at_slot: `A` provides `S_inst` only where the provider a type binds at
+  -- its named requirement slot `Slot` provides `C_inst`.
+  rule provides_when_at_slot(?A, ?S_inst, ?Slot, ?C_inst)
+    :- ProvidesConditionInfo(sort_ref: ?A, provided: ?S_inst, condition: ?C_inst, slot: some(?Slot))
 
   -- ================================================================
   -- provision_carrier_of: a provision's CARRIER (058 §3.6; spec-carrier-set decision 5)

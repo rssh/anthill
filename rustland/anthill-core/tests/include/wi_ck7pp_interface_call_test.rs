@@ -127,7 +127,10 @@ fn result_only_logical_stream_members_are_refused() {
 }
 
 /// `Set.empty()` is refused; the `Set.insert` around it, whose argument stands at `Set`, is
-/// not what the refusal names.
+/// not what the refusal names. Since WI-20261130-C77F3 `Set` has two providers, `HashSet` and
+/// `SortedSet`, each providing it at its own `T`, so the call is the ambiguous dispatch
+/// WI-20261122-CXR5B refuses where no binding selects a provider; with one provider it was the
+/// generic-provision refusal, "a call … that nothing can run".
 #[test]
 fn result_only_set_empty_is_refused() {
     let errs = load_errors_of(
@@ -136,7 +139,11 @@ fn result_only_set_empty_is_refused() {
     );
     assert_refused_naming(
         &errs,
-        &["a call of `anthill.prelude.Set.empty` that nothing can run"],
+        &[
+            "ambiguous dispatch of `anthill.prelude.Set.empty`",
+            "anthill.prelude.HashSet",
+            "anthill.prelude.SortedSet",
+        ],
         "Set.empty()",
     );
     assert!(!errs.join(" ").contains("Set.insert"), "{errs:#?}");
@@ -245,9 +252,10 @@ fn result_only_call_in_a_const_value_is_refused() {
         "namespace ck1g\n  import anthill.prelude.{Int64, Set}\n  \
          const e: Set[T = Int64] = Set.empty()\nend\n",
     );
+    // Refused as `result_only_set_empty_is_refused` says, for the reason it says.
     assert_refused_naming(
         &errs,
-        &["a call of `anthill.prelude.Set.empty` that nothing can run"],
+        &["ambiguous dispatch of `anthill.prelude.Set.empty`"],
         "Set.empty() in a const",
     );
 }

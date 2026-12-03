@@ -251,7 +251,7 @@ fn rewrite_bare_carrier_refs(
 /// WI-20260925-P5G39 — one clause of a provision, and what it lets the check assume.
 struct ClauseScope {
     /// The clause's `:- goals`, as written (empty for the unconditioned clause).
-    conditions: Vec<Value>,
+    conditions: Vec<ProvisionCondition>,
     /// The carrier's sort-level assumptions, then this clause's conditions, closed
     /// ([`closed_under_requires`]).
     assumptions: Vec<RequiresEntry>,
@@ -279,7 +279,7 @@ impl ProvisionScope {
         // Keyed exactly as the resolver keys a provision's clauses at a dispatch
         // (`alternative_condition_goals`, `provider_dict_chain`): by carrier and provided
         // spec.
-        let mut written: Vec<Vec<Value>> = provision_conditions(kb, carrier)
+        let mut written: Vec<Vec<ProvisionCondition>> = provision_conditions(kb, carrier)
             .into_iter()
             .filter(|g| same_sort_canonical(kb, g.provided, spec))
             .map(|g| g.conditions)
@@ -295,7 +295,17 @@ impl ProvisionScope {
         let mut clauses = Vec::with_capacity(written.len());
         for conditions in written {
             let mut roots: Vec<RequiresEntry> = Vec::with_capacity(conditions.len());
-            for condition in &conditions {
+            for written in &conditions {
+                // WI-20261130-C77F3 — a slot condition (`O: Ord[T]`) is assumed AS ONE: it
+                // answers a goal of `Ord[T]` (what holds) and the goal of the same slot, and no
+                // plain condition answers that slot's goal (`requires_entry_covers_goal`). Read
+                // as a plain `Ord[T]`, it let `:- Ord[T]` entail an inner `:- O: Ord[T]`
+                // (MEASURED, review).
+                let supply = match written {
+                    ProvisionCondition::Spec(_) => SupplySource::Required,
+                    &ProvisionCondition::AtSlot { slot, .. } => SupplySource::SlotWitness { slot },
+                };
+                let condition = written.spec();
                 let Some(required_sort) = spec_base_functor(kb, condition) else {
                     return Err(crate::kb::load::LoadError::Other {
                         message: format!(
@@ -311,7 +321,7 @@ impl ProvisionScope {
                     spec: condition.clone(),
                     // A `provides … :- goals` tail is an INBOUND obligation on whoever
                     // wants the provision, not a conversion the spec supplies.
-                    supply: SupplySource::Required,
+                    supply,
                     binder: None,
                 };
                 roots.push(entry);
@@ -508,18 +518,27 @@ fn clause_of(kb: &KnowledgeBase, clause: &ClauseScope) -> crate::kb::load::Provi
     let rendered: Vec<String> = clause
         .conditions
         .iter()
-        .map(|c| match spec_base_functor(kb, c) {
-            Some(required_sort) => render_requires_entry(
-                kb,
-                &RequiresEntry {
-                    required_sort,
-                    spec: c.clone(),
-                    supply: SupplySource::Required,
-                    binder: None,
-                },
-            ),
-            // Unreachable here: `ProvisionScope::of` refused such a clause.
-            None => format_precondition_clause(kb, c),
+        .map(|condition| {
+            let c = condition.spec();
+            let spec = match spec_base_functor(kb, c) {
+                Some(required_sort) => render_requires_entry(
+                    kb,
+                    &RequiresEntry {
+                        required_sort,
+                        spec: c.clone(),
+                        supply: SupplySource::Required,
+                        binder: None,
+                    },
+                ),
+                // Unreachable here: `ProvisionScope::of` refused such a clause.
+                None => format_precondition_clause(kb, c),
+            };
+            match condition {
+                ProvisionCondition::Spec(_) => spec,
+                ProvisionCondition::AtSlot { slot, .. } => {
+                    format!("{}: {spec}", short_name_of(kb.local_name_of(*slot)))
+                }
+            }
         })
         .collect();
     ProvisionClause::Conditioned(rendered.join(", "))
@@ -959,7 +978,11 @@ fn unentailed_condition(
                 goal,
                 provider_half: true,
             },
-        ) => Some(format_goal(kb, goal)),
+        ) => Some(match goal.carrier.as_ref().filter(|c| c.at_slot) {
+            // WI-20261130-C77F3 — a slot condition, written as one: `O: Ord[T = …]`.
+            Some(c) => format!("{}: {}", short_name_of(kb.local_name_of(c.sort)), format_goal(kb, goal)),
+            None => format_goal(kb, goal),
+        }),
         (ResolutionResult::NoMatch { goal_text, .. }, FailedAt::Alternatives) => {
             Some(goal_text.clone())
         }

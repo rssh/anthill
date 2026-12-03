@@ -6370,14 +6370,14 @@ impl<'a> Converter<'a> {
     fn convert_provides_clause(&mut self, node: Node) -> Option<ProvidesClause> {
         let spec = self.field(node, "spec").map(|n| self.convert_type(n))?;
         // WI-869 (058 §3.8): the `:- goals` tail. Its children are all NAMED (every
-        // `_spec_instantiation` alternative is), so `named_children` is the whole list
-        // and no separator survives.
+        // `_spec_instantiation` alternative is, and so is a `slot_condition`), so
+        // `named_children` is the whole list and no separator survives.
         let conditions = self
             .field(node, "conditions")
             .map(|n| {
                 let mut cursor = n.walk();
                 n.named_children(&mut cursor)
-                    .map(|c| self.convert_type(c))
+                    .filter_map(|c| self.convert_provision_condition(c))
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
@@ -6393,6 +6393,32 @@ impl<'a> Converter<'a> {
             conditions,
             is_default,
             span,
+        })
+    }
+
+    /// One condition of a provision's `:- …` tail: a plain spec, or (WI-20261130-C77F3) a
+    /// `slot_condition` — `O: Ord[T]`, a question about the provider a type binds at the
+    /// named requirement slot `O`. Whether `O` is one is the loader's to say: it reads the
+    /// providing sort's slots.
+    fn convert_provision_condition(&mut self, node: Node) -> Option<ProvisionConditionDecl> {
+        if node.kind() != "slot_condition" {
+            return Some(ProvisionConditionDecl {
+                slot: None,
+                spec: self.convert_type(node),
+            });
+        }
+        let (Some(slot), Some(spec)) = (self.field(node, "slot"), self.field(node, "spec")) else {
+            self.err(
+                "a slot condition is written `O: Spec[…]`, the named slot and the spec its \
+                 provider must provide"
+                    .to_string(),
+                node,
+            );
+            return None;
+        };
+        Some(ProvisionConditionDecl {
+            slot: Some(self.convert_name(slot)),
+            spec: self.convert_type(spec),
         })
     }
 

@@ -22,7 +22,7 @@
 --   let a = SortedSet.empty[T = String, O = ByLength]()
 --   let b = SortedSet.empty[T = String, O = Alphabetical]()
 --   SortedSet.insert(a, "zz")            -- no bracket: `a`'s TYPE already says which
---   SortedSet.union(a, b)                -- type error, naming both orderings
+--   SortedSet.merge(a, b)                -- type error, naming both orderings
 --
 -- ── THE SCOPE OF THE GUARANTEE: PER-SIGNATURE, NOT GLOBAL ────────────────────────
 --
@@ -99,20 +99,35 @@
 -- one member of each class SURVIVES. Which one is observable: MEASURED under a
 -- by-length comparator, `{"zz","aa","b"}` has TWO elements, and
 --
---     union({"zz"}, {"aa"}) = ["zz"]     union({"aa"}, {"zz"}) = ["aa"]
+--     merge({"zz"}, {"aa"}) = ["zz"]     merge({"aa"}, {"zz"}) = ["aa"]
 --
 -- — and `eq` sees the survivor, so those two are NOT `=`. THE RULE, and it is contract
--- rather than discovery: `insert` keeps the INCUMBENT and `union` keeps the LEFT
--- operand's representative, so `union` is NOT commutative under a coarse kernel. A
+-- rather than discovery: `insert` keeps the INCUMBENT and `merge` keeps the LEFT
+-- operand's representative, so `merge` is NOT commutative under a coarse kernel. A
 -- consumer that needs a set of ELEMENTS rather than of classes writes `requires O:
 -- Ord[T]` and gets it checked.
 --
 -- Nothing is claimed about comparing across two `O`s — they are different types.
 --
--- ── AND NO `provides Set` EITHER, deliberately ───────────────────────────────────
+-- ── `Set`, WHERE `O` IS AN `Ord` (WI-20261130-C77F3) ────────────────────────────
 --
--- `Set` (`set.anthill`) demands `member` / `subset` / `intersection` / `difference`,
--- which this type does not have. The `empty`/`insert`/`union`/`eq` overlap is surface.
+-- `provides Set[…] :- O: Ord[T]`: a `SortedSet` is a `Set` where the provider its type
+-- binds at `O` is a full `Ord` — `SortedSet[T = Int64, O = Int64]`, `SortedSet[T = Int64,
+-- O = Descending]` — and is NOT one under a coarse `WeakOrd` (`O = ByLength`), decided
+-- with the user 2026-12-02. Under a coarse order the set holds classes (EQUALITY above):
+-- its `contains` answers by class, and `Set`'s equality would stop being one — a set of
+-- `ByLength` holding `"aa"` and one holding `"zz"` would each be "the same set" as the
+-- other and not as a `HashSet` of `"aa"`. `Set` provides `Eq`, so a lawful equality is
+-- what it promises. The condition is on the provider at `O`, not on `T`: `String` has an
+-- `Ord`, and `SortedSet[T = String, O = ByLength]` still is no `Set`.
+--
+-- The members below are written outside the provision, so they serve a `SortedSet` at
+-- any `O` called by name; through `Set` they are reached only where `O` is an `Ord`. The
+-- second argument of each two-set member is ANY `Set`, read through `Set.contains` /
+-- `Set.elements`. A `SortedSet` is handed to one only where its `O` is an `Ord`, as it is
+-- to any `Set` place; `merge` below is the tree's own union of two sets of ONE ordering,
+-- at any `O` (decided with the user 2026-12-02: it was `union`, and `Set.union` is now
+-- the member that takes any `Set`).
 --
 -- ── THE GENERIC COLLECTION SURFACE (WI-456) ──────────────────────────────────────
 --
@@ -149,8 +164,8 @@
 -- half of that question — whether a signature that OMITS the slot may be handed the
 -- argument's own dictionary, so `O` and `s.O` mean one thing — is WI-20260921-EE0EP.)
 enum anthill.prelude.SortedSet
-  import anthill.prelude.{WeakOrd, PartialEq, Eq, Hash, List, Int64, Bool, Stream, Iterable,
-                          FiniteCollection, PersistentCollection}
+  import anthill.prelude.{WeakOrd, Ord, PartialEq, Eq, Hash, List, Int64, Bool, Stream, Iterable,
+                          FiniteCollection, PersistentCollection, Set}
   import anthill.prelude.List.{nil, cons}
   import anthill.prelude.PartialOrd.{lt, gt, lte}
   import anthill.prelude.Additive.{add}
@@ -191,7 +206,7 @@ enum anthill.prelude.SortedSet
   -- counts, so two sets of different size are decided without materializing either.
   provides PartialEq[T = SortedSet[T = T, O = O]] :- PartialEq[T] where
     operation eq(a: SortedSet[T = T, O = O], b: SortedSet[T = T, O = O]) -> Bool =
-      if PartialEq.eq(size(a), size(b)) then sameElements(toList(a), toList(b)) else false
+      if PartialEq.eq(size(a), size(b)) then sameInOrder(toList(a), toList(b)) else false
 
   end
 
@@ -244,23 +259,51 @@ enum anthill.prelude.SortedSet
         else if gt(c, 0) then balance(y, l, insert(r, x))
         else s
 
+  -- The union of two sets of ONE ordering, at any `O` (`union` below takes any `Set`).
   -- Divide and conquer (Adams' `union`): split `b` around `a`'s root and rejoin. `a`'s
   -- root survives and `b`'s element in its class is dropped by the split, which is what
-  -- makes `union` LEFT-BIASED (see EQUALITY above). O(m·log(n/m + 1)) for m ≤ n, TIMES A
+  -- makes `merge` LEFT-BIASED (see EQUALITY above). O(m·log(n/m + 1)) for m ≤ n, TIMES A
   -- CONSTANT 2 this spelling pays and Adams' does not: `below` and `above` are two walks
   -- of `b` where one `split` returning both halves would do. Closing it wants a `Pair`
   -- of sets threaded through the recursion, which is a change to make with its own
   -- measurement rather than inside this one.
-  operation union(a: SortedSet[T = T, O = O],
+  operation merge(a: SortedSet[T = T, O = O],
                   b: SortedSet[T = T, O = O]) -> SortedSet[T = T, O = O] =
     match a
       case tip() -> b
       case bin(_, x, l, r) ->
         match b
           case tip() -> a
-          case bin(_, _, _, _) -> link(x, union(l, below(b, x)), union(r, above(b, x)))
+          case bin(_, _, _, _) -> link(x, merge(l, below(b, x)), merge(r, above(b, x)))
 
   operation toList(s: SortedSet[T = T, O = O]) -> List[T = T] = toListOnto(s, nil())
+
+  -- ── Set (WI-20261130-C77F3; `Set` above) ────────────────────────────────────────
+  provides Set[T = T] :- O: Ord[T]
+
+  -- O(log n), by `O`'s comparison: under a coarse `O`, membership of the CLASS.
+  operation contains(s: SortedSet[T = T, O = O], x: T) -> Bool =
+    match s
+      case tip() -> false
+      case bin(_, y, l, r) ->
+        let c = WeakOrd.compare(x, y)
+        if lt(c, 0) then contains(l, x)
+        else if gt(c, 0) then contains(r, x)
+        else true
+
+  -- Ascending under `O`.
+  operation elements(s: SortedSet[T = T, O = O]) -> List[T = T] = toList(s)
+
+  -- The second argument of each is ANY `Set`, read through `Set.contains` / `Set.elements`.
+  operation subset(s1: SortedSet[T = T, O = O], s2: Set[T = T]) -> Bool = allIn(toList(s1), s2)
+  operation sameElements(a: SortedSet[T = T, O = O], b: Set[T = T]) -> Bool =
+    if subset(a, b) then allInTree(Set.elements(b), a) else false
+  operation union(s1: SortedSet[T = T, O = O], s2: Set[T = T]) -> SortedSet[T = T, O = O] =
+    insertAll(s1, Set.elements(s2))
+  operation intersection(s1: SortedSet[T = T, O = O], s2: Set[T = T]) -> SortedSet[T = T, O = O] =
+    keep(toList(s1), s2, true, tip())
+  operation difference(s1: SortedSet[T = T, O = O], s2: Set[T = T]) -> SortedSet[T = T, O = O] =
+    keep(toList(s1), s2, false, tip())
 
   -- ── the implementation ──────────────────────────────────────────────────────────
   --
@@ -271,21 +314,48 @@ enum anthill.prelude.SortedSet
   -- sort, so each inherits the enclosing frame's `O` dictionary.
 
   -- `eq`'s worker, and it carries its own evidence: a `where` block holds the SPEC's own
-  -- members (proposal 066), and `sameElements` is none of `PartialEq`'s — so the element
+  -- members (proposal 066), and `sameInOrder` is none of `PartialEq`'s — so the element
   -- comparator reaches it through an OP-SCOPED `requires`, filled at the call `eq` makes
   -- from that provision's condition.
   --
   -- Equal LENGTH by `eq`'s size guard, so running out of `xs` means running out of both.
-  internal operation sameElements(xs: List[T = T], ys: List[T = T]) -> Bool
+  internal operation sameInOrder(xs: List[T = T], ys: List[T = T]) -> Bool
       requires PartialEq[T] =
     match xs
       case nil() -> true
       case cons(x, xt) ->
         match ys
           case nil() -> false
-          case cons(y, yt) -> if PartialEq.eq(x, y) then sameElements(xt, yt) else false
+          case cons(y, yt) -> if PartialEq.eq(x, y) then sameInOrder(xt, yt) else false
 
-  -- `hash`'s worker, carrying its evidence as `sameElements` does.
+  -- `Set`'s workers. Does `s` contain every element of `xs`? `allIn` asks a `Set`;
+  -- `allInTree` asks this set itself, which a member does not hand on as a `Set`: its `O` is
+  -- this sort's parameter there, which no provider is, so its `O: Ord[T]` has no provider
+  -- to ask.
+  internal operation allIn(xs: List[T = T], s: Set[T = T]) -> Bool =
+    match xs
+      case nil() -> true
+      case cons(h, t) -> if Set.contains(s, h) then allIn(t, s) else false
+
+  internal operation allInTree(xs: List[T = T], s: SortedSet[T = T, O = O]) -> Bool =
+    match xs
+      case nil() -> true
+      case cons(h, t) -> if contains(s, h) then allInTree(t, s) else false
+
+  internal operation insertAll(s: SortedSet[T = T, O = O], xs: List[T = T]) -> SortedSet[T = T, O = O] =
+    match xs
+      case nil() -> s
+      case cons(h, t) -> insertAll(insert(s, h), t)
+
+  -- `acc` with each element of `xs` whose membership in `s` is `wanted`.
+  internal operation keep(xs: List[T = T], s: Set[T = T], wanted: Bool,
+                          acc: SortedSet[T = T, O = O]) -> SortedSet[T = T, O = O] =
+    match xs
+      case nil() -> acc
+      case cons(h, t) ->
+        keep(t, s, wanted, if Set.contains(s, h) = wanted then insert(acc, h) else acc)
+
+  -- `hash`'s worker, carrying its evidence as `sameInOrder` does.
   internal operation hashElements(xs: List[T = T], seed: Int64) -> Int64 requires Hash[T] =
     match xs
       case nil() -> seed
@@ -369,7 +439,7 @@ enum anthill.prelude.SortedSet
       case bin(_, y, l, r) -> balance(y, l, insertMax(x, r))
 
   -- The elements of `s` strictly below / strictly above `x` under `O`. An element in
-  -- `x`'s own class is in NEITHER — which is how `union` drops `b`'s representative.
+  -- `x`'s own class is in NEITHER — which is how `merge` drops `b`'s representative.
   internal operation below(s: SortedSet[T = T, O = O], x: T) -> SortedSet[T = T, O = O] =
     match s
       case tip() -> s

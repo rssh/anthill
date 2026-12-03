@@ -1076,7 +1076,7 @@ fn field_conditions(
         dc.iter().map(|&(cspec, q)| (cspec, q, true)).collect()
     } else if super::typing::sort_provides(kb, head, spec) {
         let spec_canon = kb.canonical_sort_sym(spec);
-        let clauses: Vec<Vec<Value>> = super::typing::provision_conditions(kb, head)
+        let clauses: Vec<Vec<crate::kb::ProvisionCondition>> = super::typing::provision_conditions(kb, head)
             .into_iter()
             .filter(|g| kb.canonical_sort_sym(g.provided) == spec_canon)
             .map(|g| g.conditions)
@@ -1085,7 +1085,13 @@ fn field_conditions(
             [] => Vec::new(),
             [one] => {
                 let mut out = Vec::with_capacity(one.len());
-                for cv in one {
+                for c in one {
+                    // WI-20261130-C77F3 — a condition on a named slot's provider is not one
+                    // on a parameter's equality, so no field's argument translates it: the
+                    // equality is decided by nothing here.
+                    let crate::kb::ProvisionCondition::Spec(cv) = c else {
+                        return None;
+                    };
                     let (base, bindings) = super::typing::unwrap_spec_view_value(kb, cv)?;
                     let q = bindings.iter().find_map(|(_, t)| {
                         super::typing::sort_functor_of_view(kb, t).filter(|q| h_params.contains(q))
@@ -1149,16 +1155,17 @@ fn field_conditions(
 fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symbol, conds: &[Condition]) {
     let carrier_ref = kb.make_sort_ref(carrier);
     let provided = spec_view(kb, spec, carrier_ref);
-    let mut lowered: Vec<Value> = Vec::with_capacity(conds.len());
+    let mut lowered: Vec<crate::kb::ProvisionCondition> = Vec::with_capacity(conds.len());
     if !conds.is_empty() {
         let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
         let sort_ref_sym = kb.intern("sort_ref");
         let provided_sym = kb.intern("provided");
         let condition_sym = kb.intern("condition");
         let clause_sym = kb.intern("clause");
+        let slot_sym = kb.intern("slot");
         kb.register_entity_fields(
             cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym],
+            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
         );
         let scope = kb.symbols.scope_id(carrier);
         let clause = kb.next_provides_clause_index(scope);
@@ -1167,7 +1174,9 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
         for &(cspec, p) in conds {
             let param_ref = kb.make_sort_ref(p);
             let cv = Value::term(spec_view(kb, cspec, param_ref));
-            lowered.push(cv.clone());
+            lowered.push(crate::kb::ProvisionCondition::Spec(cv.clone()));
+            // A derived condition is over a parameter, never a named slot's provider.
+            let no_slot = crate::kb::load::build_none(kb);
             kb.assert_fact_carrier(
                 cond_sym,
                 Vec::new(),
@@ -1176,6 +1185,7 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
                     (provided_sym, Value::term(provided)),
                     (condition_sym, cv),
                     (clause_sym, Value::term(clause_term)),
+                    (slot_sym, Value::term(no_slot)),
                 ],
                 ClauseKind::Requirement,
                 carrier,
@@ -1459,7 +1469,7 @@ fn witness_needs(
             return None;
         }
         let spec_canon = kb.canonical_sort_sym(spec);
-        let clauses: Vec<Vec<Value>> = super::typing::provision_conditions(kb, p.provider)
+        let clauses: Vec<Vec<crate::kb::ProvisionCondition>> = super::typing::provision_conditions(kb, p.provider)
             .into_iter()
             .filter(|g| kb.canonical_sort_sym(g.provided) == spec_canon)
             .map(|g| g.conditions)
@@ -1467,7 +1477,12 @@ fn witness_needs(
         let [one] = clauses.as_slice() else {
             return None;
         };
-        for cv in one {
+        for c in one {
+            // WI-20261130-C77F3 — a condition on a named slot's provider translates through
+            // no parameter, as in `field_conditions`: undecided.
+            let crate::kb::ProvisionCondition::Spec(cv) = c else {
+                return None;
+            };
             let (base, q) = head_param(cv)?;
             needs.push((base, q, true));
         }

@@ -594,9 +594,13 @@ pub(super) fn check_seq_literal_constructor(
 
 /// The providers of `Set` a set literal may be built by, in the order the literal tries them
 /// (WI-20260926-QCJ0B, decided with the user 2026-11-30): the spec its element type must
-/// provide, and the provider. A rung whose provider provides no `Set` is skipped: `SortedSet`
-/// joins when it provides `Set` (WI-20261130-C77F3), at the element's `Ord`.
-const SET_LITERAL_LADDER: [(&str, &str); 1] = [("anthill.prelude.Hash", "anthill.prelude.HashSet")];
+/// provide, and the provider — `HashSet` where it has a `Hash`, else `SortedSet` where it has an
+/// `Ord` (WI-20261130-C77F3), ordered by that `Ord`. A rung whose provider provides no `Set` is
+/// skipped.
+const SET_LITERAL_LADDER: [(&str, &str); 2] = [
+    ("anthill.prelude.Hash", "anthill.prelude.HashSet"),
+    ("anthill.prelude.Ord", "anthill.prelude.SortedSet"),
+];
 
 /// The provider of `Set` a set literal of element type `elem`, expected at `expected`, is built
 /// by: the provider `expected` names, where it is one of [`SET_LITERAL_LADDER`]'s (`let s:

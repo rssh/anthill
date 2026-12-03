@@ -4079,7 +4079,8 @@ pub(crate) fn any_requirement_names_one_of(kb: &KnowledgeBase, specs: &[Symbol])
             let Some((_, _, condition)) = decoded_condition_row(kb, rid) else {
                 continue;
             };
-            if canons.iter().any(|&c| condition_names_spec(kb, &condition, c)) {
+            // A slot condition (`O: Ord[T]`) asks for its spec as a plain one does.
+            if canons.iter().any(|&c| condition_names_spec(kb, condition.spec(), c)) {
                 return true;
             }
         }

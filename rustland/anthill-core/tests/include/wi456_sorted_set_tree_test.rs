@@ -1,5 +1,5 @@
 //! WI-456 — `SortedSet` is a WEIGHT-BALANCED tree (Adams; `Data.Set`'s δ = 3, ratio = 2),
-//! where it was an ascending list: `insert` O(log n) instead of O(n), `union` by split and
+//! where it was an ascending list: `insert` O(log n) instead of O(n), `merge` by split and
 //! link, `size` O(1).
 //!
 //! WHAT A TEST OF A DATA STRUCTURE HAS TO DRIVE. Every public operation answers the same
@@ -17,7 +17,7 @@
 //!    reason the checker exists.
 //!  * `equality_is_extensional_not_structural` carries its own control INSIDE it: the
 //!    `===` row asserts the two builds really are different trees, without which the `=`
-//!    row would prove nothing. Its element-eq row fails if `sameElements` compares
+//!    row would prove nothing. Its element-eq row fails if `sameInOrder` compares
 //!    structurally rather than through the element's `PartialEq`.
 //!  * `insert_keeps_the_incumbent` PASSES either way by design — it held on the
 //!    list-backed version too. It is here because the tree rewrites the survival rule's
@@ -110,7 +110,7 @@ namespace {ns}
 
   -- An element type whose equality is NOT its structure: `word` compares by LENGTH, so
   -- `word("ab")` and `word("cd")` are two terms and one value. It is what makes
-  -- `sameElements`' `PartialEq.eq` call observable — a structural comparison answers
+  -- `sameInOrder`'s `PartialEq.eq` call observable — a structural comparison answers
   -- differently — and `WeakOrd` over the same key keeps it a lawful set element.
   sort Word
     import anthill.prelude.String.{{length}}
@@ -234,7 +234,7 @@ fn insert_keeps_the_incumbent() {
     assert_eq!(d.str("survivor"), "zz", "the incumbent survives");
 }
 
-/// `union` of the odd and the even numbers up to 100, overlapping on nothing, is 1..100 in
+/// `merge` of the odd and the even numbers up to 100, overlapping on nothing, is 1..100 in
 /// order and balanced; of two overlapping ranges it counts each element once. And it is
 /// LEFT-BIASED under a coarse comparator: the left operand's `"zz"` survives against the
 /// right's `"aa"`, and the other way round.
@@ -246,9 +246,9 @@ fn union_is_ordered_balanced_and_left_biased() {
          operation odds(s: SortedSet[T = Int64, O = Int64], i: Int64) -> SortedSet[T = Int64, O = Int64] =\n      \
          if gt(i, 100) then s else odds(SortedSet.insert(s, i), add(i, 2))\n    \
          operation u(n: Int64) -> SortedSet[T = Int64, O = Int64] =\n      \
-         SortedSet.union(odds(Check.empty(0), 1), odds(Check.empty(0), 2))\n    \
+         SortedSet.merge(odds(Check.empty(0), 1), odds(Check.empty(0), 2))\n    \
          operation ov(n: Int64) -> SortedSet[T = Int64, O = Int64] =\n      \
-         SortedSet.union(Check.fill(Check.empty(0), 1, 60), Check.fill(Check.empty(0), 41, 100))\n    \
+         SortedSet.merge(Check.fill(Check.empty(0), 1, 60), Check.fill(Check.empty(0), 41, 100))\n    \
          operation size(n: Int64) -> Int64 = SortedSet.size(u(0))\n    \
          operation sum(n: Int64) -> Int64 = Check.sum(SortedSet.toList(u(0)))\n    \
          operation ordered(n: Int64) -> Bool = Check.ascending(SortedSet.toList(u(0)))\n    \
@@ -257,11 +257,11 @@ fn union_is_ordered_balanced_and_left_biased() {
          operation overlapOrdered(n: Int64) -> Bool = Check.ascending(SortedSet.toList(ov(0)))\n    \
          operation overlapBalanced(n: Int64) -> Bool = Check.balanced(ov(0))\n    \
          operation leftZz(n: Int64) -> String =\n      \
-         Check.firstStr(SortedSet.toList(SortedSet.union(\n        \
+         Check.firstStr(SortedSet.toList(SortedSet.merge(\n        \
          SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"zz\"),\n        \
          SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"aa\"))))\n    \
          operation leftAa(n: Int64) -> String =\n      \
-         Check.firstStr(SortedSet.toList(SortedSet.union(\n        \
+         Check.firstStr(SortedSet.toList(SortedSet.merge(\n        \
          SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"aa\"),\n        \
          SortedSet.insert(SortedSet.empty[T = String, O = ByLength](), \"zz\"))))\n  \
          end",
@@ -280,7 +280,7 @@ fn union_is_ordered_balanced_and_left_biased() {
 /// The shape depends on insertion order, so equality cannot be structural: 1..20
 /// ascending and descending are two TREES (`===` false) and one SET (`=` true). Two sets
 /// of the SAME SIZE differing in one member are not `=` — the row that drives
-/// `sameElements`' element comparison, which a length check alone never reaches. And the
+/// `sameInOrder`'s element comparison, which a length check alone never reaches. And the
 /// comparison is the ELEMENT's own: `Word` compares by length, so `{word("ab")}` and
 /// `{word("cd")}` are one set in two terms.
 #[test]

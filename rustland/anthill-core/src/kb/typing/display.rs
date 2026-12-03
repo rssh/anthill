@@ -1162,6 +1162,12 @@ fn type_display_name_item(kb: &KnowledgeBase, item: &ViewItem<'_>, spelling: Spe
 /// the same constructor with one side eliding its arguments. It is deliberately not
 /// expressed in terms of this function: the question there is "which constructor",
 /// not "is this a bare name".
+/// [`view_ref_symbol`] of a value, for the loader: the symbol a bare sort reference names
+/// (WI-20261130-C77F3, a slot condition's slot).
+pub(crate) fn view_ref_symbol_of(kb: &KnowledgeBase, v: &Value) -> Option<Symbol> {
+    view_ref_symbol(kb, v)
+}
+
 pub(super) fn view_ref_symbol<V: TermView>(kb: &KnowledgeBase, v: &V) -> Option<Symbol> {
     match v.head(kb) {
         ViewHead::Ident(s) => Some(s),

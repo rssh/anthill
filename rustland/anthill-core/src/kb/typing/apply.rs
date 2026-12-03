@@ -4813,6 +4813,7 @@ fn check_apply_call(
                             ReceiverCarrier::Concrete(GoalCarrier {
                                 sort,
                                 args: receiver_type_args(kb, &exp),
+                                at_slot: false,
                             })
                         }
                         None => carrier,
@@ -4871,6 +4872,7 @@ fn check_apply_call(
                     ReceiverCarrier::Concrete(GoalCarrier {
                         sort: named,
                         args: receiver_type_args(kb, &at),
+                        at_slot: false,
                     })
                 }
                 _ => carrier,
@@ -5400,7 +5402,7 @@ fn check_apply_call(
                         }
                         (None, Some((_, _, recv_ty, ..))) => {
                             let args = receiver_type_args(kb, recv_ty);
-                            Some((GoalCarrier { sort: carrier_sort, args }, recv_ty.clone()))
+                            Some((GoalCarrier { sort: carrier_sort, args, at_slot: false }, recv_ty.clone()))
                         }
                         (None, None) => None,
                     };

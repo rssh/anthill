@@ -51,7 +51,7 @@ use super::term::{Literal, Term, TermId, Var, VarId};
 use super::term_view::{
     views_equal_matching_vars, views_structurally_equal, TermIdView, TermView, ViewHead, ViewItem,
 };
-use super::{KnowledgeBase, MintedParam, RuleId, SortKind};
+use super::{KnowledgeBase, MintedParam, ProvisionCondition, RuleId, SortKind};
 use crate::eval::value::{Dictionary, Value};
 use crate::intern::{is_positional_label_at, positional_label, ScopeId, Symbol};
 use crate::parse::desugar_target as dt;

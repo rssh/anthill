@@ -1192,6 +1192,10 @@ pub(crate) struct WrittenProvidesClause {
     /// spec's OPERATIONS, and under cross-file mutual recursion (WI-321) those need
     /// not have loaded when this clause did. Record now, decide once the KB is whole.
     pub spec_view: crate::eval::value::Value,
+    /// Its `:- …` conditions, lowered: the post-load check holds each one's bindings to its
+    /// spec and a slot condition's slot to a named requirement slot of the provider
+    /// (`typing::check_provision_binding_names`).
+    pub conditions: Vec<ProvisionCondition>,
     /// Where the clause was written, for a `path:line:col` diagnostic. Carries the
     /// `SourceId`: byte offsets alone repeat across files.
     pub span: SourceSpan,
@@ -3138,11 +3142,56 @@ pub struct KnowledgeBase {
     provides_clause_counts: HashMap<(Symbol, Symbol), Vec<ProvisionClause>>,
 }
 
+/// One condition of a provision (`provides S[…] :- C, …`), as the KB holds it: the
+/// `ProvidesConditionInfo` fact's `condition` and `slot`, decoded.
+///
+/// WI-20261130-C77F3 — TWO KINDS, AND NO READER MAY TAKE ONE FOR THE OTHER. `Spec(Ord[T =
+/// T])` is a requirement of the provision, answered by whichever provider resolves
+/// `Ord[T = …]`. `AtSlot { slot: O, spec: Ord[T = T] }` is answered by the provider the
+/// carrier's type binds at its named requirement slot `O`, and by no other: `SortedSet[T
+/// = String, O = ByLength]` does not meet `O: Ord[T]` because `String` has an `Ord`. Read
+/// as the first kind, the second widens the provision silently — so it is an enum, and a
+/// reader that has not decided what a slot condition means to it does not compile.
+#[derive(Clone, Debug)]
+pub(crate) enum ProvisionCondition {
+    Spec(crate::eval::value::Value),
+    AtSlot {
+        /// The named requirement slot, as the providing sort's parameter it is
+        /// (`SortedSet.O`): what a carrier's bindings substitute to the provider the
+        /// condition asks of.
+        slot: Symbol,
+        spec: crate::eval::value::Value,
+    },
+}
+
+impl ProvisionCondition {
+    /// The spec the condition asks for, of either kind: for a reader that asks WHICH spec
+    /// (its base, its bindings), never for one that resolves it.
+    pub(crate) fn spec(&self) -> &crate::eval::value::Value {
+        match self {
+            ProvisionCondition::Spec(spec) | ProvisionCondition::AtSlot { spec, .. } => spec,
+        }
+    }
+
+    /// One condition, as a clause's identity reads it: the same kind, slot and spec.
+    pub(crate) fn same_as(&self, kb: &KnowledgeBase, other: &ProvisionCondition) -> bool {
+        use crate::kb::term_view::views_structurally_equal as same;
+        match (self, other) {
+            (ProvisionCondition::Spec(a), ProvisionCondition::Spec(b)) => same(kb, a, b),
+            (
+                ProvisionCondition::AtSlot { slot: x, spec: a },
+                ProvisionCondition::AtSlot { slot: y, spec: b },
+            ) => kb.canonical_sym(*x) == kb.canonical_sym(*y) && same(kb, a, b),
+            _ => false,
+        }
+    }
+}
+
 /// One recorded `provides` clause ([`KnowledgeBase::record_provides_clause`]).
 #[derive(Clone, Debug)]
 pub(crate) struct ProvisionClause {
     /// The lowered conditions: with the key, the clause's identity.
-    pub(crate) conditions: Vec<crate::eval::value::Value>,
+    pub(crate) conditions: Vec<ProvisionCondition>,
     /// The view it provides, as its provision row holds it.
     pub(crate) spec_view: crate::eval::value::Value,
     /// Where it was written. A derived clause has no site.
@@ -9681,7 +9730,7 @@ impl KnowledgeBase {
         carrier: Symbol,
         spec: Symbol,
         spec_view: crate::eval::value::Value,
-        conditions: Vec<crate::eval::value::Value>,
+        conditions: Vec<ProvisionCondition>,
         site: Option<crate::span::SourceSpan>,
     ) {
         let key = (
@@ -9704,7 +9753,7 @@ impl KnowledgeBase {
                     && c.conditions
                         .iter()
                         .zip(&conditions)
-                        .all(|(a, b)| crate::kb::term_view::views_structurally_equal(self, a, b))
+                        .all(|(a, b)| a.same_as(self, b))
             })
         });
         if !known {

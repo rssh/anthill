@@ -3382,7 +3382,7 @@ pub(super) fn alternative_condition_goals(
         return None;
     }
     let spec_canon = kb.canonical_sort_sym(goal_spec);
-    let conditional: Vec<Vec<Value>> = provision_conditions(kb, impl_sort)
+    let conditional: Vec<Vec<ProvisionCondition>> = provision_conditions(kb, impl_sort)
         .into_iter()
         .filter(|g| kb.canonical_sort_sym(g.provided) == spec_canon)
         .map(|g| g.conditions)
@@ -3391,24 +3391,11 @@ pub(super) fn alternative_condition_goals(
     let mut groups = Vec::with_capacity(conditional.len());
     for conditions in conditional {
         let mut entries: Vec<RequiresEntry> = Vec::with_capacity(conditions.len());
-        for spec in conditions {
-            let Some(required_sort) = spec_base_functor(kb, &spec) else {
-                debug_assert!(false, "WI-869: a condition with no readable spec head");
-                continue;
-            };
+        for condition in &conditions {
             // A condition restating a sort-level `requires` is already a slot.
-            if base.iter().any(|e| {
-                e.required_sort == required_sort
-                    && crate::kb::term_view::views_structurally_equal(kb, &e.spec, &spec)
-            }) {
-                continue;
+            if let Some(entry) = condition_requires_entry(kb, impl_sort, condition, &base) {
+                entries.push(entry);
             }
-            entries.push(RequiresEntry {
-                required_sort,
-                spec,
-                supply: SupplySource::Required,
-                binder: None,
-            });
         }
         groups.push(instantiate_provider_entries(kb, &entries, impl_subst));
     }

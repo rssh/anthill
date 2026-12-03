@@ -26947,6 +26947,18 @@ fn value_or_ground_list(
     (list, all_ground)
 }
 
+/// WI-20261130-C77F3 — a `ProvidesConditionInfo` row's `slot`: `none()` for a plain condition,
+/// `some(O)` for one on the named slot `O`, the slot's parameter as a sort reference.
+pub(crate) fn condition_slot_term(kb: &mut KnowledgeBase, condition: &super::ProvisionCondition) -> TermId {
+    match condition {
+        super::ProvisionCondition::Spec(_) => build_none(kb),
+        super::ProvisionCondition::AtSlot { slot, .. } => {
+            let slot = kb.make_sort_ref(*slot);
+            build_some(kb, slot)
+        }
+    }
+}
+
 /// Build `none()` — the Option.none constructor.
 pub(crate) fn build_none(kb: &mut KnowledgeBase) -> TermId {
     let none_sym = kb.resolve_symbol("anthill.prelude.Option.none");
@@ -54317,6 +54329,7 @@ impl<'a> Loader<'a> {
                     provider: domain,
                     spec: spec_sym,
                     spec_view: spec_value.clone(),
+                    conditions: conditions.clone(),
                     span: SourceSpan::from_span(self.source_id, pc.span),
                 });
             self.kb.record_provides_clause(
@@ -54725,9 +54738,10 @@ impl<'a> Loader<'a> {
         clause: usize,
         domain_term: crate::kb::term::TermId,
         provided: &crate::eval::value::Value,
-    ) -> Vec<crate::eval::value::Value> {
+    ) -> Vec<crate::kb::ProvisionCondition> {
         use crate::eval::value::Value;
-        let mut lowered: Vec<Value> = Vec::with_capacity(pc.conditions.len());
+        use crate::kb::ProvisionCondition;
+        let mut lowered: Vec<ProvisionCondition> = Vec::with_capacity(pc.conditions.len());
         // LOUD, not a silent drop: the conditions were written and would otherwise
         // condition nothing — the provision would keep its over-claiming shared-chain
         // meaning while its author read the file as if it did not.
@@ -54749,9 +54763,10 @@ impl<'a> Loader<'a> {
         let provided_sym = self.kb.intern("provided");
         let condition_sym = self.kb.intern("condition");
         let clause_sym = self.kb.intern("clause");
+        let slot_sym = self.kb.intern("slot");
         self.kb.register_entity_fields(
             cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym],
+            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
         );
         let clause_term =
             self.kb
@@ -54759,8 +54774,8 @@ impl<'a> Loader<'a> {
                     clause as i64,
                 )));
         for c in &pc.conditions {
-            let v = self.sort_inst_to_value(c);
-            let v = self.lower_value_or_gate(v, "provides condition", c);
+            let v = self.sort_inst_to_value(&c.spec);
+            let v = self.lower_value_or_gate(v, "provides condition", &c.spec);
             let v = super::typing::without_written_wildcards(self.kb, v);
             // LOUD at the DECLARATION, so the reader's decoder can assert rather than
             // skip: a condition whose spec has no readable base would condition nothing
@@ -54776,23 +54791,54 @@ impl<'a> Loader<'a> {
                 });
                 continue;
             }
+            // WI-20261130-C77F3 — a slot condition (`O: Ord[T]`) holds the slot as the
+            // providing sort's parameter it is, lowered as `O` written in a type of the
+            // sort's body is — the reference a carrier's bindings substitute, as they do
+            // the `T` of the condition's spec. Whether the parameter is a NAMED
+            // requirement slot is asked once every line of the sort has loaded
+            // (`typing::check_provision_binding_names`): a `requires O: …` may follow the
+            // provision that reads it.
+            let condition = match &c.slot {
+                None => ProvisionCondition::Spec(v),
+                Some(slot) => {
+                    let written = TypeExpr::Simple(slot.clone());
+                    let lowered = self.sort_inst_to_value(&written);
+                    let lowered = self.lower_value_or_gate(lowered, "provides condition's slot", &written);
+                    let Some(slot_sym) = super::typing::view_ref_symbol_of(self.kb, &lowered) else {
+                        self.errors.push(LoadError::Other {
+                            message: format!(
+                                "`provides {} :- {}: …` in `{}`: the slot names no parameter \
+                                 of the sort",
+                                self.kb.qualified_name_of(spec_base),
+                                join_segments(&self.parsed.symbols, &slot.segments),
+                                self.kb.qualified_name_of(domain),
+                            ),
+                        });
+                        continue;
+                    };
+                    ProvisionCondition::AtSlot {
+                        slot: slot_sym,
+                        spec: v,
+                    }
+                }
+            };
+            let slot_term = crate::kb::load::condition_slot_term(self.kb, &condition);
             self.kb.assert_metadata_fact_carrier(
                 cond_sym,
                 Vec::new(),
                 vec![
                     (sort_ref_sym, Value::term(domain_term)),
                     (provided_sym, provided.clone()),
-                    (condition_sym, {
-                        lowered.push(v.clone());
-                        v
-                    }),
+                    (condition_sym, condition.spec().clone()),
                     (clause_sym, Value::term(clause_term)),
+                    (slot_sym, Value::term(slot_term)),
                 ],
                 ClauseKind::Requirement,
                 domain,
                 None,
                 domain,
             );
+            lowered.push(condition);
         }
         lowered
     }

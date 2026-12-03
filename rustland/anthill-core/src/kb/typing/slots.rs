@@ -3464,6 +3464,32 @@ pub(super) fn selection_for_chain_entry<'a>(
     selection_for_slot(kb, selected, spec, slot)
 }
 
+/// WI-20261130-C77F3 — the selection a provision's slot condition (`O: Ord[T]`) is asked
+/// under: the witness sort the call holds for the named slot `slot` (the provider's parameter,
+/// `SortedSet.O`), asked for `spec` instead of the slot's own spec. `None` where the call holds
+/// no witness sort there — the slot bound to a requirement of the enclosing declaration, or to
+/// nothing the call fixed — which the caller refuses: a search would answer by any provider.
+pub(super) fn slot_condition_selection(
+    kb: &KnowledgeBase,
+    selected: &[InstanceSelection],
+    slot: Symbol,
+    spec: Symbol,
+) -> Option<InstanceSelection> {
+    let short = short_name_of(kb.local_name_of(slot));
+    let named = selected.iter().find(|s| {
+        matches!(s.slot, SelectedSlot::Named(b) if short_name_of(kb.local_name_of(b)) == short)
+    })?;
+    Some(InstanceSelection {
+        spec_sort: spec,
+        slot: SelectedSlot::Unnamed,
+        provider: SelectedProvider::Witness(named.witness()?),
+        // The witness's own slots were bound for the slot's spec, whose chain is not this
+        // one's; its plain parameters are the witness's whatever it is asked.
+        slots: Vec::new(),
+        args: named.args.clone(),
+    })
+}
+
 /// WI-20261013-0K8WD — the selection for the requirement at position `i` of `op`'s
 /// frame chain ([`slot_key_at`]). `spec` is what that entry requires.
 pub(super) fn selection_for_frame_entry<'a>(
@@ -3490,7 +3516,8 @@ pub(super) fn selection_for_frame_entry<'a>(
 /// **EVERY nameable slot is one this dispatch answers**, which is why there is no
 /// "this binding steers nothing" arm here — the shape that would need one does not
 /// exist. A binder is minted only for a SORT-LEVEL `requires O: Spec[…]` (058 §4's
-/// `:- goals` tail is a list of spec instantiations and admits no name), and since
+/// `:- goals` tail mints none: a slot condition `O: Ord[T]`, WI-20261130-C77F3, names an
+/// existing slot's provider and is no slot of its own), and since
 /// proposal 066 §7 a dispatch's provider half holds exactly the provision it took — no
 /// slot of it is one the dispatch declines to answer. If a condition ever gains a
 /// binder, it is named here like any other.

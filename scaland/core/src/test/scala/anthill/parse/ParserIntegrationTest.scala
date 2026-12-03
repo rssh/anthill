@@ -605,13 +605,31 @@ class ParserIntegrationTest extends munit.FunSuite:
     // The CONDITIONED one keeps both goals, each a spec instantiation…
     assertEquals(provides.head.conditions.length, 2)
     val condNames = provides.head.conditions.map {
-      case TypeExpr.Parameterized(n, _) => pf.symbols.name(n.last)
-      case other                        => fail(s"expected Parameterized condition, got $other")
+      case ProvisionCondition(None, TypeExpr.Parameterized(n, _)) => pf.symbols.name(n.last)
+      case other => fail(s"expected a plain Parameterized condition, got $other")
     }
     assertEquals(condNames.toList, List("PartialEq", "PartialEq"))
     // …and the UNCONDITIONED sibling keeps none, which is the control: a tail that
     // leaked across clauses would give this one two as well.
     assertEquals(provides(1).conditions.length, 0)
+  }
+
+  test("WI-20261130-C77F3: a slot condition `O: Ord[T]` parses beside a plain one, in either order") {
+    val src =
+      """sort SortedSet
+        |  requires O: WeakOrd[T]
+        |  provides Set[T = T] :- O: Ord[T], Hash[T]
+        |  provides Bag[T = T] :- Eq[T], O: Ord[T = T]
+        |end""".stripMargin
+    val pf = Parser.parse(src, "<slot-condition>").toOption.get
+    val sort = pf.items.collectFirst { case Item.SortWithBodyItem(s) => s }.get
+    val provides = sort.items.collect { case Item.ProvidesClauseItem(pc) => pc }
+    val read = provides.map(_.conditions.map {
+      case ProvisionCondition(slot, TypeExpr.Parameterized(n, _)) =>
+        slot.map(s => pf.symbols.name(s.segments.last) + ": ").getOrElse("") + pf.symbols.name(n.last)
+      case other => fail(s"expected a Parameterized condition, got $other")
+    }.toList)
+    assertEquals(read.toList, List(List("O: Ord", "Hash"), List("Eq", "O: Ord")))
   }
 
   test("proposal 066: a `where` member block flattens into the carrier's operations, both forms") {
