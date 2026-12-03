@@ -3,9 +3,9 @@
 - id: WI-20261130-DYA44-a-set-literal-is-compared-as
 - created: 2026-11-30T15:38:45Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-11-30T15:38:45Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-03T10:05:38Z
 
 - acceptance: cargo-test
 
@@ -34,4 +34,8 @@ ACCEPTANCE (cargo-test via rustland/scripts/test.sh; every row driven): `{1, 2} 
 ### 2026-12-03T07:33:50Z — feedback — user
 
 2026-12-03: the SortedSet rung landed with WI-20261130-C77F3 (ce2c0d1de): a literal of an element type with an Ord and no Hash is a SortedSet ordered by that Ord, and the refusal names both rungs. What stays here: (1) a literal at a place typed by a provider, measured on ce2c0d1de: `let s: SortedSet[T = Int64, O = Descending] = {1, 3, 2}` is refused ('expected SortedSet[T = Int64, O = Descending], got SortedSet[T = Int64, O = Int64]') — desugar_set_literal builds SortedSet.empty[T = elem]() and its recv_type without the expected type's O, and the rung asks Ord of the element where SortedSet[O = W] needs only W's WeakOrd (found by /code-review on C77F3); the decision the description names is still the user's; (2) the value codec (term_ser's Set.insert / Set.empty chain), now with two providers to read and write.
+
+### 2026-12-03T10:05:25Z — feedback — user
+
+Delivered in dd8189749. Decided with the user 2026-12-03: a set literal at a place typed by a provider is built by that provider at the parameters the place writes (SortedSet[T = Int64, O = Descending]), the provider's own requires asked, not the ladder's rung. The codec reads a value at Set as the chain of the provider the literal's ladder selects (HashSet, or SortedSet at the element's own Ord), paired by default, and writes it from any stdlib provider's value (either chain, Set.insert read; a running HashSet or SortedSet; a pair); as_instance pairs a set at Set; a chain from Set.empty() is refused. Spec approved by the user (kernel-language §2, §4.6; proposal 021 Sets, refined after the review). /code-review's findings fixed, each a row. Pre-existing, reported: a decoded set is a stored chain a host call hands unevaluated (as a decoded map's). Gate 13246 / 0 / 26, families green.
 
