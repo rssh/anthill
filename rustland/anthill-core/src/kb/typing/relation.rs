@@ -1952,6 +1952,14 @@ fn citation_requirement_routes(
             else {
                 unreachable!("a requirement read is an application");
             };
+            // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` at the
+            // type this citation fixes it to.
+            if let Some(p) = domain_param_read_slot(kb, read) {
+                let route = domain_param_citation_route(kb, pending, p, &fresh, &carrier_subst);
+                any |= route.is_some();
+                routes.push(route);
+                continue;
+            }
             let route = route_requirement_read(
                 kb,
                 pending,
@@ -2341,6 +2349,74 @@ fn goal_edge_citation(
         from_operation_body: false,
     };
     Ok((edge, unfixed))
+}
+
+/// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — what a citation passes the parameter read of the
+/// cited clause at its type variable `p`: the variable's `SortDomain` at the type the citation
+/// fixes it to (`carrier_subst`: the clause's bounds pinned at the citation's column types), laid
+/// out as [`domain_dictionary_over`] lays a dictionary out. Each part of that type:
+///
+///   * a GROUND part, as a concrete type's. In an operation's body through [`sort_domain_route`]:
+///     eval builds the route and takes no type where a dictionary goes, so a ground part with no
+///     domain passes nothing. In a rule body's citation through [`concrete_domain_or_type`]: the
+///     type itself where no domain is built, which the fill reads as its conformance check.
+///   * a part at the citing operation's own TYPE PARAMETER, through [`sort_domain_route`]: from
+///     the operation's `requires SortDomain[T = X]` where it holds one (060.1 §8.23 asks it of
+///     the operation).
+///   * in an operation's body, a part the citation leaves OPEN, as WI-857's absence: the argument
+///     is at every instance of it (060.1 §8.20), S2 having refused any other open part. A
+///     rule-body goal's open part is left to its routing (`rule_goal_routes::domain_param_route`),
+///     which reads the caller's own there.
+///
+/// `None` — unrouted, the column's fill reading the type off the value — where nothing at the
+/// citation fixes the variable or a part has no dictionary to pass: S3.3 refuses nothing (S3.5
+/// does).
+fn domain_param_citation_route(
+    kb: &mut KnowledgeBase,
+    pending: &PendingCitationRoutes,
+    p: u32,
+    fresh: &[VarId],
+    carrier_subst: &Substitution,
+) -> Option<TermId> {
+    if carrier_subst.is_contradiction() {
+        return None;
+    }
+    let at = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned()?;
+    let at = walk_type_deep_value(kb, carrier_subst, &at);
+    // The typer's mark for a type it could not infer (`[]` is `List[T = ??T]`, `ok(value: "s")`
+    // a `Result` at `E = ??_`) is open: the argument is at every instance of it.
+    let at = open_literal_type_vars(kb, &at);
+    let at = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let syms = ProjectionSyms::resolve(kb)?;
+    let (chain, param_rigids, subst) = (&pending.chain, pending.param_rigids.as_slice(), &pending.subst);
+    let in_operation = pending.from_operation_body;
+    let (mut at_rigid, mut at_ground) = (Vec::new(), Vec::new());
+    let built = domain_dictionary_over(
+        kb,
+        &syms,
+        spec,
+        at,
+        &mut |kb, v| match v {
+            Var::Rigid(_) => {
+                let rigid = Value::term(kb.alloc(Term::Var(v)));
+                sort_domain_route(kb, chain, param_rigids, subst, spec, &rigid, &syms, &mut at_rigid)
+            }
+            Var::Global(_) if in_operation => every_instance_absence(kb),
+            _ => None,
+        },
+        // An operation's route is a dictionary eval builds, as its column read's is: a ground
+        // part with no domain to build passes nothing. A rule-body goal's is a value the fill
+        // reads, which may be the type itself (`concrete_domain_or_type`).
+        &mut |kb, ty| {
+            if in_operation {
+                sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(ty), &syms, &mut at_ground)
+            } else {
+                concrete_domain_or_type(kb, ty)
+            }
+        },
+    );
+    built.filter(|_| at_rigid.is_empty() && at_ground.is_empty())
 }
 
 /// One read's route for [`citation_requirement_routes`] — `pos_args` is the read's

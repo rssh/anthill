@@ -71,7 +71,8 @@ impl Evidence {
         let mut types: HashMap<u32, Value> = HashMap::new();
         // The columns with a fill: those the typed-head pass gave a read.
         for goal in &body {
-            if !is_typed_head_domain_goal(kb, goal) {
+            // A parameter read (077 S3.3) is of a type variable, no column's.
+            if !is_typed_head_domain_goal(kb, goal) || is_domain_param_read(kb, goal) {
                 continue;
             }
             let Some(Expr::Apply { functor, pos_args, .. }) = goal.as_expr() else {
@@ -252,7 +253,7 @@ pub(super) fn trusted_slot(
     read: &Rc<NodeOccurrence>,
     bracket: Option<Value>,
 ) -> Option<Value> {
-    if !is_typed_head_domain_goal(kb, read) {
+    if !is_typed_head_domain_goal(kb, read) || is_domain_param_read(kb, read) {
         return None;
     }
     let fd = find_dictionary_symbol(kb)?;

@@ -1118,6 +1118,14 @@ pub(crate) fn marker_refusal(kb: &KnowledgeBase, functor: Symbol) -> Result<(), 
                      this call has no value at these arguments. Call the operation at a \
                      carrier that provides `{slot_qn}`."
                 ),
+                // 077 S3.3 — passed by a citation for a typed column's parameter, never read by
+                // the fill it was passed to.
+                UnavailableWhy::EveryInstance => format!(
+                    "the citation's argument is at every instance of this type parameter (`[]` \
+                     is a list of every element type), so it holds no value of the type and \
+                     the citation passed no `{slot_qn}` for it. A fill that reads it reads \
+                     what the value does not hold."
+                ),
             }
         }
     };

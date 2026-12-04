@@ -6693,18 +6693,24 @@ impl KnowledgeBase {
         if body_goals.is_empty() {
             return Ok(GuardStatus::Holds);
         }
-        // Typed as ONE query, so a variable the two share is read at one type; read as a
-        // guard's goals are (above): the `forall`'s body under `not` fixes nothing of its
-        // condition here, as it did in the constraint's clause.
+        // The condition selects the bindings and the body is asked of each (§6.2): the body is
+        // under `not` in what the guard decides, and fixes nothing of the condition. So the
+        // condition is typed ALONE, and the body with it, the condition's types read into the
+        // body's goals. (The constraint's goals clause, `⊥ :- C, B`, is for the load's typing
+        // and holds the body as a conjunct.) Typed together, the body's column fixed the
+        // condition's: `forall ?x: tagV(?x) -: isInt(?x)` routed `tagV`'s open `?t` at `isInt`'s
+        // `Int64`, its typed column dropped `wrap(red)`, and the violation was never asked
+        // (060.1 §9 item 4: a typed column fills through the domain its citation fixes).
         let n_cond = cond_goals.len();
         let n_body = body_goals.len();
+        let cond = self.type_query_goals(&cond_goals, typing::QueryReading::Drained)?;
         let typed = self.type_query_goals(&[cond_goals, body_goals].concat(), typing::QueryReading::Drained)?;
         assert_eq!(
-            typed.len(),
-            n_cond + n_body,
+            (cond.len(), typed.len()),
+            (n_cond, n_cond + n_body),
             "type_query_goals routes each goal to one occurrence, in order"
         );
-        let (cond, body) = typed.split_at(n_cond);
+        let (cond, body) = (cond.as_slice(), &typed[n_cond..]);
 
         let empty = subst::Substitution::new();
         let mut cond_vars: Vec<VarId> = Vec::new();
@@ -11778,25 +11784,6 @@ impl KnowledgeBase {
                     name: r.name,
                 });
             }
-        }
-    }
-
-    pub(crate) fn rule_bound_has_provider_requirement<V: term_view::TermView>(
-        &self,
-        id: RuleId,
-        bound: &V,
-    ) -> bool {
-        match bound.head(self) {
-            term_view::ViewHead::Var(Var::DeBruijn(i)) => self
-                .rule_provider_requirements(id)
-                .iter()
-                .any(|r| r.carrier == i),
-            term_view::ViewHead::Functor { pos_arity, .. } => {
-                typing::view_any_child(self, bound, pos_arity, |c| {
-                    self.rule_bound_has_provider_requirement(id, c)
-                })
-            }
-            _ => false,
         }
     }
 

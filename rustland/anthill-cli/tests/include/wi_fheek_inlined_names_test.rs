@@ -378,10 +378,11 @@ fn an_inlined_rules_own_variable_is_named_apart_from_the_clauses() {
 }
 
 /// AN OWN VARIABLE OF A DECLARED SORT IS DECLARED AT IT (BR7P3's control). `between`'s
-/// `?b` is of `T` by what it is compared with, and is named past `p`'s frame — `var_6`, the
-/// frame holding the parameter's slots and the clause's read of `PartialOrd` too (its `lt`
+/// `?b` is of `T` by what it is compared with, and is named past `p`'s frame — `var_7`, the
+/// frame holding the parameter's slots, the clause's read of `PartialOrd` (its `lt`
 /// dispatches through the dictionary `Scope`'s `requires` holds, WI-20260909-SM910; `var_5`
-/// before). By its index it was `p`'s `?y`: the document said `(lt@T var_1 var_1)`.
+/// before), and the read of `T`'s `SortDomain` its typed columns fill through (077 S3.3;
+/// `var_6` before). By its index it was `p`'s `?y`: the document said `(lt@T var_1 var_1)`.
 #[test]
 fn an_own_variable_of_a_declared_sort_is_declared_at_it() {
     let out = dry_run(
@@ -406,9 +407,9 @@ end
     let lt = format!("anthill.prelude.PartialOrd.lt@{t}");
     let document = stated(&out, "test.fheek.sorted.Scope.p");
     for line in [
-        format!("(declare-const var_6 {t})"),
-        format!("(assert ({lt} var_2 var_6))"),
-        format!("(assert ({lt} var_6 var_1))"),
+        format!("(declare-const var_7 {t})"),
+        format!("(assert ({lt} var_2 var_7))"),
+        format!("(assert ({lt} var_7 var_1))"),
         format!("(assert ({lt} var_1 var_2))"),
     ] {
         assert!(document.contains(&line.as_str()), "`{line}`:\n{}", document.join("\n"));
@@ -542,10 +543,12 @@ fn a_construction_crosses_into_an_inlined_rule_closed_over_its_callers_frame() {
 /// the clause's frame, `two`'s clause 1 named its `?b` (of `T`) and clause 2 its `?c` (a
 /// real) alike, and the proof was refused — "of sort T in one world … and of Real in
 /// another" (/code-review, measured); on d7a8ffcb it was z3's "unknown constant". Clause
-/// 2's `?c` is `var_8`: clause 1's `lt` reads `PartialOrd` through the dictionary `Scope`'s
+/// 2's `?c` is `var_11`: clause 1's `lt` reads `PartialOrd` through the dictionary `Scope`'s
 /// `requires` holds (WI-20260909-SM910), and `worlds` reads that requirement to hand it to
 /// `two`, whose clause 1 reads it for its `lt` (WI-20261105-CBRD2): two more names of the frame
-/// (`var_6` before).
+/// (`var_6` before). And each of the three clauses reads `T`'s `SortDomain`, which its typed
+/// column `?x: T` / `?a: T` fills through (077 S3.3): `two`'s `?b` is `var_6` (`var_5` before),
+/// and `?c` `var_11` (`var_8` before).
 #[test]
 fn own_names_run_on_across_the_worlds_of_a_document() {
     let out = dry_run(
@@ -572,10 +575,10 @@ end
     let document = stated(&out, "test.fheek.many.Scope.worlds");
     for line in [
         format!("(declare-const var_2 {t})"),
-        format!("(declare-const var_5 {t})"),
-        "(declare-const var_8 Real)".to_owned(),
-        format!("(and (anthill.prelude.PartialOrd.lt@{t} var_2 var_5) (>= 0.0 5.0))"),
-        "(and (<= var_8 1.0) (>= 1.0 5.0))".to_owned(),
+        format!("(declare-const var_6 {t})"),
+        "(declare-const var_11 Real)".to_owned(),
+        format!("(and (anthill.prelude.PartialOrd.lt@{t} var_2 var_6) (>= 0.0 5.0))"),
+        "(and (<= var_11 1.0) (>= 1.0 5.0))".to_owned(),
     ] {
         assert!(document.contains(&line.as_str()), "`{line}`:\n{}", document.join("\n"));
     }

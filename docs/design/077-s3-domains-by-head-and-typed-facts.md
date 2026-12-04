@@ -4,7 +4,9 @@ Status: drawn 2026-12-03 (WI-20261127-V69PS, WI-20261127-DAPCN), against the cod
 the rows below measured there. Its three questions decided by the user the same day (below), and
 written into 060.1 §8.13, §8.24 and §8.25. S2's plan: `docs/design/077-s2-rule-members.md`.
 S3.1 built the same day: what landed, what it measured and where it left the plan are in
-"S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it.
+"S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it. S3.3 built
+2026-12-04: "S3.3 — built", last; its kernel-language text is proposed there, not written. Next:
+S3.4.
 
 ## What the stage owes
 
@@ -428,3 +430,276 @@ fresh-load 6 and node carrier 29, the rows S3.1 recorded on its tree, for the sa
 (fresh-load: 2ksaa, 5cz9f ×4, 64272; node carrier: wi839 1, scpw9 15, zy2bq 13, all "the bracket
 of … in a fact binds a type a stored term cannot hold"). scaland `testFull` green (871 tests, 2
 skipped), its code unchanged.
+
+## S3.3 — built (2026-12-04)
+
+Rows: `wi_dapcn_s33_column_domain_test`, unless named.
+
+**What landed.**
+
+1. **One parameter read per type variable.** `install_typed_head_domain_goals` gives a clause one
+   read for each type variable its typed columns' bounds name (`typing::domain_param_read`): a
+   declared parameter, a slot S3.2 made one, an enclosing sort's parameter. It is
+   `find_dictionary(SortDomain[T = ?#p], SortDomain, ?#p, out: ?#d, domain_param: true)`, stamped
+   by the typed-head pass, so it runs as no goal. Every column that names the variable shares it.
+   It is no guard's read (no `carrier_type`), so nothing refuses one left unrouted.
+2. **The column's own dictionary is built at load** (`column_domain_dictionary`,
+   `domain_dictionary_over`), laid out as a citation's at a concrete type is
+   (`sort_domain_route`): the carrier's chain slots, a sub-dictionary per condition, a tuple's
+   components under its labels, an alias's target. A variable's sub is its parameter read's `out`;
+   a ground part's is built at load. It rides as `apply_domain`'s fourth operand,
+   `apply_domain(?d, ?x, B, D)`. When the goal runs: the column's own routed `?d` first; else `D`,
+   once every sub in it is bound; else the type read off the value, as before. That last is
+   counted (`resolve::domain_value_reads_by_this_thread`), with the condition pin of a derived
+   `fill`.
+3. **What a rule-body goal passes** (`rule_goal_routes::domain_param_route`), at the type the goal
+   puts the variable at (`guard_carrier_at_goal`). A construction puts it at what its fields
+   write, where its type leaves another parameter open: `ok(value: 5)` puts `Result`'s `T` at
+   `Int64`. S2's guards read the same type, so a guard there is built, where it was refused (see
+   "Found building it"). A typed query's goal passes the same, less a caller's own:
+   - at a concrete type, its dictionary built at load (`concrete_domain_or_type`). At a type with
+     no domain to build (a function type, an abstract sort), the type itself, which the fill reads
+     as its conformance check;
+   - at a type variable of the caller, the caller's own: its parameter read there, else its
+     written `SortDomain[T = X]` guard (`callers_own_domain`);
+   - at a variable the goal's arguments are at every instance of, the absence
+     (`every_instance_absence`, `UnavailableWhy::EveryInstance`; 060.1 §8.20). At each column
+     the variable is in, the argument is a construction holding no variable whose TYPE leaves
+     the variable open: `[]`, and `ok(value: "s")` for `Result`'s `E`
+     (`fixed_at_every_instance`);
+   - else nothing, and the fill reads the value.
+4. **What an operation's citation passes** (`relation::domain_param_citation_route`), at the type
+   the citation fixes the variable to: at the operation's own type parameter, what its `requires
+   SortDomain[T = X]` gives (`sort_domain_route` over its frame); at a part the operation's typer
+   could not infer, the absence. The typer writes such a part as its mark `TypeVar(name: ?_)`, which
+   the route reads as the open variable it is (`open_literal_type_vars`). A ground part is built
+   as the column's own read builds it. An operation's route is a dictionary eval builds, so a
+   ground part with no domain passes nothing there. A citation whose routes are all empty is the
+   goal the operation asks when it runs, routed as a query's (item 3).
+5. **A `SortDomain` guard is the domain the column fills through** (`bound_states_a_requirement`).
+   Before, any guard over a column's variable kept the column to its conformance check, which
+   cannot generate. 077's row 2 as 077 wrote it, `rule declaredSD[A](?w: List[T = A]) :-
+   SortDomain[T = A], ?w <=> [?]`, answers the three colours at `[A = Colour]`, where it answered
+   one conditional `[?_]`. A column under any other guard keeps its check (S3.5's).
+6. **An absence read is refused, naming why** (`resolve::dictionary_impl`; `marker_refusal`'s
+   `EveryInstance` sentence): "the citation's argument is at every instance of this type parameter
+   (`[]` is a list of every element type), so it holds no value of the type …". The search records
+   the fault; the answer is undecided.
+
+**Taken by default (say if one should go otherwise).**
+
+1. At a concrete type with no domain to build, a goal passes the type itself: the fill's
+   conformance check, as a dictionary built from the type at run time gives.
+2. A column under a guard other than `SortDomain` keeps its conformance check. S3.5 decides it.
+3. A caller that holds no `SortDomain` at its own variable passes nothing, and the fill reads the
+   value. S3.5 refuses that (060.1 §8.23).
+4. A compound type at a caller's variable (`List[T = E]` in `pickL[E]`) is not built from the
+   caller's dictionaries: nothing is passed there yet.
+5. S3.3 refuses nothing. Every case it does not route is left as it was.
+
+**Found building it.**
+
+- An operation's citation at `ok(value: "s")` failed when it ran: "expected requirement-chain
+  Expr, got Discriminant(0)". The route for `E` was the typer's `TypeVar` mark, which the route
+  read as a ground type with no domain, and passed the type itself where eval builds a dictionary.
+  The mark is opened as a variable now, and an operation's ground part is routed as its column's
+  own read is.
+- The every-instance test read the argument's SHAPE. Found by the [B] back-out: with the
+  citation's parameter routes off, `okAt[X]`'s goal `n4(ok(value: v))` was routed when it ran, as
+  a query's, and `ok(value: red)` — a value with no variable in it — was read as at every
+  instance of `T` too. The fill raised the absence for a value holding a `Colour`. The test reads
+  the construction's type now, and a value spliced in at run time, which nothing at the goal
+  types, is at no instance it can name.
+- A `forall`'s body narrowed its condition. Found by the suite: S2's
+  `a_constraint_guard_is_decided_as_its_clause_was_typed` loaded clean, where
+  `forall ?x: tagV(?x) -: isInt(?x)` is violated by `wrap(red)`. The guard typed its condition and
+  its body as one query (`KnowledgeBase::eval_forall_guard`), so `isInt`'s column put `?x` at
+  `Wrap[T = Int64]`, `tagV` was passed `Int64`'s dictionary, and its column dropped `wrap(red)`.
+  The condition is typed alone now: it selects the bindings (§6.2), and the body is asked of each.
+  (The constraint's goals clause, `⊥ :- C, B`, holds the body as a conjunct; it is for the load's
+  typing, and S2's check reads the body's column there, as before.)
+- A goal the query does not commit to narrowed the goals around it. Found by the same reading:
+  `KB.execute` of `tagV(?x), not(isInt(?x))` answered nothing, where `wrap(red)` is the answer.
+  The query typer put a variable at a type a negand's column gives
+  (`stamp_query_variable_types`), where a clause's typing does not: `bad(?x) :- tagV(?x), not
+  isInt(?x)` leaves `tagV`'s `T` open, and the written query of the same goals is refused for it.
+  The first fix read the negand alone. Read again before the review, it missed the two goals
+  §5.3 names beside it: a branch of `|` and a quantifier's body. `forall ?x: tagV(?x),
+  (isInt(?x) | true) -: isInt(?x)` loaded clean, and so did the same condition with `(forall ?y
+  in []: isInt(?x))`; both are violated by `wrap(red)`. A column in a goal the query does not
+  commit to types only that goal's own variables now (`Scopes`): a negand, each branch of `|`, a
+  quantifier's binder and body, a discharge's binders, hypotheses and consequent. The row:
+  `a_goal_the_query_does_not_commit_to_fixes_nothing_around_it`.
+- A construction that leaves a parameter open put the variable at nothing. Found by the [B]
+  back-out on `okFive`: with the citation's routes off, the goal `n4(ok(value: 5))` the operation
+  asks when it runs read `Int64` off the value. The type a goal puts a variable at
+  (`guard_carrier_at_goal`) was read through `goal_arg_type`, which takes a construction only
+  where its type is whole, and `ok(value: 5)` is `Result[T = Int64, E = ?]`. So a rule-body goal
+  and a query at such a construction passed nothing for `T`. And S2's guard there was refused at
+  load: `eqAt(ok(value: 5))` over `rule eqAt[A](?r: Result[T = A, E = String]) :- PartialEq[T =
+  A]`, "the goal puts it at a type nothing fixes", with the column's `E = String` written. A
+  construction is at what its fields write now (`construction_type_at_goal`), as `[]` is at
+  `List[T = ?]`, and `E` stays at the placeholder. Rows:
+  `a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes`,
+  `a_requirement_at_a_parameter_a_construction_writes_is_built_there`.
+- The first no-domain row measured nothing. Written to show an operation's ground part with no
+  domain passing nothing, it cited `n4(ok(value: 5))`, and `Int64` has a domain: it read no value,
+  and passed with [G] off. The row cites `Bag` now, whose domain is declined (its field names
+  `List` bare), and fails under [G]: eval refuses the type, "expected requirement-chain Expr".
+  `okFive` stays, as an operation's ground part that passes its dictionary.
+- Not S3.3's, on HEAD too: an `Option` of a function value cited from an operation,
+  `n8(some(value: f))` with `n8(?r: Option[T = ?t])`, flounders (`relation_floundered(…
+  apply_domain(__domain_sub(Dictionary((), Term, impl: Option), 1), Closure))`).
+- Not S3.3's, on HEAD too (measured at fc1086bc8): a column under a guard other than
+  `SortDomain` answers a construction that leaves a parameter open conditionally.
+  `eqAt[A = Int64](ok(value: 5))` answers `1`, not definite, with `E = String` written or `E = ?e`.
+  The column keeps its conformance check, which waits on the `E` the value leaves open. A `List`
+  column answers `[5]` definitely.
+
+**Rows** (16). Short names in the table: the CONTROL, `a_fill_with_nothing_passed_reads_the_value`
+(an uncited `pick` reads its element off the value, and is counted); the CONCRETE type,
+`a_concrete_type_at_a_goal_passes_its_dictionary` (`viaColour` generates the three colours); the
+CALLER'S OWN, `the_callers_own_dictionary_at_its_parameter` (a slot S3.2 made a parameter, and a
+declared `[E]`, two goals down); ROW 2, `a_sort_domain_guard_is_the_domain_the_column_fills_through`;
+the EVERY-INSTANCE row, `an_argument_at_every_instance_passes_an_absence` (`n2(ok(value: "s"))`); the
+TYPE ITSELF, `a_concrete_type_with_no_domain_passes_the_type_itself` (`n4(ok(value: bag(items:
+[1])))`, `?t` at `Bag`, whose domain is declined); the CONSTRUCTION, `a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes` (a rule goal and
+a typed query at `ok(value: 5)`); S2'S GUARD, `a_requirement_at_a_parameter_a_construction_writes_is_built_there`
+(answers as its bracketed twin does); the ABSENCE'S REFUSAL,
+`a_fill_that_reads_an_absence_is_refused_naming_why` (`box` of every `T`, the fault naming why);
+`colours`, `an_operation_passes_the_sort_domain_it_holds`; `everyE`,
+`an_operations_citation_at_every_instance_passes_an_absence`; `mixedN`,
+`an_operations_citation_passes_an_absence_beside_a_routed_column`; `okRed`,
+`an_operation_passes_its_own_dictionary_beside_an_absence`; `okFive`,
+`an_operations_ground_part_passes_its_dictionary`; the NO-DOMAIN row,
+`an_operations_ground_part_with_no_domain_passes_nothing` (`okBag`, one read, counted); the SCOPE
+row, `a_goal_the_query_does_not_commit_to_fixes_nothing_around_it` (`KB.execute` of `tagV(?x),
+not(isInt(?x))` answers `wrap(red)`; `forall ?x: C -: isInt(?x)` is violated with `C` each of
+`tagV(?x)`, `tagV(?x), (isInt(?x) | true)` and `tagV(?x), (forall ?y in []: isInt(?x))`). Each
+counts the reads a fill made off a value: none but the control's and the no-domain row's one.
+
+**Back-outs, measured at the rows** (2026-12-04; one build, a switch per mechanism, over this
+file's rows and S2's `wi_dapcn_s2_citation_fixes_types_test`, 63 rows; none backed out: 63
+passed). The type-itself row came from the review, after the switches were taken out: it was
+measured by an edit in place, the two rows marked so below, over 64 rows. The control and `colours` pass under every switch, by design: the control is the
+instrument's, and `colours` is routed from the operation's `requires` as before S3.3
+(WI-20260925-SHED7), the row being the guard that S3.3 left that source as it was.
+
+| Back-out | What fails |
+|---|---|
+| [P] no parameter reads; the clause builds no dictionary | Nine: the concrete type, the construction, the caller's own, the every-instance row, the absence's refusal, `everyE`, `mixedN`, `okRed`, `okFive`. |
+| [D] the run time ignores the built dictionary (`apply_domain`'s fourth operand) | [P]'s nine. |
+| [R] a rule-body goal, and a query's, passes a parameter read nothing | The concrete type, the construction, the caller's own, the every-instance row, the absence's refusal. |
+| [C] … nothing at a concrete type | The concrete type, the construction, the caller's own (the caller is passed nothing to pass on); the type itself (edit in place). |
+| [Y] … nothing at a concrete type with no domain, where it passed the type itself (edit in place) | The type itself alone: the fill reads the value. |
+| [O] … no caller's own | The caller's own. |
+| [E] … no absence | The construction (its `?e`), the every-instance row, the absence's refusal. |
+| [K] the type a goal puts a variable at read only off an argument whose type is whole (`goal_arg_type`) | The construction; S2's guard, refused at load as before. |
+| [B] an operation's citation passes its parameter reads nothing | `mixedN`; the no-domain row, by its count. A citation that routes nothing is the goal the operation asks when it runs, routed as a query's: it passes `everyE`'s, `okRed`'s and `okFive`'s, and `Bag` itself. |
+| [B] with [R] | [P]'s nine. |
+| [V] … nothing at the operation's own parameter | `okRed`. |
+| [T] the operation typer's `TypeVar` mark read as a ground type | `mixedN`, `okRed`, `okFive`; the no-domain row, by its count. |
+| [G] an operation's ground part routed as a rule goal's: the type itself where no domain is built | The no-domain row: eval refuses the type, "expected requirement-chain Expr". |
+| [7] a `SortDomain` guard keeps the column to its conformance check | Row 2. |
+| [A] an absence read as a dictionary | The absence's refusal: the fault names no reason. |
+| [N] a column in a goal the query does not commit to types the goals around it | The scope row: its negand, its branch and its inner body. |
+| [W] a branch of `\|` and a quantifier's body read as goals the query commits to | The scope row: its branch and its inner body. |
+| [F] a `forall`'s condition typed with its body | The scope row: each of its three `forall`s; S2's `a_constraint_guard_is_decided_as_its_clause_was_typed`. |
+
+**Measured over `anthill-core`** (2026-12-04; S1's probe placed again at the clause opener, over
+an optimized run of the crate, on this tree and on fc1086bc8 in a worktree; the crate green
+under it). At each clause the resolver opens, a typed column whose bound holds a variable is
+ROUTED when its dictionary is bound, or built whole from what the citation passed, and
+UNROUTED when its fill will read the value. Its goal is MARKED when a load typed its citation,
+BARE when nothing did. Tests, each counted once per kind:
+
+| | fc1086bc8 | S3.3 |
+|---|---|---|
+| an unrouted column at a marked goal | 42 | 19 |
+| an unrouted column at a bare goal | 46 | 21 |
+| a routed column at a marked goal | 77 | 132 |
+| a routed column at a bare goal | 0 | 3 |
+
+So the plan's "36 marked rows pass the dictionary" is met in part: 24 of fc1086bc8's 42 pass it
+now, 18 do not (kind 1 below); the 19th marked one is the no-domain row, new. A fill read a type off the value in 41 tests: 39 at a typed column, 2 pinning a
+derived `fill`'s condition. Each of the 43 is one of these:
+
+1. The caller holds no `SortDomain` at the variable, or the column is under another guard
+   (060.1 §8.23; taken by default 2 and 3) — 18, all marked: 0rrqp 7 (a sort's operation cites
+   its clause at the sort's `T` holding `O: WeakOrd[T]`), atvc1 3, 5g28a's demo2 2, d5wfq 2,
+   j9ssg 2, cbrd2 1, z2p21 1.
+2. An operation's ground part with no domain — 1: the no-domain row. Eval takes no type where it
+   builds a dictionary, so nothing is passed. The type IS fixed: S3.5 passes something here, it
+   does not refuse.
+3. A goal no load typed: a goal handed to `kb.resolve` or `query_unary` (§8.24 (i), S3.5's) — 13:
+   wi743, 0rrqp's `a_bound_at_the_callers_parameter_…`, 5g28a's `an_undetermined_element_type_…`,
+   8rjk8, 9wvt7, bhcvt, kpbvx, qv5w5, wf14z, S3.2's `an_aliass_tie_is_kept`, shed7's
+   `a_typed_head_interns_nothing_per_firing`, and two by design: cbrd2's
+   `a_goal_built_at_run_time_is_passed_nothing` and this file's control.
+4. A rule goal that puts the variable at a type neither concrete nor at every instance of it — 5:
+   `Wrap.el([])` puts `T` at `List[T = ?]` and `Wrap.el(none())` at `Option[T = ?]` (shed7's
+   `a_type_variable_bound_decides_every_value_it_is_handed`), a tuple (shed7's
+   `a_type_with_no_domain_is_checked_not_refused`), a variable the caller holds no read of (S2's
+   `a_goal_on_the_clauses_own_sort_stands_at_its_instance`, atvc1's
+   `a_bracket_on_a_rule_body_goal_is_read`), and one by design (5g28a's
+   `a_free_type_variable_with_no_caller_stays_undecided`). Taken by default 4 is the same kind.
+5. A value at every instance reached through a variable — 1: S2's
+   `a_value_at_every_instance_bound_to_a_variable_fixes_the_slot` (`?l <=> [], lst(?l)`); the
+   goal reads `?l`'s type, which the test does not reach. `?x <=> ok(value: 5), n4(?x)`'s `E`
+   is the same.
+6. Nothing fixes the type, by design — 2: the scope row (`tagV`'s `?t`) and S2's
+   `a_constraint_guard_is_decided_as_its_clause_was_typed`.
+7. shed7's rows on the read itself, by design — 3: `a_typed_head_evidence_that_names_no_domain_is_a_fault`,
+   and the two condition pins (`an_unwritten_argument_is_one_type_…`,
+   `an_unwritten_type_argument_is_read_off_the_value`).
+
+**Left for S3.5**, each a read S3.5 must route, not refuse, where the type is fixed: kind 2 (an
+operation's ground part with no domain: pass the type as a rule goal does, or build the check);
+kind 4's open compound (`List[T = ?]`: `List`'s dictionary over the absence, as an operation's
+citation builds it) and its tuple; kind 5 (a variable bound to a value at every instance). Kinds
+1 and 3 are §8.23's and §8.24 (i)'s, decided.
+
+**Reviewed (/code-review high), three nits fixed.** Taken by default 1 had no row: a rule goal at
+a concrete type with no domain passes the type itself, and backed out to passing nothing every
+row passed. The type-itself row drives it (`viaBag` answers `1`, definite, no value read) and
+fails with it backed out. A blank line left at the end of `resolve.rs` by the probe's removal;
+a doc paragraph past the width. Checked and not a bug: a `forall` guard checked again at a later
+load reads its condition's types afresh (`wrap(red)` added by a later load is a violation).
+
+**Gate.** `scripts/test.sh`: 13 284 passed, 0 failed, 26 ignored — S3.2's 13 268 and this
+file's 16 rows. `scripts/families.sh` green, no verdict moved. Controls: two-step 0 failed;
+fresh-load 6 and node carrier 29, the rows S3.1 recorded, for the same reasons (fresh-load: 2ksaa,
+5cz9f ×4, 64272; node carrier: wi839 1, scpw9 15, zy2bq 13). scaland `testFull` green (871 tests,
+2 skipped), its code unchanged.
+
+**Proposed kernel-language text — NOT WRITTEN, for the user's agreement.** §5.3's paragraph "A
+bound that is a TYPE VARIABLE …" speaks of a bare `T` bound, and reads the domain off the value
+where the citation passes none. After S3.3 every variable of a typed column's bound has a
+domain parameter, and every citation passes it. Proposed, after that paragraph:
+
+> **Each variable of a typed column's bound is a domain parameter** (proposal 060.1 §9 items 4
+> and 6). A typed column fills through the `SortDomain` of each type variable its bound names.
+> That is a declared parameter, a slot the bound leaves to its citations, or the sort's own
+> parameter. The clause takes one `SortDomain` dictionary per variable. It builds the column's
+> dictionary from them at load, through the carrier's provision: `?x: List[T = x.T]` fills
+> through `List`'s domain over `x.T`'s.
+>
+> Each citation passes the dictionary. If it fixes the variable at a concrete type, it passes
+> that type's domain: `rule viaColour(?x: List[T = Colour]) :- pick(?x)` passes `Colour`'s, and
+> `pick(?x: List) :- ?x <=> [?]` answers the three one-colour lists. If it fixes the variable at
+> a type variable of the caller, it passes the caller's own. An operation passes what its
+> `requires SortDomain[T = X]` holds.
+>
+> If the argument is at every instance of the variable, the citation passes an absence:
+> `ok(value: "s")` is a `Result` of every `E`, and holds no value of `E`. A fill that reads an
+> absence is refused, naming why.
+>
+> A `SortDomain[T = A]` guard is the domain the column fills through. So `rule declaredSD[A](?w:
+> List[T = A]) :- SortDomain[T = A], ?w <=> [?]`, cited at `[A = Colour]`, answers the three
+> one-colour lists.
+
+The paragraph's "with `?x` bound the clause reads it off the value's type" stays: it is what a
+citation that passes nothing still gets, until S3.5. The scope row's and the `forall`'s fixes need
+no text: §5.3's "one in a `|` branch, under a negation or in a quantifier's body types its
+variables for itself alone" (the `<=>` paragraph) and §6.2's guard already say what the code now
+does.

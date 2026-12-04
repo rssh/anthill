@@ -1718,6 +1718,13 @@ pub(crate) const REQUIREMENT_OUT_LABEL: &str = "out";
 /// [`super::infer_rule_body_requirements`].
 pub(crate) const REQUIREMENT_SLOT_LABEL: &str = "slot";
 
+/// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — the label that makes a `SortDomain` read a
+/// typed column's PARAMETER read: `find_dictionary(SortDomain[T = ?#p], SortDomain, ?#p, out:
+/// ?#d, domain_param: true)` is the clause's `SortDomain` at its type parameter `?#p`, which a
+/// citation passes and the column's own dictionary is built from at load
+/// ([`super::install_typed_head_domain_goals`]). Present on no read an author writes.
+pub(crate) const REQUIREMENT_DOMAIN_PARAM_LABEL: &str = "domain_param";
+
 /// The label of a read for a call under a form the evaluator runs whole (a `let`, `match`,
 /// `if` or `lambda`). Two things follow. A SLOT read derives its slot from the call's
 /// argument values where no citation supplied it, as the bridge does for a call in a goal.

@@ -1834,6 +1834,8 @@ mod wi_pndtk_open_slot_at_argument_test;
 mod wi_dapcn_s2_citation_fixes_types_test;
 #[path = "include/wi_dapcn_s3_quantified_bounds_test.rs"]
 mod wi_dapcn_s3_quantified_bounds_test;
+#[path = "include/wi_dapcn_s33_column_domain_test.rs"]
+mod wi_dapcn_s33_column_domain_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;

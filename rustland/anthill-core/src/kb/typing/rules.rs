@@ -1037,6 +1037,10 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         let owner = anchor.owner;
         let mut prepended: Vec<Rc<NodeOccurrence>> = Vec::new();
         let mut appended: Vec<Rc<NodeOccurrence>> = Vec::new();
+        // 077 S3.3 — the clause's parameter reads, one per type variable its columns' fills
+        // read, shared by every column that names it: `(variable's slot, the read's out)`.
+        let mut params: Vec<(u32, u32)> = Vec::new();
+        let mut param_reads: Vec<Rc<NodeOccurrence>> = Vec::new();
         for (db_index, bound) in bounds {
             // The goals added here are the rule's own, and a rule reads the type a bound
             // stands for: its term, with no name it was written by.
@@ -1076,23 +1080,36 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
             // check, which asks the requirement of the value's type. One the clause's typing
             // inferred (`?r` a `Result[E = P, T = Int64]`, `catchP`'s result) is the column's
             // own type test, which states no requirement (060.1 §8.1): the parameter's is asked
-            // at its own column and by the guard's read.
+            // at its own column and by the guard's read. A `SortDomain` guard states none
+            // beside the column's own (077 S3.3): it is the domain the fill reads.
             let states_a_requirement = !kb.has_inferred_column_bound(rid, db_index)
-                && kb.rule_bound_has_provider_requirement(rid, &TermIdView(bound_tid));
+                && bound_states_a_requirement(kb, rid, bound_tid);
             let fill: Option<Vec<Rc<NodeOccurrence>>> = if written_domain
                 || states_a_requirement
                 || !bound_is_fillable(kb, bound_tid)
             {
                 None
             } else if term_mentions_var(kb, bound_tid) {
-                implicit_domain_goals(kb, rid, db_index, bound_tid, &anchor, pass, owner)
+                // 077 S3.3 (060.1 §9 item 4) — the column's dictionary, built here from the
+                // dictionaries its type variables' reads bind, which a citation passes.
+                let built = column_domain_dictionary(
+                    kb,
+                    rid,
+                    bound_tid,
+                    &mut params,
+                    &mut param_reads,
+                    &anchor,
+                    pass,
+                    owner,
+                );
+                implicit_domain_goals(kb, rid, db_index, bound_tid, built, &anchor, pass, owner)
                     .map(Vec::from)
             } else {
                 // WI-20261124-YFD7F S1 — A GROUND bound gets the read too, so a caller can
                 // route to every typed column, and its fill reads the dictionary built HERE,
                 // where no caller hands one: no type is handed to the run time to fill.
                 ground_domain_dictionary(kb, bound_tid).and_then(|dict| {
-                    implicit_domain_goals(kb, rid, db_index, dict, &anchor, pass, owner)
+                    implicit_domain_goals(kb, rid, db_index, dict, None, &anchor, pass, owner)
                         .map(Vec::from)
                 })
             };
@@ -1106,9 +1123,256 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 None => prepended.push(goal(dom_sym, vec![var(), ty()])),
             }
         }
+        // The parameter reads after the fills: each runs as no goal
+        // (`resolve::is_routing_only_read`), and its place is its slot in the layout.
+        appended.extend(param_reads);
         kb.prepend_generated_body_goals(rid, prepended);
         kb.append_generated_body_goals(rid, appended);
     }
+}
+
+/// Proposal 077 S3.3 — does `bound`, a typed column's bound in clause `rid`, name a type
+/// variable the clause guards with a requirement OTHER than `SortDomain`? Such a column keeps
+/// the conformance check, which asks the requirement of the value's type (S3.5 decides it). A
+/// `SortDomain` guard (`rule p[A](?w: List[T = A]) :- SortDomain[T = A], …`) is the column's own
+/// domain: the column fills through it.
+fn bound_states_a_requirement(kb: &KnowledgeBase, rid: crate::kb::RuleId, bound: TermId) -> bool {
+    let vars = debruijn_vars(kb, bound);
+    if vars.is_empty() {
+        return false;
+    }
+    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC).map(|s| kb.canonical_sort_sym(s));
+    kb.rule_provider_requirements(rid).iter().any(|r| {
+        vars.contains(&r.carrier)
+            && type_term_head_sym(kb, r.instance).map(|h| kb.canonical_sort_sym(h)) != sort_domain
+    })
+}
+
+/// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — the `SortDomain` dictionary of the typed column
+/// bound `bound` of clause `rid`, built at load from the dictionary of each type variable the
+/// bound names: the variable a PARAMETER READ of the clause binds, which a citation passes
+/// (`find_dictionary(SortDomain[T = ?#p], SortDomain, ?#p, out: ?#d, domain_param: true)`).
+/// One read per variable, shared by every column of the clause (`params`); a read made here is
+/// pushed to `reads`, and the frame grows by its `out`.
+///
+/// `None` where a part of the bound has no domain to build ([`domain_dictionary_over`]): its fill
+/// keeps reading the type, and no read is made for it.
+#[allow(clippy::too_many_arguments)]
+fn column_domain_dictionary(
+    kb: &mut KnowledgeBase,
+    rid: crate::kb::RuleId,
+    bound: TermId,
+    params: &mut Vec<(u32, u32)>,
+    reads: &mut Vec<Rc<NodeOccurrence>>,
+    anchor: &Rc<NodeOccurrence>,
+    pass: crate::kb::occurrence::PassId,
+    owner: Option<Symbol>,
+) -> Option<TermId> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let syms = ProjectionSyms::resolve(kb)?;
+    let mut ground = |kb: &mut KnowledgeBase, ty: TermId| ground_part_dictionary(kb, &syms, spec, ty);
+    // First with a stand-in for each variable: a bound with a part no domain is built for makes
+    // no read.
+    let mut named: Vec<u32> = Vec::new();
+    domain_dictionary_over(
+        kb,
+        &syms,
+        spec,
+        bound,
+        &mut |kb, v| match v {
+            Var::DeBruijn(p) => {
+                named.push(p);
+                Some(kb.alloc(Term::Var(v)))
+            }
+            _ => None,
+        },
+        &mut ground,
+    )?;
+    for p in named {
+        if params.iter().any(|(q, _)| *q == p) {
+            continue;
+        }
+        let (d, read) = domain_param_read(kb, rid, spec, p, anchor, pass, owner)?;
+        params.push((p, d));
+        reads.push(read);
+    }
+    domain_dictionary_over(
+        kb,
+        &syms,
+        spec,
+        bound,
+        &mut |kb, v| match v {
+            Var::DeBruijn(p) => {
+                let (_, d) = params.iter().find(|(q, _)| *q == p)?;
+                Some(kb.alloc(Term::Var(Var::DeBruijn(*d))))
+            }
+            _ => None,
+        },
+        &mut ground,
+    )
+}
+
+/// The `SortDomain` dictionary of a GROUND part of a bound, as a citation's at that type is built
+/// ([`sort_domain_route`]); `None` where it has none.
+fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSyms, spec: Symbol, ty: TermId) -> Option<TermId> {
+    let mut misfits = Vec::new();
+    let dict = sort_domain_route(
+        kb,
+        &DictChain::empty(),
+        &[],
+        &Substitution::new(),
+        spec,
+        &Value::term(ty),
+        syms,
+        &mut misfits,
+    );
+    dict.filter(|_| misfits.is_empty())
+}
+
+/// Proposal 077 S3.3 — the `SortDomain` dictionary of the type `ty`, built as a citation's at a
+/// concrete type is ([`sort_domain_route`]): a sort's chain slots, then one dictionary per
+/// condition its domain reads; a tuple's components under its labels; an alias its target's. The
+/// dictionary of each VARIABLE is `at_var`'s, and of each GROUND part `at_ground`'s — for a rule's
+/// clause, the variable its parameter read binds and the part built at load; for a citation, what
+/// the citation passes there. `None` where a part has no domain to build, or a closure gives
+/// none.
+pub(super) fn domain_dictionary_over(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    spec: Symbol,
+    ty: TermId,
+    at_var: &mut dyn FnMut(&mut KnowledgeBase, Var) -> Option<TermId>,
+    at_ground: &mut dyn FnMut(&mut KnowledgeBase, TermId) -> Option<TermId>,
+) -> Option<TermId> {
+    if let Term::Var(v) = kb.get_term(ty) {
+        let v = *v;
+        return at_var(kb, v);
+    }
+    if !term_mentions_var(kb, ty) {
+        return at_ground(kb, ty);
+    }
+    if let Some(fields) = schema_fields(kb, &Value::term(ty)) {
+        let named_tuple = kb.named_tuple_sort()?;
+        let mut subs: Vec<TermId> = Vec::with_capacity(fields.len());
+        for (_, component) in &fields {
+            let component = crate::kb::node_occurrence::value_to_term(kb, component).ok()?;
+            subs.push(domain_dictionary_over(kb, syms, spec, component, at_var, at_ground)?);
+        }
+        let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
+        // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
+        kb.intern_positional_labels(labels.len());
+        let fillable = labelled_dictionary_term(
+            kb,
+            (syms.dict_ctor, syms.dict_impl),
+            named_tuple,
+            &subs,
+            &labels,
+        )?;
+        return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
+    }
+    let head = type_term_head_sym(kb, ty)?;
+    let Some(entry) = kb.sort_domain(head).cloned() else {
+        // A TYPE ALIAS has its target's domain (`dealias_type`); a bare name is the only form
+        // one takes.
+        let bare = kb.alloc(Term::Ref(head));
+        let target = dealias_type(kb, bare);
+        return if target == bare {
+            None
+        } else {
+            domain_dictionary_over(kb, syms, spec, target, at_var, at_ground)
+        };
+    };
+    let head = kb.canonical_sort_sym(head);
+    let mut subs: Vec<TermId> = (0..entry.sub_offset)
+        .map(|_| build_dictionary_term(kb, syms, head, &[]))
+        .collect();
+    for &j in &entry.conditions {
+        let arg = crate::kb::fill_derive::condition_arg_term(kb, ty, &entry.params[j])?;
+        subs.push(domain_dictionary_over(kb, syms, spec, arg, at_var, at_ground)?);
+    }
+    Some(build_dictionary_term(kb, syms, head, &subs))
+}
+
+/// Proposal 077 S3.3 — clause `rid`'s PARAMETER READ of `SortDomain` at its type variable `p`:
+/// `find_dictionary(SortDomain[T = ?#p], SortDomain, ?#p, out: ?#d, domain_param: true)`, and
+/// `d`, the new clause variable its `out` is. What a citation passes the variable's dictionary
+/// in: at a concrete type the dictionary built at load, at the caller's own parameter the
+/// caller's read of it, at a parameter the citation's argument is at every instance of an
+/// absence (060.1 §8.20). Unrouted, it binds nothing, and the fill reads the type
+/// (`KnowledgeBase::lower_apply_domain`).
+///
+/// Stamped by the typed-head pass, so it runs as no goal (`resolve::is_routing_only_read`) and
+/// every reader of a clause's typed-head goals sees it as one; told from the column's own read by
+/// its label ([`is_domain_param_read`]). Not a guard's read (no `carrier_type`): a guard's
+/// routing refuses a goal that leaves its requirement unsupplied, and this one, in S3.3, is
+/// refused nowhere.
+fn domain_param_read(
+    kb: &mut KnowledgeBase,
+    rid: crate::kb::RuleId,
+    spec: Symbol,
+    p: u32,
+    anchor: &Rc<NodeOccurrence>,
+    pass: crate::kb::occurrence::PassId,
+    owner: Option<Symbol>,
+) -> Option<(u32, Rc<NodeOccurrence>)> {
+    let fd = find_dictionary_symbol(kb)?;
+    let instance = carrier_instance(kb, spec, p)?;
+    let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
+    let param_label = kb.intern(REQUIREMENT_DOMAIN_PARAM_LABEL);
+    // The new clause variable: prepended, so its index is the frame's old length.
+    let d_index = kb.rule_globals(rid).len() as u32;
+    let name = kb.intern("domain");
+    let d = kb.fresh_var(name);
+    let bounds = kb.rule_type_bounds(rid).to_vec();
+    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let span = anchor.span;
+    let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
+    let read = NodeOccurrence::synthesized_expr(
+        Expr::Apply {
+            recv_type: None,
+            functor: fd,
+            pos_args: vec![
+                node(Expr::Spliced(Value::term(instance))),
+                node(Expr::Ref(spec)),
+                node(Expr::Var(Var::DeBruijn(p))),
+            ],
+            named_args: vec![
+                (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
+                (param_label, node(Expr::Const(Literal::Bool(true)))),
+            ],
+            type_args: Vec::new(),
+        },
+        Rc::clone(anchor),
+        pass,
+        owner,
+    );
+    Some((d_index, read))
+}
+
+/// Proposal 077 S3.3 — the type variable whose `SortDomain` `read` is a typed column's PARAMETER
+/// READ of ([`domain_param_read`]), by its frame slot in a stored body, or `None` for any other
+/// read. By provenance and by label: an author's own `find_dictionary` is never one.
+pub(crate) fn domain_param_read_slot(kb: &KnowledgeBase, read: &NodeOccurrence) -> Option<u32> {
+    if !is_domain_param_read(kb, read) {
+        return None;
+    }
+    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
+        return None;
+    };
+    match pos_args.get(2)?.as_expr()? {
+        Expr::Var(Var::DeBruijn(p)) => Some(*p),
+        _ => None,
+    }
+}
+
+/// Is `read` a typed column's PARAMETER READ ([`domain_param_read`]), stored or opened?
+pub(crate) fn is_domain_param_read(kb: &KnowledgeBase, read: &NodeOccurrence) -> bool {
+    is_typed_head_domain_goal(kb, read)
+        && matches!(
+            read.as_expr(),
+            Some(Expr::Apply { named_args, .. })
+                if named_args.iter().any(|(k, _)| kb.local_name_of(*k) == REQUIREMENT_DOMAIN_PARAM_LABEL)
+        )
 }
 
 /// The `fill` of a variable typed at the ground type `bound`, which has a domain: through the
@@ -1331,7 +1595,7 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 /// Can a value of the bound's type be FILLED: its sort has a `SortDomain`, and so does every
 /// argument that sort's `fill` reads — its conditions? A tuple can where each of its components
 /// can. A variable counts, being pinned when the clause runs. Provider-constrained carrier
-/// variables are gated separately by rule_bound_has_provider_requirement; their obligation is a
+/// variables are gated separately by [`bound_states_a_requirement`]; their obligation is a
 /// dictionary read, not a fillable spec type. A function type or abstract sort keeps only the
 /// conformance check.
 fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
@@ -1373,12 +1637,16 @@ pub(super) fn term_mentions_var(kb: &KnowledgeBase, t: TermId) -> bool {
 /// otherwise. `B` is the bound where it mentions a variable, which the conform reads `?x`'s
 /// type into; where the bound is GROUND it is the bound's dictionary, built at load
 /// ([`ground_domain_dictionary`]) — the conform has nothing to read, and the fill is handed
-/// no type at run time (YFD7F S1). The read is the IMPLICIT PARAMETER a caller routes to: its
-/// shape is the anchor form on purpose, so `requirement_read_out` finds it, the typer routes
-/// the caller's `SortDomain` slot to it (§7.3 S2) and the resolver binds `?d` when it opens
-/// the clause; unrouted, it runs as no goal (`resolve::is_routing_only_read`). `?d` is a new
-/// clause variable, so the frame GROWS — by prepending, which leaves every existing De
-/// Bruijn index where it was ([`KnowledgeBase::extend_rule_frame_with_bounds`]).
+/// no type at run time (YFD7F S1). Where the bound mentions a variable and its dictionary is
+/// built at load from the clause's parameter reads (`built`, 077 S3.3), it rides as a fourth
+/// operand, `apply_domain(?d, ?x, B, D)`: with no `?d`, the fill reads `D` once every parameter
+/// it names was passed, and `B` only where one was not. The read is the IMPLICIT PARAMETER a
+/// caller routes to: its shape is the anchor form on purpose, so `requirement_read_out` finds
+/// it, the typer routes the caller's `SortDomain` slot to it (§7.3 S2) and the resolver binds
+/// `?d` when it opens the clause; unrouted, it runs as no goal
+/// (`resolve::is_routing_only_read`). `?d` is a new clause variable, so the frame GROWS — by
+/// prepending, which leaves every existing De Bruijn index where it was
+/// ([`KnowledgeBase::extend_rule_frame_with_bounds`]).
 ///
 /// `None` where the KB never declared the spec or the builtins it is spelled with — a bare
 /// KB with no `anthill.reflect`, where nothing could hand the clause a domain anyway.
@@ -1389,6 +1657,8 @@ fn implicit_domain_goals(
     db_index: u32,
     // The bound where it mentions a variable; for a ground bound, its dictionary.
     bound_tid: TermId,
+    // 077 S3.3 — the bound's dictionary built from the clause's parameter reads, where it is.
+    built: Option<TermId>,
     anchor: &Rc<NodeOccurrence>,
     pass: crate::kb::occurrence::PassId,
     owner: Option<Symbol>,
@@ -1410,11 +1680,14 @@ fn implicit_domain_goals(
         Expr::Apply {
             recv_type: None,
             functor: apply,
-            pos_args: vec![
+            pos_args: [
                 node(Expr::Var(Var::DeBruijn(xd_index))),
                 node(Expr::Var(Var::DeBruijn(db_index))),
                 node(Expr::Spliced(Value::term(bound_tid))),
-            ],
+            ]
+            .into_iter()
+            .chain(built.map(|d| node(Expr::Spliced(Value::term(d)))))
+            .collect(),
             named_args: Vec::new(),
             type_args: Vec::new(),
         },
