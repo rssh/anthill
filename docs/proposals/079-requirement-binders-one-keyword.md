@@ -1,6 +1,6 @@
 # 079: A requirement's binder means one thing everywhere, and `requires` is its one keyword
 
-## Status: Draft (2026-12-04), decided with the user while drafting 078. Nothing is built. Decided: `X: Spec[…]` is a binder wherever it is written; after `:-`, in any rule, a spec is a goal over the provisions and needs no keyword; the keyword, where written, is `requires` — operations keep it beside `ensures`, sorts keep it, and a rule's `require` is renamed to it; a rule may name a requirement with or without the keyword; after `:-` the keyword is optional and accepted everywhere — a rule's body, a provision's condition, 078's default rows (the user, 2026-12-04).
+## Status: Draft (2026-12-04), decided with the user while drafting 078. Nothing is built. Decided: `X: Spec[…]` is a binder wherever it is written; after `:-`, in any rule, a spec is a goal over the provisions and needs no keyword; the keyword, where written, is `requires` — operations keep it beside `ensures`, sorts keep it, and a rule's `require` is renamed to it; a rule may name a requirement with or without the keyword; after `:-` the keyword is optional and accepted everywhere — a rule's body and a provision's condition (the user, 2026-12-04; 078's default rows, listed here first, were withdrawn with that proposal's `default` block the same day).
 
 ## Tracked by: WI-20261204-VFREY, tagged `proposal-079`.
 
@@ -40,7 +40,7 @@ rule cmp[A](?a: A, ?b: A, ?c) :- requires Up: WeakOrd[T = A], Up.compare(?a, ?b,
 
 The third is new: the named goal, the shape provision conditions already accept (`slot_condition`), admitted among a rule body's goals.
 
-**After `:-` the keyword is optional, and accepted everywhere** (the user, 2026-12-04): in a rule's body as above, in a provision's condition — `provides Set[T = T] :- requires O: Ord[T]` is `provides Set[T = T] :- O: Ord[T]` — and in 078's default rows (`HashSet[T] :- requires Hash[T]`). Where it is written it says the goal is a requirement; it changes nothing the bare goal means. `require` is no keyword: written, it is refused, naming `requires`. WI-300's `requires(X)` stays refused (060.1).
+**After `:-` the keyword is optional, and accepted everywhere** (the user, 2026-12-04): in a rule's body as above, and in a provision's condition — `provides Set[T = T] :- requires O: Ord[T]` is `provides Set[T = T] :- O: Ord[T]`. Where it is written it says the goal is a requirement; it changes nothing the bare goal means. `require` is no keyword: written, it is refused, naming `requires`. WI-300's `requires(X)` stays refused (060.1).
 
 kernel-language §5.3, the guard sentence, becomes (approved by the user 2026-12-04): *The guard may be written bare, `WeakOrd[T = A]`, or with the keyword `requires`, as an operation's and a sort's requirements are, `requires WeakOrd[T = A]`; and under a name, `Up: WeakOrd[T = A]` or `requires Up: WeakOrd[T = A]`, which the body calls through, `Up.compare(?a, ?b, ?c)`, and a citation's bracket binds, `cmp[Up = Descending](1, 5, ?c)` (§5.4). In a rule with no type parameter the name names the provider the search finds. `require` is not a keyword: written, it is refused, naming `requires`.*
 

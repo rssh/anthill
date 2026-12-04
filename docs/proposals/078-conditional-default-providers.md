@@ -1,10 +1,10 @@
-# 078: A spec declares its default providers, each under the requirements it needs — and a named slot no longer names its own carrier
+# 078: A provision is a candidate where its conditions hold, and providers are ordered by preference facts — and a named slot no longer names its own carrier
 
-## Status: Draft (2026-12-03), written with the user after WI-20261015-H6323, while amending WI-20261203-JFXS6. Nothing is built. Decided in the discussion: the default is DECLARED IN THE STDLIB, not a rule of the typer; each row WRITES the requirements it depends on (a bare list of providers hides why one is chosen); the word `default` keeps one meaning; no entity is added whose only role is to stand for "the obvious provider"; the spelling `O = Int64` — a named slot bound to the element type itself — is REMOVED; a row's condition only LICENSES, as every `:-` does, and a slot the row leaves out is filled as at a construction (2026-12-04: a condition that defined a slot would be a new mechanism, §3.1); a provision's conditions are asked BEFORE candidates are ranked, so a provision whose condition fails is no candidate (2026-12-04, §2). Open questions in §7.
+## Status: Draft (2026-12-03), written with the user after WI-20261015-H6323, while amending WI-20261203-JFXS6. REVISED with the user 2026-12-04: the `default` block of the first draft — ordered rows in the spec, each a provider under its requirements — is WITHDRAWN ("we don't need default sequence … how we can use existing mechanism of selection"), and a call chooses by the selection ladder 058 already has, with one step added: a PREFERENCE RELATION between two providers, written as facts, extended by writing facts beside a new provider where a list could not be extended ("with (a) we can add fact"). Nothing is built. Decided: the choice is declared in the stdlib, not a rule of the typer; no entity is added whose only role is to stand for "the obvious provider"; the spelling `O = Int64` — a named slot bound to the element type itself — is REMOVED; a provision's conditions are asked BEFORE candidates are ranked, so a provision whose condition fails is no candidate (§2); the ladder is the candidates whose conditions hold, then specificity — between provisions, as today — then the preference relation, under which a provider some fact names ranks above every provider no fact names (the user, 2026-12-04, §3). The first draft's decision that each default row writes the requirements it depends on is met by the provisions themselves: a requirement is written once, on its provision, and a fact names only the order (§3.1). A later load adds no preference fact for a spec a sealed load declares (the user, 2026-12-04, §3.3); every other fact is accepted as written, and an undecided answer at a call is an error there (the user, 2026-12-04, §3.3). 058's default rung comes before the preference step, and a default is preferred over a candidate that is not one: where one or more tied candidates are defaults the choice is made among them alone, and only where none is does every tied candidate go to the preference step (the user, 2026-12-04, §3.2). Open questions in §7.
 
-## Amends: [058](058-modular-instances.md) §3.2 (the dispatch ladder ranks candidates whose conditions hold, §2) and §3.6 (a spec's default provider: one unconditional row per carrier), kernel-language §8.7 (*At most one default per carrier*, *Which one a call gets*) and its named-slot section (*omitting it means two different things*).
+## Amends: [058](058-modular-instances.md) §3.2 (the dispatch ladder: candidates whose conditions hold, §2, and the preference step, §3), kernel-language §8.7 (*Which one a call gets*) and its named-slot section (*omitting it means two different things*).
 
-## Relates to: library/[001-map](library/001-map.md) §Key discipline and Open Q 14 (the default map, decided for maps 2026-11-17), WI-20261203-JFXS6 (`Set.empty()`), WI-20261118-7ZGNY (001 phase 2b, `Map.empty()`), WI-20261122-CXR5B (the ambiguity refusal and its bracket repair), WI-20260926-QCJ0B and WI-20261130-C77F3 (the set literal's ladder), WI-1094 (an omitted slot at a construction is bound), [069](069-parameter-defaults.md) (a parameter's declared default — not this), `docs/design/stored-collection-values.md` decision A (orderings stored by sort name).
+## Relates to: library/[001-map](library/001-map.md) §Key discipline and Open Q 14 (the default map, decided for maps 2026-11-17), WI-20261203-JFXS6 (`Set.empty()`), WI-20261118-7ZGNY (001 phase 2b, `Map.empty()`), WI-20261122-CXR5B (the ambiguity refusal and its bracket repair), WI-20260926-QCJ0B and WI-20261130-C77F3 (the set literal's ladder), WI-1094 (an omitted slot at a construction is bound), WI-861 (no default at an omitted named slot), [069](069-parameter-defaults.md) (a parameter's declared default — not this), `docs/design/stored-collection-values.md` decision A (orderings stored by sort name), `docs/design/spec-carrier-set.md` decision 1 (what a call fixes).
 
 ## 1. The problem
 
@@ -14,7 +14,12 @@
 
 **Maps need the same answer.** Library 001 decided (user, 2026-11-17): "`Map.empty()` at `K = String` is a hash map, and at a key sort that provides `Ord` and writes no `hash`, a sorted map". Phase 2b (7ZGNY) builds it.
 
-**058's default cannot express it.** A spec has at most one default provider per carrier, unconditional. The ladder is conditional (on the element type's instances) and ordered (at `Int64`, which has both `Hash` and `Ord`, both providers hold, and `HashSet` must win). Two unconditional defaults would be `AmbiguousDefaultProvider`.
+**058's ladder does not reach it.** Every provider of a self-representing spec is the default at its own carrier — `HashSet[T = T]`, `SortedSet[T = T, O = O]`, inferred (058 §3.6) — so at a call that fixes no provider all of them answer, and the default rung decides nothing; a mark (`default provides`) on one of them is that inferred row said again. MEASURED on 384969ca2, over a self-representing `Coll` (`operation empty() -> Self`, `operation size(c: Self) -> Int64`) with two providers, `ByRed` under `requires Red[T = T]` and `ByBlue` under `requires Blue[T = T]`, `Int64` providing both specs and `String` only `Blue`:
+- `Coll.empty[T = Int64]()` is refused as an ambiguous dispatch between `ByRed` and `ByBlue`, whether or not `ByRed` writes `default provides Coll[T = T]`;
+- `Coll.empty[T = String]()` is refused the same way, although `ByRed`'s requirement fails at `String` (§2);
+- with `ByRed` alone, `Coll.empty[T = Int64]()` is refused as naming no provider ("no argument stands at `Coll` and no `requires Coll[…]` is in scope … Call the member of a sort that provides `Coll` by that sort's name").
+
+And the answer is ordered: at `Int64`, which has both `Hash` and `Ord`, both providers hold, and `HashSet` must win.
 
 **The ladder's `SortedSet` rung has no honest spelling.** Its ordering slot `O` (`requires O: WeakOrd[T]`) holds a provider. The element's own ordering is provided by the element type itself, so today it is written `SortedSet[T = Int64, O = Int64]` — which reads as "the ordering is the integers". No section of the spec defines this form: it is the consequence of two rules (a construction that leaves a slot out binds the ladder's answer into it, WI-1094; a silent dispatch takes the carrier's own provision, 058), written out in 35 test uses and `sortedset.anthill`'s comments, and carried by DYA44's codec.
 
@@ -39,56 +44,79 @@ end
 
 `Desc.describe(box(v: 1))` is refused as an ambiguous dispatch between `ViaRed` and `ViaBlue`; `ViaRed` alone answers 10, and `ViaBlue` alone is refused ("unresolved: `Blue[T = Int64]`").
 
-**The rule.** A candidate for a goal is a provision whose head matches it and whose conditions — its `:-` and its provider's own `requires`, at the goal's bindings — resolve. Every head-matching provision's conditions are resolved before any ranking, and one whose conditions do not resolve is no candidate. The ranking (bracket, own provision, specificity, default) and the `Ambiguous` refusal apply to the candidates that remain: above, `ViaBlue` is none, and `ViaRed` answers 10. A condition whose own resolution ties is no failure of the candidate: the tie is the refusal, as a sub-goal's is today, rather than the candidate dropped in silence.
+**The rule.** A candidate for a goal is a provision whose head matches it and whose conditions — its `:-` and its provider's own `requires`, at the goal's bindings — resolve. Every head-matching provision's conditions are resolved before any ranking, and one whose conditions do not resolve is no candidate. The ranking (bracket, specificity, default, preference — §3.2) and the `Ambiguous` refusal apply to the candidates that remain: above, `ViaBlue` is none, and `ViaRed` answers 10. A condition is answered in three values, as type checking already answers a spec goal (`InstanceVerdict` in `kb/typing/provider_constraint.rs`: `Holds`, `Refuted`, `Blocked`): it holds, and the provision is a candidate; it is refuted — no provider answers it (`NoMatch`) — and the provision is none; or it is UNDECIDED — it ties (`Ambiguous`), its chain re-enters its own goal (`Cyclic`), or its carrier is not known — and that is an ERROR naming the candidate and why its condition is undecided (the user, 2026-12-04). An undecided condition is never a dropped candidate and never a held one: dropping it would let the next candidate answer in silence.
 
-It is the choice Scala makes for implicits — a candidate whose own implicit parameters are not found is not eligible, and ambiguity counts eligible candidates — where Haskell commits on the instance head and checks the context after, which makes the program above an overlap error there.
+It is what 058 already states and the resolver does not do: a default "only ever chooses among candidates that already resolved — a provision whose chain (§3.8) fails offers no candidate to prefer" (§3.6), and "a condition admits, it never ranks … provisions still applicable after their conditions resolve by the ladder" (§3.8). It is also the choice Scala makes for implicits — a candidate whose own implicit parameters are not found is not eligible, and ambiguity counts eligible candidates — where Haskell commits on the instance head and checks the context after, which makes the program above an overlap error there.
 
 **What it changes.**
 - kernel-language §8.7, *Which one a call gets*: candidates are counted once their conditions hold.
 - Where no candidate remains, the refusal names each head-matching provision with its unmet condition; today it names the chosen one's (WI-869).
 - Every head-matching candidate's conditions are resolved, not only the winner's — work paid only where two or more heads match.
-- A later load that makes a condition hold makes its provision a candidate at calls typed after it. At the stdlib's types the seal forbids such a load; at a program's own, §7 Q4.
+- A later load that makes a condition hold makes its provision a candidate at calls typed after it. At the stdlib's types the seal forbids such a load; at a program's own, §7 Q3.
 
-**Why the default block needs it.** A row's requirement (§3) is a goal like any other: `Hash[T]` must not tie on a conditional `Hash` provider whose condition fails at `T`.
+**Why the preference step needs it.** The relation (§3) orders the candidates that remain. At a sort with `Ord` and no `Hash`, `HashSet`'s provision must be no candidate, or `HashSet` over `SortedSet` would choose a provider whose requirement fails there.
 
-## 3. A spec's `default` block
+## 3. A provider preferred over another
 
-A spec declares, in its own body, the providers that build its values when a call names none — in order, each under the requirements it needs:
+**The relation.** A fact says, of two providers of one spec, which one a call takes where both are candidates and nothing else chooses:
 
 ```anthill
-sort Set
-  sort T = ?
-  …
-  default
-    HashSet[T]   :- Hash[T]
-    SortedSet[T] :- Ord[T]
-  end
-end
+fact PreferredProvider(spec: Set, provider: HashSet, over: SortedSet)
 ```
 
-Read as written: by default a `Set` of `T` is a `HashSet` where `T` has a `Hash`, and otherwise a `SortedSet` where `T` has an `Ord`. A row's condition may also be written with the keyword, `HashSet[T] :- requires Hash[T]` — after `:-` it is optional and accepted everywhere ([079](079-requirement-binders-one-keyword.md) §3).
+`PreferredProvider` is an entity of the reflect layer, beside `DefaultProvider` (`stdlib/anthill/reflect/typing.anthill`) and carried the way 058 §3.6 carries defaults: by relations, with no grammar. A file that adds a provider writes its facts beside it; a list kept in one place could not be extended so (the user, 2026-12-04).
 
-**A row** is a provider applied to the spec's parameters, and the requirements under which it is the default, written as a clause's are, the keyword `requires` optional (079). The condition only LICENSES the row — it says why the row applies, as every `:-` does (a provision's condition, a rule's guard) — and gives no slot a value. A slot of the provider the row leaves out is filled as at a construction that leaves it out (WI-1094): `SortedSet[T]`'s `O` is bound by resolving `SortedSet`'s own `requires O: WeakOrd[T]`, which at `Int64` finds `Int64`'s own provision. Nothing writes a provider's value, and no `O = T` appears.
+**Ranked and unranked.** A provider is RANKED for a spec where a fact of that spec names it, as `provider` or as `over`, and UNRANKED otherwise. The spec's preference order is the transitive closure of its facts together with one more relation: every ranked provider is above every unranked one. That is one strict partial order — no chain of facts leads from a ranked provider to an unranked one, so the two parts cannot contradict.
 
-**The choice.** Where a call must choose a provider of the spec and nothing selects one, the first row whose requirements resolve at the call's types, and whose provider's provision of the spec then holds with its left-out slots filled, is chosen. At `Int64` (both `Hash` and `Ord`) that is `HashSet`; at a sort that provides `Ord` and no `Hash`, `HashSet`'s row does not resolve and `SortedSet`'s does; at a type with neither, no row resolves and the call is refused, naming each row's requirement. Which provider fills a left-out slot is the construction's ordinary resolution (058's ladder, over candidates whose conditions hold, §2): where two tie and none is the default, the call is refused naming the tie (§7 Q6) rather than passed to the next row; where the one found does not meet the provider's provision — a `WeakOrd` at `O` where `SortedSet` is a `Set` only at a full `Ord` (C77F3) — the row does not hold.
+**The step.** Where an unselected call is left with more than one candidate after the steps before it (§3.2), it takes the candidate above every other:
+1. where a ranked provider is among the candidates, the unranked ones are dropped;
+2. of the rest, the ones no other remaining candidate is above are kept;
+3. one kept answers; none kept — the facts order two of them both ways — or two or more kept are an ERROR, naming them and the fact that would order them, or the facts that order them both ways (the user, 2026-12-04) — raised where the call is typed, as 058's ambiguity is (§3.2 tier 3). The step never leaves a call undecided, and never picks one of the unordered.
 
-**Where it is consulted.** Only where a provider must be chosen with no value to dispatch on:
-- an unselected call of a spec's operation that takes no value of the spec — `Set.empty()` (JFXS6), `Map.empty()` (7ZGNY);
-- the set literal — `{}` and `{1, 2}` — once its ladder is retired for the block (§6, S2);
-- a value read at the interface where nothing stored names its provider (a hand-written data file's `{1, 2}` at `Set[T = Int64]`; `stored-collection-values.md` A stores a provider's value with its type, so a written file is the case left).
+The facts need not be connected: `A1 over A2` and `B1 over B2`, written for one spec, rank all four and leave `A1` and `B1` unordered, and a call where both are candidates is that error. Its repair, a fact ordering the two, can always be written: facts for a spec are written in the load that declares it (§3.3, check 3), and that load is not sealed while it is being written.
 
-Never on a value: `Set.insert(s, x)` is answered by `s`'s provider, and a two-set operation by its first argument's.
+With `Set`'s fact, and a program's own `MyTreeSet` that provides `Set[T = T] :- Cmp[T]` over a spec `Cmp` of its own:
 
-**What it is not.** It does not rewrite a call, and it changes no other mechanism: 058's per-carrier default rows, specificity, a written bracket (`[Set = SortedSet]`) and dispatch on a value answer as before. The block answers only where those leave a call with no provider — where it is refused today.
+| element type | candidates (§2) | chosen |
+|---|---|---|
+| `Int64` (`Hash` and `Ord`) | `HashSet`, `SortedSet` | `HashSet`, by the fact |
+| a sort with `Ord` and no `Hash` | `SortedSet` | `SortedSet`, alone |
+| the same with `Cmp` | `SortedSet`, `MyTreeSet` | `SortedSet`: ranked, and `MyTreeSet` is not |
+| a sort with `Cmp` alone | `MyTreeSet` | `MyTreeSet`, alone |
+| a sort with none of the three | none | refused, naming each provision's unmet condition (§2) |
 
-**Load checks.**
-1. A row's requirements make its provider's provision of the spec hold at the row's parameters, its left-out slots filled as at a construction. `SortedSet[T] :- Ord[T]` is accepted: under `Ord[T]` the slot `O`, filled from `SortedSet`'s `requires O: WeakOrd[T]`, is `T`'s own provision, a full `Ord`, which `provides Set[T = T] :- O: Ord[T]` asks. `SortedSet[T] :- Hash[T]` is refused — it would name a default that fails at every call.
-2. A row names a provider of this spec; a provider is named as anywhere (an import), and the stdlib's rows name providers in other files of the same load.
-3. One `default` block per spec. A later load adds no row to a sealed spec's block (kernel-language §8.3: a later load does not change who answers a dispatch at the stdlib's types).
+An unranked provider never changes an answer a ranked one gives: a program's provider of a stdlib spec answers only where no stdlib provider is a candidate.
 
-### 3.1 Why a row's condition does not bind a slot
+**Where it is consulted.** Like the default rung, at every unselected dispatch, and only where a tie remains. For `Set` and `Map` that is a call with no value to dispatch on: an unselected call of a spec's operation that takes no value of the spec — `Set.empty()` (JFXS6), `Map.empty()` (7ZGNY); the set literal, once its ladder is retired (§6, S2); a value read at the interface where nothing stored names its provider (a hand-written data file's `{1, 2}` at `Set[T = Int64]`; `stored-collection-values.md` A stores a provider's value with its type, so a written file is the case left). Such a call is today refused even where one provider exists (§1); under this proposal its candidates are §2's, and one answers alone. A call that fixes too little for the conditions to be decided — `Set.empty()` where nothing fixes `T` — has no candidate set to rank, and is an error as today (spec-carrier-set decision 1, d9). Never on a value: `Set.insert(s, x)` is answered by `s`'s provider, and a two-set operation by its first argument's.
 
-An earlier draft wrote `SortedSet[T, O] :- require O: Ord[T]`: `O` introduced on the left, given its value by the condition on the right. The language has that only where a `requires` clause is a DECLARATION's: an operation's clause binds its own type parameters from the carrier's provision (WI-70XVH, kernel-language "The clause **determines** as well as licenses": `map[Sc, S, EffS](s: Sc, …) requires Iterable[C = Sc, Element = S, E = EffS]` grounds `S` and `EffS` over a `List[T = Int64]`), and a construction binds a named slot it leaves out (WI-1094). Every `:-` only asks: a provision's condition (`provides Set[T = T] :- O: Ord[T]` tests the provider the carrier's type already fixed at `O`), and a rule's guard (060.1 §9: a rule's type parameters are fixed at each citation, never by its body). A row whose condition defined a slot would be the first `:-` that does — a new mechanism. Leaving the slot out and filling it as a construction does needs none.
+**The provider chosen is built as a call naming it would be.** `SortedSet`'s `O`, which `Set.empty()` leaves out, is filled as at a construction that leaves it out (WI-1094): by resolving `SortedSet`'s own `requires O: WeakOrd[T]`, which at a sort with an `Ord` finds that sort's own provision, and the provision's condition `:- O: Ord[T]` then asks that the provider found be a full `Ord` (C77F3). §2's check of `SortedSet` as a candidate is that filling followed by that question. Nothing writes `O = T`.
+
+### 3.1 What it replaces
+
+The first draft declared, in a `default` block inside the spec, ordered rows each under its requirements — `HashSet[T] :- Hash[T]`, then `SortedSet[T] :- Ord[T]` — the first row whose requirements resolved being chosen. Under §2 the rows' conditions only restate the provisions' own (`HashSet`'s `requires Hash[T = T]`, `SortedSet`'s `:- O: Ord[T]`), and the block needed a load check that the two agree. With the relation a provider's requirement is written once, on its provision, and a fact names only the order: why one provider is chosen where another is not is the condition on its provision. An ordered list is also owned by one file, where a fact is written beside the provider it ranks.
+
+058 §7 rejects numeric priorities ("a global scale nobody owns; every surveyed language ranks by a partial order and errors on incomparable pairs") and ranking among applicable candidates by computation. The relation is a declared partial order that refuses unordered candidates, and the conditions that decide which candidates there are only admit (§2), as 058 §3.8 has them.
+
+### 3.2 Its place in the ladder
+
+An unselected dispatch resolves:
+1. a written bracket (058 §3.3);
+2. the candidates — provisions whose conditions hold (§2);
+3. the most specific of them, by today's rule between provisions (kernel-language §8.7);
+4. 058's default rung (§3.2 rung 2a, over §3.6's `default_provider` relation) — where one or more of the tied candidates is a default, the ones that are not are dropped, and where exactly one remains, it answers;
+5. the preference relation (§3), over what the rung leaves: the defaults where two or more are (`Set.empty()`, where `HashSet` and `SortedSet` are each the default at its own carrier), every tied candidate where none is (two witnesses at a carrier no mark names);
+6. otherwise refused, naming every candidate.
+
+Decided with the user 2026-12-04: a default is preferred over a candidate that is not one, so where one or more tied candidates are defaults the choice is made among the defaults alone — the one, or the relation's choice among several; where none is, among every tied candidate. The declared default is not folded into the relation's ranking: it stays 058's own step, before the relation. The rung stays before the relation because a carrier's own provision is its default, and a fact must not displace it: 058 §3.6's "fill silence, never overwrite speech". At `Money`, with its own `provides Ord[T = Money]` beside a witness `MoneyByCurrency`, the rung answers `Money`; were the relation asked first, one fact `MoneyByCurrency over Money` would change every unselected `Ord` at `Money`, wherever it is written, and — `O` being a named slot — a `SortedSet.empty[T = Money]()` typed after it would be a `SortedSet[T = Money, O = MoneyByCurrency]` where the same call typed before it is one at `O = Money`. For a self-representing spec the rung decides nothing at a call that fixes no provider (§1), and the relation answers there. Read as one order, the rule is LEXICOGRAPHIC (the user, 2026-12-04: "at first filter default, and then pass them over preferences — or include in preferences that default is preferable"; the two are one rule): a default is above a candidate that is not one; among candidates alike in that, a ranked provider is above an unranked one; among those alike in both, the facts' order. A fact never reverses the first criterion. Taken as a plain union instead, a fact putting a non-default over a default would close a cycle at every carrier where both are candidates. So a fact that contradicts a default — a `DefaultProvider` naming `W2` at `lib_a.Money`, and a fact putting `W1` over `W2` — is ignored at that carrier and orders the two where no default does, at a `Price` both provide `Ord` for and nothing marks.
+
+Like the default rung (058 §3.4, WI-861), the step is withheld at a named slot an enclosing signature quantified: the value flowing in already chose. At a still-unfixed binder — silence, WI-1094 — the ladder answers, and this step with it.
+
+### 3.3 Load checks
+
+Facts are accepted as written, and whether they decide is asked at the call (§3, step 3), where an undecided answer is an error (the user, 2026-12-04: "why we can't just accept all and then check — are we receive undecided from resolver"). So a cycle among a spec's facts is no load error: where two providers on it are candidates, neither is kept, and that is the call's error; where they never are, it decides nothing and harms nothing. And a fact that is never asked — a witness put over a carrier's own provision, which the default answers first at the one carrier where the two are candidates (§3.2) — is accepted and does nothing. Two checks stay at load, neither of them about an undecided answer:
+
+1. A fact names two different providers of its spec, each with a provision of it; otherwise it is refused, naming the one that is not. A fact naming a sort that provides nothing of the spec is never asked about that sort, but it still ranks the other one, which changes answers in silence.
+2. A later load adds no fact for a spec a sealed load declares (decided with the user 2026-12-04) (kernel-language §8.3: a later load does not change who answers a dispatch at the stdlib's types). A fact puts both its providers among the ranked ones, and a ranked provider is unordered against every ranked one no chain of facts reaches. So a program's `fact PreferredProvider(spec: Set, provider: HashSet, over: MyTreeSet)`, meant to place its provider below the stdlib's, leaves `SortedSet` and `MyTreeSet` unordered, and a call at a sort where both hold — `SortedSet` before the fact — is refused after it. A program's providers of a sealed spec therefore stay unranked: below every stdlib provider, and among themselves chosen by a bracket. Sealed bodies are typed once, so a fact admitted here would not have changed them; it would have made the program's own calls at the stdlib's types answer differently from the stdlib's, or not at all.
 
 ## 4. Removing `O = <its own carrier>`
 
@@ -96,8 +124,8 @@ A named slot's value is a provider. Writing as that value the type whose own pro
 
 **Where the form arises today and what replaces it there:**
 - A construction that leaves `O` out (`SortedSet.empty[T = Int64]()`) binds the slot (WI-1094). It still does — to the provider the resolution finds — and the value's type holds that provider; it is never written.
-- The default block (§3) leaves `O` out; it is filled as at a construction.
-- A diagnostic that shows such a type shows the slot by what bound it (§7, Q3).
+- A call the preference step answers with `SortedSet` (§3) leaves `O` out; it is filled as at a construction.
+- A diagnostic that shows such a type shows the slot by what bound it (§7, Q2).
 
 ### 4.1 What a program writes for "ordered by `T`'s own `Ord`" — OPEN
 
@@ -106,9 +134,9 @@ A written type needs a spelling where it states the natural ordering: a return t
 - **The slot left out.** `operation s12() -> SortedSet[T = Int64]` loads, and the first call on its value is refused: "the carrier's type leaves named slot `O` … universally quantified … Write `O` in the type, or declare a named slot for it on the enclosing declaration" (WI-1094).
 
 Candidates, each within the decisions above (no new entity, `default` with one meaning):
-- **(a) A named requirement at a concrete type is resolved where it is declared.** `requires OI: Ord[T = Int64]` on `s12` names the provider the resolution finds at `Int64`, as the default block's `require` does; it is no type parameter a caller fixes, and the body's construction binds `O` to the same provider. The spelling is the one a sort already uses for a parametric `E` (`first(s: SortedSet[T = E, O = OE])` under `requires OE: Ord[E]`), at a concrete type.
-- **(b) A requirement written in the type argument.** `SortedSet[T = Int64, O: Ord[T = Int64]]` — the default row's `O: Ord[T]` written where the slot is. Shorter, and new syntax in a type.
-- **(c) `Default[X]` — the provider the resolution finds for `X`** (the user, 2026-12-03, after Scala's `summon[X]`). `SortedSet[T = Int64, O = Default[Ord[T = Int64]]]` is the set ordered by `Int64`'s own `Ord`; `SortedSet[T = T, O = Default[Ord[T = T]]]` the same at a parameter. One form for every spec, not an entity per provider; `default` in its one meaning, the provider taken when the program names none. At a ground argument it is resolved where it is written; at an argument holding a parameter it is a requirement of the enclosing declaration, as a `requires` is, and resolved at each instance. It is also how a construction that leaves `O` out shows its bound slot (Q3), and how a stored value names the element's own ordering (§4.2). A default row does not need it: the row leaves `O` out (§3).
+- **(a) A named requirement at a concrete type is resolved where it is declared.** `requires OI: Ord[T = Int64]` on `s12` names the provider the resolution finds at `Int64`, as a construction that leaves `O` out does; it is no type parameter a caller fixes, and the body's construction binds `O` to the same provider. The spelling is the one a sort already uses for a parametric `E` (`first(s: SortedSet[T = E, O = OE])` under `requires OE: Ord[E]`), at a concrete type.
+- **(b) A requirement written in the type argument.** `SortedSet[T = Int64, O: Ord[T = Int64]]` — the condition `O: Ord[T]` written where the slot is. Shorter, and new syntax in a type.
+- **(c) `Default[X]` — the provider the resolution finds for `X`** (the user, 2026-12-03, after Scala's `summon[X]`). `SortedSet[T = Int64, O = Default[Ord[T = Int64]]]` is the set ordered by `Int64`'s own `Ord`; `SortedSet[T = T, O = Default[Ord[T = T]]]` the same at a parameter. One form for every spec, not an entity per provider; `default` in its one meaning, the provider taken when the program names none. At a ground argument it is resolved where it is written; at an argument holding a parameter it is a requirement of the enclosing declaration, as a `requires` is, and resolved at each instance. It is also how a construction that leaves `O` out shows its bound slot (Q2), and how a stored value names the element's own ordering (§4.2). A call the preference step answers does not need it: it leaves `O` out (§3).
 
 ### 4.2 What else reads the form
 
@@ -118,7 +146,7 @@ Candidates, each within the decisions above (no new entity, `default` with one m
 
 ## 5. What it does not decide
 
-- The type of the value a default builds — the provider's (`HashSet[T = Int64]`) or the interface's (`Set[T = Int64]`, the provider in its dictionary). That is 001's Open Q 14, decided once for `Set` and `Map` (§7, Q2).
+- The type of the value a call the preference step answers builds — the provider's (`HashSet[T = Int64]`) or the interface's (`Set[T = Int64]`, the provider in its dictionary). That is 001's Open Q 14, decided once for `Set` and `Map` (§7, Q1).
 - A parameter's declared default (069's `sort T = ? default Int64`): a different thing — a type, not a provider — and unchanged.
 
 ## 6. Stages
@@ -126,16 +154,14 @@ Candidates, each within the decisions above (no new entity, `default` with one m
 | Stage | What | Rows |
 |---|---|---|
 | **S0** | Conditions before ranking (§2): the resolver resolves every head-matching provision's conditions first; kernel-language §8.7's sentence | the `ViaRed` / `ViaBlue` probe answers 10; with neither condition met, refused naming both unmet conditions; the existing tie rows (CXR5B, wi860, wi_9wvt7) unchanged, or moved with the reason |
-| **S1** | The `default` block: grammar (tree-sitter, rustland, scaland's parser), its load checks, the choice at an unselected call with no value to dispatch on; `Set`'s rows; `Set.empty()` (JFXS6) | `Set.empty()` at `Int64` a `HashSet`, running; at an `Ord`-only sort a `SortedSet`, running; at neither, refused naming both rows' requirements; a row whose requirement does not make its provider's provision hold, refused; CXR5B's bracket rows unchanged |
-| **S2** | The set literal reads `Set`'s block; the typer's ladder (`set_construction_of`, `declared_element_type`'s rung) retired | the literal's rows (QCJ0B, C77F3, DYA44) unchanged |
+| **S1** | The preference relation: `PreferredProvider` in the reflect layer, its step in the ladder (§3.2), its load checks (§3.3); a call that takes no value of the spec answered by the ladder (§3); `Set`'s fact; `Set.empty()` (JFXS6). No grammar | `Set.empty()` at `Int64` a `HashSet`, running; at an `Ord`-only sort a `SortedSet`, running; at neither, refused naming both conditions; §1's `Coll` probe: `ByRed` alone answers at `Int64`, and with both providers and `fact PreferredProvider(spec: Coll, provider: ByRed, over: ByBlue)`, `ByRed` answers at `Int64` and `ByBlue` at `String`; a program's unranked provider changes no answer a ranked one gives; a cycle among two candidates an error at the call, and one among providers never candidates together accepted; a fact naming a non-provider refused; a later load's fact for `Set` refused; a default answers before a fact contradicting it; CXR5B's bracket rows unchanged |
+| **S2** | The set literal reads the ladder; the typer's ladder (`set_construction_of`, `declared_element_type`'s rung) retired | the literal's rows (QCJ0B, C77F3, DYA44) unchanged |
 | **S3** | `O = <its own carrier>` refused; §4.1's spelling; the 35 uses rewritten; the codec and B7W00 read it | the form refused naming the spelling; every rewritten row unchanged |
-| **S4** | `Map`'s block (with 001 phase 2b, 7ZGNY) | 001's default-map rows |
+| **S4** | `Map`'s fact (with 001 phase 2b, 7ZGNY) | 001's default-map rows |
 
 ## 7. Open questions
 
-1. **The block's spelling.** `default … end` inside the spec, rows `Provider[params] :- …`, the condition's keyword optional (079). The word is the one 058 uses for a default provider (`default provides`), in the same meaning: the provider taken when the program names none.
-2. **The type of a default's value** (001 Open Q 14): the provider's or the interface's.
-3. **§4.1:** (a), (b) or (c) — and how a diagnostic shows a slot bound by a requirement, which (c) answers by the same spelling. For (c): what `Default[X]` resolves to where `X` has two providers and none is the default (proposed: refused there, as the requirement is).
-4. **A later load that adds `Hash` to an earlier sort** flips the default for that sort at call sites typed after it, while sites typed before keep `SortedSet`: two sets equal by `sameElements`, iterating in different orders. Refuse such a load (as a sealed load refuses a later change to its bodies), or accept it?
-5. **Order against 058's per-carrier default.** Proposed: the block is asked only where 058's rows leave the call with no provider, so a carrier's own provision or a `DefaultProvider` row still answers first. Is there a case where the block should answer first?
-6. **A row whose requirement ties.** If `T` has two `Hash` providers that tie (after §2) and neither is the default, the `HashSet` row neither holds nor fails. Proposed: the call is refused naming the tie; only a row whose requirement has no candidate moves on to the next row, so an ambiguity is never hidden by a later row.
+1. **The type of the value** a call the preference step answers builds (001 Open Q 14): the provider's or the interface's.
+2. **§4.1:** (a), (b) or (c) — and how a diagnostic shows a slot bound by a requirement, which (c) answers by the same spelling. For (c): what `Default[X]` resolves to where `X` has two providers and the ladder chooses neither (proposed: refused there, as the requirement is).
+3. **A later load that makes a condition hold** — that adds `Hash` to an earlier sort — changes the provider for that sort at call sites typed after it, while sites typed before keep `SortedSet`. For a spec whose providers are INTERCHANGEABLE — `Set` and `Map`: their equality is extensional, and the one result that depends on the provider is an order the spec leaves to it (`elements`, `keys`) — the change is in that order, in cost and in the stored form; for a spec where the choice is the meaning (`WeakOrd` at `Descending`, `Monoid` at `Int64`) it changes answers. Refuse such a load, accept it, or decide by the spec — a spec declaring its providers interchangeable, a property of its laws as 058 §3.7's coherence is (discussed with the user 2026-12-04, not decided). A unique candidate answering alone (§3) is the same limit: a later provider whose condition holds there turns the call into a tie, or into the ranked one's answer.
+4. **A preference at an instance of the spec** — `PreferredProvider(spec: Set[T = MyKey], provider: SortedSet, over: HashSet)`, the more specific fact winning — would let an element type choose its own provider without reaching into the stdlib's order. Not proposed: specificity ranks provisions, as today (the user, 2026-12-04); recorded as the extension that would.

@@ -25,5 +25,5 @@ ACCEPTANCE (every row driven): the four forms load and answer alike — `cmp(1, 
 
 ### 2026-12-04T08:23:45Z — feedback — user
 
-ADDED with the user 2026-12-04 (079 §3 amended): after `:-` the keyword `requires` is optional and ACCEPTED EVERYWHERE — a rule's body, a provision's condition (`provides Set[T = T] :- requires O: Ord[T]` is `:- O: Ord[T]`), and 078's default rows. Grammar: an optional `requires` before each of a provision's conditions too. Acceptance adds: C77F3's rows with `requires` written before the condition answer alike.
+ADDED with the user 2026-12-04 (079 §3 amended): after `:-` the keyword `requires` is optional and ACCEPTED EVERYWHERE — a rule's body, a provision's condition (`provides Set[T = T] :- requires O: Ord[T]` is `:- O: Ord[T]`); 078's default rows, listed here first, were withdrawn with 078's `default` block the same day (078 §3.1). Grammar: an optional `requires` before each of a provision's conditions too. Acceptance adds: C77F3's rows with `requires` written before the condition answer alike.
 
