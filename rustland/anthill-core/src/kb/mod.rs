@@ -606,6 +606,10 @@ struct RuleEntry {
     /// share — what a citation's bracket binds by name or by position (060.1 §2).
     /// Empty for a clause that declares none.
     type_params: Vec<(Symbol, u32)>,
+    /// 060.1 §9 item 3 — the projections `x.T` the head's bounds write off another column,
+    /// each at its frame slot, until the bound sweep reads them
+    /// (`load::expand_rule_head_bound_type_params`), which empties the list.
+    head_projections: Vec<HeadProjection>,
     /// WI-635: the stored head's `Var::Global`s, in first-occurrence order —
     /// empty when the head is ground. Collected carrier-agnostically at assert
     /// (`push_value_head_entry` → `collect_head_global_vars`) and read two ways,
@@ -1426,6 +1430,43 @@ pub enum MintedParam {
     /// runs (`typing::type_pattern_admits`) and to the evidence the typer builds for it, its
     /// rigid admits every type; to every other reader it is a type not known. Printed `?`.
     PatternSlot,
+    /// 060.1 §9 item 3 — the variable the loader mints for a slot a rule head's bound leaves
+    /// unwritten (`?x: List`'s `T`, `load::expand_unwritten_type_params_named`). `path` reads as
+    /// the way to the slot from its column through sorts' parameters: `x` for `?x: List`, whose
+    /// slot is `x.T`, and `x.T` for the inner slot of `?x: List[T = List]`, `x.T.T`. It is
+    /// `None` where the way passes anything else, a tuple's component. Reads as the slot's
+    /// short name, so a citation prints it `?T` as before; a clause's typing names it by its
+    /// way ([`MintedParam::RuleSpelled`]), `?T` where it has none.
+    RuleSlot { path: Option<Symbol>, slot: Symbol },
+    /// 060.1 §9 item 3 — a `?` written in a rule head's bound (`?x: List[T = ?]`). At a sort's
+    /// parameter it is the slot left open, as an unwritten one is, and the bound sweep puts the
+    /// slot's own variable there ([`MintedParam::RuleSlot`]). Anywhere else — the column's whole
+    /// type, a tuple's component — it writes no type, as an operation's `x: ?` writes none, and
+    /// the body's typing gives it one. Reads as `?`.
+    RuleOpen,
+    /// 060.1 §9 item 3 — the name a clause's typing gives a variable of its head's bounds that
+    /// the body holds rigid: a written `?t`, a slot left unwritten or written `?`. It reads as
+    /// the slot is spelled — `?t`; `x.T` at the top level of `?x`'s type, `x.T.T` below it;
+    /// `?T` past a tuple's component — and is printed so, with no `?` added. The way to a
+    /// slot ([`MintedParam::RuleSlot`]'s `path`) is minted under this name too.
+    RuleSpelled,
+    /// The variable a refused annotation stands at (`?x: Buf.tag`, a value; `S.Member` a type
+    /// member that is open), so the refusal is the one report the type draws: no reader holds
+    /// it to anything.
+    Refused,
+}
+
+/// 060.1 §9 item 3 — a projection `x.T` written in a rule head's bound, off the head's column
+/// `x` (`rule same(?x: List, ?y: List[T = x.T])`). The loader stands a variable of the clause's
+/// frame at it, slot `slot`, and the bound sweep reads it as the type `x`'s bound writes at its
+/// parameter `member`, once each bound is expanded (`load::expand_rule_head_bound_type_params`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HeadProjection {
+    pub(crate) slot: u32,
+    pub(crate) column: Symbol,
+    pub(crate) member: Symbol,
+    /// Where it is written, its file's too: the sweep that reads it reports a whole load's.
+    pub(crate) span: crate::span::SourceSpan,
 }
 
 /// WI-20260924-SNJPR — one type alias the scan declared, awaiting its head
@@ -1971,6 +2012,15 @@ pub struct KnowledgeBase {
     /// symbol table for as long as the KB lives; the unknown's identity is its variable, and
     /// the name only says what it is.
     unwritten_slot_names: HashMap<Symbol, Symbol>,
+
+    /// 060.1 §9 item 3 — the one name per (way, slot) a rule head's unwritten slot's
+    /// variable is minted under ([`Self::rule_slot_name`]), and the one name per spelling a
+    /// clause's typing gives a rigid of its bounds ([`Self::rule_spelled_name`]), and the one
+    /// name every `?` of a head bound is minted under ([`Self::rule_open_name`]). Each is
+    /// asked at every load or typing, and a name per ask would grow the symbol table.
+    rule_slot_names: HashMap<(Option<Symbol>, Symbol), Symbol>,
+    rule_spelled_names: HashMap<String, Symbol>,
+    rule_open_name: Option<Symbol>,
 
     /// The one name a type pattern's open slot is opened under ([`Self::pattern_slot`]),
     /// minted at the first: a slot's identity is its rigid's variable, as an unwritten slot's
@@ -3485,6 +3535,9 @@ impl KnowledgeBase {
             minted_params: HashMap::new(),
             rigid_carriers: HashMap::new(),
             unwritten_slot_names: HashMap::new(),
+            rule_slot_names: HashMap::new(),
+            rule_spelled_names: HashMap::new(),
+            rule_open_name: None,
             pattern_slot_name: None,
             type_value_unwritten: None,
             hk_row_members: HashSet::new(),
@@ -4211,6 +4264,48 @@ impl KnowledgeBase {
         let name = self.mint_param_name(&short, MintedParam::UnwrittenSlot { slot });
         self.unwritten_slot_names.insert(slot, name);
         name
+    }
+
+    /// 060.1 §9 item 3 — the name of the variable minted for a slot a rule head's bound leaves
+    /// unwritten ([`MintedParam::RuleSlot`]): `slot` the sort's parameter, `path` the way to it
+    /// from its column. One name per pair.
+    pub(crate) fn rule_slot_name(&mut self, path: Option<Symbol>, slot: Symbol) -> Symbol {
+        if let Some(name) = self.rule_slot_names.get(&(path, slot)) {
+            return *name;
+        }
+        let short = crate::kb::typing::short_name_of(self.local_name_of(slot)).to_owned();
+        let name = self.mint_param_name(&short, MintedParam::RuleSlot { path, slot });
+        self.rule_slot_names.insert((path, slot), name);
+        name
+    }
+
+    /// 060.1 §9 item 3 — the name a clause's typing gives a rigid of its head's bounds, reading
+    /// as `spelling` ([`MintedParam::RuleSpelled`]). One name per spelling.
+    pub(crate) fn rule_spelled_name(&mut self, spelling: &str) -> Symbol {
+        if let Some(name) = self.rule_spelled_names.get(spelling) {
+            return *name;
+        }
+        let name = self.mint_param_name(spelling, MintedParam::RuleSpelled);
+        self.rule_spelled_names.insert(spelling.to_owned(), name);
+        name
+    }
+
+    /// 060.1 §9 item 3 — the name of a `?` written in a rule head's bound
+    /// ([`MintedParam::RuleOpen`]), minted at the first ask.
+    pub(crate) fn rule_open_name(&mut self) -> Symbol {
+        if let Some(name) = self.rule_open_name {
+            return name;
+        }
+        let name = self.mint_param_name("_", MintedParam::RuleOpen);
+        self.rule_open_name = Some(name);
+        name
+    }
+
+    /// The name of the variable a refused annotation stands at ([`MintedParam::Refused`]),
+    /// reading as `named_after`.
+    pub(crate) fn refused_type_name(&mut self, named_after: Symbol) -> Symbol {
+        let spelled = self.local_name_of(named_after).to_owned();
+        self.mint_param_name(&spelled, MintedParam::Refused)
     }
 
     /// Proposal 071 §1.6 — a fresh open slot of a type pattern, as a type: a rigid under the
@@ -5995,6 +6090,7 @@ impl KnowledgeBase {
             type_bounds: Vec::new(),
             provider_requirements: Vec::new(),
             type_params: Vec::new(),
+            head_projections: Vec::new(),
             head_vars,
             // WI-458: filled by the loader via `set_rule_head_span` once it has
             // this rule's RuleId; a synthesized head keeps `None`.
@@ -11620,6 +11716,46 @@ impl KnowledgeBase {
     /// none.
     pub(crate) fn rule_type_params(&self, id: RuleId) -> &[(Symbol, u32)] {
         &self.rules[id.index()].type_params
+    }
+
+    /// 060.1 §9 item 3 — install the projections `x.T` `id`'s head bounds write
+    /// ([`HeadProjection`]), each variable the loader stood at one by its frame slot. The
+    /// loader calls it beside [`Self::install_rule_type_bounds`], whose bounds hold each such
+    /// variable where it is written, so the frame does.
+    pub(crate) fn install_rule_head_projections(
+        &mut self,
+        id: RuleId,
+        written: &[(VarId, Symbol, Symbol, crate::span::SourceSpan)],
+    ) {
+        let globals = &self.rules[id.index()].globals;
+        let len = globals.len();
+        let mut projections: Vec<HeadProjection> = Vec::with_capacity(written.len());
+        for &(var, column, member, span) in written {
+            // A projection the frame does not hold occurs nowhere in the clause: it was written
+            // in a type the loader refused and stood a variable of its own at (`List[T =
+            // x.T].N`, a member its bracket leaves open). There is nothing to read it into, and
+            // that refusal is the type's one report.
+            let Some(position) = globals.iter().position(|g| *g == var) else {
+                continue;
+            };
+            projections.push(HeadProjection {
+                slot: (len - 1 - position) as u32,
+                column,
+                member,
+                span,
+            });
+        }
+        self.rules[id.index()].head_projections = projections;
+    }
+
+    /// The projections `id`'s head bounds write and the bound sweep has not read yet.
+    pub(crate) fn rule_head_projections(&self, id: RuleId) -> &[HeadProjection] {
+        &self.rules[id.index()].head_projections
+    }
+
+    /// The bound sweep has read `id`'s projections into its bounds.
+    pub(crate) fn clear_rule_head_projections(&mut self, id: RuleId) {
+        self.rules[id.index()].head_projections.clear();
     }
 
     /// Open both type and dictionary slots against the clause's own fresh frame.

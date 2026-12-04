@@ -4,7 +4,7 @@ Status: drawn 2026-12-03 (WI-20261127-V69PS, WI-20261127-DAPCN), against the cod
 the rows below measured there. Its three questions decided by the user the same day (below), and
 written into 060.1 §8.13, §8.24 and §8.25. S2's plan: `docs/design/077-s2-rule-members.md`.
 S3.1 built the same day: what landed, what it measured and where it left the plan are in
-"S3.1 — built", at the end.
+"S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it.
 
 ## What the stage owes
 
@@ -272,3 +272,159 @@ worktree: two-step 1 (atvc1); fresh-load 7 and node carrier 30, each atvc1 and f
 too. Fresh-load's 6: 2ksaa, 5cz9f ×4, 64272. Node carrier's 29: wi839 1, scpw9 15, zy2bq 13, all
 "the bracket of … in a fact binds a type a stored term cannot hold". scaland `testFull` green
 (871 tests, 2 skipped), its code unchanged.
+
+## S3.2 — built (2026-12-03)
+
+Rows: `wi_dapcn_s3_quantified_bounds_test`, unless named. Kernel-language text agreed with the
+user and written 2026-12-04 (§5.3, "A bound's variables are the rule's parameters too"; three
+sentences of §8.1).
+
+**Measured first.** Every variable of a head's bounds made rigid in the body, over the whole gate:
+27 rows moved, all in `wi_tests`. 17 were moved by a written `?t` and 10 by an unwritten slot.
+By file: yfd7f 11, 5g28a 6, wi743 2, 0rrqp 2, and one each in 7b15v, bhcvt, S2's rows, kpbvx,
+shed7 and wf14z. The standard library loaded unchanged, and no row of the examples, anthill-todo
+or the CLI moved.
+
+**What landed.**
+
+1. **A bound's variables are quantified** (`typing::quantified_bound_vars`,
+   `settle_head_bounds`). A variable a head's bound leaves to its citations is rigid in the
+   body and fixed at each citation, as an operation's type parameter is. That is a written `?t`,
+   a slot the bound leaves unwritten, a `?` written at a sort's parameter, and an alias's open
+   `?`. A body that fixes one is refused at load, naming it: `rule pinL(?x: List) :- ?x <=> [1]`,
+   "type mismatch in pinL.x.T (rule-type-parameter): expected x.T, got Int64". Before, it loaded
+   and answered `[1]`.
+2. **How a slot is named.** A written variable as written: `?t`. A top-level unwritten slot is
+   the projection off its column: `?x: List` is `List[T = x.T]`, in both spellings of the
+   column (`w: List` is `w.T`). A nested slot is named by the way to it through sorts'
+   parameters: `?x: List[T = List]` is `List[T = List[T = x.T.T]]`. A head cannot write that
+   name. It tells two nested slots apart: `expected y.T.T, got x.T.T`. Past a tuple's component
+   the way is lost, and the slot is `?T`. An alias's `?` that occurs once is the slot it stands
+   at (`sort Same = List[T = ?a]`, `?p: Same` is `p.T`). One that occurs twice is a tie, and
+   stays the variable the alias names (`sort Two = Pair[A = ?a, B = ?a]`, `?a`). The loader
+   mints the slot's variable in the bound sweep (`load::expand_unwritten_type_params_named`,
+   `SlotNaming`; `MintedParam::RuleSlot`, `RuleOpen`), and the clause's typing names the rigid
+   by its spelling (`MintedParam::RuleSpelled`).
+3. **A projection off another column.** `x.T` may be written in another column's bound
+   (`Loader::rule_head_projection`). `x` is a column: a variable of the head, or a name the
+   head's own arguments are written under — the left side's, in a connective's head
+   (`parse_head_column_names`). The bound sweep reads it as what `x`'s bound, expanded, writes at
+   its sort's declared parameter `T` (`load::read_head_projections`), a chain in any order. It
+   ties two columns as a written `?t` does: `rule same(?x: List, ?y: List[T = x.T]) :- ?x <=>
+   ?y` loads, and `same([1, 2], ?y)` answers `[1, 2]`. Untied, `same(?x: List, ?y: List)` is
+   refused: "expected y.T, got x.T". A projection that reads no type is refused where it is
+   written: a column with no bound, a type with no such parameter — what a tuple or an arrow is
+   built of is none (`x.fields`) —, a cycle (each projection of it).
+4. **Left as they were.** A head column. A declared parameter: S2's, spelled as declared. A
+   provider requirement's variables, its carrier and every variable of its instance, which its
+   routing fixes (`Tagger[C = A, Out = ?e]`'s `?e`). An enclosing sort's parameter, rigid
+   already. An equation's and a `===` law's head, which is no relation. A constraint's goals
+   clause, which nothing cites: its variables' written types check what its goals find. A
+   refused annotation's stand-in (`MintedParam::Refused`), so its refusal is the one report. A
+   `?` at no sort's parameter — the column's whole type, a tuple's component — which writes no
+   type, as an operation's `x: ?` writes none.
+5. **S2's messages keep their spelling.** Only the body's rigids carry the spelled names. The
+   clause's frame keeps the stored names, so the types a citation is handed read as before:
+   "it is `List[T = ?T]`, and nothing fixes its `T`".
+
+**The 27 moved rows, rewritten.** Each fixture whose body fixed a bound's variable now writes
+the type, or lets the citation fix it:
+
+- yfd7f (11, one fixture): `strs` declares its element and guards it, `rule strs[E](?l: List[T =
+  E]) :- PartialEq[T = E], ints(?l)`; a guarded parameter is its requirement's, as before. [S]
+  re-run on this spelling: the row fails as before.
+- 5g28a (6): the nested row's value reaches `nest` through its citation (`nested_row(?r) :- ?r
+  <=> [[a()]], nest(?r)`); axis B reddens this shape too (re-measured). The tie control `g(?a:
+  List[T = ?A], ?b) :- one(?a, ?b)` is refused now, "expected ?A, got Int64": §9's S3 quantifies
+  it as S2 did the introducer.
+- wi743 (2): the bodies bind `[]` and `[[]]`, which fix no element; the queries type their
+  variable, as a written query must (§8.15).
+- 0rrqp (2): the bare `Box3` repair is refused now ("pr.x.T"), and the repair writes
+  `Box3[T = Int64]`; `tag(?x: Wrap)` over a `Colour` body is refused ("tag.x.T").
+- 7b15v (1): `IP[L = Bool, R = String]` writes the `R` its body fixes.
+- kpbvx (1): `G` (`E = ?`) is refused, naming `p.E`; `H` takes the function.
+- shed7 (1): `tie` and `tieU` have the body `true`; the citation `tie([1], [2])` fixes the tie.
+- wf14z (1): `w1` and `w2` write `Result[T = Int64, E = Int64]`.
+- bhcvt (1) and S2's (1): no rewrite. `a_value_is_no_type`'s refused annotation was reported a
+  second time as a rigid; `a_laws_introducer_keeps_wi582s_refusal`'s law, whose introducer
+  WI-582 refuses, likewise. The stand-in's and the law's exemptions (item 4) keep each to one
+  report.
+
+**Found by hand, fixed before the gate.** A whole-column `?` (`rule r(?x: ?) :- ?x <=> 1`) was
+refused as "r.?" — an operation's `x: ?` loads, so it writes no type now. A tuple's component
+`?` was read as a slot of the record's `type` field ("t1.?type"): a `?` is a slot at a sort's
+declared type parameter alone (`type_param_syms_of`, not `domain_params_of`, which leaves
+`Function`'s `E` out). Two nested slots printed alike, "expected ?T, got ?T (these render alike
+… please report it)": the way names them. A projection written in a type the loader refuses and
+replaces (`List[T = x.T].N`) crashed the loader on a debug assertion: it occurs nowhere in the
+clause, and is dropped with the type, whose refusal is the one report. A projection read any
+argument of the column's type term: `?y: List[T = x.fields]` over a tuple `x` loaded clean, the
+tuple's field list read as a type; it reads a sort's declared parameter alone now. A field's
+label in the head (`wrap(v: ?x)`'s `v`) was taken for a column, so `v.T` was refused as a
+projection off a column with no type; it is an unresolved name now, as anywhere else.
+
+**Reviewed (/code-review high), two fixed.**
+
+- A constraint whose goals touch a typed variable's slot panicked the loader (`constraint c: no
+  ?x: pl(?x: List), q(?x) -: true`): its goals clause has bounds, was quantified, and has no rule
+  a message could name. Only a rule's clause is quantified now (`ClauseKind::Rule`). Row: the
+  constraint holds at `[7]` and is violated where `q` finds `[1]`.
+- In an equation's or a law's head, the parameter form's names were no columns: `rule eqP(x:
+  List, y: List[T = x.T]) <=> 3 @[simp]` was refused, "unresolved type name 'x.T'", where the
+  `?x` spelling loaded. The names are read off the connective's left side now. Row: both
+  spellings load. Such an equation does not fire at an operation's call when a column is typed,
+  even `?x: List[T = Int64]` written in full; S3.2 does not touch that, and the row measures the
+  load alone.
+
+**Rows.** A body that fixes a bound's variable is refused, one report each, in ten spellings: a
+written `?t`, a top-level slot in both spellings of the column (WI-743's `sig_bare` and
+`par_bare` with their old `[a()]` bodies), a nested slot, a slot past a tuple's component, an
+anonymous `?` at the top and nested, an alias's open `?`, an alias's tie. Its control: the same
+bodies under written types answer them, a whole-column `?` and a tuple component's `?` answer
+what the body gives them, and two citations at `Int64` and `String` in one clause answer.
+Untied columns are refused, at the top and nested ("expected y.T.T, got x.T.T", with no "render
+alike"). A tie by a variable or a projection loads and answers `[1, 2]`, in both spellings of
+the column; the tie holds at a query (`sameT([1], ["s"])` answers nothing, untied answers) and
+at a rule goal (refused). A projection reads its column's element (`elem([7], ?e)` answers
+`7`), a nested slot through it, and a chain in either order; a body that fixes the chain's end
+is refused naming `x.T`. The six projection refusals, each located at the projection (a tuple's
+`x.fields` among them), one in a refused type left to that type's report, and a field's label
+that is no column. A guard's `?e` answers; a declared parameter is S2's, guard or none; an
+equation and a law load, and an equation projects in both spellings; a constraint over a typed
+variable is decided. An alias's tie holds at a query. S2's message keeps `List[T = ?T]`.
+
+**Back-outs, measured at the rows** (2026-12-03; one build, a switch per mechanism, over the 22
+files the mechanisms reach, 630 rows; the four found after that build, two by hand and two by
+review, measured on the code before each fix). "The first three" are `a_body_that_fixes_…`,
+`a_projection_ties_…` and `a_projection_reads_…`.
+
+| Back-out | What fails |
+|---|---|
+| [R] the body's rigidity off: the variables flexible, as before S3.2 | The first three; 0rrqp's two rows, 5g28a's `an_unbounded_introducer_is_the_rules_type_parameter` and kpbvx's `a_rule_bound_typed_by_the_alias_is_the_pure_function`, whose refusals S3.2 moved there. |
+| [N] the rigid named as stored, not as spelled | [R]'s seven, and wf14z's `a_typed_head_admits_a_value_whose_part_its_bound_fixes` (`e`, not `?e`). |
+| [S] the bound sweep naming slots as before (`?T`) | The first three, 0rrqp's two (`?T`, not `x.T`; untied columns "render alike") and kpbvx's (`G`'s `?` takes no slot, and loads). |
+| [W] a nested slot named without its way | `a_body_that_fixes_…` (`nested.?T`) and `a_projection_ties_…` (`sameN`'s two slots "render alike"). |
+| [P] `x.T` not read as a projection | The three projection rows. |
+| [C] the cycle check off | `a_projection_that_names_no_type_is_refused` (`e4` loads clean). |
+| A projection read at any argument of the type term, not at a sort's declared parameter alone (found by hand) | The same row: `e7`, `x.fields` of a tuple, loads clean, the tuple's field list read as a type. |
+| Every name an argument is written under, at any depth, a column (found by hand) | The same row: `e8`'s `v.T` is refused as a projection off a column `v`, where `v` is a field's label. |
+| [D] a projection the frame does not hold asserted on | The loader panics on `e6`, as it did when found. |
+| [F] the clause's frame named by the spellings | `a_citations_message_keeps_its_spelling`. |
+| [O] a `?` in a head's bound minted as any variable | `a_body_that_fixes_…`'s control: `wholeQ` and `tupleQ` refused (`?_`). |
+| [Q] a `?` at no sort's parameter quantified | The same control (`?`). |
+| [K] every argument of a type term read as a sort's parameter | `a_body_that_fixes_…`: the slot past a tuple's component spelled `x.fields.head.type.T`. |
+| [M] a sort's parameters read off its domain (`domain_params_of`) | kpbvx's row: `Function`'s defaulted `E` is left out, and `G` loads. |
+| [A] an alias's `?` keeping the alias's name | `a_body_that_fixes_…` (`sm.?a`, not `sm.p.T`) and kpbvx's row (`E = ?_`). |
+| [1] an alias's variable named as a `?` however often it occurs | `an_aliass_tie_is_kept` (`tw` holds a pair of two types) and `a_body_that_fixes_…` (`twFix.p.A`). |
+| [G] a guard's variables quantified | `a_guard_…_left_as_they_were` (`outs.?e`). |
+| [E] an equation's and a law's bounds quantified | `a_guard_…_left_as_they_were` (`eqG`, `lawP`) and S2's `a_laws_introducer_keeps_wi582s_refusal`. |
+| [X] a refused annotation's stand-in quantified | bhcvt's `a_value_is_no_type` (a second report). |
+| A constraint's goals clause quantified (review) | The loader panics on `a_guard_…_left_as_they_were`'s constraints. |
+| A connective head's names read off the connective, not its left side (review) | The same row: `eqP` refused, "unresolved type name 'x.T'". |
+
+**Gate.** `scripts/test.sh`: 13 268 passed, 0 failed, 26 ignored — S3.1's 13 261 and this
+file's 7 rows. `scripts/families.sh` green, no verdict moved. Controls: two-step 0 failed;
+fresh-load 6 and node carrier 29, the rows S3.1 recorded on its tree, for the same reasons
+(fresh-load: 2ksaa, 5cz9f ×4, 64272; node carrier: wi839 1, scpw9 15, zy2bq 13, all "the bracket
+of … in a fact binds a type a stored term cannot hold"). scaland `testFull` green (871 tests, 2
+skipped), its code unchanged.

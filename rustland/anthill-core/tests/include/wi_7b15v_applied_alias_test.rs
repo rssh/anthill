@@ -241,7 +241,9 @@ fn binding_again_what_the_alias_fixes_is_one_report_wherever_it_is_written() {
         ("bound", "  operation go() -> Bool =\n    let t = IP[L = Bool]\n    t.first(true, \"s\")".to_owned()),
         ("value", "  operation go() -> Type = IP[L = Bool]".to_owned()),
         ("fact", "  fact held(t: IP[L = Bool])".to_owned()),
-        ("head", "  rule rr(?x: IP[L = Bool]) :- ?x <=> duo(l: true, r: \"s\")".to_owned()),
+        // `R` written: a slot the bound leaves open is quantified (060.1 §9 item 3), and a body
+        // that makes it `String` is a second refusal of its own.
+        ("head", "  rule rr(?x: IP[L = Bool, R = String]) :- ?x <=> duo(l: true, r: \"s\")".to_owned()),
         (
             "provides",
             format!(

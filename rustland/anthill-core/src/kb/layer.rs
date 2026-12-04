@@ -386,6 +386,12 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // …and the one name per spelling an unwritten slot's unknown is opened under, which
         // is such a symbol too.
         unwritten_slot_names: _,
+        // …and the one name per slot a rule head's unwritten slot is minted under, and per
+        // spelling a clause's typing names a rigid of its bounds by (060.1 §9 item 3), which
+        // are such symbols too.
+        rule_slot_names: _,
+        rule_spelled_names: _,
+        rule_open_name: _,
         // …and the name a type pattern's open slot is opened under, likewise.
         pattern_slot_name: _,
         // Proposal 074 stage 8 (H5) — the unwritten parameter's `TypeValue` impl: a symbol

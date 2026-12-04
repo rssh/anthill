@@ -85,8 +85,13 @@ fn a_return_typed_by_the_alias_is_the_pure_function() {
 }
 
 /// Row (4), a WRITTEN BOUND on a rule column: `?p: F` is pure, so a body binding it to a
-/// function that may raise is refused as under `?p: Function[A, B]`; `G` and `H` take it.
-/// ALIAS-FILL: the `F` clause loads.
+/// function that may raise is refused as under `?p: Function[A, B]`; `H` takes it. ALIAS-FILL:
+/// the `F` clause loads.
+///
+/// `G` writes `?` at `E`, which a rule head's bound quantifies since 060.1 §9 item 3: the clause
+/// holds at every row, so its body may not make it `{Error}`, and is refused naming the slot
+/// `p.E` (the alias's `?` is named as one written in the bound is). It took the function until
+/// then.
 #[test]
 fn a_rule_bound_typed_by_the_alias_is_the_pure_function() {
     for (bound, shown) in [
@@ -105,12 +110,11 @@ fn a_rule_bound_typed_by_the_alias_is_the_pure_function() {
             bound,
         );
     }
-    for bound in ["G", "H"] {
-        let errs = load_errors_of(&functions(&format!(
-            "  rule bs(?p: {bound}) :- ?p <=> mkE()\n"
-        )));
-        assert!(errs.is_empty(), "{bound}: {errs:#?}");
-    }
+    let errs = load_errors_of(&functions("  rule bs(?p: G) :- ?p <=> mkE()\n"));
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert_refused_naming(&errs, &["mkE.return", "E = p.E"], "G");
+    let errs = load_errors_of(&functions("  rule bs(?p: H) :- ?p <=> mkE()\n"));
+    assert!(errs.is_empty(), "H: {errs:#?}");
 }
 
 const BOXES: &str = "\

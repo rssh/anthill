@@ -1006,7 +1006,7 @@ pub(super) fn written_member_type(
     within: bool,
     site: (crate::span::SourceSpan, Option<Symbol>),
 ) -> Value {
-    match crate::kb::load::alias_read(kb, member, within, true, site.0, site.1) {
+    match crate::kb::load::alias_read(kb, member, within, true, site.0, site.1, None) {
         Some(child) => crate::kb::node_occurrence::type_child_as_value(&child),
         None => Value::term(kb.make_sort_ref(member)),
     }

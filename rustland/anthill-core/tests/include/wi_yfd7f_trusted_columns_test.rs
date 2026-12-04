@@ -45,7 +45,7 @@ use anthill_core::kb::KnowledgeBase;
 
 const PROGRAM: &str = r#"
 namespace yfd7ft
-  import anthill.prelude.{List, Int64, Bool, String, Float, Option}
+  import anthill.prelude.{List, Int64, Bool, String, Float, Option, PartialEq}
   import anthill.prelude.List.{cons, nil}
   import anthill.prelude.Numeric.{add}
 
@@ -54,7 +54,7 @@ namespace yfd7ft
   rule memU(?x, ?l) :- (?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail: ?t), memU(?x, ?t))
 
   rule ints(?m: List[T = Int64]) :- true
-  rule strs(?l: List[T = ?e]) :- ints(?l)
+  rule strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)
 
   rule pair(?m: List[T = Bool]) :- ?m <=> [?, ?]
   rule outerPair(?l: List[T = Bool]) :- pair(?l)
@@ -159,10 +159,15 @@ fn an_unchecked_list_column_is_linear() {
 }
 
 /// THE EVIDENCE IS THE CHECK'S TYPE, never the typer's stamp at the goal. `strs`'s column is
-/// `List[T = ?e]`, and its goal `ints(?l)` unifies `?e` with `Int64` in the clause's typing —
-/// the call's own column, not anything the check established: `strs`'s check admits
-/// `["a"]`, a `List[T = String]`. `ints` is handed a check, and refuses it. FAILS under [S]:
-/// `ints` trusted, `strs(["a"])` answers.
+/// `List[T = E]`, and its goal `ints(?l)` is typed at `ints`'s `List[T = Int64]` — the call's
+/// own column, not anything the check established: `strs`'s check admits `["a"]`, a `List[T =
+/// String]`. `ints` is handed a check, and refuses it. FAILS under [S]: `ints` trusted,
+/// `strs(["a"])` answers.
+///
+/// `E` is guarded (`PartialEq[T = E]`), which is what lets the goal narrow it: the fixture wrote
+/// `?l: List[T = ?e]` until 060.1 §9 item 3 quantified a bound's variable, and refused a body
+/// that fixes one ("expected ?e, got Int64"). [S] re-run on this spelling (2026-12-03, `of_arg`
+/// answering the argument occurrence's `inferred_type`): the row fails as before.
 #[test]
 fn the_type_the_check_established_is_the_evidence() {
     let mut kb = load_kb_with(PROGRAM);

@@ -20,7 +20,7 @@
 //!     `the_bound_variable_is_opened_per_firing` — eleven rows over the domain suites,
 //!     measured in SHED7's third review round.
 //!  C. `KnowledgeBase::assert_rule_debruijn_with_bound_vars` — drop the `bound_vars` loop.
-//!  D. `load::expand_unwritten_type_params`'s `Term::Ref` arm — return `t` unchanged.
+//!  D. `load::expand_unwritten_type_params_named`'s `Term::Ref` arm — return `t` unchanged.
 //!  E. (RETIRED by WI-20260925-SHED7) `resolve::domain_member_goal_is_undetermined`. With
 //!     the kernel `domain_member` retired no goal enumerates a free TYPE at all: a free
 //!     element type is a condition of `List`'s `fill`, read only by its `cons` case and
@@ -262,9 +262,9 @@ const NEST: &str = "namespace zz5g28an\n\
                     \x20   entity b\n\
                     \x20   entity c\n\
                     \x20 end\n\
-                    \x20 rule nest(?w: List[T = List]) :- ?w <=> [[a()]]\n\
+                    \x20 rule nest(?w: List[T = List]) :- true\n\
                     \x20 rule anylist(?w: List) :- true\n\
-                    \x20 rule nested_row([[a()]]) :- nest(?w), ?w <=> [[a()]]\n\
+                    \x20 rule nested_row(?r) :- ?r <=> [[a()]], nest(?r)\n\
                     end\n";
 
 /// The stored bound of `qn`'s single clause, rendered.
@@ -305,9 +305,12 @@ fn the_expansion_is_recursive_at_every_depth() {
 
 #[test]
 fn a_bound_body_decides_in_one_row() {
-    // AXES B+D together: `nest`'s body binds `?w` outright, so it has at most ONE answer.
-    // Axis B's three sites backed out redden it (measured); WI-743 recorded 20 rows for it
-    // with the determinacy gate lifted as well.
+    // AXES B+D together: `nested_row` binds `?r` outright and cites `nest` at it, so it has at
+    // most ONE answer. Axis B's three sites backed out redden it (measured); WI-743 recorded 20
+    // rows for it with the determinacy gate lifted as well. `nest`'s own body bound the value
+    // until 060.1 §9 item 3 quantified the slot its bound leaves open, which a body may not fix
+    // (`w.T.T`, made `Letter`); the value reaches the bound through the citation now, and
+    // axis B reddens this shape too (re-measured 2026-12-03).
     let mut kb = crate::common::load_kb_with(NEST);
     assert_eq!(
         crate::common::definite_unary(&mut kb, "zz5g28an.nested_row").len(),
@@ -396,16 +399,19 @@ fn an_unbounded_introducer_is_the_rules_type_parameter() {
         ),
         &["type mismatch in g.A (rule-type-parameter): expected A, got Int64"],
     );
-    // The tie spelling: `?A` is no introducer, read off the value as before §9's S3. PASSES EITHER
-    // WAY, BY DESIGN — a control that the change touches nothing but the introducer.
-    let mut kb = crate::common::load_kb_with(
-        "namespace zz5g28aj\n\
-         \x20 import anthill.prelude.{Int64, List}\n\
-         \x20 rule g(?a: List[T = ?A], ?b) :- one(?a, ?b)\n\
-         \x20 rule one([1], 2) :- true\n\
-         end\n",
+    // The tie spelling, `?A`, is no introducer: S2 left it alone, read off the value, and it
+    // passed either way BY DESIGN — a control that S2 touched nothing but the introducer. §9's
+    // S3 quantifies it too (item 3): its body may fix it no more than the introducer's.
+    crate::common::expect_load_errors(
+        crate::common::try_load_kb_with(
+            "namespace zz5g28aj\n\
+             \x20 import anthill.prelude.{Int64, List}\n\
+             \x20 rule g(?a: List[T = ?A], ?b) :- one(?a, ?b)\n\
+             \x20 rule one([1], 2) :- true\n\
+             end\n",
+        ),
+        &["type mismatch in g.?A (rule-type-parameter): expected ?A, got Int64"],
     );
-    assert_eq!(crate::common::pattern_last_ints(&mut kb, "zz5g28aj.g([1], ?b)"), [2]);
 }
 
 // ── F. THE CORPUS CENSUS, asserted rather than grepped ─────────────────────────

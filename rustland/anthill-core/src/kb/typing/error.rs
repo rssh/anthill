@@ -4078,7 +4078,14 @@ fn members_no_bracket_names(kb: &KnowledgeBase, op: Symbol, key: Option<Symbol>)
             let (spelling, member) = match kb.minted_param(*name)? {
                 MintedParam::Member { .. } => (member_param_spelling(kb, *name)?, true),
                 MintedParam::Inline => (type_param_display_name(kb, *name), false),
-                MintedParam::UnwrittenSlot { .. } | MintedParam::PatternSlot => return None,
+                // A rule's slot and spelling, and a refused annotation's stand-in, are no
+                // operation's parameter.
+                MintedParam::UnwrittenSlot { .. }
+                | MintedParam::PatternSlot
+                | MintedParam::RuleSlot { .. }
+                | MintedParam::RuleOpen
+                | MintedParam::RuleSpelled
+                | MintedParam::Refused => return None,
             };
             // A key reads as one by its own name (`[E = …]`, `[c = …]`) or by its whole
             // spelling (`[Tagger.E = …]`), which is what the signature says.
@@ -4159,8 +4166,17 @@ fn unconstrained_type_param_text(
              fixes it by neither. Where neither can, write the parameter in `{op_short}`'s own \
              bracket, which a call can bind"
         ),
-        // An unwritten slot's unknown is a body's, never a parameter on a record.
-        None | Some(MintedParam::UnwrittenSlot { .. } | MintedParam::PatternSlot) => {
+        // An unwritten slot's unknown is a body's, never a parameter on a record; a rule's slot
+        // and spelling, and a refused annotation's stand-in, are no operation's parameter.
+        None
+        | Some(
+            MintedParam::UnwrittenSlot { .. }
+            | MintedParam::PatternSlot
+            | MintedParam::RuleSlot { .. }
+            | MintedParam::RuleOpen
+            | MintedParam::RuleSpelled
+            | MintedParam::Refused,
+        ) => {
             format!("use `{op_short}[{param} = …](…)`")
         }
         Some(MintedParam::Member { head, .. }) => format!(

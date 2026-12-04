@@ -733,16 +733,23 @@ fn a_variable_the_citation_leaves_unfixed_is_refused() {
 
 /// A RULE GOAL'S COLUMN FIXES WHAT A CITATION WOULD LEAVE UNFIXED (068-implementation §6.2,
 /// decision 1). `gen`'s column is a `Colour`, so `tag`'s `?x <=> wrap(?y)` is a
-/// `Wrap[T = Colour]`, its bound's unwritten slot included: read back as one it loads and
-/// answers `wrap(v: red)`, and as a `Wrap[T = Int64]` it is refused. Read at no type, the
-/// element was an unknown both ways. FAILS with the rule goal read as no position
-/// (`LatePosition::RuleGoal`).
+/// `Wrap[T = Colour]`: read back as one it loads and answers `wrap(v: red)`, and as a
+/// `Wrap[T = Int64]` it is refused. Read at no type, the element was an unknown both ways.
+/// FAILS with the rule goal read as no position (`LatePosition::RuleGoal`).
+///
+/// A bound that leaves the slot unwritten, `?x: Wrap`, read the body's `Colour` there too, until
+/// 060.1 §9 item 3 quantified the slot: the body that fixes it is refused now, naming `x.T`.
 #[test]
 fn a_rule_goal_fixes_what_the_citation_leaves_unfixed() {
-    for (ns, rule) in [
-        ("wi0rrqp.g5", "rule tag(?x) :- gen(?y), ?x <=> wrap(?y)"),
-        ("wi0rrqp.g7", "rule tag(?x: Wrap) :- gen(?y), ?x <=> wrap(?y)"),
-    ] {
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program(
+            "wi0rrqp.g7",
+            &format!("{WRAP}  rule tag(?x: Wrap) :- gen(?y), ?x <=> wrap(?y)\n"),
+        )),
+        &["type mismatch in tag.x.T (rule-type-parameter): expected x.T, got Colour"],
+        "the bound's open slot",
+    );
+    for (ns, rule) in [("wi0rrqp.g5", "rule tag(?x) :- gen(?y), ?x <=> wrap(?y)")] {
         let read_back = |ns: &str, ret: &str| {
             program(
                 ns,
@@ -1063,8 +1070,11 @@ end
 /// the enclosing sort's parameter is rigid in a clause, as in an operation body. `Box3`'s
 /// `pr` says `?x` is a `b3(v: 5)` at every `T`, and `Outer.Inner`'s `r` a `wrap(1)` at every
 /// outer `T`. Read through the body, `T` was `Int64`, and each loaded and read both of
-/// `holder`'s solutions where a written bound's would read one. The repair, a bare `Box3` —
-/// an open slot (070) — loads, a relation of `Box3[T = Int64]` values.
+/// `holder`'s solutions where a written bound's would read one. The repair, the instance
+/// written — `Box3[T = Int64]` — loads, a relation of such values.
+///
+/// A bare `Box3` was the repair until 060.1 §9 item 3: the slot it leaves open (070) is
+/// quantified now, as the sort's parameter is, and the same body is refused naming it, `x.T`.
 #[test]
 fn a_body_that_fixes_a_sorts_parameter_is_refused() {
     let ns = "wi0rrqp.c9";
@@ -1083,14 +1093,22 @@ fn a_body_that_fixes_a_sorts_parameter_is_refused() {
             && errs[1].contains("type mismatch in Outer.T (sort-parameter): expected T, got Int64"),
         "{errs:#?}"
     );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program(
+            ns,
+            "  sort Box3[T]\n    entity b3(v: T)\n    rule pr(?x: Box3) :- ?x <=> b3(v: 5)\n  end\n",
+        )),
+        &["type mismatch in pr.x.T (rule-type-parameter): expected x.T, got Int64"],
+        "the bare sort's open slot",
+    );
     let mut kb = crate::common::load_kb_with(&program(
         ns,
-        "  sort Box3[T]\n    entity b3(v: T)\n    rule pr(?x: Box3) :- ?x <=> b3(v: 5)\n  end\n",
+        "  sort Box3[T]\n    entity b3(v: T)\n    rule pr(?x: Box3[T = Int64]) :- ?x <=> b3(v: 5)\n  end\n",
     ));
     let rows = crate::common::query_unary(&mut kb, &format!("{ns}.Box3.pr"));
     assert!(
         rows.len() == 1 && rows[0].1,
-        "the bare sort's clause answers its `b3(v: 5)`: {rows:?}"
+        "the written instance's clause answers its `b3(v: 5)`: {rows:?}"
     );
 }
 

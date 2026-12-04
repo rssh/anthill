@@ -400,10 +400,13 @@ fn rule_parameters_named(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)], ty: 
             Value::Var(Var::Global(g)) => *g,
             _ => return None,
         };
-        if kb.is_canonical_type_param_var(var) || !rigids.iter().any(|(_, param)| param.raw() == var.raw()) {
+        if kb.is_canonical_type_param_var(var) {
             return None;
         }
-        Some(Value::term(kb.make_name_term_from_sym(var.name())))
+        // By its rigid's name: a declared parameter's own, a quantified variable's spelling
+        // (060.1 §9 item 3).
+        let (rigid, _) = rigids.iter().find(|(_, param)| param.raw() == var.raw())?;
+        Some(Value::term(kb.make_name_term_from_sym(rigid.name())))
     };
     rewrite_type_leaves(kb, ty, &leaf).unwrap_or_else(|| ty.clone())
 }
@@ -2618,6 +2621,101 @@ fn clause_type_frame(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> Vec<VarId>
     frame
 }
 
+/// 060.1 §9 item 3 — THE VARIABLES OF A RULE HEAD'S BOUNDS ARE QUANTIFIED: the clause holds at
+/// every type they stand for, so its body may not fix one, as it may not fix a type parameter
+/// the clause declares (item 2). Each by its De Bruijn slot, with the spelling a message names
+/// it by: a written `?t` as written; a slot left unwritten, or written `?` at a sort's
+/// parameter, by the way to it from its column through sorts' parameters — `x.T` at the top
+/// level of column `x`'s type, `x.T.T` below that — and `?T` where the way passes anything else
+/// ([`MintedParam::RuleSlot`]).
+///
+/// Not a `?` written anywhere else — the column's whole type, a tuple's component —, which
+/// writes no type, as an operation's `x: ?` writes none ([`MintedParam::RuleOpen`]). Not a head
+/// column's variable, which is a value; not one a guard names — its carrier, or a
+/// type its spec's members are at (`Tagger[C = A, Out = ?e]`'s `?e`) — which is its
+/// requirement's (§8.4), as a declared parameter at such a place is ([`type_param_is_guarded`]);
+/// not an enclosing sort's parameter or a type parameter the clause declares, rigid already; not
+/// a refused annotation's stand-in ([`MintedParam::Refused`]). None of an equation's or a `===`
+/// law's: such a clause is a rewrite, matched at a redex that fixes what its bounds name, not
+/// cited at a bracket (§9 holds a citation to its relation's). None of a constraint's goals
+/// clause, which nothing cites: its variables' written types check what its goals find.
+fn quantified_bound_vars(kb: &mut KnowledgeBase, rid: RuleId) -> HashMap<u32, String> {
+    let mut out = HashMap::new();
+    // A rule's clause alone: a constraint's goals clause has bounds too (its variables' written
+    // types, `pl(?x: List)`), and nothing cites it.
+    if kb.rule_clause_kind(rid) != crate::kb::ClauseKind::Rule
+        || is_equation(kb, rid)
+        || kb
+            .rule_head_value(rid)
+            .head(kb)
+            .functor_sym()
+            .is_some_and(|f| kb.is_equality_family_connective(f))
+    {
+        return out;
+    }
+    let bounds = kb.rule_type_bounds(rid).to_vec();
+    if bounds.is_empty() {
+        return out;
+    }
+    let mut in_bounds: Vec<u32> = Vec::new();
+    for (_, bound) in &bounds {
+        let t = crate::kb::node_occurrence::value_to_term(kb, bound)
+            .expect("a rule head's bound is a type, which has a term");
+        debruijn_indices(kb, t, &mut in_bounds);
+    }
+    let mut columns: Vec<u32> = Vec::new();
+    let head = kb.rule_head_value(rid).clone();
+    let head = crate::kb::node_occurrence::value_to_term(kb, &head).expect("a bounded rule's head has a term");
+    debruijn_indices(kb, head, &mut columns);
+    let declared: Vec<u32> = kb.rule_type_params(rid).iter().map(|&(_, d)| d).collect();
+    let mut guarded: Vec<u32> = Vec::new();
+    for r in kb.rule_provider_requirements(rid) {
+        guarded.push(r.carrier);
+        debruijn_indices(kb, r.instance, &mut guarded);
+    }
+    let globals = kb.rule_globals(rid);
+    for d in in_bounds {
+        let Some(v) = globals.len().checked_sub(1 + d as usize).map(|p| globals[p]) else {
+            continue;
+        };
+        if columns.contains(&d) || declared.contains(&d) || guarded.contains(&d) || kb.is_canonical_type_param_var(v) {
+            continue;
+        }
+        let short = |slot: Symbol| short_name_of(kb.local_name_of(slot)).to_owned();
+        let spelling = match kb.minted_param(v.name()) {
+            None => format!("?{}", kb.local_name_of(v.name())),
+            Some(MintedParam::RuleSlot { path: Some(path), slot }) => {
+                format!("{}.{}", kb.local_name_of(path), short(slot))
+            }
+            Some(MintedParam::RuleSlot { path: None, slot }) => format!("?{}", short(slot)),
+            // A `?` at no sort's parameter, a refused annotation's stand-in, and a name minted
+            // for another reading.
+            Some(_) => continue,
+        };
+        out.insert(d, spelling);
+    }
+    out
+}
+
+/// The De Bruijn indices `t` holds, each once, added to `out`.
+fn debruijn_indices(kb: &KnowledgeBase, t: TermId, out: &mut Vec<u32>) {
+    match kb.get_term(t) {
+        Term::Var(Var::DeBruijn(d)) => {
+            if !out.contains(d) {
+                out.push(*d);
+            }
+        }
+        Term::Fn {
+            pos_args, named_args, ..
+        } => {
+            for &c in pos_args.iter().chain(named_args.iter().map(|(_, c)| c)) {
+                debruijn_indices(kb, c, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// `columns`, a goal's, as the clause holds what a receiver bracket wrote there in its own terms
 /// (`Box[T = T].held(?b)`): a variable of the clause the bracket names is read through its
 /// `frame` — the enclosing sort's parameter, which the body stores as the clause's variable, is
@@ -3257,6 +3355,9 @@ fn fits_once_parameters_vary(
 /// ([`fits_once_parameters_vary`]).
 struct FixedParameter {
     param: VarId,
+    /// What the clause's messages call it: its rigid's name, the spelling of a variable its
+    /// bounds quantify (060.1 §9 item 3).
+    name: Symbol,
     to: Value,
 }
 
@@ -3275,8 +3376,11 @@ impl FixedParameter {
                 (TypeErrorContext::SortParameter { sort, param: param_sym }, param_sym)
             }
             None => {
-                let param_sym = self.param.name();
-                let rule = own.expect("a rigid that is no sort's parameter is a type parameter its rule declares");
+                let param_sym = self.name;
+                let rule = own.expect(
+                    "a rigid that is no sort's parameter is a type parameter its rule declares, or a \
+                     variable its head's bounds quantify",
+                );
                 (TypeErrorContext::RuleTypeParameter { rule, param: param_sym }, param_sym)
             }
         };
@@ -3302,13 +3406,18 @@ fn parameter_fixed(
     subst: &Substitution,
     rigids: &[(VarId, VarId)],
 ) -> Option<FixedParameter> {
-    for &(_, param) in rigids {
+    for &(rigid, param) in rigids {
         let id = kb.alloc(Term::Var(Var::Global(param)));
         let to = walk_type_deep_value(kb, subst, &Value::term(id));
         if !matches!(&to, Value::Term { id: t, .. } if *t == id) {
-            // What the clause's other positions hold rigid is that parameter too.
+            // What the clause's other positions hold rigid is that parameter too, named so.
             let to = unrigidify_clause_types(kb, rigids, &to);
-            return Some(FixedParameter { param, to });
+            let to = rule_parameters_named(kb, rigids, &to);
+            return Some(FixedParameter {
+                param,
+                name: rigid.name(),
+                to,
+            });
         }
     }
     None
@@ -3679,6 +3788,17 @@ fn settle_head_bounds(
         .filter(|&(_, d)| !type_param_is_guarded(kb, rid, d))
         .filter_map(|(_, d)| frame.get(d as usize).copied())
         .collect();
+    // 060.1 §9 item 3 — and so is a variable of the bounds the clause quantifies
+    // ([`quantified_bound_vars`]), its rigid named as its slot is spelled, which is how the
+    // clause's own refusals name it (`x.T`, `?t`). The frame keeps the stored names, so the
+    // types the typing hands a citation read as before.
+    let mut quantified: Vec<(VarId, Symbol)> = Vec::new();
+    for (d, spelling) in quantified_bound_vars(kb, rid) {
+        if let Some(&v) = frame.get(d as usize) {
+            let name = kb.rule_spelled_name(&spelling);
+            quantified.push((v, name));
+        }
+    }
     let mut rigidify = Substitution::new();
     let mut rigids: Vec<(VarId, VarId)> = Vec::new();
     for (d, bound) in stored {
@@ -3697,9 +3817,12 @@ fn settle_head_bounds(
         let mut seen = HashSet::new();
         crate::kb::node_occurrence::collect_value_type(kb, &opened, &mut vars, &mut seen);
         for v in vars {
-            let parameter = kb.is_canonical_type_param_var(v) || declared.iter().any(|d| d.raw() == v.raw());
+            let spelled = quantified.iter().find(|(q, _)| q.raw() == v.raw()).map(|&(_, name)| name);
+            let parameter = kb.is_canonical_type_param_var(v)
+                || declared.iter().any(|d| d.raw() == v.raw())
+                || spelled.is_some();
             if parameter && !rigids.iter().any(|(_, p)| *p == v) {
-                let r = kb.fresh_var(v.name());
+                let r = kb.fresh_var(spelled.unwrap_or(v.name()));
                 let rigid = kb.alloc(Term::Var(Var::Rigid(r)));
                 rigidify.bind_term(kb, v, rigid);
                 rigids.push((r, v));
