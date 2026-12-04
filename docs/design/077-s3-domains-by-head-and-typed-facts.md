@@ -5,8 +5,8 @@ the rows below measured there. Its three questions decided by the user the same 
 written into 060.1 §8.13, §8.24 and §8.25. S2's plan: `docs/design/077-s2-rule-members.md`.
 S3.1 built the same day: what landed, what it measured and where it left the plan are in
 "S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it. S3.3 built
-2026-12-04: "S3.3 — built", last; its kernel-language text is proposed there, not written. Next:
-S3.4.
+2026-12-04: "S3.3 — built", last; its kernel-language text agreed with the user and written the
+same day (§5.3). Next: S3.4.
 
 ## What the stage owes
 
@@ -672,10 +672,14 @@ fresh-load 6 and node carrier 29, the rows S3.1 recorded, for the same reasons (
 5cz9f ×4, 64272; node carrier: wi839 1, scpw9 15, zy2bq 13). scaland `testFull` green (871 tests,
 2 skipped), its code unchanged.
 
-**Proposed kernel-language text — NOT WRITTEN, for the user's agreement.** §5.3's paragraph "A
-bound that is a TYPE VARIABLE …" speaks of a bare `T` bound, and reads the domain off the value
-where the citation passes none. After S3.3 every variable of a typed column's bound has a
-domain parameter, and every citation passes it. Proposed, after that paragraph:
+**Kernel-language text — agreed with the user and written 2026-12-04** (§5.3, after "A bound
+that is a TYPE VARIABLE …"), as proposed below, with two sentences added, agreed with the user
+too: at a concrete type with no domain the citation passes the type itself, and the fill only
+checks that a value conforms; a construction fixes the variables its fields write. As
+proposed: §5.3's paragraph "A bound that is a TYPE VARIABLE …" speaks of a bare `T` bound, and
+reads the domain off the value where the citation passes none. After S3.3 every variable of a
+typed column's bound has a domain parameter, and every citation passes it. Proposed, after
+that paragraph:
 
 > **Each variable of a typed column's bound is a domain parameter** (proposal 060.1 §9 items 4
 > and 6). A typed column fills through the `SortDomain` of each type variable its bound names.

@@ -3286,6 +3286,31 @@ parameter. So `countAt[X = Wrap[T = Colour]]()` counts three, `wrap(red)`,
 through `Colour`'s dictionary, `Wrap`'s condition (proposal 060 §2.3, "How `fill`
 is threaded").
 
+**Each variable of a typed column's bound is a domain parameter** (proposal 060.1 §9
+items 4 and 6). A typed column fills through the `SortDomain` of each type variable
+its bound names. That is a declared parameter, a slot the bound leaves to its
+citations, or the sort's own parameter. The clause takes one `SortDomain` dictionary
+per variable. It builds the column's dictionary from them at load, through the
+carrier's provision: `?x: List[T = x.T]` fills through `List`'s domain over `x.T`'s.
+
+Each citation passes the dictionary. If it fixes the variable at a concrete type, it
+passes that type's domain: `rule viaColour(?x: List[T = Colour]) :- pick(?x)` passes
+`Colour`'s, and `pick(?x: List) :- ?x <=> [?]` answers the three one-colour lists.
+If that type has no domain — a function type, a sort whose domain is declined — the
+citation passes the type itself, and the fill only checks that a value conforms. If
+the citation fixes the variable at a type variable of the caller, it passes the
+caller's own. An operation passes what its `requires SortDomain[T = X]` holds.
+
+A construction fixes the variables its fields write, even where it leaves another
+open: `ok(value: 5)` puts `Result`'s `T` at `Int64`. If the argument is at every
+instance of the variable, the citation passes an absence: `ok(value: "s")` is a
+`Result` of every `E`, and holds no value of `E`. A fill that reads an absence is
+refused, naming why.
+
+A `SortDomain[T = A]` guard is the domain the column fills through. So
+`rule declaredSD[A](?w: List[T = A]) :- SortDomain[T = A], ?w <=> [?]`, cited at
+`[A = Colour]`, answers the three one-colour lists.
+
 **The parameter form (proposal 060 §2.1).** In the head of the predicate a rule
 DEFINES, `name: Type` introduces a typed clause variable with no `?` sigil:
 
