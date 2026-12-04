@@ -213,6 +213,19 @@ fn goal_pin(goal: &Value, f: Symbol) -> Option<Symbol> {
     }
 }
 
+/// The member a goal `goal`, spelled with `f`, enters through the dictionary the typer built
+/// for it (`CallClass::ConcreteApplyWithin`): another operation than `f`. The Bool view reads
+/// it beside the spelled operation ([`KnowledgeBase::dispatched_bool_relation`]).
+fn goal_dict_target(goal: &Value, f: Symbol) -> Option<Symbol> {
+    match goal {
+        Value::Node(o) => match o.apply_dispatch() {
+            node_occurrence::ApplyDispatch::NeedsDict(t) if t != f => Some(t),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// WI-500: how a constructor's POSITIONAL args map onto its declared field
 /// NAMES — the loader's "rank-among-not-named" rule, factored out so the runtime
 /// value→term lowering (`alloc_from_value`, `value_to_term`) canonicalizes to the
@@ -16830,11 +16843,22 @@ impl KnowledgeBase {
     ///
     /// The body-less leg is asked last: its dispatch lookup is the expensive read, and a
     /// pinned goal is answered before it.
+    ///
+    /// WI-20261203-Y8V9P — A GOAL THE TYPER SENT THROUGH A DICTIONARY (`ConcreteApplyWithin`,
+    /// [`goal_dict_target`]) asks its target as a pinned one does. The body-less leg leaves out
+    /// the `eq` a carrier's equality dispatches to, for the reason its doc gives, and `Set`'s
+    /// equality binds `sameElements` — so `Set.sameElements({1, 2}, {2, 1})`, classified to
+    /// `HashSet.sameElements`, answered nothing as a goal and `not(…)` over it held, at a
+    /// `HashSet` and at a `SortedSet`, where `?x <=> Set.sameElements(…)` answered `true`
+    /// (MEASURED). The target is a member with a body or a host function, run as a call, not
+    /// the goal the equality's proof re-enters; its view reads its own row, as the pinned
+    /// leg's does. Not in the arity+1 sibling: its body-less leg leaves no `eq` out, and no
+    /// goal was found there that the target would answer and the spelled op would not.
     fn dispatched_bool_relation(&self, goal: &Value, f: Symbol) -> bool {
         if self.bare_bodied_bool_relation(f) {
             return true;
         }
-        goal_pin(goal, f).is_some_and(|target| {
+        goal_pin(goal, f).or_else(|| goal_dict_target(goal, f)).is_some_and(|target| {
             self.rules_by_functor_iter(f).next().is_none() && self.bare_bodied_bool_relation(target)
         }) || self.body_less_bool_relation(f)
     }
@@ -17067,7 +17091,9 @@ impl KnowledgeBase {
     /// - **not a builtin** — `eq` and friends are body-less spec ops WITH builtin
     ///   goal semantics; they are not this.
     /// - **effect-free** — an effectful op is not a logical relation, and the eval
-    ///   bridge's empty effect registry would suspend on one anyway.
+    ///   bridge's empty effect registry would suspend on one anyway. A row of the spec's own
+    ///   effect PARAMETERS is not an effect: its carrier binds it (WI-20261015-H6323; the
+    ///   note at the clause).
     /// - **rule-LESS on the spelled functor** — precedence (design §3.3), carried by
     ///   [`Self::body_less_dispatchable`] so the reduction obeys it too.
     ///
@@ -17111,13 +17137,55 @@ impl KnowledgeBase {
         // [`Self::bridge_runs_anthill_code`]: a body, which no op reaching here has, or
         // `Error.reify`, the one body-less op it admits, whose thunk is what the bridge
         // runs. `Error.reify`'s arity+1 view is [`Self::functional_relation_arity`]'s,
-        // which the goal shape asks first; here its row `{Rho}` keeps it out. The strict
-        // spelling is the safe one; keep it, and re-derive this paragraph rather than the
-        // call if another body-less parametric row earns an admission of its own.
-        if !sig.effects.is_empty() {
+        // which the goal shape asks first; here it is kept out by name.
+        //
+        // WI-20261015-H6323 — A ROW OF THE SPEC'S OWN EFFECT PARAMETERS IS ADMITTED, re-derived
+        // here as the paragraph above asked. `MapReadable`'s reads are body-less spec ops
+        // declared `effects E` (`get(m: M, key: K) -> Option[T = V] effects E`), a map's own
+        // access effect its carrier binds — `Map` at `{}`. Refused here, a goal on one had no
+        // reading, so it found no clause and FAILED: a reader written against the interface in
+        // a generic rule body, `rule genHas[M](?x: M) :- MapReadable[M = M, K = String, V =
+        // Int64, E = {}], MapReadable.contains(?x, "a")`, answered nothing over a `Map` holding
+        // `"a"`, and `not(genHas(m()))` held (MEASURED). The weave keeps the strict reading
+        // ([`Self::body_less_weavable_arity`], which says why).
+        //
+        // What the admission lets run is what the same call already runs in a VALUE slot, and
+        // through the same reduction: the goal is read as `eq(f(args), true)` or `unify(?r,
+        // f(args))`, and `?b <=> MapReadable.contains(?x, "a")` and `MapReadable.contains(?x,
+        // "a") = true` answered `true` in that rule before this (MEASURED, with the condition's
+        // `E` written and left open). The host-function concern above is the reduction's:
+        // a call the typer resolved, or a woven one its dictionary resolves, is run as its
+        // implementation, whose own row a host function is held to
+        // ([`Self::host_op_reducible_at_a_value`], the `needs_dict` arm); and a rule-body call
+        // whose carrier binds the row to an effect a rule body does not perform is refused at
+        // load. A CONCRETE member — `Error`, `Modify[c]`, `Clock` — is still refused here,
+        // and so is a row that mixes one in.
+        if self.is_reify_operation(f)
+            || !sig.effects.iter().all(|e| self.effect_member_is_parametric(e))
+        {
             return None;
         }
         self.body_less_dispatchable(f).then_some(sig.params.len())
+    }
+
+    /// [`Self::body_less_relation_arity`] at an EMPTY declared row only: what the typer WEAVES
+    /// onto a clause's dictionary (`inferred_demand`, `collect_covered_calls`).
+    ///
+    /// WI-20261015-H6323 widened the goal views to a row of the spec's own effect parameters and
+    /// left the weave where it was. Read widened, the weave took VALUE-slot calls too, and moved
+    /// the dispatch of `Stream.splitFirst(?s)` — `effects s.E` — at a receiver typed at `Stream`
+    /// itself off the instance the citation made onto the clause's dictionary:
+    /// `secondAny([1, 2, 3], ?x)` answered nothing where it answers `2`
+    /// (`wi_cbrd2_stream_pairing_test::a_receiver_at_the_abstract_sort_keeps_its_instance`,
+    /// MEASURED in the gate). As `collect_covered_calls` says of the host-mapped widening: the
+    /// goal-position view widened; the weaving population did not. A goal the view admits and
+    /// the weave leaves reduces as the same call in a value slot does.
+    pub(crate) fn body_less_weavable_arity(&self, f: Symbol) -> Option<usize> {
+        let sig = self.op_record(f).and_then(|r| r.signature.as_ref())?;
+        if !sig.effects.is_empty() {
+            return None;
+        }
+        self.body_less_relation_arity(f)
     }
 
     /// The Bool view of a BODY-LESS SPEC OP at its declared arity (kernel-language §5.2, a

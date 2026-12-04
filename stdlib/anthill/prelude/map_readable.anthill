@@ -1,0 +1,51 @@
+-- MapReadable: the read-only map interface (library proposal 001-map, phases 1–2,
+-- WI-20261015-H6323). The read half of the split of `Map` into `MapReadable`,
+-- `PersistentMap` and `MutableMap` (docs/proposals/library/001-map.md): the reads are the
+-- same for a persistent and a mutable map, so a reader written against this interface takes
+-- either.
+--
+-- A CARRIER PARAMETER, not a self-representing spec: a map sort PROVIDES it, binding `M` to
+-- itself (`Map` does, below in map.anthill), as `Iterable` is provided with its `C`. `requires`
+-- is kept for what a reader genuinely needs, `Eq[K]` to compare keys (001 Open Q 2).
+--
+-- THE MAP'S OWN ACCESS EFFECT, `E` (001 §Why MapReadable has its own effect): `{}` for an
+-- in-memory map, a row such as `{ Error, -Branch }` for one backed by a store, whose read can
+-- fail and must not run inside a nondeterministic search. The reads are declared `effects E`;
+-- the walks return a `Stream` whose effect is `E`, paid where it is consumed — as `Iterable`'s
+-- `iterator` does.
+--
+-- `getMany` has a body over `get` that answers the found keys in the order asked, an absent key
+-- dropped (001 §Batched access, Open Q 7); a carrier whose access is costly per call — a store —
+-- supplies its own, one query for the batch.
+sort anthill.prelude.MapReadable
+  import anthill.prelude.{Option, Stream, Pair, List, Bool, Int64, Eq}
+  import anthill.prelude.Option.{some, none}
+  import anthill.prelude.List.{nil, cons}
+  import anthill.prelude.Pair.{pair}
+
+  sort M = ?                          -- carrier: the map sort that provides this interface
+  sort K = ?
+  sort V = ?
+  effects E = ?                       -- the map's own access effect ({} in memory)
+  requires Eq[T = K]
+
+  operation get(m: M, key: K) -> Option[T = V] effects E
+  operation contains(m: M, key: K) -> Bool effects E
+  operation size(m: M) -> Int64 effects E
+  operation keys(m: M) -> Stream[T = K, E = E]
+  operation values(m: M) -> Stream[T = V, E = E]
+  operation entries(m: M) -> Stream[T = Pair[A = K, B = V], E = E]
+
+  -- The found entries of `ks`, in `ks`'s order, an absent key dropped.
+  operation getMany(m: M, ks: List[T = K]) -> List[T = Pair[A = K, B = V]] effects E =
+    match ks
+      case nil() -> nil()
+      case cons(k, rest) ->
+        match get(m, k)
+          case some(v) -> cons(head: pair(fst: k, snd: v), tail: getMany(m, rest))
+          case none() -> getMany(m, rest)
+
+  -- A key is contained exactly where `get` finds it. A law, not a body: a map answers
+  -- `contains` its own way (a hash lookup, a store's existence query).
+  rule contains_is_get: contains(?m, ?k) <=> Option.nonEmpty(get(?m, ?k))
+end

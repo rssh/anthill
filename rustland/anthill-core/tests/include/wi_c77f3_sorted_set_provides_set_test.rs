@@ -378,9 +378,8 @@ fn set_operations_answer_on_a_sorted_set_in_a_rule_body() {
     ] {
         assert_eq!(pattern_answer_counts(&mut kb, &format!("test.c77f3.s.{rule}(?r)")), want, "{rule}");
     }
-    // `sameElements` read as a value. As a GOAL, `Set.sameElements({1, 2}, {2, 1})` answers no
-    // solutions at a `HashSet` too — measured on a7e1f91ee, before this change; reported, not
-    // changed here.
+    // `sameElements` read as a value. As a GOAL it decides since WI-20261203-Y8V9P
+    // (`wi_h6323_map_readable_test::set_same_elements_as_a_goal_decides`, these sets among its rows).
     assert_eq!(pattern_answer_counts(&mut kb, "test.c77f3.s.rSame(true)"), HOLDS, "rSame(true)");
     assert_eq!(pattern_answer_counts(&mut kb, "test.c77f3.s.rApart(false)"), HOLDS, "rApart(false)");
     // WI-20261130-VB19N's shape, as QCJ0B pins it at `HashSet`: a call's result used at `Set`
