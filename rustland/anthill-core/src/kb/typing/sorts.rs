@@ -1405,10 +1405,11 @@ fn check_simp_effectful_ops(kb: &mut KnowledgeBase) -> Vec<TypeError> {
         // built (`simp_rewrite::instantiate_rhs`, `RewriteCall::MacroBuilt`).
         //
         // `macro_expanded_rhs_head` — NOT a local `is_macro` test — is what keeps the
-        // exemption tied to the expansion that justifies it: it re-applies `try_fire`'s
-        // own conditions (@[simp], no typed bounds, positional RHS), so a rule the
-        // typer does NOT expand keeps the gate. MEASURED while the resolver-only tag
-        // `@[unfold]` existed (WI-906 removed it): keyed on `is_macro` alone, an
+        // exemption tied to the expansion that justifies it: it asks for @[simp], no
+        // typed bounds and a positional RHS, so a rule whose macro call can survive
+        // into the program keeps the gate (a typed rule the typer declines may be fired
+        // later by the resolver, which does not expand macros). MEASURED while the
+        // resolver-only tag `@[unfold]` existed (WI-906 removed it): keyed on `is_macro` alone, an
         // effectful macro under it — fired by the RESOLVER, which never macro-expands —
         // loaded clean and rewrote the effectful call into the program.
         //

@@ -1,9 +1,10 @@
 //! WI-903 — a typed rule pattern (`?x: T`) on a DOT rule is REFUSED at load.
 //!
-//! WI-582's bound is enforced by exactly ONE site: the resolver's
-//! `apply_eq_rules` / `typed_pattern_bounds_hold`, over a `@[simp]` directional
-//! rewrite. `load.rs` therefore refuses the annotation on every
-//! other rule shape LOUDLY — "a non-rewrite rule would silently ignore it".
+//! WI-582's bound is read by one predicate, `typed_pattern_bounds_hold`, where a
+//! `@[simp]` directional rewrite fires: the resolver's `apply_eq_rules`, and the
+//! typer's `simp_rewrite::try_fire` since it stopped skipping such rules. `load.rs`
+//! refuses the annotation on every other rule shape LOUDLY — "a non-rewrite rule
+//! would silently ignore it".
 //!
 //! A DOT rule (`rule dr: dot_apply(?e, m, ?x) = rhs @[simp]`, WI-279 INC2) passed
 //! that check and then ignored the bound anyway: it is fired by
@@ -13,10 +14,11 @@
 //! UNSATISFIABLE bound (`?x: String` against a literal `5`) loaded clean and
 //! FIRED.
 //!
-//! The fix is the loader's, not the firing site's: the typer does not enforce
-//! typed bounds ANYWHERE (`simp_rewrite::try_fire` skips such rules outright), so
-//! a rule shape only the typer can fire can never enforce one. Refusing it makes
-//! that unrepresentable instead of adding a second, divergent enforcer.
+//! The fix is the loader's, not the firing site's: `try_fire_dot_rule` does not read
+//! typed bounds, and no client needs a bounded dot rule. Refusing it makes that
+//! unrepresentable instead of adding a reader at a site nothing exercises. (The
+//! typer's other site, `simp_rewrite::try_fire`, skipped bound-carrying rules when
+//! this was written; it reads them now, through the resolver's predicate.)
 //!
 //! Both of the loader's gates are now asked in a FIRING site's own terms, which
 //! closed a sibling leak the same question exposed — see

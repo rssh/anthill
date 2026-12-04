@@ -2403,9 +2403,10 @@ pub enum LoadError {
         span: Span,
     },
     /// WI-582 / WI-903 — a typed rule pattern (`?x: T`) written on a rule shape
-    /// whose firing site never consults it. The bound has exactly ONE enforcer:
-    /// the resolver's `apply_eq_rules`, via [`super::typing::typed_pattern_bounds_hold`],
-    /// over a `@[simp]` directional rewrite. Carried on any other shape
+    /// whose firing site never consults it. The bound is read by ONE predicate,
+    /// [`super::typing::typed_pattern_bounds_hold`], at the two sites that fire a
+    /// `@[simp]` directional rewrite: the typer's `simp_rewrite::try_fire` at a call it
+    /// types, and the resolver's `apply_eq_rules` at a goal. Carried on any other shape
     /// the annotation would load and do nothing — so it is refused here rather
     /// than installed (loud-over-silent). See [`TypedPatternRefusal`] for the two
     /// shapes and why each cannot enforce it.
@@ -3517,8 +3518,8 @@ pub enum TypedPatternRefusal {
     /// `Expr.dot_apply` ENTITY — a WI-279 INC2 DOT rule, which clears
     /// [`Self::NotARewrite`]'s test and still cannot enforce the bound. It is
     /// fired by `typing::try_fire_dot_rule`, against a surface `Expr::DotApply`
-    /// occurrence, and NO typer-side site enforces typed bounds
-    /// (`simp_rewrite::try_fire` skips a bound-carrying rule outright). The resolver
+    /// occurrence, a site that does not read typed bounds (the typer's other site,
+    /// `simp_rewrite::try_fire`, does; this one was given no client for it). The resolver
     /// meets a `dot_apply` head only through a defect (see
     /// `simp_rewrite::is_typer_fired_dot_rule`), never at a dot call. So at every dot
     /// call the bound could only be ignored — MEASURED before this
@@ -51320,8 +51321,8 @@ impl<'a> Loader<'a> {
     ///   (`:- Spec[t]`, WI-582), and a declaration has no body — so an accepted one
     ///   would be an introducer nothing can bound, which WI-582 already refuses for a
     ///   clause and which this arm would otherwise swallow.
-    /// * a TYPED COLUMN `?x: T` has exactly ONE enforcer, the resolver's typed-pattern
-    ///   bound on a REWRITE (WI-903), which a predicate declaration is not. 061 §OQ1
+    /// * a TYPED COLUMN `?x: T` is read as a typed-pattern bound where a REWRITE fires
+    ///   (WI-903), and a predicate declaration is not one. 061 §OQ1
     ///   reads a body-less head's ascription as the column's TYPE — the form Soufflé and
     ///   SQL both land on — but that is 060's work (WI-742) and is not delivered, so it
     ///   is refused here rather than accepted and ignored.
@@ -52451,10 +52452,11 @@ impl<'a> Loader<'a> {
             // denial (`⊥`) head has no positive-head bounds (index out of range
             // → `get` is None), so this is a no-op there.
             //
-            // The bound has exactly ONE enforcer, the resolver's `apply_eq_rules`
-            // (`typed_pattern_bounds_hold`); on any rule it does not reach, the
-            // guard would be silently ignored, so refuse it loudly rather than load
-            // a rule whose `?x: T` does nothing (loud-over-silent). Both tests below
+            // The bound is read by ONE predicate (`typed_pattern_bounds_hold`), where a
+            // `@[simp]` equation fires: the typer's `try_fire` and the resolver's
+            // `apply_eq_rules`. On any rule neither reaches, the guard would be
+            // silently ignored, so refuse it loudly rather than load a rule whose
+            // `?x: T` does nothing (loud-over-silent). Both tests below
             // are therefore asked in a FIRING site's OWN terms — `is_directional_
             // equation` is the very predicate `fire_simp_equation` gates on, and
             // `is_typer_fired_dot_rule` the one `try_fire_dot_rule` selects by — so

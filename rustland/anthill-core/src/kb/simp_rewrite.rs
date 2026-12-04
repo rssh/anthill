@@ -1025,14 +1025,6 @@ pub(super) fn try_fire(
         if !is_simp_equation(kb, rid) || kb.replacement_refused(rid) {
             continue;
         }
-        // WI-582: a rule carrying EXPLICIT typed-pattern bounds (`?x: T`) is fired
-        // only by the resolver's `apply_eq_rules`, which enforces the bounds via
-        // `typed_pattern_bounds_hold`. The typer conservatively SKIPS such rules
-        // here rather than firing them unguarded — sound but conservative (it
-        // simply does not simplify with typed rules; never wrong-fires; WI-067).
-        if !kb.rule_type_bounds(rid).is_empty() {
-            continue;
-        }
         // Cheap pre-filter on the stored (DeBruijn) head, before opening.
         if stored_lhs_functor(kb, rid) != Some(node_functor) {
             continue;
@@ -1058,8 +1050,7 @@ pub(super) fn try_fire(
         }
         // WI-20260903-FCZ3N: the opened `fresh` globals are threaded into
         // `instantiate_rhs`, which opens this rule's WRITTEN RHS occurrence against the
-        // same frame. (They key the resolver's typed-pattern bounds too; the typer skips
-        // bound-carrying rules above and reads them for nothing else.)
+        // same frame. (They key the typed-pattern bounds too, read after the match.)
         let (lhs, rhs, fresh) = match open_equation(kb, rid) {
             Some(opened) => opened,
             None => continue,
@@ -1086,6 +1077,37 @@ pub(super) fn try_fire(
             if subst.is_contradiction() {
                 continue;
             }
+            // WI-582's typed-pattern bounds (`?x: T`), read after the match through the
+            // predicate the resolver's `apply_eq_rules` reads them with
+            // (`typed_pattern_bounds_hold`). A matched argument's type is the one this
+            // typer gave it, its children being typed before the fire. A bound that holds
+            // fires; one refuted, or not yet decided here (an argument at the caller's type
+            // parameter), leaves the call as written. This site used to skip every
+            // bound-carrying rule, so a typed equation rewrote no operation body and no
+            // rule-body call: `keep(5, 7)` under `keep(?x: Summable.T, ?y) <=> ?x` stayed a
+            // call, and a body-less operation the equation defines failed when it ran.
+            // Asked only of a rule with bounds: the predicate copies the match.
+            let subst = if kb.rule_type_bounds(rid).is_empty() {
+                subst
+            } else {
+                // A replacement that calls through the requirement its bound names
+                // (`Summable.plus(?x, ?x)` under `?x: Summable.T`) is stored WOVEN: an
+                // `apply_within` over the requirement's dictionary, which the typer has no
+                // surface case for (`BottomExpr`, as `rules.rs` says of a woven body). The
+                // typer leaves such a call as written, as it did every typed rule; the
+                // resolver's rewriter (`apply_eq_rules`) fires it with the dictionary its
+                // match fetches.
+                if kb
+                    .rule_equation_rhs_node(rid)
+                    .is_some_and(|n| super::typing::occ_holds_woven_call(&n))
+                {
+                    continue;
+                }
+                match super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh) {
+                    Some(pinned) => pinned,
+                    None => continue,
+                }
+            };
             // WI-20260820-8RJK8 — the equation's own `:- guard`, post-match. The TYPER
             // fires guarded equations too, and that is a decision rather than a
             // consequence: `@[simp]` is one enablement (WI-881), so a tagged rule must
@@ -1713,25 +1735,23 @@ fn stored_rhs_functor(kb: &KnowledgeBase, rid: RuleId) -> Option<Symbol> {
 /// The one owner of "would the expander actually run this macro?", so the WI-702
 /// effectful-rewrite gate (`typing::check_simp_effectful_ops`) can exempt the macro
 /// position — whose call is consumed by compilation and never reaches runtime —
-/// WITHOUT the exemption drifting wider than the expansion it is justified by. Every
-/// condition below is one [`try_fire`] itself applies; each one it does NOT is a
-/// rule the typer leaves alone, where the RHS call really does survive the rewrite
-/// into the program and must stay gated:
+/// WITHOUT the exemption drifting wider than the expansion it is justified by. Each
+/// condition below names rules whose RHS call can survive the rewrite into the
+/// program, which must stay gated:
 ///
 /// - `@[simp]`. An untagged equation is fired by nothing. (This bullet once
 ///   excluded a second tag, `@[unfold]`, fired by the RESOLVER alone, which
 ///   substitutes the RHS template verbatim and never macro-expands — MEASURED: with
 ///   the exemption keyed on `is_macro` alone, an effectful macro under it loaded
 ///   clean. WI-906 removed the tag.)
-/// - NO typed-pattern bounds. WI-582: [`try_fire`] skips a rule carrying `?x: T`
-///   bounds outright, leaving it to the resolver's `apply_eq_rules` — which, again,
-///   does not expand macros. WI-903 made this condition EXACT rather than merely
-///   sufficient: the loader now REFUSES a typed bound on the one rule shape the
-///   typer expands without passing through [`try_fire`] — a `@[simp]` DOT rule
-///   ([`super::load::TypedPatternRefusal::DotRule`], keyed on
-///   [`is_typer_fired_dot_rule`], since `try_fire_dot_rule` does not consult the
-///   bounds either). So every bound-carrying rule that can exist is one the typer
-///   does not fire, and reading `None` here is right for all of them.
+/// - NO typed-pattern bounds. [`try_fire`] fires a rule carrying `?x: T` only where
+///   its bounds hold of the types the typer gave the arguments. Where they are not
+///   known to hold, the call stays as written, and the resolver's `apply_eq_rules`
+///   may fire the rule later at a value — verbatim, since it does not expand macros.
+///   So a bound-carrying rule's macro call can reach the program, and `None` here is
+///   right for all of them. (The loader refuses a typed bound on a `@[simp]` DOT
+///   rule, WI-903: [`super::load::TypedPatternRefusal::DotRule`], keyed on
+///   [`is_typer_fired_dot_rule`], since `try_fire_dot_rule` does not read bounds.)
 /// - NO named arguments on the RHS head, mirroring [`try_expand_macro`]'s own
 ///   positional-only surface: a macro spelled `m(x: ?x)` declines and its template
 ///   is kept. (That residual is separately refused today — the pattern var arrives

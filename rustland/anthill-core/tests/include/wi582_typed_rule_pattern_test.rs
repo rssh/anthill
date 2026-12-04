@@ -12,17 +12,19 @@
 //! discrimination tree indexes `keep(?x, ?y)` identically to the untyped form —
 //! carrier-neutral, M1) and installs the requirement as a per-variable `Type`
 //! constraint keyed by the variable's DeBruijn index
-//! (`install_rule_type_bounds`). At fire, `apply_eq_rules` reads each matched
-//! value's CARRIED type (WI-578, `value_type_term`) and checks its sort provides
-//! the spec — firing where it does, suspending (leaving the redex) where it does
-//! not or the type is under-determined (never NAF-deciding an undecided guard;
-//! WI-067).
+//! (`install_rule_type_bounds`). At fire — the resolver's `apply_eq_rules` at a
+//! goal, the typer's `simp_rewrite::try_fire` at a call it types — each matched
+//! value's CARRIED type (WI-578, `value_type_term`; at the typer, the type it gave
+//! the argument) is checked to provide the spec — firing where it does, suspending
+//! (leaving the redex) where it does not or the type is under-determined (never
+//! NAF-deciding an undecided guard; WI-067).
 //!
 //! WI-20261005-KSSA4: the variable is typed `Summable.T`, not `Summable`. A value
 //! whose sort provides `Summable` is the `T` of a `Summable`; it is not a
 //! `Summable`, in a rule head as in an operation's signature, and the direct
 //! spelling is a load error (`a_variable_typed_at_the_spec_itself_is_refused`).
 
+use anthill_core::eval::{self, Interpreter};
 use anthill_core::kb::term::{Literal, Term};
 use smallvec::SmallVec;
 
@@ -673,4 +675,153 @@ end
     }
     let streams = crate::common::query_unary(&mut kb, &format!("{ns}.streams"));
     assert_eq!(streams.len(), 1, "the list is a `Stream`, and the `Int64` is not; got {streams:?}");
+}
+
+/// A TYPED EQUATION AT A CALL THE TYPER TYPES. The typer's `simp_rewrite::try_fire` reads
+/// the bounds through `typed_pattern_bounds_hold`, the resolver's predicate, against the
+/// type it gave each argument. It used to skip every bound-carrying rule, so none of these
+/// calls was rewritten: `keep` and `sizes`, which the equations alone define, failed when
+/// they ran (`OperationBodyMissing`), and `pick` ran its body.
+const SRC_CALL: &str = r#"
+namespace test.wi582call
+  import anthill.prelude.{Int64, Bool, Eq, List}
+
+  sort Summable
+    sort T = ?
+    requires Eq[T]
+  end
+
+  -- No body: the equation is the definition.
+  operation keep[A](x: A, y: A) -> A
+  rule keep(?x: Summable.T, ?y) <=> ?x @[simp]
+
+  -- A body, which answers `y` where the equation, answering `x`, does not fire.
+  operation pick[A](x: A, y: A) -> A = y
+  rule pick(?x: Summable.T, ?y) <=> ?x @[simp]
+
+  -- A concrete bound, and one whose variable the other column's match fixes.
+  operation lens(x: List[T = Int64]) -> Int64
+  rule lens(?x: List[T = Int64]) <=> 1 @[simp]
+  operation sizes(x: List[T = Int64], y: List[T = Int64]) -> Int64
+  rule sizes(?x: List, ?y: List[T = x.T]) <=> 2 @[simp]
+
+  rule viaGoal(?v) :- ?v <=> keep(5, 7)
+
+  sort Driver
+    operation kept() -> Int64 = keep(5, 7)
+    operation picked() -> Int64 = pick(5, 7)
+    operation notPicked() -> Bool = pick(true, false)
+    operation lensOfEmpty() -> Int64 = lens([])
+    operation sized() -> Int64 = sizes([1], [2])
+  end
+end
+
+namespace anthill.prelude.Int64
+  import test.wi582call.Summable
+  provides Summable[T = Int64]
+end
+"#;
+
+/// The Driver operation's answer, as the `Int64` it should be, or what it was instead.
+fn driver_int(interp: &mut Interpreter, op: &str) -> Result<i64, String> {
+    match interp.call(&format!("test.wi582call.Driver.{op}"), &eval::HostValue::all(&[])) {
+        Ok(h) => match h.value {
+            eval::Value::Int(n) => Ok(n),
+            other => Err(format!("not an Int64: {other:?}")),
+        },
+        Err(e) => Err(format!("{e:?}")),
+    }
+}
+
+/// BACK-OUT (the typer's skip restored, `simp_rewrite::try_fire`): `kept`, `lensOfEmpty`
+/// and `sized` fail with `OperationBodyMissing`, and `picked` answers 7, the body's.
+/// `notPicked` is the CONTROL and passes either way, by design: `Bool` provides no
+/// `Summable`, so the equation does not fire and `pick`'s body answers `false`.
+#[test]
+fn a_typed_equation_rewrites_a_call_in_an_operation_body() {
+    let mut interp = crate::common::interp_for(SRC_CALL);
+    assert_eq!(driver_int(&mut interp, "kept"), Ok(5), "`keep(5, 7)`");
+    assert_eq!(driver_int(&mut interp, "picked"), Ok(5), "`pick(5, 7)`");
+    assert_eq!(
+        driver_int(&mut interp, "lensOfEmpty"),
+        Ok(1),
+        "`lens([])`: the signature's `List[T = Int64]` holds of `[]`",
+    );
+    assert_eq!(
+        driver_int(&mut interp, "sized"),
+        Ok(2),
+        "`sizes([1], [2])`: `y`'s bound is read at the `T` `x`'s match fixed",
+    );
+    let not_picked = interp
+        .call("test.wi582call.Driver.notPicked", &eval::HostValue::all(&[]))
+        .map(|h| h.value);
+    assert!(
+        matches!(not_picked, Ok(eval::Value::Bool(false))),
+        "`pick(true, false)` runs the body, as `Bool` provides no `Summable`: got {not_picked:?}",
+    );
+}
+
+/// A call in a rule body is typed as an operation body is (kernel-language §5.3), and the
+/// clause stores the rewritten call. BACK-OUT: one answer, an open `?_`, as the call was
+/// stored as written and `keep` has no body.
+#[test]
+fn a_typed_equation_rewrites_a_call_in_a_rule_body() {
+    let mut kb = crate::common::load_kb_with(SRC_CALL);
+    let answers = crate::common::query_unary(&mut kb, "test.wi582call.viaGoal");
+    assert!(
+        matches!(answers.as_slice(), [(eval::Value::Int(5), true)]),
+        "`?v <=> keep(5, 7)` answers 5, definitely: got {answers:?}",
+    );
+}
+
+/// A typed equation whose replacement calls through the requirement its bound names is
+/// stored WOVEN, and the typer has no surface case for a woven call: it leaves such a call
+/// as written, and the resolver's rewriter fires it with the dictionary its match fetches.
+/// BACK-OUT (the typer firing it, the woven check in `simp_rewrite::try_fire` removed): the
+/// load is refused at the replacement, "expected surface expression, got bottom /
+/// post-elaboration form", where `double(5)` is in an operation body. With the typer's skip
+/// restored it passes, by design: this row guards the load and the resolver's fire.
+#[test]
+fn a_typed_equation_calling_through_its_requirement_is_left_to_the_resolver() {
+    let mut interp = crate::common::interp_for(
+        r#"
+namespace test.wi582woven
+  import anthill.prelude.{Int64, Eq}
+
+  sort Summable
+    sort T = ?
+    requires Eq[T]
+    operation plus(a: T, b: T) -> T
+  end
+
+  operation double[A](x: A) -> A
+  rule double(?x: Summable.T) <=> Summable.plus(?x, ?x) @[simp]
+
+  sort Driver
+    operation d() -> Int64 = double(5)
+  end
+end
+
+namespace anthill.prelude.Int64
+  import test.wi582woven.Summable
+  provides Summable[T = Int64]
+  operation plus(a: Int64, b: Int64) -> Int64 = a + b
+end
+"#,
+    );
+    let kb = interp.kb_mut();
+    let double = kb.try_resolve_symbol("test.wi582woven.double").expect("double");
+    let five = kb.alloc(Term::Const(Literal::Int(5)));
+    let term = kb.alloc(Term::Fn {
+        functor: double,
+        pos_args: SmallVec::from_slice(&[five]),
+        named_args: SmallVec::new(),
+    });
+    let rewritten = kb.simplify(term);
+    assert_ne!(rewritten, term, "the resolver's rewriter fires `double(5)`");
+    let value = interp.run_with_requirements(rewritten, SmallVec::new());
+    assert!(
+        matches!(value, Ok(eval::Value::Int(10))),
+        "`Summable.plus(5, 5)` through `Int64`'s provider: got {value:?}",
+    );
 }
