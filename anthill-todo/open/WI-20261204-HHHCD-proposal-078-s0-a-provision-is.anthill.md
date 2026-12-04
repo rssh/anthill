@@ -1,0 +1,27 @@
+## Attributes
+
+- id: WI-20261204-HHHCD-proposal-078-s0-a-provision-is
+- created: 2026-12-04T16:36:01Z
+
+- status: Open
+- status_agent: user
+- status_at: 2026-12-04T16:36:01Z
+
+- acceptance: cargo-test
+
+- tags: proposal-078
+
+## Description
+
+PROPOSAL 078 S0: A PROVISION IS A CANDIDATE WHERE ITS CONDITIONS HOLD — every head-matching provision's conditions are resolved before candidates are ranked (docs/proposals/078-conditional-default-providers.md §2, §6 S0; decided with the user 2026-12-04: "if we want conditions working, then before; after it is useless"). It is what 058 §3.6 and §3.8 already state ("a default only ever chooses among candidates that already resolved"; "a condition admits, it never ranks") and the resolver does not do.
+
+TODAY `typing::synth::resolve_inner` collects every provision whose HEAD matches, ranks them (bracket, own provision, specificity, default rung) and commits to one; only then are the chosen one's conditions and its provider's own `requires` resolved, an unmet one being the refusal (WI-869). MEASURED on bcc9b01c5: `ViaRed provides Desc[T = Box[T = E]] :- Red[T = E]` beside `ViaBlue … :- Blue[T = E]`, `Int64` providing `Red` only — `Desc.describe(box(v: 1))` is refused as an ambiguous dispatch; `ViaRed` alone answers 10.
+
+THE RULE. A candidate is a provision whose head matches the goal and whose conditions — its `:-` and its provider's own `requires`, at the goal's bindings — resolve. A condition answers in three values, as type checking already answers a spec goal (`InstanceVerdict` in `kb/typing/provider_constraint.rs`): HOLDS — a candidate; REFUTED (`NoMatch`) — none; UNDECIDED — it ties (`Ambiguous`), its chain re-enters its goal (`Cyclic`), or its carrier is not known — an ERROR naming the candidate and why its condition is undecided, never a dropped candidate and never a held one. Ranking and the `Ambiguous` refusal apply to the candidates that remain. Where none remains, the refusal names each head-matching provision with its unmet condition (today: the chosen one's).
+
+THE SEAL. A later provision that makes a condition of a SEALED call hold — a `Hash` at a stdlib type that had none, making `HashSet` a candidate at a sealed dispatch there — changes how a sealed body reads and is refused (`ChangesSealedCode`, kernel-language §8.3). `kb/typing/sealed.rs::provisions_that_change_a_sealed_dispatch` compares the answer at the provision's OWN head; MEASURE FIRST whether it already refuses a provision where no sealed one answered before, and add the refusal if it does not.
+
+SPEC: kernel-language §8.7 *Which one a call gets* — candidates are counted once their conditions hold.
+
+ACCEPTANCE (every row driven, its back-out named at its site): the ViaRed/ViaBlue probe answers 10; with neither condition met, refused naming both unmet conditions; a condition that ties is an error naming the tie (not the next candidate answering); a condition whose chain re-enters its goal is an error; the sealed-condition row above refused; the existing tie rows (CXR5B, wi860, wi_9wvt7) unchanged, or moved with the reason written at the row. A full-workspace run after /code-review.
+

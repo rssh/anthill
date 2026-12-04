@@ -9,6 +9,8 @@
 
 - acceptance: cargo-test
 
+- depends_on: WI-20261204-41GH9-proposal-078-s1-providers
+
 - tags: proposal-068
 
 ## Description
