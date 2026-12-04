@@ -137,6 +137,7 @@ pub(crate) fn note_untyped_equality() {
 thread_local! {
     static VALUE_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static DOMAIN_VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_PAIRINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BRIDGE_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -159,6 +160,21 @@ pub(crate) fn note_bridge_derivation() {
 /// instrument for tests, as [`untyped_equalities_by_this_thread`] is.
 pub fn value_reads_by_this_thread() -> usize {
     VALUE_READS.with(|c| c.get())
+}
+
+/// Proposal 077 S3.3 — how many times a typed column's `fill` read the domain it fills off the
+/// VALUE's type ON THIS THREAD, ever: an `apply_domain` whose bound names a type variable, run
+/// with no dictionary a citation passed for the column or for every variable its dictionary is
+/// built from ([`KnowledgeBase::lower_apply_domain`]), or a condition of a `fill` whose type
+/// nothing pinned, pinned by the value at it. Each such read is what 060.1 §9 removes; S3.5
+/// refuses them. An instrument for tests, as [`value_reads_by_this_thread`] is.
+pub fn domain_value_reads_by_this_thread() -> usize {
+    DOMAIN_VALUE_READS.with(|c| c.get())
+}
+
+/// Count one domain read off a value ([`domain_value_reads_by_this_thread`]).
+fn note_domain_value_read() {
+    DOMAIN_VALUE_READS.with(|c| c.set(c.get() + 1));
 }
 
 /// How many values the resolver's bridge has paired with a dictionary found from their own sort
@@ -9779,7 +9795,7 @@ impl KnowledgeBase {
         let mut pin: Option<Substitution> = None;
         let evidence: Value;
         let mut conform: Option<(Value, Value)> = None;
-        if pos_arity == 3 {
+        if pos_arity == 3 || pos_arity == 4 {
             let (Some(x_now), Some(bound)) = (
                 self.walk_arg(goal.pos_arg(self, 1), subst),
                 self.walk_arg(goal.pos_arg(self, 2), subst),
@@ -9812,9 +9828,24 @@ impl KnowledgeBase {
                 conform = Some((x_now, bound_now.clone()));
             }
             let d = self.walk_arg(goal.pos_arg(self, 0), subst);
+            // 077 S3.3 — with no dictionary routed for the column, the one built at load from
+            // what the citation passed for each of the bound's variables, once every one of them
+            // was passed; else the bound itself, its type read off the value. A ground bound's
+            // third operand is its dictionary, and reads nothing.
+            let built = (pos_arity == 4)
+                .then(|| self.walk_arg(goal.pos_arg(self, 3), subst))
+                .flatten();
             evidence = match d {
                 Some(d) if !self.value_is_unbound_var(&d) => d,
-                _ => bound_now,
+                _ => match built {
+                    Some(built) if self.dictionary_is_complete(&built, subst) => built,
+                    _ => {
+                        if !self.is_dictionary_value(&bound) {
+                            note_domain_value_read();
+                        }
+                        bound_now
+                    }
+                },
             };
         } else {
             let Some(d) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
@@ -9847,6 +9878,7 @@ impl KnowledgeBase {
                 .walk_arg(goal.pos_arg(self, 1), scratch)
                 .filter(|x| !self.value_is_unbound_var(x));
             if let Some(ty) = bound_x.and_then(|x| super::typing::value_type_open(self, scratch, &x)) {
+                note_domain_value_read();
                 let mut p = Substitution::new();
                 p.bind_value(self, var, ty.clone());
                 read = self.domain_evidence(ty, scratch);
@@ -10090,6 +10122,17 @@ impl KnowledgeBase {
             ));
         };
         match impl_item.to_value().head(self) {
+            // 077 S3.3 — an ABSENCE a citation passed (060.1 §8.20, WI-857's marker): read, it is
+            // refused, naming why nothing was passed.
+            ViewHead::Ident(s)
+            | ViewHead::Functor {
+                functor: s,
+                pos_arity: 0,
+                ..
+            } if super::typing::is_absence_marker(self, s) => Err(DomainEvidence::NoDomain(
+                super::typing::marker_refusal(self, s)
+                    .expect_err("an absence marker is refused"),
+            )),
             ViewHead::Ident(s)
             | ViewHead::Functor {
                 functor: s,
@@ -10100,6 +10143,60 @@ impl KnowledgeBase {
                 "a dictionary whose `impl` names no sort".to_string(),
             )),
         }
+    }
+
+    /// Proposal 077 S3.3 — is `v`, a typed column's dictionary built at load from its clause's
+    /// parameter reads, COMPLETE under σ: every sub at any depth a dictionary or a type with no
+    /// variable left in it? A sub still a variable is a parameter no citation passed.
+    fn dictionary_is_complete(&self, v: &Value, subst: &Substitution) -> bool {
+        let Some((ctor, _)) = crate::kb::term_view::dictionary_view_syms(self) else {
+            return false;
+        };
+        let v = match self.value_global_var(v) {
+            Some(vid) => self.chase_var(vid, subst).cloned().unwrap_or_else(|| v.clone()),
+            None => v.clone(),
+        };
+        if self.value_is_unbound_var(&v) {
+            return false;
+        }
+        match v.head(self) {
+            ViewHead::Functor { functor, pos_arity, .. } if functor == ctor => (0..pos_arity).all(|i| {
+                self.walk_arg(v.pos_arg(self, i), subst)
+                    .is_some_and(|sub| self.dictionary_is_complete(&sub, subst))
+            }),
+            ViewHead::Var(_) => false,
+            // A type passed where a parameter has no domain (a function type): complete where
+            // nothing in it is still open.
+            _ => !self.view_mentions_unbound_var(&v, subst),
+        }
+    }
+
+    /// Does the type `v` mention a variable σ leaves unbound, at any depth?
+    fn view_mentions_unbound_var(&self, v: &Value, subst: &Substitution) -> bool {
+        match v.head(self) {
+            ViewHead::Var(_) => self
+                .value_global_var(v)
+                .and_then(|vid| self.chase_var(vid, subst).cloned())
+                .is_none_or(|bound| self.value_is_unbound_var(&bound) || self.view_mentions_unbound_var(&bound, subst)),
+            ViewHead::Functor { pos_arity, .. } => {
+                (0..pos_arity).any(|i| {
+                    v.pos_arg(self, i)
+                        .is_some_and(|a| self.view_mentions_unbound_var(&a.to_value(), subst))
+                }) || v.named_keys(self).into_iter().any(|k| {
+                    v.named_arg(self, k)
+                        .is_some_and(|a| self.view_mentions_unbound_var(&a.to_value(), subst))
+                })
+            }
+            _ => false,
+        }
+    }
+
+    /// Is `v` a `Dictionary(…)` — an `apply_domain`'s third operand where the bound is ground
+    /// (WI-20261124-YFD7F S1) — rather than a type?
+    fn is_dictionary_value(&self, v: &Value) -> bool {
+        crate::kb::term_view::dictionary_view_syms(self).is_some_and(|(ctor, _)| {
+            matches!(v.head(self), ViewHead::Functor { functor, .. } if functor == ctor)
+        })
     }
 
     /// Is `v` a dictionary VALUE this read built — an entity of the dictionary constructor whose
@@ -18924,7 +19021,8 @@ fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<(usiz
     let reads = super::typing::clause_requirement_reads(kb, fd, &body);
     let mut out = Vec::new();
     for (i, read) in reads.iter().enumerate() {
-        if !super::typing::is_typed_head_domain_goal(kb, read) {
+        // A parameter read (077 S3.3) is no column's: it has no guard or fill of its own.
+        if !super::typing::is_typed_head_domain_goal(kb, read) || super::typing::is_domain_param_read(kb, read) {
             continue;
         }
         let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {

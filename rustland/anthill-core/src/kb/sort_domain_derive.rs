@@ -23,39 +23,35 @@
 //! is a conversion every carrier owes, and the pass that materializes conversions has run
 //! before this one — and derives nothing for a CONDITIONAL row in any case.
 //!
-//! **WHAT READS THE ROWS, and so what the gate below asks.** Not the resolver: it builds a
-//! `SortDomain` dictionary from a type structurally, one level at a time
-//! (`KnowledgeBase::domain_evidence`), because a sort has one domain and nothing is chosen.
-//! Not a citation either: the typer routes a clause's `SortDomain` read the same way, from
-//! the type (`typing::sort_domain_route`). What reads them is the general requirement
-//! machinery, where a WRITTEN requirement names the spec — the call site of
-//! `operation countAt[X]() requires SortDomain[T = X]` resolves `SortDomain[T = Colour]`
-//! against the provider relation like any other requirement.
+//! **WHAT READS THE ROWS.** The general requirement machinery: the call site of `operation
+//! countAt[X]() requires SortDomain[T = X]` resolves `SortDomain[T = Colour]` against the
+//! provider relation like any other requirement, and so does a rule's guard
+//! (`rule declaredSD[A](…) :- SortDomain[T = A], …` cited at `Colour`). Not yet the resolver,
+//! which builds a `SortDomain` dictionary from a type structurally
+//! (`KnowledgeBase::domain_evidence`), nor a typed column's route
+//! (`typing::sort_domain_route`), both of which read the table (proposal 077 S3.3 and S4).
+//!
+//! **EVERY SORT WITH A DOMAIN GETS ITS ROWS** (proposal 077 §5.3, decided 2026-12-02: eagerly).
+//! A demand gate derived none until a written requirement named `SortDomain` or `Fillable`,
+//! and a rule's guard was no such requirement: 077's row 2, `declaredSD[A = Colour](?w)`, was
+//! refused for "no impl provides `SortDomain`". MEASURED (077 S1 (a), the release CLI): the
+//! rows cost about 5% of a load — the stdlib's 370.8 ms to 390.1 ms, paid once by its sealed
+//! load — and the gate's own walk, 3.6 ms of it, went with them. Opening the gate moved no
+//! answer of the gate's 13253 rows, and no family's verdict (2026-12-03); what moved were the
+//! rows that list a sort's provisions exactly, which now list these two.
 
 
 use crate::intern::Symbol;
 use crate::kb::KnowledgeBase;
 
-/// Assert the provision rows. Runs after `expand_rule_head_bound_type_params`, the last pass
-/// that edits a bound, so the gate reads the bounds the sweep will; and before the typer,
+/// Assert the provision rows of every sort with a domain. Runs after
+/// `expand_rule_head_bound_type_params`, the last pass that edits a bound, and before the typer,
 /// which resolves `requires SortDomain[…]` against the provider relation.
-///
-/// THE DEMAND GATE, `type_value_derive`'s and measured the same way. Deriving the rows for
-/// every sort with a domain — two per sort since SHED7, `SortDomain` and `Fillable`, and
-/// the primitives' — cost ~115 ms per load in a debug build (`ANTHILL_LOAD_TIMING=1`,
-/// 2026-09-25): `check_provider_requires` +64, `type_check_sorts` +52, `eq_derive::run`
-/// +7 — the typer re-validating a bigger provision relation. So no row is derived until
-/// something reads one: a written requirement that names `SortDomain` or `Fillable`. The
-/// stdlib writes none, so a load that writes none pays nothing.
 pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
     let Some(spec) = kb.try_resolve_symbol(super::typing::SORT_DOMAIN_SPEC) else {
         return Vec::new();
     };
     let fillable = kb.try_resolve_symbol(super::typing::FILLABLE_SPEC);
-    let asked: Vec<Symbol> = std::iter::once(spec).chain(fillable).collect();
-    if !super::typing::any_requirement_names_one_of(kb, &asked) {
-        return Vec::new();
-    }
     // The provision relation's obligation, `derive_forwarded_provisions`' at its load site:
     // the requires-chain cache invalidated after the rows are asserted (below). The
     // provider index owes this pass nothing since WI-20261010-ANK4X — it takes each row

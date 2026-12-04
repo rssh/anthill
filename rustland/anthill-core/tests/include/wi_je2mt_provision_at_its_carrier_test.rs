@@ -14,10 +14,13 @@
 //! and `type_value_derive`'s `already`. `LoadError::HandWrittenTypeValue` names the PROVIDER.
 //!
 //! WHAT MOVED, MEASURED 2026-11-22 on the selected binary (design §5: one verdict, b1):
-//! * [`a_witness_of_sort_domain_is_its_carriers_domain`] — `sort_domain_derive`'s `already` read
-//!   by provider again (what the witness criterion answered for `SortDomain`) FAILS it: the call
-//!   answers 3, the derived row's `red`, `green`, `blue`, and `Colour` has a derived row beside
-//!   `W`'s.
+//! * b1, `a_witness_of_sort_domain_is_its_carriers_domain` — `sort_domain_derive`'s `already`
+//!   read by provider again (what the witness criterion answered for `SortDomain`) FAILED it: the
+//!   call answered 3, the derived row's `red`, `green`, `blue`, and `Colour` had a derived row
+//!   beside `W`'s. Proposal 077 S3.1 (question 5) refuses the witness at load, so no `SortDomain`
+//!   provision that loads is at another carrier than its provider's: b1 is
+//!   [`a_witness_of_sort_domain_is_refused`] now, and the domain written at `Colour`'s carrier is
+//!   [`a_domain_written_at_its_carrier_is_the_one_read`].
 //! * [`a_provision_that_leaves_its_type_var_out_is_refused_once`] — a left-out binding read as
 //!   `?` (decision 3's reading, which lands with stage 2) FAILS it: one refusal and about 150
 //!   equality-closure errors, one per stdlib composite.
@@ -39,9 +42,9 @@
 
 use crate::common::{interp_for, load_errors_of, load_kb_with, sort_provisions};
 
-/// `Colour`, a `Wrap` whose `el` fills its element through a `SortDomain` dictionary, a driver
-/// counting what `fill` yields at `Colour`, and `decls`.
-fn domain_program(ns: &str, decls: &str) -> String {
+/// `Colour` with `colour` written in it, a `Wrap` whose `el` fills its element through a
+/// `SortDomain` dictionary, a driver counting what `fill` yields at `Colour`, and `decls`.
+fn domain_program(ns: &str, colour: &str, decls: &str) -> String {
     format!(
         r#"
 namespace {ns}
@@ -52,6 +55,7 @@ namespace {ns}
     entity red
     entity green
     entity blue
+{colour}
   end
 
 {decls}
@@ -87,24 +91,52 @@ fn provides_sort_domain(src: &str, provider: &str) -> bool {
         .any(|(p, spec)| p == provider && spec == "anthill.reflect.SortDomain")
 }
 
-/// b1. `W` writes `Colour`'s domain, and a call at `Colour` reads it: `red` alone. Read at the
-/// parameter an operation receives on — `SortDomain` declares none — `W`'s provision was filed
-/// under `W`, nothing seemed to provide `SortDomain` at `Colour`, and the loader derived it a
-/// second row, which answered: three colours, `W`'s domain never read.
+/// b1. `W` writes `Colour`'s domain: refused at load, naming `W` (proposal 077 S3.1, its question
+/// 5 — a type's domain is written on its carrier). It loaded before, and since JE2MT a call at
+/// `Colour` read it, `red` alone. Read at the parameter an operation receives on — `SortDomain`
+/// declares none — `W`'s provision had been filed under `W`, nothing seemed to provide
+/// `SortDomain` at `Colour`, and the loader derived it a second row, which answered: three
+/// colours, `W`'s domain never read. FAILS with the refusal backed out
+/// (`typing::sort_domain_off_its_carrier` answering `None`): the program loads.
 #[test]
-fn a_witness_of_sort_domain_is_its_carriers_domain() {
+fn a_witness_of_sort_domain_is_refused() {
     let ns = "wije2mt.witness";
-    // `W` has a constructor: a provider's `fill` is its `SortDomain` entry, recorded for a sort
-    // with constructors — here its written `domain`.
     let src = domain_program(
         ns,
+        "",
         "  sort W\n    entity w\n    provides SortDomain[T = Colour]\n    rule domain(?x) :- ?x <=> red()\n  end",
     );
-    assert_eq!(colours(&src, ns), 1, "`W`'s domain answers at `Colour`: `red` alone");
+    let errs = load_errors_of(&src);
+    assert_eq!(errs.len(), 1, "one refusal: {errs:#?}");
     assert!(
-        !provides_sort_domain(&src, &format!("{ns}.Colour")),
-        "`Colour` is given no derived `SortDomain` beside `W`'s, which is at its carrier"
+        errs[0].contains(&format!(
+            "'{ns}.W' writes `provides anthill.reflect.SortDomain[T = Colour]`, but a `SortDomain` is \
+             written only on its carrier"
+        )),
+        "{errs:#?}"
     );
+}
+
+/// b1 at the carrier: `Colour` writes its domain in a block, and a call at `Colour` reads it,
+/// `red` alone; one `SortDomain` row stands at `Colour`, its own. The control of
+/// [`a_witness_of_sort_domain_is_refused`]. Passes with `sort_domain_derive`'s `already`
+/// answering nothing (measured, 077 S3.1): one row stands either way. What `already` keeps out
+/// is a derived row beside a CONDITIONAL block, which is another fact: S2's conditional-block rows
+/// fail without it (`wi_v69ps_provision_rule_members_test`).
+#[test]
+fn a_domain_written_at_its_carrier_is_the_one_read() {
+    let ns = "wije2mt.carrier";
+    let src = domain_program(
+        ns,
+        "    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end",
+        "",
+    );
+    assert_eq!(colours(&src, ns), 1, "`Colour`'s written domain answers: `red` alone");
+    let rows = sort_provisions(&load_kb_with(&src))
+        .into_iter()
+        .filter(|(p, spec)| *p == format!("{ns}.Colour") && spec == "anthill.reflect.SortDomain")
+        .count();
+    assert_eq!(rows, 1, "one `SortDomain` row at `Colour`, its own");
 }
 
 /// The control: with nothing at `Colour`'s carrier, `Colour` derives its own domain, and the
@@ -112,7 +144,7 @@ fn a_witness_of_sort_domain_is_its_carriers_domain() {
 #[test]
 fn a_sort_no_provision_speaks_for_derives_its_own_domain() {
     let ns = "wije2mt.own";
-    let src = domain_program(ns, "");
+    let src = domain_program(ns, "", "");
     assert_eq!(colours(&src, ns), 3);
     assert!(provides_sort_domain(&src, &format!("{ns}.Colour")));
 }

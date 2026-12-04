@@ -367,10 +367,11 @@ end
 /// WI-1098 — outside the EQUALITY family. `Rec` is a composite, and every composite
 /// now derives `PartialEq`+`Eq`, so the count this file exists to make would be 3 for
 /// every row whatever the claim did. The subject is where a `provides Show[…]` FILES,
-/// which those rows say nothing about.
+/// which those rows say nothing about. Outside the DOMAIN family too: every sort with a domain
+/// derives `SortDomain` and `Fillable` since proposal 077 S3.1, whatever the claim did.
 fn provision_carriers(kb: &KnowledgeBase, ns: &str) -> Vec<String> {
     let prefix = format!("{ns}.");
-    let mut out: Vec<String> = crate::common::sort_provisions_outside_equality(kb)
+    let mut out: Vec<String> = crate::common::sort_provisions_outside_derived(kb)
         .into_iter()
         .map(|(carrier, _spec)| carrier)
         .filter(|c| c.starts_with(&prefix))

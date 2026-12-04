@@ -727,12 +727,12 @@ namespace test.wi743.indeterminate
     entity b
   end
   rule anylist(?w: List) :- true
-  rule nest(?w: List[T = List]) :- ?w <=> [[a()]]
+  rule nest(?w: List[T = List]) :- ?w <=> [[]]
   rule parm(?w: List[T = Letter]) :- ?w <=> [a()]
   -- The reviewer's row, in BOTH spellings of the annotation (proposal 060 §2.1 says
   -- they lower to one internal form; this is where that is checked for this feature).
-  rule sig_bare(?w: List) :- ?w <=> [a()]
-  rule par_bare(w: List) :- w <=> [a()]
+  rule sig_bare(?w: List) :- ?w <=> []
+  rule par_bare(w: List) :- w <=> []
   rule untyped(?w) :- ?w <=> [a()]
 end
 "#;
@@ -741,12 +741,20 @@ end
 fn an_indeterminate_bound_gets_no_generator() {
     let mut kb = crate::common::load_kb_with(INDETERMINATE_SRC);
     // A NESTED bare `List` is the row that measures it, and the failure it pins is a
-    // WRONG ANSWER rather than a missing one: `?w <=> [[a()]]` binds `?w` outright, so
+    // WRONG ANSWER rather than a missing one: `?w <=> [[]]` binds `?w` outright, so
     // the clause has at most ONE row. Generate a member goal for it and the element's
     // type is an unbound variable, which unifies with the head of EVERY derived clause —
     // the goal stops asking "is `?x` in this type" and enumerates TYPES. Measured at 20,
-    // the solution cap.
-    let goal = crate::common::query_pattern_term(&mut kb, "test.wi743.indeterminate.nest(?w)");
+    // the solution cap. (The body was `?w <=> [[a()]]` until 060.1 §9 item 3, which refuses
+    // a body that fixes the slot the bound leaves open, `w.T.T`: the inner list is empty
+    // now, so its element type is open in the value too.)
+    // The query's typed variable fixes the slot the bound quantifies, as a written query must
+    // (060.1 §9, §8.15): its clause holds at every element type.
+    let goal = crate::common::query_pattern_term(
+        &mut kb,
+        "test.wi743.indeterminate.nest(?w: anthill.prelude.List[T = anthill.prelude.List[T = \
+         test.wi743.indeterminate.Letter]])",
+    );
     let sols = kb.resolve(
         &[goal],
         &ResolveConfig {
@@ -787,15 +795,26 @@ fn a_bare_parameterised_bound_still_answers_its_bound_value() {
     // both directions — 0/0 backed out, 1/1 restored. (A first attempt at this
     // measurement used `namespace test.wi743.bare` around a `rule bare`, where the
     // namespace TAIL shadows the rule name, and read the resulting 0 as pre-existing.)
+    //
+    // The bound value was `[a()]` until 060.1 §9 item 3 quantified the slot `?w: List` leaves
+    // open (`w.T`): a body that makes it `Letter` is refused now, in both spellings
+    // (`wi_dapcn_s3_quantified_bounds_test`). `[]` fixes no element.
+    // Each query's typed variable fixes the slot its bound quantifies, as a written query must
+    // (060.1 §9, §8.15).
     let mut kb = crate::common::load_kb_with(INDETERMINATE_SRC);
-    assert_eq!(
-        definite_answers(&mut kb, "test.wi743.indeterminate.sig_bare(?w)"),
-        1
-    );
-    assert_eq!(
-        definite_answers(&mut kb, "test.wi743.indeterminate.par_bare(?w)"),
-        1
-    );
+    for rule in ["sig_bare", "par_bare"] {
+        assert_eq!(
+            definite_answers(
+                &mut kb,
+                &format!(
+                    "test.wi743.indeterminate.{rule}(?w: anthill.prelude.List[T = \
+                     test.wi743.indeterminate.Letter])"
+                ),
+            ),
+            1,
+            "{rule}"
+        );
+    }
     // THE CONTROL: the same body with no annotation at all, which is what "unchanged by
     // this ticket" has to mean.
     assert_eq!(

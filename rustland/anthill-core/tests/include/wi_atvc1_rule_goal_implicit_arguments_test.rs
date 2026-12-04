@@ -291,11 +291,13 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
 }
 
 /// WHERE NOTHING READS A BRACKET IT IS REFUSED: on a relation named as a VALUE in a rule
-/// body, and on a goal of a relation with no clause of its own — `SortDomain[T =
-/// Colour].fill(?x)`, a spec's rule. FAILS under [P] and [X]: both load. Each advised repair is run:
-/// the value written as a goal (the row above), or cited from an operation body, which
-/// answers `1`; and the fill as a variable typed at the sort — `rule colours(?x: Colour) :-
-/// true`, its goal answering both colours.
+/// body. FAILS under [P] and [X]: it loads. Each advised repair is run: the value written as a
+/// goal (the row above), or cited from an operation body, which answers `1`. A goal of a spec's
+/// rule at a CONCRETE bracket, `SortDomain[T = Colour].fill(?x)`, was refused here too, as a
+/// relation with no clause of its own. Since proposal 077 S3.1 it reads the dictionary built at
+/// load, and answers both colours, as its advised repair does — a variable typed at the sort,
+/// `rule colours(?x: Colour) :- true` (`wi_v69ps_s3_domain_by_head_test`, where the member goals
+/// still refused are rowed).
 #[test]
 fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
     crate::common::assert_refused_naming(
@@ -306,14 +308,8 @@ fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
         ],
         "a relation as a value",
     );
-    crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&bracket("  rule filled(?x) :- SortDomain[T = Colour].fill(?x)\n")),
-        &[
-            "`anthill.reflect.Fillable.fill` has no clause of its own",
-            "`rule colours(?x: Colour) :- true` and the goal `colours(?x)`",
-        ],
-        "a spec's rule",
-    );
+    let mut kb = crate::common::load_kb_with(&bracket("  rule filled(?x) :- SortDomain[T = Colour].fill(?x)\n"));
+    assert_eq!(crate::common::definite_unary(&mut kb, "atvc1.br.filled").len(), 2, "a spec's rule");
     let mut interp = crate::common::interp_for(&bracket(
         "  operation cited() -> Int64 effects {Error} = Wrap[T = Int64].el.takeN(5).length()\n",
     ));

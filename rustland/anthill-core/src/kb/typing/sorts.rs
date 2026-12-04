@@ -508,6 +508,10 @@ fn elaborate_rules(
     // dictionary its `fill` is handed — after the typer has read them as written, before the
     // routing refuses a spec's rule goal no clause answers (`block_members`).
     lower_block_condition_goals(kb);
+    // Proposal 077 S3.1: a spec's rule member at a concrete bracket (`SortDomain[T =
+    // Colour].fill(?x)`), read through the dictionary built here — after the blocks' own goals,
+    // before the routing's bracket check, which refused it before (`block_members`).
+    let concrete = lower_concrete_member_goals(kb);
 
     // A rule's declared requirements — the head introducer's guards — compiled into reads
     // of their dictionaries, each covered call woven through its own.
@@ -517,7 +521,7 @@ fn elaborate_rules(
     // that the guards' pass above has woven the covered ones (`block_members`).
     let uncovered = refuse_uncovered_member_goals(kb);
     sources.resize(errors.len(), None);
-    for (err, src) in installed.into_iter().chain(uncovered) {
+    for (err, src) in concrete.into_iter().chain(installed).chain(uncovered) {
         errors.push(err);
         sources.push(src);
     }

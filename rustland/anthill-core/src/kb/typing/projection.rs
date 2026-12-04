@@ -3994,17 +3994,12 @@ pub(super) fn projection_owner_spec(
 /// This is a gate, not an analysis: it answers "does anyone ask?", not "which carriers do
 /// they ask about". The precise question needs the concrete bindings at call sites, which
 /// only exist after the typer — and this pass must run before it.
+///
+/// (`SortDomain` and `Fillable` had a gate of their own here until proposal 077 S3.1, which
+/// derives their rows for every sort.)
 pub(crate) fn any_requirement_names_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
-    any_requirement_names_one_of(kb, &[spec])
-}
-
-/// [`any_requirement_names_spec`] for several specs in ONE walk — the relations it reads are
-/// the whole program's operations, so asking about two specs in two walks paid for the
-/// program twice (WI-20260925-SHED7: `SortDomain` and `Fillable`, measured ~22 ms per walk
-/// in a debug build).
-pub(crate) fn any_requirement_names_one_of(kb: &KnowledgeBase, specs: &[Symbol]) -> bool {
-    let canons: Vec<Symbol> = specs.iter().map(|&s| kb.canonical_sort_sym(s)).collect();
-    let named = |s: Symbol| canons.contains(&kb.canonical_sort_sym(s));
+    let canon = kb.canonical_sort_sym(spec);
+    let named = |s: Symbol| kb.canonical_sort_sym(s) == canon;
     if let Some(req_sym) = kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
         for rid in kb.rules_by_functor(req_sym) {
             if !kb.is_fact(rid) {
@@ -4080,7 +4075,7 @@ pub(crate) fn any_requirement_names_one_of(kb: &KnowledgeBase, specs: &[Symbol])
                 continue;
             };
             // A slot condition (`O: Ord[T]`) asks for its spec as a plain one does.
-            if canons.iter().any(|&c| condition_names_spec(kb, condition.spec(), c)) {
+            if condition_names_spec(kb, condition.spec(), canon) {
                 return true;
             }
         }

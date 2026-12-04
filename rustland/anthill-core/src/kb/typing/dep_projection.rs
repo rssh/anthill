@@ -1509,6 +1509,13 @@ pub enum UnavailableWhy {
     /// carries that to the SLD bridge ([`absence_is_unprovided`]), and whatever reads the call
     /// fails; a body that never reads it runs.
     NoProvider { goal: String, why: String },
+    /// Proposal 077 S3.3 (060.1 §8.20) — a typed column's type parameter that the citation's
+    /// argument is at EVERY instance of: `[]` is a list of every element type, `ok(value: "s")`
+    /// a `Result` of every error type. The argument fixes the parameter, as an operation call's
+    /// does, and holds nothing of its type, so the citation passes this absence for its
+    /// `SortDomain` and the column's `fill` never reads it. Read anyway, it is refused, naming
+    /// this. Fieldless: the slot's spec is `SortDomain`, which the record carries.
+    EveryInstance,
 }
 
 /// Does the absence `marker` names mean that no provider answers a requirement the call's
@@ -1600,6 +1607,7 @@ pub(crate) fn absence_marker_sym(kb: &mut KnowledgeBase, rec: AbsenceRecord) -> 
                     kb.qualified_name_of(*binder),
                 ),
                 UnavailableWhy::NoProvider { goal, .. } => format!(" no provider {goal}"),
+                UnavailableWhy::EveryInstance => " at every instance".to_string(),
             };
             format!("{NO_PROVIDER_NAME}[{spec_qn}{detail}]")
         }

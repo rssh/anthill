@@ -1086,6 +1086,11 @@ pub(super) fn type_var_display_name(kb: &KnowledgeBase, vid: VarId) -> String {
     if kb.is_pattern_slot(vid) {
         return "?".to_owned();
     }
+    // 060.1 §9 item 3 — a rigid of a rule's head bounds reads as its slot is spelled (`x.T`,
+    // `?t`), which already says whether it is a variable.
+    if kb.minted_param(vid.name()) == Some(MintedParam::RuleSpelled) {
+        return kb.local_name_of(vid.name()).to_owned();
+    }
     member_param_spelling(kb, vid.name()).unwrap_or_else(|| variable_spelling(kb, vid.name()))
 }
 

@@ -464,13 +464,17 @@ fn a_projection_in_a_result_is_read_off_the_argument() {
 /// nothing of `T`, and its open type's unknown `T` met `Int64` as a type of its own. The written
 /// twins answered nothing before this ticket. CONTROLS: a value its bound does not admit is
 /// still refused.
+///
+/// The bounds wrote the part the value carries as a variable (`E = ?e`, `T = ?a`) until 060.1 §9
+/// item 3 quantified a bound's variable, which a body may not fix: they write it now, and the
+/// part the value does not carry is still the bound's alone.
 #[test]
 fn a_typed_head_admits_a_value_whose_part_its_bound_fixes() {
     let ns = "wiwf14z.dom";
     let mut kb = crate::common::load_kb_with(&program(
         ns,
-        "  rule w1(?r: Result[T = Int64, E = ?e]) :- ?r <=> err(error: 5)\n  \
-         rule w2(?r: Result[T = ?a, E = Int64]) :- ?r <=> ok(value: 5)\n  \
+        "  rule w1(?r: Result[T = Int64, E = Int64]) :- ?r <=> err(error: 5)\n  \
+         rule w2(?r: Result[T = Int64, E = Int64]) :- ?r <=> ok(value: 5)\n  \
          rule n1(?r: Result[T = Int64, E = Bool]) :- true\n  \
          rule n2(?r: Result[T = Int64, E = ?e]) :- true\n",
     ));

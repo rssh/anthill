@@ -29,8 +29,9 @@
 //!    the shared `T` cannot be pinned, so the conformance goal suspends.
 //!  * [G] (RETIRED by WI-20260925-SHED7) the derivation gate's type-variable arm. A
 //!    `SortDomain` read is now built from a type — at run time by the resolver, at a
-//!    citation by the typer — and never from a provision row, so the arm is gone and
-//!    `nothing_is_derived_until_something_can_read_it` pins the narrower gate.
+//!    citation by the typer — and never from a provision row, so the arm is gone. The
+//!    narrower gate went with proposal 077 S3.1: every sort with a domain gets its rows
+//!    (`every_sort_with_a_domain_gets_its_rows`).
 //!  * [S] (RETIRED by WI-20260925-SHED7) the ground bound's static `S.domain(?x)`, which
 //!    backed out to `domain_member(?x, S)` — a relation SHED7 deleted, so there is nothing
 //!    left to back out to: `S.domain` IS the sort's derived `fill` now, not a call into
@@ -114,7 +115,7 @@ fn uncited(extra: &str) -> String {
 /// MODE (in) NEEDS NO CALLER: with `?x` bound, the implicit read DERIVES the dictionary
 /// from the value's carried type, as any anchored `require` does, and `apply_domain` checks
 /// membership through it. That derivation reads the `SortDomain` rows, which this program
-/// never asks for by name — the gate opens on `el`'s type-variable bound.
+/// never asks for by name — every sort with a domain has them (proposal 077 S3.1).
 #[test]
 fn a_bound_value_is_read_through_its_carried_type() {
     let mut kb =
@@ -156,38 +157,37 @@ fn a_bound_that_names_its_sort_enumerates_as_before() {
     assert_eq!(crate::common::definite_unary(&mut kb, "wi5g28a.s3u.pick").len(), 3);
 }
 
-/// THE GATE: the `SortDomain` rows cost ~115 ms per load (debug) in the typer's provision
-/// walks, so they are derived only when something reads them — a WRITTEN requirement
-/// (`kb::sort_domain_derive`). WI-20260925-SHED7: a type-variable bound no longer opens it;
-/// its citation's route is built from the type (`typing::sort_domain_route`), and its
-/// uncited read from the value, neither through a row.
+/// EVERY SORT WITH A DOMAIN GETS ITS ROWS (proposal 077 §5.3, decided 2026-12-02: eagerly;
+/// WI-20261127-V69PS S3.1). A demand gate derived them only where a written requirement named
+/// `SortDomain` or `Fillable`: a bound that names its sort read none, nor a type-variable bound,
+/// nor a rule's guard — which is how 077's row 2 was refused, "no impl provides `SortDomain`".
+/// Each program below gets each sort's `SortDomain` row and its `Fillable` row beside it,
+/// whatever it asks. The rows cost about 5% of a load (077 S1 (a), the release CLI). FAILS with
+/// the gate put back (`sort_domain_derive::run` deriving nothing where no requirement names
+/// either spec), measured: the first two programs list neither row. The third lists both either
+/// way, because its `countAt` states `requires SortDomain[T = X]`.
 #[test]
-fn nothing_is_derived_until_something_can_read_it() {
-    let domain_rows = |src: &str| -> Vec<String> {
-        crate::common::sort_provisions_all(&crate::common::load_kb_with(src))
-            .into_iter()
-            .filter(|(_, spec)| spec == "anthill.reflect.SortDomain")
-            .map(|(carrier, _)| carrier)
-            .collect()
-    };
-    let closed = domain_rows(
-        "namespace wi5g28a.s3g\n\
+fn every_sort_with_a_domain_gets_its_rows() {
+    let named = "namespace wi5g28a.s3g\n\
          \x20 sort Colour\n\
          \x20   entity red\n\
          \x20 end\n\
          \x20 rule pick(?x: Colour) :- true\n\
-         end\n",
-    );
-    assert!(closed.is_empty(), "a named-sort bound reads no row, so none is derived: {closed:?}");
-    let still_closed = domain_rows(&uncited(""));
-    assert!(
-        still_closed.is_empty(),
-        "a type-variable bound reads no row either: {still_closed:?}",
-    );
-    let open = domain_rows(PROGRAM);
-    assert!(
-        open.iter().any(|c| c == "wi5g28a.s3.Colour") && open.iter().any(|c| c == "wi5g28a.s3.Wrap"),
-        "a written `requires SortDomain[…]` opens the gate, for every sort with a domain: \
-         {open:?}",
-    );
+         end\n";
+    let mut missing: Vec<String> = Vec::new();
+    for (src, carriers) in [
+        (named.to_string(), vec!["wi5g28a.s3g.Colour"]),
+        (uncited(""), vec!["wi5g28a.s3u.Colour", "wi5g28a.s3u.Wrap"]),
+        (PROGRAM.to_string(), vec!["wi5g28a.s3.Colour", "wi5g28a.s3.Wrap"]),
+    ] {
+        let rows = crate::common::sort_provisions_all(&crate::common::load_kb_with(&src));
+        for spec in ["anthill.reflect.SortDomain", "anthill.reflect.Fillable"] {
+            for carrier in &carriers {
+                if !rows.iter().any(|(c, s)| c == carrier && s == spec) {
+                    missing.push(format!("{carrier} | {spec}"));
+                }
+            }
+        }
+    }
+    assert_eq!(missing, Vec::<String>::new(), "each sort has both rows");
 }

@@ -935,7 +935,9 @@ end
 ///
 /// FAILS WHEN BACKED OUT (the splice opened by `term_from_debruijn` again), MEASURED: `typed`
 /// 4 terms a query against its twin's 2, `elRed` / `elNil` / `elInts` 3 against 2, `tieq` 4
-/// against 2 — and over the whole `anthill-core` crate this row alone. The σ half of the
+/// against 2 — and over the whole `anthill-core` crate this row alone. (`tie`'s body was `?x <=>
+/// [1], ?r <=> [2]` until 060.1 §9 item 3 quantified the tie's `?t`, which a body may not fix;
+/// the citation `tie([1], [2])` fixes it.) The σ half of the
 /// change (a spliced spine read on every carrier) is driven by
 /// `wi_tcsgt_structural_bracket_entry_test::an_entry_under_a_rules_let_and_if_is_the_type`. A goal ARGUMENT holding a fresh variable (`same([?h], [red()])`) still interns
 /// when the head is matched, typed or not — the clause-head path, not the typed head — so no
@@ -965,8 +967,8 @@ namespace shed7growth
   rule elNilU(1)  :- Wrap.elU([])
   rule elInts(1)  :- Wrap.el([1, 2])
   rule elIntsU(1) :- Wrap.elU([1, 2])
-  rule tie(?x: List[T = ?t], ?r: List[T = ?t]) :- ?x <=> [1], ?r <=> [2]
-  rule tieU(?x, ?r) :- ?x <=> [1], ?r <=> [2]
+  rule tie(?x: List[T = ?t], ?r: List[T = ?t]) :- true
+  rule tieU(?x, ?r) :- true
   rule tieq(1)  :- tie([1], [2])
   rule tieqU(1) :- tieU([1], [2])
 end

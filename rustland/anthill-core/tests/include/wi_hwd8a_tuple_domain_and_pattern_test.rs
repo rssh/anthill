@@ -506,7 +506,9 @@ fn a_requirement_at_a_tuple_is_answered() {
 /// there, and a written one would never be read. Refused at load, one error per provider and
 /// type — at a tuple, at an alias of one, at a labelled tuple, and on a conditional row over a
 /// parameter. A `SortDomain` written at a sort loads as before, a sort holding a tuple among its
-/// arguments included; that control passes either way by design.
+/// arguments included; that control passes either way by design. Each is written on its
+/// carrier since proposal 077 S3.1 refused a `SortDomain` written at another sort (question 5):
+/// `V` and `Inside` wrote `Colour`'s and `Option[T = (Colour, Colour)]`'s before.
 #[test]
 fn a_written_sort_domain_at_a_tuple_is_refused() {
     let ns = "test.hwd8a.w";
@@ -527,8 +529,8 @@ fn a_written_sort_domain_at_a_tuple_is_refused() {
     assert!(errs.iter().all(|e| e.contains("none may be written at a tuple type")), "{errs:#?}");
     let at_sorts = src(
         ns,
-        "  sort V\n    entity v\n    provides SortDomain[T = Colour]\n  end\n  \
-         sort Inside\n    entity inside\n    provides SortDomain[T = Option[T = (Colour, Colour)]]\n  end\n",
+        "  sort V\n    entity v\n    provides SortDomain[T = V] where\n      rule fill(v) :- true\n    end\n  end\n  \
+         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
     );
     assert_eq!(load_errors_of(&at_sorts), Vec::<String>::new(), "a SortDomain at a sort loads");
 }

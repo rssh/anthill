@@ -603,8 +603,9 @@ end
     let kb = crate::common::load_kb_with(src);
     // WI-1098: outside the equality family, because `Rec` and `Other` are composites
     // and every composite now derives `PartialEq`+`Eq` — rows about structural
-    // equality, not about where the `Show` claim filed.
-    let carriers: Vec<String> = crate::common::sort_provisions_outside_equality(&kb)
+    // equality, not about where the `Show` claim filed. Outside the domain family too, for
+    // the same reason: every sort with a domain derives `SortDomain` and `Fillable` (077 S3.1).
+    let carriers: Vec<String> = crate::common::sort_provisions_outside_derived(&kb)
         .into_iter()
         .filter(|(c, _)| c.starts_with("test.wi1000.orphanclaim."))
         .map(|(c, _)| c)

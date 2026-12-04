@@ -1340,6 +1340,20 @@ pub enum LoadError {
         /// The tuple type it is written at, displayed.
         tuple: String,
     },
+    /// Proposal 077 §5.1, its question 5 — a `provides anthill.reflect.SortDomain[T = …]` whose
+    /// `T` is not headed by the sort that writes it (`typing::sort_domain_off_its_carrier`, asked
+    /// where the clause is loaded, which then files nothing of it): a type's domain is written on
+    /// its carrier, the sort the type is, and a witness would give the type a second one.
+    SortDomainOffItsCarrier {
+        /// The sort the provision is written on, qualified.
+        provider: String,
+        /// The type it is written at, displayed.
+        at: String,
+        /// Whether that type is an arrow's, which has no sort to write a domain in.
+        arrow: bool,
+        /// The `provides` clause.
+        span: Span,
+    },
     /// Proposal 071 §1.2 — a `provides anthill.reflect.TypePattern[…]` other than its one
     /// row, `TypeValuePattern`'s `provides TypePattern[T = T] :- TypeValue[T = T]` at its own
     /// `T` (`typing::written_type_pattern_provisions`). Refused wherever it is written, as
@@ -3677,6 +3691,7 @@ impl LoadError {
             | LoadError::UnknownEntityField { span, .. }
             | LoadError::SecondaryEntryContent { span, .. }
             | LoadError::ProvidesNamesDataSort { span, .. }
+            | LoadError::SortDomainOffItsCarrier { span, .. }
             | LoadError::RequiresNamesDataSort { span, .. }
             | LoadError::ProvidesAtAliasAddress { span, .. }
             | LoadError::SpecAliasRefused { span, .. }
@@ -4287,6 +4302,9 @@ impl LoadError {
             }
             LoadError::SortDomainWrittenAtTuple { provider, tuple } => {
                 format!("'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, but a tuple's `SortDomain` is derived from its components' and none may be written at a tuple type: the derived one answers there, and a written one would never be read. Delete the clause.")
+            }
+            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
+                format!("{}: {}", loc.format_start(*span), sort_domain_off_its_carrier_message(provider, at, *arrow))
             }
             LoadError::HandWrittenTypePattern { provider } => {
                 format!("a `provides anthill.reflect.TypePattern[…]` is written for '{}', but `TypePattern` has one row, `TypeValuePattern`'s, and no other may be written: a written `admits` would make what a type pattern admits a claim instead of a fact. Delete the clause: a type with a `TypeValue` instance is already a pattern.",
@@ -7087,6 +7105,15 @@ impl std::fmt::Display for LoadError {
                     "'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, \
                      but a tuple's `SortDomain` is derived from its components' and none may \
                      be written at a tuple type",
+                )
+            }
+            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
+                write!(
+                    f,
+                    "{} at {}..{}",
+                    sort_domain_off_its_carrier_message(provider, at, *arrow),
+                    span.start,
+                    span.end
                 )
             }
             LoadError::HandWrittenTypePattern { provider } => {
@@ -10429,6 +10456,27 @@ fn provided_spec_symbol(
         }
         _ => Ok(None),
     }
+}
+
+/// Proposal 077 §5.1, question 5 — the sentence for [`LoadError::SortDomainOffItsCarrier`], one
+/// owner for its two rendering paths.
+fn sort_domain_off_its_carrier_message(provider: &str, at: &str, arrow: bool) -> String {
+    if arrow {
+        // An arrow is no sort: the advice to write the domain in the type's own sort would send
+        // the author nowhere (077 S3.1 review).
+        return format!(
+            "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but an arrow \
+             type is no sort, and no `SortDomain` is written for it (proposal 077 §5.1). Delete \
+             this clause."
+        );
+    }
+    format!(
+        "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but a `SortDomain` is \
+         written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one \
+         domain, and this clause would give `{at}` a second one. Write the domain in the type's \
+         own sort, as `provides SortDomain[T = …] where rule fill(…) … end`, and delete this \
+         clause."
+    )
 }
 
 /// WI-1106 — the sentence for [`LoadError::ProvidesNamesDataSort`]. One owner, for the
@@ -23209,6 +23257,16 @@ pub(crate) struct BlockJob {
     pub(crate) site: SourceSpan,
 }
 
+/// Why a provision's `where` block's rules do not load (`Loader::block_refusal`).
+enum BlockRefusal {
+    /// Said at the block, once.
+    Said(String),
+    /// A `SortDomain` block on another sort than its carrier (proposal 077 question 5). Its
+    /// provision is a witness, refused where it is loaded (`Loader::load_provides_clause`), which
+    /// says so once; the block says nothing of its own.
+    Witness,
+}
+
 /// WI-743 (proposal 060 §2.2) — one sort's collected derivation, built during the item
 /// walk and consumed by [`derive_sort_domains`].
 #[derive(Clone)]
@@ -23809,6 +23867,7 @@ fn expand_rule_head_bound_type_params(kb: &mut KnowledgeBase) -> Vec<LoadError> 
         if bounds.is_empty() {
             continue;
         }
+        let frame: Vec<VarId> = kb.rule_globals(rid).to_vec();
         // The expansion completes a type's unwritten parameters, and is defined on the
         // type's term. A bound it leaves alone stays as it is, on its carrier; one it
         // completes is the completed type, which nobody wrote.
@@ -23817,12 +23876,33 @@ fn expand_rule_head_bound_type_params(kb: &mut KnowledgeBase) -> Vec<LoadError> 
         for (db, bound) in bounds {
             let as_term = node_occurrence::value_to_term(kb, &bound)
                 .expect("a rule head's bound is a type, which has a term");
-            let e = expand_unwritten_type_params(kb, as_term);
+            // 060.1 §9 item 3 — a slot is named by the way to it from its column (`x.T`).
+            let path = frame_var(&frame, db).map(|v| {
+                let column = kb.local_name_of(v.name()).to_owned();
+                kb.rule_spelled_name(&column)
+            });
+            let e = expand_unwritten_type_params_named(kb, as_term, SlotNaming::RuleHead { path, frame: &frame });
             if e == as_term {
                 expanded.push((db, bound));
             } else {
                 changed = true;
                 expanded.push((db, Value::term(e)));
+            }
+        }
+        // 060.1 §9 item 3 — each projection `x.T` the bounds write is the type `x`'s bound, as
+        // just expanded, writes at `T`: read once, and the projection's variable is gone.
+        let projections = kb.rule_head_projections(rid).to_vec();
+        if !projections.is_empty() {
+            kb.clear_rule_head_projections(rid);
+            changed = true;
+            let read = read_head_projections(kb, &frame, &expanded, &projections, &mut errors);
+            for (_, bound) in &mut expanded {
+                let as_term = node_occurrence::value_to_term(kb, bound)
+                    .expect("a rule head's bound is a type, which has a term");
+                let replaced = replace_debruijn(kb, as_term, &read);
+                if replaced != as_term {
+                    *bound = Value::term(replaced);
+                }
             }
         }
         if !changed {
@@ -23959,21 +24039,104 @@ fn head_is_equational(kb: &KnowledgeBase, head: TermId) -> bool {
 /// names a parameterised sort bare gets no variable — the sort declines
 /// ([`bare_parameterised_sort_in`]). This runs on a bound written in a rule head.
 pub(crate) fn expand_unwritten_type_params(kb: &mut KnowledgeBase, t: TermId) -> TermId {
+    expand_unwritten_type_params_named(kb, t, SlotNaming::Plain)
+}
+
+/// How [`expand_unwritten_type_params_named`] names the variable it mints for a slot.
+#[derive(Clone, Copy)]
+enum SlotNaming<'a> {
+    /// By the slot's short name: a typed query variable's type.
+    Plain,
+    /// 060.1 §9 item 3 — a rule head's bound: for the slot and the way to it from its column
+    /// through sorts' parameters (`path`, [`MintedParam::RuleSlot`]), so the clause's typing
+    /// names it as the slot is spelled (`x.T`, `x.T.T`); `None` once the way passes anything
+    /// else. `frame` is the clause's, whose `?` variables ([`MintedParam::RuleOpen`]) are slots
+    /// left open where written at a sort's parameter.
+    RuleHead { path: Option<Symbol>, frame: &'a [VarId] },
+}
+
+impl SlotNaming<'_> {
+    /// The naming at the sort's parameter `key`, one step further along the way.
+    fn at(self, kb: &mut KnowledgeBase, key: Symbol) -> Self {
+        match self {
+            SlotNaming::Plain => SlotNaming::Plain,
+            SlotNaming::RuleHead { path, frame } => {
+                let path = path.map(|p| {
+                    let way = format!(
+                        "{}.{}",
+                        kb.local_name_of(p),
+                        super::typing::short_name_of(kb.local_name_of(key))
+                    );
+                    kb.rule_spelled_name(&way)
+                });
+                SlotNaming::RuleHead { path, frame }
+            }
+        }
+    }
+
+    /// The naming past what is no sort's parameter: the way is lost.
+    fn lost(self) -> Self {
+        match self {
+            SlotNaming::Plain => SlotNaming::Plain,
+            SlotNaming::RuleHead { frame, .. } => SlotNaming::RuleHead { path: None, frame },
+        }
+    }
+
+    /// A fresh variable for the slot that is the sort's parameter `key`.
+    fn mint(self, kb: &mut KnowledgeBase, key: Symbol) -> TermId {
+        match self {
+            SlotNaming::Plain => fresh_global(kb, kb.local_name_of(key).to_string().as_str()),
+            SlotNaming::RuleHead { path, .. } => {
+                let name = kb.rule_slot_name(path, key);
+                let var = kb.fresh_var(name);
+                kb.alloc(Term::Var(Var::Global(var)))
+            }
+        }
+    }
+
+    /// Whether `written`, at a sort's parameter, is a `?` of a rule head's bound: the slot left
+    /// open.
+    fn is_open(self, kb: &KnowledgeBase, written: TermId) -> bool {
+        let SlotNaming::RuleHead { frame, .. } = self else {
+            return false;
+        };
+        let var = match kb.get_term(written) {
+            Term::Var(Var::DeBruijn(d)) => frame_var(frame, *d),
+            Term::Var(Var::Global(v)) => Some(*v),
+            _ => None,
+        };
+        var.is_some_and(|v| kb.minted_param(v.name()) == Some(super::MintedParam::RuleOpen))
+    }
+}
+
+/// The variable at De Bruijn index `d` of a clause's `frame` (its globals, outermost first).
+fn frame_var(frame: &[VarId], d: u32) -> Option<VarId> {
+    frame.len().checked_sub(1 + d as usize).map(|position| frame[position])
+}
+
+/// 060.1 §9 item 3 — the short names of the type parameters the sort a type application's
+/// `functor` applies declares: not an entity's fields, nor a tuple component's `name` and `type`;
+/// none for a structural type form (a tuple, an arrow, a rigid projection), which applies no
+/// sort. A slot of a rule head's bound is at one of them, and a projection `x.T` reads one.
+fn declared_type_param_names(kb: &KnowledgeBase, functor: Symbol) -> Vec<String> {
+    if super::typing::is_structural_type_form(kb, functor) {
+        return Vec::new();
+    }
+    kb.type_param_syms_of(functor)
+        .iter()
+        .map(|p| super::typing::short_name_of(kb.local_name_of(*p)).to_owned())
+        .collect()
+}
+
+/// [`expand_unwritten_type_params`], each variable it mints named by `naming`.
+fn expand_unwritten_type_params_named(kb: &mut KnowledgeBase, t: TermId, naming: SlotNaming<'_>) -> TermId {
     match kb.get_term(t).clone() {
         // A BARE reference to a parameterised sort: every parameter is unwritten.
         Term::Ref(s) => match kb.domain_params_of(kb.canonical_sort_sym(s)) {
             Some(ps) if !ps.is_empty() => {
                 let keys: Vec<Symbol> = ps.iter().map(|p| p.key).collect();
                 let base = kb.make_sort_ref(s);
-                let bindings: Vec<(Symbol, TermId)> = keys
-                    .into_iter()
-                    .map(|k| {
-                        (
-                            k,
-                            fresh_global(kb, kb.local_name_of(k).to_string().as_str()),
-                        )
-                    })
-                    .collect();
+                let bindings: Vec<(Symbol, TermId)> = keys.into_iter().map(|k| (k, naming.mint(kb, k))).collect();
                 kb.make_parameterized_type(base, &bindings)
             }
             _ => t,
@@ -23991,22 +24154,42 @@ pub(crate) fn expand_unwritten_type_params(kb: &mut KnowledgeBase, t: TermId) ->
             if pos_args.is_empty() && named_args.is_empty() {
                 return t;
             }
+            // A STRUCTURAL type form — a constructor of `TypeExtractor`, such as the member
+            // of a sort whose parameters are open (`Buf.N`, a rigid projection) — is no
+            // application of a sort: it has no parameter to fill, and is rebuilt as itself
+            // around what its arguments expand to.
+            let structural = super::typing::is_structural_type_form(kb, functor);
+            // A `?` is the slot left open at a sort's declared parameter alone, and the way to a
+            // slot runs through them.
+            let declared = declared_type_param_names(kb, functor);
+            let is_param = |kb: &KnowledgeBase, k: Symbol| {
+                let short = super::typing::short_name_of(kb.local_name_of(k));
+                declared.iter().any(|p| p == short)
+            };
             // A PARTIALLY written application keeps what was written and fills the rest:
             // `Map[K = Int64]` on a two-parameter `Map` gets `V = ?v`. Written arguments
             // recurse, so a bare sort NESTED inside one expands too.
             let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
             for &(k, c) in &named_args {
-                named.push((k, expand_unwritten_type_params(kb, c)));
+                let c = if !is_param(kb, k) {
+                    // No sort's parameter — a tuple's component, a structural form's argument:
+                    // a slot below it is reached by no way through sorts' parameters.
+                    expand_unwritten_type_params_named(kb, c, naming.lost())
+                } else if naming.is_open(kb, c) {
+                    // 060.1 §9 item 3 — a `?` written at a sort's parameter is the slot left
+                    // open, and takes the variable an unwritten one would.
+                    naming.mint(kb, k)
+                } else {
+                    let at = naming.at(kb, k);
+                    expand_unwritten_type_params_named(kb, c, at)
+                };
+                named.push((k, c));
             }
             let mut pos: SmallVec<[TermId; 4]> = SmallVec::new();
             for &c in &pos_args {
-                pos.push(expand_unwritten_type_params(kb, c));
+                pos.push(expand_unwritten_type_params_named(kb, c, naming.lost()));
             }
-            // A STRUCTURAL type form — a constructor of `TypeExtractor`, such as the member
-            // of a sort whose parameters are open (`Buf.N`, a rigid projection) — is no
-            // application of a sort: it has no parameter to fill, and is rebuilt as itself
-            // around what its arguments expand to.
-            if super::typing::is_structural_type_form(kb, functor) {
+            if structural {
                 return if pos == pos_args && named == named_args {
                     t
                 } else {
@@ -24024,7 +24207,7 @@ pub(crate) fn expand_unwritten_type_params(kb: &mut KnowledgeBase, t: TermId) ->
                     .filter(|k| !named.iter().any(|&(w, _)| w == *k))
                     .collect();
                 for k in missing {
-                    let v = fresh_global(kb, kb.local_name_of(k).to_string().as_str());
+                    let v = naming.mint(kb, k);
                     named.push((k, v));
                 }
             }
@@ -24046,6 +24229,115 @@ pub(crate) fn expand_unwritten_type_params(kb: &mut KnowledgeBase, t: TermId) ->
             }
         }
         _ => t,
+    }
+}
+
+/// 060.1 §9 item 3 — what each projection `x.T` of a clause's head bounds reads, by the frame
+/// slot the loader stood at it: the type column `x`'s bound (`bounds`, expanded) writes at its
+/// parameter `T`, a projection written there read in turn. A projection that reads nothing —
+/// `x` with no bound, a bound with no such parameter, a cycle of projections — is refused,
+/// located at it, and reads a variable no reader holds to anything ([`MintedParam::Refused`]),
+/// so the refusal is the one report it draws.
+fn read_head_projections(
+    kb: &mut KnowledgeBase,
+    frame: &[VarId],
+    bounds: &[(u32, Value)],
+    projections: &[super::HeadProjection],
+    errors: &mut Vec<LoadError>,
+) -> HashMap<u32, TermId> {
+    let spelled = |kb: &KnowledgeBase, p: &super::HeadProjection| {
+        format!("{}.{}", kb.local_name_of(p.column), kb.local_name_of(p.member))
+    };
+    // What each projection's column writes at its parameter, as written: another projection's
+    // variable stays in it.
+    let mut written: HashMap<u32, TermId> = HashMap::new();
+    let mut refused: Vec<(&super::HeadProjection, String)> = Vec::new();
+    for p in projections {
+        let column = kb.local_name_of(p.column).to_owned();
+        let bound = bounds.iter().find(|(d, _)| {
+            frame_var(frame, *d).is_some_and(|v| kb.local_name_of(v.name()) == column)
+        });
+        let Some((_, bound)) = bound else {
+            refused.push((p, format!("the head writes no type for `{column}` to read a parameter of")));
+            continue;
+        };
+        let bound = node_occurrence::value_to_term(kb, bound).expect("a rule head's bound is a type, which has a term");
+        let member = kb.local_name_of(p.member).to_owned();
+        // At a parameter the sort `x`'s type applies declares: what a tuple or an arrow is built
+        // of is no type a projection reads (`x.fields` of a tuple).
+        let at = match kb.get_term(bound) {
+            Term::Fn { functor, named_args, .. } if declared_type_param_names(kb, *functor).contains(&member) => {
+                named_args
+                    .iter()
+                    .find(|(k, _)| super::typing::short_name_of(kb.local_name_of(*k)) == member)
+                    .map(|&(_, c)| c)
+            }
+            _ => None,
+        };
+        match at {
+            Some(c) => {
+                written.insert(p.slot, c);
+            }
+            None => {
+                let ty = super::typing::type_display_name_value(kb, &Value::term(bound));
+                refused.push((p, format!("`{column}`'s type `{ty}` has no parameter `{member}`")));
+            }
+        }
+    }
+    // A projection written in terms of others reads them: one more each round, so a chain is
+    // read after as many rounds as there are projections, and one still reading a projection
+    // then is in a cycle.
+    for _ in 0..projections.len() {
+        let mut next = written.clone();
+        for (slot, t) in &written {
+            next.insert(*slot, replace_debruijn(kb, *t, &written));
+        }
+        if next == written {
+            break;
+        }
+        written = next;
+    }
+    let slots: Vec<u32> = written.keys().copied().collect();
+    for p in projections {
+        let Some(t) = written.get(&p.slot).copied() else { continue };
+        if mentions_debruijn(kb, t, &slots) {
+            refused.push((p, "the projections it is read through come back to it, so no type is written for it".to_owned()));
+        }
+    }
+    for (p, why) in refused {
+        let error = LoadError::TypeMemberOpen {
+            name: spelled(kb, p),
+            why,
+            span: p.span.span,
+        };
+        errors.push(error.located_in_kb_source(kb, p.span.source));
+        let named = kb.refused_type_name(p.member);
+        let var = kb.fresh_var(named);
+        written.insert(p.slot, kb.alloc(Term::Var(Var::Global(var))));
+    }
+    written
+}
+
+/// `t` with each `DeBruijn(d)` that `with` maps replaced by what it maps it to.
+fn replace_debruijn(kb: &mut KnowledgeBase, t: TermId, with: &HashMap<u32, TermId>) -> TermId {
+    match kb.get_term(t) {
+        Term::Var(Var::DeBruijn(d)) => with.get(d).copied().unwrap_or(t),
+        Term::Fn { .. } => kb.map_fn_children(t, |kb, c| replace_debruijn(kb, c, with)),
+        _ => t,
+    }
+}
+
+/// Whether `t` holds `DeBruijn(d)` for a `d` of `slots`.
+fn mentions_debruijn(kb: &KnowledgeBase, t: TermId, slots: &[u32]) -> bool {
+    match kb.get_term(t) {
+        Term::Var(Var::DeBruijn(d)) => slots.contains(d),
+        Term::Fn {
+            pos_args, named_args, ..
+        } => pos_args
+            .iter()
+            .chain(named_args.iter().map(|(_, c)| c))
+            .any(|&c| mentions_debruijn(kb, c, slots)),
+        _ => false,
     }
 }
 
@@ -28264,9 +28556,10 @@ pub(crate) fn alias_read(
     alias_nodes: bool,
     span: SourceSpan,
     owner: Option<Symbol>,
+    open: Option<Symbol>,
 ) -> Option<node_occurrence::TypeChild> {
     use node_occurrence::TypeChild;
-    let stands_for = match alias_type_at_a_use(kb, written, within) {
+    let stands_for = match alias_type_at_a_use(kb, written, within, open) {
         // An alias of a type parameter (`sort OS = S` inside `sort Outer[S]`) is that
         // parameter's variable, and stays it: a variable has its own spellings, and
         // the readers that ask "is this type a variable" match them by carrier
@@ -28311,44 +28604,76 @@ pub(crate) fn alias_read(
 
 /// The type the type alias `written` stands for at one use (`Loader::bare_alias_type`), `None`
 /// for a name that is no alias and for one read as written there — an alias naming a type
-/// parameter of the sort declaring it, outside that sort (`within` false).
+/// parameter of the sort declaring it, outside that sort (`within` false). `open` names the
+/// variables its open slots take at this use ([`open_slots_anew`]).
 pub(crate) fn alias_type_at_a_use(
     kb: &mut KnowledgeBase,
     written: Symbol,
     within: bool,
+    open: Option<Symbol>,
 ) -> Option<crate::eval::value::Value> {
     let stands_for = kb.alias_types.get(&written)?.clone();
     if super::typing::holds_type_parameter_var(kb, &stands_for) && !within {
         return None;
     }
     let mut at_this_use = [stands_for];
-    open_slots_anew(kb, &mut at_this_use);
+    open_slots_anew(kb, &mut at_this_use, open);
     let [at_this_use] = at_this_use;
     Some(at_this_use)
 }
 
 /// `Loader::open_slots_anew`: each slot an alias's definition leaves open with `?` is an
-/// unknown of this use alone, the same one wherever it occurs in `types`.
-fn open_slots_anew(kb: &mut KnowledgeBase, types: &mut [crate::eval::value::Value]) {
-    let mut open: Vec<VarId> = Vec::new();
+/// unknown of this use alone, the same one wherever it occurs in `types`. Each takes its own
+/// name, or `open` where one is given and it occurs once: a use in a rule head's bound names
+/// such a variable as a `?` written there is named ([`MintedParam::RuleOpen`], 060.1 §9 item 3),
+/// so the slot it is at names it. One the alias writes twice (`Pair[L = ?a, R = ?a]`) ties two
+/// slots, and keeps its name: the sweep would give each slot a variable of its own.
+///
+/// [`MintedParam::RuleOpen`]: super::MintedParam::RuleOpen
+fn open_slots_anew(kb: &mut KnowledgeBase, types: &mut [crate::eval::value::Value], open: Option<Symbol>) {
+    let name = open;
+    let mut open_vars: Vec<VarId> = Vec::new();
     for t in types.iter() {
         for v in kb.collect_vars(t) {
-            if !kb.is_canonical_type_param_var(v) && !open.contains(&v) {
-                open.push(v);
+            if !kb.is_canonical_type_param_var(v) && !open_vars.contains(&v) {
+                open_vars.push(v);
             }
         }
     }
-    if open.is_empty() {
+    if open_vars.is_empty() {
         return;
     }
     let mut anew = crate::kb::subst::Substitution::new();
-    for v in open {
-        let fresh = kb.fresh_var(v.name());
+    let mut occurrences: HashMap<VarId, usize> = HashMap::new();
+    if name.is_some() {
+        for t in types.iter() {
+            let t = node_occurrence::value_to_term(kb, t).expect("an alias's type is recorded only where its term is");
+            count_global_vars(kb, t, &mut occurrences);
+        }
+    }
+    for v in open_vars {
+        let once = occurrences.get(&v) == Some(&1);
+        let fresh = kb.fresh_var(name.filter(|_| once).unwrap_or(v.name()));
         let fresh = kb.alloc(Term::Var(Var::Global(fresh)));
         anew.bind_term(kb, v, fresh);
     }
     for t in types.iter_mut() {
         *t = node_occurrence::subst_value_type(kb, t, &anew).0;
+    }
+}
+
+/// Each `Var::Global` of `t`, counted by its occurrences.
+fn count_global_vars(kb: &KnowledgeBase, t: TermId, counts: &mut HashMap<VarId, usize>) {
+    match kb.get_term(t) {
+        Term::Var(Var::Global(v)) => *counts.entry(*v).or_insert(0) += 1,
+        Term::Fn {
+            pos_args, named_args, ..
+        } => {
+            for &c in pos_args.iter().chain(named_args.iter().map(|(_, c)| c)) {
+                count_global_vars(kb, c, counts);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -32160,6 +32485,14 @@ struct Loader<'a> {
     // each head, mapped to DeBruijn indices, and installed on the RuleEntry as
     // per-variable `Type` bounds (the typed-rule-pattern firing guard).
     rule_head_type_bounds: Vec<(VarId, Value)>,
+    // 060.1 §9 item 3 — the names of the head's columns, while its bounds convert: a variable
+    // the head writes (`?x`) or a parameter it names (`x: List`). `x.T` in a bound is the
+    // projection off the column `x` exactly when `x` is one of them.
+    rule_head_columns: HashSet<String>,
+    // 060.1 §9 item 3 — each projection `x.T` this head's bounds write: the variable the
+    // loader stood at it, the column, the member, where it is written. Installed on the
+    // clause beside its bounds (`KnowledgeBase::install_rule_head_projections`).
+    rule_head_projections: Vec<(VarId, Symbol, Symbol, SourceSpan)>,
     // WI-742 (proposal 060 §2.1) — the SIGIL-FREE typed clause variables this rule's
     // head introduces: `rule adult(p: Person, age: Int) :- person(p), …`. Name → the
     // KB variable it denotes, for the clause's lifetime.
@@ -32702,6 +33035,8 @@ impl<'a> Loader<'a> {
             in_value_position: false,
             in_fact_head: false,
             rule_head_type_bounds: Vec::new(),
+            rule_head_columns: HashSet::new(),
+            rule_head_projections: Vec::new(),
             rule_param_vars: HashMap::new(),
             rule_tvar_bounds: HashMap::new(),
             rule_tvar_vars: HashMap::new(),
@@ -33419,6 +33754,61 @@ impl<'a> Loader<'a> {
             return None;
         }
         self.rule_tvar_vars.get(name).copied()
+    }
+
+    /// 060.1 §9 item 3 — the names of the columns the head `tid` writes: each variable in it
+    /// (`?x`), and each name an argument of the head is written under, which in the parameter
+    /// form (`rule p(x: List)`) is the column's variable — of the left side, where the head is a
+    /// connective's (`f(x: List) <=> …`). A name written deeper is a field of a value the head
+    /// matches (`wrap(v: ?x)`'s `v`), not a column. Read before the head converts, so a bound may
+    /// project off a column written after it.
+    fn parse_head_column_names(&self, tid: ParseTermId) -> HashSet<String> {
+        let mut names = HashSet::new();
+        let subject = parse_connective_head(&self.parsed.symbols, &self.parsed.terms, tid).map_or(tid, |(_, lhs, _)| lhs);
+        if let Term::Fn { named_args, .. } = self.parsed.terms.get(subject) {
+            for &(key, _) in named_args {
+                names.insert(self.parsed.symbols.local_name(key).to_owned());
+            }
+        }
+        let mut pending = vec![tid];
+        while let Some(id) = pending.pop() {
+            match self.parsed.terms.get(id) {
+                Term::Var(Var::Global(vid)) => {
+                    names.insert(self.parsed.symbols.local_name(vid.name()).to_owned());
+                }
+                Term::Fn {
+                    pos_args, named_args, ..
+                } => {
+                    pending.extend(pos_args.iter().copied());
+                    pending.extend(named_args.iter().map(|&(_, value)| value));
+                }
+                _ => {}
+            }
+        }
+        names
+    }
+
+    /// 060.1 §9 item 3 — `x.T` in a rule head's bound, `x` a column of the head
+    /// ([`Self::rule_head_columns`]): the type `x`'s bound writes at its parameter `T`. Its
+    /// bound may name a sort declared later and is expanded only then, so the projection is
+    /// read there too (`expand_rule_head_bound_type_params`); here the loader stands a
+    /// variable of the clause at it and records what it projects. `None` for any other name.
+    fn rule_head_projection(&mut self, name: &Name) -> Option<node_occurrence::TypeChild> {
+        if !self.in_rule_head_bound || name.segments.len() != 2 {
+            return None;
+        }
+        let column = self.parsed.symbols.local_name(name.segments[0]).to_owned();
+        if !self.rule_head_columns.contains(&column) {
+            return None;
+        }
+        let member = self.parsed.symbols.local_name(name.segments[1]).to_owned();
+        let spelled = self.kb.rule_spelled_name(&format!("{column}.{member}"));
+        let var = self.kb.fresh_var(spelled);
+        let (column, member) = (self.kb.intern(&column), self.kb.intern(&member));
+        let site = SourceSpan::from_span(self.source_id, name.span);
+        self.rule_head_projections.push((var, column, member, site));
+        // The carrier the head's written type parameter takes (`rule_head_bound_var`'s).
+        Some(node_occurrence::TypeChild::Interned(self.kb.alloc(Term::Var(Var::Global(var)))))
     }
 
     /// WI-20261005-KSSA4 — the bound a spec MEMBER named in a rule head lowers to
@@ -43905,8 +44295,10 @@ impl<'a> Loader<'a> {
             what: what.to_owned(),
             span: site.span,
         });
-        // Refused, and not built: a later check would report the value again as the type.
+        // Refused, and not built: a later check would report the value again as the type. Its
+        // variable is no rule's quantified one either ([`MintedParam::Refused`]).
         let named = self.kb.intern(&name);
+        let named = self.kb.refused_type_name(named);
         let var = Var::Global(self.kb.fresh_var(named));
         let child = self.kb.type_var_child(var, site, self.current_owner);
         node_occurrence::type_child_as_value(&child)
@@ -44578,7 +44970,8 @@ impl<'a> Loader<'a> {
         };
         let written = *written;
         let within = self.within_declaring_scope_of(written);
-        alias_read(self.kb, written, within, self.alias_nodes, span, owner).unwrap_or(child)
+        let open = self.open_slot_name();
+        alias_read(self.kb, written, within, self.alias_nodes, span, owner, open).unwrap_or(child)
     }
 
     /// The type a type ALIAS written bare in a type position stands for — `Box[V = Int64]`
@@ -44615,7 +45008,8 @@ impl<'a> Loader<'a> {
     /// ([`Self::open_slots_anew`]).
     fn bare_alias_type(&mut self, written: Symbol) -> Option<crate::eval::value::Value> {
         let within = self.within_declaring_scope_of(written);
-        alias_type_at_a_use(self.kb, written, within)
+        let open = self.open_slot_name();
+        alias_type_at_a_use(self.kb, written, within, open)
     }
 
     /// The types ONE use of an alias has, from the ones its declaration recorded: each
@@ -44628,7 +45022,16 @@ impl<'a> Loader<'a> {
     ///
     /// A type parameter's own variable is not such a slot and stays the parameter's.
     fn open_slots_anew(&mut self, types: &mut [crate::eval::value::Value]) {
-        open_slots_anew(self.kb, types)
+        let open = self.open_slot_name();
+        open_slots_anew(self.kb, types, open)
+    }
+
+    /// The name an alias's open slot takes at a use here: in a rule head's bound, a `?`'s
+    /// ([`MintedParam::RuleOpen`], 060.1 §9 item 3); elsewhere its own.
+    ///
+    /// [`MintedParam::RuleOpen`]: super::MintedParam::RuleOpen
+    fn open_slot_name(&mut self) -> Option<Symbol> {
+        self.in_rule_head_bound.then(|| self.kb.rule_open_name())
     }
 
     /// Is the scope being lowered in the scope `sym` is declared in, or inside it?
@@ -44752,7 +45155,8 @@ impl<'a> Loader<'a> {
             return None;
         };
         let within = self.within_declaring_scope_of(written);
-        let ty = alias_type_at_a_use(self.kb, written, within)?;
+        let open = self.open_slot_name();
+        let ty = alias_type_at_a_use(self.kb, written, within, open)?;
         let params = super::typing::structural_alias_parameters(self.kb, &ty);
         let keys = self.binding_keys(bindings);
         let alias = self.kb.qualified_name_of(written).to_owned();
@@ -46373,7 +46777,8 @@ impl<'a> Loader<'a> {
         named_after: Symbol,
     ) -> node_occurrence::TypeChild {
         self.errors.push(LoadError::TypeMemberOpen { name, why, span });
-        let var = Var::Global(self.kb.fresh_var(named_after));
+        let named = self.kb.refused_type_name(named_after);
+        let var = Var::Global(self.kb.fresh_var(named));
         let site = SourceSpan::from_span(self.source_id, span);
         self.kb.type_var_child(var, site, self.current_owner)
     }
@@ -46816,6 +47221,10 @@ impl<'a> Loader<'a> {
                 // namespace) is NOT a value head, so it falls through to the
                 // normal sort-ref path.
                 if name.segments.len() >= 2 {
+                    // 060.1 §9 item 3 — `x.T` off a column of the rule head the bound is in.
+                    if let Some(child) = self.rule_head_projection(name) {
+                        return child;
+                    }
                     if let Some(child) = self.try_expr_carried_projection(name, span, owner) {
                         // A dotted path to a child of a sort (`Host.HA`) names it here.
                         return self.bare_alias_read(child, site, span, owner);
@@ -47158,11 +47567,19 @@ impl<'a> Loader<'a> {
             TypeExpr::Variable {
                 term_id,
                 descriptions,
-                ..
+                fresh,
             } => {
                 // A logic Var is always ground (no denoted) — convert the term
                 // and emit its descriptions, yielding the ground hash-consed form.
-                let kb_id = self.convert_term(*term_id);
+                let mut kb_id = self.convert_term(*term_id);
+                // 060.1 §9 item 3 — a `?` in a rule head's bound is a slot left open, as an
+                // unwritten one is: the bound sweep mints the slot's variable in its place,
+                // named for the slot (`expand_rule_head_bound_type_params`).
+                if *fresh && self.in_rule_head_bound && matches!(self.kb.get_term(kb_id), Term::Var(Var::Global(_))) {
+                    let open = self.kb.rule_open_name();
+                    let var = self.kb.fresh_var(open);
+                    kb_id = self.kb.alloc(Term::Var(Var::Global(var)));
+                }
                 for desc_text in descriptions {
                     self.emit_desc_fact(kb_id, desc_text, self.current_domain());
                 }
@@ -50962,15 +51379,17 @@ impl<'a> Loader<'a> {
         )
     }
 
-    /// Proposal 077 S2b (WI-20261127-V69PS) — is a rule of a provision's `where` block (`block`,
-    /// in the sort `domain`) one this stage loads? A block of `SortDomain` on its own carrier
-    /// (`sort Colour … provides SortDomain[T = Colour] where rule fill(…) … end`) — its `fill` is
-    /// the carrier's domain, read where a written `domain` is, at the conditions its provision
-    /// writes (`derive_sort_domains`, which refuses what it cannot read). Every other block is
-    /// refused by name, once, and its rules load nothing: a block of another spec (its members
-    /// are dispatched from S2c), a `SortDomain` block written on another sort than its carrier
-    /// (077 open question 5: a domain is written on its carrier), one with no `fill` (a
-    /// provision lacking its member).
+    /// Proposal 077 S2 (WI-20261127-V69PS) — does a rule of a provision's `where` block (`block`,
+    /// in the sort `domain`) load? A block of `SortDomain` on its own carrier (`sort Colour …
+    /// provides SortDomain[T = Colour] where rule fill(…) … end`) does — its `fill` is the
+    /// carrier's domain, read where a written `domain` is, at the conditions its provision writes
+    /// (`derive_sort_domains`, which refuses what it cannot read). So does a block of any other
+    /// spec written by name, filed at the drain ([`file_block_members`]). Every other block is
+    /// refused by name, once, and its rules load nothing: a spec not written by name, a
+    /// `SortDomain` block with no `fill`, a second block of a spec at a provider. A `SortDomain`
+    /// block written on another sort than its carrier loads nothing either, and says nothing:
+    /// its provision is a witness, refused where it is loaded (`Loader::load_provides_clause`;
+    /// 077 question 5, S3.1).
     fn admit_block_rule(&mut self, r: &Rule, block: &RuleProvision, domain: Symbol) -> bool {
         let spec_name = match &block.spec {
             TypeExpr::Simple(name) | TypeExpr::Parameterized { name, .. } => Some(name),
@@ -50981,7 +51400,10 @@ impl<'a> Loader<'a> {
             return verdict;
         }
         let verdict = self.block_refusal(block, spec_name, domain);
-        let mut refusal = verdict.as_ref().err().cloned();
+        let mut refusal = match &verdict {
+            Err(BlockRefusal::Said(why)) => Some(why.clone()),
+            _ => None,
+        };
         // One block of a spec at a carrier: a second's rules would join the first's under one
         // name, and for `SortDomain` a type has one domain (077 §5.1).
         let block_spec = match verdict {
@@ -51037,30 +51459,33 @@ impl<'a> Loader<'a> {
                 message: format!("the `where` block of the provision at {at}: {why}"),
             });
         }
-        self.block_verdicts.insert(key, refusal.is_none());
-        refusal.is_none()
+        let admitted = verdict.is_ok() && refusal.is_none();
+        self.block_verdicts.insert(key, admitted);
+        admitted
     }
 
     /// Whether a provision's `where` block's rules load ([`Self::admit_block_rule`]): `Ok(None)`
-    /// for a `SortDomain` block, `Ok(Some(spec))` for a block of any other spec, the reason
-    /// where they do not.
+    /// for a `SortDomain` block, `Ok(Some(spec))` for a block of any other spec, why not where
+    /// they do not.
     fn block_refusal(
         &mut self,
         block: &RuleProvision,
         spec_name: Option<&Name>,
         domain: Symbol,
-    ) -> Result<Option<Symbol>, String> {
+    ) -> Result<Option<Symbol>, BlockRefusal> {
         let Some(spec_name) = spec_name else {
-            return Err("a rule member is implemented only for a spec written by name".to_string());
+            return Err(BlockRefusal::Said(
+                "a rule member is implemented only for a spec written by name".to_string(),
+            ));
         };
         let written = join_segments(&self.parsed.symbols, &spec_name.segments);
         let sort_domain = self.kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC);
         let spec = match self.resolve_parse_arg_name(&written) {
             ResolveResult::Found(s) => s,
             _ => {
-                return Err(format!(
+                return Err(BlockRefusal::Said(format!(
                     "`{written}` names no spec, so the block's rules implement nothing"
-                ));
+                )));
             }
         };
         let is_sort_domain = sort_domain
@@ -51072,9 +51497,9 @@ impl<'a> Loader<'a> {
         // converter's), which is where the domain is looked up: an alias of the spec would hide
         // them there.
         if self.parsed.symbols.local_name(*spec_name.segments.last().expect("a name")) != "SortDomain" {
-            return Err(format!(
+            return Err(BlockRefusal::Said(format!(
                 "a `SortDomain` block is written with the spec's own name, not `{written}`"
-            ));
+            )));
         }
         // The carrier: the sort `T` names, its head.
         let carrier_name = match &block.spec {
@@ -51091,28 +51516,28 @@ impl<'a> Loader<'a> {
                 }),
             _ => None,
         };
+        // An alias names its target's head, as the provision's own check reads it
+        // (`typing::sort_domain_off_its_carrier`): the two must agree, since a witness's block is
+        // dropped in silence and its provision refused. MEASURED (077 S3.1 review): read as
+        // written, `provides SortDomain[T = Hue] where …` in `Colour`, `sort Hue = Colour`,
+        // loaded clean, its block dropped and the derived domain answering.
         let carrier = carrier_name.and_then(|n| {
             let written = join_segments(&self.parsed.symbols, &n.segments);
             match self.resolve_parse_arg_name(&written) {
-                ResolveResult::Found(s) => Some(s),
+                ResolveResult::Found(s) => Some(self.kb.alias_head(s).unwrap_or(s)),
                 _ => None,
             }
         });
         let on_its_carrier = carrier.is_some_and(|c| self.kb.canonical_sort_sym(c) == self.kb.canonical_sort_sym(domain));
         if !on_its_carrier {
-            return Err(format!(
-                "a `SortDomain` is written on its carrier (proposal 077 §5.1): the block in \
-                 `{}` is not at `SortDomain[T = {}]`",
-                self.kb.qualified_name_of(domain),
-                self.kb.local_name_of(domain),
-            ));
+            return Err(BlockRefusal::Witness);
         }
         if !block.names.iter().any(|n| self.parsed.symbols.local_name(*n) == "fill") {
-            return Err(
+            return Err(BlockRefusal::Said(
                 "a `SortDomain` block implements `fill`, its member: this block writes no rule \
                  `fill`"
                     .to_string(),
-            );
+            ));
         }
         Ok(None)
     }
@@ -51584,6 +52009,9 @@ impl<'a> Loader<'a> {
         // `self.rule_head_type_bounds` while `in_rule_head` is set; drained here
         // and installed on each head's RuleEntry below.
         let mut head_type_bounds: Vec<Vec<(VarId, Value)>> = Vec::with_capacity(r.heads.len());
+        // 060.1 §9 item 3 — per positive head, the projections `x.T` its bounds write,
+        // parallel to `head_type_bounds`.
+        let mut head_projections: Vec<Vec<(VarId, Symbol, Symbol, SourceSpan)>> = Vec::with_capacity(r.heads.len());
         // WI-458: each positive head's source span, parallel to `positive_heads`,
         // so the head-error paths can key on the head OCCURRENCE (its RuleId)
         // rather than the hash-consed head TermId.
@@ -51615,6 +52043,8 @@ impl<'a> Loader<'a> {
                     // would otherwise ride as an inert, never-matching pattern.
                     self.check_bare_arrow_typo(*tid, "a rule head", &arrow_bound);
                     self.rule_head_type_bounds.clear();
+                    self.rule_head_projections.clear();
+                    self.rule_head_columns = self.parse_head_column_names(*tid);
                     // WI-742 §2.1 — THE BOUNDS ARE PER HEAD, THE PARAMETERS ARE PER
                     // RULE, and the asymmetry is the shape of a multi-head rule: each
                     // head fans out into its own `RuleEntry` (so each carries only its
@@ -51703,6 +52133,8 @@ impl<'a> Loader<'a> {
                     self.clause_head = None;
                     positive_head_parse_ids.push(*tid);
                     head_type_bounds.push(std::mem::take(&mut self.rule_head_type_bounds));
+                    head_projections.push(std::mem::take(&mut self.rule_head_projections));
+                    self.rule_head_columns.clear();
                     positive_head_spans.push(self.source_span_of(*tid));
                     positive_head_nondefining.push(non_defining_connective_head(
                         &self.parsed.symbols,
@@ -52090,6 +52522,11 @@ impl<'a> Loader<'a> {
                         });
                     } else {
                         self.kb.install_rule_type_bounds(rid, bounds);
+                        // 060.1 §9 item 3 — and the projections `x.T` the bounds write, read
+                        // by the bound sweep once every bound is expanded.
+                        if let Some(projections) = head_projections.get(head_idx).filter(|p| !p.is_empty()) {
+                            self.kb.install_rule_head_projections(rid, projections);
+                        }
                     }
                 }
             }
@@ -54832,15 +55269,6 @@ impl<'a> Loader<'a> {
                 return;
             }
         }
-        // WI-862 (058 §3.6, §4) — the `default` modifier's whole implementation: it
-        // desugars to the `DefaultProvider` row the defaults substrate already
-        // arbitrates, and adds NO second channel. Emitted before the provision itself so
-        // that a `default provides` whose spec has no readable name is refused with the
-        // sugar named, rather than silently marking nothing.
-        if pc.is_default {
-            self.emit_default_provider_row(domain, named_spec);
-        }
-        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
         // The carrier pre-scan's lowering when it made one (a bracketed spec in a sort
         // body or a `namespace <Sort>` entry): one clause is lowered ONCE, since the
         // lowering is not side-effect free (`prelowered_provision_specs`).
@@ -54851,16 +55279,39 @@ impl<'a> Loader<'a> {
             Some(prelowered) => prelowered,
             None => self.sort_inst_to_value(&pc.spec),
         };
-
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let spec_sym = self.kb.intern("spec");
-        self.kb
-            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
         // The spec on the carrier its fact holds it on, as a requirement's is
         // ([`Self::clause_spec_to_store`]): a term where it is one, and the value itself
         // where a binding was written through a type alias.
         use crate::eval::value::Value;
         let spec_value = self.clause_spec_to_store(spec_value, "provides", &pc.spec);
+        // Proposal 077 §5.1, its question 5 (S3.1) — a `SortDomain` is written on its carrier: a
+        // witness is refused, and nothing of it is filed — no row, no condition, no default —
+        // so no pass reads it. MEASURED, refused at its row once the rows were filed: `sort
+        // W[A] … provides SortDomain[T = A]`, a row at every type, gave three errors beside its
+        // refusal (the domain layout check; two cyclic `Fillable` resolutions, through the row
+        // the forwarding had made of it).
+        if let Some((at, arrow)) = super::typing::sort_domain_off_its_carrier(self.kb, domain, &spec_value) {
+            self.errors.push(LoadError::SortDomainOffItsCarrier {
+                provider: self.kb.qualified_name_of(domain).to_string(),
+                at,
+                arrow,
+                span: pc.span,
+            });
+            return;
+        }
+        // WI-862 (058 §3.6, §4) — the `default` modifier's whole implementation: it
+        // desugars to the `DefaultProvider` row the defaults substrate already
+        // arbitrates, and adds NO second channel. Emitted before the provision itself so
+        // that a `default provides` whose spec has no readable name is refused with the
+        // sugar named, rather than silently marking nothing.
+        if pc.is_default {
+            self.emit_default_provider_row(domain, named_spec);
+        }
+        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
+        let sort_ref_sym = self.kb.intern("sort_ref");
+        let spec_sym = self.kb.intern("spec");
+        self.kb
+            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
         // `sort_ref` is the providing sort as a term; the domain is its name.
         let domain_term = self.kb.make_name_term_from_sym(domain);
         // WI-869 (058 §3.8) / WI-1033 — the `:- goals` tail, emitted BEFORE the

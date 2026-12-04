@@ -1834,6 +1834,10 @@ mod wi_g36kk_provision_binding_at_argument_test;
 mod wi_pndtk_open_slot_at_argument_test;
 #[path = "include/wi_dapcn_s2_citation_fixes_types_test.rs"]
 mod wi_dapcn_s2_citation_fixes_types_test;
+#[path = "include/wi_dapcn_s3_quantified_bounds_test.rs"]
+mod wi_dapcn_s3_quantified_bounds_test;
+#[path = "include/wi_dapcn_s33_column_domain_test.rs"]
+mod wi_dapcn_s33_column_domain_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;
@@ -2769,3 +2773,5 @@ mod wi_kdhqq_guard_reads_dropped_residual_test;
 mod wi_q6wv3_quantifier_binder_selected_test;
 #[path = "include/wi_v69ps_provision_rule_members_test.rs"]
 mod wi_v69ps_provision_rule_members_test;
+#[path = "include/wi_v69ps_s3_domain_by_head_test.rs"]
+mod wi_v69ps_s3_domain_by_head_test;

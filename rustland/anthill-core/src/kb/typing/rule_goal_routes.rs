@@ -80,7 +80,7 @@ pub(super) fn route_rule_goal_requirements(
                 let mut written: Vec<Rc<NodeOccurrence>> =
                     if law { Vec::new() } else { kb.rule_body_nodes(rid).to_vec() };
                 written.extend(kb.rule_equation_rhs_node(rid));
-                refuse_unread_brackets(kb, &written, &[], &mut refused);
+                refuse_unread_brackets(kb, &written, &[], false, &mut refused);
             }
             if !law {
                 continue;
@@ -104,7 +104,7 @@ pub(super) fn route_rule_goal_requirements(
     for (rid, relation) in clauses {
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), &mut refused);
+            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, &mut refused);
         }
         route_clause_goals(kb, &mut routing, rid, relation, &mut refused);
     }
@@ -220,7 +220,7 @@ pub(crate) fn route_query_goals(
     for d in &unfixed {
         refused.push((d.to_type_error(kb), d.span.map(|s| s.source)));
     }
-    refuse_unread_brackets(kb, query, &sites, &mut refused);
+    refuse_unread_brackets(kb, query, &sites, false, &mut refused);
     refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
     stamp_typed_variable_types(kb, query, &sites, &mut refused);
     // A goal riding in its citation marker was routed where its citation was typed — a
@@ -506,14 +506,24 @@ fn calls_left_to_a_clause(kb: &KnowledgeBase, typed: &Rc<NodeOccurrence>) -> Vec
 /// stays untyped. One no column types takes the type the query's goals `query` give it as a
 /// clause's typing reads them ([`query_goal_var_types`]), where that is fixed: `?x` of `?x = 3`
 /// is an `Int64`.
+///
+/// A COLUMN IN A GOAL THE QUERY DOES NOT COMMIT TO TYPES ONLY THAT GOAL'S OWN VARIABLES, as in a
+/// clause: a negand, a branch of `|`, a quantifier's body ([`Scopes`]). `bad(?x) :- tagV(?x), not
+/// isInt(?x)` leaves `tagV`'s `T` open, and the written query of the same goals is refused for it.
+/// Read here, `isInt`'s `Int64` stamped `?x`, and since 060.1 §9 item 4 the stamp is the domain
+/// `tagV`'s typed column fills through: `KB.execute` of `tagV(?x), not(isInt(?x))` answered
+/// nothing, where `wrap(red)` is the answer, and `tagV(?x), (isInt(?x) | true)` dropped
+/// `wrap(red)` too.
 fn stamp_query_variable_types(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
     written: bool,
 ) -> Vec<ClauseDisagreement> {
+    let scopes = Scopes::of_query(kb, query);
     let mut types: HashMap<VarId, Option<Value>> = HashMap::new();
     for site in sites {
+        let scope = scopes.innermost(site);
         let Some(Expr::Apply {
             functor,
             pos_args,
@@ -535,6 +545,9 @@ fn stamp_query_variable_types(
             let Some(Expr::Var(Var::Global(vid))) = arg.as_expr() else {
                 continue;
             };
+            if scope.is_some_and(|n| scopes.occurs_outside(*vid, n)) {
+                continue;
+            }
             let Some(ty) = stamped_column_type(kb, *functor, &slot) else {
                 continue;
             };
@@ -568,6 +581,108 @@ fn stamp_query_variable_types(
         });
     }
     unfixed
+}
+
+/// The goals of a query it does not commit to, as [`stamp_query_variable_types`] reads them: a
+/// `not`'s negand, each branch of `|`, a bounded quantifier's binder and body, a discharge's
+/// binders, hypotheses and consequent. Each is a SCOPE, which types its own variables for itself
+/// alone, as a clause's typing reads the same goals (kernel-language §5.3). Held: each goal under
+/// a scope, with the innermost one; and how many leaves each variable has in the query and in
+/// each scope.
+struct Scopes {
+    /// Each goal under a scope, by its node, with the innermost scope's index in `leaves`.
+    within: HashMap<*const NodeOccurrence, usize>,
+    /// Each scope's leaves, by variable.
+    leaves: Vec<HashMap<VarId, usize>>,
+    /// The query's leaves, by variable.
+    total: HashMap<VarId, usize>,
+}
+
+impl Scopes {
+    /// The scopes of the query whose goals are `query`.
+    fn of_query(kb: &KnowledgeBase, query: &[Rc<NodeOccurrence>]) -> Scopes {
+        let mut scopes = Scopes {
+            within: HashMap::new(),
+            leaves: Vec::new(),
+            total: var_leaves(query.iter()),
+        };
+        for goal in query {
+            scopes.read(kb, goal, None);
+        }
+        scopes
+    }
+
+    /// `goal`, under the innermost scope `scope`, and the goals in its proved slots.
+    fn read(&mut self, kb: &KnowledgeBase, goal: &Rc<NodeOccurrence>, scope: Option<usize>) {
+        use crate::kb::resolve::BuiltinTag;
+        if let Some(n) = scope {
+            self.within.insert(Rc::as_ptr(goal), n);
+        }
+        let Some(expr) = goal.as_expr() else { return };
+        let Some((functor, pos_args, _)) = expr_call_parts(expr) else { return };
+        let arity = pos_args.len();
+        let branches = (kb.is_goal_connective(functor, arity) && !kb.is_goal_conjunction(functor, arity))
+            || kb.builtin_of(functor) == Some(BuiltinTag::PushChoice);
+        let negand = kb.builtin_of(functor) == Some(BuiltinTag::Not);
+        let binds = matches!(
+            kb.builtin_of(functor),
+            Some(BuiltinTag::ForallIn | BuiltinTag::SomeIn | BuiltinTag::ForallImpl)
+        );
+        if branches {
+            // Each branch of `|` is a scope of its own: two branches may type a variable apart.
+            for branch in proved_goal_children(kb, expr) {
+                let n = self.open(var_leaves(std::iter::once(&branch)));
+                self.read(kb, &branch, Some(n));
+            }
+        } else if negand || binds {
+            // One scope: the connective's own slots — its negand, its binders and hypotheses, its
+            // body — and not its data, a quantifier's collection.
+            let own: Vec<Rc<NodeOccurrence>> = kb
+                .goal_slot_readings(functor, arity)
+                .iter()
+                .filter_map(|slot| pos_args.get(slot.index).map(Rc::clone))
+                .collect();
+            let n = self.open(var_leaves(own.iter()));
+            for child in proved_goal_children(kb, expr) {
+                self.read(kb, &child, Some(n));
+            }
+        } else {
+            // A conjunction, a citation marker, `SLDProof.of`: its goals stand where it does.
+            for child in proved_goal_children(kb, expr) {
+                self.read(kb, &child, scope);
+            }
+        }
+    }
+
+    /// A new scope whose leaves are `leaves`; its index.
+    fn open(&mut self, leaves: HashMap<VarId, usize>) -> usize {
+        self.leaves.push(leaves);
+        self.leaves.len() - 1
+    }
+
+    /// The innermost scope `site` is under, if any.
+    fn innermost(&self, site: &Rc<NodeOccurrence>) -> Option<usize> {
+        self.within.get(&Rc::as_ptr(site)).copied()
+    }
+
+    /// Does `var` occur in the query outside scope `scope`? Its leaves there are fewer than the
+    /// query's.
+    fn occurs_outside(&self, var: VarId, scope: usize) -> bool {
+        self.total.get(&var).copied().unwrap_or(0) > self.leaves[scope].get(&var).copied().unwrap_or(0)
+    }
+}
+
+/// How many leaves each variable has in `goals`.
+fn var_leaves<'a>(goals: impl Iterator<Item = &'a Rc<NodeOccurrence>>) -> HashMap<VarId, usize> {
+    let mut leaves: HashMap<VarId, usize> = HashMap::new();
+    for goal in goals {
+        for_each_var_leaf(goal, &mut |var, _| {
+            if let Var::Global(vid) = var {
+                *leaves.entry(vid).or_default() += 1;
+            }
+        });
+    }
+    leaves
 }
 
 /// The type of each variable of the query's goals `query` that the goals fix, read as a clause's
@@ -1425,7 +1540,7 @@ fn route_goal(
     let bracketed = call_recv_type_of(site).is_some() || call_type_args_of(site).is_some();
     let (built, mut sort_params): (_, Option<Vec<CitedParam>>) = if bracketed {
         let mut misfits = Vec::new();
-        let (routes, params) = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
+        let (routes, params) = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
             Ok(routes) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -1484,6 +1599,11 @@ fn route_goal(
                 return GuardRoute::NoGuard;
             };
             let read = Rc::clone(read);
+            // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` where the
+            // goal fixes it ([`domain_param_route`]).
+            if let Some(p) = domain_param_read_slot(kb, &read) {
+                return domain_param_route(kb, fd, writer.clause(), site, crid, p);
+            }
             let Some((spec, carrier, instance)) = guard_read_parts(kb, &read) else {
                 // A read the callee takes for a call is passed the requirement the caller's sort
                 // states at the call's receiver, which the caller reads for it
@@ -1669,7 +1789,7 @@ fn route_goal(
     let mut carried_built: SmallVec<[Option<TermId>; 2]> = SmallVec::new();
     if !carried.is_empty() {
         let mut misfits = Vec::new();
-        let routes = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
+        let routes = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
             Ok((routes, _)) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -2253,9 +2373,203 @@ fn callers_own_guard(
     }
 }
 
+/// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — what goal `site` passes the parameter read of
+/// `callee_clause` at its type variable `p` ([`domain_param_read_slot`]): the variable's
+/// `SortDomain` at the type the goal puts it at ([`guard_carrier_at_goal`]).
+///  * At a CONCRETE type, the dictionary built at load ([`concrete_domain_or_type`]).
+///  * At a type variable of the CALLER, the caller's own `SortDomain` there: its parameter read,
+///    or its written `SortDomain` guard ([`callers_own_domain`]).
+///  * Where, at each column the variable is in, the goal's argument is a construction holding no
+///    variable whose type leaves the variable open (`[]` at every element; 060.1 §8.20), WI-857's
+///    absence ([`every_instance_absence`], [`fixed_at_every_instance`]): the value holds nothing
+///    of the type, so the fill reads none.
+///  * Else nothing: unrouted, the column's fill reads the type off the value, as before S3.3.
+///    Nothing is refused here; S3.5 refuses what is left.
+fn domain_param_route(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    caller: Option<RuleId>,
+    site: &Rc<NodeOccurrence>,
+    callee_clause: RuleId,
+    p: u32,
+) -> GuardRoute {
+    let at = guard_carrier_at_goal(kb, site, callee_clause, p);
+    if let Some(at) = at.as_ref().filter(|at| instance_is_concrete(kb, at)) {
+        return match crate::kb::node_occurrence::value_to_term(kb, at)
+            .ok()
+            .and_then(|at| concrete_domain_or_type(kb, at))
+        {
+            Some(dict) => GuardRoute::Concrete(Value::term(dict)),
+            None => GuardRoute::NoGuard,
+        };
+    }
+    if let Some(var) = at
+        .as_ref()
+        .zip(caller)
+        .and_then(|(at, caller)| callers_own_domain(kb, fd, caller, at))
+    {
+        return GuardRoute::Declared(var);
+    }
+    if fixed_at_every_instance(kb, site, callee_clause, p) {
+        if let Some(absence) = every_instance_absence(kb) {
+            return GuardRoute::Concrete(Value::term(absence));
+        }
+    }
+    GuardRoute::NoGuard
+}
+
+/// Proposal 077 S3.3 — the `SortDomain` dictionary a citation passes at the concrete type `ty`,
+/// built at load ([`sort_domain_route`]); at a type with no domain to build (a function type, an
+/// abstract sort), the type itself, which the fill reads as the conformance check a dictionary
+/// built from the type at run time gives. `None` in a KB with no `SortDomain`.
+pub(super) fn concrete_domain_or_type(kb: &mut KnowledgeBase, ty: TermId) -> Option<TermId> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let syms = ProjectionSyms::resolve(kb)?;
+    let mut misfits = Vec::new();
+    let dict = sort_domain_route(
+        kb,
+        &DictChain::empty(),
+        &[],
+        &Substitution::new(),
+        spec,
+        &Value::term(ty),
+        &syms,
+        &mut misfits,
+    );
+    Some(dict.filter(|_| misfits.is_empty()).unwrap_or(ty))
+}
+
+/// Proposal 077 S3.3 (060.1 §8.20) — the dictionary a citation passes for a typed column's
+/// parameter its argument is at every instance of: WI-857's absence
+/// ([`UnavailableWhy::EveryInstance`]), refused where a fill reads it. `None` in a KB with no
+/// `SortDomain` or dictionary constructor.
+pub(super) fn every_instance_absence(kb: &mut KnowledgeBase) -> Option<TermId> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let syms = ProjectionSyms::resolve(kb)?;
+    let marker = absence_marker_sym(
+        kb,
+        AbsenceRecord::Slot {
+            spec,
+            why: UnavailableWhy::EveryInstance,
+        },
+    );
+    Some(build_dictionary_term(kb, &syms, marker, &[]))
+}
+
+/// Proposal 077 S3.3 — the dictionary variable clause `caller` holds of `SortDomain` at its type
+/// variable `at`, a type its typing stamped on a body leaf: its parameter read there
+/// ([`domain_param_read_slot`]), else its guard `SortDomain[T = X]` at it. `None` where `at` is
+/// no variable of the caller's it holds one at.
+fn callers_own_domain(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    caller: RuleId,
+    at: &Value,
+) -> Option<Rc<NodeOccurrence>> {
+    let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(caller).to_vec();
+    // Each read of the caller's `SortDomain` at one of its variables, by the variable's slot: the
+    // parameter reads first, which a guard at the same variable duplicates.
+    let mut held: Vec<(u32, Rc<NodeOccurrence>)> = Vec::new();
+    let mut guards: Vec<(u32, Rc<NodeOccurrence>)> = Vec::new();
+    for read in clause_requirement_reads(kb, fd, &body) {
+        let Some(out) = requirement_read_out(kb, fd, &read).map(Rc::clone) else {
+            continue;
+        };
+        if let Some(p) = domain_param_read_slot(kb, &read) {
+            held.push((p, out));
+        } else if let Some((spec, carrier, instance)) = guard_read_parts(kb, &read) {
+            if is_sort_domain_spec(kb, spec) && debruijn_vars(kb, instance.expect_term()) == [carrier] {
+                guards.push((carrier, out));
+            }
+        }
+    }
+    for (slot, out) in guards {
+        if !held.iter().any(|(s, _)| *s == slot) {
+            held.push((slot, out));
+        }
+    }
+    if held.is_empty() {
+        return None;
+    }
+    let slots: Vec<u32> = held.iter().map(|(s, _)| *s).collect();
+    let slot = caller_slot_at(kb, caller, at, &slots)?;
+    held.into_iter().find(|(s, _)| *s == slot).map(|(_, out)| out)
+}
+
+/// Proposal 077 S3.3 (060.1 §8.20) — does goal `site` fix `callee_clause`'s type variable `p` by
+/// arguments at EVERY instance of it? At each column whose bound names `p`, a construction that
+/// holds no variable and no call, whose type ([`construction_type_at_goal`]) leaves `p` open: `[]`
+/// at `List[T = ?]`, `ok(value: "s")` at `Result[T = String, E = ?]` for `E`. Such an argument
+/// fixes the variable as an operation call's does, and holds nothing of its type.
+///
+/// `false` where a column the variable is in has no argument, one holding a variable, one whose
+/// type puts `p` at a type (`ok(value: red)` for `T`, which holds a `Colour`), or one whose type
+/// is not known here — a value a goal built at run time splices in, which nothing at the goal
+/// types. A shape alone cannot say: `ok(value: red)` holds no variable and is at `T = Colour`.
+fn fixed_at_every_instance(
+    kb: &mut KnowledgeBase,
+    site: &Rc<NodeOccurrence>,
+    callee_clause: RuleId,
+    p: u32,
+) -> bool {
+    let Some(Expr::Apply {
+        pos_args: goal_pos,
+        named_args: goal_named,
+        ..
+    }) = site.as_expr()
+    else {
+        return false;
+    };
+    let name = kb.intern("every_instance");
+    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
+    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let slots = rule_head_var_slots(kb, callee_clause);
+    let mut any = false;
+    for (column, bound) in kb.rule_type_bounds(callee_clause).to_vec() {
+        if !kb.mentions_var(&bound, &|v| v == Var::DeBruijn(p)) {
+            continue;
+        }
+        let Some((key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
+            return false;
+        };
+        let arg = match key {
+            SlotKey::Pos(i) => goal_pos.get(*i),
+            SlotKey::Named(k) => goal_named
+                .iter()
+                .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
+                .map(|(_, a)| a),
+        };
+        let Some(arg) = arg else {
+            return false;
+        };
+        let mut holds_a_variable = false;
+        for_each_var_leaf(arg, &mut |_, _| holds_a_variable = true);
+        if holds_a_variable || holds_an_operation_call(kb, arg) {
+            return false;
+        }
+        let Some(arg_ty) = construction_type_at_goal(kb, arg) else {
+            return false;
+        };
+        let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
+        let mut pins = Substitution::new();
+        if !pin_type_vars(kb, &mut pins, &arg_ty, &opened) {
+            return false;
+        }
+        let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(fresh[p as usize])));
+        let open = matches!(at.head(kb), ViewHead::Var(_))
+            || matches!(extract_type(kb, &at), TypeExtractor::TypeVar(_));
+        if !open {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
 /// The type the type variable at frame slot `carrier` of `callee_clause` — its guard's carrier
 /// or an element — stands at in the goal `site`: the callee column whose bound names it, met
-/// with the type of the goal's argument there ([`goal_arg_type`]). `None` where no column says.
+/// with the type of the goal's argument there ([`goal_arg_type`]; a construction's at what its
+/// fields write, [`construction_type_at_goal`]). `None` where no column says.
 fn guard_carrier_at_goal(
     kb: &mut KnowledgeBase,
     site: &Rc<NodeOccurrence>,
@@ -2292,7 +2606,12 @@ fn guard_carrier_at_goal(
                 .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
                 .map(|(_, a)| a),
         };
-        let Some(arg_ty) = arg.and_then(|a| goal_arg_type(kb, a)) else {
+        // A construction is at what its fields write even where that leaves a parameter open, as
+        // `[]` is at `List[T = ?]`: `ok(value: 5)` is at `Result[T = Int64, E = ?]`, so it puts
+        // `T` at `Int64`, and `E` at the placeholder below. Read through `goal_arg_type` alone,
+        // which takes a construction only where its type is whole, it put `T` at nothing, and a
+        // guard or a column's `SortDomain` there went unrouted (077 S3.3).
+        let Some(arg_ty) = arg.and_then(|a| construction_type_at_goal(kb, a).or_else(|| goal_arg_type(kb, a))) else {
             continue;
         };
         let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
@@ -2777,7 +3096,7 @@ fn call_read_parts<'a>(
 
 /// `spec[carrier = ?#slot]`: the spec with its carrier parameter at frame slot `slot`, what a
 /// read for a call at a receiver there needs.
-fn carrier_instance(kb: &mut KnowledgeBase, spec: Symbol, slot: u32) -> Option<TermId> {
+pub(super) fn carrier_instance(kb: &mut KnowledgeBase, spec: Symbol, slot: u32) -> Option<TermId> {
     let carrier_key = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec))?;
     let at_carrier = kb.alloc(Term::Var(Var::DeBruijn(slot)));
     Some(kb.alloc(Term::Fn {
@@ -2991,7 +3310,7 @@ fn sorts_call_read_instance(kb: &mut KnowledgeBase, rid: RuleId, read: &Rc<NodeO
 }
 
 /// The De Bruijn indices `term` names, each once, in the order met.
-fn debruijn_vars(kb: &KnowledgeBase, term: TermId) -> Vec<u32> {
+pub(super) fn debruijn_vars(kb: &KnowledgeBase, term: TermId) -> Vec<u32> {
     fn walk(kb: &KnowledgeBase, term: TermId, out: &mut Vec<u32>) {
         match kb.get_term(term) {
             Term::Var(Var::DeBruijn(i)) => {
@@ -3467,10 +3786,15 @@ fn same_instance_at_the_goal(
 /// (`?r <=> Wrap[T = Int64].el`), or as a goal of a relation with no clause of its own
 /// (`SortDomain[T = Colour].fill(?x)`, a spec's rule). Refused: read by no one, the relation
 /// would answer at every instance.
+///
+/// `members_lowered`: whether [`lower_concrete_member_goals`] has read `written`'s goals — a
+/// clause's, which it lowered or refused. A rule member's goal at a concrete bracket is then its
+/// to answer for, and not refused again here. Nothing lowers a query's goals, nor an equation's.
 fn refuse_unread_brackets(
     kb: &mut KnowledgeBase,
     written: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
+    members_lowered: bool,
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
     let mut stack: Vec<Rc<NodeOccurrence>> = written.to_vec();
@@ -3487,7 +3811,13 @@ fn refuse_unread_brackets(
             let relation = kb.cites_a_relation(*functor)
                 && !kb.has_kind(*functor, crate::intern::SymbolKind::Operation);
             let goal = relation && sites.iter().any(|s| Rc::ptr_eq(s, &node));
-            if relation && recv_type.is_some() && (!goal || !kb.has_clauses_under(*functor)) {
+            // A clause's member goal at a concrete bracket was lowered, or refused where it could
+            // not be (077 S3.1): one refusal, not two. MEASURED with the lowering off and this
+            // skip kept, such a goal loaded and answered nothing — so the skip reads the flag,
+            // never the goal's shape alone. A query's goal is lowered by no one; its pattern takes
+            // no receiver bracket today (`load`'s query conversion refuses one).
+            let lowered_there = members_lowered && goal && concrete_member_goal(kb, &node).is_some();
+            if relation && recv_type.is_some() && !lowered_there && (!goal || !kb.has_clauses_under(*functor)) {
                 unread.push((Rc::clone(&node), *functor, goal));
             }
             // The goal's own bracket (060.1 §2) is read where the goal is routed, on a relation
@@ -3587,7 +3917,7 @@ fn refuse_unread_brackets(
 /// The goals of clause `rid` a marker may stand for: the body's own and every goal in a
 /// connective's proved slot beneath them, in the order [`infer_rule_body_requirements`] takes
 /// them.
-fn goal_sites(kb: &KnowledgeBase, rid: RuleId) -> Vec<Rc<NodeOccurrence>> {
+pub(super) fn goal_sites(kb: &KnowledgeBase, rid: RuleId) -> Vec<Rc<NodeOccurrence>> {
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
     let mut sites = body.clone();
     for goal in &body {

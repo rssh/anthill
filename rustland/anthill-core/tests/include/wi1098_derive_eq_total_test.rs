@@ -189,11 +189,13 @@ fn eval_int(src: &str, op: &str) -> i64 {
     }
 }
 
-/// `(carrier short name, spec short name)` for every provision filed under `ns`.
+/// `(carrier short name, spec short name)` for every provision filed under `ns` — outside the
+/// DOMAIN family, which every sort with a domain derives since proposal 077 S3.1: rows about a
+/// sort's domain, not its equality (`common::sort_provisions_outside_domain`).
 fn provisions_under(kb: &KnowledgeBase, ns: &str) -> Vec<(String, String)> {
     let prefix = format!("{ns}.");
     let short = |s: &str| s.rsplit('.').next().unwrap_or("").to_string();
-    let mut out: Vec<(String, String)> = crate::common::sort_provisions(kb)
+    let mut out: Vec<(String, String)> = crate::common::sort_provisions_outside_domain(kb)
         .into_iter()
         .filter(|(c, _)| c.starts_with(&prefix))
         .map(|(c, s)| (short(&c), short(&s)))

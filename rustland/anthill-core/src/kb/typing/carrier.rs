@@ -5167,7 +5167,7 @@ fn option_of(kb: &mut KnowledgeBase, declared: &Value, payload: Value) -> Value 
 /// `ty` with each INERT type variable — the element an empty literal leaves undetermined
 /// (`[]` is `List[T = ??T]`) — a fresh flexible one, so the type the argument was checked
 /// against can decide it.
-fn open_literal_type_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
+pub(super) fn open_literal_type_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     map_type_bottom_up(kb, ty, &mut |kb, node| match extract_type(kb, node) {
         TypeExtractor::TypeVar(name) => {
             let vid = kb.fresh_var(name);

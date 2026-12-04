@@ -254,7 +254,9 @@ end
 /// unread), with the goals not lowered (`typing::lower_block_condition_goals`: the same), with the
 /// conditions in the parameters' order (`pairList`: `a` read from `One`'s domain), and
 /// with the conditions read from the dictionary's first slot (`sub_offset` 0: no answer moves
-/// past `nobox`).
+/// past `nobox`). Since 077 S3.1, which derives a domain's rows for every sort, it also FAILS with
+/// `sort_domain_derive`'s `already` answering nothing (measured): a derived row stands beside the
+/// block's conditional one, and the block's goals are refused as unread brackets.
 #[test]
 fn a_conditional_blocks_fill_reads_its_conditions() {
     let mut kb = crate::common::load_kb_with(CONDITIONAL);
@@ -318,6 +320,10 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// (`collect_covered_member_goals`); the review's three load clean with their checks off — the
 /// parameterless spec's block (`load::file_block_members`), the equation's right side (the
 /// guards' pass), and its guard (`typing::refuse_uncovered_member_goals` reading an equation).
+/// Since 077 S3.1: the `Pair` block FAILS with `sort_domain_derive`'s `already` answering nothing
+/// (measured, two refusals: a derived row stands beside the block's, and each goal is refused as
+/// unread). A witness's block FAILS with the witness refusal off (`typing::
+/// sort_domain_off_its_carrier` answering `None`: a clean load).
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
@@ -382,8 +388,9 @@ fn a_block_this_stage_does_not_load_is_refused() {
             "an equation's guard is run by the rewriter, which hands it none",
         ),
         (
+            // Refused at the provision's row since 077 S3.1, once; the block says nothing.
             "  sort Colour\n    entity red\n  end\n  sort W\n    entity w\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- true\n    end\n  end\n",
-            "is written on its carrier",
+            "is written only on its carrier",
         ),
         (
             "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule helper(?x) :- true\n    end\n  end\n",
@@ -670,7 +677,9 @@ end
 /// read built one from the value's type, its element unknown — the list answered `lcons(h: red,
 /// t: lcons(h: ?_, t: lnil))` and the tree raised. FAILS with the own-member calls not lowered
 /// (`typing::block_members`' `Lowered::Own`): the same two answers. The disjunction FAILS with
-/// the lowering at the top level only (the goal under it is refused as unread).
+/// the lowering at the top level only (the goal under it is refused as unread). Since 077 S3.1 it
+/// also FAILS with `sort_domain_derive`'s `already` answering nothing (measured: the load is
+/// refused, the block's goals unread).
 #[test]
 fn a_conditional_blocks_recursion_reads_its_own_dictionary() {
     let mut kb = crate::common::load_kb_with(RECURSIVE);

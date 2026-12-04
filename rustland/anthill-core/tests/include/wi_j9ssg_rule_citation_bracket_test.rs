@@ -462,15 +462,19 @@ fn a_rule_body_goals_bracket_binds_what_the_rule_declares() {
 /// the goal's type, a relation that declares nothing — and where nothing reads it: a citation
 /// in a value slot, and the clause's own type parameter as an entry (the goal's arguments
 /// typed at it pass the clause's requirement). FAILS under [O] for the last, which is then
-/// an unresolved name, and under [R] for the three the goal's routing raises — the key, the
-/// argument, the witness — which then load.
+/// an unresolved name, and under [R] for the two the goal's routing raises — the key and the
+/// witness — which then load. The argument is the clause typing's since proposal 077 S3.1,
+/// which reads the bracket on a guarded parameter too, at the argument's column; the routing
+/// refused it before, a second refusal where the typing read the bracket. FAILS with the typing
+/// reading the bracket on unguarded parameters alone (`relation::rule_goal_columns_at_goal`, as
+/// before S3.1): the argument loads clean (measured).
 #[test]
 fn a_rule_body_goals_bracket_is_refused_where_nothing_reads_it() {
     let ns = "j9ssg.goalrefused";
     for (rule, text) in [
         ("rule g(?c) :- plain[A = Int64](1, 5, ?c)", "a callee with no type-parameter list"),
         ("rule g(?c) :- cmp[B = Int64](1, 5, ?c)", "unknown type-param 'B'"),
-        ("rule g(?c) :- cmp[A = Int64](\"a\", \"b\", ?c)", "incompatible type at the goal's bracket"),
+        ("rule g(?c) :- cmp[A = Int64](\"a\", \"b\", ?c)", "type mismatch in cmp._1 (rule-column): expected Int64, got String"),
         ("rule g(?c) :- cmp[WeakOrd = Descending](\"a\", \"b\", ?c)", "but not at the bindings this call"),
         ("rule g(?r) :- ?r <=> cmp[A = Int64](1, 5)", "is read where the relation is a goal, and is not here"),
         (
@@ -920,3 +924,20 @@ end
     }
 }
 
+
+/// A written QUERY's bracket refuses an argument it does not fit, as a rule body's does. No clause
+/// typing reads a query's arguments at the bracket, so the goal's routing refuses it, once
+/// (`relation::goal_edge_citation`, its `query` flag). The fitting query loads: the control,
+/// passing either way. FOUND by 077 S3.1's review, measured: with the routing's check gone for
+/// every goal, the misfit loaded. FAILS with the flag false for a query's goal too (measured:
+/// the misfit loads).
+#[test]
+fn a_querys_bracket_refuses_an_argument_it_does_not_fit() {
+    let mut kb = crate::common::load_kb_with(&program("j9ssg.query", ""));
+    let errs = crate::common::query_pattern_refusals(&mut kb, "j9ssg.query.cmp[A = Int64](\"a\", \"b\", ?c)");
+    assert_one_refusal(&errs, "argument binding column `a` has an incompatible type at the goal's bracket", "query misfit");
+    assert_eq!(
+        crate::common::query_pattern_refusals(&mut kb, "j9ssg.query.cmp[A = Int64](1, 2, ?c)"),
+        Vec::<String>::new()
+    );
+}
