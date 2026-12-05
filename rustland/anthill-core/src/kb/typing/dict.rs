@@ -5124,9 +5124,7 @@ pub(super) fn host_implements(kb: &KnowledgeBase, op: Symbol) -> bool {
     }
     kb.is_builtin(op)
         || kb.is_host_mapped_op(kb.canonical_sym(op))
-        || crate::kb::op_info::lookup_operation_info(kb, op).is_some_and(|rec| {
-            crate::kb::load::meta_has_flag(kb, rec.meta, crate::kb::load::HOST_IMPLEMENTED_ATTR)
-        })
+        || crate::kb::op_info::declares_host_implemented(kb, op)
 }
 
 /// WI-883 — the carrier a spec-op call names through its GOAL when nothing classified one:

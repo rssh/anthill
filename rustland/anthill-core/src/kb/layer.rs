@@ -169,6 +169,8 @@ kb_scoped_fields!(
     // WI-20261010-9BKZ4 — a layer's load sets it and a discarded layer's load did not
     // happen: back with the rest.
     last_load,
+    // The rewrite limit: a layer's load sets it too, for the same reason.
+    simp_limit,
     scope_text_files,
     named_requirement_slots,
     // WI-20261013-50ZMN — written by a layer's scan beside the slots its load records.
@@ -489,6 +491,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         decl_sites: _,
         scan_type_decls: _,
         last_load: _,
+        simp_limit: _,
         sealed: _,
         scope_text_files: _,
         named_requirement_slots: _,

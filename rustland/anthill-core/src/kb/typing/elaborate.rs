@@ -1770,6 +1770,113 @@ pub(super) fn surviving_dot_apply(
     None
 }
 
+/// The operations [`simp_calls_left`] asks of a call left in what eval runs, by canonical
+/// symbol. Empty for almost every load, and the walk is then not taken.
+pub(super) struct CallWatch {
+    /// Those whose `@[simp]` equations alone define them
+    /// ([`crate::kb::load::OperationRoute::SimpEquations`], the declaration check's legs):
+    /// a call none of them rewrote has no body to run.
+    without_body: HashSet<Symbol>,
+}
+
+impl CallWatch {
+    pub(super) fn of(kb: &mut KnowledgeBase) -> Self {
+        let without_body = crate::kb::simp_rewrite::simp_equation_subjects(kb)
+            .into_iter()
+            .filter(|&op| {
+                crate::kb::op_info::with_op_signature(kb, op, |_| ()).is_some()
+                    && crate::kb::load::operation_route(kb, op, || {
+                        crate::kb::op_info::declares_host_implemented(kb, op)
+                    }) == crate::kb::load::OperationRoute::SimpEquations
+            })
+            .collect();
+        CallWatch { without_body }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.without_body.is_empty()
+    }
+}
+
+/// A CALL EVAL CANNOT RUN AS THE TYPER LEFT IT, each in source order (kernel-language
+/// §5.3): one of an operation with no body that no equation rewrote
+/// (`TypeError::CallOfOperationWithoutBody`). An equation rewrites a call at load, where it
+/// is proved to apply, and nothing rewrites a call when it runs. An equation not proved to
+/// apply to it — refuted, or not decided where the call is written (`neg(y)` under
+/// `neg(?x) <=> 0 :- lt(?x, 0)`) — is not applied, and the call is held to what holds a
+/// call of an operation with no body. Such a call loaded clean and died
+/// `OperationBodyMissing` (MEASURED at 688b13c0d for `keep(true, false)`, `keep(x, x)` at a
+/// type parameter, `double(5)` and `neg(y)`).
+///
+/// A chain of rewrites that does not end is refused where the typer fires
+/// (`TypeError::SimpRewriteLimit`), not here.
+///
+/// ON THE STORED TREE, for the reason [`surviving_dot_apply`] is: it is what eval runs. What
+/// eval does not run is not judged. A contract's comparisons are typed apart from the body,
+/// and an in-body proof's `conclude` is a proposition, skipped here. A parameter's default
+/// is judged where a call takes it, spliced ([`is_spliced_default`]): `f(-1)` rewrites
+/// `neg(-1)` where the declaration's `y: Int64 = neg(x)` rewrites nothing. A rule body is a
+/// goal, which the resolver rewrites, and is not walked. Asked while each call was typed
+/// instead, the contract's and the declaration's calls were refused (MEASURED:
+/// `ensures eq(sign(result), -1)`, `requires eq(sign(x), -1)`, `y: Int64 = neg(x)` with
+/// `f(-1)` running 0).
+///
+/// What runs a call is the operation's question, not its spelling's, so a call is asked of
+/// its functor's canonical symbol, and the refusal names that operation. Every call is
+/// reported, not the first: two calls are two repairs. An EXPLICIT STACK, children pushed
+/// in reverse, as the dot walk's.
+pub(super) fn simp_calls_left(
+    kb: &mut KnowledgeBase,
+    body: &Rc<NodeOccurrence>,
+    watch: &CallWatch,
+) -> Vec<TypeError> {
+    let mut refusals = Vec::new();
+    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(body)];
+    while let Some(node) = stack.pop() {
+        let Some(expr) = node.as_expr() else { continue };
+        // A built dictionary's bracket is types (proposal 074 §2), as for the dot walk.
+        if node.built_dictionary().is_some() {
+            continue;
+        }
+        if let Expr::Apply { functor, .. } = expr {
+            let op = kb.canonical_sym(*functor);
+            // An equation whose replacement the loader refused: that refusal is the report,
+            // as where the typer fires.
+            if watch.without_body.contains(&op)
+                && !crate::kb::simp_rewrite::replacement_refused_at(kb, &node)
+            {
+                refusals.push(TypeError::CallOfOperationWithoutBody {
+                    span: Some(node.written_site().span),
+                    op,
+                    text: call_text(kb, &node),
+                });
+            }
+        }
+        let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+        match expr {
+            // Eval runs the continuation alone (`Expr::Proof`'s arm in eval).
+            Expr::Proof { body, .. } => children.push(Rc::clone(body)),
+            _ => crate::kb::node_occurrence::for_each_child(expr, |child| {
+                children.push(Rc::clone(child))
+            }),
+        }
+        stack.extend(children.into_iter().rev());
+    }
+    refusals
+}
+
+/// Whose text the call `node` is ([`CallText`]). Located at the call the author wrote
+/// ([`NodeOccurrence::written_site`]): a rewrite's right-hand side keeps the span it has in
+/// its rule, which may be another file's, and a default spliced at a call carries the
+/// call's.
+fn call_text(kb: &KnowledgeBase, node: &NodeOccurrence) -> CallText {
+    match node.rewritten_by() {
+        Some(rule) => CallText::Rewrite(rule),
+        None if is_spliced_default(kb, node) => CallText::Default,
+        None => CallText::Written,
+    }
+}
+
 /// The first call of a typed body read through a frame slot another parameter's slot
 /// contests ([`SupplySource::FromParam`]'s `contested`), in source order: the call and the
 /// slot it was read through. The user's decision of 2026-09-22 refuses two parameters of

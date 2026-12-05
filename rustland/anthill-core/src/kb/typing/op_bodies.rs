@@ -508,6 +508,9 @@ pub(super) fn check_operation_bodies(
     // instead of `type_check_node` recomputing `has_simp_equations` + two
     // `simp_equation_rids` bucket scans per operation.
     let (simp_enabled, simp_rids) = simp_gate(kb);
+    // The operations whose calls a stored body is asked of ([`simp_calls_left`]),
+    // loop-invariant for the same reason.
+    let call_watch = CallWatch::of(kb);
 
     // WI-745: the file whose occurrences the CURRENT op's errors come from. Tag
     // lazily — errors pushed during op K are stamped at the top of iteration K+1
@@ -1008,6 +1011,11 @@ pub(super) fn check_operation_bodies(
                             .and_then(|ty| sort_functor_of_view(kb, &ty)),
                         receiver_param: None,
                     });
+                }
+                // A call eval cannot run as the typer left it, on the stored tree for the
+                // same reason ([`simp_calls_left`]).
+                if !call_watch.is_empty() {
+                    errors.extend(simp_calls_left(kb, &result.node, &call_watch));
                 }
                 // WI-20261020-VQPRP — a variable read as a value that nothing binds, on the
                 // stored tree for the same reason ([`unbound_value_variable`]).

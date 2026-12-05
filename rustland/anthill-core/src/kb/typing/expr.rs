@@ -662,20 +662,21 @@ pub(super) fn type_check_node_gated_at(
 ) -> Result<TypeResult, TypeError> {
     let mut work: Vec<TypeWorkOp> = Vec::with_capacity(32);
     let mut results: Vec<Result<TypeResult, TypeError>> = Vec::with_capacity(32);
-    // WI-283: `@[simp]` fire-fuel rides on each `Visit` (not the host stack).
+    // WI-283: `@[simp]` fire-fuel rides on each `Visit` (not the host stack), starting
+    // at the load's limit (`KnowledgeBase::simp_limit`).
     // When an Apply/Constructor fires, the synthesized RHS is re-`Visit`ed
     // with `fuel - 1` on this same work-stack — so a non-terminating /
     // non-confluent `@[simp]` rule (e.g. a commutative law mistagged
-    // `@[simp]`) bottoms out at `fuel == 0` leaving a partial redex (exactly
-    // as the fuel-bounded `simp_rewrite::run` did) instead of recursing the
-    // host stack to overflow. Children inherit the fuel unchanged; only a
+    // `@[simp]`) bottoms out at `fuel == 0`, where an equation that still
+    // applies is refused (`TypeError::SimpRewriteLimit`), instead of recursing
+    // the host stack to overflow. Children inherit the fuel unchanged; only a
     // fire spends it. Matches the WI-285 iterative discipline.
     push_visit_at(
         &mut work,
         Rc::clone(occ),
         Env::with_gamma(env, gamma0),
         expected,
-        crate::kb::simp_rewrite::SIMP_FUEL,
+        kb.simp_limit(),
         pos,
     );
     // WI-20260904-50B2K part (c) — WHAT THE BODY'S OWN CALLS SOLVED, so a frame that

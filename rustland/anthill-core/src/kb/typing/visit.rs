@@ -1808,17 +1808,19 @@ pub(super) fn reassemble_match(
 /// typed (bottom-up), so their `min_sort` is available for the guard there.
 ///
 /// WI-757: `Err` is a macro-RHS lowering whose MACRO rejected the occurrences it
-/// was handed, or whose expansion builds a call no rewrite may put where it fires.
-/// The caller turns it into a load error at this redex via [`fire_refusal_error`] and
-/// abandons the node — so one refusal yields exactly one error, and a fire that
-/// instead succeeds leaves nothing behind that could go stale. `try_fire_dot_rule`
-/// is the sibling site under the same contract.
+/// was handed, or whose expansion builds a call no rewrite may put where it fires, or an
+/// equation that applies where the chain's `fuel` is spent. The caller turns it into a
+/// load error at this redex via [`fire_refusal_error`] and abandons the node — so one
+/// refusal yields exactly one error, and a fire that instead succeeds leaves nothing
+/// behind that could go stale. `try_fire_dot_rule` is the sibling site under the same
+/// contract.
 pub(super) fn fire_simp(
     kb: &mut KnowledgeBase,
     node: &Rc<NodeOccurrence>,
     rids: &[RuleId],
+    fuel: usize,
 ) -> Result<Option<Rc<NodeOccurrence>>, crate::kb::simp_rewrite::FireRefusal> {
-    crate::kb::simp_rewrite::try_fire(kb, node, rids)
+    crate::kb::simp_rewrite::try_fire(kb, node, rids, fuel)
 }
 
 /// Render a [`FireRefusal`](crate::kb::simp_rewrite::FireRefusal) as the typer's error
@@ -1843,6 +1845,15 @@ pub(super) fn fire_refusal_error(
                 RewriteCall::MacroBuilt,
                 Some(redex.written_site().span),
             )
+        }
+        // Located where the chain began: the call the author wrote.
+        crate::kb::simp_rewrite::FireRefusal::RewriteLimit { rule, op } => {
+            TypeError::SimpRewriteLimit {
+                span: Some(redex.written_site().span),
+                op,
+                rule,
+                limit: kb.simp_limit(),
+            }
         }
     }
 }

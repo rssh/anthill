@@ -17811,11 +17811,25 @@ pub struct LoadOptions {
     /// why its typer could DISAGREE with the pipeline's: WI-20260901-7ZZ1Z was a shipped
     /// test asserting a refusal that only held because the `Eq` derivation had not run.
     pub run_typer: bool,
+    /// The most `@[simp]` rewrites a chain may take at a call (kernel-language §5.3). A
+    /// call an equation still applies to after this many is a load error
+    /// (`TypeError::SimpRewriteLimit`), whether the chain would end later or not. The
+    /// load keeps it on the KB ([`KnowledgeBase::simp_limit`]), where the resolver's
+    /// rewriting of a goal reads it too. Not zero: at zero every equation that applies
+    /// would be refused. The CLI's `--simp-limit`.
+    pub simp_limit: std::num::NonZeroUsize,
 }
+
+/// The [`LoadOptions::simp_limit`] a load takes unless told otherwise.
+pub const DEFAULT_SIMP_LIMIT: std::num::NonZeroUsize =
+    std::num::NonZeroUsize::new(100).expect("the default rewrite limit is not zero");
 
 impl Default for LoadOptions {
     fn default() -> Self {
-        Self { run_typer: true }
+        Self {
+            run_typer: true,
+            simp_limit: DEFAULT_SIMP_LIMIT,
+        }
     }
 }
 
@@ -17946,12 +17960,24 @@ pub fn load_program(
     program: &[&ParsedFile],
     resolver: &dyn SourceResolver,
 ) -> Result<ProgramLoad, Vec<LoadError>> {
+    load_program_with(kb, library, program, resolver, LoadOptions::default())
+}
+
+/// [`load_program`] with explicit [`LoadOptions`], for both of its loads: the library's
+/// and the program's. The CLI's `--simp-limit` is what sets one.
+pub fn load_program_with(
+    kb: &mut KnowledgeBase,
+    library: &[&ParsedFile],
+    program: &[&ParsedFile],
+    resolver: &dyn SourceResolver,
+    options: LoadOptions,
+) -> Result<ProgramLoad, Vec<LoadError>> {
     // With both slices empty neither call below is made, and each bootstraps for itself.
     register_prelude(kb);
     let library = if library.is_empty() {
         None
     } else {
-        let loaded = load_all(kb, library, resolver)?;
+        let loaded = load_all_with(kb, library, resolver, options)?;
         seal_declarations(kb);
         Some(loaded)
     };
@@ -17961,7 +17987,7 @@ pub fn load_program(
             program: None,
         });
     }
-    let (merged, per_file) = load_all_per_file(kb, program, resolver)?;
+    let (merged, per_file) = load_all_per_file_with(kb, program, resolver, options)?;
     Ok(ProgramLoad {
         library,
         program: Some(ProgramFiles { merged, per_file }),
@@ -17978,8 +18004,18 @@ pub fn load_all_per_file(
     files: &[&ParsedFile],
     resolver: &dyn SourceResolver,
 ) -> Result<(LoadResult, Vec<LoadResult>), Vec<LoadError>> {
+    load_all_per_file_with(kb, files, resolver, LoadOptions::default())
+}
+
+/// [`load_all_per_file`] with explicit [`LoadOptions`].
+pub fn load_all_per_file_with(
+    kb: &mut KnowledgeBase,
+    files: &[&ParsedFile],
+    resolver: &dyn SourceResolver,
+    options: LoadOptions,
+) -> Result<(LoadResult, Vec<LoadResult>), Vec<LoadError>> {
     register_prelude(kb);
-    load_phase_inner(kb, files, resolver, LoadOptions::default())
+    load_phase_inner(kb, files, resolver, options)
 }
 
 /// WI-1034 — the ONE wording of [`LoadError::UndefinedRuleBodyGoal`], shared by the
@@ -19521,6 +19557,8 @@ fn load_phase_inner(
         provisions_checked: None,
         derived_source: None,
     };
+    // The rewrite limit this load's typing reads, kept for the resolver's after it.
+    kb.simp_limit = options.simp_limit;
     kb.sort_alias_index = None;
     // WI-1049 — same reset, and it is what makes the duplicate-operation refusal
     // mean anything: the log takes one entry per `Item::Operation` THIS phase
@@ -23100,57 +23138,24 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
     let mut errors = Vec::new();
     for (op, site) in sites {
         let canon = kb.canonical_sym(op);
-        if kb.op_body_node(op).is_some()
-            || kb.op_bodies_refused.contains(&op)
-            || kb.is_builtin(op)
-            || kb.is_host_mapped_op(op)
-            || kb.has_clauses_under(canon)
-            || kb.has_clauses_under(op)
-            || kb.is_reify_operation(canon)
-        {
+        let route = operation_route(kb, op, || {
+            claimed
+                .get_or_insert_with(|| super::op_info::host_implemented_operations(kb))
+                .contains(&canon)
+        });
+        let OperationRoute::Nothing {
+            owner,
+            carrier_eq,
+            inert_equations,
+        } = route
+        else {
             continue;
-        }
-        let owner = match super::typing::impl_parent_sort_of_op(kb, op) {
-            // A member of a sort that may be provided: its carrier's provider supplies it —
-            // except the `eq` a HOST-VALUED carrier's equality dispatches to. The host makes
-            // that sort's values, no provider's `eq` ever compares them, and so nothing can
-            // supply it (WI-20261201-TX62Q: `Map`'s before WI-20261129-ZY2BQ).
-            Some(sort) if super::typing::spec_op_parent_sort(kb, op).is_some() => {
-                if host_valued_carrier_of_eq(kb, op).is_none() {
-                    continue;
-                }
-                UnprovidableOwner::HostValued(kb.qualified_name_of(sort).to_string())
-            }
-            Some(sort) => UnprovidableOwner::DataSort(kb.qualified_name_of(sort).to_string()),
-            None => match kb.declaring_scope_symbol(op).map(|s| kb.qualified_name_of(s)) {
-                Some(ns) if ns != crate::intern::GLOBAL_SCOPE_NAME => {
-                    UnprovidableOwner::Namespace(ns.to_string())
-                }
-                _ => UnprovidableOwner::TopLevel,
-            },
         };
-        if claimed
-            .get_or_insert_with(|| super::op_info::host_implemented_operations(kb))
-            .contains(&canon)
-        {
-            continue;
-        }
-        // WI-885 — the `eq` a carrier's equality dispatches to runs by its CLAUSES (the
-        // bridge, WI-625), which the legs above already admit; with none it runs nothing,
-        // and a `@[simp]` equation does not change that: the comparison dispatches, it is
-        // not a redex of the member. It was skipped here as a route of its own, clauses or
-        // not, and loaded clean to die at the first comparison (WI-1092's fixture).
-        let carrier_eq = matches!(owner, UnprovidableOwner::HostValued(_))
-            || kb.is_eq_dispatch_target(op);
-        let census = super::simp_rewrite::equation_clause_census(kb, canon);
-        if census.simp_tagged > 0 && !carrier_eq {
-            continue;
-        }
         errors.push(
             LoadError::OperationWithoutDefinition {
                 op: kb.qualified_name_of(op).to_string(),
                 owner,
-                inert_equations: census.defining,
+                inert_equations,
                 carrier_eq,
                 span: site.span,
             }
@@ -23158,6 +23163,89 @@ fn check_operations_have_a_definition(kb: &KnowledgeBase) -> Vec<LoadError> {
         );
     }
     errors
+}
+
+/// What runs a call of the declared operation `op` ([`operation_route`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum OperationRoute {
+    /// Something other than a `@[simp]` equation: a body (or a refused one, whose refusal
+    /// is the report), a builtin, a host mapping, clauses, `Error.reify`'s frame, a
+    /// provider, or the `@[host_implemented]` claim.
+    Runs,
+    /// Its `@[simp]` equations alone. Eval does not rewrite, so a call none of them
+    /// rewrote at load is a call of an operation with no body
+    /// (`TypeError::CallOfOperationWithoutBody`).
+    SimpEquations,
+    /// Nothing ([`LoadError::OperationWithoutDefinition`]).
+    Nothing {
+        owner: UnprovidableOwner,
+        carrier_eq: bool,
+        /// The equations that define the operation, none of which runs it.
+        inert_equations: usize,
+    },
+}
+
+/// The legs of [`check_operations_have_a_definition`], for one operation: what runs a
+/// call of `op`. Shared with the typer's refusal of a call no `@[simp]` equation rewrote,
+/// so a new route is one more leg here for both.
+///
+/// `host_claimed` answers whether `op` carries the `@[host_implemented]` claim. It is
+/// asked only of an operation the cheaper legs leave, so each caller reads the claim its
+/// own way: the declaration check builds every claim once, a call reads its own.
+pub(crate) fn operation_route(
+    kb: &KnowledgeBase,
+    op: Symbol,
+    host_claimed: impl FnOnce() -> bool,
+) -> OperationRoute {
+    let canon = kb.canonical_sym(op);
+    if kb.op_body_node(op).is_some()
+        || kb.op_bodies_refused.contains(&op)
+        || kb.is_builtin(op)
+        || kb.is_host_mapped_op(op)
+        || kb.has_clauses_under(canon)
+        || kb.has_clauses_under(op)
+        || kb.is_reify_operation(canon)
+    {
+        return OperationRoute::Runs;
+    }
+    let owner = match super::typing::impl_parent_sort_of_op(kb, op) {
+        // A member of a sort that may be provided: its carrier's provider supplies it —
+        // except the `eq` a HOST-VALUED carrier's equality dispatches to. The host makes
+        // that sort's values, no provider's `eq` ever compares them, and so nothing can
+        // supply it (WI-20261201-TX62Q: `Map`'s before WI-20261129-ZY2BQ).
+        Some(sort) if super::typing::spec_op_parent_sort(kb, op).is_some() => {
+            if host_valued_carrier_of_eq(kb, op).is_none() {
+                return OperationRoute::Runs;
+            }
+            UnprovidableOwner::HostValued(kb.qualified_name_of(sort).to_string())
+        }
+        Some(sort) => UnprovidableOwner::DataSort(kb.qualified_name_of(sort).to_string()),
+        None => match kb.declaring_scope_symbol(op).map(|s| kb.qualified_name_of(s)) {
+            Some(ns) if ns != crate::intern::GLOBAL_SCOPE_NAME => {
+                UnprovidableOwner::Namespace(ns.to_string())
+            }
+            _ => UnprovidableOwner::TopLevel,
+        },
+    };
+    if host_claimed() {
+        return OperationRoute::Runs;
+    }
+    // WI-885 — the `eq` a carrier's equality dispatches to runs by its CLAUSES (the
+    // bridge, WI-625), which the legs above already admit; with none it runs nothing,
+    // and a `@[simp]` equation does not change that: the comparison dispatches, it is
+    // not a redex of the member. It was skipped here as a route of its own, clauses or
+    // not, and loaded clean to die at the first comparison (WI-1092's fixture).
+    let carrier_eq =
+        matches!(owner, UnprovidableOwner::HostValued(_)) || kb.is_eq_dispatch_target(op);
+    let census = super::simp_rewrite::equation_clause_census(kb, canon);
+    if census.simp_tagged > 0 && !carrier_eq {
+        return OperationRoute::SimpEquations;
+    }
+    OperationRoute::Nothing {
+        owner,
+        carrier_eq,
+        inert_equations: census.defining,
+    }
 }
 
 /// WI-20261201-TX62Q — the sort whose values the host makes ([`crate::eval::eval::HostCarrier`])

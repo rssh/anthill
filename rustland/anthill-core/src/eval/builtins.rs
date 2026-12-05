@@ -4041,7 +4041,20 @@ fn kb_loaded(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalErro
 
     let snapshot = interp.kb.snapshot_scoped();
     let refs: Vec<&crate::parse::ir::ParsedFile> = parsed.iter().collect();
-    match crate::kb::load::load_all(&mut interp.kb, &refs, &crate::kb::load::NullResolver) {
+    // The layer is loaded at the run's rewrite limit (`--simp-limit`), which the KB holds
+    // from the program's load: a load with the default options would judge the layer's
+    // `@[simp]` chains at the default instead, and set the KB's limit to it while the
+    // layer is applied.
+    let options = crate::kb::load::LoadOptions {
+        simp_limit: interp.kb.simp_limit,
+        ..Default::default()
+    };
+    match crate::kb::load::load_all_with(
+        &mut interp.kb,
+        &refs,
+        &crate::kb::load::NullResolver,
+        options,
+    ) {
         Ok(_) => {
             // The layer can OVERRIDE what the base declared, so the interpreter's memos
             // have to go on the way IN as well as on the way out (`sweep_layers` clears
@@ -7265,9 +7278,10 @@ fn reflect_fact_monotonicity(
         pos_args: smallvec::SmallVec::from_slice(&[functor_ref]),
         named_args: smallvec::SmallVec::new(),
     });
+    let limit = kb.simp_limit();
     let (result, _changes) = kb.apply_eq_rules(
         &Value::term(call),
-        100,
+        limit,
         &crate::kb::subst::Substitution::new(),
     );
 

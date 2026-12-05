@@ -35,6 +35,9 @@ pub struct RunArgs {
     #[arg(required = true)]
     pub paths: Vec<PathBuf>,
 
+    #[command(flatten)]
+    pub load: crate::LoadSettings,
+
     /// Arguments passed to the program as `args: List[String]`.
     /// Place after `--`.
     #[arg(last = true)]
@@ -163,7 +166,7 @@ fn parse_user_files(paths: &[PathBuf]) -> (Vec<ParsedFile>, Vec<String>) {
     (files, errors)
 }
 
-fn build_kb(paths: &[PathBuf]) -> Result<KnowledgeBase, i32> {
+fn build_kb(paths: &[PathBuf], options: load::LoadOptions) -> Result<KnowledgeBase, i32> {
     let (stdlib_parsed, stdlib_errors) = stdlib::parse_embedded();
     if !stdlib_errors.is_empty() {
         // Embedded stdlib failing to parse is a build-level regression, not a
@@ -189,7 +192,7 @@ fn build_kb(paths: &[PathBuf]) -> Result<KnowledgeBase, i32> {
     // program is a later load (`load::load_program` says what that holds it to).
     let library: Vec<&ParsedFile> = stdlib_parsed.iter().collect();
     let program: Vec<&ParsedFile> = user_parsed.iter().collect();
-    match load::load_program(&mut kb, &library, &program, &resolver) {
+    match load::load_program_with(&mut kb, &library, &program, &resolver, options) {
         Ok(loaded) => {
             // WI-346: surface advisory load warnings (e.g. requires-shadow).
             for w in loaded.warnings() {
@@ -254,7 +257,7 @@ pub fn run(args: &RunArgs) -> i32 {
 }
 
 fn run_inner(args: &RunArgs) -> Result<i32, i32> {
-    let mut kb = build_kb(&args.paths)?;
+    let mut kb = build_kb(&args.paths, args.load.options())?;
 
     let providers = find_main_providers(&mut kb).map_err(|e| {
         eprintln!("error: {e}");

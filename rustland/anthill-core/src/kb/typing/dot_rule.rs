@@ -59,6 +59,7 @@ pub(super) fn try_fire_dot_rule(
     named_args: &[(Symbol, Rc<NodeOccurrence>)],
     from: &Rc<NodeOccurrence>,
     rids: &[RuleId],
+    fuel: usize,
 ) -> Result<Option<(Rc<NodeOccurrence>, RuleId)>, crate::kb::simp_rewrite::FireRefusal> {
     // WI-903: hoisted out of the loop, as before — but the selection itself is now
     // `fires_as_dot_rule`, the SAME predicate the loader's typed-bound refusal
@@ -112,6 +113,14 @@ pub(super) fn try_fire_dot_rule(
                     &extended
                 }
             };
+            // The rule applies where the chain that led here spent the load's limit: refused,
+            // as at `simp_rewrite::try_fire`, not left as a dot no rule applies to.
+            if fuel == 0 {
+                return Err(crate::kb::simp_rewrite::FireRefusal::RewriteLimit {
+                    rule: rid,
+                    op: member,
+                });
+            }
             return crate::kb::simp_rewrite::instantiate_rhs(kb, rid, rhs, &fresh, build, from)
                 .map(|synth| Some((synth, rid)));
         }

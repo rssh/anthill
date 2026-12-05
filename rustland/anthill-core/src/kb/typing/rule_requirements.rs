@@ -30,6 +30,10 @@ pub(super) fn install_rule_provider_dictionaries(
             continue;
         }
         let equation = kb.is_directional_equation(rid);
+        // An equation an earlier load wove: the resolver's copy is built.
+        if equation && kb.rule_equation_rhs_is_woven(rid) {
+            continue;
+        }
         let body = if equation {
             vec![kb
                 .rule_equation_rhs_node(rid)
@@ -223,8 +227,15 @@ pub(super) fn install_rule_provider_dictionaries(
             "every covered call belongs to the clause body"
         );
         if equation {
-            let rhs = body.into_iter().next().expect("an equation has one RHS");
-            kb.replace_closed_rule_equation_rhs_node(rid, rhs);
+            // The RESOLVER's copy, beside the written one, which the typer splices at every
+            // call it proves the equation applies to: in a rule body, typed before this
+            // weave, in an operation body, typed after it, and in a later load
+            // (`KnowledgeBase::rule_equation_resolver_rhs_node`). An equation with no call
+            // to weave keeps the written one alone.
+            if !targets.is_empty() {
+                let woven = body.into_iter().next().expect("an equation has one RHS");
+                kb.set_rule_equation_woven_rhs_node(rid, woven);
+            }
         } else {
             kb.set_rule_body_nodes(rid, body);
             kb.prepend_generated_body_goals(rid, goals);

@@ -41,7 +41,7 @@ pub(crate) fn run_prove(args: &ProveArgs) -> Result<(), i32> {
         return run_gc_cache(args, days);
     }
 
-    let mut kb = load_kb_with_stdlib(&args.paths, args.verbose, Library::Stdlib)?;
+    let mut kb = load_kb_with_stdlib(&args.paths, args.verbose, Library::Stdlib, args.load.options())?;
 
     let report = discharge_loaded_kb(&mut kb, args, false);
     if report.collected == 0 {
@@ -2846,8 +2846,13 @@ fn load_with_source(tag: &str, src: &str) -> KnowledgeBase {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("src.anthill");
     std::fs::write(&path, src).unwrap();
-    crate::load_kb_with_stdlib(&[path], false, crate::Library::Stdlib)
-        .unwrap_or_else(|c| panic!("load failed with code {c}"))
+    crate::load_kb_with_stdlib(
+        &[path],
+        false,
+        crate::Library::Stdlib,
+        anthill_core::kb::load::LoadOptions::default(),
+    )
+    .unwrap_or_else(|c| panic!("load failed with code {c}"))
 }
 
 #[cfg(test)]
@@ -3044,6 +3049,10 @@ mod s8cyd_implicit_cite_tests {
 
             let args = ProveArgs {
                 paths: Vec::new(),
+                // The KB is loaded above; the discharge reads no load setting.
+                load: crate::LoadSettings {
+                    simp_limit: anthill_core::kb::load::DEFAULT_SIMP_LIMIT,
+                },
                 rule: Some(rule.to_owned()),
                 solver: "z3".to_owned(),
                 dry_run: true,

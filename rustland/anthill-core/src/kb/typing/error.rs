@@ -531,6 +531,31 @@ pub enum TypeError {
         op: Symbol,
         arity: usize,
     },
+    /// A call, in what eval runs — an operation's body or a constant's value — of an
+    /// operation with no body: its `@[simp]` equations alone define it
+    /// ([`crate::kb::load::OperationRoute::SimpEquations`]), and none rewrote the call
+    /// (`simp_calls_left`, on the stored tree). An equation rewrites a call at load, where
+    /// it is proved to apply. One not proved there is not applied, and that is no error
+    /// of the equation's: the call is a call of an operation with no body, refused as
+    /// such. Nothing rewrites a call when it runs, so it loaded clean and died
+    /// `OperationBodyMissing`. `span` is the call the author wrote, and `text` says whose
+    /// text the refused call is there.
+    CallOfOperationWithoutBody {
+        span: Option<Span>,
+        op: Symbol,
+        text: CallText,
+    },
+    /// A call of `op` that the `@[simp]` equation `rule` applies to where the chain of
+    /// rewrites that led to it already took `limit` steps, the load's
+    /// ([`crate::kb::KnowledgeBase::simp_limit`];
+    /// [`crate::kb::simp_rewrite::FireRefusal::RewriteLimit`]). Raised where the typer
+    /// fires, in whatever it types. `span` is the call the author wrote.
+    SimpRewriteLimit {
+        span: Option<Span>,
+        op: Symbol,
+        rule: RuleId,
+        limit: usize,
+    },
     /// WI-20260909-M8QWJ: a call, in an operation body, of a member of a sort that may be
     /// provided, where nothing can select a provider: the operation's signature names no
     /// carrier ([`signature_names_no_carrier`]) or names the sort in its result alone
@@ -2138,6 +2163,12 @@ impl TypeError {
                      (`{short}(…).takeN(n)`)"
                 )
             }
+            TypeError::CallOfOperationWithoutBody { op, text, .. } => {
+                call_without_body_message(kb, *op, *text)
+            }
+            TypeError::SimpRewriteLimit {
+                op, rule, limit, ..
+            } => simp_limit_message(kb, *op, *rule, *limit),
             TypeError::CallOfUnselectableSpecOperation {
                 op,
                 spec,
@@ -2950,6 +2981,8 @@ impl TypeError {
             | TypeError::TypeArgsOnNonOperation { span, .. }
             | TypeError::DotBracketUnread { span, .. }
             | TypeError::CallOfClauseDefinedOperation { span, .. }
+            | TypeError::CallOfOperationWithoutBody { span, .. }
+            | TypeError::SimpRewriteLimit { span, .. }
             | TypeError::CallOfUnselectableSpecOperation { span, .. }
             | TypeError::CarrierSuppliesNoMember { span, .. }
             | TypeError::DictionaryCannotAnswer { span, .. }
@@ -3306,9 +3339,19 @@ impl TypeError {
                     .to_string(),
                 span: self.span(kb),
             },
+            // The operation may run; it is the rewriting of the call that does not stop.
+            TypeError::SimpRewriteLimit { op, .. } => LoadError::TypeMismatch {
+                origin: None,
+                entity_name: kb.qualified_name_of(*op).to_string(),
+                field_name: "call".to_string(),
+                expected_type: "a call whose `@[simp]` rewriting ends".to_string(),
+                actual_type: self.format(kb),
+                span: self.span(kb),
+            },
             // One string for both faces, as the selection refusals below have it: the
             // message carries the whole repair.
             TypeError::CallOfClauseDefinedOperation { op, .. }
+            | TypeError::CallOfOperationWithoutBody { op, .. }
             | TypeError::CallOfUnselectableSpecOperation { op, .. }
             | TypeError::CarrierSuppliesNoMember { op, .. }
             | TypeError::DictionaryCannotAnswer { op, .. }
@@ -4482,6 +4525,76 @@ pub enum UnreadDotBracket {
     DotRule,
     /// A member of the sort the receiver denotes.
     DenotedSort,
+}
+
+/// Whose text the call a [`TypeError::CallOfOperationWithoutBody`] refuses is, at the call
+/// the author wrote: the refusal is located there, and says so when the call is not that
+/// text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallText {
+    /// The author's own, where it is written.
+    Written,
+    /// A parameter default, spliced into the call written there, which leaves the parameter
+    /// out (proposal 069 §3).
+    Default,
+    /// The right-hand side of this equation, which rewrote the call written there.
+    Rewrite(RuleId),
+}
+
+/// ` `label` at line:col` of the equation `rid`, each part when it has it.
+fn equation_named(kb: &KnowledgeBase, rid: RuleId) -> String {
+    let label = kb
+        .rule_label(rid)
+        .map(|l| format!(" `{}`", kb.qualified_name_of(l)))
+        .unwrap_or_default();
+    let at = kb
+        .rule_head_span(rid)
+        .map(|site| format!(" at {}", kb.render_site(site)))
+        .unwrap_or_default();
+    format!("{label}{at}")
+}
+
+/// Whose text a refused call is, when it is not the author's ([`CallText`]).
+fn call_text_note(kb: &KnowledgeBase, call_text: CallText) -> String {
+    match call_text {
+        CallText::Written => String::new(),
+        CallText::Default => " The call is in the default of a parameter that the call \
+                               written here leaves out."
+            .to_string(),
+        CallText::Rewrite(rid) => format!(
+            " The call is in the right-hand side of the equation{}, which rewrote the call \
+             written here.",
+            equation_named(kb, rid)
+        ),
+    }
+}
+
+/// [`TypeError::CallOfOperationWithoutBody`]'s text: the operation has no body, why no
+/// equation stands in for one here, whose text the call is when not the author's, and
+/// the repair. It does not say why each equation was not applied: an equation not proved
+/// to apply is not applied, and that is no error of the equation's.
+fn call_without_body_message(kb: &KnowledgeBase, op: Symbol, call_text: CallText) -> String {
+    let name = kb.qualified_name_of(op);
+    format!(
+        "`{name}` has no body, and no `@[simp]` equation of it rewrote this call. An \
+         equation rewrites a call at load, where it is proved to apply, and nothing \
+         rewrites a call when it runs.{note} Give `{name}` a body, or call it where one of \
+         its equations applies",
+        note = call_text_note(kb, call_text)
+    )
+}
+
+/// [`TypeError::SimpRewriteLimit`]'s text. It does not say the rewriting never ends: a
+/// chain longer than the limit may end, and the limit is what was reached.
+fn simp_limit_message(kb: &KnowledgeBase, op: Symbol, rule: RuleId, limit: usize) -> String {
+    format!(
+        "the `@[simp]` equation{named} applies to this call of `{op}`, which equations had \
+         already rewritten {limit} times, the limit. An equation that applies is applied at \
+         load. Make the equations end sooner, take `@[simp]` off one that undoes another, \
+         or raise the limit (`--simp-limit`)",
+        named = equation_named(kb, rule),
+        op = kb.qualified_name_of(op),
+    )
 }
 
 /// [`TypeError::DotBracketUnread`]'s message.

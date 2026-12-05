@@ -253,18 +253,19 @@ pub(crate) fn unreduced_equation_functor_message(
         )
     } else {
         // NAMES THE CANDIDATES, ASSERTS NONE. The census knows the tag; it does NOT
-        // know why a tagged clause declined, and `try_fire` has three distinct
-        // declines — the left-hand pattern not matching, a typed pattern bound the
-        // typer refuses to fire unguarded (WI-582), and the type-directed guard
-        // (WI-655). An earlier cut asserted the first of the three, which would have
-        // sent an author whose clause was skipped for its bound to inspect patterns
-        // that were fine.
+        // know why a tagged clause declined, and `try_fire` has several distinct
+        // declines — the left-hand pattern not matching, a typed pattern bound (WI-582)
+        // or a guard not shown to hold for the arguments, and the type-directed guard
+        // (WI-655). An earlier cut asserted the first of them, which would have sent an
+        // author whose clause was skipped for its bound to inspect patterns that were
+        // fine.
         format!(
             "{head}: none of its {} `@[simp]` clause(s) fired here. A clause fires only \
              where its left-hand pattern matches STRUCTURALLY (a COMPUTED argument never \
              matches a pattern that writes a literal); the typer additionally declines \
-             one carrying a typed pattern bound (`?x: T`) and one its type-directed \
-             guard rejects. There is no operation to dispatch to",
+             one whose typed pattern bound (`?x: T`) or guard is not shown to hold for \
+             the arguments, and one its type-directed guard rejects. There is no \
+             operation to dispatch to",
             census.simp_tagged,
         )
     }

@@ -990,7 +990,13 @@ impl Copier {
             head_vars: plain(head_vars),
             head_span: plain(head_span),
             item_span: plain(item_span),
-            rhs_node: rhs_node.as_ref().map(|rhs| self.node(rhs)),
+            rhs_node: rhs_node.as_ref().map(|rhs| {
+                let EquationRhs { written, woven } = rhs;
+                EquationRhs {
+                    written: self.node(written),
+                    woven: woven.as_ref().map(|woven| self.node(woven)),
+                }
+            }),
             origin: plain(origin),
         }
     }
@@ -1203,6 +1209,7 @@ impl KnowledgeBase {
             op_records: self.op_records.iter().map(|(op, record)| (plain(op), c.operation_record(record))).collect(),
             op_decl_sites: plain(&self.op_decl_sites),
             op_bodies_refused: plain(&self.op_bodies_refused),
+            simp_limit: plain(&self.simp_limit),
             predicate_declarations: plain(&self.predicate_declarations),
             decl_sites: plain(&self.decl_sites),
             scan_type_decls: plain(&self.scan_type_decls),
@@ -1446,7 +1453,10 @@ mod tests {
         }
         for rule in &kb.rules {
             roots.extend(rule.body_nodes.iter());
-            roots.extend(rule.rhs_node.as_ref());
+            if let Some(rhs) = &rule.rhs_node {
+                roots.push(&rhs.written);
+                roots.extend(rhs.woven.as_ref());
+            }
         }
         let mut consts: Vec<_> = kb.const_bodies.iter().collect();
         consts.sort_by_key(|(name, _)| name.to_bits());

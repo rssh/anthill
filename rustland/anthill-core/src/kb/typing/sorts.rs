@@ -657,6 +657,7 @@ pub(super) fn check_constant_bodies(
 ) {
     // Read once: typing a value rewrites it and asserts no equation.
     let (simp_enabled, simp_rids) = simp_gate(kb);
+    let call_watch = CallWatch::of(kb);
     sources.resize(errors.len(), None);
     for ConstantValue { symbol, value, site } in constants {
         let (symbol, site) = (*symbol, *site);
@@ -703,6 +704,14 @@ pub(super) fn check_constant_bodies(
                 }
                 // WI-20261117-8J8NG: the stored value is the typed one, and may be read.
                 typed_body(kb, symbol);
+                // A call eval cannot run as the typer left it, on the stored value as on an
+                // operation's stored body ([`simp_calls_left`]).
+                if !call_watch.is_empty() {
+                    for refusal in simp_calls_left(kb, &result.node, &call_watch) {
+                        errors.push(refusal);
+                        sources.push(Some(site.source));
+                    }
+                }
                 // WI-20261020-VQPRP — a const binds nothing, so every variable its value
                 // reads as one is unbound ([`unbound_value_variable`]).
                 if let Some((var, span)) = unbound_value_variable(kb, &result.node, &[], &[]) {

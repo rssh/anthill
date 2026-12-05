@@ -774,15 +774,20 @@ fn a_typed_equation_rewrites_a_call_in_a_rule_body() {
     );
 }
 
-/// A typed equation whose replacement calls through the requirement its bound names is
-/// stored WOVEN, and the typer has no surface case for a woven call: it leaves such a call
-/// as written, and the resolver's rewriter fires it with the dictionary its match fetches.
-/// BACK-OUT (the typer firing it, the woven check in `simp_rewrite::try_fire` removed): the
-/// load is refused at the replacement, "expected surface expression, got bottom /
-/// post-elaboration form", where `double(5)` is in an operation body. With the typer's skip
-/// restored it passes, by design: this row guards the load and the resolver's fire.
+/// A typed equation whose replacement calls through the requirement its bound names, at
+/// both firing sites. The TYPER splices the right-hand side as written and types it at the
+/// call: in a rule body `double(5)` is stored as `Summable.plus(5, 5)` (MEASURED), and the
+/// goal runs it through `Int64`'s provider, 10; an operation body is rewritten the same way
+/// (`simp_defined_call_test`, with a later load's calls). The RESOLVER's rewriter splices
+/// the copy the load wove for it, which reads the requirement's dictionary, since the
+/// resolver does not type: `kb.simplify(double(5))` runs to 10. BACK-OUTS, MEASURED: the
+/// typer skipping typed rules, as before 688b13c0d, fails this row at the rule body; the
+/// resolver splicing the written right-hand side fails it at `kb.simplify`,
+/// `OperationBodyMissing` for `Summable.plus`. The typer splicing the resolver's copy
+/// passes it, by design: a rule body of the equation's own load is typed before the weave
+/// (`simp_defined_call_test`'s back-out (3) fails the operation body and the later load).
 #[test]
-fn a_typed_equation_calling_through_its_requirement_is_left_to_the_resolver() {
+fn a_typed_equation_calling_through_its_requirement_rewrites_at_both_sites() {
     let mut interp = crate::common::interp_for(
         r#"
 namespace test.wi582woven
@@ -797,9 +802,7 @@ namespace test.wi582woven
   operation double[A](x: A) -> A
   rule double(?x: Summable.T) <=> Summable.plus(?x, ?x) @[simp]
 
-  sort Driver
-    operation d() -> Int64 = double(5)
-  end
+  rule viaGoal(?v) :- ?v <=> double(5)
 end
 
 namespace anthill.prelude.Int64
@@ -808,6 +811,11 @@ namespace anthill.prelude.Int64
   operation plus(a: Int64, b: Int64) -> Int64 = a + b
 end
 "#,
+    );
+    let answers = crate::common::query_unary(interp.kb_mut(), "test.wi582woven.viaGoal");
+    assert!(
+        matches!(answers.as_slice(), [(eval::Value::Int(10), true)]),
+        "`Summable.plus(5, 5)` through `Int64`'s provider: got {answers:?}",
     );
     let kb = interp.kb_mut();
     let double = kb.try_resolve_symbol("test.wi582woven.double").expect("double");
@@ -822,6 +830,6 @@ end
     let value = interp.run_with_requirements(rewritten, SmallVec::new());
     assert!(
         matches!(value, Ok(eval::Value::Int(10))),
-        "`Summable.plus(5, 5)` through `Int64`'s provider: got {value:?}",
+        "`double(5)` rewritten by the resolver runs to 10: got {value:?}",
     );
 }

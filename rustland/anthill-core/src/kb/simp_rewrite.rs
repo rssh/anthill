@@ -81,12 +81,6 @@ use super::subst::Substitution;
 use super::term::{Term, TermId, Var, VarId};
 use super::{KnowledgeBase, RuleId};
 
-/// Per-node fixpoint bound — mirrors `apply_eq_rules`'s fuel (`resolve.rs`),
-/// keeping the firing sites' termination policy aligned. `pub(super)` so the
-/// typer's firing site (`typing::type_check_node`) bounds its fire→re-type
-/// recursion by the same constant (WI-283).
-pub(super) const SIMP_FUEL: usize = 100;
-
 const PASS_NAME: &str = "anthill.kb.passes.simp_rewrite";
 
 /// WI-757 — a compile-time MACRO's REJECTION of its input, carried out of
@@ -127,8 +121,8 @@ pub struct MacroRejection {
 }
 
 /// Why a matched `@[simp]` rewrite was not spliced, for the typer to report at the
-/// redex (`typing::fire_refusal_error`). Both are refusals of the program, never a
-/// decline: falling through to the unrewritten call would hide them.
+/// redex (`typing::fire_refusal_error`). Each is a refusal of the program, never a
+/// decline: falling through to the unrewritten call would hide it.
 #[derive(Debug)]
 pub enum FireRefusal {
     /// The macro at the right-hand side's head rejected the occurrences it was handed.
@@ -141,6 +135,11 @@ pub enum FireRefusal {
         op: Symbol,
         block: crate::kb::body_specialize::EquationBlock,
     },
+    /// The equation `rule` applies to a call of `op` (a dot's member, for a dot rule) that
+    /// the chain before it already rewrote as many times as the load's limit allows
+    /// ([`KnowledgeBase::simp_limit`]), so the equation cannot be applied
+    /// (`TypeError::SimpRewriteLimit`).
+    RewriteLimit { rule: RuleId, op: Symbol },
 }
 
 /// Whether any indexed `@[simp]` equation exists — the gate the typer's firing
@@ -556,8 +555,10 @@ impl SimpFirer for TyperFirer {
         // trees — every node the driver hands it is a `Value::Node` (the
         // occurrence carrier is closed under descent + rewrite). A non-Node
         // here is a carrier-routing bug, not a recoverable case.
+        // `rewrite`, this firer's driver, spends a fuel of its own.
+        let limit = kb.simp_limit();
         match redex {
-            Value::Node(occ) => match try_fire(kb, occ, rids) {
+            Value::Node(occ) => match try_fire(kb, occ, rids, limit) {
                 Ok(fired) => fired.map(Value::Node),
                 // Keep the first rejection and DECLINE at this node, so the walk
                 // still completes and `run` reports one failure rather than the
@@ -603,7 +604,8 @@ pub fn run(kb: &mut KnowledgeBase) -> Option<FireRefusal> {
         // The driver is carrier-neutral (WI-643): wrap the occurrence body as a
         // `Value::Node` and unwrap the result. The occurrence carrier is closed
         // under rewrite, so a Node in always yields a Node out.
-        let rewritten = match rewrite(kb, &Value::Node(Rc::clone(&body)), &mut firer, SIMP_FUEL) {
+        let limit = kb.simp_limit();
+        let rewritten = match rewrite(kb, &Value::Node(Rc::clone(&body)), &mut firer, limit) {
             Value::Node(n) => n,
             other => unreachable!(
                 "typer simp run: an occurrence body must rewrite to a Node, got {}",
@@ -991,22 +993,26 @@ fn rebuild_named(named: &[(Symbol, Value)], new_named: &[Value]) -> Rc<[(Symbol,
 /// occurrences it was handed ([`MacroRejection`]) — a definitive, user-caused
 /// failure the caller must report at this redex, as distinct from the `Ok(None)`
 /// decline that keeps the template.
+///
+/// An equation fires where it is proved to apply, and nowhere else ([`equation_at`]).
+/// `fuel` is what the chain of rewrites that led to `occ` has left. At `0` an equation
+/// that applies is refused ([`FireRefusal::RewriteLimit`]): the chain does not end at
+/// load, and a call left there would read as one no equation applies to.
 pub(super) fn try_fire(
     kb: &mut KnowledgeBase,
     occ: &Rc<NodeOccurrence>,
     rids: &[RuleId],
+    fuel: usize,
 ) -> Result<Option<Rc<NodeOccurrence>>, FireRefusal> {
-    let node_functor = match occ.as_expr() {
-        Some(Expr::Apply { functor, .. }) => *functor,
-        Some(Expr::Constructor { name, .. }) => *name,
-        _ => return Ok(None),
+    let Some(node_functor) = redex_functor(occ) else {
+        return Ok(None);
     };
     // WI-655: the type-directed guard (`simp_fire_guard_holds`) is deferred to the
-    // FIRST rid whose LHS functor matches this node (checked once, below, before any
-    // `match_view`). A node whose functor matches no `@[simp]` rule can never fire — the
-    // `stored_lhs_functor` filter rejects every candidate — so it now skips the guard
-    // entirely: the guard was ~78% of per-node simp cost (and fires 0 rewrites over the
-    // whole stdlib), pure waste on a non-matching node. Sound: the guard verdict is
+    // FIRST rid whose LHS functor matches this node (checked once, in `equation_at`,
+    // before any `match_view`). A node whose functor matches no `@[simp]` rule can never
+    // fire — the `stored_lhs_functor` filter rejects every candidate — so it now skips the
+    // guard entirely: the guard was ~78% of per-node simp cost (and fires 0 rewrites over
+    // the whole stdlib), pure waste on a non-matching node. Sound: the guard verdict is
     // irrelevant when nothing matches the functor, and it is side-effect-free.
     // The type-directed guard verdict for this node: `None` = not yet evaluated,
     // `Some(true)` = holds (value-RHS laws may fire), `Some(false)` = fails (only a
@@ -1020,124 +1026,171 @@ pub(super) fn try_fire(
     // selection onto most-specific-first `query()` is proposal 043 §4.6, deferred
     // — type-independent recognition needs only that both functors are covered.)
     for &rid in rids {
-        // An equation whose replacement the loader refused is not fired: its refusal is the
-        // report, and the rewritten text would be reported again at each call.
-        if !is_simp_equation(kb, rid) || kb.replacement_refused(rid) {
-            continue;
-        }
-        // Cheap pre-filter on the stored (DeBruijn) head, before opening.
-        if stored_lhs_functor(kb, rid) != Some(node_functor) {
-            continue;
-        }
-        // WI-655: evaluate the type-directed guard ONCE per node (a spec/sort law holds
-        // only for carriers satisfying its sort), memoized across sibling rids of the
-        // same functor and kept BEFORE the allocate-heavy `open_equation`.
-        let guard_holds =
-            *guard.get_or_insert_with(|| super::typing::simp_fire_guard_holds(kb, occ));
-        // WI-714: a MACRO-headed RHS (`where <=> guarded_of`) is a definitional
-        // compile-time LOWERING, not a conditional typeclass law — it bypasses the
-        // carrier guard (the macro is its own validity check; its carrier need not
-        // `provides` its own abstract self-sort, `sort_provides(Relation, Relation)`
-        // being false, else `where` would stay permanently dormant). So when the guard
-        // did NOT hold, a value-RHS law is skipped but a macro-RHS lowering still fires.
-        // Read from the STORED head (no DeBruijn open) and ONLY on guard failure, so the
-        // common guard-passing path pays nothing. (WI-611 catch-22: firing a Map/Set
-        // value-RHS reducing law on an abstract carrier yields an eval-broken body.)
-        if !guard_holds
-            && !stored_rhs_functor(kb, rid).is_some_and(|f| super::typing::is_macro(kb, f))
-        {
-            continue;
-        }
-        // WI-20260903-FCZ3N: the opened `fresh` globals are threaded into
-        // `instantiate_rhs`, which opens this rule's WRITTEN RHS occurrence against the
-        // same frame. (They key the typed-pattern bounds too, read after the match.)
-        let (lhs, rhs, fresh) = match open_equation(kb, rid) {
-            Some(opened) => opened,
-            None => continue,
-        };
-        // WI-1129 (proposal 056 §2.3): a head written `fix(?r, ...?args)` matches a
-        // redex whose named arguments it does not name, by FOLDING the leftovers into
-        // one record occurrence first — see [`fold_capture_redex`]. The pattern is
-        // untouched: the capture variable is an ordinary positional slot in it, so the
-        // matcher that runs below is the same one, over a redex reshaped to the arity
-        // the pattern already has. `None` = this redex cannot supply the capture
-        // (wrong positional arity, a declared named argument missing); that is an
-        // ordinary non-match, so the next candidate gets its turn.
-        let folded = match kb.rule_head_capture(rid) {
-            None => None,
-            Some(capture_idx) => match fold_capture_redex(kb, lhs, occ, capture_idx) {
-                Some(target) => Some(target),
-                None => continue,
-            },
-        };
-        // `occ` is itself a `TermView` (WI-277), so we match the rule LHS
-        // against it in place — no `Value::Node` wrapping.
-        let target = folded.as_ref().unwrap_or(occ);
-        if let Some(subst) = kb.match_view(lhs, target) {
-            if subst.is_contradiction() {
-                continue;
+        if let Some(applies) = equation_at(kb, occ, node_functor, rid, &mut guard) {
+            if fuel == 0 {
+                let op = kb.canonical_sym(node_functor);
+                return Err(FireRefusal::RewriteLimit { rule: rid, op });
             }
-            // WI-582's typed-pattern bounds (`?x: T`), read after the match through the
-            // predicate the resolver's `apply_eq_rules` reads them with
-            // (`typed_pattern_bounds_hold`). A matched argument's type is the one this
-            // typer gave it, its children being typed before the fire. A bound that holds
-            // fires; one refuted, or not yet decided here (an argument at the caller's type
-            // parameter), leaves the call as written. This site used to skip every
-            // bound-carrying rule, so a typed equation rewrote no operation body and no
-            // rule-body call: `keep(5, 7)` under `keep(?x: Summable.T, ?y) <=> ?x` stayed a
-            // call, and a body-less operation the equation defines failed when it ran.
-            // Asked only of a rule with bounds: the predicate copies the match.
-            let subst = if kb.rule_type_bounds(rid).is_empty() {
-                subst
-            } else {
-                // A replacement that calls through the requirement its bound names
-                // (`Summable.plus(?x, ?x)` under `?x: Summable.T`) is stored WOVEN: an
-                // `apply_within` over the requirement's dictionary, which the typer has no
-                // surface case for (`BottomExpr`, as `rules.rs` says of a woven body). The
-                // typer leaves such a call as written, as it did every typed rule; the
-                // resolver's rewriter (`apply_eq_rules`) fires it with the dictionary its
-                // match fetches.
-                if kb
-                    .rule_equation_rhs_node(rid)
-                    .is_some_and(|n| super::typing::occ_holds_woven_call(&n))
-                {
-                    continue;
-                }
-                match super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh) {
-                    Some(pinned) => pinned,
-                    None => continue,
-                }
-            };
-            // WI-20260820-8RJK8 — the equation's own `:- guard`, post-match. The TYPER
-            // fires guarded equations too, and that is a decision rather than a
-            // consequence: `@[simp]` is one enablement (WI-881), so a tagged rule must
-            // mean the same thing at both firing sites, and this is the site where a
-            // `@[simp]` equation gives a body-less operation a meaning (§5.3) — leaving
-            // it out would make a guarded law fire for a resolver GOAL and not for the
-            // OPERATION BODY that spells the same call.
-            //
-            // The typer's redex is compile-time syntax, so most guards here are
-            // under-determined (a body's `?k` is a symbolic occurrence variable, and
-            // `guard_holds` declines rather than deciding) and the ones that fire are
-            // the ones already decidable from the program text — `nth(xs, -1)` under
-            // `nth(?_, ?i) = none :- lt(?i, 0)`. That is constant folding, which is
-            // what a compile-time rewriter is for.
-            let extended;
-            let build = match self::guard_verdict(kb, rid, rhs, &fresh, &subst, Some((lhs, target))) {
-                GuardVerdict::NotHeld => continue,
-                GuardVerdict::HoldsUnchanged => &subst,
-                GuardVerdict::HoldsWith(s) => {
-                    extended = s;
-                    &extended
-                }
-            };
-            // The RHS is instantiated `from` the FOLDED redex when there is one, so the
-            // synthesized provenance chain reaches the record occurrence the macro was
-            // handed rather than a node it never saw.
-            return Ok(Some(instantiate_rhs(kb, rid, rhs, &fresh, build, target)?));
+            return applies.build(kb).map(Some);
         }
     }
     Ok(None)
+}
+
+/// The functor a `@[simp]` equation can be headed by at this node: an application's or a
+/// construction's. `None` for every other node, where nothing fires.
+fn redex_functor(occ: &NodeOccurrence) -> Option<Symbol> {
+    match occ.as_expr() {
+        Some(Expr::Apply { functor, .. }) => Some(*functor),
+        Some(Expr::Constructor { name, .. }) => Some(*name),
+        _ => None,
+    }
+}
+
+/// A `@[simp]` equation proved to apply at a call, before its replacement is built
+/// ([`Applies::build`]).
+struct Applies {
+    rid: RuleId,
+    rhs: TermId,
+    fresh: Vec<VarId>,
+    subst: Substitution,
+    /// The redex the left-hand side matched: the call, or its capture-folded record form.
+    target: Rc<NodeOccurrence>,
+}
+
+impl Applies {
+    /// The replacement, built. It is instantiated `from` the FOLDED redex when there is
+    /// one, so the synthesized provenance chain reaches the record occurrence the macro
+    /// was handed rather than a node it never saw.
+    fn build(self, kb: &mut KnowledgeBase) -> Result<Rc<NodeOccurrence>, FireRefusal> {
+        instantiate_rhs(kb, self.rid, self.rhs, &self.fresh, &self.subst, &self.target)
+    }
+}
+
+/// One candidate of [`try_fire`], decided: is the equation `rid` proved to apply at
+/// `occ`, whose functor is `node_functor`? Nothing is built here. `guard` is the node's
+/// carrier-guard verdict, memoized across the node's candidates (WI-655).
+///
+/// An equation is applied at load only, and only where it is proved to apply: its
+/// left-hand side matches the call, and its carrier's sort, its typed columns' bounds and
+/// its guard are proved there (kernel-language §5.3). One that is not proved — refuted, or
+/// not decided where the call is written (`neg(y)` under `neg(?x) <=> 0 :- lt(?x, 0)`) — is
+/// not applied (`None`), and that is no error: the call stays a call of the operation, and
+/// is held to what holds any call (`TypeError::CallOfOperationWithoutBody` where the
+/// operation has no body). So is one whose replacement the loader refused: that refusal is
+/// the report.
+fn equation_at(
+    kb: &mut KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+    node_functor: Symbol,
+    rid: RuleId,
+    guard: &mut Option<bool>,
+) -> Option<Applies> {
+    // Cheap pre-filter on the stored (DeBruijn) head, before opening.
+    if !is_simp_equation(kb, rid) || stored_lhs_functor(kb, rid) != Some(node_functor) {
+        return None;
+    }
+    // An equation whose replacement the loader refused is not fired: its refusal is the
+    // report, and the rewritten text would be reported again at each call.
+    if kb.replacement_refused(rid) {
+        return None;
+    }
+    // WI-655: evaluate the type-directed guard ONCE per node (a spec/sort law holds
+    // only for carriers satisfying its sort), memoized across sibling rids of the
+    // same functor and kept BEFORE the allocate-heavy `open_equation`.
+    let guard_holds = *guard.get_or_insert_with(|| super::typing::simp_fire_guard_holds(kb, occ));
+    // WI-714: a MACRO-headed RHS (`where <=> guarded_of`) is a definitional
+    // compile-time LOWERING, not a conditional typeclass law — it bypasses the
+    // carrier guard (the macro is its own validity check; its carrier need not
+    // `provides` its own abstract self-sort, `sort_provides(Relation, Relation)`
+    // being false, else `where` would stay permanently dormant). So when the guard
+    // did NOT hold, a value-RHS law is skipped but a macro-RHS lowering still fires.
+    // Read from the STORED head (no DeBruijn open) and ONLY on guard failure, so the
+    // common guard-passing path pays nothing. (WI-611 catch-22: firing a Map/Set
+    // value-RHS reducing law on an abstract carrier yields an eval-broken body.)
+    if !guard_holds
+        && !stored_rhs_functor(kb, rid).is_some_and(|f| super::typing::is_macro(kb, f))
+    {
+        return None;
+    }
+    // WI-20260903-FCZ3N: the opened `fresh` globals are threaded into
+    // `instantiate_rhs`, which opens this rule's WRITTEN RHS occurrence against the
+    // same frame. (They key the typed-pattern bounds too, read after the match.)
+    let (lhs, rhs, fresh) = open_equation(kb, rid)?;
+    // WI-1129 (proposal 056 §2.3): a head written `fix(?r, ...?args)` matches a
+    // redex whose named arguments it does not name, by FOLDING the leftovers into
+    // one record occurrence first — see [`fold_capture_redex`]. The pattern is
+    // untouched: the capture variable is an ordinary positional slot in it, so the
+    // matcher that runs below is the same one, over a redex reshaped to the arity
+    // the pattern already has. `None` = this redex cannot supply the capture
+    // (wrong positional arity, a declared named argument missing); that is an
+    // ordinary non-match, so the next candidate gets its turn.
+    let folded = match kb.rule_head_capture(rid) {
+        None => None,
+        Some(capture_idx) => match fold_capture_redex(kb, lhs, occ, capture_idx) {
+            Some(target) => Some(target),
+            None => return None,
+        },
+    };
+    // `occ` is itself a `TermView` (WI-277), so we match the rule LHS
+    // against it in place — no `Value::Node` wrapping.
+    let target = folded.as_ref().unwrap_or(occ);
+    let subst = kb.match_view(lhs, target).filter(|s| !s.is_contradiction())?;
+    // WI-582's typed-pattern bounds (`?x: T`), read after the match through the
+    // predicate the resolver's `apply_eq_rules` reads them with
+    // (`typed_pattern_bounds_hold`). A matched argument's type is the one this
+    // typer gave it, its children being typed before the fire. A bound that holds
+    // fires; one refuted, or not yet decided here (an argument at the caller's type
+    // parameter), leaves the call as written. This site used to skip every
+    // bound-carrying rule, so a typed equation rewrote no operation body and no
+    // rule-body call: `keep(5, 7)` under `keep(?x: Summable.T, ?y) <=> ?x` stayed a
+    // call, and a body-less operation the equation defines failed when it ran.
+    // Asked only of a rule with bounds: the predicate copies the match.
+    let subst = if kb.rule_type_bounds(rid).is_empty() {
+        subst
+    } else {
+        super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh)?
+    };
+    // WI-20260820-8RJK8 — the equation's own `:- guard`, post-match. The TYPER
+    // fires guarded equations too, and that is a decision rather than a
+    // consequence: `@[simp]` is one enablement (WI-881), so a tagged rule must
+    // mean the same thing at both firing sites, and this is the site where a
+    // `@[simp]` equation gives a body-less operation a meaning (§5.3) — leaving
+    // it out would make a guarded law fire for a resolver GOAL and not for the
+    // OPERATION BODY that spells the same call.
+    //
+    // The typer's redex is compile-time syntax, so most guards here are
+    // under-determined (a body's `?k` is a symbolic occurrence variable, and
+    // `guard_holds` declines rather than deciding) and the ones that fire are
+    // the ones already decidable from the program text — `nth(xs, -1)` under
+    // `nth(?_, ?i) = none :- lt(?i, 0)`. That is constant folding, which is
+    // what a compile-time rewriter is for.
+    let subst = match self::guard_verdict(kb, rid, rhs, &fresh, &subst, Some((lhs, target))) {
+        GuardVerdict::NotHeld => return None,
+        GuardVerdict::HoldsUnchanged => subst,
+        GuardVerdict::HoldsWith(extended) => extended,
+    };
+    Some(Applies {
+        rid,
+        rhs,
+        fresh,
+        subst,
+        target: Rc::clone(target),
+    })
+}
+
+/// Was the replacement of a `@[simp]` equation the call `occ` is a candidate of refused at
+/// load ([`KnowledgeBase::refuse_replacement`])? [`try_fire`] does not fire such an
+/// equation, and a call it leaves is not reported again: that refusal is the report.
+pub(super) fn replacement_refused_at(kb: &mut KnowledgeBase, occ: &NodeOccurrence) -> bool {
+    let Some(functor) = redex_functor(occ) else {
+        return false;
+    };
+    kb.simp_equation_rids().into_iter().any(|rid| {
+        is_simp_equation(kb, rid)
+            && stored_lhs_functor(kb, rid) == Some(functor)
+            && kb.replacement_refused(rid)
+    })
 }
 
 /// WI-1129 (proposal 056 §2.3) — reshape a redex so that a VARIADIC-CAPTURE rule head
@@ -1360,7 +1413,9 @@ pub(super) fn instantiate_rhs(
     from: &Rc<NodeOccurrence>,
 ) -> Result<Rc<NodeOccurrence>, FireRefusal> {
     let pass = simp_pass(kb);
-    let template = build_rhs_template(kb, rid, rhs, fresh, subst, from, pass);
+    // The right-hand side as written: the typer types it where the call is.
+    let written = kb.rule_equation_rhs_node(rid);
+    let template = build_rhs_template(kb, written, rid, rhs, fresh, subst, from, pass);
     match try_expand_macro(kb, &template).map_err(FireRefusal::Macro)? {
         Some(expansion) => match effectful_macro_call(kb, &expansion) {
             Some((op, block)) => Err(FireRefusal::EffectfulCall {
@@ -1411,6 +1466,10 @@ fn effectful_macro_call(
 /// 043.1 §5: a macro is a compile-time syntax transform, so it runs occurrence-side
 /// at the typer only; a runtime `Term` goal is not a syntax bracket.
 ///
+/// And from the RESOLVER's copy of the RHS
+/// ([`KnowledgeBase::rule_equation_resolver_rhs_node`]): a call through a bound's
+/// requirement reads the requirement's dictionary there, since the resolver does not type.
+///
 /// The two intents are NAMED so that neither is the default: [`substitute_to_occurrence`]
 /// is private, and a future firing site must pick `instantiate_rhs` (expands) or this
 /// (does not) rather than reach the raw builder and silently get the WI-902 defect —
@@ -1425,16 +1484,19 @@ pub(super) fn instantiate_rhs_verbatim(
     from: &Rc<NodeOccurrence>,
 ) -> Rc<NodeOccurrence> {
     let pass = simp_pass(kb);
-    build_rhs_template(kb, rid, rhs, fresh, subst, from, pass)
+    let woven = kb.rule_equation_resolver_rhs_node(rid);
+    build_rhs_template(kb, woven, rid, rhs, fresh, subst, from, pass)
 }
 
 /// WI-20260903-FCZ3N — THE SUBSTITUTED RHS, BUILT FROM THE OCCURRENCE THE AUTHOR WROTE
 /// WHEN THE RULE KEPT ONE. The one place the two builders are chosen between, so neither
 /// firing site decides it.
 ///
-/// [`KnowledgeBase::rule_equation_rhs_node`] holds a source-written equation's RHS as an
-/// occurrence, De Bruijn-closed beside the head. THREE STEPS, in this order, and the
-/// order is what makes each one simple:
+/// `template` is the firing site's copy of a source-written equation's RHS, an occurrence
+/// De Bruijn-closed beside the head: the typer's, as written
+/// ([`KnowledgeBase::rule_equation_rhs_node`]), or the resolver's, woven
+/// ([`KnowledgeBase::rule_equation_resolver_rhs_node`]). THREE STEPS, in this order, and
+/// the order is what makes each one simple:
 ///
 ///  1. **OPEN** it against the SAME `fresh` globals [`open_equation`] opened the head
 ///     term with, so its variable leaves — everywhere, `Expr::Apply`'s `type_args` and
@@ -1514,8 +1576,10 @@ pub(super) fn instantiate_rhs_verbatim(
 /// term is the honest answer for it. With step 4 in, the two paths agree on the unbound
 /// case; they still differ on a STRUCTURED binding, which rides as `Expr::Spliced`
 /// (WI-1040) here and had no arm at all in the term path.
+#[allow(clippy::too_many_arguments)]
 fn build_rhs_template(
     kb: &mut KnowledgeBase,
+    template: Option<Rc<NodeOccurrence>>,
     rid: RuleId,
     rhs: TermId,
     fresh: &[VarId],
@@ -1523,7 +1587,7 @@ fn build_rhs_template(
     from: &Rc<NodeOccurrence>,
     pass: PassId,
 ) -> Rc<NodeOccurrence> {
-    match kb.rule_equation_rhs_node(rid) {
+    match template {
         Some(node) => {
             let opened = node_occurrence::open_debruijn_node(kb, &node, fresh);
             // The rule rides its text into the redex.

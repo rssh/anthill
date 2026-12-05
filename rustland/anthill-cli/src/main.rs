@@ -178,12 +178,34 @@ struct CppProjectArgs {
     dry_run: bool,
 }
 
+/// The settings of a load, for every command that loads a program ([`load::LoadOptions`]).
+#[derive(clap::Args, Clone, Copy, Debug)]
+pub(crate) struct LoadSettings {
+    /// The most `@[simp]` rewrites a chain may take at one call. A call an equation still
+    /// applies to after this many rewrites is a load error.
+    #[arg(long = "simp-limit", value_name = "N", default_value_t = load::DEFAULT_SIMP_LIMIT)]
+    simp_limit: std::num::NonZeroUsize,
+}
+
+impl LoadSettings {
+    /// The load's options: these settings, and the defaults for the rest.
+    pub(crate) fn options(&self) -> load::LoadOptions {
+        load::LoadOptions {
+            simp_limit: self.simp_limit,
+            ..Default::default()
+        }
+    }
+}
+
 #[derive(Parser)]
 struct ProveArgs {
     /// .anthill source files / directories to load (in addition to
     /// the embedded stdlib).
     #[arg(required = true)]
     paths: Vec<PathBuf>,
+
+    #[command(flatten)]
+    load: LoadSettings,
 
     /// Discharge only this proof (qualified rule name, e.g.
     /// `anthill.examples.lf1.safety.lower_violation`). When omitted,
@@ -258,6 +280,9 @@ struct LoadArgs {
     #[arg(required = true)]
     paths: Vec<PathBuf>,
 
+    #[command(flatten)]
+    load: LoadSettings,
+
     /// Additional import names to load (e.g. anthill.prelude.List)
     #[arg(short = 'i', long = "import")]
     imports: Vec<String>,
@@ -280,6 +305,9 @@ struct LoadArgs {
 struct QueryArgs {
     /// Inline query pattern (e.g. 'EntityOf(?x, List)')
     pattern: Option<String>,
+
+    #[command(flatten)]
+    load: LoadSettings,
 
     /// Read queries from a .anthill file (imports + fact declarations)
     #[arg(long)]
@@ -365,6 +393,9 @@ struct CheckArgs {
     /// .anthill files or directories to check
     #[arg(required = true)]
     paths: Vec<PathBuf>,
+
+    #[command(flatten)]
+    load: LoadSettings,
 
     /// Skip the witness-replay step; only verify state-hash and
     /// structural integrity. Faster but doesn't catch a Z3-says-
@@ -552,8 +583,13 @@ fn output_filename(input: &Path) -> String {
 ///
 /// `check` already loaded the stdlib and already had `--no-stdlib`; `query` was the one
 /// command with neither, which is what marks this an oversight rather than a policy.
-fn load_kb(paths: &[PathBuf], verbose: bool, include_stdlib: bool) -> Result<KnowledgeBase, i32> {
-    load_kb_with_stdlib(paths, verbose, Library::embedded(include_stdlib))
+fn load_kb(
+    paths: &[PathBuf],
+    verbose: bool,
+    include_stdlib: bool,
+    options: load::LoadOptions,
+) -> Result<KnowledgeBase, i32> {
+    load_kb_with_stdlib(paths, verbose, Library::embedded(include_stdlib), options)
 }
 
 /// WI-20261009-AN6CQ — what the CLI loads BEFORE the paths it is given, as their
@@ -604,14 +640,17 @@ fn load_kb_for_cpp_codegen(paths: &[PathBuf], verbose: bool) -> Result<Knowledge
         paths,
         verbose,
         Library::StdlibAnd(anthill_cpp_gen::BINDING_SOURCES),
+        load::LoadOptions::default(),
     )
 }
 
-/// The KB over `paths`, with `library` loaded before them — see [`Library`].
+/// The KB over `paths`, with `library` loaded before them — see [`Library`] — both
+/// with `options`.
 fn load_kb_with_stdlib(
     paths: &[PathBuf],
     verbose: bool,
     library: Library,
+    options: load::LoadOptions,
 ) -> Result<KnowledgeBase, i32> {
     let (include_stdlib, embedded_extras): (bool, &[(&str, &str)]) = match library {
         Library::None => (false, &[]),
@@ -724,7 +763,7 @@ fn load_kb_with_stdlib(
 
     let refs: Vec<&ParsedFile> = parsed_files.iter().collect();
     let (library, program) = refs.split_at(library_len);
-    match load::load_program(&mut kb, library, program, &resolver) {
+    match load::load_program_with(&mut kb, library, program, &resolver, options) {
         Ok(loaded) => {
             // WI-346: surface advisory load warnings (e.g. requires-shadow).
             for w in loaded.warnings() {
@@ -1499,7 +1538,12 @@ CFLAGS += -std=c++20 -Wall -Wextra
 // ── Load command ────────────────────────────────────────────────────
 
 fn run_load(args: &LoadArgs) -> Result<(), i32> {
-    let kb = load_kb_with_stdlib(&args.paths, args.verbose, Library::embedded(!args.no_stdlib))?;
+    let kb = load_kb_with_stdlib(
+        &args.paths,
+        args.verbose,
+        Library::embedded(!args.no_stdlib),
+        args.load.options(),
+    )?;
     println!(
         "loaded: {} facts, {} rules",
         kb.fact_count(),
@@ -1540,7 +1584,7 @@ fn run_query(args: &QueryArgs) -> Result<(), i32> {
         }
     }
 
-    let mut kb = load_kb(&args.paths, false, !args.no_stdlib)?;
+    let mut kb = load_kb(&args.paths, false, !args.no_stdlib, args.load.options())?;
     // WI-914: the `-i` flags before the mode dispatch, not inside `collect_queries` —
     // the listing modes resolve their argument at `<global>` too, so they must see the
     // same imports the pattern modes do. WI-853's ordering is otherwise unchanged: the
@@ -2205,7 +2249,7 @@ fn resolve_listing_name(
 // ── Check command ───────────────────────────────────────────────────
 
 fn run_check(args: &CheckArgs) -> Result<(), i32> {
-    let mut kb = load_kb_with_stdlib(&args.paths, false, Library::Stdlib)?;
+    let mut kb = load_kb_with_stdlib(&args.paths, false, Library::Stdlib, args.load.options())?;
     println!(
         "loaded: {} facts, {} rules",
         kb.fact_count(),
@@ -2279,6 +2323,7 @@ fn run_check(args: &CheckArgs) -> Result<(), i32> {
 fn prove_args_for_check(args: &CheckArgs) -> ProveArgs {
     ProveArgs {
         paths: args.paths.clone(),
+        load: args.load,
         rule: None,
         solver: args.solver.clone(),
         dry_run: false,

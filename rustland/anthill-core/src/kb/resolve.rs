@@ -5135,7 +5135,8 @@ impl SearchStream {
                         // than reading headless under an empty subst (C1). O(1)
                         // imbl clone.
                         let eq_subst = self.stack.last().unwrap().subst.clone();
-                        let (rewritten, changes) = kb.apply_eq_rules(goal_val, 100, &eq_subst);
+                        let limit = kb.simp_limit();
+                        let (rewritten, changes) = kb.apply_eq_rules(goal_val, limit, &eq_subst);
                         // WI-634: when the WHOLE goal is a var-projecting simp
                         // redex (`pick(?q, 7)` under `@[simp] eq(pick(?a,?b),?a)`),
                         // the rewrite is a bare caller var `?q`. Re-querying a bare
@@ -8154,7 +8155,8 @@ impl KnowledgeBase {
         // The standalone simplifier has no resolver frame, so no constraint-store
         // bindings to read — an empty subst (WI-595: the type-directed guard then
         // reads the redex's own structural type only).
-        let (result, _) = self.apply_eq_rules(&Value::term(term), 100, &Substitution::new());
+        let limit = self.simp_limit();
+        let (result, _) = self.apply_eq_rules(&Value::term(term), limit, &Substitution::new());
         result.expect_term()
     }
 
@@ -8310,14 +8312,14 @@ impl KnowledgeBase {
                     self, rid, rhs, &fresh, build, occ,
                 )),
                 _ if self
-                    .rule_equation_rhs_node(rid)
+                    .rule_equation_resolver_rhs_node(rid)
                     .is_some_and(|n| super::typing::occ_holds_woven_call(&n)) =>
                 {
                     // The persisted RHS term predates dictionary weaving. Instantiate
                     // the closed occurrence template, then preserve the term carrier
                     // through the reflect encoding of apply_within and its dictionary.
                     let template = self
-                        .rule_equation_rhs_node(rid)
+                        .rule_equation_resolver_rhs_node(rid)
                         .expect("a woven RHS has a template");
                     let from = NodeOccurrence::new_expr(
                         Expr::Spliced(redex.clone()),
@@ -21043,6 +21045,66 @@ mod tests {
         };
         let results = kb.resolve(&[f_42], &config);
         assert_eq!(results.len(), 1);
+    }
+
+    /// The resolver's rewrite of a goal reads the KB's rewrite limit, which a load keeps
+    /// from its options (`LoadOptions::simp_limit`). `p(s(…s(0)…))`, 60 deep, rewrites to
+    /// `ok(1)` in 61 steps — `p(s(?x))` to `p(?x)` sixty times, then `p(0)` to `ok(1)` —
+    /// which the fact answers. At a limit of 61 the goal has its answer; at 60 the rewrite
+    /// stops at `p(0)`, which nothing answers. BACK-OUT: the goal's rewrite at the default
+    /// limit answers at 60. The functors are not operations: a call of a declared
+    /// operation in a goal matches a clause's argument as a wildcard, and the goal does
+    /// not reach this rewrite (MEASURED with `simp_defined_call_test`'s chain).
+    #[test]
+    fn goal_rewrite_stops_at_the_kbs_limit() {
+        fn app(kb: &mut KnowledgeBase, functor: Symbol, arg: TermId) -> TermId {
+            kb.alloc(Term::Fn {
+                functor,
+                pos_args: SmallVec::from_elem(arg, 1),
+                named_args: SmallVec::new(),
+            })
+        }
+        fn equation(kb: &mut KnowledgeBase, domain: Symbol, lhs: TermId, rhs: TermId) {
+            let eq_sym = kb.eq_functor();
+            let head = kb.alloc(Term::Fn {
+                functor: eq_sym,
+                pos_args: SmallVec::from_slice(&[lhs, rhs]),
+                named_args: SmallVec::new(),
+            });
+            let meta = simp_meta(kb);
+            kb.assert_fact(head, ClauseKind::Rule, domain, Some(meta), ClauseLabel::Runtime);
+        }
+        for (limit, answers) in [(61, 1), (60, 0)] {
+            let mut kb = kb_with_prelude();
+            let domain = kb.intern("test");
+            let (p, s, ok) = (kb.intern("p"), kb.intern("s"), kb.intern("ok"));
+            let x_sym = kb.intern("x");
+            let vx = kb.fresh_var(x_sym);
+            let x = kb.alloc(Term::Var(Var::Global(vx)));
+            let s_x = app(&mut kb, s, x);
+            let p_s_x = app(&mut kb, p, s_x);
+            let p_x = app(&mut kb, p, x);
+            equation(&mut kb, domain, p_s_x, p_x);
+            let zero = kb.alloc(Term::Const(Literal::Int(0)));
+            let one = kb.alloc(Term::Const(Literal::Int(1)));
+            let p_0 = app(&mut kb, p, zero);
+            let ok_1 = app(&mut kb, ok, one);
+            equation(&mut kb, domain, p_0, ok_1);
+            kb.assert_fact(ok_1, ClauseKind::Rule, domain, None, ClauseLabel::Runtime);
+            let mut nat = zero;
+            for _ in 0..60 {
+                nat = app(&mut kb, s, nat);
+            }
+            let goal = app(&mut kb, p, nat);
+            kb.simp_limit = std::num::NonZeroUsize::new(limit).expect("a limit is not zero");
+            let config = ResolveConfig {
+                simplify: true,
+                ..Default::default()
+            };
+            let results = kb.resolve(&[goal], &config);
+            assert_eq!(results.len(), answers, "the goal's answers at {limit}");
+            assert!(results.iter().all(|r| r.is_definite()), "definite at {limit}");
+        }
     }
 
     #[test]

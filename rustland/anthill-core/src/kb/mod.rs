@@ -538,6 +538,27 @@ struct TypeVarProviderRequirement {
     name: Option<Symbol>,
 }
 
+/// A source-written equation's right-hand side, De Bruijn-closed beside its head
+/// ([`RuleEntry::rhs_node`]): as written, and as the resolver runs it where the two differ.
+/// One for each firing site, because the two sites read a call through a bound's requirement
+/// differently.
+#[derive(Clone)]
+struct EquationRhs {
+    /// As written: what the TYPER splices at a call it proves the equation applies to
+    /// ([`KnowledgeBase::rule_equation_rhs_node`]). It types the replacement where the call
+    /// is, so `Summable.plus(?x, ?x)` under `?x: Summable.T` is `Int64`'s `plus` at
+    /// `double(5)`. In a rule body and an operation body alike, and in this load and any
+    /// later one: the weave below changes nothing here.
+    written: Rc<NodeOccurrence>,
+    /// The written right-hand side with each call through a bound's requirement woven to read
+    /// the requirement's dictionary (`typing::install_rule_provider_dictionaries`):
+    /// `apply_within(fn = Summable.plus, args = (?x, ?x), requirements = [?d])`. What the
+    /// RESOLVER's rewriter splices ([`KnowledgeBase::rule_equation_resolver_rhs_node`]): it
+    /// does not type, and reads the dictionary its match opens. `None` until the weave wove
+    /// a call of it, and for an equation with none to weave.
+    woven: Option<Rc<NodeOccurrence>>,
+}
+
 #[derive(Clone)]
 struct RuleEntry {
     /// The fact/rule head, carrier-agnostic (WI-348 Phase B): `Value::Term`
@@ -673,7 +694,16 @@ struct RuleEntry {
     /// `head_span` and `type_bounds` already use — the loader has the `RuleId` only
     /// then, and the De Bruijn close needs `globals`, which `finalize_rule_debruijn_nodes`
     /// has just written.
-    rhs_node: Option<Rc<NodeOccurrence>>,
+    ///
+    /// Kept as written for the typer, beside the resolver's woven copy ([`EquationRhs`]).
+    /// The weave used to REPLACE it, between the typing of rule bodies and of operation
+    /// bodies. Then the typer met the woven copy wherever it typed after the weave — an
+    /// operation body, and every body of a later load — and the load was refused there
+    /// ("expected surface expression", MEASURED: back-out (4) of `simp_defined_call_test`),
+    /// while a rule body typed before it was rewritten: `double(5)` under
+    /// `double(?x: Summable.T) <=> Summable.plus(?x, ?x)` read two ways. Proposal 068's goal
+    /// is one reading of an operation's call.
+    rhs_node: Option<EquationRhs>,
     /// WI-5XBBQ — [`ClauseOrigin`]: did the SOURCE TEXT write this clause, or did the
     /// loader derive it?
     ///
@@ -1744,6 +1774,11 @@ pub struct KnowledgeBase {
     /// definition" to the refusal the body already drew. Per phase, cleared beside
     /// [`Self::op_decl_sites`] for its reason.
     pub(crate) op_bodies_refused: HashSet<Symbol>,
+
+    /// The most `@[simp]` rewrites a chain may take at a call: the last load's
+    /// [`load::LoadOptions::simp_limit`]. The typer's firing reads it where it types a
+    /// body, and the resolver's rewriting where it resolves a goal.
+    pub(crate) simp_limit: std::num::NonZeroUsize,
 
     /// WI-20260821-6WVJB — every 061 predicate DECLARATION (a body-less `rule p(…)`) with the
     /// arity its head states and where it is written, keyed by the predicate's symbol.
@@ -3520,6 +3555,7 @@ impl KnowledgeBase {
             op_records: HashMap::new(),
             op_decl_sites: HashMap::new(),
             op_bodies_refused: HashSet::new(),
+            simp_limit: load::DEFAULT_SIMP_LIMIT,
             predicate_declarations: HashMap::new(),
             decl_sites: Vec::new(),
             scan_type_decls: Vec::new(),
@@ -4718,6 +4754,12 @@ impl KnowledgeBase {
     /// load's first file ([`load::seal_declarations_of`]).
     pub fn source_count(&self) -> usize {
         self.sources.len()
+    }
+
+    /// The most `@[simp]` rewrites a chain may take at a call
+    /// ([`load::LoadOptions::simp_limit`], the last load's).
+    pub fn simp_limit(&self) -> usize {
+        self.simp_limit.get()
     }
 
     pub(crate) fn repeated_op_decl_sites(
@@ -11837,16 +11879,35 @@ impl KnowledgeBase {
         } else {
             node_occurrence::node_to_debruijn(self, &occ, &globals)
         };
-        self.rules[id.index()].rhs_node = Some(closed);
+        self.rules[id.index()].rhs_node = Some(EquationRhs {
+            written: closed,
+            woven: None,
+        });
     }
 
-    /// Replace an already-closed RHS after dictionary weaving, preserving its frame.
-    pub(crate) fn replace_closed_rule_equation_rhs_node(
+    /// Install the RESOLVER's copy of this equation's right-hand side: the written one with
+    /// each call through a bound's requirement woven ([`EquationRhs::woven`]), built in the
+    /// written one's frame and so already closed. The written one stays, for the typer.
+    pub(crate) fn set_rule_equation_woven_rhs_node(
         &mut self,
         id: RuleId,
-        rhs: Rc<NodeOccurrence>,
+        woven: Rc<NodeOccurrence>,
     ) {
-        self.rules[id.index()].rhs_node = Some(rhs);
+        self.rules[id.index()]
+            .rhs_node
+            .as_mut()
+            .expect("the weave reads an equation's written right-hand side, so it has one")
+            .woven = Some(woven);
+    }
+
+    /// Has the weave installed the resolver's copy of this equation's right-hand side
+    /// ([`Self::set_rule_equation_woven_rhs_node`])? A later load's weave does not weave it
+    /// again.
+    pub(crate) fn rule_equation_rhs_is_woven(&self, id: RuleId) -> bool {
+        self.rules[id.index()]
+            .rhs_node
+            .as_ref()
+            .is_some_and(|rhs| rhs.woven.is_some())
     }
 
     /// WI-20260903-FCZ3N — this equation's WRITTEN RHS occurrence, still De Bruijn-closed
@@ -11862,8 +11923,23 @@ impl KnowledgeBase {
     /// holds the parse node), while asking whether a clause kept one is an inspection any
     /// caller may make — and a suite has to, to assert the POPULATION rather than one
     /// fixture (`wi_fcz3n_simp_rhs_occurrence_test::every_fireable_source_equation_keeps_its_rhs_occurrence`).
+    ///
+    /// The TYPER's template. The resolver's is [`Self::rule_equation_resolver_rhs_node`].
     pub fn rule_equation_rhs_node(&self, id: RuleId) -> Option<Rc<NodeOccurrence>> {
-        self.rules[id.index()].rhs_node.clone()
+        self.rules[id.index()]
+            .rhs_node
+            .as_ref()
+            .map(|rhs| Rc::clone(&rhs.written))
+    }
+
+    /// The template the RESOLVER's rewriter splices for this equation: the woven copy
+    /// where the weave made one ([`EquationRhs::woven`]), else the written one. `None` as
+    /// for [`Self::rule_equation_rhs_node`].
+    pub(crate) fn rule_equation_resolver_rhs_node(&self, id: RuleId) -> Option<Rc<NodeOccurrence>> {
+        self.rules[id.index()]
+            .rhs_node
+            .as_ref()
+            .map(|rhs| Rc::clone(rhs.woven.as_ref().unwrap_or(&rhs.written)))
     }
 
     /// Resolve a qualified rule name to the first matching `RuleId`.

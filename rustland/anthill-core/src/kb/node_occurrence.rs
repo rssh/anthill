@@ -902,7 +902,7 @@ impl NodeOccurrence {
     ///     is the PRE-TYPER pass (`load.rs` — "guard-free, type-blind"), so no
     ///     classification exists yet and the carry is vacuous; the typer's own
     ///     firing site RE-TYPES the spliced subtree (`push_visit`'s continuation,
-    ///     fuel-bounded by `SIMP_FUEL` for exactly that fire→re-type recursion),
+    ///     fuel-bounded by the load's `simp_limit` for exactly that fire→re-type recursion),
     ///     which overwrites the classification at any node whose input moved.
     ///
     /// ONLY these two fields are carried, and the exclusions are deliberate — the

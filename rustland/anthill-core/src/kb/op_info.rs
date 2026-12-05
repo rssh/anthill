@@ -855,6 +855,18 @@ pub fn build_op_signatures(kb: &mut KnowledgeBase) -> Vec<(Symbol, Value)> {
     malformed
 }
 
+/// Does `op`'s declaration carry the `@[host_implemented]` claim? One operation's
+/// question, where [`host_implemented_operations`] answers every operation's. Read by a
+/// check that would otherwise diagnose a second time the absence
+/// `load::check_host_implemented_claims` reports: who OWES an implementation
+/// (`typing::host_implements`), and whether a call of the operation has something to run
+/// (`load::operation_route`, at a call).
+pub(crate) fn declares_host_implemented(kb: &KnowledgeBase, op: Symbol) -> bool {
+    lookup_operation_info(kb, op).is_some_and(|rec| {
+        crate::kb::load::meta_has_flag(kb, rec.meta, crate::kb::load::HOST_IMPLEMENTED_ATTR)
+    })
+}
+
 /// WI-20260922-BRT4Y — every operation whose declaration carries the
 /// `@[host_implemented]` attribute ([`crate::kb::load::HOST_IMPLEMENTED_ATTR`]), keyed
 /// by CANONICAL symbol, in one walk over the `OperationInfo` facts.

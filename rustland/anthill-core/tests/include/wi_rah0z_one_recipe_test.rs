@@ -366,6 +366,12 @@ const PINNED: &[(&str, usize, &str)] = &[
         "registers an embedder's host function before the load: the values of a carrier no provider \
          makes; and loads the library in one call with one of its files rewritten: a refusal inside it",
     ),
+    (
+        "include/simp_defined_call_test.rs",
+        1,
+        "the `@[simp]` rewrite limit is an option of the load, which the shared base cannot take: \
+         the product's order, library then program, both with the option",
+    ),
 ];
 
 /// This file, skipped because it carries the recognised spellings as STRING LITERALS.

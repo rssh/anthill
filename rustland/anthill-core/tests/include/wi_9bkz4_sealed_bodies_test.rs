@@ -117,11 +117,16 @@ fn one_call(lib: &str, program: &str) -> Result<KnowledgeBase, Vec<String>> {
         .map_err(rendered_load_errors)
 }
 
+/// The library in the standard library's call, as a library is loaded: its own load.
+fn library_load(lib: &str) -> Result<KnowledgeBase, Vec<String>> {
+    recipe_load(&[lib], None, LoadOptions::default(), LoadRecipe::OneShot, |_| {})
+        .map(|(kb, _)| kb)
+        .map_err(rendered_load_errors)
+}
+
 /// The library in the standard library's call, the two SEALED, and nothing else.
 fn sealed_library(lib: &str) -> KnowledgeBase {
-    let (mut kb, _) =
-        recipe_load(&[lib], None, LoadOptions::default(), LoadRecipe::OneShot, |_| {})
-            .unwrap_or_else(|e| panic!("the library loads: {:?}", rendered_load_errors(e)));
+    let mut kb = library_load(lib).unwrap_or_else(|e| panic!("the library loads: {e:?}"));
     load::seal_declarations(&mut kb);
     kb
 }
@@ -277,7 +282,10 @@ namespace test.liba
     entity k1
     entity k2
   end
-  operation weight(k: Kind) -> Int64
+  -- A body, so the library's own call `weight(k)` runs alone: a call of an operation with
+  -- no body that no equation rewrote is refused at the library's load
+  -- (`a_simp_rule_that_matches_a_sealed_bodys_call_is_refused` measures it).
+  operation weight(k: Kind) -> Int64 = 0
   rule weight(k1()) <=> 1 @[simp]
   operation libWeighs(k: Kind) -> Int64 = weight(k)
 
@@ -326,8 +334,14 @@ namespace test.proga
 end
 "#;
 
-/// The same through a body-less operation: `libWeighs` calls `weight(k)` with its own
-/// parameter, which no library rule matches and the program's `weight(?k)` does.
+/// The same through a call over a parameter: `libWeighs` calls `weight(k)` with its own,
+/// which no library rule matches and the program's `weight(?k)` does.
+///
+/// `weight` without its body is refused at the library's own load: it has no body, and no
+/// equation of it is proved to apply to `weight(k)`, so none rewrote the call
+/// (`simp_defined_call_test`). In one call with the program it loads, since the
+/// program's rule rewrites that call. So behind a seal a library holds no such call for
+/// a later rule to rewrite.
 #[test]
 fn a_simp_rule_that_matches_a_sealed_bodys_call_is_refused() {
     let kb = loaded(one_call(LIB_SIMP, A_RULE_OVER_A_GENERIC_LIBRARY_CALL), "one call");
@@ -338,6 +352,19 @@ fn a_simp_rule_that_matches_a_sealed_bodys_call_is_refused() {
         errors.iter().any(|e| e.contains("rewrites the body of 'test.liba.libWeighs'")),
         "got {errors:?}"
     );
+
+    let bodyless = LIB_SIMP.replace(
+        "operation weight(k: Kind) -> Int64 = 0",
+        "operation weight(k: Kind) -> Int64",
+    );
+    assert_ne!(bodyless, LIB_SIMP, "the fixture writes `weight`'s body");
+    let alone = library_load(&bodyless).err().unwrap_or_default();
+    assert!(
+        alone.iter().any(|e| e.contains("`test.liba.weight` has no body")),
+        "the body-less library alone is refused at its call of `weight`; got {alone:?}"
+    );
+    let kb = loaded(one_call(&bodyless, A_RULE_OVER_A_GENERIC_LIBRARY_CALL), "one call, body-less");
+    assert_eq!(values(kb, &["test.proga.entry"]), [2]);
 }
 
 const A_RULE_FOR_AN_ARGUMENT_OF_ITS_OWN: &str = r#"
@@ -596,7 +623,7 @@ fn a_typer_run_made_by_hand_refuses_what_the_pipeline_refuses() {
     let result = load_in_a_later_call(
         &mut kb,
         A_RULE_OVER_A_LIBRARY_CALL,
-        LoadOptions { run_typer: false },
+        LoadOptions { run_typer: false, ..Default::default() },
     )
     .map_err(rendered_load_errors)
     .expect("the untyped load: nothing has typed anything yet");
@@ -620,7 +647,7 @@ fn a_sealed_load_that_never_ran_its_typer_is_typed_by_the_next_run() {
             &mut kb,
             &files,
             &load::NullResolver,
-            LoadOptions { run_typer: false },
+            LoadOptions { run_typer: false, ..Default::default() },
         )
         .unwrap_or_else(|e| panic!("the untyped load: {:?}", rendered_load_errors(e)));
         if seal {

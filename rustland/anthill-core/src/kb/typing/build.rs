@@ -397,12 +397,13 @@ pub(super) fn build_type(
                 let child_refs: Vec<&Result<TypeResult, TypeError>> =
                     pos_results.iter().chain(named_results.iter()).collect();
                 let node = reassemble_children(&occ, &child_refs);
-                // Fire only while fuel remains; on a fire, re-`Visit` the RHS
-                // with `fuel - 1` on this same work-stack (no host recursion)
-                // so the chain is bounded — a non-terminating rule bottoms
-                // out at fuel 0 leaving a partial redex, not a stack overflow.
-                if simp_enabled && fuel > 0 {
-                    match fire_simp(kb, &node, simp_rids) {
+                // On a fire, re-`Visit` the RHS with `fuel - 1` on this same
+                // work-stack (no host recursion) so the chain is bounded: at fuel 0
+                // an equation that still applies is refused
+                // (`FireRefusal::RewriteLimit`), not a stack overflow, and not a
+                // partial redex left as if no equation applied to it.
+                if simp_enabled {
+                    match fire_simp(kb, &node, simp_rids, fuel) {
                         Ok(Some(rhs)) => {
                             push_visit_at(work, rhs, env, expected, fuel - 1, pos);
                             return;
@@ -608,8 +609,8 @@ pub(super) fn build_type(
                 let child_refs: Vec<&Result<TypeResult, TypeError>> =
                     pos_results.iter().chain(named_results.iter()).collect();
                 let node = reassemble_children(&occ, &child_refs);
-                if simp_enabled && fuel > 0 {
-                    match fire_simp(kb, &node, simp_rids) {
+                if simp_enabled {
+                    match fire_simp(kb, &node, simp_rids, fuel) {
                         Ok(Some(rhs)) => {
                             push_visit(work, rhs, env, expected, fuel - 1);
                             return;
@@ -760,11 +761,11 @@ pub(super) fn build_type(
 
             // INC2: a sort-specific `@[simp]` dot rule (declared in the
             // receiver's sort) OVERRIDES the default. Fire it first; only fall
-            // to the default fallback when none fires. Gated on remaining
-            // fire-fuel (bounds the fire→re-Visit chain, as the Apply/Ctor arms
-            // do), `@[simp]` rules existing, and a resolved receiver sort (the
-            // firing guard's key).
-            if fuel > 0 && simp_enabled {
+            // to the default fallback when none fires. Gated on `@[simp]` rules
+            // existing and a resolved receiver sort (the firing guard's key). The
+            // fire-fuel bounds the fire→re-Visit chain as in the Apply/Ctor arms:
+            // at 0 a rule that still applies is refused (`FireRefusal::RewriteLimit`).
+            if simp_enabled {
                 if let Some(rs) = recv_sort {
                     match try_fire_dot_rule(
                         kb,
@@ -775,6 +776,7 @@ pub(super) fn build_type(
                         &named_nodes,
                         &occ,
                         simp_rids,
+                        fuel,
                     ) {
                         Ok(Some(_)) if !type_args.is_empty() => {
                             results.push(Err(TypeError::DotBracketUnread {
