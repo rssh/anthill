@@ -156,8 +156,10 @@ namespace test.wi903guarded
   end
 
 
+  -- `x` at `pick`'s own parameter: `?x: Summable.T` holds the caller's value at every carrier,
+  -- which `x: Int64` would fix (refused, "pick.?carrier"; 060.1 §9 item 3, 2026-12-05).
   sort Lib
-    operation pick(x: Int64, y: Int64) -> Int64
+    operation pick[A](x: A, y: Int64) -> Int64
     rule pk: pick(?x: Summable.T, ?y) = ?y :- gt(?y, 0) TAG
   end
 end

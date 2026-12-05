@@ -1155,11 +1155,16 @@ end
 /// The rule-body guard over a member the typer pins (060.1 §1, §8.9). `Money` provides
 /// `WeakOrd` with a bodied `compare`, and `DescMoney` is a witness at `Money` that compares the
 /// other way. A clause declaring `WeakOrd[T = A]` reads its calls at `A` through the dictionary
-/// its citation passes, wherever the call is written — though the `srcPair` fact types `?a` at
-/// `Money`, where the typer pins `Money.compare`; uncited, `Money`'s own answers. A call that
-/// writes its own bracket keeps what it selects, cited or not. FAILS with the weave skipping
-/// the pinned call (the cited rows `-4`) and, for the bracket rows, with the weave taking a
-/// bracketed call too (`Money`'s -4 uncited, the citation's when cited).
+/// its citation passes, wherever the call is written; with no witness written, `Money`'s own
+/// answers. A call that writes its own bracket keeps what it selects, cited or not. FAILS, on
+/// the form before 077 S3.4, with the weave skipping the pinned call (the cited rows `-4`) and,
+/// for the bracket rows, with the weave taking a bracketed call too (`Money`'s -4 uncited, the
+/// citation's when cited).
+///
+/// The citations pass the values. The clauses found them, `srcPair(?a, ?b)` over `fact
+/// srcPair(m(n: 1), m(n: 5))`, which typed `?a` at `Money`, where the typer pinned
+/// `Money.compare`; the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3),
+/// so such a body is refused, and the call is at `A`.
 #[test]
 fn a_guard_decides_a_call_the_typer_pins_at_the_values_type() {
     let mut interp = interp_for(
@@ -1186,20 +1191,19 @@ namespace c6gk8.guard
     provides Ord[T = Money]
     operation compare(a: Money, b: Money) -> Int64 = 100
   end
-  fact srcPair(m(n: 1), m(n: 5))
-  rule atGoal[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), WeakOrd.compare(?a, ?b, ?c)
-  rule atValue[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), ?c <=> WeakOrd.compare(?a, ?b)
-  rule inIf[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), ?c <=> (if true then WeakOrd.compare(?a, ?b) else 0)
-  rule inLet[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), ?c <=> (let d = WeakOrd.compare(?a, ?b)  d)
-  rule bracketed[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), ?c <=> (let d = WeakOrd.compare[WeakOrd = DescMoney](?a, ?b)  d)
-  operation goalDesc() -> Int64 effects {Error, Error[EmptyStream]} = atGoal[A = Money, WeakOrd = DescMoney]().head.c
-  operation valueDesc() -> Int64 effects {Error, Error[EmptyStream]} = atValue[A = Money, WeakOrd = DescMoney]().head.c
-  operation ifDesc() -> Int64 effects {Error, Error[EmptyStream]} = inIf[A = Money, WeakOrd = DescMoney]().head.c
-  operation letDesc() -> Int64 effects {Error, Error[EmptyStream]} = inLet[A = Money, WeakOrd = DescMoney]().head.c
-  operation goalOwn() -> Int64 effects {Error, Error[EmptyStream]} = atGoal[A = Money]().head.c
-  operation valueOwn() -> Int64 effects {Error, Error[EmptyStream]} = atValue[A = Money]().head.c
-  operation bracketOwn() -> Int64 effects {Error, Error[EmptyStream]} = bracketed[A = Money]().head.c
-  operation bracketBig() -> Int64 effects {Error, Error[EmptyStream]} = bracketed[A = Money, WeakOrd = BigMoney]().head.c
+  rule atGoal[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+  rule atValue[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> WeakOrd.compare(?a, ?b)
+  rule inIf[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (if true then WeakOrd.compare(?a, ?b) else 0)
+  rule inLet[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (let d = WeakOrd.compare(?a, ?b)  d)
+  rule bracketed[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> (let d = WeakOrd.compare[WeakOrd = DescMoney](?a, ?b)  d)
+  operation goalDesc() -> Int64 effects {Error, Error[EmptyStream]} = atGoal[A = Money, WeakOrd = DescMoney](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation valueDesc() -> Int64 effects {Error, Error[EmptyStream]} = atValue[A = Money, WeakOrd = DescMoney](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation ifDesc() -> Int64 effects {Error, Error[EmptyStream]} = inIf[A = Money, WeakOrd = DescMoney](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation letDesc() -> Int64 effects {Error, Error[EmptyStream]} = inLet[A = Money, WeakOrd = DescMoney](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation goalOwn() -> Int64 effects {Error, Error[EmptyStream]} = atGoal[A = Money](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation valueOwn() -> Int64 effects {Error, Error[EmptyStream]} = atValue[A = Money](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation bracketOwn() -> Int64 effects {Error, Error[EmptyStream]} = bracketed[A = Money](Money.m(n: 1), Money.m(n: 5)).head.c
+  operation bracketBig() -> Int64 effects {Error, Error[EmptyStream]} = bracketed[A = Money, WeakOrd = BigMoney](Money.m(n: 1), Money.m(n: 5)).head.c
 end
 "#,
     );
@@ -1237,7 +1241,9 @@ end
 /// ?x)` in a guarded clause — `31`, and the cited `AltDesc`'s `501`. FAILS with the woven call
 /// rebuilt on the member with its labels: no definite row, and `.head` raises (on the tree
 /// before, the uncited row answered 31 by its pin and the cited one 31 as well); and with the
-/// weave skipping the pinned call, the cited row `31`.
+/// weave skipping the pinned call, the cited row `31` (both measured on the form before 077
+/// S3.4). The citations pass the `leaf(v: 3)` the clause found with `src(?x)`, which fixed `A`
+/// at `Leaf`: the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3).
 #[test]
 fn a_woven_labelled_call_reaches_a_member_that_renames_its_parameters() {
     let mut interp = interp_for(
@@ -1259,10 +1265,9 @@ namespace c6gk8.lab
     provides Desc[T = Leaf]
     operation describe(item: Leaf, n: Int64) -> Int64 = 500 + n
   end
-  fact src(leaf(v: 3))
-  rule labelled[A](?x: A, ?r) :- Desc[T = A], src(?x), ?r <=> Desc.describe(k: 1, x: ?x)
-  operation own() -> Int64 effects {Error, Error[EmptyStream]} = labelled[A = Leaf]().head.r
-  operation alt() -> Int64 effects {Error, Error[EmptyStream]} = labelled[A = Leaf, Desc = AltDesc]().head.r
+  rule labelled[A](?x: A, ?r) :- Desc[T = A], ?r <=> Desc.describe(k: 1, x: ?x)
+  operation own() -> Int64 effects {Error, Error[EmptyStream]} = labelled[A = Leaf](Leaf.leaf(v: 3)).head.r
+  operation alt() -> Int64 effects {Error, Error[EmptyStream]} = labelled[A = Leaf, Desc = AltDesc](Leaf.leaf(v: 3)).head.r
 end
 "#,
     );

@@ -120,14 +120,14 @@
 //!    carrier σ-applied on the walk, the supplied dictionary reaches the callee's
 //!    `?d = require[…]`, and the CHECK mode fires (WI-860). Its control,
 //!    `…_agrees_with_its_own_carrier`, answers through the supplied dictionary.
-//!  * **`an_unbound_carrier_delays_rather_than_reaching_a_definite_answer`** — acceptance (d).
-//!    The `find_dictionary` goal itself delays correctly, and a woven call whose
-//!    dictionary is unbound now routes to `unify` (which delays on an unevaluated
-//!    call) instead of falling through to a silent no-answer. Since
-//!    WI-20260819-9C2PZ the guard also SUSPENDS rather than deciding the requirement
-//!    false — the carried type it used to read was a shared spec parameter, not a type
-//!    of anything at the call — so the clause now yields one INDEFINITE residual. It
-//!    still reaches no DEFINITE answer when the carrier binds only in a LATER goal.
+//!  * **Acceptance (d) is CLOSED BY REFUSAL, by 077 S3.4** —
+//!    `a_carrier_only_a_later_goal_binds_is_refused_at_load`. It was a pinned boundary: with
+//!    the carrier bound only in a LATER body goal, the guard suspended and the clause yielded
+//!    one INDEFINITE residual (WI-20260819-9C2PZ), never a DEFINITE answer. A rule is held to
+//!    what an operation is held to now (the user, 2026-12-05; kernel-language §5.3): the
+//!    guarded `A` is rigid in the body, so a body goal that binds the carrier fixes it and
+//!    the clause is refused at load, and the citation that left it open is refused too. The
+//!    citation fixes the carrier, and the clause answers a DEFINITE 7 through it.
 //!  * **Acceptance (e) is CLOSED, by WI-20261025-ZAWX9** —
 //!    `a_two_supplier_carrier_has_no_reading_through_the_dictionary_either`. Channel doc
 //!    §4 says a runtime tie is unreachable because overlap is refused at typing/load:
@@ -495,64 +495,40 @@ fn a_clause_dictionary_crossing_a_rule_boundary_agrees_with_its_own_carrier() {
 
 // ── (d) an under-determined carrier ────────────────────────────────────────
 
-/// BOUNDARY, PINNED — acceptance (d) is NOT delivered as a whole, and this measures
-/// how far it gets.
+/// ACCEPTANCE (d), CLOSED BY REFUSAL (077 S3.4). It was a pinned boundary: the carrier bound
+/// only by a LATER body goal (`shape(?x)`, written after the requirement on purpose, so the
+/// carrier was unreadable when the guard ran). The guard suspended rather than deciding the
+/// requirement false (WI-20260819-9C2PZ), and the clause yielded one INDEFINITE residual,
+/// never a DEFINITE `7`.
 ///
-/// Two halves ARE in place, and each is load-bearing on its own: the guard suspends
-/// on an unreadable carried type (rather than deciding the requirement false — never
-/// NAF-decide, WI-067), and a woven call whose dictionary is still unbound routes to
-/// `unify`, which delays on an unevaluated call, instead of falling through to a
-/// silent no-answer. What is missing is the clause-level re-fire: with the carrier
-/// bound only by a LATER body goal, the clause never reaches a DEFINITE answer.
-///
-/// The binder is written AFTER the requirement on purpose. With it before, the
-/// carrier is already readable and no delay is entered at all — the test would then
-/// measure nothing, which is exactly what a boundary test must not do.
-///
-/// WI-20260819-9C2PZ MOVED THIS BOUNDARY, and it moved in the direction the three-way
-/// [`FindDictOutcome`] contract asks for. The clause used to answer NOTHING. `?x`'s only
-/// typing source is `Desc.describe(x: T)`, and the typer recorded it at the bare spec
-/// parameter `Desc.T` — a symbol every `describe` call in the KB shares — which WI-603
-/// stamped onto the variable occurrence and `witness_arg_types` then read back as the
-/// carried type. `sort_functor_of_view` answered `Desc.T`, a perfectly readable nominal
-/// head that provides nothing, so the guard decided `DontFire`: a requirement decided
-/// FALSE off an under-determined binding, which is the one thing `FindDictOutcome`'s own
-/// doc says it must never do. Per-application instantiation makes that stamp a fresh
-/// unbound variable, which is headless, so the guard now SUSPENDS as designed and the
-/// clause yields one INDEFINITE residual.
-///
-/// So the assertion moved from "no answers" to "one answer, and it is not definite", and
-/// the test was RENAMED with it — the old name asserted the opposite of what it now
-/// measures. Closing acceptance (d) — the clause-level re-fire — must change it again, to
-/// a single DEFINITE `7`.
-///
-/// HOW MANY OTHER GUARDS FLIPPED: exactly none, measured rather than reasoned. With
-/// `guard_over_arg_types` instrumented, every `find_dictionary` guard outcome across the
-/// whole `wi_tests` corpus was compared before and after; the two censuses are identical
-/// except for THIS fixture, whose one `DontFire` became a `Suspend` (twice, the suspended
-/// goal being re-entered). Nothing else in the corpus reaches a guard through a
-/// spec-parameter-typed witness argument.
+/// A rule is held to what an operation is held to now (the user, 2026-12-05; kernel-language
+/// §5.3): the guarded `A` is rigid in the body, so `shape(?x)`, which types `?x` a `Leaf`,
+/// fixes it, and the clause is refused at load — "expected A, got Leaf" — as `operation
+/// via[A](x: A) -> Int64 requires Desc[T = A]` would be with a body that fixed `A`. The
+/// citation `via(?x, ?r)` fixes nothing, and is refused too. The citation fixes the carrier
+/// instead, `via(leaf(), ?r)`, and the clause answers a DEFINITE `7` through it. FAILS with the
+/// guarded parameter flexible in the body (077 S3.4 backed out, measured 2026-12-05): the first
+/// program loads.
 #[test]
-fn an_unbound_carrier_delays_rather_than_reaching_a_definite_answer() {
+fn a_carrier_only_a_later_goal_binds_is_refused_at_load() {
     let ns = "test.wi1040.delay";
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program(
+            ns,
+            "  rule shape(?x) :- eq(?x, leaf())\n  \
+               rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r), shape(?x)\n  \
+               rule answer(?r) :- via(?x, ?r)\n",
+        )),
+        &["type mismatch in via.A (rule-type-parameter): expected A, got Leaf", "answer.body"],
+        "a carrier only a later goal binds",
+    );
     let src = program(
         ns,
-        "  rule shape(?x) :- eq(?x, leaf())\n  \
-           rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r), shape(?x)\n  \
-           rule answer(?r) :- via(?x, ?r)\n",
+        "  rule via[A](?x: A, ?r) :- Desc[T = A], Desc.describe(?x, ?r)\n  \
+           rule answer(?r) :- via(leaf(), ?r)\n",
     );
     let got = answers(ns, &src);
-    assert_eq!(
-        got.len(),
-        1,
-        "the suspended guard leaves exactly one residual, got {got:?}",
-    );
-    assert!(
-        !got[0].1,
-        "PINS a boundary: the residual is INDEFINITE — the guard suspended rather than \
-         deciding the requirement false. Closing acceptance (d) must change this to a \
-         DEFINITE `7`; got {got:?}",
-    );
+    assert!(matches!(got.as_slice(), [(Value::Int(7), true)]), "the citation fixes the carrier: {got:?}");
 }
 
 // ── (f) / the anchor rule / the position restriction ───────────────────────

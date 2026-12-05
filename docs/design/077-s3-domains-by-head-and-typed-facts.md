@@ -5,8 +5,9 @@ the rows below measured there. Its three questions decided by the user the same 
 written into 060.1 §8.13, §8.24 and §8.25. S2's plan: `docs/design/077-s2-rule-members.md`.
 S3.1 built the same day: what landed, what it measured and where it left the plan are in
 "S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it. S3.3 built
-2026-12-04: "S3.3 — built", last; its kernel-language text agreed with the user and written the
-same day (§5.3). Next: S3.4.
+2026-12-04: "S3.3 — built"; its kernel-language text agreed with the user and written the
+same day (§5.3). S3.4's first step, its census, measured 2026-12-05: "S3.4 — measured", last.
+Next: S3.4's build.
 
 ## What the stage owes
 
@@ -707,3 +708,570 @@ citation that passes nothing still gets, until S3.5. The scope row's and the `fo
 no text: §5.3's "one in a `|` branch, under a negation or in a quantifier's body types its
 variables for itself alone" (the `<=>` paragraph) and §6.2's guard already say what the code now
 does.
+
+## S3.4 — measured (2026-12-05)
+
+The census the plan asks for first: every goal over a relation of facts, and what fixes its
+type. Measured on eee2ed315 with a probe that changes no verdict (`s34-probe.patch` in the
+session's scratchpad; not committed). Read: the full workspace (`scripts/test.sh`, every crate),
+and the CLI over the five examples and this repository's anthill-todo store.
+
+**How.** The probe reads each goal from the walk whose findings are reported: a rule body's
+(`collect_rule_var_types`) and a written query's. The other walk of a rule, which reads its
+columns, is left out. A bare relation's goal is read at its columns, as S2 reads it. An entity's
+goal is read at its sort's parameters: the construction's type, walked once the clause is typed.
+Each open variable is classed by what holds it:
+
+- a concrete type, or a construction at every instance (`empty_fact(nil())`): **fixed**;
+- a rule's parameter that a typed column names, a bound's `?t` or a declared `[T]`: **a parameter**;
+- the slot of a head column that no bound types (`anyH(?v)`): **no parameter**, §8.13's;
+- nothing at all: **free**, §8.13's.
+
+**Numbers.** A site is one goal in one test's program. The library's goals are counted once.
+
+| class | entity goals | bare-relation goals |
+|---|---|---|
+| fixed | 7 | 1 208: stdlib 2, examples 50, tests 1 156 |
+| a parameter a typed column names | 82 | 1 |
+| §8.13, no parameter (`anyH`'s shape) | 14 | 4 |
+| §8.13, free | 1 | 7 |
+| a parameter no field names (below) | 10 | — |
+| an untyped whole column (below) | — | 219: examples 80, tests 139 |
+
+Left out: an entity whose clauses include a rule (one goal, 0rrqp's `same`), and a constructor
+with no clauses (one, wi907's `cons`).
+
+**No goal of the stdlib, the examples or the anthill-todo store fixes no type.** Their goals over
+facts are fixed, or at an untyped whole column. The second is github-todo's `description_view`:
+4 goals in the example, and their copies in anthill-todo's bundled rules.
+
+**§8.13 refuses 26 sites, in 17 tests of 10 files.** All are test programs.
+
+- `anyH`'s shape, 18 (no parameter). dapcn S2 3: `anyH` itself (the row S3.4 flips), `tagP(?x,
+  ?n: Int64) :- holder(h: ?x)` in `a_citation_is_refused_for_what_is_wrong_once`, and one program
+  of `an_introducer_needs_no_guard`. 0rrqp 11, in 6 tests. 2nmxa 3, in one test. cr6gd 1.
+- Free, 8. S1's three (wi1096 1, wi1099 2: `[]`'s element). cbrd2 2: `src(?x)`, and a
+  constraint's guard read again. fdj0e 1 and jb6rs 2: a type written as data (`Box[V = ?]`,
+  `Pair[L = ?, R = ?]`).
+
+Each is rewritten with a bound (`?x: Wrap[T = ?t]`), a receiver bracket, or a typed argument.
+
+w2jp7's `same(?f, ?g)` over `fact same(?f, ?f)` is counted with the untyped columns. The probe
+classed it free. But its second column is a whole variable, and the open row `?Rho` comes from the
+later `applyThunk(?g, ?r)`, not from the facts.
+
+**A parameter a typed column names: 83 sites, all tests.** Each is `holder(h: ?x)` under a bound's
+`?t` or a declared `[T]`, in S2's and 0rrqp's rows. S3.3 passes their `SortDomain`. None is at a
+parameter that no `SortDomain` reaches. No goal stands under a `SortDomain` guard.
+
+**Taken by default (say if one should go otherwise).**
+
+7. **An untyped whole column is no open slot.** 219 sites: a column whose joined type is a bare
+   variable that no clause types. The facts hold a type written as data (`holds(Shape)`,
+   `held(Int64)`), a dotted name (`holdsNs(tbz.inner)`), or values whose types do not join
+   (`description_view`'s second column, `some(?d)`'s `?d` beside `none()`). S2 skips such a
+   column: no clause types it, and no check reads it. S3.4 does too. The relation is not
+   parametrized there, and a goal selects nothing by type at it. Read as an open slot, all 219
+   are refused, the example's four goals among them.
+8. **A parameter no field names stays a parameter.** 10 sites: 8 programs of
+   `wi_bvg8m_requirement_cite_test` (CLI), and 2 of fdj0e. bvg8m writes `sort Scope { sort T = ?
+   … entity Cfg(scale: Int64)  fact Cfg(scale: 5)  rule r(?marker) :- Cfg(scale: ?s), … }`. The
+   fact names no `T`, so it is open at `T`. The goal is in a clause of `Scope`, so it stands at the
+   clause's own `T` (S2's rule; the probe classed it free). By the plan, that is a goal at the
+   rule's parameter, and no `SortDomain` reaches it. So it is refused by §9 item 6, naming the
+   guard. The 8 programs share one fixture: `Cfg` and its fact move out of `Scope`. A `requires
+   SortDomain[T = T]` on `Scope` would change the law counts those tests assert.
+
+**Not measured.**
+
+- A goal handed to `kb.resolve` without a load: no typing reads it (§8.24 (i), S3.5's).
+- Two tests, wi1000 and 2kv4y: the probe built a construction's type for a sort the loader had
+  refused, and tripped WI-954's assertion. Their goals are not counted.
+- An operation body's citations: 14 seen, none open. A whole-variable column there is skipped by
+  S2's citation check and was not read.
+- The probe prints a column as the goal walked it. So another goal can give a whole-variable
+  column a structure there, as `applyThunk` does in w2jp7. The free class may hold more such
+  columns; cbrd2's two are not settled.
+
+
+## S3.4 — built (2026-12-05)
+
+Rows: `wi_dapcn_s34_facts_by_type_test`, unless named.
+
+**What landed.**
+
+1. **A fact of a parametrized relation is filed by its type.** A relation of facts is
+   parametrized where its columns leave a slot open. An entity's slots are its sort's parameters,
+   less a named requirement slot. A bare relation's are the open variables of its joined columns,
+   less a whole-variable column (default 7). Each fact is filed one step after its arity
+   (`DiscrimKey::TypeStep`), under the key its own type gives, `__fact_type(s₁, …, sₖ)`
+   (`typing::file_fact_type_keys`, `KnowledgeBase::file_fact_key`). A slot the fact leaves open
+   is a variable in its key, so the fact answers at every instance (§8.17). A fact's own variable
+   is open too: `dv(some(?d), ?d)` answers at `String` and at `Int64`. A retract takes a head out
+   on the path it was filed on. The facts of an earlier load are filed again where a later load
+   changes the relation's slots.
+2. **A relation with a rule among its clauses is no relation of facts.** Its clauses are filed
+   with no key, and a goal on it is matched against every head, as before.
+3. **A goal writes the type its clause fixes** (`typing::settle_fact_goals`, once the clause's
+   late positions are read). An entity's goal is at its sort's application; a bare relation's at
+   its columns' open slots. Each slot is read in the clause's own terms:
+   - a concrete type stays;
+   - the clause's type parameter is its frame slot;
+   - a slot the clause holds at every instance (§8.20) is the wildcard `__any_type`.
+
+   The key is stamped on the goal (`NodeOccurrence::set_fact_key`). A written query's goal is read
+   the same way. A drained query's goal writes no key, and selects nothing by type.
+4. **The receiver bracket fixes an entity goal's type.** `Holder[E = Int64].holder(h: ?w)` is
+   read in a rule body and in a typed query (`Loader::with_goal_receiver_bracket`). A pattern no
+   typer reads (a structural browse, a goal built at run time) that writes one is refused. A
+   call's receiver bracket types the call's arguments in the clause where it binds a closed type
+   (`call_bracket_instances`): `FiniteCollection[C = List[T = Int64]].size(?x, ?n)` puts `?x` at
+   `List[T = Int64]`.
+5. **The routing carries the key** (`rule_goal_routes::route_fact_goals`, `route_query_goals`).
+   The goal rides in its citation marker, with a `fact_type` entry. Each clause parameter in the
+   key is the variable its `SortDomain` dictionary is read into: a typed column's parameter read
+   (S3.3), or a written guard.
+6. **The search selects by the key** (`resolve::within_fact_type`). A dictionary in it is the
+   type the dictionary names (`sort_domain_dictionary_type`, default 3); a variable is the
+   wildcard. `KnowledgeBase::query_view_keyed` matches the type step where the goal's key and the
+   fact's unify, a wildcard on either side matching. The query cache is keyed by the type too.
+   `ResolveStats::candidates_at_type` counts the clauses such a goal was matched against.
+7. **Two refusals.** A goal that fixes no type is refused (§8.13, `TypeError::UnfixedFactGoal`), in
+   a rule body and in a written query. It names the receiver bracket for an entity's goal, and the
+   argument for a bare relation's. A goal at a clause parameter that no `SortDomain` reaches is
+   refused, naming the guard (§9 item 6).
+8. **A type written as data is a value of `Type`** (proposal 055 §2): in a fact's key
+   (`written_value_type_term`), and in a relation's column (`clause_goal_columns`). `gbox(v: Box[V =
+   Int64], n: 4)` is at `Gen[T = Type]`. The runtime's reading (`value_type_term`) is unchanged: a
+   value it made with a sort at its head is a pair (`Instance(dictionary, value)`), no type.
+9. **A relation's columns are read off the clause as written** (`body_without_goal_markers`, in
+   `clause_goal_columns` and `relation_clause_columns`). The routing puts a goal in its marker
+   after the clause is typed, and moves the goal's bracket onto the marker. Read off the routed
+   body, `tagInt(?x) :- tag[T = Int64](?x)` met its goal without the bracket, at `Wrap[T = ?]`, and
+   the query `tagInt(?r)` was refused.
+
+**Taken by default, as built.**
+
+- Default 7 holds as agreed: an untyped whole column is no open slot.
+- Default 8 came out otherwise than the plan said. bvg8m's `Cfg(scale: ?s)` is not refused, and
+  its fixture is not moved. The goal writes no field that names `T`, so §8.20 holds it at every
+  instance of `T`: its key is the wildcard, and the clause's `T` is never read. Every `Cfg` fact
+  is open at `T` too: no field names it, and a fact head has no bracket. All 11 CLI tests of
+  `wi_bvg8m_requirement_cite_test` pass unchanged.
+
+**Found building it.**
+
+- A call's receiver bracket was not read by the clause's walk. `rule shown(?x, ?t) :- Show[T =
+  List[T = Int64]].show(?x, ?t)` left `?x` a column nothing typed, and `shown(5, ?t)` loaded. Read
+  now where the bracket binds a closed type. An entry naming a type parameter is left to the
+  call's own typing: it is in its sort's terms, not the clause's. MEASURED, read in the walk: `rule
+  direct(?x: T, ?r) :- Conv[A = T, B = Bool].conv(?x, ?r)` in a sort over `T` met the head's `T`
+  with the sort's parameter itself, and was refused.
+- A type written as data was typed as its own sort in a fact's head (`Box`), so its fact was filed
+  where no goal met it. And a relation's column joined it as a construction: `fact holds(Box[V =
+  Int64])` over `entity Box(v: Int64)` read its column at `Box[V = ?_]`, which tripped a debug
+  assertion in fdj0e's and jb6rs's rows.
+- A goal's bracket was lost to a relation's column reading once the goal was routed (item 9).
+- The `Type` reading of item 8 was first in `value_type_term`, which every caller reads. A runtime
+  `Instance(dictionary, value)` pair is headed by a sort too, and was typed `Type`: 5azsk's
+  `a_parameter_a_pair_would_fix_is_refused_by_name` failed with "$.bin.v: expected Type, found
+  Instance[Dictionary[impl = Car], car[n = 1]]". It is now read by the fact keys alone. A back-out
+  of the scoped reading fails `gbox` alone, as A did.
+- The walk's receiver bracket (item 4) adds a report to w6jh0's
+  `a_contradictory_receiver_bracket_in_a_rule_body`. The call's own check reports the two
+  arguments, as before. The walk now also reads `empty()`'s result, `Map[K = Bool, V = Bool]`,
+  against the argument it fills: "type mismatch in empty.return (op-return)". It reads every nested
+  call's result so: `size(put(put(Map.empty(), "a", 1), 2, 3))` reports `put.return` beside
+  `put.key` (measured). The row counts three errors now.
+
+**Back-outs** (measured at the rows, 2026-12-05; one build, a switch per mechanism, removed after).
+
+Each row of the table is one switch in one build. Each fails the rows it names and no other row
+of the selection: the S3.4 rows, and wi1096, wi1099, 0rrqp, 2nmxa, cbrd2, fdj0e, jb6rs, cr6gd and
+the other dapcn files. The exception is [R] unscoped, under which nothing loads.
+
+| | backed out | fails |
+|---|---|---|
+| F | no fact filed with a type | `tag`, `heldAt` at `String`, `intH`, the open facts' counts, and the §8.13 row's bracketed query (it met both facts) |
+| K | the goal's type not passed to the search | the same rows |
+| D | a `SortDomain` dictionary in a key read as the wildcard | `tag`'s count, `heldAt` at `String` (it holds), `bagColour`'s count |
+| P | a fact's own variable filed as its type's placeholder, not open | `dv` |
+| A | a type written as data typed as its own sort in a fact's key | `gbox` |
+| J | a type written as data joined as a construction in a relation's column | fdj0e's `a_clause_headed_by_a_type_application_is_refused`, jb6rs's `a_constructors_bracket_binds_its_sorts_parameters` (the key's debug assertion) |
+| 8 | no §8.13 refusal | `anyH` and the query load |
+| 6 | no §9 item 6 refusal | the unguarded `bare` loads |
+| B | a call's receiver bracket not read by the clause's walk | `sizes` refused, `sizesOf(5, ?n)` loads; cbrd2's `a_bracket_writing_every_parameter_is_the_typers` and `a_bracketed_call_reads_no_value` refused |
+| R | a relation with a rule among its clauses read as one of facts | the stdlib does not load: `effect_map_entry` and `list_contains`, facts beside a recursive rule, have their goals refused by §8.13. Scoped to the rows' namespace: `prAny` refused |
+| W | a relation's columns read off the routed body | the query `intH(?r)` refused, its column `Wrap[T = ?_]` |
+
+What the table does not show:
+
+- The bag rows' answers pass under D. The column's own check (S3.3) drops a value of another
+  type, so only the count of clauses matched tells the selection.
+- `tagInt`'s answers pass under W. The routed reading leaves its column untyped rather than open.
+- Under 8, the two held rows below pass: the §8.13 refusal is all that fails them.
+- Two rows load a program of their own (`sizes`, `prAny`). A back-out that refuses one would
+  otherwise fail every row, as B and R first did.
+- A marker that carried only the key once kept the goal's bracket too. No row drove it, and a
+  probe found why: a relation of facts declares no type parameter, so a goal's own bracket on one
+  is refused at load. It was taken out.
+
+**Fixtures rewritten** (the census's 26 sites; each now writes what fixes the type):
+
+- dapcn S2: `anyH`'s row is S3.4's now; `tagP`'s `?x` writes `Wrap[T = ?t]`. The guarded clause of
+  the two-orders row writes `SortDomain[T = E]` beside its `PartialEq[T = E]`: a column under
+  another guard reads no `SortDomain` of its own (S3.3, default 2), so the goal is refused by §9
+  item 6 without it.
+- 0rrqp: each `holder(h: ?x)` clause writes `?x: Wrap[T = ?t]`. The two rows whose subject was the
+  inferred column (`u4`, `p1`) are dropped: that column is refused now.
+- cr6gd: `r`'s `?x` writes `Int64`.
+- wi1096: `empty_ints(?l: List[T = Int64]) :- empty_fact(?l)` carries the element type to
+  `nil()`'s goal.
+- wi1099: the rows read the relation by name. The query pattern `empty_stored(?x)` is refused now.
+- cbrd2 (constraint typed): the guard's goal is built as a program builds one for `KB.add_guard`.
+  Written as a query, it is refused where it is read.
+- cbrd2 (bracket-built dictionary): unchanged. It loads again once the walk reads the receiver
+  bracket.
+- w6jh0: `a_contradictory_receiver_bracket_in_a_rule_body` counts three errors, not two, and
+  asserts the third (above).
+
+**Gate** (2026-12-05, after the review's fixes). `scripts/test.sh`: every crate passes except the
+two rows held for the user below. wi_tests: 10 560 passed, 2 failed, 7 ignored. `scripts/families.sh`
+is green, and no verdict moved.
+
+**Held for the user** (both refused by §8.13 now; neither fixture is rewritten):
+
+- `wi_cbrd2_no_typed_caller_test::a_composed_dictionary_answers_a_list_and_refuses_an_open_element`:
+  `rule keep[A](?x: A, ?t) :- src(?x), …` over `fact src([1, 2])`, `fact src([])`.
+- `wi_2nmxa_denoted_provision_binding_test::a_bounded_column_is_cited_with_an_argument_whose_type_holds_a_value`:
+  `rule keep(?x: Cap.C, ?y) :- src(?x, ?y)` over `fact src(buf(v: 1), 10)`.
+
+In both, the goal's argument is at a clause parameter that covers the whole column. The key's
+slot is a part of that parameter's type (the list's element; `Buf`'s `N`), not the parameter, so
+S3.4 cannot read it in the clause's terms. The citation does fix it, at run time.
+
+**Known gaps.**
+
+- (Fixed 2026-12-05, Q2 of the review.) A later load that changes a
+  relation's slots files its facts again, but did not key the earlier goals again. MEASURED:
+  over `fact kv([1], [])` and `fact kv([1], ["a"])`, `rule kvBoth(?b: List[T = String]) :- kv([1],
+  ?b)` answered nothing once a later load added `fact kv([], ["b"])`, which opens the first
+  column's `T`. One load of both answers `nil` and `["a"]`. An earlier clause no seal holds is
+  typed again at every load, but not while its goals ride in their citation markers, and the
+  routing's `has_stale_marker` reads only the requirement slots. Now `file_fact_type_keys` names
+  the relations an earlier load's fact was filed again for, and
+  `retype_readers_of_refiled_relations` takes the markers off each earlier clause with a goal on
+  one. The sweep types it again: `kvBoth` answers `nil` and `["a"]`, and `rule kvSecond(?b:
+  List[T = String]) :- kv(?a, ?b)`, which the new slot leaves open, is refused at the later load
+  with the error one load of both gives (§8.13). Rows: s34's
+  `a_later_load_that_opens_a_slot_types_an_earlier_goal_again` and
+  `a_later_load_that_leaves_an_earlier_goal_open_is_refused_as_one_load_is`, both failing with
+  the markers left on, and no other row of `wi_tests` (measured over 10 583 rows).
+  A clause its own load elaborated is not typed again: a body its requirements were woven into
+  (the weave replaced it, and no copy of the written body is kept), or one holding a value paired
+  with its dictionary. MEASURED: `rule kwAt[E](?b: List[T = E]) :- SortDomain[T = E], kw([1],
+  ?b)` answered nothing at `String` after the same later load, where one load answers `nil` and
+  `["a"]`; so did `rule kpBoth(?b: List[T = String]) :- kp([1], ?b), firstOf(["z"]) <=> some(?)`,
+  its `["z"]` paired with `List`'s `Stream` dictionary. Such a later load is refused now (user,
+  2026-12-05: "Yes, refuse it"; `LoadError::ChangesEarlierFactSelection`, built by
+  `refuse_elaborated_reader`), at its first clause that changes how the relation's columns read,
+  naming the earlier clause, in the author's words (agreed with the user 2026-12-05): "A fact for
+  's34.woven.kw' changes the types its facts are looked up by. 's34.woven.kwAt' was loaded
+  earlier and looks them up by the old types. Its body was built with its providers at that
+  load, and is not checked again. Load them in one call". Where the later load leaves the relation with no open slot, or adds
+  a rule to it (`Refiled::by_type`), every clause of it is filed with no key, and a goal is
+  matched against every head whatever key it holds, as in one load: the load stands. The refused
+  load does not unwind: its facts stay filed under the new slots, and the clause still selects by
+  the old key (MEASURED: `kwString` answers nothing after it). So the refusal is recorded on the
+  knowledge base (`KnowledgeBase::stale_fact_selections`) and raised again by every later load,
+  until a layer's discard takes it back, as `EqualityOfEarlierSort` is (found by review). A
+  reader that is itself a refused load's clause is not refused over: that load reported it.
+  Stricter than one load at a goal under `not`, `|` or a quantifier of such a clause,
+  which selects at every type in either: the refusal does not tell such a goal apart. Rows: s34's
+  `a_later_load_that_files_again_the_facts_a_woven_clause_selects_is_refused`,
+  `a_later_load_that_files_again_the_facts_a_paired_clause_selects_is_refused` and
+  `a_later_load_that_makes_a_relation_one_of_no_type_loads_over_a_woven_clause`; back-outs [V1]
+  to [V3] in its ledger. 060.1 §9 item 4 has the rule.
+- A negated goal, a branch's and a quantifier's write no key, and are matched at every type.
+  §8.13 does not hold them. A branch answers at the wrong type, measured: `orStr(?w) :- Holder[E =
+  Colour].holder(h: ?w) | ?w <=> wrap(v: green)` answers `wrap(v: 1)`, beside `wrap(v: red)` and
+  `wrap(v: green)`. A branch's bracket is still checked against its arguments. A negand with a
+  ground argument is held by that check: `not Holder[E = Int64].holder(h: wrap(1))` fails, as it
+  should. With an open argument it flounders, on any relation: `not plainP(n: ?w)` over `fact
+  plainP(n: 1)` gives a residual answer too.
+- A receiver bracket entry that names a type parameter is not read by the clause's walk. A goal
+  over facts fixed only by one is refused (§8.13).
+- The rules of an entity relation are filed with no key; a goal reads them at every type.
+- A tuple dictionary (no `SortDomain` entry) gives the wildcard.
+- A non-linear stored key (`__fact_type(?a, ?a)`) is over-approximated: the key match binds
+  nothing.
+- `sealed.rs` stamps nothing for `fact_type`.
+- A rule-body bracket that does not fit is reported twice (entity field, rule column).
+- (Fixed at review.) The §9 item 6 refusal suggested "type a head column with `E`" even where one
+  was typed with it. It names the guard alone now. A query's §8.13 refusal named "a typed column
+  of the rule's head", which a query has none of. The list is now its arguments, its receiver
+  bracket and another goal of the clause, as S2's is.
+
+## S3.4 — a rule held to what an operation is held to (measured 2026-12-05)
+
+**Direction (user, 2026-12-05), on the two held rows:** "We should have the same decisions for
+rules as for operators", and "If sh1 works, then same rule also should work". `sh1` is
+`operation sh1[A](x: A) -> Int64 requires Show[T = A] = Show.show(x)` over the held cbrd2 program.
+
+**Measured, a rule beside its operation** (debug CLI; each a probe):
+
+| case | operation | rule |
+|---|---|---|
+| `sh1`, `rule sh1[A](?x: A, ?t) :- Show[A], Show.show(?x, ?t)` | `5` → 1, `[1, 2]` → 11, `[]` refused | the same |
+| a body that fixes a guarded `A`: `sh5 … requires Show[T = A] = lenL(x)`, `rule pinG2[A](?x: A) :- Show[A], ints(?x)` | refused | loaded |
+| a guard at a composite, `Show[T = List[T = E]]` | 11 | refused, "unresolved name 'E'" |
+| a goal at a larger instance, 060.1 §1's `sameL[A](?x: A) :- Eq[T = A], same(cons(?x, nil()), cons(?x, nil()))` | — | refused, "a type nothing fixes"; so before this change |
+
+The composite guard: the loader reads a rule guard as a requirement only where one of its
+bindings is a bare introducer (`try_body_tvar_guard`), and a rule requirement's carrier is one
+variable, read in ten typer files. The larger instance: `declared_route` answers only a goal at
+one of the caller's parameters, and a call at a composite composes (`composed_from_guards`) where
+a goal does not. Neither is built here.
+
+**Built.** A guarded type parameter the clause declares is
+rigid in the body (`settle_head_bounds`), and a guard's variables are quantified
+(`quantified_bound_vars`): its carrier, and a type its spec's members are at (`?e` of `Tagger[C =
+A, Out = ?e]`). An equation's and a `===` law's introducer is not: it needs its guard, and it is
+matched at a redex (`is_cited_relation_clause`; wi1090's and 8j8ng's laws failed without it).
+`pinG2` is refused, "expected A, got Int64". `k8[E](?x: List[T = E]) :- src(?x), SortDomain[T =
+E]` loads, and `k8[E = Int64](?x)` answers `[1, 2]` and `nil`: refused by §8.13 before, the
+guarded `E`'s variable bound by the body and the key reading it in no term of the clause. The held
+`keep`, written as its operation would be, loads: `keep[E](?x: List[T = E], ?t) :- SortDomain[T =
+E], src(?x), Show[T = E], Show.show(?x, ?t)` answers 11 at `[1, 2]` and 11, 100 at `[E = Int64]`,
+and `keep([])` is refused, naming `SortDomain` at `keep`'s `E`.
+
+**What it moves** (`ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core`, then the failing
+families again after the law fix): 43 rows of `wi_tests` fail, in 20 files. Two are the rows held
+above; 41 are new. Nearly all are WI-582's idiom, a guarded rule whose body finds its value —
+`rule g[A](?a: A) :- src(?a), Summable[A]` — and the citations that leave `A` to that body —
+`answer(?r) :- anchored(?x, ?r)` over `anchored[A](?x: A, ?r) :- require d: Desc[T = A], seed(?x),
+d.tag(?r)`. qmfc5 12, yfd7f 11 (one shared rule, `strs[E](?l: List[T = E]) :- PartialEq[T = E],
+ints(?l)`), j9ssg 2, c6gk8 2; one each in pw9a0, mhrn1, the dapcn s3 file (`outs`, its `?e` and
+its `A`), the dapcn s2 file (`toS`, its `U`), cbrd2, atvc1, 8dxvk, 7b15v, 53w12, 3tfwv, 2nmxa,
+2ksaa, wi743, wi742, wi642 and wi1040. 2ksaa's and 2nmxa's column is a spec's member (`?x:
+Cap.C`), whose carrier the guard names. The rest of `anthill-core` passed; the other crates were
+not run.
+
+**Text that changes with it** (kernel-language §5.3 and §8.1; 060.1's S2 and S3 rows and its
+status): §5.3's "A guard's variables are not quantified: its requirement fixes them", and §8.1's
+"A rule-bracket introducer with a guard … is a different construct and keeps its own reading".
+Written 2026-12-05, after the decision below.
+
+**Decided (user, 2026-12-05): "Yes, full parity".** What is built is the paragraph above, and
+two holes it led to, closed here.
+
+**A guard under a name escaped it.** `rule n1[A](?x: A, ?r) :- require d: Desc[T = A], seed(?x),
+d.tag(?r)` loaded with its body fixing `A`, where `require Desc[T = A]` and `Desc.tag(?r)` was
+refused. The loader builds `d.tag(?r)` as the woven call it means (`Expr::ApplyWithin`, 060.1
+§8.6), and the rule-body sweep skipped every body holding one, as typed by the run that wove it
+(WI-20260925-P7VP4). So such a clause was never typed: not held rigid, and not checked for a
+contradiction, a dot or a stamp either. The sweep now asks whether a weave ran on the clause
+(`rules.rs`'s `body_was_woven`). Only a clause with a written requirement has a call the loader
+wove, and the weave of its requirements prepends a read to every such clause, so that read says it
+was woven. 17 more rows moved: qmfc5's named rows, 8dxvk's provider row, mhrn1's `named`, wi1040's
+`via`, j9ssg's two.
+
+**A guard is a supplier.** With `A` rigid, `rule linked[A](?x: A, ?y: A) :- Relatable[T = A],
+related(?x, ?y)` was refused where nothing provides `Relatable`, "a call … whose instance … this
+clause leaves open, and nothing provides `Relatable`" (WI-20261013-RYDNV), while `operation
+linkedOp[A](x: A, y: A) -> Bool requires Relatable[T = A] = related(x, y)` loads. The check's doc
+named the clause's `require[…]` among the suppliers; the guard that replaced it (060.1 §5) was
+never read there. It is now (`call_class.rs`'s `dispatch_to_the_clause`). The 2026-12-02 build
+refuses it too: wi642's row met it once its body stopped fixing `A` at `Blob`.
+
+**The rows, rewritten.** Each keeps its subject. The body stops finding the value, and the
+citation passes it: `anchored(leaf(), ?r)` over `anchored[A](?x: A, ?r) :- require d: Desc[T = A],
+d.tag(?r)`, `cmpS[A = Int64, WeakOrd = Descending](1, 5)`, `keep[A = List[T = Int64]]([], ?t)`.
+Where a goal of the body was the subject, it reads the column without fixing it (`@b <=>
+@a.length()`, `not(cmp(?a, ?b, 4) & cmp(?b, ?a, -4))`). Where the refusal is the new rule, the row
+asserts it: wi1040's acceptance (d) is closed by refusal, dapcn s2's `toS` and s3's `outs` are
+refused, 3tfwv's `lateG` too.
+
+**Gaps found on the way, older than S3.4** (each measured on the 2026-12-02 release build; none
+built here):
+
+1. A guard at a composite type, `Show[T = List[T = E]]`: refused, "unresolved name 'E'" (above).
+2. A goal at a larger instance, 060.1 §1's `sameL`: refused, "a type nothing fixes" (above).
+3. A construction written as a goal's argument is not checked against the callee's column, as a
+   variable is (`TypeErrorContext::RuleColumn`): `rule c() :- a4(other())` over `rule a4(?x: Leaf) :- true` loads and answers
+   nothing, while `rule c(?y) :- a4(?y), ?y <=> other()` is refused. qmfc5's
+   `two_variables_bounded_by_the_spec_are_still_two_dictionaries` pins it.
+4. A goal's dictionary at a spec that receives on no parameter is not built at load. `mine(pb(k:
+   1))` over `rule mine(?x: Pairing.B) :- true` is refused, "`Pairing[B = PB]` is not decided by
+   the goal's types" — also where an alias writes `A`, the instance then ground — and so is `rq(pb(k:
+   1))` over `rule rq[X](?x: X) :- Pairing[B = X]`; `operation opq[X](x: X) -> Int64 requires
+   Pairing[B = X]` called at `pb(k: 1)` loads. And the member spelling with a bracket,
+   `Pairing[A = Int64].B`, drops its `A`. 2ksaa's row pins the refusal.
+5. A citation does not fix a guard's variable in the caller's types: over `outs2[A](?x: A, ?o:
+   List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []`, `rule c2(?o) :- outs2(it(n: 1), ?o)` leaves
+   `c2`'s column `List[T = ?e]` open, and its query is refused; the query `outs2(it(n: 1), ?o)`
+   answers `nil`.
+
+Filed as WI-20261205-SQ17T, one ticket for the five (the user, 2026-12-05), behind this ticket.
+Each was measured again on the working tree and on the 2026-12-02 release build: the same verdict
+on both. Each has its operation twin beside it (1, 2, 4), which loads.
+
+**Back-outs** (2026-12-05; all of `wi_tests` at opt-level 2, one switch at a time, removed after).
+Each fails the rows named, and no other row:
+
+| switch | what it backs out | fails |
+|---|---|---|
+| G1 | a guarded type parameter rigid in the body | wi1040 (d), 3tfwv's unbound-argument row, dapcn s2's element row, yfd7f's evidence row, s34's two parity rows |
+| G2 | a guard's variables quantified | dapcn s3's `a_guards_variables_are_quantified_…` |
+| N | a clause with a written requirement typed until its weave's read marks it | s34's `a_guarded_parameter_is_rigid_…` (`pinN` loads) |
+| S | a guard counted as a supplier of its spec | wi642's `declared_in_body_requires_loads_clean` |
+| L | (forward, before the decision below) an equation's and a `===` head's introducer held rigid too | wi1090's introducer row, 8j8ng's law row |
+| E | (after it) an equation's and a `===` head's parameter flexible in its condition again | wi1090's introducer row (its pinned `===` head loads), 8j8ng's `a_laws_parameter_its_condition_fixes_is_refused` |
+| M | a clause with a written requirement never taken for woven at a later load | s34's `a_guarded_clause_is_not_typed_again_at_a_later_load`, and 13 rows of 10 other files that load again over a woven clause |
+| B | (after the second decision) an equation's and a `===` head's bound variables flexible in its condition again | 8j8ng's `a_laws_bound_variable_its_condition_fixes_is_refused`, wi1090's `a_struct_eq_heads_bound_variable_its_condition_fixes_is_refused`, dapcn s3's `a_guards_and_an_equations_bound_variables_are_quantified` |
+| Lf | (after it) every variable of an equation's head read as the caller's, a right side's too | 8j8ng's `a_variable_only_on_a_laws_right_side_is_its_conditions` ("pick.?t") |
+| I | (after it) an introducer WI-582 refused on a `===` law quantified: its variable not marked | dapcn s2's `a_laws_introducer_keeps_wi582s_refusal` (a third report, "h.?U") |
+| D | (after the third decision) the resolver's rewrite declining on a bound whose variable the match left unfilled | 8j8ng's right-side row, wi_8rjk8's `a_bound_the_guard_fills_waits_for_the_guard` and `the_bound_that_waited_rewrites_an_occurrence_goal` |
+| R | (after it) that bound not read again on the guard's witness | the two wi_8rjk8 rows (`pick(2)` fires to `wrap("a")`) |
+| T | (after it) the typer at load delaying that bound too | the two wi_8rjk8 rows: the load applies the equation to `drive`'s call, and rewrites the rule body's `pick(2)` to `wrap("a")`, refused ("expected Int64, got String") |
+| W | (after the review below) an equation's written right side keeping `?x: T` as its mark | wi_8rjk8's `the_bound_that_waited_rewrites_an_occurrence_goal` (`wrap(v: typed_var(42))`) and `a_typed_variable_on_both_sides_is_its_variable_in_the_rewrite` (its load refused) |
+
+The other rewritten rows pass under every switch, by design: they leave the parameter to the
+citation. The rows' sites say the same. The first full run under G2 died of a SIGSEGV after 8 s; two
+full reruns and a run split in eight groups did not reproduce it (each 10 563 passed, 1 failed: the
+dapcn s3 row). It is recorded here, not explained. B, Lf, I, D, R and T were measured again
+together, over all of `wi_tests` (10 577 rows; none fails with no switch). D, R, T and W were
+measured again after the review's fix, over all of `wi_tests` (10 579 rows; none fails with no
+switch).
+
+**Decided (user, 2026-12-05): "ok, make it rigid".** An equation's type parameter is rigid in its
+condition too, and a `===` head's, as a rule's and an operation's are. The exception built first
+(`is_cited_relation_clause` deciding it) let a condition narrow the parameter in silence: 8j8ng's
+`rule mul_div: div[A](mul(?a, ?b: A), ?b) = ?a :- …, nz(?b)` over `rule nz(?b) :- neq(?b, 0)` loaded
+with `A` solved to `Int64`, and held at `Int64` alone though it is written `[A]`. Now:
+
+- `settle_head_bounds` holds every declared parameter of a rule's clause rigid, guarded or not. A
+  constraint's goals clause keeps its guarded parameters flexible: nothing cites it, and its goals
+  find its values. Quantifying a bound's variables (060.1 §9 item 3) is unchanged: an equation's
+  bound is not quantified. (Changed by the second decision below.)
+- The refusal names an equation by its subject, the operation its left side applies: "type
+  mismatch in div.A (rule-type-parameter): expected A, got Int64" — it said `eq.A`, the
+  connective (`parameter_owner`, at the four sites that report a parameter the body fixes).
+- 8j8ng's plain-`nz` rows write the law at `Int64` (`LAW_INT`), and a new row asserts the `[A]` law
+  over it is refused. wi1090's `p1090` is of every type (`?x === ?x`), and the row asserts that
+  `p1090` at `Int64` refuses the `===` head, "type mismatch in g1090.t".
+- Kernel-language §5.3: the sentence that excepted equations replaced by the rule and its example
+  (`mul_div` refused; written at `Int64`, it loads). 060.1's S3.4 amendment says the same.
+
+The review's first finding (`body_was_woven`'s later-load branch driven by no row) was wrong: with
+the mark backed out ([M]) 13 rows of other files fail at their later load ("expected surface
+expression", "expected A, got ?"). The new s34 row pins the named guard's case beside them.
+
+**Decided (user, 2026-12-05): an equation's bound variables too.** The review of the change above
+found that a variable written in an equation's bound stayed flexible in its condition, while a
+declared `[A]` was rigid. So `div(mul(?a, ?b: ?t), ?b) = ?a :- EuclideanDomain[T = ?t], nz(?b)`
+loaded and held at `Int64` alone, and the `[A]` spelling was refused. The user: "if it is variable,
+which hold type of value from caller, than yes, it should be the same as type-parameter". Now:
+
+- `quantified_bound_vars` reads every rule clause, an equation's and a `===` head's too.
+  `is_cited_relation_clause`, which excepted them, is removed. A bound's variables are quantified
+  where the variable the bound types holds a value the caller passes. The caller passes an
+  equation's left side, the call it rewrites, and both sides of a `===` or `!==` head, the goal it
+  answers. A variable only on an equation's right side is its condition's: its bound's variables
+  are not quantified, and the condition may fix them.
+- `mul_div` at `?t` is refused: "type mismatch in div.?t (rule-type-parameter): expected ?t, got
+  Int64". So are `append(?l: List[T = ?e], []) = ?l :- nzl(?l)` ("append.?e") and
+  `g1090(?x: ?t) === ?x` over `p1090` at `Int64` ("g1090.?t"). Written at `Int64`, each loads.
+- A bound that does not fit names the subject too: "type mismatch in div.b (rule-bound)", where it
+  said `eq.b` (the review's second finding). `parameter_owner` is renamed `reported_owner`, and
+  both refusals of head types read it. A refusal in a condition still names the connective
+  (`eq.body`): 24 sites in six files report through `ClauseSite::name`, left as they were.
+- Kernel-language §5.3 and 060.1's S3.4 amendment say the same.
+
+The library has one equation with a typed variable and a condition, `field.anthill`'s
+`mul[A](recip(?a: A), ?a) = ?o :- …`, declared at `[A]`: no stdlib verdict moves. A guard written
+at a bound variable declares no requirement, as a rule's does not (§8.7: a type parameter on the
+introducer, and a guard at it). So `div(mul(?a, ?b: ?t), ?b) = ?a :- EuclideanDomain[T = ?t],
+nzg(?b)`, over `nzg[A](?b: A) :- EuclideanDomain[T = A], …`, is refused at `nzg`'s goal, with the
+change and without it, as its rule twin is. Written `[A]`, both load.
+
+**Found: an equation with a typed variable only on its right side never fires.** `rule pickIt:
+pick(?x) <=> w(?y: ?t) :- src(?y) @[simp]` loads, and nothing applies it, with the change and
+without it (MEASURED 2026-12-05). The resolver's rewrite checks each typed variable's bound before
+the guard runs (`typed_pattern_bounds_hold`). It declines on a variable the left side's match left
+unbound, so `kb.simplify(pick(3))` answers `pick(3)`. The load does not apply it in an operation
+body: "`pick` has no body, and no `@[simp]` equation of it rewrote this call". §5.3's "What the
+guard BINDS is part of the answer" carries a guard's witness into the rewrite, and said nothing of
+a bound on it.
+
+**Decided (user, 2026-12-05): "Y is unfilled - delay", and at load "refuse".** The resolver's
+rewrite reads such a bound after the guard. `typed_pattern_bounds_hold` sets aside a bound whose
+variable the match left unfilled, and a requirement at it (`UnfilledBound::Delay`).
+`fire_simp_equation` then reads the bounds again on what the guard bound
+(`UnfilledBound::Decline`). A variable the guard left unfilled is undecided, and the equation does
+not fire. The typer at load declines as before (`simp_rewrite::try_fire`), so an operation body's
+call that only such an equation would rewrite is refused. Rows: 8j8ng's right-side row drives
+`pick(3)` to `w(5)`. wi_8rjk8's `a_bound_the_guard_fills_waits_for_the_guard` drives `pick(1)` to
+`wrap(42)`, leaves `pick(2)` standing (its witness `"a"` is no `Int64`), and asserts the load's
+refusal. Kernel-language §5.3 has a paragraph beside "What the guard BINDS", and a sentence in the
+load paragraph.
+
+The user stated the rule behind both decisions the same day: "flexible or rigid variable depends
+from where it come - inside or outside rule. If outside - we can't know it in rule, its rigid. If
+inside - flexible (we control it). As with type parameters in operations". §5.3's paragraph opens
+with it.
+
+**Gate (2026-12-05, after the bound-variable decision): three rows failed**, alike on the shared
+base and under two steps; families green. Each held the old rule:
+
+- dapcn s3's `…_an_equation_is_left_as_it_was`: `lawP` and `eqG`, whose conditions fix `?t`, are
+  refused now. The row asserts both refusals, and is renamed
+  `a_guards_and_an_equations_bound_variables_are_quantified`.
+- wi903's `typed_bound_on_a_guarded_equation_follows_the_tag`: `pick(?x: Summable.T, ?y) = ?y :-
+  gt(?y, 0)` over `operation pick(x: Int64, …)` is refused, "pick.?carrier". `pick`'s own
+  signature fixes the caller's type, as it fixes a declared `[A]`: `pick[A](?x: A, ?y) = ?y :-
+  Summable[T = A], gt(?y, 0)` is refused, "pick.A", since the first decision. The fixture writes
+  `pick[A](x: A, …)`; the row's subject, the tag, is unchanged.
+- dapcn s2's `a_laws_introducer_keeps_wi582s_refusal`: a third report, "h.?U", for an introducer
+  WI-582 already refused. The loader now marks a refused introducer's variable
+  (`KnowledgeBase::note_refused_introducer`), and `quantified_bound_vars` skips it.
+
+S3.2's back-out table predicted the first and the third ([E]). The four-file measurement above did
+not run them.
+
+**Found by review (2026-12-05): a rewrite of an occurrence kept the right side's `?p: Int64`.** The
+loader strips a typed variable's mark from the head term and records its bound. It built the
+equation's written right side, which the occurrence rewrite splices, without the strip: the mark
+was stripped there only in a constraint's goals (`build_body_atom_occurrence_inner`). So the
+resolver rewrote a rule body's `?r <=> pick(1)` to `?r <=> wrap(v: typed_var(42))`, where
+`kb.simplify(pick(1))` gives `wrap(42)`. That path is `apply_eq_rules` on an occurrence goal, which
+a search with `simplify: true` takes (`proof … by derivation` is one). Before the delay no such
+equation fired. The same mark broke an older case: under `pk3(?a) <=> wrap(?a: Int64) @[simp]`, a
+rule body or an operation body calling `pk3(5)` was refused at load ("type mismatch in
+typed_var.apply … unknown functor"). The occurrence builder now strips the mark in an equation's
+right side too. Rows: wi_8rjk8's `the_bound_that_waited_rewrites_an_occurrence_goal` and
+`a_typed_variable_on_both_sides_is_its_variable_in_the_rewrite`; the table above, W.
+
+**Left as written (user, 2026-12-05).** §5.3's "A guard's variables are quantified too. Its
+requirement fixes them at each citation" is ahead of the build: a citation does not yet fix them in
+the caller's column types (gap 5). WI-20261205-SQ17T makes it true, and its acceptance (5) is where it
+must hold.
+
+**Gate (2026-12-05, after the decision).** `scripts/test.sh`: 13 330 passed, 0 failed, 26 ignored.
+`scripts/families.sh`: green. `ANTHILL_TEST_TWO_STEP_LOAD=1` (`anthill-core`): 12 241 passed, 0
+failed. Two controls fail. They fail alike on HEAD (`eee2ed315`) and on `de776da66` (2026-12-01),
+each built apart. `de776da66` is before this ticket's code, before WI-20261127-DAPCN's S2, before the
+simp commits and before the four merges of origin/main: the same rows, the same messages. They were
+recorded on main before this ticket and not ticketed: the oracle on 2026-11-17 (WI-20261117-22S8N),
+the fresh rows on 2026-11-26 (WI-20261102-YX17K). Filed with the user as WI-20261205-ZJNDG.
+
+- `ANTHILL_TEST_FRESH_LOAD=1`: 6 rows, 2ksaa's `a_sort_nothing_provides_is_its_own_provider`, four
+  of 5cz9f's (`Additive.neg`'s dispatch, "no provider is chosen here: `ProjAdditive` … leaves `X`
+  open") and 64272's `a_later_load_may_not_make_a_sealed_specs_member_a_row` (two `Monad` refusals
+  where it expects one).
+- `ANTHILL_TYPER_ORACLE=1`: nearly every load panics (`anthill-core`: 1 508 passed, 10 733
+  failed). Typing three sealed stdlib bodies again rewrites
+  them: `Delay.delayForce`, `List.foldLeft`, `List.foldRight`, each applying a function value. Ten
+  rows report more findings; on those ten HEAD and this tree report the same 46, one of them a
+  sealed rule of `PartialEq.eq`. So the oracle does not check this change's rule-body skip: it
+  stops at the first load.

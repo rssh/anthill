@@ -236,6 +236,12 @@ pub(crate) fn route_query_goals(
         .filter(|s| !marked.iter().any(|g| Rc::ptr_eq(g, s)))
         .collect();
     let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = typed_spec_op_calls(kb, &sites, &mut refused);
+    // 077 S3.4 — the goals over a parametrized relation's facts, each at the type the query
+    // fixes ([`query_goal_var_types`]). A query has no type parameter: its key is that type.
+    let keyed: Vec<(Rc<NodeOccurrence>, TermId)> = sites
+        .iter()
+        .filter_map(|s| s.fact_key().map(|key| (Rc::clone(s), key)))
+        .collect();
     for site in sites {
         let Some(callee) = relation_goal_callee(kb, &site) else {
             continue;
@@ -246,6 +252,9 @@ pub(crate) fn route_query_goals(
         if let Some(marker) = route_goal(kb, &mut routing, GoalWriter::Query, &site, callee, &mut refused) {
             wraps.push((site, marker));
         }
+    }
+    for (site, key) in keyed {
+        write_fact_type(kb, &routing, site, key, &mut wraps);
     }
     if !refused.is_empty() {
         return Err(refused.into_iter().map(|(e, _)| e).collect());
@@ -933,6 +942,9 @@ fn query_goal_var_types(
     found.retain(|d| {
         matches!(d.misfit, Misfit::Unfixed { .. }) || matches!(d.context, TypeErrorContext::RuleColumn { .. })
     });
+    // 077 S3.4 — each goal over a parametrized relation's facts is at the type the query fixes,
+    // written on it for its routing ([`route_query_goals`]).
+    stamp_fact_goal_keys(query, &st.fact_keys);
     let subst = std::mem::take(&mut st.subst);
     let types = st
         .var_types
@@ -1475,6 +1487,7 @@ fn route_clause_goals(
             wraps.push((site, marker));
         }
     }
+    route_fact_goals(kb, routing, rid, relation, &mut wraps, refused);
     if wraps.is_empty() {
         return;
     }
@@ -1491,6 +1504,212 @@ fn route_clause_goals(
         })
         .collect();
     kb.set_rule_body_nodes(rid, body);
+}
+
+/// 077 S3.4 (060.1 §9 items 4 and 6) — each goal of clause `rid` over a parametrized relation of
+/// facts rides in its citation marker with the key it selects its facts by
+/// ([`crate::kb::resolve::WITHIN_FACT_TYPE`]): the key the clause's typing wrote on it
+/// ([`stamp_fact_goal_keys`]), each type parameter of the clause in it read through its
+/// `SortDomain` ([`fact_key_in_run_terms`]). A goal whose key reaches a parameter no `SortDomain` of
+/// the clause names is refused, naming the guard to write.
+fn route_fact_goals(
+    kb: &mut KnowledgeBase,
+    routing: &Routing,
+    rid: RuleId,
+    relation: Symbol,
+    wraps: &mut Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)>,
+    refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
+) {
+    let fd = routing.syms.fd;
+    for site in goal_sites(kb, rid) {
+        let Some(key) = site.fact_key() else {
+            continue;
+        };
+        let Some(Expr::Apply { functor, .. }) = site.as_expr() else {
+            unreachable!("a goal over facts is an application");
+        };
+        let functor = *functor;
+        let key = match fact_key_in_run_terms(kb, fd, rid, key) {
+            Ok(key) => key,
+            Err(param) => {
+                refused.push((
+                    fact_goal_without_domain(kb, rid, relation, functor, &site, param),
+                    Some(site.span.source),
+                ));
+                continue;
+            }
+        };
+        write_fact_type(kb, routing, site, key, wraps);
+    }
+}
+
+/// 077 S3.4 — write `key`, the type the goal `site` selects a parametrized relation's facts by,
+/// in its citation marker as its `fact_type` entry ([`crate::kb::resolve::WITHIN_FACT_TYPE`]):
+/// on the marker its routing built, or on one of its own, which carries nothing else.
+fn write_fact_type(
+    kb: &mut KnowledgeBase,
+    routing: &Routing,
+    site: Rc<NodeOccurrence>,
+    key: TermId,
+    wraps: &mut Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)>,
+) {
+    let Some(Expr::Apply { functor, .. }) = site.as_expr() else {
+        unreachable!("a goal over facts is an application");
+    };
+    let functor = *functor;
+    let label = kb.intern(crate::kb::resolve::WITHIN_FACT_TYPE);
+    let (span, owner) = (site.span, site.owner);
+    let entry = (label, NodeOccurrence::new_expr(Expr::Spliced(Value::term(key)), span, owner));
+    match wraps.iter_mut().find(|(s, _)| Rc::ptr_eq(s, &site)) {
+        Some((_, marker)) => {
+            let Some(Expr::Apply {
+                recv_type,
+                functor,
+                pos_args,
+                named_args,
+                type_args,
+            }) = marker.as_expr()
+            else {
+                unreachable!("a citation marker is an application");
+            };
+            let mut named_args = named_args.clone();
+            named_args.push(entry);
+            *marker = marker.rebuilt_expr(Expr::Apply {
+                recv_type: recv_type.clone(),
+                functor: *functor,
+                pos_args: pos_args.clone(),
+                named_args,
+                type_args: type_args.clone(),
+            });
+        }
+        None => {
+            let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
+            let marker = NodeOccurrence::synthesized_expr(
+                Expr::Apply {
+                    recv_type: None,
+                    functor: routing.syms.within,
+                    pos_args: vec![with_type_args(&site, Vec::new()), node(Expr::Ref(functor))],
+                    named_args: vec![entry],
+                    type_args: Vec::new(),
+                },
+                Rc::clone(&site),
+                routing.syms.marker_pass,
+                owner,
+            );
+            wraps.push((site, marker));
+        }
+    }
+}
+
+/// A type parameter a fact goal's key reaches that no `SortDomain` of its clause names: its frame
+/// slot, or the variable of a sort's parameter the clause's frame does not hold.
+#[derive(Clone, Copy, Debug)]
+enum FactKeyParam {
+    Slot(u32),
+    Unheld(VarId),
+}
+
+/// 077 S3.4 — `key`, a fact goal's key in its clause's own terms ([`FactGoalKey`]), in the terms the
+/// clause RUNS in: each type parameter of the clause in it (`Var::DeBruijn(d)`) the variable its
+/// `SortDomain` dictionary is read into — a typed column's parameter read of it
+/// ([`domain_param_read_slot`]), or a `SortDomain` guard at it (`SortDomain[T = T]`) — which the
+/// resolver reads as the type the dictionary names (default 3 of the S3 design). `Err` with the
+/// first parameter no such read names (§9 item 6).
+fn fact_key_in_run_terms(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, key: TermId) -> Result<TermId, FactKeyParam> {
+    let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+    let reads = clause_requirement_reads(kb, fd, &body);
+    let mut dictionaries: Vec<(u32, u32)> = Vec::new();
+    for read in &reads {
+        let at = match domain_param_read_slot(kb, read) {
+            Some(d) => Some(d),
+            None => guard_read_parts(kb, read).and_then(|(spec, carrier, instance)| {
+                (is_sort_domain_spec(kb, spec) && debruijn_vars(kb, instance.expect_term()) == [carrier])
+                    .then_some(carrier)
+            }),
+        };
+        let Some(d) = at else { continue };
+        let Some(Expr::Var(Var::DeBruijn(out))) = requirement_read_out(kb, fd, read).and_then(|o| o.as_expr()) else {
+            continue;
+        };
+        if !dictionaries.iter().any(|(p, _)| *p == d) {
+            dictionaries.push((d, *out));
+        }
+    }
+    fn walk(kb: &mut KnowledgeBase, t: TermId, dictionaries: &[(u32, u32)]) -> Result<TermId, FactKeyParam> {
+        match kb.get_term(t).clone() {
+            Term::Var(Var::DeBruijn(d)) => match dictionaries.iter().find(|(p, _)| *p == d) {
+                Some(&(_, out)) => Ok(kb.alloc(Term::Var(Var::DeBruijn(out)))),
+                None => Err(FactKeyParam::Slot(d)),
+            },
+            Term::Var(Var::Global(v)) => Err(FactKeyParam::Unheld(v)),
+            Term::Fn {
+                functor,
+                pos_args,
+                named_args,
+            } => {
+                let mut pos: SmallVec<[TermId; 4]> = SmallVec::with_capacity(pos_args.len());
+                for a in pos_args {
+                    pos.push(walk(kb, a, dictionaries)?);
+                }
+                let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::with_capacity(named_args.len());
+                for (k, a) in named_args {
+                    named.push((k, walk(kb, a, dictionaries)?));
+                }
+                Ok(kb.alloc(Term::Fn {
+                    functor,
+                    pos_args: pos,
+                    named_args: named,
+                }))
+            }
+            _ => Ok(t),
+        }
+    }
+    walk(kb, key, &dictionaries)
+}
+
+/// 060.1 §9 item 6 — the refusal of a goal over `functor`'s facts, in clause `rid` of `relation`,
+/// at a type parameter of the clause no `SortDomain` of it names: a goal over facts selects them
+/// by type, and at a parameter the type is known when the goal runs only through its
+/// `SortDomain`, which the clause states with a guard.
+fn fact_goal_without_domain(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    relation: Symbol,
+    functor: Symbol,
+    site: &Rc<NodeOccurrence>,
+    param: FactKeyParam,
+) -> TypeError {
+    let name = match param {
+        FactKeyParam::Slot(d) => kb
+            .rule_type_params(rid)
+            .iter()
+            .find(|(_, p)| *p == d)
+            .map(|(name, _)| short_name_of(kb.local_name_of(*name)).to_owned())
+            .unwrap_or_else(|| {
+                let globals = kb.rule_globals(rid);
+                let v = globals[globals.len() - 1 - d as usize];
+                kb.local_name_of(v.name()).to_owned()
+            }),
+        FactKeyParam::Unheld(v) => short_name_of(kb.local_name_of(v.name())).to_owned(),
+    };
+    TypeError::Other {
+        site: TypeError::here(),
+        span: Some(site.span.span),
+        context: TypeErrorContext::Rule {
+            name: relation,
+            field: RuleField::Body,
+        },
+        expected: format!(
+            "a `SortDomain` the clause holds at `{name}`, which names the type this goal over `{}`'s \
+             facts selects them by when it runs",
+            kb.local_name_of(functor),
+        ),
+        actual: format!(
+            "the goal is at the clause's type parameter `{name}`, and the clause holds no `SortDomain` \
+             there: a goal over facts selects them by their type, and reads no type off a value \
+             (proposal 060.1 §9 items 4 and 6) — write the guard, `:- SortDomain[T = {name}]`"
+        ),
+    }
 }
 
 /// Where a routed goal is written: a clause of `relation`, or a query, which no caller passes

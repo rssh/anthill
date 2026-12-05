@@ -11,6 +11,11 @@ fn call_functor(call: &NodeOccurrence) -> Option<Symbol> {
     }
 }
 
+/// The pass that synthesizes a clause's reads of its written requirements' dictionaries: every
+/// clause with a written requirement holds one once woven, which is how a later run knows the weave
+/// ran on it ([`super::rules`]'s `body_was_woven`).
+pub(super) const CARRIER_PROVIDER_DICTIONARY_PASS: &str = "anthill.kb.passes.carrier_provider_dictionary";
+
 /// Compile carrier obligations into reads of their separate dictionary slots.
 /// Written dictionary calls have already been woven and retain their selection.
 pub(super) fn install_rule_provider_dictionaries(
@@ -20,7 +25,7 @@ pub(super) fn install_rule_provider_dictionaries(
     let Some(fd) = find_dictionary_symbol(kb) else {
         return errors;
     };
-    let pass = kb.register_pass("anthill.kb.passes.carrier_provider_dictionary");
+    let pass = kb.register_pass(CARRIER_PROVIDER_DICTIONARY_PASS);
     let member_pass = kb.register_pass(RULE_MEMBER_WEAVE_PASS);
     let out_label = kb.intern("out");
     let carrier_label = kb.intern(PROVIDER_CARRIER_TYPE_LABEL);

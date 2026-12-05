@@ -2177,12 +2177,18 @@ pub(super) fn leave_to_the_clause(
 
 /// A call dispatched through the dictionary of `spec`, its instance open, in a rule's own
 /// term: the clause's condition ([`leave_to_the_clause`]) where something can supply it — a
-/// provider of `spec`, the library's instances of it, the clause's own `require[…]`, the sort
+/// provider of `spec`, the library's instances of it, a guard of the clause at `spec`, the sort
 /// the rule is written in where that is `spec` (a law of every carrier) or `requires` it, whose
 /// citation supplies it — and refused
 /// where nothing can ([`TypeError::ConditionAtUnprovidedSpec`]). A host's spec that nothing
 /// provides by design (`Stream`, `Map`) is resolved by the value where the call runs, and
 /// takes no condition ([`spec_warrants_abstract_check`]).
+///
+/// The guard is the clause's own requirement, as an operation's `requires` is its own: `rule
+/// linked[A](?x: A, ?y: A) :- Relatable[T = A], related(?x, ?y)` loads where nothing provides
+/// `Relatable`, as `operation linkedOp[A](x: A, y: A) -> Bool requires Relatable[T = A] =
+/// related(x, y)` does (077 S3.4: a rule is held to what an operation is held to). It was
+/// refused, the guard read as no supplier — the `require[…]` it replaced (060.1 §5) was one.
 pub(super) fn dispatch_to_the_clause(
     kb: &KnowledgeBase,
     env: &TypingEnv,
@@ -2208,9 +2214,14 @@ pub(super) fn dispatch_to_the_clause(
         }
         return Ok(());
     }
+    let guarded = env
+        .rule_held_specs()
+        .iter()
+        .any(|held| sort_functor_of_view(kb, held).is_some_and(|s| same_sort_canonical(kb, s, spec)));
     let supplied = spec_has_any_providers(kb, spec)
         || library_instances(kb, spec).is_some()
         || sort_requires
+        || guarded
         || env.rule_domain().is_some_and(|d| same_sort_canonical(kb, d, spec));
     if !supplied && !spec_warrants_abstract_check(kb, spec) {
         return Ok(());

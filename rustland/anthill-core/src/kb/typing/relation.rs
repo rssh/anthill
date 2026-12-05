@@ -69,6 +69,7 @@ pub(super) fn relation_reference_type(
         subst,
         opened_params,
         unopened,
+        params,
         Vec::new(),
     );
     Ok(ty)
@@ -1199,6 +1200,7 @@ pub(super) fn relation_reference_type_applied(
         subst,
         opened_params,
         unopened,
+        params,
         selections,
     );
     Ok(ty)
@@ -1500,6 +1502,10 @@ pub(crate) struct PendingCitationRoutes {
     opened: Vec<CitationParam>,
     /// The cited sort's parameters no column mentions ([`unopened_citation_params`]).
     unopened: Vec<CitedParam>,
+    /// The type parameters the cited relation declares, each at this citation's variable for it
+    /// ([`relation_columns_and_params`]), which `subst` binds where the citation's bracket
+    /// writes it (060.1 §2).
+    declared: Vec<(Symbol, Value)>,
     /// The providers the citation's bracket selects for the requirements the rule's guards
     /// state (060.1 §2, [`seed_rule_citation_bracket`]), pinned where a guard's read is
     /// routed. Empty for a citation with no bracket.
@@ -1523,6 +1529,7 @@ fn citation_routes(
     subst: Substitution,
     opened: Vec<CitationParam>,
     unopened: Vec<CitedParam>,
+    declared: Vec<(Symbol, Value)>,
     selections: Vec<InstanceSelection>,
 ) {
     let pending = PendingCitationRoutes {
@@ -1535,6 +1542,7 @@ fn citation_routes(
         param_rigids: env.param_rigids().to_vec(),
         opened,
         unopened,
+        declared,
         selections,
         from_operation_body: true,
     };
@@ -1930,6 +1938,33 @@ fn citation_requirement_routes(
                 let ty = walk_type_deep_value(kb, subst, ty);
                 let (bound, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
                 if !pin_type_vars(kb, &mut carrier_subst, &ty, &bound) {
+                    carrier_subst.contradiction = true;
+                }
+            }
+        }
+        // 077 S3.4 — a type parameter the clause declares that no column pinned above, at the
+        // type this citation's bracket fixes it to: a guard at one no head column types reads it
+        // there (`some[T = Int64]()` over `rule some[T]() :- SortDomain[T = T], Holder[E =
+        // T].holder(h: ?w)`). A column's pin stands where there is one.
+        if !fresh.is_empty() {
+            for (name, d) in kb.rule_type_params(rid).to_vec() {
+                let Some(&slot) = fresh.get(d as usize) else { continue };
+                if carrier_subst.resolve_as_value(slot).is_some() {
+                    continue;
+                }
+                let short = kb.local_name_of(name).to_owned();
+                let Some(value) = pending
+                    .declared
+                    .iter()
+                    .find(|(n, _)| kb.local_name_of(*n) == short)
+                    .map(|(_, v)| walk_type_deep_value(kb, subst, v))
+                else {
+                    continue;
+                };
+                if resolved_var(kb, &value).is_some() {
+                    continue;
+                }
+                if !pin_type_vars(kb, &mut carrier_subst, &value, &Value::Var(Var::Global(slot))) {
                     carrier_subst.contradiction = true;
                 }
             }
@@ -2345,6 +2380,7 @@ fn goal_edge_citation(
         param_rigids,
         opened: opened.map(|(_, params)| params).unwrap_or_default(),
         unopened,
+        declared,
         selections,
         from_operation_body: false,
     };
@@ -5199,7 +5235,9 @@ fn relation_clause_columns(
         Value::Term { id, .. } => id,
         _ => return (Vec::new(), Vec::new()),
     };
-    let body_nodes: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+    // The clause as written ([`body_without_goal_markers`]): a relation's columns read the same
+    // before its goals are routed and after (077 S3.4).
+    let body_nodes: Vec<Rc<NodeOccurrence>> = body_without_goal_markers(kb, kb.rule_body_nodes(rid));
     let typing = collect_rule_var_types(kb, rid, head, &body_nodes);
     let (mut var_types, some_typed) = (typing.var_types, typing.some_typed);
     // WI-20260911-5G28A — OPEN THIS CLAUSE'S BOUNDS PER CITATION, and that is what makes
@@ -5225,9 +5263,13 @@ fn relation_clause_columns(
     //
     // Each fresh variable keeps its SLOT's OWN NAME, so a diagnostic rendering a column
     // type says `?x` / `?res` rather than one borrowed placeholder for every slot.
+    //
+    // A clause that declares type parameters and types no head column with them is opened too
+    // (077 S3.4): `rule some[T]() :- SortDomain[T = T], Holder[E = T].holder(h: ?w)` holds `T`
+    // through its goal's receiver bracket alone, and a citation's bracket binds it there.
     let stored_bounds = kb.rule_type_bounds(rid).to_vec();
     let mut params: Vec<(Symbol, Value)> = Vec::new();
-    let type_bounds: Vec<(u32, Value)> = if stored_bounds.is_empty() {
+    let type_bounds: Vec<(u32, Value)> = if stored_bounds.is_empty() && kb.rule_type_params(rid).is_empty() {
         Vec::new()
     } else {
         // INDEXED BY DE BRUIJN NUMBER, which is what `term_from_debruijn` reads: slot `k`
@@ -5551,6 +5593,11 @@ pub(super) struct GoalColumns {
     /// name, and whether a guard bounds it: what its own bracket binds (`tag[T = Int64](?x)`), and
     /// a guarded one its requirement's routing fixes.
     pub(super) declared: Vec<(Symbol, VarId, bool)>,
+    /// 077 S3.4 — on a relation of FACTS its columns' open slots make parametrized
+    /// ([`fact_relation_open_slots`]), the goal's copy of each slot, in the relation's order, as
+    /// the goal's brackets leave it; empty for any other relation. An entity's goal is not one:
+    /// it is no relation goal, and is at its sort ([`EntityFactGoal`]).
+    pub(super) fact_slots: Vec<Value>,
 }
 
 /// 060.1 §9 (WI-20261127-DAPCN S2) — [`rule_goal_columns`] read at the goal's RECEIVER
@@ -5572,9 +5619,18 @@ pub(super) fn rule_goal_columns_at_goal(
     functor: Symbol,
     goal: &Rc<NodeOccurrence>,
 ) -> Option<GoalColumns> {
-    let columns = rule_goal_columns_unopened(kb, functor)?;
-    let (columns, renaming) = freshen_columns_renaming(kb, &columns);
+    let unopened = rule_goal_columns_unopened(kb, functor)?;
+    let open_slots: Vec<VarId> = if relation_of_facts(kb, functor) {
+        fact_relation_open_slots(kb, &unopened)
+    } else {
+        Vec::new()
+    };
+    let (columns, renaming) = freshen_columns_renaming(kb, &unopened);
     let copy_of = |v: VarId| renaming.iter().find(|(x, _)| x.raw() == v.raw()).map(|(_, c)| *c);
+    let fact_slot_copies: Vec<VarId> = open_slots
+        .iter()
+        .map(|v| copy_of(*v).expect("an open slot of a relation's columns is renamed with them"))
+        .collect();
     // The goal's copy of each type parameter the relation declares, where a column holds it.
     let declared: Vec<(Symbol, VarId, bool)> = relation_type_params(kb, functor)
         .into_iter()
@@ -5608,10 +5664,12 @@ pub(super) fn rule_goal_columns_at_goal(
         .collect();
     let Some(owner) = impl_parent_sort_of_op(kb, functor) else {
         let columns = walk_goal_columns(kb, &bracket, columns);
+        let fact_slots = walk_fact_slots(kb, &bracket, &fact_slot_copies);
         return Some(GoalColumns {
             columns,
             unwritten_params: Vec::new(),
             declared,
+            fact_slots,
         });
     };
     // The goal's copy of each of the owner's parameters a column mentions.
@@ -5641,11 +5699,22 @@ pub(super) fn rule_goal_columns_at_goal(
         }
     }
     let columns = walk_goal_columns(kb, &bracket, columns);
+    let fact_slots = walk_fact_slots(kb, &bracket, &fact_slot_copies);
     Some(GoalColumns {
         columns,
         unwritten_params,
         declared,
+        fact_slots,
     })
+}
+
+/// A goal's copies of its relation's open slots ([`GoalColumns::fact_slots`]), read through what
+/// its brackets bound (`bracket`).
+fn walk_fact_slots(kb: &mut KnowledgeBase, bracket: &Substitution, copies: &[VarId]) -> Vec<Value> {
+    copies
+        .iter()
+        .map(|v| walk_type_deep_value(kb, bracket, &Value::Var(Var::Global(*v))))
+        .collect()
 }
 
 /// `columns` read through what a goal's brackets bound (`bracket`).
@@ -6103,7 +6172,11 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
         .map(|(i, a)| (SlotKey::Pos(i), *a))
         .chain(named_args.iter().map(|(k, a)| (SlotKey::Named(*k), *a)))
         .collect();
-    let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+    // The clause as written ([`body_without_goal_markers`]): the routing puts a goal in its
+    // citation marker after the clause was typed, its bracket on the marker, and a relation's
+    // columns read the same before and after. Read off the routed body, `tagInt(?x) :- tag[T =
+    // Int64](?x)` read its goal without the bracket, and its column at `Wrap[T = ?]` (077 S3.4).
+    let body: Vec<Rc<NodeOccurrence>> = body_without_goal_markers(kb, kb.rule_body_nodes(rid));
     let mut st = ClauseConstraints::new();
     walk_clause(kb, rid, head, &body, &mut st);
     // A slot that is no variable is typed as a term filling a slot of its own type.
@@ -6117,6 +6190,12 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
                 let lit = lit.clone();
                 literal_sort(kb, &lit)
             }
+            // A type written as data is a value of `Type` (proposal 055 §2), as a goal's
+            // argument reads it ([`constrain_arg`]) and a fact's key does (077 S3.4). Walked as
+            // a construction, a constructor's type face read as the constructor: `fact
+            // holds(Box[V = Int64])` over `entity Box(v: Int64)` joined its column to `Box[V =
+            // ?_]`.
+            _ if is_type_written_as_data(kb, &TermIdView(arg)) => type_type_value(kb),
             _ => {
                 let name = kb.intern("column");
                 let fresh = kb.fresh_var(name);
@@ -6217,7 +6296,7 @@ fn freshen_columns(
 }
 
 /// [`freshen_columns`], with each variable renamed and its fresh copy: `(variable, copy)`.
-fn freshen_columns_renaming(
+pub(super) fn freshen_columns_renaming(
     kb: &mut KnowledgeBase,
     columns: &[(SlotKey, ColumnType)],
 ) -> (Vec<(SlotKey, ColumnType)>, Vec<(VarId, VarId)>) {

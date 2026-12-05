@@ -30,12 +30,15 @@
 //! where it is written: no bound on the column, no such parameter, a cycle. `x` is a column: a
 //! variable of the head, or a name the head's own arguments are written under.
 //!
-//! LEFT AS THEY WERE: a head column and a declared parameter (S2's, spelled as declared); the
-//! variables of a provider requirement, its carrier and every variable of its instance, which the
-//! requirement's routing fixes; an equation's and a `===` law's head, which is no relation, and a
-//! constraint's goals clause, which nothing cites; the stand-in for an annotation already
-//! refused, reported once. S2's citation messages keep their spelling (`List[T = ?T]`): only the
-//! body's rigids carry the spelled names.
+//! LEFT AS THEY WERE: a head column and a declared parameter (S2's, spelled as declared); an
+//! equation's and a `===` law's head, which is no relation, and a constraint's goals clause, which
+//! nothing cites; the stand-in for an annotation already refused, reported once. S2's citation
+//! messages keep their spelling (`List[T = ?T]`): only the body's rigids carry the spelled names.
+//!
+//! AMENDED WITH 077 S3.4 (the user, 2026-12-05: a rule is held to what an operation is held to):
+//! the variables of a provider requirement — its carrier and every variable of its instance — are
+//! quantified too. S3.2 left them to the requirement's routing, flexible in the body; a body that
+//! fixes one is refused now, `?e` of `Tagger[C = A, Out = ?e]` spelled as written.
 //!
 //! ## Back-out
 //!
@@ -375,25 +378,44 @@ fn written_at(src: &str, rule: &str, needle: &str) -> String {
     format!("{line}:{col}")
 }
 
-/// LEFT AS THEY WERE. A provider requirement's variables are its routing's to fix: `?e`, which
-/// `Tagger[C = A, Out = ?e]` binds to `Int64`, loads beside a body that makes `?o` a list of
-/// `Int64`s, and answers. A declared parameter is S2's, spelled as declared, guard or none. An
-/// equation's and a `===` law's head is no relation: its bound is not quantified, and it projects
-/// off its left side's columns in both spellings. Nor is a constraint's goals clause quantified,
-/// which nothing cites: its variables' types are decided by its goals.
+/// A GUARD'S VARIABLES ARE QUANTIFIED, AND AN EQUATION'S; A DECLARED PARAMETER IS LEFT AS IT WAS.
+/// `?e`, which `Tagger[C = A, Out = ?e]` names, is rigid in the body as the guarded `A` is (077
+/// S3.4; kernel-language §5.3): a body that makes `?o` a list of `Int64`s is refused, "expected ?e,
+/// got Int64". S3.2 left it to the requirement's routing, and the clause loaded and answered `[5]`.
+/// A body that fixes nothing of it answers, cited at an `IT`. A declared parameter is S2's, spelled
+/// as declared, guard or none. An equation's and a `===` law's bound variables are quantified in
+/// the condition where the caller passes the value the bound types (user, 2026-12-05): `lawP` and
+/// `eqG`, whose conditions fix `?t`, are refused. Their heads project off the left side's columns
+/// in both spellings. A constraint's goals clause is not quantified, which nothing cites: its
+/// variables' types are decided by its goals.
+///
+/// FAILS with a guard's variables not quantified (measured 2026-12-05): the body that makes `?o` a
+/// list of `Int64`s loads. FAILS with an equation's bound variables flexible: `lawP` and `eqG` load.
+/// The rest passes either way.
 #[test]
-fn a_guard_a_declared_parameter_and_an_equation_are_left_as_they_were() {
+fn a_guards_and_an_equations_bound_variables_are_quantified() {
     let ns = "dapcn.s3.left";
     let tagger = "  sort Tagger\n    sort C = ?\n    sort Out = ?\n    operation tag(x: C) -> Out\n  end\n  \
                   sort IT\n    entity it(n: Int64)\n    provides Tagger[C = IT, Out = Int64]\n    \
-                  operation tag(x: IT) -> Int64 = 1\n  end\n  fact item(it(n: 1))\n";
+                  operation tag(x: IT) -> Int64 = 1\n  end\n";
+    let errs = load_errors_of(&program(
+        ns,
+        &format!("{tagger}  rule outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> [5]\n"),
+    ));
+    assert_eq!(errs.len(), 1, "a guard's `?e`: one report: {errs:#?}");
+    assert!(
+        errs[0].contains("type mismatch in outs.?e (rule-type-parameter): expected ?e, got Int64"),
+        "a guard's `?e`: {errs:#?}"
+    );
     let mut kb = load_kb_with(&program(
         ns,
-        &format!(
-            "{tagger}  rule outs[A](?x: A, ?o: List[T = ?e]) :- item(?x), Tagger[C = A, Out = ?e], ?o <=> [5]\n"
-        ),
+        &format!("{tagger}  rule outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []\n"),
     ));
-    assert_eq!(answers_at(&mut kb, &format!("{ns}.outs(?x, ?o)"), 1), ["[5]"], "a guard's `?e`");
+    assert_eq!(
+        answers_at(&mut kb, &format!("{ns}.outs({ns}.IT.it(n: 1), ?o)"), 1),
+        ["nil"],
+        "a guard's `?e`, the body fixing nothing of it",
+    );
     for (what, rule, message) in [
         (
             "a declared parameter",
@@ -402,7 +424,7 @@ fn a_guard_a_declared_parameter_and_an_equation_are_left_as_they_were() {
         ),
         (
             "a declared parameter beside a guard",
-            format!("{tagger}  rule outs[A, B](?x: A, ?o: List[T = B]) :- item(?x), Tagger[C = A], ?o <=> [5]"),
+            format!("{tagger}  rule outs[A, B](?x: A, ?o: List[T = B]) :- Tagger[C = A], ?o <=> [5]"),
             "type mismatch in outs.B (rule-type-parameter): expected B, got Int64",
         ),
     ] {
@@ -410,11 +432,16 @@ fn a_guard_a_declared_parameter_and_an_equation_are_left_as_they_were() {
         assert_eq!(errs.len(), 1, "{what}: one report: {errs:#?}");
         assert!(errs[0].contains(message), "{what}: {errs:#?}");
     }
-    load_kb_with(&program(
+    let errs = load_errors_of(&program(
         ns,
         "  rule lawP(?x: Wrap[T = ?t]) === ?x :- ?x <=> wrap(v: 5)\n  \
          rule eqG(?x: List[T = ?t]) = ?x :- ?x <=> [1]\n",
     ));
+    assert_eq!(errs.len(), 2, "a law's and an equation's `?t`: {errs:#?}");
+    for (err, owner) in errs.iter().zip(["lawP", "eqG"]) {
+        let message = format!("type mismatch in {owner}.?t (rule-type-parameter): expected ?t, got Int64");
+        assert!(err.contains(&message), "{owner}: {errs:#?}");
+    }
     // An equation's head projects as a relation's does, off its left side's columns in both
     // spellings: `x` named in the parameter form is a column there too. It was refused,
     // "unresolved type name 'x.T'", where `?x` loaded (found by review). Loading is what is

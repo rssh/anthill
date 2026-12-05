@@ -546,6 +546,7 @@ impl NodeOccurrence {
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),
                     clause_condition: Cell::new(None),
+                    fact_key: Cell::new(None),
                 inferred_type: RefCell::new(None),
                 lowered_receiver: RefCell::new(None),
                 instance_conversion: RefCell::new(None),
@@ -654,6 +655,7 @@ impl NodeOccurrence {
                     op_dicts: RefCell::new(SmallVec::new()),
                     closure_dicts: RefCell::new(SmallVec::new()),
                     clause_condition: Cell::new(None),
+                    fact_key: Cell::new(None),
                     inferred_type: RefCell::new(None),
                     lowered_receiver: RefCell::new(None),
                     instance_conversion: RefCell::new(None),
@@ -821,6 +823,7 @@ impl NodeOccurrence {
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),
                     clause_condition: Cell::new(None),
+                    fact_key: Cell::new(None),
                 inferred_type: RefCell::new(None),
                 lowered_receiver: RefCell::new(None),
                 instance_conversion: RefCell::new(None),
@@ -855,6 +858,7 @@ impl NodeOccurrence {
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),
                     clause_condition: Cell::new(None),
+                    fact_key: Cell::new(None),
                 inferred_type: RefCell::new(None),
                 lowered_receiver: RefCell::new(None),
                 instance_conversion: RefCell::new(None),
@@ -954,6 +958,7 @@ impl NodeOccurrence {
                 op_dicts: dst_op_dicts,
                 closure_dicts: dst_closure_dicts,
                 clause_condition: dst_condition,
+                fact_key: dst_fact_key,
                 inferred_type: dst_ty,
                 lowered_receiver: _,
                 instance_conversion: dst_conv,
@@ -970,6 +975,7 @@ impl NodeOccurrence {
                 op_dicts: src_op_dicts,
                 closure_dicts: src_closure_dicts,
                 clause_condition: src_condition,
+                fact_key: src_fact_key,
                 inferred_type: src_ty,
                 lowered_receiver: _,
                 instance_conversion: src_conv,
@@ -998,6 +1004,9 @@ impl NodeOccurrence {
         }
         if let Some(condition) = src_condition.get() {
             dst_condition.set(Some(condition));
+        }
+        if let Some(key) = src_fact_key.get() {
+            dst_fact_key.set(Some(key));
         }
         if let Some(conv) = src_conv.borrow().as_ref() {
             *dst_conv.borrow_mut() = Some(conv.clone());
@@ -1076,6 +1085,7 @@ impl NodeOccurrence {
                 op_dicts: RefCell::new(SmallVec::new()),
                 closure_dicts: RefCell::new(SmallVec::new()),
                     clause_condition: Cell::new(None),
+                    fact_key: Cell::new(None),
                 inferred_type: RefCell::new(None),
                 lowered_receiver: RefCell::new(None),
                 instance_conversion: RefCell::new(None),
@@ -1594,6 +1604,23 @@ impl NodeOccurrence {
         }
     }
 
+    /// Proposal 077 S3.4 — record the type this rule-body goal over a relation of facts is at,
+    /// in its clause's terms (`__fact_type(…)`), or clear it. One writer
+    /// ([`super::typing::stamp_fact_goal_keys`]). No-op on non-Expr kinds.
+    pub fn set_fact_key(&self, key: Option<TermId>) {
+        if let NodeKind::Expr { fact_key, .. } = &self.kind {
+            fact_key.set(key);
+        }
+    }
+
+    /// The key [`Self::set_fact_key`] recorded, or `None`.
+    pub fn fact_key(&self) -> Option<TermId> {
+        match &self.kind {
+            NodeKind::Expr { fact_key, .. } => fact_key.get(),
+            _ => None,
+        }
+    }
+
     /// Record the typer's inferred type for this occurrence (WI-284).
     /// Only `Expr`-kind occurrences carry typer metadata; rule heads
     /// ignore the call. Idempotent under re-typing — the last (most
@@ -1730,6 +1757,14 @@ pub enum NodeKind {
         /// `CallClass` rather than in it: a call whose chain the clause supplies keeps its
         /// `ConcreteApplyWithin`, which eval reads.
         clause_condition: Cell<Option<super::typing::ClauseCondition>>,
+        /// Proposal 077 S3.4 (060.1 §9 item 4, §8.13) — on a rule body's goal over a relation of
+        /// FACTS whose type leaves a slot open, the type the goal is at, in the clause's own
+        /// terms: `__fact_type(s₁, …, sₖ)`, a slot each a type, a clause type parameter by its
+        /// De Bruijn index, or `__any_type` where the goal is at every instance. Written by the
+        /// rule typing pass ([`super::typing::stamp_fact_goal_keys`]) once the clause is typed;
+        /// read by the routing pass, which puts it in the goal's citation marker with each
+        /// parameter's `SortDomain` dictionary in its place. `None` on every other node.
+        fact_key: Cell<Option<TermId>>,
         /// Typer-attached inferred type for this occurrence (WI-284):
         /// the `TypeResult.ty` the typer computes but historically
         /// discarded. Kept here — a third per-node annotation alongside

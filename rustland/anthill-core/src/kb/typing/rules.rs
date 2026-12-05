@@ -369,6 +369,7 @@ pub(super) fn type_rule_bodies(
 ) {
     // Read once: typing rewrites bodies and asserts no equation.
     let simp = simp_gate(kb);
+    let carrier_reads = kb.register_pass(CARRIER_PROVIDER_DICTIONARY_PASS);
     // WI-20261010-9BKZ4 — a sealed load's rule bodies were typed by that load.
     for rid in which.rules(kb) {
         // A clause's refusals — a contradiction, a position that does not fit — at every
@@ -402,9 +403,11 @@ pub(super) fn type_rule_bodies(
         // persist on the shared occurrences.
         // The same for a goal riding in its citation marker (WI-20261102-ATVC1), and for a
         // value paired with its dictionary (proposal 073 §2), put there after this pass too.
-        if body_nodes.iter().any(|n| {
-            occ_holds_woven_call(n) || occ_holds_goal_marker(kb, n) || occ_holds_instance_pair(kb, n)
-        }) {
+        if body_was_woven(kb, rid, &body_nodes, carrier_reads)
+            || body_nodes
+                .iter()
+                .any(|n| occ_holds_goal_marker(kb, n) || occ_holds_instance_pair(kb, n))
+        {
             continue;
         }
         // WI-1058 — the rule whose TEXT a checked-not-typed refusal points at.
@@ -421,6 +424,9 @@ pub(super) fn type_rule_bodies(
             continue;
         };
         let typing = collect_rule_var_types(kb, rid, head, &body_nodes);
+        // 077 S3.4 — each goal over a parametrized relation of facts at the type the clause
+        // fixes, written on the goal for the routing pass to carry into its marker.
+        stamp_fact_goal_keys(&body_nodes, &typing.fact_keys);
         let (var_types, contradiction) = (typing.var_types, typing.contradiction);
         if contradiction {
             // On a contradiction the receiver sorts are unreliable — skip dispatch
@@ -1725,9 +1731,33 @@ fn type_term_head_sym(kb: &KnowledgeBase, t: TermId) -> Option<Symbol> {
     }
 }
 
+/// Whether a requirement weave ran on clause `rid`'s `body` — and so a run of the typer typed it,
+/// the weave running after the typing. A call through a named requirement, `d.tag(?r)` under
+/// `require d: Desc[T = A]` (060.1 §8.6), is an `apply_within` the LOADER builds, before any
+/// typing ([`crate::kb::load`]'s `named_requirement_call`): read as woven, such a clause was never
+/// typed, and its body fixed its guarded parameter unrefused (077 S3.4, MEASURED: `rule n1[A](?x: A,
+/// ?r) :- require d: Desc[T = A], seed(?x), d.tag(?r)` over `fact seed(leaf())` loaded, where the
+/// same rule with `require Desc[T = A]` and `Desc.tag(?r)` is refused). Only a clause with a written
+/// requirement has such a call, and the weave of its requirements prepends a read to every clause
+/// that has one ([`install_rule_provider_dictionaries`]), so that read says the clause was woven. A
+/// clause with none holds an `apply_within` only where a weave put it ([`occ_holds_woven_call`]).
+pub(super) fn body_was_woven(
+    kb: &KnowledgeBase,
+    rid: RuleId,
+    body: &[Rc<NodeOccurrence>],
+    carrier_reads: crate::kb::occurrence::PassId,
+) -> bool {
+    if kb.rule_provider_requirements(rid).is_empty() {
+        body.iter().any(occ_holds_woven_call)
+    } else {
+        body.iter().any(|n| n.synthesized_by() == Some(carrier_reads))
+    }
+}
+
 /// Does this rule-body occurrence hold a WOVEN call — an `apply_within` a requirement weave
-/// put there (`rule_requirements::weave_calls`, WI-1040 and WI-20260925-P7VP4)? Iterative, like the
-/// other rule-body walks.
+/// put there (`rule_requirements::weave_calls`, WI-1040 and WI-20260925-P7VP4), or the loader
+/// built for a call through a named requirement ([`body_was_woven`] tells the two apart)?
+/// Iterative, like the other rule-body walks.
 pub(crate) fn occ_holds_woven_call(occ: &Rc<NodeOccurrence>) -> bool {
     let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(occ)];
     while let Some(o) = stack.pop() {
@@ -1739,4 +1769,3 @@ pub(crate) fn occ_holds_woven_call(occ: &Rc<NodeOccurrence>) -> bool {
     }
     false
 }
-

@@ -182,7 +182,9 @@ end
 }
 
 /// 073 §6.2's second program: `ListShow` provides `Show` at a list under `Show` at its
-/// element, `Int64` provides it at 1.
+/// element, `Int64` provides it at 1. `keep` reads the value it is cited with: it found it,
+/// `src(?x)` over `fact src([1, 2])` and `fact src([])`, whose column types `?x` a list, and the
+/// guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3).
 fn list_show(tail: &str) -> String {
     format!(
         r#"namespace c
@@ -198,9 +200,7 @@ fn list_show(tail: &str) -> String {
     provides Show[T = List[T = E]]
     operation show(x: List[T = E]) -> Int64 = match x case nil -> 100 case cons(h, t) -> Show.show(h) + 10
   end
-  fact src([1, 2])
-  fact src([])
-  rule keep[A](?x: A, ?t) :- src(?x), Show[A], Show.show(?x, ?t)
+  rule keep[A](?x: A, ?t) :- Show[A], Show.show(?x, ?t)
 {tail}end
 namespace anthill.prelude.Int64
   import c.Show
@@ -326,18 +326,17 @@ fn a_concrete_goal_in_a_rule_body_passes_its_dictionary() {
 
 /// A conditional provision is composed at load (060.1 §1): `keep([1, 2], ?t)` passes `ListShow`'s
 /// dictionary over `Int64`'s and answers `11`. `keep([], ?t)` leaves the element open and is
-/// refused; written with the dictionary the citation passes, `keep[A = List[T = Int64]](?x,
-/// ?t)`, the `[]` row answers `100`. `answer(?t) :- keep(?x, ?t)` is refused at load, `?x`'s
-/// type `List[T = ?]` open where it is written; it answered `11` and failed the `[]` row in
-/// silence.
+/// refused; written with the dictionary the citation passes, `keep[A = List[T = Int64]]([],
+/// ?t)`, it answers `100`. `answer(?t) :- keep(?x, ?t)` is refused at load, `?x`'s type open
+/// where it is written; it answered `11` and failed the `[]` row in silence.
 #[test]
 fn a_composed_dictionary_answers_a_list_and_refuses_an_open_element() {
     let mut kb = crate::common::load_kb_with(&list_show(""));
     assert_eq!(ints(&mut kb, "c.keep([1, 2], ?t)"), [11]);
     refused(&mut kb, "c.keep([], ?t)", &["`Show` at `keep`'s `A`"]);
     assert_eq!(
-        ints(&mut kb, "c.keep[A = anthill.prelude.List[T = anthill.prelude.Int64]](?x, ?t)"),
-        [11, 100]
+        ints(&mut kb, "c.keep[A = anthill.prelude.List[T = anthill.prelude.Int64]]([], ?t)"),
+        [100]
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&list_show("  rule answer(?t) :- keep(?x, ?t)\n")),

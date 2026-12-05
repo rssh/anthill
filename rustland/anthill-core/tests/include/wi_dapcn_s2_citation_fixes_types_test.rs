@@ -129,11 +129,12 @@
 //! | r — the parameter an unknown fills named (the same) | [`an_unknown_at_a_parameter_names_its_bracket`] |
 //! | s — a rule's type parameter named in a misfit (`rule_parameters_named`) | [`a_rules_type_parameter_is_named_in_a_misfit`], [`a_goals_bracket_reads_the_clauses_own_parameter`] |
 //!
-//! PASS EITHER WAY, BY DESIGN: [`a_goal_over_a_relation_of_facts_is_left_to_s3`] (its relation is
-//! one of facts, under L too: no clause of its own leaves it open), and
-//! [`a_drained_citation_is_not_refused_again`] under K — its goal rides the citation's marker,
-//! which carries the dictionary its load built and which no query typing reads; the drain K
-//! refuses is a goal riding none, the 0RRQP row's at a caller's own parameter.
+//! PASSES EITHER WAY, BY DESIGN: [`a_drained_citation_is_not_refused_again`] under K — its goal
+//! rides the citation's marker, which carries the dictionary its load built and which no query
+//! typing reads; the drain K refuses is a goal riding none, the 0RRQP row's at a caller's own
+//! parameter. (S2 left a goal over a relation of facts to S3 (§8.22), and its row here, `anyH`,
+//! passed either way. S3.4 decides it: `anyH` is refused, naming the receiver bracket —
+//! `wi_dapcn_s34_facts_by_type_test`.)
 //!
 //! NOT BACKED OUT, measured on the first cut instead (the CLI over the review's probes): the
 //! columns opened before a bracket binds them (`rule_goal_columns_at_goal`), whose absence
@@ -435,17 +436,6 @@ fn a_receiver_bracket_fixes_the_slot() {
     assert_eq!(ints(&src, &format!("{ns}.viaBracket")), [1]);
 }
 
-/// PASSES EITHER WAY, BY DESIGN: A GOAL OVER A RELATION OF FACTS IS LEFT TO S3 (060.1 §8.22): a
-/// relation of facts has its type parameter only from S3, which selects its facts by type and
-/// decides §8.13 there. `holder(h: ?x)` with `?x` the clause's own loads, and reads both facts.
-#[test]
-fn a_goal_over_a_relation_of_facts_is_left_to_s3() {
-    let ns = "dapcn.s2.facts";
-    let mut kb = load_kb_with(&program(ns, "  rule anyH(?v) :- holder(h: ?x), ?x <=> wrap(v: ?v)\n"));
-    let rows = query_unary(&mut kb, &format!("{ns}.anyH"));
-    assert_eq!(rows.len(), 2, "both facts, at either instance: {rows:?}");
-}
-
 /// A RELATION AN OPERATION BODY CITES IS DRAINED AT RUN TIME, its goals lowered from values:
 /// `tag3(e)` arrives as `tag3([], ?x)`, which leaves `?t` open as written, but the citation was
 /// held to §9 at load, where `e`'s type fixed it (`QueryReading::Drained`). PASSES EITHER WAY, BY
@@ -653,7 +643,7 @@ fn a_citation_is_refused_for_what_is_wrong_once() {
     let ns = "dapcn.s2.once";
     let errs = load_errors_of(&program(
         ns,
-        "  rule tagP(?x, ?n: Int64) :- holder(h: ?x), ?n <=> 1\n  \
+        "  rule tagP(?x: Wrap[T = ?t], ?n: Int64) :- holder(h: ?x), ?n <=> 1\n  \
          operation r() -> Relation[T = (x: Wrap[T = Colour], n: String), E = {Error}] = tagP\n",
     ));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
@@ -1076,28 +1066,30 @@ const CONV: &str = "  sort Conv\n    sort A = ?\n    sort B = ?\n    operation c
                     sort Meters\n    entity m(v: Int64)\n    provides Conv[A = Meters, B = String]\n    \
                     operation conv(a: Meters, b: String) -> Int64 = 7\n  end\n  import NS.Meters.{m}\n";
 
-/// A PARAMETER A GUARD NAMES AT AN ELEMENT IS THE GUARD'S (060.1 §8.7): `U` of `:- Conv[A = X, B =
-/// U]` is the requirement's routing's, not held rigid in the body, so `toS`, whose body makes `?u`
-/// a `String`, answers 7; a citation that fixes no `U` is refused once, by the routing. Before, `U`
-/// was read as a parameter no guard bounds: `toS` was refused, and the open citation twice.
+/// A PARAMETER A GUARD NAMES AT AN ELEMENT IS THE GUARD'S (060.1 §8.7), and rigid in the body as
+/// every guarded parameter is since 077 S3.4 (kernel-language §5.3): `toS`, whose body makes `?u` a
+/// `String`, is refused, "expected U, got String" — under S2 `U` was left to the requirement's
+/// routing and `toS` answered 7. `toN`, which reads `?u` at `U`, answers 7 cited at `"km"`, and a
+/// citation that fixes no `U` is refused once, by the routing. Before S2, `U` was read as a
+/// parameter no guard bounds: `toS` was refused, and the open citation twice. FAILS with the guarded
+/// parameter flexible in the body (measured 2026-12-05): `toS` loads.
 #[test]
 fn a_guards_element_parameter_is_its_requirements() {
     let ns = "dapcn.s2.element";
-    let src = program(
-        ns,
-        &format!(
-            "{CONV}  rule toS[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], ?u <=> \"km\", Conv.conv(?x, ?u, ?r)\n  \
-             rule go(?r) :- toS(m(v: 3), \"km\", ?r)\n"
-        ),
+    assert_refused_naming(
+        &load_errors_of(&program(
+            ns,
+            &format!(
+                "{CONV}  rule toS[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], ?u <=> \"km\", Conv.conv(?x, ?u, ?r)\n"
+            ),
+        )),
+        &["type mismatch in toS.U (rule-type-parameter): expected U, got String"],
+        "a body that fixes the element's parameter",
     );
+    let to_n = "  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n";
+    let src = program(ns, &format!("{CONV}{to_n}  rule go(?r) :- toN(m(v: 3), \"km\", ?r)\n"));
     assert_eq!(ints(&src, &format!("{ns}.go")), [7]);
-    let errs = load_errors_of(&program(
-        ns,
-        &format!(
-            "{CONV}  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n  \
-             rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n"
-        ),
-    ));
+    let errs = load_errors_of(&program(ns, &format!("{CONV}{to_n}  rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n")));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     assert_refused_naming(&errs, &["fix no type at the guard's elements"], "the routing's");
 }
@@ -1105,14 +1097,17 @@ fn a_guards_element_parameter_is_its_requirements() {
 /// WHETHER A GUARD BOUNDS A PARAMETER IS READ OFF EVERY CLAUSE THAT DECLARES IT (§8.4): `p[E]`, one
 /// clause guarding `E` and one not, is the routing's in either order — the query `p[E = Int64](?x)`
 /// answers the `Int64` wrap, and `p(?x)` is refused once. Before, the first declaring clause decided,
-/// and the two orders gave a refusal and an answer, one refusal and two.
+/// and the two orders gave a refusal and an answer, one refusal and two. The guarded clause writes
+/// `SortDomain[T = E]` beside its `PartialEq`: its goal over `holder`'s facts selects them at `E`,
+/// and a column under another guard reads no `SortDomain` of its own there (077 S3.3), so without
+/// it the goal is refused (S3.4, 060.1 §9 item 6).
 #[test]
 fn guardedness_is_read_off_every_clause() {
     let ns = "dapcn.s2.order";
     let open = "  rule p[E](?x: Wrap[T = E]) :- holder(h: ?x)\n";
-    let guarded = "  rule p[E](?x: Wrap[T = E]) :- PartialEq[T = E], holder(h: ?x)\n";
+    let guarded = "  rule p[E](?x: Wrap[T = E]) :- PartialEq[T = E], SortDomain[T = E], holder(h: ?x)\n";
     for (first, second) in [(open, guarded), (guarded, open)] {
-        let clauses = format!("  import anthill.prelude.{{PartialEq}}\n{first}{second}");
+        let clauses = format!("  import anthill.prelude.{{PartialEq}}\n  import anthill.reflect.SortDomain\n{first}{second}");
         let mut kb = load_kb_with(&program(ns, &clauses));
         let goal = format!("{ns}.p[E = anthill.prelude.Int64](?x)");
         assert_eq!(pattern_answer_counts(&mut kb, &goal), (1, 1), "{goal}, {first}");

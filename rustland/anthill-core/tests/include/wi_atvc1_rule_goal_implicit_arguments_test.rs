@@ -139,7 +139,9 @@ fn every_kind_of_read_is_handed_on() {
 /// FAILS under [P] and [D]: `ord` `(-1, -1)`, `notGreater` `(1, 1)`.
 ///
 /// AND UNCITED, a negand whose clause's caller passed nothing is decided, alone or in a
-/// connective: the clause's guard derives `Int64`'s own, and the negand is handed it.
+/// connective: the clause's guard derives `Int64`'s own, and the negand is handed it. The
+/// connective's other goal is a comparison at `A`: it was `Int64.lt(?a, ?b)`, which fixed `A` at
+/// `Int64`, and the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3).
 #[test]
 fn a_goal_in_a_connective_is_handed_on() {
     let ns = "atvc1.conn";
@@ -147,7 +149,7 @@ fn a_goal_in_a_connective_is_handed_on() {
         "  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule ord[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c) | cmp(?b, ?a, ?c)\n  \
          rule notGreater[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4))\n  \
-         rule notBoth[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4) & Int64.lt(?a, ?b))\n  \
+         rule notBoth[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4) & cmp(?b, ?a, -4))\n  \
          rule uncited(1) :- notGreater(1, 5), notBoth(1, 5)\n{}  \
          operation viaNot[A](x: A, y: A) -> Int64 effects {{Error}}\n    \
          requires WeakOrd[T = A] = notGreater(x, y).takeN(5).length()\n  \

@@ -432,16 +432,17 @@ fn a_head_carrying_a_type_var_introducer_is_reclassified_like_any_other() {
     // LOADED CLEAN answering 0 where `?a: A` answered 1.
     //
     // WHAT THIS ROW IS §2.1's OWN QUESTION ABOUT: that the reclassifier RUNS on such a
-    // head — `a` becomes a clause variable the body reads, which is what the answer
-    // below measures and what the decline denied.
+    // head — `a` becomes a clause variable the body reads, which is what the answers
+    // below measure and what the decline denied. The body reads it as its length: it read
+    // it as `src(@a, @b)` over `fact src([1, 2], 7)`, which fixed `A` at `Int64`, and the
+    // guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3).
     const PROG: &str = r#"
 namespace test.wi742.introducer
   import anthill.prelude.{Int64, List}
   sort Summable
     sort T = ?
   end
-  fact src([1, 2], 7)
-  rule g[A](@a: List[T = A], @b: Int64) :- src(@a, @b), Summable[A]
+  rule g[A](@a: List[T = A], @b: Int64) :- Summable[A], @b <=> @a.length()
 end
 
 namespace anthill.prelude.Int64
@@ -452,11 +453,13 @@ end
     // Asked at the row's value, a query being typed where it is read (proposal 073 §6.2).
     let mut kb = crate::common::load_kb_with(&PROG.replace('@', ""));
     assert_eq!(answers(&mut kb, "test.wi742.introducer.g([1, 2], ?b)"), 1);
+    assert_eq!(answers(&mut kb, "test.wi742.introducer.g([1, 2], 3)"), 0, "the body reads `a`");
     // THE CONTROL, and it is what makes the row above an agreement rather than a
     // coincidence: the SIGIL spelling of the identical program answers the same way, and
     // it does so with this filter backed out.
     let mut kb = crate::common::load_kb_with(&PROG.replace('@', "?"));
     assert_eq!(answers(&mut kb, "test.wi742.introducer.g([1, 2], ?b)"), 1);
+    assert_eq!(answers(&mut kb, "test.wi742.introducer.g([1, 2], 3)"), 0, "the body reads `?a`");
 }
 
 #[test]

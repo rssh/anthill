@@ -267,6 +267,16 @@ pub(super) fn type_check_sorts_collect(
         }
     }
 
+    // Proposal 077 S3.4 — each fact of a parametrized relation the load wrote a clause of, filed
+    // under its type, before anything this run resolves selects facts by a goal's type. An
+    // earlier load's goal on a relation whose facts were filed again is typed again by the sweep,
+    // and the load is refused where such a goal is in a body the sweep does not type again —
+    // and so is every load after it.
+    let refiled = file_fact_type_keys(kb, &loaded);
+    retype_readers_of_refiled_relations(kb, &refiled, &loaded);
+    sources.resize(errors.len(), None);
+    report_stale_fact_selections(kb, &mut errors, &mut sources);
+
     // The operations this run types: each sort's, and — WI-289 (ON, see
     // [`TYPECHECK_FREE_OPS`]) — every operation body no sort of this load owns, typed and
     // simp-rewritten the same way. A symbol list, read before any body is typed (typing

@@ -1,0 +1,40 @@
+## Attributes
+
+- id: WI-20261205-ZJNDG-two-test-controls-fail-on-main
+- created: 2026-12-05T11:13:24Z
+
+- status: Open
+- status_agent: user
+- status_at: 2026-12-05T11:13:24Z
+
+- acceptance: cargo-test
+
+- tags: test-infra
+
+## Description
+
+TWO TEST CONTROLS FAIL ON MAIN, AND HAVE SINCE NOVEMBER, UNTICKETED: `ANTHILL_TYPER_ORACLE=1` panics at nearly every load of anthill-core (three sealed stdlib bodies are rewritten when typed again), and `ANTHILL_TEST_FRESH_LOAD=1` fails six rows. While they fail, neither can judge a change. The oracle is "the control that nothing was skipped that should have been typed" (rustland/CLAUDE.md). The three load recipes "must give every test the same verdict". Filed with the user 2026-12-05.
+
+RECORDED, NOT TICKETED. The oracle failed on main on 2026-11-17. WI-20261117-22S8N's delivery names the three rewritten bodies, the `anthill.cli.parse` classifications and `Additive.neg` in a proposal-074 fixture, "so it measures nothing here". WI-20261117-8J8NG: "it cannot control this change until that is fixed". The six fresh rows were recorded on 2026-11-26 (WI-20261102-YX17K: "Pre-existing under ANTHILL_TEST_FRESH_LOAD=1, same on HEAD, not ticketed: 6"), and at each stage of WI-20261127-V69PS since.
+
+MEASURED 2026-12-05. The same rows fail with the same messages (symbol ids masked) on de776da66 (2026-12-01, before WI-20261127-DAPCN's S2 and V69PS's code), on eee2ed315, and on V69PS's uncommitted S3.4 tree.
+
+(1) THE ORACLE. Over anthill-core at opt-level 2, on the S3.4 tree: 1 508 passed, 10 733 failed. A load reports that the bodies of `anthill.prelude.Delay.delayForce`, `List.foldLeft` and `List.foldRight` were REWRITTEN: typing the sealed body again stores a new tree (`oracle_compare`, kb/typing/sealed.rs, compares the stored `Rc`). Each of the three applies a function value. Ten rows were read for the rest:
+  - wi_5cz9f_named_provider_test (seven rows) and wi_2ksaa's `a_sort_nothing_provides_is_its_own_provider`: typing a sealed body again reports "type mismatch in anthill.prelude.Additive.neg.dispatch … no provider is chosen here: `….ProjAdditive` provides it but leaves `X` open".
+  - wi_je2mt's `a_provision_that_leaves_its_type_var_out_is_refused_once`: twice "type mismatch in anthill.prelude.Hash.hash.dispatch … unresolved: anthill.prelude.Eq[T = (_1: String, _2: String)]"; a call classified differently in `PartialEq.neq` (was `DeferToDictionary`), `realization.platform.ExecutionPlatform.eq` and `Tool.eq`; a goal of a sealed rule of `PartialEq.eq` classified differently.
+  - wi_4zrtg's `a_sealed_librarys_own_files_presented_again_are_refused`: a call classified differently in five `anthill.cli.parse` operations (`check_required`, `find_dashed_param`, `find_spec`, `has_binding`, `next_positional`), now `ConcreteApplyWithin`. This row reports no rewritten body.
+
+(2) THE FRESH RECIPE. Six rows of anthill-core fail:
+  - wi_2ksaa's `a_sort_nothing_provides_is_its_own_provider` and wi_5cz9f's `a_named_providers_parameters_by_every_spelling`, `t11_a_named_provider_fixes_its_parameters` and `two_sites_at_two_x_answer_through_their_own`: the load is refused, "139:35: type mismatch in anthill.prelude.Additive.neg.dispatch … no provider is chosen here: `….ProjAdditive` provides it but leaves `X` open".
+  - wi_5cz9f's `a_goal_nothing_answers_is_refused_about_its_type_not_as_a_cycle`: the same refusal beside the one the row asserts (31:28, `Additive.add.dispatch` at `Bool`).
+  - wi_64272's `a_later_load_may_not_make_a_sealed_specs_member_a_row`: two `Monad` refusals where one is asserted, `provides Monad[M = Option]` (33:3) and `Result`'s.
+One load over the stdlib and a program types the stdlib's `Additive.neg` with the program's `ProjAdditive` present: an ORDER difference (rustland/CLAUDE.md). 64272's subject is a later load.
+
+WHERE: not located, and not bisected before 2026-11-17. `Additive.neg` under a proposal-074 fixture's `ProjAdditive` is in both lists, so one cause may be behind part of both.
+
+ACCEPTANCE (cargo-test via rustland/scripts/test.sh).
+  (1) `ANTHILL_TYPER_ORACLE=1 ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` passes. A sealed body typed again comes back unchanged. Where the oracle compares something that does not change a meaning, the oracle is corrected, with the measurement at its site. A later load that changes how a sealed body reads is refused for it (`LoadError::ChangesSealedCode`), not excused.
+  (2) `ANTHILL_TEST_FRESH_LOAD=1 ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` passes. Each of the six rows gives the shared base's verdict, or is pinned by name to the recipe it needs, with its reason at its site (wi_rah0z's PINNED list).
+
+CONTROLS. Each fix backed out brings its finding back: record that at the fix's site. The shared base, `ANTHILL_TEST_TWO_STEP_LOAD=1` and scripts/families.sh stay green.
+

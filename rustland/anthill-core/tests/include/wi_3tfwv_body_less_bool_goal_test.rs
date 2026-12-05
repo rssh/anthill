@@ -130,20 +130,29 @@ fn a_cited_guarded_goal_answers_the_passed_dictionary() {
 /// is read, and a rule-body goal at a variable no head column reaches (`not(chkG(?z))`) at load
 /// — no caller passes the requirement, and none is read from the value when the goal runs
 /// (proposal 073 §6.2). It waited while the guard read the value: one conditional answer, and
-/// its `not` undecided. Asked at a value, or at a variable a column of its own clause or a fact
-/// types, it answers.
+/// its `not` undecided. Asked at a value, or at a variable a fact types in the caller's clause,
+/// it answers.
+///
+/// A goal of the clause's OWN body types nothing for its caller any more: `lateG[A](?x: A) :-
+/// Pred[T = A], Pred.ok(?x), src(?x)` answered the query `lateG(?y)` at the `Leaf` its `src(?x)`
+/// fixed, and the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3), so
+/// that clause is refused, "expected A, got Leaf". FAILS with the guarded parameter flexible in the
+/// body (measured 2026-12-05): `lateG` loads.
 #[test]
 fn a_guarded_goal_with_an_unbound_argument_is_refused() {
     let extra = r#"
   rule chkG[A](?x: A) :- Pred[T = A], Pred.ok(?x)
-  rule lateG[A](?x: A) :- Pred[T = A], Pred.ok(?x), src(?x)
-  rule lateF[A](?x: A) :- Pred[T = A], Pred.ok(?x), src1(?x)
-  rule notLateF(?y) :- src1(?y), not(lateF(?y))
+  rule notChk1(?y) :- src1(?y), not(chkG(?y))
 "#;
     crate::common::assert_refused_naming(
         &load_errors_of(&program(&format!("{extra}  rule nope() :- not(chkG(?z))\n"))),
         &["nope.body", "`Pred` at `chkG`'s `A`"],
         "a goal under `not` at a variable no head column reaches",
+    );
+    crate::common::assert_refused_naming(
+        &load_errors_of(&program("  rule lateG[A](?x: A) :- Pred[T = A], Pred.ok(?x), src(?x)\n")),
+        &["type mismatch in lateG.A (rule-type-parameter): expected A, got Leaf"],
+        "a body that finds the guarded value",
     );
     let mut interp = interp_for(&program(extra));
     let kb = interp.kb_mut();
@@ -152,13 +161,9 @@ fn a_guarded_goal_with_an_unbound_argument_is_refused() {
         &["`Pred` at `chkG`'s `A`"],
         "a query whose column nothing types",
     );
-    assert_eq!(count(kb, "lateG(leaf(v: 3))"), (1, 1), "at a value, the goal answers true");
-    assert_eq!(count(kb, "lateF(leaf(v: 1))"), (0, 0), "at `leaf(v: 1)` it is false");
-    // A column its own clause types — `src(?x)` holds `Leaf`s — types the query's variable, as
-    // a rule body's goal `lateG(?y)` is typed by it.
-    assert_eq!(count(kb, "lateG(?y)"), (1, 1), "typed at `Leaf` by its column");
-    assert_eq!(count(kb, "lateF(?y)"), (0, 0), "typed at `Leaf`, and false");
-    assert_eq!(count(kb, "notLateF(?y)"), (1, 1), "…and its `not` holds, `?y` typed by `src1`");
+    assert_eq!(count(kb, "chkG(leaf(v: 3))"), (1, 1), "at a value, the goal answers true");
+    assert_eq!(count(kb, "chkG(leaf(v: 1))"), (0, 0), "at `leaf(v: 1)` it is false");
+    assert_eq!(count(kb, "notChk1(?y)"), (1, 1), "…and its `not` holds, `?y` typed by `src1`");
 }
 
 /// At an open type the goal is refused as its result-column twin is, with the same refusal and

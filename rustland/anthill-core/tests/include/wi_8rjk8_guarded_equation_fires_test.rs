@@ -7,7 +7,7 @@
 //! firing, evaluated POST-MATCH, after the discrimination tree has narrowed on the LHS
 //! and the type-side guards have had their say.
 //!
-//! THREE DECISIONS ARE PINNED HERE, each with the row that measures it.
+//! FIVE DECISIONS ARE PINNED HERE, each with the row that measures it.
 //!
 //! 1. `@[simp]` IS STILL THE ENABLEMENT (WI-881/884/888). A guard does not enable a
 //!    rewrite; the tag does. `guard_decides_a_tagged_equation` runs the full
@@ -34,11 +34,19 @@
 //!    And it must be the ONLY answer: two witnesses, or one from a search that may have
 //!    missed a second, leave the redex standing
 //!    (`a_binding_guard_that_may_have_missed_a_witness_does_not_fire`).
+//! 5. A BOUND ON A VARIABLE THE GUARD BINDS WAITS FOR THE GUARD (user, 2026-12-05). The
+//!    match leaves the variable unfilled, so the resolver reads its bound on the guard's
+//!    witness; the typer at load does not decide it, and does not apply the equation
+//!    (`a_bound_the_guard_fills_waits_for_the_guard` on a term,
+//!    `the_bound_that_waited_rewrites_an_occurrence_goal` on an occurrence). The right side's
+//!    `?p: Int64` is `?p` in the rewrite, as it is in the head term
+//!    (`a_typed_variable_on_both_sides_is_its_variable_in_the_rewrite`).
 //!
 //! WHAT FAILS WHEN EACH PIECE IS BACKED OUT — RUN, not predicted. Each row below is the
 //! measured result of mutating that one site and re-running this file, over as many tests
 //! as it had when that row was taken: the file grew from 9 to 11 rows across the tickets
-//! that added rows, WI-906 deleted one, and WI-20261202-KDHQQ added one (11 now). Only the
+//! that added rows, WI-906 deleted one, WI-20261202-KDHQQ added one and WI-20261127-V69PS three
+//! (14 now). Only the
 //! first row was re-run since, and it says so; the others' green counts are those of their
 //! own run.
 //!
@@ -51,6 +59,10 @@
 //! | `guard_verdict`'s `HoldsWith` arm (drop the witness) | 1: `a_variable_the_guard_binds_reaches_the_right_hand_side` | the other 10 |
 //! | `guard_verdict`'s open-world test | 1: `a_guard_over_symbolic_parameters_declines_at_the_typer` | the other 10 |
 //! | `guard_verdict`'s decline of a binding guard over an incomplete search (WI-20261202-KDHQQ, 11 tests) | 1: `a_binding_guard_that_may_have_missed_a_witness_does_not_fire` | the other 10 |
+//! | `fire_simp_equation`'s first read of the bounds under `UnfilledBound::Decline` (WI-20261127-V69PS, all of `wi_tests`) | 2 here, `a_bound_the_guard_fills_waits_for_the_guard` and `the_bound_that_waited_rewrites_an_occurrence_goal`, and 8j8ng's right-side row | the other 12 |
+//! | its second read, on the guard's witness, left out (the same run) | 2: `a_bound_the_guard_fills_…` and `the_bound_that_waited_…` (`pick(2)` fires to `wrap("a")`) | the other 12 |
+//! | the typer's read under `UnfilledBound::Delay` (the same run) | 2: `a_bound_the_guard_fills_…` (the load applies the equation) and `the_bound_that_waited_…` (the load rewrites `pick(2)` to `wrap("a")`) | the other 12 |
+//! | the right side's `?x: T` kept as its mark in the written occurrence (`build_body_atom_occurrence_inner`; the same run) | 2: `the_bound_that_waited_…` (`wrap(v: typed_var(42))`) and `a_typed_variable_on_both_sides_…` (its load refused) | the other 12 |
 //!
 //! ONE PREDICATE SINCE WI-906. When this ticket landed, `is_directional_equation` (the
 //! resolver's) and `simp_rewrite::is_simp_equation` (the typer's) were separate
@@ -776,6 +788,228 @@ end
         head_name(&kb, out),
         "test.wi8rjk8refuted.Boxed.wrap",
         "a second clause the search REFUTES drops nothing, so the one witness determines it",
+    );
+}
+
+/// A BOUND ON A VARIABLE THE GUARD BINDS WAITS FOR THE GUARD (user, 2026-12-05: "Y is unfilled -
+/// delay"). `?p` is only on the right side, so the match leaves it unfilled and its bound `Int64`
+/// cannot be read there. It is read on the guard's witness: `pick(1)` fires to `wrap(42)`, and
+/// `pick(2)`, whose witness `"a"` is no `Int64`, stands. `src` has a rule among its clauses, so a
+/// goal on it is matched against every head (S3.4) and the witness reaches the bound: two facts
+/// would select `src(2, "a")` out by type before the guard answered. At load the bound is not
+/// decided, so the typer does not apply the equation, and an operation body's `pick(1)` is refused:
+/// `pick` has no body (user, 2026-12-05: "refuse"). `pick` is no sort's operation: a sort with
+/// operations is a spec, and a call of its operation in its own body reaches its provider.
+///
+/// BACK OUT the delay (`fire_simp_equation`'s first read under `UnfilledBound::Decline`) and
+/// `pick(1)` stands. Back out the second read (the bounds that waited not decided on the witness)
+/// and `pick(2)` fires to `wrap("a")`. Read the typer's bounds under `UnfilledBound::Delay` and
+/// the load applies the equation to `drive`'s call, so nothing is refused. Each MEASURED
+/// 2026-12-05 over all of `wi_tests`. Each fails `the_bound_that_waited_rewrites_an_occurrence_goal`
+/// too, and the first 8j8ng's `a_variable_only_on_a_laws_right_side_is_its_conditions`.
+#[test]
+fn a_bound_the_guard_fills_waits_for_the_guard() {
+    const SRC: &str = r#"
+namespace test.wi8rjk8wait
+  import anthill.prelude.{Int64, String}
+
+  sort Boxed
+    entity wrap(v: Int64)
+  end
+
+  fact src(1, 42)
+  rule src(2, ?v) :- ?v <=> "a"
+
+  operation pick(x: Int64) -> Boxed
+  rule h: pick(?a) <=> wrap(?p: Int64) :- src(?a, ?p) @[simp]
+end
+"#;
+    let mut kb = crate::common::load_kb_with(SRC);
+    let t = call_ints(&mut kb, "test.wi8rjk8wait.pick", &[1]);
+    let out = kb.simplify(t);
+    assert_eq!(
+        head_name(&kb, out),
+        "test.wi8rjk8wait.Boxed.wrap",
+        "the witness `42` is an `Int64`, so `pick(1)` fires; got {:?}",
+        kb.get_term(out),
+    );
+    let field = match kb.get_term(out) {
+        Term::Fn { pos_args, named_args, .. } => {
+            let args: Vec<TermId> = pos_args.iter().copied().chain(named_args.iter().map(|&(_, v)| v)).collect();
+            let [field] = args[..] else {
+                panic!("`wrap` has one field, got {:?}", kb.get_term(out));
+            };
+            field
+        }
+        other => panic!("expected a `wrap` entity, got {other:?}"),
+    };
+    assert_eq!(kb.get_term(field), &Term::Const(Literal::Int(42)), "the guard's witness");
+
+    let refuted = call_ints(&mut kb, "test.wi8rjk8wait.pick", &[2]);
+    assert_eq!(
+        kb.simplify(refuted),
+        refuted,
+        "the witness `\"a\"` is no `Int64`: the bound that waited refutes it, and nothing fires",
+    );
+
+    let errs = crate::common::load_errors_of(&SRC.replace(
+        "  rule h:",
+        "  operation drive() -> Boxed = pick(1)\n  rule h:",
+    ));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("has no body, and no `@[simp]` equation of it rewrote this call"),
+        "the load does not apply the equation, and the call has nothing to run: {errs:?}"
+    );
+}
+
+/// `qn`'s one body goal, opened and rewritten by the resolver's own rewriter as the
+/// occurrence it is — the path a search with `simplify: true` takes (`proof … by derivation`
+/// is one) — and lowered to a term.
+fn rewritten_body_goal(kb: &mut KnowledgeBase, qn: &str) -> TermId {
+    use anthill_core::eval::Value;
+    use anthill_core::kb::subst::Substitution;
+    let rid = kb.rule_id_by_qn(qn).unwrap_or_else(|| panic!("rule {qn}"));
+    let (goals, _) = kb.with_fresh_vars(rid, &Substitution::new());
+    let [goal] = &goals[..] else {
+        panic!("{qn} has one body goal, got {}", goals.len());
+    };
+    let goal = Value::Node(std::rc::Rc::clone(goal));
+    let (out, _) = kb.apply_eq_rules(&goal, 100, &Substitution::new());
+    anthill_core::kb::node_occurrence::value_to_term(kb, &out).expect("a goal has a term")
+}
+
+/// The value `t`'s `unify(?r, value)` goal unifies with, if it is `wrap(n)`: `n`.
+fn unified_wrap_int(kb: &KnowledgeBase, t: TermId) -> Option<i64> {
+    let Term::Fn { pos_args, .. } = kb.get_term(t) else {
+        return None;
+    };
+    wrap_int(kb, *pos_args.get(1)?)
+}
+
+/// `n`, if `value` is `wrap(n)`, its one field the integer `n` and nothing around it.
+fn wrap_int(kb: &KnowledgeBase, value: TermId) -> Option<i64> {
+    let Term::Fn {
+        functor,
+        pos_args,
+        named_args,
+    } = kb.get_term(value)
+    else {
+        return None;
+    };
+    if kb.local_name_of(*functor) != "wrap" {
+        return None;
+    }
+    let args: Vec<TermId> = pos_args.iter().copied().chain(named_args.iter().map(|&(_, v)| v)).collect();
+    match args[..] {
+        [field] => match kb.get_term(field) {
+            Term::Const(Literal::Int(n)) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// THE BOUND THAT WAITED, ON AN OCCURRENCE. A rule body's goal is an occurrence, and the
+/// resolver rewrites it from the right side AS WRITTEN (`instantiate_rhs_verbatim`), not from
+/// the head term `kb.simplify` reifies. The written `?p: Int64` must be `?p` there, as the head
+/// term's is: `?r <=> pick(1)` rewrites to `?r <=> wrap(42)`, and `pick(2)` stands.
+///
+/// FAILS with the right side's typed variable kept as its mark (the `lowering_equation_rhs` arm
+/// of `build_body_atom_occurrence_inner`'s strip): the rewrite is `wrap(v: typed_var(42))`
+/// (found by /code-review). FAILS with the delay backed out: `pick(1)` stands. FAILS with the
+/// second read left out: `pick(2)` fires to `wrap("a")`. FAILS with the typer delaying the bound
+/// too: it reads no bound on the witness, so the load rewrites `q2`'s `pick(2)` to `wrap("a")`
+/// and refuses it ("expected Int64, got String"). Each MEASURED 2026-12-05 over all of
+/// `wi_tests`. `a_bound_the_guard_fills_waits_for_the_guard` drives the same equation on a term,
+/// which is rewritten from the head term and passes with the mark kept.
+#[test]
+fn the_bound_that_waited_rewrites_an_occurrence_goal() {
+    const SRC: &str = r#"
+namespace test.wi8rjk8occ
+  import anthill.prelude.{Int64, String}
+
+  sort Boxed
+    entity wrap(v: Int64)
+  end
+
+  fact src(1, 42)
+  rule src(2, ?v) :- ?v <=> "a"
+
+  operation pick(x: Int64) -> Boxed
+  rule h: pick(?a) <=> wrap(?p: Int64) :- src(?a, ?p) @[simp]
+
+  rule q1(?r) :- ?r <=> pick(1)
+  rule q2(?r) :- ?r <=> pick(2)
+end
+"#;
+    let mut kb = crate::common::load_kb_with(SRC);
+    let fired = rewritten_body_goal(&mut kb, "test.wi8rjk8occ.q1");
+    assert_eq!(
+        unified_wrap_int(&kb, fired),
+        Some(42),
+        "`pick(1)` rewrites to `wrap(42)`, the guard's witness and nothing around it; got {}",
+        anthill_core::persistence::print::TermPrinter::new(&kb).print_term(fired),
+    );
+    let stood = rewritten_body_goal(&mut kb, "test.wi8rjk8occ.q2");
+    let unified = match kb.get_term(stood) {
+        Term::Fn { pos_args, .. } => pos_args.get(1).copied(),
+        _ => None,
+    };
+    assert_eq!(
+        unified.map(|t| head_name(&kb, t)).as_deref(),
+        Some("test.wi8rjk8occ.pick"),
+        "`pick(2)`'s witness `\"a\"` is no `Int64`, and the call stands; got {}",
+        anthill_core::persistence::print::TermPrinter::new(&kb).print_term(stood),
+    );
+}
+
+/// A TYPED VARIABLE ON BOTH SIDES IS ITS VARIABLE IN THE REWRITE. The match fills `?a`, so its
+/// bound is read there, and the equation applies at load too. Its right side as written held
+/// the mark, so each call the typer rewrote held it as well: `operation d3() -> Boxed =
+/// pk3(5)`, and the rule body `?r <=> pk3(5)`, were refused at load ("type mismatch in
+/// typed_var.apply … unknown functor"). Now `d3`'s stored body is `wrap(5)`, and the resolver
+/// rewrites the rule body's goal to `?r <=> wrap(5)`.
+///
+/// FAILS with the right side's typed variable kept as its mark (the same back-out as the row
+/// above): the load is refused. Passes under the delay's three back-outs, by design: nothing here
+/// waits. MEASURED 2026-12-05 over all of `wi_tests`.
+#[test]
+fn a_typed_variable_on_both_sides_is_its_variable_in_the_rewrite() {
+    const SRC: &str = r#"
+namespace test.wi8rjk8both
+  import anthill.prelude.{Int64}
+
+  sort Boxed
+    entity wrap(v: Int64)
+  end
+
+  operation pk3(x: Int64) -> Boxed
+  rule h3: pk3(?a) <=> wrap(?a: Int64) @[simp]
+
+  operation d3() -> Boxed = pk3(5)
+  rule q3(?r) :- ?r <=> pk3(5)
+end
+"#;
+    let errs = crate::common::load_errors_of(SRC);
+    assert!(errs.is_empty(), "the calls are rewritten to `wrap(5)`: {errs:?}");
+    let mut kb = crate::common::load_kb_with(SRC);
+    let d3 = sym(&kb, "test.wi8rjk8both.d3");
+    let body = std::rc::Rc::clone(kb.op_body_node(d3).expect("d3 has a body node"));
+    let body = anthill_core::kb::node_occurrence::try_occurrence_to_term(&mut kb, &body)
+        .expect("d3's body has a term");
+    assert_eq!(
+        wrap_int(&kb, body),
+        Some(5),
+        "d3's body is `wrap(5)`; got {}",
+        anthill_core::persistence::print::TermPrinter::new(&kb).print_term(body),
+    );
+    let goal = rewritten_body_goal(&mut kb, "test.wi8rjk8both.q3");
+    assert_eq!(
+        unified_wrap_int(&kb, goal),
+        Some(5),
+        "the rule body's `pk3(5)` rewrites to `wrap(5)`; got {}",
+        anthill_core::persistence::print::TermPrinter::new(&kb).print_term(goal),
     );
 }
 

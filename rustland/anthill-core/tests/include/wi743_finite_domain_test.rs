@@ -407,7 +407,9 @@ fn an_introducer_bound_still_delays() {
     // dictionary channel that carries a RELATION (WI-20260909-NAR1X). Neither exists,
     // and proposal 060 §2.2's "abstract T dispatches through the requirement channel"
     // names no mechanism that does. Asked at a value, a query being typed where it is read
-    // (proposal 073 §6.2): `g(?a)` leaves `A` open and is refused.
+    // (proposal 073 §6.2): `g(?a)` leaves `A` open and is refused. The body finds no value: it
+    // was `src(?a), Summable[A]` over `fact src(7)`, WI-582's idiom, which fixed `A` at `Int64`,
+    // and the guarded `A` is rigid in the body since 077 S3.4 (kernel-language §5.3).
     let mut kb = crate::common::load_kb_with(
         r#"
 namespace test.wi743.abstractt
@@ -415,8 +417,7 @@ namespace test.wi743.abstractt
   sort Summable
     sort T = ?
   end
-  fact src(7)
-  rule g[A](?a: A) :- src(?a), Summable[A]
+  rule g[A](?a: A) :- Summable[A]
 end
 
 namespace anthill.prelude.Int64

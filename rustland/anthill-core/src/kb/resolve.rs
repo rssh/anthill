@@ -2434,6 +2434,11 @@ pub struct ResolveStats {
     /// functional-relation view of a call that ran to `unify`, a projection to `eq` — is
     /// asked again as the rewrite, and counts again.
     pub goals_asked: u64,
+    /// Proposal 077 S3.4 (060.1 §9 item 4) — the clauses the goals that select a parametrized
+    /// relation's facts by type were matched against, summed: what the type step let through.
+    /// A goal at `Int64` over `holder(h: wrap(1))` and `holder(h: wrap(red))` counts 1, where
+    /// matching every fact counted 2.
+    pub candidates_at_type: u64,
     /// WI-628 — the search abandoned at least one branch at the `max_depth`
     /// limit, so it is INCOMPLETE: an empty / short result is UNDECIDED, not a
     /// refutation. Not a cost counter like the others — a completeness signal
@@ -2542,7 +2547,7 @@ pub struct SearchStream {
     /// footing with a `Value::Term` — the typer phase / `anthill prove`, which
     /// feed occurrence goals, get query caching too. Safe because facts/rules
     /// don't change during a single resolve call.
-    query_cache: HashMap<GoalKey, Vec<(RuleId, Substitution)>>,
+    query_cache: HashMap<(GoalKey, Option<TermId>), Vec<(RuleId, Substitution)>>,
     /// Telemetry (see `ResolveStats`).
     stats: ResolveStats,
     /// Per-query cache: rule → does its body have a top-level `!`. Whether a rule body
@@ -3862,6 +3867,9 @@ impl SearchStream {
         // each clause it opens ([`WITHIN_REQUIREMENTS`]).
         let within: Option<Value> =
             within_requirements_inner(kb, &goal_val).map(|inner| std::mem::replace(&mut goal_val, inner));
+        // 077 S3.4 — the type the goal selects a parametrized relation's facts by, where its
+        // marker writes one.
+        let fact_type: Option<TermId> = within.as_ref().and_then(|w| within_fact_type(kb, w));
         // WI-20261121-G8E02 — proof mode: this asking of the goal is an attempt, of the goal as
         // it is asked (its citation marker unwrapped).
         self.proof_ask(&goal_val);
@@ -5033,7 +5041,10 @@ impl SearchStream {
 
         // 6. Non-builtin goal → query discrimination tree via `TermView`
         // ([`Self::rule_candidates`]).
-        let mut rule_candidates = self.rule_candidates(kb, &goal_val);
+        let mut rule_candidates = self.rule_candidates_at(kb, &goal_val, fact_type);
+        if fact_type.is_some() {
+            self.stats.candidates_at_type += rule_candidates.len() as u64;
+        }
 
         // The clause-only child admits exactly the rows whose presence created
         // the combined choice point above.
@@ -5096,6 +5107,18 @@ impl SearchStream {
     /// selection, so a goal asked of a waiting clause alone ([`FrameGoal::clause`]) finds
     /// that clause as its first ask did.
     fn rule_candidates(&mut self, kb: &mut KnowledgeBase, goal_val: &Value) -> Vec<(RuleId, Substitution)> {
+        self.rule_candidates_at(kb, goal_val, None)
+    }
+
+    /// [`Self::rule_candidates`] at the goal's type key, `fact_type` (077 S3.4): a fact of a
+    /// parametrized relation is a candidate where it is filed at a type the key matches
+    /// ([`KnowledgeBase::query_view_keyed`]). `None` selects nothing by type.
+    fn rule_candidates_at(
+        &mut self,
+        kb: &mut KnowledgeBase,
+        goal_val: &Value,
+        fact_type: Option<TermId>,
+    ) -> Vec<(RuleId, Substitution)> {
         // Read through `TermView` (no lowering — a `Value::Node` goal matches
         // Term-indexed heads).
         // Cache the discrim query only for a goal whose `GoalKey` faithfully and
@@ -5110,9 +5133,9 @@ impl SearchStream {
         // never saw. `is_cacheable` also excludes an `Opaque` leaf. Unlike the
         // former hash-consed `TermId` key, a ground `Value::Node` occurrence goal
         // caches too — no materialization.
-        let cache_key: Option<GoalKey> = {
+        let cache_key: Option<(GoalKey, Option<TermId>)> = {
             let key = goal_fingerprint(kb, goal_val, &Substitution::default());
-            key.is_cacheable().then_some(key)
+            key.is_cacheable().then_some((key, fact_type))
         };
         match cache_key
             .as_ref()
@@ -5120,7 +5143,7 @@ impl SearchStream {
         {
             Some(cached) => cached,
             None => {
-                let mut rc = kb.query_view(goal_val);
+                let mut rc = kb.query_view_keyed(goal_val, fact_type);
                 // @[simp] resolution-phase rewrite — carrier-neutral, so a
                 // `Value::Node` occurrence goal (the typer phase and `anthill
                 // prove` feed these) simplifies too, not only a hash-consed term
@@ -5148,7 +5171,10 @@ impl SearchStream {
                         // a compound goal (`found(pick(?q,7))` → `found(?q)`) —
                         // keeps the goal a compound and re-queries normally.
                         if !changes.is_empty() && !matches!(rewritten.head(kb), ViewHead::Var(_)) {
-                            rc = kb.query_view(&rewritten);
+                            // The goal's type key is its relation's: it selects the rewritten
+                            // goal's facts where that is still the relation.
+                            let same = rewritten.head(kb).functor_sym() == goal_val.head(kb).functor_sym();
+                            rc = kb.query_view_keyed(&rewritten, fact_type.filter(|_| same));
                         }
                     }
                 }
@@ -8275,9 +8301,16 @@ impl KnowledgeBase {
             if msubst.is_contradiction() {
                 continue;
             }
-            // WI-582 typed-pattern bounds, keyed by the opened globals.
-            let Some(msubst) = super::typing::typed_pattern_bounds_hold(self, rid, &msubst, &fresh)
-            else {
+            // WI-582 typed-pattern bounds, keyed by the opened globals. A bound whose variable
+            // the match left unfilled — one only the right side writes — waits for the guard,
+            // which fills it (user, 2026-12-05: "Y is unfilled - delay"); decided below.
+            let Some((msubst, delayed)) = super::typing::typed_pattern_bounds_hold(
+                self,
+                rid,
+                &msubst,
+                &fresh,
+                super::typing::UnfilledBound::Delay,
+            ) else {
                 continue;
             };
             // WI-20260820-8RJK8: the equation's own `:- guard`, proved post-match
@@ -8298,6 +8331,24 @@ impl KnowledgeBase {
                     extended = s;
                     &extended
                 }
+            };
+            // The bounds that waited, decided on what the guard bound. One whose variable it left
+            // unfilled is undecided, and the equation does not fire.
+            let decided;
+            let build = if delayed {
+                let Some((s, _)) = super::typing::typed_pattern_bounds_hold(
+                    self,
+                    rid,
+                    build,
+                    &fresh,
+                    super::typing::UnfilledBound::Decline,
+                ) else {
+                    continue;
+                };
+                decided = s;
+                &decided
+            } else {
+                build
             };
             // Build the RHS in the redex's carrier: a `Value::Node` redex keeps
             // occurrence identity (`instantiate_rhs_verbatim` — the shared RHS builder,
@@ -19266,6 +19317,13 @@ fn within_requirements_args(kb: &KnowledgeBase, goal: &Value) -> Option<(Symbol,
     Some((relation, dicts))
 }
 
+/// 077 S3.4 (060.1 §9 items 4, 6; §8.16, §8.17) — the named entry of a [`WITHIN_REQUIREMENTS`]
+/// marker that carries the KEY a goal over a parametrized relation of facts selects its facts by:
+/// `__fact_type(s₁, …, sₖ)`, one slot per open slot of the relation
+/// ([`crate::kb::typing::FACT_KEY_FUNCTOR`]), each a type, `__any_type`, or the variable a
+/// `SortDomain` dictionary of the clause is read into, which names the type when the goal runs.
+pub(crate) const WITHIN_FACT_TYPE: &str = "fact_type";
+
 /// The prefix of a [`WITHIN_REQUIREMENTS`] marker's named entry that carries the type slot `j`'s
 /// guard is at (`carrier_3: Int64`): what the citation fixed the guard's carrier to, a clause's
 /// declared type parameter (060.1 §8.10), bound when the clause opens.
@@ -19280,6 +19338,64 @@ fn within_requirements_carriers(kb: &KnowledgeBase, goal: &Value) -> Vec<(usize,
             Some((slot, goal.named_arg(kb, key)?.to_value()))
         })
         .collect()
+}
+
+/// 077 S3.4 (060.1 §9 item 4) — the TYPE KEY a goal over a parametrized relation of facts selects
+/// its facts by, off its citation marker's `fact_type` entry ([`WITHIN_FACT_TYPE`]), in the terms
+/// the tree reads ([`KnowledgeBase::query_view_keyed`]): each `SortDomain` dictionary in it the
+/// type it names ([`super::typing::sort_domain_dictionary_type`]), and each variable — a
+/// dictionary no read bound — the wildcard (`__any_type`). `None` for a goal with no such entry,
+/// which selects nothing by type.
+fn within_fact_type(kb: &mut KnowledgeBase, marker: &Value) -> Option<TermId> {
+    let label = kb.lookup_symbol(WITHIN_FACT_TYPE)?;
+    let entry = marker.named_arg(kb, label)?.to_value();
+    Some(fact_type_term(kb, &entry))
+}
+
+/// [`within_fact_type`]'s reading of one part of the key, rebuilt as a term.
+fn fact_type_term(kb: &mut KnowledgeBase, part: &Value) -> TermId {
+    if let Some(dict) = crate::eval::dictionary::Dictionary::from_view(kb, part) {
+        return super::typing::sort_domain_dictionary_type(kb, &dict);
+    }
+    match part.head(kb) {
+        ViewHead::Var(Var::Rigid(v)) => kb.alloc(Term::Var(Var::Rigid(v))),
+        ViewHead::Var(_) => super::typing::fact_key_any(kb),
+        ViewHead::Functor {
+            functor,
+            pos_arity,
+            ..
+        } => {
+            let mut pos: SmallVec<[TermId; 4]> = SmallVec::with_capacity(pos_arity);
+            for i in 0..pos_arity {
+                let arg = part
+                    .pos_arg(kb, i)
+                    .map(|a| a.to_value())
+                    .expect("a key's argument in range");
+                pos.push(fact_type_term(kb, &arg));
+            }
+            let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
+            for k in part.named_keys(kb) {
+                let arg = part
+                    .named_arg(kb, k)
+                    .map(|a| a.to_value())
+                    .expect("a key's named argument it lists");
+                named.push((k, fact_type_term(kb, &arg)));
+            }
+            if pos.is_empty() && named.is_empty() {
+                kb.alloc(Term::Ref(functor))
+            } else {
+                kb.alloc(Term::Fn {
+                    functor,
+                    pos_args: pos,
+                    named_args: named,
+                })
+            }
+        }
+        ViewHead::Const(lit) => kb.alloc(Term::Const(lit)),
+        ViewHead::Ident(sym) => kb.alloc(Term::Ident(sym)),
+        ViewHead::Bottom => kb.alloc(Term::Bottom),
+        ViewHead::Opaque => panic!("a goal's type key is a type, which holds nothing opaque"),
+    }
 }
 
 /// Bind each requirement read of the just-opened clause `rid` to the dictionary a citation

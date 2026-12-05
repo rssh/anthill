@@ -361,12 +361,14 @@ fn a_term_kept_as_data_is_matched_against_a_head() {
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");
 }
 
-/// The same term of a parametric sort, which IS handed to the typer where it stands.
+/// The same term of a parametric sort, which IS handed to the typer where it stands. `r`'s `?x`
+/// writes its `Int64` since 077 S3.4: the goal over `un`'s facts selects them at `Box`'s `V`,
+/// which the term kept as data does not fix.
 #[test]
 fn a_parametric_sorts_term_kept_as_data_is_matched() {
     let mut kb = load_kb_with(&boxed_in(
         "cr6gdtermp",
-        "  rule un(Box.open(?b), ?b) :- true\n  rule r(?x) :- un(Box.open(Box.mk(4)), ?b), ?b <=> Box.mk(v: ?x)",
+        "  rule un(Box.open(?b), ?b) :- true\n  rule r(?x: Int64) :- un(Box.open(Box.mk(4)), ?b), ?b <=> Box.mk(v: ?x)",
     ));
     let r = query_unary(&mut kb, "test.cr6gdtermp.r");
     assert!(matches!(r.as_slice(), [(Value::Int(4), true)]), "{r:?}");

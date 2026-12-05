@@ -423,12 +423,14 @@ fn shape(kb: &KnowledgeBase, t: TermId) -> String {
     }
 }
 
-/// The head term of the single fact `pattern`'s functor names, and its first
-/// positional argument.
-fn fact_head_and_arg(kb: &mut KnowledgeBase, pattern: &str) -> (TermId, TermId) {
-    let sym = crate::common::query_pattern_functor(kb, pattern);
+/// The head term of the single fact of the relation `qn` names, and its first positional
+/// argument. Read off the stored clause, by the relation's name: a query `empty_stored(?x)`
+/// fixes no type for `empty_stored`'s facts, whose `ListLiteral()` names no element, and is
+/// refused since 077 S3.4 (060.1 §8.15). What this half asks is how the facts are stored.
+fn fact_head_and_arg(kb: &mut KnowledgeBase, qn: &str) -> (TermId, TermId) {
+    let sym = kb.try_resolve_symbol(qn).unwrap_or_else(|| panic!("`{qn}` names a relation"));
     let rids = kb.rules_by_functor(sym);
-    assert_eq!(rids.len(), 1, "exactly one fact for `{pattern}`");
+    assert_eq!(rids.len(), 1, "exactly one fact for `{qn}`");
     let head = kb.rule_head(rids[0]);
     let arg = match kb.get_term(head) {
         Term::Fn { pos_args, .. } => pos_args[0],
@@ -443,12 +445,11 @@ fn fact_head_and_arg(kb: &mut KnowledgeBase, pattern: &str) -> (TermId, TermId) 
 #[test]
 fn a_flat_list_literal_survives_persist_and_reload() {
     let mut kb = crate::common::load_kb_with(RT_SRC);
-    crate::common::supply_invocation_imports(&mut kb, &["wi1099.rt.*"]);
 
     let mut written = String::new();
     let mut before: Vec<String> = Vec::new();
-    for p in ["stored(?x)", "spine(?x)", "empty_stored(?x)"] {
-        let (head, arg) = fact_head_and_arg(&mut kb, p);
+    for r in ["stored", "spine", "empty_stored"] {
+        let (head, arg) = fact_head_and_arg(&mut kb, &format!("wi1099.rt.{r}"));
         before.push(shape(&kb, arg));
         written.push_str(&print::print_fact(&kb, head, None));
     }
@@ -475,11 +476,10 @@ fn a_flat_list_literal_survives_persist_and_reload() {
         "namespace wi1099.rt2\n  import anthill.prelude.{{Int64}}\n  \
          import anthill.reflect.{{ListLiteral}}\n{written}end\n"
     ));
-    crate::common::supply_invocation_imports(&mut kb2, &["wi1099.rt2.*"]);
-    let after: Vec<String> = ["stored(?x)", "spine(?x)", "empty_stored(?x)"]
+    let after: Vec<String> = ["stored", "spine", "empty_stored"]
         .iter()
-        .map(|p| {
-            let (_, arg) = fact_head_and_arg(&mut kb2, p);
+        .map(|r| {
+            let (_, arg) = fact_head_and_arg(&mut kb2, &format!("wi1099.rt2.{r}"));
             shape(&kb2, arg)
         })
         .collect();
@@ -497,11 +497,10 @@ fn a_flat_list_literal_survives_persist_and_reload() {
 #[test]
 fn the_persisted_text_names_the_entity_the_key_keeps_the_surface() {
     let mut kb = crate::common::load_kb_with(RT_SRC);
-    crate::common::supply_invocation_imports(&mut kb, &["wi1099.rt.*"]);
 
-    let (flat, _) = fact_head_and_arg(&mut kb, "stored(?x)");
-    let (spine, _) = fact_head_and_arg(&mut kb, "spine(?x)");
-    let (empty, _) = fact_head_and_arg(&mut kb, "empty_stored(?x)");
+    let (flat, _) = fact_head_and_arg(&mut kb, "wi1099.rt.stored");
+    let (spine, _) = fact_head_and_arg(&mut kb, "wi1099.rt.spine");
+    let (empty, _) = fact_head_and_arg(&mut kb, "wi1099.rt.empty_stored");
 
     assert_eq!(
         print::print_fact(&kb, flat, None),

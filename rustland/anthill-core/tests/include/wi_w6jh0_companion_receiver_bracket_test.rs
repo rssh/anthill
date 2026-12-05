@@ -203,6 +203,12 @@ fn the_two_bracket_spelling_honours_the_receiver() {
 /// (`build_body_atom_occurrence`, not the `ApplyOrConstructor` frame), and it built an
 /// `Expr::Apply` of its own — so the receiver's claim vanished there while being honoured
 /// one lowering over. Both read the channel now.
+///
+/// Three errors since 077 S3.4, not two. The call's own check reports the two arguments, as
+/// before. The clause's walk now reads the receiver bracket too, since a goal over facts is held
+/// to the types its clause fixes. It reads a nested call's result against the argument the call
+/// fills, as it reads any nested call's: `size(put(put(Map.empty(), "a", 1), 2, 3))` reports
+/// `put.return` beside `put.key` (measured).
 #[test]
 fn a_contradictory_receiver_bracket_in_a_rule_body() {
     let src = r#"
@@ -214,8 +220,12 @@ namespace test.w6jh0rb
 end
 "#;
     let errs = load_errors(src);
-    assert_eq!(errs.len(), 2, "{errs:#?}");
+    assert_eq!(errs.len(), 3, "{errs:#?}");
     assert!(errs[0].contains("expected Bool, got String"), "{errs:#?}");
+    assert!(
+        errs[2].contains("empty.return (op-return): expected Map[K = Bool, V = Bool], got Map[K = String, V = Int64]"),
+        "{errs:#?}"
+    );
 }
 
 /// CONTROL — a form (3) that says something TRUE still loads. Green either way, and it is

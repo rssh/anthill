@@ -43,6 +43,13 @@ pub(crate) enum DiscrimKey {
     /// stops a rigid goal var from over-matching a concrete fact.
     RigidVar(VarId),
     Bottom,
+    /// Proposal 077 S3.4 (060.1 §9 item 4) — THE TYPE STEP. A fact of a parametrized relation
+    /// is filed under its head's top-level `Arity` node through this edge, then its type key
+    /// (`__fact_type(s₁, …, sₖ)`) walked as a term, then its arguments
+    /// ([`SubstTree::insert_pattern_keyed`]). An open slot of the key is a variable there, a
+    /// var-edge, so the fact answers at every instance (§8.17). Only the top level has one: no
+    /// nested walk meets it. A head filed without a key is indexed as before, beside it.
+    TypeStep,
 }
 
 /// The order the tree walks a compound's NAMED arguments in
@@ -298,6 +305,38 @@ impl<L: Clone> SubstTree<L> {
         node.leaves.push(leaf);
     }
 
+    /// [`Self::insert_pattern`], filed under the TYPE STEP ([`DiscrimKey::TypeStep`]) when
+    /// `key` is given: `Functor → Arity → TypeStep → key → arguments`. The key is a type term
+    /// whose variables are var-edges, so an open slot matches every goal's type there. `None`
+    /// files the head as `insert_pattern` does.
+    ///
+    /// A keyed head is an application: only a relation's fact has a key, and its head is one.
+    pub(crate) fn insert_pattern_keyed<V: TermView>(
+        &mut self,
+        kb: &KnowledgeBase,
+        pattern: &V,
+        key: Option<TermId>,
+        leaf: L,
+    ) {
+        let Some(key) = key else {
+            return self.insert_pattern(kb, pattern, leaf);
+        };
+        let ViewHead::Functor {
+            functor,
+            pos_arity,
+            named_arity,
+        } = pattern.head(kb)
+        else {
+            panic!("a head filed under a type key is an application")
+        };
+        let n = make_mut_child(&mut self.root.concrete, DiscrimKey::Functor(functor));
+        let n = make_mut_child(&mut n.concrete, DiscrimKey::Arity((pos_arity + named_arity) as u16));
+        let n = make_mut_child(&mut n.concrete, DiscrimKey::TypeStep);
+        let n = Self::insert_walk(n, kb, &ViewItem::Term(key));
+        let n = Self::insert_walk_args(n, kb, pattern, functor, pos_arity);
+        n.leaves.push(leaf);
+    }
+
     /// Walk the view's structure, creating edges. Returns the final node.
     /// The "recurse into this child" pointer is a [`ViewItem`] (itself a
     /// `TermView`), not a `TermId` — so a Node child is walked in place.
@@ -387,20 +426,30 @@ impl<L: Clone> SubstTree<L> {
 
     // ── View-driven remove ──────────────────────────────────────
 
-    pub(crate) fn remove_ground<V: TermView>(&mut self, kb: &KnowledgeBase, view: &V, leaf: &L)
-    where
+    /// Take `leaf` out from under the head `view`, filed under the type key `key`
+    /// ([`Self::insert_pattern_keyed`]) or under none: the walk takes the type step and the key,
+    /// whose variables it follows by identity, as the insert made them.
+    pub(crate) fn remove_keyed<V: TermView>(
+        &mut self,
+        kb: &KnowledgeBase,
+        view: &V,
+        key: Option<TermId>,
+        leaf: &L,
+    ) where
         L: PartialEq,
     {
-        Self::remove_walk(&mut self.root, kb, view, leaf);
+        Self::remove_walk(&mut self.root, kb, view, key, leaf);
     }
 
     /// Walk the view's structure to find and remove a leaf, pruning empty
     /// nodes on the way back. The structural mirror of [`insert_walk`]
-    /// (WI-348).
+    /// (WI-348). `key` is the type key the head was filed under, walked first after its
+    /// `Arity` ([`DiscrimKey::TypeStep`]).
     fn remove_walk<V: TermView>(
         node: &mut DiscrimNode<L>,
         kb: &KnowledgeBase,
         view: &V,
+        key: Option<TermId>,
         leaf: &L,
     ) -> bool
     where
@@ -410,8 +459,13 @@ impl<L: Clone> SubstTree<L> {
         // callers retract stored ground/`TermId` heads. Mirror the old
         // `Term::Var(_)` no-op.
         if view.index_var(kb).is_some() {
+            assert!(key.is_none(), "a head filed under a type key is an application");
             return node.is_empty();
         }
+        assert!(
+            key.is_none() || matches!(view.head(kb), ViewHead::Functor { .. }),
+            "a head filed under a type key is an application"
+        );
         match view.head(kb) {
             ViewHead::Functor {
                 functor,
@@ -424,7 +478,13 @@ impl<L: Clone> SubstTree<L> {
                     let ak = DiscrimKey::Arity(arity as u16);
                     let prune_ar =
                         if let Some(ar_child) = get_mut_child(&mut fn_child.concrete, &ak) {
-                            let arg_seq = Self::owned_arg_seq(kb, view, functor, pos_arity);
+                            // The type key, where the head has one, is the sequence's first
+                            // element, behind its own edge.
+                            let mut arg_seq: Vec<(DiscrimKey, OwnedView)> = key
+                                .map(|k| (DiscrimKey::TypeStep, OwnedView::Term(k)))
+                                .into_iter()
+                                .collect();
+                            arg_seq.extend(Self::owned_arg_seq(kb, view, functor, pos_arity));
                             Self::remove_walk_args(ar_child, kb, &arg_seq, 0, leaf)
                         } else {
                             false
@@ -544,7 +604,20 @@ impl<L: Clone> SubstTree<L> {
         L: PartialEq,
     {
         let view = arg.view();
-        if view.index_var(kb).is_some() {
+        // A variable is followed by identity, as the insert made its edge: a `Rigid` by its
+        // concrete key, any other by the var-edge of that variable. A type key's open slot is
+        // one (077 S3.4), and so is a rule head's variable argument.
+        if let Some(var) = view.index_var(kb) {
+            if let Var::Rigid(vid) = var {
+                return Self::remove_value_then_continue(node, DiscrimKey::RigidVar(vid), kb, arg_seq, idx, leaf);
+            }
+            let Some(pos) = node.var_edges.iter().position(|(v, _)| *v == var) else {
+                return node.is_empty();
+            };
+            let prune = Self::remove_walk_args(Arc::make_mut(&mut node.var_edges[pos].1), kb, arg_seq, idx + 1, leaf);
+            if prune {
+                node.var_edges.remove(pos);
+            }
             return node.is_empty();
         }
         match view.head(kb) {
@@ -628,6 +701,113 @@ impl<L: Clone> SubstTree<L> {
     }
 }
 
+// ── A goal's type key (077 S3.4) ────────────────────────────────
+
+/// One step of a goal's type key as the tree spells a term: a key to follow, or `None` for the
+/// goal's wildcard (`__any_type`, or a variable), which takes one whole stored term.
+/// `term_end` is where the term starting here ends, for a step that starts one; an arity and an
+/// argument's edge start none.
+struct KeyToken {
+    key: Option<DiscrimKey>,
+    term_end: Option<usize>,
+}
+
+/// A goal's TYPE KEY (`__fact_type(s₁, …, sₖ)`, 077 S3.4), spelled as the tree spells a term
+/// ([`SubstTree::insert_pattern_keyed`]), for the walk that selects the heads filed under a key
+/// that matches it ([`SubstTree::key_ends`]).
+pub(crate) struct GoalTypeKey {
+    tokens: Vec<KeyToken>,
+}
+
+impl GoalTypeKey {
+    /// `key`'s spelling. `any` is the wildcard's symbol (`__any_type`), `None` where it was
+    /// never interned and so is in no key. A variable of the key is a wildcard too: a goal
+    /// whose type is not known there selects nothing by it.
+    pub(crate) fn new(kb: &KnowledgeBase, key: TermId, any: Option<Symbol>) -> GoalTypeKey {
+        enum Work {
+            Term(TermId),
+            Edge(DiscrimKey),
+            Close(usize),
+        }
+        let mut tokens: Vec<KeyToken> = Vec::new();
+        let mut stack = vec![Work::Term(key)];
+        while let Some(work) = stack.pop() {
+            let t = match work {
+                Work::Edge(k) => {
+                    tokens.push(KeyToken {
+                        key: Some(k),
+                        term_end: None,
+                    });
+                    continue;
+                }
+                Work::Close(start) => {
+                    tokens[start].term_end = Some(tokens.len());
+                    continue;
+                }
+                Work::Term(t) => t,
+            };
+            let start = tokens.len();
+            let view = ViewItem::Term(t);
+            let wildcard = match view.index_var(kb) {
+                Some(Var::Rigid(_)) => false,
+                Some(_) => true,
+                None => matches!(view.head(kb),
+                    ViewHead::Functor { functor, pos_arity: 0, named_arity: 0 } if Some(functor) == any),
+            };
+            if wildcard {
+                tokens.push(KeyToken {
+                    key: None,
+                    term_end: Some(start + 1),
+                });
+                continue;
+            }
+            let leaf = |key: DiscrimKey| KeyToken {
+                key: Some(key),
+                term_end: Some(start + 1),
+            };
+            match view.head(kb) {
+                ViewHead::Functor {
+                    functor,
+                    pos_arity,
+                    named_arity,
+                } => {
+                    tokens.push(KeyToken {
+                        key: Some(DiscrimKey::Functor(functor)),
+                        term_end: None,
+                    });
+                    tokens.push(KeyToken {
+                        key: Some(DiscrimKey::Arity((pos_arity + named_arity) as u16)),
+                        term_end: None,
+                    });
+                    // The functor's own step is where its term starts; its end is set when
+                    // the last argument is spelled.
+                    stack.push(Work::Close(start));
+                    let mut args: Vec<(DiscrimKey, TermId)> = Vec::with_capacity(pos_arity + named_arity);
+                    for i in 0..pos_arity {
+                        let arg = view.pos_arg(kb, i).and_then(|a| a.as_term_id());
+                        args.push((DiscrimKey::Positional, arg.expect("a type key's argument is a term")));
+                    }
+                    for sym in walk_named_keys(kb, &view, functor) {
+                        let arg = view.named_arg(kb, sym).and_then(|a| a.as_term_id());
+                        args.push((DiscrimKey::NamedKey(sym), arg.expect("a type key's argument is a term")));
+                    }
+                    for (edge, arg) in args.into_iter().rev() {
+                        stack.push(Work::Term(arg));
+                        stack.push(Work::Edge(edge));
+                    }
+                }
+                ViewHead::Var(Var::Rigid(vid)) => tokens.push(leaf(DiscrimKey::RigidVar(vid))),
+                ViewHead::Const(lit) => tokens.push(leaf(DiscrimKey::Lit(lit))),
+                ViewHead::Ident(sym) => tokens.push(leaf(DiscrimKey::Ident(sym))),
+                ViewHead::Bottom => tokens.push(leaf(DiscrimKey::Bottom)),
+                ViewHead::Opaque => panic!("a goal's type key is a type, which has a key at every part"),
+                ViewHead::Var(_) => unreachable!("a key's flexible variable is its wildcard, read above"),
+            }
+        }
+        GoalTypeKey { tokens }
+    }
+}
+
 // ── Term-driven query traversal ─────────────────────────────────
 //
 // Arg processing uses continuation-passing: `on_done` is called when all args
@@ -659,11 +839,26 @@ impl<L: Clone> SubstTree<L> {
         query: &V,
         match_mode: bool,
     ) -> Vec<(L, SmallSubst)> {
+        self.query_raw_keyed(kb, query, None, match_mode)
+    }
+
+    /// [`Self::query_raw_mode`] at a goal's TYPE KEY (077 S3.4): a head filed under the type
+    /// step ([`DiscrimKey::TypeStep`]) answers where its key matches `key`, and every head
+    /// filed without one answers as before. `None` asks every type: the walk passes over each
+    /// stored key whole.
+    fn query_raw_keyed<V: TermView>(
+        &self,
+        kb: &KnowledgeBase,
+        query: &V,
+        key: Option<&GoalTypeKey>,
+        match_mode: bool,
+    ) -> Vec<(L, SmallSubst)> {
         let mut results = Vec::new();
         Self::query_node(
             &self.root,
             kb,
             query,
+            key,
             VarPath::root(),
             SmallSubst::new(),
             match_mode,
@@ -741,7 +936,22 @@ impl<L: Clone> SubstTree<L> {
     where
         F: Fn(&L) -> Value,
     {
-        self.query_raw(kb, query)
+        self.query_resolved_value_keyed(kb, query, None, unify_rebind, resolve_head)
+    }
+
+    /// [`Self::query_resolved_value`] at a goal's type key ([`Self::query_raw_keyed`]).
+    pub(crate) fn query_resolved_value_keyed<V: TermView, F>(
+        &self,
+        kb: &KnowledgeBase,
+        query: &V,
+        key: Option<&GoalTypeKey>,
+        unify_rebind: bool,
+        resolve_head: F,
+    ) -> Vec<(L, Substitution)>
+    where
+        F: Fn(&L) -> Value,
+    {
+        self.query_raw_keyed(kb, query, key, false)
             .into_iter()
             .map(|(leaf, subst)| {
                 let head = resolve_head(&leaf);
@@ -754,10 +964,12 @@ impl<L: Clone> SubstTree<L> {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn query_node<V: TermView>(
         node: &DiscrimNode<L>,
         kb: &KnowledgeBase,
         query: &V,
+        key: Option<&GoalTypeKey>,
         path: VarPath,
         subst: SmallSubst,
         match_mode: bool,
@@ -824,6 +1036,32 @@ impl<L: Clone> SubstTree<L> {
                             results,
                             &collect_leaves,
                         );
+                        // 077 S3.4 — the heads filed under a type key: each whose key the
+                        // goal's matches, or every one where the goal has none; then the
+                        // arguments, from where the key ends.
+                        if let Some(step) = n2.concrete.get(&DiscrimKey::TypeStep) {
+                            let mut ends: Vec<&DiscrimNode<L>> = Vec::new();
+                            match key {
+                                Some(key) => Self::key_ends(step, key, &mut ends),
+                                None => Self::skip_one_term(step, &mut ends),
+                            }
+                            for end in ends {
+                                Self::query_args(
+                                    end,
+                                    kb,
+                                    query,
+                                    0,
+                                    pos_arity,
+                                    &named_keys,
+                                    0,
+                                    &path,
+                                    subst.clone(),
+                                    match_mode,
+                                    results,
+                                    &collect_leaves,
+                                );
+                            }
+                        }
                     }
                 }
                 for (tree_var, child) in &node.var_edges {
@@ -1209,6 +1447,84 @@ impl<L: Clone> SubstTree<L> {
             stack.extend(n.concrete.values().map(|c| &**c));
             stack.extend(n.var_edges.iter().map(|(_, c)| &**c));
             stack[first_child..].reverse();
+        }
+    }
+
+    /// 077 S3.4 — the nodes where a stored type key that `key` matches ends, under the type
+    /// step's node `step`. A goal's wildcard takes one whole stored term, and so does a stored
+    /// variable, an open slot (§8.17): either side's wildcard matches the other's anything. The
+    /// match binds nothing: a key selects, and the head's arguments are matched after it.
+    ///
+    /// A key read so is a filter that does not see a stored key's variable twice: `(?a, ?a)`
+    /// is matched as `(?a, ?b)` is. A fact's key repeats a variable only where its type ties two
+    /// of its sort's parameters, and its arguments' match is what decides it then.
+    ///
+    /// ITERATIVE, as every walk of a whole stored term here is (see
+    /// [`Self::skip_subtree_then_continue`]).
+    fn key_ends<'n>(step: &'n DiscrimNode<L>, key: &GoalTypeKey, ends: &mut Vec<&'n DiscrimNode<L>>) {
+        let mut stack: Vec<(&'n DiscrimNode<L>, usize)> = vec![(step, 0)];
+        while let Some((node, i)) = stack.pop() {
+            let Some(token) = key.tokens.get(i) else {
+                ends.push(node);
+                continue;
+            };
+            match (&token.key, token.term_end) {
+                // The goal's wildcard: one whole stored term, whatever it is.
+                (None, Some(end)) => {
+                    let mut passed: Vec<&'n DiscrimNode<L>> = Vec::new();
+                    Self::skip_one_term(node, &mut passed);
+                    stack.extend(passed.into_iter().map(|n| (n, end)));
+                }
+                // A term of the goal's: a stored variable takes it whole, or its own key leads.
+                (Some(k), Some(end)) => {
+                    stack.extend(node.var_edges.iter().map(|(_, c)| (&**c, end)));
+                    if let Some(c) = node.concrete.get(k) {
+                        stack.push((c, i + 1));
+                    }
+                }
+                // An arity or an argument's edge, inside a term of the goal's.
+                (Some(k), None) => {
+                    if let Some(c) = node.concrete.get(k) {
+                        stack.push((c, i + 1));
+                    }
+                }
+                (None, None) => unreachable!("a goal key's wildcard is a whole term"),
+            }
+        }
+    }
+
+    /// 077 S3.4 — the nodes where ONE whole stored term starting at `node` ends: a variable's
+    /// edge, a constant's, or a functor's with its arity and that many arguments, each behind
+    /// its own edge. Exact, as the tree's spelling of a term delimits itself: an argument's
+    /// edge inside the term is passed while some of the term is still to come, and the walk
+    /// stops where none is. ITERATIVE ([`Self::skip_subtree_then_continue`]).
+    fn skip_one_term<'n>(node: &'n DiscrimNode<L>, ends: &mut Vec<&'n DiscrimNode<L>>) {
+        // `(node, terms still to pass)`.
+        let mut stack: Vec<(&'n DiscrimNode<L>, usize)> = vec![(node, 1)];
+        while let Some((n, need)) = stack.pop() {
+            if need == 0 {
+                ends.push(n);
+                continue;
+            }
+            stack.extend(n.var_edges.iter().map(|(_, c)| (&**c, need - 1)));
+            for (k, c) in &n.concrete {
+                match k {
+                    DiscrimKey::Positional | DiscrimKey::NamedKey(_) => stack.push((c, need)),
+                    DiscrimKey::Functor(_) => {
+                        for (ak, a) in &c.concrete {
+                            let DiscrimKey::Arity(m) = ak else {
+                                unreachable!("a functor's edge is followed by its arity's")
+                            };
+                            stack.push((a, need - 1 + *m as usize));
+                        }
+                    }
+                    DiscrimKey::Lit(_) | DiscrimKey::Ident(_) | DiscrimKey::RigidVar(_) | DiscrimKey::Bottom => {
+                        stack.push((c, need - 1))
+                    }
+                    DiscrimKey::Arity(_) => unreachable!("an arity's edge follows a functor's"),
+                    DiscrimKey::TypeStep => unreachable!("the type step is under a head's own arity alone"),
+                }
+            }
         }
     }
 
@@ -1635,7 +1951,7 @@ mod tests {
         });
         tree.insert_ground(&env.kb, &view(term), 1);
         assert_eq!(tree.query_raw(&env.kb, &view(term)).len(), 1);
-        tree.remove_ground(&env.kb, &view(term), &1);
+        tree.remove_keyed(&env.kb, &view(term), None, &1);
         assert!(tree.query_raw(&env.kb, &view(term)).is_empty());
         assert!(tree.root.is_empty());
     }
@@ -1653,7 +1969,7 @@ mod tests {
         });
         tree.insert_ground(&env.kb, &view(term), 1);
         tree.insert_ground(&env.kb, &view(term), 2);
-        tree.remove_ground(&env.kb, &view(term), &1);
+        tree.remove_keyed(&env.kb, &view(term), None, &1);
         let results = tree.query_raw(&env.kb, &view(term));
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].0, 2);

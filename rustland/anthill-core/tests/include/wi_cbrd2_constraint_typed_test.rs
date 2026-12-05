@@ -224,7 +224,8 @@ fn a_later_load_is_refused_for_a_guard_that_does_not_type() {
 
 /// A fact asserted under such a guard is rejected, the guard being unable to check it: over
 /// `sort Bag { sort T = ?  entity src(x: T) }` holding a `Leaf` and a `Twig`, `Bag.src(x: ?y)`
-/// puts `?y` at no one type.
+/// puts `?y` at no one type. The goal is built as a program builds one for `KB.add_guard`: written
+/// as a query it is refused where it is read, nothing fixing `Bag`'s `T` (077 S3.4).
 #[test]
 fn a_refused_guard_rejects_the_fact_it_cannot_check() {
     let ns = "test.cbrd2.ct.assert";
@@ -237,10 +238,19 @@ fn a_refused_guard_rejects_the_fact_it_cannot_check() {
         let goal = query_pattern_term(kb, pattern);
         anthill_core::kb::node_occurrence::value_to_term(kb, &Value::Node(goal)).expect("a pattern has a term")
     };
-    let src = term_of(&mut kb, &format!("{ns}.Bag.src(x: ?y)"));
-    let y = match kb.get_term(src) {
-        Term::Fn { named_args, .. } => named_args[0].1,
-        other => panic!("`Bag.src(x: ?y)` is an application, got {other:?}"),
+    let y = {
+        let name = kb.intern("y");
+        let var = kb.fresh_var(name);
+        kb.alloc(Term::Var(Var::Global(var)))
+    };
+    let src = {
+        let functor = kb.try_resolve_symbol(&format!("{ns}.Bag.src")).expect("`Bag.src`");
+        let x = kb.intern("x");
+        kb.alloc(Term::Fn {
+            functor,
+            pos_args: SmallVec::new(),
+            named_args: SmallVec::from_slice(&[(x, y)]),
+        })
     };
     let ok = goal_on(&mut kb, &format!("{ns}.Pred.ok"), y);
     let (condition, body) = (kb.intern("condition"), kb.intern("body"));

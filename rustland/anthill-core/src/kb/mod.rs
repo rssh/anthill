@@ -650,6 +650,13 @@ struct RuleEntry {
     /// its head vars per match instead of raw-binding their persistent VarIds
     /// into aliasing goals (the arity-0 remnant of the WI-624 leak).
     head_vars: Vec<VarId>,
+    /// Proposal 077 S3.4 (060.1 §9 item 4) — the TYPE KEY this clause's head is filed under in
+    /// the discrimination tree, `__fact_type(s₁, …, sₖ)`: a fact of a parametrized relation,
+    /// at its type there, an open slot a De Bruijn variable (§8.17). `None` for every other
+    /// clause, filed as before. Written by [`KnowledgeBase::file_fact_key`] once the typer has
+    /// read the fact's type, and read back by `retract` to take the head out of the tree on
+    /// the path it was filed on.
+    fact_key: Option<TermId>,
     /// WI-458 — this head's own source span, or `None` when the loader recorded
     /// none (a synthesized head has no source text). Keyed HERE, on the rule
     /// itself, rather than read back from the `term_spans` side-table: that table
@@ -1509,6 +1516,18 @@ pub(crate) struct ScanAliasDecl {
     pub(crate) source: crate::span::SourceId,
     /// The target's base name as written (`Store` of `Store[State = WIS]`).
     pub(crate) target: String,
+}
+
+
+/// 077 S3.4 — a later load refused because it filed again the facts `relation` an earlier
+/// clause, `reader`, selects in a body its own load elaborated
+/// ([`KnowledgeBase::stale_fact_selections`]): the refusal's message and where it was said.
+#[derive(Clone, Debug)]
+pub(crate) struct StaleFactSelection {
+    pub(crate) reader: RuleId,
+    pub(crate) relation: Symbol,
+    pub(crate) message: String,
+    pub(crate) site: Option<crate::span::SourceSpan>,
 }
 
 pub struct KnowledgeBase {
@@ -2852,10 +2871,20 @@ pub struct KnowledgeBase {
     /// later one — its corrected retry — is not refused over them again
     /// ([`Self::is_clause_of_a_refused_load`]).
     refused_load_clauses: Vec<std::ops::Range<usize>>,
+    /// 077 S3.4 — each refusal of a later load that filed again the facts a clause its own load
+    /// elaborated selects (`typing::fact_goals`'s `refuse_elaborated_reader`). The refused load
+    /// does not unwind: its facts stay filed under the new slots, and the clause still selects
+    /// by the old key. So every later typer run raises each again, as an equality an earlier
+    /// load closed is ([`Self::equality_signatures`]), until a layer's discard takes it back.
+    stale_fact_selections: Vec<StaleFactSelection>,
     /// The rule slots whose guard the loader refused — an introducer no head column names, a
     /// `require` naming no type parameter — and dropped: what the guard would have declared is
     /// reported there, and the clause's calls that needed it are not refused again.
     clauses_with_a_refused_guard: std::collections::HashSet<usize>,
+    /// The variables of the introducers the loader refused on an equation or a `===` law (WI-582,
+    /// "has no bounding guard"), by [`VarId::raw`]. The refusal is the clause's one report: the
+    /// typer does not also hold the variable rigid where the condition fixes it (060.1 §9 item 3).
+    refused_introducer_vars: std::collections::HashSet<u32>,
     /// The head columns whose bound the clause's typing inferred rather than the author wrote
     /// (`typing::install_inferred_column_bounds`), by rule slot and column index: their
     /// generated test is the column's own type test, which states no requirement (060.1 §8.1).
@@ -3646,7 +3675,9 @@ impl KnowledgeBase {
             derived_provision_origin: std::collections::HashMap::new(),
             equality_signatures: std::collections::HashMap::new(),
             refused_load_clauses: Vec::new(),
+            stale_fact_selections: Vec::new(),
             clauses_with_a_refused_guard: std::collections::HashSet::new(),
+            refused_introducer_vars: std::collections::HashSet::new(),
             inferred_column_bounds: std::collections::HashSet::new(),
             sources: SourceRegistry::new(),
             extents: extent::ExtentRegistry::new(),
@@ -4016,6 +4047,17 @@ impl KnowledgeBase {
         self.clauses_with_a_refused_guard.insert(rid.index());
     }
 
+    /// Record that the loader refused the introducer whose variable is `var`
+    /// ([`Self::refused_introducer_vars`]).
+    pub(crate) fn note_refused_introducer(&mut self, var: VarId) {
+        self.refused_introducer_vars.insert(var.raw());
+    }
+
+    /// Whether `var` is a refused introducer's ([`Self::refused_introducer_vars`]).
+    pub(crate) fn is_refused_introducer(&self, var: VarId) -> bool {
+        self.refused_introducer_vars.contains(&var.raw())
+    }
+
     /// Record that column `column` of `rid` has a bound its typing inferred
     /// ([`Self::inferred_column_bounds`]).
     pub(crate) fn note_inferred_column_bound(&mut self, rid: RuleId, column: u32) {
@@ -4030,6 +4072,23 @@ impl KnowledgeBase {
     /// Whether the loader refused a guard of `rid` ([`Self::clauses_with_a_refused_guard`]).
     pub(crate) fn has_a_refused_guard(&self, rid: RuleId) -> bool {
         self.clauses_with_a_refused_guard.contains(&rid.index())
+    }
+
+    /// Record a refusal of a stale fact selection ([`Self::stale_fact_selections`]), once per
+    /// clause and relation.
+    pub(crate) fn note_stale_fact_selection(&mut self, stale: StaleFactSelection) {
+        if !self
+            .stale_fact_selections
+            .iter()
+            .any(|s| s.reader == stale.reader && s.relation == stale.relation)
+        {
+            self.stale_fact_selections.push(stale);
+        }
+    }
+
+    /// The recorded refusals of stale fact selections ([`Self::stale_fact_selections`]).
+    pub(crate) fn stale_fact_selections(&self) -> &[StaleFactSelection] {
+        &self.stale_fact_selections
     }
 
     /// Whether `rid` is a clause a refused load asserted ([`Self::refused_load_clauses`]).
@@ -6134,6 +6193,9 @@ impl KnowledgeBase {
             type_params: Vec::new(),
             head_projections: Vec::new(),
             head_vars,
+            // 077 S3.4: filed with no type key; the typer files a fact of a parametrized
+            // relation again under its key (`file_fact_key`).
+            fact_key: None,
             // WI-458: filled by the loader via `set_rule_head_span` once it has
             // this rule's RuleId; a synthesized head keeps `None`.
             head_span: None,
@@ -8663,6 +8725,7 @@ impl KnowledgeBase {
         let clause_kind = entry.clause_kind;
         let domain = entry.domain;
         let meta = entry.meta;
+        let fact_key = entry.fact_key;
         // WI-246: body atoms are occurrences with no separate refcount to
         // release; emptiness (fact-ness) reads the occurrence body.
         let is_fact = entry.body_nodes.is_empty();
@@ -8741,7 +8804,7 @@ impl KnowledgeBase {
             // drifted key removes nothing and the worst case is an orphan entry
             // pointing at a retracted rule — which `live_dedup_hit` already treats
             // as a miss and `insert` overwrites. Bounded, and the same exposure
-            // `remove_ground` ten lines below has had all along (it re-derives the
+            // `remove_keyed` ten lines below has had all along (it re-derives the
             // discrim path from this same head), so it is pre-existing rather than
             // introduced here — but it is a leak, not an impossibility. Measured cold: 5 value-fact retracts across
             // the entire 4139-test suite, against ~103k asserts — so a stash would
@@ -8765,7 +8828,7 @@ impl KnowledgeBase {
         // Remove from discrimination tree (before releasing terms). The
         // view-driven walk needs `&self`, so detach the index first (WI-348).
         self.with_discrim_detached(|kb, discrim| {
-            discrim.remove_ground(kb, &head_val, &id);
+            discrim.remove_keyed(kb, &head_val, fact_key, &id);
         });
 
         // Release refcounts (head/sort/domain/meta; the body atoms are
@@ -8783,7 +8846,37 @@ impl KnowledgeBase {
         if let Some(m) = meta {
             self.terms.release(m);
         }
+        if let Some(k) = fact_key {
+            self.terms.release(k);
+        }
     }
+
+    /// Proposal 077 S3.4 (060.1 §9 item 4) — file clause `id`'s head under the type key `key`
+    /// ([`discrim::SubstTree::insert_pattern_keyed`]), or under none: taken out of the tree on
+    /// the path it was filed on, and put back on the new one. Nothing where the key is the one
+    /// it is filed under, and nothing for a retracted clause, which is in no index. Whether the
+    /// clause was filed again.
+    pub(crate) fn file_fact_key(&mut self, id: RuleId, key: Option<TermId>) -> bool {
+        let entry = &self.rules[id.index()];
+        if entry.retracted || entry.fact_key == key {
+            return false;
+        }
+        let head = entry.head.clone();
+        let old = entry.fact_key;
+        self.with_discrim_detached(|kb, discrim| {
+            discrim.remove_keyed(kb, &head, old, &id);
+            discrim.insert_pattern_keyed(kb, &head, key, id);
+        });
+        if let Some(k) = key {
+            self.terms.incref(k);
+        }
+        if let Some(k) = old {
+            self.terms.release(k);
+        }
+        self.rules[id.index()].fact_key = key;
+        true
+    }
+
 
     // ── Sort management ─────────────────────────────────────────
 
@@ -10321,10 +10414,25 @@ impl KnowledgeBase {
         &self,
         pattern: &V,
     ) -> Vec<(RuleId, subst::Substitution)> {
+        self.query_view_keyed(pattern, None)
+    }
+
+    /// [`Self::query_view`] at a goal's TYPE KEY (077 S3.4): a fact of a parametrized relation
+    /// is a candidate where the key it is filed under matches `key`
+    /// ([`discrim::GoalTypeKey`]), and every other clause as `query_view` finds it. `None`
+    /// selects nothing by type.
+    pub(crate) fn query_view_keyed<V: term_view::TermView>(
+        &self,
+        pattern: &V,
+        key: Option<TermId>,
+    ) -> Vec<(RuleId, subst::Substitution)> {
         let rules = &self.rules;
+        let key = key.map(|k| {
+            discrim::GoalTypeKey::new(self, k, self.lookup_symbol(typing::FACT_KEY_ANY))
+        });
         let candidates = self
             .discrim
-            .query_resolved_value(self, pattern, true, |rid: &RuleId| {
+            .query_resolved_value_keyed(self, pattern, key.as_ref(), true, |rid: &RuleId| {
                 rules[rid.index()].head.clone()
             });
 

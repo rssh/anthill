@@ -180,16 +180,17 @@ fn a_bracket_entry_the_rule_does_not_declare_or_admit_is_refused() {
 
 /// A BRACKET ON A PAREN-LESS REFERENCE OF A DECLARING RULE IS REFUSED, as one alone on an
 /// operation is (kernel-language §5.4; the user, 2026-11-05): in a `let`, before a field and
-/// before a dot call, each once, naming the repair `cmpS[…]()`, which answers `4`. FAILS with
+/// before a dot call, each once, naming the repair `cmpS[…](…)`, which answers `4`. FAILS with
 /// the dot receiver's refusal backed out (measured before it was added): the field and the
 /// dot call each give two errors instead, "`cmpS` takes no type arguments: it is a declaration
 /// of kind Goal" and "unknown functor … `cmpS.head`" / "`cmpS.takeN`". The `let` passes either
-/// way.
+/// way. The repair passes the arguments, `cmpS[…](1, 5)`: the guarded `A` is rigid in the body
+/// since 077 S3.4 (kernel-language §5.3), and the row's `srcPair(?a, ?b)` there, which found them
+/// and fixed `A` to `Int64`, is refused.
 #[test]
 fn a_bracket_on_a_paren_less_reference_is_refused() {
     let ns = "j9ssg.bare";
-    let rules = "  fact srcPair(1, 5)\n  \
-                 rule cmpS[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], srcPair(?a, ?b), WeakOrd.compare(?a, ?b, ?c)\n";
+    let rules = "  rule cmpS[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n";
     let said = "`cmpS[…]` is a bracket on an operation or a relation, which binds its type parameters and \
                 is read only before a call's arguments, `cmpS[…](…)` — `cmpS[…]()` where none is written";
     for (case, body) in [
@@ -204,7 +205,7 @@ fn a_bracket_on_a_paren_less_reference_is_refused() {
         assert_one_refusal(&errs, said, case);
     }
     expect(
-        &answers(ns, rules, &[("repaired", "cmpS[A = Int64, WeakOrd = Descending]().head.c")]),
+        &answers(ns, rules, &[("repaired", "cmpS[A = Int64, WeakOrd = Descending](1, 5).head.c")]),
         &[("repaired", 4)],
     );
 }
@@ -366,7 +367,8 @@ fn a_recursion_passes_its_declared_requirement_at_every_turn() {
 /// ONE PARAMETER LIST PER RELATION (§8.4): `p[E]` beside `p[F]`, and `q[A]` beside `q[A, B]`, are
 /// refused at load, naming both lists. FAILS under [L]: both load. `s[E]` beside a clause that
 /// declares none, and two clauses declaring `[E]` with different guards, load under every
-/// axis — the controls.
+/// axis — the controls. The guarded clauses' bodies fix nothing (`true`): the guarded parameter
+/// is rigid in the body since 077 S3.4, and their `?x <=> 1` fixed it at `Int64`.
 #[test]
 fn a_relation_has_one_parameter_list() {
     let ns = "j9ssg.list";
@@ -379,17 +381,17 @@ fn a_relation_has_one_parameter_list() {
     assert!(errs[0].contains("and `[F]`"), "{errs:?}");
     let errs = crate::common::load_errors_of(&program(
         ns,
-        "  rule q[A](?x: A, ?y) :- WeakOrd[T = A], ?x <=> 1\n  \
-         rule q[A, B](?x: A, ?y: B) :- WeakOrd[T = A], Eq[T = B], ?x <=> 1\n",
+        "  rule q[A](?x: A, ?y) :- WeakOrd[T = A], true\n  \
+         rule q[A, B](?x: A, ?y: B) :- WeakOrd[T = A], Eq[T = B], true\n",
     ));
     assert_one_refusal(&errs, "`[A]`", "[A] beside [A, B]");
     assert!(errs[0].contains("and `[A, B]`"), "{errs:?}");
     let errs = crate::common::load_errors_of(&program(
         ns,
-        "  rule s[E](?x: E) :- WeakOrd[T = E], ?x <=> 1\n  \
+        "  rule s[E](?x: E) :- WeakOrd[T = E], true\n  \
          rule s(?x) :- ?x <=> 2\n  \
-         rule u[E](?x: E) :- WeakOrd[T = E], ?x <=> 1\n  \
-         rule u[E](?x: E) :- Eq[T = E], ?x <=> 2\n",
+         rule u[E](?x: E) :- WeakOrd[T = E], true\n  \
+         rule u[E](?x: E) :- Eq[T = E], true\n",
     ));
     assert!(errs.is_empty(), "CONTROL: one list, or none: {errs:?}");
 }

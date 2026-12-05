@@ -227,13 +227,17 @@ fn an_introducer_denotes_its_bound_at_any_depth() {
     assert_eq!(answers(&mut kb, "test.pw9a0.nested.g([[1]], ?b)"), 0);
     refused(&mut kb, "test.pw9a0.nested.g([1, 2], ?b)");
 
-    // (b) TWO introducers, each with its own guard, in two different positions.
+    // (b) TWO introducers, each with its own guard, in two different positions. `B` is a
+    // column of its own, which the body does not read: it was `?b: B` over `src`'s second
+    // column, whose `Int64`s fixed `B`, and a guarded parameter is rigid in the body since 077
+    // S3.4 (kernel-language §5.3).
     let mut kb = crate::common::load_kb_with(&list_src(
         "two",
-        "rule g[A, B](?a: List[T = A], ?b: B) :- src(?a, ?b), Summable[A], Summable[B]",
+        "rule g[A, B](?a: List[T = A], ?c: B, ?b) :- src(?a, ?b), Summable[A], Summable[B]",
     ));
-    assert_eq!(answers(&mut kb, "test.pw9a0.two.g([1, 2], 7)"), 1);
-    refused(&mut kb, "test.pw9a0.two.g([true], 8)");
+    assert_eq!(answers(&mut kb, "test.pw9a0.two.g([1, 2], 5, 7)"), 1);
+    refused(&mut kb, "test.pw9a0.two.g([true], 5, 8)");
+    refused(&mut kb, "test.pw9a0.two.g([1, 2], true, 7)");
 
     // (c) The introducer as an APPLICATION's head — `A[T = Int64]` means
     // `Summable[T = Int64]`, which is a bound with a nominal head and so decides. A

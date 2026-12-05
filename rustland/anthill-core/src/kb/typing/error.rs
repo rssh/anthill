@@ -898,6 +898,23 @@ pub enum TypeError {
         /// Where the relation is cited, which says what fixes a type there.
         cited_at: CitedAt,
     },
+    /// Proposal 077 S3.4 (060.1 §8.13) — a goal over a relation of FACTS fixes no type: nothing
+    /// at the goal — its arguments, its receiver bracket, another goal of its clause, a typed
+    /// column of its rule's head — fixes a slot its facts are selected by, so the goal would
+    /// read the type off a value when it runs, which §9 withdraws.
+    UnfixedFactGoal {
+        span: Option<Span>,
+        /// The relation of facts the goal is over.
+        relation: Symbol,
+        /// The column whose type is left open, for a bare relation of facts.
+        column: Option<Symbol>,
+        /// For an entity's goal, its sort and the parameter its receiver bracket fixes.
+        bracket: Option<(Symbol, Symbol)>,
+        /// What the goal is at as its clause leaves it.
+        ty: Value,
+        /// What of `ty` is open, as the message names it ([`open_slot_named`]).
+        slot: Option<String>,
+    },
     /// WI-325: a spec-op call left at least one type parameter abstract
     /// AND the enclosing operation's `requires` chain does not cover the
     /// spec sort. Without a covering `requires`, the runtime has no impl
@@ -996,6 +1013,14 @@ pub enum TypeError {
     /// raises it, the pipeline's and one made by hand alike; it becomes
     /// [`crate::kb::load::LoadError::ChangesSealedCode`].
     ChangesSealedCode {
+        span: Option<Span>,
+        message: String,
+    },
+    /// 077 S3.4 — a later load files an earlier load's facts by other types, and an earlier
+    /// clause that is not typed again selects them by the types they had
+    /// (`typing::fact_goals`'s `retype_readers_of_refiled_relations`, where the message is
+    /// built). It becomes [`crate::kb::load::LoadError::ChangesEarlierFactSelection`].
+    ChangesEarlierFactSelection {
         span: Option<Span>,
         message: String,
     },
@@ -1985,6 +2010,7 @@ impl TypeError {
     pub fn format(&self, kb: &KnowledgeBase) -> String {
         match self {
             TypeError::ChangesSealedCode { message, .. } => message.clone(),
+            TypeError::ChangesEarlierFactSelection { message, .. } => message.clone(),
             TypeError::TypeMismatch {
                 expected,
                 actual,
@@ -2582,6 +2608,14 @@ impl TypeError {
                 cited_at,
                 ..
             } => unfixed_relation_column_message(kb, *relation, *column, ty, slot.as_deref(), *parameter, *cited_at),
+            TypeError::UnfixedFactGoal {
+                relation,
+                column,
+                bracket,
+                ty,
+                slot,
+                ..
+            } => unfixed_fact_goal_message(kb, *relation, *column, *bracket, ty, slot.as_deref()),
             TypeError::MissingRequiresForSpecOp {
                 spec_op_sym,
                 spec_sort_sym,
@@ -2969,6 +3003,7 @@ impl TypeError {
             | TypeError::UnfillableOperationRequirement { span, .. }
             | TypeError::NoProvisionAtCarriers { span, .. }
             | TypeError::ChangesSealedCode { span, .. }
+            | TypeError::ChangesEarlierFactSelection { span, .. }
             | TypeError::TypeValueReadUnbacked { span, .. }
             | TypeError::TypeValueMemberReadUnbacked { span, .. }
             | TypeError::UnboundVariableRead { span, .. }
@@ -3005,6 +3040,7 @@ impl TypeError {
             | TypeError::NoFiniteType { span, .. }
             | TypeError::UnconstrainedCitationParam { span, .. }
             | TypeError::UnfixedRelationColumn { span, .. }
+            | TypeError::UnfixedFactGoal { span, .. }
             | TypeError::MissingRequiresForSpecOp { span, .. }
             | TypeError::ProvisionConditionOutOfScope { span, .. }
             | TypeError::LicensedCallWithoutRoute { span, .. }
@@ -3055,6 +3091,12 @@ impl TypeError {
                 message: message.clone(),
                 span: *span,
             },
+            TypeError::ChangesEarlierFactSelection { span, message } => {
+                LoadError::ChangesEarlierFactSelection {
+                    message: message.clone(),
+                    span: *span,
+                }
+            }
             TypeError::TypeMismatch {
                 context,
                 expected,
@@ -3562,6 +3604,17 @@ impl TypeError {
                     *parameter,
                     *cited_at,
                 ),
+                span: *span,
+            },
+            TypeError::UnfixedFactGoal {
+                span,
+                relation,
+                column,
+                bracket,
+                ty,
+                slot,
+            } => LoadError::UnfixedRelationColumn {
+                message: unfixed_fact_goal_message(kb, *relation, *column, *bracket, ty, slot.as_deref()),
                 span: *span,
             },
             TypeError::UnconstrainedCitationParam {
@@ -4310,6 +4363,44 @@ fn unfixed_relation_column_message(
         ty = type_display_with_rows(kb, ty),
         open = slot.unwrap_or("it"),
     )
+}
+
+/// [`TypeError::UnfixedFactGoal`]'s message: the goal's type as its clause leaves it, what of it
+/// is open, and the repair — the receiver bracket for an entity's goal, an argument's type for a
+/// bare relation's.
+fn unfixed_fact_goal_message(
+    kb: &KnowledgeBase,
+    relation: Symbol,
+    column: Option<Symbol>,
+    bracket: Option<(Symbol, Symbol)>,
+    ty: &Value,
+    slot: Option<&str>,
+) -> String {
+    let rel = short_name_of(kb.qualified_name_of(relation));
+    let ty = type_display_with_rows(kb, ty);
+    let open = slot.unwrap_or("it");
+    let why = "A goal over facts selects them by their type (proposal 060.1 §9, §8.13), and reads \
+               no type off a value";
+    match (bracket, column) {
+        (Some((sort, param)), _) => {
+            let sort = short_name_of(kb.qualified_name_of(sort));
+            let param = short_name_of(kb.local_name_of(param));
+            format!(
+                "this goal over `{rel}`'s facts leaves its type open: it is at `{ty}`, and nothing \
+                 fixes {open} — not its arguments, its receiver bracket or another goal of the \
+                 clause. {why}: write the type in the receiver bracket, `{sort}[{param} = …].{rel}(…)`, \
+                 or give the argument a type"
+            )
+        }
+        (None, column) => {
+            let col = column.map(|c| kb.local_name_of(c).to_string()).unwrap_or_default();
+            format!(
+                "this goal over `{rel}`'s facts leaves the type of its column `{col}` open: it is \
+                 `{ty}`, and nothing fixes {open} — not its arguments or another goal of the clause. \
+                 {why}: give the argument there a type"
+            )
+        }
+    }
 }
 
 /// What of `ty` is open, as [`TypeError::UnfixedRelationColumn`]'s message names it: the slot

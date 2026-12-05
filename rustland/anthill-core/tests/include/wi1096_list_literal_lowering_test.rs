@@ -239,6 +239,9 @@ fn negation_over_a_literal_holds_when_the_element_is_absent() {
 
 /// A literal of length > 1 and the EMPTY literal `[]`, since a one-element literal
 /// could be a special case at either end of the spine build.
+///
+/// `empty_ints` writes the element type since 077 S3.4: a goal over `empty_fact`'s facts
+/// selects them by it (060.1 §9, §8.13), and `nil()` names none.
 #[test]
 fn a_longer_literal_and_an_empty_literal_both_decide() {
     let mut kb = kb_of(
@@ -246,8 +249,9 @@ fn a_longer_literal_and_an_empty_literal_both_decide() {
            rule three_lacks(?m) :- mark(?m), contains([1, 2, 3], 9)\n  \
            rule empty_lacks(?m) :- mark(?m), contains([], 1)\n  \
            fact empty_fact([])\n  \
-           rule empty_is_nil(?m)   :- mark(?m), empty_fact(nil())\n  \
-           rule empty_not_cons(?m) :- mark(?m), empty_fact(cons(head: ?, tail: ?))\n",
+           rule empty_ints(?l: List[T = Int64]) :- empty_fact(?l)\n  \
+           rule empty_is_nil(?m)   :- mark(?m), empty_ints(nil())\n  \
+           rule empty_not_cons(?m) :- mark(?m), empty_ints(cons(head: ?, tail: ?))\n",
     );
     assert_eq!(decided(&mut kb, "wi1096.three_has"), 1);
     assert_eq!(any(&mut kb, "wi1096.three_lacks"), 0);

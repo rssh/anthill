@@ -683,6 +683,17 @@ fn dictionary_instance_refuses_what_it_does_not_read() {
 /// dictionary is at all of them, and a rule head's member spelling may name any (found by
 /// /code-review: the first parameter stood in for the provision rung's answer, and `?x:
 /// Pairing.B` was refused as "its `A`, not its `B`").
+///
+/// Since 077 S3.4 the clause cannot be driven. The carrier the member spelling names is rigid in
+/// the body (kernel-language §5.3), so the row's `src(?x)` over `fact src(pb(k: 1))`, which fixed
+/// it at `PB` and let the clause's read find `PB`'s provision when it ran, is refused there. A
+/// citation passes the dictionary instead, and one at `pb(k: 1)` is refused, "`Pairing[B = PB]` is
+/// not decided by the goal's types". PINNED, NOT THE RULE: the goal's dictionary is not built at a
+/// spec that receives on no parameter, though `Pairing[A = Int64, B = PB]` has one provider — also
+/// where an alias writes `A` (`sort PairInt = Pairing[A = Int64]`, `?x: PairInt.B`), and before
+/// 077 S3.4 alike (MEASURED on the 2026-12-02 build); `operation opq[X](x: X) -> Int64 requires
+/// Pairing[B = X]` called at `pb(k: 1)` loads. Closing that must change the second assertion to
+/// an answer.
 #[test]
 fn a_spec_with_no_receiving_parameter_takes_any_member_in_a_rule_head() {
     let body = "  sort Pairing
@@ -695,11 +706,16 @@ fn a_spec_with_no_receiving_parameter_takes_any_member_in_a_rule_head() {
     provides Pairing[A = Int64, B = PB]
     operation make() -> PB = pb(k: 0)
   end
-  fact src(pb(k: 1))
-  rule mine(?x: Pairing.B) :- src(?x)";
-    let mut kb = crate::common::load_kb_with(&program("pairing", body));
-    let answers = crate::common::query_unary(&mut kb, "p074.pairing.mine");
-    assert_eq!(answers.len(), 1, "{answers:?}");
+  rule mine(?x: Pairing.B) :- true";
+    crate::common::load_kb_with(&program("pairing", body));
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program(
+            "pairing",
+            &format!("{body}\n  rule cite() :- mine(PB.pb(k: 1))"),
+        )),
+        &["cite.body", "`Pairing[B = PB]` is not decided by the goal's types"],
+        "a citation at `pb(k: 1)`",
+    );
 }
 
 // ── T12: a constant holds a dictionary (stage 2, WI-20261113-24ZZ0; §2, "A constant may hold

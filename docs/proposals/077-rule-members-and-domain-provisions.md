@@ -555,6 +555,16 @@ generates — the 33 rows the fill moved stay as they are.
    derived provision per shape that occurs, as a tuple does (question 4), its members the
    outer-type test. A generic operation holding `requires SortDomain[T = X]` is then callable
    at every `X`.
+   **REFINED (user, 2026-12-05): at a spec its providers implement (`Set`), the test is deep
+   and `fill` waits.** `check` at `Set[T = X]` holds for a value whose sort provides `Set`. The
+   value is checked by that sort's own domain, at the type the provision maps `Set[T = X]` to
+   (`HashSet[T = X]`), built from the passed `SortDomain[T = X]`. It is one dispatch on the
+   value, as `Set.contains(s, x)` is dispatched on `s`, and it checks the elements too. A
+   shallow test (the value's sort provides `Set`, its elements unread) would let a set of
+   strings pass a `Set[T = Int64]` column, against 060.1 §9 item 5. `fill` on an unbound value
+   waits and generates nothing: a later load may add a provider, and two providers hold one set
+   in two forms. Built in S3b. Today no `SortDomain` exists for `Set`, and a `Set[T = Int64]`
+   column answers nothing for a `HashSet` value (WI-20261127-V69PS, 2026-12-05).
 10. **The member's name (§9).** `check`, or another (`conforms`, `member`)? `fill` already checks a
     bound value; the new member is the one that never generates. The name collides with no sort's
     own rule (§2): it names a member of `SortDomain`, and `checkCase` a rule of each block.

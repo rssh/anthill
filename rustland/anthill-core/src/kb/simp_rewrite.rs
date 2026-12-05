@@ -1145,11 +1145,14 @@ fn equation_at(
     // bound-carrying rule, so a typed equation rewrote no operation body and no
     // rule-body call: `keep(5, 7)` under `keep(?x: Summable.T, ?y) <=> ?x` stayed a
     // call, and a body-less operation the equation defines failed when it ran.
-    // Asked only of a rule with bounds: the predicate copies the match.
+    // Asked only of a rule with bounds: the predicate copies the match. A bound whose variable
+    // only the right side writes is not decided here, so the equation is not applied: its
+    // guard's witness is known when the rewrite runs (`UnfilledBound::Decline`).
     let subst = if kb.rule_type_bounds(rid).is_empty() {
         subst
     } else {
-        super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh)?
+        let decline = super::typing::UnfilledBound::Decline;
+        super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh, decline)?.0
     };
     // WI-20260820-8RJK8 — the equation's own `:- guard`, post-match. The TYPER
     // fires guarded equations too, and that is a decision rather than a

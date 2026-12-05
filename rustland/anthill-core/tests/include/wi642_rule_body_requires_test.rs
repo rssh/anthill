@@ -96,7 +96,11 @@ end
 /// ACCEPTANCE (declared-requires case): the same clause that DECLARES its requirement —
 /// a type parameter on the head's introducer and the guard `Relatable[T = A]` at it —
 /// loads clean, propagating the obligation to whoever queries it. It wrote
-/// `requires(Relatable[T])` in the body, removed by proposal 060.1 §5.
+/// `requires(Relatable[T])` in the body, removed by proposal 060.1 §5. Its body found its values,
+/// `I(b: ?x), I(b: ?y)`, which fixed `A` at `Blob`; the guarded `A` is rigid in the body since
+/// 077 S3.4 (kernel-language §5.3), and the caller passes them. The guard supplies `Relatable` to
+/// the call `related(?x, ?y)` (077 S3.4). FAILS with the guard not counted as a supplier (measured
+/// 2026-12-05): refused, "nothing provides `…Relatable`" — as on the build of 2026-12-02.
 #[test]
 fn declared_in_body_requires_loads_clean() {
     let src = format!(
@@ -105,7 +109,7 @@ namespace test.wi642.declared
   import anthill.prelude.{{Int64, Bool}}
   import test.wi642.declared.Relatable.{{related}}
 {PRELUDE}
-  rule linked[A](?x: A, ?y: A) :- Relatable[T = A], I(b: ?x), I(b: ?y), related(?x, ?y)
+  rule linked[A](?x: A, ?y: A) :- Relatable[T = A], related(?x, ?y)
 end
 "#
     );

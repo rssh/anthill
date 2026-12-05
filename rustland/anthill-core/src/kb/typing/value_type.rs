@@ -772,7 +772,25 @@ pub(super) fn seq_literal_value_type(
 /// is the follow-up; the cap is the crash-safety floor.)
 const TYPE_DEPTH_CAP: usize = 512;
 
-fn var_type_term(kb: &mut KnowledgeBase, subst: &Substitution, vid: VarId, depth: usize) -> Value {
+/// How [`value_type_term_d`] reads a value headed by a sort, not by a constructor
+/// ([`KnowledgeBase::is_type_value_head`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SortHeaded {
+    /// As a construction of that sort: a value the runtime made, where such a head is also a pair
+    /// the runtime builds (`Instance(dictionary, value)`), which is no type.
+    Construction,
+    /// As a type written as data, a value of `Type` (proposal 055 §2,
+    /// [`is_type_written_as_data`]): a clause's arguments as its source writes them.
+    WrittenType,
+}
+
+fn var_type_term(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    vid: VarId,
+    depth: usize,
+    sort_headed: SortHeaded,
+) -> Value {
     let mut cur = vid;
     let mut seen: std::collections::HashSet<VarId> = std::collections::HashSet::new();
     // The resolved chain in visit order — `seen` cycle-guards; `chain` gives the
@@ -827,7 +845,7 @@ fn var_type_term(kb: &mut KnowledgeBase, subst: &Substitution, vid: VarId, depth
         // bound). The head check also drops an incomparable bound (it meets to
         // `nothing`, a different head). Chain in visit order for determinism.
         // (never NAF-decide; WI-067).
-        let mut value_ty = value_type_term_d(kb, subst, &bound, depth);
+        let mut value_ty = value_type_term_d(kb, subst, &bound, depth, sort_headed);
         let value_head = sort_functor_of_view(kb, &value_ty);
         if value_head.is_some() {
             for &v in &chain {
@@ -864,6 +882,7 @@ pub(super) fn child_types_pos(
     v: &Value,
     pos_arity: usize,
     depth: usize,
+    sort_headed: SortHeaded,
 ) -> Vec<Value> {
     let mut out = Vec::with_capacity(pos_arity);
     for i in 0..pos_arity {
@@ -875,7 +894,7 @@ pub(super) fn child_types_pos(
         // every later child to the WRONG declared field — the "loud over silent" rule).
         let child: Option<Value> = v.pos_arg(kb, i).map(|item| item.to_value());
         match child {
-            Some(c) => out.push(value_type_term_d(kb, subst, &c, depth)),
+            Some(c) => out.push(value_type_term_d(kb, subst, &c, depth, sort_headed)),
             None => {
                 debug_assert!(
                     false,
@@ -896,13 +915,14 @@ fn child_types_named(
     subst: &Substitution,
     v: &Value,
     depth: usize,
+    sort_headed: SortHeaded,
 ) -> Vec<(Symbol, Value)> {
     let keys = v.named_keys(kb);
     let mut out = Vec::with_capacity(keys.len());
     for k in keys {
         let child: Option<Value> = v.named_arg(kb, k).map(|item| item.to_value());
         match child {
-            Some(c) => out.push((k, value_type_term_d(kb, subst, &c, depth))),
+            Some(c) => out.push((k, value_type_term_d(kb, subst, &c, depth, sort_headed))),
             None => {
                 debug_assert!(
                     false,
@@ -923,7 +943,17 @@ fn child_types_named(
 /// Returns the type as a `Value` type-term (the shape an occurrence's
 /// `inferred_type` holds: `Ref(S)` / `Fn{S, named}` / denoted).
 pub fn value_type_term(kb: &mut KnowledgeBase, subst: &Substitution, v: &Value) -> Value {
-    value_type_term_d(kb, subst, v, 0)
+    value_type_term_d(kb, subst, v, 0, SortHeaded::Construction)
+}
+
+/// [`value_type_term`] of a value as a clause's source writes it, where a type written as data is
+/// a value of `Type` (proposal 055 §2), as the typer reads it in a clause: `gbox(v: Box[V =
+/// Int64])` over `entity gbox(v: T)` is at `T = Type`. A fact's key reads its arguments so (077
+/// S3.4): read as a construction, `Box[V = Int64]` was typed as its own sort, `Box`, and the fact
+/// was filed where its goal, at `Type`, never met it. Not the runtime's reading: a value it made
+/// with a sort at its head is a pair (`Instance(dictionary, value)`), no type.
+pub(super) fn written_value_type_term(kb: &mut KnowledgeBase, subst: &Substitution, v: &Value) -> Value {
+    value_type_term_d(kb, subst, v, 0, SortHeaded::WrittenType)
 }
 
 fn value_type_term_d(
@@ -931,6 +961,7 @@ fn value_type_term_d(
     subst: &Substitution,
     v: &Value,
     depth: usize,
+    sort_headed: SortHeaded,
 ) -> Value {
     // A typed source occurrence carries its type in `inferred_type`; honor it before
     // a structural recompute.
@@ -945,19 +976,24 @@ fn value_type_term_d(
     }
     match v.head(kb) {
         ViewHead::Const(lit) => literal_sort(kb, &lit),
-        ViewHead::Var(Var::Global(vid)) => var_type_term(kb, subst, vid, depth),
+        ViewHead::Var(Var::Global(vid)) => var_type_term(kb, subst, vid, depth, sort_headed),
         // A De Bruijn / Rigid var has no runtime σ-binding to read here.
         ViewHead::Var(_) => fresh_type_var(kb),
         // A bare 0-ary constructor (`nil`) reaches the `Functor` arm below at arity
         // 0 since WI-20260902-CZJ2N, where `constructor_value_type(kb, c, &[], &[])`
         // is exactly what its own arm computed.
+        ViewHead::Functor { functor, .. }
+            if sort_headed == SortHeaded::WrittenType && kb.is_type_value_head(functor) =>
+        {
+            type_type_value(kb)
+        }
         ViewHead::Functor {
             functor,
             pos_arity,
             ..
         } => {
-            let pos_types = child_types_pos(kb, subst, v, pos_arity, depth + 1);
-            let named_types = child_types_named(kb, subst, v, depth + 1);
+            let pos_types = child_types_pos(kb, subst, v, pos_arity, depth + 1, sort_headed);
+            let named_types = child_types_named(kb, subst, v, depth + 1, sort_headed);
             constructor_value_type(kb, functor, &pos_types, &named_types)
         }
         // Bare identifier / bottom / opaque handle — no structural type to read.
@@ -2635,6 +2671,21 @@ pub(crate) fn dictionary_of_absence(
     Dictionary::build(kb, marker, Vec::new())
 }
 
+/// How [`typed_pattern_bounds_hold`] reads a bound whose variable the match left UNFILLED: a
+/// variable only the equation's right side writes, which its guard fills (`pick(?x) <=> w(?y:
+/// ?t) :- src(?y)`'s `?y`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum UnfilledBound {
+    /// Undecided, so the equation does not apply. The typer's reading at load, where the guard's
+    /// witness is not known: a call of an operation with no body that only such an equation would
+    /// rewrite is refused there (user, 2026-12-05).
+    Decline,
+    /// Set aside until the guard fills the variable (user, 2026-12-05: "Y is unfilled - delay"),
+    /// the resolver's reading. The answer says whether one was set aside; the resolver then reads
+    /// the bounds again, under [`Self::Decline`], on what the guard bound.
+    Delay,
+}
+
 /// WI-582 — the resolver-side firing guard for EXPLICIT typed rule patterns
 /// (`?x: T`), under the carrier-neutral one-way `match_view` firing (simp
 /// rewriter convergence). `match_view_oneway` binds each opened rule global
@@ -2642,25 +2693,36 @@ pub(crate) fn dictionary_of_absence(
 /// DeBruijn slot `db_index` is checked against `msubst[fresh[db_index]]` (its
 /// CARRIED type via `value_type_term`, WI-578) — no synthetic-`u32::MAX - n`
 /// decode. Three-valued (WI-067): a VARIABLE on either side suspends (don't fire);
-/// a refuted conformance skips; empty bounds (an untyped rule) trivially hold.
+/// a refuted conformance skips; empty bounds (an untyped rule) trivially hold. A bound
+/// whose variable the match left unfilled, and a requirement at it, are read as
+/// `unfilled` says; the `bool` is whether one was set aside ([`UnfilledBound::Delay`]).
 pub(crate) fn typed_pattern_bounds_hold(
     kb: &mut KnowledgeBase,
     rid: crate::kb::RuleId,
     msubst: &Substitution,
     fresh: &[VarId],
-) -> Option<Substitution> {
+    unfilled: UnfilledBound,
+) -> Option<(Substitution, bool)> {
     let bounds = kb.rule_type_bounds(rid).to_vec();
     if bounds.is_empty() {
-        return Some(msubst.clone());
+        return Some((msubst.clone(), false));
     }
     kb.open_rule_provider_requirements(rid, fresh);
     let mut check = msubst.clone();
+    let mut delayed = false;
     for (db_index, stored) in bounds {
         let Some(&gvid) = fresh.get(db_index as usize) else {
             return None; // no opened global for the bound slot → cannot decide
         };
         let Some(matched) = check.resolve_as_value(gvid).cloned() else {
-            return None; // the bound var did not match → cannot decide
+            // The match did not fill it: a variable only the right side writes.
+            match unfilled {
+                UnfilledBound::Decline => return None,
+                UnfilledBound::Delay => {
+                    delayed = true;
+                    continue;
+                }
+            }
         };
         // WI-20260911-5G28A — OPEN THE BOUND against the same `fresh` globals the head
         // was opened with. A bound's own type variables are frame slots since this
@@ -2692,7 +2754,16 @@ pub(crate) fn typed_pattern_bounds_hold(
         }
     }
     for r in kb.rule_provider_requirements(rid).to_vec() {
-        let carrier = check.resolve_as_value(fresh[r.carrier as usize])?.clone();
+        let Some(carrier) = check.resolve_as_value(fresh[r.carrier as usize]).cloned() else {
+            // At the type of a variable the match did not fill: read as its bound is.
+            match unfilled {
+                UnfilledBound::Decline => return None,
+                UnfilledBound::Delay => {
+                    delayed = true;
+                    continue;
+                }
+            }
+        };
         let instance = kb.term_from_debruijn(r.instance, fresh);
         let instance = walk_type_deep_value(kb, &check, &Value::term(instance));
         let FindDictFetch::Fetched(dictionary) =
@@ -2705,7 +2776,7 @@ pub(crate) fn typed_pattern_bounds_hold(
             return None;
         }
     }
-    Some(check)
+    Some((check, delayed))
 }
 
 /// WI-742 — the three-valued answer to "does this value's CARRIED type satisfy

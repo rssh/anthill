@@ -398,15 +398,17 @@ fn a_mixed_value_slot_call_takes_the_callers_dictionary() {
 /// introducer's type — unnamed and under a name: the typer has put the call's arguments in
 /// parameter order by the time the weave reads them, so no reader here sees it mixed. It pins
 /// the answer, `Leaf`'s own member. (The clause wrote `?d = require[Desc]`, the call its
-/// witness; proposal 060.1 §5 removed that form, and it answered the same 8 on d39bd428.)
+/// witness; proposal 060.1 §5 removed that form, and it answered the same 8 on d39bd428.) The
+/// citations pass the `leaf()`: the guarded `A` is rigid in the body since 077 S3.4
+/// (kernel-language §5.3), and the clauses' `holds(?x)`, which found it, is refused there.
 #[test]
 fn a_mixed_spec_operation_call_reads_the_declared_requirement() {
     let mut kb = crate::common::load_kb_with(&program(
         "wimhrn1.witness",
-        "  rule answer[A](?x: A, ?r) :- Desc[A], holds(?x), ?r <=> Desc.describe(1, x: ?x)\n  \
-         rule named[A](?x: A, ?r) :- require d: Desc[A], holds(?x), ?r <=> d.describe(1, x: ?x)\n  \
-         rule viaAnswer(?r) :- answer(?x, ?r)\n  \
-         rule viaNamed(?r) :- named(?x, ?r)\n",
+        "  rule answer[A](?x: A, ?r) :- Desc[A], ?r <=> Desc.describe(1, x: ?x)\n  \
+         rule named[A](?x: A, ?r) :- require d: Desc[A], ?r <=> d.describe(1, x: ?x)\n  \
+         rule viaAnswer(?r) :- answer(leaf(), ?r)\n  \
+         rule viaNamed(?r) :- named(leaf(), ?r)\n",
     ));
     assert_eq!(one(&mut kb, "wimhrn1.witness.viaAnswer"), Some(8), "`Leaf`'s own `describe`");
     assert_eq!(one(&mut kb, "wimhrn1.witness.viaNamed"), Some(8), "under a name");

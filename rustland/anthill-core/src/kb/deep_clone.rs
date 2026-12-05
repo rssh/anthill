@@ -416,6 +416,7 @@ impl Copier {
                 op_dicts,
                 closure_dicts,
                 clause_condition,
+                fact_key,
                 inferred_type,
                 lowered_receiver,
                 instance_conversion,
@@ -449,6 +450,7 @@ impl Copier {
                     op_dicts: RefCell::new(plain(&*op_dicts.borrow())),
                     closure_dicts: RefCell::new(plain(&*closure_dicts.borrow())),
                     clause_condition: std::cell::Cell::new(plain(&clause_condition.get())),
+                    fact_key: std::cell::Cell::new(plain(&fact_key.get())),
                     inferred_type: RefCell::new(
                         inferred_type.borrow().as_ref().map(|ty| self.value(ty)),
                     ),
@@ -967,6 +969,7 @@ impl Copier {
             type_params,
             head_projections,
             head_vars,
+            fact_key,
             head_span,
             item_span,
             rhs_node,
@@ -988,6 +991,7 @@ impl Copier {
             type_params: plain(type_params),
             head_projections: plain(head_projections),
             head_vars: plain(head_vars),
+            fact_key: plain(fact_key),
             head_span: plain(head_span),
             item_span: plain(item_span),
             rhs_node: rhs_node.as_ref().map(|rhs| {
@@ -1303,7 +1307,9 @@ impl KnowledgeBase {
             derived_provision_origin: plain(&self.derived_provision_origin),
             equality_signatures: plain(&self.equality_signatures),
             refused_load_clauses: plain(&self.refused_load_clauses),
+            stale_fact_selections: plain(&self.stale_fact_selections),
             clauses_with_a_refused_guard: plain(&self.clauses_with_a_refused_guard),
+            refused_introducer_vars: plain(&self.refused_introducer_vars),
             inferred_column_bounds: plain(&self.inferred_column_bounds),
             sources: self.sources.duplicate(),
             // Bare, or the copy was refused above (`ExtentRegistry::deep_clone_refusal`).

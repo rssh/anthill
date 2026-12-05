@@ -46,6 +46,8 @@ end
 /// A static operation is each provider's to supply (it has no body in the spec: a static
 /// operation with a body is the spec's own, and no provider overrides it), and the call names
 /// the requirement it reads, an unnamed guard not saying which instance a call naming none means.
+/// The citation fixes `A` by its argument: the guarded `A` is rigid in `keep`'s body since 077
+/// S3.4 (kernel-language §5.3), and the row's `src(?x)` there, which chose `Red`, is refused.
 #[test]
 fn a_named_requirement_threads_its_dictionary_to_a_static_call() {
     let mut kb = common::load_kb_with(
@@ -64,9 +66,8 @@ namespace test.dxvkAutomatic
   operation tag(x: Red) -> Int64 = 7
   operation code() -> Int64 = 7
  end
- fact src(red())
- rule keep[A](?x: A, ?r) :- src(?x), require t: Tagger[C = A, Out = Int64], t.code(?r)
- rule answer(?r) :- keep(?x, ?r)
+ rule keep[A](?x: A, ?r) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
+ rule answer(?r) :- keep(red(), ?r)
 end
 "#,
     );

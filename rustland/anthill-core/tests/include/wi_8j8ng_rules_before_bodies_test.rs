@@ -73,6 +73,8 @@
 //! comparison, which changes no verdict.
 
 use anthill_core::kb::load::{self, LoadOptions};
+use anthill_core::kb::term::{Literal, Term, TermId};
+use smallvec::SmallVec;
 
 use crate::common::{load_errors_of, load_in_a_later_call, load_stdlib_kb, rendered_load_errors};
 
@@ -196,6 +198,9 @@ const NZ: &str = "  rule nz[A](?b: A) :- PartialEq[T = A], Additive[T = A], neq(
 const NZ_PLAIN: &str = "  rule nz(?b) :- neq(?b, 0)";
 const LAW: &str = "  rule mul_div: div[A](mul(?a, ?b: A), ?b) = ?a :- EuclideanDomain[T = A], Additive[T = A], \
                    PartialEq[T = A], nz(?b)";
+/// The law at the one type the plain `nz` holds at: its `[A]` over that `nz` is refused
+/// ([`a_laws_parameter_its_condition_fixes_is_refused`]).
+const LAW_INT: &str = "  rule mul_div: div(mul(?a, ?b: Int64), ?b) = ?a :- nz(?b)";
 
 fn risky(ty: &str, contract: &str, call: &str) -> String {
     format!(
@@ -207,23 +212,24 @@ fn risky(ty: &str, contract: &str, call: &str) -> String {
 
 /// The law proves `(a * b) / b = a` at a divisor its guard holds of — `nz` passed the law's
 /// instances — and not at a zero one, in one load as with the law and `nz` in an earlier one.
+/// The plain `nz` holds at `Int64` alone, and is the condition of the law written at `Int64`.
 #[test]
 fn a_laws_goal_is_passed_the_laws_instances() {
     let guard = "effects { Boom :- neq((a * b) / b, a) }";
     let pre = "requires eq((a * b) / b, a)";
-    for (i, (nz, ty, call, decided)) in [
-        (NZ, "Int64", "risky(x, 2)", true),
-        (NZ, "BigInt", "risky(x, 2n)", true),
-        (NZ, "Int64", "risky(x, 0)", false),
-        (NZ_PLAIN, "Int64", "risky(x, 2)", true),
-        (NZ_PLAIN, "Int64", "risky(x, 0)", false),
+    for (i, (nz, law, ty, call, decided)) in [
+        (NZ, LAW, "Int64", "risky(x, 2)", true),
+        (NZ, LAW, "BigInt", "risky(x, 2n)", true),
+        (NZ, LAW, "Int64", "risky(x, 0)", false),
+        (NZ_PLAIN, LAW_INT, "Int64", "risky(x, 2)", true),
+        (NZ_PLAIN, LAW_INT, "Int64", "risky(x, 0)", false),
     ]
     .into_iter()
     .enumerate()
     {
         for (j, (contract, what)) in [(guard, "guard"), (pre, "precondition")].into_iter().enumerate() {
             let ns = |tag: &str| format!("test.s8j.law{i}{j}{tag}");
-            let lib = |tag: &str| law_ns(&ns(tag), &format!("{nz}\n{LAW}"));
+            let lib = |tag: &str| law_ns(&ns(tag), &format!("{nz}\n{law}"));
             let prog = |tag: &str| law_ns(&ns(tag), &risky(ty, contract, call));
             for (how, errs) in [("one load", one_load(&lib("a"), &prog("a"))), ("two loads", two_loads(&lib("b"), &prog("b")))] {
                 let undecided = if what == "guard" { owes_boom(&errs) } else { unproved(&errs, "risky") };
@@ -232,6 +238,112 @@ fn a_laws_goal_is_passed_the_laws_instances() {
             }
         }
     }
+}
+
+/// A LAW'S TYPE PARAMETER IS RIGID IN ITS CONDITION, as a rule's guarded parameter is (077 S3.4;
+/// the user, 2026-12-05; kernel-language §5.3). `mul_div`'s `[A]` over the plain `nz`, which holds
+/// at `Int64` alone, is refused: "expected A, got Int64", named by the law's subject `div`. It
+/// loaded before, `A` solved to `Int64`, and held at `Int64` alone, though it is written `[A]`.
+/// FAILS with an equation's parameter flexible (measured 2026-12-05): the law loads. The rows
+/// above pass either way: the plain `nz`'s law is written at `Int64`.
+#[test]
+fn a_laws_parameter_its_condition_fixes_is_refused() {
+    let errs = load_errors_of(&law_ns("test.s8j.lawpin", &format!("{NZ_PLAIN}\n{LAW}")));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("type mismatch in div.A (rule-type-parameter): expected A, got Int64"),
+        "{errs:?}"
+    );
+}
+
+/// A LAW'S BOUND VARIABLE IS RIGID IN ITS CONDITION, as its declared type parameter is, where the
+/// variable the bound types holds a value the caller passes: one on the law's left side (the user,
+/// 2026-12-05: "if it is variable, which hold type of value from caller, than yes, it should be
+/// the same as type-parameter"; kernel-language §5.3). `mul_div` written `?b: ?t` over the plain
+/// `nz` is refused, "expected ?t, got Int64", as `div[A](…)` is. So is a variable inside a bound:
+/// `?l: List[T = ?e]` over an `nzl` that holds at `List[T = Int64]` alone, "expected ?e, got
+/// Int64". Each loaded before, and held at `Int64` alone. FAILS with an equation's bound
+/// variables flexible (measured 2026-12-05): both laws load. The law written at `List[T = Int64]`
+/// loads either way, by design.
+#[test]
+fn a_laws_bound_variable_its_condition_fixes_is_refused() {
+    let law_t = "  rule mul_div: div(mul(?a, ?b: ?t), ?b) = ?a :- EuclideanDomain[T = ?t], nz(?b)";
+    let errs = load_errors_of(&law_ns("test.s8j.lawvar", &format!("{NZ_PLAIN}\n{law_t}")));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("type mismatch in div.?t (rule-type-parameter): expected ?t, got Int64"),
+        "{errs:?}"
+    );
+    let list_law = |element: &str| {
+        format!(
+            "namespace test.s8j.lawlist
+  import anthill.prelude.{{Int64, List}}
+  import anthill.prelude.PartialEq.{{neq}}
+  import anthill.prelude.List.{{append}}
+  rule nzl(?l) :- neq(?l, [0])
+  rule appNil: append(?l: List[T = {element}], []) = ?l :- nzl(?l)
+end
+"
+        )
+    };
+    let errs = load_errors_of(&list_law("?e"));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert!(
+        errs[0].contains("type mismatch in append.?e (rule-type-parameter): expected ?e, got Int64"),
+        "{errs:?}"
+    );
+    let at_int = load_errors_of(&list_law("Int64"));
+    assert!(at_int.is_empty(), "the law written at `List[T = Int64]`: {at_int:?}");
+}
+
+/// A VARIABLE ONLY ON A LAW'S RIGHT SIDE IS ITS CONDITION'S, not the caller's, so its bound's
+/// variables are left to the condition, which may fix them (user, 2026-12-05: "If inside -
+/// flexible (we control it)"). `pickIt`'s `?y` is bound by `src(?y)`, at `Int64`, and so is its
+/// `?t`: the law loads. The resolver's rewrite takes `pick(3)` to `w(5)`, the bound read on the
+/// guard's witness (wi_8rjk8's `a_bound_the_guard_fills_waits_for_the_guard` has the rest).
+///
+/// FAILS with every variable of an equation's head read as the caller's (measured 2026-12-05):
+/// "type mismatch in pick.?t (rule-type-parameter): expected ?t, got Int64". FAILS with a bound
+/// the match leaves unfilled declining, as before 2026-12-05: `pick(3)` stands.
+#[test]
+fn a_variable_only_on_a_laws_right_side_is_its_conditions() {
+    let mut kb = crate::common::load_kb_with(
+        "namespace test.s8j.rhs
+  import anthill.prelude.{Int64}
+  sort W
+    entity w(v: Int64)
+  end
+  fact src(5)
+  operation pick(x: Int64) -> W
+  rule pickIt: pick(?x) <=> w(?y: ?t) :- src(?y) @[simp]
+end
+",
+    );
+    let pick = kb.resolve_symbol("test.s8j.rhs.pick");
+    let three = kb.alloc(Term::Const(Literal::Int(3)));
+    let call = kb.alloc(Term::Fn {
+        functor: pick,
+        pos_args: SmallVec::from_slice(&[three]),
+        named_args: SmallVec::new(),
+    });
+    let rewritten = kb.simplify(call);
+    let Term::Fn {
+        functor,
+        pos_args,
+        named_args,
+    } = kb.get_term(rewritten).clone()
+    else {
+        panic!("`pick(3)` is not rewritten to a construction: {:?}", kb.get_term(rewritten));
+    };
+    assert_eq!(
+        kb.qualified_name_of(functor),
+        "test.s8j.rhs.W.w",
+        "`pick(3)` rewritten to {:?}",
+        kb.get_term(rewritten)
+    );
+    let args: Vec<TermId> = pos_args.iter().copied().chain(named_args.iter().map(|&(_, a)| a)).collect();
+    assert_eq!(args.len(), 1, "{:?}", kb.get_term(rewritten));
+    assert_eq!(kb.get_term(args[0]), &Term::Const(Literal::Int(5)), "the condition's `?y`");
 }
 
 // ── A body a proof runs before its turn ─────────────────────────────────────────────────────

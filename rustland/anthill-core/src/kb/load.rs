@@ -1558,6 +1558,16 @@ pub enum LoadError {
         message: String,
         span: Option<Span>,
     },
+    /// 077 S3.4 — a fact of the load changes the types an earlier load's facts are looked up by,
+    /// and an earlier rule that is not checked again looks them up: one whose body its own load
+    /// built with its providers — a body its requirements were woven into, or one holding a value
+    /// paired with its provider. It looks them up by the old types. `span` is the later load's
+    /// fact. Raised again by every later load ([`crate::kb::KnowledgeBase`]'s
+    /// `stale_fact_selections`).
+    ChangesEarlierFactSelection {
+        message: String,
+        span: Option<Span>,
+    },
     /// WI-1125 — a carrier supplies its own **`neq`**. Refused, because `neq` is not
     /// an override point at all: `PartialEq.neq` is a body in the spec, `Bool.not(eq(a,
     /// b))` (§8.3, `stdlib/anthill/prelude/eq.anthill`), the negation of the carrier's
@@ -3722,6 +3732,7 @@ impl LoadError {
             | LoadError::WrittenEffectRowLabel { span, .. }
             | LoadError::UnselectedInstance { span, .. }
             | LoadError::ChangesSealedCode { span, .. }
+            | LoadError::ChangesEarlierFactSelection { span, .. }
             | LoadError::AmbiguousSpecOpDispatch { span, .. }
             | LoadError::TypedPatternNotEnforced { span, .. }
             | LoadError::NonDefiningConnectiveHead { span, .. }
@@ -4417,7 +4428,8 @@ impl LoadError {
             LoadError::EqualityOfEarlierSort { carrier, changes } => {
                 equality_of_earlier_sort_message(carrier, changes)
             }
-            LoadError::ChangesSealedCode { message, span } => match span {
+            LoadError::ChangesSealedCode { message, span }
+            | LoadError::ChangesEarlierFactSelection { message, span } => match span {
                 Some(sp) => format!("{}: {}", loc.format_start(*sp), message),
                 None => message.clone(),
             },
@@ -6465,7 +6477,8 @@ impl std::fmt::Display for LoadError {
                 "{}",
                 equality_of_earlier_sort_message(carrier, changes)
             ),
-            LoadError::ChangesSealedCode { message, span } => match span {
+            LoadError::ChangesSealedCode { message, span }
+            | LoadError::ChangesEarlierFactSelection { message, span } => match span {
                 Some(sp) => write!(f, "{} at {}..{}", message, sp.start, sp.end),
                 None => write!(f, "{}", message),
             },
@@ -8209,6 +8222,16 @@ fn query_bracket_errors(kb: &mut KnowledgeBase, scope: ScopeId, file: &ParsedFil
             stack.extend(file.terms.get(id).subterms());
         }
     }
+    // 077 S3.4 — a query's goals, whose receiver bracket on an entity's constructor the converter
+    // reads: the type the goal selects the entity's facts by.
+    let goals: HashSet<ParseTermId> = file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fact(fact) => Some(fact.term),
+            _ => None,
+        })
+        .collect();
     let mut errors = Vec::new();
     for id in file.terms.ids() {
         if unread.contains(&id) {
@@ -8259,7 +8282,10 @@ fn query_bracket_errors(kb: &mut KnowledgeBase, scope: ScopeId, file: &ParsedFil
                     position: CallTypeArgsPosition::NoChannel,
                     span,
                 });
-            } else if Some(k) == recv_type_key && matches!(aux.as_ref(), ParseAux::TypeExpr(_)) {
+            } else if Some(k) == recv_type_key
+                && matches!(aux.as_ref(), ParseAux::TypeExpr(_))
+                && !(goals.contains(&id) && kb.is_entity_constructor(callee_sym))
+            {
                 errors.push(LoadError::InvalidTypeArgument {
                     detail: format!(
                         "a companion receiver's type bracket is not read in a query pattern \
@@ -28085,6 +28111,24 @@ pub fn convert_patterns_untyped(
     for &parse_id in parse_ids {
         // A typed variable declares goals a typed query reads (proposal 010.1 §3.1); a pattern
         // no typer reads has nothing to read them with, so one written here is refused.
+        // 077 S3.4 — and so is a receiver bracket, which fixes the type a typed query's goal
+        // selects an entity's facts by: nothing reads it here.
+        let recv_type_key = parsed.symbols.lookup("recv_type");
+        if let Term::Fn { named_args, .. } = parsed.terms.get(parse_id) {
+            if named_args.iter().any(|&(k, v)| {
+                Some(k) == recv_type_key
+                    && matches!(parsed.terms.get(v), Term::ParseAux(aux)
+                        if matches!(aux.as_ref(), ParseAux::TypeExpr(_)))
+            }) {
+                errors.push(LoadError::Other {
+                    message: "a receiver bracket (`Sort[…].ctor(…)`) is read only by a typed query, \
+                              where it fixes the type the goal selects the entity's facts by; this \
+                              pattern is not typed (a structural browse, or a goal built at run time)"
+                        .to_string(),
+                });
+                continue;
+            }
+        }
         let mut typed = Vec::new();
         query_typed_variables(parsed, parse_id, &mut typed);
         if let Some((var, _)) = typed.first() {
@@ -29653,10 +29697,21 @@ fn convert_query_node(
                         && matches!(parse_terms.get(v), Term::ParseAux(aux)
                             if matches!(aux.as_ref(), crate::parse::ir::ParseAux::SortBindings(_)))
                 });
+            // 077 S3.4 — and a receiver bracket on a goal over an entity's facts is no argument:
+            // it fixes the type the goal selects them by, read below.
+            let recv_type_key = parse_symbols.lookup("recv_type");
+            let goal_receiver = fold == ConstFold::Goal
+                && kb.is_entity_constructor(kb_functor)
+                && named_args.iter().any(|&(k, v)| {
+                    Some(k) == recv_type_key
+                        && matches!(parse_terms.get(v), Term::ParseAux(aux)
+                            if matches!(aux.as_ref(), crate::parse::ir::ParseAux::TypeExpr(_)))
+                });
             let named_args: SmallVec<[(Symbol, ParseTermId); 2]> = named_args
                 .iter()
                 .copied()
                 .filter(|&(k, _)| !(goal_bracket && Some(k) == type_args_key))
+                .filter(|&(k, _)| !(goal_receiver && Some(k) == recv_type_key))
                 .collect();
             let goal_slots = match fold {
                 ConstFold::Goal => const_fold_goal_slots(kb, kb_functor, pos_args.len()),
@@ -30046,6 +30101,17 @@ fn convert_query_node(
             }
 
             let expr = nullary_query_canon(kb, kb_functor, new_pos, new_named.into_vec(), fold);
+            // 077 S3.4 — a goal over an entity's facts fixes the type it selects them by with its
+            // receiver bracket (`Holder[E = Int64].holder(h: ?x)`), read as a rule body's is
+            // ([`Loader::with_goal_receiver_bracket`]) and typed with the query.
+            let expr = if goal_receiver {
+                lend_to_loader(kb, parsed, scope, var_map, errors, |loader| {
+                    loader.with_goal_receiver_bracket(parse_id, Some(expr))
+                })
+                .expect("the bracket's reader gives back the goal it is handed")
+            } else {
+                expr
+            };
             if !goal_bracket {
                 expr
             } else if fold != ConstFold::Goal {
@@ -32637,6 +32703,16 @@ struct Loader<'a> {
     // ([`Loader::rule_head_bound_var`]), as an operation body reads its own `T` in a call's
     // bracket; nothing else of a head bound's reading applies.
     in_goal_own_bracket: bool,
+    // 077 S3.4 (060.1 §8.25): are we lowering the receiver bracket of an entity goal in a rule
+    // body (`Holder[E = T].holder(h: ?w)`)? The rule's type parameters are read there as the
+    // clause's own, guarded or not ([`Loader::goal_receiver_bracket_var`]), and each one read
+    // joins the clause's frame ([`Loader::goal_receiver_bracket_vars`]).
+    in_goal_receiver_bracket: bool,
+    // 077 S3.4 — the rule's own type parameters the receiver brackets of its entity goals name,
+    // in the order read: each joins the clause's frame at its assert, as a head bound's variable
+    // does, so a citation's bracket binds it and its guard's dictionary is read at it. Cleared
+    // per rule with `rule_tvar_vars`.
+    goal_receiver_bracket_vars: Vec<VarId>,
     // WI-20261005-KSSA4: the specs the rule-head bound being lowered reached as a
     // REQUIREMENT on its variable rather than as a written type — through a
     // head-introduced type variable's guard ([`Loader::rule_head_bound_alias`]) or through
@@ -33135,6 +33211,8 @@ impl<'a> Loader<'a> {
             rule_named_requirements: Vec::new(),
             in_rule_head_bound: false,
             in_goal_own_bracket: false,
+            in_goal_receiver_bracket: false,
+            goal_receiver_bracket_vars: Vec::new(),
             rule_head_bound_anchors: Vec::new(),
             in_op_contract_clause: false,
             contract_clause: None,
@@ -33843,6 +33921,21 @@ impl<'a> Loader<'a> {
             return None;
         }
         self.rule_tvar_vars.get(name).copied()
+    }
+
+    /// 077 S3.4 (060.1 §8.25) — the variable `name` stands for in an entity goal's receiver
+    /// bracket (`Holder[E = T].holder(h: ?w)`), where it is a type parameter the rule's head
+    /// introduced: the guard's carrier where a guard bounds it (`SortDomain[T = T]`), the rule's
+    /// own variable where none does. `None` elsewhere, for a guard with no carrier, and for any
+    /// other name.
+    fn goal_receiver_bracket_var(&self, name: &str) -> Option<VarId> {
+        if !self.in_goal_receiver_bracket {
+            return None;
+        }
+        match self.rule_head_tvar(name)? {
+            RuleTvar::Bounded(requirement) => requirement.carrier,
+            RuleTvar::Unbounded => self.rule_tvar_vars.get(name).copied(),
+        }
     }
 
     /// 060.1 §9 item 3 — the names of the columns the head `tid` writes: each variable in it
@@ -42560,6 +42653,36 @@ impl<'a> Loader<'a> {
         expr
     }
 
+    /// 077 S3.4 — `expr`, an entity constructor built at a rule body's GOAL position, with the
+    /// receiver bracket the author wrote on it, consumed ([`Self::build_recv_type`]'s written
+    /// half). `expr` as it is where none is written.
+    fn with_goal_receiver_bracket(&mut self, parse_id: ParseTermId, expr: Option<Expr>) -> Option<Expr> {
+        let Some(Expr::Apply {
+            recv_type: None,
+            functor,
+            pos_args,
+            named_args,
+            type_args,
+        }) = expr
+        else {
+            return expr;
+        };
+        let recv_type = self.read_parse_recv_type(parse_id).map(|te| {
+            self.consumed_recv_types.insert(parse_id);
+            let saved = std::mem::replace(&mut self.in_goal_receiver_bracket, true);
+            let value = self.written_type_to_value(&te);
+            self.in_goal_receiver_bracket = saved;
+            value
+        });
+        Some(Expr::Apply {
+            recv_type,
+            functor,
+            pos_args,
+            named_args,
+            type_args,
+        })
+    }
+
     /// The child loops of [`Self::entity_ctor_expr`], split out only so the
     /// `descs_emitted_by_convert` save/restore around them cannot be skipped by an early
     /// `return` added later.
@@ -43077,7 +43200,15 @@ impl<'a> Loader<'a> {
         // A constraint's typed variable (`?a: T`) is its variable here: the type is the bound
         // the constraint's clause takes, recorded where the goal was first converted
         // ([`Self::assert_constraint_goal_clause`]).
-        if self.in_constraint_goals && is_typed_variable_mark(self.parsed, parse_id) {
+        //
+        // An equation's right side's too: the head term's conversion stripped it and recorded
+        // its bound, and a fire splices this occurrence. Kept, the mark was copied into the
+        // rewrite's value: `pick(1)` under `pick(?a) <=> wrap(?p: Int64) :- src(?a, ?p)` gave
+        // `wrap(v: typed_var(42))` on an occurrence goal, and a call of `pk3(?a) <=> wrap(?a:
+        // Int64)` in a rule body was refused at load ("typed_var.apply … unknown functor").
+        if (self.in_constraint_goals || self.lowering_equation_rhs)
+            && is_typed_variable_mark(self.parsed, parse_id)
+        {
             if let Term::Fn { pos_args, .. } = self.parsed.terms.get(parse_id).clone() {
                 if let Some(&var) = pos_args.first() {
                     return self.build_body_atom_occurrence_inner(var);
@@ -43486,7 +43617,19 @@ impl<'a> Loader<'a> {
                 let reflect_form =
                     !type_value && node_occurrence::is_reflect_form_functor(self.kb, new_functor);
                 let entity_native = if written_entity && !reflect_form {
-                    self.entity_ctor_expr(parse_id, new_functor)
+                    let expr = self.entity_ctor_expr(parse_id, new_functor);
+                    // 077 S3.4 (060.1 §8.25) — A GOAL OVER AN ENTITY'S FACTS READS ITS RECEIVER
+                    // BRACKET: `Holder[E = T].holder(h: ?w)` puts the goal at `Holder[E = T]`,
+                    // and the typer meets the bracket with the goal's own instance
+                    // (`typing::settle_fact_goals`). At a goal alone, and only a WRITTEN one: a
+                    // constructor anywhere else in a rule body is a term the clause matches, and
+                    // its bracket is still refused (`check_unconsumed_recv_types`); a constructor
+                    // named through an alias is the sort's constructor, as in a fact head.
+                    if at_goal && !is_wrapper {
+                        self.with_goal_receiver_bracket(parse_id, expr)
+                    } else {
+                        expr
+                    }
                 } else {
                     // WI-20260902-2NXAC — the three COLLECTION LITERALS, the largest
                     // reflect-keyed group still on the round-trip (192 of 284 censused
@@ -47274,6 +47417,13 @@ impl<'a> Loader<'a> {
                     // 060.1 §9 items 1–2 — the rule's type parameter, which no guard bounds, in a
                     // head bound and in a body goal's own bracket.
                     if let Some(var) = self.rule_head_bound_var(name) {
+                        return node_occurrence::TypeChild::Interned(self.kb.alloc(Term::Var(Var::Global(var))));
+                    }
+                    // 077 S3.4 — and in an entity goal's receiver bracket, guarded or not.
+                    if let Some(var) = self.goal_receiver_bracket_var(name) {
+                        if !self.goal_receiver_bracket_vars.contains(&var) {
+                            self.goal_receiver_bracket_vars.push(var);
+                        }
                         return node_occurrence::TypeChild::Interned(self.kb.alloc(Term::Var(Var::Global(var))));
                     }
                 }
@@ -51659,6 +51809,7 @@ impl<'a> Loader<'a> {
         // (the panic "the provider dictionary belongs to the rule frame").
         self.rule_tvar_bounds.clear();
         self.rule_tvar_vars.clear();
+        self.goal_receiver_bracket_vars.clear();
         self.rule_tvar_further_guards.clear();
         self.rule_named_requirements.clear();
     }
@@ -51886,6 +52037,7 @@ impl<'a> Loader<'a> {
         // introducer set is empty and `rule_tvar_bounds` stays empty.
         self.rule_tvar_bounds.clear();
         self.rule_tvar_vars.clear();
+        self.goal_receiver_bracket_vars.clear();
         self.rule_tvar_further_guards.clear();
         self.rule_named_requirements.clear();
         let mut folded_guard_ids: std::collections::HashSet<ParseTermId> =
@@ -52276,6 +52428,27 @@ impl<'a> Loader<'a> {
         // from head + occurrences and close both to De Bruijn — no term body.
         // The heads have lowered each introducer's first guard; the further ones, and the
         // names, are read before the body, whose calls through a name read them.
+        // 077 S3.4 (060.1 §9 item 6) — an introducer's first guard that no head bound named is
+        // lowered here, as a head bound naming it lowers it: an entity goal's receiver bracket
+        // may name the introducer (`rule some[T]() :- SortDomain[T = T], Holder[E = T].holder(h:
+        // ?w)`), and the clause then reads the requirement. One no bracket names either stays
+        // off the clause's frame, and is refused below as a parameter no column holds.
+        for name in introducer_order.clone() {
+            let Some(RuleTvar::Bounded(requirement)) = self.rule_head_tvar(&name) else {
+                continue;
+            };
+            let Some(carrier) = requirement.carrier else { continue };
+            if !self.kb.type_var_provider_requirements(carrier).is_empty() {
+                continue;
+            }
+            let mut anchors = vec![RuleBoundAnchor {
+                spec: requirement.spec,
+                carrier: requirement.carrier,
+                carrier_param: requirement.carrier_param,
+                element: requirement.element,
+            }];
+            self.materialize_rule_carrier_bound(requirement.instance, &mut anchors);
+        }
         self.rule_named_requirements = self.register_further_guards();
         let mut body_nodes: Vec<Rc<NodeOccurrence>> = Vec::new();
         if let Some(terms) = r.body.as_ref() {
@@ -52460,6 +52633,18 @@ impl<'a> Loader<'a> {
                     vars
                 })
                 .unwrap_or_default();
+            // 077 S3.4 — and the rule's own type parameters its entity goals' receiver brackets
+            // name (`Holder[E = T].holder(h: ?w)`): the goal is at `T`, which its citation fixes.
+            // A guarded one brings its guard's dictionary with it, as a head bound's carrier does.
+            let mut bound_vars = bound_vars;
+            for carrier in self.goal_receiver_bracket_vars.clone() {
+                let with_guard = std::iter::once(carrier).chain(self.kb.provider_requirement_frame_vars(carrier));
+                for v in with_guard.collect::<Vec<_>>() {
+                    if bound_var_joins_frame(self.kb, v, equational) && !bound_vars.contains(&v) {
+                        bound_vars.push(v);
+                    }
+                }
+            }
             let rid = self.kb.assert_rule_debruijn_with_bound_vars(
                 kb_head,
                 body_nodes.clone(),
@@ -52620,6 +52805,17 @@ impl<'a> Loader<'a> {
                     }
                 }
             }
+            // 077 S3.4 — a relational clause no head bound types, whose entity goals' receiver
+            // brackets name its type parameters (`rule some[T]() :- SortDomain[T = T],
+            // Holder[E = T].holder(h: ?w)`): the guards of those parameters are its requirements,
+            // read where the clause runs, as a head bound's are.
+            if head_type_bounds.get(head_idx).is_none_or(|b| b.is_empty())
+                && !self.goal_receiver_bracket_vars.is_empty()
+                && !equational
+                && !self.kb.is_directional_equation(rid)
+            {
+                self.kb.install_rule_type_bounds(rid, &[]);
+            }
             // 060.1 §2 — the parameters this clause declares, which a citation's bracket
             // binds. A parameter the guard names a provider at (`T[A]`, an enclosing
             // sort's parameter) has no frame variable and is not one; one no head bound
@@ -52680,7 +52876,11 @@ impl<'a> Loader<'a> {
             } else if (!relational || law) && !guarded {
                 // An equation's introducer is its rewrite's (WI-582), which reads its variable
                 // through the guard's spec — a `===` law's too: one with no guard is no parameter
-                // of a relation, and is refused as before §9.
+                // of a relation, and is refused as before §9. The refusal is the one report: the
+                // typer does not also hold its variable rigid where the condition fixes it.
+                if let Some(&var) = self.rule_tvar_vars.get(name) {
+                    self.kb.note_refused_introducer(var);
+                }
                 self.errors.push(LoadError::Other {
                     message: format!(
                         "WI-582: rule type-variable `{name}` has no bounding guard (expected a \

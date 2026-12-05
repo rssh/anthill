@@ -26,10 +26,11 @@
 //!    of `memT` and `memU` fail — quadratic again; every other row passes.
 //!  * [D] the slot passed but nothing dropped at the open: the same two rows fail.
 //!  * [S] the evidence read off the goal argument's typer stamp, not the check's type: three
-//!    rows fail — `the_type_the_check_established_is_the_evidence` (`strs(["a"])` answers),
+//!    rows failed — `the_type_the_check_established_is_the_evidence` (`strs(["a"])` answered),
 //!    `a_part_of_another_branch_is_not_trusted` (the right branch's `?t` is stamped
 //!    `List[T = Bool]`, and trusted), and `memU`'s linearity (its tail's stamp names another
-//!    variable than its bound).
+//!    variable than its bound). Since 077 S3.4 the first one's clause is refused at load (its
+//!    body fixes its guarded `E`), and the other two measure [S].
 //!  * [C] a clause holding a cut trusts as any other: `a_cut_keeps_the_callee_fill_before_it`
 //!    fails — four answers where the callee's fill committed to one.
 //!  * [P] every `<=>` of the body counted as on the path: `a_part_of_another_branch_is_not_
@@ -39,7 +40,7 @@
 //! checked once where it enters, and the refusal of `[[]]` at `List[T = Int64]` (the caller's
 //! check runs).
 
-use crate::common::{load_kb_with, query_pattern_term};
+use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, query_pattern_term};
 use anthill_core::kb::resolve::ResolveConfig;
 use anthill_core::kb::KnowledgeBase;
 
@@ -54,7 +55,6 @@ namespace yfd7ft
   rule memU(?x, ?l) :- (?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail: ?t), memU(?x, ?t))
 
   rule ints(?m: List[T = Int64]) :- true
-  rule strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)
 
   rule pair(?m: List[T = Bool]) :- ?m <=> [?, ?]
   rule outerPair(?l: List[T = Bool]) :- pair(?l)
@@ -158,21 +158,26 @@ fn an_unchecked_list_column_is_linear() {
     assert_linear(&mut kb, "memX");
 }
 
-/// THE EVIDENCE IS THE CHECK'S TYPE, never the typer's stamp at the goal. `strs`'s column is
-/// `List[T = E]`, and its goal `ints(?l)` is typed at `ints`'s `List[T = Int64]` — the call's
-/// own column, not anything the check established: `strs`'s check admits `["a"]`, a `List[T =
-/// String]`. `ints` is handed a check, and refuses it. FAILS under [S]: `ints` trusted,
-/// `strs(["a"])` answers.
-///
-/// `E` is guarded (`PartialEq[T = E]`), which is what lets the goal narrow it: the fixture wrote
-/// `?l: List[T = ?e]` until 060.1 §9 item 3 quantified a bound's variable, and refused a body
-/// that fixes one ("expected ?e, got Int64"). [S] re-run on this spelling (2026-12-03, `of_arg`
-/// answering the argument occurrence's `inferred_type`): the row fails as before.
+/// THE EVIDENCE IS THE CHECK'S TYPE, never the typer's stamp at the goal. The clause that
+/// measured it is refused at load now, so no caller's check can admit what its goal's column
+/// does not. `strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)` checked its column at
+/// `List[T = E]`, which admitted `["a"]`, while its goal `ints(?l)` was typed at `ints`'s `List[T
+/// = Int64]`; `ints` was handed a check, and refused `["a"]` (under [S] `ints` was trusted, and
+/// `strs(["a"])` answered). The goal fixes `E`, which is rigid in the body since 077 S3.4, as an
+/// operation's type parameter is under its `requires` (kernel-language §5.3): "expected E, got
+/// Int64". (It wrote `?l: List[T = ?e]` until 060.1 §9 item 3 quantified a bound's variable, and
+/// then guarded `E`, which left it free.) FAILS with that change backed out (measured 2026-12-05):
+/// the clause loads.
 #[test]
 fn the_type_the_check_established_is_the_evidence() {
-    let mut kb = load_kb_with(PROGRAM);
-    assert_eq!(run(&mut kb, r#"yfd7ft.strs(["a"])"#).0, 0, "`[\"a\"]` is no `List[T = Int64]`");
-    assert_eq!(run(&mut kb, "yfd7ft.strs([1, 2])").0, 1, "`[1, 2]` is one");
+    let strs = "  rule strs[E](?l: List[T = E]) :- PartialEq[T = E], ints(?l)\n";
+    let src = PROGRAM.replacen("  rule ints(?m: List[T = Int64]) :- true\n", &format!("  rule ints(?m: List[T = Int64]) :- true\n{strs}"), 1);
+    assert_ne!(src, PROGRAM, "the clause is written into the program");
+    assert_refused_naming(
+        &load_errors_of(&src),
+        &["type mismatch in strs.E (rule-type-parameter): expected E, got Int64"],
+        "a body that fixes its guarded `E`",
+    );
 }
 
 /// CONTROL — GENERATION IS OWNED UPSTREAM. `outerPair`'s column is established by its own

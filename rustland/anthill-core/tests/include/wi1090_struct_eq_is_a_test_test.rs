@@ -276,24 +276,32 @@ end
 /// `parse_equation_lhs` (the defining subset, the meaning).
 ///
 /// The body goal `p1090(?x)` is load-bearing: without it the folded guard leaves no
-/// body goals and the rule is refused by the row above, which would hide this one.
+/// body goals and the rule is refused by the row above, which would hide this one. It is of
+/// every type (`?x === ?x`), so it fixes no `t`.
+///
+/// A `===` head's `[t]` is rigid in its condition, as a rule's guarded type parameter is (077
+/// S3.4; the user, 2026-12-05; kernel-language §5.3): `p1090` at `Int64` (`?x === 1`) fixes it,
+/// and the head is refused, "expected t, got Int64", named by its subject `g1090`. The `<=>`
+/// spelling types no column at `t`, so that condition fixes nothing of it, and it loads. FAILS
+/// with a `===` head's parameter flexible (measured 2026-12-05): the pinned `===` head loads.
+/// The two clean spellings pass either way.
 #[test]
 fn a_bodied_struct_eq_head_keeps_its_type_var_introducer() {
     // The `===` head is a predicate's, whose introducer types a column (proposal 060.1: one no
     // column names is refused); the untagged `<=>` equation admits no typed column (WI-582).
-    let src = |connective: &str, column: &str| {
+    let src = |p1090: &str, connective: &str, column: &str| {
         format!(
             r#"
 namespace wi1090.tvar
   import anthill.prelude.{{Int64, Eq}}
-  rule p1090(?x) :- ?x === 1
+  rule p1090(?x) :- {p1090}
   rule g1090[t]({column}) {connective} ?x :- Eq[t], p1090(?x)
 end
 "#
         )
     };
     for (connective, column) in [("===", "?x: t"), ("<=>", "?x")] {
-        let errs = load_errors(&src(connective, column));
+        let errs = load_errors(&src("?x === ?x", connective, column));
         assert!(
             errs.is_empty(),
             "`{connective}`: a connective head's `[t]` rides on its LHS operand, so the \
@@ -301,6 +309,45 @@ end
              the two must not differ on a SHAPE question. Got: {errs:?}",
         );
     }
+    let pinned = load_errors(&src("?x === 1", "===", "?x: t"));
+    assert_eq!(pinned.len(), 1, "a `===` head whose condition fixes its `t`: {pinned:?}");
+    assert!(
+        pinned[0].contains("type mismatch in g1090.t (rule-type-parameter): expected t, got Int64"),
+        "{pinned:?}"
+    );
+    assert!(
+        load_errors(&src("?x === 1", "<=>", "?x")).is_empty(),
+        "the `<=>` spelling types no column at `t`"
+    );
+}
+
+/// A `===` HEAD'S BOUND VARIABLE IS RIGID IN ITS CONDITION, as its `[t]` is: both of its sides
+/// are the goal's, which the caller passes (the user, 2026-12-05; kernel-language §5.3).
+/// `g1090(?x: ?t) === ?x` over a `p1090` at `Int64` (`?x === 1`) is refused, "expected ?t, got
+/// Int64", named by its subject `g1090`; over a `p1090` of every type (`?x === ?x`) it loads.
+/// FAILS with an equation's and a `===` head's bound variables flexible (measured 2026-12-05): the
+/// pinned head loads. The clean spelling passes either way.
+#[test]
+fn a_struct_eq_heads_bound_variable_its_condition_fixes_is_refused() {
+    let src = |p1090: &str| {
+        format!(
+            r#"
+namespace wi1090.bvar
+  import anthill.prelude.{{Int64}}
+  rule p1090(?x) :- {p1090}
+  rule g1090(?x: ?t) === ?x :- p1090(?x)
+end
+"#
+        )
+    };
+    let clean = load_errors(&src("?x === ?x"));
+    assert!(clean.is_empty(), "a condition of every type fixes nothing: {clean:?}");
+    let pinned = load_errors(&src("?x === 1"));
+    assert_eq!(pinned.len(), 1, "a `===` head whose condition fixes its `?t`: {pinned:?}");
+    assert!(
+        pinned[0].contains("type mismatch in g1090.?t (rule-type-parameter): expected ?t, got Int64"),
+        "{pinned:?}"
+    );
 }
 
 /// A LEFT OPERAND THAT NAMES NOTHING still gets the refusal, and the message must not

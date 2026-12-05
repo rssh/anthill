@@ -618,9 +618,11 @@ fn a_column_typed_by_a_constructor_is_checked_at_its_citation() {
 /// its sort's parameter; `ctorTwice` and `kind` are the shapes the constructor's typing
 /// would have added to it.
 ///
-/// `fieldTwice`'s column is `holder`'s field at `Holder`'s own `E`, which nothing in its clauses
-/// fixes; since 060.1 §9 (WI-20261127-DAPCN S2) its citation fixes it — here by the typed `let`
-/// it is the value of — where `fieldTwice.takeN(5)` alone is refused.
+/// `fieldTwice`'s column is `holder`'s field at `Holder`'s own `E`. Since 060.1 §9 (WI-20261127-DAPCN
+/// S2) its citation fixes it — here by the typed `let` it is the value of — where
+/// `fieldTwice.takeN(5)` alone is refused. Since S3.4 each clause's goal over `holder`'s facts
+/// selects them at a type of its own, so the column writes it, `Wrap[T = ?t]`: inferred, the goal
+/// was refused as fixing no type (`wi_dapcn_s34_facts_by_type_test`).
 #[test]
 fn two_clauses_that_take_a_sort_apart_are_one_relation() {
     let ns = "wi0rrqp.join";
@@ -628,8 +630,8 @@ fn two_clauses_that_take_a_sort_apart_are_one_relation() {
         ns,
         &format!(
             "{WRAP}  fact holder(h: wrap(red))\n  \
-             rule fieldTwice(?x) :- holder(h: ?x)\n  \
-             rule fieldTwice(?x) :- holder(h: ?x), gen(?y)\n  \
+             rule fieldTwice(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
+             rule fieldTwice(?x: Wrap[T = ?t]) :- holder(h: ?x), gen(?y)\n  \
              rule ctorTwice(?x) :- gen(?y), ?x <=> wrap(?y)\n  \
              rule ctorTwice(?x) :- gen(?y), ?x <=> wrap(?y), gen(?z)\n  \
              rule kind(?l, ?k) :- ?l <=> nil, ?k <=> 0\n  \
@@ -660,8 +662,10 @@ const TWO_INSTANCES: &str = "  fact holder(h: wrap(1))\n  fact holder(h: wrap(re
 /// an unknown of the citation (user decision 2026-10-21), so `tag.head.x` loaded where nothing
 /// asked for its element and was refused returned as a `Wrap[T = Colour]`. Now the bare citation
 /// is refused, read back either way, naming `tag`'s column — the bound's written variable, an
-/// unwritten slot, an open one and an inferred column alike —, and the citation that a typed
-/// `let` fixes at an instance loads and answers its solution there.
+/// unwritten slot and an open one alike —, and the citation that a typed `let` fixes at an
+/// instance loads and answers its solution there. The inferred column this row held,
+/// `rule tag(?x) :- holder(h: ?x)`, is refused at its own goal since S3.4: nothing in the clause
+/// fixes the type the goal selects `holder`'s facts by (`wi_dapcn_s34_facts_by_type_test`).
 ///
 /// Two spellings this row held are no unknown since WI-20261013-WF14Z: `gen(?y)` types `?y`
 /// by `gen`'s column, a `Colour`, so `rule tag(?x) :- gen(?y), ?x <=> wrap(?y)` — and its head
@@ -673,7 +677,6 @@ fn a_variable_the_citation_leaves_unfixed_is_refused() {
         ("wi0rrqp.u1", "rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
         ("wi0rrqp.u2", "rule tag(?x: Wrap) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
         ("wi0rrqp.u3", "rule tag(?x: Wrap[T = ?]) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
-        ("wi0rrqp.u4", "rule tag(?x) :- holder(h: ?x)", "Wrap", "Wrap[T = Colour]", "wrap"),
         ("wi0rrqp.u6", "rule tag(?x) :- ?x <=> none", "Option", "Option[T = Colour]", "none"),
     ];
     for (ns, rule, sort, at, shown) in spellings {
@@ -791,14 +794,15 @@ fn a_rule_goal_fixes_what_the_citation_leaves_unfixed() {
 /// `takeAny(mk())` over `takeAny(l: List)` fixes no `T` of `mk[T]` ("expected a type for 'T', got
 /// unconstrained") — it is refused, naming the column; it loaded and held both solutions. Where
 /// nothing is expected — the receiver of `.takeN` — it is refused too
-/// (`wi_dapcn_s2_citation_fixes_types_test`).
+/// (`wi_dapcn_s2_citation_fixes_types_test`). `tag`'s column writes its `Wrap[T = ?t]` since S3.4:
+/// its goal over `holder`'s facts selects them at `?t` (`wi_dapcn_s34_facts_by_type_test`).
 #[test]
 fn the_citation_whole_is_at_the_instance_it_is_expected_at() {
     let ns = "wi0rrqp.w1";
     let src = program(
         ns,
         &format!(
-            "{WRAP}{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  \
+            "{WRAP}{TWO_INSTANCES}  rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
              operation r() -> Relation[T = (x: Wrap[T = Colour]), E = {{Error}}] = tag\n  \
              operation whole() -> Int64 effects {{Error}} = r().takeN(5).length()\n  \
              operation take(r: Relation[T = (x: Wrap[T = Colour]), E = {{Error}}]) -> Int64 effects {{Error}} =\n    \
@@ -813,7 +817,7 @@ fn the_citation_whole_is_at_the_instance_it_is_expected_at() {
         &wrap_errors(
             "wi0rrqp.w2",
             &format!(
-                "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  \
+                "{TWO_INSTANCES}  rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
                  operation takeAny(r: Relation[T = (x: Wrap), E = {{Error}}]) -> Int64 effects {{Error}} =\n    \
                  r.takeN(5).length()\n  \
                  operation open() -> Int64 effects {{Error}} = takeAny(tag)\n"
@@ -876,7 +880,7 @@ fn a_column_a_rule_goal_types_is_read_at_its_type() {
     let errs = wrap_errors(
         "wi0rrqp.l1",
         &format!(
-            "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)\n  rule untyped(?x) :- tag(?x)\n  \
+            "{TWO_INSTANCES}  rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)\n  rule untyped(?x) :- tag(?x)\n  \
              operation f() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
              let r: Relation[T = (x: Wrap[T = Colour]), E = {{Error}}] = untyped\n    \
              r.head.x\n"
@@ -890,7 +894,7 @@ fn a_column_a_rule_goal_types_is_read_at_its_type() {
     let errs = wrap_errors(
         "wi0rrqp.l2",
         &format!(
-            "{TWO_INSTANCES}  rule tag(?x) :- holder(h: ?x)
+            "{TWO_INSTANCES}  rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)
   rule untyped(?x) :- tag(?x)
                operation g() -> Int64 effects {{Error}} = untyped(5).takeN(5).length()
 "
@@ -909,14 +913,16 @@ const SAME: &str = "  sort Same[T]\n    entity same(a: T, b: T)\n  end\n  import
 
 /// ONCE A CLAUSE IS TYPED, INFERENCE AND WRITING MAKE NO DIFFERENCE (user, 2026-10-21). Over
 /// `tag`'s two instances, the citation `p(wrap(red))` fixes `?x`'s element at `Colour`
-/// through `same`'s shared `T`, and reads the one solution there whether `?x`'s type is
-/// inferred (`p1`), written while `?w`'s is inferred (`p2`), or written for both (`p3`). The
-/// inferred column was read with no check — both solutions under a type that says `Colour`
-/// — and `p2`'s written `?e` was a variable the body's tie never reached, so `h2` was refused,
-/// 'expected Wrap[T = Colour], got Wrap[T = ?e]'. A rule of a sort with parameters reads the
-/// same at an expected type (`n4`), over `bx`'s two instances: it read both. (Its `bx` built
-/// a `b2(v: 5)` once, which fixed `Box2`'s `T` in `pr`'s body, now refused —
+/// through `same`'s shared `T`, and reads the one solution there whether `?w`'s type is
+/// inferred (`p2`) or written (`p3`). `p2`'s written `?e` was a variable the body's tie never
+/// reached, so `h2` was refused, 'expected Wrap[T = Colour], got Wrap[T = ?e]'. A rule of a sort
+/// with parameters reads the same at an expected type (`n4`), over `bx`'s two instances: it read
+/// both. (Its `bx` built a `b2(v: 5)` once, which fixed `Box2`'s `T` in `pr`'s body, now refused —
 /// `a_body_that_fixes_a_sorts_parameter_is_refused`.)
+///
+/// `?x` is written in each: its goal over `holder`'s facts selects them at the type `?x`'s column
+/// writes (S3.4). The row's `p1`, `?x` inferred too, is refused there as fixing no type, and
+/// `pr`'s `?y` writes its `Wrap[T = ?e]` (`wi_dapcn_s34_facts_by_type_test`).
 #[test]
 fn an_inferred_column_is_checked_as_a_written_one() {
     let ns = "wi0rrqp.i1";
@@ -924,22 +930,20 @@ fn an_inferred_column_is_checked_as_a_written_one() {
         ns,
         &format!(
             "{WRAP}{TWO_INSTANCES}{SAME}  \
-             rule p1(?w, ?x) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
              rule p2(?w, ?x: Wrap[T = ?e]) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
              rule p3(?w: Wrap[T = ?e], ?x: Wrap[T = ?e]) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)\n  \
-             operation n1() -> Int64 effects {{Error}} = p1(wrap(red)).takeN(5).length()\n  \
              operation n2() -> Int64 effects {{Error}} = p2(wrap(red)).takeN(5).length()\n  \
              operation n3() -> Int64 effects {{Error}} = p3(wrap(red)).takeN(5).length()\n  \
              operation h2() -> Wrap[T = Colour] effects {{Error, Error[EmptyStream]}} = p2(wrap(red)).head.x\n  \
              fact bx(NS.Box2.b2(v: 5))\n  fact bx(NS.Box2.b2(v: \"s\"))\n  \
-             sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T], ?y) :- bx(?x), holder(h: ?y)\n  end\n  \
+             sort Box2[T]\n    entity b2(v: T)\n    rule pr(?x: Box2[T = T], ?y: Wrap[T = ?e]) :- bx(?x), holder(h: ?y)\n  end\n  \
              operation n4() -> Int64 effects {{Error}} =\n    \
              let r: Relation[T = (x: Box2[T = Int64], y: Wrap[T = Colour]), E = {{Error}}] = Box2[T = Int64].pr\n    \
              r.takeN(5).length()\n"
         ),
     );
     let mut interp = crate::common::interp_for(&src);
-    for entry in ["n1", "n2", "n3", "n4"] {
+    for entry in ["n2", "n3", "n4"] {
         assert_eq!(call_int(&mut interp, &format!("{ns}.{entry}")), 1, "{entry}: the solution at `Colour`");
     }
 }
@@ -1075,6 +1079,8 @@ end
 ///
 /// A bare `Box3` was the repair until 060.1 §9 item 3: the slot it leaves open (070) is
 /// quantified now, as the sort's parameter is, and the same body is refused naming it, `x.T`.
+/// `pr`'s `?y` writes its `Wrap[T = ?e]` since S3.4, which refuses a goal over `holder`'s facts
+/// that fixes no type (`wi_dapcn_s34_facts_by_type_test`).
 #[test]
 fn a_body_that_fixes_a_sorts_parameter_is_refused() {
     let ns = "wi0rrqp.c9";
@@ -1082,7 +1088,7 @@ fn a_body_that_fixes_a_sorts_parameter_is_refused() {
         ns,
         &format!(
             "{TWO_INSTANCES}  \
-             sort Box3[T]\n    entity b3(v: T)\n    rule pr(?x: Box3[T = T], ?y) :- ?x <=> b3(v: 5), holder(h: ?y)\n  end\n  \
+             sort Box3[T]\n    entity b3(v: T)\n    rule pr(?x: Box3[T = T], ?y: Wrap[T = ?e]) :- ?x <=> b3(v: 5), holder(h: ?y)\n  end\n  \
              sort Outer[T]\n    entity outer(v: T)\n    sort Inner\n      \
              rule r(?x: Wrap[T = T]) :- ?x <=> wrap(1)\n    end\n  end\n"
         ),

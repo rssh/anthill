@@ -228,7 +228,7 @@ fn a_named_entry_in_a_rule_body_calls_argument_was_already_the_type() {
 fn binding_again_what_the_alias_fixes_is_one_report_wherever_it_is_written() {
     const TAG: &str = "  sort Tag\n    sort T = ?\n    operation tag(x: T) -> Int64\n  end\n";
     const TAGGER: &str = "  sort Tagger\n    sort C = ?\n    sort Out = ?\n    operation tag(x: C) -> \
-                          Out\n  end\n  sort ITagger = Tagger[Out = Int64]\n  fact item(1)\n";
+                          Out\n  end\n  sort ITagger = Tagger[Out = Int64]\n";
     for (tag, body) in [
         ("param", "  operation go(x: IP[L = Bool]) -> Int64 = 1".to_owned()),
         ("nested", "  operation go(x: List[T = IP[L = Bool]]) -> Int64 = 1".to_owned()),
@@ -251,7 +251,9 @@ fn binding_again_what_the_alias_fixes_is_one_report_wherever_it_is_written() {
                  Bool]) -> Int64 = 1\n  end"
             ),
         ),
-        ("guard", format!("{TAGGER}  rule ints[A](?x: A) :- item(?x), ITagger[C = A, Out = String]")),
+        // The guarded clause finds no value: `item(?x)` there fixed `A` at `Int64`, and the guarded
+        // `A` is rigid in the body since 077 S3.4 — a second refusal of its own.
+        ("guard", format!("{TAGGER}  rule ints[A](?x: A) :- ITagger[C = A, Out = String]")),
     ] {
         let ns = format!("b15vagain{tag}");
         let errs = load_errors_of(&program(&ns, &body));
@@ -262,7 +264,7 @@ fn binding_again_what_the_alias_fixes_is_one_report_wherever_it_is_written() {
         );
         assert_eq!(errs.len(), 1, "{ns}: one report: {errs:#?}");
     }
-    let body = format!("{TAGGER}  rule ints[A](?x: A[Out = String]) :- item(?x), ITagger[A]");
+    let body = format!("{TAGGER}  rule ints[A](?x: A[Out = String]) :- ITagger[A]");
     let errs = load_errors_of(&program("b15vagainheadvar", &body));
     assert_refused_naming(
         &errs,

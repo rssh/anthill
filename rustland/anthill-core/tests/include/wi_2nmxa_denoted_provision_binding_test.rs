@@ -842,6 +842,10 @@ fn a_denial_is_not_evaded_by_a_type_that_holds_a_value() {
 ///
 /// CONTROLS — PASS EITHER WAY BY DESIGN: the twin whose type holds no value loads, and an
 /// argument of a sort nothing provides `Cap` for is refused.
+///
+/// The body reads no `?x`: it was `src(?x, ?y)` over `fact src(buf(v: 1), 10)`, which fixed the
+/// carrier `Cap.C` names at `Buf`, and that carrier is rigid in the body since 077 S3.4
+/// (kernel-language §5.3).
 #[test]
 fn a_bounded_column_is_cited_with_an_argument_whose_type_holds_a_value() {
     let program = |ns: &str, arg_type: &str| {
@@ -850,8 +854,8 @@ fn a_bounded_column_is_cited_with_an_argument_whose_type_holds_a_value() {
             "  import anthill.prelude.{List, Error}\n  import anthill.prelude.List.{length}",
             &format!(
                 "  import {ns}.Buf.{{buf}}\n  \
-                 fact src(buf(v: 1), 10)\n  \
-                 rule keep(?x: Cap.C, ?y) :- src(?x, ?y)\n  \
+                 fact src(10)\n  \
+                 rule keep(?x: Cap.C, ?y) :- src(?y)\n  \
                  operation cited(b: {arg_type}) -> Int64 effects Error = length(keep(b).takeN(5))"
             ),
         )

@@ -576,13 +576,16 @@ fn a_bracket_on_a_const_and_a_qualified_head_are_refused() {
 }
 
 /// The head's advice is a program that loads: a column, and a type parameter with its bound.
+/// The guarded clause's body fixes nothing: it was `seedc(?x)` over `fact seedc(red)`, which
+/// fixed `T` at `Colour`, and the guarded `T` is rigid in the body since 077 S3.4
+/// (kernel-language §5.3).
 #[test]
 fn the_heads_advice_loads() {
     assert_eq!(
         ints(
             "w53bradvice",
-            "  fact myrel(T: Colour)\n  fact seedc(red)\n  \
-             rule myrel2[T](?x: T) :- Eq[T], seedc(?x)\n  \
+            "  fact myrel(T: Colour)\n  \
+             rule myrel2[T](?x: T) :- Eq[T], ?x = ?x\n  \
              rule r(1) :- myrel(T: Colour)\n  rule r(2) :- myrel2(red)",
         ),
         [1, 2]
