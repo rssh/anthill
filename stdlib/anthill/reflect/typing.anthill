@@ -154,6 +154,17 @@ namespace anthill.reflect.typing
   -- `fact Covariant(sort: List, param: T)` rides.
   entity DefaultProvider(spec: Symbol, provider: Symbol)
 
+  -- The PREFERENCE between two providers of a spec (proposal 078 §3): where both are
+  -- candidates at an unselected dispatch and neither specificity nor the default
+  -- chooses, `provider` is taken over `over`. A provider some fact of a spec names (as
+  -- `provider` or as `over`) is RANKED for that spec and above every UNRANKED one;
+  -- among ranked ones a chain of facts orders them. A fact is about its own spec only.
+  -- Read by `kb/preferences.rs` (the winner test at the call, and two load checks:
+  -- both fields name different providers of the spec, and a later load writes no fact
+  -- for a spec a sealed load declares). No rule reads it here: the order is asked
+  -- only where a dispatch ties.
+  entity PreferredProvider(spec: Symbol, provider: Symbol, over: Symbol)
+
   -- provision_carrier(P, S, C): sort P provides spec S at carrier C, the
   -- substituted sort the provision's values are of.
   -- The join every rule below reads, so "which carrier" has one spelling.

@@ -72,7 +72,18 @@ fn resolved_instance(kb: &mut KnowledgeBase, goal: SortGoal) -> InstanceVerdict 
     match resolve_in_empty_scope(kb, &goal, DefaultRung::Consult) {
         ResolutionResult::Resolved(_) => InstanceVerdict::Holds(goal),
         ResolutionResult::NoMatch { .. } => InstanceVerdict::Refuted,
-        ResolutionResult::Ambiguous { .. } | ResolutionResult::Cyclic { .. } => InstanceVerdict::Blocked,
+        // WI-20261204-HHHCD — undecided waits where the goal holds a variable a later binding of
+        // the search can fix; elsewhere nothing will, and it fails, as it did while these results
+        // were `NoMatch` (a provider that cannot serve, a scope's two names, a type parameter no
+        // search binds).
+        ResolutionResult::Undecided { .. }
+            if !goal.bindings.iter().any(|(_, v)| type_holds_unbound_var(kb, v)) =>
+        {
+            InstanceVerdict::Refuted
+        }
+        ResolutionResult::Ambiguous { .. }
+        | ResolutionResult::Cyclic { .. }
+        | ResolutionResult::Undecided { .. } => InstanceVerdict::Blocked,
     }
 }
 

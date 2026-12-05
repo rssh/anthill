@@ -573,22 +573,23 @@ fn derive_bridge_requirements(
         // rival orderings, in silence. That was the whole of the defect. UNRANKED, the
         // search answers only when ONE provider exists, which is exact — the value's
         // construction had to choose a provider of this goal, and there is one — and a
-        // tie is the genuine "not carried" case, handled at the arms below. Not merely
-        // `Withhold`: specificity is a ranking too ([`DefaultRung::Unranked`]).
+        // tie is the genuine "not carried" case, handled at the arms below. Not merely the
+        // default withheld: specificity and the preference facts rank too
+        // ([`DefaultRung::Unranked`]).
         //
         // WI-20260923-DK0QJ — AND A NAMED SLOT OF EITHER OWNER, the carrier's own (`MySet`'s
         // `O` at `MySet.contains`) as much as the parameter's. This route holds values only
         // (kernel-language §5.2, a call no typer reads), and the value chose the slot's
-        // provider and does not carry it, so a slot `rung_for_dep` withholds the default from
-        // is answered only by a sole provider. Withheld only, a set built at the generic
+        // provider and does not carry it, so a named slot ([`dep_fills_a_named_slot`]) is
+        // answered only by a sole provider. Withheld only, a set built at the generic
         // `Flat` was handed the more specific `PairNe`'s dictionary and answered by it. An
         // anonymous slot keeps 058 §3.2's rung: it fixes nothing about the type.
         let type_carried = entry.supply.witness_in_argument_type();
-        let ranked = rung_for_dep(kb, if op_half { op } else { parent }, goal.spec_sort);
-        let rung = if type_carried.is_some() || ranked == DefaultRung::Withhold {
+        let named = dep_fills_a_named_slot(kb, if op_half { op } else { parent }, goal.spec_sort);
+        let rung = if type_carried.is_some() || named {
             DefaultRung::Unranked
         } else {
-            ranked
+            DefaultRung::Consult
         };
         // WI-1091 — the OP HALF's open element, COMPLETED FROM THE PROVIDERS when they
         // leave exactly one possibility. See [`unique_provider_completion`].
@@ -601,7 +602,12 @@ fn derive_bridge_requirements(
             // answer" and let a single-provider element win by elimination — a
             // dictionary for an element the arguments never named (found by
             // /code-review). The completed goal is then resolved unranked below.
-            match unique_provider_completion(kb, &goal, &scope, ranked) {
+            match unique_provider_completion(
+                kb,
+                &goal,
+                &scope,
+                if named { DefaultRung::Withhold } else { DefaultRung::Consult },
+            ) {
                 Some(completed) => completed,
                 // WI-20260830-NX4FD — THE SORT HALF KEEPS ITS SLOT, AS A RECORDED
                 // ABSENCE, where it used to abort the whole call. The soundness
@@ -815,7 +821,7 @@ fn derive_bridge_requirements(
             // The goal is the SLOT's, rendered here: a `NoMatch` forwarded from beneath a
             // chosen provider names that provider's own condition in its text and hint, and
             // the hint is what says which — so the absence carries both.
-            ResolutionResult::NoMatch { hint, .. } if op_half => {
+            ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } if op_half => {
                 trees.push((
                     *name,
                     BridgeSlot::Absent {

@@ -52,7 +52,7 @@
 //!     spec, told that the witness "does not provide pp.Box" — the wrong mistake named.
 //!
 //! GREEN EITHER WAY, by design: every other row, and
-//! `a_named_slot_is_not_settled_by_the_default_resolve_takes` under all eight — its control
+//! `a_named_slot_is_settled_by_the_default_resolve_takes` under all eight — its control
 //! half asks `typing::resolve`, not the question, and its other half writes no bracket.
 
 use anthill_core::eval::{EvalError, HostValue, Interpreter, Value};
@@ -182,9 +182,9 @@ namespace pu
     operation keep(n: Int64) -> Int64 = n + 15
   end
 
-  -- A named slot only a default would settle (the review's (4)): `Leaf` provides `Desc`
-  -- itself, so it is the default among the two (058 §3.6), which an anonymous requirement
-  -- takes and a named slot does not (`rung_for_dep`).
+  -- A named slot only a default settles (the review's (4)): `Leaf` provides `Desc` itself,
+  -- so it is the default among the two (058 §3.6), which an anonymous requirement takes and,
+  -- since proposal 078 S1, a provider's own named slot inside its dictionary too.
   sort Desc
     sort T = ?
     operation describe(x: T) -> Int64
@@ -201,7 +201,23 @@ namespace pu
   sort NamedReq
     requires D: Desc[T = Leaf]
     provides Keeps
-    operation keep(n: Int64) -> Int64 = n + 16
+    operation keep(n: Int64) -> Int64 = n + 16 + Desc.describe(leaf()) * 100
+  end
+  sort Bare
+    entity bare
+  end
+  sort ByA
+    provides Desc[T = Bare]
+    operation describe(x: Bare) -> Int64 = 2
+  end
+  sort ByB
+    provides Desc[T = Bare]
+    operation describe(x: Bare) -> Int64 = 3
+  end
+  sort NamedTie
+    requires D: Desc[T = Bare]
+    provides Keeps
+    operation keep(n: Int64) -> Int64 = n + 30
   end
   sort AnonReq
     requires Desc[T = Leaf]
@@ -220,8 +236,8 @@ enum Verdict {
     NotAProvider,
     /// The dictionary is not built: this goal does not resolve, and the hint says this.
     Unresolved(&'static str, &'static str),
-    /// The dictionary is not built: two providers of this spec answer a goal of it.
-    Tie(&'static str),
+    /// The dictionary is not built: two providers of this spec, named so, answer a goal of it.
+    Tie(&'static str, &'static str),
 }
 
 use Verdict::*;
@@ -281,10 +297,17 @@ const ROWS: &[Row] = &[
     ),
     ("OpReqGood", &[], Holds(15)),
     ("OpReqOther", &[], Holds(16)),
-    ("NamedReq", &[], Tie("pu.Desc")),
+    // `NamedReq`'s own named slot `D`, which nothing binds: the ladder answers it inside the
+    // dictionary — the default, `Leaf`'s own provision (`describe` 1) — as proposal 078 S1
+    // decided (WI-20261204-41GH9). It was the tie at `Desc`, the default withheld there.
+    ("NamedReq", &[], Holds(117)),
     ("AnonReq", &[], Holds(18)),
-    // A named slot the bracket binds on the carrier. Both RED under back-out 4.
-    ("NamedReq", &[("pu.NamedReq.D", "pu.Rival")], Holds(17)),
+    // The same slot at an element with no `Desc` of its own and two witnesses no fact orders:
+    // the ladder has nothing to answer with, and the slot is the tie.
+    ("NamedTie", &[], Tie("pu.Desc", "pu.ByA, pu.ByB")),
+    // A named slot the bracket binds on the carrier: `Rival`'s `describe` is 7. Both RED under
+    // back-out 4 — the first answering by the default's 117 since 078 S1.
+    ("NamedReq", &[("pu.NamedReq.D", "pu.Rival")], Holds(717)),
     (
         "NamedReq",
         &[("pu.NamedReq.D", "pu.Named")],
@@ -424,7 +447,7 @@ fn check_row(interp: &mut Interpreter, (carrier, args, verdict): &Row) -> Result
                 format!("the call's refusal names the same goal and hint `{names}`: {detail}"),
             )
         }
-        (Tie(spec), Err(SelectionRefusal::Dictionary(DictionaryRefusal::Ambiguous(tie)))) => {
+        (Tie(spec, names), Err(SelectionRefusal::Dictionary(DictionaryRefusal::Ambiguous(tie)))) => {
             let tied = kb.qualified_name_of(tie.spec).to_string();
             holds(
                 tied == spec,
@@ -432,7 +455,7 @@ fn check_row(interp: &mut Interpreter, (carrier, args, verdict): &Row) -> Result
             )?;
             let detail = refused(called)?;
             holds(
-                detail.contains(&format!("instances provide `{spec}` (pu.Leaf, pu.Rival)")),
+                detail.contains(&format!("instances provide `{spec}` ({names})")),
                 format!("the call's refusal is the same tie: {detail}"),
             )
         }
@@ -465,12 +488,14 @@ fn each_row_answers_as_the_bracketed_call_does() {
 }
 
 /// The review's (4), from the side of what a goal built by hand answers: `typing::resolve`
-/// asked `Desc[T = Leaf]` takes the default, `Leaf`, as an unselected dispatch does — where
-/// the dictionary build for a NAMED slot withholds it and the call is refused. The question
-/// answers as the call does (`NamedReq` in `ROWS`); this is the control that the two
-/// questions differ on this goal, so the row measures something.
+/// asked `Desc[T = Leaf]` takes the default, `Leaf`, as an unselected dispatch does — and so,
+/// since proposal 078 S1 (WI-20261204-41GH9), does the dictionary build at `NamedReq`'s own
+/// named slot `D`, which nothing binds: the question holds at `Leaf` and the call answers by
+/// it (117). It was the control that the two differed on this goal — the build withheld the
+/// default at a named slot, and the call was refused. FAILS with `DefaultRung::Withhold`
+/// restored at the dictionary's recursion.
 #[test]
-fn a_named_slot_is_not_settled_by_the_default_resolve_takes() {
+fn a_named_slot_is_settled_by_the_default_resolve_takes() {
     let mut interp = interp_for(SRC);
     let kb = interp.kb_mut();
     let desc = kb.try_resolve_symbol("pu.Desc").expect("`Desc`");
@@ -495,25 +520,18 @@ fn a_named_slot_is_not_settled_by_the_default_resolve_takes() {
         other => panic!("`resolve` takes the default at `Desc[T = Leaf]`; got {other:?}"),
     }
     let (asked, called) = ask_and_call(&mut interp, "NamedReq", &[]);
+    assert!(asked.is_ok(), "the question takes the default at the named slot: {asked:?}");
     assert!(
-        matches!(
-            asked,
-            Err(SelectionRefusal::Dictionary(DictionaryRefusal::Ambiguous(
-                _
-            )))
-        ),
-        "the question withholds the default from the named slot: {asked:?}"
-    );
-    assert!(
-        matches!(called, Err(EvalError::HostCallRefused { .. })),
-        "so does the call: {called:?}"
+        matches!(called, Ok(Value::Int(117))),
+        "so does the call, by `Leaf`'s `describe`: {called:?}"
     );
 }
 
 /// A bracket's value is read as the call reads it, its own bracket included: `NamedReq[D =
 /// Rival]` selects `Rival` for the slot, `BoxBad[T = Int64]` fixes the parameter its frame
 /// reads, and `NamedReq[D = Named]` is refused at the slot's goal, `Named` providing no
-/// `Desc` — where the bare `NamedReq` ties. RED under back-out 4 of the header.
+/// `Desc` — where the bare `NamedReq` is answered by the default (proposal 078 S1). RED under
+/// back-out 4 of the header.
 #[test]
 fn a_witness_s_own_bracket_is_read_as_the_call_reads_it() {
     let mut interp = interp_for(SRC);

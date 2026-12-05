@@ -3541,7 +3541,10 @@ impl CarrierApplication {
             pin: None,
             sub_goal_requires: &[],
         };
-        matches!(resolve(kb, &self.goal, &scope), ResolutionResult::NoMatch { .. })
+        matches!(
+            resolve(kb, &self.goal, &scope),
+            ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }
+        )
             .then(|| unprovided_spec_at(kb, &self.goal, self.carrier, self.functor, Some(self.span)))
     }
 }

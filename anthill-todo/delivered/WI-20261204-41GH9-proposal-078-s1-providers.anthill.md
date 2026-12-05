@@ -3,9 +3,9 @@
 - id: WI-20261204-41GH9-proposal-078-s1-providers
 - created: 2026-12-04T16:36:24Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-04T16:36:24Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-05T17:03:57Z
 
 - acceptance: cargo-test
 
@@ -46,4 +46,8 @@ DECIDED WITH THE USER 2026-12-04 (anthill-52's re-review, point 2): AT A PROVIDE
 ### 2026-12-05T02:31:26Z — feedback — user
 
 DECIDED WITH THE USER 2026-12-05 (anthill-52's re-review, point 4): REQUIREMENTS OF UNRELATED SPECS ON ONE SLOT ARE NOT RANKED. 079 admits a condition like provides Set[T] :- O: Hash[T] beside the sort's O: WeakOrd[T] (079 §2, unchanged). Filling O there asks for a provider of both, which neither spec's default or facts rank. One answer is chosen; more than one is Ambiguous, §2's error, naming them, and the repair writes O. A refinement chain (WeakOrd, Ord) stays one goal at the strongest spec, ranked as before. ADDED ROW: TreeHashSet at a Name that CaseInsensitive and ByLength each order and hash. Set.empty[Set = TreeHashSet, T = Name]() is refused naming both, whatever each spec's default says. With one provider of both it answers, and a written O selects.
+
+### 2026-12-05T17:03:52Z — feedback — user
+
+DELIVERED in 8467b8a57 (2026-12-05). Built as asked: PreferredProvider (kb/preferences.rs, two load checks), the per-candidate default and the winner test (synth::silence_chooses, also at supplier ties), Set.empty() answered by the ladder with SortedSet's O filled against every requirement bearing on it (synth::fill_silent_slots: refinement chain at its strongest spec, unrelated specs unranked, a scope-answered slot inside a generic body, a bracket-written slot read), the value typed at the interface and packed with its dispatch's dictionary, an operation body's inner silent call hinted at what its siblings fix, the stdlib's Set fact. ONE MEASURED NARROWING of 078 §3.2: DefaultRung::Withhold is gone from a provider's own named slot inside a dictionary, and KEPT at a call's construction of a callee's named slot and the completions counted for it — answered by the default there, an operation passed at an arrow leaving Box's O unwritten loaded at Int64's order over Descending values (op_fn_value_labelled_arrow_test); 078's Status records it. Measured to move nothing, and said so at the sites: the default asked once at the call (for a self-representing spec both readings keep one set); a refinement leg in check 1 (dropped — a conversion's row counts). NOT DONE, filed with the user: a rule body's silent spec call (WI-20261205-GS9DE). Rows: wi_41gh9_preferred_providers_test (28), back-outs measured one switch at a time; moved rows in wi870, wi456, wi_3r78f, wi_ck7pp, wi_qcj0b, with the reason at each site. /code-review high: 4 important, 6 minor, all fixed. Gate: scripts/test.sh 13 363 / 0 (36 binaries); scripts/families.sh green, no verdict moved; scaland testFull 871 / 0.
 

@@ -345,7 +345,7 @@ pub struct UnprovidedProvision {
 /// where a provision's condition did not hold.
 fn failed_spec(failure: &ResolutionResult, requirement: Symbol) -> Symbol {
     match failure {
-        ResolutionResult::NoMatch { spec, .. } => *spec,
+        ResolutionResult::NoMatch { spec, .. } | ResolutionResult::Undecided { spec, .. } => *spec,
         _ => requirement,
     }
 }
@@ -1147,7 +1147,7 @@ pub(super) fn lambda_requirement_dict(
         Some(&mut s3_failure),
         Some(&mut tie),
         None,
-        DefaultRung::Consult,
+        false,
     ) {
         return Ok(dict);
     }
@@ -1404,9 +1404,8 @@ fn build_dispatching_dict_from_chain(
             // dictionary it built.
             disambig.is_some().then_some(&mut tie),
             pin,
-            // WI-861 — `callee_spec_sort` OWNS this chain, so it is the sort whose named
-            // slots decide whether a default may answer this dep.
-            rung_for_dep(kb, callee_spec_sort, dep.required_sort),
+            // `callee_spec_sort` OWNS this chain, so it is the sort whose named slots these are.
+            dep_fills_a_named_slot(kb, callee_spec_sort, dep.required_sort),
         );
         if let Some((op, tie)) = tie {
             return Err(DictRefusal::SupplierTie {
@@ -1660,7 +1659,7 @@ fn build_dispatching_dict_from_chain(
                             unprovided: None,
                             untied: None,
                         }));
-                    } else if let Some(nomatch @ ResolutionResult::NoMatch { .. }) = &s3_failure {
+                    } else if let Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })) = &s3_failure {
                         // WI-1102 — §5.2's unconstrained-element refusal and 058 §3.10's
                         // use-site discharge are COMPLEMENTS, which is why they are one
                         // `if/else` and not two passes: the first fires when an element
@@ -1740,6 +1739,7 @@ fn build_dispatching_dict_from_chain(
                         let construction = match &s3_failure {
                             Some(
                                 f @ (ResolutionResult::NoMatch { .. }
+                                | ResolutionResult::Undecided { .. }
                                 | ResolutionResult::Cyclic { .. }),
                             ) => describe_resolution_failure(kb, f),
                             _ => String::new(),
@@ -2868,9 +2868,8 @@ pub(super) fn build_op_scoped_dicts(
             Some(&mut s3_failure),
             Some(&mut tie),
             pin,
-            // WI-861 — an OP-scoped chain: `callee_op` is the declaration that owns
-            // these slots, so it is the one whose named slots decide.
-            rung_for_dep(kb, callee_op, dep.required_sort),
+            // An OP-scoped chain: `callee_op` is the declaration that owns these slots.
+            dep_fills_a_named_slot(kb, callee_op, dep.required_sort),
         );
         // A requirement the call fixes only in part, which nothing forwards and no provider
         // matches as it stands: completed by §8.7's order and built at what it says
@@ -2878,7 +2877,10 @@ pub(super) fn build_op_scoped_dicts(
         // requirement hands its own dictionary on.
         let (dep, projected) = if projected.is_none()
             && tie.is_none()
-            && matches!(s3_failure, Some(ResolutionResult::NoMatch { .. }))
+            && matches!(
+                s3_failure,
+                Some(ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })
+            )
         {
             let witness = pin.and_then(|s| match s.provider {
                 SelectedProvider::Witness(w) => Some(w),
@@ -2913,7 +2915,7 @@ pub(super) fn build_op_scoped_dicts(
                         Some(&mut s3_failure),
                         Some(&mut tie),
                         pin,
-                        rung_for_dep(kb, callee_op, completed.required_sort),
+                        dep_fills_a_named_slot(kb, callee_op, completed.required_sort),
                     );
                     (completed, projected)
                 }
@@ -3094,7 +3096,7 @@ pub(super) fn build_op_scoped_dicts(
                 {
                     return Err(Box::new(former_refusal(kb, &dep, &former)).into());
                 }
-                if let Some(nomatch @ ResolutionResult::NoMatch { .. }) = &s3_failure {
+                if let Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })) = &s3_failure {
                     if let Some(unprovided) =
                         unprovided_provision(kb, &dep, failed_spec(nomatch, dep.required_sort))
                     {
@@ -3115,7 +3117,7 @@ pub(super) fn build_op_scoped_dicts(
                 // And where the call fixes every element and no provision answers, that is
                 // what is said: `Desc[T = {Red}]`, a row no provision names, is a requirement
                 // the clause determined, and "this call pins no element" is false of it.
-                if let Some(nomatch @ ResolutionResult::NoMatch { .. }) = &s3_failure {
+                if let Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })) = &s3_failure {
                     if dep_fixed_whole(kb, &dep) {
                         return Err(Box::new(RequirementRefusal::carrying_its_repair(
                             kb,
@@ -3157,7 +3159,7 @@ pub(super) fn build_op_scoped_dicts(
                 let unprovided = match (&s3_failure, &former) {
                     _ if former_cause => None,
                     (
-                        Some(nomatch @ ResolutionResult::NoMatch { .. }),
+                        Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })),
                         None | Some(FormerCarrier::At(_) | FormerCarrier::InTuple { .. }),
                     ) => {
                         unprovided_provision(kb, &dep, failed_spec(nomatch, dep.required_sort))
@@ -3176,7 +3178,7 @@ pub(super) fn build_op_scoped_dicts(
                     .find(|e| entries_cover(kb, e, &dep, Some(&disambig)))
                     .map(|e| e.supply);
                 let contested = match &s3_failure {
-                    Some(nomatch @ ResolutionResult::NoMatch { .. })
+                    Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }))
                         if matches!(
                             forwarded_through,
                             Some(SupplySource::FromParam {
@@ -3214,7 +3216,7 @@ pub(super) fn build_op_scoped_dicts(
                     None => {
                         let partly_pinned = match &s3_failure {
                             _ if former_cause => None,
-                            Some(ResolutionResult::NoMatch { .. }) => {
+                            Some(ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }) => {
                                 no_provision_agrees_with_pins(kb, &dep).map(|construction| {
                                     RequirementRefusal::carrying_its_repair(kb, &dep, construction)
                                 })
@@ -3364,7 +3366,7 @@ pub(super) fn build_op_scoped_dicts(
                             // not hold: the condition's account, as at a construction, which
                             // names what to provide (`P provides Apply[F = (A) -> Int64] :-
                             // Lbl[T = A]` at `String` asks for `Lbl[T = String]`).
-                            (None, Some(nomatch @ ResolutionResult::NoMatch { .. }))
+                            (None, Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })))
                                 if former.is_some() && !former_cause =>
                             {
                                 Some(RequirementRefusal::carrying_its_repair(
@@ -3385,7 +3387,7 @@ pub(super) fn build_op_scoped_dicts(
                             // (`tvOf(none())` asks `TypeValue[T = Option]`): of the sort the type
                             // is headed by — the library spec's own repair, the row that sort
                             // has, or the row it lacks ([`open_slot_refusal`]).
-                            (None, Some(nomatch @ ResolutionResult::NoMatch { .. }))
+                            (None, Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })))
                                 if former.is_none()
                                     && !read_where_applied(kb, usage, callee_op, &dep, &disambig)
                                     && dep_states_an_open_type(kb, &dep) =>
@@ -3402,7 +3404,7 @@ pub(super) fn build_op_scoped_dicts(
                             // left to its provider facts, which may complete the element to one
                             // provision (WI-1091): `Box.tagOf2(0)` with one provider of `Tag`
                             // answers through it, as it did.
-                            (None, Some(ResolutionResult::NoMatch { .. }))
+                            (None, Some(ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }))
                                 if former.is_none()
                                     && !read_where_applied(kb, usage, callee_op, &dep, &disambig)
                                     && library_instances(kb, dep.required_sort).is_some() =>
@@ -3426,7 +3428,7 @@ pub(super) fn build_op_scoped_dicts(
                             // (`requires Desc[T = {Red}]`). Silent, the slot stayed empty, the
                             // program loaded and the call had no value when it ran; a rule body's
                             // call of it is refused with this account.
-                            (None, Some(nomatch @ ResolutionResult::NoMatch { .. }))
+                            (None, Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })))
                                 if former.is_none()
                                     && !read_where_applied(kb, usage, callee_op, &dep, &disambig)
                                     && dep_fixed_whole(kb, &dep) =>
@@ -4015,7 +4017,14 @@ fn dep_completes_to_a_unique_provider(
         pin: None,
         sub_goal_requires: &[],
     };
-    let rung = rung_for_dep(kb, owner, dep.required_sort);
+    // A callee's NAMED slot is the call's construction of it, which neither the default nor
+    // the facts answer ([`DefaultRung::Withhold`]) — as the bridge counts its completions at
+    // fire time, so the two cannot come to disagree about one dep.
+    let rung = if dep_fills_a_named_slot(kb, owner, dep.required_sort) {
+        DefaultRung::Withhold
+    } else {
+        DefaultRung::Consult
+    };
     let goal = match unique_provider_completion(kb, &goal, &scope, rung) {
         Some(completed) => completed,
         None => return false,

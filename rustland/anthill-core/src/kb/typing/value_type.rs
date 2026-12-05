@@ -2185,6 +2185,12 @@ pub(super) fn fetch_built_dictionary(
         } => FindDictFetch::Undecided {
             detail: format!("no provider answers `{goal_text}` ({hint})"),
         },
+        // WI-20261204-HHHCD — nothing absent, and nothing decided: the caller delays.
+        ResolutionResult::Undecided {
+            goal_text, hint, ..
+        } => FindDictFetch::Undecided {
+            detail: format!("`{goal_text}` is undecided ({hint})"),
+        },
         ResolutionResult::Cyclic { path, .. } => FindDictFetch::Undecided {
             detail: format!(
                 "the provider chain re-enters its own goal: {}",

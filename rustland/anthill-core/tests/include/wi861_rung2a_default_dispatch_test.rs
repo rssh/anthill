@@ -217,7 +217,7 @@ fn positive_control_a_broken_program_is_refused() {
 /// THE HEADLINE. A bracket-less call whose carrier PROVIDES the spec itself answers the
 /// carrier's own implementation, with a nameable rival loaded beside it.
 ///
-/// Backed out (delete the `.or_else(default_among_candidates)` in `resolve_inner`) this
+/// Backed out (the default step deleted from `silence_chooses`, which `resolve_inner` asks) this
 /// is `LoadError::UnselectedInstance` — the tier-3 refusal — which is what the file's
 /// own control below asserts by DELETING the provision instead.
 #[test]

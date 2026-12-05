@@ -313,6 +313,12 @@ const PINNED: &[(&str, usize, &str)] = &[
          (WI-20261010-9BKZ4)",
     ),
     (
+        "include/wi_41gh9_preferred_providers_test.rs",
+        2,
+        "078 §3.3 check 2: a program's `PreferredProvider` fact for a stdlib spec, refused as a \
+         later load's and accepted in one call with the library — the difference is the subject",
+    ),
+    (
         "include/wi_9bkz4_sealed_bodies_test.rs",
         8,
         "what a later load may do to a sealed load's bodies: each fixture in one call and \

@@ -12835,7 +12835,7 @@ impl KnowledgeBase {
             //
             // IT WAS A `debug_assert!(false, …)`, WHICH IS AN ABORT ON A PROGRAM THAT
             // TYPE-CHECKED — and one existed. MEASURED 2026-09-16: a spec whose
-            // operations are all NULLARY had no carrier PARAMETER for `goal_carrier_key`
+            // operations are all NULLARY had no carrier PARAMETER for the goal's carrier key
             // to key a default row at, so the rung was declined outright and two
             // providers of one instance tied HERE with their own default — the
             // self-providing carrier — never consulted. WI-20260916-8WRJC closed that

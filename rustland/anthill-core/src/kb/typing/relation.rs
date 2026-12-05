@@ -3405,7 +3405,9 @@ fn sort_requirement_route(
     match resolve_at_caller(kb, &pending.chain, &pending.param_rigids, &pending.subst, &goal, None) {
         ResolutionResult::Resolved(tree) => emit_route(kb, &pending.chain, &tree).map(Ok),
         ResolutionResult::Ambiguous { .. } if !concrete => None,
-        failure @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Ambiguous { .. }) => Some(Err(CarriedMisfit::Unprovided {
+        failure @ (ResolutionResult::NoMatch { .. }
+        | ResolutionResult::Undecided { .. }
+        | ResolutionResult::Ambiguous { .. }) => Some(Err(CarriedMisfit::Unprovided {
             requirement: format_goal(kb, &goal),
             owner: kb.rule_domain(rid),
             why: describe_resolution_failure(kb, &failure),
@@ -3439,7 +3441,9 @@ fn resolve_route(
         ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree),
         // At a concrete instance a requirement is built here or the citation is refused, as an
         // operation's call there is (060.1 §1): no provider, or two, answer it.
-        failure @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Ambiguous { .. })
+        failure @ (ResolutionResult::NoMatch { .. }
+        | ResolutionResult::Undecided { .. }
+        | ResolutionResult::Ambiguous { .. })
             if refused_for.is_some() && goal_is_concrete(kb, goal) =>
         {
             misfits.push(CarriedMisfit::Unprovided {

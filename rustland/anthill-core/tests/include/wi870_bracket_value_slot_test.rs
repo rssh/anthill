@@ -38,9 +38,10 @@
 //! | *applying* §3.5 check 3 to a sub-slot as well (the opposite decision) | `a_concrete_provider_is_refused_in_the_key_and_accepted_in_a_slot` ALONE (measured before proposal 074 stage 9 removed check 3; the row is `a_concrete_provider_is_named_in_the_key_and_in_a_slot` since) |
 //!
 //! Three arms pass either way BY DESIGN, and each is a control rather than a
-//! measurement: `a_bare_pin_leaves_the_witnesss_own_sub_goal_ambiguous` (the tie must
-//! SURVIVE — it is what the other arms repair), `an_unknown_key_in_the_value_is_still_
-//! refused_by_name` (pre-existing, and what made the drop a drop), and
+//! measurement: `a_bare_pin_orders_the_witnesss_own_slots_by_the_elements_own_order` (the
+//! answer with no pin, which every arm must differ from — the sub-goal TIE until proposal 078
+//! S1 made a provider's own named slot inside a dictionary take the ladder), `an_unknown_key_
+//! in_the_value_is_still_refused_by_name` (pre-existing, and what made the drop a drop), and
 //! `a_plain_type_parameter_in_the_value_selects_nothing` (the new channel must not
 //! capture the old one).
 
@@ -145,36 +146,30 @@ fn by_snd(name: &str, bracket: &str) -> String {
     )
 }
 
-// ── The control: without a pin the sub-goal has no answer ────────────────
+// ── The control: without a pin the sub-goal takes the ladder ─────────────
 
-/// THE CONTROL FOR EVERY ARM BELOW, and the reason the leg exists at all: with three
-/// `Ord[Int64]` suppliers the witness's OWN element sub-goal ties, and §3.3 says
-/// the call-site bracket cannot reach it — `resolve_inner`'s step 0 fires only at
-/// `stack.is_empty()`. So `[Ord = LexFst]` is refused, and the diagnostic
-/// advertises exactly the spelling the arms below write.
+/// THE CONTROL FOR EVERY ARM BELOW. Without a pin, the witness's OWN element sub-goal is
+/// answered as any unselected one is: nobody chose `LexFst`'s `OA`/`OB`, and `LexFst`
+/// itself was chosen by the call's key, so the default answers there (proposal 078 §3.2,
+/// WI-20261204-41GH9: `DefaultRung::Withhold` taken off a provider's own named slot inside a
+/// dictionary) — `Int64`'s own `Ord`, whose `compare(9, 1)` is `1`, where `Ascending` gives
+/// `8` and `Descending` `-8`. So each arm below, pinning a rival, answers differently from
+/// this one.
+///
+/// MOVED BY 078 S1: it was the sub-goal TIE among the three `Ord[Int64]` suppliers, refused
+/// naming `OA`; the tie and its message are driven now where no default exists
+/// (`wi456_sorted_set_collection_test`'s route rows, over a `Word` with no ordering of its
+/// own). FAILS with `Withhold` restored at the dictionary's recursion (refused, the tie).
 #[test]
-fn a_bare_pin_leaves_the_witnesss_own_sub_goal_ambiguous() {
-    let errs = load_errs(&program("wi870.tie", &by_fst("go", "")));
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("Ascending") && e.contains("Descending")),
-        "the tie is the witness's element ordering, naming both program rivals: {errs:?}"
-    );
-    // WI-456 SHARPENED THIS ASSERTION rather than replacing it. The wording it used to
-    // accept — `f[Spec = W[Slot = Chosen]]`, a SCHEMA — told an author to "give the
-    // conditional provider a NAMED requirement slot" in front of a `LexFst` that
-    // declares two, leaving the name to be guessed. The repair now names the slot it
-    // is about, so the control asserts the NAME: a schema would pass the old test and
-    // fails this one.
-    // ONE message must carry the WHOLE repair. Two `any()`s would be satisfied by two
-    // different errors — a message naming the slot and an unrelated one that happens to
-    // contain the spelling — while no single one told the author what to write.
-    assert!(
-        errs.iter().any(|e| e.contains("named slot `OA` of")
-            && e.contains("wi870.tie.LexFst")
-            && e.contains("wi870.tie.LexFst[OA = …]")),
-        "and the repair names the witness's own slot, and the spelling the arms below \
-         write, in ONE message — not a schema for one: {errs:?}"
+fn a_bare_pin_orders_the_witnesss_own_slots_by_the_elements_own_order() {
+    assert_eq!(
+        eval_int(
+            &program("wi870.bare", &by_snd("go", "")),
+            "wi870.bare.Driver.go",
+            "a bare LexFst"
+        ),
+        1,
+        "the element sub-goal takes `Int64`'s own `Ord`, the default there"
     );
 }
 
@@ -425,15 +420,19 @@ fn an_unknown_key_in_the_value_is_still_refused_by_name() {
 
 /// AND AN ORDINARY TYPE PARAMETER IN THE VALUE IS NOT A SELECTION. `LexFst`'s `A` is a
 /// plain parameter, not a requirement slot, so `[A = Int64]` binds a type and pins
-/// nothing — the tie is still the tie. Without this the change could have read every
-/// bracket entry as a selection and turned a type argument into a provider name.
+/// nothing — the element sub-goals are answered as in the control, by `Int64`'s own `Ord`
+/// (`1`), and not by a rival a misread entry would have named. Without this the change could
+/// have read every bracket entry as a selection and turned a type argument into a provider
+/// name. (Before proposal 078 S1 the control was the tie, and so was this.)
 #[test]
 fn a_plain_type_parameter_in_the_value_selects_nothing() {
-    let errs = load_errs(&program("wi870.plain", &by_fst("go", "[A = Int64]")));
-    assert!(
-        errs.iter()
-            .any(|e| e.contains("Ascending") && e.contains("Descending")),
-        "binding `A` says nothing about which `Ord[Int64]` answers, so the \
-         element tie stands exactly as in the control: {errs:?}"
+    assert_eq!(
+        eval_int(
+            &program("wi870.plain", &by_snd("go", "[A = Int64]")),
+            "wi870.plain.Driver.go",
+            "LexFst[A = Int64]"
+        ),
+        1,
+        "binding `A` says nothing about which `Ord[Int64]` answers"
     );
 }

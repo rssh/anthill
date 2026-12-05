@@ -3,6 +3,7 @@ pub mod call_form;
 pub(crate) mod const_value;
 pub mod deep_clone;
 pub mod defaults;
+pub mod preferences;
 pub(crate) mod discrim;
 pub(crate) mod entity_slots;
 pub(crate) mod eq_derive;

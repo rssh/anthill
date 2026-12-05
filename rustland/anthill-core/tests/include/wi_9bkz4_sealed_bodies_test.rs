@@ -51,6 +51,9 @@
 //!   `a_refused_rule_and_…` FAIL — each loads. With the oracle beside it: "a call in
 //!   the body of sealed operation 'test.libc.libAtWrapLeaf' was classified
 //!   differently".
+//! * its condition arm (WI-20261204-HHHCD) made to find nothing: `a_provision_that_makes_a_
+//!   sealed_condition_hold_is_refused` FAILS — the two calls load, the sealed call reading
+//!   the generic provision where one call reads the specific one.
 //! * made to refuse wherever a sealed provision answers beside it: `a_named_rival_…`
 //!   and `a_named_ordering_…` FAIL.
 //! * without "every type its head mentions is a sealed load's": `a_provider_and_an_
@@ -1279,6 +1282,135 @@ fn a_first_provision_written_into_a_sealed_sort_changes_who_answers() {
             && e.contains("it would be 'test.libc.Leaf2'")),
         "got {errors:?}"
     );
+}
+
+/// WI-20261204-HHHCD (078 S0): a provision whose condition no provider answers is no
+/// candidate, and `libAtLib`'s call is the generic provision's (1) where `Specific`'s
+/// `Foo[T = Lib]` is not available.
+const LIB_CONDITION: &str = r#"
+namespace test.libcond
+  import anthill.prelude.{Int64}
+  sort Desc
+    sort T = ?
+    operation describe(x: T) -> Int64
+  end
+  sort Foo
+    sort T = ?
+    operation foo(x: T) -> Int64
+  end
+  sort Box
+    sort V = ?
+    entity box(v: V)
+  end
+  sort Lib
+    entity lib
+  end
+  sort Generic
+    sort E = ?
+    provides Desc[T = Box[V = E]]
+    operation describe(x: Box[V = E]) -> Int64 = 1
+  end
+  sort Specific
+    provides Desc[T = Box[V = Lib]] :- Foo[T = Lib]
+    operation describe(x: Box[V = Lib]) -> Int64 = 2
+  end
+  operation libAtLib() -> Int64 = Desc.describe(box(v: lib))
+end
+"#;
+
+const A_PROVISION_THAT_MAKES_A_LIBRARY_CONDITION_HOLD: &str = r#"
+namespace test.progcond
+  import anthill.prelude.{Int64}
+  import test.libcond.{Foo, Lib, libAtLib}
+  sort LibFoo
+    provides Foo[T = Lib]
+    operation foo(x: Lib) -> Int64 = 7
+  end
+  operation atTheLibrarysCall() -> Int64 = libAtLib()
+end
+"#;
+
+const A_PROGRAM_THAT_ONLY_CALLS_THE_LIBRARY: &str = r#"
+namespace test.progcond
+  import anthill.prelude.{Int64}
+  import test.libcond.{libAtLib}
+  operation atTheLibrarysCall() -> Int64 = libAtLib()
+end
+"#;
+
+/// A PROVISION THAT MAKES A SEALED PROVISION'S CONDITION HOLD where nothing answered it
+/// changes a sealed call's candidates: `LibFoo provides Foo[T = Lib]` makes `Specific` a
+/// candidate at `Desc[T = Box[V = Lib]]`, where the sealed `libAtLib` was answered by
+/// `Generic`. One call reads every provision before any body is typed, and the library's
+/// call is `Specific`'s (2); behind the seal it is refused (`ChangesSealedCode`).
+///
+/// MEASURED FIRST (078 §2, "What it changes"): `provisions_that_change_a_sealed_dispatch`
+/// passed over a provision at whose head no sealed provision answered ("no sealed call site
+/// was given one, so there is none to change"). Before S0 the library itself was refused
+/// (991ffdd42: `Specific` chosen over `Generic`, "unresolved: `Foo[T = Lib]`"); with S0's
+/// resolver and the condition arm backed out, the two calls LOAD, the sealed body reading
+/// `Generic` where one call reads `Specific` — this row FAILS.
+#[test]
+fn a_provision_that_makes_a_sealed_condition_hold_is_refused() {
+    let kb = loaded(
+        two_calls(LIB_CONDITION, A_PROGRAM_THAT_ONLY_CALLS_THE_LIBRARY),
+        "the library sealed, a program that adds nothing",
+    );
+    assert_eq!(values(kb, &["test.progcond.atTheLibrarysCall"]), [1]);
+
+    let kb = loaded(
+        one_call(LIB_CONDITION, A_PROVISION_THAT_MAKES_A_LIBRARY_CONDITION_HOLD),
+        "one call",
+    );
+    assert_eq!(values(kb, &["test.progcond.atTheLibrarysCall"]), [2]);
+
+    let errors = refused(
+        two_calls(LIB_CONDITION, A_PROVISION_THAT_MAKES_A_LIBRARY_CONDITION_HOLD),
+        "two calls",
+    );
+    assert!(
+        errors.iter().any(|e| e.contains("test.libcond.Foo[T = test.libcond.Lib]")
+            && e.contains("'test.libcond.Specific'")
+            && e.contains("sealed")),
+        "the refusal names the condition it makes hold and whose it is; got {errors:?}"
+    );
+}
+
+const A_PROVISION_WHOSE_OWN_CONDITION_IS_NOT_AVAILABLE: &str = r#"
+namespace test.progcond
+  import anthill.prelude.{Int64}
+  import test.libcond.{Desc, Box, Lib, libAtLib}
+  sort Qux
+    sort T = ?
+    operation qux(x: T) -> Int64
+  end
+  sort Later
+    provides Desc[T = Box[V = Lib]] :- Qux[T = Lib]
+    operation describe(x: Box[V = Lib]) -> Int64 = 3
+  end
+  operation atTheLibrarysCall() -> Int64 = libAtLib()
+end
+"#;
+
+/// …AND A LATER PROVISION WHOSE OWN CONDITION IS NOT AVAILABLE CHANGES NO ANSWER: `Later` at
+/// `Desc[T = Box[V = Lib]]`, as specific as the sealed `Specific` and more so than `Generic`,
+/// holds only under `Qux[T = Lib]`, which nothing provides. It is no candidate (078 §2), the
+/// library's call stays `Generic`'s (1), and the program loads behind the seal as in one call.
+///
+/// FAILS with the sealed check ranking provisions by their heads alone: `Later` is counted the
+/// new answer and refused, "changes who answers" (found by /code-review).
+#[test]
+fn a_later_provision_whose_own_condition_is_not_available_changes_no_sealed_answer() {
+    let kb = loaded(
+        one_call(LIB_CONDITION, A_PROVISION_WHOSE_OWN_CONDITION_IS_NOT_AVAILABLE),
+        "one call",
+    );
+    assert_eq!(values(kb, &["test.progcond.atTheLibrarysCall"]), [1]);
+    let kb = loaded(
+        two_calls(LIB_CONDITION, A_PROVISION_WHOSE_OWN_CONDITION_IS_NOT_AVAILABLE),
+        "two calls",
+    );
+    assert_eq!(values(kb, &["test.progcond.atTheLibrarysCall"]), [1]);
 }
 
 const LIB_CLAUSES: &str = r#"

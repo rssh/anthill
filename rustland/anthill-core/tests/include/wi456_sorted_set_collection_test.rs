@@ -554,6 +554,69 @@ fn boxed_set(ns: &str, slot: &str) -> String {
     )
 }
 
+/// WI-20261204-41GH9 (proposal 078 §3.2) — THE ELEMENT THE SUB-GOAL TIES AT. A provider's own
+/// named slot inside a dictionary takes the ladder since 078 S1, so `ByInner`'s `OI` at
+/// `String` is answered by `String`'s own `Ord` and the bare witness loads
+/// ([`a_bare_witness_takes_the_elements_own_order`]). A `Word` has no ordering of its own, and
+/// its two witnesses no fact orders: there `OI` still ties, which is what the route rows
+/// drive. Each witness provides `PartialOrd` beside `WeakOrd`, as `LexFst` does (wi870), so its
+/// `WeakOrd`'s own requirement is answered by its own row.
+const WORD: &str = r#"
+  enum Word
+    import anthill.prelude.{PartialEq, Eq, String, Bool}
+    entity word(s: String)
+    provides PartialEq[T = Self]
+    provides Eq[T = Self]
+    operation eq(a: Self, b: Self) -> Bool = PartialEq.eq(a.s, b.s)
+  end
+  sort WordLen
+    import anthill.prelude.{WeakOrd, PartialOrd}
+    import anthill.prelude.String.{length}
+    import anthill.prelude.Numeric.{sub}
+    provides PartialOrd[T = Word]
+    provides WeakOrd[T = Word]
+    operation compare(a: Word, b: Word) -> Int64 = sub(length(a.s), length(b.s))
+  end
+  sort WordAlpha
+    import anthill.prelude.{WeakOrd, PartialOrd}
+    provides PartialOrd[T = Word]
+    provides WeakOrd[T = Word]
+    operation compare(a: Word, b: Word) -> Int64 = 0
+  end
+"#;
+
+/// [`boxed_set`] over [`WORD`]s, where `ByInner`'s `OI` ties.
+fn boxed_word_set(ns: &str) -> String {
+    program(
+        ns,
+        &format!(
+            "{BY_INNER}{WORD}  sort Driver\n    \
+             operation go(n: Int64) -> Int64 =\n      \
+             let s = SortedSet.empty[T = Boxed[E = Word], O = ByInner]()\n      \
+             FiniteCollection.size(SortedSet.toList(\n        \
+             PersistentCollection.insert(s, boxed(v: word(s: \"zz\")))))\n  \
+             end",
+        ),
+    )
+}
+
+/// 078 S1 (WI-20261204-41GH9) MOVED THE BARE WITNESS: at a provider's own named slot inside a
+/// dictionary the default and then the preference facts answer, as at a call, so a bare
+/// `ByInner` over `String`s orders its elements by `String`'s own `Ord` — alphabetically,
+/// `"aaa"` first. It was the sub-goal tie the route rows below now drive at a `Word`. FAILS
+/// with `DefaultRung::Withhold` restored at the dictionary's recursion (refused, the tie).
+#[test]
+fn a_bare_witness_takes_the_elements_own_order() {
+    assert_eq!(
+        eval_str(
+            &boxed_set("wi456.bare", ""),
+            "wi456.bare.Driver.go",
+            "a bare `ByInner` over `String`s",
+        ),
+        "aaa"
+    );
+}
+
 fn tie_errs(src: &str) -> Vec<String> {
     crate::common::try_load_kb_with(src)
         .err()
@@ -566,7 +629,7 @@ fn tie_errs(src: &str) -> Vec<String> {
 /// that reaches `ByInner`'s own sub-goal (058 §3.3 — a key reaches one level).
 #[test]
 fn route_2_a_tie_under_a_carrier_named_witness_names_the_slot() {
-    let errs = tie_errs(&boxed_set("wi456.route2", ""));
+    let errs = tie_errs(&boxed_word_set("wi456.route2"));
     let joined = errs.join("\n");
     assert!(
         joined.contains("named slot `OI` of") && joined.contains("wi456.route2.ByInner"),
@@ -589,7 +652,7 @@ fn route_2_a_tie_under_a_carrier_named_witness_names_the_slot() {
 /// directly after the clause naming the slot they actually have to bind.
 #[test]
 fn route_2_does_not_also_advise_the_opposite() {
-    let joined = tie_errs(&boxed_set("wi456.route2b", "")).join("\n");
+    let joined = tie_errs(&boxed_word_set("wi456.route2b")).join("\n");
     assert!(
         !joined.contains("drop the selection"),
         "`ByInner` DOES provide at these bindings and dropping it loses the ordering — \
@@ -606,9 +669,9 @@ fn route_1_a_tie_under_a_bracket_named_witness_names_the_same_slot() {
     let src = program(
         "wi456.route1",
         &format!(
-            "{BY_INNER}  sort Driver\n    \
+            "{BY_INNER}{WORD}  sort Driver\n    \
              operation go(n: Int64) -> Int64 =\n      \
-             WeakOrd.compare[WeakOrd = ByInner](boxed(v: \"zz\"), boxed(v: \"aaa\"))\n  \
+             WeakOrd.compare[WeakOrd = ByInner](boxed(v: word(s: \"zz\")), boxed(v: word(s: \"aaa\")))\n  \
              end",
         ),
     );

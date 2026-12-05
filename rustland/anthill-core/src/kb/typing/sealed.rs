@@ -775,6 +775,9 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
         .filter_map(|rid| decode_provides_row(kb, rid, |_| true))
         .collect();
     let not_sealed: HashSet<RuleId> = rows.iter().map(|row| row.rid).collect();
+    // The sealed provisions' conditions, read once and only where a row asks
+    // ([`conditions_of_sealed_provisions`]).
+    let mut sealed_conditions: Option<Vec<(Symbol, SortGoal)>> = None;
     for row in rows {
         if !kb.sealed.holds_sort(kb.canonical_sort_sym(row.spec_base)) {
             continue;
@@ -843,14 +846,42 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
             }
         }
         let candidates = collect_provides_candidates(kb, &goal, None);
+        // A provider whose `provides` leaves open a parameter its `requires` read is chosen
+        // only where a bracket names it (§8.7, proposal 074 stage 4): it makes no condition
+        // hold in silence, and its head, a parameter, overlaps every condition.
+        let passed_over = match candidates.iter().find(|c| c.row == row.rid) {
+            Some(own) => !open_parameters_read(kb, own, row.spec_base).is_empty(),
+            None => false,
+        };
         let answer = |kb: &mut KnowledgeBase, among: &[Candidate]| -> Option<Symbol> {
             pick_most_specific(kb, among)
                 .or_else(|| {
                     let tied = maximal_candidates(kb, among);
-                    default_among_candidates(kb, &goal, among, &tied)
+                    silence_chooses(kb, &goal, among, &tied).ok()
                 })
                 .map(|i| kb.canonical_sort_sym(among[i].impl_sort))
         };
+        // WI-20261204-HHHCD (078 §2) — a provision answers only where its conditions hold, so a
+        // provision whose condition is NOT AVAILABLE at this head answers nothing here: the
+        // later one itself, which then changes no answer (one load of the two reads it so); and
+        // any other, which is no candidate to rank ([`provision_fails_at`]).
+        if candidates
+            .iter()
+            .find(|c| c.row == row.rid)
+            .is_some_and(|own| provision_fails_at(kb, own, row.spec_base))
+        {
+            continue;
+        }
+        // The sealed provisions whose HEADS meet this one's, whether or not they hold here.
+        let at_this_head: Vec<RuleId> = candidates
+            .iter()
+            .filter(|c| !not_sealed.contains(&c.row))
+            .map(|c| c.row)
+            .collect();
+        let candidates: Vec<Candidate> = candidates
+            .into_iter()
+            .filter(|c| !provision_fails_at(kb, c, row.spec_base))
+            .collect();
         let now = answer(kb, &candidates);
         let sealed: Vec<Candidate> = candidates
             .into_iter()
@@ -861,7 +892,6 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
         // theirs: neither is the more specific, and where both apply they tie. Not a
         // conversion, which is no candidate anywhere and whose bare parameter
         // "overlaps" everything.
-        let at_this_head: Vec<RuleId> = sealed.iter().map(|c| c.row).collect();
         let others: Vec<ProvidesRow> = provides_rows_of_spec(kb, row.spec_base)
             .filter(|q| !not_sealed.contains(&q.rid) && !at_this_head.contains(&q.rid))
             .filter(|q| !is_conversion_row(kb, q))
@@ -896,6 +926,38 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
                 kb.qualified_name_of(other.provider),
             );
             refuse(message, site, errors, sources);
+        }
+        // WI-20261204-HHHCD (078 §2) — NO SEALED PROVISION ANSWERS AT THIS HEAD, but one may be
+        // CONDITIONED on it: a provision whose condition no provider answered is no candidate,
+        // and this one makes that condition hold, so a sealed call where the conditioned
+        // provision's head matches gets a candidate it did not have — `HashSet` at a sealed
+        // `Set.empty()`, under a later `Hash` at a library type that had none. Judged at the
+        // condition, as the arms above judge at a head: whether a sealed call stands there is
+        // not recorded. A sealed provision whose head matches here answers unless one of its
+        // own conditions is NOT AVAILABLE at it — a decided absence, which took it out of
+        // `sealed` above; one at an undecided condition, a parameter of a generic head, is taken
+        // to answer, and the arms above judge the head.
+        if !passed_over && sealed.is_empty() {
+            let conditions = sealed_conditions.get_or_insert_with(|| conditions_of_sealed_provisions(kb, &not_sealed));
+            let made_to_hold = conditions.iter().find(|(_, condition)| {
+                same_sort_canonical(kb, condition.spec_sort, row.spec_base)
+                    && heads_overlap(kb, &type_params, &goal.bindings, &condition.bindings)
+            });
+            if let Some((provider, condition)) = made_to_hold {
+                let message = format!(
+                    "this provision of {} makes a condition hold that a sealed load's provision \
+                     is written under: '{}' answers only where {} holds, and no provision of \
+                     the sealed load answered it, so a sealed call where '{}' matches was typed \
+                     without it as a candidate and is not typed again. Put the provision in the \
+                     source that declares them, or provide the spec for a type of your own",
+                    format_goal(kb, &goal),
+                    kb.qualified_name_of(*provider),
+                    format_goal(kb, condition),
+                    kb.qualified_name_of(*provider),
+                );
+                refuse(message, site, errors, sources);
+                continue;
+            }
         }
         // No sealed provision answered here, or the sealed ones did not agree on an
         // answer: no sealed call site was given one, so there is none to change.
@@ -960,6 +1022,61 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
         );
         refuse(message, site.or_else(|| kb.functor_span(row.provider)), errors, sources);
     }
+}
+
+/// WI-20261204-HHHCD — every condition of a sealed load's provision, with its provider: the
+/// provision's `:-` goals and its provider's own `requires` (its PROVIDER half, as a dispatch
+/// asks it — [`candidate_provider_sub_goals`]) and each alternative clause's (066 §7), at the
+/// provider's own parameters, which overlap every type ([`carrier_views_overlap`]). One
+/// provider's provision of one spec is read once.
+fn conditions_of_sealed_provisions(
+    kb: &mut KnowledgeBase,
+    not_sealed: &HashSet<RuleId>,
+) -> Vec<(Symbol, SortGoal)> {
+    // The whole relation, once per check and only where a row asks: no index is keyed by a
+    // condition's spec.
+    let rows: Vec<ProvidesRow> = provides_rows(kb).filter(|row| !not_sealed.contains(&row.rid)).collect();
+    let mut read: HashSet<(Symbol, Symbol)> = HashSet::new();
+    let mut out = Vec::new();
+    for row in rows {
+        // A conversion provides at no type and is no candidate at any goal (WI-1110): its chain
+        // is its spec's contract, no condition of a provision.
+        if is_conversion_row(kb, &row) {
+            continue;
+        }
+        let key = (kb.canonical_sort_sym(row.provider), kb.canonical_sort_sym(row.spec_base));
+        if !read.insert(key) {
+            continue;
+        }
+        let mut conditions = candidate_provider_sub_goals(kb, row.provider, &[], row.spec_base);
+        if let Some(groups) = alternative_condition_goals(kb, row.provider, &[], row.spec_base) {
+            conditions.extend(groups.into_iter().flatten());
+        }
+        out.extend(conditions.into_iter().map(|condition| (row.provider, condition)));
+    }
+    out
+}
+
+/// WI-20261204-HHHCD — is the provision `c` matched at a head NOT AVAILABLE there: one of its conditions — a `:-`
+/// goal or its provider's own `requires` (the effect row's kind anchor, which asks no
+/// provider of anything, is none) — answered by no provider at the head's types, or each of
+/// its alternative clauses (066 §7) failing so. Asked in the empty scope, over the provisions
+/// loaded: a later provision that makes the condition hold is judged at its own head.
+fn provision_fails_at(kb: &mut KnowledgeBase, c: &Candidate, spec: Symbol) -> bool {
+    let absent = |kb: &mut KnowledgeBase, g: &SortGoal| {
+        matches!(
+            resolve_in_empty_scope(kb, g, DefaultRung::Consult),
+            ResolutionResult::NoMatch { .. }
+        )
+    };
+    let conditions = candidate_provider_sub_goals(kb, c.impl_sort, &c.impl_subst, spec);
+    for g in &conditions {
+        if !is_effects_runtime(kb, g.spec_sort) && absent(kb, g) {
+            return true;
+        }
+    }
+    alternative_condition_goals(kb, c.impl_sort, &c.impl_subst, spec)
+        .is_some_and(|groups| groups.iter().all(|group| group.iter().any(|g| absent(kb, g))))
 }
 
 /// Two provision heads describe some type in common: at each TYPE parameter of the spec

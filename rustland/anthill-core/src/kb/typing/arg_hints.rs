@@ -415,7 +415,17 @@ pub(super) fn known_arg_types_and_staged(
     // declared type mentions (see the doc above). Disjoint from `projected` in
     // mechanism (type-param identity, not path projection) but identical in
     // treatment: their arguments are typed first so the hint map can be completed.
-    let tp_pinning = op_tp_pinning_params(kb, functor, op, pos_args, &pos_slots, named_args);
+    let mut tp_pinning = op_tp_pinning_params(kb, functor, op, pos_args, &pos_slots, named_args);
+    // WI-20261204-41GH9 (078 §3) — the FOURTH trigger: an argument that is a call with no value
+    // of its spec (`Set.empty()` in `Set.insert(Set.empty(), 1)`), answered by the ladder at the
+    // type the call fixes. What the enclosing call's OTHER arguments bind is that type — a
+    // sibling argument is the same call, not a later use — so they are typed first and the
+    // silent call is hinted at its parameter's instantiation ([`silent_spec_call_hint`]).
+    for p in silent_call_pinning_params(kb, functor, op, pos_args, &pos_slots, named_args) {
+        if !tp_pinning.contains(&p) {
+            tp_pinning.push(p);
+        }
+    }
     // WI-20260828-N2FHM: the THIRD trigger — the callee's CARRIER-PARAM receiver
     // (`Iterable.find(c: C, …)`). A callback param that names one of the spec's OWN params
     // (`pred: (x: Element) -> Bool`) is grounded from that receiver's PROVISION, not from
@@ -512,6 +522,7 @@ pub(super) fn known_arg_types_and_staged(
             || spec_carrier.contains(psym))
             && !is_hof_shaped(kb, a)
             && !arg_holds_function_value(kb, a)
+            && !is_silent_spec_call(kb, a)
         {
             staged.push(unified);
         }
@@ -601,6 +612,86 @@ fn op_tp_pinning_params(
         .filter(|(_, m)| **m)
         .map(|((s, _), _)| *s)
         .collect()
+}
+
+/// WI-20261204-41GH9 (078 §3) — is `arg` a call of a spec's member that names the spec in its
+/// result alone (`Set.empty()`, `Coll.empty[T = Int64]()`): a call with no value of the spec,
+/// whose provider the ladder chooses at the type the call is expected at?
+pub(super) fn is_silent_spec_call(kb: &KnowledgeBase, arg: &Rc<NodeOccurrence>) -> bool {
+    let Some(Expr::Apply { functor, .. }) = arg.as_expr() else {
+        return false;
+    };
+    spec_op_parent_sort(kb, *functor).is_some_and(|spec| {
+        signature_carrier(kb, *functor, spec) == Some(SignatureCarrier::ResultOnly)
+    })
+}
+
+/// WI-20261204-41GH9 (078 §3) — the params of the callee whose arguments fix a type parameter
+/// the parameter a SILENT spec call stands at mentions ([`is_silent_spec_call`]): in
+/// `Set.insert(Set.empty(), 1)`, `x: T` fixes the `T` of `s: Self`. Typed first, they let the
+/// silent call be hinted at `Set[T = Int64]` and answered there. Empty where no argument is
+/// such a call, or its parameter mentions no type parameter of the callee.
+fn silent_call_pinning_params(
+    kb: &KnowledgeBase,
+    functor: Symbol,
+    op: &OperationInfoFull,
+    pos_args: &[Rc<NodeOccurrence>],
+    pos_slots: &[Option<usize>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+) -> Vec<Symbol> {
+    let ps = &op.params;
+    let silent: Vec<usize> = (0..ps.len())
+        .filter(|&j| {
+            param_arg_index(kb, ps, pos_slots, j, named_args)
+                .and_then(|u| arg_at(pos_args, named_args, u))
+                .is_some_and(|a| is_silent_spec_call(kb, a))
+        })
+        .collect();
+    if silent.is_empty() {
+        return Vec::new();
+    }
+    let mut tp_vars: Vec<VarId> = op
+        .type_params
+        .iter()
+        .filter_map(|(_, v)| match v {
+            Var::Global(v) => Some(*v),
+            _ => None,
+        })
+        .collect();
+    if let Some(parent) = impl_parent_sort_of_op(kb, functor) {
+        for (_, target) in sort_type_params_as_pairs(kb, parent).iter() {
+            if let Term::Var(Var::Global(v)) = kb.get_term(*target) {
+                tp_vars.push(*v);
+            }
+        }
+    }
+    if tp_vars.is_empty() || !silent.iter().any(|&j| type_mentions_op_tp(kb, &ps[j].1, &tp_vars)) {
+        return Vec::new();
+    }
+    ps.iter()
+        .enumerate()
+        .filter(|(j, (_, t))| !silent.contains(j) && type_mentions_op_tp(kb, t, &tp_vars))
+        .map(|(_, (p, _))| *p)
+        .collect()
+}
+
+/// WI-20261204-41GH9 (078 §3) — the hint a SILENT spec call argument ([`is_silent_spec_call`])
+/// takes: its parameter's type at the instantiation the call's other arguments fix (`inst`),
+/// where that is ground. `Set.empty()` at `Set.insert`'s `s: Self`, beside `x: T` fixed at
+/// `Int64`, is typed at `Set[T = Int64]`, and the ladder answers there (a `HashSet`). Without
+/// it the inner call was typed before `1` and refused as the ambiguity of an open `T`.
+fn silent_spec_call_hint(
+    kb: &mut KnowledgeBase,
+    arg: &Rc<NodeOccurrence>,
+    pt: Option<&Value>,
+    inst: Option<&Substitution>,
+) -> Option<Value> {
+    let (pt, inst) = (pt?, inst?);
+    if !is_silent_spec_call(kb, arg) || value_contains_projection(kb, pt) {
+        return None;
+    }
+    let at = resolve_type_deep_value(kb, inst, pt);
+    (resolved_type_is_ground(kb, &at) && !type_mentions_type_var(kb, &at)).then_some(at)
 }
 
 /// WI-821: does a declared param type mention one of the callee's pinnable
@@ -802,6 +893,7 @@ pub(super) fn one_arg_hint(
     // operation body and in a rule body alike; the declared `Type` of the slot VALIDATES
     // that value in the argument check and decides nothing about what it is.
     let base = hof_arg_hint(kb, arg, pt_hof)
+        .or_else(|| silent_spec_call_hint(kb, arg, pt.as_ref(), inst))
         .or_else(|| spec_instance_arg_hint(kb, arg, pt.as_ref()))
         .or_else(|| {
             nested_call_arg_hint(kb, arg, pt.as_ref().filter(|t| !value_contains_projection(kb, t)))
