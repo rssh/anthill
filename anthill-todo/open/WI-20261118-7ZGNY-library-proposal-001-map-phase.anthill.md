@@ -9,7 +9,7 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261015-H6323-library-proposal-001-map
+- depends_on: WI-20261015-H6323-library-proposal-001-map, WI-20261204-41GH9-proposal-078-s1-providers
 
 - tags: library-001-map
 
