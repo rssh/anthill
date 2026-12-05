@@ -3986,6 +3986,7 @@ fn check_apply_call(
                     // `size(MutableStack.new())` with the element never pinned is
                     // `FiniteCollection[C = MutableStack, E = {}]`, no `Element`, and runs.
                     ResolutionResult::NoMatch { goal_text, hint, .. }
+                    | ResolutionResult::Undecided { goal_text, hint, .. }
                         if env.in_evaluated_body()
                             && goal.bindings.len() == kb.type_params_of_sort(spec_sort).len()
                             && goal.bindings.iter().all(|(_, v)| type_is_fixed(kb, v)) =>
@@ -4204,7 +4205,8 @@ fn check_apply_call(
                         pin: pinned_selection_for(kb, &selections, spec_sort),
                         sub_goal_requires: env.sub_goal_requires(),
                     };
-                    if let ResolutionResult::NoMatch { goal_text, hint, .. } =
+                    if let ResolutionResult::NoMatch { goal_text, hint, .. }
+                    | ResolutionResult::Undecided { goal_text, hint, .. } =
                         resolve(kb, &goal, &scope)
                     {
                         return Err(TypeError::DispatchNoMatch {
@@ -7966,7 +7968,10 @@ fn defaulted_call_at_non_instance(
         pin: pinned_selection_for(kb, selections, goal.spec_sort),
         sub_goal_requires: env.sub_goal_requires(),
     };
-    if !matches!(resolve(kb, goal, &scope), ResolutionResult::NoMatch { .. }) {
+    if !matches!(
+        resolve(kb, goal, &scope),
+        ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }
+    ) {
         return None;
     }
     // WI-20261122-CXR5B — a spec asked for a provision at what the call fixes

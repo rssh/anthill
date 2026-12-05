@@ -6056,6 +6056,9 @@ pub(super) fn dispatch_dictionary(
         // explains the refusal. WHOLE, hint included: the hint is the repair.
         ResolutionResult::NoMatch {
             goal_text, hint, ..
+        }
+        | ResolutionResult::Undecided {
+            goal_text, hint, ..
         } => Err(DictionaryRefusal::Unresolved(DispatchFailure {
             goal_text,
             hint,

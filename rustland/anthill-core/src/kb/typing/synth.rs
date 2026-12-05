@@ -387,6 +387,25 @@ pub enum ResolutionResult {
         spec: Symbol,
         forwarded: bool,
     },
+    /// WI-20261204-HHHCD (078 §2) — the goal is NOT DECIDED by what is in scope, and no
+    /// provider is absent: two requirements of the enclosing scope, told apart by their
+    /// names alone, both answer it ([`scope_requirement_tie`]); a frame slot another
+    /// parameter's slot answers too ([`contested_slot_refusal`]); or a provision whose
+    /// head matches has a condition that ties, cycles or is undecided in turn, beside
+    /// another provision (`resolve_inner`'s admission). Its own variant so that
+    /// [`Self::NoMatch`] means one thing — no provider answers — which is what lets a
+    /// `NoMatch` condition take a provision out of the candidates and an `Undecided` one
+    /// refuse the call: read as `NoMatch`, a tie in a condition would drop the provision
+    /// and let a rival answer in silence.
+    ///
+    /// Its readers render it as they render a `NoMatch` — `goal_text`, `hint` — which is
+    /// what the two ties were before they had a variant.
+    Undecided {
+        goal_text: String,
+        hint: String,
+        spec: Symbol,
+        forwarded: bool,
+    },
 }
 
 impl ResolutionResult {
@@ -431,6 +450,17 @@ impl ResolutionResult {
             },
             ResolutionResult::Cyclic { path, spec, .. } => ResolutionResult::Cyclic {
                 path,
+                spec,
+                forwarded: true,
+            },
+            ResolutionResult::Undecided {
+                goal_text,
+                hint,
+                spec,
+                ..
+            } => ResolutionResult::Undecided {
+                goal_text,
+                hint,
                 spec,
                 forwarded: true,
             },
@@ -483,7 +513,8 @@ impl ResolutionResult {
         match self {
             ResolutionResult::NoMatch { forwarded, .. }
             | ResolutionResult::Ambiguous { forwarded, .. }
-            | ResolutionResult::Cyclic { forwarded, .. } => *forwarded,
+            | ResolutionResult::Cyclic { forwarded, .. }
+            | ResolutionResult::Undecided { forwarded, .. } => *forwarded,
             ResolutionResult::Resolved(_) => false,
         }
     }
@@ -881,6 +912,8 @@ pub(super) fn scope_requirement_tie(
 /// ([`SupplySource::FromParam`]'s `contested`): refused, since the read names no parameter.
 /// `twoOp[A](p: CBox[T = A], q: CBox[T = A]) = match q case cbox(a, b) -> WeakOrd.compare(a,
 /// b)` compared `q`'s fields by `p`'s order.
+///
+/// UNDECIDED, not `NoMatch` (WI-20261204-HHHCD): two slots answer, so nothing is absent.
 pub(super) fn contested_slot_refusal(
     kb: &KnowledgeBase,
     entry: &RequiresEntry,
@@ -894,7 +927,7 @@ pub(super) fn contested_slot_refusal(
     else {
         return None;
     };
-    Some(ResolutionResult::NoMatch {
+    Some(ResolutionResult::Undecided {
         goal_text: format_goal(kb, goal),
         hint: format!(
             "the frame's slots for `{}`: {}",
@@ -1780,9 +1813,11 @@ pub(super) fn resolve_inner<'a>(
     // here ([`read_requirement_by_name`], [`forward_by_name`]); a goal met while another
     // is resolved — a conditional provision's, under `requires Plus: Mon[T]` and
     // `requires Times: Mon[T]` — has no call to name one at, and is answered by neither.
+    // UNDECIDED, not `NoMatch` (WI-20261204-HHHCD): both answer, so nothing is absent, and a
+    // provision whose condition this is must not be taken out of the candidates for it.
     if pinned.is_none() {
         if let Some((first, second)) = scope_requirement_tie(kb, scope, goal, at_call_goal) {
-            return ResolutionResult::NoMatch {
+            return ResolutionResult::Undecided {
                 goal_text: format_goal(kb, goal),
                 hint: format!(
                     "the enclosing declaration states two requirements that answer `{}`, \
@@ -2001,11 +2036,25 @@ pub(super) fn resolve_inner<'a>(
                     kb.qualified_name_of(goal.spec_sort),
                 ),
             };
-            return ResolutionResult::NoMatch {
-                goal_text: format_goal(kb, goal),
-                hint,
-                spec: goal.spec_sort,
-                forwarded: false,
+            let goal_text = format_goal(kb, goal);
+            // A SLOT's witness that does not fit is an error of what was written there — the
+            // bracket's value or the carrier's type — and UNDECIDED (WI-20261204-HHHCD): a
+            // provision whose slot this is must not be taken out for a rival to answer. The
+            // call's own bracket has no provision above it to take out.
+            return if slot_pin.is_some() {
+                ResolutionResult::Undecided {
+                    goal_text,
+                    hint,
+                    spec: goal.spec_sort,
+                    forwarded: false,
+                }
+            } else {
+                ResolutionResult::NoMatch {
+                    goal_text,
+                    hint,
+                    spec: goal.spec_sort,
+                    forwarded: false,
+                }
             };
         }
     }
@@ -2052,9 +2101,13 @@ pub(super) fn resolve_inner<'a>(
                 }
             }
         }
+        // UNDECIDED, not `NoMatch` (WI-20261204-HHHCD), as the next refusal: the bracket, or the
+        // carrier's type at a named slot, says something the goal contradicts or leaves
+        // unsaid — an error of what was written, which a provision whose condition this is
+        // must not be taken out of the candidates for.
         if let Some((sym, written, bound)) = conflict {
             stack.pop();
-            return ResolutionResult::NoMatch {
+            return ResolutionResult::Undecided {
                 goal_text: format_goal(kb, goal),
                 hint: format!(
                     "the call selected `{w}` for {spec} with `{p} = {written}`, where the goal \
@@ -2075,7 +2128,7 @@ pub(super) fn resolve_inner<'a>(
             .filter(|open| !open.is_empty())
         {
             stack.pop();
-            return ResolutionResult::NoMatch {
+            return ResolutionResult::Undecided {
                 goal_text: format_goal(kb, goal),
                 hint: format!(
                     "the call selected `{w}` for {spec}, and nothing fixes its {params}, \
@@ -2094,45 +2147,9 @@ pub(super) fn resolve_inner<'a>(
         }
     }
 
-    // WI-857 LOCALITY (058 §3.8): inside provider `W`'s dictionary, a sub-goal `W`
-    // itself provides IS `W`'s — its own provision beats every rival. A filter, like
-    // step 0's pin, so the head has already been matched against THIS sub-goal's
-    // bindings: a `W` that provides the spec only at OTHER bindings contributes no
-    // candidate here and the search proceeds globally, rather than being narrowed to
-    // an instance that does not fit.
-    //
-    // `W`'S OWN ROW WINS ONLY WHERE NO CANDIDATE IS MORE SPECIFIC ([`more_specific`]), in
-    // either half of its dictionary (user, 2026-10-17): a tie-break, never a win over a better
-    // rival. So under `AscW provides TOrd[T = Animal], POrd[T = Animal]`, used at a `Dog` that
-    // provides its own `POrd`, the contract's `POrd[T = Dog]` is `Dog`'s; and under `Animal
-    // provides Desc[T = Animal] :- Desc[T = Dog]` the condition is `Dog`'s, where `Animal`'s own
-    // row answering it was a cycle that loaded and died at run time.
-    if let Some(local) = local_provider {
-        let w = local.sort;
-        // Canonicalize `w` ONCE, not once per candidate per pass.
-        let w_canon = kb.canonical_sort_sym(w);
-        let own: Vec<usize> = (0..candidates.len())
-            .filter(|&i| {
-                let c = &candidates[i];
-                c.impl_sort == w || kb.canonical_sort_sym(c.impl_sort) == w_canon
-            })
-            .collect();
-        let own: Vec<usize> = own
-            .into_iter()
-            .filter(|&i| {
-                (0..candidates.len())
-                    .all(|j| i == j || !more_specific(kb, &candidates[j], &candidates[i]))
-            })
-            .collect();
-        if !own.is_empty() {
-            let mut index = 0;
-            candidates.retain(|_| {
-                let keep = own.contains(&index);
-                index += 1;
-                keep
-            });
-        }
-    }
+    // WI-857 LOCALITY (058 §3.8) is asked over the CANDIDATES, which admission decides
+    // ([`admit_candidates`]): inside provider `W`'s dictionary, `W`'s own provision of a
+    // sub-goal wins where no candidate is more specific, and is asked first.
 
     // Proposal 074 stage 4 (WI-20261113-5CZ9F; kernel-language §8.7): §8.7'S ORDER PASSES OVER
     // A PROVIDER WHOSE `provides` LEAVES OPEN A PARAMETER ITS `requires` READ — it is chosen only
@@ -2264,13 +2281,61 @@ pub(super) fn resolve_inner<'a>(
                 )
             }
         };
-        return ResolutionResult::NoMatch {
-            goal_text: format_goal(kb, goal),
-            hint,
-            spec: goal.spec_sort,
-            forwarded: false,
+        // WI-20261204-HHHCD (078 §2) — NO PROVISION ANSWERS, but where the goal still holds a
+        // parameter or a variable (`MappedStream requires Iterable[C = S]` asked at a goal
+        // that fixes no `S`), one may at the type it comes to stand for: UNDECIDED, which a
+        // provision this is a condition of is not taken out for. A rigid — a type parameter
+        // of the generic body the goal is asked in — is a type there ([`type_holds_open_part`]),
+        // and what the body's requirements do not supply is not available.
+        let goal_text = format_goal(kb, goal);
+        return if goal_holds_open_part(kb, goal) {
+            ResolutionResult::Undecided {
+                goal_text,
+                hint,
+                spec: goal.spec_sort,
+                forwarded: false,
+            }
+        } else {
+            ResolutionResult::NoMatch {
+                goal_text,
+                hint,
+                spec: goal.spec_sort,
+                forwarded: false,
+            }
         };
     }
+
+    // WI-20261204-HHHCD (proposal 078 §2) — A CANDIDATE IS A PROVISION WHOSE CONDITIONS HOLD.
+    // Every provision whose head matched is asked its conditions — its `:-` goals and its
+    // provider's own `requires`, the PROVIDER half of the dictionary it would build — before
+    // the ranking below sees it, by specificity tier ([`admit_candidates`]): one whose
+    // condition no provider answers is no candidate, and one whose condition is undecided
+    // is the error. The ranking is what 058 §3.6 and §3.8 already said it was, "among
+    // candidates that already resolved": until this, the resolver ranked the heads, committed
+    // to one and asked only ITS conditions (WI-869), so a condition chose nothing.
+    let (candidates, mut admissions, order) = match admit_candidates(
+        kb,
+        goal,
+        scope,
+        stack,
+        Asking {
+            local_provider,
+            pin,
+            slot_pin,
+            rung,
+            at_call_goal,
+        },
+        candidates,
+    ) {
+        Ok(admitted) => admitted,
+        Err(refusal) => {
+            stack.pop();
+            if at_call_goal {
+                *report = refusal.report;
+            }
+            return refusal.result;
+        }
+    };
 
     // WI-861 (058 §3.2 RUNG 2a): specificity FIRST, the default only at its tie. The
     // order is the rule — "a strictly-more-specific candidate wins silently; a default is
@@ -2283,10 +2348,10 @@ pub(super) fn resolve_inner<'a>(
     // the default and for the ambiguity alike.
     let mut tied: Option<Vec<usize>> = None;
     let ranked = if rung == DefaultRung::Unranked {
-        sole_provider(kb, &candidates)
+        sole_provider_in(kb, &candidates, &order)
     } else {
-        pick_most_specific(kb, &candidates).or_else(|| {
-            let at_top = maximal_candidates(kb, &candidates);
+        most_specific_in(&order).or_else(|| {
+            let at_top = maximal_in(&order);
             let default = (rung == DefaultRung::Consult)
                 .then(|| default_among_candidates(kb, goal, &candidates, &at_top))
                 .flatten();
@@ -2294,46 +2359,48 @@ pub(super) fn resolve_inner<'a>(
             default
         })
     };
-    let chosen = match ranked {
-        Some(idx) => &candidates[idx],
-        None => {
-            stack.pop();
-            // WI-843: `at_call_goal` is the SAME test step 0 used above, captured
-            // before the push — a tie under a conditional witness's `:-` subgoal is
-            // propagated verbatim to the caller, and no bracket there can reach it.
-            let tied = tied.unwrap_or_else(|| (0..candidates.len()).collect());
-            let candidates = tied.iter().map(|&i| candidates[i].impl_sort).collect();
-            return ResolutionResult::Ambiguous {
-                goal_text: format_goal(kb, goal),
-                tie: InstanceTie {
-                    spec: goal.spec_sort,
-                    candidates,
-                    at_call_goal,
-                    // WI-456 — stamped by the level that OWNS the slot, on the way out
-                    // (the `err` arm of the sub-goal loop below); this level is the
-                    // tie's own and knows only that it tied.
-                    slot: None,
-                },
-                forwarded: false,
-            };
-        }
+    let Some(chosen_index) = ranked else {
+        stack.pop();
+        // WI-843: `at_call_goal` is the SAME test step 0 used above, captured
+        // before the push — a tie under a conditional witness's `:-` subgoal is
+        // propagated verbatim to the caller, and no bracket there can reach it.
+        let tied = tied.unwrap_or_else(|| (0..candidates.len()).collect());
+        let candidates = tied.iter().map(|&i| candidates[i].impl_sort).collect();
+        return ResolutionResult::Ambiguous {
+            goal_text: format_goal(kb, goal),
+            tie: InstanceTie {
+                spec: goal.spec_sort,
+                candidates,
+                at_call_goal,
+                // WI-456 — stamped by the level that OWNS the slot, on the way out
+                // (the `err` arm of [`resolve_dictionary_slot`]); this level is the tie's
+                // own and knows only that it tied.
+                slot: None,
+            },
+            forwarded: false,
+        };
     };
-
-    // Save chosen's data before recursing: `resolve_inner` takes &mut kb
-    // (it allocates substituted subgoal terms) and `chosen` borrows
-    // `candidates` immutably; cloning out releases that borrow.
-    let chosen_impl_sort = chosen.impl_sort;
-    let chosen_bindings = chosen.resolved_head_bindings.clone();
-    let chosen_impl_subst = chosen.impl_subst.clone();
-    drop(candidates);
+    let admission = admissions.swap_remove(chosen_index);
+    let Candidate {
+        impl_sort: chosen_impl_sort,
+        resolved_head_bindings: chosen_bindings,
+        impl_subst: chosen_impl_subst,
+        ..
+    } = candidates
+        .into_iter()
+        .nth(chosen_index)
+        .expect("the ranking chose among the candidates");
+    drop(admissions);
 
     // Proposal 074 stage 3 — the provider chosen for a sort with a dictionary and no parameter
     // is the dictionary: it supplies a member that runs for each body-less operation of the
     // sort, or a call through it would reach the sort's own where it ran (`Mid provides Sp`,
     // supplying no `name`, beside `W provides Mid`).
+    // UNDECIDED, not `NoMatch` (WI-20261204-HHHCD): a provider answers, and cannot serve —
+    // read as absent, the provision whose condition this is would be taken out for a rival.
     if let Some(op) = unsupplied_operation(kb, goal.spec_sort, chosen_impl_sort) {
         stack.pop();
-        return ResolutionResult::NoMatch {
+        return ResolutionResult::Undecided {
             goal_text: format_goal(kb, goal),
             hint: format!(
                 "its provider `{}` supplies no `{}` that runs, and `{}` has no body: give \
@@ -2349,450 +2416,59 @@ pub(super) fn resolve_inner<'a>(
         };
     }
 
-    // Proposal 073 §2 — a spec that a sort with abstract values provides for its own
-    // carriers (`Stream provides Iterable[C = Self]`) is, at a carrier of that sort, the
-    // carrier's own instance of that sort ([`carrier_own_instance_goal`]): `Iterable[C =
-    // List]` is `List`'s `Stream`, whose member answers and whose frame `Stream`'s default
-    // bodies run at.
-    if let Some(at_carrier) =
-        carrier_own_instance_goal(kb, goal, chosen_impl_sort, &chosen_impl_subst)
-    {
-        // The provision's own conditions hold first (`Mid provides Top[C = Self] :- Tag[T =
-        // T]` at a `Mid[T = String]` owes `Tag[T = String]`).
-        for condition in
-            candidate_provider_sub_goals(kb, chosen_impl_sort, &chosen_impl_subst, goal.spec_sort)
-        {
-            match resolve_inner(
-                kb,
-                &condition,
-                scope,
-                stack,
-                None,
-                None,
-                DefaultRung::Consult,
-                &mut None,
-            ) {
-                ResolutionResult::Resolved(_) => {}
-                err => {
-                    stack.pop();
-                    if at_call_goal {
-                        *report = Some(TopFailure {
-                            provider: chosen_impl_sort,
-                            at: FailedAt::Slot {
-                                goal: condition.clone(),
-                                provider_half: true,
-                            },
-                        });
-                    }
-                    return err;
-                }
-            }
-        }
-        let result = resolve_inner(
-            kb,
-            &at_carrier,
-            scope,
-            stack,
-            None,
-            None,
-            DefaultRung::Consult,
-            &mut None,
-        );
-        stack.pop();
-        if at_call_goal && !matches!(result, ResolutionResult::Resolved(_)) {
-            *report = Some(TopFailure {
-                provider: chosen_impl_sort,
-                at: FailedAt::AtCarrier,
-            });
-        }
-        return match result {
-            ResolutionResult::Resolved(tree) => {
-                ResolutionResult::Resolved(tree.answering(goal.spec_sort))
-            }
-            // The goal at the carrier is the call's own, restated: a tie there is the call's,
-            // which its bracket breaks (`Mid.get[Mid = SideA](box(n: 7))`).
-            ResolutionResult::Ambiguous {
-                goal_text,
-                mut tie,
-                forwarded,
-            } if at_call_goal && goal_text == format_goal(kb, &at_carrier) => {
-                tie.at_call_goal = true;
-                ResolutionResult::Ambiguous {
-                    goal_text,
-                    tie,
-                    forwarded,
-                }
-            }
-            other => other,
-        };
-    }
-
-    // WI-857/WI-866 — the producer/consumer contract is asserted INSIDE
-    // `dict_sub_goals` now, against the layout it actually built, so this list cannot
-    // reach the loop below disagreeing with what `dict_layout` counts. It CAUGHT the
-    // last violation while it lived here: the `EffectsRuntime` anchor was dropped from
-    // the provider half while the layout counted it (144 dictionaries across the
-    // suite), which the green suite hid because none of those dictionaries reached a
-    // frame push.
-    let DictSubGoals {
-        goals: sub_goals,
-        provider_half_start,
-    } = dict_sub_goals(
-        kb,
-        goal,
-        chosen_impl_sort,
-        &chosen_impl_subst,
-        &chosen_bindings,
-        scope.sigma.map_or(&[], |s| s.param_rigids),
-    );
-    // The pin's own slot selections, and who wrote them: at the call's goal a bracket; one
-    // level in, whoever wrote the pin that got us here — a carrier's nested selection is
-    // still the carrier's.
-    // With no pin of its own, a sub-goal that locality answered with the enclosing
-    // witness INSTANCE reads that instance's slots ([`LocalProvider`]).
-    let inherited = match pin {
-        None => local_provider
-            .and_then(|l| l.slots_for(kb, chosen_impl_sort, &chosen_impl_subst)),
-        Some(_) => None,
-    };
-    let (written_slots, written_source): (&[SlotSelection], SlotPinSource) = match inherited {
-        Some(from_enclosing) => from_enclosing,
-        None => (
-            pin.map_or(&[], |p| &p.slots),
-            match slot_pin {
-                Some((_, source)) if !at_call_goal => source,
-                _ => SlotPinSource::Bracket,
-            },
-        ),
-    };
-    let here = LocalProvider {
-        sort: chosen_impl_sort,
-        slots: written_slots,
-        source: written_source,
-        impl_subst: &chosen_impl_subst,
-    };
-    // One vector per half, each filled in its own order and joined in layout order after
-    // the loop (which resolves the provider half first — see there).
-    let mut spec_half: Vec<ResolvedRequiresNode> = Vec::with_capacity(provider_half_start);
-    let mut provider_half: Vec<ResolvedRequiresNode> =
-        Vec::with_capacity(sub_goals.len() - provider_half_start);
-    // THE PROVIDER HALF FIRST (WI-20260925-4ZZKZ). Both halves now fail the resolution,
-    // and the first failure is the one reported — so the order is what the refusal says.
-    // The provider half is the provision's OWN conditions, and WI-869 made the unmet one
-    // the goal a refusal names: "the only thing that explains the refusal". The spec half
-    // is the spec's contract at this provider, which the provision's load check already
-    // answered for at its own parameters, so where it fails at a use site it fails BECAUSE
-    // a condition did: `WeakOrd[Pair[Float, Int64]]`'s spec half needs `Eq[Float]` exactly
-    // because `Pair`'s `:- WeakOrd[A]` does not hold at `Float`, and naming `Eq[Float]`
-    // told the author about a consequence (MEASURED —
-    // `wi869 …a_total_comparison_of_a_float_pair_names_the_unmet_condition`).
-    let order = (provider_half_start..sub_goals.len()).chain(0..provider_half_start);
-    for i in order {
-        let sg = &sub_goals[i];
-        // WI-857, the LOCALITY rule (058 §3.8): the sub-goals of `chosen_impl_sort`'s
-        // dictionary see that provider FIRST. Once the spec half is bundled (see
-        // `dict_sub_goals`), a bundled witness — the only lawful form of an
-        // alternative ordering, since `Ord`'s inherited `gt`/`lt` are derived
-        // from `compare` and a lone witness's dictionary would contradict itself —
-        // provides both `Ord[C]` and `PartialOrd[C]`, so `PartialOrd[C]` has one
-        // candidate inside EACH of two coexisting witnesses' chains and a global
-        // search ties. The only right answer is witness-local. It depends on the
-        // SELECTED provider and never on caller scope, so it introduces no
-        // import-coupling.
-        //
-        // WI-456 — and what the CARRIER's type says about the slot, when it is one of the
-        // chosen provider's named slots ([`carried_slot`]).
-        let written = slot_pin_at(written_slots, i, provider_half_start);
-        let named = i
-            .checked_sub(provider_half_start)
-            .and_then(|j| named_slot_at(kb, chosen_impl_sort, j));
-        let frame = FrameEntries {
-            head: scope.available_requires,
-            tail: scope.sub_goal_requires,
-        };
-        let carried = named.map(|slot| {
-            carried_slot(
-                kb,
-                chosen_impl_sort,
-                slot,
-                &chosen_impl_subst,
-                &chosen_bindings,
-                scope.sigma,
-                frame,
-            )
-        });
-        let refuse = |kb: &mut KnowledgeBase,
-                      stack: &mut Vec<SortGoal>,
-                      report: &mut Option<TopFailure>,
-                      hint: String| {
+    let (sub_goals, provider_half, written_slots, written_source) = match admission {
+        // Proposal 073 §2 — the goal at the carrier's own instance of the sort that provides
+        // it, resolved at admission ([`admit_one`]).
+        Admission::OwnInstance { tree } => {
             stack.pop();
-            if at_call_goal {
-                *report = Some(TopFailure {
-                    provider: chosen_impl_sort,
-                    at: FailedAt::Refused,
-                });
-            }
-            ResolutionResult::NoMatch {
-                goal_text: format_goal(kb, goal),
-                hint,
-                spec: goal.spec_sort,
-                forwarded: false,
-            }
-        };
-        let binder_name = |kb: &KnowledgeBase| {
-            named.map_or(String::new(), |s| kb.local_name_of(s.binder).to_string())
-        };
-        // WI-20260923-WN9P8 — A FORWARD IS ANSWERED FROM ITS PARAMETER'S OWN SLOT, and is
-        // never searched: the scope's spec-keyed lookup below would take any entry that
-        // covers the goal. A slot binding a bracket VALUE wrote (`written`) still
-        // outranks it, as it outranks every carried reading.
-        if written.is_none() {
-            match &carried {
-                Some(CarriedSlot::Forwarded(Some(held))) => {
-                    let answered = held.answer(kb, sg.spec_sort, |kb, e| {
-                        requires_entry_covers_goal(kb, e, sg, scope.sigma)
-                    });
-                    match answered {
-                        // Answered HERE, without the recursion below: the slot is the
-                        // caller's own dictionary, so there is no provider to choose and no
-                        // sub-goal of its own, as for the `EffectsRuntime` anchor above.
-                        Some((scope_index, projection)) => {
-                            // A forward is a named slot, so the provider half's.
-                            provider_half.push(ResolvedRequiresNode::FromScope {
-                                scope_index,
-                                spec_sort: sg.spec_sort,
-                                projection,
-                            });
-                            continue;
-                        }
-                        None => {
-                            let hint = format!(
-                                "the carrier's type binds named slot `{}` of `{}` to a \
-                                 parameter whose dictionary in the enclosing scope \
-                                 (`requires {}`) does not answer it",
-                                binder_name(kb),
-                                kb.qualified_name_of(chosen_impl_sort),
-                                render_requires_entry(kb, &held.slots[0].entry),
-                            );
-                            return refuse(kb, stack, report, hint);
-                        }
-                    }
-                }
-                Some(CarriedSlot::Untied(u)) => {
-                    let hint = format!("the carrier's type binds {}", u.render(kb));
-                    return refuse(kb, stack, report, hint);
-                }
-                _ => {}
-            }
+            return ResolutionResult::Resolved(tree.answering(goal.spec_sort));
         }
-        let sub_pin = match (&carried, written) {
-            // Two producers of a slot pin, and like [`push_selection`]'s two they are not
-            // ranked: they name the SAME instance — witness and nested selections alike —
-            // or the goal is refused.
-            (Some(CarriedSlot::Pinned(c)), Some(w)) => {
-                if !same_selection(kb, &w.selection, &c.selection) {
-                    let hint = format!(
-                        "slot `{}` of `{}` is bound to `{}` by {} and to `{}` by the \
-                         carrier's type",
-                        kb.local_name_of(w.binder),
-                        kb.qualified_name_of(w.owner),
-                        kb.qualified_name_of(w.selection.provider.symbol()),
-                        match written_source {
-                            SlotPinSource::Bracket => "the call",
-                            SlotPinSource::Carrier => "an enclosing type",
-                        },
-                        kb.qualified_name_of(c.selection.provider.symbol()),
-                    );
-                    return refuse(kb, stack, report, hint);
-                }
-                Some((w, written_source))
-            }
-            (Some(CarriedSlot::Pinned(c)), None) => Some((c, SlotPinSource::Carrier)),
-            (_, Some(w)) => Some((w, written_source)),
-            (Some(CarriedSlot::Erased), None) => {
-                let hint = format!(
-                    "the carrier's type leaves named slot `{b}` of `{}` universally \
-                     quantified: the value's `{b}` was chosen at its construction and no \
-                     dictionary travels with a value, so a provider supplied here would \
-                     answer for this signature and not for the value (WI-1094). Write `{b}` \
-                     in the type, or declare a named slot for it on the enclosing \
-                     declaration and write that name there",
-                    kb.qualified_name_of(chosen_impl_sort),
-                    b = binder_name(kb),
-                );
-                return refuse(kb, stack, report, hint);
-            }
-            // Both of the next two are a VALUE-DIRECTED provider's: its values chose the
-            // slot at their construction, so a search here would answer for some other
-            // dictionary. A constructor-less carrier has no such value and keeps its
-            // search (the last arm).
-            (Some(missing @ (CarriedSlot::NotInHead | CarriedSlot::Unwritten)), None)
-                if is_value_directed_provider(
-                    kb,
-                    &crate::kb::load::sorts_with_constructors(kb),
-                    chosen_impl_sort,
-                ) =>
-            {
-                let hint = match missing {
-                    // WI-20261001-80ZV8 — said about the GOAL, which is where the slot is
-                    // missing. Before the classifier told the two apart this was reported
-                    // as the head's omission, and the repair it named — `O = O` in the
-                    // head — is the spelling that then lost the provider altogether.
-                    CarriedSlot::Unwritten => format!(
-                        "the carrier's type does not write named slot `{b}` of `{0}`: the \
-                         value's `{b}` was chosen at its construction and no dictionary \
-                         travels with a value, so a provider supplied here would not be \
-                         the value's own. Write `{b}` in that `{0}[…]`: a witness, or a \
-                         named slot the enclosing declaration declares",
-                        kb.qualified_name_of(chosen_impl_sort),
-                        b = binder_name(kb),
-                    ),
-                    _ => format!(
-                        "the provision of `{0}` this dispatch took does not bind its named \
-                         slot `{b}` in its head, so the carrier's `{b}` cannot reach the \
-                         slot — write `{b} = {b}` in the provision's `{0}[…]`",
-                        kb.qualified_name_of(chosen_impl_sort),
-                        b = binder_name(kb),
-                    ),
-                };
-                return refuse(kb, stack, report, hint);
-            }
-            // `Forwarded(None)`: no σ, so the scope and the search answer, as they always
-            // did there. `Unspoken`: the search is the ladder, as at a construction site.
-            // `NoWitness`: the requirement's own route reports it. A witness sort's
-            // `NotInHead`: a bracket value or an enclosing selection writes it, and nothing
-            // did. `Unwritten` at a constructor-less carrier: likewise searched, as the
-            // bare spelling of its provision always was. (`Forwarded(Some)` and `Untied`
-            // were answered above.)
-            _ => None,
-        };
-        // WI-861 — a sub-goal filling one of the CHOSEN PROVIDER's own NAMED slots is the
-        // same erased binding one level down (`LexFst requires OA: Ord[A]` reached with no
-        // `[OA = …]`), so the default is withheld there for the reason [`DefaultRung`]
-        // gives. Derived from `chosen_impl_sort`, which is why the rung rides per goal
-        // rather than on the scope.
-        //
-        // WI-20260923-DK0QJ — BELOW AN UNRANKED GOAL A NAMED SLOT IS UNRANKED TOO. The value
-        // that chose this provider chose its named slots with it (`O = ByInner[OI = Flat]`)
-        // and carries them no more than it carries the provider, so the reason
-        // [`DefaultRung::Unranked`] gives holds one level down. Withheld only, `OI` went to
-        // the most specific of its rivals (`PairNe` over `Flat`) and the set answered by an
-        // ordering it was not built with. An anonymous slot keeps its own rung.
-        let sub_rung = match rung_for_dep(kb, chosen_impl_sort, sg.spec_sort) {
-            DefaultRung::Withhold if rung == DefaultRung::Unranked => DefaultRung::Unranked,
-            derived => derived,
-        };
-        match resolve_inner(
-            kb,
-            sg,
-            scope,
-            stack,
-            Some(here),
-            sub_pin,
-            sub_rung,
-            // A nested frame's failure is reported by THIS frame, below.
-            &mut None,
-        ) {
-            ResolutionResult::Resolved(t) if i < provider_half_start => spec_half.push(t),
-            ResolutionResult::Resolved(t) => provider_half.push(t),
-            // EITHER HALF, the same way. WI-20260925-4ZZKZ retired WI-857's tolerance for
-            // the SPEC half, which recorded a failed slot as `Unavailable` and built the
-            // dictionary anyway, on the ground that "the spec's own `requires` is often
-            // satisfied only LOOSELY" (33 tests, measured then). MEASURED again after
-            // P5G39, every one of those slots was a resolver defect or an unsound
-            // provision, not a looseness a program could rely on: a σ-less search choosing
-            // a provider for an open element (candidates.rs arm (2)), a witness instance's
-            // slot bindings not reaching its own lower floor ([`LocalProvider`]), an
-            // unconstrained effect row compared as a row, the req-insertion record
-            // re-deriving a dictionary the call site had built, and provisions the load
-            // check admitted through a base-level fallback (`check_provider_requires` now
-            // resolves every goal). With those fixed, a spec half that does not resolve is
-            // a dictionary that cannot be built, and it fails as the provider half always
-            // has — the absence no longer reaches run time.
-            err => {
+        Admission::Dictionary {
+            sub_goals,
+            provider_half,
+            written_slots,
+            written_source,
+        } => (sub_goals, provider_half, written_slots, written_source),
+    };
+
+    // THE SPEC HALF, the provider half having held at admission (WI-20260925-4ZZKZ's order:
+    // the first failure is the one reported, and a provision's own conditions are "the only
+    // thing that explains the refusal" — WI-869). The spec half is the spec's contract at
+    // this provider, which the provision's load check already answered for at its own
+    // parameters, so where it fails at a use site it fails BECAUSE a condition did:
+    // `WeakOrd[Pair[Float, Int64]]`'s spec half needs `Eq[Float]` exactly because `Pair`'s
+    // `:- WeakOrd[A]` does not hold at `Float`, and naming `Eq[Float]` told the author about
+    // a consequence (MEASURED — `wi869 …a_total_comparison_of_a_float_pair_names_the_unmet_
+    // condition`). It is not a condition, so it admits nothing: it is resolved for the
+    // provider chosen, and its failure refuses the goal.
+    let at = DictionaryAt {
+        impl_sort: chosen_impl_sort,
+        impl_subst: &chosen_impl_subst,
+        bindings: &chosen_bindings,
+        sub_goals: &sub_goals,
+        written_slots,
+        written_source,
+    };
+    let mut sub_resolutions: Vec<ResolvedRequiresNode> =
+        Vec::with_capacity(sub_goals.goals.len());
+    for i in 0..sub_goals.provider_half_start {
+        match resolve_dictionary_slot(kb, scope, stack, &at, i, rung) {
+            Ok(node) => sub_resolutions.push(node),
+            Err(failure) => {
                 stack.pop();
+                let (result, failed_at) = failure.refusal(kb, goal, &sub_goals, i);
                 if at_call_goal {
                     *report = Some(TopFailure {
                         provider: chosen_impl_sort,
-                        at: FailedAt::Slot {
-                            goal: sg.clone(),
-                            provider_half: i >= provider_half_start,
-                        },
+                        at: failed_at,
                     });
                 }
-                // WI-865: THE ONE PLACE A FAILURE STOPS BEING ABOUT THE GOAL THE CALLER
-                // ASKED FOR. Everything else returns a failure this frame generated for its
-                // own `goal`.
-                //
-                // WI-456 — and THE one place that knows whose named slot the failed
-                // sub-goal was filling, which is what lets `TieRepair::SubGoal` name a
-                // repair instead of describing a shape. Nothing else about the tie is
-                // touched — `spec` and `candidates` stay the sub-goal's, which is the
-                // re-attribution 058 §8 measured and fixed. A spec-half slot is no named
-                // slot of the provider (`named` is `None` there), so it stamps nothing.
-                //
-                // `!is_forwarded()` IS THE WHOLE CORRECTNESS CONDITION, and reading it as
-                // "innermost wins" is not the same test. A tie passes through every
-                // enclosing provider on its way out; `forwarded` is false only in the
-                // frame whose OWN sub-goal `sg` is the goal that tied. Without it, a tie
-                // raised under a provider with ANONYMOUS requires (which stamps nothing)
-                // would keep travelling until some outer provider with a named slot
-                // stamped it — and the message would then assert that the tie fills THAT
-                // slot and advise binding it, which re-selects the same provider and the
-                // same tie. An unstamped tie renders the schema wording instead, which is
-                // true of every shape.
-                let owns_the_tie = !err.is_forwarded();
-                return err.stamped_slot(named.filter(|_| owns_the_tie).map(|s| TieSlot {
-                    owner: chosen_impl_sort,
-                    binder: s.binder,
-                }));
+                return result;
             }
-        }
-    }
-    // Proposal 066 §7 — TWO OR MORE CLAUSES OF THIS SPEC ARE ALTERNATIVES: the
-    // provision holds iff ONE clause's conditions resolve. They fill no slot (no body
-    // reads them), so the trees are dropped; the first failure is what is reported when
-    // none holds, forwarded as a failure of a sub-goal of this one.
-    if let Some(groups) =
-        alternative_condition_goals(kb, chosen_impl_sort, &chosen_impl_subst, goal.spec_sort)
-    {
-        let mut first_failure: Option<ResolutionResult> = None;
-        let holds = groups.iter().any(|group| {
-            group.iter().all(|sg| {
-                match resolve_inner(
-                    kb,
-                    sg,
-                    scope,
-                    stack,
-                    Some(here),
-                    None,
-                    DefaultRung::Consult,
-                    &mut None,
-                ) {
-                    ResolutionResult::Resolved(_) => true,
-                    err => {
-                        first_failure.get_or_insert(err);
-                        false
-                    }
-                }
-            })
-        });
-        if !holds {
-            stack.pop();
-            if at_call_goal {
-                *report = Some(TopFailure {
-                    provider: chosen_impl_sort,
-                    at: FailedAt::Alternatives,
-                });
-            }
-            return first_failure
-                .expect("an alternative that does not hold has a failed condition")
-                .forwarded();
         }
     }
     stack.pop();
 
-    let mut sub_resolutions = spec_half;
     sub_resolutions.extend(provider_half);
     let tree = if sub_resolutions.is_empty() {
         ResolvedRequiresNode::Leaf {
@@ -2810,6 +2486,1081 @@ pub(super) fn resolve_inner<'a>(
         }
     };
     ResolutionResult::Resolved(tree)
+}
+
+/// WI-20261204-HHHCD — what admitting a provision built, for the provision the ranking then
+/// chooses: its conditions held, and their resolutions are the dictionary's provider half.
+enum Admission<'w> {
+    /// Proposal 073 §2 — the provider is a sort with abstract values providing the goal's
+    /// spec for its own carriers, and the goal is the carrier's own instance of that sort
+    /// ([`carrier_own_instance_goal`]): its resolution.
+    OwnInstance { tree: ResolvedRequiresNode },
+    /// A dictionary: every sub-goal it bundles, the provider half's resolutions, and the
+    /// slot selections the provider was written with (a bracket's, a carrier's, or the
+    /// enclosing instance's — [`LocalProvider::slots_for`]).
+    Dictionary {
+        sub_goals: DictSubGoals,
+        provider_half: Vec<ResolvedRequiresNode>,
+        written_slots: &'w [SlotSelection],
+        written_source: SlotPinSource,
+    },
+}
+
+/// WI-20261204-HHHCD — a refusal [`admit_candidates`] reaches, with the [`TopFailure`] the
+/// goal's top frame records for it.
+struct AdmissionRefusal {
+    result: ResolutionResult,
+    report: Option<TopFailure>,
+}
+
+/// What asking one provision's conditions answered ([`admit_one`]).
+enum Verdict<'w> {
+    /// Every condition holds: a candidate.
+    Holds(Admission<'w>),
+    /// A condition no provider answers (`NoMatch`): no candidate.
+    NotAvailable(Absent),
+    /// A condition that ties, cycles or is undecided below, or a slot this provision cannot
+    /// fill here: the goal's error, whatever the other provisions say.
+    Undecided(Unmet),
+}
+
+/// A failed condition, classified ([`classify`]): what it makes its provision, short of holding.
+enum Failed {
+    NotAvailable(Absent),
+    Undecided(Unmet),
+}
+
+impl Failed {
+    fn verdict<'w>(self) -> Verdict<'w> {
+        match self {
+            Failed::NotAvailable(a) => Verdict::NotAvailable(a),
+            Failed::Undecided(u) => Verdict::Undecided(u),
+        }
+    }
+}
+
+/// A provision taken out of the candidates: a condition of it that no provider answers, at a
+/// goal that is the type it will be — the condition's `NoMatch`, by its parts, so that it is
+/// one and nothing else.
+struct Absent {
+    provider: Symbol,
+    /// The condition, where it is one goal (an alternative clause's is not).
+    condition: Option<SortGoal>,
+    goal_text: String,
+    hint: String,
+    spec: Symbol,
+    forwarded: bool,
+    at: FailedAt,
+}
+
+impl Absent {
+    /// The goal's refusal for this provision alone: its condition's `NoMatch`, and its
+    /// [`TopFailure`] — what one provision whose head matched has always been refused with.
+    fn refusal(self) -> AdmissionRefusal {
+        AdmissionRefusal {
+            result: ResolutionResult::NoMatch {
+                goal_text: self.goal_text,
+                hint: self.hint,
+                spec: self.spec,
+                forwarded: self.forwarded,
+            },
+            report: Some(TopFailure {
+                provider: self.provider,
+                at: self.at,
+            }),
+        }
+    }
+}
+
+/// A provision undecided here, and why: the failure as the resolver produced it, and where the
+/// provision's resolution failed.
+struct Unmet {
+    provider: Symbol,
+    failure: ResolutionResult,
+    at: FailedAt,
+    /// The condition holds a part nothing fixes yet ([`goal_holds_open_part`]): undecided
+    /// because the goal is not yet the type it will be, as a call that fixes too little is.
+    open: bool,
+}
+
+impl Unmet {
+    /// The goal's refusal for this provision alone: its failure as it came, and its
+    /// [`TopFailure`] — what one provision whose head matched has always been refused with.
+    fn refusal(self) -> AdmissionRefusal {
+        AdmissionRefusal {
+            result: self.failure,
+            report: Some(TopFailure {
+                provider: self.provider,
+                at: self.at,
+            }),
+        }
+    }
+}
+
+/// What a goal's frame hands each provision it asks ([`admit_one`]): the locality, the pins
+/// and the rung `resolve_inner` was called with, and whether the goal is the call's own.
+#[derive(Clone, Copy)]
+struct Asking<'w> {
+    local_provider: Option<LocalProvider<'w>>,
+    pin: Option<&'w InstanceSelection>,
+    slot_pin: Option<(&'w SlotSelection, SlotPinSource)>,
+    rung: DefaultRung,
+    at_call_goal: bool,
+}
+
+/// WI-20261204-HHHCD (proposal 078 §2) — the candidates of `goal` among the provisions whose
+/// heads matched (`candidates`): each provision whose conditions hold, with what admitting it
+/// built ([`Admission`]) and the specificity order among those kept (`[i][j]`: `i` is
+/// strictly more specific than `j`), in the order given.
+///
+/// BY SPECIFICITY TIER, the most specific first: a provision is asked only where no strictly
+/// more specific provision is a candidate. A strictly more specific candidate wins anyway
+/// (058 §3.2), so where every condition asked is decided this is what asking every
+/// provision's conditions would answer; it differs in never asking a provision such a
+/// candidate already beats — whose condition may re-enter the goal (`AnimalDesc provides
+/// Desc[T = Animal] :- Desc[T = Dog]` beside `Dog`'s own, `wi_9wvt7_review5_test`) or be
+/// undecided, and must not refuse a call it would lose. Under [`DefaultRung::Unranked`]
+/// specificity chooses nothing, so only a provision of the SAME provider beats another there:
+/// the tier then orders one provider's rows, never two providers.
+///
+/// WI-857's LOCALITY (058 §3.8; 078 §3.2 step 3): inside provider `W`'s dictionary, `W`'s
+/// own provision of a sub-goal answers where no candidate is more specific than it — a
+/// tie-break, never a win over a better rival. Its own rows are asked first, with the rivals
+/// more specific than one of them, and the other rivals only where none of its own holds
+/// unbeaten: a rival no own row can lose to is not asked about a goal `W` answers. Asked
+/// after its conditions, an own row whose condition is not available hands the goal to a
+/// rival, and a more specific rival whose condition is not available beats nothing.
+///
+/// A condition that is NOT AVAILABLE takes its provision out; one that is UNDECIDED refuses
+/// the goal ([`Verdict`]). Where no provision holds, the refusal names each with its unmet
+/// condition ([`no_provision_holds`]).
+///
+/// The caller holds `goal` on `stack`; this pushes and pops only what it resolves.
+#[allow(clippy::type_complexity)]
+fn admit_candidates<'w>(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    asking: Asking<'w>,
+    candidates: Vec<Candidate>,
+) -> Result<(Vec<Candidate>, Vec<Admission<'w>>, Vec<Vec<bool>>), AdmissionRefusal> {
+    let n = candidates.len();
+    // One provision is its own tier, and its failure is reported as it always was.
+    if n == 1 {
+        return match admit_one(kb, goal, scope, stack, asking, &candidates[0]) {
+            Verdict::Holds(admission) => Ok((candidates, vec![admission], vec![vec![false]])),
+            Verdict::NotAvailable(absent) => Err(absent.refusal()),
+            Verdict::Undecided(unmet) => Err(unmet.refusal()),
+        };
+    }
+    let order = specificity_order(kb, &candidates);
+    let own: Vec<bool> = match asking.local_provider {
+        Some(local) => {
+            let w = kb.canonical_sort_sym(local.sort);
+            candidates
+                .iter()
+                .map(|c| kb.canonical_sort_sym(c.impl_sort) == w)
+                .collect()
+        }
+        None => vec![false; n],
+    };
+    let mut walk = TierWalk {
+        candidates: &candidates,
+        order: &order,
+        asked: vec![false; n],
+        held: (0..n).map(|_| None).collect(),
+        unmet: Vec::new(),
+        undecided: Vec::new(),
+    };
+    let everything = vec![true; n];
+    if own.contains(&true) {
+        let first: Vec<bool> = (0..n)
+            .map(|i| own[i] || (0..n).any(|o| own[o] && order[i][o]))
+            .collect();
+        walk.run(kb, goal, scope, stack, asking, &first)?;
+        let own_answers = (0..n).any(|i| {
+            own[i]
+                && walk.held[i].is_some()
+                && !(0..n).any(|j| walk.held[j].is_some() && order[j][i])
+        });
+        if !own_answers {
+            walk.run(kb, goal, scope, stack, asking, &everything)?;
+        }
+    } else {
+        walk.run(kb, goal, scope, stack, asking, &everything)?;
+    }
+    let TierWalk {
+        held,
+        unmet,
+        undecided,
+        ..
+    } = walk;
+    let held_at: Vec<usize> = (0..n).filter(|&i| held[i].is_some()).collect();
+    if !undecided.is_empty() {
+        let mut tied: Vec<usize> = held_at.iter().copied().chain(undecided.iter().map(|(i, _)| *i)).collect();
+        if tied.len() == 1 {
+            let (_, only) = undecided.into_iter().next().expect("one");
+            return Err(only.refusal());
+        }
+        tied.sort_unstable();
+        return Err(AdmissionRefusal {
+            result: ResolutionResult::Ambiguous {
+                goal_text: format_goal(kb, goal),
+                tie: InstanceTie {
+                    spec: goal.spec_sort,
+                    candidates: tied.iter().map(|&i| candidates[i].impl_sort).collect(),
+                    at_call_goal: asking.at_call_goal,
+                    slot: None,
+                },
+                forwarded: false,
+            },
+            report: None,
+        });
+    }
+    if held_at.is_empty() {
+        return Err(no_provision_holds(kb, goal, unmet));
+    }
+    let local: Vec<usize> = held_at
+        .iter()
+        .copied()
+        .filter(|&i| own[i] && held_at.iter().all(|&j| !order[j][i]))
+        .collect();
+    let keep = if local.is_empty() { held_at } else { local };
+    let kept_order: Vec<Vec<bool>> = keep
+        .iter()
+        .map(|&i| keep.iter().map(|&j| order[i][j]).collect())
+        .collect();
+    let mut kept = Vec::with_capacity(keep.len());
+    let mut admissions = Vec::with_capacity(keep.len());
+    for (i, (c, admission)) in candidates.into_iter().zip(held).enumerate() {
+        if let (true, Some(admission)) = (keep.contains(&i), admission) {
+            kept.push(c);
+            admissions.push(admission);
+        }
+    }
+    Ok((kept, admissions, kept_order))
+}
+
+/// [`admit_candidates`]'s walk down the specificity order: what has been asked, what holds,
+/// and what did not.
+struct TierWalk<'c, 'w> {
+    candidates: &'c [Candidate],
+    order: &'c [Vec<bool>],
+    asked: Vec<bool>,
+    held: Vec<Option<Admission<'w>>>,
+    unmet: Vec<Absent>,
+    /// Provisions undecided in a way that is the CALL's under-determination, not an error of
+    /// their own ([`TierWalk::run`]): the goal is reported as the tie among them and the ones
+    /// that hold.
+    undecided: Vec<(usize, Unmet)>,
+}
+
+impl<'w> TierWalk<'_, 'w> {
+    /// Are the head-matching provisions of two providers or more?
+    fn two_providers(&self, kb: &KnowledgeBase) -> bool {
+        let first = kb.canonical_sort_sym(self.candidates[0].impl_sort);
+        self.candidates
+            .iter()
+            .any(|c| kb.canonical_sort_sym(c.impl_sort) != first)
+    }
+
+    /// Ask the provisions `within` not yet asked, a tier at a time: those no other such
+    /// provision is more specific than, each unless a held one beats it.
+    fn run(
+        &mut self,
+        kb: &mut KnowledgeBase,
+        goal: &SortGoal,
+        scope: &ResolutionScope<'_>,
+        stack: &mut Vec<SortGoal>,
+        asking: Asking<'w>,
+        within: &[bool],
+    ) -> Result<(), AdmissionRefusal> {
+        let n = self.candidates.len();
+        let unranked = asking.rung == DefaultRung::Unranked;
+        loop {
+            let pending: Vec<usize> = (0..n).filter(|&i| within[i] && !self.asked[i]).collect();
+            if pending.is_empty() {
+                return Ok(());
+            }
+            let tier: Vec<usize> = pending
+                .iter()
+                .copied()
+                .filter(|&i| pending.iter().all(|&j| !self.order[j][i]))
+                .collect();
+            if tier.is_empty() {
+                return Err(cyclic_specificity(kb, goal, self.candidates, &pending));
+            }
+            for i in tier {
+                self.asked[i] = true;
+                let beaten = (0..n).any(|j| {
+                    self.held[j].is_some()
+                        && self.order[j][i]
+                        && (!unranked
+                            || same_sort_canonical(
+                                kb,
+                                self.candidates[j].impl_sort,
+                                self.candidates[i].impl_sort,
+                            ))
+                });
+                if beaten {
+                    continue;
+                }
+                match admit_one(kb, goal, scope, stack, asking, &self.candidates[i]) {
+                    Verdict::Holds(admission) => self.held[i] = Some(admission),
+                    Verdict::NotAvailable(u) => self.unmet.push(u),
+                    // Where the provision's condition holds a part nothing fixes yet, or where
+                    // ranking is not asked for (a value chose the provider and does not carry
+                    // it, so only a sole provider answers), an undecided provision beside
+                    // another is the call's own question — which of them — and is answered as
+                    // the tie among them, whose repair is to say which. Otherwise it is the
+                    // provision's error.
+                    Verdict::Undecided(u) if u.open || (unranked && self.two_providers(kb)) => {
+                        self.undecided.push((i, u));
+                    }
+                    Verdict::Undecided(u) => return Err(undecided_beside_others(kb, goal, u)),
+                }
+            }
+        }
+    }
+}
+
+/// Specificity is a partial order on provisions' heads ([`heads_more_specific`]), so every set of
+/// them has a most specific member; provisions none of which is that, each more specific
+/// than another, are a defect of the order and refused as one rather than asked in an order
+/// it does not give.
+fn cyclic_specificity(
+    kb: &KnowledgeBase,
+    goal: &SortGoal,
+    candidates: &[Candidate],
+    pending: &[usize],
+) -> AdmissionRefusal {
+    let names: Vec<String> = pending
+        .iter()
+        .map(|&i| format!("`{}`", kb.qualified_name_of(candidates[i].impl_sort)))
+        .collect();
+    AdmissionRefusal {
+        result: ResolutionResult::Undecided {
+            goal_text: format_goal(kb, goal),
+            hint: format!(
+                "the provisions of `{}` by {} each have another more specific than it, so \
+                 none is asked first: the specificity order among their heads is cyclic",
+                kb.qualified_name_of(goal.spec_sort),
+                names.join(", "),
+            ),
+            spec: goal.spec_sort,
+            forwarded: false,
+        },
+        report: None,
+    }
+}
+
+/// The refusal of a goal one of whose head-matching provisions is undecided, beside others.
+/// A tie, a cycle or a scope's two requirements beneath it is returned as it came — each has
+/// readers of its own, and naming the tie names why. A slot the provision cannot fill here
+/// ([`FailedAt::Refused`]) is said about this provision, since the others are what would
+/// otherwise have answered.
+fn undecided_beside_others(kb: &KnowledgeBase, goal: &SortGoal, u: Unmet) -> AdmissionRefusal {
+    if !matches!(u.at, FailedAt::Refused) {
+        return u.refusal();
+    }
+    let hint = format!(
+        "`{}` provides `{}` at this goal's head and cannot be asked here: {}. A provision that \
+         cannot be asked makes the goal an error, as an undecided condition does; it is not \
+         taken out of the provisions whose heads match (proposal 078 §2)",
+        kb.qualified_name_of(u.provider),
+        kb.qualified_name_of(goal.spec_sort),
+        account_of_unmet(kb, &u.failure),
+    );
+    AdmissionRefusal {
+        result: ResolutionResult::Undecided {
+            goal_text: format_goal(kb, goal),
+            hint,
+            spec: goal.spec_sort,
+            forwarded: false,
+        },
+        report: Some(TopFailure {
+            provider: u.provider,
+            at: u.at,
+        }),
+    }
+}
+
+/// The refusal of a goal none of whose head-matching provisions holds. With one, its own
+/// failure, as before. With more, the FIRST one's — its unmet condition's goal and spec, and
+/// its [`TopFailure`], so every reader classifies it as it classifies one provision's — with a
+/// hint that names each provision and its unmet condition.
+fn no_provision_holds(kb: &KnowledgeBase, goal: &SortGoal, absent: Vec<Absent>) -> AdmissionRefusal {
+    let mut named: Vec<String> = Vec::with_capacity(absent.len());
+    for a in &absent {
+        let condition = match &a.condition {
+            Some(condition) => format!("`{}`", format_goal(kb, condition)),
+            None => "one of its alternative conditions".to_string(),
+        };
+        let line = format!(
+            "`{}` holds only where {condition} does ({})",
+            kb.qualified_name_of(a.provider),
+            a.hint,
+        );
+        if !named.contains(&line) {
+            named.push(line);
+        }
+    }
+    let several = absent.len() > 1;
+    let mut first = absent.into_iter().next().expect("a goal with no candidate took one out");
+    if several {
+        first.hint = format!(
+            "no provision of `{}` whose head matches holds here: {}",
+            kb.qualified_name_of(goal.spec_sort),
+            named.join("; ")
+        );
+    }
+    first.refusal()
+}
+
+/// What a provision's failed condition says about itself, for a refusal that has already named
+/// the condition: a `NoMatch`'s or an `Undecided`'s own hint — the condition failed beneath the
+/// provision, which the refusal says, so [`describe_resolution_failure`]'s "beneath it" wording
+/// for a forwarded one would say it twice — and the tie's or the cycle's account otherwise.
+fn account_of_unmet(kb: &KnowledgeBase, failure: &ResolutionResult) -> String {
+    match failure {
+        ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } => hint.clone(),
+        other => describe_resolution_failure(kb, other),
+    }
+}
+
+/// What one failed condition of provision `c` makes it: NOT AVAILABLE where no provider answers
+/// a goal that is the type it will be (`NoMatch`, nothing open in it), UNDECIDED otherwise — a
+/// tie, a cycle, a refusal of what was written, or a goal with a part nothing fixes yet
+/// ([`goal_holds_open_part`]), which a `NoMatch` beneath it does not decide.
+fn classify(
+    kb: &KnowledgeBase,
+    c: &Candidate,
+    failure: ResolutionResult,
+    condition: Option<SortGoal>,
+    at: FailedAt,
+) -> Failed {
+    let open = condition.as_ref().is_some_and(|g| goal_holds_open_part(kb, g));
+    match failure {
+        ResolutionResult::NoMatch {
+            goal_text,
+            hint,
+            spec,
+            forwarded,
+        } if !open => Failed::NotAvailable(Absent {
+            provider: c.impl_sort,
+            condition,
+            goal_text,
+            hint,
+            spec,
+            forwarded,
+            at,
+        }),
+        failure => Failed::Undecided(Unmet {
+            provider: c.impl_sort,
+            failure,
+            at,
+            open,
+        }),
+    }
+}
+
+/// A provision's failed conditions, asked in turn ([`admit_one`]): the first that is not
+/// available decides at once; an undecided one is remembered while the rest are asked, since
+/// one not available among them still decides.
+#[derive(Default)]
+struct Conditions {
+    first_undecided: Option<Unmet>,
+}
+
+impl Conditions {
+    /// Record one failed condition: the [`Absent`] where it decides the provision.
+    #[must_use]
+    fn failed(
+        &mut self,
+        kb: &KnowledgeBase,
+        c: &Candidate,
+        failure: ResolutionResult,
+        condition: Option<SortGoal>,
+        at: FailedAt,
+    ) -> Option<Absent> {
+        match classify(kb, c, failure, condition, at) {
+            Failed::NotAvailable(absent) => Some(absent),
+            Failed::Undecided(u) => {
+                self.first_undecided.get_or_insert(u);
+                None
+            }
+        }
+    }
+
+    /// The undecided condition remembered, if any — taken, so the conditions asked after it
+    /// start again.
+    fn take_undecided(&mut self) -> Option<Unmet> {
+        self.first_undecided.take()
+    }
+
+    /// Record an undecided condition the caller classified itself (an alternative clause).
+    fn undecided_clause(&mut self, u: Unmet) {
+        self.first_undecided.get_or_insert(u);
+    }
+
+    /// The provision's verdict once every condition was asked and none was not available:
+    /// undecided where one was, else what holding built.
+    fn verdict<'w>(self, holds: impl FnOnce() -> Admission<'w>) -> Verdict<'w> {
+        match self.first_undecided {
+            Some(u) => Verdict::Undecided(u),
+            None => Verdict::Holds(holds()),
+        }
+    }
+}
+
+/// Ask one head-matching provision's conditions: its provider half — the provision's `:-`
+/// goals and its provider's own `requires`, as the dictionary lays them out — then, where the
+/// provision is written as alternative clauses (066 §7), whether one of them holds.
+fn admit_one<'w>(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    asking: Asking<'w>,
+    c: &Candidate,
+) -> Verdict<'w> {
+    let Asking {
+        local_provider,
+        pin,
+        slot_pin,
+        rung,
+        at_call_goal,
+    } = asking;
+    // A condition that is not available makes the provision no candidate, whichever of its
+    // conditions it is; one that is undecided is remembered and the rest are asked, so a
+    // provision `:- A, B` is judged as `:- B, A` is ([`Conditions`]).
+    let mut conditions = Conditions::default();
+    // Proposal 073 §2 — a spec that a sort with abstract values provides for its own
+    // carriers (`Stream provides Iterable[C = Self]`) is, at a carrier of that sort, the
+    // carrier's own instance of that sort ([`carrier_own_instance_goal`]): `Iterable[C =
+    // List]` is `List`'s `Stream`, whose member answers and whose frame `Stream`'s default
+    // bodies run at. The provision's own conditions hold first (`Mid provides Top[C = Self]
+    // :- Tag[T = T]` at a `Mid[T = String]` owes `Tag[T = String]`), and then the goal at the
+    // carrier, which is what the provision answers with: where that is not available, the
+    // provision answers nothing here, as where a condition is not.
+    if let Some(at_carrier) = carrier_own_instance_goal(kb, goal, c.impl_sort, &c.impl_subst) {
+        for condition in candidate_provider_sub_goals(kb, c.impl_sort, &c.impl_subst, goal.spec_sort) {
+            match resolve_inner(
+                kb,
+                &condition,
+                scope,
+                stack,
+                None,
+                None,
+                DefaultRung::Consult,
+                &mut None,
+            ) {
+                ResolutionResult::Resolved(_) => {}
+                failure => {
+                    let at = FailedAt::Slot {
+                        goal: condition.clone(),
+                        provider_half: true,
+                    };
+                    if let Some(absent) = conditions.failed(kb, c, failure, Some(condition), at) {
+                        return Verdict::NotAvailable(absent);
+                    }
+                }
+            }
+        }
+        if let Some(undecided) = conditions.take_undecided() {
+            return Verdict::Undecided(undecided);
+        }
+        return match resolve_inner(
+            kb,
+            &at_carrier,
+            scope,
+            stack,
+            None,
+            None,
+            DefaultRung::Consult,
+            &mut None,
+        ) {
+            ResolutionResult::Resolved(tree) => Verdict::Holds(Admission::OwnInstance { tree }),
+            // The goal at the carrier is the call's own, restated: a tie there is the call's,
+            // which its bracket breaks (`Mid.get[Mid = SideA](box(n: 7))`).
+            ResolutionResult::Ambiguous {
+                goal_text,
+                mut tie,
+                forwarded,
+            } if at_call_goal && goal_text == format_goal(kb, &at_carrier) => {
+                tie.at_call_goal = true;
+                let failure = ResolutionResult::Ambiguous {
+                    goal_text,
+                    tie,
+                    forwarded,
+                };
+                classify(kb, c, failure, Some(at_carrier), FailedAt::AtCarrier).verdict()
+            }
+            failure => classify(kb, c, failure, Some(at_carrier), FailedAt::AtCarrier).verdict(),
+        };
+    }
+
+    // WI-857/WI-866 — the producer/consumer contract is asserted INSIDE
+    // `dict_sub_goals` now, against the layout it actually built, so this list cannot
+    // reach the loop below disagreeing with what `dict_layout` counts. It CAUGHT the
+    // last violation while it lived here: the `EffectsRuntime` anchor was dropped from
+    // the provider half while the layout counted it (144 dictionaries across the
+    // suite), which the green suite hid because none of those dictionaries reached a
+    // frame push.
+    let sub_goals = dict_sub_goals(
+        kb,
+        goal,
+        c.impl_sort,
+        &c.impl_subst,
+        &c.resolved_head_bindings,
+        scope.sigma.map_or(&[], |s| s.param_rigids),
+    );
+    // The pin's own slot selections, and who wrote them: at the call's goal a bracket; one
+    // level in, whoever wrote the pin that got us here — a carrier's nested selection is
+    // still the carrier's.
+    // With no pin of its own, a sub-goal that locality answered with the enclosing
+    // witness INSTANCE reads that instance's slots ([`LocalProvider`]).
+    let inherited = match pin {
+        None => local_provider.and_then(|l| l.slots_for(kb, c.impl_sort, &c.impl_subst)),
+        Some(_) => None,
+    };
+    let (written_slots, written_source): (&'w [SlotSelection], SlotPinSource) = match inherited {
+        Some(from_enclosing) => from_enclosing,
+        None => (
+            pin.map_or(&[], |p| &p.slots),
+            match slot_pin {
+                Some((_, source)) if !at_call_goal => source,
+                _ => SlotPinSource::Bracket,
+            },
+        ),
+    };
+    let at = DictionaryAt {
+        impl_sort: c.impl_sort,
+        impl_subst: &c.impl_subst,
+        bindings: &c.resolved_head_bindings,
+        sub_goals: &sub_goals,
+        written_slots,
+        written_source,
+    };
+    let mut provider_half: Vec<ResolvedRequiresNode> =
+        Vec::with_capacity(sub_goals.goals.len() - sub_goals.provider_half_start);
+    for i in sub_goals.provider_half_start..sub_goals.goals.len() {
+        match resolve_dictionary_slot(kb, scope, stack, &at, i, rung) {
+            Ok(node) => provider_half.push(node),
+            Err(SlotFailure::Beneath(failure)) => {
+                let condition = sub_goals.goals[i].clone();
+                let at = FailedAt::Slot {
+                    goal: condition.clone(),
+                    provider_half: true,
+                };
+                if let Some(absent) = conditions.failed(kb, c, failure, Some(condition), at) {
+                    return Verdict::NotAvailable(absent);
+                }
+            }
+            // The provider cannot fill a named slot of its own here — its carrier's type
+            // leaves it erased, untied or unwritten: no absence of a provider (the failure is
+            // an `Undecided`), so never a provision taken out for another to answer.
+            Err(refused @ SlotFailure::Refused(_)) => {
+                let (failure, at) = refused.refusal(kb, goal, &sub_goals, i);
+                if let Some(absent) = conditions.failed(kb, c, failure, None, at) {
+                    return Verdict::NotAvailable(absent);
+                }
+            }
+        }
+    }
+    // Proposal 066 §7 — TWO OR MORE CLAUSES OF THIS SPEC ARE ALTERNATIVES: the
+    // provision holds iff ONE clause's conditions resolve. They fill no slot (no body
+    // reads them), so the trees are dropped. A clause is not available where one of its
+    // conditions is not; the provision, where every clause is not — then reported by the
+    // first clause's failure, forwarded as a failure of a sub-goal of this one. A clause that
+    // neither holds nor is not available leaves the provision undecided.
+    if let Some(groups) = alternative_condition_goals(kb, c.impl_sort, &c.impl_subst, goal.spec_sort) {
+        let here = at.here();
+        let mut first_absent: Option<Absent> = None;
+        let mut first_undecided: Option<Unmet> = None;
+        let mut holds = false;
+        for group in &groups {
+            let mut group_absent: Option<Absent> = None;
+            let mut group_undecided: Option<Unmet> = None;
+            for sg in group {
+                match resolve_inner(
+                    kb,
+                    sg,
+                    scope,
+                    stack,
+                    Some(here),
+                    None,
+                    DefaultRung::Consult,
+                    &mut None,
+                ) {
+                    ResolutionResult::Resolved(_) => {}
+                    err => match classify(kb, c, err.forwarded(), Some(sg.clone()), FailedAt::Alternatives) {
+                        Failed::NotAvailable(mut absent) => {
+                            // An alternative clause is reported as one, not by its goal.
+                            absent.condition = None;
+                            group_absent = Some(absent);
+                            break;
+                        }
+                        Failed::Undecided(u) => {
+                            group_undecided.get_or_insert(u);
+                        }
+                    },
+                }
+            }
+            match (group_absent, group_undecided) {
+                (Some(absent), _) => {
+                    first_absent.get_or_insert(absent);
+                }
+                (None, Some(undecided)) => {
+                    first_undecided.get_or_insert(undecided);
+                }
+                (None, None) => {
+                    holds = true;
+                    break;
+                }
+            }
+        }
+        // A clause none of whose conditions failed held, which set `holds`; so where none held,
+        // one failed, and it decides as above.
+        if !holds {
+            if let Some(undecided) = first_undecided {
+                conditions.undecided_clause(undecided);
+            } else if let Some(absent) = first_absent {
+                return Verdict::NotAvailable(absent);
+            }
+        }
+    }
+    let holds = || Admission::Dictionary {
+        sub_goals,
+        provider_half,
+        written_slots,
+        written_source,
+    };
+    conditions.verdict(holds)
+}
+
+/// A provider's dictionary at one goal, as its slots are resolved: the provider, the match of
+/// its provision's head, the sub-goals the dictionary bundles, and the slot selections it was
+/// written with.
+struct DictionaryAt<'c, 'w> {
+    impl_sort: Symbol,
+    impl_subst: &'c [(Symbol, Value)],
+    bindings: &'c [(Symbol, Value)],
+    sub_goals: &'c DictSubGoals,
+    written_slots: &'w [SlotSelection],
+    written_source: SlotPinSource,
+}
+
+impl DictionaryAt<'_, '_> {
+    /// The provider as the LOCALITY of its own sub-goals (WI-857).
+    fn here(&self) -> LocalProvider<'_> {
+        LocalProvider {
+            sort: self.impl_sort,
+            slots: self.written_slots,
+            source: self.written_source,
+            impl_subst: self.impl_subst,
+        }
+    }
+}
+
+/// Why a dictionary slot did not resolve ([`resolve_dictionary_slot`]).
+enum SlotFailure {
+    /// The provider cannot serve the slot here — a named slot its carrier's type leaves
+    /// erased, untied or unwritten: the account.
+    Refused(String),
+    /// The slot's goal failed beneath, the failure stamped with the named slot it was
+    /// filling where this frame owns it.
+    Beneath(ResolutionResult),
+}
+
+impl SlotFailure {
+    /// The failure as the goal's refusal, and where the goal's top frame records it.
+    fn refusal(
+        self,
+        kb: &KnowledgeBase,
+        goal: &SortGoal,
+        sub_goals: &DictSubGoals,
+        i: usize,
+    ) -> (ResolutionResult, FailedAt) {
+        match self {
+            // UNDECIDED, not `NoMatch` (WI-20261204-HHHCD): the provider answers and cannot
+            // serve here, which is no absence — read as one, a provision whose condition this
+            // is would be taken out of the candidates for a rival to answer.
+            SlotFailure::Refused(hint) => (
+                ResolutionResult::Undecided {
+                    goal_text: format_goal(kb, goal),
+                    hint,
+                    spec: goal.spec_sort,
+                    forwarded: false,
+                },
+                FailedAt::Refused,
+            ),
+            SlotFailure::Beneath(failure) => (
+                failure,
+                FailedAt::Slot {
+                    goal: sub_goals.goals[i].clone(),
+                    provider_half: i >= sub_goals.provider_half_start,
+                },
+            ),
+        }
+    }
+}
+
+/// One slot of `at`'s dictionary: sub-goal `i` of [`DictSubGoals`], answered by what wrote
+/// the slot — a bracket value, the carrier's type, the parameter it forwards — or searched,
+/// with the provider as its locality.
+fn resolve_dictionary_slot(
+    kb: &mut KnowledgeBase,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    at: &DictionaryAt<'_, '_>,
+    i: usize,
+    rung: DefaultRung,
+) -> Result<ResolvedRequiresNode, SlotFailure> {
+    let provider_half_start = at.sub_goals.provider_half_start;
+    let sg = &at.sub_goals.goals[i];
+    // WI-857, the LOCALITY rule (058 §3.8): the sub-goals of the chosen provider's
+    // dictionary see that provider FIRST. Once the spec half is bundled (see
+    // `dict_sub_goals`), a bundled witness — the only lawful form of an
+    // alternative ordering, since `Ord`'s inherited `gt`/`lt` are derived
+    // from `compare` and a lone witness's dictionary would contradict itself —
+    // provides both `Ord[C]` and `PartialOrd[C]`, so `PartialOrd[C]` has one
+    // candidate inside EACH of two coexisting witnesses' chains and a global
+    // search ties. The only right answer is witness-local. It depends on the
+    // SELECTED provider and never on caller scope, so it introduces no
+    // import-coupling.
+    //
+    // WI-456 — and what the CARRIER's type says about the slot, when it is one of the
+    // chosen provider's named slots ([`carried_slot`]).
+    let written = slot_pin_at(at.written_slots, i, provider_half_start);
+    let named = i
+        .checked_sub(provider_half_start)
+        .and_then(|j| named_slot_at(kb, at.impl_sort, j));
+    let frame = FrameEntries {
+        head: scope.available_requires,
+        tail: scope.sub_goal_requires,
+    };
+    let carried = named.map(|slot| {
+        carried_slot(
+            kb,
+            at.impl_sort,
+            slot,
+            at.impl_subst,
+            at.bindings,
+            scope.sigma,
+            frame,
+        )
+    });
+    let binder_name = |kb: &KnowledgeBase| {
+        named.map_or(String::new(), |s| kb.local_name_of(s.binder).to_string())
+    };
+    // WI-20260923-WN9P8 — A FORWARD IS ANSWERED FROM ITS PARAMETER'S OWN SLOT, and is
+    // never searched: the scope's spec-keyed lookup below would take any entry that
+    // covers the goal. A slot binding a bracket VALUE wrote (`written`) still
+    // outranks it, as it outranks every carried reading.
+    if written.is_none() {
+        match &carried {
+            Some(CarriedSlot::Forwarded(Some(held))) => {
+                let answered = held.answer(kb, sg.spec_sort, |kb, e| {
+                    requires_entry_covers_goal(kb, e, sg, scope.sigma)
+                });
+                return match answered {
+                    // Answered HERE, without the recursion below: the slot is the
+                    // caller's own dictionary, so there is no provider to choose and no
+                    // sub-goal of its own, as for the `EffectsRuntime` anchor above.
+                    // A forward is a named slot, so the provider half's.
+                    Some((scope_index, projection)) => Ok(ResolvedRequiresNode::FromScope {
+                        scope_index,
+                        spec_sort: sg.spec_sort,
+                        projection,
+                    }),
+                    None => Err(SlotFailure::Refused(format!(
+                        "the carrier's type binds named slot `{}` of `{}` to a \
+                         parameter whose dictionary in the enclosing scope \
+                         (`requires {}`) does not answer it",
+                        binder_name(kb),
+                        kb.qualified_name_of(at.impl_sort),
+                        render_requires_entry(kb, &held.slots[0].entry),
+                    ))),
+                };
+            }
+            Some(CarriedSlot::Untied(u)) => {
+                return Err(SlotFailure::Refused(format!(
+                    "the carrier's type binds {}",
+                    u.render(kb)
+                )));
+            }
+            _ => {}
+        }
+    }
+    let sub_pin = match (&carried, written) {
+        // Two producers of a slot pin, and like [`push_selection`]'s two they are not
+        // ranked: they name the SAME instance — witness and nested selections alike —
+        // or the goal is refused.
+        (Some(CarriedSlot::Pinned(c)), Some(w)) => {
+            if !same_selection(kb, &w.selection, &c.selection) {
+                return Err(SlotFailure::Refused(format!(
+                    "slot `{}` of `{}` is bound to `{}` by {} and to `{}` by the \
+                     carrier's type",
+                    kb.local_name_of(w.binder),
+                    kb.qualified_name_of(w.owner),
+                    kb.qualified_name_of(w.selection.provider.symbol()),
+                    match at.written_source {
+                        SlotPinSource::Bracket => "the call",
+                        SlotPinSource::Carrier => "an enclosing type",
+                    },
+                    kb.qualified_name_of(c.selection.provider.symbol()),
+                )));
+            }
+            Some((w, at.written_source))
+        }
+        (Some(CarriedSlot::Pinned(c)), None) => Some((c, SlotPinSource::Carrier)),
+        (_, Some(w)) => Some((w, at.written_source)),
+        (Some(CarriedSlot::Erased), None) => {
+            return Err(SlotFailure::Refused(format!(
+                "the carrier's type leaves named slot `{b}` of `{}` universally \
+                 quantified: the value's `{b}` was chosen at its construction and no \
+                 dictionary travels with a value, so a provider supplied here would \
+                 answer for this signature and not for the value (WI-1094). Write `{b}` \
+                 in the type, or declare a named slot for it on the enclosing \
+                 declaration and write that name there",
+                kb.qualified_name_of(at.impl_sort),
+                b = binder_name(kb),
+            )));
+        }
+        // Both of the next two are a VALUE-DIRECTED provider's: its values chose the
+        // slot at their construction, so a search here would answer for some other
+        // dictionary. A constructor-less carrier has no such value and keeps its
+        // search (the last arm).
+        (Some(missing @ (CarriedSlot::NotInHead | CarriedSlot::Unwritten)), None)
+            if is_value_directed_provider(
+                kb,
+                &crate::kb::load::sorts_with_constructors(kb),
+                at.impl_sort,
+            ) =>
+        {
+            return Err(SlotFailure::Refused(match missing {
+                // WI-20261001-80ZV8 — said about the GOAL, which is where the slot is
+                // missing. Before the classifier told the two apart this was reported
+                // as the head's omission, and the repair it named — `O = O` in the
+                // head — is the spelling that then lost the provider altogether.
+                CarriedSlot::Unwritten => format!(
+                    "the carrier's type does not write named slot `{b}` of `{0}`: the \
+                     value's `{b}` was chosen at its construction and no dictionary \
+                     travels with a value, so a provider supplied here would not be \
+                     the value's own. Write `{b}` in that `{0}[…]`: a witness, or a \
+                     named slot the enclosing declaration declares",
+                    kb.qualified_name_of(at.impl_sort),
+                    b = binder_name(kb),
+                ),
+                _ => format!(
+                    "the provision of `{0}` this dispatch reaches does not bind its named \
+                     slot `{b}` in its head, so the carrier's `{b}` cannot reach the \
+                     slot — write `{b} = {b}` in the provision's `{0}[…]`",
+                    kb.qualified_name_of(at.impl_sort),
+                    b = binder_name(kb),
+                ),
+            }));
+        }
+        // `Forwarded(None)`: no σ, so the scope and the search answer, as they always
+        // did there. `Unspoken`: the search is the ladder, as at a construction site.
+        // `NoWitness`: the requirement's own route reports it. A witness sort's
+        // `NotInHead`: a bracket value or an enclosing selection writes it, and nothing
+        // did. `Unwritten` at a constructor-less carrier: likewise searched, as the
+        // bare spelling of its provision always was. (`Forwarded(Some)` and `Untied`
+        // were answered above.)
+        _ => None,
+    };
+    // WI-861 — a sub-goal filling one of the CHOSEN PROVIDER's own NAMED slots is the
+    // same erased binding one level down (`LexFst requires OA: Ord[A]` reached with no
+    // `[OA = …]`), so the default is withheld there for the reason [`DefaultRung`]
+    // gives. Derived from the provider, which is why the rung rides per goal rather than
+    // on the scope.
+    //
+    // WI-20260923-DK0QJ — BELOW AN UNRANKED GOAL A NAMED SLOT IS UNRANKED TOO. The value
+    // that chose this provider chose its named slots with it (`O = ByInner[OI = Flat]`)
+    // and carries them no more than it carries the provider, so the reason
+    // [`DefaultRung::Unranked`] gives holds one level down. Withheld only, `OI` went to
+    // the most specific of its rivals (`PairNe` over `Flat`) and the set answered by an
+    // ordering it was not built with. An anonymous slot keeps its own rung.
+    let sub_rung = match rung_for_dep(kb, at.impl_sort, sg.spec_sort) {
+        DefaultRung::Withhold if rung == DefaultRung::Unranked => DefaultRung::Unranked,
+        derived => derived,
+    };
+    match resolve_inner(
+        kb,
+        sg,
+        scope,
+        stack,
+        Some(at.here()),
+        sub_pin,
+        sub_rung,
+        // A nested frame's failure is reported by the goal's own frame.
+        &mut None,
+    ) {
+        ResolutionResult::Resolved(t) => Ok(t),
+        // EITHER HALF, the same way. WI-20260925-4ZZKZ retired WI-857's tolerance for
+        // the SPEC half, which recorded a failed slot as `Unavailable` and built the
+        // dictionary anyway, on the ground that "the spec's own `requires` is often
+        // satisfied only LOOSELY" (33 tests, measured then). MEASURED again after
+        // P5G39, every one of those slots was a resolver defect or an unsound
+        // provision, not a looseness a program could rely on: a σ-less search choosing
+        // a provider for an open element (candidates.rs arm (2)), a witness instance's
+        // slot bindings not reaching its own lower floor ([`LocalProvider`]), an
+        // unconstrained effect row compared as a row, the req-insertion record
+        // re-deriving a dictionary the call site had built, and provisions the load
+        // check admitted through a base-level fallback (`check_provider_requires` now
+        // resolves every goal). With those fixed, a spec half that does not resolve is
+        // a dictionary that cannot be built, and it fails as the provider half always
+        // has — the absence no longer reaches run time.
+        err => {
+            // WI-865: THE ONE PLACE A FAILURE STOPS BEING ABOUT THE GOAL THE CALLER
+            // ASKED FOR. Everything else returns a failure this frame generated for its
+            // own `goal`.
+            //
+            // WI-456 — and THE one place that knows whose named slot the failed
+            // sub-goal was filling, which is what lets `TieRepair::SubGoal` name a
+            // repair instead of describing a shape. Nothing else about the tie is
+            // touched — `spec` and `candidates` stay the sub-goal's, which is the
+            // re-attribution 058 §8 measured and fixed. A spec-half slot is no named
+            // slot of the provider (`named` is `None` there), so it stamps nothing.
+            //
+            // `!is_forwarded()` IS THE WHOLE CORRECTNESS CONDITION, and reading it as
+            // "innermost wins" is not the same test. A tie passes through every
+            // enclosing provider on its way out; `forwarded` is false only in the
+            // frame whose OWN sub-goal `sg` is the goal that tied. Without it, a tie
+            // raised under a provider with ANONYMOUS requires (which stamps nothing)
+            // would keep travelling until some outer provider with a named slot
+            // stamped it — and the message would then assert that the tie fills THAT
+            // slot and advise binding it, which re-selects the same provider and the
+            // same tie. An unstamped tie renders the schema wording instead, which is
+            // true of every shape.
+            let owns_the_tie = !err.is_forwarded();
+            Err(SlotFailure::Beneath(err.stamped_slot(
+                named.filter(|_| owns_the_tie).map(|s| TieSlot {
+                    owner: at.impl_sort,
+                    binder: s.binder,
+                }),
+            )))
+        }
+    }
+}
+
+/// WI-20261204-HHHCD — does `goal` hold a part nothing fixes, a variable or a sort parameter
+/// ([`type_holds_open_part`]), in a binding or in its carrier? Where it does, a goal no
+/// provision answers is UNDECIDED rather than not available: it may hold at the type that part
+/// comes to stand for. A slot condition (`O: Ord[T]`) is asked of the provider its named slot
+/// is bound to, and a slot nothing has bound yet — its carrier the slot's own parameter —
+/// names no provider to ask, which is no absence of one. A slot the requirement leaves open
+/// ([`SortGoal::left_open`]) is ANY type, decided, and is no such part.
+pub(super) fn goal_holds_open_part(kb: &KnowledgeBase, goal: &SortGoal) -> bool {
+    goal.bindings.iter().any(|(_, v)| type_holds_open_part(kb, v))
+        || goal.carrier.as_ref().is_some_and(|c| {
+            is_sort_param_symbol(kb, c.sort)
+                || !kb.has_kind(c.sort, crate::kb::SymbolKind::Sort)
+                || c.args.iter().any(|(_, v)| type_holds_open_part(kb, v))
+        })
 }
 
 /// A SortProvidesInfo candidate matched against a goal. Carries the
@@ -3282,10 +4033,18 @@ pub(super) fn describe_resolution_failure(kb: &KnowledgeBase, result: &Resolutio
             hint,
             forwarded: true,
             ..
+        }
+        | ResolutionResult::Undecided {
+            goal_text,
+            hint,
+            forwarded: true,
+            ..
         } => format!("a provision answers it, but `{goal_text}` beneath it does not hold: {hint}"),
         // The reader of NoMatch's purpose-built hint (eagerly formatted since
         // WI-821, previously consumed by nothing).
-        ResolutionResult::NoMatch { hint, .. } => hint.clone(),
+        ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } => {
+            hint.clone()
+        }
         // Dropping a condition is the repair. A provision written for one of the goals beside
         // the one on the cycle is not (MEASURED: `W provides Desc[T = B]` beside `B provides
         // Desc[T = B] :- Desc[T = A]` and its mirror leaves the cycle refused as before).

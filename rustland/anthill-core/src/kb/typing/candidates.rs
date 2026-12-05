@@ -2679,14 +2679,43 @@ pub(super) fn values_structurally_equal<A: TermView, B: TermView>(
 /// WI-20260922-ATFGH — [`DefaultRung::Unranked`]'s choice: the candidate when every
 /// candidate is ONE provider (a provider may contribute several rows — a written
 /// provision and a derived one — and those are one choice, not a tie), else `None`.
-/// Among one provider's rows the most specific is taken, then the first.
-pub(super) fn sole_provider(kb: &mut KnowledgeBase, candidates: &[Candidate]) -> Option<usize> {
+/// Among one provider's rows the most specific is taken, then the first. `order` is the
+/// specificity table over `candidates` ([`specificity_order`]).
+pub(super) fn sole_provider_in(
+    kb: &KnowledgeBase,
+    candidates: &[Candidate],
+    order: &[Vec<bool>],
+) -> Option<usize> {
     let first = candidates.first()?.impl_sort;
     let canon = kb.canonical_sort_sym(first);
     candidates
         .iter()
         .all(|c| c.impl_sort == first || kb.canonical_sort_sym(c.impl_sort) == canon)
-        .then(|| pick_most_specific(kb, candidates).unwrap_or(0))
+        .then(|| most_specific_in(order).unwrap_or(0))
+}
+
+/// [`pick_most_specific`] over a specificity table already computed ([`specificity_order`]):
+/// the candidate more specific than every other, found in one pass and confirmed in another.
+pub(super) fn most_specific_in(order: &[Vec<bool>]) -> Option<usize> {
+    let n = order.len();
+    if n <= 1 {
+        return (n == 1).then_some(0);
+    }
+    let mut best = 0;
+    for i in 1..n {
+        if order[i][best] {
+            best = i;
+        }
+    }
+    (0..n).all(|i| i == best || order[best][i]).then_some(best)
+}
+
+/// [`maximal_candidates`] over a specificity table already computed: the candidates no other
+/// is more specific than.
+pub(super) fn maximal_in(order: &[Vec<bool>]) -> Vec<usize> {
+    (0..order.len())
+        .filter(|&i| (0..order.len()).all(|j| !order[j][i]))
+        .collect()
 }
 
 /// Coherence-by-specificity (kernel-language §8.7, *Which one a call gets*): the candidate
@@ -2694,7 +2723,7 @@ pub(super) fn sole_provider(kb: &mut KnowledgeBase, candidates: &[Candidate]) ->
 /// is more specific than the other, at the top, tie ([`maximal_candidates`] names them).
 ///
 /// ONE ORDER ON THE PROVISIONS' HEADS, not a count: `a` is more specific than `b` where `b`
-/// answers at `a`'s head and `a` does not answer at `b`'s ([`more_specific`]). A count of the
+/// answers at `a`'s head and `a` does not answer at `b`'s ([`heads_more_specific`]). A count of the
 /// parts a head fixes ranked heads the order leaves apart — `Desc[T = Tri[A = Dog, B =
 /// Animal, C = Animal]]` over `Desc[T = Tri[A = Animal, B = Dog, C = Dog]]` at a
 /// `Tri[Dog, Dog, Dog]`, a silent pick where the two tie — and left a chain unranked: at a
@@ -2719,7 +2748,7 @@ pub(super) fn pick_most_specific(kb: &mut KnowledgeBase, candidates: &[Candidate
         .then_some(best)
 }
 
-/// The candidates no other is more specific than ([`more_specific`]): the tie a dispatch
+/// The candidates no other is more specific than ([`heads_more_specific`]): the tie a dispatch
 /// with no greatest candidate stands at, which a default arbitrates and an ambiguity names.
 pub(super) fn maximal_candidates(kb: &mut KnowledgeBase, candidates: &[Candidate]) -> Vec<usize> {
     let heads = ranked_heads(kb, candidates);
@@ -2730,14 +2759,18 @@ pub(super) fn maximal_candidates(kb: &mut KnowledgeBase, candidates: &[Candidate
         .collect()
 }
 
-/// Is `a` strictly more specific than `b`: `b`'s provision answers at `a`'s head and `a`'s
-/// does not answer at `b`'s ([`head_answers`]).
-pub(super) fn more_specific(kb: &mut KnowledgeBase, a: &Candidate, b: &Candidate) -> bool {
-    if a.row == b.row {
-        return false;
-    }
-    let (a, b) = (ranked_head(kb, a.row), ranked_head(kb, b.row));
-    heads_more_specific(kb, &a, &b)
+/// WI-20261204-HHHCD — the specificity order over `candidates` as a table: `[i][j]` where
+/// candidate `i` is strictly more specific than candidate `j` ([`heads_more_specific`]), each head
+/// decoded once. What admission walks its tiers by (`synth::admit_candidates`).
+pub(super) fn specificity_order(kb: &mut KnowledgeBase, candidates: &[Candidate]) -> Vec<Vec<bool>> {
+    let heads = ranked_heads(kb, candidates);
+    (0..heads.len())
+        .map(|i| {
+            (0..heads.len())
+                .map(|j| i != j && heads_more_specific(kb, &heads[i], &heads[j]))
+                .collect()
+        })
+        .collect()
 }
 
 /// Does the provision `row` answer at the head of the provision `asked`: `asked`'s bindings
@@ -2798,7 +2831,9 @@ fn ranked_heads(kb: &mut KnowledgeBase, candidates: &[Candidate]) -> Vec<Option<
     candidates.iter().map(|c| ranked_head(kb, c.row)).collect()
 }
 
-/// [`more_specific`] over two decoded heads; a row that does not decode answers nowhere.
+/// Is `a` strictly more specific than `b`: `b`'s provision answers at `a`'s head and `a`'s
+/// does not answer at `b`'s ([`head_answers`]), over two decoded heads; a row that does not
+/// decode answers nowhere.
 fn heads_more_specific(kb: &mut KnowledgeBase, a: &Option<RankedHead>, b: &Option<RankedHead>) -> bool {
     let (Some(a), Some(b)) = (a, b) else {
         return false;

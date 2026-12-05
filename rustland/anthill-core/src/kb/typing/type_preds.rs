@@ -117,6 +117,38 @@ fn type_view_is_ground_g<V: TermView>(kb: &KnowledgeBase, v: &V, rigid_ok: bool)
     }
 }
 
+/// WI-20261204-HHHCD — does `v` hold a part nothing fixes: a variable that is no rigid, or a
+/// sort parameter's reference? Read through the view on every carrier: a query's type rides an
+/// expression occurrence (`Marker[T = Bool]` written as a goal), which [`type_is_determined`]'s
+/// occurrence arm, a judgment of TYPE nodes, does not read as a type at all. A carrier with no
+/// structure to read ([`ViewHead::Opaque`]) holds no such part: it is no type, and nothing
+/// that fixes a variable would make it one.
+pub(super) fn type_holds_open_part(kb: &KnowledgeBase, v: &Value) -> bool {
+    view_holds_open_part(kb, v, true)
+}
+
+/// [`type_holds_open_part`] counting VARIABLES only: a part a later binding of the search can
+/// fix. A sort parameter's reference is open to the typer and fixed for a rule's search, which
+/// binds no type parameter.
+pub(super) fn type_holds_unbound_var(kb: &KnowledgeBase, v: &Value) -> bool {
+    view_holds_open_part(kb, v, false)
+}
+
+fn view_holds_open_part<V: TermView>(kb: &KnowledgeBase, v: &V, params_open: bool) -> bool {
+    match v.head(kb) {
+        ViewHead::Var(Var::Rigid(_)) => false,
+        ViewHead::Var(_) => true,
+        ViewHead::Const(_) | ViewHead::Bottom | ViewHead::Opaque => false,
+        ViewHead::Ident(sym) => params_open && is_sort_param_symbol(kb, sym),
+        ViewHead::Functor {
+            functor, pos_arity, ..
+        } => {
+            (params_open && is_sort_param_symbol(kb, functor))
+                || view_any_child(kb, v, pos_arity, |c| view_holds_open_part(kb, c, params_open))
+        }
+    }
+}
+
 /// [`type_value_is_ground`] of a type on ANY carrier: CONCRETE — no variable and no
 /// sort-parameter reference anywhere in it — so an occurrence answers as the term it
 /// stands for.

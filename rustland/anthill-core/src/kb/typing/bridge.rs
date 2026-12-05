@@ -815,7 +815,7 @@ fn derive_bridge_requirements(
             // The goal is the SLOT's, rendered here: a `NoMatch` forwarded from beneath a
             // chosen provider names that provider's own condition in its text and hint, and
             // the hint is what says which — so the absence carries both.
-            ResolutionResult::NoMatch { hint, .. } if op_half => {
+            ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } if op_half => {
                 trees.push((
                     *name,
                     BridgeSlot::Absent {

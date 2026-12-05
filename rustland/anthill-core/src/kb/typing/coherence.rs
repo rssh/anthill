@@ -973,7 +973,7 @@ fn unentailed_condition(
     let top = top.filter(|t| same_sort_canonical(kb, t.provider, carrier))?;
     match (failure, &top.at) {
         (
-            ResolutionResult::NoMatch { .. },
+            ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. },
             FailedAt::Slot {
                 goal,
                 provider_half: true,
@@ -983,7 +983,10 @@ fn unentailed_condition(
             Some(c) => format!("{}: {}", short_name_of(kb.local_name_of(c.sort)), format_goal(kb, goal)),
             None => format_goal(kb, goal),
         }),
-        (ResolutionResult::NoMatch { goal_text, .. }, FailedAt::Alternatives) => {
+        (
+            ResolutionResult::NoMatch { goal_text, .. } | ResolutionResult::Undecided { goal_text, .. },
+            FailedAt::Alternatives,
+        ) => {
             Some(goal_text.clone())
         }
         _ => None,
@@ -1062,7 +1065,7 @@ fn requirement_failure_of(
             RequirementFailure::Cyclic { path: path.clone() }
         }
         (
-            ResolutionResult::NoMatch { hint, .. },
+            ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. },
             Some(TopFailure {
                 provider,
                 at: FailedAt::Refused,
@@ -1073,6 +1076,7 @@ fn requirement_failure_of(
         },
         (
             ResolutionResult::NoMatch { goal_text, .. }
+            | ResolutionResult::Undecided { goal_text, .. }
             | ResolutionResult::Ambiguous { goal_text, .. },
             Some(TopFailure { provider, .. }),
         ) => RequirementFailure::Below {
@@ -1080,16 +1084,21 @@ fn requirement_failure_of(
             goal: goal_text.clone(),
             // The goal beneath is named above, so a `NoMatch`'s own account is the detail.
             detail: match failure {
-                ResolutionResult::NoMatch { hint, .. } => hint.clone(),
+                ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } => {
+                    hint.clone()
+                }
                 other => describe_resolution_failure(kb, other),
             },
         },
         // The requirement named as the provision's own bindings wrote it: one written
-        // through a type alias is led by the alias.
-        (ResolutionResult::NoMatch { .. }, None) => RequirementFailure::NoProvider {
-            goal: format_goal_as_written(kb, goal),
-            about_carrier: goal_is_about(kb, goal, carrier),
-        },
+        // through a type alias is led by the alias. (An undecided goal — two requirements
+        // of the scope that both answer it — is reported as it was while it was a `NoMatch`.)
+        (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }, None) => {
+            RequirementFailure::NoProvider {
+                goal: format_goal_as_written(kb, goal),
+                about_carrier: goal_is_about(kb, goal, carrier),
+            }
+        }
         (ResolutionResult::Ambiguous { goal_text, tie, .. }, None) => {
             RequirementFailure::Ambiguous {
                 goal: goal_text.clone(),

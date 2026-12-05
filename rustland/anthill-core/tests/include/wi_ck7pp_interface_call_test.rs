@@ -246,16 +246,29 @@ fn result_only_bare_name_is_refused_beside_a_provision_at_its_binding() {
 }
 
 /// A const's value is run as an operation body is.
+///
+/// MOVED BY WI-20261204-HHHCD (078 S0), and still refused: a provision is a candidate only
+/// where its conditions hold, so at `Set[T = Int64]`, which the const's type fixes, each
+/// provider of `Set` is asked them before any is chosen. `HashSet`'s hold; `SortedSet`'s
+/// named slot `O`, which nothing at a call with no value of `Set` fills, cannot be asked —
+/// no absence, so `HashSet` does not answer in its place. It was the ambiguous dispatch
+/// between the two, which `result_only_set_empty_is_refused` still is where `T` is not fixed
+/// in time. Proposal 078 S1 (WI-20261204-41GH9) fills `O` and answers both. FAILS — the
+/// const loads, `HashSet`'s — where a slot that cannot be asked is read as not available
+/// (MEASURED, 2026-12-05).
 #[test]
 fn result_only_call_in_a_const_value_is_refused() {
     let errs = load_errors_of(
         "namespace ck1g\n  import anthill.prelude.{Int64, Set}\n  \
          const e: Set[T = Int64] = Set.empty()\nend\n",
     );
-    // Refused as `result_only_set_empty_is_refused` says, for the reason it says.
     assert_refused_naming(
         &errs,
-        &["ambiguous dispatch of `anthill.prelude.Set.empty`"],
+        &[
+            "anthill.prelude.Set.empty",
+            "`anthill.prelude.SortedSet` provides `anthill.prelude.Set` at this goal's head and cannot be asked here",
+            "named slot `O`",
+        ],
         "Set.empty() in a const",
     );
 }
