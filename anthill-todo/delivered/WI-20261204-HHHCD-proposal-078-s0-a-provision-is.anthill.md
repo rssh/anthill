@@ -3,9 +3,9 @@
 - id: WI-20261204-HHHCD-proposal-078-s0-a-provision-is
 - created: 2026-12-04T16:36:01Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-04T16:36:01Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-05T08:41:45Z
 
 - acceptance: cargo-test
 
