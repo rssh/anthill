@@ -23,3 +23,9 @@ DOCUMENTATION (§4.1, "a cosmetic issue"): kernel-language's named-slot section 
 
 ACCEPTANCE (every row driven, its back-out named at its site): `byBinder(5)` answers with `O = Int64`; `byBinder(foo(n: 5))` with `O = FooOrd`; an `OE` an argument fixes is read from it (WN9P8's rows unchanged); `byBinder[OE = Descending](5)` selects; an undecided ladder at the binder is the call's error; the `E: Ord[T = E]` rows above; the field row (passes before and after by design — say so at its site). A full-workspace run after /code-review.
 
+## Changes
+
+### 2026-12-04T20:24:49Z — feedback — user
+
+REVIEW (session anthill-52), 2026-12-04, answered with the user (078 §3.4, §4.3 and §6 S3 amended). A NAMED SLOT FILLED IN SILENCE IS WHERE A FACT CAN CHANGE A TYPE. The answer bound into the binder is the ladder's, so a PreferredProvider fact, or a provision that makes a condition hold, can change it. A written type naming the earlier provider then stops typing: with built() -> SortedSet[T = Foo, O = FooOrd], a fact putting another witness over FooOrd makes built's body a load error naming both. This is loud, and the seal bounds it: only an edit to the program's own facts or provisions changes it. A program meaning 'whichever provider silence takes' writes the binder, which follows. ADDED ROW: a fact that changes the provider the ladder binds at a named slot makes a written type naming the earlier one a load error naming both, while the binder spelling follows. The value's own type (Set[T = ...]) never changes; that guarantee of §3.4 holds for the spec's position only.
+
