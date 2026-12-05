@@ -126,16 +126,20 @@ fn result_only_logical_stream_members_are_refused() {
     }
 }
 
-/// `Set.empty()` is refused; the `Set.insert` around it, whose argument stands at `Set`, is
-/// not what the refusal names. Since WI-20261130-C77F3 `Set` has two providers, `HashSet` and
-/// `SortedSet`, each providing it at its own `T`, so the call is the ambiguous dispatch
-/// WI-20261122-CXR5B refuses where no binding selects a provider; with one provider it was the
-/// generic-provision refusal, "a call … that nothing can run".
+/// `Set.empty()` where nothing fixes its `T` is refused as the tie between `Set`'s two
+/// providers: each one's condition holds a part the call leaves open (`Hash[T = ?]`, and
+/// `SortedSet`'s `O` at `Ord[T = ?]`), so the call is the question which of them, as an
+/// unselected dispatch is.
+///
+/// MOVED BY WI-20261204-41GH9 (proposal 078 S1): the row was `Set.insert(Set.empty(), 1)`,
+/// whose inner call is now answered at what the enclosing call's other arguments fix — `T =
+/// Int64` — and is a `HashSet` (`wi_41gh9_preferred_providers_test`). A call nothing fixes
+/// stays refused; the `let` here fixes nothing where `Set.empty()` is typed.
 #[test]
 fn result_only_set_empty_is_refused() {
     let errs = load_errors_of(
         "namespace ck1b\n  import anthill.prelude.{Int64, Set}\n  \
-         operation s() -> Set[T = Int64] = Set.insert(Set.empty(), 1)\nend\n",
+         operation s() -> Int64 = { let _ = Set.empty()  1 }\nend\n",
     );
     assert_refused_naming(
         &errs,
@@ -146,7 +150,6 @@ fn result_only_set_empty_is_refused() {
         ],
         "Set.empty()",
     );
-    assert!(!errs.join(" ").contains("Set.insert"), "{errs:#?}");
 }
 
 /// A sort of the user's own with a provider: `Mon.unit(7)` names no provider, whatever the
@@ -245,31 +248,28 @@ fn result_only_bare_name_is_refused_beside_a_provision_at_its_binding() {
     );
 }
 
-/// A const's value is run as an operation body is.
+/// A const's value is run as an operation body is: a call of a member that names its sort in
+/// its result alone and that nothing provides with a member is refused there too.
 ///
-/// MOVED BY WI-20261204-HHHCD (078 S0), and still refused: a provision is a candidate only
-/// where its conditions hold, so at `Set[T = Int64]`, which the const's type fixes, each
-/// provider of `Set` is asked them before any is chosen. `HashSet`'s hold; `SortedSet`'s
-/// named slot `O`, which nothing at a call with no value of `Set` fills, cannot be asked —
-/// no absence, so `HashSet` does not answer in its place. It was the ambiguous dispatch
-/// between the two, which `result_only_set_empty_is_refused` still is where `T` is not fixed
-/// in time. Proposal 078 S1 (WI-20261204-41GH9) fills `O` and answers both. FAILS — the
-/// const loads, `HashSet`'s — where a slot that cannot be asked is read as not available
-/// (MEASURED, 2026-12-05).
+/// MOVED TWICE. The row was `const e: Set[T = Int64] = Set.empty()`, refused as the ambiguity
+/// between `Set`'s providers, then (WI-20261204-HHHCD) at `SortedSet`'s `O`; since proposal
+/// 078 S1 (WI-20261204-41GH9) the ladder answers it — the const's type fixes `T`, and the
+/// preference fact gives `HashSet` — and it loads, which the second half asserts.
 #[test]
 fn result_only_call_in_a_const_value_is_refused() {
     let errs = load_errors_of(
-        "namespace ck1g\n  import anthill.prelude.{Int64, Set}\n  \
-         const e: Set[T = Int64] = Set.empty()\nend\n",
+        "namespace ck1g\n  import anthill.prelude.{Unit, LogicalStream}\n  \
+         const g: LogicalStream[T = Unit, E = {}] = LogicalStream.guard(true)\nend\n",
     );
     assert_refused_naming(
         &errs,
-        &[
-            "anthill.prelude.Set.empty",
-            "`anthill.prelude.SortedSet` provides `anthill.prelude.Set` at this goal's head and cannot be asked here",
-            "named slot `O`",
-        ],
-        "Set.empty() in a const",
+        &["a call of `anthill.prelude.LogicalStream.guard` that nothing can run"],
+        "LogicalStream.guard(true) in a const",
+    );
+    assert_loads(
+        "namespace ck1gok\n  import anthill.prelude.{Int64, Set}\n  \
+         const e: Set[T = Int64] = Set.empty()\nend\n",
+        "Set.empty() in a const at Set[T = Int64]",
     );
 }
 

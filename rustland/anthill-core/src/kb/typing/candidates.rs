@@ -90,6 +90,7 @@ pub(super) fn resolve_nullary_result_carrier(
             at_call_goal: true,
             // Always `at_call_goal`, so there is no enclosing provider and no slot.
             slot: None,
+            preference: None,
         })),
     }
 }
@@ -340,9 +341,9 @@ pub(super) fn open_slots_chosen(
         Some(i) => i,
         None => {
             let top = maximal_candidates(kb, &candidates);
-            match default_among_candidates(kb, &written, &candidates, &top) {
-                Some(i) => i,
-                None => {
+            match silence_chooses(kb, &written, &candidates, &top) {
+                Ok(i) => i,
+                Err(SilenceTie { among: top, .. }) => {
                     let mut providers: Vec<Symbol> = Vec::new();
                     for &i in &top {
                         let p = candidates[i].impl_sort;
@@ -2909,82 +2910,118 @@ fn provider_conditions_name(
         .is_some_and(|groups| groups.iter().flatten().any(|g| names(kb, g)))
 }
 
-/// WI-861 — 058 §3.2 RUNG 2a at the PROVISION tie: the index of the tied candidate the
-/// default names, or `None` for "say which" (tier 3, unchanged).
+/// WI-20261204-41GH9 — why [`silence_chooses`] chose none: the candidates it stands among
+/// (the defaults where one or more is, else every tied one) and, where the preference step
+/// found two it could not order, which two.
+pub(super) struct SilenceTie {
+    pub(super) among: Vec<usize>,
+    pub(super) gap: Option<crate::kb::preferences::PreferenceGap>,
+}
+
+/// 078 §3.2 STEPS 4 AND 5 — what silence takes among the candidates specificity leaves tied
+/// (`tied`, [`maximal_candidates`]): 058's DEFAULT RUNG, then the PREFERENCE RELATION.
 ///
-/// A candidate's provider IS its `impl_sort` — for a witness the witness sort, for a
-/// carrier-keyed provision the carrier — which is the same symbol
-/// [`crate::kb::defaults::DefaultRow::provider`] carries, so the two need no translation.
+/// Step 4: each tied candidate is asked whether the default lookup names it at the place its
+/// own provision is for ([`candidate_is_a_default`]); where one or more is, the rest are
+/// dropped, and where exactly one remains it answers. A default is preferred over a candidate
+/// that is not one, and a fact never displaces a carrier's own provision: 058 §3.6's "fill
+/// silence, never overwrite speech".
 ///
-/// THE CARRIER IS THE GOAL'S, not the candidate's, and it is what makes the lookup
-/// precise rather than "does any row name this sort": a provider with two provisions of
-/// one spec at disjoint carriers contributes two rows, and only the one whose carrier the
-/// goal describes may answer. `None` from [`goal_carrier_key`] — a SELF-REPRESENTING
-/// spec (WI-1076), whose dispatch is directed by the receiver value and which therefore
-/// has no carrier position a row could be keyed at — declines the rung outright rather
-/// than falling back to a base-only lookup: there is no base to fall back to. Since
-/// WI-20260916-8WRJC that is the only shape which declines: a spec whose carrier
-/// parameter no operation receives on reaches rung 2 of `spec_carrier_param_or_sole`
-/// and is keyed like any other.
+/// Step 5: over what step 4 leaves — the defaults where two or more are (`Set.empty()`, where
+/// `HashSet` and `SortedSet` are each the default at its own carrier), every tied candidate
+/// where none is — the `PreferredProvider` facts of the goal's spec choose the one above
+/// every other ([`crate::kb::preferences::preferred_among`]). None, and the call is the
+/// ambiguity it was, naming those candidates and the two the facts leave apart.
 ///
-/// ONLY AMONG THE TIE (`tied`, [`maximal_candidates`]): a default arbitrates the most
-/// specific candidates and never one a more specific candidate outranks — handed every
-/// candidate, a self-provision default at `Desc[T = Box[B = B]]` answered over two witnesses
-/// at `Desc[T = Box[B = Int64]]` that tie, where the dispatch is refused (MEASURED).
-pub(super) fn default_among_candidates(
+/// ONLY AMONG THE TIE: a default arbitrates the most specific candidates and never one a more
+/// specific candidate outranks — handed every candidate, a self-provision default at `Desc[T =
+/// Box[B = B]]` answered over two witnesses at `Desc[T = Box[B = Int64]]` that tie, where the
+/// dispatch is refused (MEASURED).
+pub(super) fn silence_chooses(
     kb: &KnowledgeBase,
     goal: &SortGoal,
     candidates: &[Candidate],
     tied: &[usize],
-) -> Option<usize> {
-    let carrier = goal_carrier_key(kb, goal)?;
-    crate::kb::defaults::default_among(
+) -> Result<usize, SilenceTie> {
+    let defaults: Vec<usize> = tied
+        .iter()
+        .copied()
+        .filter(|&i| candidate_is_a_default(kb, goal, &candidates[i]))
+        .collect();
+    let among = if defaults.is_empty() { tied.to_vec() } else { defaults };
+    if let [only] = among[..] {
+        return Ok(only);
+    }
+    match crate::kb::preferences::preferred_among(
         kb,
         goal.spec_sort,
-        carrier,
-        tied.iter().map(|&i| candidates[i].impl_sort),
-    )
-    .map(|j| tied[j])
+        among.iter().map(|&i| candidates[i].impl_sort),
+    ) {
+        Ok(j) => Ok(among[j]),
+        Err(gap) => Err(SilenceTie { among, gap }),
+    }
 }
 
-/// WI-861 — the CARRIER a [`SortGoal`] names, as 058 §3.6's rows are keyed: the goal's
-/// SUBSTITUTED SORT, its bindings of the spec's type-vars (WI-20261122-CXR5B, decision 5 of
-/// `docs/design/spec-carrier-set.md`). A row answers where every type-var the goal and the row
-/// both bind overlaps ([`carrier_meets_goal`]), so a spec of several type-vars is told apart by
-/// all of them, and no single parameter is read.
+/// 078 §3.2 step 4, per candidate (decided with the user 2026-12-04): does the default lookup
+/// name `c`'s provider at the PLACE `c`'s own provision is for?
 ///
-/// It DECLINES in two shapes, as it did when it read one parameter:
-/// - a SELF-REPRESENTING spec (WI-1076), whose dispatch is directed by the receiver value: its
-///   rows are at the providers, and there is no default "any `Stream`" for a goal to take;
-/// - a goal that binds no type-var of the spec to a carrier — every binding absent or a TYPE
-///   PARAMETER (`Ord[T = E]` inside a generic body). A default for "any carrier" is not a thing
-///   058 §3.6 can express: the abstract goal resolves through the caller's own `requires` slot,
-///   not through a default. A goal binding SOME type-var to a carrier is keyed, and a type
-///   parameter at another meets no row's sort there ([`bindings_meet`]), only a row leaving
-///   that type-var out.
+/// A candidate's provider IS its `impl_sort` — for a witness the witness sort, for a
+/// carrier-keyed provision the carrier — the symbol [`crate::kb::defaults::DefaultRow::provider`]
+/// carries. The place:
+/// - for a SELF-REPRESENTING spec (WI-1076), the provider's own type — the row 058 §3.6
+///   infers for every provision of such a spec, keyed by the provider's sort
+///   ([`crate::kb::defaults::CarrierKey::Base`]). A call with no value of the spec cannot say
+///   its place, so one lookup at the call answered none (`Set.empty[T = Int64]()`: both
+///   providers fit, two rows, no answer); asked per candidate, each is the default at its own;
+/// - for a spec with a dictionary, the spec's parameters as the candidate's head matched the
+///   goal (`Candidate::resolved_head_bindings`, the goal's own values) — where the goal binds
+///   a type-var to a carrier, the lookup the index answers there. A goal binding none to a
+///   carrier (`Ord[T = E]` inside a generic body) has no default: the abstract goal resolves
+///   through the caller's own `requires`, not through a default.
 ///
-/// [`SortGoal::carrier`] is deliberately NOT a second source. It is WI-350's SELF-RECEIVER
-/// discriminator, set only for the self-representing shape, and there
-/// `collect_provides_candidates` has already narrowed every candidate to that one sort, so a
-/// surviving tie is one provider reached twice and no default separates it (see
-/// [`crate::kb::defaults::default_among`]'s "exactly one, not the first").
-fn goal_carrier_key<'g>(
-    kb: &KnowledgeBase,
-    goal: &'g SortGoal,
-) -> Option<crate::kb::defaults::CarrierKey<'g>> {
+/// The lookup is the INDEX's ([`crate::kb::defaults::default_provider_for`]), not the bare
+/// relation: where two providers each own one carrier and one is marked, the relation answers
+/// both and the lookup takes the mark.
+fn candidate_is_a_default(kb: &KnowledgeBase, goal: &SortGoal, c: &Candidate) -> bool {
     let spec = kb.canonical_sort_sym(goal.spec_sort);
-    if spec_is_self_representing(kb, spec) {
-        return None;
-    }
+    let provider = kb.canonical_sort_sym(c.impl_sort);
+    let key = if spec_is_self_representing(kb, spec) {
+        crate::kb::defaults::CarrierKey::Base(provider)
+    } else {
+        match bindings_carrier_key(kb, spec, &c.resolved_head_bindings) {
+            Some(key) => key,
+            None => return false,
+        }
+    };
+    crate::kb::defaults::default_provider_for(kb, spec, key) == Some(provider)
+}
+
+/// WI-861 — the CARRIER a spec's bindings name, as 058 §3.6's rows are keyed: the SUBSTITUTED
+/// SORT, its bindings of the spec's type-vars (WI-20261122-CXR5B, decision 5 of
+/// `docs/design/spec-carrier-set.md`). A row answers where every type-var the bindings and the
+/// row both bind overlaps ([`carrier_meets_goal`]), so a spec of several type-vars is told
+/// apart by all of them, and no single parameter is read.
+///
+/// `None` for bindings that bind no type-var of the spec to a carrier — every binding absent or
+/// a TYPE PARAMETER (`Ord[T = E]` inside a generic body). A default for "any carrier" is not a
+/// thing 058 §3.6 can express. Bindings binding SOME type-var to a carrier are keyed, and a type
+/// parameter at another meets no row's sort there ([`bindings_meet`]), only a row leaving that
+/// type-var out. A self-representing spec is the caller's to key by its provider
+/// ([`candidate_is_a_default`]).
+fn bindings_carrier_key<'g>(
+    kb: &KnowledgeBase,
+    spec: Symbol,
+    bindings: &'g [(Symbol, crate::eval::value::Value)],
+) -> Option<crate::kb::defaults::CarrierKey<'g>> {
     // A sort with a dictionary and no parameter has one type, which every goal at it is
     // (proposal 074 stage 3): its default is the default at that type.
     let type_vars = &sort_carrier(kb, spec).type_vars;
     let fixes_a_carrier = (type_vars.is_empty() && is_parameterless_dictionary_sort(kb, spec))
         || type_vars.iter().any(|&tv| {
-            binding_for_param(kb, &goal.bindings, tv, BindingKeyMatch::Label)
+            binding_for_param(kb, bindings, tv, BindingKeyMatch::Label)
                 .is_some_and(|b| !is_type_param_view(kb, b))
         });
-    fixes_a_carrier.then_some(crate::kb::defaults::CarrierKey::Goal(&goal.bindings))
+    fixes_a_carrier.then_some(crate::kb::defaults::CarrierKey::Goal(bindings))
 }
 
 /// Build subgoals for a chosen conditional candidate by substituting

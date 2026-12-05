@@ -67,3 +67,17 @@ enum anthill.prelude.HashSet
       case cons(h, t) ->
         keep(t, s, wanted, if Set.contains(s, h) = wanted then insert(acc, h) else acc)
 end
+
+-- WHICH SET SILENCE BUILDS (proposal 078 §3, WI-20261204-41GH9): where an unselected call
+-- has both `HashSet` and `SortedSet` as candidates — `Set.empty[T = Int64]()`, at an element
+-- type with `Hash` and a full `Ord` — `HashSet` answers. Each is the default at its own
+-- carrier, so 058's default rung keeps both, and this fact orders them. Where only one is a
+-- candidate (an element type with `Ord` and no `Hash`) it answers alone: a provision is a
+-- candidate only where its conditions hold (078 §2). A program's own provider of `Set` is
+-- UNRANKED, below both; a later load writes no fact for `Set` (078 §3.3).
+namespace anthill.prelude.set_preference
+  import anthill.prelude.{Set, HashSet, SortedSet}
+  import anthill.reflect.typing.PreferredProvider
+
+  fact PreferredProvider(spec: Set, provider: HashSet, over: SortedSet)
+end

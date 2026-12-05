@@ -65,13 +65,12 @@ pub fn build_dep_projection(
     // read here by `dep.required_sort` gave one requirement's provider to every dep on
     // that sort.
     pin: Option<&InstanceSelection>,
-    // WI-861 (058 §3.2 rung 2a): may Strategy 3's CONSTRUCTION take a default when its
-    // providers tie? [`DefaultRung::Withhold`] where the dep is the callee's NAMED slot —
-    // a type parameter whose binding the caller erased, not a silence to fill. Every
-    // caller derives it through [`rung_for_dep`] from the owner whose chain it is
-    // walking; the WI-227 test file passes `Consult`, which is the anonymous case its
-    // fixtures use.
-    rung: DefaultRung,
+    // Is the dep one of the callee's NAMED slots ([`dep_fills_a_named_slot`], asked of the
+    // owner whose chain the caller walks)? Such a slot is the argument's: a forward the
+    // contested-slot screen would refuse is the argument's to answer (below), and Strategy 3's
+    // construction of it is [`DefaultRung::Withhold`]'s. The WI-226 test file passes `false`,
+    // the anonymous case its fixtures use.
+    named_slot: bool,
 ) -> Option<TermId> {
     // WI-1091 — Strategy 0: the dep IS THE ENCLOSING SORT'S OWN SPEC, at its own
     // parameters. The caller's `requires` chain cannot cover that — a sort does not
@@ -147,11 +146,11 @@ pub fn build_dep_projection(
     if let Some(i) = chosen {
         // A slot another unwritten slot contests answers the dep for both, and nothing in the
         // call says which: refused, as the body's own read is. Not a NAMED slot of the
-        // callee's sort (named, and `Withhold` — [`rung_for_dep`]): that one is the
+        // callee's sort ([`dep_fills_a_named_slot`]): that one is the
         // argument's, `CBox.direct(p)` reading `p`'s, and the call naming the parameter whose
         // slot the screen dropped is refused where it is typed (`AmbiguousWithFrame`). An
         // anonymous requirement on a sort that also names a slot of its spec is no argument's.
-        let argument_slot = dep.binder.is_some() && matches!(rung, DefaultRung::Withhold);
+        let argument_slot = dep.binder.is_some() && named_slot;
         let contested = (!argument_slot)
             .then(|| goal_from_requires_entry(kb, dep))
             .flatten()
@@ -260,6 +259,11 @@ pub fn build_dep_projection(
         pin,
         sub_goal_requires: &[],
     };
+    // A callee's NAMED slot the call constructs is one the call left out where a signature
+    // quantified it — an operation passed at an arrow whose parameter types leave it unwritten
+    // (`ap(cmp, …)` at `(p: Box[T = Int64], …) -> Int64`): the values flowing in chose it, so
+    // neither the default nor the preference facts answer it ([`DefaultRung::Withhold`]).
+    let rung = if named_slot { DefaultRung::Withhold } else { DefaultRung::Consult };
     match resolve_with_rung(kb, &goal, &scope, rung) {
         ResolutionResult::Resolved(tree) => {
             if let Some(out) = tie_out {

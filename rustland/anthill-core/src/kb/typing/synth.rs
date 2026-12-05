@@ -520,90 +520,59 @@ impl ResolutionResult {
     }
 }
 
-/// WI-861 — may 058 §3.2's RUNG 2a answer this goal's tie?
+/// Which rungs of 058 §3.2's ladder — as 078 §3.2 extends it — may answer a goal's tie.
 ///
-/// **THE DISTINCTION IS §3.4's, AND IT IS MEASURED.** A default fills SILENCE: nowhere
-/// in the program did anyone say which provider, so the language may. A NAMED
-/// requirement slot is not silence — it is a TYPE PARAMETER, and its value is part of
-/// the type's identity. A signature that omits it (`size(s: SortedSet[T = String])`)
-/// means ANY, so the value flowing in ALREADY CHOSE and carries its choice; picking a
-/// default there does not fill a gap, it overrides a decision that was made elsewhere.
-///
-/// MEASURED, on `SortedSet[T = Int64, O = Descending]` built at one site and inserted
-/// into through a signature that erases `O` (scratch probe, this ticket): the erased
-/// route inserts with `Int64`'s OWN ascending order and reads back `3` where the
-/// slot-keeping route reads `7`. Rung 2a would have made exactly that program load.
-///
-/// **AND WHY WITHHOLDING IS NOT A CONTRADICTION OF §3.4's OTHER HALF** ("omitting it at
-/// a call leaves it to inference"): inference there must BIND the slot — the result of
-/// `SortedSet.empty[T = String]()` would have to be typed `SortedSet[T = String, O =
-/// <chosen>]`. Rung 2a fills a DICTIONARY and writes nothing into the type, so it cannot
-/// express that inference; a value whose type says "any O" and whose dictionary says
-/// `String` is the mismatch the measurement above produced. Named-slot inference is a
-/// separate increment — **WI-1094**.
-///
-/// The one-provider case is UNCHANGED and still silently constructs (measured: the same
-/// erasing program over a carrier with a single `Ord` provider loads clean today). That
-/// is the pre-existing half of the same hazard, it is not this ticket's to widen or to
-/// close, and **WI-1094** owns it.
+/// WI-20261204-41GH9 (078 §3.2, decided with the user 2026-12-04: "both should be used")
+/// took `Withhold` off a NAMED slot of a provider the resolution chose, one level inside its
+/// dictionary (`LexFst requires OA: Ord[A]`, WI-861): nobody chose that slot — the provider
+/// itself was chosen in silence — and 058 §3.4's WI-1094 paragraph reads a still-unfixed binder
+/// as silence, which the ladder answers, the default and then the preference facts. A value
+/// that carries the slot is read before any rung matters (WI-456's [`carried_slot`], WN9P8's
+/// forward), and a choice a value made and does not carry is `Unranked`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum DefaultRung {
-    /// The goal is an UNSELECTED dispatch, or an ANONYMOUS `requires` slot — which
-    /// "fixes nothing about the type" (§3.4), so no value carries a competing choice.
+    /// The whole ladder: specificity, the default, the preference relation (078 §3.2).
     Consult,
-    /// The goal fills a NAMED requirement slot whose binding is not in hand.
+    /// Specificity alone: the goal is a callee's NAMED slot a call constructs
+    /// (`build_dep_projection`'s Strategy 3), left out where a SIGNATURE quantified it — an
+    /// operation passed at an arrow whose parameter types leave the slot unwritten. The values
+    /// flowing in chose it, so neither the default nor the preference facts may (078 §3.2: "the
+    /// step is withheld at a named slot an enclosing signature quantified", as 058 §3.4's
+    /// default is, WI-861). MEASURED: answered by the default, `ap(cmp, mk(3), mk(7))` over
+    /// `Box[T = Int64, O = Descending]` values loaded at `Int64`'s own order
+    /// (`op_fn_value_labelled_arrow_test`). Only the goal it is passed for: its sub-goals take
+    /// the whole ladder.
     Withhold,
     /// WI-20260922-ATFGH — the goal fills a named slot whose binding a VALUE already
     /// chose and does not carry (an EE0EP slot reached with argument values only), so NO
-    /// ranking may choose: not the default, and not specificity either. `Withhold` still
-    /// lets a strictly-more-specific candidate win silently, which is 058's coherence
-    /// rule for a goal nobody chose — and wrong here, where a value built with a GENERIC
-    /// witness (`O = Rev`, `Rev provides WeakOrd[T = X]`) would be handed the more
-    /// specific `String` ordering (found by /code-review). Only a goal whose candidates
-    /// are ONE provider answers: the value's construction had to choose a provider of
-    /// this goal, and there is one. Applies to the goal it is passed for and to every
-    /// NAMED slot of the providers chosen below it, which the value chose with them
-    /// (WI-20260923-DK0QJ); an anonymous sub-goal derives its own rung.
+    /// ranking may choose: not the default, not the preference facts, and not specificity
+    /// either — a value built with a GENERIC witness (`O = Rev`, `Rev provides WeakOrd[T =
+    /// X]`) would be handed the more specific `String` ordering (found by /code-review).
+    /// Only a goal whose candidates are ONE provider answers: the value's construction had
+    /// to choose a provider of this goal, and there is one. Applies to the goal it is passed
+    /// for and to every NAMED slot of the providers chosen below it, which the value chose
+    /// with them (WI-20260923-DK0QJ); an anonymous sub-goal takes the whole ladder.
     Unranked,
 }
 
-/// WI-861 — [`DefaultRung`] for one dependency of `owner`'s requirement chain.
+/// Is `dep_spec` the spec of one of `owner`'s NAMED requirement slots (`requires O:
+/// WeakOrd[T]`)? Such a slot is a type parameter of `owner`, which a value of it chose: on a
+/// value-only route it is [`DefaultRung::Unranked`] (WI-20260923-DK0QJ), and a call's
+/// dictionary build reads it as the argument's (`build_dep_projection`).
 ///
-/// BY SPEC, not by chain index. The index would be exact — `NamedRequirementSlot::slot`
-/// IS the dictionary-chain index ([`dict_chain_index_of_named_slot`] states that
-/// identity) — but every caller here iterates a chain it built for its own purpose, and
-/// WI-857's dual lesson is that a positional channel with four producers grows four
-/// plausible indexings. Matching on the SPEC needs no shared convention and errs toward
-/// `Withhold`, which is the direction that refuses rather than answers: it over-fires
-/// only for an owner declaring a named AND an anonymous slot of ONE spec.
+/// BY SPEC, not by chain index. The index would be exact — `NamedRequirementSlot::slot` IS
+/// the dictionary-chain index ([`dict_chain_index_of_named_slot`] states that identity) — but
+/// every caller here iterates a chain it built for its own purpose, and WI-857's dual lesson
+/// is that a positional channel with four producers grows four plausible indexings. It
+/// over-fires only for an owner declaring a named AND an anonymous slot of ONE spec.
 ///
-/// **RE-EXAMINED AT WI-1094 AND KEPT, with a narrower job.** That ticket gave the named
-/// slot its own mechanism — [`infer_named_slot_bindings`] answers a still-FLEX binder at
-/// the CALL SITE by writing the ladder's answer into the TYPE, and refuses an ERASED one
-/// outright — so the two cases this gate was carrying at WI-861 no longer reach it. What
-/// still does is the SUB-GOAL recursion below: `resolve_inner` re-derives the rung for the
-/// CHOSEN PROVIDER's own named slots (`LexFst requires OA: Ord[A]`), one level inside a
-/// resolution tree, where no call site exists to infer at. MEASURED: backing this out cost
-/// 4 tests at WI-861 and costs **2** now, both `wi870`, both that recursion. (WI-456: a
-/// slot the provider's CARRIER binds to a witness is pinned before this gate matters —
-/// [`carried_slot`]; the gate governs the slots nothing wrote.)
-///
-/// COST: one `HashMap<Symbol, _>` probe per dep, and `named_requirement_slots` answers
-/// `&[]` for every owner that declares none — which is nearly all of them, so the
-/// `same_sort_canonical` walk (a qualified-name compare) is not on the common path. It is
-/// asked per sub-goal inside `resolve_inner`'s recursion and deliberately not hoisted:
-/// the loop takes `&mut kb`, so keeping the slice across it would need a clone of a list
-/// that is empty in the case worth optimizing for.
-pub(super) fn rung_for_dep(kb: &KnowledgeBase, owner: Symbol, dep_spec: Symbol) -> DefaultRung {
-    let named = kb.named_requirement_slots(owner).iter().any(|s| {
+/// COST: `named_requirement_slots` answers `&[]` for every owner that declares none — nearly
+/// all of them — so the `same_sort_canonical` walk is not on the common path.
+pub(super) fn dep_fills_a_named_slot(kb: &KnowledgeBase, owner: Symbol, dep_spec: Symbol) -> bool {
+    kb.named_requirement_slots(owner).iter().any(|s| {
         s.spec_base
             .is_some_and(|b| same_sort_canonical(kb, b, dep_spec))
-    });
-    if named {
-        DefaultRung::Withhold
-    } else {
-        DefaultRung::Consult
-    }
+    })
 }
 
 /// Public entry point — instance synthesis for `goal` in `scope`.
@@ -1687,11 +1656,10 @@ pub(super) fn resolve_inner<'a>(
     // WI-456 — or the binding the provider's CARRIER wrote for the slot, read out of the
     // provision match by [`carried_slot`]; the source words the refusal.
     slot_pin: Option<(&SlotSelection, SlotPinSource)>,
-    // WI-861 (058 §3.2 rung 2a) — may a DEFAULT answer this goal's tie? Carried per goal
-    // rather than on the scope because it is a property of the SLOT this goal fills, and
-    // the recursion re-derives it per sub-goal from the CHOSEN PROVIDER's own declaration
-    // ([`rung_for_dep`]) — a witness's named element slots are named slots too, and a
-    // bracket-less call into one is the same erased binding one level down.
+    // Which rungs may answer this goal's tie ([`DefaultRung`]). Carried per goal rather than
+    // on the scope because it is a property of the SLOT this goal fills: below an `Unranked`
+    // goal the recursion keeps it for the chosen provider's named slots
+    // ([`dep_fills_a_named_slot`]).
     rung: DefaultRung,
     // WI-20260925-4ZZKZ — written by the TOP frame only (`at_call_goal`) when it fails
     // after choosing a provider ([`TopFailure`]); nested frames are handed their own.
@@ -2337,26 +2305,36 @@ pub(super) fn resolve_inner<'a>(
         }
     };
 
-    // WI-861 (058 §3.2 RUNG 2a): specificity FIRST, the default only at its tie. The
-    // order is the rule — "a strictly-more-specific candidate wins silently; a default is
-    // a fallback, not a competitor" — and writing it as a fallback of this `match` is what
-    // makes it unstateable the other way round. `rung` is [`DefaultRung::Withhold`] where
-    // the goal fills a NAMED slot, which is not silence at all.
+    // 078 §3.2 STEPS 3–5 (WI-861, WI-20261204-41GH9): specificity FIRST, then the default
+    // rung, then the preference relation, each only at the tie the step before leaves. The
+    // order is the rule — "a strictly-more-specific candidate wins silently; a default is a
+    // fallback, not a competitor", and a preference fact never displaces a default — and
+    // writing each as a fallback of the one before is what makes it unstateable the other way
+    // round ([`silence_chooses`]).
     //
     // The tie names the candidates it stands among — not one a more specific candidate
-    // outranks — save where ranking was not asked for at all; it is computed once, for
-    // the default and for the ambiguity alike.
+    // outranks, nor, where defaults were kept, one that is no default — save where ranking was
+    // not asked for at all.
     let mut tied: Option<Vec<usize>> = None;
+    let mut preference = None;
     let ranked = if rung == DefaultRung::Unranked {
         sole_provider_in(kb, &candidates, &order)
+    } else if rung == DefaultRung::Withhold {
+        most_specific_in(&order).or_else(|| {
+            tied = Some(maximal_in(&order));
+            None
+        })
     } else {
         most_specific_in(&order).or_else(|| {
             let at_top = maximal_in(&order);
-            let default = (rung == DefaultRung::Consult)
-                .then(|| default_among_candidates(kb, goal, &candidates, &at_top))
-                .flatten();
-            tied = Some(at_top);
-            default
+            match silence_chooses(kb, goal, &candidates, &at_top) {
+                Ok(i) => Some(i),
+                Err(SilenceTie { among, gap }) => {
+                    tied = Some(among);
+                    preference = gap;
+                    None
+                }
+            }
         })
     };
     let Some(chosen_index) = ranked else {
@@ -2376,6 +2354,7 @@ pub(super) fn resolve_inner<'a>(
                 // (the `err` arm of [`resolve_dictionary_slot`]); this level is the tie's
                 // own and knows only that it tied.
                 slot: None,
+                preference,
             },
             forwarded: false,
         };
@@ -2384,7 +2363,7 @@ pub(super) fn resolve_inner<'a>(
     let Candidate {
         impl_sort: chosen_impl_sort,
         resolved_head_bindings: chosen_bindings,
-        impl_subst: chosen_impl_subst,
+        impl_subst: mut chosen_impl_subst,
         ..
     } = candidates
         .into_iter()
@@ -2428,7 +2407,13 @@ pub(super) fn resolve_inner<'a>(
             provider_half,
             written_slots,
             written_source,
-        } => (sub_goals, provider_half, written_slots, written_source),
+            filled_subst,
+        } => {
+            if let Some(filled) = filled_subst {
+                chosen_impl_subst = filled;
+            }
+            (sub_goals, provider_half, written_slots, written_source)
+        }
     };
 
     // THE SPEC HALF, the provider half having held at admission (WI-20260925-4ZZKZ's order:
@@ -2503,6 +2488,9 @@ enum Admission<'w> {
         provider_half: Vec<ResolvedRequiresNode>,
         written_slots: &'w [SlotSelection],
         written_source: SlotPinSource,
+        /// WI-20261204-41GH9 — the candidate's match with its left-out named slots filled
+        /// ([`fill_silent_slots`]), where any was: the dictionary is built at it.
+        filled_subst: Option<SmallVec<[(Symbol, Value); 2]>>,
     },
 }
 
@@ -2712,6 +2700,7 @@ fn admit_candidates<'w>(
                     candidates: tied.iter().map(|&i| candidates[i].impl_sort).collect(),
                     at_call_goal: asking.at_call_goal,
                     slot: None,
+                    preference: None,
                 },
                 forwarded: false,
             },
@@ -3101,6 +3090,29 @@ fn admit_one<'w>(
         };
     }
 
+    // WI-20261204-41GH9 (078 §3) — A NAMED SLOT THE CALL LEAVES OUT, of a provider asked at a
+    // call with no value of the spec, is silence, filled by the ladder against every
+    // requirement bearing on it ([`fill_silent_slots`]); the provision is asked at the match so
+    // completed. `SortedSet`'s `O` at `Set.empty[T = Int64]()`.
+    let filled: Candidate;
+    let mut filled_subst = None;
+    let mut answered_slots: Vec<(usize, ResolvedRequiresNode)> = Vec::new();
+    let c = match fill_silent_slots(kb, goal, scope, stack, rung, pin, c) {
+        SilentSlots::Unchanged => c,
+        SilentSlots::Filled { impl_subst, answered } => {
+            answered_slots = answered;
+            filled_subst = Some(impl_subst.clone());
+            filled = Candidate {
+                impl_sort: c.impl_sort,
+                resolved_head_bindings: c.resolved_head_bindings.clone(),
+                impl_subst,
+                row: c.row,
+            };
+            &filled
+        }
+        SilentSlots::Failed(failed) => return failed.verdict(),
+    };
+
     // WI-857/WI-866 — the producer/consumer contract is asserted INSIDE
     // `dict_sub_goals` now, against the layout it actually built, so this list cannot
     // reach the loop below disagreeing with what `dict_layout` counts. It CAUGHT the
@@ -3146,6 +3158,15 @@ fn admit_one<'w>(
     let mut provider_half: Vec<ResolvedRequiresNode> =
         Vec::with_capacity(sub_goals.goals.len() - sub_goals.provider_half_start);
     for i in sub_goals.provider_half_start..sub_goals.goals.len() {
+        // A left-out slot the caller's own requirement answers ([`fill_silent_slots`]): its
+        // entries, and the conditions at it, are that requirement's dictionary.
+        if let Some((_, node)) = answered_slots
+            .iter()
+            .find(|(j, _)| *j == i - sub_goals.provider_half_start)
+        {
+            provider_half.push(node.clone());
+            continue;
+        }
         match resolve_dictionary_slot(kb, scope, stack, &at, i, rung) {
             Ok(node) => provider_half.push(node),
             Err(SlotFailure::Beneath(failure)) => {
@@ -3236,8 +3257,295 @@ fn admit_one<'w>(
         provider_half,
         written_slots,
         written_source,
+        filled_subst,
     };
     conditions.verdict(holds)
+}
+
+/// What [`fill_silent_slots`] did to a candidate's match.
+enum SilentSlots {
+    /// Nothing to fill: no named slot left out, a value of the spec at hand, or a ranking
+    /// not asked for.
+    Unchanged,
+    /// The match with each left-out named slot bound to the provider the ladder chose; and,
+    /// for a slot the enclosing scope's own requirement answers (`mk[E]() requires Ord[T =
+    /// E]`), which no provider names, the resolution of each chain entry bearing on it, by
+    /// its index in the provider's chain.
+    Filled {
+        impl_subst: SmallVec<[(Symbol, Value); 2]>,
+        answered: Vec<(usize, ResolvedRequiresNode)>,
+    },
+    /// A slot whose requirements no provider answers (the provision is no candidate), or one
+    /// the ladder leaves undecided.
+    Failed(Failed),
+}
+
+/// WI-20261204-41GH9 (proposal 078 §3) — THE PROVIDER CHOSEN IS BUILT AS A CALL NAMING IT
+/// WOULD BE, ITS LEFT-OUT SLOT FILLED AGAINST ALL ITS REQUIREMENTS.
+///
+/// A provider with values of its own whose provision does not bind one of its named slots in
+/// its head (`SortedSet provides Set[T = T] :- O: Ord[T]`, `requires O: WeakOrd[T]`), asked at
+/// a goal with no value of the spec — `Set.empty[T = Int64]()`, where nothing carries `O` — has
+/// that slot left out by the call. It is silence, as a construction's omitted slot is (WI-1094),
+/// and the ladder answers it, against every requirement bearing on it here: the sort's own
+/// (`O: WeakOrd[T]`) and the provision's slot conditions (`O: Ord[T]`, 079). Where they form
+/// one refinement chain they are one goal at the strongest spec, ranked by its default and its
+/// facts (`Ord[T = Int64]`: `Int64`'s own). Filled from the weaker first, `O` would be a coarse
+/// `WeakOrd` and the condition would fail where a full `Ord` exists (the review's `Key` /
+/// `Full` probe). Where they are of unrelated specs (`O: WeakOrd[T]` beside `:- O: Hash[T]`),
+/// the question belongs to neither spec's ranking: a provider of all of them answers where it
+/// is the only one, and two or more are the tie, naming them (the user, 2026-12-05).
+///
+/// What the answer says of the provision: a requirement no provider answers makes it no
+/// candidate (not available); a tie or an open part makes it undecided ([`classify`]).
+/// A slot a value carries, a bracket writes, or a signature quantified never reaches here: the
+/// match binds it, or the goal has a carrier. Under [`DefaultRung::Unranked`] — a choice a
+/// value made and does not carry — nothing is filled, and the slot is refused as before.
+fn fill_silent_slots(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    rung: DefaultRung,
+    pin: Option<&InstanceSelection>,
+    c: &Candidate,
+) -> SilentSlots {
+    // No value of the spec: no carrier, or the one a call's bracket names — `Set.empty[Set =
+    // SortedSet]()`, whose carrier is the provider it selects, its type written nowhere. A
+    // value's carrier writes the slot or quantifies it, and the match reads it from there. And
+    // no binding of the goal is a value of the provider either: `Pick[C = Tagged[T = String, O
+    // = ByLength]]` against a head that leaves `O` out is a value whose `O` the head cannot
+    // reach, refused as such ([`CarriedSlot::NotInHead`]), not silence.
+    let no_value = match &goal.carrier {
+        None => true,
+        Some(carrier) => {
+            !carrier.at_slot
+                && pin
+                    .and_then(InstanceSelection::witness)
+                    .is_some_and(|w| same_sort_canonical(kb, w, c.impl_sort))
+        }
+    } && !goal.bindings.iter().any(|(_, v)| {
+        sort_instance_parts(kb, v).is_some_and(|(sort, _)| same_sort_canonical(kb, sort, c.impl_sort))
+    });
+    if rung != DefaultRung::Consult || !no_value {
+        return SilentSlots::Unchanged;
+    }
+    let slots: Vec<crate::kb::NamedRequirementSlot> = kb.named_requirement_slots(c.impl_sort).to_vec();
+    if slots.is_empty() {
+        return SilentSlots::Unchanged;
+    }
+    let impl_params = impl_param_symbols(kb, c.impl_sort);
+    let left_out: Vec<(crate::kb::NamedRequirementSlot, Symbol)> = slots
+        .into_iter()
+        .filter_map(|slot| {
+            let binder = kb.local_name_of(slot.binder).to_string();
+            if c.impl_subst.iter().any(|(k, _)| kb.local_name_of(*k) == binder) {
+                return None;
+            }
+            let param = impl_params.iter().copied().find(|p| kb.local_name_of(*p) == binder)?;
+            Some((slot, param))
+        })
+        .collect();
+    // A provider with no values of its own (a witness) has its slots written by a bracket value
+    // or an enclosing selection, and searched where nothing does ([`resolve_dictionary_slot`]).
+    // Asked last: the constructor census scans the sorts.
+    if left_out.is_empty()
+        || !is_value_directed_provider(kb, &crate::kb::load::sorts_with_constructors(kb), c.impl_sort)
+    {
+        return SilentSlots::Unchanged;
+    }
+    let chain = provider_dispatch_chain(kb, c.impl_sort, goal.spec_sort);
+    let goals = candidate_provider_sub_goals(kb, c.impl_sort, &c.impl_subst, goal.spec_sort);
+    debug_assert_eq!(chain.len(), goals.len(), "a provider chain's entries are its sub-goals, one each");
+    let mut impl_subst = c.impl_subst.clone();
+    let mut answered: Vec<(usize, ResolvedRequiresNode)> = Vec::new();
+    for (slot, param) in left_out {
+        let binder = kb.local_name_of(slot.binder).to_string();
+        // A slot the call's bracket WRITES (`[Set = TreeHashSet[Name, ByName]]`) is no silence:
+        // the match is bound to the witness written, so the slot's conditions are asked of it,
+        // as a carrier's type binding it would make them. A written witness with selections of
+        // its own is left to the slot's own pin, which compares the two whole.
+        if let Some(written) = pin
+            .map_or(&[][..], |p| &p.slots[..])
+            .iter()
+            .find(|w| w.chain_index == slot.slot)
+        {
+            if let (Some(w), true) = (
+                written.selection.witness(),
+                written.selection.slots.is_empty() && written.selection.args.is_empty(),
+            ) {
+                impl_subst.push((param, Value::term(kb.make_sort_ref(w))));
+            }
+            continue;
+        }
+        // The requirements bearing on the slot: its own entry, and each slot condition at it,
+        // with their indices in the chain.
+        let mut bearing: Vec<SortGoal> = Vec::new();
+        let mut at_chain: Vec<usize> = Vec::new();
+        for (j, (entry, g)) in chain.iter().zip(goals.iter()).enumerate() {
+            let at_slot = match entry.supply {
+                SupplySource::SlotWitness { slot: s } => kb.local_name_of(s) == binder,
+                _ => entry.binder.is_some_and(|b| kb.local_name_of(b) == binder),
+            };
+            if at_slot {
+                bearing.push(SortGoal {
+                    carrier: None,
+                    ..g.clone()
+                });
+                at_chain.push(j);
+            }
+        }
+        if bearing.is_empty() {
+            continue;
+        }
+        let specs: Vec<Symbol> = bearing.iter().map(|g| kb.canonical_sort_sym(g.spec_sort)).collect();
+        let strongest = specs
+            .iter()
+            .position(|&s| specs.iter().all(|&o| o == s || sort_refines(kb, s, o)));
+        let provider = match strongest {
+            Some(i) => {
+                let asked = bearing[i].clone();
+                match resolve_inner(kb, &asked, scope, stack, None, None, DefaultRung::Consult, &mut None) {
+                    ResolutionResult::Resolved(tree) => match tree.impl_sort() {
+                        Some(p) => p,
+                        // ANSWERED BY THE ENCLOSING SCOPE'S OWN REQUIREMENT (078 §2: inside
+                        // `mk[E]() requires Ord[T = E]` the body relies on what its signature
+                        // requires): no provider to write into the match, so each entry bearing
+                        // on the slot is answered from the scope, as the strongest was.
+                        None => {
+                            for (k, g) in bearing.iter().enumerate() {
+                                match resolve_inner(kb, g, scope, stack, None, None, DefaultRung::Consult, &mut None) {
+                                    ResolutionResult::Resolved(node) => answered.push((at_chain[k], node)),
+                                    failure => {
+                                        let at = FailedAt::Slot {
+                                            goal: g.clone(),
+                                            provider_half: true,
+                                        };
+                                        return SilentSlots::Failed(classify(kb, c, failure, Some(g.clone()), at));
+                                    }
+                                }
+                            }
+                            continue;
+                        }
+                    },
+                    failure => {
+                        let at = FailedAt::Slot {
+                            goal: asked.clone(),
+                            provider_half: true,
+                        };
+                        return SilentSlots::Failed(classify(kb, c, failure, Some(asked), at));
+                    }
+                }
+            }
+            None => match provider_of_all(kb, &bearing, scope, stack, c.impl_sort, slot) {
+                Ok(p) => p,
+                Err(failure) => {
+                    let asked = bearing[0].clone();
+                    let at = FailedAt::Slot {
+                        goal: asked.clone(),
+                        provider_half: true,
+                    };
+                    return SilentSlots::Failed(classify(kb, c, failure, Some(asked), at));
+                }
+            },
+        };
+        impl_subst.push((param, Value::term(kb.make_sort_ref(provider))));
+    }
+    if impl_subst.len() == c.impl_subst.len() && answered.is_empty() {
+        SilentSlots::Unchanged
+    } else {
+        SilentSlots::Filled { impl_subst, answered }
+    }
+}
+
+/// 078 §3 — the one provider answering every goal of `bearing`, requirements of UNRELATED specs
+/// on one slot (`O: WeakOrd[T]` beside `:- O: Hash[T]`). Unranked: no spec's default or facts
+/// rank a question that belongs to neither. `Err` with the tie where two or more answer, and
+/// with the first goal's own failure where none does.
+fn provider_of_all(
+    kb: &mut KnowledgeBase,
+    bearing: &[SortGoal],
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    owner: Symbol,
+    slot: crate::kb::NamedRequirementSlot,
+) -> Result<Symbol, ResolutionResult> {
+    let mut providers: Vec<Symbol> = Vec::new();
+    for g in bearing {
+        for cand in collect_provides_candidates(kb, g, None) {
+            let p = kb.canonical_sort_sym(cand.impl_sort);
+            if !providers.contains(&p) {
+                providers.push(p);
+            }
+        }
+    }
+    let mut fits: Vec<Symbol> = Vec::new();
+    for p in providers {
+        let answers_all = bearing.iter().all(|g| {
+            // Asked as the slot bound to `p` would be: the goal pinned to `p`, as a carrier's
+            // type pins a slot it writes.
+            let pin = SlotSelection {
+                binder: slot.binder,
+                owner,
+                chain_index: slot.slot,
+                selection: InstanceSelection {
+                    spec_sort: g.spec_sort,
+                    slot: SelectedSlot::Unnamed,
+                    provider: SelectedProvider::Witness(p),
+                    slots: Vec::new(),
+                    args: Vec::new(),
+                },
+            };
+            matches!(
+                resolve_inner(
+                    kb,
+                    g,
+                    scope,
+                    stack,
+                    None,
+                    Some((&pin, SlotPinSource::Carrier)),
+                    DefaultRung::Consult,
+                    &mut None,
+                ),
+                ResolutionResult::Resolved(_)
+            )
+        });
+        if answers_all {
+            fits.push(p);
+        }
+    }
+    match fits.as_slice() {
+        [one] => Ok(*one),
+        // No provider answers all of them — whatever each answers alone. NOT AVAILABLE where the
+        // goals are the types they will be, undecided where one holds a part nothing fixes yet
+        // ([`classify`], asked of the first goal by the caller).
+        [] => Err(ResolutionResult::NoMatch {
+            goal_text: bearing
+                .iter()
+                .map(|g| format_goal(kb, g))
+                .collect::<Vec<_>>()
+                .join(" and "),
+            hint: "no provider answers all of them, and the slot they bear on is one provider"
+                .to_string(),
+            spec: bearing[0].spec_sort,
+            forwarded: false,
+        }),
+        many => Err(ResolutionResult::Ambiguous {
+            goal_text: bearing
+                .iter()
+                .map(|g| format_goal(kb, g))
+                .collect::<Vec<_>>()
+                .join(" and "),
+            tie: InstanceTie {
+                spec: bearing[0].spec_sort,
+                candidates: many.iter().copied().collect(),
+                at_call_goal: false,
+                slot: None,
+                preference: None,
+            },
+            forwarded: false,
+        }),
+    }
 }
 
 /// A provider's dictionary at one goal, as its slots are resolved: the provider, the match of
@@ -3472,21 +3780,21 @@ fn resolve_dictionary_slot(
         // were answered above.)
         _ => None,
     };
-    // WI-861 — a sub-goal filling one of the CHOSEN PROVIDER's own NAMED slots is the
-    // same erased binding one level down (`LexFst requires OA: Ord[A]` reached with no
-    // `[OA = …]`), so the default is withheld there for the reason [`DefaultRung`]
-    // gives. Derived from the provider, which is why the rung rides per goal rather than
-    // on the scope.
-    //
     // WI-20260923-DK0QJ — BELOW AN UNRANKED GOAL A NAMED SLOT IS UNRANKED TOO. The value
     // that chose this provider chose its named slots with it (`O = ByInner[OI = Flat]`)
     // and carries them no more than it carries the provider, so the reason
-    // [`DefaultRung::Unranked`] gives holds one level down. Withheld only, `OI` went to
-    // the most specific of its rivals (`PairNe` over `Flat`) and the set answered by an
-    // ordering it was not built with. An anonymous slot keeps its own rung.
-    let sub_rung = match rung_for_dep(kb, at.impl_sort, sg.spec_sort) {
-        DefaultRung::Withhold if rung == DefaultRung::Unranked => DefaultRung::Unranked,
-        derived => derived,
+    // [`DefaultRung::Unranked`] gives holds one level down. Ranked, `OI` went to the most
+    // specific of its rivals (`PairNe` over `Flat`) and the set answered by an ordering it
+    // was not built with. An anonymous slot takes the whole ladder.
+    //
+    // WI-20261204-41GH9 (078 §3.2) — everywhere else the whole ladder, a named slot of the
+    // CHOSEN PROVIDER included (`LexFst requires OA: Ord[A]`, reached with no `[OA = …]`):
+    // nobody chose it, the provider itself having been chosen in silence, so the default and
+    // then the preference facts answer it, as at a call. It was `Withhold` (WI-861).
+    let sub_rung = if rung == DefaultRung::Unranked && dep_fills_a_named_slot(kb, at.impl_sort, sg.spec_sort) {
+        DefaultRung::Unranked
+    } else {
+        DefaultRung::Consult
     };
     match resolve_inner(
         kb,

@@ -1273,6 +1273,17 @@ pub(super) fn stamp_instance_conversions(
     errors
 }
 
+/// Is the call `occ`, answered by `member`, typed at `member`'s own sort?
+fn typed_at_member_provider(kb: &KnowledgeBase, occ: &NodeOccurrence, member: Symbol) -> bool {
+    let (Some(provider), Some(call_ty)) = (impl_parent_of_op(kb, member), occ.inferred_type()) else {
+        return false;
+    };
+    parametric_view_parts(kb, &call_ty)
+        .map(|(base, _)| base)
+        .or_else(|| sort_functor_of_view(kb, &call_ty))
+        .is_some_and(|base| same_sort_canonical(kb, base, provider))
+}
+
 /// The result `member` declares, at the call `occ`: each type parameter it mentions read off
 /// the call's arguments, by unifying the member's parameter types with their inferred types.
 /// The declared result alone holds the member's own parameters, at which nothing provides
@@ -1283,6 +1294,7 @@ pub(super) fn stamp_instance_conversions(
 fn member_result_at_call(
     kb: &mut KnowledgeBase,
     member: &crate::kb::op_info::OpInfoRecord,
+    spec_op: Symbol,
     occ: &NodeOccurrence,
 ) -> Value {
     let mut inst = ParamInstantiation::new();
@@ -1316,6 +1328,46 @@ fn member_result_at_call(
     for (declared, actual) in pairs {
         let (param, _) = instantiate_declared_type(kb, &declared, &mut inst);
         unify_types(kb, &mut sigma, &param, &actual);
+    }
+    // WI-20261204-41GH9 (078 §3.4) — A CALL WITH NO VALUE OF THE SPEC, answered by the ladder:
+    // `Coll.empty[T = Int64]()` runs `ByRed.empty`, whose arguments fix none of `ByRed`'s
+    // parameters. The call is typed at the spec (`Coll[T = Int64]`), and the provision the
+    // ladder took (`ByRed provides Coll[T = T]`) says which `ByRed` that is: its head, at the
+    // same instantiation, read against the call's type. Without it the conversion of the
+    // member's result to the spec met `ByRed[T = ?]` and refused `Red[T = ?]` beneath it.
+    if let (Some(spec), Some(provider), Some(call_ty)) = (
+        spec_op_parent_sort(kb, spec_op),
+        impl_parent_of_op(kb, member.op_sym),
+        occ.inferred_type(),
+    ) {
+        let spec_canon = kb.canonical_sort_sym(spec);
+        let heads: Vec<SmallVec<[(Symbol, Value); 2]>> = provides_rows_of_provider(kb, provider)
+            .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
+            .map(|row| provision_bindings(kb, &row.spec_view))
+            .collect();
+        let at_call: SmallVec<[(Symbol, Value); 2]> = parametric_view_parts(kb, &call_ty)
+            .filter(|(base, _)| kb.canonical_sort_sym(*base) == spec_canon)
+            .map(|(_, args)| args)
+            .unwrap_or_default();
+        for head in heads {
+            let mut trial = sigma.clone();
+            let mut meets = true;
+            for (key, written) in &head {
+                let Some(actual) = binding_for_param(kb, &at_call, *key, BindingKeyMatch::Label) else {
+                    continue;
+                };
+                let actual = actual.clone();
+                let (written, _) = instantiate_declared_type(kb, written, &mut inst);
+                if !unify_types(kb, &mut trial, &written, &actual) {
+                    meets = false;
+                    break;
+                }
+            }
+            if meets {
+                sigma = trial;
+                break;
+            }
+        }
     }
     crate::kb::node_occurrence::subst_value_type(kb, &result, &sigma).0
 }
@@ -1708,19 +1760,28 @@ impl InstanceWalk<'_> {
         occ: &Rc<NodeOccurrence>,
         site: &TypeErrorContext,
     ) -> Option<InstanceConversion> {
-        let (spec_op, member) = match occ.call_class()? {
+        let (spec_op, member, tree) = match occ.call_class()? {
             CallClass::PinNow {
                 spec_op_sym,
                 impl_op_sym,
-            } => (spec_op_sym, impl_op_sym),
+            } => (spec_op_sym, impl_op_sym, None),
             CallClass::ConcreteApplyWithin {
                 spec_op_sym,
                 fn_target_sym,
+                resolved_tree,
                 ..
-            } => (spec_op_sym, fn_target_sym),
+            } => (spec_op_sym, fn_target_sym, resolved_tree),
             _ => return None,
         };
         if spec_op == member {
+            return None;
+        }
+        // WI-20261204-41GH9 — a call TYPED AT THE PROVIDER the dispatch chose: a bracket naming
+        // it binds the spec's `Self` to it (`Set.empty[Set = HashSet, T = Int64]()` is a
+        // `HashSet[T = Int64]`), so the member's result is the call's value as it stands, and
+        // the calls on it are pinned to the provider's members. Converted to the spec, the
+        // value reached `HashSet.insert` as an instance and its body met no field `m`.
+        if typed_at_member_provider(kb, occ, member) {
             return None;
         }
         let (Some(spec_info), Some(member_info)) = (
@@ -1729,7 +1790,51 @@ impl InstanceWalk<'_> {
         ) else {
             return None;
         };
-        let member_result = member_result_at_call(kb, &member_info, occ);
+        // WI-20261204-41GH9 (078 §3.4) — A CALL WITH NO VALUE OF ITS SPEC, answered by the
+        // ladder and typed at the spec (`Set.empty[T = Int64]()` is a `Set[T = Int64]`): the
+        // value is packed with the dictionary its dispatch built, which is the provider the
+        // ladder chose with every slot it filled in silence — `SortedSet`'s `O` included, and
+        // one the caller's own requirement answers inside a generic body, which no type
+        // spells. Nothing is resolved again from the member's result type.
+        let spec = spec_op_parent_sort(kb, spec_op);
+        if let (Some(tree), Some(spec)) = (tree.as_ref(), spec) {
+            let packs_at_spec = is_abstract_carrier_sort(kb, spec)
+                && sort_functor_of_view(kb, &spec_info.return_type)
+                    .is_some_and(|head| same_sort_canonical(kb, head, spec))
+                && tree
+                    .impl_sort()
+                    .zip(impl_parent_of_op(kb, member))
+                    .is_some_and(|(p, q)| same_sort_canonical(kb, p, q));
+            if packs_at_spec {
+                return match ProjectionSyms::resolve(kb)
+                    .and_then(|syms| emit_tree_as_projection(kb, self.chain, tree, &syms))
+                {
+                    Some(dict) => Some(InstanceConversion::Pack { dict }),
+                    // The dispatch built a dictionary this body cannot hand on — one reading a
+                    // requirement its scope does not hold. Refused, not converted again from
+                    // the member's result, which is not the dictionary the call was answered by.
+                    None => {
+                        self.refuse(
+                            occ,
+                            site,
+                            format!(
+                                "`{}`'s value at `{}` is the dictionary its dispatch built, \
+                                 which reads a requirement this scope does not hold",
+                                kb.qualified_name_of(spec_op),
+                                kb.qualified_name_of(spec),
+                            ),
+                        );
+                        None
+                    }
+                };
+            }
+        }
+        let mut member_result = member_result_at_call(kb, &member_info, spec_op, occ);
+        if let (Some(tree), Some(spec)) = (tree.as_ref(), spec) {
+            if let Some(filled) = provider_type_with_filled_slots(kb, &member_result, spec, tree) {
+                member_result = filled;
+            }
+        }
         match conversion_between(
             kb,
             &member_result,
@@ -2210,7 +2315,7 @@ fn build_spec_dictionary_in(
         Some(&mut failure),
         Some(&mut tie),
         pin,
-        DefaultRung::Consult,
+        false,
     ) {
         Some(dict) if tie.is_none() => Ok(dict),
         _ => Err(match &failure {

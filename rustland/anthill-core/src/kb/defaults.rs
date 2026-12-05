@@ -282,6 +282,9 @@ pub struct DefaultRow {
 #[derive(Default, Debug, Clone)]
 pub struct DefaultProviderIndex {
     by_spec: HashMap<Symbol, SpecDefaults>,
+    /// WI-20261204-41GH9 (078 §3) — the `PreferredProvider` facts, built in the same pass so
+    /// the ladder's step after the default reads a relation as fresh as the default's.
+    preferences: super::preferences::PreferenceIndex,
 }
 
 /// One spec's default rows, in the order they were derived (declared rows first, then
@@ -322,6 +325,11 @@ impl SpecDefaults {
 }
 
 impl DefaultProviderIndex {
+    /// WI-20261204-41GH9 — the preference relation (078 §3), built beside the defaults.
+    pub fn preferences(&self) -> &super::preferences::PreferenceIndex {
+        &self.preferences
+    }
+
     /// Every row, spec order unspecified.
     pub(crate) fn rows(&self) -> impl Iterator<Item = &DefaultRow> {
         self.by_spec.values().flat_map(|s| s.rows.iter())
@@ -580,7 +588,13 @@ pub fn build_default_provider_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     for row in rows {
         by_spec.entry(row.spec).or_default().push(row);
     }
-    kb.set_default_provider_index(DefaultProviderIndex { by_spec });
+    // WI-20261204-41GH9 — 078 §3's preference facts and their two load checks (§3.3).
+    let (preferences, preference_errors) = super::preferences::build_preference_index(kb);
+    errors.extend(preference_errors);
+    kb.set_default_provider_index(DefaultProviderIndex {
+        by_spec,
+        preferences,
+    });
     errors
 }
 

@@ -1790,6 +1790,15 @@ pub enum LoadError {
         /// different mistake and reads as one.
         provides: Vec<String>,
     },
+    /// WI-20261204-41GH9 (proposal 078 §3.3) — a `fact PreferredProvider(spec: S, provider:
+    /// A, over: B)` the load refuses: written as a rule; `A` and `B` the same provider; one of
+    /// them providing no `S`, nor a spec refining it (check 1); or `S` declared by a sealed
+    /// load and the fact a later load's (check 2). `why` is the account, rendered.
+    PreferredProviderRefused {
+        /// The fact's head as written, rendered.
+        fact: String,
+        why: String,
+    },
     /// WI-347: an operation override violates behavioral subtyping — a
     /// carrier's own operation that implements/overrides a spec operation does
     /// not *refine* it. `reason` names the specific violation: an effect not
@@ -4476,6 +4485,9 @@ impl LoadError {
                 provider,
                 provides,
             } => super::defaults::default_provider_not_a_provider_message(spec, provider, provides),
+            LoadError::PreferredProviderRefused { fact, why } => {
+                super::preferences::preferred_provider_refused_message(fact, why)
+            }
             LoadError::IncompatibleOverride {
                 carrier,
                 spec,
@@ -6546,6 +6558,13 @@ impl std::fmt::Display for LoadError {
                     super::defaults::default_provider_not_a_provider_message(
                         spec, provider, provides
                     )
+                )
+            }
+            LoadError::PreferredProviderRefused { fact, why } => {
+                write!(
+                    f,
+                    "{}",
+                    super::preferences::preferred_provider_refused_message(fact, why)
                 )
             }
             LoadError::IncompatibleOverride {

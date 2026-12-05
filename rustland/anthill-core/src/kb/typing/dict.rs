@@ -1147,7 +1147,7 @@ pub(super) fn lambda_requirement_dict(
         Some(&mut s3_failure),
         Some(&mut tie),
         None,
-        DefaultRung::Consult,
+        false,
     ) {
         return Ok(dict);
     }
@@ -1404,9 +1404,8 @@ fn build_dispatching_dict_from_chain(
             // dictionary it built.
             disambig.is_some().then_some(&mut tie),
             pin,
-            // WI-861 — `callee_spec_sort` OWNS this chain, so it is the sort whose named
-            // slots decide whether a default may answer this dep.
-            rung_for_dep(kb, callee_spec_sort, dep.required_sort),
+            // `callee_spec_sort` OWNS this chain, so it is the sort whose named slots these are.
+            dep_fills_a_named_slot(kb, callee_spec_sort, dep.required_sort),
         );
         if let Some((op, tie)) = tie {
             return Err(DictRefusal::SupplierTie {
@@ -2869,9 +2868,8 @@ pub(super) fn build_op_scoped_dicts(
             Some(&mut s3_failure),
             Some(&mut tie),
             pin,
-            // WI-861 — an OP-scoped chain: `callee_op` is the declaration that owns
-            // these slots, so it is the one whose named slots decide.
-            rung_for_dep(kb, callee_op, dep.required_sort),
+            // An OP-scoped chain: `callee_op` is the declaration that owns these slots.
+            dep_fills_a_named_slot(kb, callee_op, dep.required_sort),
         );
         // A requirement the call fixes only in part, which nothing forwards and no provider
         // matches as it stands: completed by §8.7's order and built at what it says
@@ -2917,7 +2915,7 @@ pub(super) fn build_op_scoped_dicts(
                         Some(&mut s3_failure),
                         Some(&mut tie),
                         pin,
-                        rung_for_dep(kb, callee_op, completed.required_sort),
+                        dep_fills_a_named_slot(kb, callee_op, completed.required_sort),
                     );
                     (completed, projected)
                 }
@@ -4019,7 +4017,14 @@ fn dep_completes_to_a_unique_provider(
         pin: None,
         sub_goal_requires: &[],
     };
-    let rung = rung_for_dep(kb, owner, dep.required_sort);
+    // A callee's NAMED slot is the call's construction of it, which neither the default nor
+    // the facts answer ([`DefaultRung::Withhold`]) — as the bridge counts its completions at
+    // fire time, so the two cannot come to disagree about one dep.
+    let rung = if dep_fills_a_named_slot(kb, owner, dep.required_sort) {
+        DefaultRung::Withhold
+    } else {
+        DefaultRung::Consult
+    };
     let goal = match unique_provider_completion(kb, &goal, &scope, rung) {
         Some(completed) => completed,
         None => return false,

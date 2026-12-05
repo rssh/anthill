@@ -207,9 +207,8 @@ fn binding_aware_match_rejects_wrong_binding_at_flat_slot() {
         None,
         None,
         None,
-        // WI-861: these fixtures use ANONYMOUS `requires` slots, which is the
-        // population rung 2a serves; a named slot withholds it (`DefaultRung`).
-        anthill_core::kb::typing::DefaultRung::Consult,
+        // These fixtures use ANONYMOUS `requires` slots: the dep is no named slot.
+        false,
     )
     .expect("Strategy 3 must resolve Eq[T=String] via the String carrier");
 

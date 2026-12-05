@@ -225,16 +225,20 @@ fn a_set_operation_over_a_facts_literal_is_undecided() {
 
 // ── refused at load ───────────────────────────────────────────────────────
 
-/// `Set.empty()` written alone names no provider (decided with the user 2026-11-30), in either
-/// spelling and either body; `HashSet.empty()` is how an empty set is written. Passes under
-/// both back-outs: the refusal is the result-only member's (`apply.rs`,
-/// `answered_by_a_generic_provision` for the operation body's).
+/// `Set.empty()` written alone in a RULE BODY names no provider, in either spelling: the
+/// rule body reads the call as written, and nothing there fixes `T` where `Set.empty()` is
+/// typed. Passes under both back-outs.
+///
+/// MOVED BY WI-20261204-41GH9 (proposal 078 S1): the operation-body spelling, `operation f() ->
+/// Set[T = Int64] = Set.empty()`, was refused too (decided with the user 2026-11-30, the
+/// result-only member answered by a generic provision); the ladder answers it now — the
+/// result's type fixes `T`, and the preference fact gives `HashSet` — and it loads, which the
+/// last half asserts.
 #[test]
 fn set_empty_written_alone_is_refused() {
     for (what, body) in [
         ("qualified, rule body", "rule r(1) :- Set.contains(Set.empty(), 1)"),
         ("imported, rule body", "rule r(1) :- Set.contains(empty(), 1)"),
-        ("operation body", "operation f() -> Set[T = Int64] = Set.empty()"),
     ] {
         let errs = load_errors_of(&format!(
             "namespace test.qcj0b.e\n  import anthill.prelude.{{Set, Int64, Bool}}\n  \
@@ -245,6 +249,16 @@ fn set_empty_written_alone_is_refused() {
             "{what}: refused naming `Set.empty`; got {errs:?}",
         );
     }
+    assert_eq!(
+        crate::common::run_int64(
+            "namespace test.qcj0b.op\n  import anthill.prelude.{Set, Int64, Bool, List}\n  \
+             operation f() -> Set[T = Int64] = Set.empty()\n  \
+             operation g() -> Int64 = List.length(Set.elements(Set.insert(Set.insert(f(), 7), 7)))\nend\n",
+            "test.qcj0b.op.g",
+        ),
+        Ok(1),
+        "operation body: the ladder answers it, and the set holds 7 once",
+    );
 }
 
 /// A literal whose element type provides no `Hash` has no provider to be built by: refused at

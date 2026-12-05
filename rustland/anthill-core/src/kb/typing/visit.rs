@@ -964,7 +964,17 @@ pub(super) fn visit_type(
             // `known_arg_types_and_staged` for the ordering problem and why staging is the
             // fix; built only when a higher-order argument is present, since a hint is only
             // load-bearing for a lambda.
-            let (known_param_arg_types, staged) = match (&op_info, has_hof_arg || has_fn_value_arg) {
+            // WI-20261204-41GH9 (078 §3): and a call with no value of its spec (`Set.empty()`),
+            // whose provider is chosen at the type the call's other arguments fix.
+            let has_silent_spec_call_arg = has_call_arg
+                && pos_args
+                    .iter()
+                    .chain(named_args.iter().map(|(_, a)| a))
+                    .any(|a| is_silent_spec_call(kb, a));
+            let (known_param_arg_types, staged) = match (
+                &op_info,
+                has_hof_arg || has_fn_value_arg || has_silent_spec_call_arg,
+            ) {
                 (Some(op), true) => {
                     known_arg_types_and_staged(kb, &env, functor, op, pos_args, named_args)
                 }

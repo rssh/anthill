@@ -314,6 +314,12 @@ pub struct InstanceTie {
     /// *bind `OA` of `LexFst`* instead of telling an author to add a named slot to a
     /// provider that already has two.
     pub slot: Option<TieSlot>,
+    /// WI-20261204-41GH9 (078 §3) — where the ladder's preference step was asked and chose
+    /// none, the two candidates it could not order: the error names them, and the fact that
+    /// would order them or the facts that order them both ways. `None` where the step was not
+    /// asked (a strictly more specific candidate, a default, `Unranked`) or found nothing to
+    /// name (one provider's provisions).
+    pub preference: Option<crate::kb::preferences::PreferenceGap>,
 }
 
 /// WI-456 — a named requirement slot, as a tie names it. See [`InstanceTie::slot`].
@@ -375,6 +381,11 @@ pub enum TieRepair {
     /// names_it_once`. Before it existed this rendered as a refusal to name a concrete
     /// provider and printed the carrier TWICE — advising a pin on a carrier already pinned.
     OneProviderTwoProvisions,
+    /// WI-20261204-41GH9 (078 §3) — the tie survived the preference step: `gap` says which two
+    /// candidates the `PreferredProvider` facts do not order (or order both ways), rendered
+    /// ([`crate::kb::preferences::render_preference_gap`]), and `then` is what the call can
+    /// do about it.
+    Preference { gap: String, then: Box<TieRepair> },
 }
 
 /// WI-456 — [`TieRepair::SubGoal`]'s payload, rendered: the provider whose named slot
@@ -440,6 +451,19 @@ pub(super) fn is_value_directed_provider(
 /// `wi1032_provision_dedup_test::a_specificity_ordered_pair_still_takes_the_more_specific`).
 /// With no driver left, a dedup here would be untested code.
 pub(super) fn render_instance_tie(kb: &KnowledgeBase, tie: &InstanceTie) -> (Vec<String>, TieRepair) {
+    let (candidates, repair) = render_instance_tie_unordered(kb, tie);
+    let repair = match &tie.preference {
+        Some(gap) => TieRepair::Preference {
+            gap: crate::kb::preferences::render_preference_gap(kb, gap),
+            then: Box::new(repair),
+        },
+        None => repair,
+    };
+    (candidates, repair)
+}
+
+/// [`render_instance_tie`] before the preference step's account is added.
+fn render_instance_tie_unordered(kb: &KnowledgeBase, tie: &InstanceTie) -> (Vec<String>, TieRepair) {
     let candidates = tie_candidate_names(kb, tie);
     if !tie.at_call_goal {
         // WI-456 — the slot rides from the frame that owns it ([`InstanceTie::slot`]).
@@ -475,11 +499,17 @@ pub(super) fn render_call_tie(
     in_rule_own_term: bool,
 ) -> (Vec<String>, TieRepair) {
     let (candidates, repair) = render_instance_tie(kb, tie);
-    let repair = match repair {
-        TieRepair::Bracket(bracket) if in_rule_own_term => TieRepair::BracketElsewhere(bracket),
-        repair => repair,
-    };
-    (candidates, repair)
+    fn elsewhere(repair: TieRepair, in_rule_own_term: bool) -> TieRepair {
+        match repair {
+            TieRepair::Bracket(bracket) if in_rule_own_term => TieRepair::BracketElsewhere(bracket),
+            TieRepair::Preference { gap, then } => TieRepair::Preference {
+                gap,
+                then: Box::new(elsewhere(*then, in_rule_own_term)),
+            },
+            repair => repair,
+        }
+    }
+    (candidates, elsewhere(repair, in_rule_own_term))
 }
 
 /// WI-843 — the one message body for a dispatch that several instances answer and
@@ -580,6 +610,7 @@ pub(super) fn tie_repair_advice(spec: &str, repair: &TieRepair) -> String {
              slot on its provider (`requires O: …`) and bind it in the value position \
              (`f[Spec = W[O = Chosen]]`), or keep a single provider of `{spec}`"
         ),
+        TieRepair::Preference { gap, then } => format!("{gap}{}", tie_repair_advice(spec, then)),
         TieRepair::OneProviderTwoProvisions => format!(
             " — it is ONE provider reached through several provisions of `{spec}` \
              that are not identical. No bracket separates a provider from itself — write \
@@ -1000,7 +1031,7 @@ pub(super) fn statically_pinned_carrier(
 ///
 ///   * the default is the CARRIER (its own provision, inferred). The carrier self-provides,
 ///     so it contributes a provision; a rival provision makes `resolve_inner` tie and
-///     [`default_among_candidates`] takes the carrier, whose `sort_ops_lookup` answer is
+///     [`silence_chooses`] takes the carrier, whose `sort_ops_lookup` answer is
 ///     the `Own` member — this very supplier. With no rival provision the outcome is
 ///     `Unique(carrier)` already, and the surviving tie is `Own`-vs-`Fact`, one provider
 ///     twice, which the rung declines (see [`SpecOpSupplier::provider`]).
@@ -1047,26 +1078,32 @@ pub(super) fn arbitrate_unarbitrated_supplier_tie(
 }
 
 /// WI-861 — 058 §3.2 RUNG 2a at a SUPPLIER tie: the index of the tied supplier whose
-/// PROVIDER the default names, or `None` for "say which".
+/// PROVIDER the default names, or `None` for "say which"; and WI-20261204-41GH9 — where no
+/// default names exactly one, the one whose provider the `PreferredProvider` facts of the spec
+/// put above every other's (078 §3.2 step 5, [`crate::kb::preferences::preferred_among`]).
 ///
-/// The sibling of [`default_among_candidates`], over the other candidate population, and
-/// both reduce to [`crate::kb::defaults::default_among`] so the rung has ONE implementation.
-/// What differs is only the carrier key: a supplier tie is asked at a carrier SORT — the
-/// value's own, or the call's statically pinned one — with no carrier TERM in hand, so
-/// the lookup is base-only and declines wherever that is not decisive
-/// ([`crate::kb::defaults::CarrierKey`] carries why that direction is the safe one).
+/// The sibling of [`silence_chooses`], over the other candidate population: the same two
+/// steps, so the ladder has ONE statement of them. What differs is the carrier key: a supplier
+/// tie is asked at a carrier SORT — the value's own, or the call's statically pinned one —
+/// with no carrier TERM in hand, so the default lookup is base-only and declines wherever that
+/// is not decisive ([`crate::kb::defaults::CarrierKey`] carries why that direction is the safe
+/// one); and the default answers only where it names exactly one of them. Two suppliers of
+/// one provider (its own member beside its instance fact's binding) are never ordered by the
+/// facts either, which order providers.
 pub(crate) fn default_among_suppliers(
     kb: &KnowledgeBase,
     spec_sort: Symbol,
     carrier: Symbol,
     cands: &[SpecOpSupplier],
 ) -> Option<usize> {
+    let providers: Vec<Symbol> = cands.iter().map(|c| c.provider(carrier)).collect();
     crate::kb::defaults::default_among(
         kb,
         spec_sort,
         crate::kb::defaults::CarrierKey::Base(carrier),
-        cands.iter().map(|c| c.provider(carrier)),
+        providers.iter().copied(),
     )
+    .or_else(|| crate::kb::preferences::preferred_among(kb, spec_sort, providers.into_iter()).ok())
 }
 
 /// WI-1042 — the DEFAULTED half's tie condition, in ONE place. The sibling of

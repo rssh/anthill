@@ -5512,35 +5512,6 @@ fn check_apply_call(
                     provided: spec_has_any_providers(kb, spec_sort),
                 });
             }
-            // A MEMBER THAT NAMES ITS SORT IN ITS RESULT ALONE, answered by a GENERIC
-            // provision — one that writes nothing at the spec's parameters but the provider's
-            // own (`HashSet provides Set[T = T]`), so the type expected of the result matched
-            // it at any binding and selected nothing: the call took the provider as a default.
-            // Refused as the call naming no provider it is (WI-20260926-QCJ0B, decided with
-            // the user 2026-11-30: `Set.empty()` written alone is refused; an empty set is
-            // `HashSet.empty()`, or `{}` where the literal's type is known). A provision at a
-            // binding of its own still answers (`IntBag provides Bag[T = Int64]` answers
-            // `Bag.empty()` at `Bag[T = Int64]`, CK7PP's row). MEASURED before: the call
-            // reached `HashSet.empty`, `T` unbound, and was refused for a `Hash[T = HashSet.T]`
-            // nothing holds.
-            if env.in_evaluated_body()
-                && signature_carrier(kb, fn_sym, spec_sort) == Some(SignatureCarrier::ResultOnly)
-                && nothing_in_scope_selects(kb, env, spec_sort)
-                && pinned_carrier.is_none_or(|c| same_sort_canonical(kb, c, spec_sort))
-                && matches!(&outcome, DispatchOutcome::Unique(target)
-                    if answered_by_a_generic_provision(kb, *target, spec_sort))
-            {
-                let canon = kb.canonical_sym(fn_sym);
-                return Err(TypeError::CallOfUnselectableSpecOperation {
-                    span,
-                    op: fn_sym,
-                    spec: spec_sort,
-                    reached: fn_sym,
-                    clauses: kb.has_clauses_under(canon) || kb.has_clauses_under(fn_sym),
-                    result_only: true,
-                    provided: true,
-                });
-            }
             // A CARRIER THAT SUPPLIES NO MEMBER, where the member called runs nothing
             // (kernel-language.md §5.4): the dispatch resolves the carrier's provision and
             // lands on `fn_sym` itself, which has no body, host mapping or builtin. MEASURED
@@ -6612,6 +6583,17 @@ fn check_apply_call(
                                 held: &held_views,
                             }),
                         )?;
+                    }
+                    // WI-20261204-41GH9 (078 §3) — a call typed at the PROVIDER its dispatch
+                    // chose (`Set.empty[Set = SortedSet, T = Int64]()`, whose `Self` the bracket
+                    // binds) carries the named slots the dispatch filled in silence: the value
+                    // was built with them, and a later call on it reads them from its type
+                    // (058 §3.4, "the choice travels with the value"). Without them the type said
+                    // `SortedSet[T = Int64]` and the next `Set.insert` on it could not ask `O`.
+                    if let Some(tree) = resolved_tree.as_ref() {
+                        if let Some(filled) = provider_type_with_filled_slots(kb, &resolved_ret, spec_sort, tree) {
+                            resolved_ret = filled;
+                        }
                     }
                 }
                 DispatchOutcome::NoMatch { unmet } => {
@@ -8695,6 +8677,73 @@ fn tuple_component_without_equality(
     None
 }
 
+/// WI-20261204-41GH9 (078 §3) — `ret`, a call's result typed at the provider `tree` chose,
+/// with each of the provider's named slots `ret` leaves out bound to the provider the
+/// resolution filled it with ([`synth`]'s `fill_silent_slots`): the slot's entry in the
+/// dictionary's provider half, after the spec's own `spec_len` entries. `None` where `ret` is
+/// not the provider's type, writes every slot, or a slot was answered from the caller's scope.
+pub(super) fn provider_type_with_filled_slots(
+    kb: &mut KnowledgeBase,
+    ret: &Value,
+    spec: Symbol,
+    tree: &ResolvedRequiresNode,
+) -> Option<Value> {
+    let ResolvedRequiresNode::Conditional {
+        impl_sort,
+        sub_resolutions,
+        ..
+    } = tree
+    else {
+        return None;
+    };
+    let provider = *impl_sort;
+    if same_sort_canonical(kb, provider, spec) {
+        return None;
+    }
+    let slots = kb.named_requirement_slots(provider).to_vec();
+    if slots.is_empty() {
+        return None;
+    }
+    let (base, mut args) = match parametric_view_parts(kb, ret) {
+        Some((base, args)) => (base, args),
+        None => (sort_functor_of_view(kb, ret)?, SmallVec::new()),
+    };
+    if !same_sort_canonical(kb, base, provider) {
+        return None;
+    }
+    let spec_len = direct_requires_chain_rc(kb, spec).len();
+    let mut added = false;
+    for slot in slots {
+        // Written, or bound to a variable nothing has said anything about (a member's result
+        // read at a call its arguments do not fix): only the second is the silence filled.
+        let at = args.iter().position(|(k, _)| same_label(kb, *k, slot.binder));
+        if at.is_some_and(|i| !matches!(args[i].1.head(kb), ViewHead::Var(_))) {
+            continue;
+        }
+        let Some(filled) = sub_resolutions.get(spec_len + slot.slot).and_then(|n| n.impl_sort()) else {
+            continue;
+        };
+        let filled = Value::term(kb.make_sort_ref(filled));
+        match at {
+            Some(i) => args[i].1 = filled,
+            None => args.push((slot.binder, filled)),
+        }
+        added = true;
+    }
+    if !added {
+        return None;
+    }
+    // In the order the sort declares its parameters, which a type application holds.
+    let order = kb.type_params_of_sort(provider);
+    let at = |kb: &KnowledgeBase, k: Symbol| {
+        let name = short_name_of(kb.local_name_of(k));
+        order.iter().position(|p| p == name).unwrap_or(usize::MAX)
+    };
+    let mut keyed: Vec<(usize, (Symbol, Value))> = args.into_iter().map(|a| (at(kb, a.0), a)).collect();
+    keyed.sort_by_key(|(i, _)| *i);
+    Some(kb.fn_value(base, Vec::new(), keyed.into_iter().map(|(_, a)| a).collect()))
+}
+
 /// The refusal of a rule body's call of a member with no argument at the spec's carrier, at an
 /// instance nothing fixes (no bracket, no type the clause expects of its result), where the
 /// clause supplies none: no guard of the spec at the call's own binding, and no `requires` of
@@ -8703,34 +8752,6 @@ fn tuple_component_without_equality(
 /// call is: `rule r(?t) :- ?t <=> Z.zz()` names `Z.T`, and so does `?t <=> Z.zz()` at a `?t: B`
 /// beside a guard `Z[A]`, which holds `A`'s instance. `None` for any other call, and for a
 /// callee the host implements, which serves every carrier.
-/// Is `target` — what a call of a member of `spec` resolved to — a member of a provider whose
-/// provision of `spec` is GENERIC: every binding it writes at `spec`'s parameters is a
-/// parameter of the provider's own (`HashSet provides Set[T = T]`), so it answers every
-/// binding alike and a binding selects nothing (WI-20260926-QCJ0B)? `false` for a member of
-/// `spec` itself, and for a provision that writes a type of its own at a parameter
-/// (`IntBag provides Bag[T = Int64]`).
-fn answered_by_a_generic_provision(kb: &KnowledgeBase, target: Symbol, spec: Symbol) -> bool {
-    let Some(provider) = impl_parent_of_op(kb, target) else {
-        return false;
-    };
-    if same_sort_canonical(kb, provider, spec) {
-        return false;
-    }
-    let spec_canon = kb.canonical_sort_sym(spec);
-    let mut rows = provides_rows_of_provider(kb, provider)
-        .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
-        .peekable();
-    let own_params: Vec<Symbol> =
-        kb.type_param_syms_of(provider).iter().map(|p| kb.canonical_sym(*p)).collect();
-    let own_param = |s: Symbol| own_params.contains(&kb.canonical_sym(s));
-    rows.peek().is_some()
-        && rows.all(|row| {
-            provision_bindings(kb, &row.spec_view).iter().all(|(_, value)| {
-                matches!(type_head(kb, value), TypeHead::SortRef(s) if own_param(s))
-            })
-        })
-}
-
 fn open_result_only_call(
     kb: &KnowledgeBase,
     env: &TypingEnv,

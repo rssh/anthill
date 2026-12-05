@@ -857,7 +857,7 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
             pick_most_specific(kb, among)
                 .or_else(|| {
                     let tied = maximal_candidates(kb, among);
-                    default_among_candidates(kb, &goal, among, &tied)
+                    silence_chooses(kb, &goal, among, &tied).ok()
                 })
                 .map(|i| kb.canonical_sort_sym(among[i].impl_sort))
         };

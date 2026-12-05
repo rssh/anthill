@@ -552,6 +552,8 @@ mod wi_dya44_set_literal_at_provider_test;
 mod wi_h6323_map_readable_test;
 #[path = "include/wi_hhhcd_conditions_before_ranking_test.rs"]
 mod wi_hhhcd_conditions_before_ranking_test;
+#[path = "include/wi_41gh9_preferred_providers_test.rs"]
+mod wi_41gh9_preferred_providers_test;
 #[path = "include/wi_5azsk_as_instance_test.rs"]
 mod wi_5azsk_as_instance_test;
 #[path = "include/wi_aagb8_abstract_value_goal_test.rs"]
