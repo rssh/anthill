@@ -2452,7 +2452,58 @@ fn domain_param_citation_route(
             }
         },
     );
-    built.filter(|_| at_rigid.is_empty() && at_ground.is_empty())
+    let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
+    // 077 S3.5b — at a WHOLE closed type with no domain to build (a sort no `SortDomain`
+    // provision covers, a function type), the type itself, as a rule goal passes it: eval passes
+    // it as it is ([`passed_type_of_route`]), and the clause binds its variable to it when it
+    // opens. A part of a compound with none passes nothing, as a rule goal's does. Not a type
+    // that holds a projection: `x.T` in `op4(x: List, …)` names the element type of the
+    // operation's argument, which no closed type says (MEASURED: passed, it was bound as written,
+    // and `my_rule(x)`'s column refused `[a(), b()]` against it).
+    if built.is_none() && in_operation && passes_as_itself(kb, at) {
+        return Some(passed_type_route(kb, at));
+    }
+    built
+}
+
+/// 077 S3.5b — can a citation pass `ty` itself where it builds no dictionary at it: a type with no
+/// variable, no slot left open and no projection, which names one type wherever it is read.
+pub(super) fn passes_as_itself(kb: &mut KnowledgeBase, ty: TermId) -> bool {
+    let ty = Value::term(ty);
+    instance_is_concrete(kb, &ty) && !value_contains_projection(kb, &ty)
+}
+
+/// 077 S3.5b — the functor of the route an operation's citation passes a parameter read where
+/// it fixes the parameter at a whole type with no domain to build: `__passed_type(T)`, which
+/// eval passes as the type `T` ([`passed_type_of_route`]). A route is otherwise a requirement
+/// chain eval builds a dictionary from, and a type is no chain.
+pub(crate) const PASSED_TYPE_FUNCTOR: &str = "__passed_type";
+
+/// The route `__passed_type(ty)` ([`PASSED_TYPE_FUNCTOR`]).
+fn passed_type_route(kb: &mut KnowledgeBase, ty: TermId) -> TermId {
+    let functor = kb.intern(PASSED_TYPE_FUNCTOR);
+    kb.alloc(Term::Fn {
+        functor,
+        pos_args: SmallVec::from_elem(ty, 1),
+        named_args: SmallVec::new(),
+    })
+}
+
+/// The type a citation's route `route` passes as it is ([`PASSED_TYPE_FUNCTOR`]), or `None` for a
+/// route eval builds a dictionary from.
+pub(crate) fn passed_type_of_route(kb: &KnowledgeBase, route: TermId) -> Option<TermId> {
+    let functor = kb.symbols.lookup(PASSED_TYPE_FUNCTOR)?;
+    match kb.get_term(route) {
+        Term::Fn {
+            functor: f,
+            pos_args,
+            named_args,
+        } if *f == functor => match (pos_args.as_slice(), named_args.is_empty()) {
+            ([ty], true) => Some(*ty),
+            _ => unreachable!("a `{PASSED_TYPE_FUNCTOR}` route holds its one type, as `passed_type_route` builds it"),
+        },
+        _ => None,
+    }
 }
 
 /// One read's route for [`citation_requirement_routes`] — `pos_args` is the read's

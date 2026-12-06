@@ -117,6 +117,12 @@ fn the_accepted_rigid_row_evaluates() {
     // operation and asserts the VALUE, so a tie that typed clean and resolved to nothing
     // would be caught here. Driven through a nullary wrapper so the arguments are written
     // in anthill rather than assembled as host `Value`s.
+    //
+    // Since 077 S3.5b it guards `typing::passes_as_itself` too. `x.T` holds no variable, so
+    // `instance_is_concrete` calls it concrete, and `op4`'s citation of `my_rule` passed it as
+    // the type itself where it built no domain. The clause bound `?t` to it as written, and the
+    // column refused `[a(), b()]`: MEASURED, `drive` raised. Fails with the projection test
+    // taken out of `passes_as_itself`.
     let src = "namespace zz5g28ae\n\
                \x20 import anthill.prelude.{List, Int64, String, EmptyStream}\n\
                \n\

@@ -1846,6 +1846,8 @@ mod wi_dapcn_s3_quantified_bounds_test;
 mod wi_dapcn_s33_column_domain_test;
 #[path = "include/wi_dapcn_s34_facts_by_type_test.rs"]
 mod wi_dapcn_s34_facts_by_type_test;
+#[path = "include/wi_dapcn_s35_types_from_the_citation_test.rs"]
+mod wi_dapcn_s35_types_from_the_citation_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;

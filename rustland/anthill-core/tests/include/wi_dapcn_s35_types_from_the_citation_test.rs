@@ -1,0 +1,328 @@
+//! WI-20261127-DAPCN with WI-20261127-V69PS — 077 S3.5a: A CLAUSE TAKES ITS TYPES FROM WHAT ITS
+//! CITATION PASSED (proposal 060.1 §9 items 5 and 6; `docs/design/077-s3-domains-by-head-and-typed-facts.md`,
+//! "S3.5 — measured" and the build sections after it).
+//!
+//! Each type variable of a typed column's bound has a `SortDomain` parameter read in its clause
+//! (S3.3), and each citation passes it. When the clause opens, the variable is bound to the type
+//! that dictionary names: a part it names no type for stays a fresh variable, a type passed itself
+//! (one with no domain) is bound as itself, and an absence binds nothing. The guard in front of the
+//! body, the check and the fill then find the variable bound, and check the value against it:
+//! none reads the type off the value.
+//!
+//! A column under a guard other than `SortDomain` is no exception any more (decided 2026-12-06):
+//! its `SortDomain` is implicit beside the guard's requirement, a citation passes both, and the
+//! column fills as any typed column does.
+//!
+//! Each pin of a type off a value is counted (`resolve::domain_value_pins_by_this_thread`), as
+//! each fill that reads one is (`domain_value_reads_by_this_thread`, S3.3).
+//!
+//! BACK-OUTS, measured over `wi_tests` (2026-12-06; one build, a switch per mechanism, removed
+//! after). Each fails the rows it names and no other row of the binary. The control passes under
+//! each, by design.
+//!
+//!   * [G] a guarded column keeps its conformance check and gets no parameter read (S3.3's
+//!     taken by default 2): the guarded fill and the guarded binding. Outside this file, the three
+//!     rows rewritten for the layout: wi1045's two (`sigma_dictionary`) and p7vp4's
+//!     `a_body_less_operand_is_the_clauses_condition`.
+//!   * [B] the clause binds no variable from its dictionary at the opening: the guarded binding,
+//!     the refutation, the tuple and the type itself, each by its pins.
+//!   * [T] a tuple's dictionary names no components: the tuple, by its pins.
+//!
+//! S3.5b — THE ROUTES S3.3 LEFT. A goal's citation passes each typed column of its callee the
+//! `SortDomain` at the type its clause's typing puts the column at. The typing writes those types
+//! on the goal (`typing::goal_column_types`), and the routing meets the callee's bounds with them.
+//! Before, the route read the shapes of the goal's arguments, and passed nothing for an open
+//! compound, a tuple written in the goal, a compound at the caller's variable, or a variable bound
+//! to a value at every instance. An operation's citation at a type with no domain passes the type
+//! itself, as a rule goal's does (s33's no-domain row).
+//!
+//! BACK-OUTS, measured over `wi_tests` (2026-12-06; one build, a switch per mechanism, removed
+//! after; 10 632 rows pass with none). Each fails the rows it names and no other row of the
+//! binary.
+//!
+//!   * [S] the routing reads no column types, every goal by its arguments' shapes: the open
+//!     compound, the tuple, the compound at the caller's variable and the every-instance
+//!     variable, each by its pins and reads.
+//!   * [P] an operation's citation passes nothing at a type with no domain: s33's
+//!     `an_operations_ground_part_with_no_domain_passes_the_type_itself`, by its count.
+//!   * [Q] the typed variables' check of a query writes its goals' fact keys and column types
+//!     again, which clears them: the typed query row, by its count of clauses matched by type.
+
+use anthill_core::kb::resolve::{domain_value_pins_by_this_thread, domain_value_reads_by_this_thread};
+
+const PROGRAM: &str = r#"
+namespace s35a
+  import anthill.prelude.{List, Int64, String, Result, Error}
+  import anthill.prelude.Result.{ok}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+    provides Marker[T = Colour]
+    operation tag(x: Colour) -> Int64 = 3
+  end
+
+  -- A requirement other than `SortDomain`, at a column's own variable.
+  sort Marker
+    sort T = ?
+    operation tag(x: T) -> Int64
+  end
+
+  -- A guarded column the body binds: cited at `Int64` and at `Colour`.
+  rule tagged[A](?x: A, ?t) :- Marker[T = A], Marker.tag(?x, ?t)
+  rule viaInt(?t) :- tagged(1, ?t)
+  rule viaColour(?t) :- tagged(red, ?t)
+
+  -- A guarded column the body leaves open: it fills through its own `SortDomain`.
+  rule anyOf[A](?x: A) :- Marker[T = A], true
+  rule colours(?x) :- anyOf[A = Colour](?x)
+
+  -- A value of another type reaches a clause cited at a type: `src` is an untyped whole column
+  -- (S3.4's taken by default 7), so the clause opens on all three facts.
+  fact src(1)
+  fact src(red)
+  fact src("a")
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- src(?x)
+  end
+  rule atInt(?x) :- Wrap[T = Int64].el(?x)
+
+  -- A variable cited at a tuple, by a column typed at it. (A tuple written in the goal,
+  -- `anyP((red, blue))`, routes nothing yet: S3.5b's kind 4.)
+  rule anyP[P](?p: P) :- true
+  rule viaPair(?p: (Colour, Colour)) :- anyP(?p)
+
+  -- A type with no domain, passed itself: `?t` at `Bag`.
+  sort Bag
+    entity bag(items: List)
+  end
+  rule n4(?r: Result[T = ?t, E = ?e]) :- true
+  rule viaBag(1) :- n4(ok(value: bag(items: [1])))
+
+  -- An operation holding the guard's spec and not the column's domain: it passes nothing for the
+  -- column (S3.5d refuses it at load).
+  sort Driver
+    operation viaOp[A](x: A) -> Int64 effects {Error} requires Marker[T = A] =
+      tagged(x).head.t
+    operation intOp() -> Int64 effects {Error} = viaOp[A = Int64](1)
+  end
+end
+
+namespace anthill.prelude.Int64
+  import s35a.Marker
+  provides Marker[T = Int64]
+  operation tag(x: Int64) -> Int64 = 1
+end
+"#;
+
+/// The rendered answers of the unary relation `qn`, each with whether it is definite, and how many
+/// pins and fills read a type off a value while they were found.
+fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> (Vec<(String, bool)>, usize, usize) {
+    let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
+    let rows = crate::common::shown_rows(kb, qn);
+    (
+        rows,
+        domain_value_pins_by_this_thread() - pins,
+        domain_value_reads_by_this_thread() - reads,
+    )
+}
+
+fn definite(shown: &[&str]) -> Vec<(String, bool)> {
+    shown.iter().map(|s| (s.to_string(), true)).collect()
+}
+
+/// A GUARDED COLUMN FILLS THROUGH ITS OWN `SortDomain`. `anyOf[A](?x: A) :- Marker[T = A], true`
+/// leaves `?x` open, and `anyOf[A = Colour](?x)` passes `Colour`'s `SortDomain` beside its
+/// `Marker`: the column's fill generates the three colours. Before S3.5 the guard kept the column
+/// to its conformance check, which cannot generate: one undecided answer. Fails under [G].
+#[test]
+fn a_guarded_column_fills_through_its_sort_domain() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    let (rows, pins, reads) = answers(&mut kb, "s35a.colours");
+    assert_eq!(rows, definite(&["red", "green", "blue"]), "the three colours, each definite");
+    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
+}
+
+/// A GUARDED CLAUSE BINDS ITS TYPE FROM THE DICTIONARY IT WAS PASSED. `tagged(1, ?t)` and
+/// `tagged(red, ?t)` pass `Int64`'s and `Colour`'s `SortDomain`, built at load; `tagged`'s `A` is
+/// bound to the type each names when the clause opens, and `Marker.tag` answers through the guard
+/// (`1`, `3`). Before S3.5 the citation passed the guard's dictionary alone, and the column's check
+/// pinned `A` off `1` and off `red`. Fails under [G] (no read: the check pins) and [B] (the read
+/// passed, `A` not bound from it: the guard pins).
+#[test]
+fn a_guarded_clause_binds_its_type_from_what_it_was_passed() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    for (qn, want) in [("s35a.viaInt", "1"), ("s35a.viaColour", "3")] {
+        let (rows, pins, reads) = answers(&mut kb, qn);
+        assert_eq!(rows, definite(&[want]), "{qn}");
+        assert_eq!((pins, reads), (0, 0), "{qn}: no type pinned or read off a value");
+    }
+}
+
+/// A VALUE OF ANOTHER TYPE IS REFUTED AT THE GUARD. `Wrap[T = Int64].el(?x)` opens
+/// `el(?x: T) :- src(?x)` on `1`, `red` and `"a"`. `T` is `Int64` from the clause's opening, so
+/// the column refutes `red` and `"a"` against it. Before S3.5 the guard pinned `T` off each value,
+/// and the fill refuted the two through `Int64`'s dictionary: the same answer, read off the
+/// values. Fails under [B] (by its pins).
+#[test]
+fn a_value_of_another_type_is_refuted_against_the_passed_type() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    let (rows, pins, reads) = answers(&mut kb, "s35a.atInt");
+    assert_eq!(rows, definite(&["1"]), "the `Int64` fact alone");
+    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
+}
+
+/// A TUPLE'S DICTIONARY NAMES ITS COMPONENTS. `viaPair(?p: (Colour, Colour)) :- anyP(?p)` puts
+/// `P` at `(Colour, Colour)` and passes the tuple's `SortDomain`, which bundles its components'.
+/// `P` is bound to the tuple type when the clause opens, and `anyP`'s column fills the nine pairs
+/// through it. Fails under [T]: the tuple named no type, `P` stayed open, and the guard pinned it
+/// off each pair. Fails under [B] too: nothing was bound from what was passed.
+#[test]
+fn a_tuples_dictionary_names_its_components() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    let (rows, pins, reads) = answers(&mut kb, "s35a.viaPair");
+    assert_eq!(rows.len(), 9, "the nine pairs of colours: {rows:?}");
+    assert!(rows.iter().all(|(_, definite)| *definite), "each definite: {rows:?}");
+    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
+}
+
+/// A TYPE WITH NO DOMAIN IS PASSED, AND BOUND, AS ITSELF. `n4(ok(value: bag(items: [1])))` puts
+/// `n4`'s `?t` at `Bag`, whose domain is declined, and passes the type itself (077 S3.3). `?t` is
+/// bound to `Bag` when the clause opens. `?e` is passed an absence (`ok(…)` is at every `E`), and
+/// stays open. Fails under [B]: the guard pinned `?t` off the value.
+#[test]
+fn a_type_passed_itself_is_bound_as_itself() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    let (rows, pins, reads) = answers(&mut kb, "s35a.viaBag");
+    assert_eq!(rows, definite(&["1"]));
+    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
+}
+
+/// THE CONTROL: AN OPERATION THAT HOLDS THE GUARD'S SPEC AND NOT THE COLUMN'S DOMAIN passes the
+/// column nothing, and the clause still reads `A` off the value. Passes either way, BY DESIGN: it
+/// is the control that the counters the rows above hold at zero are ones a citation that passes
+/// nothing moves. S3.5d refuses the citation at load, naming `requires SortDomain[T = A]`.
+#[test]
+fn an_operation_holding_no_sort_domain_passes_nothing() {
+    let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
+    assert_eq!(crate::common::run_int64(PROGRAM, "s35a.Driver.intOp"), Ok(1));
+    let read = domain_value_pins_by_this_thread() - pins + domain_value_reads_by_this_thread() - reads;
+    assert!(read > 0, "the clause read `A` off the value: counted {read}");
+}
+
+// ── S3.5b — the routes S3.3 left ────────────────────────────────────────────────────────────
+
+const ROUTES: &str = r#"
+namespace s35b
+  import anthill.prelude.{List, Int64, String, Result, Option}
+  import anthill.prelude.Result.{ok}
+  import anthill.prelude.Option.{none}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+
+  -- A compound that leaves a part open, written in the goal.
+  rule elNil(1) :- Wrap.el([])
+  rule elNone(1) :- Wrap.el(none())
+
+  -- A tuple written in the goal.
+  rule anyP[P](?p: P) :- true
+  rule viaPair(1) :- anyP((red, blue))
+
+  -- A compound at the caller's own variable.
+  rule pickL[E](?x: List[T = E]) :- Wrap.el(?x)
+  rule viaPickL(1) :- pickL([red])
+
+  -- A variable bound to a value at every instance.
+  rule lst(?l: List[T = ?e]) :- true
+  rule n2(?r: Result[T = String, E = ?e]) :- true
+  rule viaEmpty(1) :- ?l <=> [], lst(?l)
+  rule viaOk(1) :- ?o <=> ok(value: "s"), n2(?o)
+
+  -- An entity's facts at two instances of `Holder`, for a typed query variable.
+  sort Holder[E]
+    entity holder(h: Wrap[T = E])
+  end
+  fact holder(h: wrap(1))
+  fact holder(h: wrap(red))
+end
+"#;
+
+/// [`answers`] over [`ROUTES`]: each of `qns` answers `1`, definite, with nothing pinned or read
+/// off a value.
+fn each_answers_one_reading_nothing(qns: &[&str]) {
+    let mut kb = crate::common::load_kb_with(ROUTES);
+    for qn in qns {
+        let (rows, pins, reads) = answers(&mut kb, &format!("s35b.{qn}"));
+        assert_eq!(rows, definite(&["1"]), "{qn}");
+        assert_eq!((pins, reads), (0, 0), "{qn}: no type pinned or read off a value");
+    }
+}
+
+/// AN OPEN COMPOUND IS PASSED OVER THE ABSENCE. `Wrap.el([])` and `Wrap.el(none())` put `el`'s `T`
+/// at `List[T = ?]` and at `Option[T = ?]`: each value is a value at every element type (060.1
+/// §8.20). The goal passes `List`'s and `Option`'s `SortDomain` over WI-857's absence, and `T` is
+/// bound to the open type when `el` opens. Before S3.5b the goal passed nothing: the type is
+/// neither concrete nor at every instance as a whole, so the guard pinned `T` off the value and the
+/// fill read it. Fails under [S].
+#[test]
+fn an_open_compound_is_passed_over_the_absence() {
+    each_answers_one_reading_nothing(&["elNil", "elNone"]);
+}
+
+/// A TUPLE WRITTEN IN THE GOAL IS PASSED ITS TYPE. `anyP((red, blue))` puts `P` at `(Colour,
+/// Colour)`, as the clause's typing types the tuple, and passes the tuple's `SortDomain`, which
+/// bundles its components'. Before S3.5b the route read the argument's shape, which names no type
+/// for a tuple, and passed nothing. Fails under [S].
+#[test]
+fn a_tuple_written_in_the_goal_is_passed_its_type() {
+    each_answers_one_reading_nothing(&["viaPair"]);
+}
+
+/// A COMPOUND AT THE CALLER'S VARIABLE IS BUILT FROM THE CALLER'S DICTIONARY. In `pickL[E](?x:
+/// List[T = E]) :- Wrap.el(?x)` the goal puts `el`'s `T` at `List[T = E]`, and passes `List`'s
+/// `SortDomain` over `pickL`'s own read of `E`. `viaPickL` cites `pickL([red])` at `Colour`, so `T`
+/// is bound to `List[T = Colour]` when `el` opens. Before S3.5b a caller's variable was passed its
+/// read only where it was the whole type. Fails under [S].
+#[test]
+fn a_compound_at_the_callers_variable_is_built_from_its_dictionary() {
+    each_answers_one_reading_nothing(&["viaPickL"]);
+}
+
+/// A VARIABLE BOUND TO A VALUE AT EVERY INSTANCE PASSES THE ABSENCE. `?l <=> [], lst(?l)` puts
+/// `lst`'s `?e` at every element type, as `lst([])` would, and `?o <=> ok(value: "s"), n2(?o)` puts
+/// `n2`'s `?e` at every error type. Before S3.5b the route read `?l`'s and `?o`'s types off the
+/// typer's stamps on their leaves, where the open slot is a variable of the clause, and passed
+/// nothing. Fails under [S].
+#[test]
+fn a_variable_bound_to_a_value_at_every_instance_passes_the_absence() {
+    each_answers_one_reading_nothing(&["viaEmpty", "viaOk"]);
+}
+
+/// A TYPED QUERY VARIABLE'S GOAL OVER FACTS SELECTS THEM AT ITS TYPE. `holder(?w: Wrap[T =
+/// Int64])` fixes `Holder`'s `E` at `Int64` through its typed variable, and the goal is matched
+/// against `wrap(1)` alone (S3.4). The variable's own check types the query a second time with
+/// nothing read, and that second typing cleared the key the first one wrote: the goal was matched
+/// against both facts, and the check refuted `wrap(red)` — the same answer, by another way. Fails
+/// under [Q] (no clause matched by type).
+#[test]
+fn a_typed_query_variables_goal_selects_its_facts_at_its_type() {
+    let mut kb = crate::common::load_kb_with(ROUTES);
+    let goal = crate::common::query_pattern_term(
+        &mut kb,
+        "s35b.Holder.holder(?w: s35b.Wrap[T = anthill.prelude.Int64])",
+    );
+    let (solutions, stats) = kb.resolve_with_stats(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    assert_eq!(solutions.len(), 1, "`wrap(1)` alone");
+    assert_eq!(stats.candidates_at_type, 1, "`wrap(red)` is not matched");
+}

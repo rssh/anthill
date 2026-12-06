@@ -838,9 +838,52 @@ pub(crate) fn sort_domain_dictionary_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
 ) -> TermId {
+    dictionary_named_type(kb, dict, false, &mut fact_key_any)
+}
+
+/// 077 S3.5 (060.1 §9 item 5) — THE TYPE A CLAUSE'S TYPE VARIABLE IS AT, read off the `SortDomain`
+/// dictionary its citation passed for it: the type the dictionary names, as
+/// [`sort_domain_dictionary_type`] reads it, a tuple's components named too, and each part the
+/// dictionary names no type for a de Bruijn variable, numbered from 0 in the order met. Returns
+/// the term and how many such variables it holds; the resolver opens each to a fresh variable
+/// ([`crate::kb::KnowledgeBase::substitute_vars_transient`]), so nothing is interned per clause
+/// opened. An absence (060.1 §8.20) names nothing: the whole is variable 0.
+pub(crate) fn sort_domain_dictionary_carrier_type(
+    kb: &mut KnowledgeBase,
+    dict: &crate::eval::dictionary::Dictionary,
+) -> (TermId, u32) {
+    let mut open = 0u32;
+    let ty = dictionary_named_type(kb, dict, true, &mut |kb| {
+        let v = kb.alloc(Term::Var(Var::DeBruijn(open)));
+        open += 1;
+        v
+    });
+    (ty, open)
+}
+
+/// The walk of [`sort_domain_dictionary_type`] and [`sort_domain_dictionary_carrier_type`]: each
+/// part the dictionary names no type for is `unnamed`'s. A tuple's dictionary names its
+/// components where `components` holds (the tuple's `SortDomain` dictionary bundles its
+/// components' under their labels, `typing::rules::domain_dictionary_over`), and is unnamed
+/// otherwise.
+fn dictionary_named_type(
+    kb: &mut KnowledgeBase,
+    dict: &crate::eval::dictionary::Dictionary,
+    components: bool,
+    unnamed: &mut dyn FnMut(&mut KnowledgeBase) -> TermId,
+) -> TermId {
     let carrier = dict.impl_sort();
+    if components && kb.named_tuple_sort().map(|t| kb.canonical_sort_sym(t)) == Some(kb.canonical_sort_sym(carrier)) {
+        if let Some(parts) = tuple_component_dictionaries(dict) {
+            let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(parts.len());
+            for (label, sub) in parts {
+                fields.push((label, dictionary_named_type(kb, &sub, components, unnamed)));
+            }
+            return kb.make_named_tuple_type(&fields);
+        }
+    }
     let Some(entry) = kb.sort_domain(carrier).cloned() else {
-        return fact_key_any(kb);
+        return unnamed(kb);
     };
     let base = kb.make_sort_ref(carrier);
     if entry.params.is_empty() {
@@ -854,10 +897,28 @@ pub(crate) fn sort_domain_dictionary_type(
             .position(|&c| c == j)
             .and_then(|k| dict.sub(entry.sub_offset + k));
         let ty = match sub {
-            Some(sub) => sort_domain_dictionary_type(kb, &sub),
-            None => fact_key_any(kb),
+            Some(sub) => dictionary_named_type(kb, &sub, components, unnamed),
+            None => unnamed(kb),
         };
         bindings.push((param.key, ty));
     }
     kb.make_parameterized_type(base, &bindings)
+}
+
+/// A tuple's `SortDomain` dictionary's components, each with its label: the labelled dictionary
+/// it bundles (its one sub), or itself where it is labelled. `None` where the labels and the
+/// sub-dictionaries do not pair up.
+fn tuple_component_dictionaries(
+    dict: &crate::eval::dictionary::Dictionary,
+) -> Option<Vec<(Symbol, crate::eval::dictionary::Dictionary)>> {
+    let holder = if dict.labels().is_some() { dict.clone() } else { dict.sub(0)? };
+    let labels = holder.labels()?;
+    if labels.len() != holder.arity() {
+        return None;
+    }
+    labels
+        .into_iter()
+        .enumerate()
+        .map(|(k, label)| Some((label, holder.sub(k)?)))
+        .collect()
 }

@@ -806,13 +806,16 @@ end
     assert_eq!(
         crate::common::body_calls(&kb, "wip7vp4.symbolic.mk"),
         vec![
+            ("__domain_guard".to_string(), false, Vec::new()),
+            ("apply_domain".to_string(), false, Vec::new()),
             ("circle".to_string(), true, Vec::new()),
-            ("domain".to_string(), false, Vec::new()),
+            ("find_dictionary".to_string(), false, Vec::new()),
+            ("find_dictionary".to_string(), false, Vec::new()),
             ("find_dictionary".to_string(), false, Vec::new()),
             ("unify".to_string(), false, Vec::new()),
         ],
         "the body-less operand is woven behind its guard's `find_dictionary`, beside the \
-         typed column's `domain` test",
+         typed column's guard, fill and `SortDomain` reads (a guarded column fills, 077 S3.5)",
     );
     let rows = crate::common::query_unary(&mut kb, "wip7vp4.symbolic.mkOne");
     let [(s, true)] = rows.as_slice() else {

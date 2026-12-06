@@ -27881,17 +27881,21 @@ pub type QueryPattern = Rc<NodeOccurrence>;
 
 /// The dictionaries a query pattern passes its callee, in the order of its relation's layout:
 /// the slots of the citation marker it rides in ([`convert_query_term`], proposal 073 §6.2),
-/// each built where the query was read. Empty for a pattern that passes nothing.
-pub fn query_passed_dictionaries(kb: &KnowledgeBase, pattern: &QueryPattern) -> Vec<Value> {
+/// each built where the query was read, and `None` at a slot the query passes nothing for
+/// ([`UNROUTED_READ`](crate::kb::resolve::UNROUTED_READ)): a typed column's own fill read, which
+/// only a caller's evidence fills (WI-20261124-YFD7F). Empty for a pattern that passes nothing.
+pub fn query_passed_dictionaries(kb: &KnowledgeBase, pattern: &QueryPattern) -> Vec<Option<Value>> {
     let Some(marker) = super::typing::goal_marker(kb, pattern) else {
         return Vec::new();
     };
     marker
         .slots
         .iter()
-        .map(|slot| match slot.as_expr() {
-            Some(Expr::Spliced(dict)) => dict.clone(),
-            other => panic!("a query's citation marker carries built dictionaries, got {other:?}"),
+        .enumerate()
+        .map(|(i, slot)| match slot.as_expr() {
+            Some(Expr::Spliced(dict)) => Some(dict.clone()),
+            Some(Expr::Ref(sym)) if kb.symbols.lookup(crate::kb::resolve::UNROUTED_READ) == Some(*sym) => None,
+            other => panic!("a query's citation marker carries a built dictionary or nothing at each slot, got {other:?} at slot {i}"),
         })
         .collect()
 }

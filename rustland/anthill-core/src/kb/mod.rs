@@ -2886,10 +2886,6 @@ pub struct KnowledgeBase {
     /// "has no bounding guard"), by [`VarId::raw`]. The refusal is the clause's one report: the
     /// typer does not also hold the variable rigid where the condition fixes it (060.1 §9 item 3).
     refused_introducer_vars: std::collections::HashSet<u32>,
-    /// The head columns whose bound the clause's typing inferred rather than the author wrote
-    /// (`typing::install_inferred_column_bounds`), by rule slot and column index: their
-    /// generated test is the column's own type test, which states no requirement (060.1 §8.1).
-    inferred_column_bounds: std::collections::HashSet<(usize, u32)>,
 
     // Source registry (file names/paths)
     pub(crate) sources: SourceRegistry,
@@ -3679,7 +3675,6 @@ impl KnowledgeBase {
             stale_fact_selections: Vec::new(),
             clauses_with_a_refused_guard: std::collections::HashSet::new(),
             refused_introducer_vars: std::collections::HashSet::new(),
-            inferred_column_bounds: std::collections::HashSet::new(),
             sources: SourceRegistry::new(),
             extents: extent::ExtentRegistry::new(),
             host_fns: host_fns::HostFnRegistry::new(),
@@ -4057,17 +4052,6 @@ impl KnowledgeBase {
     /// Whether `var` is a refused introducer's ([`Self::refused_introducer_vars`]).
     pub(crate) fn is_refused_introducer(&self, var: VarId) -> bool {
         self.refused_introducer_vars.contains(&var.raw())
-    }
-
-    /// Record that column `column` of `rid` has a bound its typing inferred
-    /// ([`Self::inferred_column_bounds`]).
-    pub(crate) fn note_inferred_column_bound(&mut self, rid: RuleId, column: u32) {
-        self.inferred_column_bounds.insert((rid.index(), column));
-    }
-
-    /// Whether column `column` of `rid`'s bound was inferred ([`Self::inferred_column_bounds`]).
-    pub(crate) fn has_inferred_column_bound(&self, rid: RuleId, column: u32) -> bool {
-        self.inferred_column_bounds.contains(&(rid.index(), column))
     }
 
     /// Whether the loader refused a guard of `rid` ([`Self::clauses_with_a_refused_guard`]).

@@ -399,22 +399,25 @@ fn an_operations_ground_part_passes_its_dictionary() {
     assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
-/// AN OPERATION'S GROUND PART WITH NO DOMAIN PASSES NOTHING. `n4(ok(value: bag(items: [1])))`
-/// puts `n4`'s `?t` at `Bag`, whose domain is declined. A rule goal passes the type itself there,
-/// which the fill reads as its conformance check; an operation's route is a dictionary eval
-/// builds, so the citation passes nothing for `?t` (and the absence for `?e`), and the fill reads
-/// the value's type — one read, counted, what S3.5 decides. Fails under [G]: the type itself was
-/// passed, and eval refused it ("expected requirement-chain Expr"). Under [B] and [T] the
-/// citation routes nothing, and the goal the operation asks when it runs is routed as a query's,
-/// which passes `Bag` itself: no value is read, against the row's one.
+/// AN OPERATION'S GROUND PART WITH NO DOMAIN PASSES THE TYPE ITSELF (077 S3.5b; until S3.5b,
+/// nothing). `n4(ok(value: bag(items: [1])))` puts `n4`'s `?t` at `Bag`, whose domain is declined.
+/// A rule goal passes the type itself there, which the fill reads as its conformance check. An
+/// operation's route is a dictionary eval builds, and a type is none: the citation passes
+/// `__passed_type(Bag)`, which eval passes as the type (`typing::passed_type_of_route`), and the
+/// absence for `?e`. No fill reads a type off the value. Until S3.5b the citation passed nothing
+/// for `?t`, and the fill read `Bag` off the value: one read, this row's count then. Fails under
+/// S3.5b's [P] (the read is back; measured, the one row of `wi_tests` that does). Under this
+/// file's [G] the type itself is passed unwrapped, as a rule goal's route passes it, and eval
+/// refuses it ("expected requirement-chain Expr"): measured at S3.3 on the row as it was, whose
+/// switch is gone, and not again since.
 #[test]
-fn an_operations_ground_part_with_no_domain_passes_nothing() {
+fn an_operations_ground_part_with_no_domain_passes_the_type_itself() {
     let (n, reads) = call("s33.Driver.okBag");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`n4` holds of `ok(value: bag(items: [1]))`: got {n:?}",
     );
-    assert_eq!(reads, 1, "the fill read `Bag` off the value, where nothing could be passed");
+    assert_eq!(reads, 0, "no fill read `Bag` off the value: the citation passed it");
 }
 
 /// `holder`'s two facts stand at two instances of `Wrap`; `tagV` holds each, its `?t` fixed by

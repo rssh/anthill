@@ -1275,3 +1275,435 @@ the fresh rows on 2026-11-26 (WI-20261102-YX17K). Filed with the user as WI-2026
   rows report more findings; on those ten HEAD and this tree report the same 46, one of them a
   sealed rule of `PartialEq.eq`. So the oracle does not check this change's rule-body skip: it
   stops at the first load.
+
+## S3.5 — measured (2026-12-05)
+
+The census the plan asks for first: every run-time read of a type off a value in a rule, and what
+the citation passed for the type it read. Measured on 38a8235e8 with a probe that changes no verdict
+(a module `dapcn_s35.rs` and a hook at each read). It is kept out of the build, as a patch with
+its runner and analysis scripts: `docs/measurements/060.1-section9/s35-probe.patch`, `s35-runs.sh`
+(whose header says how to apply it, run it and read it), the back-out switches of S3.5a and S3.5b
+with it. Read:
+the full workspace under `scripts/test.sh` (13 386 passed, 0 failed, 26 ignored, with the probe
+logging) and `scripts/families.sh` (green; no family reads a type off a value).
+
+**How.** At each clause the resolver opens, the probe notes the variable each requirement read of
+the clause names: a typed column's parameter read (S3.3) by its `out`, or a guard's carrier. At each
+read of a type off a value it compares the type read with what the citation passed. The reads:
+
+- R0: a fill reads the value's type, nothing passed (`apply_domain`'s fallback, which
+  `domain_value_reads_by_this_thread` counts);
+- R1: the typed head's guard `__domain_guard`, or a `domain` goal, pins the bound off the value
+  (`pin_bound_from_value`);
+- R2: a conformance check pins an open bound (`pin_bound_from_value_open`);
+- R3: a derived `fill` pins its condition;
+- R4: a `@[simp]` equation's typed variable. The bound is pinned, and the guard's dictionary looked
+  up at the value's type (`typed_pattern_bounds_hold`). The load's firing (`simp_rewrite`) and the
+  resolver's rewrite are counted apart;
+- R5: a requirement read built from a value (`read_dictionary_into`).
+
+A read is classed by what the citation passed for the variable it binds. A dictionary that names the
+type the value gave **agrees**. One that names another type **disagrees**. One that names
+`__any_type` there has **a wildcard part** (`sort_domain_dictionary_type`). A read whose `out` is
+unbound was passed **nothing**. A variable with no parameter read is **a guard's carrier**, or
+**no read's** (an inferred column, a written `domain` goal).
+
+**Numbers.** No read is the standard library's, the examples' or anthill-todo's. Each is in a test's
+program, and no spawned binary read one. 442 tests of 102 files read a type off a value. Each test is
+counted once, in the first class that holds; the plain count is in brackets.
+
+| class | tests | files | S3.5 |
+|---|---|---|---|
+| a guard's carrier, pinned by its column's check | 285 [292] | 74 | question 1 |
+| nothing passed: S3.3's kinds 1–7 | 45 | 23 | S3.5b, c, d |
+| a `@[simp]` guard where the resolver rewrites | 8 | 5 | question 2 |
+| passed; the value disagrees | 8 [10] | 6 | the guard refutes it |
+| passed; a wildcard part | 5 [6] | 2 | taken by default 9 |
+| a `domain` goal at a variable no read names | 1 [3] | 1 | taken by default 10 |
+| a derived `fill`'s condition | 2 | 1 | by design; rewritten |
+| an operation's requirement read from a value | 2 | 2 | proposal 073's, not S3.5's |
+| passed the type itself (a type with no domain) | 1 | 1 | bound to that type |
+| an unnamed variable bound to a variable (nothing read) | 10 [18] | 2 | none |
+| passed; agrees | 68 [116] | 29 | bound at the opening |
+| the value's own variable bound to the parameter (nothing read) | 4 [22] | 2 | none |
+| a `@[simp]` guard at load (the typer's types, no value) | 3 [4] | 2 | none |
+
+**A guard's carrier: 292 tests.** `rule cmp[A](?x: A, ?y: A, ?c) :- WeakOrd[T = A],
+WeakOrd.compare(?x, ?y, ?c)`. The column `?x: A` is under a guard other than `SortDomain`, so S3.3
+gave it no parameter read (S3.3's taken by default 2). It keeps its conformance check `domain(?x,
+A)` in front of the body. The citation passes the guard's dictionary, and binds `A` only where a
+bracket fixes it (`carrier_j`). Everywhere else the check binds `A` off `?x`'s value. The specs are
+test specs (`Desc` 63, `WeakOrd` 62, `PartialEq` 33, `Sp` 21, `Marker` 12, `Summable` 12, …). The
+files: p7vp4 28, qmfc5 13, wi1040 10, wi837 10, 0rrqp 9, j9ssg 9, cbrd2 8, z2p21 8, and 66 more.
+
+*Measured again with the column's `SortDomain` implicit* (question 1 (a); a switch of the probe,
+`ANTHILL_DAPCN_S35_GUARDED=1`). The guarded column gets its parameter reads, as an unguarded one
+does, and keeps its check. The reads run as no goal. Gate: 13 382 passed, 4 failed.
+
+- At the clause's opening, the citation passed the read in 270 tests (77 files). It passed nothing
+  in 68 tests (21 files) at a marked goal, and in 2 at a bare one.
+- The check's pin, classed by the read: agrees in 247 tests, disagrees in 3, nothing passed in 67,
+  no read in 2.
+- The 68 are mostly an operation that holds the guard and not the domain, citing the rule at its
+  own parameter: atvc1's `operation viaNot[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] =
+  notGreater(x, y).takeN(5).length()`. p7vp4 13, 0rrqp 8, atvc1 7, 5g28a 6, j9ssg 6, rydnv 5,
+  cbrd2 6 in four files, v69ps 3, and 10 files with one or two. Of the citing sites, 121 are an
+  operation's or a query's, 35 a rule body's goal.
+- The 4 failures: wi1045's two rows and p7vp4's `a_body_less_operand_is_the_clauses_condition`
+  assert the layout (one dictionary passed; one `find_dictionary` in the body). atvc1's
+  `a_goal_in_a_connective_is_handed_on` raises when `viaNot` runs: its read was passed nothing.
+
+**Nothing passed: 45 tests.** S3.3's census of them holds, by kind ("Measured over `anthill-core`",
+S3.3):
+
+- kind 1, the caller holds no `SortDomain` at its variable (§8.23): S3.3's 18, and s3's `outs` (an
+  equation's bound variable, quantified since S3.4). Refused at load by S3.5d.
+- kind 2, an operation's ground part with no domain: s33's no-domain row. S3.5b passes the type.
+- kind 3, a goal no load typed: 22 tests, and cbrd2's `a_goal_no_load_typed_is_an_error_when_it_runs`
+  (a raw goal at a guarded clause, an error by design). S3.5c.
+- kinds 4 and 5: S3.5b's routes.
+- kinds 6 and 7, by design: rows whose read is their subject (the scope row, S2's constraint guard,
+  shed7's three). Each is rewritten to assert what replaces the read.
+
+Two more than S3.3's 43: s2's `a_lambda_in_a_collection_is_typed_by_its_body` (an inferred column's
+check, taken by default 10) and shed7's `a_typed_head_evidence_that_names_no_domain_is_a_fault`
+(kind 7).
+
+**A `@[simp]` guard: 12 tests, 8 where the resolver rewrites.** `rule tp: f[A](?x: A) <=> g(?x) :-
+Summable[T = A] @[simp]`. A rewrite is no citation, so nothing is passed for `A`. The resolver binds
+`A` off the matched value and looks `Summable` up at that type. At load the same code reads the
+typer's types of the redex, not a value (4 tests). Where the resolver rewrites (8):
+
+- `kb.simplify` of a term no load typed, 5: 582's `tparam_form_folds_guard_into_bound_and_fires`,
+  `typed_pattern_checks_the_annotated_variable_not_a_sibling` and
+  `typed_pattern_fires_when_carrier_provides_the_bound`; ak2aj's
+  `a_genuine_typed_column_still_gates_a_rewrite`; pw9a0's `a_simp_equation_may_carry_a_compound_bound`;
+- a rule body's goal rewritten under `simplify: true`, 2: 8dxvk's
+  `equation_rhs_uses_the_carriers_separate_dictionary` and 582's `…_rewrites_at_both_sites`;
+- the guard's witness, 1: 8j8ng's `a_variable_only_on_a_laws_right_side_is_its_conditions` (S3.4's
+  delay). Its `?t` is the condition's, and the condition's typing fixes it at load.
+
+**Passed; the value disagrees: 10 tests.** A value of another type reaches a clause cited at a type.
+atvc1's `Wrap[T = Int64].el(?x)` opens `el(?x: T) :- src(?x)` over `src(1)`, `src(red)` and
+`src("a")`; `src` is an untyped whole column (S3.4's taken by default 7), so all three are read. Today
+the guard binds `T` to `Colour`, and the fill refutes `red` through `Int64`'s dictionary. With `T`
+bound to `Int64` at the opening, the guard refutes it first: no answer moves (reasoned, not run).
+0rrqp 1, atvc1 3, cbrd2 1, s2 3, pw9a0 1, v69ps 1.
+
+**Passed; a wildcard part: 6 tests.** hwd8a 2 and shed7 1: a tuple's dictionary names the tuple as
+`__any_type`, where the value gives `(Colour, Size)`. y9hsg 2: `Tally[T = __any_type]`, a parameter
+that no condition of `Tally`'s block covers. One more of hwd8a's as a conformance pin.
+
+**A `domain` goal at a variable no read names: 3 tests.** In each the check binds a variable nothing
+else reads.
+
+- wt8wg's `rule varBound(?x) :- ?x <=> [a()], domain(?x, List[T = ?e])`: a written goal, `?e` the
+  body's.
+- 582's `keepOpen(?p: Pair[A = Summable.T])`: `Summable.T` has no domain, so the column has no read,
+  and its check binds the `B` it leaves open.
+- s2's `firstOf(?fs, ?r) :- ?fs <=> [?f], applyAny(?f, ?r)`: an inferred column, `List[T = () ->
+  ?X]`, which states no requirement (060.1 §8.1).
+
+**The plan, in five sub-slices.** Each has rows that drive it, with back-outs measured at the rows.
+Each runs the gate, the families, scaland and the load-recipe controls.
+
+- **S3.5a — the clause takes its types from what its citation passed.** At the opening, each
+  parameter read's variable is bound to the type its dictionary names (`sort_domain_dictionary_type`).
+  A wildcard part is an open variable. A passed type is bound as itself. An absence binds nothing:
+  the argument holds no value of the type. The guard, the check and the fill find the variable bound,
+  and check. A tuple's dictionary names its components. Question 1's answer for a guarded column.
+  Rows: the 116 that agree answer as before; the 10 that disagree are refuted at the guard.
+- **S3.5b — the routes S3.3 left.** Kind 2: an operation's ground part with no domain passes the type,
+  as a rule goal's does (eval takes a type where it builds a dictionary). Kind 4: a compound at a
+  caller's variable is built from the caller's dictionaries (`List[T = E]` in `pickL[E]`), an open
+  compound over the absence (`List[T = ?]`), a tuple from its components. Kind 5: a variable bound to
+  a value at every instance passes the absence (`?l <=> [], lst(?l)`).
+- **S3.5c — `kb.resolve` types its goals** (§8.24 (i), decided). It types them as a query is typed
+  (`type_query_goals`, `route_query_goals`), and refuses a goal that leaves a type open. First,
+  measure: every `kb.resolve` call of the workspace typed so, its refusals and its cost. Rows: kind
+  3's 22 tests, bhcvt's 3 bare built columns, the 2 bare checks. cbrd2's
+  `a_goal_no_load_typed_is_an_error_when_it_runs` flips: the goal answers as the query does.
+- **S3.5d — refused at load** (§9 item 5; §8.23). A citation that fixes a typed column's variable at
+  a type parameter of the caller, which the caller holds no `SortDomain` for. The refusal names the
+  `requires SortDomain[T = …]` to write; for a sort's parameter it goes on the citing operation. Kind
+  1's rows are rewritten so: 0rrqp's `BOX` writes `operation orderOf(p: Self) -> Int64 requires
+  SortDomain[T = T]`. Measurement 3 is refused, and answers 1 with the requirement.
+- **S3.5e — the reads deleted.** R0's fallback, R1's and R2's pins, R3's condition pin; R4 by
+  question 2. A fill or a guard that finds its variable unbound with nothing passed is a fault
+  naming the column. After S3.5a–d nothing reaches it. `domain_value_reads_by_this_thread` stays as
+  the control: 0 in every row.
+
+Then the kernel-language text. §5.3's "and with `?x` bound the clause reads it off the value's
+type; with neither, the bound keeps §2's ladder (WI-20260911-5G28A)" is false after S3.5e. Its
+replacement is proposed with the build.
+
+**Taken by default (say if one should go otherwise).**
+
+9. **A wildcard part stays open.** A part a dictionary names `__any_type` is an open variable at the
+   opening, and the check binds nothing there: y9hsg's `Tally[T = ?]`. A tuple's dictionary names its
+   components, so hwd8a's and shed7's tuples are no wildcard.
+10. **A check binds no variable nothing was passed for.** An inferred column's (s2's `firstOf`), a
+    part with no domain's (582's `keepOpen`), a written `domain` goal's own (wt8wg's `?e`). The value
+    is checked at some instance of the variable, and the clause's variable stays as it was. Each of
+    the three answers as before (reasoned, not run).
+11. **The rows whose read is their subject** (kinds 6 and 7, shed7's condition pins) are rewritten to
+    assert what replaces the read: the refusal at load, or the fault.
+
+**Decided (user, 2026-12-06): question 1 (a), the implicit `SortDomain`.** A guarded column takes
+its `SortDomain` as an unguarded one does: one parameter read per type variable, passed by every
+citation, the column filling through it. A caller at its own `X` writes `requires SortDomain[T =
+X]`, or is refused at load (S3.5d). Asked on the way, and answered from the record: no step goes
+without trusted values. YFD7F's slot stays, and the read lets it reach a guarded column.
+
+**Questions for the user.**
+
+1. **A typed column under a guard other than `SortDomain`** (292 tests; S3.3's taken by default 2,
+   left to S3.5). `rule cmp[A](?x: A, ?y: A, ?c) :- WeakOrd[T = A], …`. Once the check may not read
+   `A` off `?x`, where does `A` come from?
+   (a) Its implicit `SortDomain[T = A]`, as every typed column's (060.1 §9 item 6; 077 §9, "a `fill`
+   or a `check` at `X` is a requirement on `X`"). The citation passes it, and the column fills as an
+   unguarded one does. A caller at its own `X` writes `requires SortDomain[T = X]`, or is refused at
+   load. Measured above: 270 tests pass it already; 68 tests' callers add the line.
+   With the read, YFD7F's trust reaches the column too. Today a guarded column has no read, so no
+   caller can hand it `__trusted(d)` (`trusted_columns.rs`, "NOT COVERED": "a column with no fill
+   … which has no read to route to"). A rule-body goal that established the argument then passes
+   the trusted slot, and the column runs no check. Trust spares the check, not the requirement: a
+   trusted slot always wraps the dictionary (060.1 §8.18, user 2026-11-27), so the 68 callers add
+   the line with trust or without. 077 S3b extends the evidence rule to an operation body's
+   citation; that removes checks, not lines.
+   (b) `A` is the type the guard's own dictionary names: `Descending provides WeakOrd[T = Int64]`
+   names `Int64`. Nothing is refused, and the column keeps the builtin check until S3b. Against
+   §8.12's "nothing stands for `T` by itself": the guard's dictionary would. And the column gets no
+   read, so trust never reaches it.
+   *Asked first with a third option, "(a) with S3b's trust built now, so most of the 68 need no
+   line". Withdrawn the same day: it contradicts §8.18. Trust is not missing at any step: YFD7F's
+   slot is in the tree, and `wi_yfd7f_trusted_columns_test` and `wi_yfd7f_unify_side_types_test`
+   pass on it.*
+2. **A `@[simp]` equation's typed variable where the resolver rewrites** (8 tests). A rewrite is no
+   citation: nothing is passed for `A`.
+   (a) The redex's type is the load's. `kb.simplify` types its term as `kb.resolve` types its goals
+   (§8.24 (i)). The resolver rewrites a body's goal at the types its clause's typing gave it. The
+   witness's `?t` is fixed by the condition's typing at load. Nothing is read off a value.
+   (b) A rewrite keeps reading the matched value's type: the one place a type is read off a value,
+   stated so in §5.3.
+   (c) A typed equation fires only where the load typed the redex: `kb.simplify` of a raw term and
+   the resolver's rewrite decline it.
+
+## S3.5a — built (2026-12-06)
+
+Rows: `wi_dapcn_s35_types_from_the_citation_test`, unless named.
+
+**What landed.**
+
+1. **A guarded column fills through its own `SortDomain`** (question 1 (a)). The gate that kept a
+   column under a guard other than `SortDomain` to its conformance check is deleted
+   (`bound_states_a_requirement`). With it goes the KB's record of inferred column bounds
+   (`inferred_column_bounds`): only that gate read it. Such a column gets one parameter read per
+   type variable, as an unguarded one does, and its fill is built from them
+   (`column_domain_dictionary`). A citation passes the guard's dictionary and the column's
+   `SortDomain`. `anyOf[A](?x: A) :- Marker[T = A], true` cited at `Colour` fills the three
+   colours; it gave one undecided answer before.
+2. **The clause binds each parameter read's variable when it opens** (`resolve::bind_param_carrier`,
+   in `bind_citation_reads`). The variable is bound to the type the passed dictionary names
+   (`typing::sort_domain_dictionary_carrier_type`):
+   - a part the dictionary names no type for is a fresh variable (default 9);
+   - a type passed itself (a type with no domain, S3.3) is bound as itself;
+   - an absence names nothing, and binds nothing.
+
+   A type that does not unify with what the head match bound is a contradiction, and the clause
+   does not open. The guard, the check and the fill then find the variable bound.
+3. **A tuple's dictionary names its components**: `(Colour, Colour)`, not `__any_type`
+   (`dictionary_named_type`, `tuple_component_dictionaries`). S3.4's fact keys keep the wildcard
+   (`sort_domain_dictionary_type`, unchanged).
+4. **A pin of a type off a value is counted** (`resolve::domain_value_pins_by_this_thread`), beside
+   S3.3's count of fills that read one (`domain_value_reads_by_this_thread`). It counts R1's and
+   R2's pins where they bind a variable. The rows hold both at 0; the control row shows a citation
+   that passes nothing moves them.
+
+**Rows rewritten** (each asserted the layout before the guarded column had its reads):
+
+- wi1045's `sigma_dictionary`. A query at `probe[A](?x: A) :- Desc[T = A]` passes three slots: the
+  guard's dictionary, nothing for the column's fill read, and the column's `SortDomain`. The fill
+  read is filled only by a caller's evidence (WI-20261124-YFD7F). `load::query_passed_dictionaries`
+  now gives `None` at a slot passed nothing; it panicked there, and only wi1045 reads it.
+- p7vp4's `a_body_less_operand_is_the_clauses_condition`: `mk`'s body holds the guard, the fill and
+  the `SortDomain` reads beside its condition.
+- atvc1's `a_goal_in_a_connective_is_handed_on`. `viaNot` holds `WeakOrd[T = A]`, and now
+  `SortDomain[T = A]` too. Without the line, the negand's read was passed nothing, and the negation
+  floundered when `viaNot` ran. S3.5d refuses that at load.
+
+**Not in S3.5a.** A tuple written in the goal routes nothing yet: `anyP((red, blue))` puts `P` at
+no type (`guard_carrier_at_goal` reads no tuple literal), so nothing is passed and the guard pins
+`P`. That is kind 4, S3.5b's. The row cites at a tuple through a column typed at it instead
+(`viaPair(?p: (Colour, Colour)) :- anyP(?p)`), as hwd8a's `cited` does.
+
+**Back-outs** (measured over `wi_tests`, 2026-12-06; one build, a switch per mechanism, removed
+after). Each fails the rows it names and no other row of the binary. The control
+(`an_operation_holding_no_sort_domain_passes_nothing`) passes under each, by design.
+
+| | backed out | fails |
+|---|---|---|
+| G | a guarded column keeps its conformance check, and gets no parameter read | the guarded fill and the guarded binding; wi1045's two rows and p7vp4's, rewritten for the layout |
+| B | the clause binds no variable from its dictionary at the opening | the guarded binding, the refutation, the tuple and the type itself, each by its pins |
+| T | a tuple's dictionary names no components | the tuple, by its pins |
+
+What the table does not show:
+
+- [G] was measured twice. The first switch dropped the deleted gate's exception for an inferred
+  column (a bound the clause's typing inferred keeps no check). Under it, atvc1's two `catchP`
+  rows failed too: `a_callers_pattern_reaches_a_reify_through_a_rule` and
+  `a_callers_wider_pattern_reaches_a_reify_through_a_rule`. With the exception put back, they
+  pass, and the table's rows are what fails.
+- Under [B] and [T] every row's answers pass, and only the pins tell: the guard pins the variable
+  off each value, and the answer is the same. A value of another type is refuted either way, by
+  the guard against the passed type or by the fill through `Int64`'s dictionary. Under [G] the
+  guarded fill fails by its answers (one undecided `?_`, where the three colours were).
+
+**Gate.** With the change and before the four rows were rewritten (the probe logging): 13 382
+passed, 4 failed, 26 ignored. The four were those rows. With them rewritten, and the rows added:
+`scripts/test.sh` 13 392 passed, 0 failed, 26 ignored (the probe logging, which changes no
+verdict). `scripts/families.sh` green, no verdict moved.
+
+**The census again, on this tree** (the same probe and classes as "S3.5 — measured"). 151 tests of
+49 files read a type off a value; 442 did.
+
+| class | tests | files |
+|---|---|---|
+| nothing passed (kinds 1–7) | 113 | 42 |
+| a guard's carrier, pinned by its column's check | 0 | 0 |
+| a `@[simp]` guard where the resolver rewrites | 8 | 5 |
+| passed; the value disagrees | 0 | 0 |
+| passed; a wildcard part | 0 | 0 |
+| a `domain` goal at a variable no read names | 1 | 1 |
+| a derived `fill`'s condition | 2 | 1 |
+| an operation's requirement read from a value | 2 | 2 |
+| an unnamed variable bound to a variable (nothing read) | 10 | 2 |
+| passed; agrees | 0 | 0 |
+| the value's own variable bound to the parameter (nothing read) | 9 | 3 |
+| a `@[simp]` guard at load (the typer's types, no value) | 6 | 3 |
+
+The 113 are S3.3's 45 and the guarded callers the measurement above found (68, now passed nothing
+where the check pinned before). Kind 1 is most of them: 0rrqp 16, p7vp4 13, 5g28a 8, atvc1 8,
+j9ssg 7, rydnv 5. "Passed; agrees" and "disagrees" are 0 because the clause binds the variable
+when it opens, and the guard then pins nothing.
+
+## S3.5b — built (2026-12-06)
+
+Rows: `wi_dapcn_s35_types_from_the_citation_test`, its S3.5b section, unless named.
+
+**What landed.**
+
+1. **A goal carries the types its clause's typing puts its relation's columns at**
+   (`typing::goal_column_types`). A rule body or a query is typed, and each goal it commits to
+   gets its application with each argument at the type the typing gives it there. Where the
+   column is typed, that is the column's type: the argument was met with it. Where it is not, it
+   is the argument's own type. A slot at every instance of its type (060.1 §8.20) is written
+   `__any_type`. The types are written on the goal (`NodeOccurrence::column_types`), in the terms
+   of the stamps on the clause's leaves, and resolved where those are (`finish_clause_typing`).
+2. **A goal's citation passes each typed column the dictionary at that type**
+   (`stamped_param_at`, `stamped_type_route`). The callee clause's bound is met with the type the
+   goal puts its column at, and the type variable is read off the meet:
+   - `__any_type`: WI-857's absence;
+   - a variable of the caller's: the caller's own read there, its parameter read or its written
+     `SortDomain` guard;
+   - a closed type: the dictionary built at load, or the type itself where it has no domain;
+   - any other: its sort's dictionary over its parts', each part's as above. `List[T = __any_type]`
+     is over the absence, `List[T = E]` over the caller's read of `E`, a tuple over its
+     components'.
+
+   S3.3's kinds 4 and 5 route so: `Wrap.el([])` and `Wrap.el(none())`, `anyP((red, blue))`,
+   `pickL[E](?x: List[T = E]) :- Wrap.el(?x)`, `?l <=> [], lst(?l)` and `?o <=> ok(value: "s"),
+   n2(?o)`. Each passed nothing before, and the guard pinned the type off the value.
+3. **Kind 2: an operation's citation at a type with no domain passes the type**, as a rule goal's
+   does (`relation::passed_type_route`, the route `__passed_type(T)`). Eval passes it as a term
+   (`citation_requirements`). A type that holds a projection is not passed so
+   (`passes_as_itself`). MEASURED: `x.T` in `op4(x: List, …)` is concrete to
+   `instance_is_concrete`. It was passed as itself and bound as written, and `my_rule(x)`'s column
+   refused `[a(), b()]`: 5g28a's `the_accepted_rigid_row_evaluates` raised. The rule goal's route
+   applies the same test; no projection reaches it in the workspace (a probe hit, 0 in the gate).
+4. **A typed query's goals keep their types** (an S3.4 bug). A query with a typed variable is
+   typed twice: once reading its goals, and again, with nothing read, for the variable's own check
+   (`refuse_misfitting_typed_variables`). The second typing settled nothing, and cleared the fact
+   keys the first wrote. So `holder(?w: Wrap[T = Int64])` matched both facts, and the check
+   refuted `wrap(red)`: the same answer, by another way. The check writes nothing now
+   (`query_goal_var_types`' `stamp`). A drained query still settles nothing, and still clears
+   what its goals carried, as before.
+
+**Taken on the way.** A goal on a relation of the clause's own sort is written in the typing's
+terms, not at the clause's own parameter as its S3.4 fact key is. MEASURED: written at the
+clause's `T`, `again(?y) :- dom(?y)` in `sort Wrap[T]` passed `dom` nothing. `again` holds no read
+at its own `T`; the column `?y` it does hold a read for is at the goal's copy. The shape route had
+passed that read (atvc1's `a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused`,
+which still passed, its goal now reading the value).
+
+**Rows.** Five new. s33's no-domain row is rewritten: it asserts the type is passed and nothing is
+read (`an_operations_ground_part_with_no_domain_passes_the_type_itself`).
+
+**Back-outs** (measured over `wi_tests`, 2026-12-06; one build, a switch per mechanism, removed
+after). With none, 10 632 rows pass. Each fails the rows it names and no other row of the binary.
+
+| | backed out | fails |
+|---|---|---|
+| S | the routing reads no column types: every goal by its arguments' shapes | the four routing rows, each by its pins and reads |
+| P | an operation's citation passes nothing at a type with no domain | s33's no-domain row, by its count |
+| Q | the typed variables' check of a query writes its goals' types again, which clears them | the typed query row, by its count of clauses matched by type |
+
+The projection test of `passes_as_itself` has no switch. Without it, 5g28a's
+`the_accepted_rigid_row_evaluates` raised (measured while building, above). The row says so.
+
+**Left.**
+
+- A goal its clause does not commit to carries no column types: one under `not`, in a branch of
+  `|`, in a quantifier's body. It is routed by its arguments' shapes, as S3.3 routed every goal.
+  S3.4's fact keys have the same gap. In the gate, 60 tests route such a goal: k4jgc's 18
+  (`not(below(1, 5))`), yfd7f's 11 (`memU`'s goal in a branch), h6323's 7
+  (`not(genHas(a(), "b"))`), and 13 files with one to four.
+- A goal no load typed carries none either: a goal built at run time, a raw `kb.resolve` goal, a
+  drained query's (kind 3). S3.5c types them.
+- A caller's variable it holds no `SortDomain` for (kind 1). The column types name the variable,
+  and nothing is passed: 53 tests. S3.5d refuses it at load.
+- Two goals put no column at a type their callee's bound reads (`open`): s2's
+  `a_base_clause_at_an_instance_leaves_the_column_open` and wf14z's
+  `two_clauses_of_different_sorts_are_of_some_type_for_a_rule_goal_too`. Nothing is passed, as
+  before.
+- From the review, not measured:
+  - A goal in a recursion cycle gets its column types from a trial copy of the typing
+    (`refuse_unfixed_cycle_goals`). A variable the copy binds otherwise matches no leaf stamp,
+    and the goal passes nothing.
+  - `stamped_param_at` skips, without a word, a bounded column with no head slot, or one the
+    stamp lacks. Making them loud waits for S3.5c, where every goal carries a stamp.
+- The review's other point did not reproduce. It said a half dictionary (a compound over a read
+  passed nothing) is bound as the clause's type. In its scenario (`pickAt[A]` with no
+  `SortDomain` at `A`, citing `pickL`), nothing but a dictionary reached `bind_param_carrier`,
+  and the citation answered as before.
+
+**Gate.** With the probe and the switches out: `scripts/test.sh` 13 397 passed, 0 failed, 26
+ignored. That run held one more row, for the review's half dictionary; it did not reproduce and was
+taken out, and the 51 rows of s33–s35 pass after. With the probe logging, which changes no
+verdict: `scripts/families.sh` green, no verdict moved; `ANTHILL_TEST_TWO_STEP_LOAD=1`
+anthill-core 12 308 passed, 0 failed, 9 ignored (the recipe observed). scaland not run: no Scala
+source and no standard-library file changed.
+
+**The census again** (the same probe and classes, over the workspace). 146 tests of 47 files read
+a type off a value; 151 did after S3.5a.
+
+| class | tests | files |
+|---|---|---|
+| nothing passed (kinds 1–7) | 104 | 39 |
+| a `@[simp]` guard where the resolver rewrites | 8 | 5 |
+| a `domain` goal at a variable no read names | 1 | 1 |
+| a derived `fill`'s condition | 2 | 1 |
+| an operation's requirement read from a value | 2 | 2 |
+| an unnamed variable bound to a variable (nothing read) | 10 | 2 |
+| the value's own variable bound to the parameter (nothing read) | 13 | 4 |
+| a `@[simp]` guard at load (the typer's types, no value) | 6 | 3 |
+
+Nine tests left "nothing passed", and none entered: s33's no-domain row (kind 2), s2's
+`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot` (kind 5), s3's
+`an_aliass_tie_is_kept`, nekr0's `both_orders_answer_through_a_citation`, prva2's two slot-route
+rows, shed7's `a_type_variable_bound_decides_every_value_it_is_handed` and
+`a_type_with_no_domain_is_checked_not_refused`, and wf14z's
+`a_typed_head_admits_a_value_whose_part_its_bound_fixes`. Of the 104 left, 80 hold a goal whose
+citation marker passed its column nothing (kind 1: S3.5d), and 18 a goal that rode none (kind 3:
+S3.5c). The column types route a goal in 407 tests at a closed type, and in 56 to a caller's own
+read.

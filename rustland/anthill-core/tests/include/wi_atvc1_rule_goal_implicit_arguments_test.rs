@@ -33,6 +33,7 @@ use anthill_core::eval::Value;
 const ORD_PRELUDE: &str = r#"
   import anthill.prelude.{Int64, String, List, Bool, Error, EmptyStream, Relation, Ord, WeakOrd, PartialOrd, PartialEq, Eq}
   import anthill.prelude.List.{nil, cons}
+  import anthill.reflect.SortDomain
 
   sort Ascending
     import anthill.prelude.Numeric.{sub}
@@ -152,7 +153,7 @@ fn a_goal_in_a_connective_is_handed_on() {
          rule notBoth[A](?a: A, ?b: A) :- WeakOrd[T = A], not(cmp(?a, ?b, 4) & cmp(?b, ?a, -4))\n  \
          rule uncited(1) :- notGreater(1, 5), notBoth(1, 5)\n{}  \
          operation viaNot[A](x: A, y: A) -> Int64 effects {{Error}}\n    \
-         requires WeakOrd[T = A] = notGreater(x, y).takeN(5).length()\n  \
+         requires WeakOrd[T = A], SortDomain[T = A] = notGreater(x, y).takeN(5).length()\n  \
          operation viaNotD() -> Int64 effects {{Error}} = viaNot[A = Int64, WeakOrd = Descending](1, 5)\n  \
          operation viaNotA() -> Int64 effects {{Error}} = viaNot[A = Int64, WeakOrd = Ascending](1, 5)\n",
         cite_pair("viaOrd", "ord"),

@@ -30,7 +30,8 @@
 //!  * Declaration checks — `sorts` (`type_check_sorts`), `signature`, `contract_renaming`
 //!    (an override's contract clauses up to a renaming of their variables), `elaborate`,
 //!    `op_bodies`.
-//!  * Rules — `rules`, `rule_requirements`, `call_shape`, `rule_dispatch`, `rule_constraints`.
+//!  * Rules — `rules`, `rule_requirements`, `call_shape`, `rule_dispatch`, `rule_constraints`,
+//!    `goal_column_types` (the types a goal puts its relation's columns at, which its routing reads).
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -106,6 +107,7 @@ mod display;
 mod dot_rule;
 mod effects;
 mod fact_goals;
+mod goal_column_types;
 mod elaborate;
 mod env;
 mod error;
@@ -176,6 +178,7 @@ pub use display::*;
 use dot_rule::*;
 pub(crate) use effects::*;
 pub(crate) use fact_goals::*;
+use goal_column_types::*;
 use elaborate::*;
 pub(crate) use elaborate::{type_value_spec_sym, value_is_anonymous_wildcard};
 pub use env::*;

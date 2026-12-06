@@ -147,7 +147,6 @@ kb_scoped_fields!(
     stale_fact_selections,
     clauses_with_a_refused_guard,
     refused_introducer_vars,
-    inferred_column_bounds,
     // ── declarations: what makes a name MEAN something ─────────
     builtins,
     spec_op_primitives,
@@ -477,7 +476,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         stale_fact_selections: _,
         clauses_with_a_refused_guard: _,
         refused_introducer_vars: _,
-        inferred_column_bounds: _,
         builtins: _,
         spec_op_primitives: _,
         entity_fields: _,

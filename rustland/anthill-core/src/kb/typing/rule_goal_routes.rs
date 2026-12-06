@@ -575,7 +575,7 @@ fn stamp_query_variable_types(
             }
         }
     }
-    let (walked, unfixed) = query_goal_var_types(kb, query, written);
+    let (walked, unfixed) = query_goal_var_types(kb, query, written, true);
     for site in sites {
         for_each_var_leaf(site, &mut |var, leaf| {
             if let Var::Global(vid) = var {
@@ -694,10 +694,6 @@ fn var_leaves<'a>(goals: impl Iterator<Item = &'a Rc<NodeOccurrence>>) -> HashMa
     leaves
 }
 
-/// The type of each variable of the query's goals `query` that the goals fix, read as a clause's
-/// typing reads a rule body's goals ([`collect_occurrence_type_constraints`]): what a call's
-/// declared parameters and its other arguments say of it. Keyed by the variable's raw id; none
-/// where the goals disagree.
 /// A query's typed variable (proposal 010.1 §3.1) is held to the type the query's columns give
 /// it, as a rule head's bound is held to the type its body gives (`settle_head_bounds`): one
 /// whose type does not fit is refused where the query is read, rather than answering nothing.
@@ -725,13 +721,13 @@ fn refuse_misfitting_typed_variables(
         conjuncts(kb, goal, &mut top_level);
     }
     // The goals' types alone: a goal left open is refused where the query is stamped.
-    let whole = query_goal_var_types(kb, query, false).0;
+    let whole = query_goal_var_types(kb, query, false, false).0;
     for (check, var, bound, written_in) in typed {
         let own;
         let columns = if top_level.iter().any(|g| Rc::ptr_eq(g, &check)) {
             &whole
         } else {
-            own = query_goal_var_types(kb, std::slice::from_ref(&written_in), false).0;
+            own = query_goal_var_types(kb, std::slice::from_ref(&written_in), false, false).0;
             &own
         };
         let Some(column) = columns.get(&var.raw()) else {
@@ -902,10 +898,22 @@ pub(super) fn conjuncts(kb: &KnowledgeBase, goal: &Rc<NodeOccurrence>, out: &mut
     }
 }
 
+/// The type of each variable of the query's goals `query` that the goals fix, read as a clause's
+/// typing reads a rule body's goals ([`collect_occurrence_type_constraints`]): what a call's
+/// declared parameters and its other arguments say of it. Keyed by the variable's raw id; none
+/// where the goals disagree.
+///
+/// `stamp`: write on each goal what the typing settled of it — its fact key (077 S3.4) and its
+/// column types (S3.5b). The query's own typing does, and a drained one, which settles nothing,
+/// clears them. The typed variables' check reads the same goals again
+/// ([`refuse_misfitting_typed_variables`]) and does not: settling nothing, it cleared what the
+/// query's own typing wrote (MEASURED: `holder(?w: Wrap[T = Int64])` was matched against both
+/// facts, and the check refuted `wrap(red)`).
 fn query_goal_var_types(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
     refuse: bool,
+    stamp: bool,
 ) -> (HashMap<u32, Value>, Vec<ClauseDisagreement>) {
     let mut st = ClauseConstraints::new();
     for goal in query {
@@ -943,8 +951,12 @@ fn query_goal_var_types(
         matches!(d.misfit, Misfit::Unfixed { .. }) || matches!(d.context, TypeErrorContext::RuleColumn { .. })
     });
     // 077 S3.4 — each goal over a parametrized relation's facts is at the type the query fixes,
-    // written on it for its routing ([`route_query_goals`]).
-    stamp_fact_goal_keys(query, &st.fact_keys);
+    // written on it for its routing ([`route_query_goals`]); 077 S3.5b — and each goal at the
+    // types it puts its relation's columns at (`stamp`).
+    if stamp {
+        stamp_fact_goal_keys(query, &st.fact_keys);
+        stamp_goal_column_types(query, &st.column_types);
+    }
     let subst = std::mem::take(&mut st.subst);
     let types = st
         .var_types
@@ -2594,7 +2606,12 @@ fn callers_own_guard(
 
 /// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — what goal `site` passes the parameter read of
 /// `callee_clause` at its type variable `p` ([`domain_param_read_slot`]): the variable's
-/// `SortDomain` at the type the goal puts it at ([`guard_carrier_at_goal`]).
+/// `SortDomain` at the type the goal puts it at.
+///
+/// 077 S3.5b — that type is the one the goal's clause's typing gave it, where the typing wrote the
+/// goal's column types on it ([`stamped_param_at`], [`stamped_type_route`]). A goal it wrote none
+/// on — under a negation, in a branch of `|`, a quantifier's body, or one no load typed — is read
+/// by the types of its arguments, as S3.3 read every goal:
 ///  * At a CONCRETE type, the dictionary built at load ([`concrete_domain_or_type`]).
 ///  * At a type variable of the CALLER, the caller's own `SortDomain` there: its parameter read,
 ///    or its written `SortDomain` guard ([`callers_own_domain`]).
@@ -2603,7 +2620,7 @@ fn callers_own_guard(
 ///    absence ([`every_instance_absence`], [`fixed_at_every_instance`]): the value holds nothing
 ///    of the type, so the fill reads none.
 ///  * Else nothing: unrouted, the column's fill reads the type off the value, as before S3.3.
-///    Nothing is refused here; S3.5 refuses what is left.
+///    Nothing is refused here; S3.5d refuses what is left.
 fn domain_param_route(
     kb: &mut KnowledgeBase,
     fd: Symbol,
@@ -2612,6 +2629,11 @@ fn domain_param_route(
     callee_clause: RuleId,
     p: u32,
 ) -> GuardRoute {
+    match stamped_param_at(kb, site, callee_clause, p) {
+        StampedAt::At(at) => return stamped_type_route(kb, fd, caller, &at),
+        StampedAt::Open => return GuardRoute::NoGuard,
+        StampedAt::Unstamped => {}
+    }
     let at = guard_carrier_at_goal(kb, site, callee_clause, p);
     if let Some(at) = at.as_ref().filter(|at| instance_is_concrete(kb, at)) {
         return match crate::kb::node_occurrence::value_to_term(kb, at)
@@ -2635,6 +2657,168 @@ fn domain_param_route(
         }
     }
     GuardRoute::NoGuard
+}
+
+/// What a goal's column types ([`stamp_goal_column_types`]) say of the type a callee clause's
+/// type variable is at ([`stamped_param_at`]).
+enum StampedAt {
+    /// The goal carries none: its clause's typing commits to no such goal — one under a
+    /// negation, in a branch of `|`, a quantifier's body —, or no load typed it.
+    Unstamped,
+    /// No column whose bound names the variable puts it at a type.
+    Open,
+    /// The type, in the terms the goal's clause's typing writes on its variables' leaves.
+    At(Value),
+}
+
+/// 077 S3.5b — the type goal `site` puts `callee_clause`'s type variable `p` at, as the column
+/// types its clause's typing wrote on it say ([`stamp_goal_column_types`]): each column of the
+/// callee clause whose bound names `p`, its bound opened fresh and met with the type the goal is
+/// at there, in one substitution. A column whose type does not meet its bound — a type the bound
+/// is wider than, which pins nothing — says nothing.
+fn stamped_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_clause: RuleId, p: u32) -> StampedAt {
+    let Some(stamp) = site.column_types() else {
+        return StampedAt::Unstamped;
+    };
+    let stamp = Value::term(stamp);
+    let name = kb.intern("stamped_route");
+    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
+    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let slots = rule_head_var_slots(kb, callee_clause);
+    let keys = stamp.named_keys(kb);
+    let mut pins = Substitution::new();
+    for (column, bound) in kb.rule_type_bounds(callee_clause).to_vec() {
+        if !kb.mentions_var(&bound, &|v| v == Var::DeBruijn(p)) {
+            continue;
+        }
+        let Some((key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
+            continue;
+        };
+        let at_goal = match key {
+            SlotKey::Pos(i) => stamp.pos_arg(kb, *i),
+            SlotKey::Named(k) => keys
+                .iter()
+                .find(|n| kb.local_name_of(**n) == kb.local_name_of(*k))
+                .and_then(|n| stamp.named_arg(kb, *n)),
+        };
+        let Some(at_goal) = at_goal.map(|a| a.to_value()) else {
+            continue;
+        };
+        let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
+        let mut trial = pins.clone();
+        if pin_type_vars(kb, &mut trial, &at_goal, &opened) {
+            pins = trial;
+        }
+    }
+    let own = fresh[p as usize];
+    let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(own)));
+    match at.head(kb) {
+        ViewHead::Var(Var::Global(v)) if v == own => StampedAt::Open,
+        _ => StampedAt::At(at),
+    }
+}
+
+/// 077 S3.5b (060.1 §9 item 5) — the `SortDomain` dictionary a goal passes a callee's type
+/// variable its column types put at `at` ([`stamped_param_at`]):
+///  * `__any_type`, a type the goal is at every instance of (060.1 §8.20): WI-857's absence;
+///  * a variable of the caller's: the caller's own `SortDomain` there, its parameter read or its
+///    written guard ([`callers_own_domain`]);
+///  * a concrete type: the dictionary built at load, or the type itself where it has no domain
+///    ([`concrete_domain_or_type`]) — a type that holds no projection ([`passes_as_itself`]);
+///  * any other: its sort's dictionary over its parts', each part's as above, a ground part's
+///    built at load ([`ground_part_dictionary`]): `List[T = __any_type]` over the absence,
+///    `List[T = E]` over the caller's read of `E`, a tuple over its components'.
+///
+/// Nothing where a part has none — a variable of the caller's it holds no `SortDomain` of, a
+/// query's variable —: unrouted, the column's fill reads the type off the value (S3.5d refuses
+/// the first at load).
+fn stamped_type_route(kb: &mut KnowledgeBase, fd: Symbol, caller: Option<RuleId>, at: &Value) -> GuardRoute {
+    let any = fact_key_any(kb);
+    let term = crate::kb::node_occurrence::value_to_term(kb, at).expect("a column's type is a type, which has a term");
+    if term == any {
+        return match every_instance_absence(kb) {
+            Some(absence) => GuardRoute::Concrete(Value::term(absence)),
+            None => GuardRoute::NoGuard,
+        };
+    }
+    if let Term::Var(_) = kb.get_term(term) {
+        return match caller.and_then(|caller| callers_own_domain(kb, fd, caller, at)) {
+            Some(read) => GuardRoute::Declared(read),
+            None => GuardRoute::NoGuard,
+        };
+    }
+    let name = kb.intern("any_type");
+    let any_var = kb.fresh_var(name);
+    let stand_in = kb.alloc(Term::Var(Var::Global(any_var)));
+    let (term, holds_any) = replace_subterm(kb, term, any, stand_in);
+    if !holds_any && passes_as_itself(kb, term) {
+        return match concrete_domain_or_type(kb, term) {
+            Some(dict) => GuardRoute::Concrete(Value::term(dict)),
+            None => GuardRoute::NoGuard,
+        };
+    }
+    let (Some(spec), Some(syms)) = (kb.try_resolve_symbol(SORT_DOMAIN_SPEC), ProjectionSyms::resolve(kb)) else {
+        return GuardRoute::NoGuard;
+    };
+    let built = domain_dictionary_over(
+        kb,
+        &syms,
+        spec,
+        term,
+        &mut |kb, v| match v {
+            Var::Global(g) if g == any_var => every_instance_absence(kb),
+            Var::Global(_) => {
+                let read = callers_own_domain(kb, fd, caller?, &Value::Var(v))?;
+                match read.as_expr() {
+                    Some(Expr::Var(out @ Var::DeBruijn(_))) => Some(kb.alloc(Term::Var(*out))),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        &mut |kb, ty| ground_part_dictionary(kb, &syms, spec, ty),
+    );
+    match built {
+        Some(dict) => GuardRoute::Concrete(Value::term(dict)),
+        None => GuardRoute::NoGuard,
+    }
+}
+
+/// `term` with each occurrence of `from` replaced by `to`, and whether there was one.
+fn replace_subterm(kb: &mut KnowledgeBase, term: TermId, from: TermId, to: TermId) -> (TermId, bool) {
+    if term == from {
+        return (to, true);
+    }
+    let Term::Fn {
+        functor,
+        pos_args,
+        named_args,
+    } = kb.get_term(term).clone()
+    else {
+        return (term, false);
+    };
+    let mut any = false;
+    let mut pos: SmallVec<[TermId; 4]> = SmallVec::with_capacity(pos_args.len());
+    for a in pos_args {
+        let (a, hit) = replace_subterm(kb, a, from, to);
+        any |= hit;
+        pos.push(a);
+    }
+    let mut named: SmallVec<[(Symbol, TermId); 2]> = SmallVec::with_capacity(named_args.len());
+    for (k, a) in named_args {
+        let (a, hit) = replace_subterm(kb, a, from, to);
+        any |= hit;
+        named.push((k, a));
+    }
+    if !any {
+        return (term, false);
+    }
+    let rebuilt = kb.alloc(Term::Fn {
+        functor,
+        pos_args: pos,
+        named_args: named,
+    });
+    (rebuilt, true)
 }
 
 /// Proposal 077 S3.3 — the `SortDomain` dictionary a citation passes at the concrete type `ty`,

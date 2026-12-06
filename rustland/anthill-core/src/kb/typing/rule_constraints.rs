@@ -91,6 +91,9 @@ pub(super) struct ClauseConstraints {
     /// 077 S3.4 — what [`settle_fact_goals`] read: each goal over a parametrized relation of
     /// facts at its type, in the clause's own terms.
     pub(super) fact_keys: Vec<FactGoalKey>,
+    /// 077 S3.5b — what [`settle_goal_column_types`] read: each goal the clause commits to, at the
+    /// types it puts its relation's columns at.
+    pub(super) column_types: Vec<GoalColumnTypes>,
     /// Whether the occurrence the walk reads next is an argument of an operation's call — set by
     /// the call for its argument, taken by the argument ([`walk_occurrence_type_constraints`]) —
     /// so a lambda written there is met with its parameter as the call's check leaves it
@@ -120,6 +123,7 @@ impl ClauseConstraints {
             every_instance: Vec::new(),
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
+            column_types: Vec::new(),
             lambda_at_operation: false,
         }
     }
@@ -149,6 +153,7 @@ impl ClauseConstraints {
             every_instance: self.every_instance.clone(),
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
+            column_types: Vec::new(),
             lambda_at_operation: self.lambda_at_operation,
         }
     }
@@ -583,6 +588,10 @@ pub(super) struct ClauseTyping {
     /// in the clause's own terms ([`settle_fact_goals`]), for the rule typing pass to write on
     /// the goal ([`stamp_fact_goal_keys`]).
     pub(super) fact_keys: Vec<FactGoalKey>,
+    /// 077 S3.5b — each goal the clause commits to at the types it puts its relation's columns
+    /// at, in the terms `var_types` is in ([`settle_goal_column_types`]), for the rule typing pass
+    /// to write on the goal ([`stamp_goal_column_types`]).
+    pub(super) column_types: Vec<GoalColumnTypes>,
 }
 
 /// WI-9C2PZ — the canonical type-parameter VARIABLE a declared-type node denotes, if it
@@ -2625,9 +2634,14 @@ pub(super) fn settle_late_positions(
     match site {
         ClauseSite::Rule { .. } => {
             refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
-            refuse_unfixed_cycle_goals(kb, site, st, cycle_goals, &frame, &rigids, disagreements);
+            let cycle_column_types =
+                refuse_unfixed_cycle_goals(kb, site, st, cycle_goals, &frame, &rigids, disagreements);
             // 077 S3.4 — and its goals over facts, at the types the clause fixes.
             settle_fact_goals(kb, site, st, &cited, &frame, &rigids, true, disagreements);
+            // 077 S3.5b — and the types each goal it commits to puts its columns at.
+            let mut column_types = settle_goal_column_types(kb, site, st, &cited, &rigids);
+            column_types.extend(cycle_column_types);
+            st.column_types = column_types;
         }
         // A drained query was held to §9 where its citation was typed: nothing to read here.
         ClauseSite::Query { refuse: false, .. } => {}
@@ -2668,6 +2682,7 @@ pub(super) fn settle_late_positions(
             // no type, and is refused as a rule body's goal is.
             settle_fact_goals(kb, site, &mut copy, &cited, &frame, &rigids, true, disagreements);
             st.fact_keys = std::mem::take(&mut copy.fact_keys);
+            st.column_types = settle_goal_column_types(kb, site, &copy, &cited, &rigids);
         }
     }
     rigids
@@ -2939,6 +2954,9 @@ pub(super) fn at_the_clause_instance(
 /// reads. Read on a copy of the clause's typing, as a query's goals are: the clause's types stay
 /// as the cycle's reading made them. Not while the clause's own relation's columns are being read,
 /// whose reading reports nothing.
+///
+/// The types each goal the copy cites puts its columns at (077 S3.5b, [`settle_goal_column_types`]),
+/// read on the copy as the goals are.
 fn refuse_unfixed_cycle_goals(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
@@ -2947,10 +2965,10 @@ fn refuse_unfixed_cycle_goals(
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
     disagreements: &mut Vec<ClauseDisagreement>,
-) {
+) -> Vec<GoalColumnTypes> {
     let own = site.own(kb);
     if cycle_goals.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
-        return;
+        return Vec::new();
     }
     let mut copy = st.trial();
     let mut cited: Vec<CitedGoal> = Vec::new();
@@ -3016,6 +3034,7 @@ fn refuse_unfixed_cycle_goals(
     // `lambda () -> 1` to a `-> String` operation loaded and answered `?r = 1`.
     disagreements.extend(settle_copied_positions(kb, site, &mut copy, rigids));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
+    settle_goal_column_types(kb, site, &copy, &cited, rigids)
 }
 
 /// The positions [`constrain_goal_at_columns`] left on `st` — a call's result, a dot's, a
@@ -3583,7 +3602,7 @@ fn parameter_fixed(
 
 /// The type the clause gives `arg`, as a position reads it — a variable's, a literal's sort,
 /// a construction's — by typing it at a fresh variable on a copy.
-fn argument_type(
+pub(super) fn argument_type(
     kb: &mut KnowledgeBase,
     st: &ClauseConstraints,
     arg: &Rc<NodeOccurrence>,

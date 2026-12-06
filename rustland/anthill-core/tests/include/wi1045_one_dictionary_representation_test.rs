@@ -140,8 +140,15 @@ fn sigma_dictionary(carrier: &str) -> (Interpreter, Value) {
     let pattern = format!("test.wi1045.probe(test.wi1045.{carrier}.{}())", carrier.to_lowercase());
     let goal = crate::common::query_pattern_term(&mut kb, &pattern);
     let passed = anthill_core::kb::load::query_passed_dictionaries(&kb, &goal);
-    let [value] = passed.as_slice() else {
-        panic!("the query at `{carrier}` must pass exactly one dictionary, got {}", passed.len());
+    // In the layout's order: the guard, written in the body; the column's own fill read, which
+    // only a caller's evidence fills, so a query passes nothing there; and the `SortDomain` of the
+    // column's `A`, which `?x: A` holds beside the guard (077 S3.5).
+    let [Some(value), None, Some(_column_domain)] = passed.as_slice() else {
+        panic!(
+            "the query at `{carrier}` must pass the guard's dictionary, nothing for the column's fill \
+             read, and the column's `SortDomain`; got {:?}",
+            passed.iter().map(Option::is_some).collect::<Vec<_>>()
+        );
     };
     let value = value.clone();
     // The clause runs on it: the query holds, once, definitely.

@@ -1318,10 +1318,14 @@ impl Interpreter {
         let mut out: Vec<Value> = Vec::with_capacity(routes.len());
         for route in routes.iter() {
             let dict = match route {
-                Some(tid) => {
-                    let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-                    self.try_eval_requirement_chain_node(&node)?.map(|d| d.into_value())
-                }
+                // 077 S3.5b — a type with no domain, passed as it is.
+                Some(tid) => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
+                    Some(ty) => Some(Value::term(ty)),
+                    None => {
+                        let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
+                        self.try_eval_requirement_chain_node(&node)?.map(|d| d.into_value())
+                    }
+                },
                 None => None,
             };
             out.push(match dict {

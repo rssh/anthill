@@ -138,6 +138,7 @@ thread_local! {
     static VALUE_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static DOMAIN_VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static DOMAIN_VALUE_PINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_PAIRINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BRIDGE_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -175,6 +176,23 @@ pub fn domain_value_reads_by_this_thread() -> usize {
 /// Count one domain read off a value ([`domain_value_reads_by_this_thread`]).
 fn note_domain_value_read() {
     DOMAIN_VALUE_READS.with(|c| c.set(c.get() + 1));
+}
+
+/// Proposal 077 S3.5 — how many times a typed column's guard, its conformance check or a `domain`
+/// goal PINNED a type variable of its bound off the VALUE's type ON THIS THREAD, ever: a pin that
+/// binds a variable to a type (`typing::pin_bound_from_value`, `pin_bound_from_value_open`). A pin
+/// that only joins a variable to the value's own open one reads nothing, and is not counted.
+/// Where the citation passed the variable's dictionary, the clause binds it when it opens, and
+/// nothing is pinned. An instrument for tests, as [`domain_value_reads_by_this_thread`] is.
+pub fn domain_value_pins_by_this_thread() -> usize {
+    DOMAIN_VALUE_PINS.with(|c| c.get())
+}
+
+/// Count `pin` ([`domain_value_pins_by_this_thread`]) where it binds a variable to a type.
+fn note_domain_value_pin(kb: &KnowledgeBase, pin: &Substitution) {
+    if pin.bindings.iter().any(|(_, v)| !kb.value_is_unbound_var(v)) {
+        DOMAIN_VALUE_PINS.with(|c| c.set(c.get() + 1));
+    }
 }
 
 /// How many values the resolver's bridge has paired with a dictionary found from their own sort
@@ -9591,6 +9609,7 @@ impl KnowledgeBase {
         match super::typing::pin_bound_from_value(self, subst, &value, bound.carried()) {
             super::typing::TypeBoundPin::NotApplicable => {}
             super::typing::TypeBoundPin::Pinned { pin, .. } => {
+                note_domain_value_pin(self, &pin);
                 return BuiltinResult::SuccessWithBindings(pin)
             }
             super::typing::TypeBoundPin::Refuted => return BuiltinResult::Failure,
@@ -9863,6 +9882,7 @@ impl KnowledgeBase {
                 match super::typing::pin_bound_from_value_open(self, subst, &x_now, &bound) {
                     super::typing::TypeBoundPin::NotApplicable => {}
                     super::typing::TypeBoundPin::Pinned { pin: p, bound: b } => {
+                        note_domain_value_pin(self, &p);
                         // An EMPTY pin — the bound was pinned already — says nothing σ does
                         // not, and σ is not copied for it.
                         if !p.bindings.is_empty() {
@@ -19491,10 +19511,59 @@ fn bind_citation_reads(
         let Some(Expr::Var(Var::Global(vid))) = out.as_expr() else {
             unreachable!("an opened parameter's variable is a fresh variable, got {:?}", out.as_expr());
         };
+        // 077 S3.5 (060.1 §9 item 5) — a parameter read's variable is the type its dictionary
+        // names, bound here: the guard, the check and the fill find it, and none reads it off a
+        // value.
+        if super::typing::is_domain_param_read(kb, &reads[i]) {
+            bind_param_carrier(kb, &reads[i], &dict, merged);
+        }
         merged.bind_waking(kb, *vid, dict);
         routes.push(if trusted { ReadRoute::Trusted } else { ReadRoute::Bound });
     }
     routes
+}
+
+/// 077 S3.5 (060.1 §9 item 5) — bind the type variable the parameter read `read` names to the
+/// type its citation passed for it: the type the passed `SortDomain` dictionary names
+/// ([`super::typing::sort_domain_dictionary_carrier_type`]), each part it names no type for a
+/// fresh variable; a type passed itself (one with no domain, 077 S3.3) as itself; an absence
+/// (060.1 §8.20) nothing, the argument holding no value of the type. Unified, not overwritten:
+/// a carrier a bracket fixed at another type (`carriers` above) is a clause the citation does
+/// not open.
+fn bind_param_carrier(kb: &mut KnowledgeBase, read: &Rc<NodeOccurrence>, passed: &Value, merged: &mut Substitution) {
+    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
+        unreachable!("a requirement read is an application");
+    };
+    let carrier = match pos_args.get(2).map(|c| (c, c.as_expr())) {
+        Some((_, Some(Expr::Var(Var::Global(vid))))) => Value::Var(Var::Global(*vid)),
+        Some((c, _)) => Value::Node(Rc::clone(c)),
+        None => unreachable!("a parameter read names its type variable"),
+    };
+    let passed = kb
+        .walk_arg(Some(ViewItem::Owned(passed.clone())), merged)
+        .expect("an owned item walks to a value");
+    let ty = match crate::eval::dictionary::Dictionary::from_view(kb, &passed) {
+        Some(dict) => {
+            let (term, open) = super::typing::sort_domain_dictionary_carrier_type(kb, &dict);
+            if open == 0 {
+                Value::term(term)
+            } else {
+                let name = kb.intern("t");
+                let fresh: SmallVec<[VarId; 2]> = (0..open).map(|_| kb.fresh_var(name)).collect();
+                kb.substitute_vars_transient(term, &mut |_, v| match v {
+                    Var::DeBruijn(i) => fresh.get(*i as usize).map(|f| Value::Var(Var::Global(*f))),
+                    _ => None,
+                })
+            }
+        }
+        None => passed,
+    };
+    if kb.value_is_unbound_var(&ty) {
+        return;
+    }
+    if matches!(kb.unify_values(carrier, ty, merged), UnifyOutcome::Fail) {
+        merged.contradiction = true;
+    }
 }
 
 /// The scoping / quantifier MARKER applications `step_init` resolves off the

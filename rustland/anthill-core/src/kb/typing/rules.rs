@@ -427,6 +427,9 @@ pub(super) fn type_rule_bodies(
         // 077 S3.4 — each goal over a parametrized relation of facts at the type the clause
         // fixes, written on the goal for the routing pass to carry into its marker.
         stamp_fact_goal_keys(&body_nodes, &typing.fact_keys);
+        // 077 S3.5b — and each goal at the types it puts its relation's columns at, for the
+        // routing pass to build the `SortDomain` dictionaries it passes at.
+        stamp_goal_column_types(&body_nodes, &typing.column_types);
         let (var_types, contradiction) = (typing.var_types, typing.contradiction);
         if contradiction {
             // On a contradiction the receiver sorts are unreliable — skip dispatch
@@ -709,7 +712,6 @@ fn install_inferred_column_bounds(
             continue;
         }
         bounds.push((d, ty.clone()));
-        kb.note_inferred_column_bound(rid, d);
         added = true;
     }
     if !added {
@@ -1081,19 +1083,11 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
             // What fills the bound, or `None` where only the conformance check can stand: a
             // WRITTEN domain's own clause (it IS the generator), a type with no domain, or a
             // KB that never declared `SortDomain` — the check then still guards the bound.
-            // A bound the author wrote at a type parameter the clause states a requirement at,
-            // or around one (`?x: A`, `?l: List[T = E]` under `WeakOrd[T = E]`), keeps the
-            // check, which asks the requirement of the value's type. One the clause's typing
-            // inferred (`?r` a `Result[E = P, T = Int64]`, `catchP`'s result) is the column's
-            // own type test, which states no requirement (060.1 §8.1): the parameter's is asked
-            // at its own column and by the guard's read. A `SortDomain` guard states none
-            // beside the column's own (077 S3.3): it is the domain the fill reads.
-            let states_a_requirement = !kb.has_inferred_column_bound(rid, db_index)
-                && bound_states_a_requirement(kb, rid, bound_tid);
-            let fill: Option<Vec<Rc<NodeOccurrence>>> = if written_domain
-                || states_a_requirement
-                || !bound_is_fillable(kb, bound_tid)
-            {
+            // A column under a guard fills as any typed column does (077 S3.5, decided
+            // 2026-12-06; 060.1 §9 item 6): its `SortDomain` is implicit beside the guard's
+            // requirement, and a citation passes both. A `SortDomain` guard is that domain
+            // (077 S3.3).
+            let fill: Option<Vec<Rc<NodeOccurrence>>> = if written_domain || !bound_is_fillable(kb, bound_tid) {
                 None
             } else if term_mentions_var(kb, bound_tid) {
                 // 077 S3.3 (060.1 §9 item 4) — the column's dictionary, built here from the
@@ -1135,23 +1129,6 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         kb.prepend_generated_body_goals(rid, prepended);
         kb.append_generated_body_goals(rid, appended);
     }
-}
-
-/// Proposal 077 S3.3 — does `bound`, a typed column's bound in clause `rid`, name a type
-/// variable the clause guards with a requirement OTHER than `SortDomain`? Such a column keeps
-/// the conformance check, which asks the requirement of the value's type (S3.5 decides it). A
-/// `SortDomain` guard (`rule p[A](?w: List[T = A]) :- SortDomain[T = A], …`) is the column's own
-/// domain: the column fills through it.
-fn bound_states_a_requirement(kb: &KnowledgeBase, rid: crate::kb::RuleId, bound: TermId) -> bool {
-    let vars = debruijn_vars(kb, bound);
-    if vars.is_empty() {
-        return false;
-    }
-    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC).map(|s| kb.canonical_sort_sym(s));
-    kb.rule_provider_requirements(rid).iter().any(|r| {
-        vars.contains(&r.carrier)
-            && type_term_head_sym(kb, r.instance).map(|h| kb.canonical_sort_sym(h)) != sort_domain
-    })
 }
 
 /// Proposal 077 S3.3 (060.1 §9 items 4 and 6) — the `SortDomain` dictionary of the typed column
@@ -1220,7 +1197,7 @@ fn column_domain_dictionary(
 
 /// The `SortDomain` dictionary of a GROUND part of a bound, as a citation's at that type is built
 /// ([`sort_domain_route`]); `None` where it has none.
-fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSyms, spec: Symbol, ty: TermId) -> Option<TermId> {
+pub(super) fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSyms, spec: Symbol, ty: TermId) -> Option<TermId> {
     let mut misfits = Vec::new();
     let dict = sort_domain_route(
         kb,
@@ -1600,9 +1577,8 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 
 /// Can a value of the bound's type be FILLED: its sort has a `SortDomain`, and so does every
 /// argument that sort's `fill` reads — its conditions? A tuple can where each of its components
-/// can. A variable counts, being pinned when the clause runs. Provider-constrained carrier
-/// variables are gated separately by [`bound_states_a_requirement`]; their obligation is a
-/// dictionary read, not a fillable spec type. A function type or abstract sort keeps only the
+/// can. A variable counts: its domain is its parameter read's, which each citation passes,
+/// under a guard or not (077 S3.5). A function type or abstract sort keeps only the
 /// conformance check.
 fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
