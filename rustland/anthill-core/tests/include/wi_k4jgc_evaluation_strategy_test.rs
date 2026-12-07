@@ -185,7 +185,7 @@ fn undecided_causes(kb: &mut KnowledgeBase, rel: &str) -> Vec<Vec<UnknownCause>>
         pos_args: SmallVec::from_elem(r_var, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .iter()
         .map(|sol| sol.undecided.iter().map(|(_, cause)| *cause).collect())
         .collect()
@@ -376,7 +376,7 @@ fn a_raising_call_propagates_where_it_is_read() {
     let mut kb = kb();
     for rel in ["divBound", "divTested", "divArgument", "divRelation"] {
         let goal = crate::common::query_pattern_term(&mut kb, &format!("k4jgc.{rel}(?r)"));
-        let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
         assert!(sols.is_empty(), "{rel}: no value, so no answer; got {}", sols.len());
         assert!(stats.truncated, "{rel}: the raise marks the answer set incomplete");
     }

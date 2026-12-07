@@ -131,9 +131,13 @@ fn a_bare_value_is_wrapped_under_an_option_of_a_type_holding_a_value() {
 }
 
 /// A `[…]` literal written for a field declared a `Set` stays as written, also when the
-/// set's element type holds a value: a `cons` pattern, asked at run time, matches nothing,
-/// and the fact is there. Written in a clause, the pattern is refused at load — a `List` at
-/// the `Set` field (068-implementation §6.2, decision 3).
+/// set's element type holds a value: the fact is stored with the flat literal, and it is
+/// there. A `cons` pattern at the field is refused where it is read — a `List` at the `Set`
+/// field (068-implementation §6.2, decision 3) — in a clause at load, and in a query where
+/// the query is typed (077 S3.5c item 6). Before item 6 the query asked the `cons` pattern and
+/// counted no answer; the shape is read off the stored fact now ([`stored_facts`]).
+///
+/// [`stored_facts`]: crate::common::stored_facts
 #[test]
 fn a_literal_stays_flat_under_a_set_of_a_type_holding_a_value() {
     let decls = "  entity Tagged(tags: Set[T = Foo[T = Int64, N = 3]])\n  \
@@ -142,14 +146,22 @@ fn a_literal_stays_flat_under_a_set_of_a_type_holding_a_value() {
         "dfset",
         &format!("{decls}  rule set_whole(?m) :- mark(?m), tagged(Tagged(tags: ?))"),
     ));
-    assert_eq!(
-        crate::common::pattern_hits(
-            &mut kb,
-            "test.dfset.tagged(test.dfset.Tagged(tags: anthill.prelude.List.cons(head: ?, tail: ?)))"
-        ),
-        0
+    let stored = crate::common::stored_facts(&mut kb, "test.dfset.tagged");
+    assert!(
+        stored.len() == 1 && stored[0].contains("ListLiteral("),
+        "the literal is stored flat, not as a `cons` spine: {stored:?}"
     );
     assert_eq!(ints(&mut kb, "test.dfset.set_whole"), [1]);
+    let refusals = crate::common::query_pattern_refusals(
+        &mut kb,
+        "test.dfset.tagged(test.dfset.Tagged(tags: anthill.prelude.List.cons(head: ?, tail: ?)))",
+    );
+    assert!(
+        refusals.iter().any(|r| r
+            .contains("type mismatch in Tagged.tags (entity-field): expected Set[T = Foo[")
+            && r.contains("got List[T = ")),
+        "the query is refused as the clause below is: {refusals:#?}"
+    );
     let errs = crate::common::load_errors_of(&source(
         "dfset",
         &format!(
@@ -177,7 +189,7 @@ fn a_query_pattern_matches_what_was_stored_under_a_type_holding_a_value() {
     fn hits(kb: &mut KnowledgeBase, pattern: &str) -> usize {
         use anthill_core::kb::resolve::ResolveConfig;
         let goal = crate::common::query_pattern_term(kb, pattern);
-        kb.resolve(&[goal], &ResolveConfig::default()).len()
+        kb.resolve_typed(&goal, &ResolveConfig::default()).len()
     }
     assert_eq!(hits(&mut kb, "tagged(Tagged(tags: [foo(v: 1), foo(v: 2)]))"), 1);
     assert_eq!(hits(&mut kb, "tagged(Tagged(tags: [foo(v: 1), foo(v: 9)]))"), 0);

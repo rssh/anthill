@@ -77,7 +77,7 @@ fn one_float(kb: &mut KnowledgeBase, qn: &str) -> f64 {
 /// How many solutions `pattern` has, through the shipped query-pattern path.
 fn pattern_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// The four entities the round trip persists, one per value so a row is attributable.

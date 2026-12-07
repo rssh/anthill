@@ -256,7 +256,7 @@ fn a_positional_entity_leaf_meets_its_named_fact() {
         pos: Vec::new().into(),
         named: vec![(term, positional)].into(),
     };
-    let mut stream = kb.execute_logical_query(&query).expect("the leaf lowers");
+    let mut stream = kb.execute_typed_logical_query(&query).expect("the leaf lowers");
     let mut rows = 0;
     while let Some((_, rest)) = stream.split_first(&mut kb).expect("no fault") {
         rows += 1;

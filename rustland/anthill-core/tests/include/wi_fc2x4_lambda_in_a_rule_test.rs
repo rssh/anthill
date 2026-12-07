@@ -166,7 +166,7 @@ fn load(ns: &str, body: &str) -> KnowledgeBase {
 /// the shape that residualizes when the bridge declines.
 fn definite(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()

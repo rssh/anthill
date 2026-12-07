@@ -188,24 +188,33 @@ fn a_defined_quantifier_body_is_not_refused() {
     assert!(out.stdout.contains("true"), "stdout:\n{}", out.stdout);
 }
 
-// ── The scope boundary: DATA positions are not walked ───────────────
+// ── The scope boundary: DATA positions are the typing's ─────────────
 
-/// An undefined functor in a DATA slot — a constructor argument, not a goal — is
-/// NOT flagged: `base(nonesuch(1))` walks `base` (defined) but not into its data
-/// argument. The query simply matches no fact and answers `no solutions`, exit 0.
-/// Refusing here would reject legitimate data; unknown data constructors are a
-/// separate concern from an undefined GOAL functor (WI-863 scope).
+/// An undefined functor in a DATA slot — a constructor argument, not a goal — is refused
+/// where the query is read, as a rule body's is (WI-1058): a query is a rule body with no
+/// head, typed as one (077 S3.5c item 6, decided with the user 2026-12-07). The goal walk
+/// above still does not enter it: `base(nonesuch(1))` is refused by the typing, naming
+/// `nonesuch`, and answers nothing.
+///
+/// It was not refused before: WI-863 left a data slot to resolution, the query matched no
+/// fact and answered `no solutions`, exit 0.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over the CLI
+/// suite): the refusal is the walk's, the one a rule body's goal gets
+/// (`typing::rule_goal_routes::walk_query_goals`). With a written query's goal walked only
+/// where it holds a call owing a dictionary, this row fails: `no solutions`, exit 0.
 #[test]
-fn an_unknown_functor_in_a_data_position_is_not_refused() {
+fn an_unknown_functor_in_a_data_position_is_refused_as_in_a_rule_body() {
     let out = query_props(&["base(nonesuch(1))"]);
+    assert_eq!(out.code, 1, "refused; stdout:\n{}\nstderr:\n{}", out.stdout, out.stderr);
     assert!(
-        answered(&out),
-        "a data-position functor must not be refused; stderr:\n{}",
+        out.has_diagnostic("error:", "`nonesuch` names nothing"),
+        "the refusal names the data term; stderr:\n{}",
         out.stderr
     );
     assert!(
-        out.has_stdout_line("no solutions"),
-        "stdout:\n{}",
+        !out.has_stdout_line("no solutions"),
+        "a refused pattern reports no answer; stdout:\n{}",
         out.stdout
     );
 }

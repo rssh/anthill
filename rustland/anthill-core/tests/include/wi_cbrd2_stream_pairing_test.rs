@@ -66,7 +66,7 @@
 
 use anthill_core::kb::resolve::value_pairings_by_this_thread;
 
-use crate::common::{load_errors_of, load_kb_with, load_stdlib_kb, pattern_last_ints, query_unary};
+use crate::common::{load_errors_of, load_kb_with, load_stdlib_kb, pattern_last_ints};
 
 /// `f`'s result and the pairings from a value's own sort during it, the shared base loaded first.
 fn counting<R>(f: impl FnOnce() -> R) -> (R, usize) {
@@ -170,20 +170,25 @@ fn the_carriers_result_is_its_value() {
 
 /// A receiver at `Stream` itself is the instance the citation made of `[1, 2, 3]`, and the tail
 /// its member returns is an instance too: `secondOfAny` answers `2` with nothing found from a
-/// value, and `tailOfAny`'s answer is `Instance(<List's Stream>, [2, 3])`. Passes either way.
+/// value. `tailOfAny`'s column is at `Stream`, which a query's variable is passed no provider of
+/// (077 S3.5c), so the query writes the list's type, and its answer is read at that type: the
+/// list `[2, 3]`. Asked bare and typed by no load, it was `Instance(<List's Stream>, [2, 3])`.
+/// Passes either way.
 #[test]
 fn a_receiver_at_the_abstract_sort_keeps_its_instance() {
     let mut kb = load_kb_with(SRC);
     let (second, pairings) = counting(|| pattern_last_ints(&mut kb, "test.cbrd2.sp.secondOfAny(?x)"));
     assert_eq!(second, vec![2]);
     assert_eq!(pairings, 0, "a tail paired from the list it holds");
-    let rows = query_unary(&mut kb, "test.cbrd2.sp.tailOfAny");
-    let [(anthill_core::eval::Value::Entity { functor, pos, .. }, true)] = rows.as_slice() else {
-        panic!("one definite answer, an entity: {rows:?}");
+    let rows = crate::common::pattern_unary(
+        &mut kb,
+        "test.cbrd2.sp.tailOfAny(?r: anthill.prelude.List[T = anthill.prelude.Int64])",
+    );
+    let [(answer, true)] = rows.as_slice() else {
+        panic!("one definite answer: {rows:?}");
     };
-    assert_eq!(kb.qualified_name_of(*functor), "anthill.realization.runtime.Instance");
-    let held = anthill_core::kb::typing::type_display_name_value(&kb, &pos[1]);
-    assert_eq!(held, "cons[head = 2, tail = cons[head = 3, tail = nil]]");
+    let shown = anthill_core::kb::typing::type_display_name_value(&kb, answer);
+    assert_eq!(shown, "cons[head = 2, tail = cons[head = 3, tail = nil]]");
 }
 
 const ITER: &str = r#"
@@ -205,6 +210,9 @@ end
 /// `Iterable.isEmpty` at `List` runs `Stream.isEmpty`, whose receiver is the instance the
 /// dictionary makes: through a guard's dictionary (`emp`), and in a constraint over a column
 /// (`nonEmpty(?ls)`, holding over `["a"]` and violated by `[]`), nothing found from a value.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_default_member_takes_the_dictionarys_instance() {
     let mut kb = load_kb_with(ITER);

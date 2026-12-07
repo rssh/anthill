@@ -645,7 +645,7 @@ pub(super) fn find_spec_op_for_clause_slot(
     if resolved_var(kb, recv_ty).is_none() {
         return Ok(None);
     }
-    let types: Vec<Value> = env.debruijn_types().cloned().collect();
+    let types: Vec<Value> = env.clause_var_types().cloned().collect();
     let mut definers: Vec<(Symbol, Symbol)> = Vec::new();
     for ty in &types {
         let TypeExtractor::Parameterized { base, bindings } = extract_type(kb, ty) else {

@@ -16,7 +16,6 @@
 //! marked RESOLVER, the typer's leg fails the row marked TYPER; the controls pass either way.
 
 use anthill_core::eval::Value;
-use anthill_core::kb::load::QueryPattern;
 use anthill_core::kb::resolve::ResolveConfig;
 use anthill_core::kb::KnowledgeBase;
 
@@ -61,8 +60,8 @@ end
 /// in the namespace: a suspension reads as neither a success nor a refutation.
 fn count(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let qualified = format!("{NS}.{}", pattern.replace("leaf(", &format!("{NS}.Leaf.leaf(")));
-    let goal: QueryPattern = crate::common::query_pattern_term(kb, &qualified);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let goal = crate::common::query_pattern_term(kb, &qualified);
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
 }
 

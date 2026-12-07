@@ -255,7 +255,7 @@ fn a_goal_position_and_is_the_conjunction() {
         let ns = format!("test.wi1046.andgoal{}.both1046(?x)", op.len());
         let mut kb = crate::common::load_kb_with(&mk(op));
         let goal = crate::common::query_pattern_term(&mut kb, &ns);
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default()).len()
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default()).len()
     };
     assert_eq!(count("&"), 1, "`l(?x) & r(?x)` answers the one shared binding");
     assert_eq!(count(","), 1, "…and the COMMA answers the same — that is the claim");
@@ -365,7 +365,7 @@ fn the_equals_versus_ampersand_precedence_trap_is_a_silent_zero() {
     let definite = |kb: &mut anthill_core::kb::KnowledgeBase, pred: &str| {
         let goal =
             crate::common::query_pattern_term(kb, &format!("test.wi1046.precedence.{pred}(1)"));
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
             .iter()
             .filter(|s| s.is_definite())
             .count()
@@ -432,8 +432,7 @@ fn a_query_pattern_discharge_does_not_refuse_its_own_hypothesis() {
     let mut kb = crate::common::load_kb_with(
         "namespace test.wi1046.q\n  fact seed1046(1)\n  rule ok1046(?x) :- seed1046(?x)\nend\n",
     );
-    let qt =
-        crate::common::query_pattern_term(&mut kb, "not((forall(?h), hyp1046(?h) -: hyp1046(?h)))");
+    let qt = crate::common::query_pattern(&mut kb, "not((forall(?h), hyp1046(?h) -: hyp1046(?h)))");
     let undefined: Vec<String> = kb
         .undefined_query_goal_functors(&qt)
         .iter()

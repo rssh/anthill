@@ -99,6 +99,8 @@ fn a_forall_constraint_over_an_undefined_eq_is_undecidable() {
     ));
 }
 
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_branch_a_later_goal_refutes_is_not_left_undecided() {
     // `not(eq(red, red))` is undecided, and `isBlue(red)` after it is FALSE: the branch is
@@ -122,6 +124,8 @@ fn a_branch_a_later_goal_refutes_is_not_left_undecided() {
     }
 }
 
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_decided_constraint_over_a_defined_eq_is_reported_as_before() {
     // CONTROL (the ticket's): the same program with the `eq` defined. Violated, as at HEAD.

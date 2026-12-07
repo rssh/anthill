@@ -366,7 +366,7 @@ fn rule_answers(
             max_solutions: 10,
             ..ResolveConfig::default()
         };
-        kb.resolve(&[goal], &cfg)
+        kb.resolve(&[goal], &cfg).expect("the query types")
             .iter()
             .filter(|s| s.is_definite())
             .count()

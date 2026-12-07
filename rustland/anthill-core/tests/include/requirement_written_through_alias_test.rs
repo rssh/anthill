@@ -339,7 +339,7 @@ fn required_specs(kb: &mut KnowledgeBase, sort_qn: &str) -> Vec<Value> {
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    let solutions = kb.resolve(&[goal], &config);
+    let solutions = kb.resolve(&[goal], &config).expect("the query types");
     solutions
         .iter()
         .map(|s| kb.reify(var_inst, &s.subst))

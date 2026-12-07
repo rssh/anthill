@@ -429,6 +429,11 @@ pub(super) fn type_check_sorts_collect(
     // A bracket the loader refused was the load's: its bodies are typed.
     kb.refused_bracket_sites.clear();
 
+    // 077 S3.5c — each quantified constraint's goals, typed as one query once the rules and the
+    // bodies are: its goals read the columns their typing stamped.
+    sources.resize(errors.len(), None);
+    type_constraint_goals(kb, &mut errors, &mut sources);
+
     // WI-745: `sources` stays parallel to `errors` — the sealed-code passes below push in
     // pairs, and the caller zips the two, so a refusal pushed above without its source would
     // otherwise take the ones after it with it.

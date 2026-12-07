@@ -335,7 +335,7 @@ fn bool_is_audited_and_ite_is_not_one_of_its_operations() {
                     simplify,
                     ..Default::default()
                 },
-            )
+            ).expect("the query types")
             .iter()
             .filter(|s| s.is_definite())
             .count()

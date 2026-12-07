@@ -204,13 +204,14 @@ fn the_carrier_less_call_answers_the_carriers_own_number() {
 /// it and no provision answers it at every `T` — the instance at the call, or the call through
 /// a named requirement, is the repair the refusal names. So is the bare call beside an
 /// unnamed guard, as in an operation body, and the call asked as a query, which is typed where
-/// it is read (WI-20261105-CBRD2). The run-time half is the call built at run time, which no load
-/// types: value-direction reads the operands' carried types and a nullary call has none, so
-/// `Sum` and `Prod` TIE and no implementation is reachable — UNREDUCED (proposal 068 §2), one
-/// undecided row naming that cause. The clause loaded and answered that undecided row until
-/// RYDNV; it answered nothing, silently, until WI-20260926-CYNPE made the WI-938 hook route a
-/// call that did not run instead of sending it to candidate selection — so the goal is ALSO the
-/// run-time supplier-TIE row of that ticket.
+/// it is read (WI-20261105-CBRD2), and the call built at run time, typed where it is asked (077
+/// S3.5c). That call ran before, typed by no load: value-direction reads the operands' carried
+/// types and a nullary call has none, so `Sum` and `Prod` TIED and no implementation was
+/// reachable — UNREDUCED (proposal 068 §2), one undecided row naming that cause. It was the
+/// run-time supplier-TIE row of WI-20260926-CYNPE, and no goal reaches that tie now. The clause
+/// loaded and answered that undecided row until RYDNV; it answered nothing, silently, until
+/// CYNPE made the WI-938 hook route a call that did not run instead of sending it to candidate
+/// selection.
 #[test]
 fn the_same_clause_without_the_require_has_no_definite_answer() {
     crate::common::assert_refused_naming(
@@ -236,16 +237,13 @@ fn the_same_clause_without_the_require_has_no_definite_answer() {
         "the call asked as a query, typed where it is read",
     );
     let goal = crate::common::run_time_goal(&mut kb, "test.nar1x.Zeroable.zero(?r)");
-    let causes: Vec<Vec<anthill_core::kb::resolve::UnknownCause>> = kb
+    let refused = kb
         .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
-        .iter()
-        .map(|sol| sol.undecided.iter().map(|(_, cause)| *cause).collect())
-        .collect();
-    assert_eq!(
-        causes,
-        vec![vec![anthill_core::kb::resolve::UnknownCause::Unreduced]],
-        "asked as a query, nothing can name an implementation of a nullary spec op: one \
-         undecided row, naming the cause",
+        .expect_err("the call built at run time is typed where it is asked, and refused");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["test.nar1x.Zeroable.zero", "`Zeroable[T = …].zero(…)`"],
+        "the call built at run time, as the query",
     );
 }
 

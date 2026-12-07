@@ -64,7 +64,7 @@ fn query(
         max_solutions: 100,
         ..Default::default()
     };
-    kb.resolve(&[g], &cfg)
+    kb.resolve(&[g], &cfg).expect("the query types")
 }
 
 /// Ancestor: the transitive closure of `parent`, and the three modes the example

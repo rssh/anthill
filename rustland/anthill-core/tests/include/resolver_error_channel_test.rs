@@ -58,7 +58,7 @@ end
 fn resolve_answer(src: &str, ns: &str) -> (Vec<anthill_core::kb::resolve::Solution>, Vec<String>) {
     let mut kb = crate::common::load_kb_with(src);
     let goal = crate::common::query_pattern_term(&mut kb, &format!("{ns}.answer(?r)"));
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let msgs = stats.errors.iter().map(|e| e.message.clone()).collect();
     (sols, msgs)
 }
@@ -194,7 +194,7 @@ end
 "#;
     let mut kb = crate::common::load_kb_with(src);
     let goal = crate::common::query_pattern_term(&mut kb, "rec.naf.ok(?r)");
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
         !stats.errors.is_empty(),
         "the faulted candidate's message must survive the sub-search"

@@ -92,13 +92,36 @@ pub(super) struct ClauseConstraints {
     /// facts at its type, in the clause's own terms.
     pub(super) fact_keys: Vec<FactGoalKey>,
     /// 077 S3.5b — what [`settle_goal_column_types`] read: each goal the clause commits to, at the
-    /// types it puts its relation's columns at.
+    /// types it puts its relation's columns at. 077 S3.5c — and each goal it does not commit to,
+    /// read in its scope ([`settle_scoped_goals`]).
     pub(super) column_types: Vec<GoalColumnTypes>,
+    /// 077 S3.5c — the scope the walk is in, where it reads a goal the clause does not commit to
+    /// ([`ScopedGoals`]); `None` at the clause's own goals.
+    scope: Option<usize>,
+    /// 077 S3.5c — the goals the clause does not commit to, each in its scope.
+    scoped: ScopedGoals,
     /// Whether the occurrence the walk reads next is an argument of an operation's call — set by
     /// the call for its argument, taken by the argument ([`walk_occurrence_type_constraints`]) —
     /// so a lambda written there is met with its parameter as the call's check leaves it
     /// ([`LambdaAt::OperationParameter`]).
     lambda_at_operation: bool,
+}
+
+/// 077 S3.5c (060.1 §8.24 (i)) — THE GOALS A CLAUSE DOES NOT COMMIT TO, as its walk met them: a
+/// negand, each branch of `|`, a quantifier's body and binders, a discharge's binders, hypotheses
+/// and consequent. Each is a SCOPE, which types its variables for itself alone (kernel-language
+/// §5.3), as the query typer's scopes are read (`Scopes`, rule_goal_routes). Read once the clause
+/// is typed, each scope on a copy of the typing around it ([`settle_scoped_goals`]).
+#[derive(Default)]
+pub(super) struct ScopedGoals {
+    /// Each scope's enclosing one, by index, in the order the walk opened them: a scope after the
+    /// one around it. `None` for a scope at the clause's own goals.
+    scopes: Vec<Option<usize>>,
+    /// Each goal on a relation in a scope, with the scope's index.
+    goals: Vec<(usize, Symbol, Rc<NodeOccurrence>)>,
+    /// Each goal over an entity's facts in a scope, at a fresh instance of its sort
+    /// ([`entity_fact_goal_position`]), with the scope's index.
+    fact_goals: Vec<(usize, EntityFactGoal)>,
 }
 
 impl ClauseConstraints {
@@ -124,6 +147,8 @@ impl ClauseConstraints {
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
             column_types: Vec::new(),
+            scope: None,
+            scoped: ScopedGoals::default(),
             lambda_at_operation: false,
         }
     }
@@ -154,6 +179,10 @@ impl ClauseConstraints {
             fact_goals: Vec::new(),
             fact_keys: Vec::new(),
             column_types: Vec::new(),
+            // A trial reads values and late positions, which hold no goal: it opens no scope and
+            // meets no goal of one ([`Self::commit`]).
+            scope: self.scope,
+            scoped: ScopedGoals::default(),
             lambda_at_operation: self.lambda_at_operation,
         }
     }
@@ -179,6 +208,23 @@ impl ClauseConstraints {
         self.uncommitted_vars = trial.uncommitted_vars;
         self.every_instance = trial.every_instance;
         self.fact_goals.extend(trial.fact_goals);
+        let ScopedGoals { scopes, goals, fact_goals } = trial.scoped;
+        assert!(
+            scopes.is_empty() && goals.is_empty() && fact_goals.is_empty(),
+            "a trial reads values, which hold no goal of a scope"
+        );
+    }
+
+    /// 077 S3.5c — open a scope inside the one the walk is in ([`ScopedGoals`]); its index.
+    fn open_scope(&mut self) -> usize {
+        self.scoped.scopes.push(self.scope);
+        self.scoped.scopes.len() - 1
+    }
+
+    /// The scope a goal the clause does not commit to is read in. Every such goal is in one: the
+    /// walk opens one where a goal's commitment ends ([`walk_occurrence_type_constraints`]).
+    fn goal_scope(&self) -> usize {
+        self.scope.expect("a goal the clause does not commit to is in a scope")
     }
 }
 
@@ -1213,9 +1259,11 @@ fn walk_occurrence_type_constraints(
             let bracket = call_bracket_instances(kb, occ, expr, functor);
             // 077 S3.4 — A GOAL OVER AN ENTITY'S FACTS IS AT ITS SORT, at the parameters the
             // clause fixes: the construction meets a fresh instance of the sort's own application,
-            // whose variables are read once the clause is typed ([`settle_fact_goals`]). A goal the
-            // clause commits to: a negand or a `|` branch is typed for itself alone.
-            let (fact_own, fact_goal) = match (goal && committed && position.is_none())
+            // whose variables are read once the clause is typed ([`settle_fact_goals`]). 077 S3.5c
+            // — a goal the clause does not commit to too, read in its scope
+            // ([`settle_scoped_goals`]): a goal is no value, so the slot a connective declares for
+            // it (`not(query: Term)`) is not its type.
+            let (fact_own, fact_goal) = match (goal && (position.is_none() || !committed))
                 .then(|| entity_fact_goal_position(kb, functor))
                 .flatten()
             {
@@ -1226,12 +1274,18 @@ fn walk_occurrence_type_constraints(
             let (mut nested, result) =
                 constrain_application(kb, functor, pos_args, named_args, &bracket, position, st);
             if let Some((sort, slots)) = fact_goal {
-                st.fact_goals.push(EntityFactGoal {
+                let fact_goal = EntityFactGoal {
                     goal: Rc::clone(occ),
                     functor,
                     sort,
                     slots,
-                });
+                };
+                if committed {
+                    st.fact_goals.push(fact_goal);
+                } else {
+                    let scope = st.goal_scope();
+                    st.scoped.fact_goals.push((scope, fact_goal));
+                }
             }
             // An operation named without parentheses where the call expects a function is that
             // function (§5.4), typed with the call by the dispatch walk, which types the call
@@ -1316,12 +1370,17 @@ fn walk_occurrence_type_constraints(
                     });
                 }
             }
-            if goal && committed {
+            if goal {
                 if let Some(functor) = rule_goal_functor(kb, expr, pos) {
-                    st.late.push(LatePosition::RuleGoal {
-                        functor,
-                        goal: Rc::clone(occ),
-                    });
+                    if committed {
+                        st.late.push(LatePosition::RuleGoal {
+                            functor,
+                            goal: Rc::clone(occ),
+                        });
+                    } else {
+                        let scope = st.goal_scope();
+                        st.scoped.goals.push((scope, functor, Rc::clone(occ)));
+                    }
                 }
             }
             nested
@@ -1406,6 +1465,13 @@ fn walk_occurrence_type_constraints(
     for_each_child(expr, |c| children.push(Rc::clone(c)));
     let child_pos = child_body_positions(kb, expr, pos, children.len());
     let operation_call = is_operation_call(kb, occ);
+    // 077 S3.5c — the scope a goal of a slot is read in, where the clause does not commit to it
+    // ([`ScopedGoals`]): each branch of `|` its own, one for a negand's or a quantifier's slots,
+    // and the scope around for a conjunction's. A goal whose commitment ends here without a
+    // connective that scopes it (`SLDProof.of`'s) is a scope of its own.
+    let scopes = if goal { goal_scopes(kb, expr) } else { GoalScopes::Around };
+    let mut slots_scope: Option<usize> = None;
+    let around = st.scope;
     for (index, (c, p)) in children.iter().zip(child_pos).enumerate() {
         let position = nested_position(&nested, index);
         let child_committed = match p {
@@ -1415,9 +1481,53 @@ fn walk_occurrence_type_constraints(
             BodyPos::Value => committed,
             BodyPos::Untyped => false,
         };
+        if matches!(p, BodyPos::Goal(_) | BodyPos::GoalTuple(_)) && !child_committed {
+            st.scope = match (scopes, around) {
+                (GoalScopes::EachBranch, _) => Some(st.open_scope()),
+                (GoalScopes::One, _) | (GoalScopes::Around, None) => {
+                    Some(*slots_scope.get_or_insert_with(|| st.open_scope()))
+                }
+                (GoalScopes::Around, Some(around)) => Some(around),
+            };
+        }
         st.lambda_at_operation = operation_call;
         collect_occurrence_type_constraints(kb, c, position, p, child_committed, st);
         st.lambda_at_operation = false;
+        st.scope = around;
+    }
+}
+
+/// 077 S3.5c — how the goals in a connective's slots stand to the scope around it
+/// ([`ScopedGoals`]), as the query typer reads them (`Scopes::read`, rule_goal_routes).
+#[derive(Clone, Copy)]
+enum GoalScopes {
+    /// Each branch of `|` is a scope of its own: two branches may type a variable apart.
+    EachBranch,
+    /// One scope for the connective's slots: a negand, a quantifier's binders and body, a
+    /// discharge's binders, hypotheses and consequent.
+    One,
+    /// The goals stand where the connective does: a conjunction, `SLDProof.of`.
+    Around,
+}
+
+/// The [`GoalScopes`] of the goal `expr`.
+fn goal_scopes(kb: &KnowledgeBase, expr: &Expr) -> GoalScopes {
+    use crate::kb::resolve::BuiltinTag;
+    let Some((functor, pos_args, _)) = expr_call_parts(expr) else {
+        return GoalScopes::Around;
+    };
+    let arity = pos_args.len();
+    if (kb.is_goal_connective(functor, arity) && !kb.is_goal_conjunction(functor, arity))
+        || kb.builtin_of(functor) == Some(BuiltinTag::PushChoice)
+    {
+        GoalScopes::EachBranch
+    } else if matches!(
+        kb.builtin_of(functor),
+        Some(BuiltinTag::Not | BuiltinTag::ForallIn | BuiltinTag::SomeIn | BuiltinTag::ForallImpl)
+    ) {
+        GoalScopes::One
+    } else {
+        GoalScopes::Around
     }
 }
 
@@ -2320,13 +2430,27 @@ pub(crate) fn is_structural_type_form(kb: &KnowledgeBase, functor: Symbol) -> bo
 #[derive(Clone, Copy)]
 pub(super) enum ClauseSite<'a> {
     Rule { rid: RuleId, head: TermId },
-    /// A query's goals; `refuse` where the query is held to §9 item 2 here — a written one, not a
-    /// drained one ([`QueryReading`]) — so its goals are read at their columns.
+    /// A query's goals; `refuse` where the query is held to §9 item 2 here — the query's own
+    /// typing, not the typed variables' check, which reads the same goals again
+    /// (`refuse_misfitting_typed_variables`) — so its goals are read at their columns.
+    /// `constraint` where the query is a quantified constraint's goals (077 S3.5c).
     Query {
         domain: Symbol,
         goals: &'a [Rc<NodeOccurrence>],
         refuse: bool,
+        constraint: Option<ConstraintSite<'a>>,
     },
+}
+
+/// 077 S3.5c — the quantified constraint a query's goals are (`rule_goal_routes::route_goals`):
+/// its label, where it is written, the scope it is written in, and its variables' written
+/// types, each its bound as a rule head's is (kernel-language §6.2).
+#[derive(Clone, Copy)]
+pub(crate) struct ConstraintSite<'a> {
+    pub(crate) label: Symbol,
+    pub(crate) site: crate::span::SourceSpan,
+    pub(crate) domain: Symbol,
+    pub(crate) bounds: &'a [(VarId, Value)],
 }
 
 impl ClauseSite<'_> {
@@ -2357,10 +2481,14 @@ impl ClauseSite<'_> {
     }
 
     /// The name a disagreement in the clause's body is reported under.
-    fn name(self, kb: &mut KnowledgeBase) -> Symbol {
+    pub(super) fn name(self, kb: &mut KnowledgeBase) -> Symbol {
         match self {
             Self::Rule { rid, .. } => kb.head_functor(kb.rule_head(rid)).unwrap_or_else(|| kb.intern("clause")),
-            Self::Query { .. } => kb.intern("query"),
+            Self::Query {
+                constraint: Some(constraint),
+                ..
+            } => constraint.label,
+            Self::Query { constraint: None, .. } => kb.intern("query"),
         }
     }
 
@@ -2399,7 +2527,14 @@ pub(super) fn settle_late_positions(
             let span = kb.rule_head_span(rid);
             settle_head_bounds(kb, rid, own, st, disagreements, span, &frame)
         }
-        ClauseSite::Query { .. } => Vec::new(),
+        ClauseSite::Query {
+            constraint: Some(constraint),
+            ..
+        } => {
+            settle_constraint_bounds(kb, constraint, st, disagreements);
+            Vec::new()
+        }
+        ClauseSite::Query { constraint: None, .. } => Vec::new(),
     };
     // What can be read only once something else is: a dot, whose receiver must be typed,
     // and a result whose type is computed from its operands (`field_access`'s `FieldOf`,
@@ -2511,11 +2646,14 @@ pub(super) fn settle_late_positions(
                 // Compared in a RELATIONAL clause only: an equation or a guarded law
                 // (`isEmpty(?xs) = true :- ?xs === nil`, whose `?xs` is at a spec operation's
                 // parameter) is a premise a proof from Γ takes, with no column a call is checked
-                // at, and a query's goals are the boundary values cross at.
-                if let ClauseSite::Rule { rid, .. } = site {
-                    if !kb.has_equational_head(rid) {
-                        equality_sides.push(late);
-                    }
+                // at. A query's goals are held to what a relational body's are, a quantified
+                // constraint's among them (077 S3.5c item 6, kernel-language §5.3, §6.2); not
+                // the typed variables' check, which reads the same goals again and refuses
+                // nothing.
+                match site {
+                    ClauseSite::Rule { rid, .. } if !kb.has_equational_head(rid) => equality_sides.push(late),
+                    ClauseSite::Query { refuse: true, .. } => equality_sides.push(late),
+                    _ => {}
                 }
                 continue;
             }
@@ -2641,9 +2779,14 @@ pub(super) fn settle_late_positions(
             // 077 S3.5b — and the types each goal it commits to puts its columns at.
             let mut column_types = settle_goal_column_types(kb, site, st, &cited, &rigids);
             column_types.extend(cycle_column_types);
+            // 077 S3.5c — and the goals it does not commit to, each in its scope.
+            let scoped = std::mem::take(&mut st.scoped);
+            let (keys, scoped_columns) = settle_scoped_goals(kb, site, st, scoped, &frame, &rigids);
+            st.fact_keys.extend(keys);
+            column_types.extend(scoped_columns);
             st.column_types = column_types;
         }
-        // A drained query was held to §9 where its citation was typed: nothing to read here.
+        // The typed variables' check: the query's own typing read the columns.
         ClauseSite::Query { refuse: false, .. } => {}
         ClauseSite::Query { goals, refuse: true, .. } => {
             // A query's goals are read at their columns on a copy of its typing, which reads its
@@ -2663,16 +2806,34 @@ pub(super) fn settle_late_positions(
                     continue;
                 };
                 let mut trial = copy.trial();
-                if constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns).is_ok() {
-                    copy.commit(trial);
-                    cited.push(CitedGoal {
-                        functor,
-                        goal,
-                        columns,
-                        at_the_clause_instance: Vec::new(),
-                        fact_slots,
-                        declared,
-                    });
+                match constrain_goal_at_columns(kb, &mut trial, functor, &goal, &columns) {
+                    Ok(()) => {
+                        copy.commit(trial);
+                        cited.push(CitedGoal {
+                            functor,
+                            goal,
+                            columns,
+                            at_the_clause_instance: Vec::new(),
+                            fact_slots,
+                            declared,
+                        });
+                    }
+                    // 077 S3.5c item 6 — a query's goal is held to its relation's columns as a
+                    // rule body's goal is, a quantified constraint's among them (kernel-language
+                    // §5.3, §6.2): an argument that does not fit is refused, in the words a
+                    // rule's misfit gets.
+                    Err((label, arg, column)) => {
+                        let actual = argument_type(kb, &copy, &arg);
+                        let actual = walk_type_deep_value(kb, &copy.subst, &actual);
+                        disagreements.push(ClauseDisagreement {
+                            span: Some(arg.span),
+                            context: TypeErrorContext::RuleColumn {
+                                relation: functor,
+                                column: label,
+                            },
+                            misfit: Misfit::types(kb, &trial.subst, &column, &actual),
+                        });
+                    }
                 }
             }
             let misfits = settle_copied_positions(kb, site, &mut copy, &rigids);
@@ -2681,11 +2842,122 @@ pub(super) fn settle_late_positions(
             // 077 S3.4 — a query's goals over facts too (§8.15): `holder(h: ?x)` at the prompt fixes
             // no type, and is refused as a rule body's goal is.
             settle_fact_goals(kb, site, &mut copy, &cited, &frame, &rigids, true, disagreements);
+            // 077 S3.5c item 6 — WHAT AN ARGUMENT'S COLUMN FINDS IN IT, as a rule's goal reports
+            // it: meeting a compound argument with its column walks it again at that type
+            // ([`constrain_occurrence_at`]), and a field it misfits there, or a construction the
+            // column's instance leaves unmet, is found on the copy. A rule's goal is read on the
+            // clause's own typing, which reports both, judging its constructions after its
+            // goals over facts ([`finish_clause_typing`]); so is the copy. MEASURED before:
+            // `optInt(some("s"))` over `rule optInt(?x: Option[T = Int64]) :- true` answered
+            // nothing, where its clause twin was refused, "type mismatch in some.value
+            // (entity-field): expected Int64, got String". What the walk found already is found
+            // again here, once ([`found_once`]).
+            judge_construction_instances(kb, &mut copy);
+            disagreements.extend(std::mem::take(&mut copy.found));
             st.fact_keys = std::mem::take(&mut copy.fact_keys);
             st.column_types = settle_goal_column_types(kb, site, &copy, &cited, &rigids);
+            // 077 S3.5c — and the goals it does not commit to, each in its scope, around the
+            // copy its own goals were read on.
+            let scoped = std::mem::take(&mut st.scoped);
+            let (keys, scoped_columns) = settle_scoped_goals(kb, site, &copy, scoped, &frame, &rigids);
+            st.fact_keys.extend(keys);
+            st.column_types.extend(scoped_columns);
         }
     }
     rigids
+}
+
+/// 077 S3.5c (060.1 §8.24 (i)) — A GOAL THE CLAUSE DOES NOT COMMIT TO TAKES THE WHOLE'S TYPING: one
+/// under a negation, in a branch of `|`, in a quantifier's body, in a discharge ([`ScopedGoals`]).
+/// Each scope is read on a copy of the typing around it — `typing`, the clause's once its own goals
+/// are read, or the enclosing scope's — with its goals met with their columns there, so what one
+/// branch says of a variable says nothing of another's, nor of the clause's. The fact keys and the
+/// column types of its goals are read on that copy, as the clause's own goals' are, and written on
+/// the goals for the routing ([`stamp_fact_goal_keys`], [`stamp_goal_column_types`]).
+///
+/// NOTHING IS REFUSED HERE, as nothing was before: §9 holds a goal the clause commits to. A goal
+/// in a scope whose type nothing fixes selects its facts at every type, and its column passes
+/// nothing. An argument that does not fit its column fixes nothing there: the goal is read at the
+/// columns the rest of it leaves.
+///
+/// Not while the clause's own relation's columns are being read: that reading writes nothing on
+/// the goals ([`refuse_unfixed_cycle_goals`]). A goal on the clause's own cycle is read at its
+/// relation's columns, as there.
+fn settle_scoped_goals(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    typing: &ClauseConstraints,
+    scoped: ScopedGoals,
+    frame: &[VarId],
+    rigids: &[(VarId, VarId)],
+) -> (Vec<FactGoalKey>, Vec<GoalColumnTypes>) {
+    let own = site.own(kb);
+    if scoped.scopes.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
+        return (Vec::new(), Vec::new());
+    }
+    let ScopedGoals {
+        scopes,
+        goals,
+        fact_goals,
+    } = scoped;
+    let mut keys: Vec<FactGoalKey> = Vec::new();
+    let mut column_types: Vec<GoalColumnTypes> = Vec::new();
+    let mut read: Vec<ClauseConstraints> = Vec::with_capacity(scopes.len());
+    for (n, around) in scopes.iter().enumerate() {
+        let mut scope = match around {
+            Some(around) => read[*around].trial(),
+            None => typing.trial(),
+        };
+        let mut cited: Vec<CitedGoal> = Vec::new();
+        for (_, functor, goal) in goals.iter().filter(|(s, ..)| *s == n) {
+            let Some(GoalColumns {
+                columns,
+                unwritten_params,
+                declared,
+                fact_slots,
+            }) = rule_goal_columns_at_goal(kb, *functor, goal)
+            else {
+                continue;
+            };
+            let (columns, fact_slots) = in_the_clause_terms(kb, frame, rigids, columns, &fact_slots);
+            let mut trial = scope.trial();
+            match constrain_goal_at_columns(kb, &mut trial, *functor, goal, &columns) {
+                Ok(()) => scope.commit(trial),
+                // AN ARGUMENT THAT DOES NOT FIT ITS COLUMN FIXES NOTHING: the goal is at the types
+                // its columns are at as the rest of it leaves them — its receiver bracket, its other
+                // arguments —, each column met alone. A branch may hold such a goal by design: it
+                // fails when it runs (`not(Wrap[T = Int64].el("a"))` holds).
+                Err(_) => {
+                    for one in &columns {
+                        let mut trial = scope.trial();
+                        if constrain_goal_at_columns(kb, &mut trial, *functor, goal, std::slice::from_ref(one)).is_ok() {
+                            scope.commit(trial);
+                        }
+                    }
+                }
+            }
+            cited.push(CitedGoal {
+                functor: *functor,
+                goal: Rc::clone(goal),
+                columns,
+                at_the_clause_instance: at_the_clause_instance(kb, site, *functor, unwritten_params),
+                fact_slots,
+                declared,
+            });
+        }
+        scope.fact_goals = fact_goals
+            .iter()
+            .filter(|(s, _)| *s == n)
+            .map(|(_, g)| g.clone())
+            .collect();
+        // Nothing is refused here (above): what the reading would refuse is dropped.
+        let mut unreported: Vec<ClauseDisagreement> = Vec::new();
+        settle_fact_goals(kb, site, &mut scope, &cited, frame, rigids, false, &mut unreported);
+        keys.append(&mut scope.fact_keys);
+        column_types.extend(settle_goal_column_types(kb, site, &scope, &cited, rigids));
+        read.push(scope);
+    }
+    (keys, column_types)
 }
 
 /// 060.1 §8.15 — A QUERY'S TYPED VARIABLE FIXES THE COLUMNS IT IS AT, as a typed argument does
@@ -3032,17 +3304,24 @@ fn refuse_unfixed_cycle_goals(
     // the clause's misfit, as the main pass's is for any other goal. MEASURED before this was
     // reported: `viaA(?r) :- ceA(lambda () -> "x", ?r)` over a cycle whose goal hands
     // `lambda () -> 1` to a `-> String` operation loaded and answered `?r = 1`.
-    disagreements.extend(settle_copied_positions(kb, site, &mut copy, rigids));
+    let mut misfits = settle_copied_positions(kb, site, &mut copy, rigids);
+    misfits.retain(|d| matches!(d.context, TypeErrorContext::RuleColumn { .. }));
+    disagreements.extend(misfits);
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
     settle_goal_column_types(kb, site, &copy, &cited, rigids)
 }
 
 /// The positions [`constrain_goal_at_columns`] left on `st` — a call's result, a dot's, a
 /// lambda's, in a goal's argument — read as [`settle_late_positions`] reads them, on a copy of a
-/// query's typing ([`refuse_unfixed_relation_goals`]). Answers what does not fit a relation's
-/// column — a lambda the column does not take, which a query is refused for as a rule body's
-/// goal is (060.1 §8.15: "a query is a rule body with no head"). Any other misfit says nothing
-/// here, as a query's late positions said nothing before §9 ([`query_goal_var_types`]).
+/// query's typing or of a clause's ([`refuse_unfixed_relation_goals`]). Answers what does not
+/// fit: a lambda a relation's column does not take, a call's result its place does not take.
+///
+/// A query keeps every misfit, as a rule body's goal reports it (077 S3.5c item 6: a query is
+/// typed as a rule body is). MEASURED before: `intList([idS("a")])` over `rule intList(?x:
+/// List[T = Int64]) :- true` answered nothing, where its clause twin was refused, "type mismatch
+/// in idS.return (op-return): expected String, got Int64"; only a column's misfit was kept, as
+/// a query's late positions said nothing before §9. A cycle goal's copy keeps its column misfits
+/// alone ([`refuse_unfixed_cycle_goals`]).
 fn settle_copied_positions(
     kb: &mut KnowledgeBase,
     site: ClauseSite<'_>,
@@ -3065,7 +3344,6 @@ fn settle_copied_positions(
         .collect();
     let mut found = Vec::new();
     settle_in_rounds(kb, site, st, waiting, rigids, &mut found);
-    found.retain(|d| matches!(d.context, TypeErrorContext::RuleColumn { .. }));
     found
 }
 
@@ -4047,6 +4325,48 @@ fn settle_head_bounds(
         });
     }
     rigids
+}
+
+/// 077 S3.5c — a constraint's variables' written types (`?a: T`), each its bound as a rule
+/// head's is (kernel-language §6.2), read as [`settle_head_bounds`] reads a head's: on a trial,
+/// kept where it fits, a disagreement naming the variable where it does not. The constraint's
+/// goals are a query: no frame, and no parameter its body could fix, so nothing is rigid.
+fn settle_constraint_bounds(
+    kb: &mut KnowledgeBase,
+    constraint: ConstraintSite<'_>,
+    st: &mut ClauseConstraints,
+    disagreements: &mut Vec<ClauseDisagreement>,
+) {
+    for (var, bound) in constraint.bounds {
+        // As at a head: a bound naming a sort the loader could not resolve was reported where
+        // it is written, one at a spec over its parameter is refused there, and one at `Term`
+        // admits every value.
+        if says_nothing_of_a_value(kb, bound)
+            || type_mentions_unresolved_name(kb, bound)
+            || parameter_spec_written_as_type(kb, bound).is_some()
+        {
+            continue;
+        }
+        let bound = parameters_by_their_variable(kb, bound);
+        let mut trial = st.trial();
+        if constrain_var_at(kb, &mut trial, var.raw(), &bound) {
+            st.commit(trial);
+            continue;
+        }
+        let has = st
+            .var_types
+            .get(&var.raw())
+            .cloned()
+            .expect("a bound that does not fit meets a type the goals gave");
+        disagreements.push(ClauseDisagreement {
+            span: Some(constraint.site),
+            context: TypeErrorContext::RuleBound {
+                rule: constraint.label,
+                var: var.name(),
+            },
+            misfit: Misfit::types(kb, &st.subst, &bound, &has),
+        });
+    }
 }
 
 /// `ty` with each sort's parameter written by its name (`Wrap[T = T]` in a sort nested in the

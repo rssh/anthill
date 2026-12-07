@@ -276,7 +276,7 @@ impl KbBridge {
     ///
     /// **THE STREAM IS A BAG OF PROOFS** (WI-FFPGD), so `dedup_answers` is OFF.
     /// This is the SECOND producer of `KB.execute`'s semantics — core's
-    /// [`KnowledgeBase::execute_logical_query`] is the other, and it says the same
+    /// [`KnowledgeBase::execute_typed_logical_query`] is the other, and it says the same
     /// thing at its own site. `KB.execute` is typed `Stream[Solution]` and a
     /// `Relation` is an unordered bag whose multiplicity is its proof count
     /// (proposal 052), so a query-level answer projection would make `union(r, r)`
@@ -308,13 +308,22 @@ impl KbBridge {
         let (goals, mut config) = self.query_to_goals_and_config(query)?;
         config.max_depth = options.max_depth;
         config.max_steps = options.max_steps;
-        let stream = self.kb.borrow().resolve_lazy_goals(goals, &config);
+        // A query assembled at run time is typed where it runs, as a written query is, as the
+        // interpreter's face of `KB.execute` types it (`KnowledgeBase::type_query_values`, 077
+        // S3.5c), and refused the way it raises a refusal: `malformed_query`, naming what
+        // refuses it.
+        let query = self
+            .kb
+            .borrow_mut()
+            .type_query_values(goals)
+            .map_err(|e| ResolveStreamFailure::MalformedQuery { detail: e.to_string() })?;
+        let stream = self.kb.borrow().resolve_lazy(&query, &config);
         Ok(Box::new(SearchStreamAdapter::over(&self.kb, Pending::Search(stream))))
     }
 
     /// Recursively convert a `LogicalQuery` into goal [`Value`]s. A
     /// `PatternQuery`'s `Term` carries an internal `Value` (occurrence-faithful)
-    /// reached directly by `resolve_lazy_goals`.
+    /// reached directly by the typing (`type_query_values`).
     fn query_to_goals(
         &self,
         query: &LogicalQuery,
@@ -1863,14 +1872,17 @@ end
     }
 
     /// CONTROL for `at`, and the reason it is an `Option`: a goal REBUILT by the
-    /// substitution rides as a `Value::Entity`, which has no span. The same fault, asked
-    /// as the host-built conjunction `unify(?x, "a"), gt(?x, 1)`, so `?x` reaches the
-    /// comparison through the frame's substitution — `at` is `None`, NOT an occurrence
-    /// with a fabricated `0..0` span. The carrier was PROBED at `located_at`: `Entity`
-    /// here, `Node` for the written rule above (whose `?x` is bound the same way).
+    /// substitution has no span. The same fault, asked as the host-built conjunction
+    /// `Tag(v: ?x), gt(?x, 1)`, so `?x` reaches the comparison through the frame's
+    /// substitution — `at` is `None`, NOT an occurrence with a fabricated `0..0` span. The
+    /// carrier was PROBED at `located_at`: `Entity` here, `Node` for the written rule above
+    /// (whose `?x` is bound the same way), before 077 S3.5c. Since then `execute` types the
+    /// host-built goals where it is asked, on occurrences with no span. The conjunction was
+    /// `unify(?x, "a"), gt(?x, 1)` until then: typed, `?x` is a `String` there and the query is
+    /// refused, so `?x` is read off `Tag`'s `Term` column, as the written rule reads it.
     ///
     /// Passes with `located_at` backed out (it pins the absence); FAILS if the step loop
-    /// ever materializes an occurrence for a span-less goal.
+    /// ever locates a fault at a span-less goal.
     #[test]
     fn a_fault_on_a_rebuilt_goal_has_no_location() {
         let bridge = load_source_bridge_with_stdlib(FAULTING_COMPARISON);
@@ -1881,17 +1893,22 @@ end
                 anthill_core::eval::value_functor(kb, &Value::term(t))
                     .unwrap_or_else(|| panic!("`{qname}` names a functor"))
             };
-            let unify = functor_of(&mut kb, "anthill.kernel.unify");
+            // The entity's constructor, not the sort it names: the two share the name.
+            let tag_sort = functor_of(&mut kb, "rstl.fault.Tag");
+            let [tag] = kb.constructors_of_sort(tag_sort)[..] else {
+                panic!("`Tag` has one constructor")
+            };
+            // A field is keyed by its label, as the parser keys it.
+            let tag_v = kb.intern("v");
             let gt = functor_of(&mut kb, "anthill.prelude.PartialOrd.gt");
             let sx = kb.intern("?x");
             let vx = kb.fresh_var(sx);
             let var_x = kb.alloc(CoreTerm::Var(Var::Global(vx)));
-            let a = kb.alloc(CoreTerm::Const(Literal::String("a".into())));
             let one = kb.alloc(CoreTerm::Const(Literal::Int(1)));
             let bind_goal = kb.alloc(CoreTerm::Fn {
-                functor: unify,
-                pos_args: vec![var_x, a].into(),
-                named_args: Default::default(),
+                functor: tag,
+                pos_args: Default::default(),
+                named_args: vec![(tag_v, var_x)].into(),
             });
             let gt_goal = kb.alloc(CoreTerm::Fn {
                 functor: gt,

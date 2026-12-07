@@ -110,7 +110,7 @@ fn one(shown: &str) -> Vec<(String, bool)> {
 /// How many definite answers the query `pattern` has.
 fn query_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, _) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, _) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     solutions.iter().filter(|s| s.residual.is_empty()).count()
 }
 

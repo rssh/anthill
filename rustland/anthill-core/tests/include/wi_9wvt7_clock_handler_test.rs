@@ -26,10 +26,16 @@
 //!
 //! WRITTEN IN A RULE BODY THE FOUR ROUTES ARE REFUSED AT LOAD since WI-20261013-R1W5A, a rule
 //! body performing no effect (`a_clock_read_written_in_a_rule_body_is_refused_at_load`). The
-//! rows about the run time ask a clock read no typer sees: a query's goal and value slot, and a
-//! goal a rule builds at run time, `?p(?x, ?r)` over `stampOr` passed as data — the relation the
-//! drains read and the refuted branch takes. A goal on the effectful operation is declined
-//! without running it, with the fault the bridge reports; the value slot is the bridge's.
+//! rows about the run time ask a clock read no typer sees: a goal a rule builds at run time,
+//! `?p(?x, ?r)` over `stampOr` passed as data — the relation the drains read and the refuted
+//! branch takes. A goal on the effectful operation is declined without running it, with the
+//! fault the bridge reports.
+//!
+//! WRITTEN IN A QUERY, A CLOCK READ IS REFUSED WHERE THE QUERY IS READ since 077 S3.5c item 6:
+//! a query is a rule body with no head, and is typed as one
+//! (`a_clock_read_written_in_a_query_is_refused_where_it_is_read`). The query's goal on the
+//! operation and its value slot were rows about the run time before, undecided there; the value
+//! slot was the bridge's. A back-out below that names them was measured with them in.
 //!
 //! WHAT FAILS UNDER WHICH BACK-OUT — MEASURED, each switched off alone in one build:
 //!
@@ -117,12 +123,14 @@ const ROUTES: [(&str, &str); 4] = [
     ("rule inValueSlot(?r) :- ?r <=> plainStamp()", "test.clock.plainStamp"),
 ];
 
-/// A clock read no typer sees: a goal a rule builds at run time, a query's goal on the
-/// operation, and a query's value slot, which the bridge runs.
-const AT_RUN_TIME: [&str; 3] = [
-    "test.clock.viaRuntime(?r)",
-    "test.clock.stampOr(1, ?r)",
-    "?r <=> test.clock.stampOr(1)",
+/// A clock read no typer sees: a goal a rule builds at run time.
+const AT_RUN_TIME: [&str; 1] = ["test.clock.viaRuntime(?r)"];
+
+/// A clock read written in a query: its goal on the operation, and its value slot, which the
+/// bridge would run. Each with the call its refusal names.
+const WRITTEN_IN_A_QUERY: [(&str, &str); 2] = [
+    ("test.clock.stampOr(1, ?r)", "test.clock.stampOr"),
+    ("?r <=> test.clock.stampOr(1)", "test.clock.stampOr"),
 ];
 
 /// A `Clock` that always answers `stamp`.
@@ -145,6 +153,26 @@ fn a_clock_read_written_in_a_rule_body_is_refused_at_load() {
     }
 }
 
+/// A query is a rule body with no head (077 S3.5c item 6): a clock read written in one is
+/// refused where the query is read, naming the call and the effect, as a rule body's is at
+/// load. Each was undecided at run time before, the bridge declining the read.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over `wi_tests`): with
+/// the effect refusal (`typing::rule_dispatch::push_rule_body_effect`) dropped at a written
+/// query's walk, this row fails, the query not refused.
+#[test]
+fn a_clock_read_written_in_a_query_is_refused_where_it_is_read() {
+    let mut kb = crate::common::load_kb_with(PROGRAM);
+    for (pattern, call) in WRITTEN_IN_A_QUERY {
+        let refusals = crate::common::query_pattern_refusals(&mut kb, pattern);
+        assert!(
+            refusals.iter().any(|r| r.contains(&format!("the call `{call}`"))
+                && r.contains("performs `Clock`, and a rule body performs no effect")),
+            "{pattern}: refused naming the call and the effect: {refusals:?}"
+        );
+    }
+}
+
 /// THE DEFECT, where no typer sees the read: each is undecided — one answer, not definite —
 /// where a rule-body read answered the wall clock.
 #[test]
@@ -153,7 +181,7 @@ fn a_clock_read_at_run_time_is_not_performed() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
     for pattern in AT_RUN_TIME {
         let goal = crate::common::query_pattern_term(&mut kb, pattern);
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve_typed(&goal, &ResolveConfig::default());
         assert!(
             solutions.len() == 1 && !solutions[0].residual.is_empty(),
             "{pattern}: one answer, undecided: {} answers, residuals {:?}",
@@ -171,7 +199,7 @@ fn a_declined_clock_read_is_reported() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
     for pattern in AT_RUN_TIME {
         let goal = crate::common::query_pattern_term(&mut kb, pattern);
-        let (_, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (_, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
         assert!(
             stats.errors.iter().any(|e| e
                 .message
@@ -257,9 +285,11 @@ fn a_drain_escaping_a_rule_body_reify_gets_no_boundary_advice() {
 /// it: `{ Clock :- eq(b, true) }`, called at `true`. Read through its `guarded` wrapper, which
 /// names no effect, it was reported as a row that declares no `Clock`.
 ///
-/// Asked as a query: a rule body that writes the call is refused at load, the guard holding at
-/// `true` (`wi_x5sb4_guard_refutation_test`). It was written as one, and loaded only because
-/// `eq` was not imported, so the guard named nothing and read as refuted.
+/// Asked through a goal a rule builds at run time, `?p(?x, ?r)` over `stampIf` passed as
+/// data: a rule body that writes the call is refused at load, the guard holding at `true`
+/// (`wi_x5sb4_guard_refutation_test`), and since 077 S3.5c item 6 so is a query that writes
+/// it, typed as a rule body. It was written as a rule once, and loaded only because `eq` was
+/// not imported, so the guard named nothing and read as refuted; then as a query.
 ///
 /// BACK-OUT: the peel of `present` and `guarded` in `typing::declared_row_may_hold` taken out,
 /// and this fails on the wording.
@@ -273,9 +303,11 @@ namespace test.clockguarded
   import anthill.prelude.PartialEq.{eq}
   operation stampIf(b: Bool) -> String effects { Clock :- eq(b, true) } =
     if b then now() else "none"
+  rule apply2(?p, ?x, ?r) :- ?p(?x, ?r)
+  rule viaRuntime(?s) :- apply2(stampIf, true, ?s)
 end
 "#,
-        "test.clockguarded.stampIf(true, ?s)",
+        "test.clockguarded.viaRuntime(?s)",
     );
     assert!(
         messages.iter().any(|m| m.contains("it performs `anthill.prelude.Time.Clock`")),
@@ -321,7 +353,7 @@ fn a_branch_refuted_after_a_declined_effect_is_incomplete() {
         ("test.clockrefuted.testFirst", false),
     ] {
         let goal = crate::common::query_pattern_term(&mut kb, &format!("{qn}(?n)"));
-        let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
         assert!(solutions.is_empty(), "{qn}: refuted, got {} answers", solutions.len());
         assert_eq!(stats.truncated, incomplete, "{qn}: incomplete");
     }

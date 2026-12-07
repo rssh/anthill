@@ -322,7 +322,7 @@ fn a_typed_query_variables_goal_selects_its_facts_at_its_type() {
         &mut kb,
         "s35b.Holder.holder(?w: s35b.Wrap[T = anthill.prelude.Int64])",
     );
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert_eq!(solutions.len(), 1, "`wrap(1)` alone");
     assert_eq!(stats.candidates_at_type, 1, "`wrap(red)` is not matched");
 }

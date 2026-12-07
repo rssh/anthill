@@ -120,7 +120,7 @@ use anthill_core::kb::KnowledgeBase;
 /// and this ticket is precisely about the second appearing where the first is correct.
 fn counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     let def = sols.iter().filter(|s| s.is_definite()).count();
     (sols.len(), def)
 }

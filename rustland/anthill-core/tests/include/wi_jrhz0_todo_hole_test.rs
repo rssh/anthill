@@ -160,7 +160,7 @@ end
 "#,
     );
     let goal = crate::common::query_pattern_term(&mut kb, "jr.rule.r(?x)");
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let errors: Vec<String> = stats.errors.iter().map(|e| e.message.clone()).collect();
     assert!(
         errors

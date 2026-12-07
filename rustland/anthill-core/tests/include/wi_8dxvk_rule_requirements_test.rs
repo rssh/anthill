@@ -112,7 +112,7 @@ fn query_domain_refuses_a_parameter_spec_instead_of_answering_by_provision() {
         } else {
             membership
         };
-        let (answers, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (answers, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default()).expect("the query types");
         assert!(
             answers.iter().all(|answer| !answer.is_definite()),
             "unexpected definite answer"
@@ -135,7 +135,7 @@ fn query_domain_refuses_a_parameter_spec_instead_of_answering_by_provision() {
         pos_args: smallvec![integer, int_bound],
         named_args: smallvec![],
     });
-    let (answers, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (answers, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(answers.len(), 1);
     assert!(answers[0].is_definite() && stats.errors.is_empty());
 
@@ -143,7 +143,7 @@ fn query_domain_refuses_a_parameter_spec_instead_of_answering_by_provision() {
     // rather than an unevaluated field_access that evades this validation.
     let goal =
         crate::common::query_pattern_term(&mut kb, "anthill.kernel.domain(1, test.dxvk.Marker)");
-    let (answers, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (answers, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(answers.iter().all(|answer| !answer.is_definite()));
     assert!(
         stats
@@ -320,8 +320,8 @@ fn query_domain_answers_an_operation_free_sort_by_provision() {
         ("anthill.kernel.domain(true, test.dxvk.Marker)", false),
     ] {
         let goal = crate::common::query_pattern_term(&mut kb, query);
-        let (answers, stats) = kb.resolve_with_stats(
-            &[goal],
+        let (answers, stats) = kb.resolve_typed_with_stats(
+            &goal,
             &anthill_core::kb::resolve::ResolveConfig::default(),
         );
         assert!(stats.errors.is_empty(), "{query}: {:?}", stats.errors);

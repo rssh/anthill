@@ -318,7 +318,7 @@ fn a_query_gives_the_aliases_parameters() {
         ("test.ek43f.query.written(test.ek43f.query.Sw[anthill.prelude.Int64, anthill.prelude.String])", 0),
     ] {
         let goal = crate::common::query_pattern_term(&mut kb, q);
-        let answers = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        let answers = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         assert_eq!(answers.len(), n, "{q}");
     }
 }

@@ -1,0 +1,735 @@
+diff --git a/rustland/anthill-core/src/dapcn_s35c.rs b/rustland/anthill-core/src/dapcn_s35c.rs
+new file mode 100644
+index 000000000..21b6a60b7
+--- /dev/null
++++ b/rustland/anthill-core/src/dapcn_s35c.rs
+@@ -0,0 +1,497 @@
++//! TEMPORARY — WI-20261127-DAPCN S3.5c measurement probe (077 S3.5c; 060.1 §8.24 (i); 077
++//! question 2 (a)): what typing the goals handed to the resolver as a written query is typed
++//! would refuse, route and cost; the same for a drained query; and who hands `kb.simplify` a
++//! term, with the typed equations it tries. Not for commit: measured, then kept as a patch.
++//!
++//! `ANTHILL_DAPCN_S35C=observe`: at a resolver door called from outside a door, the goals are
++//! typed as a written query (`QueryReading::Written`) on a COPY, and the run goes on as before,
++//! so no verdict moves. A drained query (`type_query_goals` at `QueryReading::Drained`) is typed
++//! so on a copy too. `=typed-doors`: the door goals no typing reached are typed for real and the
++//! typed goals run; a refused query runs as it would have, noted. Drained queries are observed.
++//! `=typed-drained`: a drained query is typed as written for real, and falls back to its drained
++//! reading where refused; the doors are observed. `=typed-strict`: as `typed-doors`, but a refused
++//! query is not run: no answers, and the refusal reported as a run-time fault is
++//! (`ResolveStats::errors` and `faults`, the search marked truncated), which is what S3.5c's
++//! question (a) recommends. Each switch alone, so a moved verdict names it.
++//!
++//! In every mode, the term `kb.simplify` is handed is typed as a host's call is (eval's
++//! `anthill.host.call`), after the rewrite, on fresh occurrences: what question 2 (a) would type.
++//!
++//! Each call writes one line, tab-separated, to `ANTHILL_DAPCN_S35C_LOG` (default
++//! `/tmp/dapcn_s35c.log`): `door caller who goals outcome type_us run_us`. `who` is the test
++//! (libtest names each test's thread after it), or `main:<pid>:<argv>` for a spawned binary.
++
++use std::cell::Cell;
++use std::collections::HashMap;
++use std::io::Write;
++use std::panic::Location;
++use std::sync::{Mutex, OnceLock};
++use std::time::Instant;
++
++use crate::eval::Value;
++use crate::kb::term_view::{TermView, ViewHead};
++use crate::kb::KnowledgeBase;
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Mode {
++    Off,
++    Observe,
++    TypedDoors,
++    TypedDrained,
++    TypedStrict,
++}
++
++pub fn mode() -> Mode {
++    static M: OnceLock<Mode> = OnceLock::new();
++    *M.get_or_init(|| match std::env::var("ANTHILL_DAPCN_S35C").as_deref() {
++        Ok("observe") => Mode::Observe,
++        Ok("typed-doors") => Mode::TypedDoors,
++        Ok("typed-drained") => Mode::TypedDrained,
++        Ok("typed-strict") => Mode::TypedStrict,
++        _ => Mode::Off,
++    })
++}
++
++thread_local! {
++    /// Set while an outer door runs: a door called inside it is the search's own, not a host's.
++    static IN_DOOR: Cell<bool> = const { Cell::new(false) };
++    /// Inside `kb.simplify`: the typed equations its rewrite tried.
++    static IN_SIMPLIFY: Cell<bool> = const { Cell::new(false) };
++    static R4_TRIED: Cell<u32> = const { Cell::new(0) };
++}
++
++thread_local! {
++    /// The goal occurrences a query typing returned (`route_query_goals`), by address, kept alive
++    /// so an address is not reused: `written` or `drained`.
++    static TYPED: std::cell::RefCell<HashMap<usize, (std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>, &'static str)>> =
++        std::cell::RefCell::new(HashMap::new());
++}
++
++/// Note the goals a query typing returned, at `reading`.
++pub fn note_typed(goals: &[std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>], written: bool) {
++    if mode() == Mode::Off {
++        return;
++    }
++    let tag = if written { "written" } else { "drained" };
++    TYPED.with(|t| {
++        let mut t = t.borrow_mut();
++        for g in goals {
++            t.insert(std::rc::Rc::as_ptr(g) as usize, (std::rc::Rc::clone(g), tag));
++        }
++    });
++}
++
++fn provenance(o: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>) -> Option<&'static str> {
++    TYPED.with(|t| t.borrow().get(&(std::rc::Rc::as_ptr(o) as usize)).map(|(_, tag)| *tag))
++}
++
++fn who() -> String {
++    let t = std::thread::current();
++    match t.name() {
++        Some(n) if n != "main" => n.to_string(),
++        _ => format!(
++            "main:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++    }
++}
++
++fn write(line: String) {
++    let mut line = line.replace('\n', " ");
++    line.push('\n');
++    let path = std::env::var("ANTHILL_DAPCN_S35C_LOG").unwrap_or_else(|_| "/tmp/dapcn_s35c.log".into());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++fn caller_text(caller: &Location<'_>) -> String {
++    format!("{}:{}", caller.file(), caller.line())
++}
++
++/// The typer's own queries over the KB's relations (subtyping, provisions): not a host's goals.
++fn typer_internal(caller: &str) -> bool {
++    caller.contains("/kb/typing/")
++}
++
++/// A caller inside `anthill-core/src` other than the typer: its trial is capped per caller and
++/// test, as a load's own passes call a door per provision or constraint.
++fn crate_internal(caller: &str) -> bool {
++    caller.contains("anthill-core/src/") || caller.starts_with("src/")
++}
++
++static CAPS: Mutex<Option<HashMap<(String, String), u32>>> = Mutex::new(None);
++const CAP: u32 = 20;
++
++/// `true` while the trial for this caller and test is under the cap; at the cap, one `cap` line.
++fn under_cap(door: &str, caller: &str, who: &str) -> bool {
++    let mut g = CAPS.lock().unwrap_or_else(|e| e.into_inner());
++    let n = g.get_or_insert_with(HashMap::new).entry((caller.to_string(), who.to_string())).or_insert(0);
++    *n += 1;
++    if *n == CAP + 1 {
++        write(format!("cap\t{caller}\t{who}\t{door}\t-\t0\t0"));
++    }
++    *n <= CAP
++}
++
++/// One goal's carrier, what typing it carries, and its relation: `term:rel`,
++/// `node-marked:rel`, `node-stamped:rel`, `node-bare:rel`, `other`.
++fn goal_summary(kb: &KnowledgeBase, g: &Value) -> (String, bool) {
++    let rel = |v: &dyn TermView| match v.head(kb) {
++        ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => kb.qualified_name_of(functor).to_string(),
++        other => format!("{other:?}").chars().take(30).collect(),
++    };
++    match g {
++        Value::Node(o) => {
++            let from = provenance(o).map(|t| format!("@{t}")).unwrap_or_default();
++            if let Some(m) = crate::kb::typing::goal_marker(kb, o) {
++                return (format!("node-marked{from}:{}", kb.qualified_name_of(m.relation)), true);
++            }
++            let stamped = o.column_types().is_some() || o.fact_key().is_some();
++            let typed = stamped || !from.is_empty();
++            let kind = if stamped { "node-stamped" } else { "node-bare" };
++            (format!("{kind}{from}:{}", rel(g)), typed)
++        }
++        Value::Term { .. } => (format!("term:{}", rel(g)), false),
++        _ => (format!("other:{}", rel(g)), false),
++    }
++}
++
++fn goals_summary(kb: &KnowledgeBase, goals: &[Value]) -> (String, bool) {
++    let mut parts = Vec::with_capacity(goals.len());
++    let mut any_typed = false;
++    for g in goals {
++        let (s, typed) = goal_summary(kb, g);
++        any_typed |= typed;
++        parts.push(s);
++    }
++    (parts.join(","), any_typed)
++}
++
++/// The goals copied onto fresh occurrences, so typing them stamps nothing a run reads.
++fn copy_goals(kb: &mut KnowledgeBase, goals: &[Value]) -> Option<Vec<Value>> {
++    let mut out = Vec::with_capacity(goals.len());
++    for g in goals {
++        match g {
++            Value::Node(o) => {
++                let t = crate::kb::node_occurrence::try_occurrence_to_term(kb, o)?;
++                out.push(Value::term(t));
++            }
++            other => out.push(other.clone()),
++        }
++    }
++    Some(out)
++}
++
++fn markers(kb: &KnowledgeBase, goals: &[Value]) -> usize {
++    goals
++        .iter()
++        .filter(|g| matches!(g, Value::Node(o) if crate::kb::typing::goal_marker(kb, o).is_some()))
++        .count()
++}
++
++/// `goals` typed as a drained query is (`QueryReading::Drained`), on a copy: what it refuses,
++/// the markers it adds and the goals it stamps, to set beside the written reading's.
++fn type_drained_copy(kb: &mut KnowledgeBase, goals: &[Value], before: usize) -> String {
++    let Some(copies) = copy_goals(kb, goals) else {
++        return "uncopyable".to_string();
++    };
++    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        DRAINED_TRIAL.with(|d| d.set(true));
++        let r = kb.type_query_goals(&copies, crate::kb::typing::QueryReading::Drained);
++        DRAINED_TRIAL.with(|d| d.set(false));
++        r
++    }));
++    DRAINED_TRIAL.with(|d| d.set(false));
++    match res {
++        Ok(Ok(typed)) => {
++            let after = markers(kb, &typed);
++            let stamped = typed
++                .iter()
++                .filter(|g| matches!(g, Value::Node(o) if o.column_types().is_some() || o.fact_key().is_some()))
++                .count();
++            let tag = if after > before { format!("ok-routed:+{}", after - before) } else { "ok-same".to_string() };
++            format!("{tag};stamped={stamped}")
++        }
++        Ok(Err(crate::kb::execute::LowerError::QueryRefused(d))) => {
++            format!("refused:{}", d.chars().take(200).collect::<String>())
++        }
++        Ok(Err(e)) => format!("err:{}", format!("{e:?}").chars().take(120).collect::<String>()),
++        Err(_) => "panic".to_string(),
++    }
++}
++
++thread_local! {
++    /// Set while the probe types a copy as drained: `drained` is not entered for it.
++    static DRAINED_TRIAL: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Type `goals` as a written query; the outcome's text, and the typed goals where they typed.
++/// `before`: the citation markers the goals rode before (a copy rides none as a node).
++fn type_written(kb: &mut KnowledgeBase, goals: &[Value], before: usize) -> (String, Option<Vec<Value>>) {
++    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        kb.type_query_goals(goals, crate::kb::typing::QueryReading::Written)
++    }));
++    match res {
++        Ok(Ok(typed)) => {
++            let after = markers(kb, &typed);
++            let stamped = typed
++                .iter()
++                .filter(|g| matches!(g, Value::Node(o) if o.column_types().is_some() || o.fact_key().is_some()))
++                .count();
++            let tag = if after > before { format!("ok-routed:+{}", after - before) } else { "ok-same".to_string() };
++            (format!("{tag};stamped={stamped}"), Some(typed))
++        }
++        Ok(Err(crate::kb::execute::LowerError::QueryRefused(d))) => {
++            (format!("refused:{}", d.chars().take(400).collect::<String>()), None)
++        }
++        Ok(Err(e)) => (format!("err:{}", format!("{e:?}").chars().take(200).collect::<String>()), None),
++        Err(p) => {
++            let msg = p
++                .downcast_ref::<String>()
++                .cloned()
++                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
++                .unwrap_or_default();
++            (format!("panic:{}", msg.chars().take(300).collect::<String>()), None)
++        }
++    }
++}
++
++struct DoorGuard;
++
++impl Drop for DoorGuard {
++    fn drop(&mut self) {
++        IN_DOOR.with(|d| d.set(false));
++    }
++}
++
++/// A resolver door taking `&mut KnowledgeBase`: the trial (observe) or the typing (typed)
++/// around `run`, which is the door's own body over the goals it is given.
++pub fn door<R>(
++    kb: &mut KnowledgeBase,
++    door: &str,
++    caller: &Location<'_>,
++    goals: Vec<Value>,
++    run: impl FnOnce(&mut KnowledgeBase, Vec<Value>) -> R,
++    on_refused: impl FnOnce(&mut KnowledgeBase, String) -> R,
++) -> R {
++    let mode = mode();
++    if mode == Mode::Off || IN_DOOR.with(|d| d.get()) {
++        return run(kb, goals);
++    }
++    IN_DOOR.with(|d| d.set(true));
++    let _guard = DoorGuard;
++    let caller = caller_text(caller);
++    let who = who();
++    let (summary, pre_typed) = goals_summary(kb, &goals);
++    if typer_internal(&caller) {
++        if under_cap_first(&caller, &who) {
++            write(format!("{door}\t{caller}\t{who}\t{summary}\ttyper-internal\t0\t0"));
++        }
++        return run(kb, goals);
++    }
++    if crate_internal(&caller) && !under_cap(door, &caller, &who) {
++        return run(kb, goals);
++    }
++    match mode {
++        Mode::Observe | Mode::TypedDrained => {
++            let before = markers(kb, &goals);
++            let t0 = Instant::now();
++            let outcome = match copy_goals(kb, &goals) {
++                Some(copies) => type_written(kb, &copies, before).0,
++                None => "uncopyable".to_string(),
++            };
++            let type_us = t0.elapsed().as_micros();
++            let t1 = Instant::now();
++            let r = run(kb, goals);
++            let run_us = t1.elapsed().as_micros();
++            let pre = if pre_typed { "pre-typed|" } else { "" };
++            write(format!("{door}\t{caller}\t{who}\t{summary}\t{pre}{outcome}\t{type_us}\t{run_us}"));
++            r
++        }
++        Mode::TypedDoors | Mode::TypedStrict => {
++            if pre_typed {
++                let t1 = Instant::now();
++                let r = run(kb, goals);
++                write(format!("{door}\t{caller}\t{who}\t{summary}\tpre-typed\t0\t{}", t1.elapsed().as_micros()));
++                return r;
++            }
++            let before = markers(kb, &goals);
++            let t0 = Instant::now();
++            let (outcome, typed) = type_written(kb, &goals, before);
++            let type_us = t0.elapsed().as_micros();
++            let t1 = Instant::now();
++            let r = match typed {
++                Some(typed) => run(kb, typed),
++                None if mode == Mode::TypedStrict => on_refused(kb, outcome.clone()),
++                None => run(kb, goals),
++            };
++            let run_us = t1.elapsed().as_micros();
++            write(format!("{door}\t{caller}\t{who}\t{summary}\t{outcome}\t{type_us}\t{run_us}"));
++            r
++        }
++        Mode::Off => unreachable!(),
++    }
++}
++
++static FIRSTS: Mutex<Option<HashMap<(String, String), ()>>> = Mutex::new(None);
++
++/// The first call from this caller in this test.
++fn under_cap_first(caller: &str, who: &str) -> bool {
++    let mut g = FIRSTS.lock().unwrap_or_else(|e| e.into_inner());
++    g.get_or_insert_with(HashMap::new).insert((caller.to_string(), who.to_string()), ()).is_none()
++}
++
++/// A door taking `&KnowledgeBase` (`resolve_lazy*`), which cannot type: who calls it, and what
++/// typing its goals carry.
++pub fn lazy_door(kb: &KnowledgeBase, door: &str, caller: &Location<'_>, goals: &[Value]) {
++    if mode() == Mode::Off || IN_DOOR.with(|d| d.get()) {
++        return;
++    }
++    let caller = caller_text(caller);
++    if typer_internal(&caller) {
++        return;
++    }
++    let who = who();
++    if crate_internal(&caller) && !under_cap(door, &caller, &who) {
++        return;
++    }
++    let (summary, pre_typed) = goals_summary(kb, goals);
++    let pre = if pre_typed { "pre-typed" } else { "untyped" };
++    write(format!("{door}\t{caller}\t{who}\t{summary}\tlazy-{pre}\t0\t0"));
++}
++
++/// A drained query's goals (`type_query_goals` at `QueryReading::Drained`): typed as written
++/// on a copy (observe), or for real (typed: `Some` with the typed goals where they typed).
++pub fn drained(kb: &mut KnowledgeBase, caller: &Location<'_>, goals: &[Value]) -> Option<Vec<Value>> {
++    let mode = mode();
++    if mode == Mode::Off || DRAINED_TRIAL.with(|d| d.get()) {
++        return None;
++    }
++    let caller = caller_text(caller);
++    let who = who();
++    if !under_cap("drained", &caller, &who) {
++        return None;
++    }
++    let was_in_door = IN_DOOR.with(|d| d.replace(true));
++    let (summary, _) = goals_summary(kb, goals);
++    let before = markers(kb, goals);
++    let t0 = Instant::now();
++    let (outcome, typed) = match mode {
++        Mode::Observe | Mode::TypedDoors | Mode::TypedStrict => match copy_goals(kb, goals) {
++            Some(copies) => (type_written(kb, &copies, before).0, None),
++            None => ("uncopyable".to_string(), None),
++        },
++        Mode::TypedDrained => type_written(kb, goals, before),
++        Mode::Off => unreachable!(),
++    };
++    let type_us = t0.elapsed().as_micros();
++    // The drained reading the query has today, on its own copy, to set beside the written one.
++    let as_drained = type_drained_copy(kb, goals, before);
++    IN_DOOR.with(|d| d.set(was_in_door));
++    let nested = if was_in_door { "nested|" } else { "" };
++    write(format!("drained\t{caller}\t{who}\t{summary}\t{nested}{outcome}||D:{as_drained}\t{type_us}\t0"));
++    typed
++}
++
++/// `kb.simplify` entered: the clock, with the typed-equation count reset.
++pub fn simplify_enter() -> Option<Instant> {
++    if mode() == Mode::Off || IN_SIMPLIFY.with(|s| s.get()) {
++        return None;
++    }
++    IN_SIMPLIFY.with(|s| s.set(true));
++    R4_TRIED.with(|r| r.set(0));
++    Some(Instant::now())
++}
++
++pub fn simplify_exit(
++    kb: &mut KnowledgeBase,
++    entered: Option<Instant>,
++    caller: &Location<'_>,
++    term: crate::kb::term::TermId,
++    result: crate::kb::term::TermId,
++) {
++    let Some(t0) = entered else {
++        return;
++    };
++    IN_SIMPLIFY.with(|s| s.set(false));
++    let run_us = t0.elapsed().as_micros();
++    let caller = caller_text(caller);
++    if typer_internal(&caller) {
++        return;
++    }
++    let who = who();
++    if crate_internal(&caller) && !under_cap("simplify", &caller, &who) {
++        return;
++    }
++    let tried = R4_TRIED.with(|r| r.get());
++    let rel = match Value::term(term).head(kb) {
++        ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => kb.qualified_name_of(functor).to_string(),
++        other => format!("{other:?}").chars().take(30).collect(),
++    };
++    let moved = if term == result { "same" } else { "rewritten" };
++    let t1 = Instant::now();
++    let trial = type_as_host_call(kb, term);
++    let type_us = t1.elapsed().as_micros();
++    write(format!("simplify\t{caller}\t{who}\tterm:{rel}\t{moved};typed-eq-tried={tried};{trial}\t{type_us}\t{run_us}"));
++}
++
++/// `term` typed as a host's call is (eval's `anthill.host.call`, an operation body that requires
++/// nothing), on fresh occurrences; what it parks is taken back. `typed:<type>` or
++/// `type-refused:<why>`.
++fn type_as_host_call(kb: &mut KnowledgeBase, term: crate::kb::term::TermId) -> String {
++    let was_in_door = IN_DOOR.with(|d| d.replace(true));
++    let parked_before = kb.unsuppliable_requirements.len();
++    let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
++        let host = kb.intern("anthill.host.call");
++        let mut env = crate::kb::typing::TypingEnv::empty();
++        env.set_enclosing_op(kb, host);
++        crate::kb::typing::type_check_expr(kb, &env, term)
++    }));
++    let parked = kb.unsuppliable_requirements.len().saturating_sub(parked_before);
++    kb.unsuppliable_requirements.truncate(parked_before);
++    IN_DOOR.with(|d| d.set(was_in_door));
++    let out = match res {
++        Ok(Ok(typed)) => {
++            let shown = crate::persistence::print::TermPrinter::new(kb).print_value(&typed.ty);
++            if parked > 0 {
++                format!("typed-parked:{parked}:{shown}")
++            } else {
++                format!("typed:{shown}")
++            }
++        }
++        Ok(Err(e)) => format!("type-refused:{}", e.to_load_error(kb)),
++        Err(p) => {
++            let msg = p
++                .downcast_ref::<String>()
++                .cloned()
++                .or_else(|| p.downcast_ref::<&str>().map(|s| s.to_string()))
++                .unwrap_or_default();
++            format!("type-panic:{msg}")
++        }
++    };
++    out.replace('\t', " ").chars().take(300).collect()
++}
++
++/// A typed equation's bounds read (`typed_pattern_bounds_hold`, R4), inside `kb.simplify`.
++pub fn note_typed_equation() {
++    if IN_SIMPLIFY.with(|s| s.get()) {
++        R4_TRIED.with(|r| r.set(r.get() + 1));
++    }
++}
++
++/// `typed-strict`: what a door returns for goals the typing refused — no answers, and the refusal
++/// as a run-time fault is reported (the search did not ask the question it was handed).
++pub fn refusal_stats(why: String) -> crate::kb::resolve::ResolveStats {
++    let e = crate::kb::resolve::ResolveError {
++        message: format!("the query is refused where it is typed: {why}"),
++        at: None,
++    };
++    crate::kb::resolve::ResolveStats {
++        truncated: true,
++        errors: vec![e.clone()],
++        faults: vec![e],
++        ..Default::default()
++    }
++}
+diff --git a/rustland/anthill-core/src/kb/execute.rs b/rustland/anthill-core/src/kb/execute.rs
+index e5a299874..44f71a6d6 100644
+--- a/rustland/anthill-core/src/kb/execute.rs
++++ b/rustland/anthill-core/src/kb/execute.rs
+@@ -1097,11 +1097,17 @@ impl KnowledgeBase {
+     /// a guard's goals, held to it where the constraint's clause was typed; a query a program
+     /// builds at run time (`KB.execute`), which S2 does not refuse at run time. A written query
+     /// is typed where the load reads it (`load::convert_query_terms`).
++    #[track_caller]
+     pub(crate) fn type_query_goals(
+         &mut self,
+         goals: &[Value],
+         reading: super::typing::QueryReading,
+     ) -> Result<Vec<Value>, LowerError> {
++        if reading == super::typing::QueryReading::Drained {
++            if let Some(typed) = crate::dapcn_s35c::drained(self, std::panic::Location::caller(), goals) {
++                return Ok(typed);
++            }
++        }
+         let occs: Vec<std::rc::Rc<super::node_occurrence::NodeOccurrence>> = goals
+             .iter()
+             .map(|g| super::node_occurrence::value_as_occurrence(self, g))
+diff --git a/rustland/anthill-core/src/kb/resolve.rs b/rustland/anthill-core/src/kb/resolve.rs
+index 5457e9a11..41dcd2e29 100644
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -8020,6 +8020,7 @@ impl KnowledgeBase {
+     /// entry point. Each goal is captured into the owned `Vec<Value>` goal list
+     /// (the mutable search frame needs ownership) via its `as_bind_value`.
+     /// [`Self::resolve_lazy_goals`] is the canonical `Vec<Value>` core.
++    #[track_caller]
+     pub fn resolve_lazy<V: TermView>(&self, goals: &[V], config: &ResolveConfig) -> SearchStream {
+         let value_goals = goals
+             .iter()
+@@ -8032,7 +8033,9 @@ impl KnowledgeBase {
+     /// `Value::Node` occurrence goals from [`Self::with_fresh_vars`], so a
+     /// caller resolving an occurrence body need not lower it to terms first.
+     /// `resolve_lazy` is the thin `&[TermId]` → `Value::Term` wrapper over this.
++    #[track_caller]
+     pub fn resolve_lazy_goals(&self, goals: Vec<Value>, config: &ResolveConfig) -> SearchStream {
++        crate::dapcn_s35c::lazy_door(self, "resolve_lazy_goals", std::panic::Location::caller(), &goals);
+         // WI-FFPGD: the stream keeps its own copy of the query goals — answer
+         // dedup projects onto THEM, and the initial frame that carries them is
+         // popped before any solution is yielded.
+@@ -8092,6 +8095,7 @@ impl KnowledgeBase {
+     /// keeps the proof record ([`super::sld_proof`]), so each answer it yields has a proof
+     /// ([`SearchStream::drain_with_proofs`]) and, where it yields none and was complete, the
+     /// goal has a refutation. The search itself takes the same steps as without it.
++    #[track_caller]
+     pub(crate) fn resolve_lazy_goal_with_proof(&self, goal: Value, config: &ResolveConfig) -> SearchStream {
+         self.resolve_lazy_goals_with_proof(vec![goal], config)
+     }
+@@ -8100,6 +8104,7 @@ impl KnowledgeBase {
+     /// of the record: the `i`-th goal's node is `i + 1`. A positive proof is built of the first
+     /// goal ([`SearchStream::drain_with_proofs`], which is asked of one goal); a refutation of
+     /// all of them ([`SearchStream::query_refutation`]).
++    #[track_caller]
+     pub(crate) fn resolve_lazy_goals_with_proof(&self, goals: Vec<Value>, config: &ResolveConfig) -> SearchStream {
+         let mut stream = self.resolve_lazy_goals(goals, config);
+         let mut rec = ProofRecorder::default();
+@@ -8118,6 +8123,7 @@ impl KnowledgeBase {
+     /// Returns all solutions (up to `config.max_solutions`) that satisfy all
+     /// goals simultaneously. Each solution contains variable bindings from
+     /// the original query variables.
++    #[track_caller]
+     pub fn resolve<V: TermView>(&mut self, goals: &[V], config: &ResolveConfig) -> Vec<Solution> {
+         self.resolve_with_stats(goals, config).0
+     }
+@@ -8128,6 +8134,7 @@ impl KnowledgeBase {
+     /// occurrence goals from [`Self::with_fresh_vars`]). Named `_goals` (not
+     /// `_value`) to avoid colliding with the subst-layer `resolve_as_value` (a
+     /// variable→binding lookup, an unrelated operation).
++    #[track_caller]
+     pub fn resolve_goals(&mut self, goals: Vec<Value>, config: &ResolveConfig) -> Vec<Solution> {
+         self.resolve_goals_with_truncation(goals, config).0
+     }
+@@ -8153,20 +8160,51 @@ impl KnowledgeBase {
+     /// different goal than before. This keeps `resolve_lazy_goals`' path exactly — the
+     /// one `resolve_goals_with_truncation` has always used — and only widens what comes
+     /// back.
++    #[track_caller]
+     pub fn resolve_goals_with_stats(
+         &mut self,
+         goals: Vec<Value>,
+         config: &ResolveConfig,
+     ) -> (Vec<Solution>, ResolveStats) {
++        if crate::dapcn_s35c::mode() != crate::dapcn_s35c::Mode::Off {
++            let caller = std::panic::Location::caller();
++            return crate::dapcn_s35c::door(
++                self,
++                "resolve_goals_with_stats",
++                caller,
++                goals,
++                |kb, goals| {
++                    let stream = kb.resolve_lazy_goals(goals, config);
++                    stream.drain_all(kb, config.max_solutions)
++                },
++                |_, why| (Vec::new(), crate::dapcn_s35c::refusal_stats(why)),
++            );
++        }
+         let stream = self.resolve_lazy_goals(goals, config);
+         stream.drain_all(self, config.max_solutions)
+     }
+ 
++    #[track_caller]
+     pub fn resolve_goals_with_truncation(
+         &mut self,
+         goals: Vec<Value>,
+         config: &ResolveConfig,
+     ) -> (Vec<Solution>, bool) {
++        if crate::dapcn_s35c::mode() != crate::dapcn_s35c::Mode::Off {
++            let caller = std::panic::Location::caller();
++            return crate::dapcn_s35c::door(
++                self,
++                "resolve_goals_with_truncation",
++                caller,
++                goals,
++                |kb, goals| {
++                    let stream = kb.resolve_lazy_goals(goals, config);
++                    let (solutions, stats) = stream.drain_all(kb, config.max_solutions);
++                    (solutions, stats.truncated)
++                },
++                |_, _| (Vec::new(), true),
++            );
++        }
+         let stream = self.resolve_lazy_goals(goals, config);
+         let (solutions, stats) = stream.drain_all(self, config.max_solutions);
+         (solutions, stats.truncated)
+@@ -8175,11 +8213,27 @@ impl KnowledgeBase {
+     /// Like `resolve`, but also returns telemetry from the underlying
+     /// search stream (see `ResolveStats`). Used by performance-oriented
+     /// tests; production callers can stick with `resolve`.
++    #[track_caller]
+     pub fn resolve_with_stats<V: TermView>(
+         &mut self,
+         goals: &[V],
+         config: &ResolveConfig,
+     ) -> (Vec<Solution>, ResolveStats) {
++        if crate::dapcn_s35c::mode() != crate::dapcn_s35c::Mode::Off {
++            let caller = std::panic::Location::caller();
++            let values: Vec<Value> = goals.iter().map(|g| bind_value_to_value(g.as_bind_value())).collect();
++            return crate::dapcn_s35c::door(
++                self,
++                "resolve_with_stats",
++                caller,
++                values,
++                |kb, goals| {
++                    let stream = kb.resolve_lazy_goals(goals, config);
++                    stream.drain_all(kb, config.max_solutions)
++                },
++                |_, why| (Vec::new(), crate::dapcn_s35c::refusal_stats(why)),
++            );
++        }
+         // WI-628: drain via `drain_all` (not a `split_first` loop) so the final
+         // stats reflect the WHOLE search — including the empty / post-last-solution
+         // path the old loop never sampled (it refreshed `stats` only on a yielded
+@@ -8195,13 +8249,18 @@ impl KnowledgeBase {
+     /// Strategy: innermost (simplify subterms first, then try rewriting
+     /// at the top level). Uses fuel to prevent non-termination from
+     /// divergent rewrite systems.
++    #[track_caller]
+     pub fn simplify(&mut self, term: TermId) -> TermId {
++        let caller = std::panic::Location::caller();
++        let entered = crate::dapcn_s35c::simplify_enter();
+         // The standalone simplifier has no resolver frame, so no constraint-store
+         // bindings to read — an empty subst (WI-595: the type-directed guard then
+         // reads the redex's own structural type only).
+         let limit = self.simp_limit();
+         let (result, _) = self.apply_eq_rules(&Value::term(term), limit, &Substitution::new());
+-        result.expect_term()
++        let result = result.expect_term();
++        crate::dapcn_s35c::simplify_exit(self, entered, caller, term, result);
++        result
+     }
+ 
+     /// Try firing a directional `@[simp]` equation at `redex` (a term
+diff --git a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+index a465a2a78..200e27589 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -204,6 +204,7 @@ pub(crate) fn route_query_goals(
+     reading: QueryReading,
+ ) -> Result<Vec<Rc<NodeOccurrence>>, Vec<TypeError>> {
+     let Some(mut routing) = Routing::new(kb) else {
++        crate::dapcn_s35c::note_typed(query, reading == QueryReading::Written);
+         return Ok(query.to_vec());
+     };
+     let mut sites = query.to_vec();
+@@ -259,7 +260,7 @@ pub(crate) fn route_query_goals(
+     if !refused.is_empty() {
+         return Err(refused.into_iter().map(|(e, _)| e).collect());
+     }
+-    Ok(query
++    let out: Vec<Rc<NodeOccurrence>> = query
+         .iter()
+         .map(|goal| {
+             map_proved_goals(kb, goal, &|_, n| {
+@@ -269,7 +270,9 @@ pub(crate) fn route_query_goals(
+                     .map(|(_, marker)| Rc::clone(marker))
+             })
+         })
+-        .collect())
++        .collect();
++    crate::dapcn_s35c::note_typed(&out, reading == QueryReading::Written);
++    Ok(out)
+ }
+ 
+ /// Does `arg` hold, at any depth, an application of an operation — a call, not a construction?
+diff --git a/rustland/anthill-core/src/kb/typing/value_type.rs b/rustland/anthill-core/src/kb/typing/value_type.rs
+index 7fbf64b8f..5bd367c90 100644
+--- a/rustland/anthill-core/src/kb/typing/value_type.rs
++++ b/rustland/anthill-core/src/kb/typing/value_type.rs
+@@ -2713,6 +2713,7 @@ pub(crate) fn typed_pattern_bounds_hold(
+     if bounds.is_empty() {
+         return Some((msubst.clone(), false));
+     }
++    crate::dapcn_s35c::note_typed_equation();
+     kb.open_rule_provider_requirements(rid, fresh);
+     let mut check = msubst.clone();
+     let mut delayed = false;
+diff --git a/rustland/anthill-core/src/lib.rs b/rustland/anthill-core/src/lib.rs
+index 442b32882..234bab24a 100644
+--- a/rustland/anthill-core/src/lib.rs
++++ b/rustland/anthill-core/src/lib.rs
+@@ -31,6 +31,7 @@
+ #![allow(rustdoc::private_intra_doc_links)]
+ 
+ pub mod codegen;
++pub mod dapcn_s35c;
+ pub mod eval;
+ pub mod fs_util;
+ pub mod intern;

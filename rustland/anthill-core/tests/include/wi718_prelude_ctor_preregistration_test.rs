@@ -109,7 +109,7 @@ fn ids_of(kb: &mut KnowledgeBase, qn: &str, arity: usize) -> Vec<String> {
         pos_args: SmallVec::from_slice(&args),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let mut ids: Vec<String> = sols
         .iter()
         .map(|sol| {

@@ -113,9 +113,9 @@ fn simplify_pick(kb: &mut KnowledgeBase) -> Term {
     simplify_pick_of(kb, "test.n7bzx.eq.Red.red")
 }
 
-/// [`simplify_pick`] over a chosen first argument, so a row can put a `Blue` where the
-/// bound says only a `Red` may go.
-fn simplify_pick_of(kb: &mut KnowledgeBase, ctor: &str) -> Term {
+/// `pick(<ctor>(), 1)`, the redex, over a chosen first argument, so a row can put a `Blue`
+/// where the bound says only a `Red` may go.
+fn pick_of(kb: &mut KnowledgeBase, ctor: &str) -> TermId {
     let red_sym = sym(kb, ctor);
     let red: TermId = kb.alloc(Term::Fn {
         functor: red_sym,
@@ -124,12 +124,17 @@ fn simplify_pick_of(kb: &mut KnowledgeBase, ctor: &str) -> Term {
     });
     let one = kb.alloc(Term::Const(Literal::Int(1)));
     let f = sym(kb, "test.n7bzx.eq.Lib.pick");
-    let t = kb.alloc(Term::Fn {
+    kb.alloc(Term::Fn {
         functor: f,
         pos_args: SmallVec::from_slice(&[red, one]),
         named_args: SmallVec::new(),
-    });
-    let out = kb.simplify(t);
+    })
+}
+
+/// [`simplify_pick`] over a chosen first argument ([`pick_of`]).
+fn simplify_pick_of(kb: &mut KnowledgeBase, ctor: &str) -> Term {
+    let t = pick_of(kb, ctor);
+    let out = kb.simplify(t).expect("the term types");
     kb.get_term(out).clone()
 }
 
@@ -187,6 +192,8 @@ fn an_equation_rhs_reads_a_parameter_bare() {
     // to `wrap(…)`, which can only happen if the RHS's bare `a` matched the LHS's
     // parameter. Were it a symbolic constant instead, `wrap` would receive that constant
     // and the rule would still fire, so the row reads the ARGUMENT, not just the head.
+    // `wrap` has a body: `kb.simplify` types its term as a file types an operation body
+    // (077 S3.5c, question 2 (a)), and the rewrite's `wrap(red)` is a call that stands.
     let mut kb = crate::common::load_kb_with(
         r#"
 namespace test.n7bzx.rhs
@@ -196,7 +203,7 @@ namespace test.n7bzx.rhs
   end
   sort Lib
     operation idr(x: Red) -> Red
-    operation wrap(x: Red) -> Red
+    operation wrap(x: Red) -> Red = x
     rule pk: idr(a: Red) <=> wrap(a) @[simp]
   end
 end
@@ -214,7 +221,7 @@ end
         pos_args: SmallVec::from_slice(&[red]),
         named_args: SmallVec::new(),
     });
-    let out = kb.simplify(t);
+    let out = kb.simplify(t).expect("the term types");
     let Term::Fn {
         functor, pos_args, ..
     } = kb.get_term(out)
@@ -326,17 +333,23 @@ fn the_bound_on_a_reclassified_lhs_is_ENFORCED() {
     //
     // Both spellings, because "the sigil-free spelling answers what its twin answers" is
     // a claim about the REFUSAL as much as about the rewrite.
+    //
+    // `kb.simplify` types its term as a file types an operation body (077 S3.5c, question
+    // 2 (a)), and the typer fires `@[simp]` on a call before it checks it: had `pk` fired,
+    // the call would be `7` and the term would type. So the call that stands is refused —
+    // `pick` has nothing else to run it, and `blue` is no `Red` — and the refusal is the
+    // bound's verdict. BACK-OUT, MEASURED (077 S3.5c item 5): with `simplify` untyped, the
+    // term stood, and this row fails.
     for lhs in ["pick(?a: Red, ?b)", "pick(a: Red, ?b)"] {
         let mut kb = crate::common::load_kb_with(&equation_src(lhs, "@[simp]"));
-        let out = simplify_pick_of(&mut kb, "test.n7bzx.eq.Blue.blue");
-        let Term::Fn { functor, .. } = &out else {
-            panic!("`{lhs}` rewrote a non-conforming redex to {out:?}")
-        };
-        assert_eq!(
-            kb.local_name_of(*functor),
-            "pick",
+        let t = pick_of(&mut kb, "test.n7bzx.eq.Blue.blue");
+        let refused = kb.simplify(t).expect_err(&format!(
             "`rule pk: {lhs} <=> 7 @[simp]` must leave `pick(blue(), 1)` standing — \
              `blue` is not a `Red`"
+        ));
+        assert!(
+            refused.to_string().contains("test.n7bzx.eq.Lib.pick"),
+            "the call that stands is refused: {refused}"
         );
     }
 }

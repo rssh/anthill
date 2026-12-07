@@ -25,13 +25,15 @@
 //!   [`a_composed_dictionary_answers_a_list_and_refuses_an_open_element`],
 //!   [`a_querys_bracket_fixes_the_type_parameter`],
 //!   [`a_bracket_on_a_relation_that_declares_nothing_is_refused`] and the query half of
-//!   [`a_goal_no_load_typed_is_an_error_when_it_runs`];
+//!   `a_goal_no_load_typed_is_an_error_when_it_runs` (now
+//!   [`a_goal_the_host_builds_answers_as_the_query_does`]);
 //! * a goal at a type nothing fixes left unrouted, as before (`GuardRoute::Open` not refused):
 //!   [`a_goal_at_a_variable_no_head_column_reaches_is_refused`],
 //!   [`a_query_is_typed_where_it_is_read`] and
 //!   [`a_composed_dictionary_answers_a_list_and_refuses_an_open_element`];
 //! * the guard's read at run time with nothing supplied fetching from the value again:
-//!   [`a_goal_no_load_typed_is_an_error_when_it_runs`];
+//!   `a_goal_no_load_typed_is_an_error_when_it_runs` — measured before 077 S3.5c, when the
+//!   goal the host built reached the guard untyped; the door types it now;
 //! * the citation's carrier not bound when the clause opens (the marker's `carrier_` entries
 //!   unread): [`a_querys_bracket_fixes_the_type_parameter`] and
 //!   [`a_rule_bodys_bracket_fixes_the_type_parameter`] — `keep[A = Int64](?x, ?t)` answers the
@@ -55,13 +57,15 @@
 //! * a goal's or a query's value at a column that holds instances left unpaired
 //!   (`pack_instance_arguments` answering nothing): [`a_goal_pairs_a_value_at_a_column_that_holds_instances`],
 //!   [`a_value_with_no_instance_at_the_column_is_refused`], the query half of
-//!   [`a_value_no_load_paired_is_an_error_when_it_runs`], and eight GFS6A rows;
+//!   `a_value_no_load_paired_is_an_error_when_it_runs` (now
+//!   [`a_value_the_host_passes_is_paired_where_the_goal_is_asked`]), and eight GFS6A rows;
 //! * a rule body's call left unpaired (`pack_call_arguments` answering nothing):
 //!   [`a_rule_bodys_call_pairs_its_argument_at_load`];
 //! * an operation body's citation of such a column left unpaired (the instance walk's relation
 //!   arm off): GFS6A's `an_operation_citing_the_clause_answers`;
 //! * the read of a value no load paired deriving its dictionary again:
-//!   [`a_value_no_load_paired_is_an_error_when_it_runs`];
+//!   `a_value_no_load_paired_is_an_error_when_it_runs` — measured before 077 S3.5c, when the
+//!   goal the host built reached the read unpaired; the door pairs it now;
 //! * a typed head's type test reading the pair, not the value it holds: GFS6A's two
 //!   typed-head rows, QMFC5's and X9PB4's self-representing rows;
 //! * the dictionary built by the guard's fetch, which takes `Cap`'s one parameter for its
@@ -221,6 +225,33 @@ fn refused(kb: &mut KnowledgeBase, pattern: &str, tokens: &[&str]) {
     crate::common::assert_refused_naming(&crate::common::query_pattern_refusals(kb, pattern), tokens, pattern);
 }
 
+/// The answers of a goal the host built and handed to `kb.resolve`, at its variable `var`:
+/// each as `(its Int64, the answer is definite)`, beside the faults the search raised. The door
+/// types the goal where it is asked (077 S3.5c).
+fn host_goal_ints(
+    kb: &mut KnowledgeBase,
+    goal: anthill_core::kb::term::TermId,
+    var: anthill_core::kb::term::VarId,
+) -> (Vec<(Option<i64>, bool)>, Vec<String>) {
+    use anthill_core::kb::term::Literal;
+    use anthill_core::kb::term_view::TermView;
+    let (sols, stats) = kb
+        .resolve_with_stats(&[goal], &ResolveConfig::default())
+        .expect("the goal the host builds is typed where it is asked");
+    let answers = sols
+        .iter()
+        .map(|sol| {
+            let bound = sol.subst.resolve_as_value(var).cloned().map(|v| kb.reify_value(&v, &sol.subst));
+            let n = match bound.and_then(|v| v.as_literal(&*kb)) {
+                Some(Literal::Int(n)) => Some(n),
+                _ => None,
+            };
+            (n, sol.is_definite())
+        })
+        .collect();
+    (answers, stats.errors.iter().map(|e| e.message.clone()).collect())
+}
+
 /// `answer(?t) :- keep(?x, ?t)` is refused at load: `?x` is an `Int64` in one `src` fact and a
 /// `Bool` in the other, a type no head column of `answer` reaches, so no caller can pass `keep`
 /// its `Marker[A]`. It answered `1` and `2`, each read from the value.
@@ -266,13 +297,13 @@ fn conjunction(kb: &mut KnowledgeBase, patterns: &[&str]) -> Result<Vec<i64>, Ve
     let mut var_map = std::collections::HashMap::new();
     let goals = load::convert_query_terms(kb, &parsed, &ids, scope, &mut var_map)
         .map_err(|errs| errs.iter().map(|e| e.to_string()).collect::<Vec<_>>())?;
-    let last = load::query_goal_as_written(kb, goals.last().expect("a goal"));
+    let last = load::query_goal_as_written(kb, goals.occurrence(goals.len() - 1).expect("a goal"));
     let ViewHead::Functor { pos_arity, .. } = TermView::head(&last, kb) else {
         panic!("the last goal is an application");
     };
     let t = TermView::pos_arg(&last, kb, pos_arity - 1).expect("an argument").to_value();
     let mut out: Vec<i64> = kb
-        .resolve(&goals, &ResolveConfig::default())
+        .resolve_typed(&goals, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .map(|s| {
@@ -382,31 +413,28 @@ fn a_citation_from_an_operation_leaving_a_requirement_open_is_refused() {
     );
 }
 
-/// A goal no load typed — built by the host and handed to the resolver — that reaches a guard is
-/// passed nothing: an error when it runs, naming the requirement, never a dictionary read from
-/// the value. The same goal asked as a query answers.
+/// A goal the host builds and hands to the resolver is typed where it is asked (077 S3.5c), as
+/// the query is, and answers as the query does: `keep(1, ?t)` passes `Int64`'s `Marker`. Before,
+/// no load typed it: it reached the guard passed nothing, and the guard's read was an error
+/// naming the requirement ("`p.q2.Marker` of a clause was passed by no caller").
 #[test]
-fn a_goal_no_load_typed_is_an_error_when_it_runs() {
+fn a_goal_the_host_builds_answers_as_the_query_does() {
     use anthill_core::kb::term::{Literal, Term};
     use smallvec::SmallVec;
     let mut kb = crate::common::load_kb_with(&marker(""));
     let keep = kb.try_resolve_symbol("p.q2.keep").expect("keep");
     let one = kb.alloc(Term::Const(Literal::Int(1)));
-    let t = kb.intern("t");
-    let t = kb.fresh_var(t);
-    let t = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(t)));
+    let t_name = kb.intern("t");
+    let t_var = kb.fresh_var(t_name);
+    let t = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(t_var)));
     let goal = kb.alloc(Term::Fn {
         functor: keep,
         pos_args: SmallVec::from_slice(&[one, t]),
         named_args: SmallVec::new(),
     });
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
-    assert!(sols.iter().all(|s| !s.is_definite()), "no definite answer: {} row(s)", sols.len());
-    assert!(
-        stats.errors.iter().any(|e| e.message.contains("`p.q2.Marker` of a clause was passed by no caller")),
-        "{:?}",
-        stats.errors.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
+    let (answers, faults) = host_goal_ints(&mut kb, goal, t_var);
+    assert_eq!(answers, [(Some(1), true)], "the goal the host builds: {faults:?}");
+    assert!(faults.is_empty(), "{faults:?}");
     assert_eq!(ints(&mut kb, "p.q2.keep(1, ?t)"), [1], "asked as a query");
 }
 
@@ -505,8 +533,14 @@ fn a_value_with_no_instance_at_the_column_is_refused() {
 /// query has no caller to pass the instance, and another of its goals that would bind it is no
 /// caller either — `dflted(?s, ?r)` alone, and after `src(?s)`, whose column is an `Sp` too. A
 /// variable another goal types at a provider is paired as its value is: after `carSrc(?s)`, a
-/// `Car`, the conjunction answers `43`, whichever column is read first. The first two answered
-/// conditionally.
+/// `Car`, the conjunction answers `43`. The first two answered conditionally.
+///
+/// Read the other way round, the abstract column first, the query is refused: `?s` is at `Sp`
+/// when `carSrc`'s `Car` column meets it. A query is typed as a rule body is since 077 S3.5c item
+/// 6, and the clause `rule r(?r) :- dflted(?s, ?r), carSrc(?s)` is refused so at load, where
+/// `carSrc(?s), dflted(?s, ?r)` loads: the clause's typing reads its goals in order
+/// (WI-20261207-50795, which asks one answer in both orders). Before item 6 the query answered
+/// `43` in both.
 #[test]
 fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
     let mut kb = crate::common::load_kb_with(&sp(
@@ -518,11 +552,21 @@ fn a_query_variable_at_a_column_that_holds_instances_is_refused() {
     let both = conjunction(&mut kb, &["p.sp.src(?s)", "p.sp.dflted(?s, ?r)"]).expect_err("refused");
     crate::common::assert_refused_naming(&both, &["dflted", "a variable of the query"], "after src");
     assert_eq!(conjunction(&mut kb, &["p.sp.carSrc(?s)", "p.sp.dflted(?s, ?r)"]), Ok(vec![43]));
-    assert_eq!(
-        conjunction(&mut kb, &["p.sp.dflted(?s, ?r)", "p.sp.carSrc(?s)", "p.sp.dflted(?s, ?r)"]),
-        Ok(vec![43]),
-        "the abstract column read first",
+    let abstract_first = conjunction(&mut kb, &["p.sp.dflted(?s, ?r)", "p.sp.carSrc(?s)", "p.sp.dflted(?s, ?r)"])
+        .expect_err("the abstract column read first is refused (WI-20261207-50795)");
+    let misfit = "carSrc._1 (rule-column): expected Car, got Sp";
+    crate::common::assert_refused_naming(&abstract_first, &[misfit], "the abstract column read first");
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&sp(
+            "  fact carSrc(car(n: 1))\n  rule abstractFirst(?r) :- dflted(?s, ?r), carSrc(?s)\n",
+        )),
+        &[misfit],
+        "as its clause twin is",
     );
+    let mut concrete_first = crate::common::load_kb_with(&sp(
+        "  fact carSrc(car(n: 1))\n  rule concreteFirst(?r) :- carSrc(?s), dflted(?s, ?r)\n",
+    ));
+    assert_eq!(ints(&mut concrete_first, "p.sp.concreteFirst(?r)"), [43], "the clause twin of the other order");
 }
 
 /// Values that reach a column of `Sp` from a call: `Mk.mkCar()`, a `Car`, fits the column as a
@@ -545,11 +589,13 @@ fn values_from_calls_and_a_later_receiver_reach_the_instance() {
     assert_eq!(ints(&mut kb, "p.sp.viaPick(?r)"), [44]);
 }
 
-/// A goal no load typed that passes a value of a provider at such a column passes no instance:
-/// an error when the clause's read meets it, never a dictionary read from the value. The same
-/// goal asked as a query answers.
+/// A goal the host builds that passes a value of a provider at such a column is typed where it
+/// is asked (077 S3.5c): the value is paired with its provider's dictionary there, as the
+/// query's is, and the goal answers as the query does, `Car`'s 43. Before, no load typed it: it
+/// passed no instance, and the clause's read of it was an error ("a value at `p.sp.Sp` that is
+/// no instance").
 #[test]
-fn a_value_no_load_paired_is_an_error_when_it_runs() {
+fn a_value_the_host_passes_is_paired_where_the_goal_is_asked() {
     use anthill_core::kb::term::{Literal, Term};
     use smallvec::SmallVec;
     let mut kb = crate::common::load_kb_with(&sp(""));
@@ -562,21 +608,17 @@ fn a_value_no_load_paired_is_an_error_when_it_runs() {
         pos_args: SmallVec::new(),
         named_args: SmallVec::from_slice(&[(n, one)]),
     });
-    let r = kb.intern("r");
-    let r = kb.fresh_var(r);
-    let r = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(r)));
+    let r_name = kb.intern("r");
+    let r_var = kb.fresh_var(r_name);
+    let r = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(r_var)));
     let goal = kb.alloc(Term::Fn {
         functor: dflted,
         pos_args: SmallVec::from_slice(&[value, r]),
         named_args: SmallVec::new(),
     });
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
-    assert!(sols.iter().all(|s| !s.is_definite()), "no definite answer: {} row(s)", sols.len());
-    assert!(
-        stats.errors.iter().any(|e| e.message.contains("a value at `p.sp.Sp` that is no instance")),
-        "{:?}",
-        stats.errors.iter().map(|e| &e.message).collect::<Vec<_>>()
-    );
+    let (answers, faults) = host_goal_ints(&mut kb, goal, r_var);
+    assert_eq!(answers, [(Some(43), true)], "the goal the host builds: {faults:?}");
+    assert!(faults.is_empty(), "{faults:?}");
     assert_eq!(ints(&mut kb, "p.sp.dflted(p.sp.Car.car(n: 1), ?r)"), [43], "asked as a query");
 }
 
@@ -870,12 +912,18 @@ fn an_equality_beside_a_typed_call_is_not_typed_as_a_call() {
     );
 }
 
-/// What a query's call may perform is not this typing's question: a spec operation's call
-/// that performs `Clock`, at a type its provider answers, is not refused where the query is
-/// read, as a rule body's call is ("a rule body performs no effect"), and answers nothing, as
-/// it did before the query was typed.
+/// A query's call is held to what a rule body's is (077 S3.5c item 6, decided with the user
+/// 2026-12-07: "let refuse them in typing"): a spec operation's call that performs `Clock`, at
+/// a type its provider answers, is refused where the query is read, naming the call and the
+/// effect, as a rule body's call is ("a rule body performs no effect"). It was not this
+/// typing's question before item 6: not refused, and it answered nothing, as it did before the
+/// query was typed.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over `wi_tests`): with
+/// the effect refusal (`typing::rule_dispatch::push_rule_body_effect`) dropped at a written
+/// query's walk, this row fails, the query not refused.
 #[test]
-fn an_effectful_call_in_a_query_keeps_its_run_time_verdict() {
+fn an_effectful_call_in_a_query_is_refused_where_it_is_read() {
     let src = r#"namespace p.eff
   import anthill.prelude.Int64
   import anthill.prelude.Time.Clock
@@ -892,9 +940,12 @@ namespace anthill.prelude.Int64
 end
 "#;
     let mut kb = crate::common::load_kb_with(src);
-    let pattern = "p.eff.Clk.stamp(1, ?r)";
-    assert!(crate::common::query_pattern_refusals(&mut kb, pattern).is_empty(), "not refused");
-    assert_eq!(answers(&mut kb, pattern), (0, 0));
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "p.eff.Clk.stamp(1, ?r)");
+    assert!(
+        refusals.iter().any(|r| r.contains("p.eff.Clk.stamp")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "refused naming the call and the effect: {refusals:?}"
+    );
 }
 
 /// A defaulted member of a spec something provides, at a carrier nothing types, owes the

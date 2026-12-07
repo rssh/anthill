@@ -14,8 +14,8 @@ fn kb() -> KnowledgeBase {
 
 fn count(kb: &mut KnowledgeBase, pattern: &str, cap: usize) -> usize {
     let query = query_pattern_term(kb, pattern);
-    let rows = kb.resolve(
-        &[query],
+    let rows = kb.resolve_typed(
+        &query,
         &ResolveConfig {
             max_solutions: cap,
             ..Default::default()
@@ -82,7 +82,7 @@ fn wi7fp1m_query_file_import_is_visible_to_validation() {
     let scope = kb.global_scope();
     let query = load::convert_query_term(&mut kb, &parsed, fact.term, scope, &mut Default::default())
         .expect("the pattern converts");
-    let rows = kb.resolve(&[query], &ResolveConfig::default());
+    let rows = kb.resolve_typed(&query, &ResolveConfig::default());
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_definite());
 }

@@ -40,7 +40,7 @@ fn counting<R>(f: impl FnOnce() -> R) -> (R, usize) {
 /// The query's answers: (all, definite).
 fn holds(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, _) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, _) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     (solutions.len(), solutions.iter().filter(|s| s.residual.is_empty()).count())
 }
 

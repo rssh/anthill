@@ -482,6 +482,41 @@ pub fn type_check_expr_expected(
     type_check_node(kb, env, &node, expected)
 }
 
+/// The typing environment of a call no file wrote, typed where an operation body is: the body
+/// of an operation of the host's (`anthill.host.call`), which requires nothing. Eval types a
+/// host's call in it ([`crate::eval::Interpreter::call`], which binds the call's arguments),
+/// and `kb.simplify` its term (077 S3.5c, question 2 (a)). So each is held to what an
+/// operation body's call is held to.
+pub(crate) fn host_call_env(kb: &mut KnowledgeBase) -> TypingEnv {
+    let host_op = kb.intern("anthill.host.call");
+    let mut env = TypingEnv::empty();
+    env.set_enclosing_op(kb, host_op);
+    env
+}
+
+/// `node`, typed in `env` ([`host_call_env`]), with what the typing parks decided here, as the
+/// report after every body decides it for a body's call ([`report_unsuppliable_requirements`]):
+/// a parked refusal refuses the call. Where the typing itself refuses, that refusal is the
+/// answer, and what it parked is dropped with it.
+pub(crate) fn type_host_call(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    node: &Rc<NodeOccurrence>,
+) -> Result<TypeResult, TypeError> {
+    let parked_before = kb.unsuppliable_requirements.len();
+    let typed = type_check_node(kb, env, node, None);
+    let parked: Vec<TypeError> = kb
+        .unsuppliable_requirements
+        .drain(parked_before..)
+        .map(UnsuppliableRequirement::into_refusal)
+        .collect();
+    let typed = typed?;
+    if !parked.is_empty() {
+        return Err(TypeError::Multiple { errors: parked });
+    }
+    Ok(typed)
+}
+
 /// Move out of `Rc<TypingEnv>` without cloning when sole owner; else
 /// clone the inner `TypingEnv`. Used at TypeResult-construction sites
 /// where we need an owned `TypingEnv` for `TypeResult.env`.

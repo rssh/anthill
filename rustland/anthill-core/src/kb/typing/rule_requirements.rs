@@ -2552,6 +2552,12 @@ pub(super) fn check_rule_body_goal_readings(
             );
         }
     }
+    // 077 S3.5c — a quantified constraint's goals are held to what a rule body's are (§6.2), and
+    // no clause holds them: they are its guard's.
+    let constraint_goals: Vec<Rc<NodeOccurrence>> = kb.written_constraint_goals().cloned().collect();
+    for atom in &constraint_goals {
+        check_goal_atom_reading(kb, atom, &mut errors, &mut held_to_parameters, &mut const_goals);
+    }
     for goal in held_to_parameters {
         if let Some(e) = operation_goal_arity_error(kb, &goal) {
             errors.push((e, Some(goal.span.source)));

@@ -19,8 +19,8 @@
 //!   passing nothing, as before): every row but the control fails — the citations answering
 //!   conditionally, the two refusal rows loading clean.
 //! * The read alone (a guard the sort states refused where the clause has no read of it): the
-//!   same rows fail, refused at load, and so does
-//!   [`a_goal_built_at_run_time_is_passed_nothing`], whose program is refused too.
+//!   same rows fail, refused at load, and so did `a_goal_built_at_run_time_is_passed_nothing`
+//!   (now [`a_goal_built_at_run_time_answers_as_the_query_does`]), whose program is refused too.
 //! * An element left out (a guard naming a variable beside its carrier gets no read):
 //!   [`elements_the_sort_states_are_handed_on_with_the_carrier`] and
 //!   [`an_element_the_goal_fixes_matches_the_sort_as_written`] fail, refused at load.
@@ -34,13 +34,13 @@
 //! * Two names read as one: [`a_requirement_the_sort_states_under_two_names_is_refused_at_the_goal`]
 //!   fails, refused with the plain text.
 //!
-//! [`a_goal_built_at_run_time_is_passed_nothing`] passes with the whole change backed out, by
-//! design: the run-time path the change leaves as it was.
+//! `a_goal_built_at_run_time_is_passed_nothing` passed with the whole change backed out, by
+//! design: the run-time path the change left as it was. Since 077 S3.5c the door types that goal
+//! where it is asked, and the row asserts it answers as the written query does.
 
 use anthill_core::kb::load::LoadOptions;
-use anthill_core::kb::resolve::ResolveConfig;
 
-use crate::common::{expect_loaded, load_errors_of, load_in_a_later_call, load_kb_with, pattern_last_ints, run_time_goal};
+use crate::common::{expect_loaded, load_errors_of, load_in_a_later_call, load_kb_with, pattern_last_ints, run_time_last_ints};
 
 const MARKER: &str = r#"
   import anthill.prelude.{Int64, Bool}
@@ -321,15 +321,16 @@ fn a_guard_the_sort_states_at_another_instance_is_refused() {
     );
 }
 
-/// The control: a goal of `viaH` built at run time, which no load typed, is passed nothing, and
-/// its guard says so when it runs.
+/// A goal of `viaH` built at run time is typed where it is asked (077 S3.5c), and answers as the
+/// written query does: `1`, `Int64`'s `tag`. It was the control before: no load typed it, it was
+/// passed nothing, and its guard said so when it ran ("was passed by no caller").
 #[test]
-fn a_goal_built_at_run_time_is_passed_nothing() {
+fn a_goal_built_at_run_time_answers_as_the_query_does() {
     let ns = "test.cbrd2.hand.c";
     let mut kb = load_kb_with(&src(ns, HOLDER));
-    let goal = run_time_goal(&mut kb, &format!("{ns}.Holder.viaH(1, ?t)"));
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
-    let faults: Vec<&str> = stats.errors.iter().map(|e| e.message.as_str()).collect();
-    assert!(sols.iter().all(|s| !s.is_definite()), "{faults:?}");
-    assert!(faults.iter().any(|m| m.contains("was passed by no caller")), "{faults:?}");
+    let pattern = format!("{ns}.Holder.viaH(1, ?t)");
+    let (answers, faults) = run_time_last_ints(&mut kb, &pattern);
+    assert_eq!(answers, [(Some(1), true)], "the goal built at run time: {faults:?}");
+    assert!(faults.is_empty(), "{faults:?}");
+    assert_eq!(pattern_last_ints(&mut kb, &pattern), [1], "the written query");
 }

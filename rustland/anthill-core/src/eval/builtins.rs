@@ -2598,13 +2598,16 @@ fn split_first_result(
 /// bespoke nil arm).
 fn relation_split_first(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [arg] = expect_args::<1>("Relation.splitFirst", args)?;
-    let (query, columns) = match arg {
-        Value::Relation { query, columns } => (query, columns),
-        other => return Err(type_mismatch("Relation", &other, None)),
+    let (query, columns, typed) = expect_relation(arg)?;
+    // 077 S3.5c — a citation's goals run as its body's typing gave them; a query a
+    // combinator assembled is typed where it runs, as a written query is. WI-20260911-8Y5BE —
+    // a query that does not lower, or that the typing refuses, raises what `KB.execute`
+    // raises for it, so the two faces of one query cannot disagree about it.
+    let search = match typed {
+        Some(typed) => Ok(interp.kb.execute_typed_query(&typed)),
+        None => interp.kb.execute_typed_logical_query(&query),
     };
-    // WI-20260911-8Y5BE — the same declared raise `KB.execute` makes for a query that
-    // does not lower, so the two faces of one query cannot disagree about it.
-    let search = match interp.kb.execute_typed_logical_query(&query) {
+    let search = match search {
         Ok(search) => search,
         Err(e) => return Err(interp.raise_query_lowering(
             e,
@@ -2627,7 +2630,7 @@ fn relation_split_first(interp: &mut Interpreter, args: &[Value]) -> Result<Valu
 /// solution. Combines queries, not streams, so the result stays composable.
 fn relation_negate(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [arg] = expect_args::<1>("Relation.negate", args)?;
-    let (query, columns) = expect_relation(arg)?;
+    let (query, columns, _) = expect_relation(arg)?;
     // Membership guard: negating a relation that still has FREE columns would
     // flounder under NAF (`not p(?x)` with `?x` unbound is undecidable), reading a
     // floundered residual as a spurious solution. Reject it loudly — as a runtime
@@ -2680,6 +2683,7 @@ fn relation_negate(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
     Ok(Value::Relation {
         query: std::rc::Rc::new(neg),
         columns,
+        typed: None,
     })
 }
 
@@ -2689,10 +2693,11 @@ fn relation_negate(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
 type RelationParts = (
     std::rc::Rc<Value>,
     std::rc::Rc<[(crate::intern::Symbol, crate::kb::term::VarId)]>,
+    Option<crate::kb::TypedQuery>,
 );
 fn expect_relation(v: Value) -> Result<RelationParts, EvalError> {
     match v {
-        Value::Relation { query, columns } => Ok((query, columns)),
+        Value::Relation { query, columns, typed } => Ok((query, columns, typed)),
         other => Err(type_mismatch("Relation", &other, None)),
     }
 }
@@ -2773,8 +2778,8 @@ fn rename_query_vars(
 /// Combines queries, not streams.
 fn relation_union(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [a, b] = expect_args::<2>("Relation.union", args)?;
-    let (qa, cols_a) = expect_relation(a)?;
-    let (qb, cols_b) = expect_relation(b)?;
+    let (qa, cols_a, _) = expect_relation(a)?;
+    let (qb, cols_b, _) = expect_relation(b)?;
     // Same-schema requirement. The typer normally rejects a mismatch at LOAD — union's
     // two `Relation` params share the sort's `T`, so `Relation[String]` ∪
     // `Relation[Int64]` binds `T` inconsistently (op-type-params tie). This runtime
@@ -2813,6 +2818,7 @@ fn relation_union(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Eva
     Ok(Value::Relation {
         query: std::rc::Rc::new(disj),
         columns: cols_a,
+        typed: None,
     })
 }
 
@@ -2837,7 +2843,7 @@ fn relation_union(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Eva
 /// from floundering on a free column variable.
 fn relation_where_run(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [r, cond, params] = expect_args::<3>("Relation.where_run", args)?;
-    let (query, columns) = expect_relation(r)?;
+    let (query, columns, _) = expect_relation(r)?;
     let params = spec_record_fields(&params, "a where-condition parameter record")?;
     let condition = fill_recipe_holes(&interp.kb, &cond, &columns, params)?;
     let filtered = interp.build_logical_query_value(
@@ -2847,6 +2853,7 @@ fn relation_where_run(interp: &mut Interpreter, args: &[Value]) -> Result<Value,
     Ok(Value::Relation {
         query: std::rc::Rc::new(filtered),
         columns,
+        typed: None,
     })
 }
 
@@ -3241,8 +3248,8 @@ fn relation_conjoin_of(interp: &mut Interpreter, args: &[Value]) -> Result<Value
 /// levels and the refusal is gone.
 fn relation_join_run(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [r1, r2, cond, params] = expect_args::<4>("Relation.join_run", args)?;
-    let (q1, cols1) = expect_relation(r1)?;
-    let (q2, cols2) = expect_relation(r2)?;
+    let (q1, cols1, _) = expect_relation(r1)?;
+    let (q2, cols2, _) = expect_relation(r2)?;
 
     // Freshen r2's column variables (map each to a fresh var of the same name) and
     // rewrite r2's query accordingly — so r1 and r2 never share a column variable
@@ -3304,6 +3311,7 @@ fn relation_join_run(interp: &mut Interpreter, args: &[Value]) -> Result<Value, 
     Ok(Value::Relation {
         query: std::rc::Rc::new(joined),
         columns: merged,
+        typed: None,
     })
 }
 
@@ -3361,7 +3369,7 @@ fn spec_record_fields<'a>(
 /// (WI-672). A source naming no column is a loud error, never a silent drop.
 fn relation_project_run(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [r, spec] = expect_args::<2>("Relation.project_run", args)?;
-    let (query, columns) = expect_relation(r)?;
+    let (query, columns, typed) = expect_relation(r)?;
     let pairs = spec_record_fields(
         &spec,
         "a projection spec tuple (result-key ↦ source-column-name)",
@@ -3404,6 +3412,7 @@ fn relation_project_run(interp: &mut Interpreter, args: &[Value]) -> Result<Valu
     Ok(Value::Relation {
         query,
         columns: projected.into(),
+        typed,
     })
 }
 
@@ -3424,7 +3433,7 @@ fn relation_project_run(interp: &mut Interpreter, args: &[Value]) -> Result<Valu
 /// back — and a receiver carrying one variable in two columns still re-keys exactly one.
 fn relation_rename(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [r, spec] = expect_args::<2>("Relation.rename", args)?;
-    let (query, columns) = expect_relation(r)?;
+    let (query, columns, typed) = expect_relation(r)?;
     let pairs = spec_record_fields(
         &spec,
         "a rename spec record (result-key \u{21a6} the one-column relation naming the source)",
@@ -3433,7 +3442,7 @@ fn relation_rename(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
         Vec::with_capacity(pairs.len());
     for (result_key, source) in pairs.iter() {
         let key_name = interp.kb.local_name_of(*result_key).to_string();
-        let (_src_query, src_columns) = expect_relation(source.clone())?;
+        let (_src_query, src_columns, _) = expect_relation(source.clone())?;
         let [(src_name, src_vid)] = src_columns.as_ref() else {
             return Err(EvalError::Internal(format!(
                 "Relation.rename: entry `{key_name}` names {} columns; a rename's source is \
@@ -3488,6 +3497,7 @@ fn relation_rename(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
     Ok(Value::Relation {
         query,
         columns: renamed.into(),
+        typed,
     })
 }
 
@@ -3529,7 +3539,7 @@ fn relation_rename(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
 /// diagnostic is what WI-735 read and mis-attributed to `fix`, through this very claim.
 fn relation_fix(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [p, spec] = expect_args::<2>("Relation.fix", args)?;
-    let (query, columns) = expect_relation(p)?;
+    let (query, columns, _) = expect_relation(p)?;
     let fixes = spec_record_fields(
         &spec,
         "a fix record (column-name ↦ value) captured named tuple",
@@ -3578,6 +3588,7 @@ fn relation_fix(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalE
     Ok(Value::Relation {
         query: std::rc::Rc::new(query),
         columns: kept.into(),
+        typed: None,
     })
 }
 

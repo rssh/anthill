@@ -27,6 +27,7 @@ use super::term::{Literal, Term, TermId, Var, VarId};
 use super::term_view::{
     goal_fingerprint, GoalKey, ReflectSyms, ReflectedExpr, TermIdView, TermView, ViewHead, ViewItem,
 };
+use super::typed_query::{QueryRefused, TypedQuery};
 use super::KnowledgeBase;
 use super::RuleId;
 use crate::eval::value::Value;
@@ -285,6 +286,12 @@ fn bind_value_to_value(bv: BindValue) -> Value {
             unreachable!("bind_value_to_value: a goal view produced BindValue::Path (WI-349)",)
         }
     }
+}
+
+/// A goal handed to a door, as the owned `Value` the search runs: its view's top-level
+/// carrier ([`bind_value_to_value`]). What [`KnowledgeBase::type_query`] types.
+pub(crate) fn goal_value<V: TermView>(g: &V) -> Value {
+    bind_value_to_value(g.as_bind_value())
 }
 
 // ── Builtin tags ───────────────────────────────────────────────
@@ -2652,7 +2659,7 @@ pub struct SearchStream {
     /// [`Self::note_dropped_residual`] alone.
     dropped_residual: Option<Rc<DroppedResidual>>,
     /// WI-20261121-G8E02 — the proof record of a search in PROOF MODE
-    /// ([`KnowledgeBase::resolve_lazy_goal_with_proof`]); `None` for every other search, and
+    /// ([`KnowledgeBase::resolve_lazy_with_proof`]); `None` for every other search, and
     /// then every proof hook below does nothing. The query's one goal is node 1.
     proof: Option<Box<ProofRecorder>>,
     /// In proof mode, what the last yielded answer's proof is read from: its branch's path
@@ -3183,7 +3190,7 @@ impl SearchStream {
     }
 
     /// WI-20261121-G8E02 — drain a search in PROOF MODE
-    /// ([`KnowledgeBase::resolve_lazy_goal_with_proof`]): every answer with its proof, and,
+    /// ([`KnowledgeBase::resolve_lazy_with_proof`]): every answer with its proof, and,
     /// where it answered nothing and was complete, its goal's refutation. `first_definite`
     /// stops at the first definite answer — the question a negation asks of its inner goal.
     pub(crate) fn drain_with_proofs(mut self, kb: &mut KnowledgeBase, first_definite: bool) -> ProofDrain {
@@ -3233,7 +3240,7 @@ impl SearchStream {
     }
 
     /// WI-20261123-5MMGP — the refutation of this search's query goals, for a stream made in
-    /// proof mode over them ([`KnowledgeBase::resolve_lazy_goals_with_proof`]) and pulled to a
+    /// proof mode over them ([`KnowledgeBase::resolve_lazy_with_proof`]) and pulled to a
     /// complete end with no answer ([`Self::next_solution`] at `Ok(None)`, none before). The
     /// shape is [`ProofRecorder::query_refutation`]'s. An `Err` where the stream keeps no
     /// record, where it has answered or has not ended complete, or where the record cannot
@@ -6585,8 +6592,9 @@ impl SearchStream {
                     return self.delay_goal(kb, goal.clone(), None, depth, delay_mode);
                 }
                 let inner_v = kb.reify_value(&inner, &subst);
+                // A part of the goal being proved, typed with it (077 S3.5c).
                 let drained = kb
-                    .resolve_lazy_goal_with_proof(inner_v, &sub_config)
+                    .resolve_lazy_with_proof(&TypedQuery::from_typing(vec![inner_v]), &sub_config)
                     .drain_with_proofs(kb, true);
                 for err in drained.errors.iter().cloned() {
                     self.note_error(err);
@@ -6647,8 +6655,9 @@ impl SearchStream {
                     return self.delay_goal(kb, goal.clone(), None, depth, delay_mode);
                 }
                 let target_v = kb.reify_value(&target, &subst);
+                // A part of the goal being proved, typed with it (077 S3.5c).
                 let drained = kb
-                    .resolve_lazy_goal_with_proof(target_v.clone(), &sub_config)
+                    .resolve_lazy_with_proof(&TypedQuery::from_typing(vec![target_v.clone()]), &sub_config)
                     .drain_with_proofs(kb, false);
                 for err in drained.errors.iter().cloned() {
                     self.note_error(err);
@@ -6838,9 +6847,11 @@ impl SearchStream {
             // `P` holds, its proof is why `not(P)` failed; where it is refuted, the refutation
             // is `not(P)`'s proof.
             let naf_tag = self.current_proof_tag();
+            // `P` is a part of the query or the body `not(P)` is in, typed with it (077 S3.5c).
+            let negand = TypedQuery::from_typing(vec![goal_v]);
             let (v, inner_proof, inner_refutation) = if self.proof.is_some() {
                 let drained = kb
-                    .resolve_lazy_goal_with_proof(goal_v, &sub_config)
+                    .resolve_lazy_with_proof(&negand, &sub_config)
                     .drain_with_proofs(kb, true);
                 let (v, proof, refutation) = drained.into_verdict();
                 for err in [&proof, &refutation].into_iter().flatten() {
@@ -6850,7 +6861,7 @@ impl SearchStream {
                 }
                 (v, proof.and_then(Result::ok), refutation.and_then(Result::ok))
             } else {
-                (kb.resolve_lazy_goals(vec![goal_v], &sub_config).drain_verdict(kb), None, None)
+                (kb.resolve_lazy(&negand, &sub_config).drain_verdict(kb), None, None)
             };
             // FOLDED HERE, NOT IN A BRANCH. The first version of this fold sat inside
             // the `v.residual || v.truncated` arm, which drops every fault on the
@@ -8012,27 +8023,16 @@ pub(crate) const HOLDS_OPAQUE: GateSpec = GateSpec {
 };
 
 impl KnowledgeBase {
-    /// Create a lazy search stream for the given goals. Representation-neutral
-    /// (WI-349): a goal is anything that implements [`TermView`] — the same
-    /// read-through-any-carrier abstraction the matcher and discrimination tree
-    /// already speak — so a `TermId` ground pattern, a `Value`, or a
-    /// `Value::Node` occurrence goal all go through one door, with no term-only
-    /// entry point. Each goal is captured into the owned `Vec<Value>` goal list
-    /// (the mutable search frame needs ownership) via its `as_bind_value`.
-    /// [`Self::resolve_lazy_goals`] is the canonical `Vec<Value>` core.
-    pub fn resolve_lazy<V: TermView>(&self, goals: &[V], config: &ResolveConfig) -> SearchStream {
-        let value_goals = goals
-            .iter()
-            .map(|g| bind_value_to_value(g.as_bind_value()))
-            .collect();
-        self.resolve_lazy_goals(value_goals, config)
+    /// A lazy search stream over a typed query (077 S3.5c: a typed query is a type,
+    /// [`TypedQuery`]). The lazy door takes only that: it borrows the KB, so it cannot type a
+    /// goal, and a goal no typing reached is typed first ([`Self::type_query`]). The stream
+    /// keeps the query's goals ([`SearchStream`]).
+    pub fn resolve_lazy(&self, query: &TypedQuery, config: &ResolveConfig) -> SearchStream {
+        self.search_stream(query.goals().to_vec(), config)
     }
 
-    /// Like [`Self::resolve_lazy`] but takes pre-built `Value` goals — e.g. the
-    /// `Value::Node` occurrence goals from [`Self::with_fresh_vars`], so a
-    /// caller resolving an occurrence body need not lower it to terms first.
-    /// `resolve_lazy` is the thin `&[TermId]` → `Value::Term` wrapper over this.
-    pub fn resolve_lazy_goals(&self, goals: Vec<Value>, config: &ResolveConfig) -> SearchStream {
+    /// The stream over `goals`, whatever typed them: the one place a search starts.
+    fn search_stream(&self, goals: Vec<Value>, config: &ResolveConfig) -> SearchStream {
         // WI-FFPGD: the stream keeps its own copy of the query goals — answer
         // dedup projects onto THEM, and the initial frame that carries them is
         // popped before any solution is yielded.
@@ -8088,20 +8088,14 @@ impl KnowledgeBase {
         }
     }
 
-    /// WI-20261121-G8E02 — [`Self::resolve_lazy_goals`] over ONE goal, in PROOF MODE: the stream
-    /// keeps the proof record ([`super::sld_proof`]), so each answer it yields has a proof
-    /// ([`SearchStream::drain_with_proofs`]) and, where it yields none and was complete, the
-    /// goal has a refutation. The search itself takes the same steps as without it.
-    pub(crate) fn resolve_lazy_goal_with_proof(&self, goal: Value, config: &ResolveConfig) -> SearchStream {
-        self.resolve_lazy_goals_with_proof(vec![goal], config)
-    }
-
-    /// WI-20261123-5MMGP — [`Self::resolve_lazy_goals`] in PROOF MODE, each query goal a root
-    /// of the record: the `i`-th goal's node is `i + 1`. A positive proof is built of the first
-    /// goal ([`SearchStream::drain_with_proofs`], which is asked of one goal); a refutation of
-    /// all of them ([`SearchStream::query_refutation`]).
-    pub(crate) fn resolve_lazy_goals_with_proof(&self, goals: Vec<Value>, config: &ResolveConfig) -> SearchStream {
-        let mut stream = self.resolve_lazy_goals(goals, config);
+    /// WI-20261123-5MMGP — [`Self::resolve_lazy`] in PROOF MODE, each query goal a root of
+    /// the record: the `i`-th goal's node is `i + 1`. The stream keeps the proof record
+    /// ([`super::sld_proof`]), so each answer it yields has a proof
+    /// ([`SearchStream::drain_with_proofs`], which is asked of one goal) and, where it yields
+    /// none and was complete, the goals have a refutation ([`SearchStream::query_refutation`]).
+    /// The search itself takes the same steps as without it (WI-20261121-G8E02).
+    pub(crate) fn resolve_lazy_with_proof(&self, query: &TypedQuery, config: &ResolveConfig) -> SearchStream {
+        let mut stream = self.resolve_lazy(query, config);
         let mut rec = ProofRecorder::default();
         let roots: Vec<u32> = (0..stream.stack[0].goals.len()).map(|_| rec.root()).collect();
         stream.stack[0].goals.tag_front(&roots);
@@ -8109,99 +8103,114 @@ impl KnowledgeBase {
         stream
     }
 
-    /// Resolve a list of goals using SLD resolution. Representation-neutral
-    /// (WI-349): a goal is anything that implements [`TermView`] — a `TermId`
-    /// ground pattern, a `Value`, or a `Value::Node` occurrence goal — so an
-    /// occurrence query (carrying source spans) and a term query go through the
-    /// same door.
-    ///
-    /// Returns all solutions (up to `config.max_solutions`) that satisfy all
-    /// goals simultaneously. Each solution contains variable bindings from
-    /// the original query variables.
-    pub fn resolve<V: TermView>(&mut self, goals: &[V], config: &ResolveConfig) -> Vec<Solution> {
-        self.resolve_with_stats(goals, config).0
+    /// Every answer of a typed query, up to `config.max_solutions`: each satisfies all its
+    /// goals at once, and binds the query's variables. A typed query cannot be refused here; it
+    /// was typed where it was read.
+    pub fn resolve_typed(&mut self, query: &TypedQuery, config: &ResolveConfig) -> Vec<Solution> {
+        self.resolve_typed_with_stats(query, config).0
     }
 
-    /// Resolve pre-built `Value` goals by value — the canonical `Vec<Value>`
-    /// core that the slice front doors ([`Self::resolve`]) coerce into. Handy
-    /// when a caller already owns a `Vec<Value>` (e.g. the `Value::Node`
-    /// occurrence goals from [`Self::with_fresh_vars`]). Named `_goals` (not
-    /// `_value`) to avoid colliding with the subst-layer `resolve_as_value` (a
-    /// variable→binding lookup, an unrelated operation).
-    pub fn resolve_goals(&mut self, goals: Vec<Value>, config: &ResolveConfig) -> Vec<Solution> {
-        self.resolve_goals_with_truncation(goals, config).0
-    }
-
-    /// WI-628 — like [`Self::resolve_goals`] but also reports whether the search
-    /// TRUNCATED at the depth limit. An empty (or, for a count, short) result
-    /// from a truncated search is UNDECIDED, never a refutation, so the eager
-    /// constraint / quantifier guards (`eval_negation_guard` / `eval_forall_guard`
-    /// / `eval_count_guard`) consult this before reading `is_empty()` / a count as
-    /// a verdict — raising a loud "undecidable" (naming the budget or the fault) rather than
-    /// silently deciding from an incomplete search. Drains via
-    /// [`SearchStream::drain_all`], which keeps the stream alive past exhaustion
-    /// so the flag survives (the plain `split_first` loop dropped it).
-    /// [`Self::resolve_goals_with_truncation`] with the FULL stats — the entry point for
-    /// a caller that needs `ResolveStats::errors` as well as `truncated`.
-    ///
-    /// A SIBLING RATHER THAN `resolve_with_stats`, and the difference is not cosmetic.
-    /// `resolve_with_stats` takes `&[V: TermView]` and routes each goal through
-    /// `resolve_lazy` → `bind_value_to_value(g.as_bind_value())`, which is NOT the
-    /// identity for a `Value::Node`: `occ_view_bind_value` unwraps a SPLICED occurrence
-    /// to the value it carries. The constraint guards hand over `Vec<Value>` goals built
-    /// from a `LogicalQuery`, so switching them to that front door risked resolving a
-    /// different goal than before. This keeps `resolve_lazy_goals`' path exactly — the
-    /// one `resolve_goals_with_truncation` has always used — and only widens what comes
-    /// back.
-    pub fn resolve_goals_with_stats(
+    /// [`Self::resolve_typed`], with what the search cost and how complete it was
+    /// ([`ResolveStats`]): `truncated`, `out_of_fuel`, the faults it noted. Drained by
+    /// [`SearchStream::drain_all`] (WI-628), so the stats are the WHOLE search's, the empty end
+    /// and the path past the last answer included.
+    pub fn resolve_typed_with_stats(
         &mut self,
-        goals: Vec<Value>,
+        query: &TypedQuery,
         config: &ResolveConfig,
     ) -> (Vec<Solution>, ResolveStats) {
-        let stream = self.resolve_lazy_goals(goals, config);
+        let stream = self.resolve_lazy(query, config);
         stream.drain_all(self, config.max_solutions)
     }
 
-    pub fn resolve_goals_with_truncation(
+    /// Resolve goals no typing reached: each is typed as a written query's is
+    /// ([`Self::type_query`]), and the typed query runs ([`Self::resolve_typed`]). A goal is
+    /// anything that implements [`TermView`] — a `TermId` pattern, a `Value`, an occurrence
+    /// (WI-349). A query its typing refuses is the `Err`, and is not searched (077 S3.5c,
+    /// question 3 (a)); asked again, it is not typed again (question 5 (a)).
+    pub fn resolve<V: TermView>(
         &mut self,
-        goals: Vec<Value>,
+        goals: &[V],
         config: &ResolveConfig,
-    ) -> (Vec<Solution>, bool) {
-        let stream = self.resolve_lazy_goals(goals, config);
-        let (solutions, stats) = stream.drain_all(self, config.max_solutions);
-        (solutions, stats.truncated)
+    ) -> Result<Vec<Solution>, QueryRefused> {
+        Ok(self.resolve_with_stats(goals, config)?.0)
     }
 
-    /// Like `resolve`, but also returns telemetry from the underlying
-    /// search stream (see `ResolveStats`). Used by performance-oriented
-    /// tests; production callers can stick with `resolve`.
+    /// [`Self::resolve`], with the search's [`ResolveStats`].
     pub fn resolve_with_stats<V: TermView>(
         &mut self,
         goals: &[V],
         config: &ResolveConfig,
-    ) -> (Vec<Solution>, ResolveStats) {
-        // WI-628: drain via `drain_all` (not a `split_first` loop) so the final
-        // stats reflect the WHOLE search — including the empty / post-last-solution
-        // path the old loop never sampled (it refreshed `stats` only on a yielded
-        // solution) — and so `stats.truncated` is populated.
-        let stream = self.resolve_lazy(goals, config);
-        stream.drain_all(self, config.max_solutions)
+    ) -> Result<(Vec<Solution>, ResolveStats), QueryRefused> {
+        let query = self.type_query(goals)?;
+        Ok(self.resolve_typed_with_stats(&query, config))
+    }
+
+    /// [`Self::resolve`] over goals already in a `Vec<Value>`, typed as they are
+    /// ([`Self::type_query_values`]): a goal riding a spliced occurrence is not unwrapped to the
+    /// value it carries, as the view would. Named `_goals` (not `_value`) to avoid colliding
+    /// with the subst-layer `resolve_as_value`, an unrelated operation.
+    pub fn resolve_goals(
+        &mut self,
+        goals: Vec<Value>,
+        config: &ResolveConfig,
+    ) -> Result<Vec<Solution>, QueryRefused> {
+        Ok(self.resolve_goals_with_stats(goals, config)?.0)
+    }
+
+    /// [`Self::resolve_goals`], with the search's [`ResolveStats`].
+    pub fn resolve_goals_with_stats(
+        &mut self,
+        goals: Vec<Value>,
+        config: &ResolveConfig,
+    ) -> Result<(Vec<Solution>, ResolveStats), QueryRefused> {
+        let query = self.type_query_values(goals)?;
+        Ok(self.resolve_typed_with_stats(&query, config))
     }
 
     // ── Equational Rewriting ────────────────────────────────────
 
-    /// Simplify a term using equational rules in the KB.
+    /// Simplify a term using the KB's `@[simp]` equations.
     ///
-    /// Strategy: innermost (simplify subterms first, then try rewriting
-    /// at the top level). Uses fuel to prevent non-termination from
-    /// divergent rewrite systems.
-    pub fn simplify(&mut self, term: TermId) -> TermId {
-        // The standalone simplifier has no resolver frame, so no constraint-store
-        // bindings to read — an empty subst (WI-595: the type-directed guard then
-        // reads the redex's own structural type only).
+    /// 077 S3.5c, question 2 (a) — THE TERM IS TYPED FIRST, as eval types a host's call, which is
+    /// how a file types an operation body ([`super::typing::host_call_env`]). A refusal is the
+    /// answer, and nothing is rewritten ([`QueryRefused`]), as `kb.resolve` refuses goals its
+    /// typing refuses. The typing applies the equations a file's typing applies, where it proves
+    /// they apply. The resolver's rewriter then runs over the typed occurrence. So a typed
+    /// equation (`?x: T`) reads its bound off the types that typing wrote on the redex, and
+    /// nothing off the value ([`super::typing::typed_pattern_bounds_hold`]): one typing for a
+    /// term handed to `kb.simplify`, a goal handed to `kb.resolve`, and an operation body.
+    ///
+    /// The answer is the typed form, also where nothing fires: a labelled call comes back with
+    /// its arguments in parameter order, as the typing writes it (WI-20260827-1F0QP). So an
+    /// answer that is not the term handed in does not say a rewrite fired.
+    ///
+    /// A logic variable the term holds gets a fresh type, as a free variable in a body does,
+    /// and the typing infers it from where it stands. A law matches it one way, as it matches
+    /// a body's variable: the law's variables bind to the term's parts, and a variable of the
+    /// term binds to nothing (`match_view_oneway`). So under `g(?a, ?b) <=> ?a`, `g(?q, 7)`
+    /// answers `?q`, and under `size(nil()) <=> 0`, `size(?xs)` is not rewritten (077's design
+    /// doc, "S3.5c item 5 — the typer matches a law one way").
+    ///
+    /// Strategy: innermost (simplify subterms first, then try rewriting at the top level). Uses
+    /// fuel to prevent non-termination from divergent rewrite systems.
+    pub fn simplify(&mut self, term: TermId) -> Result<TermId, QueryRefused> {
+        let node = super::node_occurrence::materialize_from_handle(self, term);
+        let env = super::typing::host_call_env(self);
+        let typed = super::typing::type_host_call(self, &env, &node).map_err(|e| {
+            QueryRefused::new(
+                e.flatten()
+                    .iter()
+                    .map(|leaf| super::load::query_refusal_detail(self, leaf))
+                    .collect(),
+            )
+        })?;
+        // The standalone simplifier has no resolver frame, so no constraint-store bindings to
+        // read: an empty subst. The redex's types are the typing's, on its occurrences.
         let limit = self.simp_limit();
-        let (result, _) = self.apply_eq_rules(&Value::term(term), limit, &Substitution::new());
-        result.expect_term()
+        let (result, _) = self.apply_eq_rules(&Value::Node(typed.node), limit, &Substitution::new());
+        Ok(super::node_occurrence::value_to_term(self, &result)
+            .expect("a term's rewrite is a goal-position form, which has a term"))
     }
 
     /// Try firing a directional `@[simp]` equation at `redex` (a term
@@ -12041,7 +12050,8 @@ impl KnowledgeBase {
             dedup_answers: false,
             ..ResolveConfig::default()
         };
-        let stream = self.resolve_lazy_goals(vec![goal], &config);
+        // The search's own sub-proof of a goal it is proving (077 S3.5c).
+        let stream = self.resolve_lazy(&TypedQuery::from_typing(vec![goal]), &config);
         // WI-628: shared drain — `truncated` rides with the verdict so a depth-cut
         // search degrades to UNDECIDED, never a wrong Refuted. Truncation is kept
         // DISTINCT from a mere flounder (checked FIRST — a search that both
@@ -13837,13 +13847,19 @@ impl KnowledgeBase {
             // return a bare `no solutions` that `not(…)` would then read as a
             // refutation. No promotion is done instead: which carrier a mixed pair
             // should compute in is a TYPING decision, not one for a builtin to take.
+            // And the typing takes it: a written goal is typed as a rule body is, a query
+            // too since 077 S3.5c item 6, and a mixed pair is refused where it is read
+            // (`wi875_arithmetic_overflow_test`). No written goal reaches this arm now; it
+            // stays, as the guard.
             (Some(x), Some(y)) => {
                 return self.arith_carrier_mismatch(op, num_carrier(&x), num_carrier(&y), faults);
             }
             // A NON-NUMERIC or unbound operand is a different question and keeps the
             // silent `Failure`: no answer exists for an ill-typed pair, so reporting
             // the relation empty is the true verdict — the same distinction the zero
-            // divisor draws against overflow, one arm up.
+            // divisor draws against overflow, one arm up. A written non-numeric operand
+            // is refused where it is read, as a mixed pair is (above); for it, this arm
+            // is the guard.
             _ => return BuiltinResult::Failure,
         };
 
@@ -19941,6 +19957,18 @@ mod tests {
         kb
     }
 
+    /// The resolver's rewriter over a term, alone: what `kb.simplify` runs once it has typed
+    /// the term (077 S3.5c, question 2 (a)). For a row whose subject is the rewriter itself —
+    /// its gate, its carriers — over a hand-built KB whose symbols no file declares, which
+    /// `kb.simplify`'s typing refuses (`add` here is the prelude's `Additive.add`, a member
+    /// no bare name reaches).
+    fn rewrite_term(kb: &mut KnowledgeBase, t: TermId) -> TermId {
+        let limit = kb.simp_limit();
+        kb.apply_eq_rules(&Value::term(t), limit, &Substitution::new())
+            .0
+            .expect_term()
+    }
+
     /// Build a `meta(simp: true)` term — the `@[simp]` tag a loaded directional
     /// rewrite carries. `apply_eq_rules` fires only `@[simp]`-tagged
     /// equations (WI-292, mirroring the typer's `simp_rewrite`), so a test that
@@ -20156,7 +20184,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         // answer_subst is flat — resolve directly, no walk needed
         assert_eq!(
@@ -20207,7 +20235,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(
             results.len(),
             1,
@@ -20290,7 +20318,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         // Use reify to resolve through fresh var chains
         assert_eq!(kb.reify(var_a, &results[0].subst).expect_term(), alice);
@@ -20389,7 +20417,7 @@ mod tests {
             max_depth: 20,
             ..Default::default()
         };
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
 
         // Should find: ancestor(alice, bob) and ancestor(alice, charlie)
         let bound: Vec<TermId> = results
@@ -20436,7 +20464,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 2);
     }
 
@@ -20470,7 +20498,7 @@ mod tests {
             max_solutions: 2,
             ..Default::default()
         };
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 2);
     }
 
@@ -20508,7 +20536,7 @@ mod tests {
             max_depth: 5,
             ..Default::default()
         };
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert!(results.is_empty());
     }
 
@@ -20562,7 +20590,7 @@ mod tests {
             max_depth: 8,
             ..Default::default()
         };
-        let results = kb.resolve(&[not_loop_1], &config);
+        let results = kb.resolve(&[not_loop_1], &config).expect("the query types");
         // A truncated inner search is UNDECIDED: `not(loop(1))` must NOT yield a
         // DEFINITE (empty-residual) solution. Pre-fix it did (the bug); post-fix
         // any solution is a residual `[not(loop(1))]` carrying the undecidedness.
@@ -20602,7 +20630,7 @@ mod tests {
             pos_args: SmallVec::from_elem(g_1, 1),
             named_args: SmallVec::new(),
         });
-        let results2 = kb.resolve(&[not_g_1], &config);
+        let results2 = kb.resolve(&[not_g_1], &config).expect("the query types");
         assert_eq!(
             results2.len(),
             1,
@@ -20673,7 +20701,7 @@ mod tests {
             ..Default::default()
         };
         let (sols, truncated) =
-            kb.resolve_goals_with_truncation(vec![Value::term(not_loop_1)], &config);
+            kb.resolve_goals_with_stats(vec![Value::term(not_loop_1)], &config).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             truncated,
             "a truncated inner not(loop(1)) must set the OUTER stream's truncated flag \
@@ -20691,7 +20719,7 @@ mod tests {
         let g_sym = kb.intern("g");
         let not_g_1 = mk_not(&mut kb, g_sym);
         let (sols2, truncated2) =
-            kb.resolve_goals_with_truncation(vec![Value::term(not_g_1)], &config);
+            kb.resolve_goals_with_stats(vec![Value::term(not_g_1)], &config).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             !truncated2,
             "not(g(1)) completes (g undefined) — the outer truncated flag must stay clear"
@@ -20736,7 +20764,10 @@ mod tests {
         // — a non-terminating sub-proof that TRUNCATES at SEM_EQ_SUB_DEPTH, never
         // refutes. `box` is its dispatch head (a `box(_)` operand routes eq→myeq).
         let myeq = kb.intern("myeq");
-        let box_sym = kb.intern("box");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        let scope = kb.global_scope();
+        let box_sym = kb.define_symbol("box", "box", crate::intern::SymbolKind::Entity, scope);
         let a_sym = kb.intern("a");
         let b_sym = kb.intern("b");
         let va = kb.fresh_var(a_sym);
@@ -20786,7 +20817,7 @@ mod tests {
         };
         let pinned = pinned_eq(&mut kb, eq_sym, myeq, eq_goal);
         let (sols, truncated) =
-            kb.resolve_goals_with_truncation(vec![pinned], &config);
+            kb.resolve_goals_with_stats(vec![pinned], &config).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             truncated,
             "a truncated carrier-eq sub-proof must set the OUTER stream's truncated flag \
@@ -20802,7 +20833,8 @@ mod tests {
         // carrier-eq sub-proof COMPLETES empty → decided UNEQUAL (a definite Failure),
         // and the outer truncated flag must stay clear.
         let myeq0 = kb.intern("myeq0");
-        let box0_sym = kb.intern("box0");
+        // Declared, as `box` is above.
+        let box0_sym = kb.define_symbol("box0", "box0", crate::intern::SymbolKind::Entity, scope);
         kb.insert_eq_dispatch(box0_sym, myeq0);
         let mk_box0 = |kb: &mut KnowledgeBase, n: i64| {
             let lit = kb.alloc(Term::Const(Literal::Int(n)));
@@ -20821,7 +20853,7 @@ mod tests {
         });
         let pinned = pinned_eq(&mut kb, eq_sym, myeq0, eq_goal0);
         let (sols0, truncated0) =
-            kb.resolve_goals_with_truncation(vec![pinned], &config);
+            kb.resolve_goals_with_stats(vec![pinned], &config).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             !truncated0,
             "a COMPLETE (unprovable) carrier-eq must leave the outer truncated flag clear"
@@ -20838,7 +20870,7 @@ mod tests {
         let default_cfg = ResolveConfig::default();
         let pinned = pinned_eq(&mut kb, eq_sym, myeq, eq_goal);
         let (sols_d, truncated_d) =
-            kb.resolve_goals_with_truncation(vec![pinned], &default_cfg);
+            kb.resolve_goals_with_stats(vec![pinned], &default_cfg).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             truncated_d,
             "truncation must taint the outer flag in default delay mode too, not only definite_only"
@@ -20920,7 +20952,10 @@ mod tests {
         // (not bound by the head), so the inner `eq` DELAYS → the clause floundes to
         // a residual over a complete (non-truncated) search.
         let myeq_f = kb.intern("myeq_f");
-        let box_f = kb.intern("box_f");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        let scope = kb.global_scope();
+        let box_f = kb.define_symbol("box_f", "box_f", crate::intern::SymbolKind::Entity, scope);
         let a_sym = kb.intern("a");
         let b_sym = kb.intern("b");
         let x_sym = kb.intern("x");
@@ -20982,7 +21017,7 @@ mod tests {
         });
         let pinned = pinned_eq(&mut kb, eq_sym, myeq_f, eq_goal);
         let (sols, truncated) =
-            kb.resolve_goals_with_truncation(vec![pinned], &ResolveConfig::default());
+            kb.resolve_goals_with_stats(vec![pinned], &ResolveConfig::default()).map(|(sols, stats)| (sols, stats.truncated)).expect("the query types");
         assert!(
             !truncated,
             "a FLOUNDERED (complete) carrier-eq must NOT taint the outer truncated flag"
@@ -21017,7 +21052,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert!(results.is_empty());
     }
 
@@ -21025,143 +21060,85 @@ mod tests {
 
     #[test]
     fn simplify_constant_equation() {
-        let mut kb = kb_with_prelude();
-        let sort = ClauseKind::Fact;
-        let domain = kb.intern("test");
-        let eq_sym = kb.eq_functor();
-
-        // Equation: eq(double(2), 4)
-        let double_sym = kb.intern("double");
+        let mut kb = simplify_kb(
+            "namespace t.simpc\n  operation double(x: Int64) -> Int64\n  \
+             rule dc: double(2) <=> 4 @[simp]\nend\n",
+        );
+        // Simplify double(2) → should get 4
         let two = kb.alloc(Term::Const(Literal::Int(2)));
         let four = kb.alloc(Term::Const(Literal::Int(4)));
-        let lhs = kb.alloc(Term::Fn {
-            functor: double_sym,
-            pos_args: SmallVec::from_elem(two, 1),
-            named_args: SmallVec::new(),
-        });
-        let eq_head = kb.alloc(Term::Fn {
-            functor: eq_sym,
-            pos_args: SmallVec::from_slice(&[lhs, four]),
-            named_args: SmallVec::new(),
-        });
-        let meta = simp_meta(&mut kb);
-        kb.assert_fact(eq_head, sort, domain, Some(meta), ClauseLabel::Runtime);
-
-        // Simplify double(2) → should get 4
-        let result = kb.simplify(lhs);
+        let lhs = call_of(&mut kb, "t.simpc.double", &[two]);
+        let result = kb.simplify(lhs).expect("the term types");
         assert_eq!(result, four);
+    }
+
+    /// A program declaring the operations a simplify row calls, with its `@[simp]` equations:
+    /// `kb.simplify` types its term as a file types an operation body (077 S3.5c, question
+    /// 2 (a)), so a row's symbols are declared, as a file's are. These rows asserted their
+    /// equations by hand over symbols no file declared (`double`, `negate`, `twice`, `f`), and the
+    /// typing refuses a call of a name nothing declares.
+    fn simplify_kb(src: &str) -> KnowledgeBase {
+        crate::kb::test_support::load_stdlib(Some(src))
+    }
+
+    /// `qn(args…)`, over a declared operation.
+    fn call_of(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
+        let f = kb.try_resolve_symbol(qn).unwrap_or_else(|| panic!("resolve {qn}"));
+        kb.alloc(Term::Fn {
+            functor: f,
+            pos_args: SmallVec::from_slice(args),
+            named_args: SmallVec::new(),
+        })
     }
 
     #[test]
     fn simplify_variable_equation() {
-        let mut kb = kb_with_prelude();
-        let sort = ClauseKind::Fact;
-        let domain = kb.intern("test");
-        let eq_sym = kb.eq_functor();
-
-        // Equation: eq(negate(negate(?x)), ?x)
-        let negate_sym = kb.intern("negate");
-        let x_sym = kb.intern("x");
-        let vx = kb.fresh_var(x_sym);
-        let var_x = kb.alloc(Term::Var(Var::Global(vx)));
-
-        let inner_neg = kb.alloc(Term::Fn {
-            functor: negate_sym,
-            pos_args: SmallVec::from_elem(var_x, 1),
-            named_args: SmallVec::new(),
-        });
-        let double_neg = kb.alloc(Term::Fn {
-            functor: negate_sym,
-            pos_args: SmallVec::from_elem(inner_neg, 1),
-            named_args: SmallVec::new(),
-        });
-        let eq_head = kb.alloc(Term::Fn {
-            functor: eq_sym,
-            pos_args: SmallVec::from_slice(&[double_neg, var_x]),
-            named_args: SmallVec::new(),
-        });
-        let meta = simp_meta(&mut kb);
-        kb.assert_fact(eq_head, sort, domain, Some(meta), ClauseLabel::Runtime);
-
+        let mut kb = simplify_kb(
+            "namespace t.simpv\n  operation negate(x: Int64) -> Int64\n  \
+             rule nn: negate(negate(?x)) <=> ?x @[simp]\nend\n",
+        );
         // Simplify negate(negate(5)) → should get 5
         let five = kb.alloc(Term::Const(Literal::Int(5)));
-        let neg5 = kb.alloc(Term::Fn {
-            functor: negate_sym,
-            pos_args: SmallVec::from_elem(five, 1),
-            named_args: SmallVec::new(),
-        });
-        let double_neg5 = kb.alloc(Term::Fn {
-            functor: negate_sym,
-            pos_args: SmallVec::from_elem(neg5, 1),
-            named_args: SmallVec::new(),
-        });
-        let result = kb.simplify(double_neg5);
+        let neg5 = call_of(&mut kb, "t.simpv.negate", &[five]);
+        let double_neg5 = call_of(&mut kb, "t.simpv.negate", &[neg5]);
+        let result = kb.simplify(double_neg5).expect("the term types");
         assert_eq!(result, five);
     }
 
     #[test]
     fn simplify_nested_subterms() {
-        let mut kb = kb_with_prelude();
-        let sort = ClauseKind::Fact;
-        let domain = kb.intern("test");
-        let eq_sym = kb.eq_functor();
-
-        // Equation: eq(double(?x), twice(?x))
-        let double_sym = kb.intern("double");
-        let twice_sym = kb.intern("twice");
-        let x_sym = kb.intern("x");
-        let vx = kb.fresh_var(x_sym);
-        let var_x = kb.alloc(Term::Var(Var::Global(vx)));
-
-        let lhs = kb.alloc(Term::Fn {
-            functor: double_sym,
-            pos_args: SmallVec::from_elem(var_x, 1),
-            named_args: SmallVec::new(),
-        });
-        let rhs = kb.alloc(Term::Fn {
-            functor: twice_sym,
-            pos_args: SmallVec::from_elem(var_x, 1),
-            named_args: SmallVec::new(),
-        });
-        let eq_head = kb.alloc(Term::Fn {
-            functor: eq_sym,
-            pos_args: SmallVec::from_slice(&[lhs, rhs]),
-            named_args: SmallVec::new(),
-        });
-        let meta = simp_meta(&mut kb);
-        kb.assert_fact(eq_head, sort, domain, Some(meta), ClauseLabel::Runtime);
-
+        let mut kb = simplify_kb(
+            "namespace t.simpn\n  operation double(x: Int64) -> Int64\n  \
+             operation twice(x: Int64) -> Int64 = x\n  operation f(x: Int64) -> Int64 = x\n  \
+             rule dt: double(?x) <=> twice(?x) @[simp]\nend\n",
+        );
         // Simplify f(double(3)) → f(twice(3))
-        let f_sym = kb.intern("f");
         let three = kb.alloc(Term::Const(Literal::Int(3)));
-        let double_3 = kb.alloc(Term::Fn {
-            functor: double_sym,
-            pos_args: SmallVec::from_elem(three, 1),
-            named_args: SmallVec::new(),
-        });
-        let term = kb.alloc(Term::Fn {
-            functor: f_sym,
-            pos_args: SmallVec::from_elem(double_3, 1),
-            named_args: SmallVec::new(),
-        });
-
-        let result = kb.simplify(term);
-        let expected_inner = kb.alloc(Term::Fn {
-            functor: twice_sym,
-            pos_args: SmallVec::from_elem(three, 1),
-            named_args: SmallVec::new(),
-        });
-        let expected = kb.alloc(Term::Fn {
-            functor: f_sym,
-            pos_args: SmallVec::from_elem(expected_inner, 1),
-            named_args: SmallVec::new(),
-        });
+        let double_3 = call_of(&mut kb, "t.simpn.double", &[three]);
+        let term = call_of(&mut kb, "t.simpn.f", &[double_3]);
+        let result = kb.simplify(term).expect("the term types");
+        let expected_inner = call_of(&mut kb, "t.simpn.twice", &[three]);
+        let expected = call_of(&mut kb, "t.simpn.f", &[expected_inner]);
         assert_eq!(result, expected);
     }
 
     #[test]
     fn simplify_no_match_passthrough() {
-        let mut kb = kb_with_prelude();
+        let mut kb = simplify_kb("namespace t.simpp\n  operation f(x: Int64) -> Int64 = x\nend\n");
+        let val = kb.alloc(Term::Const(Literal::Int(42)));
+        let term = call_of(&mut kb, "t.simpp.f", &[val]);
+        // No equation of `f`: the term passes through unchanged.
+        let result = kb.simplify(term).expect("the term types");
+        assert_eq!(result, term);
+    }
+
+    /// 077 S3.5c, question 2 (a) — a term the typing refuses is the answer, and nothing is
+    /// rewritten: `f(42)` over a name no file declares is refused as an operation body's
+    /// call of it is. BACK-OUT, MEASURED: with the term rewritten untyped, `simplify` answers
+    /// `f(42)`, and this row fails.
+    #[test]
+    fn simplify_refuses_a_term_its_typing_refuses() {
+        let mut kb = simplify_kb("namespace t.simpr\n  operation g(x: Int64) -> Int64 = x\nend\n");
         let f_sym = kb.intern("f");
         let val = kb.alloc(Term::Const(Literal::Int(42)));
         let term = kb.alloc(Term::Fn {
@@ -21169,10 +21146,11 @@ mod tests {
             pos_args: SmallVec::from_elem(val, 1),
             named_args: SmallVec::new(),
         });
-
-        // No equations in KB, term should pass through unchanged
-        let result = kb.simplify(term);
-        assert_eq!(result, term);
+        let refused = kb.simplify(term).expect_err("a call of an undeclared name is refused");
+        assert!(
+            refused.to_string().contains("unknown functor"),
+            "the refusal is the typing's: {refused}"
+        );
     }
 
     // ── Integration: resolve with equational fallback ────────────
@@ -21228,7 +21206,7 @@ mod tests {
             simplify: true,
             ..Default::default()
         };
-        let results = kb.resolve(&[f_42], &config);
+        let results = kb.resolve(&[f_42], &config).expect("the query types");
         assert_eq!(results.len(), 1);
     }
 
@@ -21262,7 +21240,13 @@ mod tests {
         for (limit, answers) in [(61, 1), (60, 0)] {
             let mut kb = kb_with_prelude();
             let domain = kb.intern("test");
-            let (p, s, ok) = (kb.intern("p"), kb.intern("s"), kb.intern("ok"));
+            // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+            // data term whose functor names nothing is refused there (WI-1058).
+            // `p` is the equations' subject, `s` a constructor, and `ok` holds its fact.
+            let scope = kb.global_scope();
+            let p = kb.define_symbol("p", "p", crate::intern::SymbolKind::EquationFunctor, scope);
+            let s = kb.define_symbol("s", "s", crate::intern::SymbolKind::Entity, scope);
+            let ok = kb.intern("ok");
             let x_sym = kb.intern("x");
             let vx = kb.fresh_var(x_sym);
             let x = kb.alloc(Term::Var(Var::Global(vx)));
@@ -21286,7 +21270,7 @@ mod tests {
                 simplify: true,
                 ..Default::default()
             };
-            let results = kb.resolve(&[goal], &config);
+            let results = kb.resolve(&[goal], &config).expect("the query types");
             assert_eq!(results.len(), answers, "the goal's answers at {limit}");
             assert!(results.iter().all(|r| r.is_definite()), "definite at {limit}");
         }
@@ -21304,7 +21288,11 @@ mod tests {
         let sort = ClauseKind::Fact; // requires-free → resolver fires
         let domain = kb.intern("test");
         let eq_sym = kb.eq_functor();
-        let pick_sym = kb.intern("pick");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        // `pick` is the equation's subject; `found` holds its fact.
+        let scope = kb.global_scope();
+        let pick_sym = kb.define_symbol("pick", "pick", crate::intern::SymbolKind::EquationFunctor, scope);
         let found_sym = kb.intern("found");
 
         // @[simp] eq(pick(?a, ?b), ?a) — DeBruijn-closed (arity 2), the loaded
@@ -21364,7 +21352,7 @@ mod tests {
             simplify: true,
             ..Default::default()
         };
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 1, "rewritten found(?q) matches found(7)");
         assert_eq!(
             kb.reify(var_q, &results[0].subst).expect_term(),
@@ -21438,7 +21426,7 @@ mod tests {
             simplify: true,
             ..Default::default()
         };
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(
             results.len(),
             0,
@@ -21867,9 +21855,9 @@ mod tests {
         });
 
         // No directional rule yet: the gate computes (and caches) `false`, so
-        // `simplify` returns the redex unchanged.
+        // the rewriter returns the redex unchanged.
         assert_eq!(
-            kb.simplify(redex),
+            rewrite_term(&mut kb, redex),
             redex,
             "empty KB: add(7, 0) is left as-is"
         );
@@ -21911,7 +21899,7 @@ mod tests {
 
         // Gate recomputes `true` on the next call: add(7, 0) → 7.
         assert_eq!(
-            kb.simplify(redex),
+            rewrite_term(&mut kb, redex),
             seven,
             "after asserting @[simp] add(?x,0)=?x, the invalidated gate recomputes \
              true and add(7, 0) rewrites to 7"
@@ -21935,11 +21923,11 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        // First simplify computes and caches the gate (`Some(false)` — no rule).
-        assert_eq!(kb.simplify(redex), redex);
+        // The first rewrite computes and caches the gate (`Some(false)` — no rule).
+        assert_eq!(rewrite_term(&mut kb, redex), redex);
         assert!(
             kb.simp_gate_cache.is_some(),
-            "the gate is cached after the first simplify"
+            "the gate is cached after the first rewrite"
         );
 
         // Assert an UNRELATED functor's fact — this must NOT invalidate the gate.
@@ -22200,7 +22188,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal_f, goal_nonvar], &config);
+        let results = kb.resolve(&[goal_f, goal_nonvar], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
         assert_eq!(kb.reify(var_x, &results[0].subst).expect_term(), hello);
@@ -22240,7 +22228,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal_nonvar, goal_f], &config);
+        let results = kb.resolve(&[goal_nonvar, goal_f], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
         assert_eq!(kb.reify(var_x, &results[0].subst).expect_term(), hello);
@@ -22263,10 +22251,14 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].residual.len(), 1);
-        assert_eq!(results[0].residual[0].expect_term(), goal);
+        // The residual is the goal as the search held it: on the occurrence the raw door's
+        // typing gave (077 S3.5c), so it is read through its term form.
+        let residual = crate::kb::node_occurrence::value_to_term(&mut kb, &results[0].residual[0])
+            .expect("a goal has a term form");
+        assert_eq!(residual, goal);
     }
 
     #[test]
@@ -22302,7 +22294,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal_f, goal_ground], &config);
+        let results = kb.resolve(&[goal_f, goal_ground], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
     }
@@ -22349,7 +22341,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal_f, goal_ground], &config);
+        let results = kb.resolve(&[goal_f, goal_ground], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(
             !results[0].residual.is_empty(),
@@ -22383,7 +22375,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[goal], &config);
+        let results = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
         assert_eq!(
@@ -22419,7 +22411,7 @@ mod tests {
             pos_args: SmallVec::from_elem(var_x, 1),
             named_args: SmallVec::new(),
         });
-        let results = kb.resolve(&[goal], &ResolveConfig::default());
+        let results = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(results.len(), 2, "native and written branches must both answer");
         assert_eq!(
             results.iter().filter(|s| !s.residual.is_empty()).count(),
@@ -22435,7 +22427,7 @@ mod tests {
         // CONTROL: removing the native registration leaves the written clause
         // reachable, so neither source depends on the other.
         kb.builtins.remove(&nonvar_sym);
-        let written_only = kb.resolve(&[goal], &ResolveConfig::default());
+        let written_only = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(written_only.len(), 1);
         assert!(written_only[0].is_definite());
     }
@@ -22523,7 +22515,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[q_check, q_bind], &config);
+        let results = kb.resolve(&[q_check, q_bind], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
         assert_eq!(kb.reify(var_a, &results[0].subst).expect_term(), val_42);
@@ -22590,7 +22582,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[q_check], &config);
+        let results = kb.resolve(&[q_check], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(
             !results[0].residual.is_empty(),
@@ -22678,7 +22670,7 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let results = kb.resolve(&[q_foo], &config);
+        let results = kb.resolve(&[q_foo], &config).expect("the query types");
         assert_eq!(results.len(), 1);
         assert!(results[0].residual.is_empty());
         assert_eq!(kb.reify(var_a, &results[0].subst).expect_term(), val_99);
@@ -22719,7 +22711,8 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let stream = kb.resolve_lazy(&[goal], &config);
+        let query = kb.type_query(&[goal]).expect("the query types");
+        let stream = kb.resolve_lazy(&query, &config);
         assert!(!stream.is_empty());
 
         let (sol1, stream) = stream
@@ -22764,7 +22757,8 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let stream = kb.resolve_lazy(&[goal], &config);
+        let query = kb.type_query(&[goal]).expect("the query types");
+        let stream = kb.resolve_lazy(&query, &config);
 
         let (_, stream) = stream.split_first(&mut kb).expect("the search records no fault").expect("sol 1");
         let (_, stream) = stream.split_first(&mut kb).expect("the search records no fault").expect("sol 2");
@@ -22786,7 +22780,8 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let stream = kb.resolve_lazy(&[goal], &config);
+        let query = kb.type_query(&[goal]).expect("the query types");
+        let stream = kb.resolve_lazy(&query, &config);
         assert!(stream.split_first(&mut kb).expect("the search records no fault").is_none());
     }
 
@@ -22807,11 +22802,15 @@ mod tests {
         });
 
         let config = ResolveConfig::default();
-        let stream = kb.resolve_lazy(&[goal], &config);
+        let query = kb.type_query(&[goal]).expect("the query types");
+        let stream = kb.resolve_lazy(&query, &config);
 
         let (sol, stream) = stream.split_first(&mut kb).expect("the search records no fault").expect("should residualize");
         assert_eq!(sol.residual.len(), 1);
-        assert_eq!(sol.residual[0].expect_term(), goal);
+        // On the occurrence the typing gave (077 S3.5c): read through its term form.
+        let residual = crate::kb::node_occurrence::value_to_term(&mut kb, &sol.residual[0])
+            .expect("a goal has a term form");
+        assert_eq!(residual, goal);
 
         // No more solutions
         assert!(stream.split_first(&mut kb).expect("the search records no fault").is_none());
@@ -22910,7 +22909,8 @@ mod tests {
             max_depth: 20,
             ..Default::default()
         };
-        let stream = kb.resolve_lazy(&[goal], &config);
+        let query = kb.type_query(&[goal]).expect("the query types");
+        let stream = kb.resolve_lazy(&query, &config);
 
         let (sol1, stream) = stream.split_first(&mut kb).expect("the search records no fault").expect("first ancestor");
         let r1 = kb.reify(var_w, &sol1.subst).expect_term();
@@ -22956,7 +22956,7 @@ mod tests {
 
         // (No fact needed — builtins are dispatched directly by the resolver)
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -22995,7 +22995,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1);
         let resolved = solutions[0]
             .subst
@@ -23046,7 +23046,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1);
         let resolved = solutions[0]
             .subst
@@ -23076,7 +23076,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             0,
@@ -23140,7 +23140,7 @@ mod tests {
             None,
         ));
 
-        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -23214,7 +23214,7 @@ mod tests {
             None,
         ));
 
-        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -23258,7 +23258,7 @@ mod tests {
             span,
             None,
         ));
-        let solutions2 = kb.resolve_goals(vec![goal2], &ResolveConfig::default());
+        let solutions2 = kb.resolve_goals(vec![goal2], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions2.len(),
             1,
@@ -23333,7 +23333,7 @@ mod tests {
         ));
 
         assert_eq!(
-            kb.resolve_goals(vec![goal], &ResolveConfig::default())
+            kb.resolve_goals(vec![goal], &ResolveConfig::default()).expect("the query types")
                 .len(),
             1,
             "a predicate that names a symbol is applicable whatever carries it",
@@ -23390,7 +23390,7 @@ mod tests {
             None,
         ));
 
-        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -23411,19 +23411,24 @@ mod tests {
     /// (`kb.reify`) OVERFLOWS THE STACK and aborts the process — not a wrong
     /// answer, a crash.
     ///
-    /// Note the carrier: a hash-consed `Term` receiver and a `Value::Term`
-    /// binding, i.e. the path that predates the WI-1015 carrier work. The note
-    /// this guard replaced argued the site was safe "by absence of a producer"
-    /// of NON-`Term` bindings; the merge loop never distinguished carriers, and
-    /// `field_access` is the desugaring of every `?x.y`.
+    /// Note the carrier: the goal is built as a hash-consed `Term`, and the raw
+    /// door types it (077 S3.5c), so the search reads it on the occurrence the
+    /// typing gave and the binding is that occurrence's child. Before, it was a
+    /// `Term` receiver and a `Value::Term` binding, the path that predates the
+    /// WI-1015 carrier work. The note this guard replaced argued the site was safe
+    /// "by absence of a producer" of NON-`Term` bindings; the merge loop never
+    /// distinguished carriers, and `field_access` is the desugaring of every `?x.y`.
     #[test]
     fn a_projection_binding_its_own_receiver_var_is_refused() {
         use crate::eval::value::Value;
         let mut kb = kb_with_prelude();
-        let point = kb.intern("ProbePoint");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        let scope = kb.global_scope();
+        let point = kb.define_symbol("ProbePoint", "ProbePoint", crate::intern::SymbolKind::Entity, scope);
         let x_field = kb.intern("x");
         kb.register_entity_fields(point, vec![x_field]);
-        let g = kb.intern("probe_g");
+        let g = kb.define_symbol("probe_g", "probe_g", crate::intern::SymbolKind::Entity, scope);
 
         let r_sym = kb.intern("?r");
         let r_vid = kb.fresh_var(r_sym);
@@ -23447,7 +23452,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(sols.len(), 0, "a cyclic projection has no solution");
 
         // The CONTROL for the control: the same projection with an unrelated
@@ -23461,15 +23466,16 @@ mod tests {
             pos_args: SmallVec::from_slice(&[recv, field, ok_term]),
             named_args: SmallVec::new(),
         });
-        let sols_ok = kb.resolve(&[goal_ok], &ResolveConfig::default());
+        let sols_ok = kb.resolve(&[goal_ok], &ResolveConfig::default()).expect("the query types");
         assert_eq!(sols_ok.len(), 1, "an acyclic projection still binds");
-        assert!(
-            matches!(
-                sols_ok[0].subst.resolve_as_value(ok_vid),
-                Some(Value::Term { .. })
-            ),
-            "and binds to the projected child",
-        );
+        let bound: Value = sols_ok[0]
+            .subst
+            .resolve_as_value(ok_vid)
+            .cloned()
+            .expect("the result var is bound");
+        let bound = crate::kb::node_occurrence::value_to_term(&mut kb, &bound)
+            .expect("the projected child has a term form");
+        assert_eq!(bound, inner, "and binds to the projected child");
     }
 
     #[test]
@@ -23492,7 +23498,7 @@ mod tests {
         });
 
         // With only one goal that delays, it should residualize
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "should residualize");
         assert!(
             !solutions[0].residual.is_empty(),
@@ -23524,7 +23530,7 @@ mod tests {
                 pos_args: SmallVec::from_slice(&[a, b]),
                 named_args: SmallVec::new(),
             });
-            let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+            let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default()).expect("the query types");
             assert!(
                 matches!(solutions.as_slice(), [s] if !s.residual.is_empty()),
                 "the goal comes back residual: {} solutions",
@@ -23551,7 +23557,7 @@ mod tests {
             pos_args: SmallVec::from_slice(&[five, three]),
             named_args: SmallVec::new(),
         });
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "gt(5, 3) should succeed");
 
         // gt(3, 5) should fail
@@ -23560,7 +23566,7 @@ mod tests {
             pos_args: SmallVec::from_slice(&[three, five]),
             named_args: SmallVec::new(),
         });
-        let solutions2 = kb.resolve(&[goal2], &ResolveConfig::default());
+        let solutions2 = kb.resolve(&[goal2], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions2.len(), 0, "gt(3, 5) should fail");
     }
 
@@ -23580,7 +23586,7 @@ mod tests {
             pos_args: SmallVec::from_slice(&[three, four, var_x]),
             named_args: SmallVec::new(),
         });
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "add(3, 4, ?x) should have 1 solution");
         let result = kb.reify(var_x, &solutions[0].subst).expect_term();
         assert_eq!(kb.get_term(result), &Term::Const(Literal::Int(7)));
@@ -23601,7 +23607,7 @@ mod tests {
             pos_args: SmallVec::from_slice(&[var_x, three]),
             named_args: SmallVec::new(),
         });
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "should residualize");
         assert!(
             !solutions[0].residual.is_empty(),
@@ -23630,7 +23636,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -23670,7 +23676,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 0, "not(p(a)) should fail when p(a) exists");
     }
 
@@ -23695,7 +23701,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "should residualize");
         assert!(
             !solutions[0].residual.is_empty(),
@@ -23746,7 +23752,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[not_p_x, f_x], &ResolveConfig::default());
+        let solutions = kb.resolve(&[not_p_x, f_x], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "should have one solution");
         assert!(solutions[0].residual.is_empty(), "no residual expected");
         // ?x should be bound to a
@@ -23811,7 +23817,7 @@ mod tests {
         });
 
         let solutions =
-            kb.resolve_goals(vec![outer_not, Value::term(f_x)], &ResolveConfig::default());
+            kb.resolve_goals(vec![outer_not, Value::term(f_x)], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "exactly one solution");
         assert!(
             solutions[0].residual.is_empty(),
@@ -23892,7 +23898,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve_goals(vec![not_r, Value::term(s_a)], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![not_r, Value::term(s_a)], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             0,
@@ -23931,7 +23937,7 @@ mod tests {
         let inner_not = kb.make_goal_value(not_sym, vec![Value::term(p_a)]);
         let outer_not = kb.make_goal_value(not_sym, vec![inner_not]);
 
-        let solutions = kb.resolve_goals(vec![outer_not], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![outer_not], &ResolveConfig::default()).expect("the query types");
         assert_eq!(solutions.len(), 1, "not(not(p(a))) succeeds (one solution)");
         assert!(
             solutions[0].residual.is_empty(),
@@ -24001,7 +24007,7 @@ mod tests {
         let not_r = kb.make_goal_value(not_sym, vec![Value::term(r_call)]);
         let not_u = kb.make_goal_value(not_sym, vec![Value::term(u_call)]);
 
-        let solutions = kb.resolve_goals(vec![not_r, not_u], &ResolveConfig::default());
+        let solutions = kb.resolve_goals(vec![not_r, not_u], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -24067,7 +24073,7 @@ mod tests {
             max_depth: 20,
             ..ResolveConfig::default()
         };
-        let solutions = kb.resolve(&[goal], &config);
+        let solutions = kb.resolve(&[goal], &config).expect("the query types");
         // Terminates (no hang) AND stays honest: no DEFINITE (empty-residual)
         // solution — the truncated inner search leaves `not(r(a))` undecided
         // (WI-628). The honest answer is exactly one residual `[not(r(a))]`, not
@@ -24175,7 +24181,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
 
-        let solutions = kb.resolve(&[safe_q], &ResolveConfig::default());
+        let solutions = kb.resolve(&[safe_q], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -24257,7 +24263,7 @@ mod tests {
             residuals: Residuals::Yield,
             ..Default::default()
         };
-        let solutions = kb.resolve(&[query], &config);
+        let solutions = kb.resolve(&[query], &config).expect("the query types");
 
         assert_eq!(solutions.len(), 4, "should get 4 solutions");
 
@@ -24387,7 +24393,7 @@ mod tests {
             pos_args: SmallVec::from_elem(yes, 1),
             named_args: SmallVec::new(),
         });
-        let sols = kb.resolve(&[q_yes], &config);
+        let sols = kb.resolve(&[q_yes], &config).expect("the query types");
         assert_eq!(sols.len(), 1, "shared(\"yes\") should have 1 solution");
 
         // Query 2: shared("no") → should fail (check_b("no") doesn't exist)
@@ -24396,7 +24402,7 @@ mod tests {
             pos_args: SmallVec::from_elem(no, 1),
             named_args: SmallVec::new(),
         });
-        let sols = kb.resolve(&[q_no], &config);
+        let sols = kb.resolve(&[q_no], &config).expect("the query types");
         assert_eq!(sols.len(), 0, "shared(\"no\") should have 0 solutions");
 
         // Query 3: shared(?q) → should yield 1 solution: ?q = "yes"
@@ -24408,7 +24414,7 @@ mod tests {
             pos_args: SmallVec::from_elem(var_q, 1),
             named_args: SmallVec::new(),
         });
-        let sols = kb.resolve(&[q_var], &config);
+        let sols = kb.resolve(&[q_var], &config).expect("the query types");
         assert_eq!(sols.len(), 1, "shared(?q) should have 1 solution");
         let bound = kb.reify(var_q, &sols[0].subst).expect_term();
         assert_eq!(bound, yes, "?q should resolve to \"yes\"");
@@ -24452,7 +24458,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         let config = ResolveConfig::default();
-        let sols = kb.resolve(&[query], &config);
+        let sols = kb.resolve(&[query], &config).expect("the query types");
         assert_eq!(sols.len(), 1, "holds(state(?x)) should find the fact");
         let bound = kb.reify(var_x, &sols[0].subst).expect_term();
         assert_eq!(
@@ -24556,7 +24562,7 @@ mod tests {
             dedup_answers: false,
             ..ResolveConfig::default()
         };
-        let solutions = kb.resolve(&[query], &config);
+        let solutions = kb.resolve(&[query], &config).expect("the query types");
         // 3 independent anonymous vars → left has 2 facts, right has 2 facts
         // head ? is independent from body, so pair(?) matches any.
         // Body: left(?) × right(?) = 2 × 2 = 4 solutions.
@@ -24600,7 +24606,7 @@ mod tests {
                 };
 
                 let start = std::time::Instant::now();
-                let solutions = kb.resolve(&[query], &config);
+                let solutions = kb.resolve(&[query], &config).expect("the query types");
                 let elapsed = start.elapsed();
 
                 assert_eq!(solutions.len(), 1, "should find exactly 1 solution");
@@ -24693,7 +24699,7 @@ mod tests {
             residuals: Residuals::Yield,
             ..Default::default()
         };
-        let (sols, stats) = kb.resolve_with_stats(&[query], &config);
+        let (sols, stats) = kb.resolve_with_stats(&[query], &config).expect("the query types");
         assert_eq!(sols.len(), 1);
         eprintln!(
             "  n=50: steps={} lazy_walk_calls={}",
@@ -24731,7 +24737,7 @@ mod tests {
 
                 let run = |n: usize| -> ResolveStats {
                     let (mut kb, query) = build_n_body_fixture(n);
-                    let (_sols, stats) = kb.resolve_with_stats(&[query], &config);
+                    let (_sols, stats) = kb.resolve_with_stats(&[query], &config).expect("the query types");
                     stats
                 };
 
@@ -24880,7 +24886,7 @@ mod tests {
             max_solutions: 10,
             ..ResolveConfig::default()
         };
-        let solutions = kb.resolve(&[query], &config);
+        let solutions = kb.resolve(&[query], &config).expect("the query types");
 
         // Anonymous ? in f's body correctly flow through to p's ?b, ?c.
         // check has 3 facts → p matches all 3 → f would get all 3, except that two

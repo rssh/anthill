@@ -89,7 +89,7 @@ fn query_count(ns: &str, decls: &str, pattern: &str) -> usize {
     let mut kb = load_kb_with(&program(ns, decls, "0"));
     supply_invocation_imports(&mut kb, &[&format!("probe.{ns}.*"), "anthill.prelude.*"]);
     let goal = query_pattern_term(&mut kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 // ── A. in an operation body ───────────────────────────────────────────────────────────────

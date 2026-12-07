@@ -101,7 +101,7 @@ fn read_kb() -> anthill_core::kb::KnowledgeBase {
 fn faults(kb: &mut anthill_core::kb::KnowledgeBase, rel: &str) -> usize {
     use anthill_core::kb::resolve::ResolveConfig;
     let goal = crate::common::query_pattern_term(kb, &format!("t1zg.read.{rel}(?r)"));
-    kb.resolve_with_stats(&[goal], &ResolveConfig::default()).1.errors.len()
+    kb.resolve_typed_with_stats(&goal, &ResolveConfig::default()).1.errors.len()
 }
 
 /// One DEFINITE answer of `t1zg.read.<rel>`, rendered.

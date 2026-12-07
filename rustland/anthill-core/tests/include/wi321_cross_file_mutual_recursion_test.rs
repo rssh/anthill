@@ -78,7 +78,7 @@ fn count_unary(kb: &mut KnowledgeBase, functor: &str) -> usize {
         pos_args: SmallVec::from_elem(x, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[q], &config()).len()
+    kb.resolve(&[q], &config()).expect("the query types").len()
 }
 
 /// The core invariant: two files with a mutual structural cycle both load, and

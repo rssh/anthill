@@ -1616,6 +1616,17 @@ pub fn symbol_term(interp: &mut Interpreter, qn: &str) -> eval::Value {
 /// on one, and rendering is the caller's business.
 #[allow(dead_code)]
 pub fn query_unary(kb: &mut KnowledgeBase, qn: &str) -> Vec<(eval::Value, bool)> {
+    try_query_unary(kb, qn).unwrap_or_else(|refused| panic!("query_unary: `{qn}(?r)` is refused: {refused}"))
+}
+
+/// [`query_unary`], the door's refusal returned rather than panicked on: what a row asserts
+/// whose subject is that `qn(?r)` is refused where it is asked — a relation whose column holds a
+/// type the bare `?r` leaves open, refused at the raw door as a file refuses it (077 S3.5c).
+#[allow(dead_code)]
+pub fn try_query_unary(
+    kb: &mut KnowledgeBase,
+    qn: &str,
+) -> Result<Vec<(eval::Value, bool)>, anthill_core::kb::QueryRefused> {
     use anthill_core::kb::resolve::ResolveConfig;
     use anthill_core::kb::term::{Term, Var};
     use smallvec::SmallVec;
@@ -1631,7 +1642,11 @@ pub fn query_unary(kb: &mut KnowledgeBase, qn: &str) -> Vec<(eval::Value, bool)>
         pos_args: SmallVec::from_elem(r_var, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    // A goal built here, typed where it runs, as a written query is (077 S3.5c): a relation
+    // whose column holds a type parameter is refused, as a file refuses `rel(?r)`, and the
+    // row writes the type ([`pattern_unary`], `rel(?r: T)`).
+    let sols = kb.resolve(&[goal], &ResolveConfig::default())?;
+    Ok(sols
         .iter()
         .map(|sol| {
             // WI-20260904-EMVCB — READ THE ANSWER THE WAY A CONSUMER DOES.
@@ -1654,7 +1669,87 @@ pub fn query_unary(kb: &mut KnowledgeBase, qn: &str) -> Vec<(eval::Value, bool)>
                 .unwrap_or_else(|| kb.reify(r_var, &sol.subst));
             (v, sol.is_definite())
         })
+        .collect())
+}
+
+/// [`query_unary`] over a goal WRITTEN as a query is, the type its relation's column leaves open
+/// written on its variable (`rel(?r: List[T = Int64])`): typed where it is read, the answers at
+/// its first argument, each paired with whether it is definite. A bare `rel(?r)` there is
+/// refused, at the prompt and at a raw door alike (060.1 §9, 077 S3.5c), so a row over such a
+/// relation writes the type here.
+#[allow(dead_code)]
+pub fn pattern_unary(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(eval::Value, bool)> {
+    use anthill_core::kb::resolve::ResolveConfig;
+    let (query, r, first) = pattern_first_variable(kb, pattern);
+    kb.resolve_typed(&query, &ResolveConfig::default())
+        .iter()
+        .map(|sol| {
+            let v = kb
+                .answer_binding(r, &sol.subst)
+                .unwrap_or_else(|| kb.reify_value(&first, &sol.subst));
+            (v, sol.is_definite())
+        })
         .collect()
+}
+
+/// [`pattern_unary`]'s first `k` answers, pulled one at a time off the lazy stream, as
+/// [`first_unary`] pulls them: for a relation with infinitely many answers.
+#[allow(dead_code)]
+pub fn first_pattern_unary(kb: &mut KnowledgeBase, pattern: &str, k: usize) -> Vec<(eval::Value, bool)> {
+    use anthill_core::kb::resolve::ResolveConfig;
+    let (query, r, first) = pattern_first_variable(kb, pattern);
+    let mut stream = kb.resolve_lazy(&query, &ResolveConfig::default());
+    let mut out = Vec::with_capacity(k);
+    while out.len() < k {
+        match stream.split_first(kb) {
+            Ok(Some((sol, rest))) => {
+                let v = kb
+                    .answer_binding(r, &sol.subst)
+                    .unwrap_or_else(|| kb.reify_value(&first, &sol.subst));
+                out.push((v, sol.is_definite()));
+                stream = rest;
+            }
+            Ok(None) => break,
+            Err(failure) => panic!("first_pattern_unary: `{pattern}` did not end as an answer set: {failure}"),
+        }
+    }
+    out
+}
+
+/// The typed query of `pattern`, the variable its goal's first argument is, and that argument
+/// as written: what [`pattern_unary`] reads its answers at.
+fn pattern_first_variable(
+    kb: &mut KnowledgeBase,
+    pattern: &str,
+) -> (anthill_core::kb::TypedQuery, anthill_core::kb::term::VarId, eval::Value) {
+    use anthill_core::kb::term::Var;
+    use anthill_core::kb::term_view::TermView;
+    let query = query_pattern_term(kb, pattern);
+    // The goal the pattern writes: a typed variable adds its check (`domain(?r, T)`), a goal a
+    // pass synthesized from the written one.
+    let goal = (0..query.len())
+        .filter_map(|i| query.occurrence(i))
+        .find(|g| g.synthesized_by().is_none())
+        .unwrap_or_else(|| panic!("`{pattern}` holds no written goal"))
+        .clone();
+    let written = load::query_goal_as_written(kb, &goal);
+    let mut first = TermView::pos_arg(&written, kb, 0)
+        .unwrap_or_else(|| panic!("`{pattern}` has no first argument"))
+        .to_value();
+    // A typed variable rides its mark, the variable and its type: the answer is the variable's.
+    if first.index_var(kb).is_none() {
+        if let anthill_core::kb::term_view::ViewHead::Functor { functor, .. } = TermView::head(&first, kb) {
+            let marked = TermView::pos_arg(&first, kb, 0).map(|v| v.to_value());
+            match marked {
+                Some(var) if var.index_var(kb).is_some() => first = var,
+                _ => panic!("`{pattern}`'s first argument is `{}`, no variable", kb.qualified_name_of(functor)),
+            }
+        }
+    }
+    let Some(Var::Global(r)) = first.index_var(kb) else {
+        panic!("`{pattern}`'s first argument is no variable: {first:?}");
+    };
+    (query, r, first)
 }
 
 /// The FIRST `k` answers of `qn(?r)`, pulled one at a time off the resolver's LAZY stream
@@ -1684,7 +1779,11 @@ pub fn first_unary(kb: &mut KnowledgeBase, qn: &str, k: usize) -> Vec<(eval::Val
         pos_args: SmallVec::from_elem(r_var, 1),
         named_args: SmallVec::new(),
     });
-    let mut stream = kb.resolve_lazy(&[goal], &ResolveConfig::default());
+    // Typed where it runs, as `query_unary`'s goal is (077 S3.5c).
+    let query = kb
+        .type_query(&[goal])
+        .unwrap_or_else(|refused| panic!("first_unary: `{qn}(?r)` is refused: {refused}"));
+    let mut stream = kb.resolve_lazy(&query, &ResolveConfig::default());
     let mut out = Vec::with_capacity(k);
     while out.len() < k {
         match stream.split_first(kb) {
@@ -1797,6 +1896,31 @@ pub fn rendered_facts(kb: &mut KnowledgeBase, functor_qn: &str) -> Vec<String> {
         .map(|head| value_to_term(kb, head).expect("a rendered fact's head has a term"))
         .collect();
     let printer = TermPrinter::new(kb);
+    terms.into_iter().map(|t| printer.print_term(t)).collect()
+}
+
+/// Every fact of the relation `functor_qn`, printed RELOAD-FAITHFULLY (WI-1099): a flat
+/// `[…]` literal the loader left as written reads `ListLiteral(…)`, and a `cons`/`nil` spine
+/// reads `[…]`, where the canonical print ([`rendered_facts`]) shows both as `[…]`. What a
+/// row reads the stored shape of a fact by, now that a written query is typed as a rule body
+/// and a `cons` pattern at a `Set` field is refused where it is read (077 S3.5c item 6).
+#[allow(dead_code)]
+pub fn stored_facts(kb: &mut KnowledgeBase, functor_qn: &str) -> Vec<String> {
+    use anthill_core::kb::node_occurrence::value_to_term;
+    use anthill_core::persistence::print::TermPrinter;
+    let sym = kb
+        .try_resolve_symbol(functor_qn)
+        .unwrap_or_else(|| panic!("`{functor_qn}` names a relation"));
+    let heads: Vec<eval::Value> = kb
+        .rules_by_functor(sym)
+        .into_iter()
+        .map(|rid| kb.rule_head_value(rid).clone())
+        .collect();
+    let terms: Vec<_> = heads
+        .iter()
+        .map(|head| value_to_term(kb, head).expect("a stored fact's head has a term"))
+        .collect();
+    let printer = TermPrinter::reload_faithful(kb);
     terms.into_iter().map(|t| printer.print_term(t)).collect()
 }
 
@@ -2334,6 +2458,27 @@ pub fn one_definite(kb: &mut KnowledgeBase, qn: &str) -> eval::Value {
     }
 }
 
+/// [`one_definite`] over a goal written as a query is ([`pattern_unary`]): the type its
+/// relation's column leaves open written on its variable.
+#[allow(dead_code)]
+#[track_caller]
+pub fn one_definite_pattern(kb: &mut KnowledgeBase, pattern: &str) -> eval::Value {
+    let rows = pattern_unary(kb, pattern);
+    match rows.as_slice() {
+        [(v, true)] => v.clone(),
+        _ => panic!("{pattern}: expected one definite row, got {rows:?}"),
+    }
+}
+
+/// [`shown_rows`] over a goal written as a query is ([`pattern_unary`]).
+#[allow(dead_code)]
+pub fn shown_pattern_rows(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(String, bool)> {
+    pattern_unary(kb, pattern)
+        .into_iter()
+        .map(|(v, definite)| (show_value(kb, &v), definite))
+        .collect()
+}
+
 /// [`one_definite`] as the `Int64` it denotes ([`scalar_int`]) — `None` for a row that
 /// denotes no `Int64`.
 #[allow(dead_code)]
@@ -2352,7 +2497,7 @@ pub fn undecided_causes(
     qn: &str,
 ) -> Vec<Vec<anthill_core::kb::resolve::UnknownCause>> {
     let goal = query_pattern_term(kb, &format!("{qn}(?r)"));
-    kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+    kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .iter()
         .map(|sol| sol.undecided.iter().map(|(_, cause)| *cause).collect())
         .collect()
@@ -2791,7 +2936,7 @@ pub fn query_pattern_functor(
     pattern: &str,
 ) -> anthill_core::intern::Symbol {
     use anthill_core::kb::term_view::{TermView, ViewHead};
-    let t = query_pattern_term(kb, pattern);
+    let t = query_pattern(kb, pattern);
     // The goal as written, not the citation marker a routed query rides in (073 §6.2).
     let t = load::query_goal_as_written(kb, &t);
     // WI-20260904-J0RM4: read the head through `TermView`, not through a `Term::Fn`
@@ -2817,7 +2962,7 @@ pub fn resolve_with_messages(
     let mut kb = load_kb_with(src);
     let goal = query_pattern_term(&mut kb, pattern);
     let (sols, stats) =
-        kb.resolve_with_stats(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        kb.resolve_typed_with_stats(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     (sols, stats.errors.iter().map(|e| e.message.clone()).collect())
 }
 
@@ -2827,7 +2972,7 @@ pub fn resolve_with_messages(
 #[allow(dead_code)]
 pub fn pattern_hits(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+    kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .len()
 }
 
@@ -2836,7 +2981,7 @@ pub fn pattern_hits(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 #[allow(dead_code)]
 pub fn pattern_answer_counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goal = query_pattern_term(kb, pattern);
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
 }
 
@@ -2847,7 +2992,7 @@ pub fn pattern_answer_counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, u
 pub fn pattern_last_ints(kb: &mut KnowledgeBase, pattern: &str) -> Vec<i64> {
     use anthill_core::kb::term_view::{TermView, ViewHead};
     let goal = query_pattern_term(kb, pattern);
-    let written = load::query_goal_as_written(kb, &goal);
+    let written = load::query_goal_as_written(kb, goal.occurrence(0).expect("a written goal is an occurrence"));
     let last = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, pos_arity - 1)
             .expect("the last argument is readable")
@@ -2855,7 +3000,7 @@ pub fn pattern_last_ints(kb: &mut KnowledgeBase, pattern: &str) -> Vec<i64> {
         other => panic!("`{pattern}` is no application with an argument: {other:?}"),
     };
     let mut out: Vec<i64> = kb
-        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .iter()
         .filter(|sol| sol.is_definite())
         .map(|sol| {
@@ -2878,15 +3023,16 @@ pub fn fault_messages(src: &str, pattern: &str) -> Vec<String> {
 /// asking about a NESTED position — a disjunction branch, a data slot — cannot ask it of
 /// the head symbol alone.
 ///
-/// WI-20260904-J0RM4 — a `load::QueryPattern` (an `Rc<NodeOccurrence>`), not a `TermId`:
-/// the query converter no longer interns. Every `TermView` consumer takes it unchanged
-/// (`kb.resolve(&[goal], …)` is the common one here); a test that needs to read its
-/// STRUCTURE asks `TermView::head` / `pos_arg` / `named_arg` rather than `kb.get_term`.
+/// 077 S3.5c — a TYPED QUERY of one goal (`anthill_core::kb::TypedQuery`): the query is typed
+/// where it is read, and runs through the typed doors (`kb.resolve_typed(&query, …)`), never
+/// typed again. A test that needs to read its STRUCTURE takes the goal's occurrence
+/// ([`query_pattern`]) and asks `TermView::head` / `pos_arg` / `named_arg` of it
+/// (WI-20260904-J0RM4: the converter does not intern).
 #[allow(dead_code)]
 pub fn query_pattern_term(
     kb: &mut KnowledgeBase,
     pattern: &str,
-) -> anthill_core::kb::load::QueryPattern {
+) -> anthill_core::kb::TypedQuery {
     let src = format!("fact {pattern}");
     let parsed = parse::parse(&src).expect("parse query pattern");
     // WI-966: MEASURED empty for every pattern the suites pass here, so the
@@ -2918,6 +3064,17 @@ pub fn query_pattern_term(
     panic!("query pattern `{pattern}` produced no fact item");
 }
 
+/// The goal of the query `pattern`, typed as [`query_pattern_term`] types it, as the occurrence
+/// the typing read: for a test reading the goal's STRUCTURE (`load::query_goal_as_written`,
+/// `load::query_passed_dictionaries`, `TermView::head`). It runs as `query_pattern_term`'s query.
+#[allow(dead_code)]
+pub fn query_pattern(kb: &mut KnowledgeBase, pattern: &str) -> anthill_core::kb::load::QueryPattern {
+    query_pattern_term(kb, pattern)
+        .occurrence(0)
+        .cloned()
+        .expect("a written query's typed goal is an occurrence")
+}
+
 /// What converting the query `pattern` refuses, rendered — empty when it converts. The scan
 /// must be clean, as [`query_pattern_term`] asserts; a query's typer-free checks, such as a
 /// call that does not fill its operation's parameters, are made by the conversion.
@@ -2937,14 +3094,13 @@ pub fn query_pattern_refusals(kb: &mut KnowledgeBase, pattern: &str) -> Vec<Stri
     }
 }
 
-/// Several query goals, as [`query_pattern_term`] converts one, sharing their variables: a
-/// conjunction built at run time, which the load does not type — what a row asks whose subject
-/// is the run time over a clause the load would refuse, siblings and all.
+/// Several query goals, as [`query_pattern_term`] converts one, sharing their variables, typed
+/// together as one written query: the typed query (077 S3.5c).
 #[allow(dead_code)]
 pub fn query_goals(
     kb: &mut KnowledgeBase,
     patterns: &[&str],
-) -> Vec<anthill_core::kb::load::QueryPattern> {
+) -> anthill_core::kb::TypedQuery {
     let src: String = patterns.iter().map(|p| format!("fact {p}\n")).collect();
     let parsed = parse::parse(&src).expect("parse query goals");
     let errs = load::scan_query_definitions(kb, &[&parsed]);
@@ -2976,8 +3132,9 @@ pub fn query_goals(
 }
 
 /// Goals built at run time from `patterns`, its names written in full: converted as a query's
-/// goals are and typed by no load ([`load::convert_patterns_untyped`]) — what a row driving the
-/// resolver over a goal the load would refuse asks.
+/// goals are, and typed by no load ([`load::convert_patterns_untyped`]). The raw doors type them
+/// where they are asked (`kb.resolve`), as a written query is typed (077 S3.5c), refusals
+/// included: what a row driving that typing asks.
 #[allow(dead_code)]
 pub fn run_time_goals(
     kb: &mut KnowledgeBase,
@@ -3012,6 +3169,34 @@ pub fn run_time_goals(
 #[allow(dead_code)]
 pub fn run_time_goal(kb: &mut KnowledgeBase, pattern: &str) -> anthill_core::kb::load::QueryPattern {
     run_time_goals(kb, &[pattern]).remove(0)
+}
+
+/// The answers of the goal built at run time from `pattern` ([`run_time_goal`]), asked at the raw
+/// door, which types it where it is asked (077 S3.5c): each as `(its last positional's `Int64`,
+/// the answer is definite)`, sorted, beside the faults the search raised. A refusal fails the
+/// test, naming it.
+#[allow(dead_code)]
+pub fn run_time_last_ints(kb: &mut KnowledgeBase, pattern: &str) -> (Vec<(Option<i64>, bool)>, Vec<String>) {
+    use anthill_core::kb::term_view::{TermView, ViewHead};
+    let goal = run_time_goal(kb, pattern);
+    let last = match TermView::head(&goal, kb) {
+        ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&goal, kb, pos_arity - 1)
+            .expect("the last argument is readable")
+            .to_value(),
+        other => panic!("`{pattern}` is no application with an argument: {other:?}"),
+    };
+    let (sols, stats) = kb
+        .resolve_with_stats(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .unwrap_or_else(|refused| panic!("`{pattern}` built at run time is refused: {refused}"));
+    let mut out: Vec<(Option<i64>, bool)> = sols
+        .iter()
+        .map(|sol| {
+            let v = kb.reify_value(&last, &sol.subst);
+            (scalar_int(kb, &v), sol.is_definite())
+        })
+        .collect();
+    out.sort_unstable();
+    (out, stats.errors.iter().map(|e| e.message.clone()).collect())
 }
 
 /// [`query_pattern_functor`]'s answer as a qualified name — what a suite asserting

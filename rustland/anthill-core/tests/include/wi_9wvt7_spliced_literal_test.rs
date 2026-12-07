@@ -41,7 +41,9 @@ namespace test.splice
 
   rule tuple(?r) :- h((1, 2), ?r)
   rule tupleBack(?p) :- holder(p: ?p), h(?p, ?r), holder(p: ?r)
-  rule setBack(?s) :- keepSet(?s), h(?s, ?r), keepSet(?r)
+  -- Its head holds no set: a column at `Set` is passed its provider by the citation, which a
+  -- query's variable has none of (077 S3.5c).
+  rule setBack(1) :- keepSet(?s), h(?s, ?r), keepSet(?r)
   rule nestedBack(?b) :- holder(p: ?p), ?b <=> holder(p: ?p), h(?b, ?r), ?r <=> holder(p: ?p)
   rule roundTrips(?p) :- h(?p, ?r), holder(p: ?r)
   rule lost(?p) :- holder(p: ?p), not(roundTrips(?p))

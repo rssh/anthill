@@ -91,7 +91,7 @@ use anthill_core::kb::KnowledgeBase;
 /// the WI-580 row below turns on telling them apart.
 fn counts(kb: &mut KnowledgeBase, rule: &str) -> (usize, usize) {
     let goal = crate::common::query_pattern_term(kb, rule);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     let def = sols.iter().filter(|s| s.is_definite()).count();
     (sols.len(), def)
 }

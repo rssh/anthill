@@ -77,6 +77,12 @@
 //! harness — load, `simplify`, the value assertion — was working all along, and it can
 //! therefore credit nothing to this ticket.
 //!
+//! EACH `Lib` OPERATION HAS A BODY, which no rewrite reads: `kb.simplify` types its term as a
+//! file types an operation body (077 S3.5c, question 2 (a)), and a call of a spec's operation
+//! that its law does not rewrite is refused there unless something runs it. So a row's
+//! guard-FALSE call is a call that stands, and the body is what runs it. `pick`'s body answers
+//! `y`, not the law's `?a`, so a call that stands cannot pass for the law firing.
+//!
 //! A SIXTH AXIS IS OWNED ELSEWHERE, and named here so it is not looked for in this file:
 //! the LOADER had to install a guarded equation's written RHS occurrence too (it gated
 //! on `body_nodes.is_empty()`, and `parse_equation_rhs` further narrowed to `<=>`), or a
@@ -138,7 +144,7 @@ namespace test.wi8rjk8
   import anthill.prelude.Ord.{{gt}}
 
   sort Lib
-    operation pick(x: Int64, y: Int64) -> Int64
+    operation pick(x: Int64, y: Int64) -> Int64 = y
     rule pk: pick(?a, ?b) {conn} ?a :- gt(?a, ?b) {tag}
   end
 end
@@ -165,7 +171,7 @@ fn guard_decides_a_tagged_equation() {
             let fires = tag == "@[simp]";
 
             let t = call_ints(&mut kb, "test.wi8rjk8.Lib.pick", &[9, 2]);
-            let out = kb.simplify(t);
+            let out = kb.simplify(t).expect("the term types");
             if fires {
                 assert_eq!(
                     kb.get_term(out),
@@ -185,7 +191,7 @@ fn guard_decides_a_tagged_equation() {
             // Guard FALSE: `gt(2, 9)` is refuted, so the SAME rule leaves the redex.
             let t2 = call_ints(&mut kb, "test.wi8rjk8.Lib.pick", &[2, 9]);
             assert_eq!(
-                kb.simplify(t2),
+                kb.simplify(t2).expect("the term types"),
                 t2,
                 "the guard is REFUTED at `pick(2, 9)` (conn={conn}, tag={tag:?}), so the \
                  rewrite must not fire — otherwise the `:- guard` is decoration",
@@ -212,7 +218,7 @@ end
     let mut kb = crate::common::load_kb_with(SRC);
     for (a, b) in [(9, 2), (2, 9)] {
         let t = call_ints(&mut kb, "test.wi8rjk8ctl.Lib.pick", &[a, b]);
-        let out = kb.simplify(t);
+        let out = kb.simplify(t).expect("the term types");
         assert_eq!(
             kb.get_term(out),
             &Term::Const(Literal::Int(a)),
@@ -237,7 +243,7 @@ namespace test.wi8rjk8deep
   end
 
   sort Lib
-    operation peel(b: Boxed) -> Int64
+    operation peel(b: Boxed) -> Int64 = 0
     rule pl: peel(box(v: ?a)) <=> ?a :- gt(?a, 3) @[simp]
   end
 end
@@ -255,7 +261,7 @@ end
             })
         };
         let t = call(&mut kb, "test.wi8rjk8deep.Lib.peel", &[boxed]);
-        let out = kb.simplify(t);
+        let out = kb.simplify(t).expect("the term types");
         if fires {
             assert_eq!(
                 kb.get_term(out),
@@ -349,8 +355,8 @@ namespace test.wi8rjk8naf
   rule p_flounder(?x: Int64) :- eq(?x, ?c)
 
   sort Lib
-    operation susp(x: Int64, y: Int64) -> Int64
-    operation ctl(x: Int64, y: Int64) -> Int64
+    operation susp(x: Int64, y: Int64) -> Int64 = y
+    operation ctl(x: Int64, y: Int64) -> Int64 = y
     rule s: susp(?a, ?b) <=> ?a :- not(p_flounder(?a)) @[simp]
     rule c: ctl(?a, ?b) <=> ?a :- not(p_def(?a)) @[simp]
   end
@@ -360,14 +366,14 @@ end
 
     let t = call_ints(&mut kb, "test.wi8rjk8naf.Lib.susp", &[9, 2]);
     assert_eq!(
-        kb.simplify(t),
+        kb.simplify(t).expect("the term types"),
         t,
         "an UNDETERMINED guard must SUSPEND — `not(p_flounder(9))` is undecided, not \
          true, and firing on it is the WI-067 hazard this row exists for",
     );
 
     let fires = call_ints(&mut kb, "test.wi8rjk8naf.Lib.ctl", &[999, 2]);
-    let out = kb.simplify(fires);
+    let out = kb.simplify(fires).expect("the term types");
     assert_eq!(
         kb.get_term(out),
         &Term::Const(Literal::Int(999)),
@@ -377,7 +383,7 @@ end
 
     let refuted = call_ints(&mut kb, "test.wi8rjk8naf.Lib.ctl", &[1, 2]);
     assert_eq!(
-        kb.simplify(refuted),
+        kb.simplify(refuted).expect("the term types"),
         refuted,
         "control: `not(p_def(1))` is definitely FALSE, so the rewrite does not fire",
     );
@@ -442,7 +448,12 @@ end
     );
     for (rule, want) in [("below", "none"), ("past", "none"), ("inside", "some[value = 99]")] {
         let before = anthill_core::kb::resolve::value_dispatches_by_this_thread();
-        let rows = crate::common::query_unary(&mut kb, &format!("test.wi8rjk8.isq.{rule}"));
+        // The rule's column is `Option` at a `T` its body leaves open: the query writes it, as a
+        // file's must (077 S3.5c).
+        let rows = crate::common::pattern_unary(
+            &mut kb,
+            &format!("test.wi8rjk8.isq.{rule}(?r: anthill.prelude.Option[T = anthill.prelude.Int64])"),
+        );
         let shown: Vec<(String, bool)> = rows
             .iter()
             .map(|(v, definite)| (anthill_core::kb::typing::type_display_name_value(&kb, v), *definite))
@@ -542,18 +553,22 @@ end
 
     // And over a carrier that does NOT provide `Bag`, `equation_is_requires_guarded` keeps
     // the law dormant. No typed program writes that redex — `Bag.put(plain, 2)` is refused
-    // at load, nothing providing `Bag` at `Plain` — so it is built by hand, and PASSES EITHER
-    // WAY now: a redex built by hand has no type, its guard's `neq` is an equality no type
-    // reached (WI-20261105-CBRD2), and the guard is never held over it.
+    // at load, nothing providing `Bag` at `Plain` — and `kb.simplify` types the one built
+    // here as a file types an operation body (077 S3.5c, question 2 (a)): it is refused as
+    // the load refuses it, and nothing is rewritten. BACK-OUT, MEASURED (077 S3.5c item 5):
+    // with the term rewritten untyped, `simplify` answers the redex as it stands, and this
+    // row fails.
     let two = int(&mut kb, 2);
     let one = int(&mut kb, 1);
     let plain = call(&mut kb, "test.wi8rjk8req.Plain.plain", &[]);
     let put_plain = call(&mut kb, "test.wi8rjk8req.Bag.put", &[plain, two]);
     let g_plain = call(&mut kb, "test.wi8rjk8req.Bag.get", &[put_plain, one]);
-    assert_eq!(
-        kb.simplify(g_plain),
-        g_plain,
-        "`Plain` does not provide `Bag`, so the sort-level `requires Eq[T = K]` guard declines",
+    let refused = kb
+        .simplify(g_plain)
+        .expect_err("`Plain` does not provide `Bag`: the redex is refused where it is typed");
+    assert!(
+        refused.to_string().contains("put.b") && refused.to_string().contains("got Plain"),
+        "the inner `put` is refused at its carrier argument: {refused}",
     );
 }
 
@@ -672,14 +687,14 @@ namespace test.wi8rjk8bind
   fact src(1, 42)
 
   sort Lib
-    operation pick(x: Int64) -> Boxed
+    operation pick(x: Int64) -> Boxed = wrap(v: 0)
     rule h: pick(?a) <=> wrap(v: ?p) :- src(?a, ?p) @[simp]
   end
 end
 "#;
     let mut kb = crate::common::load_kb_with(SRC);
     let t = call_ints(&mut kb, "test.wi8rjk8bind.Lib.pick", &[1]);
-    let out = kb.simplify(t);
+    let out = kb.simplify(t).expect("the term types");
     assert_eq!(
         head_name(&kb, out),
         "test.wi8rjk8bind.Boxed.wrap",
@@ -704,7 +719,7 @@ end
     // …and the guard-FALSE direction on the same rule: no `src` row for 2.
     let miss = call_ints(&mut kb, "test.wi8rjk8bind.Lib.pick", &[2]);
     assert_eq!(
-        kb.simplify(miss),
+        kb.simplify(miss).expect("the term types"),
         miss,
         "no `src(2, ?p)` row, so the guard is refuted and nothing fires",
     );
@@ -735,9 +750,9 @@ namespace test.wi8rjk8unseen
   rule src(?a, ?p) :- Int64.lt(?p, ?q)
 
   sort Lib
-    operation pick(x: Int64) -> Boxed
+    operation pick(x: Int64) -> Boxed = wrap(v: 0)
     rule h: pick(?a) <=> wrap(v: ?p) :- src(?a, ?p) @[simp]
-    operation seen(x: Int64) -> Int64
+    operation seen(x: Int64) -> Int64 = 0
     rule s: seen(?a) <=> 7 :- src(?a, ?p) @[simp]
   end
 end
@@ -745,13 +760,13 @@ end
     let mut kb = crate::common::load_kb_with(SRC);
     let t = call_ints(&mut kb, "test.wi8rjk8unseen.Lib.pick", &[1]);
     assert_eq!(
-        kb.simplify(t),
+        kb.simplify(t).expect("the term types"),
         t,
         "`src(1, ?p)` answered 42 and dropped a floundering branch that may hold another \
          witness: the rewrite is not determined, so nothing fires",
     );
     let seen = call_ints(&mut kb, "test.wi8rjk8unseen.Lib.seen", &[1]);
-    let out = kb.simplify(seen);
+    let out = kb.simplify(seen).expect("the term types");
     assert_eq!(
         kb.get_term(out),
         &Term::Const(Literal::Int(7)),
@@ -770,7 +785,7 @@ end
     let mut kb = crate::common::load_kb_with(&cut);
     let t = call_ints(&mut kb, "test.wi8rjk8cut.Lib.pick", &[1]);
     assert_eq!(
-        kb.simplify(t),
+        kb.simplify(t).expect("the term types"),
         t,
         "`src(1, ?p)` answered 42 and its search was cut at the depth limit: nothing fires",
     );
@@ -783,7 +798,7 @@ end
         );
     let mut kb = crate::common::load_kb_with(&refuted);
     let t = call_ints(&mut kb, "test.wi8rjk8refuted.Lib.pick", &[1]);
-    let out = kb.simplify(t);
+    let out = kb.simplify(t).expect("the term types");
     assert_eq!(
         head_name(&kb, out),
         "test.wi8rjk8refuted.Boxed.wrap",
@@ -826,7 +841,7 @@ end
 "#;
     let mut kb = crate::common::load_kb_with(SRC);
     let t = call_ints(&mut kb, "test.wi8rjk8wait.pick", &[1]);
-    let out = kb.simplify(t);
+    let out = kb.simplify(t).expect("the term types");
     assert_eq!(
         head_name(&kb, out),
         "test.wi8rjk8wait.Boxed.wrap",
@@ -847,7 +862,7 @@ end
 
     let refuted = call_ints(&mut kb, "test.wi8rjk8wait.pick", &[2]);
     assert_eq!(
-        kb.simplify(refuted),
+        kb.simplify(refuted).expect("the term types"),
         refuted,
         "the witness `\"a\"` is no `Int64`: the bound that waited refutes it, and nothing fires",
     );

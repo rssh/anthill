@@ -828,6 +828,20 @@ pub(crate) struct UnsuppliableRequirement {
     pub(crate) refusal: Box<RequirementRefusal>,
 }
 
+impl UnsuppliableRequirement {
+    /// The refusal the park holds, as the report raises it: every parked refusal is reported
+    /// ([`report_unsuppliable_requirements`], and [`type_host_call`] for a call no body holds).
+    pub(crate) fn into_refusal(self) -> TypeError {
+        TypeError::UnsatisfiableRequirement {
+            span: self.span,
+            op: self.callee_op,
+            callee_sort: self.callee_sort,
+            usage: self.usage,
+            refusal: self.refusal,
+        }
+    }
+}
+
 /// WI-945 — the verdict on every call site [`build_concrete_dispatch_dict`] parked: a
 /// requirement element nothing at the call pins is a LOAD error (§5.2).
 ///
@@ -872,14 +886,9 @@ pub(super) fn report_unsuppliable_requirements(
         // provider at fire time") and `dep_has_searchable_pin`. Both are DELETED, on the
         // ground that ticket settled: a rule body's evidence is owed at LOAD, so the gate
         // may ask only what load can see.
-        errors.push(TypeError::UnsatisfiableRequirement {
-            span: entry.span,
-            op: entry.callee_op,
-            callee_sort: entry.callee_sort,
-            usage: entry.usage,
-            refusal: entry.refusal,
-        });
-        sources.push(Some(entry.source));
+        let source = entry.source;
+        errors.push(entry.into_refusal());
+        sources.push(Some(source));
     }
 }
 

@@ -129,7 +129,7 @@ fn shown(kb: &mut KnowledgeBase, ns: &str, name: &str) -> Vec<String> {
 /// the CLI's reading): a goal that leaves a column of its relation open is refused there.
 fn typed_count(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goals = crate::common::query_goals(kb, &[pattern]);
-    kb.resolve(&goals, &anthill_core::kb::resolve::ResolveConfig::default()).len()
+    kb.resolve_typed(&goals, &anthill_core::kb::resolve::ResolveConfig::default()).len()
 }
 
 /// What `v69ps.s3.Driver.<entry>()` answers, as an `Int64`.

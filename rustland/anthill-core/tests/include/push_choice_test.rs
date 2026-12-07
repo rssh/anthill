@@ -60,7 +60,7 @@ fn push_choice_yields_two_solutions_via_facts() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(
         solutions.len(),
         2,
@@ -108,7 +108,7 @@ fn push_choice_yields_one_solution_when_only_one_branch_matches() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(solutions.len(), 1, "only the second branch should succeed");
     let b1 = ref_term(&mut kb, "test.pc.one.Branch.b1");
     assert_eq!(kb.reify(x_term, &solutions[0].subst).expect_term(), b1);
@@ -138,7 +138,7 @@ fn push_choice_yields_zero_solutions_when_both_branches_fail() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(solutions.len(), 0, "both branches fail — no solutions");
 }
 
@@ -170,7 +170,7 @@ fn or_rule_succeeds_via_either_branch_with_facts() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(
         solutions.len(),
         2,
@@ -225,7 +225,7 @@ fn push_choice_shares_tail_with_both_branches() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(
         solutions.len(),
         2,
@@ -283,7 +283,7 @@ fn or_rule_handles_nested_disjunction() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(
         solutions.len(),
         3,
@@ -334,7 +334,7 @@ fn or_rule_isolates_substitutions_across_branches() {
         named_args: SmallVec::new(),
     });
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(solutions.len(), 2);
 
     let ta = ref_term(&mut kb, "test.pc.isolate.Tag.ta");
@@ -373,7 +373,7 @@ fn wi580_relational_append_solves_first_arg() {
         pos_args: SmallVec::from_slice(&[a_term]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let definite: Vec<_> = sols.iter().filter(|s| s.is_definite()).collect();
     assert_eq!(
         definite.len(),
@@ -470,7 +470,7 @@ fn wi668_term_carried_opcall_eq_case_splits() {
         named_args: SmallVec::new(),
     });
 
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let definite: Vec<_> = sols.iter().filter(|s| s.is_definite()).collect();
     assert_eq!(
         definite.len(),
@@ -522,7 +522,7 @@ fn wi580_catchall_arm_declines_no_overgeneration() {
         pos_args: SmallVec::from_slice(&[nt]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         sols.iter().all(|s| !s.is_definite()),
         "a catch-all body must not over-generate a definite answer; got {} solution(s), some definite",
@@ -557,7 +557,7 @@ fn wi580_op_call_other_operand_that_waits_declines() {
         pos_args: SmallVec::from_slice(&[at, bt]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         sols.len() == 1 && !sols[0].is_definite(),
         "an OTHER operand that waits declines the unfold: one suspension; got {} solution(s)",
@@ -599,7 +599,7 @@ fn zero_arg_solutions(kb: &mut KnowledgeBase, pred: &str) -> usize {
         pos_args: SmallVec::new(),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -724,7 +724,7 @@ fn wi580_member_relational_unground_residualizes_not_wrong() {
         pos_args: SmallVec::from_slice(&[lt]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         sols.iter().all(|s| !s.is_definite()),
         "an unground relational `contains(?l, 5)` must residualize (undecided), not \

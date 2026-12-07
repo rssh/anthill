@@ -448,27 +448,27 @@ fn a_nan_operand_answers_false_in_the_result_column() {
     );
 }
 
-/// **A CROSS-SORT LITERAL PAIR REACHES THE RESOLVER, from a program that LOADS.** This
+/// **A CROSS-SORT LITERAL PAIR REACHED THE RESOLVER, from a program that LOADS.** This
 /// ticket's first draft asserted it could not — "`PartialOrd.lt(a: T, b: T)` cannot type
 /// it" — and /code-review measured that false: a rule variable bound by a predicate that
 /// declared no argument types had no stamped type, so the typer had nothing to refuse.
 /// Since 068-implementation §6.2's decision 3 the clause typing reads `tag`'s column as
 /// `String`, and that clause is refused at load (the third arm); since a query is typed where it
-/// is read (proposal 073 §6.2), so is the query (the first arm). The pair reaches the resolver
-/// only through a goal built at run time, which no load typed.
+/// is read (proposal 073 §6.2), so is the query (the first arm); and since 077 S3.5c so is the
+/// goal built at run time, typed where it is asked (the second arm). No goal reaches the
+/// resolver's comparison with the pair now.
 ///
-/// The answer is UNDECIDED, and the point of the finding was the DIAGNOSIS: the message
-/// used to send the reader after ordering dispatch, which would not have helped an
-/// ill-typed comparison. `OrdVerdict` now separates the two causes and the trace observed
-/// at this fixture reads `` `anthill.prelude.PartialOrd.gt` compares String against Int64 —
-/// two DIFFERENT literal sorts ``.
+/// What the run-time goal reached before was an UNDECIDED answer, and the point of the
+/// finding was the DIAGNOSIS: the message used to send the reader after ordering dispatch,
+/// which would not have helped an ill-typed comparison. `OrdVerdict` separates the two causes,
+/// and the trace observed at this fixture read `` `anthill.prelude.PartialOrd.gt` compares
+/// String against Int64 — two DIFFERENT literal sorts ``. That arm is reached by no goal of
+/// this row now.
 ///
-/// CONTROL, RUN: the second arm is the same comparison written DIRECTLY, which the typer
-/// does refuse — so the pair says the escape is the goal the load does not type and not the
-/// comparison. Fold `SortMismatch` back into `NoOrder` and the answer here does not change;
-/// what changes is the message, which is why this test also asserts the load.
+/// CONTROL, RUN: the fourth arm is the same comparison written DIRECTLY, which the typer
+/// refuses wherever it can see the operand types.
 #[test]
-fn a_cross_sort_literal_pair_is_undecided_and_diagnosed() {
+fn a_cross_sort_literal_pair_is_refused_at_every_door() {
     let tagged = "namespace wi879.mix\n  \
                     import anthill.prelude.{Int64, String, Bool, PartialOrd}\n  \
                     import anthill.kernel.{unify}\n\n  \
@@ -481,12 +481,13 @@ fn a_cross_sort_literal_pair_is_undecided_and_diagnosed() {
         "the query, typed where it is read",
     );
     let goal = crate::common::run_time_goal(&mut kb, pattern);
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
-    assert!(
-        sols.len() == 1 && !sols[0].is_definite(),
-        "a `String` against an `Int64` has no common order, so the goal withholds a \
-         verdict — it used to answer `[]`, claiming `\"a\" <= 1`; got {} solution(s)",
-        sols.len()
+    let refused = kb
+        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .expect_err("the goal built at run time is typed where it is asked, and refused");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["type mismatch in gt.b (op-arg): expected String, got Int64"],
+        "the goal built at run time, as the query",
     );
 
     let written_directly = "namespace wi879.mix2\n  \

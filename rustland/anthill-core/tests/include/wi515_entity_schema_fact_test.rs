@@ -87,7 +87,7 @@ fn var_query_over_entity_functor_returns_only_data_facts() {
         named_args: SmallVec::from_slice(&[(from_key, va_t), (to_key, vb_t)]),
     });
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,

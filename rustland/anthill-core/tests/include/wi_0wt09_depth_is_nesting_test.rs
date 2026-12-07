@@ -88,7 +88,7 @@ fn nat(n: usize) -> String {
 /// Does `pattern` hold DEFINITELY at `config`?
 fn holds(kb: &mut KnowledgeBase, pattern: &str, config: &ResolveConfig) -> bool {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, _) = kb.resolve_with_stats(&[goal], config);
+    let (solutions, _) = kb.resolve_typed_with_stats(&goal, config);
     solutions.iter().any(|s| s.is_definite())
 }
 
@@ -180,20 +180,20 @@ fn an_infinite_descent_is_still_cut_by_depth() {
     let mut kb = kb();
     let config = ResolveConfig::default();
     let goal = query_pattern_term(&mut kb, "loopy");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(solutions.is_empty(), "`loopy` has no proof");
     assert!(stats.truncated && !stats.out_of_fuel, "cut by depth, not by fuel: {stats:?}");
     assert!(stats.steps < 10_000, "a depth-cut descent is cheap: {} steps", stats.steps);
 
     let goal = query_pattern_term(&mut kb, "notLoopy");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(
         solutions.iter().all(|s| !s.is_definite()) && stats.truncated,
         "`not(loopy)` is undecided over a cut search, never a refutation of `loopy`"
     );
 
     let goal = query_pattern_term(&mut kb, "nat(?y)");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(stats.truncated && !stats.out_of_fuel, "the enumeration is cut by depth: {stats:?}");
     assert_eq!(
         solutions.len(),
@@ -222,13 +222,14 @@ fn a_shallow_exponential_search_is_cut_by_fuel() {
 
     let pattern = format!("tree({})", nat(16));
     let goal = query_pattern_term(&mut kb, &pattern);
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(solutions.is_empty(), "no proof is found within 10 000 steps");
     assert!(stats.truncated && stats.out_of_fuel, "cut by fuel: {stats:?}");
     assert!(stats.steps <= 10_000, "the fuel is the limit: {} steps", stats.steps);
 
     let goal = query_pattern_term(&mut kb, &pattern);
-    let stream = kb.resolve_lazy(&[goal], &config);
+    let query = goal.clone();
+    let stream = kb.resolve_lazy(&query, &config);
     match stream.split_first(&mut kb) {
         Err(SearchFailure::Truncated {
             limit: SearchLimit::Steps { max_steps: 10_000 },
@@ -256,7 +257,7 @@ fn a_negations_steps_are_the_searchs_fuel() {
         ..ResolveConfig::default()
     };
     let goal = query_pattern_term(&mut kb, &format!("notTree({})", nat(16)));
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(
         solutions.iter().all(|s| !s.is_definite()),
         "a negation over a search cut by fuel is not decided"
@@ -285,7 +286,8 @@ fn a_negation_out_of_fuel_keeps_its_fault() {
         ..ResolveConfig::default()
     };
     let goal = query_pattern_term(&mut kb, "notFaulty");
-    let stream = kb.resolve_lazy(&[goal], &config);
+    let query = goal.clone();
+    let stream = kb.resolve_lazy(&query, &config);
     match stream.split_first(&mut kb) {
         Err(SearchFailure::Faulted(_)) => {}
         Err(other) => panic!("the fault outranks the truncation, got: {other}"),

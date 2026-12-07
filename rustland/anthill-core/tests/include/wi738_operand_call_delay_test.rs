@@ -104,7 +104,7 @@ fn definite_solutions(kb: &mut KnowledgeBase, qn: &str, args: &[i64]) -> Vec<Sol
         residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..Default::default()
     };
-    kb.resolve(&[g], &cfg)
+    kb.resolve(&[g], &cfg).expect("the query types")
 }
 
 /// THE FALSE POSITIVE — the unsound direction, and the reason this ticket exists.
@@ -230,7 +230,7 @@ fn wi738_term_carried_operand_also_delays() {
         residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     assert!(
         sols.is_empty(),
         "1 !== sub(2,1) must NOT be proved — 2-1=1, so the guard is false. A \

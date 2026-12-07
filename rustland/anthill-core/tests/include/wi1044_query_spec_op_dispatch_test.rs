@@ -145,7 +145,7 @@ fn two_suppliers_query_only(ns: &str) -> String {
 /// [`crate::common::query_pattern_term`]) rather than a hand-built resolver goal.
 /// A hand-built `Term::Fn` would be a different goal from the one `anthill query`
 /// resolves, and this ticket is about the query path specifically.
-fn query_term(kb: &mut KnowledgeBase, pattern: &str) -> anthill_core::kb::load::QueryPattern {
+fn query_term(kb: &mut KnowledgeBase, pattern: &str) -> anthill_core::kb::TypedQuery {
     crate::common::query_pattern_term(kb, pattern)
 }
 
@@ -157,19 +157,15 @@ fn query_answers(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(Value, bool)> {
     answers_of(kb, pattern, goal)
 }
 
-/// [`query_answers`] of `pattern` built at run time, which no load types.
-fn run_time_answers(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(Value, bool)> {
-    let goal = crate::common::run_time_goal(kb, pattern);
-    answers_of(kb, pattern, goal)
-}
-
 fn answers_of(
     kb: &mut KnowledgeBase,
     pattern: &str,
-    goal: anthill_core::kb::load::QueryPattern,
+    query: anthill_core::kb::TypedQuery,
 ) -> Vec<(Value, bool)> {
     use anthill_core::kb::resolve::ResolveConfig;
     use anthill_core::kb::term_view::{TermView, ViewHead};
+    let occ = query.occurrence(0).expect("a typed goal is an occurrence");
+    let goal = anthill_core::kb::load::query_goal_as_written(kb, occ);
     // WI-20260904-J0RM4: the last positional read through `TermView`, since the pattern
     // is no longer a `TermId`. The var it names is what the answer binds.
     let r_var = match TermView::head(&goal, kb) {
@@ -180,7 +176,7 @@ fn answers_of(
         }
         other => panic!("query pattern `{pattern}` is not an application: {other:?}"),
     };
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&query, &ResolveConfig::default())
         .iter()
         .map(|sol| (kb.reify_value(&r_var, &sol.subst), sol.is_definite()))
         .collect()
@@ -284,8 +280,10 @@ fn a_two_supplier_query_is_refused() {
 /// grow a fourth wording for the refusal WI-1012 wrote once.
 ///
 /// Compared against the rule-body spelling of the same program with the `line:col`
-/// prefix stripped — a query pattern is a whole CLI argument and so has no line to
-/// report, which is the one difference the two faces are allowed.
+/// prefix stripped from both faces — the one difference the two are allowed: the load's is
+/// the clause's place in its file, the query's the pattern's own (`1:1`). The query face was
+/// unlocated until 077 S3.5c item 6, a query pattern being a whole CLI argument; it is typed
+/// where it is read since, as a rule body is, and its refusal is located as that typing's are.
 #[test]
 fn the_query_refusal_shares_the_load_refusals_message_body() {
     let ns = "test.wi1044.faces";
@@ -294,7 +292,11 @@ fn the_query_refusal_shares_the_load_refusals_message_body() {
     let (_, load_body) = crate::wi1012_static_supplier_tie_test::located(&load_msg);
 
     let mut kb = crate::common::load_kb_with(&two_suppliers_query_only(ns));
-    let query_body = crate::common::query_pattern_refusals(&mut kb, &describe_pattern(ns)).join("\n");
+    let query_body = crate::common::query_pattern_refusals(&mut kb, &describe_pattern(ns))
+        .iter()
+        .map(|m| crate::wi1012_static_supplier_tie_test::located(m).1.to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
 
     assert!(
         query_body.starts_with(load_body),
@@ -303,28 +305,28 @@ fn the_query_refusal_shares_the_load_refusals_message_body() {
     );
 }
 
-/// THE OTHER HALF OF THE TIE, and the one the refusal above does not cover: whatever
-/// the query front door does, the RESOLVER must not answer the spec's default for a
-/// call with two suppliers. Driven through `kb.resolve` over a goal built at run time,
-/// with no front door in the way, because that is what every other resolver consumer sees.
+/// THE OTHER HALF OF THE TIE: whatever the query front door does, the RESOLVER must not
+/// answer the spec's default for a call with two suppliers. Driven over a goal built at run
+/// time, with no front door in the way, because that is what every other resolver consumer sees.
 ///
-/// Asserts NO definite answer rather than a specific empty shape: the resolver leaves
-/// such a call un-reduced, the WI-938 hook then declines to `unify` the result column
-/// with it, and what that produces is the pre-WI-938 outcome (no answer). What must
-/// never come back is `Int(1)`.
+/// Since 077 S3.5c the door that takes such a goal types it where it is asked, and refuses it
+/// with the load's words: the dispatch is ambiguous. So no goal reaches the resolver's tie any
+/// more, and what never comes back is any answer at all, `Int(1)` included. Before, the goal
+/// ran typed by no load: the resolver left the call un-reduced, and the WI-938 hook declined to
+/// `unify` the result column with it (no answer).
 #[test]
 fn a_two_supplier_query_never_answers_the_default() {
     let ns = "test.wi1044.tierun";
     let src = two_suppliers_query_only(ns);
     let mut kb = crate::common::load_kb_with(&src);
-    let answers = run_time_answers(&mut kb, &describe_pattern(ns));
-    assert!(
-        !answers
-            .iter()
-            .any(|(v, definite)| *definite && matches!(v, Value::Int(_))),
-        "a two-supplier carrier must not produce a definite Int — the only one \
-         reachable by folding is the spec's DEFAULT, which is the wrong answer this \
-         ticket exists to stop: {answers:?}",
+    let goal = crate::common::run_time_goal(&mut kb, &describe_pattern(ns));
+    let refused = kb
+        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .expect_err("a two-supplier call built at run time is refused where it is asked");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["ambiguous dispatch", "test.wi1044.tierun.Desc.describe", "2 implementations"],
+        "the goal built at run time, as the written query",
     );
 }
 
@@ -337,12 +339,17 @@ fn a_two_supplier_query_never_answers_the_default() {
 /// PASSES EITHER WAY by design. It asserts the SHAPE of the input, which this ticket
 /// does not change; what it stops is a future stamp-at-conversion making the other
 /// tests pass through a path they do not claim to exercise.
+///
+/// Since 077 S3.5c that stamp is given, by the door and not at conversion: `kb.resolve`
+/// types the goal it is handed before the search, on a copy, and the search reads the copy.
+/// So this row pins what the door is HANDED, and the rows above that built their goal at run
+/// time assert what the door does with it.
 #[test]
 fn the_query_goal_carries_no_typer_stamp() {
     let ns = "test.wi1044.unstamped";
     let src = one_supplier(ns, "");
     let mut kb = crate::common::load_kb_with(&src);
-    let qt = query_term(&mut kb, &describe_pattern(ns));
+    let qt = crate::common::query_pattern(&mut kb, &describe_pattern(ns));
     // WI-20260904-J0RM4: the goal IS the occurrence the WI-938 hook reads now — the
     // `materialize_from_handle` round-trip this used to make (of a hash-consed pattern
     // into the occurrence the hook wants) is gone with the carrier change, so the
@@ -394,7 +401,12 @@ fn the_query_goal_carries_no_typer_stamp() {
 /// threshold admits), and the reversed order is what removes that coincidence.
 ///
 /// Since WI-20261105-CBRD2 the two shapes are refused as clauses (decided with the user
-/// 2026-11-14), and are driven as conjunctions built at run time, which no load types.
+/// 2026-11-14), and were driven as conjunctions built at run time, which no load typed. Since
+/// 077 S3.5c the door types those conjunctions where they are asked, and refuses them as the
+/// clauses are: the call puts `Desc` at a type nothing fixes, and a query has no caller to pass
+/// the dictionary. So this row asserts the refusals, and the invariant above is driven by no
+/// goal now: the value-directed classification (`classify_unstamped_spec_op_call`) is for a goal the typer
+/// left unclassified, which this program has none of.
 #[test]
 fn a_backtracked_receiver_reclassifies_per_carrier() {
     let program = |first: &str, second: &str, tail: &str| {
@@ -436,8 +448,8 @@ fn a_backtracked_receiver_reclassifies_per_carrier() {
     };
     // THE CLAUSES ARE REFUSED AT LOAD since WI-20261105-CBRD2 (decided with the user
     // 2026-11-14): the call owes `Desc`'s instance at `?x`, a type no head column reaches, as
-    // its body-less twin does — in both shapes. What the run time does with such a call is
-    // asked of the conjunction built at run time, which no load types.
+    // its body-less twin does — in both shapes. Since 077 S3.5c so are the conjunctions built
+    // at run time, where they are asked.
     for (clause, why) in [
         ("  rule answer(?r) :- pick(?x), Desc.describe(?x, ?r)\n", "no head column of the clause reaches"),
         ("  rule answer(?r) :- pick(?r), gt(Desc.describe(?r), 6)\n", "the clause declares none"),
@@ -448,53 +460,25 @@ fn a_backtracked_receiver_reclassifies_per_carrier() {
             clause,
         );
     }
-    let definite = |first: &str, second: &str, goals: &[&str]| -> Vec<Value> {
-        let mut kb = crate::common::load_kb_with(&program(first, second, ""));
-        let goals = crate::common::run_time_goals(&mut kb, goals);
-        let var = match anthill_core::kb::term_view::TermView::head(&goals[0], &kb) {
-            anthill_core::kb::term_view::ViewHead::Functor { .. } => {
-                anthill_core::kb::term_view::TermView::pos_arg(&goals[0], &kb, 0)
-                    .expect("`pick`'s column")
-                    .to_value()
-            }
-            other => panic!("not an application: {other:?}"),
-        };
-        kb.resolve(&goals, &anthill_core::kb::resolve::ResolveConfig::default())
-            .iter()
-            .filter(|sol| sol.is_definite())
-            .map(|sol| kb.reify_value(&var, &sol.subst))
-            .collect()
-    };
-
-    // THE GOAL SHAPE. Two carriers, two different supplied answers, one conjunction.
-    // What must hold is that BOTH suppliers are reached, which a stuck stamp makes
-    // impossible: it would answer one carrier twice.
-    for (first, second) in [("leaf", "twig"), ("twig", "leaf")] {
-        let got = definite(
-            first,
-            second,
-            &["test.wi1044.bt.pick(?x)", "test.wi1044.bt.Desc.describe(?x, ?r)"],
-        );
-        assert_eq!(got.len(), 2, "each activation must reclassify from ITS OWN receiver ({first} first)");
-    }
-
-    // THE OPERAND SHAPE, where the call is folded inside a builtin rather than
-    // decided by the hook. The threshold separates the two carriers, so a stamp that
-    // survived backtracking would show up as a COUNT.
     let gt = |n: i32| format!("anthill.prelude.PartialOrd.gt(test.wi1044.bt.Desc.describe(?r), {n})");
     for (first, second) in [("leaf", "twig"), ("twig", "leaf")] {
-        assert_eq!(
-            definite(first, second, &["test.wi1044.bt.pick(?r)", &gt(6)]).len(),
-            1,
-            "only `Leaf` supplies a 7 > 6; a stamp stuck to the first carrier would \
-             fold 7 for both rows and keep two ({first} first)",
-        );
-        assert_eq!(
-            definite(first, second, &["test.wi1044.bt.pick(?r)", &gt(4)]).len(),
-            2,
-            "…and the same fixture keeps BOTH rows at a threshold under 5, so the row \
-             above is a real filter and not an unrelated failure ({first} first)",
-        );
+        for goals in [
+            vec!["test.wi1044.bt.pick(?x)".to_string(), "test.wi1044.bt.Desc.describe(?x, ?r)".to_string()],
+            vec!["test.wi1044.bt.pick(?r)".to_string(), gt(6)],
+            vec!["test.wi1044.bt.pick(?r)".to_string(), gt(4)],
+        ] {
+            let mut kb = crate::common::load_kb_with(&program(first, second, ""));
+            let written: Vec<&str> = goals.iter().map(String::as_str).collect();
+            let built = crate::common::run_time_goals(&mut kb, &written);
+            let refused = kb
+                .resolve(&built, &anthill_core::kb::resolve::ResolveConfig::default())
+                .expect_err("the conjunction built at run time is refused where it is asked");
+            crate::common::assert_refused_naming(
+                refused.refusals(),
+                &["test.wi1044.bt.Desc.describe", "`Desc`", "a type nothing fixes"],
+                &format!("{written:?} ({first} first)"),
+            );
+        }
     }
 }
 

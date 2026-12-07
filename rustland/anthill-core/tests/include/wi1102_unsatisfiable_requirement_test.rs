@@ -525,7 +525,7 @@ end
             pos_args: smallvec::SmallVec::from_slice(&[a]),
             named_args: smallvec::SmallVec::new(),
         });
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default()).expect("the query types")
             .iter()
             .filter(|s| s.is_definite())
             .count()

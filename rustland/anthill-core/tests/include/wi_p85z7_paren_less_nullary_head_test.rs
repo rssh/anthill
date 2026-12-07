@@ -118,7 +118,7 @@ use anthill_core::kb::KnowledgeBase;
 /// them" assertion was passing on a residual and proved nothing. It measures now.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()

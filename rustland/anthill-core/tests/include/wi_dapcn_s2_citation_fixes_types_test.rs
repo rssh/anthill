@@ -46,10 +46,12 @@
 //! citation's bracket on it, fixes it or refuses — and, in a relation with one, any column
 //! variable but the relation's parameters no guard bounds, since a column may reach the guarded
 //! parameter through its spec alone (`rule keep[A](?x: A) :- src(?x), Show[A]`); what is read again from a value
-//! (`QueryReading::Drained`): the run-time typing of an operation's relation citation, which its
-//! load held, a constraint's guard, held where its clause was typed, and a query a program builds
-//! at run time (`KB.execute`), which S2 does not refuse at run time (§8.24 is open). The run
-//! time's reading off the value is S4's.
+//! (the drained reading, which 077 S3.5c removed): the run-time typing of an operation's relation
+//! citation, which its load held, a constraint's guard, held where its clause was typed, and a
+//! query a program builds at run time (`KB.execute`), which S2 does not refuse at run time (§8.24
+//! is open). The run time's reading off the value is S4's. S3.5c settled each: a citation hands
+//! on the goal its load typed, a quantified constraint is typed as one query and its guard runs
+//! that typing, and `KB.execute` types its query as a written one, refusals included.
 //!
 //! ## Back-out
 //!
@@ -66,11 +68,11 @@
 //! | D — a construction at every instance (`note_every_instance_slots`, an empty literal's element) | [`a_construction_at_every_instance_of_a_slot_fixes_it`], [`a_value_at_every_instance_bound_to_a_variable_fixes_the_slot`]; `wi_wf14z…::a_typed_head_admits_a_value_whose_part_its_bound_fixes` |
 //! | E — a lambda typed by its body (`LatePosition::LambdaArg`, both sites) | [`a_lambda_in_a_goal_is_typed_by_its_body`], [`a_lambda_at_a_column_is_checked_as_an_argument_is`], [`a_written_querys_lambda_is_held_to_its_column`]; every row of `wi_w2jp7_closure_through_a_head_test` (ten); `wi_r1w5a…::a_pure_function_handed_over_loads` |
 //! | F — a goal-form call holding a lambda typed whole (`LatePosition::ResultColumn`) | [`a_call_holding_a_lambda_is_typed_whole`], [`a_call_holding_a_lambda_is_typed_whole_in_any_order`]; the five rows of `wi_9wvt7_bridged_scoped_kb_test`, refused at `loads(?r)` |
-//! | G — the goal's receiver bracket read (`rule_goal_columns_at_goal`) | [`a_receiver_bracket_fixes_the_slot`], [`a_goal_on_the_clauses_own_sort_stands_at_its_instance`], [`a_constraint_guard_is_decided_as_its_clause_was_typed`]; `wi_z2p21…::an_argument_at_a_column_typed_with_it_fixes_it` |
+//! | G — the goal's receiver bracket read (`rule_goal_columns_at_goal`) | [`a_receiver_bracket_fixes_the_slot`], [`a_goal_on_the_clauses_own_sort_stands_at_its_instance`], [`a_constraint_guard_runs_the_goals_its_typing_gave`] (its `noRecalled`); `wi_z2p21…::an_argument_at_a_column_typed_with_it_fixes_it` |
 //! | H — a construction read through its sort's provision (`constrain_constructed`) | [`a_construction_meets_a_spec_through_its_provision`]; `wi_0rrqp…::a_variable_passed_to_a_spec_operation_gets_no_bound`, `wi_wf14z…::a_projection_in_a_result_is_read_off_the_argument` |
 //! | I — the expected type read where the relation opens no sort parameter (`settle_citation_type`) | [`an_operation_body_citation_that_leaves_a_column_open_is_refused`], [`a_citation_is_refused_for_what_is_wrong_once`]; `wi_0rrqp…::a_column_a_rule_goal_types_is_read_at_its_type`, `…::a_variable_the_citation_leaves_unfixed_is_refused`, `…::the_citation_whole_is_at_the_instance_it_is_expected_at`, `…::two_clauses_that_take_a_sort_apart_are_one_relation` |
 //! | J — a bare citation's argument hinted with its parameter's type (`nested_call_arg_hint`) | [`an_operation_body_citation_that_leaves_a_column_open_is_refused`]; `wi_0rrqp…::the_citation_whole_is_at_the_instance_it_is_expected_at` |
-//! | K — what is read again from a value refused as a written query (`QueryReading::Drained`) | [`a_constraint_guard_is_decided_as_its_clause_was_typed`]; `wi_0rrqp…::a_bound_at_the_callers_parameter_is_checked_through_its_domain_only` |
+//! | K — what is read again from a value refused as a written query (the drained reading, S3.5c removed it) | `a_constraint_guard_is_decided_as_its_clause_was_typed`, as it stood before 077 S3.5c took the reading off constraints (a guard runs its load's typing; the row is [`a_constraint_guard_runs_the_goals_its_typing_gave`] now); `wi_0rrqp…::a_bound_at_the_callers_parameter_is_checked_through_its_domain_only` |
 //! | L — a relation of facts refused as any other (`relation_of_facts`) | S1's seven open-fact rows: `wi1096…::a_longer_literal_and_an_empty_literal_both_decide`, `wi1099…` (two), `wi_cbrd2_bracket_built_dictionary_test` (two), `wi_fdj0e…::a_clause_headed_by_a_type_application_is_refused`, `wi_jb6rs…::a_constructors_bracket_binds_its_sorts_parameters` |
 //! | M — a name's clauses read by head functor alone, a label naming none (`relation_of_facts`) | [`a_citation_by_a_rules_label_is_held_to_it`] |
 //! | N — a goal on the clause's own sort read at an instance of its own (`at_the_clause_instance`) | [`a_goal_on_the_clauses_own_sort_stands_at_its_instance`]; `wi_atvc1…::a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused` (its `counted`) |
@@ -81,7 +83,7 @@
 //! | U — a lambda-holding call read at its declared result at once (`settle_typed_position`'s `last`) | [`a_call_holding_a_lambda_is_typed_whole_in_any_order`] |
 //! | V — the unfixed refusal beside an expected type that does not fit (`ExpectedRead::Refused`) | [`a_citation_is_refused_for_what_is_wrong_once`] |
 //! | W — the unfixed refusal beside a refused bracket (`refused_bracket_sites`) | [`a_citation_is_refused_for_what_is_wrong_once`] |
-//! | X — a constraint's guard read as a written query (`KnowledgeBase::check_guards`) | [`a_constraint_guard_is_decided_as_its_clause_was_typed`] |
+//! | X — a constraint's guard read as a written query (`KnowledgeBase::check_guards`) | `a_constraint_guard_is_decided_as_its_clause_was_typed`, as it stood before 077 S3.5c (as K) |
 //! | Y — a query's typed variables not read into the goals' typing (`seed_typed_query_variables`) | [`a_typed_query_variable_fixes_its_column`] |
 //! | Z — a goal of the clause's own cycle held to nothing (`refuse_unfixed_cycle_goals`) | [`a_goal_of_the_clauses_own_cycle_is_held_to_it`] |
 //! | a — a head column of some type, an entity's head, read as fixing its variables (`head_reached`) | [`a_head_of_some_type_fixes_nothing_its_goals_leave_open`] |
@@ -179,14 +181,14 @@ fn program(ns: &str, body: &str) -> String {
 fn first_answers(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> Vec<String> {
     use anthill_core::kb::term_view::{TermView, ViewHead};
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goal.occurrence(0).expect("a typed goal"));
     let first = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, 0)
             .expect("the first argument is readable")
             .to_value(),
         other => panic!("`{pattern}` is no application with an argument: {other:?}"),
     };
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     sols.iter()
         .filter(|sol| sol.is_definite())
         .map(|sol| {
@@ -265,6 +267,9 @@ fn a_written_query_that_leaves_a_column_open_is_refused() {
 /// (WI-20261202-Q6WV3), inside the argument; the test `?v = 7` types it. (A labelled `false :- …`
 /// denial is stored and never evaluated, WI-20261023-76KZN, so it could say nothing of the second
 /// half.)
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_constraint_goal_that_leaves_a_column_open_is_refused() {
     let ns = "dapcn.s2.constraint";
@@ -436,11 +441,12 @@ fn a_receiver_bracket_fixes_the_slot() {
     assert_eq!(ints(&src, &format!("{ns}.viaBracket")), [1]);
 }
 
-/// A RELATION AN OPERATION BODY CITES IS DRAINED AT RUN TIME, its goals lowered from values:
-/// `tag3(e)` arrives as `tag3([], ?x)`, which leaves `?t` open as written, but the citation was
-/// held to §9 at load, where `e`'s type fixed it (`QueryReading::Drained`). PASSES EITHER WAY, BY
-/// DESIGN (the module's back-out K): this goal rides its citation's marker, which no query typing
-/// reads.
+/// A RELATION AN OPERATION BODY CITES IS DRAINED AT RUN TIME, its goal opened at the call's
+/// values: `tag3(e)` arrives as `tag3([], ?x)`, which leaves `?t` open as written, but the
+/// citation was held to §9 at load, where `e`'s type fixed it. Since 077 S3.5c the relation
+/// carries the goal its load typed (`Value::Relation`'s `typed`), and the drain runs it as it is.
+/// PASSES EITHER WAY, BY DESIGN (the module's back-out K): this goal rides its citation's marker,
+/// which no query typing reads.
 #[test]
 fn a_drained_citation_is_not_refused_again() {
     let ns = "dapcn.s2.drain";
@@ -488,10 +494,22 @@ fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
         (1, 1),
         "the bound's `T`, fixed at `Int64` by the citation"
     );
-    assert_eq!(
-        pattern_answer_counts(&mut kb, &format!("{ns}.top({ns}.Box.box(v: \"a\"))")),
-        (0, 0),
-        "no `String` box at `Int64`"
+    // No `String` box at `Int64`: refused where the query is read, as its clause twin is (077
+    // S3.5c item 6, decided with the user 2026-12-07). Before, the query typed, and answered
+    // nothing.
+    let words = "box.v (entity-field): expected Int64, got String";
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, &format!("{ns}.top({ns}.Box.box(v: \"a\"))")),
+        &[words],
+        "no `String` box at `Int64`, as a query",
+    );
+    crate::common::assert_refused_naming(
+        &load_errors_of(&src.replace(
+            "  rule top(?b) :- Box[T = Int64].bound(?b)\n",
+            "  rule top(?b) :- Box[T = Int64].bound(?b)\n  rule topS(?n) :- top(Box.box(v: \"a\")), ?n <=> 1\n",
+        )),
+        &[words],
+        "no `String` box at `Int64`, in a clause",
     );
 }
 
@@ -656,22 +674,38 @@ fn a_citation_is_refused_for_what_is_wrong_once() {
     assert_refused_naming(&errs, &["is a bracket on an operation or a relation"], "the loader's");
 }
 
-/// A CONSTRAINT IS HELD TO §9 WHERE ITS `⊥ :- …` CLAUSE IS TYPED, and its guard, read again from the
-/// constraint's value when the facts are checked, is not refused again (`QueryReading::Drained`):
-/// the guard's form has lost what fixed its goals — a `forall`'s body read under `not`, a receiver
-/// bracket, a variable's written type. Each constraint here is decided against the facts: the
-/// first is violated (`wrap(red)` is no `Int64`'s), the others hold. The first cut read the guard
-/// as a written query, and refused each at `0..0`. (The guard reads `?w` without its written type
-/// — a `forall` over `tagV(?w: Wrap[T = Int64]) -: isInt(?w)` is decided over both wraps, and
-/// violated — which is the guard's reading before §9, not changed here; `-: true` keeps this row
-/// on what S2 refused.)
+/// A QUANTIFIED CONSTRAINT IS TYPED AS ONE QUERY, AND ITS GUARD RUNS THE GOALS THAT TYPING GAVE
+/// (kernel-language §6.2; 077 S3.5c, the user's choice (a), 2026-12-06). The binder is one
+/// variable, and the condition and the body type it together, as λProlog types the `x` of
+/// `∀x. C ⊃ B` from all its occurrences:
+///
+///   * `qq: forall ?x: tagV(?x) -: isInt(?x)` holds. `isInt`'s column puts `?x` at `Wrap[T =
+///     Int64]`, so `tagV` is read at `Int64`, and the guard asks the body of `wrap(1)` alone.
+///     Before, the guard typed the condition apart, decided over both wraps, and `wrap(red)`
+///     violated it (S3.3's [F] pinned that reading here).
+///   * `typedOne: one ?w: tagV(?w: Wrap[T = Int64]) -: true` holds. The written type is the
+///     variable's type where the guard runs too, so the condition has one answer. Before, the
+///     guard read `?w` without its type, found two, and the constraint was violated.
+///   * The control, `open: forall ?x: tagV(?x) -: true`, is refused at load: nothing fixes
+///     `tagV`'s `T`, as in `viaLocal` (§9 item 2).
+///   * `noRecalled` loads, its receiver bracket fixing `Box`'s `T`.
+///
+/// Fails under [Q] (`qq`, `typedOne`). `open` and `noRecalled` pass under it by design: the load
+/// typing that refuses `open` is not what [Q] takes away.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before) and
+/// [L4] (a constraint's bounds are not settled); the design doc's "S3.5c — built" has the table.
 #[test]
-fn a_constraint_guard_is_decided_as_its_clause_was_typed() {
+fn a_constraint_guard_runs_the_goals_its_typing_gave() {
     let ns = "dapcn.s2.guard";
     let base = "  rule isInt(?x: Wrap[T = Int64]) :- holder(h: ?x)\n";
-    let errs = load_errors_of(&program(ns, &format!("{base}  constraint qq: forall ?x: tagV(?x) -: isInt(?x)\n")));
-    assert_refused_naming(&errs, &["integrity constraint", "qq", "violated"], "the `forall`, decided");
-    load_kb_with(&program(ns, "  constraint typed: forall ?w: tagV(?w: Wrap[T = Int64]) -: true\n"));
+    load_kb_with(&program(ns, &format!("{base}  constraint qq: forall ?x: tagV(?x) -: isInt(?x)\n")));
+    load_kb_with(&program(ns, "  constraint typedOne: one ?w: tagV(?w: Wrap[T = Int64]) -: true\n"));
+    assert_refused_naming(
+        &load_errors_of(&program(ns, "  constraint open: forall ?x: tagV(?x) -: true\n")),
+        &["`tagV`'s column `_1`", "left open at this goal", "Wrap[T = ?t]", "its `T`"],
+        "a constraint whose goals fix no `T`",
+    );
     load_kb_with(&program(
         ns,
         "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n  end\n  \

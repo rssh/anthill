@@ -117,7 +117,9 @@ pub fn discharge_by_derivation(
         let empty = Substitution::new();
         let (fresh_nodes, _links) = kb.with_fresh_vars(rule_id, &empty);
         let goals: Vec<Value> = fresh_nodes.into_iter().map(Value::Node).collect();
-        if !kb.resolve_goals(goals, &config).is_empty() {
+        // The rule's body as its clause was typed, opened (077 S3.5c).
+        let body = crate::kb::TypedQuery::from_typing(goals);
+        if !kb.resolve_typed(&body, &config).is_empty() {
             return DerivationOutcome::Proved {
                 tree_hash: derivation_tree_hash(rule_qn),
             };

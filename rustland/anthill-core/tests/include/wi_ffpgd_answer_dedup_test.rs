@@ -134,13 +134,13 @@ fn a_conjunctive_query_keeps_every_pairing() {
     // and a `b` that never matched, and the pairing claim would measure nothing.
     assert_eq!(
         (
-            kb.resolve(&[goal_a], &ResolveConfig::default()).len(),
-            kb.resolve(&[goal_b], &ResolveConfig::default()).len(),
+            kb.resolve(&[goal_a], &ResolveConfig::default()).expect("the query types").len(),
+            kb.resolve(&[goal_b], &ResolveConfig::default()).expect("the query types").len(),
         ),
         (2, 2),
         "premise: each goal alone has two answers",
     );
-    let sols = kb.resolve(&[goal_a, goal_b], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal_a, goal_b], &ResolveConfig::default()).expect("the query types");
     let mut pairs: Vec<(i64, i64)> = sols
         .iter()
         .map(|s| (int_answer(&mut kb, x, s), int_answer(&mut kb, y, s)))
@@ -189,7 +189,7 @@ fn an_anonymous_query_var_is_still_part_of_the_answer() {
         pos_args: SmallVec::from_slice(&[t, anon]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         3,

@@ -104,6 +104,12 @@
 //!     (`try_eval_requirement_chain_node`) — `a_forwarded_requirement_no_provider_answers_fails`
 //!     and `a_provided_carrier_answers` (the debug-build panic in `bridge_op_to_eval`).
 //!
+//! The back-outs that name the three KCNA0 rows were measured on their run-time half: the goal
+//! built at run time, typed by no load, which reached the bridge's recorded absence. Since 077
+//! S3.5c the door types that goal where it is asked, and refuses it as the clause is refused
+//! (`assert_kcna0_refused`), so no row here reaches the absence. The rows are named `…_is_refused`
+//! now; `…_fails` above is their name when the back-outs were measured.
+//!
 //! The CONTROLS pass either way, by design, and each says why at its site. Outside this module
 //! the ticket's controls pass unchanged: P7VP4's and SHED7's rows, and `classic_mini_test`
 //! (tiny-sat 2, alphabet-words 27/12/100, map-colouring 6).
@@ -136,7 +142,7 @@ const DFLTED: &str = "  rule dflted(?s, ?x) :- Sp.dflt(?s, ?x)\n";
 /// The solutions of the query `pattern`, typed where it is read.
 fn ask(kb: &mut KnowledgeBase, pattern: &str) -> Vec<Solution> {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
 }
 
 /// `pattern`'s answers as `(its LAST positional under the solution, the solution is
@@ -146,29 +152,22 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(Option<i64>, bool)> {
     answers_of(kb, pattern, goal)
 }
 
-/// [`answers`] of the goal built at run time from `pattern`, typed by no load: what the run
-/// time does with a goal whose written query the load refuses.
-fn run_time_answers(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(Option<i64>, bool)> {
-    let goal = crate::common::run_time_goals(kb, &[pattern]).pop().expect("one goal");
-    answers_of(kb, pattern, goal)
-}
-
 fn answers_of(
     kb: &mut KnowledgeBase,
     pattern: &str,
-    goal: anthill_core::kb::load::QueryPattern,
+    goal: anthill_core::kb::TypedQuery,
 ) -> Vec<(Option<i64>, bool)> {
     use anthill_core::kb::term_view::{TermView, ViewHead};
     // The goal as written: a goal that passes its callee a dictionary or an instance rides in
     // its citation marker.
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goal.occurrence(0).expect("a typed goal"));
     let r = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, pos_arity - 1)
             .expect("the last positional is readable")
             .to_value(),
         other => panic!("`{pattern}` is not an application: {other:?}"),
     };
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .map(|sol| {
             let v = kb.reify_value(&r, &sol.subst);
@@ -192,7 +191,7 @@ fn one_int(kb: &mut KnowledgeBase, pattern: &str) -> Option<i64> {
 #[track_caller]
 fn assert_refuted(kb: &mut KnowledgeBase, qn: &str) {
     let goal = crate::common::query_pattern_term(kb, &format!("{qn}(?r)"));
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(sols.is_empty(), "{qn}: no answer; got {} solution(s)", sols.len());
     assert!(!stats.truncated && stats.errors.is_empty(), "{qn}: a complete search: {stats:?}");
 }
@@ -530,35 +529,34 @@ fn kcna0(ns: &str, rest: &str) -> String {
 /// The clause `rule answer(?r) :- {goal}` over `decls` is REFUSED AT LOAD: the call's arguments
 /// fix the requirement, which no provider answers, as in its operation-body twin
 /// (WI-20261013-RYDNV's pinned class). So is the goal written as a query, typed where it is read
-/// (WI-20261113-S4D63; it ran and failed before). The run-time half is the goal built at run
-/// time, which no load types: it has no answer, by a complete search — the call has no value at
-/// its arguments. The clause loaded and failed so until RYDNV.
+/// (WI-20261113-S4D63; it ran and failed before), and so is the goal built at run time, typed
+/// where it is asked (077 S3.5c). That goal ran before, typed by no load, and had no answer by a
+/// complete search: the call has no value at its arguments. No goal reaches that search now. The
+/// clause loaded and failed so until RYDNV.
 #[track_caller]
-fn assert_kcna0_refused_and_fails(ns: &str, decls: &str, goal: &str, query: &str) {
+fn assert_kcna0_refused(ns: &str, decls: &str, goal: &str, query: &str) {
+    let desc = format!("test.{ns}.Desc");
+    let named = [desc.as_str(), "cannot be supplied for call to", "no impl provides"];
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&kcna0(ns, &format!("{decls}  rule answer(?r) :- {goal}\n"))),
-        &[&format!("test.{ns}.Desc"), "cannot be supplied for call to", "no impl provides"],
+        &named,
         "the clause, whose call fixes the requirement",
     );
     let mut kb = crate::common::load_kb_with(&kcna0(ns, decls));
-    // The query written as a query is typed where it is read, and refused as the clause is.
-    assert!(
-        !crate::common::query_pattern_refusals(&mut kb, query).is_empty(),
-        "{query}: the written query is refused, as the clause is"
-    );
-    // The goal built at run time, typed by no load, fails.
+    crate::common::assert_refused_naming(&crate::common::query_pattern_refusals(&mut kb, query), &named, query);
     let goals = crate::common::run_time_goals(&mut kb, &[query]);
-    let (sols, stats) = kb.resolve_with_stats(&goals, &ResolveConfig::default());
-    assert!(sols.is_empty(), "{query}: no answer; got {} solution(s)", sols.len());
-    assert!(!stats.truncated && stats.errors.is_empty(), "{query}: a complete search: {stats:?}");
+    let refused = kb
+        .resolve(&goals, &ResolveConfig::default())
+        .expect_err("the goal built at run time is typed where it is asked, and refused");
+    crate::common::assert_refused_naming(refused.refusals(), &named, "the goal built at run time");
 }
 
 /// (q1) A projection the call grounds: `x.E` is `Blue` at `box(v: blue())`, and `Blue`
-/// provides no `Desc`, so `pick` has no value there and the goal fails. Before: the slot was
+/// provides no `Desc`, so `pick` has no value there and every door refuses the call. Before: the slot was
 /// skipped and the body's read aborted a debug build.
 #[test]
-fn a_projection_grounded_at_a_carrier_that_provides_none_fails() {
-    assert_kcna0_refused_and_fails(
+fn a_projection_grounded_at_a_carrier_that_provides_none_is_refused() {
+    assert_kcna0_refused(
         "gfs6a.q1",
         "  operation pick(x: Box) -> Int64 requires Desc[T = x.E] = Desc.tag[T = x.E]()\n",
         "pick(box(v: blue()), ?r)",
@@ -571,9 +569,9 @@ fn a_projection_grounded_at_a_carrier_that_provides_none_fails() {
 /// and the call had no value when it ran. FAILS, the twin's half, with the ground arm of
 /// `build_op_scoped_dicts`' parked refusals backed out.
 #[test]
-fn a_structural_former_no_provider_answers_fails() {
+fn a_structural_former_no_provider_answers_is_refused() {
     let decl = "  operation pick2(x: Box) -> Int64 requires Desc[T = {Red}] = Desc.tag[T = {Red}]()\n";
-    assert_kcna0_refused_and_fails(
+    assert_kcna0_refused(
         "gfs6a.q2",
         decl,
         "pick2(box(v: red()), ?r)",
@@ -592,8 +590,8 @@ fn a_structural_former_no_provider_answers_fails() {
 /// (fwd) Forwarded through a typed caller, which the load admits — `outer` covers `pick` — and
 /// `outer`'s own slot is the unprovided `Desc[T = {Red}]` at the bridge. Before: the abort.
 #[test]
-fn a_forwarded_requirement_no_provider_answers_fails() {
-    assert_kcna0_refused_and_fails(
+fn a_forwarded_requirement_no_provider_answers_is_refused() {
+    assert_kcna0_refused(
         "gfs6a.fwd",
         "  operation pick(x: Box) -> Int64 requires Desc[T = {x.E}] = Desc.tag[T = {x.E}]()\n  \
          operation outer(b: Box) -> Int64 requires Desc[T = {b.E}] = pick(b)\n",
@@ -618,14 +616,15 @@ fn a_provided_carrier_answers() {
     assert_eq!(crate::common::one_definite_int(&mut kb, "test.gfs6a.ok.forwarded"), Some(7));
 }
 
-/// CONTROL, passes either way BY DESIGN, at run time: a body that never reads the slot no
-/// provider answers runs — the slot was skipped before and is a recorded absence now, refused
-/// only where it is read — the goal built at run time. The CLAUSE that writes the call is
-/// refused at load, as its operation-body twin is: the call fixes `Desc[T = Blue]`, and a
-/// declared `requires` is owed because it is declared (WI-20261013-RYDNV; it loaded and
-/// answered 5); so is the goal written as a query (WI-20261113-S4D63; it answered 5).
+/// A body that never reads the slot no provider answers is still a call no door takes. The
+/// CLAUSE that writes the call is refused at load, as its operation-body twin is: the call fixes
+/// `Desc[T = Blue]`, and a declared `requires` is owed because it is declared (WI-20261013-RYDNV;
+/// it loaded and answered 5). So is the goal written as a query (WI-20261113-S4D63; it answered
+/// 5), and so is the goal built at run time, typed where it is asked (077 S3.5c). That goal was
+/// this row's CONTROL before, typed by no load: it ran and answered 5, the slot a recorded
+/// absence refused only where it is read. No goal reaches that run now.
 #[test]
-fn a_body_that_never_reads_the_slot_runs() {
+fn a_body_that_never_reads_the_slot_is_refused_at_every_door() {
     let decl = "  operation noRead(x: Box) -> Int64 requires Desc[T = x.E] = 5\n";
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&kcna0(
@@ -637,15 +636,11 @@ fn a_body_that_never_reads_the_slot_runs() {
     );
     let mut kb = crate::common::load_kb_with(&kcna0("gfs6a.unread", decl));
     let query = "test.gfs6a.unread.noRead(test.gfs6a.unread.Box.box(v: test.gfs6a.unread.Blue.blue()), ?r)";
-    assert!(
-        !crate::common::query_pattern_refusals(&mut kb, query).is_empty(),
-        "the written query is refused, as the clause is"
-    );
-    assert_eq!(
-        run_time_answers(
-            &mut kb,
-            "test.gfs6a.unread.noRead(test.gfs6a.unread.Box.box(v: test.gfs6a.unread.Blue.blue()), ?r)"
-        ),
-        vec![(Some(5), true)],
-    );
+    let named = ["test.gfs6a.unread.Desc[T = test.gfs6a.unread.Blue]", "cannot be supplied"];
+    crate::common::assert_refused_naming(&crate::common::query_pattern_refusals(&mut kb, query), &named, query);
+    let goals = crate::common::run_time_goals(&mut kb, &[query]);
+    let refused = kb
+        .resolve(&goals, &ResolveConfig::default())
+        .expect_err("the goal built at run time is typed where it is asked, and refused");
+    crate::common::assert_refused_naming(refused.refusals(), &named, "the goal built at run time");
 }

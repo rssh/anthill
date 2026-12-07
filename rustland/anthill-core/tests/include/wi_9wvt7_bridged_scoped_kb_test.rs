@@ -105,7 +105,7 @@ end
 #[track_caller]
 fn faults(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<String> {
     let goal = crate::common::query_pattern_term(kb, &format!("{qn}(?r)"));
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(sols.iter().all(|s| !s.is_definite()), "{qn}: no definite answer");
     stats.errors.iter().map(|e| e.message.clone()).collect()
 }

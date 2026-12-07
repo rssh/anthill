@@ -282,10 +282,10 @@ fn query_first(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(Value, bool)> {
     use anthill_core::kb::resolve::ResolveConfig;
     use anthill_core::kb::term_view::TermView;
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let var = TermView::pos_arg(&goal, kb, 0)
+    let var = TermView::pos_arg(goal.occurrence(0).expect("a typed goal"), kb, 0)
         .unwrap_or_else(|| panic!("`{pattern}` has no first argument"))
         .to_value();
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .map(|sol| (kb.reify_value(&var, &sol.subst), sol.is_definite()))
         .collect()
@@ -485,6 +485,13 @@ fn law_receiver_label(kb: &KnowledgeBase, insert: anthill_core::intern::Symbol) 
 /// So the subterm types as `IntBag`, `member`'s carrier argument provides `Bag`, and the law
 /// fires. Read by index the receiver was `5`: `Int64` provides no `Bag`, the subterm kept
 /// the abstract return, and the guard suspended — the redex stood.
+///
+/// The VALUE reader's question, so the term is handed to the resolver's rewriter alone, as a
+/// value a goal is bound to at run time reaches it. `kb.simplify` types its term first (077
+/// S3.5c, question 2 (a)), as a file types an operation body, and the typing writes the call
+/// all-positional (`insert(ibag, 5)`, WI-20260827-1F0QP): the law's labelled pattern does not
+/// match it there, in an operation body as at `kb.simplify` (MEASURED 2026-12-06; recorded in
+/// 077's design doc, "S3.5c item 5 — built").
 #[test]
 fn a_law_over_a_receiver_passed_by_label_fires() {
     let mut kb = crate::common::load_kb_with(BAG);
@@ -511,7 +518,13 @@ fn a_law_over_a_receiver_passed_by_label_fires() {
         pos_args: SmallVec::from_slice(&[five, ins]),
         named_args: SmallVec::new(),
     });
-    let result = kb.simplify(term);
+    let limit = kb.simp_limit();
+    let (result, _) = kb.apply_eq_rules(
+        &anthill_core::eval::Value::term(term),
+        limit,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    let result = result.expect_term();
     assert!(
         result != term
             && !matches!(kb.get_term(result), Term::Fn { functor, .. } if *functor == member),

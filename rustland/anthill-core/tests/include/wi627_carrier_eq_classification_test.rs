@@ -76,7 +76,7 @@ fn carrier_bodyless_eq_base_case_fires_as_sld_rule() {
     let red1 = fn_term(&mut kb, "test.wi627.Bag.red", &[]);
     let red2 = fn_term(&mut kb, "test.wi627.Bag.red", &[]);
     let goal = fn_term(&mut kb, "test.wi627.Bag.eq", &[red1, red2]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -88,7 +88,7 @@ fn carrier_bodyless_eq_base_case_fires_as_sld_rule() {
     let blue = fn_term(&mut kb, "test.wi627.Bag.blue", &[]);
     let goal_ne = fn_term(&mut kb, "test.wi627.Bag.eq", &[red, blue]);
     assert_eq!(
-        kb.resolve(&[goal_ne], &ResolveConfig::default()).len(),
+        kb.resolve(&[goal_ne], &ResolveConfig::default()).expect("the query types").len(),
         0,
         "Bag.eq(red(), blue()) has no rule and must not resolve"
     );

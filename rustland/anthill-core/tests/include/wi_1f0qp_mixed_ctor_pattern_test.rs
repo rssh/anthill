@@ -146,7 +146,7 @@ use anthill_core::kb::KnowledgeBase;
 /// goal that should have none), which a bare `len()` cannot tell from a suspension.
 fn counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     let def = sols.iter().filter(|s| s.is_definite()).count();
     (sols.len(), def)
 }

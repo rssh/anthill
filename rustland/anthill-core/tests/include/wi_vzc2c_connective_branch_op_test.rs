@@ -256,7 +256,7 @@ end
     // `nullary_query_canon` fires.
     let answers = |kb: &mut KnowledgeBase, pattern: &str| -> usize {
         let goal = crate::common::query_pattern_term(kb, pattern);
-        kb.resolve(&[goal], &ResolveConfig::default())
+        kb.resolve_typed(&goal, &ResolveConfig::default())
             .iter()
             .filter(|s| s.is_definite())
             .count()
@@ -360,7 +360,7 @@ end
             None,
         ));
         let n = kb
-            .resolve(&[goal], &ResolveConfig::default())
+            .resolve(&[goal], &ResolveConfig::default()).expect("the query types")
             .iter()
             .filter(|s| s.is_definite())
             .count();

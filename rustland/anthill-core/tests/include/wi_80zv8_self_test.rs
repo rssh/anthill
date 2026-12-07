@@ -741,30 +741,32 @@ end
     )
 }
 
-/// The mixed pair, asked at run time: written in a clause, `Box.twin(box(v: 1), box(v: "s"))`
-/// is refused at load, the second box against the column the first one fixes
-/// (068-implementation §6.2, decision 3).
-fn mixed_twin(ns: &str, bound: &str) -> usize {
+/// The mixed pair is refused, the second box against the column the first one fixes
+/// (068-implementation §6.2, decision 3): written in a clause, at load, and asked as a query,
+/// where the query is read, in one sentence. A query is typed as a rule body is (077 S3.5c item
+/// 6, decided with the user 2026-12-07); before, the query typed, and answered nothing.
+fn assert_mixed_twin_refused(ns: &str, bound: &str) {
+    let words = "type mismatch in box.v (entity-field): expected Int64, got String";
     let mut kb = load_kb_with(&rule_tie_program(ns, bound));
     let errs = crate::common::load_errors_of(&rule_tie_program(ns, bound).replace(
         "  rule both(1) :- Box.twin(box(v: 1), box(v: 1))\nend\n",
         "  rule both(1) :- Box.twin(box(v: 1), box(v: 1))\n  \
          rule mixed(1) :- Box.twin(box(v: 1), box(v: \"s\"))\nend\n",
     ));
-    assert!(
-        errs.len() == 1
-            && errs[0].contains("type mismatch in box.v (entity-field): expected Int64, got String"),
-        "{errs:#?}"
+    assert!(errs.len() == 1 && errs[0].contains(words), "{errs:#?}");
+    assert_refused_naming(
+        &crate::common::query_pattern_refusals(
+            &mut kb,
+            &format!("{ns}.Box.twin({ns}.Box.box(v: 1), {ns}.Box.box(v: \"s\"))"),
+        ),
+        &[words],
+        "the mixed pair as a query",
     );
-    crate::common::pattern_hits(
-        &mut kb,
-        &format!("{ns}.Box.twin({ns}.Box.box(v: 1), {ns}.Box.box(v: \"s\"))"),
-    )
 }
 
 /// TWO `Self` BOUNDS OF ONE RULE ARE ONE INSTANCE, as in a signature: `twin(?x: Self, ?y:
-/// Self)` answers for two `Int64` boxes and has no answer for an `Int64` box beside a
-/// `String` one — the first column pins the parameter and the second is checked against it.
+/// Self)` answers for two `Int64` boxes and refuses an `Int64` box beside a `String` one — the
+/// first column pins the parameter and the second is checked against it.
 #[test]
 fn self_bounds_of_one_rule_are_one_instance() {
     let mut kb = load_kb_with(&rule_tie_program("wi80zv8.rule3", "Self"));
@@ -773,11 +775,7 @@ fn self_bounds_of_one_rule_are_one_instance() {
         vec![("1".to_owned(), true)],
         "two boxes of one element type"
     );
-    assert_eq!(
-        mixed_twin("wi80zv8.rule3", "Self"),
-        0,
-        "an Int64 box beside a String box"
-    );
+    assert_mixed_twin_refused("wi80zv8.rule3", "Self");
 }
 
 /// CONTROL — the written `Box[T = T]` in both bounds, the same two answers. Passes with or
@@ -786,7 +784,7 @@ fn self_bounds_of_one_rule_are_one_instance() {
 fn self_bounds_of_one_rule_are_the_written_form() {
     let mut kb = load_kb_with(&rule_tie_program("wi80zv8.rule4", "Box[T = T]"));
     assert_eq!(shown_rows(&mut kb, "wi80zv8.rule4.both"), vec![("1".to_owned(), true)]);
-    assert_eq!(mixed_twin("wi80zv8.rule4", "Box[T = T]"), 0);
+    assert_mixed_twin_refused("wi80zv8.rule4", "Box[T = T]");
 }
 
 fn guarded_join_program(ns: &str, bound: &str) -> String {

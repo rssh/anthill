@@ -236,7 +236,7 @@ end
             pos_args: smallvec::SmallVec::from_elem(var_d, 1),
             named_args: smallvec::SmallVec::new(),
         });
-        let solutions = kb.resolve(&[goal], &config);
+        let solutions = kb.resolve(&[goal], &config).expect("the query types");
         assert!(
             !solutions.is_empty(),
             "{rule} should match the wrapped fact"
@@ -261,7 +261,7 @@ end
         pos_args: smallvec::SmallVec::from_slice(&[name_term, var_o]),
         named_args: smallvec::SmallVec::new(),
     });
-    let solutions = kb.resolve(&[goal], &config);
+    let solutions = kb.resolve(&[goal], &config).expect("the query types");
     assert!(!solutions.is_empty(), "deps_of should match");
     let o_tid = kb.reify(var_o, &solutions[0].subst).expect_term();
     match kb.get_term(o_tid).clone() {
@@ -285,7 +285,7 @@ end
         pos_args: smallvec::SmallVec::from_slice(&[name_b, var_o2]),
         named_args: smallvec::SmallVec::new(),
     });
-    let solutions = kb.resolve(&[goal], &config);
+    let solutions = kb.resolve(&[goal], &config).expect("the query types");
     assert!(!solutions.is_empty(), "deps_of(b) should match");
     let o_tid = kb.reify(var_o2, &solutions[0].subst).expect_term();
     let functor = match kb.get_term(o_tid) {

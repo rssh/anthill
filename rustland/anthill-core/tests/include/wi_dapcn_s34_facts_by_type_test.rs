@@ -230,7 +230,7 @@ fn definite(answers: &[&str]) -> Vec<(String, bool)> {
 /// search of `qn(?r)`.
 fn candidates_at_type(kb: &mut KnowledgeBase, qn: &str) -> u64 {
     let goal = query_pattern_term(kb, &format!("s34.{qn}(?r)"));
-    kb.resolve_with_stats(&[goal], &ResolveConfig::default()).1.candidates_at_type
+    kb.resolve_typed_with_stats(&goal, &ResolveConfig::default()).1.candidates_at_type
 }
 
 /// `tag[T = Int64]` opens `wrap(1)` alone, where the column's check opened both facts: the goal
@@ -324,7 +324,7 @@ fn a_goal_that_fixes_no_type_is_refused_naming_the_bracket() {
     let bracketed = "s34.Holder[E = anthill.prelude.Int64].holder(h: ?x)";
     assert_eq!(query_pattern_refusals(&mut kb, bracketed), Vec::<String>::new());
     let goal = query_pattern_term(&mut kb, bracketed);
-    assert_eq!(kb.resolve(&[goal], &ResolveConfig::default()).len(), 1, "`wrap(1)` alone");
+    assert_eq!(kb.resolve_typed(&goal, &ResolveConfig::default()).len(), 1, "`wrap(1)` alone");
 }
 
 /// A call's receiver bracket types its arguments in the clause, so it fixes a goal over facts:
@@ -348,14 +348,22 @@ fn a_receiver_bracket_fixes_a_goal_over_facts() {
 }
 
 /// A relation with a rule among its clauses is no relation of facts: `pr(h: ?x)` fixes no type
-/// and is not refused, and is matched against every head.
+/// and is not refused, and is matched against every head. `prAny`'s own column is left at `E`,
+/// which its citation fixes: a query writes it (077 S3.5c), and each type keeps its own answer —
+/// the fact's at `Int64`, the rule's at `Colour`.
 #[test]
 fn a_relation_with_a_rule_is_matched_at_every_type() {
     let mut kb = load_kb_with(&program(
         "  sort Pr[E]\n    entity pr(h: Wrap[T = E])\n  end\n  import s34.Pr.{pr}\n  \
          fact pr(h: wrap(1))\n  rule pr(h: ?x) :- ?x <=> wrap(v: red)\n  rule prAny(?x) :- pr(h: ?x)\n",
     ));
-    assert_eq!(rows(&mut kb, "prAny"), definite(&["wrap(v: 1)", "wrap(v: red)"]));
+    for (at, row) in [("anthill.prelude.Int64", "wrap(v: 1)"), ("s34.Colour", "wrap(v: red)")] {
+        assert_eq!(
+            crate::common::shown_pattern_rows(&mut kb, &format!("s34.prAny(?r: s34.Wrap[T = {at}])")),
+            definite(&[row]),
+            "at `{at}`",
+        );
+    }
 }
 
 /// The spec of the parity rows below, a provider, and a fact of its values.

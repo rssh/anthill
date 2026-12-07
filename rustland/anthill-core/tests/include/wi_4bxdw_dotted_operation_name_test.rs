@@ -193,7 +193,7 @@ fn assert_refused_at(src: &str, clause: &str, at: &str, tokens: &[&str]) {
 /// One definite answer to a query pattern.
 fn assert_holds(kb: &mut KnowledgeBase, pattern: &str) {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let definite = solutions.iter().filter(|s| s.residual.is_empty()).count();
     let messages: Vec<String> = stats.errors.iter().map(|e| e.message.clone()).collect();
     assert!(
@@ -422,12 +422,39 @@ fn a_query_call_to_a_capture_operation_is_not_refused() {
 }
 
 /// Where no function is expected, a query's dotted name that takes arguments is the name its
-/// one-segment spelling is: `idv(S.twice)` binds `twice`, as `idv(twice)` does, where it bound
-/// the chain `field_access(S, twice)`.
+/// one-segment spelling is: `idv(S.twice)` converts with `twice` as its argument, where it
+/// bound the chain `field_access(S, twice)`.
+///
+/// Typed, it is refused where the query is read since 077 S3.5c item 6, as the clause
+/// `?r <=> idv(S.twice)` is at load: an operation's name at a parameter that declares no
+/// arrow to lift it against. The refusal names the operation as a bare reference, which is
+/// the name reading again. It held before item 6, `named(?r)` answering.
 #[test]
 fn a_dotted_operation_name_at_a_query_value_argument_is_its_name() {
+    use anthill_core::kb::term_view::{TermView, ViewHead};
     let mut kb = load_kb_with(&with("  fact named(twice)\n  import test.dn.S.{twice}"));
-    assert_holds(&mut kb, "(?r <=> test.dn.idv(test.dn.S.twice)) & test.dn.named(?r)");
+    let twice = kb.try_resolve_symbol("test.dn.S.twice").expect("the operation `S.twice`");
+    let pattern = crate::common::run_time_goal(&mut kb, "test.dn.idv(test.dn.S.twice)");
+    let arg = TermView::pos_arg(&pattern, &kb, 0).expect("`idv(S.twice)` has its argument");
+    let head = TermView::head(&arg, &kb);
+    assert!(
+        matches!(head, ViewHead::Functor { functor, pos_arity: 0, named_arity: 0 } if functor == twice),
+        "the argument is the name `twice`, not a chain: {head:?}"
+    );
+    let named = "a bare reference to the 1-parameter operation `test.dn.S.twice`";
+    assert_refused_naming(
+        &query_refusals(&mut kb, "(?r <=> test.dn.idv(test.dn.S.twice)) & test.dn.named(?r)"),
+        &["twice.function-value", named],
+        "the query",
+    );
+    assert_refused_naming(
+        &load_errors_of(&with(
+            "  fact named(twice)\n  import test.dn.S.{twice}\n  \
+             rule viaRule(?r) :- ?r <=> idv(S.twice), named(?r)",
+        )),
+        &["twice.function-value", named],
+        "the clause",
+    );
 }
 
 /// A parameter's default is filled by the typer (proposal 069), and no typer runs on a query, so

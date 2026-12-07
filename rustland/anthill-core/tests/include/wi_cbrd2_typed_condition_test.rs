@@ -49,7 +49,7 @@ fn answers_counting(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> 
     drop(load_stdlib_kb());
     let goal = query_pattern_term(kb, &format!("test.cbrd2.cond.{pattern}"));
     let before = untyped_equalities_by_this_thread();
-    let got = kb.resolve(&[goal], &Default::default());
+    let got = kb.resolve_typed(&goal, &Default::default());
     let untyped = untyped_equalities_by_this_thread() - before;
     (got.iter().filter(|s| s.is_definite()).count(), untyped)
 }

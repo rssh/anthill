@@ -122,7 +122,7 @@ fn keep_modify_holds(kb: &mut KnowledgeBase, place_sym: Symbol, into: Symbol) ->
         pos_args: SmallVec::from_slice(&[p_term, into_term]),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .iter()
         .any(|s| s.residual.is_empty())
 }
@@ -178,7 +178,7 @@ fn provenance_builtin_reads_symbol_kind() {
             pos_args: SmallVec::from_slice(&[p_term, v]),
             named_args: SmallVec::new(),
         });
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         let s = sols.first()?;
         let reified = kb.reify(v, &s.subst).expect_term();
         term_sym(kb, reified).map(|s| kb.local_name_of(s).to_string())

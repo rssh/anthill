@@ -26,7 +26,7 @@ fn int_answers(kb: &mut KnowledgeBase, qn: &str) -> Vec<i64> {
         named_args: SmallVec::new(),
     });
     let mut answers: Vec<i64> = kb
-        .resolve(&[goal], &ResolveConfig::default())
+        .resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .into_iter()
         .filter(Solution::is_definite)
         .filter_map(|solution| match kb.reify(var, &solution.subst) {
@@ -141,7 +141,7 @@ end
         named_args: SmallVec::new(),
     });
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let definite_fives = solutions
         .iter()
         .filter(|solution| solution.is_definite())

@@ -83,9 +83,9 @@ fn two_carrier_answers(ns: &str, bracket: &str) -> [Option<Vec<i64>>; 2] {
             return None;
         }
         let goal = crate::common::query_pattern_term(&mut kb, &pattern);
-        let written = anthill_core::kb::load::query_goal_as_written(&kb, &goal);
+        let written = anthill_core::kb::load::query_goal_as_written(&kb, goal.occurrence(0).expect("a typed goal"));
         let r = TermView::pos_arg(&written, &kb, 1).expect("`?r` is `g`'s second argument").to_value();
-        let solutions = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        let solutions = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         Some(
             solutions
                 .iter()

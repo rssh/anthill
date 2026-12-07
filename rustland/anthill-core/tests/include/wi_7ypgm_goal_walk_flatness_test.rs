@@ -175,7 +175,7 @@ use crate::common::{load_kb_bare, scalar_int};
 // Every row here builds its goals as hash-consed TERMS and calls `kb.resolve` directly.
 // That is the carrier the ticket is about: a rule body carries OCCURRENCES (WI-246) and
 // walks its own vars through `subst_var_leaf`, and the CLI's queries have been
-// occurrence patterns since J0RM4 — so only a direct `kb.resolve(&[Value::term(..)])`,
+// occurrence patterns since J0RM4 — so only a direct `kb.resolve(&[Value::term(..)]).expect("the query types")`,
 // `execute_logical_query`, a constraint guard (`lower_query`) or the reflect
 // `execute(and(..))` reaches the `Value::Term` goal walk at all.
 
@@ -208,7 +208,7 @@ fn call(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
 /// file's own control for that row — reads it the filtered way for the same reason.
 fn definite(kb: &mut KnowledgeBase, goals: &[TermId]) -> Vec<anthill_core::kb::resolve::Solution> {
     let gs: Vec<Value> = goals.iter().map(|&t| Value::term(t)).collect();
-    kb.resolve(&gs, &ResolveConfig::default())
+    kb.resolve(&gs, &ResolveConfig::default()).expect("the query types")
         .into_iter()
         .filter(anthill_core::kb::resolve::Solution::is_definite)
         .collect()

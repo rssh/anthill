@@ -70,7 +70,7 @@ end
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    let results = kb.resolve(&[goal], &config);
+    let results = kb.resolve(&[goal], &config).expect("the query types");
     assert_eq!(
         results.len(),
         0,
@@ -137,7 +137,7 @@ end
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    let results = kb.resolve(&[goal], &config);
+    let results = kb.resolve(&[goal], &config).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -174,7 +174,7 @@ fn genuine_stuck_builtin_residual_still_counts() {
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    let results = kb.resolve(&[goal], &config);
+    let results = kb.resolve(&[goal], &config).expect("the query types");
     assert_eq!(
         results.len(),
         1,

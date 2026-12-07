@@ -927,17 +927,19 @@ end
 }
 
 
-/// A written QUERY's bracket refuses an argument it does not fit, as a rule body's does. No clause
-/// typing reads a query's arguments at the bracket, so the goal's routing refuses it, once
-/// (`relation::goal_edge_citation`, its `query` flag). The fitting query loads: the control,
-/// passing either way. FOUND by 077 S3.1's review, measured: with the routing's check gone for
-/// every goal, the misfit loaded. FAILS with the flag false for a query's goal too (measured:
-/// the misfit loads).
+/// A written QUERY's bracket refuses an argument it does not fit, as a rule body's does: once,
+/// by the clause typing, which reads a query's arguments at the bracket since 077 S3.5c item 6,
+/// a query typed as a rule body is. The fitting query loads: the control, passing either way.
+/// FOUND by 077 S3.1's review, measured: with the routing's check gone for every goal, the
+/// misfit loaded. Until item 6 no clause typing read a query's arguments, and the goal's routing
+/// refused it (`relation::goal_edge_citation`'s `query` flag, "argument binding column `a` has
+/// an incompatible type at the goal's bracket"); MEASURED, once item 6 typed them it was
+/// refused twice, and the flag is retired.
 #[test]
 fn a_querys_bracket_refuses_an_argument_it_does_not_fit() {
     let mut kb = crate::common::load_kb_with(&program("j9ssg.query", ""));
     let errs = crate::common::query_pattern_refusals(&mut kb, "j9ssg.query.cmp[A = Int64](\"a\", \"b\", ?c)");
-    assert_one_refusal(&errs, "argument binding column `a` has an incompatible type at the goal's bracket", "query misfit");
+    assert_one_refusal(&errs, "cmp._1 (rule-column): expected Int64, got String", "query misfit");
     assert_eq!(
         crate::common::query_pattern_refusals(&mut kb, "j9ssg.query.cmp[A = Int64](1, 2, ?c)"),
         Vec::<String>::new()

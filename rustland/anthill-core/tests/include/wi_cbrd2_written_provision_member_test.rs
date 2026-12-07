@@ -64,7 +64,7 @@ fn holds_counting(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> (b
     drop(load_stdlib_kb());
     let goal = query_pattern_term(kb, &format!("test.cbrd2.wpm.{pattern}"));
     let before = untyped_equalities_by_this_thread();
-    let got = kb.resolve(&[goal], &Default::default());
+    let got = kb.resolve_typed(&goal, &Default::default());
     let untyped = untyped_equalities_by_this_thread() - before;
     (got.iter().any(|s| s.is_definite()), untyped)
 }
@@ -138,7 +138,7 @@ end
             drop(load_stdlib_kb());
             let goal = query_pattern_term(&mut kb, &format!("{ns}.{rule}"));
             let before = untyped_equalities_by_this_thread();
-            let (got, stats) = kb.resolve_with_stats(&[goal], &Default::default());
+            let (got, stats) = kb.resolve_typed_with_stats(&goal, &Default::default());
             untyped += untyped_equalities_by_this_thread() - before;
             let errored = stats.errors.iter().any(|e| e.message.contains("with no `eq` member"));
             assert_eq!(errored, !with_member, "{ns}: `{rule}` raises the error: {:?}", stats.errors);

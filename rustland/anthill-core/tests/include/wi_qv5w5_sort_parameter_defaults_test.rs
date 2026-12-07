@@ -221,7 +221,7 @@ end
     assert_eq!(ints(&mut kb, "qv5w5.clause.twice"), vec![11, 12, 21, 22]);
     let mut holds = |kb: &mut anthill_core::kb::KnowledgeBase, q: &str| {
         let goal = crate::common::query_pattern_term(kb, q);
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default()).len()
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default()).len()
     };
     let at = |a: &str, b: &str| {
         format!(
@@ -504,7 +504,12 @@ end
 fn a_written_bound_takes_the_default() {
     let mut kb = load_kb_with(RULES);
     assert_eq!(crate::common::query_unary(&mut kb, "qv5w5.rules.ints").len(), 1);
-    assert_eq!(crate::common::query_unary(&mut kb, "qv5w5.rules.anys").len(), 2);
+    // `Box[?]` leaves the element to the citation: a query writes it (077 S3.5c), and at each
+    // element type the box of that type answers.
+    for at in ["anthill.prelude.Int64", "anthill.prelude.String"] {
+        let pattern = format!("qv5w5.rules.anys(?r: qv5w5.rules.Box[T = {at}])");
+        assert_eq!(crate::common::pattern_unary(&mut kb, &pattern).len(), 1, "{pattern}");
+    }
 }
 
 /// A bracket written as a VALUE is the type it writes, with its defaults: the fact
@@ -516,7 +521,7 @@ fn a_bracket_written_as_a_value_takes_the_default() {
     let mut kb = load_kb_with(RULES);
     let answers = |kb: &mut anthill_core::kb::KnowledgeBase, q: &str| {
         let goal = crate::common::query_pattern_term(kb, q);
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
             .len()
     };
     assert_eq!(answers(&mut kb, "qv5w5.rules.holds(qv5w5.rules.Def[T = anthill.prelude.Int64])"), 1);
@@ -551,7 +556,7 @@ fn a_constructor_pattern_keeps_its_parameter_open() {
         &mut kb,
         "qv5w5.rules.Box.same(qv5w5.rules.Box.box(a: \"s\", b: \"s\"))",
     );
-    let answers = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let answers = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert_eq!(answers.len(), 1);
 }
 

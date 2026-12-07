@@ -217,13 +217,19 @@ fn a_value_of_another_sort_is_in_no_derived_domain() {
     let mut kb = crate::common::load_kb_with(&program("dom", body));
     let mut holds = |pattern: &str| {
         let goal = crate::common::query_pattern_term(&mut kb, pattern);
-        kb.resolve(&[goal], &ResolveConfig::default()).iter().any(|s| s.is_definite())
+        kb.resolve_typed(&goal, &ResolveConfig::default()).iter().any(|s| s.is_definite())
     };
     assert!(!holds("p074s5.dom.allBase(p074s5.dom.Narrow.narrow(3))"), "another sort at `Base`");
     assert!(!holds("p074s5.dom.wideStr(p074s5.dom.Narrow.narrow(3))"), "another sort at `Wide`");
     assert!(holds("p074s5.dom.wideStr(p074s5.dom.Wide.wide(\"a\"))"), "a `Wide` at its instance");
-    assert!(!holds("p074s5.dom.wideStr(p074s5.dom.Wide.wide(1))"), "a `Wide` at another");
     assert!(holds("p074s5.dom.allBase(p074s5.dom.Base.base)"), "`Base`'s own");
+    // A `Wide` at another instance is refused where the query is read, as in a clause (077 S3.5c
+    // item 6, decided with the user 2026-12-07); before, the query typed, and held nothing.
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "p074s5.dom.wideStr(p074s5.dom.Wide.wide(1))"),
+        &["wide.w (entity-field): expected String, got Int64"],
+        "a `Wide` at another instance",
+    );
     let all = crate::common::definite_unary(&mut kb, "p074s5.dom.allBase");
     assert_eq!(all.len(), 1, "`base` alone: {all:?}");
     assert_eq!(crate::common::constructor_qn(&kb, &all[0]), "p074s5.dom.Base.base");

@@ -19,6 +19,21 @@ pub(super) enum RuleText {
     Fragment,
 }
 
+/// The variables of the clause a walk types ([`TypingEnv::lookup_clause_var`]), each at its
+/// type. A rule's are De Bruijn indices; a query's are its own variables, which it is typed
+/// over as written (077 S3.5c item 6). A query's variable is read at the type its occurrence is
+/// stamped at, where it is: a typed variable is stamped in its scope, so two branches of `|`
+/// each read their own (WI-20261124-C6VN0).
+#[derive(Clone)]
+pub(super) enum ClauseVars {
+    /// No clause: an operation body, a constant.
+    None,
+    /// A rule's, by De Bruijn index.
+    Rule(Rc<HashMap<u32, Value>>),
+    /// A query's, by the variable's id.
+    Query(Rc<HashMap<VarId, Value>>),
+}
+
 /// A lambda, an `if`, a `let`, a `match` or an in-body proof: the nodes of the forms the
 /// loader hands to the walk that builds an operation body
 /// (`load::is_compound_expression_marker`), wherever they are written.
@@ -225,18 +240,15 @@ pub struct TypingEnv {
     pub(super) enclosing_op: Option<Symbol>,
     /// HK87X: a constant initializer constructs values, like an operation body.
     pub(super) enclosing_const: Option<Symbol>,
-    /// WI-282: the enclosing RULE's De Bruijn variable types, keyed by De Bruijn
-    /// index — the rule-body analog of `var_bindings` (which is keyed by the
-    /// SYMBOL name a param/let/lambda binds under). A rule body has no lexical
-    /// param env; a body var is an `Expr::Var(Var::DeBruijn(i))` whose type is
-    /// inferred from its use in the goals (`collect_occurrence_type_constraints`).
-    /// Installed so a value-receiver `?x.field` / `?x.method(...)` in a rule body
-    /// resolves `?x` to a concrete sort and dispatches, exactly as an op-body dot
-    /// does ("dot means the same in all expression positions"). Empty outside a
-    /// rule-body dot-dispatch walk. `Rc`: the env is cloned on every Visit push of
-    /// the iterative typer and this is set once per rule, so clones are a refcount
-    /// bump, not a map copy.
-    debruijn_types: Rc<HashMap<u32, Value>>,
+    /// WI-282: the enclosing CLAUSE's variable types ([`ClauseVars`]) — the clause analog of
+    /// `var_bindings` (which is keyed by the SYMBOL name a param/let/lambda binds under). A
+    /// clause has no lexical param env; its variable's type is inferred from its use in the
+    /// goals (`collect_occurrence_type_constraints`). Installed so a value-receiver
+    /// `?x.field` / `?x.method(...)` resolves `?x` to a concrete sort and dispatches, exactly
+    /// as an op-body dot does ("dot means the same in all expression positions"). None
+    /// outside a clause's walk. `Rc`: the env is cloned on every Visit push of the iterative
+    /// typer and this is set once per clause, so clones are a refcount bump, not a map copy.
+    clause_vars: ClauseVars,
     /// WI-557 / WI-622: set ONLY by the rule-body dot-dispatch sweep
     /// (`type_rule_bodies`). A rule body is SLD/relational — it has no
     /// call-site Γ and no imperative Hoare semantics — so an OP-BODY call-site
@@ -368,7 +380,7 @@ impl TypingEnv {
             op_requires: Rc::new(Vec::new()),
             enclosing_op: None,
             enclosing_const: None,
-            debruijn_types: Rc::new(HashMap::new()),
+            clause_vars: ClauseVars::None,
             rule_body_dispatch: None,
             typed_again_by_its_parent: false,
             diagnostics: Vec::new(),
@@ -690,18 +702,51 @@ impl TypingEnv {
     /// WI-282: install the enclosing rule's De Bruijn var → type map (see the
     /// field doc). `Rc` clone is a refcount bump.
     pub fn set_debruijn_types(&mut self, types: Rc<HashMap<u32, Value>>) {
-        self.debruijn_types = types;
+        self.clause_vars = ClauseVars::Rule(types);
+    }
+
+    /// 077 S3.5c item 6: install a query's variable → type map, keyed by the variable's id
+    /// ([`ClauseVars::Query`]).
+    pub(super) fn set_query_var_types(&mut self, types: Rc<HashMap<VarId, Value>>) {
+        self.clause_vars = ClauseVars::Query(types);
     }
 
     /// WI-282: the type a rule body's `Expr::Var(Var::DeBruijn(idx))` was
     /// constrained to by the goals, or `None` for a genuinely-free body var.
     pub(super) fn lookup_debruijn(&self, idx: u32) -> Option<Value> {
-        self.debruijn_types.get(&idx).cloned()
+        match &self.clause_vars {
+            ClauseVars::Rule(types) => types.get(&idx).cloned(),
+            ClauseVars::None | ClauseVars::Query(_) => None,
+        }
     }
 
-    /// Every type the enclosing rule's clause gives a variable, in no order.
-    pub(super) fn debruijn_types(&self) -> impl Iterator<Item = &Value> {
-        self.debruijn_types.values()
+    /// 077 S3.5c item 6: the type of the query's variable `var` at its occurrence `leaf`: the
+    /// type `leaf` is stamped at, else the one the query's typing gives `var`. `None` where
+    /// `var` is no variable of the query being walked — a binder's, read by its name.
+    pub(super) fn lookup_query_var(&self, var: VarId, leaf: &NodeOccurrence) -> Option<Value> {
+        match &self.clause_vars {
+            ClauseVars::Query(types) => types.get(&var).map(|ty| leaf.inferred_type().unwrap_or_else(|| ty.clone())),
+            ClauseVars::None | ClauseVars::Rule(_) => None,
+        }
+    }
+
+    /// The type of the clause variable `leaf` is (`var`): a rule's by its index, a query's by
+    /// its id. `None` for another variable, or one the clause gives no type.
+    pub(super) fn lookup_clause_var(&self, var: Var, leaf: &NodeOccurrence) -> Option<Value> {
+        match var {
+            Var::DeBruijn(idx) => self.lookup_debruijn(idx),
+            Var::Global(vid) => self.lookup_query_var(vid, leaf),
+            _ => None,
+        }
+    }
+
+    /// Every type the enclosing clause gives a variable, in no order.
+    pub(super) fn clause_var_types(&self) -> Box<dyn Iterator<Item = &Value> + '_> {
+        match &self.clause_vars {
+            ClauseVars::None => Box::new(std::iter::empty()),
+            ClauseVars::Rule(types) => Box::new(types.values()),
+            ClauseVars::Query(types) => Box::new(types.values()),
+        }
     }
 
     /// WI-424/WI-942 — install the body's param-var → rigid map (see the
@@ -949,16 +994,14 @@ impl TypingEnv {
     /// must not quantify a variable the environment still holds.
     ///
     /// **BOTH MAPS.** An environment holds types in two: `var_bindings` for a lexical name
-    /// and `debruijn_types` for a rule body's `?x`. The first cut yielded only the first,
+    /// and `clause_vars` for a rule body's or a query's `?x`. The first cut yielded only the first,
     /// which made a SOUNDNESS side condition a census of half its subject — and a
     /// half-census is exactly how the first version of this guard failed (it read the arrow
     /// and not the environment at all, and quantified an enclosing lambda's binder).
     /// /code-review found it. No witness: today's rule-body var types are inert
     /// placeholders, so nothing in the corpus separates one map from two.
     pub(crate) fn bound_types(&self) -> impl Iterator<Item = &Value> {
-        self.var_bindings
-            .values()
-            .chain(self.debruijn_types.values())
+        self.var_bindings.values().chain(self.clause_var_types())
     }
 
     /// WI-400 increment C: record that `name` aliases the canonical receiver `path`

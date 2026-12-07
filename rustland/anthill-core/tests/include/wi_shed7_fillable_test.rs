@@ -384,7 +384,7 @@ end
     // pinned its type: written in the clause, `?h <=> ("x", "y")` is refused at load since
     // WI-20261124-YFD7F S0 — its sides cannot be one type.
     let goal = crate::common::query_pattern_term(&mut kb, "shed7nd.tieBad(?h, (\"x\", \"y\"))");
-    let refused = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let refused = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert!(refused.is_empty(), "`(\"x\", \"y\")` is no `(Int64, Int64)`: {} answer(s)", refused.len());
 }
 
@@ -656,7 +656,7 @@ end
     use anthill_core::kb::resolve::ResolveConfig;
     let mut kb = crate::common::load_kb_with(LATE);
     let goal = crate::common::query_pattern_term(&mut kb, "anthill.kernel.not(shed7late.b(2.5, 1))");
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     assert!(
         sols.len() == 1 && sols[0].is_definite(),
         "`2.5` is refused, not faulted on: {} solution(s)",
@@ -680,8 +680,11 @@ end
 /// (`__domain_guard`), and `domain` refuses the shape. FAILS with the shape check removed: the
 /// label is ignored, the goal refutes `"s"` quietly, and no fault is reported.
 ///
-/// Asked at run time: written in a clause, `domain(?x, Int64)` beside `gen`'s `String` column
-/// is refused at load (068-implementation §6.2, decision 3).
+/// Asked at `String`, `gen`'s column type: a query is typed as a rule body is (077 S3.5c item
+/// 6), and `domain(?x, Int64)` beside `gen`'s `String` column is refused where it is read, as in a
+/// clause at load (068-implementation §6.2, decision 3). Before item 6 the row asked the check at
+/// `Int64`, where it refuted `"s"`; at `String` the label ignored would let `"s"` through
+/// definitely, which the first assertion refuses.
 #[test]
 fn a_written_domain_with_a_stray_operand_is_an_error() {
     const WRITTEN: &str = r#"
@@ -696,24 +699,32 @@ end
     let mut kb = crate::common::load_kb_with(WRITTEN);
     let goal = crate::common::query_pattern_term(
         &mut kb,
-        "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.Int64, early: false), \
+        "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String, early: false), \
          shed7written.gen(?x))",
     );
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(sols.iter().all(|s| !s.is_definite()), "no definite answer through a malformed check");
     assert!(
         stats.errors.iter().any(|e| e.message.contains("exactly two positional operands")),
         "the stray operand is reported: {:?}",
         stats.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>(),
     );
-    // CONTROL — passes either way, BY DESIGN: the two-operand check refutes `"s"`.
+    // CONTROL — passes either way, BY DESIGN: the two-operand check holds of `"s"`.
     assert_eq!(
-        crate::common::pattern_hits(
+        crate::common::pattern_answer_counts(
             &mut kb,
-            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.Int64), shed7written.gen(?x))"
+            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String), shed7written.gen(?x))"
         ),
-        0,
-        "`\"s\"` is no `Int64`"
+        (1, 1),
+        "`\"s\"` is a `String`"
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(
+            &mut kb,
+            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.Int64), shed7written.gen(?x))",
+        ),
+        &["gen._1 (rule-column): expected String, got Int64"],
+        "the check at `Int64`, asked where it is read",
     );
     let errs = crate::common::load_errors_of(&WRITTEN.replace(
         "  fact gen(\"s\")\n",
@@ -912,7 +923,7 @@ end
     use anthill_core::kb::resolve::ResolveConfig;
     let mut kb = crate::common::load_kb_with(NO_DOMAIN);
     let goal = crate::common::query_pattern_term(&mut kb, "shed7nodomain.bad(?r)");
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(sols.iter().all(|s| !s.is_definite()), "no definite answer through a fault");
     assert!(
         stats.errors.iter().any(|e| e.message.contains("not a dictionary or a type")),
@@ -935,9 +946,11 @@ end
 ///
 /// FAILS WHEN BACKED OUT (the splice opened by `term_from_debruijn` again), MEASURED: `typed`
 /// 4 terms a query against its twin's 2, `elRed` / `elNil` / `elInts` 3 against 2, `tieq` 4
-/// against 2 — and over the whole `anthill-core` crate this row alone. (`tie`'s body was `?x <=>
-/// [1], ?r <=> [2]` until 060.1 §9 item 3 quantified the tie's `?t`, which a body may not fix;
-/// the citation `tie([1], [2])` fixes it.) The σ half of the
+/// against 2 — and over the whole `anthill-core` crate this row alone. `typed`'s count was
+/// measured on the bare `typed(?r)`. Since 077 S3.5c its query writes the element's type, and is
+/// not measured again under this back-out; the other shapes are asked as they were measured.
+/// (`tie`'s body was `?x <=> [1], ?r <=> [2]` until 060.1 §9 item 3 quantified the tie's `?t`,
+/// which a body may not fix; the citation `tie([1], [2])` fixes it.) The σ half of the
 /// change (a spliced spine read on every carrier) is driven by
 /// `wi_tcsgt_structural_bracket_entry_test::an_entry_under_a_rules_let_and_if_is_the_type`. A goal ARGUMENT holding a fresh variable (`same([?h], [red()])`) still interns
 /// when the head is matched, typed or not — the clause-head path, not the typed head — so no
@@ -987,8 +1000,23 @@ end
         }
         kb.term_store_len() - before
     };
+    // `typed`'s column leaves its element to the citation, so its query writes it (077 S3.5c), and
+    // its twin's query is written the same way, so the query's own cost still cancels.
+    let mut per_pattern = |kb: &mut anthill_core::kb::KnowledgeBase, rule: &str| {
+        let pattern = format!("shed7growth.{rule}(?r: anthill.prelude.List[T = anthill.prelude.Int64])");
+        let rows = crate::common::shown_pattern_rows(kb, &pattern);
+        assert_eq!(rows.len(), 1, "`{rule}`: one row, {rows:?}");
+        assert!(rows[0].1, "`{rule}`: the row is definite");
+        let before = kb.term_store_len();
+        for _ in 0..4 {
+            crate::common::shown_pattern_rows(kb, &pattern);
+        }
+        kb.term_store_len() - before
+    };
+    let t = per_pattern(&mut kb, "typed");
+    let u = per_pattern(&mut kb, "typedU");
+    assert_eq!(t, u, "`typed` interns {t} terms over four queries, its untyped twin `typedU` {u}");
     for (typed, untyped) in [
-        ("typed", "typedU"),
         ("elRed", "elRedU"),
         ("elNil", "elNilU"),
         ("elInts", "elIntsU"),

@@ -131,7 +131,7 @@ fn rows(kb: &mut KnowledgeBase, qn: &str, arity: usize, config: &ResolveConfig) 
         pos_args: SmallVec::from_slice(&vars),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], config);
+    let sols = kb.resolve(&[goal], config).expect("the query types");
     let mut out = Vec::new();
     for sol in &sols {
         let values: Vec<Value> = vars.iter().map(|v| kb.reify(*v, &sol.subst)).collect();

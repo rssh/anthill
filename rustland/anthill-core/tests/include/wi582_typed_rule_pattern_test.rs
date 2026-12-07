@@ -36,6 +36,11 @@ use smallvec::SmallVec;
 /// per-variable bound `?x: Summable.T` gates firing. The annotation is stripped
 /// from the head before the typer sees it, so it does not collide with the
 /// signature's `x: A`.
+///
+/// `Int64` and `Bool` both provide `Lib`: `kb.simplify` types its term as a file types an
+/// operation body (077 S3.5c, question 2 (a)), and a call of `keep` at a type no provider
+/// supplies is refused there, as in a file. So the law is asked at a carrier that provides
+/// its spec, and the bound alone decides whether it fires.
 const SRC: &str = r#"
 namespace test.wi582
   import anthill.prelude.{Int64, Bool, Eq}
@@ -59,8 +64,16 @@ namespace test.wi582
 end
 
 namespace anthill.prelude.Int64
-  import test.wi582.Summable
+  import test.wi582.{Summable, Lib}
   provides Summable[T = Int64]
+  provides Lib[A = Int64]
+  operation keep(x: Int64, y: Int64) -> Int64 = y
+end
+
+namespace anthill.prelude.Bool
+  import test.wi582.Lib
+  provides Lib[A = Bool]
+  operation keep(x: Bool, y: Bool) -> Bool = y
 end
 "#;
 
@@ -112,7 +125,7 @@ fn typed_pattern_fires_when_carrier_provides_the_bound() {
     // keep(5, 7): ?x = 5, carried type Int64, which provides Summable → the
     // explicit bound holds → the rule fires → 5. Compare by VALUE (the
     // instantiated RHS carries the matched 5; WI-584).
-    let result = kb.simplify(term);
+    let result = kb.simplify(term).expect("the term types");
     assert_eq!(
         kb.get_term(result),
         &Term::Const(Literal::Int(5)),
@@ -138,20 +151,60 @@ fn typed_pattern_suspends_when_carrier_lacks_the_bound() {
     // Summable → the explicit bound fails → the rule does NOT fire (the redex is
     // left intact). Firing here would erase a call whose `?x: Summable.T` is unmet.
     assert_eq!(
-        kb.simplify(term),
+        kb.simplify(term).expect("the term types"),
         term,
         "keep must NOT fire over Bool (which lacks Summable): keep(true, false) is left intact",
     );
 }
+
+/// [`SRC`] with `keep`'s two arguments at two types, `keep(x: A, y: B)`, provided at
+/// `(Int64, Bool)` and at `(Bool, Int64)`: a typed call of `keep(x: A, y: A)` holds its two
+/// arguments at one type, so it cannot tell `?x` from `?y`.
+const SRC_SIB: &str = r#"
+namespace test.wi582sib
+  import anthill.prelude.{Int64, Bool, Eq}
+  import test.wi582sib.Lib.{keep}
+
+  sort Summable
+    sort T = ?
+    requires Eq[T]
+  end
+
+
+  sort Lib
+    sort A = ?
+    sort B = ?
+    operation {
+      keep(x: A, y: B) -> A
+    }
+    rule {
+      keep_id: keep(?x: Summable.T, ?y) <=> ?x @[simp]
+    }
+  end
+end
+
+namespace anthill.prelude.Int64
+  import test.wi582sib.{Summable, Lib}
+  provides Summable[T = Int64]
+  provides Lib[A = Int64, B = Bool]
+  operation keep(x: Int64, y: Bool) -> Int64 = x
+end
+
+namespace anthill.prelude.Bool
+  import test.wi582sib.Lib
+  provides Lib[A = Bool, B = Int64]
+  operation keep(x: Bool, y: Int64) -> Bool = x
+end
+"#;
 
 #[test]
 fn typed_pattern_checks_the_annotated_variable_not_a_sibling() {
     // MIXED-type arguments: the bound is on ?x (the first arg). A wrong-variable
     // bug — e.g. a DeBruijn-index mismatch that reads ?y instead of ?x — would
     // invert both assertions. Same-typed args (5,7 / true,false) cannot catch it.
-    let mut kb = crate::common::load_kb_with(SRC);
+    let mut kb = crate::common::load_kb_with(SRC_SIB);
     let keep = kb
-        .try_resolve_symbol("test.wi582.Lib.keep")
+        .try_resolve_symbol("test.wi582sib.Lib.keep")
         .expect("keep symbol");
     // keep(5, true): ?x = 5 (Int64 provides Summable) → FIRES to 5, regardless of
     // ?y = true (Bool, which does NOT provide Summable). The guard is on ?x only.
@@ -162,7 +215,7 @@ fn typed_pattern_checks_the_annotated_variable_not_a_sibling() {
         pos_args: SmallVec::from_slice(&[five, tru]),
         named_args: SmallVec::new(),
     });
-    let fire_res = kb.simplify(fire);
+    let fire_res = kb.simplify(fire).expect("the term types");
     assert_eq!(
         kb.get_term(fire_res),
         &Term::Const(Literal::Int(5)),
@@ -179,7 +232,7 @@ fn typed_pattern_checks_the_annotated_variable_not_a_sibling() {
         named_args: SmallVec::new(),
     });
     assert_eq!(
-        kb.simplify(susp),
+        kb.simplify(susp).expect("the term types"),
         susp,
         "guard is on ?x: keep(true, 5) must suspend on ?x=Bool (ignoring ?y=Int64)",
     );
@@ -212,8 +265,16 @@ namespace test.wi582tp
 end
 
 namespace anthill.prelude.Int64
-  import test.wi582tp.Summable
+  import test.wi582tp.{Summable, Lib}
   provides Summable[T = Int64]
+  provides Lib[A = Int64]
+  operation keep(x: Int64, y: Int64) -> Int64 = y
+end
+
+namespace anthill.prelude.Bool
+  import test.wi582tp.Lib
+  provides Lib[A = Bool]
+  operation keep(x: Bool, y: Bool) -> Bool = y
 end
 "#;
 
@@ -249,7 +310,7 @@ fn tparam_form_folds_guard_into_bound_and_fires() {
         pos_args: SmallVec::from_slice(&[five, seven]),
         named_args: SmallVec::new(),
     });
-    let pos_res = kb.simplify(pos);
+    let pos_res = kb.simplify(pos).expect("the term types");
     assert_eq!(
         kb.get_term(pos_res),
         &Term::Const(Literal::Int(5)),
@@ -265,7 +326,7 @@ fn tparam_form_folds_guard_into_bound_and_fires() {
         named_args: SmallVec::new(),
     });
     assert_eq!(
-        kb.simplify(neg),
+        kb.simplify(neg).expect("the term types"),
         neg,
         "[T] form must NOT fire over Bool: keep(true, false) left intact",
     );
@@ -673,8 +734,23 @@ end
     for item in ["1", "\"s\""] {
         assert_eq!(crate::common::pattern_hits(&mut kb, &format!("{ns}.taggers({item})")), 1, "{item}");
     }
-    let streams = crate::common::query_unary(&mut kb, &format!("{ns}.streams"));
-    assert_eq!(streams.len(), 1, "the list is a `Stream`, and the `Int64` is not; got {streams:?}");
+    // 077 S3.5c: asked bare, `streams(?r)` is refused where it is asked, as a file refuses it —
+    // no caller passes the query's `?r` a provider of `Stream`. It answered the list before,
+    // typed by no load. Asked at the list's type, it answers what a file's clause asking it there
+    // answers — nothing: the column at `Stream` holds an instance, and `listed`'s rows are plain
+    // values (a gap older than S3.5c, recorded in 077's "S3.5c — built").
+    let refused = crate::common::try_query_unary(&mut kb, &format!("{ns}.streams"))
+        .expect_err("a bare `streams(?r)` leaves its `Stream` to no caller");
+    assert!(refused.to_string().contains("provides `Stream`"), "{refused}");
+    let streams = crate::common::pattern_unary(
+        &mut kb,
+        &format!("{ns}.streams(?r: anthill.prelude.List[T = anthill.prelude.Int64])"),
+    );
+    let mut twin = crate::common::load_kb_with(&program(
+        "rule streams(?x: Stream) :- listed(?x)\n  rule viaList(?r: List[T = Int64]) :- streams(?r)",
+    ));
+    let via_list = crate::common::shown_rows(&mut twin, &format!("{ns}.viaList"));
+    assert_eq!((streams.len(), via_list.len()), (0, 0), "the query and its clause twin: {streams:?} {via_list:?}");
 }
 
 /// A TYPED EQUATION AT A CALL THE TYPER TYPES. The typer's `simp_rewrite::try_fire` reads
@@ -778,14 +854,20 @@ fn a_typed_equation_rewrites_a_call_in_a_rule_body() {
 /// both firing sites. The TYPER splices the right-hand side as written and types it at the
 /// call: in a rule body `double(5)` is stored as `Summable.plus(5, 5)` (MEASURED), and the
 /// goal runs it through `Int64`'s provider, 10; an operation body is rewritten the same way
-/// (`simp_defined_call_test`, with a later load's calls). The RESOLVER's rewriter splices
-/// the copy the load wove for it, which reads the requirement's dictionary, since the
-/// resolver does not type: `kb.simplify(double(5))` runs to 10. BACK-OUTS, MEASURED: the
-/// typer skipping typed rules, as before 688b13c0d, fails this row at the rule body; the
-/// resolver splicing the written right-hand side fails it at `kb.simplify`,
-/// `OperationBodyMissing` for `Summable.plus`. The typer splicing the resolver's copy
-/// passes it, by design: a rule body of the equation's own load is typed before the weave
+/// (`simp_defined_call_test`, with a later load's calls). The RESOLVER's rewriter, driven
+/// alone on a term no typing reached (as a value a goal is bound to at run time reaches it),
+/// splices the copy the load wove for it, which reads the requirement's dictionary: it runs
+/// to 10. `kb.simplify` types its term first (077 S3.5c, question 2 (a)), so there it is the
+/// typer that fires, as at the rule body: `kb.simplify(double(5))` is `Summable.plus(5, 5)`.
+/// BACK-OUTS, MEASURED: the typer skipping typed rules, as before 688b13c0d, fails this row
+/// at the rule body; the resolver splicing the written right-hand side fails it at the
+/// rewriter's term, `OperationBodyMissing` for `Summable.plus` (measured through
+/// `kb.simplify`, before it typed its term). The typer splicing the resolver's copy passes
+/// it, by design: a rule body of the equation's own load is typed before the weave
 /// (`simp_defined_call_test`'s back-out (3) fails the operation body and the later load).
+/// 077 S3.5c item 5's back-outs, MEASURED 2026-12-06: `kb.simplify` rewriting its term untyped,
+/// or rewriting the term as handed in after typing it, fails this row at `kb.simplify`: the
+/// resolver's rewrite of the raw term is not the typer's `Summable.plus(5, 5)`.
 #[test]
 fn a_typed_equation_calling_through_its_requirement_rewrites_at_both_sites() {
     let mut interp = crate::common::interp_for(
@@ -825,7 +907,21 @@ end
         pos_args: SmallVec::from_slice(&[five]),
         named_args: SmallVec::new(),
     });
-    let rewritten = kb.simplify(term);
+    let simplified = kb.simplify(term).expect("the term types");
+    let plus = kb.try_resolve_symbol("test.wi582woven.Summable.plus").expect("plus");
+    assert!(
+        matches!(kb.get_term(simplified), Term::Fn { functor, pos_args, named_args }
+            if *functor == plus && pos_args.as_slice() == [five, five] && named_args.is_empty()),
+        "`kb.simplify(double(5))` is the typer's rewrite, `Summable.plus(5, 5)`: got {:?}",
+        kb.get_term(simplified),
+    );
+    let limit = kb.simp_limit();
+    let (rewritten, _) = kb.apply_eq_rules(
+        &eval::Value::term(term),
+        limit,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    let rewritten = rewritten.expect_term();
     assert_ne!(rewritten, term, "the resolver's rewriter fires `double(5)`");
     let value = interp.run_with_requirements(rewritten, SmallVec::new());
     assert!(

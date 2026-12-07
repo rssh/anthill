@@ -8,7 +8,7 @@
 //! is the resolver's `apply_eq_rules` (`resolve.rs`) counterpart for the
 //! occurrence representation — "one rewriter, two phases."
 //!
-//! Reuse: matching is the existing discrimination tree via `match_view`
+//! Reuse: matching is the existing discrimination tree via `match_view_oneway`
 //! (`Rc<NodeOccurrence>` is a `TermView`, WI-276/277); DeBruijn opening is
 //! the KB's `term_from_debruijn`. The only occurrence-specific piece is the
 //! build side, [`build_rhs_template`], which produces the RHS as a
@@ -21,8 +21,8 @@
 //! which walks the head TERM and mints a `Synthesized` node per level on top
 //! of the shared `walk_view`.
 //!
-//! Firing (WI-283) matches an `is_equation` + `@[simp]` rule's LHS via
-//! `match_view`, then applies the type-directed guard
+//! Firing (WI-283) matches an `is_equation` + `@[simp]` rule's LHS one way via
+//! `match_view_oneway`, then applies the type-directed guard
 //! ([`super::typing::simp_fire_guard_holds`]): a rule scoped to a
 //! parametric sort (its functor is a *spec op*, e.g. `Numeric.add`) fires
 //! only where its carrier arguments' `min_sort` provides that sort; a
@@ -351,8 +351,12 @@ pub(super) fn guard_verdict(
         // absorb on every guarded fire rather than in the rare eval-side case.
         ..super::resolve::ResolveConfig::default()
     };
+    // The guard's goals as its typing gave them: typed at the redex where the redex is typed,
+    // the clause's own body otherwise (077 S3.5c). Typed again as a query, `neq(?k, ?k2)` was
+    // refused at a type nothing fixes, after it had rewritten the call's classification (map_keys).
+    let guard = super::TypedQuery::from_typing(goals);
     kb.simp_guard_depth += 1;
-    let (solutions, stats) = kb.resolve_goals_with_stats(goals, &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&guard, &config);
     kb.simp_guard_depth -= 1;
     let [solution] = &solutions[..] else {
         // Zero: refuted or undetermined. Two: the guard does not determine the rewrite.
@@ -981,7 +985,7 @@ fn rebuild_named(named: &[(Symbol, Value)], new_named: &[Value]) -> Rc<[(Symbol,
 /// occurrence, or `Ok(None)` if no equation matches (or its type-directed
 /// guard fails).
 ///
-/// WI-283: matches the rule LHS structurally via `match_view`, then — for
+/// WI-283: matches the rule LHS structurally, one way, via `match_view_oneway`, then — for
 /// a redex whose functor is a *spec op* (a rule scoped to a parametric
 /// sort, e.g. `Numeric.add`) — fires only where the receiver's type
 /// satisfies that sort ([`super::typing::simp_fire_guard_holds`]). A
@@ -1009,7 +1013,7 @@ pub(super) fn try_fire(
     };
     // WI-655: the type-directed guard (`simp_fire_guard_holds`) is deferred to the
     // FIRST rid whose LHS functor matches this node (checked once, in `equation_at`,
-    // before any `match_view`). A node whose functor matches no `@[simp]` rule can never
+    // before any match). A node whose functor matches no `@[simp]` rule can never
     // fire — the `stored_lhs_functor` filter rejects every candidate — so it now skips the
     // guard entirely: the guard was ~78% of per-node simp cost (and fires 0 rewrites over
     // the whole stdlib), pure waste on a non-matching node. Sound: the guard verdict is
@@ -1135,7 +1139,15 @@ fn equation_at(
     // `occ` is itself a `TermView` (WI-277), so we match the rule LHS
     // against it in place — no `Value::Node` wrapping.
     let target = folded.as_ref().unwrap_or(occ);
-    let subst = kb.match_view(lhs, target).filter(|s| !s.is_contradiction())?;
+    // ONE WAY (077 S3.5c): the law's variables bind to the redex's parts, and a variable of
+    // the redex binds to nothing. Such a variable is a body's `?x` naming a parameter, a `let`,
+    // `lambda` or `match` binder, a body's anonymous `?`, or one in a term handed to
+    // `kb.simplify`. Matched both ways, as the resolver matches a goal against a clause head
+    // (`match_view`), it took what the law had at its place: `g(?x, 7)` bound `?x` to
+    // `g(?a, ?b) <=> ?a`'s `?a`, which the right side then spliced as `⊥`, and `size(?xs)` took
+    // `size(nil()) <=> 0`'s `nil()`, and was rewritten to `0`. The resolver's rewriter matches
+    // one way too (`fire_simp_equation`).
+    let subst = kb.match_view_oneway(lhs, target).filter(|s| !s.is_contradiction())?;
     // WI-582's typed-pattern bounds (`?x: T`), read after the match through the
     // predicate the resolver's `apply_eq_rules` reads them with
     // (`typed_pattern_bounds_hold`). A matched argument's type is the one this
@@ -1208,7 +1220,7 @@ pub(super) fn replacement_refused_at(kb: &mut KnowledgeBase, occ: &NodeOccurrenc
 ///
 /// `None` when this redex cannot supply the capture at all: a positional arity other
 /// than the head's declared count, or a named argument the head DOES name that the
-/// redex does not carry. Both are ordinary non-matches — the same answer `match_view`
+/// redex does not carry. Both are ordinary non-matches — the same answer the matcher
 /// would give — not diagnostics, because a functor may be lowered by several rules
 /// and only one of them need match.
 ///
@@ -2909,8 +2921,11 @@ mod tests {
     #[test]
     fn typer_and_resolver_phases_agree() {
         // The same `@[simp]` rule reduces add(7, 0) → 7 in BOTH the resolver
-        // (term, via simplify/apply_eq_rules) and the typer phase (occurrence,
-        // via run) — the phase-agreement invariant (proposal 043 §4.7).
+        // (term, via apply_eq_rules) and the typer phase (occurrence, via run) —
+        // the phase-agreement invariant (proposal 043 §4.7). The resolver's
+        // rewriter is driven alone: `kb.simplify` types its term first, and that
+        // typing fires the rule itself (077 S3.5c, question 2 (a)), so through it
+        // the resolver's half would pass with the rewriter backed out.
         let mut kb = kb_with_prelude();
         let add = assert_add_zero(&mut kb);
 
@@ -2922,7 +2937,10 @@ mod tests {
             pos_args: SmallVec::from_slice(&[seven_t, zero_t]),
             named_args: SmallVec::new(),
         });
-        assert_eq!(kb.simplify(add_t), seven_t, "resolver phase: add(7,0) → 7");
+        let limit = kb.simp_limit();
+        let (resolver, _) =
+            kb.apply_eq_rules(&crate::eval::Value::term(add_t), limit, &crate::kb::subst::Substitution::new());
+        assert_eq!(resolver.expect_term(), seven_t, "resolver phase: add(7,0) → 7");
 
         // Typer phase: rewrite the occurrence add(7, 0).
         let seven_o = NodeOccurrence::new_expr(Expr::Const(Literal::Int(7)), span(), None);

@@ -1294,12 +1294,18 @@ impl Interpreter {
         } else {
             goal_atom
         };
+        // 077 S3.5c (question 4 (a)) — THE CITATION'S TYPING TRAVELS WITH IT. The citation
+        // was typed where its body was: the requirements it passes are captured above, at
+        // this call's values. Its goal is handed on so, and run as it is; it is not typed
+        // again from the value (`tag3(e)` at `e = []` would leave its `T` open there).
+        let typed = crate::kb::TypedQuery::from_typing(vec![goal_atom.clone()]);
         // Wrap as `pattern_query(term: <goal atom>)` — the arbitrary-goal-atom
         // LogicalQuery constructor `execute_logical_query` lowers to one goal.
         let query = self.build_logical_query_value("pattern_query", vec![("term", goal_atom)])?;
         Ok(Value::Relation {
             query: Rc::new(query),
             columns: columns.into(),
+            typed: Some(typed),
         })
     }
 

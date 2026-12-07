@@ -15,7 +15,7 @@ use anthill_core::kb::term::VarId;
 use anthill_core::kb::{KnowledgeBase, ProgramClause, ProgramClauseMatch};
 use anthill_core::parse;
 use anthill_core::parse::error::ParseError;
-use anthill_core::parse::ir::{Item, ParsedFile};
+use anthill_core::parse::ir::{Item, ParseTermId, ParsedFile};
 use anthill_core::persistence::print::TermPrinter;
 use anthill_core::persistence::term_ser;
 
@@ -1665,7 +1665,8 @@ fn run_query(args: &QueryArgs) -> Result<(), i32> {
                     println!("--- query: {} ---", label);
                 }
 
-                for qt in query_terms {
+                for goal in query_terms {
+                    let qt = &goal.pattern;
                     // WI-917: a CONTESTED name refuses the pattern in either mode and
                     // wherever it is written. Ahead of the run, not after it: unlike an
                     // undefined functor (WI-754 — resolution can still succeed, so the
@@ -1748,11 +1749,11 @@ fn run_query(args: &QueryArgs) -> Result<(), i32> {
                             // fills it without naming that crate-private type here.
                             ..Default::default()
                         };
-                        // Not `resolve`: that drops `stats.truncated`, and a
-                        // depth-truncated "no solutions" is UNDECIDED, not a
-                        // refutation (WI-628).
-                        let (solutions, stats) =
-                            kb.resolve_with_stats(std::slice::from_ref(qt), &config);
+                        // With the stats: a depth-truncated "no solutions" is UNDECIDED,
+                        // not a refutation (WI-628). The goal was typed where the query
+                        // was read (077 S3.5c), and runs as typed.
+                        let typed = goal.typed.as_ref().expect("a resolved query's goals are typed");
+                        let (solutions, stats) = kb.resolve_typed_with_stats(typed, &config);
                         // WI-863: refuse a query naming an undefined functor in a
                         // position COMMITTED to its truth — the head, or anywhere
                         // inside a `not` (directly or a connective deep,
@@ -1899,6 +1900,36 @@ fn report_query_errors(errors: &[load::LoadError], origin: Option<&str>) -> i32 
     1
 }
 
+/// Print why a query pattern was refused where it was read, and answer the exit code.
+///
+/// 077 S3.5c item 6 — A CONTESTED NAME IS REFUSED AS THE AMBIGUITY (WI-917), not as what the
+/// typing makes of the bare intern the ladder leaves for it. A pattern is typed where it is
+/// read, as a rule body is, and a contested name in a data slot is refused by that typing as a
+/// name that names nothing: MEASURED, `box917(inner: load917(n: ?n))` was told nothing
+/// declares `load917`, which two imports declare (`wi917_…_in_a_data_slot_is_refused`). So a
+/// refused pattern is read again without the typing, and a contested name in it is reported
+/// in [`report_unknown_functor_name`]'s words, as the run loop reports one in a pattern the
+/// typing passed. With none, the typing's refusals are printed.
+fn report_refused_query(
+    kb: &mut KnowledgeBase,
+    parsed: &ParsedFile,
+    ids: &[ParseTermId],
+    scope: ScopeId,
+    errors: &[load::LoadError],
+    origin: Option<&str>,
+) -> i32 {
+    if let Ok(patterns) = load::convert_patterns_untyped(kb, parsed, ids, scope, &mut HashMap::new()) {
+        let mut contested = false;
+        for pattern in &patterns {
+            contested |= report_contested_query_names(kb, scope, pattern);
+        }
+        if contested {
+            return 1;
+        }
+    }
+    report_query_errors(errors, origin)
+}
+
 /// Supply the `-i` flags to the scope the query pattern is resolved in.
 ///
 /// The import enters `<global>` — the scope `convert_query_term` resolves the
@@ -1937,6 +1968,29 @@ fn supply_import_flags(kb: &mut KnowledgeBase, imports: &[String]) -> Result<(),
     }
 }
 
+/// A goal of a query: the pattern the checks ahead of the run read, and, on the resolve path,
+/// the typed query that runs it (077 S3.5c) — the goal alone, with the typing its query gave it.
+/// A structural browse (`--match`) types nothing and runs nothing.
+struct QueryGoal {
+    pattern: QueryPattern,
+    typed: Option<anthill_core::kb::TypedQuery>,
+}
+
+/// The goals of a browse: patterns, untyped.
+fn browsed_goals(patterns: Vec<QueryPattern>) -> Vec<QueryGoal> {
+    patterns.into_iter().map(|pattern| QueryGoal { pattern, typed: None }).collect()
+}
+
+/// The goals of a typed query, each run alone, with the typing the query gave it.
+fn resolved_goals(query: &anthill_core::kb::TypedQuery) -> Vec<QueryGoal> {
+    (0..query.len())
+        .map(|i| QueryGoal {
+            pattern: query.occurrence(i).cloned().expect("a written query's typed goal is an occurrence"),
+            typed: query.goal_alone(i),
+        })
+        .collect()
+}
+
 /// Collect query terms from either an inline pattern or a query file.
 /// Returns the SCOPE the patterns were converted in — `<global>` — and (label,
 /// vec-of-term-ids) pairs. The scope is returned rather than re-derived by the caller so
@@ -1945,7 +1999,7 @@ fn supply_import_flags(kb: &mut KnowledgeBase, imports: &[String]) -> Result<(),
 fn collect_queries(
     args: &QueryArgs,
     kb: &mut KnowledgeBase,
-) -> Result<(ScopeId, Vec<(String, Vec<QueryPattern>)>), i32> {
+) -> Result<(ScopeId, Vec<(String, Vec<QueryGoal>)>), i32> {
     // WI-853: the `-i` flags are supplied on their OWN sources — the pattern / file
     // below is parsed with nothing prepended to it — and they entered `<global>` in
     // `run_query` before this, so the query text scanned here resolves against them.
@@ -1974,11 +2028,12 @@ fn collect_queries(
             })
             .collect();
         let converted = if args.match_heads {
-            load::convert_patterns_untyped(kb, &parsed, &ids, global_scope, &mut var_map)
+            load::convert_patterns_untyped(kb, &parsed, &ids, global_scope, &mut var_map).map(browsed_goals)
         } else {
-            load::convert_query_terms(kb, &parsed, &ids, global_scope, &mut var_map)
+            load::convert_query_terms(kb, &parsed, &ids, global_scope, &mut var_map).map(|q| resolved_goals(&q))
         };
-        let terms = converted.map_err(|errors| report_query_errors(&errors, Some("--pattern")))?;
+        let terms = converted
+            .map_err(|errors| report_refused_query(kb, &parsed, &ids, global_scope, &errors, Some("--pattern")))?;
         if terms.is_empty() {
             eprintln!("error: no valid query pattern found");
             return Err(1);
@@ -2018,13 +2073,15 @@ fn collect_queries(
             if let Item::Fact(fact) = item {
                 let converted = if args.match_heads {
                     load::convert_patterns_untyped(kb, &parsed, &[fact.term], global_scope, &mut var_map)
-                        .map(|mut patterns| patterns.remove(0))
+                        .map(browsed_goals)
                 } else {
                     load::convert_query_term(kb, &parsed, fact.term, global_scope, &mut var_map)
+                        .map(|q| resolved_goals(&q))
                 };
-                let pat = converted.map_err(|errors| report_query_errors(&errors, None))?;
-                let label = TermPrinter::new(kb).print_occurrence(&pat);
-                queries.push((label, vec![pat]));
+                let goals = converted
+                    .map_err(|errors| report_refused_query(kb, &parsed, &[fact.term], global_scope, &errors, None))?;
+                let label = TermPrinter::new(kb).print_occurrence(&goals[0].pattern);
+                queries.push((label, goals));
             }
         }
         if queries.is_empty() {

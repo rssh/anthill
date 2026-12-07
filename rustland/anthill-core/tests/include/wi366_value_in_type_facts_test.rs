@@ -474,6 +474,7 @@ fn query_pattern_written_empty_effect_row_lowers() {
         }
     }
     let term = term.expect("query pattern has a fact term");
+    let term = term.occurrence(0).cloned().expect("a typed goal is an occurrence");
     // WI-20260904-J0RM4: the pattern rides the transient occurrence carrier, so it is
     // read through `TermView` — which is the same head/child reading its hash-consed
     // twin gave, and that agreement is the carrier change's whole contract.
@@ -708,6 +709,7 @@ fn value_to_term_errors_on_term_less_residue() {
     let relation = Value::Relation {
         query: std::rc::Rc::new(Value::Unit),
         columns: std::rc::Rc::from(vec![]),
+        typed: None,
     };
     assert!(
         value_to_term(&mut kb, &relation).is_err(),

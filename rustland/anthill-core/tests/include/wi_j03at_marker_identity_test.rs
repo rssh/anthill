@@ -31,7 +31,7 @@ use anthill_core::kb::node_occurrence::{Expr, NodeOccurrence};
 use anthill_core::kb::KnowledgeBase;
 use anthill_core::persistence::print::TermPrinter;
 
-use crate::common::{load_errors_of, load_kb_with, pattern_hits, query_pattern_term};
+use crate::common::{load_errors_of, load_kb_with, pattern_hits};
 
 fn rule_body(kb: &KnowledgeBase, qn: &str) -> Vec<Rc<NodeOccurrence>> {
     let sym = kb
@@ -184,10 +184,13 @@ fn a_bare_marker_name_in_a_rule_body_names_nothing() {
 /// The query walk (`undefined_query_goal_functors`): a bare `forall_impl(…)` in a pattern
 /// is an undefined functor, not a discharge whose interior the walk skips. Before, the
 /// marker exemption and the discharge skip both answered for the short name.
+///
+/// Asked of the untyped pattern ([`crate::common::run_time_goal`]): typed, it is refused
+/// where it is read since 077 S3.5c item 6, `tuple` naming nothing, as in the rule body above.
 #[test]
 fn a_bare_marker_name_in_a_query_is_an_undefined_functor() {
     let mut kb = load_kb_with("namespace test.j03at.q\n  fact seed(1)\nend\n");
-    let qt = query_pattern_term(
+    let qt = crate::common::run_time_goal(
         &mut kb,
         "not(forall_impl(tuple(?h), tuple(hyp(?h)), tuple(hyp(?h))))",
     );
@@ -204,26 +207,28 @@ fn a_bare_marker_name_in_a_query_is_an_undefined_functor() {
 #[test]
 fn a_genuine_discharge_in_a_query_declares_its_hypothesis() {
     let mut kb = load_kb_with("namespace test.j03at.q2\n  fact seed(1)\nend\n");
-    let qt = query_pattern_term(&mut kb, "not((forall(?h), hyp(?h) -: hyp(?h)))");
+    let qt = crate::common::query_pattern(&mut kb, "not((forall(?h), hyp(?h) -: hyp(?h)))");
     assert!(kb.undefined_query_goal_functors(&qt).is_empty());
 }
 
 /// The printer asks the QUALIFIED name: a user's `forall_impl(tuple(…), …)` prints as the
 /// call it is, a discharge as its surface form. Before, the first printed as a discharge.
+/// The user's call is the untyped pattern ([`crate::common::run_time_goal`]): typed, it is
+/// refused where it is read since 077 S3.5c item 6, `tuple` naming nothing.
 #[test]
 fn the_printer_renders_only_the_kernel_marker_as_a_discharge() {
     let mut kb = load_kb_with("namespace test.j03at.print\n  fact seed(1)\nend\n");
-    let written = query_pattern_term(&mut kb, "forall_impl(tuple(?h), tuple(1), tuple(2))");
+    let written = crate::common::run_time_goal(&mut kb, "forall_impl(tuple(?h), tuple(1), tuple(2))");
     let printed = TermPrinter::new(&kb).print_occurrence(&written);
     assert!(printed.starts_with("forall_impl("), "{printed}");
-    let discharge = query_pattern_term(&mut kb, "(forall(?h), seed(?h) -: seed(?h))");
+    let discharge = crate::common::query_pattern(&mut kb, "(forall(?h), seed(?h) -: seed(?h))");
     let printed = TermPrinter::new(&kb).print_occurrence(&discharge);
     assert!(printed.starts_with("(forall("), "{printed}");
     for (pattern, surface) in [
         ("(forall ?x in [1]: seed(?x))", "(forall "),
         ("(some ?x in [1]: seed(?x))", "(some "),
     ] {
-        let q = query_pattern_term(&mut kb, pattern);
+        let q = crate::common::query_pattern(&mut kb, pattern);
         let printed = TermPrinter::new(&kb).print_occurrence(&q);
         assert!(printed.starts_with(surface), "{pattern}: {printed}");
     }

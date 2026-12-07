@@ -25,7 +25,7 @@ fn zero_arg_solutions(kb: &mut KnowledgeBase, pred: &str) -> usize {
         pos_args: SmallVec::new(),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -78,7 +78,7 @@ fn wi583_unbound_arg_in_bool_goal_suspends() {
         pos_args: SmallVec::from_slice(&[xt]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         sols.iter().all(|s| !s.is_definite()),
         "an unbound `is_five(?x)` goal must suspend (residual), never invent a \

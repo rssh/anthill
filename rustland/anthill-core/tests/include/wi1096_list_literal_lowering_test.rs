@@ -367,7 +367,7 @@ end
     fn hits(kb: &mut KnowledgeBase, pattern: &str) -> usize {
         use anthill_core::kb::resolve::ResolveConfig;
         let goal = crate::common::query_pattern_term(kb, pattern);
-        kb.resolve(&[goal], &ResolveConfig::default()).len()
+        kb.resolve_typed(&goal, &ResolveConfig::default()).len()
     }
     assert_eq!(
         hits(&mut kb, "stored([1, 2, 3])"),
@@ -564,14 +564,25 @@ end
         )
     };
     let mut kb = crate::common::load_kb_with(&src(""));
-    assert_eq!(
-        crate::common::pattern_hits(
-            &mut kb,
-            "wi1096.setoflists.w(wi1096.setoflists.Wrap(inner: \
-             anthill.prelude.List.cons(head: 1, tail: ?)))"
-        ),
-        0,
-        "the literal names the SET, not one of its element lists",
+    // The stored shape, read off the fact (077 S3.5c item 6): a written query is typed as a
+    // rule body, and its `cons` pattern at the `Set` field is refused, as the clause below is.
+    // Before item 6 the query asked it and counted no answer.
+    let stored = crate::common::stored_facts(&mut kb, "wi1096.setoflists.w");
+    assert!(
+        stored.len() == 1 && stored[0].contains("ListLiteral(1, 2)"),
+        "the literal names the SET, not one of its element lists: {stored:?}",
+    );
+    let refusals = crate::common::query_pattern_refusals(
+        &mut kb,
+        "wi1096.setoflists.w(wi1096.setoflists.Wrap(inner: \
+         anthill.prelude.List.cons(head: 1, tail: ?)))",
+    );
+    assert!(
+        refusals.iter().any(|r| r.contains(
+            "type mismatch in Wrap.inner (entity-field): expected Set[T = List[T = Int64]], \
+             got List[T = "
+        )),
+        "the query is refused as the clause is: {refusals:#?}"
     );
     assert_eq!(
         decided(&mut kb, "wi1096.setoflists.wrap_whole"),
@@ -659,15 +670,25 @@ fn a_declared_non_list_collection_still_keeps_the_literal_flat() {
            fact tagged(Tagged(tags: [1, 2]))\n  \
            rule set_whole(?m) :- mark(?m), tagged(Tagged(tags: ?))\n",
     );
-    assert_eq!(
-        crate::common::pattern_hits(
-            &mut kb,
-            "wi1096.tagged(wi1096.Tagged(tags: anthill.prelude.List.cons(head: 1, tail: ?)))"
-        ),
-        0,
-        "a `Set`-declared field keeps its literal flat — a `cons` pattern, asked at run \
-         time, matches nothing, exactly as before this ticket; written in a clause it is \
-         refused at load (`a_set_field_refuses_a_list_pattern_at_load`)",
+    // The stored shape, read off the fact (077 S3.5c item 6): a written query is typed as a
+    // rule body, and its `cons` pattern at the `Set` field is refused where it is read, as the
+    // clause is at load (`a_set_field_refuses_a_list_pattern_at_load`). Before item 6 the query
+    // asked it and counted no answer.
+    let stored = crate::common::stored_facts(&mut kb, "wi1096.tagged");
+    assert!(
+        stored.len() == 1 && stored[0].contains("ListLiteral(1, 2)"),
+        "a `Set`-declared field keeps its literal flat, exactly as before this ticket: \
+         {stored:?}",
+    );
+    let refusals = crate::common::query_pattern_refusals(
+        &mut kb,
+        "wi1096.tagged(wi1096.Tagged(tags: anthill.prelude.List.cons(head: 1, tail: ?)))",
+    );
+    assert!(
+        refusals.iter().any(|r| r.contains(
+            "type mismatch in Tagged.tags (entity-field): expected Set[T = Int64], got List[T = "
+        )),
+        "the query is refused as the clause is: {refusals:#?}"
     );
     assert_eq!(
         decided(&mut kb, "wi1096.set_whole"),

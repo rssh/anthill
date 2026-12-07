@@ -174,7 +174,7 @@ fn solutions_for_stack_provided(kb: &mut KnowledgeBase) -> usize {
         pos_args: SmallVec::from_elem(seven, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").len()
 }
 
 /// THE CONTROL — passes before and after WI-984: the bare form always had

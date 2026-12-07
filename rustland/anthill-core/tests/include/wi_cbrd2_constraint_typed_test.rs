@@ -43,7 +43,7 @@ use anthill_core::kb::term::{Term, TermId, Var};
 use anthill_core::kb::{ClauseKind, GuardCheck, KnowledgeBase};
 use smallvec::SmallVec;
 
-use crate::common::{load_in_a_later_call, load_kb_with, load_stdlib_kb, query_pattern_term, unrendered_load_errors_of};
+use crate::common::{load_in_a_later_call, load_kb_with, load_stdlib_kb, unrendered_load_errors_of};
 
 /// `Leaf`'s `ok` holds above 2, `Twig`'s never.
 fn program(ns: &str, decls: &str) -> String {
@@ -86,6 +86,9 @@ fn counting<R>(f: impl FnOnce() -> R) -> (R, usize) {
 
 /// Each quantifier over `src(leaf(v: 3))` and over `src(leaf(v: 1))`, with the goal and its
 /// twin, and through a rule whose head types its column: violated or held as the member says.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_constraint_is_decided_at_its_member() {
     for (n, (facts, constraint, violated)) in [
@@ -121,7 +124,12 @@ fn a_constraint_is_decided_at_its_member() {
 }
 
 /// The control: `src` holding a `Leaf` and a `Twig`, `no ?y: src(?y) -: Pred.ok(?y)` names no
-/// one instance, and its clause, typed as a headless rule's body, is refused naming `Pred`.
+/// one instance, and its goals, typed as one query (kernel-language §6.2; 077 S3.5c), are refused
+/// naming `Pred`, in the constraint's words: a constraint has no caller to pass the requirement.
+/// (Until S3.5c its `⊥ :- …` clause was typed as a headless rule's body, and refused so.)
+///
+/// Fails under 077 S3.5c's [L7] (a constraint's refusal is named as a query's); the design doc's
+/// "S3.5c — built" has the table.
 #[test]
 fn a_constraint_at_a_type_nothing_fixes_is_refused_as_its_clause() {
     let src = program(
@@ -130,7 +138,10 @@ fn a_constraint_at_a_type_nothing_fixes_is_refused_as_its_clause() {
     );
     let errs: Vec<String> = unrendered_load_errors_of(&src).iter().map(|e| e.to_string()).collect();
     assert!(
-        errs.len() == 1 && errs[0].contains("a requirement of `Pred` fixed where the call"),
+        errs.len() == 1
+            && errs[0].contains("in chk.goals (constraint)")
+            && errs[0].contains("a requirement, `Pred`, fixed where the call")
+            && errs[0].contains("a constraint has no caller to pass the dictionary"),
         "{errs:?}"
     );
 }
@@ -178,6 +189,9 @@ fn no_ok_guard(kb: &mut KnowledgeBase, ns: &str) -> Value {
 }
 
 /// A guard added at run time over `src(leaf(v: 3))` is violated, decided at `Leaf.ok`.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_guard_added_at_run_time_is_typed() {
     let ns = "test.cbrd2.ct.run";
@@ -191,6 +205,9 @@ fn a_guard_added_at_run_time_is_typed() {
 
 /// Over `src` holding a `Leaf` and a `Twig`, `?y` is at no one type: the guard's goals are
 /// refused where they are read, naming `Pred`, and not decided value by value.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_guard_at_a_type_nothing_fixes_is_refused() {
     let ns = "test.cbrd2.ct.mixed";
@@ -206,6 +223,9 @@ fn a_guard_at_a_type_nothing_fixes_is_refused() {
 
 /// A later load checks every guard again, the one added at run time among them, and is refused
 /// for the one whose goals do not type: `ConstraintRefused`, naming `Pred`.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_later_load_is_refused_for_a_guard_that_does_not_type() {
     let ns = "test.cbrd2.ct.later";
@@ -226,6 +246,9 @@ fn a_later_load_is_refused_for_a_guard_that_does_not_type() {
 /// `sort Bag { sort T = ?  entity src(x: T) }` holding a `Leaf` and a `Twig`, `Bag.src(x: ?y)`
 /// puts `?y` at no one type. The goal is built as a program builds one for `KB.add_guard`: written
 /// as a query it is refused where it is read, nothing fixing `Bag`'s `T` (077 S3.4).
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_refused_guard_rejects_the_fact_it_cannot_check() {
     let ns = "test.cbrd2.ct.assert";
@@ -235,7 +258,7 @@ fn a_refused_guard_rejects_the_fact_it_cannot_check() {
          fact Bag.src(x: leaf(v: 1))\n  fact Bag.src(x: twig(w: 1))",
     ));
     let term_of = |kb: &mut KnowledgeBase, pattern: &str| {
-        let goal = query_pattern_term(kb, pattern);
+        let goal = crate::common::query_pattern(kb, pattern);
         anthill_core::kb::node_occurrence::value_to_term(kb, &Value::Node(goal)).expect("a pattern has a term")
     };
     let y = {

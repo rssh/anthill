@@ -241,7 +241,7 @@ fn a_symbolref_binding_does_not_disable_answer_dedup() {
     // be read BEFORE the second route exists, because dedup drops the very
     // solution that carries the binding.
     let (mut kb, q_term, goal, answer) = dedup_fixture();
-    let rule_only = kb.resolve(&[goal], &ResolveConfig::default());
+    let rule_only = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(rule_only.len(), 1, "the rule alone answers once");
     assert!(
         rule_only[0]
@@ -279,7 +279,7 @@ fn answered_symbols(
     goal: anthill_core::kb::term::TermId,
 ) -> Vec<Option<Symbol>> {
     use anthill_core::kb::resolve::ResolveConfig;
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .into_iter()
         .map(|s| {
             let v = kb.reify(q_term, &s.subst);

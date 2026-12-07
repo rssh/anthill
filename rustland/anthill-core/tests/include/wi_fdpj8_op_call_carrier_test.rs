@@ -158,7 +158,7 @@ use crate::common::{definite_unary, try_load_kb_with};
 //
 // Every carrier row here builds its goals as hash-consed TERMS and calls `kb.resolve`
 // directly, because that is the carrier the ticket is about: a rule body carries
-// OCCURRENCES (WI-246), so only a direct `kb.resolve(&[Value::term(..)])`,
+// OCCURRENCES (WI-246), so only a direct `kb.resolve(&[Value::term(..)]).expect("the query types")`,
 // `execute_logical_query`, a constraint guard (`lower_query`) or the reflect
 // `execute(and(..))` reaches the `Value::Term` goal walk at all — and a PRECEDING goal
 // that binds a variable is what moves the next one onto the `Value::Entity` carrier
@@ -190,7 +190,7 @@ fn call(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
 /// answers, and the WI-580 case-split reaches solutions through branches it drops.
 fn definite(kb: &mut KnowledgeBase, goals: &[TermId]) -> usize {
     let gs: Vec<Value> = goals.iter().map(|&t| Value::term(t)).collect();
-    kb.resolve(&gs, &ResolveConfig::default())
+    kb.resolve(&gs, &ResolveConfig::default()).expect("the query types")
         .into_iter()
         .filter(anthill_core::kb::resolve::Solution::is_definite)
         .count()
@@ -503,6 +503,9 @@ fn a_bare_nullary_op_name_is_still_data() {
 /// FAILS when the reduction is narrowed back to `Value::Node`: with the delay half
 /// alone the guard finds no DEFINITE witness for either row, so `Box(w: 3)` loads and
 /// the second half goes red. That is what makes this row attribute the REDUCTION.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_constraint_guard_over_an_op_call_decides_both_ways() {
     let corpus = |w: i64| {

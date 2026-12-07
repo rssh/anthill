@@ -80,14 +80,14 @@ end
 /// The answers of `pattern`, each its LAST argument printed, and whether it is definite.
 fn last_args(kb: &mut KnowledgeBase, pattern: &str) -> Vec<(String, bool)> {
     let goal = query_pattern_term(kb, pattern);
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goal.occurrence(0).expect("a typed goal"));
     let last = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, pos_arity - 1)
             .expect("the last argument is readable")
             .to_value(),
         other => panic!("`{pattern}` is no application with an argument: {other:?}"),
     };
-    let sols: Vec<Solution> = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols: Vec<Solution> = kb.resolve_typed(&goal, &ResolveConfig::default());
     sols.iter()
         .map(|sol| {
             let v = kb.reify_value(&last, &sol.subst);
@@ -180,7 +180,7 @@ fn a_goal_that_fails_has_no_proof_and_its_negation_none_where_it_holds() {
 fn each_answer_has_its_own_proof() {
     let mut kb = load_kb_with(SRC);
     let goal = query_pattern_term(&mut kb, "g8e02.proof_edge(?y, ?p)");
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     assert_eq!(sols.len(), 2, "two facts, two proofs");
     let printed: Vec<String> = last_args(&mut kb, "g8e02.proof_edge(?y, ?p)").into_iter().map(|(p, _)| p).collect();
     assert!(printed.iter().any(|p| p.starts_with("by_clause(goal: edge(1, 2), clause: some(value: edge-")), "{printed:?}");
@@ -253,9 +253,9 @@ fn undecided_and_conditional_answers_stay_so() {
 fn a_proof_by_induction_shows_its_discharge_and_its_hypothesis() {
     let mut kb = load_kb_with(SRC);
     let goal = query_pattern_term(&mut kb, "g8e02.proof_induction(?p)");
-    let written = anthill_core::kb::load::query_goal_as_written(&kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(&kb, goal.occurrence(0).expect("a typed goal"));
     let arg = TermView::pos_arg(&written, &kb, 0).unwrap().to_value();
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     assert_eq!(sols.len(), 1);
     let v = kb.reify_value(&arg, &sols[0].subst);
     let Value::Term { id, .. } = v else { panic!("a proof is a term: {v:?}") };
@@ -306,7 +306,7 @@ fn a_goal_that_is_still_a_variable_waits_for_its_binding() {
     let good6 = kb.alloc(Term::Fn { functor: good, pos_args: SmallVec::from_slice(&[six]), named_args: SmallVec::new() });
     let ask = kb.alloc(Term::Fn { functor: of, pos_args: SmallVec::from_slice(&[g_term, p_term]), named_args: SmallVec::new() });
     let bind = kb.alloc(Term::Fn { functor: unify, pos_args: SmallVec::from_slice(&[g_term, good6]), named_args: SmallVec::new() });
-    let sols = kb.resolve(&[ask, bind], &ResolveConfig::default());
+    let sols = kb.resolve(&[ask, bind], &ResolveConfig::default()).expect("the query types");
     assert_eq!(sols.len(), 1, "one proof");
     assert!(sols[0].is_definite(), "the goal was bound, and proved: no residual");
     let proof = kb.reify_value(&Value::term(p_term), &sols[0].subst);
@@ -324,7 +324,8 @@ fn a_goal_whose_search_faults_has_a_proof_form_that_faults() {
     let mut kb = load_kb_with(SRC);
     for pattern in ["g8e02.div_ok(0)", "g8e02.proof_div(?p)"] {
         let goal = query_pattern_term(&mut kb, pattern);
-        let stream = kb.resolve_lazy(&[goal], &ResolveConfig::default());
+        let query = goal.clone();
+        let stream = kb.resolve_lazy(&query, &ResolveConfig::default());
         match stream.split_first(&mut kb) {
             Err(SearchFailure::Faulted(_)) => {}
             Err(other) => panic!("`{pattern}` ends at its fault, got: {other}"),

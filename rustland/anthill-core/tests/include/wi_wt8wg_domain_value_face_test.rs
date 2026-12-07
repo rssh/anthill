@@ -122,7 +122,7 @@ use crate::common::{interp_for, try_load_kb_with};
 
 fn definite_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -130,7 +130,7 @@ fn definite_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// The op returns an `Int64`, so the row is a COUNT and any carrier confusion in the

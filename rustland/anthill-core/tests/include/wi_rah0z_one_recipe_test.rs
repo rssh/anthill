@@ -294,6 +294,11 @@ const PINNED: &[(&str, usize, &str)] = &[
         "registers a host function before the load, whose raise is of the unknown type",
     ),
     (
+        "include/wi_dapcn_s35c_constraint_query_test.rs",
+        1,
+        "checks a constraint's guard between a load that stops before its typer and the typer run by hand",
+    ),
+    (
         "include/wi_dk83q_identical_substitution_test.rs",
         1,
         "registers a host function before the load, raising under a row written `Error[T = ?]` and one at a type parameter",

@@ -193,7 +193,7 @@ fn a_query_of_a_spec_call_beside_a_member_that_does_not_fit_runs_the_default() {
     let mut kb = load_kb_with(&fb53m_program(ns, ""));
     let mut holds = |pattern: &str| {
         let goal = query_pattern_term(&mut kb, pattern);
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
         sols.iter().filter(|s| s.is_definite()).count()
     };
     assert_eq!(holds(&format!("{ns}.Sp.peek({ns}.Car.car(v: 1), 5, 0)")), 1, "the default's 0");

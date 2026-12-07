@@ -329,7 +329,8 @@ fn a_query_reads_the_term_as_a_rule_does() {
     use anthill_core::kb::node_occurrence::occurrence_to_term;
     use anthill_core::kb::term::{Term, Var};
     let mut kb = crate::common::load_kb_with(SRC);
-    let goals = crate::common::query_goals(
+    // Built at run time, so each carrier is typed where it is asked (077 S3.5c).
+    let goals = crate::common::run_time_goals(
         &mut kb,
         &[
             "?t <=> anthill.reflect.make_fn(\"anthill.prelude.Int64.add\", \
@@ -350,6 +351,7 @@ fn a_query_reads_the_term_as_a_rule_does() {
     ] {
         let answers: Vec<(String, bool)> = kb
             .resolve(&goals, &ResolveConfig::default())
+            .expect("the query types")
             .iter()
             .map(|s| {
                 let v = kb.answer_binding(r, &s.subst).expect("`?r` is bound");

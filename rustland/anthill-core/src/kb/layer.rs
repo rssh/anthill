@@ -299,6 +299,7 @@ kb_scoped_fields!(
     empty_scope_resolve_cache,
     rule_goal_columns_memo,
     rule_goal_cycle_memo,
+    typed_query_cache,
 );
 
 impl KbScopedSnapshot {
@@ -614,6 +615,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         empty_scope_resolve_cache: _,
         rule_goal_columns_memo: _,
         rule_goal_cycle_memo: _,
+        typed_query_cache: _,
 
         // ── NEITHER: in-flight stack state, in NO list ─────────
         //
@@ -701,7 +703,7 @@ end
             named_args: SmallVec::new(),
         });
         Some(
-            kb.resolve(&[goal], &crate::kb::resolve::ResolveConfig::default())
+            kb.resolve(&[goal], &crate::kb::resolve::ResolveConfig::default()).expect("the query types")
                 .iter()
                 .filter(|s| s.residual.is_empty())
                 .count(),
@@ -1218,38 +1220,60 @@ end
         );
     }
 
-    /// DV7DP: query the same DeclarationMeta goal before and after discard.
-    /// Removing metadata emission fails the live-layer assertion; ordinary rule
+    /// DV7DP: the layer's DeclarationMeta row is there in the layer and gone after the
+    /// discard. Removing metadata emission fails the live-layer assertion; ordinary rule
     /// rollback must then remove the row without any metadata-specific snapshot.
+    ///
+    /// After the discard the relation's rows are counted rather than the layer's own row
+    /// asked again (077 S3.5c item 6): a goal is typed as a rule body is, and the name the
+    /// layer declared is no constructor once the layer is gone — its symbol's definition
+    /// stays (the interner is monotone) and its field schema does not (scoped) — so a goal
+    /// holding it is refused as a sort written where a value goes. MEASURED: the second
+    /// `resolve` of the same goal was refused so. In the layer both are asked.
     #[test]
     fn dv7dp_declaration_relation_rolls_back_with_ordinary_facts() {
         use crate::kb::resolve::ResolveConfig;
+        // `DeclarationMeta(name: <name>, kind: ?k, meta: ?m)`, `?n` for `None`.
+        fn goal(kb: &mut KnowledgeBase, name: Option<Symbol>) -> TermId {
+            let functor = kb.resolve_symbol("anthill.reflect.DeclarationMeta");
+            let name_field = kb.intern("name");
+            let kind_field = kb.intern("kind");
+            let meta_field = kb.intern("meta");
+            let fresh = |kb: &mut KnowledgeBase, field: Symbol| {
+                let vid = kb.fresh_var(field);
+                kb.alloc(Term::Var(Var::Global(vid)))
+            };
+            let name = match name {
+                Some(sym) => kb.alloc(Term::Ref(sym)),
+                None => fresh(kb, name_field),
+            };
+            let kind = fresh(kb, kind_field);
+            let meta = fresh(kb, meta_field);
+            kb.make_entity_term(
+                functor,
+                SmallVec::new(),
+                SmallVec::from_slice(&[(name_field, name), (kind_field, kind), (meta_field, meta)]),
+            )
+        }
+        fn rows(kb: &mut KnowledgeBase, name: Option<Symbol>) -> usize {
+            let goal = goal(kb, name);
+            kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").len()
+        }
         let mut kb = crate::kb::test_support::load_stdlib(None);
+        let before = rows(&mut kb, None);
         let snap = kb.snapshot_scoped();
         let parsed = parse::parse("namespace dv7dp.layer\n entity Tagged @[Marker]\nend\n").unwrap();
         if let Err(errs) = load::load_all(&mut kb, &[&parsed], &NullResolver) {
             panic!("layer load errors: {errs:?}");
         }
-        let functor = kb.resolve_symbol("anthill.reflect.DeclarationMeta");
         let sym = kb.resolve_symbol("dv7dp.layer.Tagged");
-        let name = kb.alloc(Term::Ref(sym));
-        let name_field = kb.intern("name");
-        let kind_field = kb.intern("kind");
-        let meta_field = kb.intern("meta");
-        let kind_vid = kb.fresh_var(kind_field);
-        let kind = kb.alloc(Term::Var(Var::Global(kind_vid)));
-        let var_name = kb.intern("attributes");
-        let vid = kb.fresh_var(var_name);
-        let meta = kb.alloc(Term::Var(Var::Global(vid)));
-        let goal = kb.make_entity_term(
-            functor,
-            SmallVec::new(),
-            SmallVec::from_slice(&[(name_field, name), (kind_field, kind), (meta_field, meta)]),
-        );
-        let rows = kb.resolve(&[goal], &ResolveConfig::default());
-        assert_eq!(rows.len(), 1);
-        assert!(rows[0].is_definite());
+        let own = goal(&mut kb, Some(sym));
+        let own_rows = kb.resolve(&[own], &ResolveConfig::default()).expect("the query types");
+        assert_eq!(own_rows.len(), 1);
+        assert!(own_rows[0].is_definite());
+        // The layer's rows: MEASURED two more, one of them the name's own, asked above.
+        assert!(rows(&mut kb, None) > before, "the layer adds its rows");
         kb.restore_scoped(snap);
-        assert!(kb.resolve(&[goal], &ResolveConfig::default()).is_empty());
+        assert_eq!(rows(&mut kb, None), before, "the discard takes them out");
     }
 }

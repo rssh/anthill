@@ -68,7 +68,7 @@ use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, query_u
 /// Definite answers of `pattern`.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()

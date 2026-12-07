@@ -39,7 +39,11 @@ pub mod term;
 pub mod term_view;
 #[cfg(test)]
 pub(crate) mod test_support;
+pub mod typed_query;
 pub mod typing;
+
+/// 077 S3.5c — the goals the resolver runs, and the refusal a raw door returns.
+pub use typed_query::{QueryRefused, TypedQuery};
 
 /// WI-669: body-derived defining-equation types, produced by
 /// `KnowledgeBase::op_defining_equations` for the prover/SMT tier.
@@ -144,6 +148,60 @@ struct Guard {
     /// a violation is reported by, and where the post-load check reads whether the load
     /// refused the constraint's text.
     source: GuardSource,
+    /// What the guard runs (077 S3.5c).
+    goals: GuardGoals,
+}
+
+/// 077 S3.5c — WHAT A GUARD RUNS. A quantified `constraint` a source writes is typed as a
+/// query is, by the load's typer, and runs the goals that typing gave. A guard registered from
+/// a `LogicalQuery` value is a query a program built at run time: its goals are lowered from
+/// the value and typed where they run, as such a query is.
+#[derive(Clone)]
+pub(crate) enum GuardGoals {
+    /// A quantified `constraint` written in a source (kernel-language §6.2).
+    Written(ConstraintGoals),
+    /// A guard registered from its `LogicalQuery` value: a host's (`KB.add_guard`), or one
+    /// the guard engine's own rows build.
+    Lowered,
+}
+
+/// 077 S3.5c — A QUANTIFIED CONSTRAINT IS TYPED AS A QUERY (kernel-language §6.2). Its goals,
+/// the condition's and then the body's, are one query, typed together, as λProlog types `∀x.
+/// C(x) ⊃ B(x)`: the binder has one type, which its occurrences in the condition and in the
+/// body give it. There is no clause beside the guard: nothing resolves one, and the guard runs
+/// the goals this typing gives.
+#[derive(Clone)]
+pub(crate) struct ConstraintGoals {
+    /// The goals as written, each built in goal position as a rule body's atom is: the
+    /// condition's, then the body's.
+    pub(crate) written: Vec<Rc<NodeOccurrence>>,
+    /// How many of [`Self::written`] are the condition's.
+    pub(crate) condition_len: usize,
+    /// Each variable's written type (`?a: T`), its bound, as a rule head's is (§6.2).
+    pub(crate) bounds: Vec<(VarId, crate::eval::value::Value)>,
+    /// The scope the constraint is written in, which its goals are read in.
+    pub(crate) domain: Symbol,
+    /// What the typer made of [`Self::written`].
+    pub(crate) typing: ConstraintTyping,
+}
+
+/// 077 S3.5c — what a written constraint's guard runs: the goals its typing gave, the
+/// condition's first.
+struct GuardTyping {
+    goals: TypedQuery,
+    condition_len: usize,
+}
+
+/// 077 S3.5c — where the typing of a constraint's goals stands.
+#[derive(Clone)]
+pub(crate) enum ConstraintTyping {
+    /// Loaded since the last typer run, which types it.
+    Pending,
+    /// The typed goals, one for each written goal, in its order.
+    Typed(TypedQuery),
+    /// The typer refused the goals, and said why where it did. The constraint is not checked
+    /// against the facts (§8.4): the refusal is its report.
+    Refused,
 }
 
 /// WI-20261121-MVQP8 — where a registered guard comes from.
@@ -3196,6 +3254,14 @@ pub struct KnowledgeBase {
         HashMap<Symbol, Option<Rc<Vec<(crate::kb::typing::SlotKey, crate::kb::typing::ColumnType)>>>>,
     >,
     pub(crate) rule_goal_cycle_memo: RefCell<HashMap<Symbol, u32>>,
+    // 077 S3.5c, question 5 (a) — the typing of each raw query asked
+    // (`KnowledgeBase::type_query`), a refusal included, keyed by its goals. Read off the clauses
+    // and the provisions as they stand, so dropped with the two memos above
+    // (`invalidate_rule_goal_columns`): wherever a clause is stored or taken out, and at a typer
+    // run.
+    pub(crate) typed_query_cache: RefCell<
+        HashMap<Vec<typed_query::GoalKey>, Result<typed_query::TypedQuery, typed_query::QueryRefused>>,
+    >,
     // The relations whose goal columns are being read right now, ON THE STACK: every insert
     // is paired with a remove on the way out, and a goal on one of them reads nothing. Not a
     // memo, so not dropped with the two above — a clause stored while a relation is being
@@ -3701,6 +3767,7 @@ impl KnowledgeBase {
             empty_scope_resolve_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_memo: RefCell::new(HashMap::new()),
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
+            typed_query_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_in_flight: RefCell::new(std::collections::HashSet::new()),
             sort_ops: SortOpsTable::default(),
             host_mapped_ops: std::collections::HashSet::new(),
@@ -3778,7 +3845,8 @@ impl KnowledgeBase {
     }
 
     /// WI-20261013-WF14Z — drop what [`Self::rule_goal_columns_memo`] and
-    /// [`Self::rule_goal_cycle_memo`] read off the clauses.
+    /// [`Self::rule_goal_cycle_memo`] read off the clauses, and the raw queries' kept typings
+    /// ([`Self::typed_query_cache`], 077 S3.5c).
     pub(crate) fn invalidate_rule_goal_columns(&self) {
         let mut columns = self.rule_goal_columns_memo.borrow_mut();
         if !columns.is_empty() {
@@ -3787,6 +3855,10 @@ impl KnowledgeBase {
         let mut cycles = self.rule_goal_cycle_memo.borrow_mut();
         if !cycles.is_empty() {
             cycles.clear();
+        }
+        let mut typed = self.typed_query_cache.borrow_mut();
+        if !typed.is_empty() {
+            typed.clear();
         }
     }
 
@@ -6277,6 +6349,27 @@ impl KnowledgeBase {
         guard: V,
         source: GuardSource,
     ) -> ConstraintId {
+        self.register_guard(guard, source, GuardGoals::Lowered)
+    }
+
+    /// 077 S3.5c — the loader's door for a quantified `constraint` a source writes: its
+    /// `LogicalQuery` (what selects the facts that re-fire it, and the quantifier it counts by)
+    /// and its goals, which the next typer run types as one query ([`ConstraintGoals`]).
+    pub(crate) fn add_constraint_guard(
+        &mut self,
+        query: TermId,
+        source: GuardSource,
+        goals: ConstraintGoals,
+    ) -> ConstraintId {
+        self.register_guard(query, source, GuardGoals::Written(goals))
+    }
+
+    fn register_guard<V: term_view::TermView>(
+        &mut self,
+        guard: V,
+        source: GuardSource,
+        goals: GuardGoals,
+    ) -> ConstraintId {
         use crate::eval::value::Value;
         use crate::kb::persist_subst::BindValue;
         // Own the guard carrier-agnostically. `as_bind_value` captures the whole
@@ -6305,8 +6398,41 @@ impl KnowledgeBase {
             kind: GuardKind::General,
             trigger_sorts,
             source,
+            goals,
         });
         id
+    }
+
+    /// 077 S3.5c — each written constraint's goals the typer has to type, by the guard's index.
+    /// Typed again at each typer run, as a rule body is: the facts and the clauses its goals
+    /// select may have changed since. One an earlier load refused is typed again too, and so
+    /// refused again at each later load that leaves it as it was — never skipped in silence.
+    pub(crate) fn constraint_goals_to_type(&self) -> Vec<(usize, ConstraintGoals, GuardSource)> {
+        self.guards
+            .iter()
+            .enumerate()
+            .filter_map(|(i, g)| match &g.goals {
+                GuardGoals::Written(goals) => Some((i, goals.clone(), g.source.clone())),
+                GuardGoals::Lowered => None,
+            })
+            .collect()
+    }
+
+    /// 077 S3.5c — every written constraint's goals, as written: what the checks a rule body's
+    /// goals are held to read of a constraint's (§6.2).
+    pub(crate) fn written_constraint_goals(&self) -> impl Iterator<Item = &Rc<NodeOccurrence>> + '_ {
+        self.guards.iter().flat_map(|g| match &g.goals {
+            GuardGoals::Written(goals) => goals.written.as_slice(),
+            GuardGoals::Lowered => &[],
+        })
+    }
+
+    /// 077 S3.5c — record what the typer made of guard `index`'s goals.
+    pub(crate) fn set_constraint_typing(&mut self, index: usize, typing: ConstraintTyping) {
+        match &mut self.guards[index].goals {
+            GuardGoals::Written(goals) => goals.typing = typing,
+            GuardGoals::Lowered => unreachable!("only a written constraint's goals are typed at load"),
+        }
     }
 
     /// Empty if reflect stdlib not loaded — guard then triggers on no sorts.
@@ -6478,11 +6604,10 @@ impl KnowledgeBase {
         let rule_id = self.assert_fact(term, clause_kind, domain, meta, label);
 
         for &idx in &guard_indices {
-            let query = self.guards[idx].query.clone();
             // WI-518: `evaluate_guard` resolves the constraint outright — occurrence
             // (`Value::Node`) leaves now resolve through `resolve_goals` like term
             // leaves, so there is no longer a gated outcome to defer here.
-            match self.evaluate_guard(&query) {
+            match self.evaluate_guard_at(idx) {
                 Ok(GuardStatus::Holds) => {}
                 Ok(GuardStatus::Violated) => {
                     self.retract(rule_id);
@@ -6561,14 +6686,22 @@ impl KnowledgeBase {
             if skipped.contains(&self.guards[idx].id) {
                 continue;
             }
-            let query = self.guards[idx].query.clone();
+            // A constraint whose goals the typer refused was reported there, and is not
+            // checked (§8.4). The typer types it again at each load, so a load that leaves it
+            // refused is refused for it too.
+            if matches!(
+                &self.guards[idx].goals,
+                GuardGoals::Written(ConstraintGoals { typing: ConstraintTyping::Refused, .. })
+            ) {
+                continue;
+            }
             let label = self.guards[idx].source.clone();
             // WI-513: `evaluate_guard` lowers the constraint through the shared
             // carrier-neutral `lower_query`, which surfaces an unsupported
             // LogicalQuery form (unknown ctor / non-goal leaf) loudly as a
             // `LowerError` rather than silently treating it as vacuously true.
             // WI-518: occurrence (`Value::Node`) leaves resolve like term leaves.
-            match self.evaluate_guard(&query) {
+            match self.evaluate_guard_at(idx) {
                 Ok(GuardStatus::Holds) => out.push(GuardCheck::Holds),
                 Ok(GuardStatus::Violated) => out.push(GuardCheck::Violated(label)),
                 // WI-628: a truncated-search verdict is neither Holds nor
@@ -6593,6 +6726,61 @@ impl KnowledgeBase {
         term_view::TermView::named_arg(view, self, field).map(|c| c.to_value())
     }
 
+    /// 077 S3.5c — evaluate guard `idx`. A written constraint runs the goals its typing gave
+    /// ([`ConstraintGoals`]); a guard registered from a value lowers its goals from the value,
+    /// typed where they run ([`Self::quantifier_goals`]).
+    fn evaluate_guard_at(&mut self, idx: usize) -> Result<GuardStatus, execute::LowerError> {
+        let query = self.guards[idx].query.clone();
+        let typed = match &self.guards[idx].goals {
+            GuardGoals::Lowered => None,
+            GuardGoals::Written(goals) => match &goals.typing {
+                ConstraintTyping::Typed(typed) => Some(GuardTyping {
+                    goals: typed.clone(),
+                    condition_len: goals.condition_len,
+                }),
+                ConstraintTyping::Pending => return Err(execute::LowerError::ConstraintNotTyped),
+                // The post-load check leaves it out; a fact asserted under it is not admitted.
+                ConstraintTyping::Refused => {
+                    return Err(execute::LowerError::QueryRefused(
+                        "its goals were refused where the constraint was loaded".to_string(),
+                    ))
+                }
+            },
+        };
+        self.evaluate_guard(&query, typed)
+    }
+
+    /// The goals of quantifier guard `guard` — its condition's, then its body's — typed as ONE
+    /// query (077 S3.5c), with how many are the condition's: as a written constraint's typing
+    /// gave them (`typed`), or lowered from the guard's value and typed where they run, as a
+    /// query a program builds is ([`Self::type_query_values`], refusals included).
+    fn quantifier_goals(
+        &mut self,
+        guard: &crate::eval::value::Value,
+        syms: &execute::LogicalQuerySymbols,
+        typed: Option<GuardTyping>,
+    ) -> Result<(TypedQuery, usize), execute::LowerError> {
+        if let Some(typed) = typed {
+            return Ok((typed.goals, typed.condition_len));
+        }
+        let mut goals: Vec<crate::eval::value::Value> = Vec::new();
+        if let Some(c) = self.guard_child(guard, syms.condition) {
+            goals.extend(self.lower_query_with(&c, syms)?);
+        }
+        let condition_len = goals.len();
+        if let Some(b) = self.guard_child(guard, syms.body) {
+            // empty_query produces no goals — treat as trivially true
+            goals.extend(self.lower_query_with(&b, syms)?);
+        }
+        if goals.is_empty() {
+            return Ok((TypedQuery::from_typing(Vec::new()), 0));
+        }
+        let n = goals.len();
+        let typed = self.type_query_values(goals)?;
+        assert_eq!(typed.len(), n, "the query typer routes each goal to one occurrence, in order");
+        Ok((typed, condition_len))
+    }
+
     /// Evaluate a `LogicalQuery` guard (read through `TermView`): `Ok(true)` if it
     /// holds, `Ok(false)` if violated, `Err(LowerError)` if the constraint uses a
     /// LogicalQuery form the shared lowerer cannot handle (WI-513 — surfaced loudly
@@ -6602,6 +6790,7 @@ impl KnowledgeBase {
     fn evaluate_guard(
         &mut self,
         guard: &crate::eval::value::Value,
+        typed: Option<GuardTyping>,
     ) -> Result<GuardStatus, execute::LowerError> {
         let syms = execute::LogicalQuerySymbols::resolve(self);
         let Some(functor) = term_view::TermView::head(guard, self).functor_sym() else {
@@ -6611,15 +6800,17 @@ impl KnowledgeBase {
         };
         let f = Some(functor);
         if f == syms.lone_q {
-            self.eval_count_guard(guard, &syms, 0, 1)
+            self.eval_count_guard(guard, &syms, 0, 1, typed)
         } else if f == syms.one_q {
-            self.eval_count_guard(guard, &syms, 1, 1)
+            self.eval_count_guard(guard, &syms, 1, 1, typed)
         } else if f == syms.some_q {
-            self.eval_count_guard(guard, &syms, 1, usize::MAX)
+            self.eval_count_guard(guard, &syms, 1, usize::MAX, typed)
         } else if f == syms.no_q {
-            self.eval_count_guard(guard, &syms, 0, 0)
+            self.eval_count_guard(guard, &syms, 0, 0, typed)
         } else if f == syms.forall_q {
-            self.eval_forall_guard(guard, &syms)
+            self.eval_forall_guard(guard, &syms, typed)
+        } else if typed.is_some() {
+            unreachable!("a written constraint's guard is one of the five quantifiers (§6.2)")
         } else if f == syms.negation {
             self.eval_negation_guard(guard, &syms)
         } else {
@@ -6638,7 +6829,7 @@ impl KnowledgeBase {
     ///
     /// **IT COUNTS ANSWERS, NOT PROOFS, AND THAT CHANGED IN WI-FFPGD** — deliberately,
     /// and it is the only consumer outside the relation face whose VERDICT moves.
-    /// `resolve_goals_with_truncation` deduplicates by projecting each solution onto
+    /// The guard's search deduplicates by projecting each solution onto
     /// the goal vector, so a body with an existential `?` that matches two rows
     /// agreeing on every goal variable now counts ONE where it counted two, and a
     /// `one_q` over it flips VIOLATED → HOLDS. That is the quantifier's own reading:
@@ -6660,27 +6851,14 @@ impl KnowledgeBase {
         syms: &execute::LogicalQuerySymbols,
         min: usize,
         max: usize,
+        typed: Option<GuardTyping>,
     ) -> Result<GuardStatus, execute::LowerError> {
-        let condition = self.guard_child(guard, syms.condition);
-        let body = self.guard_child(guard, syms.body);
-
-        let mut goals: Vec<crate::eval::value::Value> = Vec::new();
-        if let Some(c) = &condition {
-            goals.extend(self.lower_query_with(c, syms)?);
-        }
-        if let Some(b) = &body {
-            // empty_query produces no goals — treat as trivially true
-            goals.extend(self.lower_query_with(b, syms)?);
-        }
-
-        if goals.is_empty() {
+        // The condition's goals and the body's, one query, its answers counted.
+        let (query, _) = self.quantifier_goals(guard, syms, typed)?;
+        if query.is_empty() {
             // No goals means trivially satisfied; count depends on context
             return Ok(GuardStatus::from_holds(min == 0));
         }
-        // A guard's goals are read again from the constraint's value: the constraint was held to
-        // 060.1 §9 where its `⊥ :- …` clause was typed, at load, and this form has lost what
-        // fixed its goals there (`typing::QueryReading::Drained`).
-        let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
 
         let config = resolve::ResolveConfig {
             // One extra to detect overflow. `saturating_add` guards `some_q`,
@@ -6693,13 +6871,9 @@ impl KnowledgeBase {
             residuals: resolve::Residuals::DropAndRecord,
             ..resolve::ResolveConfig::default()
         };
-        // `resolve_goals_with_stats`, not `resolve_goals_with_truncation`: the latter
-        // returns `(solutions, truncated)` and drops `ResolveStats::errors`, so a fault
-        // inside the quantified query never reaches the message below. NOT
-        // `resolve_with_stats` — that front door takes a slice and re-binds each goal
-        // through `as_bind_value`, which unwraps a spliced occurrence; these goals come
-        // from a `LogicalQuery` and must take the path they always took.
-        let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
+        // With the stats: `ResolveStats::errors` carries a fault inside the quantified query to
+        // the message below, and `truncated` the cut search.
+        let (solutions, stats) = self.resolve_typed_with_stats(&query, &config);
         let incomplete = guard_search_incomplete(&stats);
         let count = solutions.len();
         // WI-628: a TRUNCATED search UNDERCOUNTS — branches abandoned at the
@@ -6767,39 +6941,21 @@ impl KnowledgeBase {
         &mut self,
         guard: &crate::eval::value::Value,
         syms: &execute::LogicalQuerySymbols,
+        typed: Option<GuardTyping>,
     ) -> Result<GuardStatus, execute::LowerError> {
-        let condition = self.guard_child(guard, syms.condition);
-        let body = self.guard_child(guard, syms.body);
-
-        let mut cond_goals: Vec<crate::eval::value::Value> = Vec::new();
-        if let Some(c) = &condition {
-            cond_goals.extend(self.lower_query_with(c, syms)?);
-        }
-        let mut body_goals: Vec<crate::eval::value::Value> = Vec::new();
-        if let Some(b) = &body {
-            body_goals.extend(self.lower_query_with(b, syms)?);
-        }
-        if body_goals.is_empty() {
+        // The condition selects the bindings and the body is asked of each (§6.2). The two are
+        // typed together, one query (077 S3.5c), as λProlog types `∀x. C(x) ⊃ B(x)`: the binder
+        // has one type, which its occurrences in the condition and in the body give it. So
+        // `forall ?x: tagV(?x) -: isInt(?x)` reads `tagV` at `isInt`'s `Int64`: every `Int64` a
+        // `tagV` fact holds is asked whether it is an `isInt`, and a fact at another type is no
+        // binding of the constraint.
+        let (typed, n_cond) = self.quantifier_goals(guard, syms, typed)?;
+        let (cond, body) = typed.goals().split_at(n_cond);
+        if body.is_empty() {
             return Ok(GuardStatus::Holds);
         }
-        // The condition selects the bindings and the body is asked of each (§6.2): the body is
-        // under `not` in what the guard decides, and fixes nothing of the condition. So the
-        // condition is typed ALONE, and the body with it, the condition's types read into the
-        // body's goals. (The constraint's goals clause, `⊥ :- C, B`, is for the load's typing
-        // and holds the body as a conjunct.) Typed together, the body's column fixed the
-        // condition's: `forall ?x: tagV(?x) -: isInt(?x)` routed `tagV`'s open `?t` at `isInt`'s
-        // `Int64`, its typed column dropped `wrap(red)`, and the violation was never asked
-        // (060.1 §9 item 4: a typed column fills through the domain its citation fixes).
-        let n_cond = cond_goals.len();
-        let n_body = body_goals.len();
-        let cond = self.type_query_goals(&cond_goals, typing::QueryReading::Drained)?;
-        let typed = self.type_query_goals(&[cond_goals, body_goals].concat(), typing::QueryReading::Drained)?;
-        assert_eq!(
-            (cond.len(), typed.len()),
-            (n_cond, n_cond + n_body),
-            "type_query_goals routes each goal to one occurrence, in order"
-        );
-        let (cond, body) = (cond.as_slice(), &typed[n_cond..]);
+        // The condition's goals, as the whole's typing gave them.
+        let cond_query = TypedQuery::from_typing(cond.to_vec());
 
         let empty = subst::Substitution::new();
         let mut cond_vars: Vec<VarId> = Vec::new();
@@ -6824,7 +6980,7 @@ impl KnowledgeBase {
         };
         let mut fuel = resolve::DEFAULT_MAX_STEPS;
         let mut undecided: Option<String> = None;
-        let mut stream = self.resolve_lazy_goals(cond.to_vec(), &selecting);
+        let mut stream = self.resolve_lazy(&cond_query, &selecting);
         // `Err` ends the stream (a fault, or a cut search's end), and the stream's stats say
         // which below.
         while let Ok(Some(selected)) = stream.next_solution(self) {
@@ -6872,7 +7028,9 @@ impl KnowledgeBase {
                 dedup_answers: false,
                 ..resolve::ResolveConfig::default()
             };
-            let (answers, stats) = self.resolve_goals_with_stats(instance, &answering);
+            // The body's typed goals at the selected binding's values: the body's typing, handed on.
+            let instance = TypedQuery::from_typing(instance);
+            let (answers, stats) = self.resolve_typed_with_stats(&instance, &answering);
             fuel = fuel.saturating_sub(stats.steps);
             if !answers.is_empty() {
                 continue;
@@ -6914,7 +7072,8 @@ impl KnowledgeBase {
                 // negation of empty_query (always true) = false
                 return Ok(GuardStatus::Violated);
             }
-            let goals = self.type_query_goals(&goals, typing::QueryReading::Drained)?;
+            // A query a program built: typed where it runs, as a written one is (077 S3.5c).
+            let query = self.type_query_values(goals)?;
             let config = resolve::ResolveConfig {
                 max_solutions: 1,
                 // WI-519: only a DEFINITE inner solution refutes the negation; a
@@ -6922,7 +7081,7 @@ impl KnowledgeBase {
                 residuals: resolve::Residuals::DropAndRecord,
                 ..resolve::ResolveConfig::default()
             };
-            let (solutions, stats) = self.resolve_goals_with_stats(goals, &config);
+            let (solutions, stats) = self.resolve_typed_with_stats(&query, &config);
             // WI-628: negation holds iff the inner query has no DEFINITE solution;
             // but an empty result from a TRUNCATED search is UNDECIDED (the
             // refuting solution may sit past the depth cut), so it must NOT read as
@@ -8155,11 +8314,16 @@ impl KnowledgeBase {
     /// child that carries its own span (an occurrence) contributes it, and any other
     /// carrier inherits its parent's — a degraded location, never a dropped check.
     pub fn undefined_rule_body_goals(&self, rid: RuleId) -> Vec<(Symbol, SourceSpan)> {
+        self.undefined_body_goals(self.rule_body_nodes(rid))
+    }
+
+    /// [`Self::undefined_rule_body_goals`] over `goals`, a body's goals: a rule's, or a
+    /// quantified constraint's, which no clause holds (077 S3.5c).
+    pub(crate) fn undefined_body_goals(&self, goals: &[Rc<NodeOccurrence>]) -> Vec<(Symbol, SourceSpan)> {
         // `Value::node` is the NORMALIZING constructor (WI-1025): a `Spliced` body
         // node unwraps to the value it carries here, rather than riding as a carrier
         // wrapping a carrier that every reader below would have to see through.
-        let body: Vec<(crate::eval::Value, SourceSpan)> = self
-            .rule_body_nodes(rid)
+        let body: Vec<(crate::eval::Value, SourceSpan)> = goals
             .iter()
             .map(|n| (crate::eval::Value::node(Rc::clone(n)), n.span))
             .collect();
@@ -10348,7 +10512,7 @@ impl KnowledgeBase {
     /// `unify_rebind = false` (a `Value::Term` pattern head therefore resolves
     /// byte-identically to `match_view(reify(pattern), target)`, the pre-WI-683
     /// path). `match_view` stays the fast path for the many term-pattern callers
-    /// (reflect matching, external rows, simp).
+    /// (reflect matching, external rows).
     pub fn match_view_value_pattern<V: term_view::TermView>(
         &self,
         pattern: &crate::eval::value::Value,
@@ -16032,7 +16196,7 @@ mod tests {
             max_solutions: 4,
             ..resolve::ResolveConfig::default()
         };
-        let solutions = kb.resolve(&[goal], &config);
+        let solutions = kb.resolve(&[goal], &config).expect("the query types");
         assert_eq!(
             solutions.len(),
             1,
@@ -16132,7 +16296,7 @@ mod tests {
             max_solutions: 8,
             ..resolve::ResolveConfig::default()
         };
-        let solutions = kb.resolve(&[goal], &config);
+        let solutions = kb.resolve(&[goal], &config).expect("the query types");
 
         // The dedup fingerprints the Node structure, so it keeps both — it does
         // NOT collapse them to one var key (the pre-WI-348 materialize-to-`TermId` bug).
@@ -16777,8 +16941,11 @@ mod tests {
         let mut kb = KnowledgeBase::new();
         crate::kb::load::register_prelude(&mut kb);
         let p = kb.intern("symref_p");
-        let foo = kb.intern("symref_foo");
-        let bar = kb.intern("symref_bar");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        let scope = kb.global_scope();
+        let foo = kb.define_symbol("symref_foo", "symref_foo", crate::intern::SymbolKind::Entity, scope);
+        let bar = kb.define_symbol("symref_bar", "symref_bar", crate::intern::SymbolKind::Entity, scope);
         let domain = kb.intern("test");
 
         // The fact is stored the CLASSICAL way: a hash-consed `p(Ref(foo))`.
@@ -16808,14 +16975,14 @@ mod tests {
         //     that stored it as `Term::Ref` — through the discrimination tree,
         //     which is where a head-spelling disagreement would surface.
         assert_eq!(
-            kb.resolve_goals(vec![query(foo)], &config).len(),
+            kb.resolve_goals(vec![query(foo)], &config).expect("the query types").len(),
             1,
             "a SymbolRef goal must match its own Term::Ref twin in the index",
         );
         // …and the match is on the SYMBOL, not on "any symbol": a different one
         // must not match, or (1) would pass for a carrier that keys nothing.
         assert_eq!(
-            kb.resolve_goals(vec![query(bar)], &config).len(),
+            kb.resolve_goals(vec![query(bar)], &config).expect("the query types").len(),
             0,
             "a different symbol must not match — (1) must be discriminating",
         );
@@ -16844,7 +17011,7 @@ mod tests {
             named: Rc::from(Vec::<(Symbol, Value)>::new()),
         };
         assert_eq!(
-            kb.resolve_goals(vec![term_query], &config).len(),
+            kb.resolve_goals(vec![term_query], &config).expect("the query types").len(),
             1,
             "the pre-existing carrier is untouched",
         );
@@ -17299,7 +17466,10 @@ mod tests {
         register_prelude(&mut kb);
 
         let vf = kb.intern("vf");
-        let g = kb.intern("g");
+        // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+        // data term whose functor names nothing is refused there (WI-1058).
+        let scope = kb.global_scope();
+        let g = kb.define_symbol("g", "g", crate::intern::SymbolKind::Entity, scope);
         let thing = kb.intern("thing");
         let sort = ClauseKind::Fact;
         let domain = kb.intern("test");
@@ -17357,7 +17527,7 @@ mod tests {
             pos_args: SmallVec::from_elem(g_y, 1),
             named_args: SmallVec::new(),
         });
-        let sols = kb.resolve(&[q_var], &config);
+        let sols = kb.resolve(&[q_var], &config).expect("the query types");
         assert_eq!(
             sols.len(),
             1,
@@ -17382,7 +17552,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         assert_eq!(
-            kb.resolve(&[q_ok], &config).len(),
+            kb.resolve(&[q_ok], &config).expect("the query types").len(),
             1,
             "vf(g(\"active\")) should hold"
         );
@@ -17400,7 +17570,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         assert_eq!(
-            kb.resolve(&[q_no], &config).len(),
+            kb.resolve(&[q_no], &config).expect("the query types").len(),
             0,
             "vf(g(\"missing\")) should fail"
         );
@@ -17669,6 +17839,7 @@ mod tests {
         let relation = Value::Relation {
             query: Rc::new(Value::Unit),
             columns: Rc::from(vec![]),
+            typed: None,
         };
         let entity = Value::Entity {
             functor: mk,
@@ -17750,6 +17921,7 @@ mod tests {
         let relation = Value::Relation {
             query: Rc::new(Value::Unit),
             columns: Rc::from(vec![]),
+            typed: None,
         };
         let proof = kb.prove_rule_predicate(pr, vec![under_mk(relation), Value::Int(0)]);
         assert!(
@@ -19511,14 +19683,14 @@ end
             let fact = unary(&mut kb, held, face_ref);
             let rid = kb.assert_fact(fact, ClauseKind::Fact, domain, None, ClauseLabel::Runtime);
             let by_instance = unary(&mut kb, held, c_ref);
-            assert!(kb.resolve(&[by_instance], &config).is_empty(), "{qn}: the instance does not find the type");
+            assert!(kb.resolve(&[by_instance], &config).expect("the query types").is_empty(), "{qn}: the instance does not find the type");
             let by_type = unary(&mut kb, held, face_ref);
-            assert_eq!(kb.resolve(&[by_type], &config).len(), 1, "{qn}: the type finds itself");
+            assert_eq!(kb.resolve(&[by_type], &config).expect("the query types").len(), 1, "{qn}: the type finds itself");
             kb.retract(rid);
             let fact = unary(&mut kb, held, c_ref);
             let rid = kb.assert_fact(fact, ClauseKind::Fact, domain, None, ClauseLabel::Runtime);
             let by_type = unary(&mut kb, held, face_ref);
-            assert!(kb.resolve(&[by_type], &config).is_empty(), "{qn}: the type does not find the instance");
+            assert!(kb.resolve(&[by_type], &config).expect("the query types").is_empty(), "{qn}: the type does not find the instance");
             kb.retract(rid);
         }
 
@@ -19543,7 +19715,7 @@ end
             named_args: SmallVec::from_elem((x, vt), 1),
         });
         let goal = unary(&mut kb, held, pattern);
-        assert!(kb.resolve(&[goal], &config).is_empty(), "`held(Foo(X: ?v))` does not find `held(Foo[X = Int64])`");
+        assert!(kb.resolve(&[goal], &config).expect("the query types").is_empty(), "`held(Foo(X: ?v))` does not find `held(Foo[X = Int64])`");
 
         // The printer writes a type as DATA with the bracket, and the instance bare.
         let printer = TermPrinter::new(&kb);

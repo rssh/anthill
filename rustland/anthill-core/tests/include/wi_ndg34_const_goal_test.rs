@@ -77,7 +77,7 @@ use anthill_core::kb::KnowledgeBase;
 /// DEFINITE solutions of `pattern`: a residual is a withheld verdict, never an answer.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()

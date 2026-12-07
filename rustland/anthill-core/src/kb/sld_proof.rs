@@ -702,8 +702,10 @@ end
             goal(&mut kb, "g8u.IntList.induction", vec![pred]),
         ];
         for g in goals {
-            let (plain, stats) = kb.resolve_goals_with_stats(vec![g.clone()], &config);
-            let stream = kb.resolve_lazy_goal_with_proof(g.clone(), &config);
+            // One typing for both searches, so they run the same goal.
+            let query = kb.type_query_values(vec![g.clone()]).expect("the query types");
+            let (plain, stats) = kb.resolve_typed_with_stats(&query, &config);
+            let stream = kb.resolve_lazy_with_proof(&query, &config);
             let proved = stream.drain_with_proofs(&mut kb, false);
             assert_eq!(proved.steps, stats.steps, "proof mode took other steps for {g:?}");
             assert_eq!(proved.truncated, stats.truncated, "proof mode cut the search otherwise for {g:?}");
@@ -749,8 +751,8 @@ end
         let p = Value::term(kb.alloc(Term::Var(Var::Global(p))));
         let ask = kb.make_goal_value(of, vec![negation.clone(), p]);
 
-        let (plain, _) = kb.resolve_goals_with_stats(vec![negation], &config);
-        let (proved, _) = kb.resolve_goals_with_stats(vec![ask], &config);
+        let (plain, _) = kb.resolve_goals_with_stats(vec![negation], &config).expect("the query types");
+        let (proved, _) = kb.resolve_goals_with_stats(vec![ask], &config).expect("the query types");
         assert_eq!((plain.len(), proved.len()), (1, 1), "each is answered, conditionally");
         assert!(
             plain.iter().all(|s| !s.is_definite()),

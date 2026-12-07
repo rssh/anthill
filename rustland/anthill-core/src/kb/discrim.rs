@@ -885,7 +885,7 @@ impl<L: Clone> SubstTree<L> {
         self.query_resolved_mode(kb, query, false, resolve_term)
     }
 
-    /// [`query_resolved`] with an explicit `match_mode`. `match_view` passes
+    /// [`query_resolved`] with an explicit `match_mode`. `match_view_oneway` passes
     /// `true` (one-directional matching: a flex-`Global` target var is inert —
     /// matches only a stored pattern var, never a concrete fact, and is not
     /// bound). Everything else keeps the wildcard query-var semantics via

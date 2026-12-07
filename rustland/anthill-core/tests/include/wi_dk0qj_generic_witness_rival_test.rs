@@ -24,7 +24,10 @@
 //!   `MySet`'s `O` (the ticket's half (b)), and — below a sole `ByInner` — the witness's own
 //!   `OI` (half (a), the nested slot, which the sub-goal recursion re-derived at `Withhold`).
 //!   Each named slot on that route is now answered by a sole provider only, at every depth,
-//!   and the goal delays on a tie, as §5.2 says.
+//!   and the goal delays on a tie, as §5.2 says. Since 077 S3.5c the door types such a goal
+//!   where it is asked, as the written query is, so it answers as the query does
+//!   ([`a_run_time_goal_answers_as_the_written_query`]), and no goal of this module reaches the
+//!   derivation from the values.
 //!
 //! A typed host call and a rule body answered by `Flat` before this ticket and after it.
 //!
@@ -36,17 +39,20 @@
 //!   fails on both shapes (`false` definite), and on the `<=>` spelling measured alone (`true`
 //!   answers nothing);
 //! * the bridge answering a non-type-carried named slot at `Withhold`:
-//!   [`a_run_time_goal_takes_no_rival_for_the_carriers_own_slot`] fails (`false` definite), and
-//!   so does [`a_run_time_goal_takes_no_rival_for_a_witness_own_slot`], whose sub-slot is then
+//!   `a_run_time_goal_takes_no_rival_for_the_carriers_own_slot` failed (`false` definite), and
+//!   so did `a_run_time_goal_takes_no_rival_for_a_witness_own_slot`, whose sub-slot was then
 //!   derived below a withheld goal;
 //! * a chosen provider's named slot re-derived at `Withhold` below an unranked goal:
-//!   [`a_run_time_goal_takes_no_rival_for_a_witness_own_slot`] fails; the carrier's-own-slot
-//!   row passes.
+//!   `a_run_time_goal_takes_no_rival_for_a_witness_own_slot` failed; the carrier's-own-slot
+//!   row passed.
 //!
-//! [`the_typed_routes_answer_by_the_witness_the_set_was_built_with`] and
-//! [`a_sole_provider_still_answers_a_run_time_goal`] pass either way by design: the first is
-//! the answer the others are held to, the second a slot with one provider, which no ranking
-//! changes.
+//! Those two back-outs were measured on the goal built at run time before 077 S3.5c, when no load
+//! typed it; the rows they failed are folded into
+//! [`a_run_time_goal_answers_as_the_written_query`], which no longer reaches the bridge's
+//! derivation.
+//!
+//! [`the_typed_routes_answer_by_the_witness_the_set_was_built_with`] passes either way by design:
+//! it is the answer the others are held to.
 
 use anthill_core::eval::{HostValue, Interpreter, Value};
 use anthill_core::kb::resolve::{bridge_derivations_by_this_thread, ResolveConfig};
@@ -159,7 +165,7 @@ struct Answers {
 fn answers(
     make: &str,
     x: &str,
-    goals: fn(&mut KnowledgeBase, &[&str]) -> Vec<anthill_core::kb::load::QueryPattern>,
+    goals: fn(&mut KnowledgeBase, &[&str]) -> anthill_core::kb::TypedQuery,
 ) -> Answers {
     let mut counts = [(0, 0); 2];
     let mut derived = 0;
@@ -172,7 +178,7 @@ fn answers(
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
         let goals = goals(&mut kb, &patterns);
         let before = bridge_derivations_by_this_thread();
-        let (sols, stats) = kb.resolve_with_stats(&goals, &ResolveConfig::default());
+        let (sols, stats) = kb.resolve_typed_with_stats(&goals, &ResolveConfig::default());
         derived += bridge_derivations_by_this_thread() - before;
         assert!(!stats.truncated && stats.errors.is_empty(), "{patterns:?}: a complete search: {stats:?}");
         counts[at] = (sols.iter().filter(|s| s.is_definite()).count(), sols.len());
@@ -184,6 +190,12 @@ fn answers(
         false_all: counts[1].1,
         derived,
     }
+}
+
+/// Goals built at run time, typed where they are asked, as the raw door types them (077 S3.5c).
+fn run_time_query(kb: &mut KnowledgeBase, patterns: &[&str]) -> anthill_core::kb::TypedQuery {
+    let goals = crate::common::run_time_goals(kb, patterns);
+    kb.type_query(&goals).expect("the query types")
 }
 
 /// A written query is typed where it is read, as a rule body is: `?s` is at `flat`'s result
@@ -209,7 +221,7 @@ fn a_written_query_reads_the_slot_its_calls_result_writes() {
         ];
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
         let goals = crate::common::query_goals(&mut kb, &patterns);
-        let sols = kb.resolve(&goals, &ResolveConfig::default());
+        let sols = kb.resolve_typed(&goals, &ResolveConfig::default());
         assert_eq!(
             (sols.iter().filter(|s| s.is_definite()).count(), sols.len()),
             (expected, expected),
@@ -218,46 +230,22 @@ fn a_written_query_reads_the_slot_its_calls_result_writes() {
     }
 }
 
-/// HALF (b): a goal no load typed holds the set's value and not its type, so `MySet`'s own `O`
-/// is built from the value — and the value chose `Flat` and does not say so. Three providers
-/// match, none is the one, and the goal is left undecided, neither answer definite. FAILS with
-/// the bridge answering the slot at `Withhold`: `false` definite, `PairNe`'s.
+/// A GOAL BUILT AT RUN TIME is typed where it is asked (077 S3.5c), as the written query is, and
+/// answers as it does: `?s` at `flat`'s result type, `O = Flat` written there, `true` and nothing
+/// built from a value — on both of the ticket's shapes, and where each slot has ONE provider
+/// (`Int64`'s own ordering; `ByInner` over `Boxed[E = Int64]` with `Int64`'s below it).
+///
+/// These were three rows before, on a goal no load typed, which held the set's value and not its
+/// type: `MySet`'s own `O` (half (b)) and the witness's `OI` (half (a)) were built from the value,
+/// three providers matched, none was the one, and the goal was undecided at either answer; where
+/// each slot had one provider it answered definitely, its dictionary derived from the value. No
+/// goal reaches that derivation from these rows now.
 #[test]
-fn a_run_time_goal_takes_no_rival_for_the_carriers_own_slot() {
-    let got = answers("flat", ELEMENT, crate::common::run_time_goals);
-    assert_eq!(
-        got,
-        Answers { true_definite: 0, true_all: 1, false_definite: 0, false_all: 1, derived: 2 },
-        "undecided at either answer, the dictionary derived from the value each time"
-    );
-}
-
-/// HALF (a), THE NESTED SLOT: the top slot has one provider, `ByInner`, which is exact; its own
-/// `OI` is chosen by the same construction and carried no more than `O` is, so it is not
-/// ranked either, and the goal is undecided. FAILS with a chosen provider's named slot
-/// re-derived at `Withhold` below the unranked goal: `false` definite, `PairNe`'s.
-#[test]
-fn a_run_time_goal_takes_no_rival_for_a_witness_own_slot() {
-    let got = answers("nested", BOXED, crate::common::run_time_goals);
-    assert_eq!(
-        got,
-        Answers { true_definite: 0, true_all: 1, false_definite: 0, false_all: 1, derived: 2 },
-        "undecided at either answer, the dictionary derived from the value each time"
-    );
-}
-
-/// CONTROL: where each slot has ONE provider — `Int64`'s own ordering, and `ByInner` over
-/// `Boxed[E = Int64]` with `Int64`'s below it — the run-time goal answers definitely: the
-/// provider is exact, the route is not refused. Passes either way by design.
-#[test]
-fn a_sole_provider_still_answers_a_run_time_goal() {
-    for (make, x) in [("ints", "5"), ("nestedInts", "dk0qj.Boxed.boxed(v: 5)")] {
-        let got = answers(make, x, crate::common::run_time_goals);
-        assert_eq!(
-            got,
-            Answers { true_definite: 1, true_all: 1, false_definite: 0, false_all: 0, derived: 2 },
-            "{make}: a sole provider answers, its dictionary derived from the value each time"
-        );
+fn a_run_time_goal_answers_as_the_written_query() {
+    for (make, x) in [("flat", ELEMENT), ("nested", BOXED), ("ints", "5"), ("nestedInts", "dk0qj.Boxed.boxed(v: 5)")] {
+        let want = Answers { true_definite: 1, true_all: 1, false_definite: 0, false_all: 0, derived: 0 };
+        assert_eq!(answers(make, x, run_time_query), want, "{make}: the goal built at run time");
+        assert_eq!(answers(make, x, crate::common::query_goals), want, "{make}: the written query");
     }
 }
 
@@ -276,7 +264,7 @@ fn the_typed_routes_answer_by_the_witness_the_set_was_built_with() {
         for (literal, expected) in [("true", 1), ("false", 0)] {
             let pattern = format!("dk0qj.{rule}({ELEMENT}, {literal})");
             let goals = crate::common::query_goals(&mut kb, &[pattern.as_str()]);
-            let sols = kb.resolve(&goals, &ResolveConfig::default());
+            let sols = kb.resolve_typed(&goals, &ResolveConfig::default());
             assert_eq!(
                 (sols.iter().filter(|s| s.is_definite()).count(), sols.len()),
                 (expected, expected),

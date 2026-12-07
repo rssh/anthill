@@ -154,10 +154,14 @@ end
     );
 }
 
-/// The added field must not break SLD-queryability: a full-arity goal binding
-/// `name` to the op and `meta` to a fresh var still resolves the fact (the
-/// discrimination tree keys on total arity — the WI-348 contract, now with 8
-/// fields).
+/// The added field must not break SLD-queryability: a full-arity goal, every field a fresh
+/// var, still resolves the fact, and one answer binds `name` to the op (the
+/// discrimination tree keys on total arity — the WI-348 contract, now with 8 fields).
+///
+/// `name` is bound by the answer, not written into the goal: a goal is typed as a rule body
+/// is (077 S3.5c item 6), and a rule body cannot spell an operation in `OperationInfo`'s
+/// `name` — it binds it by a join (`reflect.anthill`, at `DeclarationMeta`). MEASURED: the
+/// goal with `name: Ref(op)` was refused, "expected an operation carrying an anthill body".
 #[test]
 fn meta_bearing_operation_info_is_sld_queryable() {
     let mut kb = load_kb_with(SRC);
@@ -166,7 +170,9 @@ fn meta_bearing_operation_info_is_sld_queryable() {
     let op_info_sym = kb
         .try_resolve_symbol("anthill.reflect.OperationInfo")
         .unwrap();
-    let name_ref = kb.alloc(Term::Ref(op));
+    let name_key = kb.intern("name");
+    let name_vid = kb.fresh_var(name_key);
+    let name_var = kb.alloc(Term::Var(Var::Global(name_vid)));
 
     let fields = [
         "name",
@@ -183,7 +189,7 @@ fn meta_bearing_operation_info_is_sld_queryable() {
         .map(|field| {
             let key = kb.intern(field);
             let val = if *field == "name" {
-                name_ref
+                name_var
             } else {
                 let v = kb.fresh_var(key);
                 kb.alloc(Term::Var(Var::Global(v)))
@@ -197,13 +203,19 @@ fn meta_bearing_operation_info_is_sld_queryable() {
         named_args,
     });
 
+    // Every answer: the op's row is one of the stdlib's many.
     let config = ResolveConfig {
-        max_solutions: 16,
+        max_solutions: 0,
         ..ResolveConfig::default()
     };
-    let solutions = kb.resolve(&[goal], &config);
+    let solutions = kb.resolve(&[goal], &config).expect("the query types");
     assert!(
-        !solutions.is_empty(),
-        "an OperationInfo fact carrying a `meta` field must remain SLD-queryable",
+        solutions.iter().any(|s| {
+            let name = kb.reify(name_var, &s.subst);
+            kb.value_symbol(&name) == Some(op)
+        }),
+        "an OperationInfo fact carrying a `meta` field must remain SLD-queryable: \
+         no answer of {} binds `name` to the op",
+        solutions.len(),
     );
 }

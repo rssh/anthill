@@ -125,7 +125,7 @@ fn answer(kb: &mut anthill_core::kb::KnowledgeBase, ns: &str, spelling: &str) ->
             kb,
             &format!("anthill.prelude.PartialOrd.gt({ns}.Point.pt(2, 1), {ns}.Point.pt(1, 9))"),
         );
-        let got = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         return match got.as_slice() {
             [] => "false".to_string(),
             [one] if one.is_definite() => "true".to_string(),
@@ -287,7 +287,7 @@ end
     let mut kb = crate::common::load_kb_with(src);
     let holds = |kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str| {
         let goal = crate::common::query_pattern_term(kb, pattern);
-        let got = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         match got.as_slice() {
             [] => Some(false),
             [one] if one.is_definite() => Some(true),
@@ -388,7 +388,7 @@ end
 /// while undecided.
 fn holds(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> Option<bool> {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let got = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     match got.as_slice() {
         [] => Some(false),
         [one] if one.is_definite() => Some(true),

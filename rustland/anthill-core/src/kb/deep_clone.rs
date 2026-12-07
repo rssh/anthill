@@ -51,8 +51,8 @@
 //! error, not a copy that is quietly missing something ([`DeepCloneError`]).
 //!
 //! The memo caches whose rows hold an `Rc` (`requires_chain_cache` and its eight
-//! siblings, `resolve_cache` and `empty_scope_resolve_cache`, and the two rule-goal memos:
-//! thirteen) START EMPTY in the copy.
+//! siblings, `resolve_cache` and `empty_scope_resolve_cache`, the two rule-goal memos, and the
+//! raw queries' kept typings, `typed_query_cache`: fourteen) START EMPTY in the copy.
 //! Each memoizes an answer computed from the declarations, each already has an invalidation
 //! the load calls (`invalidate_requires_chain_cache`, `invalidate_resolve_cache`,
 //! `invalidate_rule_goal_columns`), so "empty" is a
@@ -331,9 +331,10 @@ impl Copier {
             Value::Var(var) => Value::Var(plain(var)),
             Value::SymbolRef(sym) => Value::SymbolRef(plain(sym)),
             Value::Node(occ) => Value::Node(self.node(occ)),
-            Value::Relation { query, columns } => Value::Relation {
+            Value::Relation { query, columns, typed } => Value::Relation {
                 query: self.shared(query, |c, q| Rc::new(c.value(q))),
                 columns: self.shared(columns, |_, cols| cols.iter().map(plain).collect()),
+                typed: typed.as_ref().map(|t| self.typed_query(t)),
             },
             // Handles into ONE interpreter's arenas. See `DeepCloneError::ArenaHandle`.
             Value::Closure(_) => self.arena_handle("closure"),
@@ -1014,6 +1015,7 @@ impl Copier {
             kind,
             trigger_sorts,
             source,
+            goals,
         } = guard;
         Guard {
             id: plain(id),
@@ -1021,7 +1023,36 @@ impl Copier {
             kind: plain(kind),
             trigger_sorts: plain(trigger_sorts),
             source: plain(source),
+            goals: self.guard_goals(goals),
         }
+    }
+
+    fn guard_goals(&mut self, goals: &GuardGoals) -> GuardGoals {
+        match goals {
+            GuardGoals::Lowered => GuardGoals::Lowered,
+            GuardGoals::Written(ConstraintGoals {
+                written,
+                condition_len,
+                bounds,
+                domain,
+                typing,
+            }) => GuardGoals::Written(ConstraintGoals {
+                written: self.nodes(written),
+                condition_len: plain(condition_len),
+                bounds: bounds.iter().map(|(v, ty)| (plain(v), self.value(ty))).collect(),
+                domain: plain(domain),
+                typing: match typing {
+                    ConstraintTyping::Pending => ConstraintTyping::Pending,
+                    ConstraintTyping::Refused => ConstraintTyping::Refused,
+                    ConstraintTyping::Typed(typed) => ConstraintTyping::Typed(self.typed_query(typed)),
+                },
+            }),
+        }
+    }
+
+    /// A typed query's goals, each copied: the typing they carry is on their occurrences.
+    fn typed_query(&mut self, typed: &TypedQuery) -> TypedQuery {
+        TypedQuery::from_typing(typed.goals().iter().map(|g| self.value(g)).collect())
     }
 
     fn operation_record(&mut self, record: &OperationRecord) -> OperationRecord {
@@ -1344,6 +1375,7 @@ impl KnowledgeBase {
             empty_scope_resolve_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_memo: RefCell::new(HashMap::new()),
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
+            typed_query_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_in_flight: RefCell::new(HashSet::new()),
             sort_ops: plain(&self.sort_ops),
             host_mapped_ops: plain(&self.host_mapped_ops),
@@ -1468,6 +1500,18 @@ mod tests {
         let mut consts: Vec<_> = kb.const_bodies.iter().collect();
         consts.sort_by_key(|(name, _)| name.to_bits());
         roots.extend(consts.into_iter().map(|(_, body)| body));
+        // A written constraint's goals, and the goals its typing gave (077 S3.5c).
+        for guard in &kb.guards {
+            if let GuardGoals::Written(goals) = &guard.goals {
+                roots.extend(goals.written.iter());
+                if let ConstraintTyping::Typed(typed) = &goals.typing {
+                    roots.extend(typed.goals().iter().filter_map(|g| match g {
+                        Value::Node(occ) => Some(occ),
+                        _ => None,
+                    }));
+                }
+            }
+        }
         roots
     }
 
@@ -1756,6 +1800,7 @@ mod tests {
         let relation = Value::Relation {
             query: watched(&mut alive, Rc::new(tuple.clone())),
             columns: watched(&mut alive, Vec::new().into()),
+            typed: None,
         };
         let original = Value::Entity {
             functor: name,

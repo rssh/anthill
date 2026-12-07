@@ -147,7 +147,7 @@ fn r3_errors(src: &str) -> Vec<String> {
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// The clauses stored under `qn` — `None` when nothing is named `qn` at all, which is

@@ -308,9 +308,17 @@ pub enum Value {
     /// `Relation.splitFirst` (a host builtin) runs the query and pumps a
     /// [`crate::eval::stream::StreamSource::MaterializedResolver`] over `columns`.
     /// `Rc` payloads keep `clone` O(1) (an arg-bind / var-read cost).
+    ///
+    /// - `typed` — 077 S3.5c (question 4 (a)): the goals a typing gave the query, where one
+    ///   did. A citation written in a body (`tag3(e)`) is typed where its body is, and its
+    ///   goal is handed on with what that typing captured (the requirements it passes), opened
+    ///   at the call's values; `project` and `rename` keep the operand's, the goals being the
+    ///   same. `None` for a query a combinator assembles at run time (`where`, `join`, `union`,
+    ///   `fix`, `negate`): it is typed where it runs, as a written query is, refusals included.
     Relation {
         query: Rc<Value>,
         columns: Rc<[(Symbol, VarId)]>,
+        typed: Option<crate::kb::TypedQuery>,
     },
 }
 

@@ -951,6 +951,9 @@ fn an_inferred_column_is_checked_as_a_written_one() {
 /// STATED LIMIT, PASSES EITHER WAY: a bound filled at the caller's own type parameter is
 /// checked only where the caller holds that parameter's `SortDomain`. `at[A = Colour]([])`
 /// reads both of `tag3`'s solutions; under `requires SortDomain[T = A]`, the one at `Colour`.
+///
+/// Fails under 077 S3.5c's [R] (a cited relation's goal is typed again, as written, when it is
+/// drained); the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_bound_at_the_callers_parameter_is_checked_through_its_domain_only() {
     let ns = "wi0rrqp.l2";

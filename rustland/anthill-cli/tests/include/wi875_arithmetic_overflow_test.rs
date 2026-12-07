@@ -221,10 +221,10 @@ fn ordinary_arithmetic_is_unchanged() {
 /// ordinary answer there — which is what the fault message points the user at.
 ///
 /// BOTH operands are past `i64::MAX`, and that is not incidental: a literal selects
-/// its carrier on its own, so a mixed pair reaches no slot at all (see
-/// [`mixing_int64_and_bigint_operands_faults`] below — an earlier draft of this test
-/// wrote `add(2^63, 1, ?r)` and measured `no solutions`, which is how that second
-/// bug was found). `wi863_operator_arithmetic_test::bigint_div_and_mod_compute` puts
+/// its carrier on its own, so a mixed pair is refused where the query is read (see
+/// [`mixing_int64_and_bigint_operands_is_refused_where_read`] below — an earlier draft
+/// of this test wrote `add(2^63, 1, ?r)` and measured `no solutions`, which is how the
+/// run-time arm for a mixed pair was found). `wi863_operator_arithmetic_test::bigint_div_and_mod_compute` puts
 /// both operands past the boundary for the same reason.
 ///
 /// CONTROL for the BigInt slots' `Option` -> [`ArithOutcome`] rewrite: passes either
@@ -245,45 +245,77 @@ fn bigint_computes_where_int64_overflows() {
     );
 }
 
-/// Two numbers of DIFFERENT carriers reach no slot of `builtin_arith`, and used to
-/// answer a bare `no solutions` for it — the same wrong shape as the overflow this
-/// ticket fixes, and reachable by following the overflow fault's own advice halfway
-/// (convert ONE operand with `to_bigint` and you land here). An answer exists, so by
-/// [`ArithOutcome`]'s rule the resolver must say it cannot compute it rather than
-/// report the relation empty.
+/// Two numbers of DIFFERENT carriers are refused where the query is read. A query is
+/// typed as a rule body is (077 S3.5c item 6, decided with the user 2026-12-07), and the
+/// two operands of `add` are one type, which a literal fixes on its own. The rule twin,
+/// `rule mixedR(?r) :- add(9223372036854775808n, 1, ?r)`, is refused at load with the
+/// same sentence (measured, `anthill load`, 2026-12-07).
+///
+/// Before item 6 the query reached `builtin_arith`, which has no slot for a mixed pair,
+/// and FAULTED there, "operands of different numeric carriers" (WI-875): the pair is
+/// reached by following the overflow fault's own advice halfway — convert ONE operand
+/// with `to_bigint`. That run-time arm stays, as the guard; no written query reaches it
+/// now, and this row asserts that it is not reached.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over the CLI
+/// suite): with a written query's goal walked only where it holds a call owing a
+/// dictionary, this row fails. The first query reaches `builtin_arith`, which warns
+/// "operands of different numeric carriers" and answers nothing, exit 0.
 #[test]
-fn mixing_int64_and_bigint_operands_faults() {
-    for p in [
-        "add(9223372036854775808n, 1, ?r)",
-        "add(1, 9223372036854775808n, ?r)",
-        "mul(2.5, 2, ?r)",
+fn mixing_int64_and_bigint_operands_is_refused_where_read() {
+    for (p, misfit) in [
+        ("add(9223372036854775808n, 1, ?r)", "add.b (op-arg): expected BigInt, got Int64"),
+        ("add(1, 9223372036854775808n, ?r)", "add.b (op-arg): expected Int64, got BigInt"),
+        ("mul(2.5, 2, ?r)", "mul.b (op-arg): expected Float, got Int64"),
     ] {
         let out = query(p);
-        assert_eq!(out.code, 0, "`{p}` must not crash; stderr:\n{}", out.stderr);
+        assert_eq!(
+            out.code, 1,
+            "`{p}` is refused; stdout:\n{}\nstderr:\n{}",
+            out.stdout, out.stderr
+        );
         assert!(
-            out.has_diagnostic("warning:", "operands of different numeric carriers"),
-            "`{p}` must FAULT naming the carrier mismatch; stderr:\n{}",
+            out.has_diagnostic("error:", misfit),
+            "`{p}` is refused naming `{misfit}`; stderr:\n{}",
+            out.stderr
+        );
+        assert!(
+            !out.has_diagnostic("warning:", "operands of different numeric carriers"),
+            "a refused query does not reach the run-time arm; stderr:\n{}",
             out.stderr
         );
     }
 }
 
-/// CONTROL for the arm above: a NON-numeric operand is a different question and keeps
-/// its silent `Failure`. No answer exists for an ill-typed pair, so reporting the
-/// relation empty is the true verdict rather than an evasion — the same distinction
-/// the zero divisor draws against overflow. Passes either way; it goes red if the
-/// carrier-mismatch fault were widened to every `_`.
+/// A NON-numeric operand is refused where the query is read too, as the mixed pair above
+/// is and for the same reason (077 S3.5c item 6): the operands of `add` are one type.
+///
+/// Before item 6 it answered a silent `no solutions`: the run-time arm keeps a
+/// non-numeric pair a plain `Failure` with no fault, since no answer exists for an
+/// ill-typed pair, and it was this row's CONTROL that the carrier-mismatch fault had not
+/// been widened to every `_`. That arm stays, as the guard; no written query reaches it
+/// now.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over the CLI
+/// suite): with a written query's goal walked only where it holds a call owing a
+/// dictionary, this row fails. The query answers `no solutions`, exit 0, as before item 6.
 #[test]
-fn a_non_numeric_operand_is_still_a_silent_no_solution() {
-    let out = query(r#"add(1, "foo", ?r)"#);
-    assert!(
-        out.has_stdout_line("no solutions"),
-        "a non-numeric operand -> no solutions; stdout:\n{}",
-        out.stdout
+fn a_non_numeric_operand_is_refused_where_read() {
+    let p = r#"add(1, "foo", ?r)"#;
+    let out = query(p);
+    assert_eq!(
+        out.code, 1,
+        "`{p}` is refused; stdout:\n{}\nstderr:\n{}",
+        out.stdout, out.stderr
     );
     assert!(
-        !out.has_diagnostic("warning:", "operands of different numeric carriers"),
-        "a string is not a numeric carrier; stderr:\n{}",
+        out.has_diagnostic("error:", "add.b (op-arg): expected Int64, got String"),
+        "`{p}` is refused naming the misfit; stderr:\n{}",
         out.stderr
+    );
+    assert!(
+        !out.has_stdout_line("no solutions"),
+        "a refused query reports no answer; stdout:\n{}",
+        out.stdout
     );
 }

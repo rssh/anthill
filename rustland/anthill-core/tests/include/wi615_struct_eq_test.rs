@@ -52,7 +52,7 @@ fn same_solutions(kb: &mut KnowledgeBase, a: TermId, b: TermId) -> usize {
         pos_args: SmallVec::from_slice(&[a, b]),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").len()
 }
 
 #[test]

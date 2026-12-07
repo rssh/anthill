@@ -109,7 +109,7 @@ fn a_selectively_imported_head_without_a_competing_local_mint_still_contributes(
         pos_args: smallvec::smallvec![xv],
         named_args: smallvec::SmallVec::new(),
     });
-    let answers = kb.resolve(&[goal], &Default::default());
+    let answers = kb.resolve(&[goal], &Default::default()).expect("the query types");
     assert_eq!(
         answers.len(),
         2,

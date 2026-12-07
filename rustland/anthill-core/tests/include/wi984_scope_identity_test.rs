@@ -118,7 +118,7 @@ fn the_scope_builtin_answers_for_a_constructor_owned_scope() {
         named_args: SmallVec::new(),
     });
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(solutions.len(), 1, "`scope` must answer for a field symbol");
     let answer = kb.reify(r_var, &solutions[0].subst).expect_term();
     assert_eq!(

@@ -46,7 +46,7 @@ namespace g8e02
 
   fact p(1)
   rule both: twin_a(?x), twin_b(?x) :- p(?x)
-  constraint positive: forall ?x: p(?x) -: ?x > 0
+  constraint positive: ?x > 0 :- p(?x)
 end
 "#;
 
@@ -180,7 +180,7 @@ fn the_induction_principle_is_labeled_by_its_own_name() {
         named_args: SmallVec::new(),
     });
     assert!(
-        !kb.resolve(&[goal], &ResolveConfig::default()).is_empty(),
+        !kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").is_empty(),
         "the labeled axiom proves `IntList.induction(prop_holds)`",
     );
 }
@@ -262,7 +262,7 @@ fn each_case_of_a_sort_domain_is_labeled_by_its_constructor() {
         named_args: SmallVec::new(),
     });
     assert!(
-        !kb.resolve(&[goal], &ResolveConfig::default()).is_empty(),
+        !kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").is_empty(),
         "`IntList.domain(i_cons(head: 3, tail: i_nil))` holds through the labeled cases",
     );
 }
@@ -273,8 +273,8 @@ fn each_case_of_a_sort_domain_is_labeled_by_its_constructor() {
 ///
 /// BACKED OUT, one label shared by a sort's cases (B11) with the store's refusal of a
 /// derived label that labels another clause taken out (B12), or the constraint's goals
-/// clause given the constraint's own label (B7): FAILS. With the refusal in place, B11
-/// stops the library's load: `a derived label names exactly one clause`.
+/// clause given the constraint's own label (B7, measured again at 077 S3.5c): FAILS. With the
+/// refusal in place, B11 stops the library's load: `a derived label names exactly one clause`.
 #[test]
 fn no_derived_label_names_two_clauses() {
     let kb = load_kb_with(PROGRAM);
@@ -387,9 +387,12 @@ fn an_operations_equation_is_labeled_by_its_operation() {
 
 /// A constraint stores two clauses: its reflection row, which the source wrote and
 /// which carries the constraint's label, and the clause of its goals, derived, which
-/// carries `<label>-goals`. Each label cites its clause alone.
+/// carries `<label>-goals`. Each label cites its clause alone. A denial: since 077 S3.5c a
+/// quantified constraint stores no clause of its goals (its guard holds them, typed as one
+/// query, kernel-language §6.2), and `positive` was `forall ?x: p(?x) -: ?x > 0` before it.
 ///
-/// BACKED OUT, the goals clause given the constraint's own label (B7): FAILS.
+/// BACKED OUT, the goals clause given the constraint's own label (B7): FAILS (measured again at
+/// 077 S3.5c, on the denial).
 #[test]
 fn a_constraints_two_clauses_have_two_labels() {
     let kb = load_kb_with(PROGRAM);
@@ -416,7 +419,7 @@ fn a_constraints_two_clauses_have_two_labels() {
         "the label cites the goals clause alone"
     );
     assert_eq!(kb.rule_clause_kind(goals[0]), ClauseKind::Constraint);
-    assert!(!kb.is_fact(goals[0]), "`⊥ :- p(?x), ?x > 0`");
+    assert!(!kb.is_fact(goals[0]), "`⊥ :- ?x > 0, p(?x)`");
     assert_eq!(kb.clause_origin(goals[0]), ClauseOrigin::Derived);
 }
 

@@ -144,15 +144,46 @@ fn modify_op_operation_info_is_a_sld_queryable_value_fact() {
     );
 
     // (d) The full SLD entry point (`resolve`) — what `:- OperationInfo(…)` runs —
-    // also finds it; the value fact flows through the resolver, not just the tree.
+    // also finds it; the value fact flows through the resolver, not just the tree. The
+    // name is bound by an answer here, as a rule body binds it, by a join: the goal is typed
+    // as a rule body is (077 S3.5c item 6), and a rule body cannot spell an operation in
+    // `name` (`reflect.anthill`, at `DeclarationMeta`). MEASURED: the goal of (b), the name
+    // written, was refused, "expected a slot declaring the arrow to lift this operation
+    // against". (c)'s browse types nothing and keeps it.
+    let n_sym = kb.intern("n");
+    let name_vid = kb.fresh_var(n_sym);
+    let name_var = kb.alloc(Term::Var(Var::Global(name_vid)));
+    let open_args: SmallVec<[(Symbol, TermId); 2]> = OP_INFO_FIELDS
+        .iter()
+        .map(|field| {
+            let key = kb.intern(field);
+            let val = if *field == "name" {
+                name_var
+            } else {
+                let v = kb.fresh_var(key);
+                kb.alloc(Term::Var(Var::Global(v)))
+            };
+            (key, val)
+        })
+        .collect();
+    let open_goal = kb.alloc(Term::Fn {
+        functor: op_info_sym,
+        pos_args: SmallVec::new(),
+        named_args: open_args,
+    });
     let config = ResolveConfig {
-        max_solutions: 1024,
+        max_solutions: 0,
         ..ResolveConfig::default()
     };
-    let solutions = kb.resolve(&[goal], &config);
+    let solutions = kb.resolve(&[open_goal], &config).expect("the query types");
     assert!(
-        !solutions.is_empty(),
-        "a Node-bearing OperationInfo value fact must be SLD-queryable via resolve",
+        solutions.iter().any(|s| {
+            let name = kb.reify(name_var, &s.subst);
+            kb.value_symbol(&name) == Some(op)
+        }),
+        "a Node-bearing OperationInfo value fact must be SLD-queryable via resolve: no answer \
+         of {} binds `name` to the op",
+        solutions.len(),
     );
 }
 

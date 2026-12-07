@@ -99,7 +99,7 @@ fn one_answer(kb: &mut KnowledgeBase, name: &str) -> (VarId, anthill_core::kb::r
         pos: std::rc::Rc::from(vec![Value::Var(Var::Global(vid))]),
         named: std::rc::Rc::from(Vec::new()),
     };
-    let mut sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let mut sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     sols.retain(|s| s.is_definite());
     assert_eq!(sols.len(), 1, "`{name}` must have exactly one definite answer");
     (vid, sols.pop().unwrap())
@@ -297,7 +297,7 @@ fn ground_queries_decided_correctly_throughout() {
             pos: std::rc::Rc::from(vec![Value::Int(n)]),
             named: std::rc::Rc::from(Vec::new()),
         };
-        kb.resolve(&[goal], &ResolveConfig::default())
+        kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
             .iter()
             .filter(|s| s.is_definite())
             .count()

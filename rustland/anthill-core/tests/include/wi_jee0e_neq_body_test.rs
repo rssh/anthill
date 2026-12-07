@@ -108,7 +108,7 @@ fn rule_bool(interp: &mut Interpreter, qn: &str) -> bool {
 /// `None` while undecided.
 fn holds(kb: &mut KnowledgeBase, pattern: &str) -> Option<bool> {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let got = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     match got.as_slice() {
         [] => Some(false),
         [one] if one.is_definite() => Some(true),

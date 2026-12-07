@@ -90,7 +90,7 @@ pub(crate) fn relation_rows(kb: &mut KnowledgeBase, rel: &str, arity: usize) -> 
         pos_args: SmallVec::from_slice(&vars),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let mut out: Vec<String> = sols
         .iter()
         .map(|sol| {

@@ -105,6 +105,9 @@ fn a_domain_goal_under_a_discharge_whose_type_is_an_if_is_refused() {
     );
 }
 
+/// Fails under 077 S3.5c's [L1] (a constraint's constructions are not judged) and [L2] (a
+/// constraint's findings are kept as a query's are); the design doc's "S3.5c — built" has the
+/// table.
 #[test]
 fn a_domain_goal_in_a_constraint_whose_type_is_a_lambda_is_refused() {
     assert_domain_type_refused(

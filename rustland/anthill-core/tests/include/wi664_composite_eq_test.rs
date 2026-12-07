@@ -174,7 +174,7 @@ fn totalfloat_boundary_stays_reflexive() {
 /// reached, an error (kernel-language §8.3).
 fn typed_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goals = crate::common::query_goals(kb, &[pattern]);
-    kb.resolve(&goals, &ResolveConfig::default()).len()
+    kb.resolve_typed(&goals, &ResolveConfig::default()).len()
 }
 
 /// The resolver mirror (field-wise): `eq(point(nan,0), point(nan,0))` yields 0 answers

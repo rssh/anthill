@@ -69,7 +69,7 @@ fn resolve_query_ground(
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &cfg).len()
+    kb.resolve(&[goal], &cfg).expect("the query types").len()
 }
 
 /// Resolve a ground query and return its solutions (for residual inspection).
@@ -88,7 +88,7 @@ fn resolve_ground_solutions(
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &cfg)
+    kb.resolve(&[goal], &cfg).expect("the query types")
 }
 
 /// Build a ground `box(value: <v>)` entity term.

@@ -1189,7 +1189,12 @@ pub(super) fn kernel_not(interp: &mut Interpreter, args: &[Value]) -> Result<Val
         dedup_answers: false,
         ..ResolveConfig::default()
     };
-    let stream = kb.resolve_lazy(&[not_goal], &config);
+    // A goal built at run time from a value, typed where it runs, as a written query is
+    // (077 S3.5c): a refusal is the call's error, and nothing is searched.
+    let query = kb
+        .type_query(&[not_goal])
+        .map_err(|refused| EvalError::Internal(format!("kernel.not: the query is refused — {refused}")))?;
+    let stream = kb.resolve_lazy(&query, &config);
     match stream.split_first(kb) {
         // WI-20260911-8Y5BE — a sub-search that could not ASK part of the goal decides
         // nothing either way; refused as loudly as a flounder, with the resolver's words.
@@ -1658,7 +1663,7 @@ end
                 pos: vec![arg.clone()].into(),
                 named: Vec::new().into(),
             };
-            let sols = interp.kb_mut().resolve(&[goal], &ResolveConfig::default());
+            let sols = interp.kb_mut().resolve(&[goal], &ResolveConfig::default()).expect("the query types");
             sols.len() == 1 && sols[0].residual.is_empty()
         }
         fn host_says(interp: &mut Interpreter, qn: &str, arg: &Value) -> bool {

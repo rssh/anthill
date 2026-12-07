@@ -167,14 +167,20 @@ fn a_bound_keeps_the_alias_it_was_written_by_in_both_spellings() {
 // ── the readers ─────────────────────────────────────────────────────────────
 
 /// A typed `@[simp]` equation whose bound is written through an alias is applied to a
-/// value of the type, and to no other.
+/// value of the type, and to no other. `Int64` and `Bool` provide `Lib`: `kb.simplify` types
+/// its term as a file types an operation body (077 S3.5c, question 2 (a)), so the law is
+/// asked at a carrier that provides its spec.
 #[test]
 fn a_typed_equation_fires_at_a_bound_written_through_an_alias() {
     let mut kb = load_kb_with(
         "namespace test.rhbeq\n  import anthill.prelude.{Int64, Bool}\n  \
          import test.rhbeq.Lib.{keep}\n  sort Money = Int64\n  \
          sort Lib\n    sort A = ?\n    operation {\n      keep(x: A, y: A) -> A\n    }\n    \
-         rule {\n      keep_id: keep(?x: Money, ?y) <=> ?x @[simp]\n    }\n  end\nend\n",
+         rule {\n      keep_id: keep(?x: Money, ?y) <=> ?x @[simp]\n    }\n  end\nend\n\
+         namespace anthill.prelude.Int64\n  import test.rhbeq.Lib\n  provides Lib[A = Int64]\n  \
+         operation keep(x: Int64, y: Int64) -> Int64 = y\nend\n\
+         namespace anthill.prelude.Bool\n  import test.rhbeq.Lib\n  provides Lib[A = Bool]\n  \
+         operation keep(x: Bool, y: Bool) -> Bool = y\nend\n",
     );
     let keep = kb.resolve_symbol("test.rhbeq.Lib.keep");
     let call = |kb: &mut KnowledgeBase, a: Literal, b: Literal| {
@@ -185,7 +191,7 @@ fn a_typed_equation_fires_at_a_bound_written_through_an_alias() {
             pos_args: SmallVec::from_slice(&[a, b]),
             named_args: SmallVec::new(),
         });
-        (call, kb.simplify(call))
+        (call, kb.simplify(call).expect("the term types"))
     };
     let (_, at_int) = call(&mut kb, Literal::Int(5), Literal::Int(7));
     assert_eq!(kb.get_term(at_int), &Term::Const(Literal::Int(5)));

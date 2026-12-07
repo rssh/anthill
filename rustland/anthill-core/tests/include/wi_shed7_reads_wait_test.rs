@@ -137,7 +137,7 @@ end
 fn run(kb: &mut anthill_core::kb::KnowledgeBase, rule: &str) -> (Vec<(String, bool)>, bool, usize) {
     let qn = format!("shed7reads.{rule}");
     let goal = crate::common::query_pattern_term(kb, &format!("{qn}(?x)"));
-    let (_, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (_, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let rows = crate::common::shown_rows(kb, &qn);
     (rows, !stats.truncated, stats.errors.len())
 }
@@ -278,7 +278,7 @@ end
     for rule in ["allPos", "allNeg"] {
         let qn = format!("shed7rigid.{rule}");
         let goal = crate::common::query_pattern_term(&mut kb, &format!("{qn}(?x)"));
-        let (_, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (_, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
         assert!(stats.errors.is_empty(), "`{rule}`: no fault: {:?}", stats.errors);
         let rows = crate::common::shown_rows(&mut kb, &qn);
         assert_eq!(rows, vec![("1".to_string(), false)], "`{rule}`: undecided");

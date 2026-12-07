@@ -73,7 +73,7 @@ fn sld_lookup_symbol(kb: &mut KnowledgeBase, name: &str) -> Option<String> {
         named_args: SmallVec::new(),
     });
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let sol = solutions.first()?;
     let bound = sol
         .subst
@@ -626,7 +626,7 @@ end
 "#,
     );
     let goal = crate::common::query_pattern_term(&mut kb, "test.wi913.rule.bad(?r)");
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
         sols.iter().all(|s| !s.is_definite()),
         "a call that could not be run answers nothing definite"

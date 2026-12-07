@@ -201,7 +201,7 @@ fn a_rule_body_neq_reads_its_carriers_eq() {
         let mut kb = load_kb_with(&src(ns, color, rules));
         for (rule, holds) in [("rc()", !custom), ("ro()", !custom), ("rn()", custom)] {
             let goal = query_pattern_term(&mut kb, &format!("{ns}.{rule}"));
-            let got = counting(|| kb.resolve(&[goal], &Default::default()));
+            let got = counting(|| kb.resolve_typed(&goal, &Default::default()));
             assert_eq!(got.iter().any(|s| s.is_definite()), holds, "{ns}: `{rule}`");
         }
     }
@@ -219,7 +219,7 @@ fn a_rule_body_neq_over_a_bound_variable_reads_its_carriers_eq() {
     ] {
         let mut kb = load_kb_with(&src(ns, color, rules));
         let goal = query_pattern_term(&mut kb, &format!("{ns}.rv(?c)"));
-        let got = counting(|| kb.resolve(&[goal], &Default::default()));
+        let got = counting(|| kb.resolve_typed(&goal, &Default::default()));
         assert_eq!(got.iter().filter(|s| s.is_definite()).count(), rows, "{ns}: `rv(?c)`");
     }
 }
@@ -251,7 +251,7 @@ fn a_neq_reads_an_eq_bound_by_the_provision() {
     let rule_only = "  rule rc() :- neq(Green, Red)";
     let mut kb = load_kb_with(&src("test.cbrd2.tneq.bindr", color, rule_only));
     let goal = query_pattern_term(&mut kb, "test.cbrd2.tneq.bindr.rc()");
-    let got = counting(|| kb.resolve(&[goal], &Default::default()));
+    let got = counting(|| kb.resolve_typed(&goal, &Default::default()));
     assert!(!got.iter().any(|s| s.is_definite()), "`sameColor` holds of `(Green, Red)`");
 }
 

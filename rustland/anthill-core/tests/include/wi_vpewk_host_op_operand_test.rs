@@ -67,7 +67,7 @@ use anthill_core::kb::KnowledgeBase;
 /// counter, and the same reason, as `wi_j38je_boolean_goal_test`'s.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -77,7 +77,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// "decided false" from "suspended", which is the whole of the unground row below.
 fn total(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// The ticket's own table: a host-backed `Bool` operation at an OPERAND.
@@ -371,14 +371,17 @@ fn a_host_op_runs_at_an_operand_behind_an_error_row_and_not_behind_a_clock_row()
         "…its answer decides the comparison: a wrong one is DECIDED false"
     );
     assert_eq!(answers(&mut kb, "vpewkf.fxNot(1)"), 1, "…and `not` over it holds");
-    // Written in a rule body the call is refused at load (WI-20261013-R1W5A); a query's
-    // is the goal no typer sees.
-    let clk = "vpewkf.MyS.trimClk(\"  a  \") = \"a\"";
-    assert_eq!(
-        (answers(&mut kb, clk), total(&mut kb, clk)),
-        (0, 1),
-        "behind `effects {{Clock}}` it does NOT run: one conditional answer, the call \
-         left unreduced"
+    // Written in a rule body the call is refused at load (WI-20261013-R1W5A), and written in
+    // a query where the query is read since 077 S3.5c item 6, a query typed as a rule body is.
+    // The query was the goal no typer sees before, one conditional answer with the call left
+    // unreduced. A host function has no function-value form, so no goal built at run time
+    // carries it either.
+    let refusals =
+        crate::common::query_pattern_refusals(&mut kb, "vpewkf.MyS.trimClk(\"  a  \") = \"a\"");
+    assert!(
+        refusals.iter().any(|r| r.contains("the call `vpewkf.MyS.trimClk`")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "behind `effects {{Clock}}` the call is refused where the query is read: {refusals:?}"
     );
 }
 
@@ -505,12 +508,13 @@ fn the_arity_plus_one_view_runs_a_host_op() {
         matches!(fx.as_slice(), [Value::Str(s)] if s == "a"),
         "…and behind `effects {{Error}}` it binds too (WI-20260827-NFXPZ); got {fx:?}"
     );
-    // Written in a rule body the goal is refused at load (WI-20261013-R1W5A); a query's is
-    // the goal no typer sees.
-    let clk = "vpewkr.MyS.trimClk(\"  a  \", ?r)";
-    assert_eq!(
-        (answers(&mut kb, clk), total(&mut kb, clk)),
-        (0, 1),
-        "…while behind `effects {{Clock}}` it does not run at arity+1: one undecided answer"
+    // Written in a rule body the goal is refused at load (WI-20261013-R1W5A), and written in
+    // a query where the query is read since 077 S3.5c item 6. It was the goal no typer sees,
+    // one undecided answer, the host function not run at arity+1.
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "vpewkr.MyS.trimClk(\"  a  \", ?r)");
+    assert!(
+        refusals.iter().any(|r| r.contains("the call `vpewkr.MyS.trimClk`")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "…while behind `effects {{Clock}}` the goal is refused where the query is read: {refusals:?}"
     );
 }

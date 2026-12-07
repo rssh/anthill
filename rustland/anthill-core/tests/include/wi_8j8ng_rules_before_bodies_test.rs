@@ -326,7 +326,7 @@ end
         pos_args: SmallVec::from_slice(&[three]),
         named_args: SmallVec::new(),
     });
-    let rewritten = kb.simplify(call);
+    let rewritten = kb.simplify(call).expect("the term types");
     let Term::Fn {
         functor,
         pos_args,

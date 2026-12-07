@@ -90,7 +90,8 @@
 //!   * A refused annotation's stand-in quantified: bhcvt's `a_value_is_no_type` (a second report).
 
 use crate::common::{
-    assert_refused_naming, load_errors_of, load_kb_with, pattern_answer_counts, query_unary,
+    assert_refused_naming, load_errors_of, load_kb_with, pattern_answer_counts,
+    query_pattern_refusals, query_unary,
 };
 use anthill_core::kb::KnowledgeBase;
 
@@ -121,14 +122,14 @@ fn program(ns: &str, body: &str) -> String {
 fn answers_at(kb: &mut KnowledgeBase, pattern: &str, at: usize) -> Vec<String> {
     use anthill_core::kb::term_view::{TermView, ViewHead};
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goal.occurrence(0).expect("a typed goal"));
     let arg = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > at => TermView::pos_arg(&written, kb, at)
             .expect("the argument is readable")
             .to_value(),
         other => panic!("`{pattern}` has no argument {at}: {other:?}"),
     };
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     sols.iter()
         .filter(|sol| sol.is_definite())
         .map(|sol| {
@@ -225,8 +226,9 @@ fn a_body_that_fixes_a_bound_variable_is_refused() {
 /// `y.T`, and a body that equates its columns is refused; nested, `x.T.T` and `y.T.T`, told apart
 /// by their ways. Tied by a written variable, it loads.
 /// Tied by a PROJECTION, `?y: List[T = x.T]`, it loads too, in both spellings of the column, and
-/// the tie is the relation's: a citation at two element types is refused at a rule goal and
-/// answers nothing at a query, where the untied relation answers.
+/// the tie is the relation's: a citation at two element types is refused, at a rule goal and at a
+/// query alike, where the untied relation answers. A query is typed as a rule body is since 077
+/// S3.5c item 6; before it the query answered nothing.
 #[test]
 fn a_projection_ties_a_column_to_another() {
     let ns = "dapcn.s3.tie";
@@ -259,7 +261,11 @@ fn a_projection_ties_a_column_to_another() {
         assert_eq!(answers_at(&mut kb, &format!("{ns}.{rule}([1, 2], ?y)"), 1), ["[1, 2]"], "{rule}");
     }
     assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.sameT([1], [2])")), (1, 1), "one type");
-    assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.sameT([1], [\"s\"])")), (0, 0), "two");
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.sameT([1], [\"s\"])")),
+        &["expected Int64, got String"],
+        "two, at a query",
+    );
     assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.untied([1], [\"s\"])")), (1, 1), "untied");
     assert_eq!(query_unary(&mut kb, &format!("{ns}.useU")).len(), 1, "untied, at a rule goal");
     assert_refused_naming(
@@ -288,10 +294,37 @@ fn a_projection_reads_what_its_column_writes() {
          rule chBack(?x: List, ?z: List[T = y.T], ?y: List[T = x.T]) :- ?x <=> ?y, ?y <=> ?z\n",
     );
     let mut kb = load_kb_with(&src);
+    // A citation at another type is refused where it is read, at a query as at a rule goal: a
+    // query is typed as a rule body is (077 S3.5c item 6). Before item 6 the query answered
+    // nothing.
     assert_eq!(answers_at(&mut kb, &format!("{ns}.elem([7], ?e)"), 1), ["7"], "an element");
-    assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.elem([1], \"s\")")), (0, 0), "its type");
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.elem([1], \"s\")")),
+        &["elem._2 (rule-column): expected Int64, got String"],
+        "its type",
+    );
     assert_eq!(answers_at(&mut kb, &format!("{ns}.np([[1]], ?y)"), 1), ["[1]"], "a nested slot");
-    assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.np([[1]], [\"s\"])")), (0, 0), "shared");
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.np([[1]], [\"s\"])")),
+        &["expected Int64, got String"],
+        "shared",
+    );
+    for (rule, why) in [
+        ("rule useE(?n) :- elem([1], \"s\"), ?n <=> 1", "its type, at a rule goal"),
+        ("rule useN(?n) :- np([[1]], [\"s\"]), ?n <=> 1", "shared, at a rule goal"),
+    ] {
+        assert_refused_naming(
+            &load_errors_of(&program(
+                ns,
+                &format!(
+                    "  rule elem(?x: List, ?e: x.T) :- ?x <=> [?e]\n  \
+                     rule np(?x: List[T = List], ?y: x.T) :- ?x <=> [?y]\n  {rule}\n"
+                ),
+            )),
+            &["expected Int64, got String"],
+            why,
+        );
+    }
     for (rule, at) in [("ch", 2), ("chBack", 1)] {
         assert_eq!(answers_at(&mut kb, &format!("{ns}.{rule}([1, 2], ?u, ?v)"), at), ["[1, 2]"], "{rule}");
     }
@@ -392,6 +425,9 @@ fn written_at(src: &str, rule: &str, needle: &str) -> String {
 /// FAILS with a guard's variables not quantified (measured 2026-12-05): the body that makes `?o` a
 /// list of `Int64`s loads. FAILS with an equation's bound variables flexible: `lawP` and `eqG` load.
 /// The rest passes either way.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_guards_and_an_equations_bound_variables_are_quantified() {
     let ns = "dapcn.s3.left";
@@ -470,16 +506,25 @@ fn a_guards_and_an_equations_bound_variables_are_quantified() {
 
 /// THE ALIAS'S TIE IS THE RELATION'S: `?p: Two` is `Pair[A = ?a, B = ?a]`, one variable at both
 /// slots, so a pair of two types is no `Two` — where `Pair[A = ?, B = ?]` is two slots and holds
-/// it.
+/// it. The pair of two types is refused where the query is read, as in a clause (077 S3.5c item
+/// 6, decided with the user 2026-12-07); before, the query typed, and answered nothing.
 #[test]
 fn an_aliass_tie_is_kept() {
     let ns = "dapcn.s3.alias";
-    let mut kb = load_kb_with(&program(
-        ns,
-        "  rule tw(?p: Two) :- true\n  rule two(?p: Pair[A = ?, B = ?]) :- true\n",
-    ));
+    let rules = "  rule tw(?p: Two) :- true\n  rule two(?p: Pair[A = ?, B = ?]) :- true\n";
+    let mut kb = load_kb_with(&program(ns, rules));
     assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.tw({ns}.Pair.pr(a: 1, b: 2))")), (1, 1), "one type");
-    assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.tw({ns}.Pair.pr(a: 1, b: \"s\"))")), (0, 0), "two");
+    let words = "pr.b (entity-field): expected Int64, got String";
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, &format!("{ns}.tw({ns}.Pair.pr(a: 1, b: \"s\"))")),
+        &[words],
+        "two, at a query",
+    );
+    assert_refused_naming(
+        &load_errors_of(&program(ns, &format!("{rules}  rule twS(?n) :- tw(Pair.pr(a: 1, b: \"s\")), ?n <=> 1\n"))),
+        &[words],
+        "two, in a clause",
+    );
     assert_eq!(pattern_answer_counts(&mut kb, &format!("{ns}.two({ns}.Pair.pr(a: 1, b: \"s\"))")), (1, 1), "untied");
 }
 

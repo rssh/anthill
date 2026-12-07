@@ -6022,7 +6022,12 @@ pub fn realizes_effect(
         named: std::rc::Rc::from(Vec::new()),
     };
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    // A goal built here, typed where it runs (077 S3.5c). Its columns are fixed by its values
+    // and the receiver's, so a refusal is a broken realization stdlib, raised as the assert
+    // above raises a half-loaded one.
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).unwrap_or_else(|refused| {
+        panic!("realizes_effect({lang}, {profile:?}, {effect}): the realization query is refused: {refused}")
+    });
     // A floundered solution binds nothing and proves nothing — drop it rather
     // than read an unbound receiver out of it.
     //

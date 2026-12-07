@@ -773,7 +773,7 @@ fn unary_with_errors(
         pos_args: SmallVec::from_elem(r_var, 1),
         named_args: SmallVec::new(),
     });
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default()).expect("the query types");
     (
         sols.iter().map(|s| s.is_definite()).collect(),
         stats.errors.iter().map(|e| e.message.clone()).collect(),

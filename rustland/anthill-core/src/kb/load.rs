@@ -23,7 +23,7 @@ use super::resolve::{BuiltinTag, PositionalPlan};
 use super::term::{Literal, Term, TermId, Var, VarId};
 use super::term_view::{TermIdView, TermView, ViewHead};
 use super::typing::{extract_sort_ref_sym, extract_type, TypeExtractor};
-use super::{const_value, ClauseKind, ClauseLabel, GuardSource, KnowledgeBase, SortKind};
+use super::{const_value, ClauseKind, ClauseLabel, ConstraintGoals, ConstraintTyping, GuardSource, KnowledgeBase, SortKind};
 use crate::eval::value::Value;
 use crate::intern::{
     absolute_path_target, positional_label, positional_label_index, Contested, ImportOrigin, ResolveResult,
@@ -18822,6 +18822,21 @@ fn check_rule_body_goals(kb: &KnowledgeBase) -> Vec<LoadError> {
             );
         }
     }
+    // 077 S3.5c — a quantified constraint's goals are held to what a rule body's are (§6.2), and
+    // no clause holds them: they are its guard's.
+    let constraint_goals: Vec<Rc<NodeOccurrence>> = kb.written_constraint_goals().cloned().collect();
+    for (functor, span) in kb.undefined_body_goals(&constraint_goals) {
+        if !seen.insert((functor, span)) {
+            continue;
+        }
+        errors.push(
+            LoadError::UndefinedRuleBodyGoal {
+                functor: kb.qualified_name_of(functor).to_string(),
+                span: span.span,
+            }
+            .located_in_kb_source(kb, span.source),
+        );
+    }
     errors
 }
 
@@ -27968,15 +27983,18 @@ pub fn query_goal_as_written(kb: &KnowledgeBase, pattern: &QueryPattern) -> Quer
 /// A compound expression in the pattern is lowered by the clause's walk
 /// ([`query_compound_expression`]); what that walk refuses is the `Err`, located in the
 /// query source.
+///
+/// 077 S3.5c — THE QUERY IS TYPED WHERE IT IS READ, and comes back as a [`super::TypedQuery`] of
+/// one goal, the pattern its occurrence ([`super::TypedQuery::occurrence`]): the resolver runs it
+/// through the typed doors (`resolve_typed`, `resolve_lazy`), and nothing types it again.
 pub fn convert_query_term(
     kb: &mut KnowledgeBase,
     parsed: &ParsedFile,
     parse_id: ParseTermId,
     scope: ScopeId,
     var_map: &mut HashMap<u32, VarId>,
-) -> Result<QueryPattern, Vec<LoadError>> {
-    let mut goals = convert_query_terms(kb, parsed, &[parse_id], scope, var_map)?;
-    Ok(goals.pop().expect("one goal converted for one pattern"))
+) -> Result<super::TypedQuery, Vec<LoadError>> {
+    convert_query_terms(kb, parsed, &[parse_id], scope, var_map)
 }
 
 /// WI-20261122-WC18Y — ONE TYPE written as text outside any file (`ty`, the declared type of
@@ -28019,14 +28037,15 @@ pub(crate) fn lower_type_text(
 /// The goals of one query — a conjunction sharing `var_map` — each converted as
 /// [`convert_query_term`] converts one, and typed together where they are read (proposal 073
 /// §6.2): a variable one goal's column gives a type is at that type in the others, as in a
-/// rule body. The refusals of every goal, located in the query source.
+/// rule body. The refusals of every goal, located in the query source. The typed query, its
+/// goals in the order of `parse_ids` (077 S3.5c: a typed query is a type).
 pub fn convert_query_terms(
     kb: &mut KnowledgeBase,
     parsed: &ParsedFile,
     parse_ids: &[ParseTermId],
     scope: ScopeId,
     var_map: &mut HashMap<u32, VarId>,
-) -> Result<Vec<QueryPattern>, Vec<LoadError>> {
+) -> Result<super::TypedQuery, Vec<LoadError>> {
     let mut goals = Vec::with_capacity(parse_ids.len());
     let mut errors = Vec::new();
     for &parse_id in parse_ids {
@@ -28040,13 +28059,17 @@ pub fn convert_query_terms(
     }
     let spans: Vec<Span> = goals.iter().map(|(id, _)| parsed.terms.span(*id)).collect();
     let goals: Vec<QueryPattern> = goals.into_iter().map(|(_, g)| g).collect();
+    // The file a query's own nodes are in, which is no file a load registered: a refusal placed
+    // in another — at a node a law's right side spliced in — is located in that file.
+    let own: Vec<crate::span::SourceId> = goals.iter().map(|g| g.span.source).collect();
     // A query is typed where it is read: a goal of a relation whose clauses take a dictionary
     // is passed the one its own types build here, and one it leaves open is refused, as a rule
     // body's goal is. Nothing reads a value for it when the goal runs.
-    super::typing::route_query_goals(kb, &goals, super::typing::QueryReading::Written).map_err(|refused| {
+    let routed = super::typing::route_query_goals(kb, &goals);
+    routed.map(|typed| super::TypedQuery::from_typing(typed.into_iter().map(Value::Node).collect())).map_err(|refused| {
         refused
             .iter()
-            .map(|e| match query_goal_refusal(e) {
+            .map(|(e, source)| match query_goal_refusal(e) {
                 Some((name, expected, actual, span)) => LoadError::QueryGoalRefused {
                     goal: kb.qualified_name_of(name).to_string(),
                     expected: expected.to_string(),
@@ -28059,30 +28082,21 @@ pub fn convert_query_terms(
                         .expect("a query has a goal"),
                 }
                 .located_in(parsed),
-                // 060.1 §9 item 2 — a goal that leaves a type of its relation open, or whose
-                // lambda does not fit its column, located in the query as a refused goal is: at
-                // its own span, the first goal's where it carries none.
-                None => {
-                    let in_the_query = matches!(
-                        e,
-                        super::typing::TypeError::UnfixedRelationColumn { .. }
-                            | super::typing::TypeError::TypeMismatch {
-                                context: super::typing::TypeErrorContext::RuleColumn { .. },
-                                ..
-                            }
-                    );
-                    match e.to_load_error(kb) {
-                        LoadError::UnfixedRelationColumn { message, span } => LoadError::UnfixedRelationColumn {
-                            message,
-                            span: span
-                                .filter(|s| s.end > s.start)
-                                .or_else(|| spans.first().copied()),
-                        }
-                        .located_in(parsed),
-                        other if in_the_query => other.located_in(parsed),
-                        other => other,
+                // Any other refusal, located in the query as a refused goal is: at its own span,
+                // the first goal's where it carries none — a goal that leaves a type of its
+                // relation open (060.1 §9 item 2), and since 077 S3.5c item 6 whatever a rule
+                // body's typing refuses. One placed in another file is located there.
+                None => match (source, e.to_load_error(kb)) {
+                    (Some(source), other) if !own.contains(source) => other.located_in_kb_source(kb, *source),
+                    (_, LoadError::UnfixedRelationColumn { message, span }) => LoadError::UnfixedRelationColumn {
+                        message,
+                        span: span
+                            .filter(|s| s.end > s.start)
+                            .or_else(|| spans.first().copied()),
                     }
-                }
+                    .located_in(parsed),
+                    (_, other) => other.located_in(parsed),
+                },
             })
             .collect()
     })
@@ -54154,7 +54168,18 @@ impl<'a> Loader<'a> {
                 let span = SourceSpan::from_span(self.source_id, c.span);
                 self.store_denial_constraint_fact(head, guard.as_deref(), domain, span, label_sym);
             }
-            ConstraintBody::Quantified { .. } | ConstraintBody::Patterns(_) => {
+            // The parser builds a bare conjunction only as a quantifier's body.
+            ConstraintBody::Patterns(_) => {
+                self.errors.push(LoadError::UnsupportedConstraintForm {
+                    label,
+                    detail: "a constraint is a denial, a quantifier or an aggregation; a \
+                             conjunction of goals is a quantifier's body"
+                        .to_string(),
+                    span: c.span,
+                });
+                return;
+            }
+            ConstraintBody::Quantified { .. } => {
                 // WI-023: the guard EVALUATOR lowers a quantifier body as a pattern
                 // conjunction and negates `forall` bodies per-goal. A `forall` whose
                 // `-:` body is not a single pattern, or any quantifier with a NESTED
@@ -54181,23 +54206,38 @@ impl<'a> Loader<'a> {
                     });
                     return;
                 }
-                // WI-023: lower to a `LogicalQuery` guard and register it. The guard
-                // is built as a hash-consed `TermId` (a stored structural reflect
-                // value, legitimately hash-consable) and handed to the carrier-
-                // agnostic `add_guard` via its `TermView` door.
-                if let Some(lq) = self.build_logical_query(&c.body) {
-                    let span = SourceSpan::from_span(self.source_id, c.span);
-                    self.note_constraint_domain_goal_sorts(lq, span);
-                    self.kb.add_guard_from(
-                        lq,
-                        GuardSource::Written {
-                            label,
-                            symbol: label_sym,
-                            site: span,
-                        },
-                    );
-                    self.store_logical_query_constraint_fact(lq, domain, span, label_sym);
-                }
+                // WI-023: lower to a `LogicalQuery` and register the guard. The query is built
+                // as a hash-consed `TermId` (a stored structural reflect value, legitimately
+                // hash-consable): what selects the facts that re-fire the guard, the quantifier
+                // it counts by, and the reflection fact.
+                let Some(lq) = self.build_logical_query(&c.body) else {
+                    self.errors.push(LoadError::UnsupportedConstraintForm {
+                        label,
+                        detail: "a quantified constraint is registered as an \
+                                 `anthill.reflect.LogicalQuery`, which this knowledge base \
+                                 does not declare"
+                            .to_string(),
+                        span: c.span,
+                    });
+                    return;
+                };
+                let span = SourceSpan::from_span(self.source_id, c.span);
+                self.note_constraint_domain_goal_sorts(lq, span);
+                // 077 S3.5c: the guard runs the goals the typer gives them, typed as one query
+                // ([`ConstraintGoals`]). No clause holds them: nothing resolves one, and the
+                // checks a rule body's goals are held to read them where they are.
+                let goals = self.quantified_constraint_goals(&c.body, label_sym, domain);
+                self.kb.add_constraint_guard(
+                    lq,
+                    GuardSource::Written {
+                        label,
+                        symbol: label_sym,
+                        site: span,
+                    },
+                    goals,
+                );
+                self.store_logical_query_constraint_fact(lq, domain, span, label_sym);
+                return;
             }
             ConstraintBody::Aggregation { .. } => {
                 // WI-023 decision: parsed + carried faithfully, but the guard engine
@@ -54214,16 +54254,60 @@ impl<'a> Loader<'a> {
         self.assert_constraint_goal_clause(&constraint_goals, label_sym, domain);
     }
 
-    /// The goals a constraint proves, stored as a clause with the head `⊥`. A constraint
+    /// 077 S3.5c — a quantified constraint's goals, the condition's and then the body's, each
+    /// built in goal position as a rule body's atom is, and its variables' written types: what
+    /// the typer types as one query ([`ConstraintGoals`]). The goals were converted for the
+    /// guard's `LogicalQuery` first, which emitted their descriptions and recorded the types.
+    fn quantified_constraint_goals(
+        &mut self,
+        body: &ConstraintBody,
+        label: Symbol,
+        domain: Symbol,
+    ) -> ConstraintGoals {
+        let ConstraintBody::Quantified {
+            condition,
+            body: inner,
+            ..
+        } = body
+        else {
+            unreachable!("only a quantified constraint registers a guard");
+        };
+        let ConstraintBody::Patterns(body_goals) = inner.as_ref() else {
+            unreachable!("a nested quantifier is refused before a guard is built (`unsupported_quantifier_form`)");
+        };
+        let condition_goals = condition.as_ref().map_or(&[][..], |c| c.goals.as_slice());
+        let prev_owner = self.current_owner.replace(label);
+        let prev_descs = std::mem::replace(&mut self.descs_emitted_by_convert, true);
+        let written: Vec<Rc<NodeOccurrence>> = condition_goals
+            .iter()
+            .chain(body_goals)
+            .map(|&tid| {
+                let prev_goal = std::mem::replace(&mut self.in_body_goal, true);
+                let atom = self.build_body_atom_occurrence(tid);
+                self.in_body_goal = prev_goal;
+                atom
+            })
+            .collect();
+        self.descs_emitted_by_convert = prev_descs;
+        self.current_owner = prev_owner;
+        ConstraintGoals {
+            written,
+            condition_len: condition_goals.len(),
+            bounds: std::mem::take(&mut self.rule_head_type_bounds),
+            domain,
+            typing: ConstraintTyping::Pending,
+        }
+    }
+
+    /// The goals an ordinary denial proves, stored as a clause with the head `⊥`. A constraint
     /// is a headless rule (kernel-language §6.2), so its goals are read and typed as a rule
-    /// body's are, with the same refusals at the same places. Nothing resolves a `⊥` head:
-    /// the guard engine evaluates the constraint's `LogicalQuery`, and an ordinary denial
-    /// stays inert. The body is every goal the constraint proves, in written order
-    /// ([`collect_constraint_body_goal_tids`]), built as a rule body's atoms are; a
-    /// constraint with none stores nothing. It is not a denial that states the
-    /// constraint — `forall ?x: C -: B` stores `⊥ :- C, B` — so it is for reading and
-    /// typing only, and nothing may resolve it. The clause is derived, so a spec's laws
-    /// ([`KnowledgeBase::spec_laws`]) still count the constraint once.
+    /// body's are, with the same refusals at the same places. Nothing resolves a `⊥` head: an
+    /// ordinary denial stays inert. The body is its invariant's goals and its guard's, in
+    /// written order ([`collect_constraint_body_goal_tids`]), built as a rule body's atoms are;
+    /// a constraint with none stores nothing. The clause is derived, so a spec's laws
+    /// ([`KnowledgeBase::spec_laws`]) still count the constraint once. A QUANTIFIED constraint
+    /// stores no clause (077 S3.5c): its goals are its guard's, typed as one query
+    /// ([`Self::quantified_constraint_goals`]).
     ///
     /// WI-20261121-G8E02 — its label is derived from the constraint's, `<label>-goals`:
     /// the constraint's own label is on its stored reflection fact, the clause the source
@@ -58170,7 +58254,7 @@ end
             pos_args: SmallVec::from_slice(&[member_ref, r_var]),
             named_args: SmallVec::new(),
         });
-        let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+        let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert!(
             solutions.len() <= 1,
             "`scope` answers at most once for `{member}`"

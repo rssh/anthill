@@ -69,6 +69,9 @@ fn program(constraint: &str) -> String {
 
 /// The ticket's rows, and the two positions of an ordinary denial: each refused by its
 /// variant, naming what is written, at the goal's own text.
+///
+/// Fails under 077 S3.5c's [L5b] (`check_rule_body_goal_readings` does not read a constraint's
+/// goals); the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_constraint_goal_with_no_goal_reading_is_refused() {
     type Matches = fn(&LoadError) -> bool;
@@ -146,6 +149,9 @@ fn the_controls_hold_under_forall_and_fail_under_no() {
 
 /// A constraint performs no effect, as a rule body does not: the call is refused naming
 /// itself and the effect, in the guard, the invariant and a quantified body.
+///
+/// Fails under 077 S3.5c's [L3] (the dispatch walk does not read a constraint's goals); the design
+/// doc's "S3.5c — built" has the table.
 #[test]
 fn an_effectful_call_in_a_constraint_is_refused() {
     for constraint in [
@@ -162,6 +168,9 @@ fn an_effectful_call_in_a_constraint_is_refused() {
 }
 
 /// A function handed to a relation in a constraint's goal is held to its own row.
+///
+/// Fails under 077 S3.5c's [L3] (the dispatch walk does not read a constraint's goals); the design
+/// doc's "S3.5c — built" has the table.
 #[test]
 fn a_function_handed_over_in_a_constraint_is_refused() {
     assert_refused_naming(
@@ -189,6 +198,9 @@ fn a_pure_function_handed_over_in_a_constraint_is_not_refused() {
 
 /// The rest of the rule-body checking reaches a constraint's goals: an argument of the wrong
 /// type (WI-20260902-65QKB's row) and a goal that names nothing.
+///
+/// Fails under 077 S3.5c's [L5a] (`check_rule_body_goals` does not read a constraint's goals); the
+/// design doc's "S3.5c — built" has the table.
 #[test]
 fn a_constraint_goal_is_typed_and_name_checked() {
     assert_refused_naming(
@@ -245,6 +257,10 @@ fn an_inline_description_in_a_constraint_goal_is_emitted_once() {
 /// §8.4): the refusal is its one report, where the guard said "violated" or "not decided"
 /// beside it. The control is the second constraint of the same file, which is checked and
 /// violated: what is left out is the refused constraint's guard, not the check.
+///
+/// Fails under 077 S3.5c's [L3] (the dispatch walk does not read a constraint's goals) and [L5b]
+/// (`check_rule_body_goal_readings` does not read a constraint's goals); the design doc's "S3.5c —
+/// built" has the table.
 #[test]
 fn a_refused_constraint_is_not_checked_against_the_facts() {
     for refused in [

@@ -287,7 +287,7 @@ fn the_two_spellings_diverge_outside_the_provision() {
             pos_args: SmallVec::new(),
             named_args: SmallVec::from_slice(&[(t_arg, arg)]),
         });
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(sols.len(), 1, "one answer");
         assert_eq!(sols[0].is_definite(), definite, "definite only at a known carrier");
     }

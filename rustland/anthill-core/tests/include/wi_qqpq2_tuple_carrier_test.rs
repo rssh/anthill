@@ -49,11 +49,13 @@
 //!    say the repair did not simply widen what a tuple pattern accepts, and that the
 //!    rule-body and operation-body spellings now AGREE where they disagreed.
 //!  * **B — the view's halves forwarded unchanged, without putting the synthetic `_N`
-//!    components back in `pos`.** EXACTLY ONE row falls,
+//!    components back in `pos`.** EXACTLY ONE row fell,
 //!    `a_positional_tuple_meeting_a_name_keyed_pattern_reads_by_slot`, and finding it
 //!    took writing a second fixture: the obvious positional row is green under B, because
 //!    its own pattern labels are synthetic too and gate the by-label arm off from the
-//!    other side.
+//!    other side. That row's query is refused where it is read since 077 S3.5c item 6
+//!    (`a_positional_tuple_meeting_a_name_keyed_pattern_is_refused_where_it_is_read`), and no
+//!    row reaches B now: it stays, a guard.
 
 use anthill_core::kb::term_view::TermView;
 use anthill_core::kb::KnowledgeBase;
@@ -161,9 +163,9 @@ fn a_let_binders_tuple_pattern_destructures_a_rule_body_tuple() {
 /// FAILS ON THE BACK-OUT, and it is the LOUDER of the two back-outs this row sits over.
 /// It is GREEN under the narrower one — forwarding the view's halves unchanged — because
 /// its own pattern labels are the synthetic `_1` / `_2`, which gate by-label off either
-/// way. The row that drives the normalization is
-/// `a_positional_tuple_meeting_a_name_keyed_pattern_reads_by_slot` below; both are kept,
-/// because this one is the shape a user writes and that one is the shape that decides.
+/// way. The row that drove the normalization, a positional literal at a name-keyed
+/// parameter, is refused where it is read since 077 S3.5c item 6
+/// (`a_positional_tuple_meeting_a_name_keyed_pattern_is_refused_where_it_is_read` below).
 #[test]
 fn a_positional_tuple_destructures_on_a_rule_body_carrier() {
     let mut kb = load(
@@ -220,28 +222,31 @@ fn the_positional_operation_body_twin_is_unmoved() {
 /// FLOUNDERED solution without it.
 ///
 /// WRITTEN IN A CLAUSE IT IS REFUSED, as its operation-body twin is: the call is typed as an
-/// operation body is (WI-20261013-R1W5A), and `(1, 2)` is no `(a: Int64, b: Int64)`. The
-/// run-time reading this row drives is asked through a goal built at run time, which no
-/// typer sees.
+/// operation body is (WI-20261013-R1W5A), and `(1, 2)` is no `(a: Int64, b: Int64)`.
+///
+/// WRITTEN IN A QUERY IT IS REFUSED TOO, since 077 S3.5c item 6: a query is typed as a rule
+/// body is. This row asked the query before item 6, untyped, and drove the run-time reading
+/// above (3, and one floundered answer under back-out B). No written goal reaches that reading
+/// now, and a goal built at run time does not run the call either — MEASURED, through `rule
+/// applyV(?p, ?x, ?r) :- ?r <=> ?p(?x)`, `applyV(named_match, (1, 2), ?r)` leaves the call a
+/// residual. The normalization B restores stays, a guard on what the carrier answers.
 #[test]
-fn a_positional_tuple_meeting_a_name_keyed_pattern_reads_by_slot() {
+fn a_positional_tuple_meeting_a_name_keyed_pattern_is_refused_where_it_is_read() {
     let src = format!(
         "namespace zzqqpq2.poscrossw\n{PREAMBLE}  rule value(?r) :- ?r <=> named_match((1, 2))\nend\n"
     );
+    let misfit = ["named_match.p", "expected (a: Int64, b: Int64), got (_1: Int64, _2: Int64)"];
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&src),
-        &["named_match.p", "expected (a: Int64, b: Int64), got (_1: Int64, _2: Int64)"],
+        &misfit,
         "the written call",
     );
     let mut kb = load("zzqqpq2.poscross", "");
-    let goal = crate::common::query_pattern_term(&mut kb, "?r <=> zzqqpq2.poscross.named_match((1, 2))");
-    let var = goal.pos_arg(&kb, 0).expect("`?r`").to_value();
-    let rows: Vec<_> = kb
-        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
-        .iter()
-        .map(|sol| kb.reify_value(&var, &sol.subst).literal_int64(&kb))
-        .collect();
-    assert_eq!(rows, vec![Some(3)]);
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "?r <=> zzqqpq2.poscross.named_match((1, 2))"),
+        &misfit,
+        "the written query",
+    );
 }
 
 /// **A PERMUTED NAMED TUPLE BINDS BY NAME THROUGH A `match` / `let` PATTERN** — the row

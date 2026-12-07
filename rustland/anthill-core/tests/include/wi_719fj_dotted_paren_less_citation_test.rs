@@ -154,23 +154,17 @@ use anthill_core::kb::KnowledgeBase;
 /// every row below pass against the defect it exists to measure.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&goal_slice(goal), &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
-}
-
-fn goal_slice(
-    goal: anthill_core::kb::load::QueryPattern,
-) -> [anthill_core::kb::load::QueryPattern; 1] {
-    [goal]
 }
 
 /// EVERY solution, definite or not — the instrument for the one row whose subject IS the
 /// residual.
 fn all_and_definite(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let sols = kb.resolve(&goal_slice(goal), &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     (sols.len(), sols.iter().filter(|s| s.is_definite()).count())
 }
 

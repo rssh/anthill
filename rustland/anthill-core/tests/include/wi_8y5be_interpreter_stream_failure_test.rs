@@ -309,7 +309,7 @@ end
     );
     crate::common::supply_invocation_imports(&mut kb, &["test.wi8y5be.naf.*"]);
     let goal = crate::common::query_pattern_term(&mut kb, "q(?k)");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal.clone()], &ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
         solutions.is_empty() && stats.errors.iter().any(|e| e.message.contains("two DIFFERENT literal sorts")),
         "the fixture must decide `q` empty WITH the sub-search's diagnostic recorded; \
@@ -317,7 +317,8 @@ end
         solutions.len(),
         stats.errors
     );
-    let stream = kb.resolve_lazy(&[goal], &ResolveConfig::default());
+    let query = goal.clone();
+    let stream = kb.resolve_lazy(&query, &ResolveConfig::default());
     match stream.split_first(&mut kb) {
         Ok(None) => {}
         Ok(Some(_)) => panic!("`not(p(1))` fails, so `q` has no answer"),

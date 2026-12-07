@@ -81,7 +81,7 @@ fn ask(kb: &mut KnowledgeBase, pattern: &str) -> Result<Vec<Solution>, Vec<Strin
         return Err(refusals);
     }
     let goal = crate::common::query_pattern_term(kb, pattern);
-    Ok(kb.resolve(&[goal], &ResolveConfig::default()))
+    Ok(kb.resolve_typed(&goal, &ResolveConfig::default()))
 }
 
 /// The definite solutions of `pattern`, which must not be refused.

@@ -62,7 +62,10 @@
 //!     scope row's negand, branch and inner body. [W] a branch of `|` and a quantifier's body read
 //!     as goals the query commits to: its branch and inner body. [F] a `forall`'s condition typed
 //!     with its body: its three `forall`s, and S2's
-//!     `a_constraint_guard_is_decided_as_its_clause_was_typed`.
+//!     `a_constraint_guard_is_decided_as_its_clause_was_typed`. 077 S3.5c made [F] the reading,
+//!     by the user's choice (a) (kernel-language §6.2), and rewrote those rows: the scope row's
+//!     constraints now have a body that fixes nothing. The scope row says what S3.5c's own
+//!     switches move.
 
 use anthill_core::kb::resolve::domain_value_reads_by_this_thread;
 
@@ -130,6 +133,10 @@ namespace s33
     operation okRed() -> Int64 effects {Error} = okAt[X = Colour](red)
     operation okFive() -> Int64 effects {Error} = n4(ok(value: 5)).takeN(9).length()
     operation okBag() -> Int64 effects {Error} = n4(ok(value: bag(items: [1]))).takeN(9).length()
+    -- KIND 1 (060.1 §8.23; S3.5d refuses it at load): `X` is held by no `SortDomain`, so the
+    -- citation passes the cell nothing, and its fill reads the element's type off the value.
+    operation countUnheldAt[X]() -> Int64 effects {Error} = Gen[T = X].cell.takeN(9).length()
+    operation unheld() -> Int64 effects {Error} = countUnheldAt[X = Colour]()
   end
 end
 "#;
@@ -146,17 +153,28 @@ fn colours() -> Vec<(String, bool)> {
     ["[red]", "[green]", "[blue]"].iter().map(|s| (s.to_string(), true)).collect()
 }
 
-/// THE INSTRUMENT COUNTS: `pick` asked with no citation — a goal no load routed — has no
-/// dictionary passed for its element, so its fill reads the element's type off the value, and
+/// THE INSTRUMENT COUNTS. A citation at a caller's type parameter the caller holds no
+/// `SortDomain` for passes nothing (060.1 §8.23, refused at load by S3.5d): `countUnheldAt[X]`
+/// cites `Gen[T = X].cell` so, and the cell's fill reads the element's type off the value, and
 /// cannot generate it. Passes either way, BY DESIGN: it is the control that the counter the rows
 /// below hold at zero is one a fill with nothing passed moves.
+///
+/// Until 077 S3.5c the mover was `pick` asked with no citation, a goal no load routed. A goal
+/// built at run time is typed where it is asked now, as a written query is: the bare `pick(?r)`
+/// fixes no element type, and is refused before anything runs.
+///
+/// Passes under S3.3's switches, by design. Fails under 077 S3.5c's [R], by its count: the
+/// citation's goal, typed again as written when it is drained, reads nothing off the value.
 #[test]
 fn a_fill_with_nothing_passed_reads_the_value() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.pick");
+    let refused = crate::common::try_query_unary(&mut kb, "s33.pick")
+        .expect_err("a bare `pick(?r)` fixes no element type");
+    assert!(refused.to_string().contains("nothing fixes its `T`"), "{refused}");
+    let (n, reads) = call("s33.Driver.unheld");
     assert!(
-        !rows.is_empty() && rows.iter().all(|(_, definite)| !definite),
-        "uncited, `pick` cannot generate its element: an undecided answer, got {rows:?}",
+        !matches!(n, Ok(anthill_core::eval::Value::Int(3))),
+        "passed nothing, the cell cannot generate its element: got {n:?}",
     );
     assert!(reads > 0, "and its fill read the element's type off the value: counted {reads}");
 }
@@ -220,6 +238,9 @@ fn an_argument_at_every_instance_passes_an_absence() {
 /// does too. The type a goal puts a variable at was read only off an argument whose type is whole,
 /// so the goal put `?t` at nothing, and the fill read the type off the value. Fails under [P],
 /// [D], [R], [C], [E] (the absence for `?e`), and [K].
+///
+/// Fails under 077 S3.5c's [X] (`KB.execute` runs its query untyped); the design doc's "S3.5c —
+/// built" has the table.
 #[test]
 fn a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
@@ -227,7 +248,7 @@ fn a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes() {
     assert_eq!(rows, vec![("1".to_string(), true)], "`n4` holds of `ok(value: 5)`");
     assert_eq!(reads, 0, "no fill read a type off the value");
     let before = domain_value_reads_by_this_thread();
-    let rows = executed(&mut kb, &["?x <=> 1", "s33.n4(anthill.prelude.Result.ok(value: 5))"]);
+    let rows = executed(&mut kb, &["?x <=> 1", "s33.n4(anthill.prelude.Result.ok(value: 5))"]).expect("typed");
     assert_eq!(rows, vec![("1".to_string(), true)], "the query's `n4` holds of `ok(value: 5)`");
     assert_eq!(domain_value_reads_by_this_thread() - before, 0, "the query's fill read no type off the value");
 }
@@ -445,8 +466,9 @@ end
 "#;
 
 /// The answers `KB.execute` gives the conjunction of `goals` (each written in full), each the
-/// value of its `?x`, printed, with whether it is definite.
-fn executed(kb: &mut anthill_core::kb::KnowledgeBase, goals: &[&str]) -> Vec<(String, bool)> {
+/// value of its `?x`, printed, with whether it is definite; `Err` with the refusal where the
+/// typing refuses the query (077 S3.5c: a query assembled at run time is typed as written).
+fn executed(kb: &mut anthill_core::kb::KnowledgeBase, goals: &[&str]) -> Result<Vec<(String, bool)>, String> {
     use anthill_core::eval::value::Value;
     use anthill_core::kb::node_occurrence::{for_each_child, Expr};
     use anthill_core::kb::term::Var;
@@ -480,57 +502,66 @@ fn executed(kb: &mut anthill_core::kb::KnowledgeBase, goals: &[&str]) -> Vec<(St
     let query = query.expect("a query has a goal");
     let mut stream = kb
         .execute_typed_logical_query_with(&query, &anthill_core::kb::execute::ExecuteOptions::default())
-        .unwrap_or_else(|e| panic!("{goals:?} is typed: {e}"));
+        .map_err(|e| e.to_string())?;
     let mut found = Vec::new();
     while let Some(answer) = stream.next_solution(kb).expect("the search does not fault") {
         let v = kb.reify_value(&x, &answer.subst);
         found.push((anthill_core::persistence::print::TermPrinter::new(kb).print_value(&v), answer.is_definite()));
     }
-    found
+    Ok(found)
 }
 
 /// A GOAL THE QUERY DOES NOT COMMIT TO FIXES NOTHING OF THE GOALS AROUND IT. A clause's typing
 /// reads a column in a negand, in a branch of `|` or in a quantifier's body for that goal's own
-/// variables alone (§5.3); a `forall`'s condition selects its bindings, and its body is asked of
-/// each (§6.2). Since S3.3 a typed column fills through the domain its citation's types fix, so a
-/// type read from the wrong goal narrows what it answers:
+/// variables alone (§5.3). Since S3.3 a typed column fills through the domain its citation's types
+/// fix, so a type read from the wrong goal narrows what it answers:
 ///
-///   * `KB.execute` of `tagV(?x), not(isInt(?x))` answers `wrap(red)`. With the negand's column
-///     read for `?x` (`stamp_query_variable_types`), `tagV` was routed at `isInt`'s `Int64`, and
-///     answered nothing. The control: the conjunct `isInt(?x)` does fix `?x`, and
+///   * `KB.execute` of `tagV(?x), not(isInt(?x))` is refused where it runs: a query assembled at
+///     run time is typed as a written one is (077 S3.5c, question 4 (a)), and nothing outside the
+///     negand fixes `tagV`'s `T`. With the negand's column read for `?x`
+///     (`stamp_query_variable_types`), `tagV` was routed at `isInt`'s `Int64`, and answered
+///     nothing. (Until S3.5c the query was typed in a drained reading, which refuses nothing, and
+///     answered `wrap(red)`.) The control: the conjunct `isInt(?x)` does fix `?x`, and
 ///     `tagV(?x), isInt(?x)` answers `wrap(1)` alone either way.
-///   * `forall ?x: tagV(?x) -: isInt(?x)` is violated by `wrap(red)`. Typed with its body
-///     (`KnowledgeBase::eval_forall_guard`), the condition selected only `wrap(1)`, and the
-///     constraint held. S2's `a_constraint_guard_is_decided_as_its_clause_was_typed` is the same
-///     constraint, and fails with it.
-///   * So are the two whose condition holds of both wraps past a goal it does not commit to:
-///     `tagV(?x), (isInt(?x) | true)` and `tagV(?x), (forall ?y in []: isInt(?x))`. With the
-///     branch's column, or the inner body's, read for `?x`, the condition selected only
-///     `wrap(1)`, and both held.
+///   * A quantified constraint's goals are one query (§6.2, 077 S3.5c), read the same way. Its
+///     condition `tagV(?x), (isInt(?x) | true)`, or `tagV(?x), (forall ?y in []: isInt(?x))`,
+///     with a body that fixes nothing, leaves `tagV`'s `T` open, and the constraint is refused at
+///     load (§9 item 2). With the branch's column, or the inner body's, read for `?x`, `T` is
+///     fixed at `Int64`, and the constraint loads. The control: with the conjunct `isInt(?x)` in
+///     its condition, the constraint loads and holds either way.
 ///
-/// Fails under [N] (the negand, the branch, the inner body), [W] (the branch, the inner body) and
-/// [F] (each `forall`); the conjunct's control passes under each.
+/// Failed under S3.3's [N] (the negand, the branch, the inner body) and [W] (the branch, the inner
+/// body); the controls passed under each. Those switches are gone. Of 077 S3.5c's (the design
+/// doc's "S3.5c — built"), [X] fails the negand: `KB.execute` running its query untyped refuses
+/// nothing. None fails the two constraints. What refuses them is older than S3.5c: a goal the
+/// constraint does not commit to fixes nothing around it. And at the top of a clause a
+/// connective's slots are one scope, whichever way S3.5c's [WB] reads its branches. Until S3.5c
+/// the constraints' body was `isInt(?x)` and the guard typed the condition alone, so each was
+/// violated by `wrap(red)`. Now the body types `?x` too, and such a constraint holds: S2's
+/// [`a_constraint_guard_runs_the_goals_its_typing_gave`].
 #[test]
 fn a_goal_the_query_does_not_commit_to_fixes_nothing_around_it() {
     let mut kb = crate::common::load_kb_with(NEGAND);
-    let red = vec![("wrap(v: red)".to_string(), true)];
-    assert_eq!(executed(&mut kb, &["s33neg.tagV(?x)", "not(s33neg.isInt(?x))"]), red, "the negand's");
+    let refused = executed(&mut kb, &["s33neg.tagV(?x)", "not(s33neg.isInt(?x))"])
+        .expect_err("the negand fixes nothing outside it");
+    assert!(
+        ["`tagV`'s column `_1`", "left open at this goal", "its `T`"].iter().all(|w| refused.contains(w)),
+        "the negand's: {refused}"
+    );
     let one = vec![("wrap(v: 1)".to_string(), true)];
-    assert_eq!(executed(&mut kb, &["s33neg.tagV(?x)", "s33neg.isInt(?x)"]), one, "the conjunct's");
+    assert_eq!(executed(&mut kb, &["s33neg.tagV(?x)", "s33neg.isInt(?x)"]), Ok(one), "the conjunct's");
+    let with = |name: &str, condition: &str| {
+        NEGAND.replace("\nend\n", &format!("\n  constraint {name}: forall ?x: {condition} -: true\nend\n"))
+    };
     for (name, condition) in [
-        ("everyInt", "tagV(?x)"),
         ("orBranch", "tagV(?x), (isInt(?x) | true)"),
         ("innerBody", "tagV(?x), (forall ?y in []: isInt(?x))"),
     ] {
-        let constraint = NEGAND.replace(
-            "\nend\n",
-            &format!("\n  constraint {name}: forall ?x: {condition} -: isInt(?x)\nend\n"),
-        );
         crate::common::assert_refused_naming(
-            &crate::common::load_errors_of(&constraint),
-            &["integrity constraint", name, "violated"],
-            &format!("`forall ?x: {condition}`, decided over both wraps"),
+            &crate::common::load_errors_of(&with(name, condition)),
+            &["`tagV`'s column `_1`", "left open at this goal", "its `T`"],
+            &format!("`{name}`: nothing outside its scope fixes `T`"),
         );
     }
+    crate::common::load_kb_with(&with("conjunct", "tagV(?x), isInt(?x)"));
 }
-

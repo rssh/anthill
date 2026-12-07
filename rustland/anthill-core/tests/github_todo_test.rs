@@ -142,7 +142,7 @@ fn project_loaded() {
 fn open_item_resolves_all_four() {
     let mut kb = load_github_todo_kb();
     let query = make_query2(&mut kb, "anthill.stage0.workflow.open_item", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(solutions.len(), 4, "all 4 work items are Open");
 }
 
@@ -150,7 +150,7 @@ fn open_item_resolves_all_four() {
 fn claimable_resolves_only_wi_auth_001() {
     let mut kb = load_github_todo_kb();
     let query = make_query2(&mut kb, "anthill.stage0.workflow.claimable", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec!["WI-AUTH-001"],
@@ -176,7 +176,7 @@ end
 "#;
     let mut kb = load_github_todo_kb_with_extra(extra);
     let query = make_query2(&mut kb, "anthill.stage0.workflow.claimable", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     let ids = sorted_ids(&mut kb, query, &solutions);
 
     assert!(
@@ -194,7 +194,7 @@ end
 fn blocked_resolves_three() {
     let mut kb = load_github_todo_kb();
     let query = make_query2(&mut kb, "anthill.stage0.workflow.blocked", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec!["WI-AUTH-002", "WI-AUTH-003", "WI-AUTH-004"],
@@ -228,7 +228,7 @@ end
 fn wi717_omitted_optionals_stay_claimable() {
     let mut kb = load_github_todo_kb_with_extra(WI717_OMITTED_OPTIONALS);
     let query = make_query2(&mut kb, "anthill.stage0.workflow.claimable", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec!["WI-AUTH-001", "WI-NODEPS", "WI-NODESC"],
@@ -241,7 +241,7 @@ fn wi717_omitted_optionals_stay_claimable() {
 fn wi717_omitted_description_still_open_with_none_desc() {
     let mut kb = load_github_todo_kb_with_extra(WI717_OMITTED_OPTIONALS);
     let query = make_query2(&mut kb, "anthill.stage0.workflow.open_item", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec![
@@ -294,7 +294,7 @@ fn wi717_needs_review_lists_omitted_description() {
         "id",
         "desc",
     );
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec!["WI-DELIV-NODESC"],
@@ -306,7 +306,7 @@ fn wi717_needs_review_lists_omitted_description() {
 fn wi717_omitted_optionals_are_not_blocked() {
     let mut kb = load_github_todo_kb_with_extra(WI717_OMITTED_OPTIONALS);
     let query = make_query2(&mut kb, "anthill.stage0.workflow.blocked", "id", "desc");
-    let solutions = kb.resolve(&[query], &resolve_config());
+    let solutions = kb.resolve(&[query], &resolve_config()).expect("the query types");
     assert_eq!(
         sorted_ids(&mut kb, query, &solutions),
         vec!["WI-AUTH-002", "WI-AUTH-003", "WI-AUTH-004"],

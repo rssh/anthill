@@ -279,7 +279,7 @@ end
 "#,
     );
     let goal = query_pattern_term(&mut kb, "mvqp8.heads.b(?x)");
-    let (sols, _) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, _) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert_eq!(sols.len(), 1, "the second head of an unlabeled multi-head rule answers");
 }
 

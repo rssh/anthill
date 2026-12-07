@@ -34,8 +34,10 @@ pub fn prove_from_gamma(kb: &mut KnowledgeBase, flow: &FlowEnv, goal: &Value) ->
         memory: flow.memory_view(),
         ..crate::kb::resolve::ResolveConfig::default()
     };
+    // The typer's own proof, not a program's query (077 S3.5c).
+    let query = crate::kb::TypedQuery::typers_own(vec![crate::kb::resolve::goal_value(goal)]);
     in_gamma_proof(kb, |kb| {
-        kb.resolve(std::slice::from_ref(goal), &config)
+        kb.resolve_typed(&query, &config)
             .iter()
             .any(|s| s.residual.is_empty())
     })
@@ -148,10 +150,10 @@ pub fn prove_from_gamma_verdict(
         memory: flow.memory_view(),
         ..crate::kb::resolve::ResolveConfig::default()
     };
-    // `resolve_with_stats`, NOT `resolve_goals_with_truncation`: the latter answers
-    // `(solutions, truncated)` and DROPS `ResolveStats::errors`, so a goal the resolver
-    // could not evaluate came back indistinguishable from one that merely floundered.
-    let (sols, stats) = in_gamma_proof(kb, |kb| kb.resolve_with_stats(std::slice::from_ref(goal), &config));
+    // With the stats: `ResolveStats::errors` tells a goal the resolver could not evaluate from
+    // one that merely floundered. The typer's own proof, not a program's query (077 S3.5c).
+    let query = crate::kb::TypedQuery::typers_own(vec![crate::kb::resolve::goal_value(goal)]);
+    let (sols, stats) = in_gamma_proof(kb, |kb| kb.resolve_typed_with_stats(&query, &config));
     let truncated = stats.truncated;
 
     // READ THE CAUSE, do not infer it from the list being non-empty. Both causes today

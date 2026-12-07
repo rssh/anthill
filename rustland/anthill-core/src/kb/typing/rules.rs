@@ -581,7 +581,7 @@ pub(super) fn type_rule_bodies(
 /// error, and is not reported again: a construction's field — a fact's own
 /// ([`check_entity_facts`]), a construction the dispatch walk typed — and an operation's
 /// return at a result column (WI-1104's check of a spec operation's call).
-fn push_clause_disagreements(
+pub(super) fn push_clause_disagreements(
     kb: &KnowledgeBase,
     found: &[ClauseDisagreement],
     errors: &mut Vec<TypeError>,

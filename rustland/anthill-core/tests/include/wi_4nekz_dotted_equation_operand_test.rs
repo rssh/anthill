@@ -421,7 +421,7 @@ rule slot4nh(?t) :- ?t <=> zz4nh.inner.rel
     let mut kb = crate::common::load_kb_with(SRC);
     let goal = crate::common::query_pattern_term(&mut kb, "via4nh(?x)");
     let answered = kb
-        .resolve(&[goal], &ResolveConfig::default())
+        .resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count();

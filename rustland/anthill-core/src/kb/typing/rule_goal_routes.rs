@@ -167,30 +167,6 @@ struct RouteSyms {
     unrouted: Symbol,
 }
 
-/// Whose query [`route_query_goals`] types — what decides whether a goal that leaves a type of
-/// its relation open is refused there (060.1 §9 item 2, WI-20261127-DAPCN S2).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum QueryReading {
-    /// One the program WROTE and the load reads: a query read from source or from the command
-    /// line. Held to §9 as a rule body's goals are — "a query is a rule body with no head"
-    /// (§8.15).
-    Written,
-    /// One read again from a value, which §9 does not refuse here:
-    ///
-    /// * a relation an operation body cites, its goals lowered from the citation's value and
-    ///   drained at run time (`execute`): its citation was held to §9 where it was typed, at
-    ///   load, and its arguments are values now — `tag3(e)` arrives as `tag3([], ?x)`;
-    /// * a constraint's guard, evaluated against the facts (`KnowledgeBase::check_guards`): the
-    ///   constraint was held to §9 where its `⊥ :- …` clause was typed, at load, and the guard's
-    ///   lowered form has lost what fixed its goals there — a `forall` body read under `not`, a
-    ///   receiver bracket, a variable's written type; read as written, `forall ?x: tagV(?x) -:
-    ///   isInt(?x)` was refused at `0..0` for what `isInt` fixes;
-    /// * a query a program builds at run time (`KB.execute`, a host's `refute` or guard). Not
-    ///   held to §9: S2 refuses at load only, and a run-time refusal is §8.24's, still open — its
-    ///   types are read off its values, as every query's were before §9.
-    Drained,
-}
-
 /// Proposal 073 §6.2 — a query is typed where it is read, as a rule body is: each goal of the
 /// conjunction `query` whose callee's clauses read a dictionary rides in its citation marker,
 /// as a rule body's goal does, carrying the dictionary the goal's own types build at load — its
@@ -198,31 +174,199 @@ pub(crate) enum QueryReading {
 /// columns agree on one (`src(?x), keep(?x, ?t)` over an `Int64` `src`). A query has no caller,
 /// so a requirement at a type the query leaves open is refused, naming it, and none is read from
 /// a value when the goal runs. `Err` with the refusals.
+///
+/// Every query is held to 060.1 §9 item 2 here, "a query is a rule body with no head" (§8.15):
+/// a goal that leaves a type of its relation open, or whose lambda does not fit its column, is
+/// refused. One typing for every entry (077 S3.5c): a query read from source or from the
+/// command line, a goal handed to a raw door, a query a program assembles at run time
+/// (`KB.execute`, a combinator's relation, a host's guard). A query rebuilt from a value the
+/// load typed is not typed again: it hands on what that typing gave it (`TypedQuery`). Each
+/// refusal with the file its place is in, where that is known.
 pub(crate) fn route_query_goals(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
-    reading: QueryReading,
-) -> Result<Vec<Rc<NodeOccurrence>>, Vec<TypeError>> {
+) -> Result<Vec<Rc<NodeOccurrence>>, Vec<(TypeError, Option<crate::span::SourceId>)>> {
+    let query: Vec<Rc<NodeOccurrence>> = query
+        .iter()
+        .map(|g| query_type_values_at(kb, g, BodyPos::Goal(GoalCommit::Top)).unwrap_or_else(|| Rc::clone(g)))
+        .collect();
+    route_goals(kb, &query, None)
+}
+
+/// 077 S3.5c item 6 — A TYPE WRITTEN AS DATA IN A QUERY IS ITS TYPE VALUE (proposal 055 §1), as a
+/// rule body's walk records it where it is written. The two builders of a query's goals, the
+/// written query's walk and a value's occurrence
+/// ([`crate::kb::node_occurrence::value_as_occurrence`]), keep it a plain
+/// reference, which nothing typed until a query was typed as a rule body is. MEASURED, refused as
+/// a reference no walk classified: `DeclarationMeta(name: Tagged)` handed to `kb.resolve`,
+/// `held(t: Pair[A = Int64, B = String])` and `TypeHolder(t: Item[])` written.
+///
+/// Classified here, at the door both builders share, by the walks' own rule for a bare name: a
+/// name whose data reading is its type, a sort with no constructor or operation of its name, or
+/// a type face (`Item[]`). A constructor's bare name is its instance and an operation's is its
+/// call, as in a rule body, and both are left as they are. A sort's application written as data
+/// is the type it spells, and its bindings are a type context. `None` where nothing beneath
+/// `occ` is one.
+fn query_type_values_at(
+    kb: &KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+    pos: BodyPos,
+) -> Option<Rc<NodeOccurrence>> {
+    let expr = occ.as_expr()?;
+    if pos == BodyPos::Value {
+        if let Some(head) = data_type_head(kb, expr) {
+            return Some(type_value_at(kb, occ, head, expr));
+        }
+    }
+    let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+    for_each_child(expr, |c| children.push(Rc::clone(c)));
+    let positions = child_body_positions(kb, expr, pos, children.len());
+    let mut changed = false;
+    let new_children: Vec<Rc<NodeOccurrence>> = children
+        .iter()
+        .zip(positions)
+        .map(|(c, p)| match query_type_values_at(kb, c, p) {
+            Some(n) => {
+                changed = true;
+                n
+            }
+            None => Rc::clone(c),
+        })
+        .collect();
+    changed.then(|| crate::kb::simp_rewrite::reassemble(occ, &new_children))
+}
+
+/// The type `expr`, written in a data slot, spells: a name whose data reading is its type
+/// ([`KnowledgeBase::is_type_value_head`], the walks' one predicate for a bare name), or an
+/// application of one with named bindings alone (a bracket, as the walks normalize it).
+fn data_type_head(kb: &KnowledgeBase, expr: &Expr) -> Option<Symbol> {
+    match expr {
+        Expr::Ref(s) if kb.is_type_value_head(*s) => Some(*s),
+        Expr::Apply {
+            functor,
+            pos_args,
+            type_args,
+            recv_type: None,
+            ..
+        } if pos_args.is_empty() && type_args.is_empty() && kb.is_type_value_head(*functor) => {
+            Some(*functor)
+        }
+        _ => None,
+    }
+}
+
+/// The type value `head` with `expr`'s named bindings, each read in a type context, where a
+/// constructor is named by its face already (the written query's walk binds it so, and a type
+/// built at run time is made so, `KnowledgeBase::make_sort_ref`): a type's name or application
+/// is its type value there too, and anything else (a constant, a variable, an operation bound
+/// to a spec's member) is left as written.
+fn type_value_at(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, head: Symbol, expr: &Expr) -> Rc<NodeOccurrence> {
+    let named_args: Vec<(Symbol, Rc<NodeOccurrence>)> = match expr {
+        Expr::Apply { named_args, .. } => named_args
+            .iter()
+            .map(|(key, value)| {
+                let typed = value
+                    .as_expr()
+                    .and_then(|e| Some(type_value_at(kb, value, data_type_head(kb, e)?, e)));
+                (*key, typed.unwrap_or_else(|| Rc::clone(value)))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
+    occ.rebuilt_expr(Expr::TypeValue {
+        head,
+        pos_args: Vec::new(),
+        named_args,
+    })
+}
+
+/// [`route_query_goals`], or a quantified constraint's goals with the constraint's site
+/// (`constraint`, [`type_constraint_goals`]).
+///
+/// 077 S3.5c item 6 — A QUERY IS TYPED AS A CLAUSE WITH NO CALLER, through a rule's typing
+/// (kernel-language §5.3, "a query is a rule body with no head"): its goals are typed as a rule
+/// body's ([`collect_query_var_types`]), walked as a rule body's ([`walk_query_goals`]), and held
+/// to what a rule body is held to. A law applies; a call that performs an effect is refused, and
+/// so is every position that does not fit, and a variable its goals put at two types that do not
+/// meet. The walked goals are the ones that run. What a query is held to of its own is that it has
+/// no caller: a type its goals leave open is refused (060.1 §9 item 2), and so is a call owing a
+/// dictionary at a type nothing fixes ([`checked_spec_op_calls`]). The refusals each with the file
+/// it is in, where that is known.
+fn route_goals(
+    kb: &mut KnowledgeBase,
+    query: &[Rc<NodeOccurrence>],
+    constraint: Option<ConstraintSite<'_>>,
+) -> Result<Vec<Rc<NodeOccurrence>>, Vec<(TypeError, Option<crate::span::SourceId>)>> {
     let Some(mut routing) = Routing::new(kb) else {
         return Ok(query.to_vec());
     };
+    let domain = constraint.map_or_else(|| kb.global_scope().owner(), |c| c.domain);
+    let site = ClauseSite::Query {
+        domain,
+        goals: query,
+        refuse: true,
+        constraint,
+    };
+    let typing = collect_query_var_types(kb, site);
+    // 077 S3.4, S3.5b — each goal over a parametrized relation's facts at the type the query
+    // fixes, and each goal at the types it puts its relation's columns at, for the routing below.
+    // A query has no type parameter: its key is that type.
+    stamp_fact_goal_keys(query, &typing.fact_keys);
+    stamp_goal_column_types(query, &typing.column_types);
+    if typing.contradiction {
+        // As a rule's: its variables' types are unreliable, and it is typed no further.
+        let (span, context) = match constraint {
+            Some(c) => (Some(c.site), TypeErrorContext::Constraint { label: c.label }),
+            None => (
+                query.first().map(|g| g.span),
+                TypeErrorContext::Rule {
+                    name: kb.intern("query"),
+                    field: RuleField::Whole,
+                },
+            ),
+        };
+        let error = TypeError::Other {
+            site: TypeError::here(),
+            span: span.map(|s| s.span),
+            context,
+            expected: "consistent variable types".to_string(),
+            actual: "contradictory variable types".to_string(),
+        };
+        return Err(vec![(error, span.map(|s| s.source))]);
+    }
     let mut sites = query.to_vec();
     for goal in query {
         nested_goals(kb, goal, &mut sites);
     }
-    // 060.1 §9 item 2 — a written query's goal that leaves a type of its relation open, or whose
-    // lambda does not fit its column, is refused as a rule body's is ([`QueryReading`]).
-    let written = reading == QueryReading::Written;
-    let unfixed = stamp_query_variable_types(kb, query, &sites, written);
+    // Each variable at the type the columns its goals cite agree on, else at the type the typing
+    // fixes: where the walk reads it, and where the routing below does.
+    let fixed: HashMap<u32, Value> = typing
+        .var_types
+        .iter()
+        .filter(|(_, ty)| type_is_fixed(kb, ty))
+        .map(|(var, ty)| (*var, ty.clone()))
+        .collect();
+    stamp_query_variable_types(kb, query, &sites, &fixed);
     // A bracket nothing reads — on a goal of a relation that declares nothing for it, or on a
     // relation that is no goal — is refused, as in a rule body (060.1 §2), never dropped.
     let mut refused = Vec::new();
-    for d in &unfixed {
-        refused.push((d.to_type_error(kb), d.span.map(|s| s.source)));
-    }
     refuse_unread_brackets(kb, query, &sites, false, &mut refused);
     refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
     stamp_typed_variable_types(kb, query, &sites, &mut refused);
+    let walked = walk_query_goals(kb, site, &sites, &typing.var_types, &mut refused);
+    let mut sites = walked.clone();
+    for goal in &walked {
+        nested_goals(kb, goal, &mut sites);
+    }
+    // A leaf the walk built — a law's right side — at the type its variable has, as a rule's
+    // stamps are written on the walked body.
+    stamp_query_variable_types(kb, &walked, &sites, &fixed);
+    // Every position that does not fit, as a rule's. What the walk refused at a place that holds
+    // it is not refused again.
+    let (mut errors, mut sources): (Vec<TypeError>, Vec<Option<crate::span::SourceId>>) =
+        refused.into_iter().unzip();
+    push_clause_disagreements(kb, &typing.disagreements, &mut errors, &mut sources);
+    let mut refused: Vec<(TypeError, Option<crate::span::SourceId>)> = errors.into_iter().zip(sources).collect();
     // A goal riding in its citation marker was routed where its citation was typed — a
     // relation's query a typed body returned, drained later with the conditions run-time code
     // added to it: the marker is its routing, and routing it again would wrap the marker in
@@ -235,9 +379,10 @@ pub(crate) fn route_query_goals(
         .into_iter()
         .filter(|s| !marked.iter().any(|g| Rc::ptr_eq(g, s)))
         .collect();
-    let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = typed_spec_op_calls(kb, &sites, &mut refused);
+    let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> =
+        checked_spec_op_calls(kb, &sites, constraint, &mut refused);
     // 077 S3.4 — the goals over a parametrized relation's facts, each at the type the query
-    // fixes ([`query_goal_var_types`]). A query has no type parameter: its key is that type.
+    // fixes (above).
     let keyed: Vec<(Rc<NodeOccurrence>, TermId)> = sites
         .iter()
         .filter_map(|s| s.fact_key().map(|key| (Rc::clone(s), key)))
@@ -257,9 +402,15 @@ pub(crate) fn route_query_goals(
         write_fact_type(kb, &routing, site, key, &mut wraps);
     }
     if !refused.is_empty() {
-        return Err(refused.into_iter().map(|(e, _)| e).collect());
+        // A goal two checks refuse alike — the walk, and the check of a call owing a dictionary —
+        // reports once, as `check_rule_body_goal_readings` has it.
+        let mut seen = HashSet::new();
+        refused.retain(|(e, src)| {
+            seen.insert((*src, e.span(kb).map(|sp| (sp.start, sp.end)), e.to_load_error(kb).to_string()))
+        });
+        return Err(refused);
     }
-    Ok(query
+    Ok(walked
         .iter()
         .map(|goal| {
             map_proved_goals(kb, goal, &|_, n| {
@@ -270,6 +421,156 @@ pub(crate) fn route_query_goals(
             })
         })
         .collect())
+}
+
+/// 077 S3.5c item 6 — THE QUERY'S GOALS WALKED AS A RULE BODY'S ARE ([`dispatch_calls_in_occ`]),
+/// as `type_rule_bodies` walks a clause's: each goal the walk reads ([`occ_needs_call_dispatch`]),
+/// or that holds a call the query owes a dictionary for ([`owes_a_dictionary_at`]), from the top,
+/// each variable at its type ([`TypingEnv::lookup_query_var`]). The walk applies the laws,
+/// dispatches the dots and the spec operations' calls, and refuses what a rule body may not hold:
+/// an effect a call performs (kernel-language §5.3), a function handed over that performs one, an
+/// argument that does not fit its parameter. Each goal as it is to run: the walked one, where it
+/// was walked. `var_types` is the query's typing ([`collect_query_var_types`]).
+fn walk_query_goals(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    sites: &[Rc<NodeOccurrence>],
+    var_types: &HashMap<u32, Value>,
+    refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
+) -> Vec<Rc<NodeOccurrence>> {
+    let ClauseSite::Query { goals, constraint, .. } = site else {
+        unreachable!("a rule's body is walked by `type_rule_bodies`");
+    };
+    let mut calls = Vec::new();
+    for s in sites {
+        if owes_a_dictionary_at(kb, s) {
+            calls.push(Rc::clone(s));
+        }
+    }
+    // A goal riding in its citation marker, or holding a woven call, was typed by the load that
+    // built it, and holds forms the walk has no surface case for: a rule body holding one is not
+    // typed again for that reason (`type_rule_bodies`). Such a goal reaches a query when a
+    // program hands one on at run time. MEASURED: `negate(viaBoth(x, 3))` handed the walk its
+    // marker's ground sentinel, refused as a name that names nothing
+    // (`wi_p7vp4_rule_body_requirements_test::a_negated_partly_routed_citation_decides`).
+    //
+    // A goal holding a value paired with its dictionary IS walked: a host builds such a pair as
+    // well as a load's routing does (`term_ser::decode_value`), and a call on it reads the pair's
+    // own dictionary where the walk types the call (WI-20261129-AAGB8), as the query's typing
+    // did before item 6. MEASURED: with such a goal not walked, seven rows of
+    // `wi_aagb8_abstract_value_goal_test` were refused, "a requirement, `Sp`, fixed where the
+    // call of `aagb8.Sp.size` is written".
+    let walks: Vec<bool> = goals
+        .iter()
+        .map(|g| {
+            !(occ_holds_goal_marker(kb, g) || occ_holds_woven_call(g))
+                && (occ_needs_call_dispatch(kb, g) || calls.iter().any(|c| holds_node(g, c)))
+        })
+        .collect();
+    if !walks.contains(&true) {
+        return goals.to_vec();
+    }
+    // Each variable at the type the typing gives it, by its id; one the typing gives none is at a
+    // type of its own, open, which the call it is an argument of may fix from its other
+    // arguments: `?x = 3` compares at `Int64`, and `?a = ?b` is at a type nothing fixes. Each
+    // anonymous `?` is a variable of its own.
+    let mut vars: Vec<VarId> = Vec::new();
+    for goal in goals {
+        for_each_var_leaf(goal, &mut |var, _| {
+            if let Var::Global(vid) = var {
+                vars.push(vid);
+            }
+        });
+    }
+    let mut types: HashMap<VarId, Value> = HashMap::new();
+    for vid in vars {
+        if types.contains_key(&vid) {
+            continue;
+        }
+        let ty = match var_types.get(&vid.raw()) {
+            Some(ty) => ty.clone(),
+            None => Value::Var(Var::Global(kb.fresh_var(vid.name()))),
+        };
+        types.insert(vid, ty);
+    }
+    let mut env = TypingEnv::empty();
+    env.set_query_var_types(Rc::new(types));
+    env.mark_rule_body_dispatch();
+    // A constraint is read in the scope it is written in, as a rule body is: an `internal`
+    // member is visible there.
+    if let Some(c) = constraint {
+        env.set_rule_scope(c.domain);
+    }
+    let simp = simp_gate(kb);
+    // What a refusal names the clause by: `query`, or the constraint's label.
+    let name = site.name(kb);
+    let mut out = Vec::with_capacity(goals.len());
+    for (goal, walk) in goals.iter().zip(walks) {
+        if !walk {
+            out.push(Rc::clone(goal));
+            continue;
+        }
+        let mut errors = Vec::new();
+        // A query's goals are its top-level goals, as a rule's body atoms are.
+        let walked = dispatch_calls_in_occ(
+            kb,
+            &env,
+            &simp,
+            goal,
+            BodyPos::Goal(GoalCommit::Top),
+            Some(name),
+            None,
+            None,
+            &mut errors,
+        );
+        refused.extend(errors.into_iter().map(|e| (e, Some(goal.span.source))));
+        out.push(walked);
+    }
+    out
+}
+
+/// 077 S3.5c — EACH QUANTIFIED CONSTRAINT'S GOALS, TYPED AS ONE QUERY (kernel-language §6.2):
+/// the condition's and the body's together, as λProlog types `∀x. C(x) ⊃ B(x)` — the binder at
+/// one type, which its occurrences in both give it. Held to §9 as a written query is, and to
+/// what a rule body's goals are held to besides ([`route_goals`]). The guard runs
+/// the goals this typing gives (`KnowledgeBase::check_guards_except`); a constraint the typing
+/// refuses is not checked against the facts (§8.4), its refusals its report.
+///
+/// At every typer run, after the rules are typed: a goal reads its relation's columns as their
+/// clauses' typing stamped them, and the clauses and facts it selects may have changed since the
+/// last run, as a rule body's may. A constraint an earlier load refused is typed again, and
+/// refused again where nothing changed it: a later load is not told it holds.
+pub(super) fn type_constraint_goals(
+    kb: &mut KnowledgeBase,
+    errors: &mut Vec<TypeError>,
+    sources: &mut Vec<Option<crate::span::SourceId>>,
+) {
+    for (index, goals, source) in kb.constraint_goals_to_type() {
+        let crate::kb::GuardSource::Written { symbol, site, .. } = source else {
+            unreachable!("a constraint's goals are a written constraint's");
+        };
+        let constraint = ConstraintSite {
+            label: symbol,
+            site,
+            domain: goals.domain,
+            bounds: &goals.bounds,
+        };
+        match route_goals(kb, &goals.written, Some(constraint)) {
+            Ok(typed) => {
+                assert_eq!(typed.len(), goals.written.len(), "the query typer routes each goal to one occurrence");
+                let typed = crate::kb::TypedQuery::from_typing(typed.into_iter().map(Value::Node).collect());
+                kb.set_constraint_typing(index, crate::kb::ConstraintTyping::Typed(typed));
+            }
+            Err(refused) => {
+                for (e, source) in refused {
+                    errors.push(e);
+                    // Every goal of the constraint is in the file it is written in.
+                    sources.push(source.or(Some(site.source)));
+                }
+                kb.set_constraint_typing(index, crate::kb::ConstraintTyping::Refused);
+            }
+        }
+    }
 }
 
 /// Does `arg` hold, at any depth, an application of an operation — a call, not a construction?
@@ -287,109 +588,71 @@ fn holds_an_operation_call(kb: &KnowledgeBase, arg: &Rc<NodeOccurrence>) -> bool
     false
 }
 
-/// Proposal 073 §6.2 — each goal of a query (`sites`, its goals and the goals in their proved
-/// slots) that calls a spec operation owing an instance or an operation that takes dictionaries
-/// ([`takes_dictionaries`]), or is a `<=>` holding such a call, typed
-/// as a rule body's goal is ([`dispatch_calls_in_occ`]), each query variable at the type its goals
-/// give it: a call at a type a provider answers is decided here, as the member it
+/// Is `site` a call a query owes a dictionary for (proposal 073 §6.2): a spec operation's that
+/// owes an instance or an operation's that takes dictionaries ([`takes_dictionaries`]), or a
+/// `<=>` holding such a call ([`calls_an_operation_owing_a_dictionary`]). A comparison is one.
+fn owes_a_dictionary_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>) -> bool {
+    let unify = kb.unify_functor();
+    match site.as_expr() {
+        Some(Expr::Apply { functor, .. }) if *functor == unify => calls_an_operation_owing_a_dictionary(kb, site),
+        Some(Expr::Apply { functor, .. }) => {
+            let functor = *functor;
+            owes_an_instance(kb, functor) || takes_dictionaries(kb, functor)
+        }
+        _ => false,
+    }
+}
+
+/// Proposal 073 §6.2 — each call of the query's walked goals (`sites`, its goals and the goals in
+/// their proved slots) that the query owes a dictionary for ([`owes_a_dictionary_at`]), as the
+/// walk decided it ([`walk_query_goals`]): a call at a type a provider answers is the member it
 /// reaches; one at a type nothing provides, or at a type nothing fixes, is refused, a query having
 /// no caller to pass the instance. `Marker.tag(1, ?t)` is `Int64.tag`; `Marker.tag(1.5, ?t)`,
-/// `Marker.tag(?x, ?t)` and `?t <=> Marker.tag(?x)` are refused. Each typed goal paired with the
-/// site it stands for.
-fn typed_spec_op_calls(
+/// `Marker.tag(?x, ?t)` and `?t <=> Marker.tag(?x)` are refused. Each call paired with the goal it
+/// runs as, a call on an instance reading the instance's own dictionary.
+fn checked_spec_op_calls(
     kb: &mut KnowledgeBase,
     sites: &[Rc<NodeOccurrence>],
+    constraint: Option<ConstraintSite<'_>>,
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) -> Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> {
-    // A spec-op call written as a goal, a comparison included, and a `<=>` one stands in: what a
-    // call owes an instance at. A connective is the query's own term, typed here no further.
-    let unify = kb.unify_functor();
-    let calls: Vec<Rc<NodeOccurrence>> = sites
-        .iter()
-        .filter(|site| match site.as_expr() {
-            Some(Expr::Apply { functor, .. }) if *functor == unify => calls_an_operation_owing_a_dictionary(kb, site),
-            Some(Expr::Apply { functor, .. }) => {
-                owes_an_instance(kb, *functor) || takes_dictionaries(kb, *functor)
-            }
-            _ => false,
-        })
-        .cloned()
-        .collect();
+    let mut calls = Vec::new();
+    for s in sites {
+        if owes_a_dictionary_at(kb, s) {
+            calls.push(Rc::clone(s));
+        }
+    }
     if calls.is_empty() {
         return Vec::new();
     }
-    // Each variable at the type its goals give it, bound by its name, the key the typer reads a
-    // query's variable by. A name two variables share — the anonymous `?` — binds neither: one
-    // `?`'s type is no other's.
-    let mut by_name: HashMap<Symbol, (VarId, Option<Value>, bool)> = HashMap::new();
+    // The typed variables (`?x: T`), each read at its type in the goal it types
+    // ([`stamp_typed_variable_types`]); a name several variables share — the anonymous `?` — is
+    // none of them.
+    let mut by_name: HashMap<Symbol, (VarId, bool)> = HashMap::new();
     for site in sites {
-        for_each_var_leaf(site, &mut |var, leaf| {
+        for_each_var_leaf(site, &mut |var, _| {
             let Var::Global(vid) = var else { return };
-            let entry = by_name.entry(vid.name()).or_insert((vid, None, false));
-            entry.2 |= entry.0 != vid;
-            if entry.1.is_none() {
-                entry.1 = leaf.inferred_type();
-            }
+            let entry = by_name.entry(vid.name()).or_insert((vid, false));
+            entry.1 |= entry.0 != vid;
         });
     }
-    // The typed variables (`?x: T`), each read at its type in the goal it types
-    // ([`stamp_typed_variable_types`]); a name several variables share is none of them.
     let declared: Vec<VarId> = sites
         .iter()
         .filter_map(|site| typed_query_variable_of(kb, site).map(|(var, _, _)| var))
-        .filter(|var| by_name.get(&var.name()).is_some_and(|(_, _, shared)| !*shared))
+        .filter(|var| by_name.get(&var.name()).is_some_and(|(_, shared)| !*shared))
         .collect();
-    let mut env = TypingEnv::empty();
-    env.mark_rule_body_dispatch();
-    // A variable no goal types is at a type of its own, open, which the call it is an argument
-    // of may fix from its other arguments, as a clause variable's type is: `?x = 3` compares at
-    // `Int64`, and `?a = ?b` is at a type nothing fixes. A name several variables share is at an
-    // open type, never at another's.
-    for (name, (_, ty, shared)) in by_name {
-        let ty = ty
-            .filter(|_| !shared)
-            .unwrap_or_else(|| Value::Var(Var::Global(kb.fresh_var(name))));
-        env.bind_var(name, ty);
-    }
-    let simp = simp_gate(kb);
     let fd = find_dictionary_symbol(kb);
     let mut out = Vec::new();
     for call in calls {
-        // A typed variable at the type its occurrences in the call carry, over the type the
-        // query's first occurrence gives the name: one written under `not` or in a branch of `|`
-        // is stamped at its type in that goal alone, so two branches typing it differently each
-        // read their own (WI-20261124-C6VN0).
-        let mut call_env = env.clone();
-        for_each_var_leaf(&call, &mut |var, leaf| {
-            let Var::Global(vid) = var else { return };
-            if let Some(ty) = leaf.inferred_type().filter(|_| declared.contains(&vid)) {
-                call_env.bind_var(vid.name(), ty);
-            }
-        });
-        let env = &call_env;
         let mut errors = Vec::new();
-        let typed = dispatch_calls_in_occ(
-            kb,
-            env,
-            &simp,
-            &call,
-            BodyPos::Goal(GoalCommit::Top),
-            None,
-            None,
-            None,
-            &mut errors,
-        );
-        // What a query's call may perform is not this pass's question: the run time declines
-        // an effectful goal, as it did before a query was typed.
-        errors.retain(|e| !matches!(e, TypeError::RuleBodyEffect { .. }));
         let mut applications = Vec::new();
-        check_occ_spec_op_requirements(kb, &typed, fd, &[], &mut errors, &mut applications);
+        check_occ_spec_op_requirements(kb, &call, fd, &[], &mut errors, &mut applications);
         errors.extend(applications.iter().filter_map(|a| a.refusal(kb)));
         // A call on an instance reads the instance's own dictionary, as in a rule body; what
         // is left to a clause after that is refused below (WI-20261129-AAGB8).
-        let typed = weave_query_instance_reads(kb, &typed, &declared);
+        let typed = weave_query_instance_reads(kb, &call, &declared);
         if errors.is_empty() {
-            errors.extend(calls_left_to_a_clause(kb, &typed));
+            errors.extend(calls_left_to_a_clause(kb, &typed, constraint));
         }
         if errors.is_empty() {
             out.push((call, typed));
@@ -452,8 +715,14 @@ fn spec_op_in_a_form(kb: &KnowledgeBase, functor: Symbol) -> bool {
 /// The calls in a query's typed goal `typed` that the typer left open — to a clause's condition,
 /// or unresolved at a type nothing at the call fixes (`Marker.tag(?x, ?t)`) — each refused: a query has no clause
 /// to supply the dictionary and no caller to pass it, and none is read from the value when the
-/// goal runs (proposal 073 §6.2).
-fn calls_left_to_a_clause(kb: &KnowledgeBase, typed: &Rc<NodeOccurrence>) -> Vec<TypeError> {
+/// goal runs (proposal 073 §6.2). A written query's refusal is in the context of the goal's
+/// relation, which its rendering names ([`super::super::load::query_goal_refusal`]); a
+/// constraint's names the constraint, which has no caller either.
+fn calls_left_to_a_clause(
+    kb: &KnowledgeBase,
+    typed: &Rc<NodeOccurrence>,
+    constraint: Option<ConstraintSite<'_>>,
+) -> Vec<TypeError> {
     let mut out = Vec::new();
     let mut stack = vec![Rc::clone(typed)];
     while let Some(node) = stack.pop() {
@@ -484,20 +753,28 @@ fn calls_left_to_a_clause(kb: &KnowledgeBase, typed: &Rc<NodeOccurrence>) -> Vec
             (None, _) => spec_at_an_unknown_carrier(kb, *functor, pos_args, named_args).map(spec_text),
         };
         if let Some(requirement) = open {
+            let (context, the, a) = match constraint {
+                Some(c) => (TypeErrorContext::Constraint { label: c.label }, "the constraint", "a constraint"),
+                None => (
+                    TypeErrorContext::Rule {
+                        name: *functor,
+                        field: RuleField::Body,
+                    },
+                    "the query",
+                    "a query",
+                ),
+            };
             out.push(TypeError::Other {
                 site: TypeError::here(),
                 span: Some(node.span.span),
-                context: TypeErrorContext::Rule {
-                    name: *functor,
-                    field: RuleField::Body,
-                },
+                context,
                 expected: format!(
                     "a requirement, {requirement}, fixed where the call of `{}` is written",
                     kb.qualified_name_of(*functor)
                 ),
                 actual: format!(
-                    "the query puts it at a type nothing fixes, and a query has no caller to \
-                     pass the dictionary: give the argument a known type{}",
+                    "{the} puts it at a type nothing fixes, and {a} has no caller to pass the \
+                     dictionary: give the argument a known type{}",
                     structural_equality_hint(kb, *functor)
                 ),
             });
@@ -512,9 +789,9 @@ fn calls_left_to_a_clause(kb: &KnowledgeBase, typed: &Rc<NodeOccurrence>) -> Vec
 /// variable of the same goals in a rule body. Two columns, one at a sort with abstract values and
 /// one at a type that provides it, meet at the provider (`carSrc(?s), dflted(?s, ?r)`: a `Car`).
 /// A variable two columns put at other different types, or one only an open column reaches,
-/// stays untyped. One no column types takes the type the query's goals `query` give it as a
-/// clause's typing reads them ([`query_goal_var_types`]), where that is fixed: `?x` of `?x = 3`
-/// is an `Int64`.
+/// stays untyped. One no column types takes the type the query's typing fixes for it (`fixed`,
+/// [`collect_query_var_types`]): `?x` of `?x = 3` is an `Int64`. A leaf stamped already keeps
+/// its type: a typed variable's, or one an earlier stamping wrote.
 ///
 /// A COLUMN IN A GOAL THE QUERY DOES NOT COMMIT TO TYPES ONLY THAT GOAL'S OWN VARIABLES, as in a
 /// clause: a negand, a branch of `|`, a quantifier's body ([`Scopes`]). `bad(?x) :- tagV(?x), not
@@ -527,8 +804,8 @@ fn stamp_query_variable_types(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
-    written: bool,
-) -> Vec<ClauseDisagreement> {
+    fixed: &HashMap<u32, Value>,
+) {
     let scopes = Scopes::of_query(kb, query);
     let mut types: HashMap<VarId, Option<Value>> = HashMap::new();
     for site in sites {
@@ -575,13 +852,12 @@ fn stamp_query_variable_types(
             }
         }
     }
-    let (walked, unfixed) = query_goal_var_types(kb, query, written, true);
     for site in sites {
         for_each_var_leaf(site, &mut |var, leaf| {
             if let Var::Global(vid) = var {
                 let ty = match types.get(&vid) {
                     Some(Some(ty)) => Some(ty),
-                    _ => walked.get(&vid.raw()),
+                    _ => fixed.get(&vid.raw()),
                 };
                 if let Some(ty) = ty.filter(|_| leaf.inferred_type().is_none()) {
                     leaf.set_inferred_type(ty.clone());
@@ -589,7 +865,6 @@ fn stamp_query_variable_types(
             }
         });
     }
-    unfixed
 }
 
 /// The goals of a query it does not commit to, as [`stamp_query_variable_types`] reads them: a
@@ -721,13 +996,13 @@ fn refuse_misfitting_typed_variables(
         conjuncts(kb, goal, &mut top_level);
     }
     // The goals' types alone: a goal left open is refused where the query is stamped.
-    let whole = query_goal_var_types(kb, query, false, false).0;
+    let whole = query_goal_var_types(kb, query);
     for (check, var, bound, written_in) in typed {
         let own;
         let columns = if top_level.iter().any(|g| Rc::ptr_eq(g, &check)) {
             &whole
         } else {
-            own = query_goal_var_types(kb, std::slice::from_ref(&written_in), false, false).0;
+            own = query_goal_var_types(kb, std::slice::from_ref(&written_in));
             &own
         };
         let Some(column) = columns.get(&var.raw()) else {
@@ -899,67 +1174,32 @@ pub(super) fn conjuncts(kb: &KnowledgeBase, goal: &Rc<NodeOccurrence>, out: &mut
 }
 
 /// The type of each variable of the query's goals `query` that the goals fix, read as a clause's
-/// typing reads a rule body's goals ([`collect_occurrence_type_constraints`]): what a call's
-/// declared parameters and its other arguments say of it. Keyed by the variable's raw id; none
-/// where the goals disagree.
+/// typing reads a rule body's goals ([`collect_occurrence_type_constraints`]), the goals' types
+/// alone: what a call's declared parameters and its other arguments say of it. Keyed by the
+/// variable's raw id; none where the goals disagree. For the typed variables' check
+/// ([`refuse_misfitting_typed_variables`]), which holds a written type to it.
 ///
-/// `stamp`: write on each goal what the typing settled of it — its fact key (077 S3.4) and its
-/// column types (S3.5b). The query's own typing does, and a drained one, which settles nothing,
-/// clears them. The typed variables' check reads the same goals again
-/// ([`refuse_misfitting_typed_variables`]) and does not: settling nothing, it cleared what the
-/// query's own typing wrote (MEASURED: `holder(?w: Wrap[T = Int64])` was matched against both
-/// facts, and the check refuted `wrap(red)`).
-fn query_goal_var_types(
-    kb: &mut KnowledgeBase,
-    query: &[Rc<NodeOccurrence>],
-    refuse: bool,
-    stamp: bool,
-) -> (HashMap<u32, Value>, Vec<ClauseDisagreement>) {
+/// It refuses nothing, and writes nothing on the goals: the query's own typing does
+/// ([`collect_query_var_types`]). MEASURED when it wrote: settling nothing, it cleared what the
+/// query's own typing wrote, and `holder(?w: Wrap[T = Int64])` was matched against both facts.
+fn query_goal_var_types(kb: &mut KnowledgeBase, query: &[Rc<NodeOccurrence>]) -> HashMap<u32, Value> {
     let mut st = ClauseConstraints::new();
     for goal in query {
         collect_occurrence_type_constraints(kb, goal, None, BodyPos::Goal(GoalCommit::Top), true, &mut st);
     }
+    // Two declared positions of one variable that disagree: the query's own typing refuses it.
     if st.subst.is_contradiction() {
-        return (HashMap::new(), Vec::new());
+        return HashMap::new();
     }
-    // What the walk leaves for after it — a call's result column (`Driver.flat(0, ?s)`), a
-    // `<=>`'s call — read as a clause's body reads it, so a variable a call's result binds is at
-    // that result's type, with the named slots it writes (WI-20260923-DK0QJ, [`ClauseSite`]). A
-    // position that does not fit is kept out, as in a clause, and its disagreement is NOT
-    // reported: this map gives the query's variables their types and has no refusal channel. A
-    // call that owes an instance or takes dictionaries is refused at its misfit where the
-    // query's calls are typed ([`typed_spec_op_calls`]); any other misfit a query's late
-    // position finds was reported by nothing before this either, as no late position was read.
-    // The one channel this map has is what §9 item 2 refuses a written query for (`refuse`,
-    // [`QueryReading`]): a goal that leaves a type of its relation open
-    // ([`refuse_unfixed_relation_goals`]), and a lambda that does not fit its column, as a rule
-    // body's goal is refused for one ([`settle_copied_positions`]). Not read where nothing is
-    // refused for it — a drained query, the typed variables' check.
-    let domain = kb.global_scope().owner();
-    let mut found = Vec::new();
-    settle_late_positions(
-        kb,
-        ClauseSite::Query {
-            domain,
-            goals: query,
-            refuse,
-        },
-        &mut st,
-        &mut found,
-    );
-    found.retain(|d| {
-        matches!(d.misfit, Misfit::Unfixed { .. }) || matches!(d.context, TypeErrorContext::RuleColumn { .. })
-    });
-    // 077 S3.4 — each goal over a parametrized relation's facts is at the type the query fixes,
-    // written on it for its routing ([`route_query_goals`]); 077 S3.5b — and each goal at the
-    // types it puts its relation's columns at (`stamp`).
-    if stamp {
-        stamp_fact_goal_keys(query, &st.fact_keys);
-        stamp_goal_column_types(query, &st.column_types);
-    }
+    let site = ClauseSite::Query {
+        domain: kb.global_scope().owner(),
+        goals: query,
+        refuse: false,
+        constraint: None,
+    };
+    settle_late_positions(kb, site, &mut st, &mut Vec::new());
     let subst = std::mem::take(&mut st.subst);
-    let types = st
-        .var_types
+    st.var_types
         .into_iter()
         .filter_map(|(var, mut ty)| {
             loop {
@@ -971,8 +1211,7 @@ fn query_goal_var_types(
             }
             type_is_fixed(kb, &ty).then_some((var, ty))
         })
-        .collect();
-    (types, found)
+        .collect()
 }
 
 /// The concrete type every clause of `relation` gives its column `slot`, as the load typed it:
@@ -1771,7 +2010,7 @@ fn route_goal(
     let bracketed = call_recv_type_of(site).is_some() || call_type_args_of(site).is_some();
     let (built, mut sort_params): (_, Option<Vec<CitedParam>>) = if bracketed {
         let mut misfits = Vec::new();
-        let (routes, params) = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
+        let (routes, params) = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
             Ok(routes) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -2020,7 +2259,7 @@ fn route_goal(
     let mut carried_built: SmallVec<[Option<TermId>; 2]> = SmallVec::new();
     if !carried.is_empty() {
         let mut misfits = Vec::new();
-        let routes = match bracketed_goal_routes(kb, site, callee, matches!(writer, GoalWriter::Query), &mut misfits) {
+        let routes = match bracketed_goal_routes(kb, site, callee, &mut misfits) {
             Ok((routes, _)) => routes,
             Err(refusal) => {
                 refused.push((refusal, Some(site.span.source)));
@@ -2609,9 +2848,10 @@ fn callers_own_guard(
 /// `SortDomain` at the type the goal puts it at.
 ///
 /// 077 S3.5b — that type is the one the goal's clause's typing gave it, where the typing wrote the
-/// goal's column types on it ([`stamped_param_at`], [`stamped_type_route`]). A goal it wrote none
-/// on — under a negation, in a branch of `|`, a quantifier's body, or one no load typed — is read
-/// by the types of its arguments, as S3.3 read every goal:
+/// goal's column types on it ([`stamped_param_at`], [`stamped_type_route`]); since S3.5c a goal
+/// under a negation, in a branch of `|` or in a quantifier's body too, read in its scope. A goal no
+/// typing wrote them on — a drained query's, a guard's (077 S3.5c, step 4), one of a clause the
+/// load refuses — is read by the types of its arguments, as S3.3 read every goal:
 ///  * At a CONCRETE type, the dictionary built at load ([`concrete_domain_or_type`]).
 ///  * At a type variable of the CALLER, the caller's own `SortDomain` there: its parameter read,
 ///    or its written `SortDomain` guard ([`callers_own_domain`]).
@@ -2632,6 +2872,8 @@ fn domain_param_route(
     match stamped_param_at(kb, site, callee_clause, p) {
         StampedAt::At(at) => return stamped_type_route(kb, fd, caller, &at),
         StampedAt::Open => return GuardRoute::NoGuard,
+        // The clause never answers the goal, so it is passed nothing.
+        StampedAt::NotItsHead => return GuardRoute::NoGuard,
         StampedAt::Unstamped => {}
     }
     let at = guard_carrier_at_goal(kb, site, callee_clause, p);
@@ -2662,13 +2904,17 @@ fn domain_param_route(
 /// What a goal's column types ([`stamp_goal_column_types`]) say of the type a callee clause's
 /// type variable is at ([`stamped_param_at`]).
 enum StampedAt {
-    /// The goal carries none: its clause's typing commits to no such goal — one under a
-    /// negation, in a branch of `|`, a quantifier's body —, or no load typed it.
+    /// The goal carries none: no typing wrote them on it ([`domain_param_route`]).
     Unstamped,
-    /// No column whose bound names the variable puts it at a type.
+    /// No column whose type names the variable puts it at a type.
     Open,
     /// The type, in the terms the goal's clause's typing writes on its variables' leaves.
     At(Value),
+    /// The goal writes no argument at a slot of the clause's head — a named one the goal writes
+    /// positionally, or the other way — so its shape is not the head's, and the clause never
+    /// answers it. The column types are the goal's own application ([`settle_goal_column_types`]),
+    /// so a goal that fits the head has a type at each of its slots.
+    NotItsHead,
 }
 
 /// 077 S3.5b — the type goal `site` puts `callee_clause`'s type variable `p` at, as the column
@@ -2676,6 +2922,11 @@ enum StampedAt {
 /// callee clause whose bound names `p`, its bound opened fresh and met with the type the goal is
 /// at there, in one substitution. A column whose type does not meet its bound — a type the bound
 /// is wider than, which pins nothing — says nothing.
+///
+/// 077 S3.5c — a typed variable INSIDE a head argument (`nested[T](wrap(?x: T))`) is no column:
+/// the argument is typed with each typed variable in it at its bound (`Wrap[T = T]`), and that
+/// type is met with the one the goal is at there. Such a bound was skipped without a word, and
+/// the goal passed nothing: `nested(?w), ?w <=> wrap(v: green)` read `T` off the value.
 fn stamped_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_clause: RuleId, p: u32) -> StampedAt {
     let Some(stamp) = site.column_types() else {
         return StampedAt::Unstamped;
@@ -2685,35 +2936,91 @@ fn stamped_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_cl
     let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
     let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
     let slots = rule_head_var_slots(kb, callee_clause);
+    let bounds = kb.rule_type_bounds(callee_clause).to_vec();
     let keys = stamp.named_keys(kb);
-    let mut pins = Substitution::new();
-    for (column, bound) in kb.rule_type_bounds(callee_clause).to_vec() {
-        if !kb.mentions_var(&bound, &|v| v == Var::DeBruijn(p)) {
-            continue;
-        }
-        let Some((key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
-            continue;
-        };
-        let at_goal = match key {
-            SlotKey::Pos(i) => stamp.pos_arg(kb, *i),
+    let at_goal = |kb: &mut KnowledgeBase, key: SlotKey| -> Option<Value> {
+        let at = match key {
+            SlotKey::Pos(i) => stamp.pos_arg(kb, i),
             SlotKey::Named(k) => keys
                 .iter()
-                .find(|n| kb.local_name_of(**n) == kb.local_name_of(*k))
+                .find(|n| kb.local_name_of(**n) == kb.local_name_of(k))
                 .and_then(|n| stamp.named_arg(kb, *n)),
         };
-        let Some(at_goal) = at_goal.map(|a| a.to_value()) else {
+        at.map(|a| a.to_value())
+    };
+    let names_p = |kb: &KnowledgeBase, ty: &Value| kb.mentions_var(ty, &|v| v == Var::DeBruijn(p));
+    let mut pins = Substitution::new();
+    // A column that is a typed variable: its bound.
+    for (column, bound) in &bounds {
+        if !names_p(kb, bound) {
             continue;
+        }
+        let Some((key, _, _)) = slots.iter().find(|(_, _, d)| d == column) else {
+            continue; // inside an argument: read below
         };
-        let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
+        let Some(at) = at_goal(kb, *key) else {
+            return StampedAt::NotItsHead;
+        };
+        let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, bound, &fresh);
         let mut trial = pins.clone();
-        if pin_type_vars(kb, &mut trial, &at_goal, &opened) {
+        if pin_type_vars(kb, &mut trial, &at, &opened) {
             pins = trial;
         }
     }
-    let own = fresh[p as usize];
-    let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(own)));
+    // A typed variable inside a head argument: the argument, typed with each one at its bound.
+    let inside: Vec<(u32, Value)> = bounds
+        .iter()
+        .filter(|(d, _)| !slots.iter().any(|(_, _, s)| s == d))
+        .cloned()
+        .collect();
+    if inside.iter().any(|(_, bound)| names_p(kb, bound)) {
+        let head = kb
+            .fact_head_term(callee_clause)
+            .expect("a clause with a typed variable has a head term");
+        let args: Vec<(SlotKey, TermId)> = match kb.get_term(head) {
+            Term::Fn { pos_args, named_args, .. } => pos_args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| (SlotKey::Pos(i), *a))
+                .chain(named_args.iter().map(|(k, a)| (SlotKey::Named(*k), *a)))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (key, arg) in args {
+            let held: Vec<&(u32, Value)> = inside
+                .iter()
+                .filter(|(d, _)| kb.mentions_var(&TermIdView(arg), &|v| v == Var::DeBruijn(*d)))
+                .collect();
+            if !held.iter().any(|(_, bound)| names_p(kb, bound)) {
+                continue;
+            }
+            let Some(at) = at_goal(kb, key) else {
+                return StampedAt::NotItsHead;
+            };
+            let mut st = ClauseConstraints::new();
+            st.subst = pins.clone();
+            for (d, bound) in held {
+                let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, bound, &fresh);
+                st.var_types.insert(*d, opened);
+            }
+            let whole = kb.fresh_var(name);
+            let whole = Value::term(kb.alloc(Term::Var(Var::Global(whole))));
+            collect_term_type_constraints(kb, arg, Some(&whole), &mut st);
+            // An argument its own bounds do not type says nothing.
+            if st.subst.contradiction || !st.found.is_empty() {
+                continue;
+            }
+            let typed = walk_type_deep_value(kb, &st.subst, &whole);
+            let mut trial = st.subst;
+            if pin_type_vars(kb, &mut trial, &at, &typed) {
+                pins = trial;
+            }
+        }
+    }
+    let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(fresh[p as usize])));
+    // A variable the goal's column types do not hold is the callee's own: nothing fixed it.
     match at.head(kb) {
-        ViewHead::Var(Var::Global(v)) if v == own => StampedAt::Open,
+        ViewHead::Var(v) if !kb.mentions_var(&stamp, &|w| w == v) => StampedAt::Open,
         _ => StampedAt::At(at),
     }
 }

@@ -74,9 +74,9 @@ fn a_bracket_in_a_query_is_the_type() {
         ..ResolveConfig::default()
     };
     let by_type = query_pattern_term(&mut kb, "test.jb6rs.face.held(test.jb6rs.face.Colour.red[])");
-    assert_eq!(kb.resolve(&[by_type], &config).len(), 1, "the query `held(red[])`");
+    assert_eq!(kb.resolve_typed(&by_type, &config).len(), 1, "the query `held(red[])`");
     let by_instance = query_pattern_term(&mut kb, "test.jb6rs.face.held(test.jb6rs.face.Colour.red)");
-    assert!(kb.resolve(&[by_instance], &config).is_empty(), "the query `held(red)`");
+    assert!(kb.resolve_typed(&by_instance, &config).is_empty(), "the query `held(red)`");
 }
 
 /// An operation body's `red[]` evaluates to the TYPE — the term every type producer builds
@@ -192,14 +192,14 @@ fn a_constructors_bracket_binds_its_sorts_parameters() {
         ..ResolveConfig::default()
     };
     let by_bare = query_pattern_term(&mut kb, "test.jb6rs.brackets.sortTy(anthill.prelude.Int64)");
-    assert_eq!(kb.resolve(&[by_bare], &config).len(), 1, "and in a query");
+    assert_eq!(kb.resolve_typed(&by_bare, &config).len(), 1, "and in a query");
     let by_empty = query_pattern_term(&mut kb, "test.jb6rs.brackets.sortTy(anthill.prelude.Int64[])");
-    assert_eq!(kb.resolve(&[by_empty], &config).len(), 1, "a query's `Int64[]` is `Int64`");
+    assert_eq!(kb.resolve_typed(&by_empty, &config).len(), 1, "a query's `Int64[]` is `Int64`");
     let by_positional = query_pattern_term(
         &mut kb,
         "test.jb6rs.brackets.pairTy(test.jb6rs.brackets.Pair.both[anthill.prelude.Int64, anthill.prelude.String])",
     );
-    assert_eq!(kb.resolve(&[by_positional], &config).len(), 1, "a query's positional bracket is the named one");
+    assert_eq!(kb.resolve_typed(&by_positional, &config).len(), 1, "a query's positional bracket is the named one");
     let errs = load_errors_of(
         "namespace test.jb6rs.zork\n  import anthill.prelude.Int64\n  sort Pair\n    sort L = ?\n    \
          entity left(l: L)\n  end\n  fact held(Pair.left[Zork = Int64])\nend\n",
@@ -436,7 +436,7 @@ fn a_bare_constructor_in_a_data_context_is_its_instance() {
         "test.jb6rs.reading.bindsInstance(test.jb6rs.reading.account(id: 3, name: 4))",
     );
     assert_eq!(
-        kb.resolve(&[ground], &config).len(),
+        kb.resolve_typed(&ground, &config).len(),
         1,
         "`?t <=> account` binds the all-fields-fresh pattern, which a ground account unifies"
     );
@@ -458,7 +458,7 @@ fn a_bare_constructor_in_a_data_context_is_its_instance() {
         ),
     ] {
         let goal = query_pattern_term(&mut kb, pattern);
-        assert_eq!(kb.resolve(&[goal], &config).len(), want, "{what}");
+        assert_eq!(kb.resolve_typed(&goal, &config).len(), want, "{what}");
     }
     // A fieldless constructor's two spellings are ONE TERM — the canon in the store.
     let baz_sym = kb
@@ -595,7 +595,7 @@ fn kind_reports_a_type_face_as_a_sort() {
         ("anthill.reflect.kind(test.jb6rs.face.Colour.red, \"Entity\")", 1),
     ] {
         let goal = query_pattern_term(&mut kb, pattern);
-        assert_eq!(kb.resolve(&[goal], &config).len(), want, "the resolver's builtin: {pattern}");
+        assert_eq!(kb.resolve_typed(&goal, &config).len(), want, "the resolver's builtin: {pattern}");
     }
 }
 
@@ -654,7 +654,7 @@ fn a_type_in_the_json_store_reads_back_as_the_type() {
         "test.jb6rs.stored.TypeHolder(t: test.jb6rs.stored.Item[], \
          ts: [test.jb6rs.stored.Bare[], anthill.prelude.Int64, anthill.prelude.Option.none[]])",
     );
-    assert_eq!(reloaded.resolve(&[goal], &config).len(), 1, "the reloaded fact is the one written: {json}");
+    assert_eq!(reloaded.resolve_typed(&goal, &config).len(), 1, "the reloaded fact is the one written: {json}");
 
     let unknown = term_ser::load_json(
         &mut reloaded,
@@ -696,7 +696,7 @@ fn a_type_in_the_json_store_reads_back_as_the_type() {
         &mut reloaded,
         "test.jb6rs.boundstored.BoundHolder(t: test.jb6rs.boundstored.Foo[X = anthill.prelude.Int64])",
     );
-    assert_eq!(reloaded.resolve(&[goal], &config).len(), 1, "and reads back as the type: {json}");
+    assert_eq!(reloaded.resolve_typed(&goal, &config).len(), 1, "and reads back as the type: {json}");
 }
 
 /// A field declared at a DATA sort holds its instances, and the typer refuses anything
@@ -828,7 +828,7 @@ fn a_sort_has_one_reading_and_names_nothing_to_apply() {
         ..ResolveConfig::default()
     };
     let by_bracket = query_pattern_term(&mut kb, "anthill.prelude.Eq[T = ?q]");
-    assert_eq!(kb.resolve(&[by_bracket], &config).len(), 1, "the query's bracket answers");
+    assert_eq!(kb.resolve_typed(&by_bracket, &config).len(), 1, "the query's bracket answers");
     // The query's own scan refuses its parentheses (the CLI's `--pattern` path).
     let parsed = anthill_core::parse::parse("fact anthill.prelude.Eq(T: ?q)").expect("parses");
     let scanned: Vec<String> = anthill_core::kb::load::scan_query_definitions(&mut kb, &[&parsed])

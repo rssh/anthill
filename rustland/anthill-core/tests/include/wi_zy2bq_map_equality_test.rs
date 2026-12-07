@@ -88,7 +88,8 @@ fn call_bool(interp: &mut Interpreter, op: &str) -> bool {
 fn definite(kb: &mut KnowledgeBase, patterns: &[&str]) -> Vec<String> {
     let goals = query_goals(kb, patterns);
     let mut vars: Vec<(String, VarId)> = Vec::new();
-    let mut stack: Vec<QueryPattern> = goals.clone();
+    let mut stack: Vec<QueryPattern> =
+        (0..goals.len()).map(|i| goals.occurrence(i).cloned().expect("a typed goal")).collect();
     while let Some(n) = stack.pop() {
         let Some(expr) = n.as_expr() else { continue };
         if let Expr::Var(Var::Global(vid)) = expr {
@@ -101,7 +102,7 @@ fn definite(kb: &mut KnowledgeBase, patterns: &[&str]) -> Vec<String> {
     }
     vars.sort_by(|a, b| a.0.cmp(&b.0));
     let mut out = Vec::new();
-    for s in kb.resolve(&goals, &ResolveConfig::default()) {
+    for s in kb.resolve_typed(&goals, &ResolveConfig::default()) {
         assert!(s.is_definite(), "{patterns:?}: every answer is definite");
         let binds: Vec<String> = vars
             .iter()

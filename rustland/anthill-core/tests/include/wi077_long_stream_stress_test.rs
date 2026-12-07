@@ -91,7 +91,7 @@ fn group_query(interp: &mut Interpreter, group: i64) -> SearchStream {
         named: vec![(term_field, pattern)].into(),
     };
 
-    kb.execute_logical_query(&query)
+    kb.execute_typed_logical_query(&query)
         .expect("execute lowered query")
 }
 

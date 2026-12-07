@@ -76,7 +76,7 @@ fn expect_all(got: Vec<(&str, usize)>, want: usize, msg: &str) {
 /// domain distinction between the two guards.
 fn solutions_for_rows(build: impl FnOnce(&mut KnowledgeBase) -> Vec<Vec<Value>>) -> usize {
     let (mut kb, goal) = fixture(build);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").len()
 }
 
 fn fixture(build: impl FnOnce(&mut KnowledgeBase) -> Vec<Vec<Value>>) -> (KnowledgeBase, TermId) {
@@ -94,7 +94,7 @@ fn the_injection_gadget_puts_the_raw_carrier_into_sigma() {
     for probe in [Value::Int(1), Value::Str("s".into()), Value::Bool(true)] {
         let p = probe.clone();
         let (mut kb, goal) = fixture(move |_| vec![vec![p]]);
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(sols.len(), 1, "one alternative answers once");
         assert!(
             sols[0].subst.iter().any(|(_, b)| b.scalar_eq(&probe)),

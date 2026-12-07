@@ -146,7 +146,7 @@ fn all_free_goal_enumerates_every_seeded_row() {
     // Baseline AFTER goal construction — the invariant is that the *scan* interns
     // nothing (rows enter σ via `bind_value`), not that building the goal is free.
     let baseline = kb.term_store_len();
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(solutions.len(), 3, "one solution per seeded row");
 
     // Bindings surface as raw `Value::*` (no hash-consed `Value::Term`).
@@ -195,7 +195,7 @@ fn ground_key_goal_pushes_down_and_yields_the_match() {
     let two = kb.alloc(Term::Const(anthill_core::kb::term::Literal::Int(2)));
     let (goal, desc_var) = workitem_goal(&mut kb, functor, id_field, desc_field, two);
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(solutions.len(), 1, "exactly the id=2 row");
     match solutions[0].subst.resolve_as_value(desc_var) {
         Some(Value::Str(s)) => assert_eq!(s, "second"),
@@ -248,7 +248,7 @@ end
     });
     let (wi_goal, _desc_var) = workitem_goal(&mut kb, functor, id_field, desc_field, x_term);
 
-    let solutions = kb.resolve(&[tag_goal, wi_goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[tag_goal, wi_goal], &ResolveConfig::default()).expect("the query types");
     let mut xs: Vec<i64> = solutions
         .iter()
         .filter_map(|s| sol_int(&kb, s, x_var))

@@ -33,13 +33,15 @@ end
 "#,
     );
     // Each query fixes `A` where it is read (073 §6.2): one carrier at both columns answers,
-    // and `1, true` puts the shared `A` at `Int64`, where `true` is no value of it.
+    // and `1, true` puts the shared `A` at `Int64`, where `true` is no value of it. The query is
+    // typed as a rule body is (077 S3.5c item 6), and that one is refused where it is read, as
+    // `rule r(?r) :- keep(1, true, ?r)` is at load. Before item 6 it answered nothing.
     assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(1, 2, ?r)"), [43]);
     assert_eq!(common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(true, false, ?r)"), [44]);
-    assert_eq!(
-        common::pattern_last_ints(&mut kb, "test.dxvkShared.keep(1, true, ?r)"),
-        Vec::<i64>::new(),
-        "different carriers cannot instantiate one shared A"
+    common::assert_refused_naming(
+        &common::query_pattern_refusals(&mut kb, "test.dxvkShared.keep(1, true, ?r)"),
+        &["keep._2 (rule-column): expected Int64, got Bool"],
+        "different carriers cannot instantiate one shared A",
     );
 }
 
@@ -137,6 +139,12 @@ end
     }
 }
 
+/// The resolver's rewriter builds the equation's right side with the guard's dictionary, on
+/// an occurrence and on a term, and each runs through `Red`'s provider. The rewriter is driven
+/// alone: `kb.simplify` types its term first (077 S3.5c, question 2 (a)), and the typer splices
+/// the right side as written, where `Tagger.code()` has nothing to select a provider by. So
+/// `kb.simplify(pick(red))` is refused, as a file's `Lib.pick(Red.red)` outside `Lib` is
+/// (MEASURED 2026-12-06; recorded in 077's design doc, "S3.5c item 5 — built").
 #[test]
 fn equation_rhs_uses_the_carriers_separate_dictionary() {
     let mut interp = common::interp_for(
@@ -176,7 +184,13 @@ end
         pos_args: smallvec::smallvec![value],
         named_args: smallvec::SmallVec::new(),
     });
-    let rewritten_term = kb.simplify(term);
+    let (rewritten_term, term_changes) = kb.apply_eq_rules(
+        &anthill_core::eval::Value::term(term),
+        100,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    assert!(!term_changes.is_empty(), "the typed equation must fire on the term");
+    let rewritten_term = rewritten_term.expect_term();
     let redex = anthill_core::kb::node_occurrence::materialize_from_handle(kb, term);
     let (rewritten, changes) = kb.apply_eq_rules(
         &anthill_core::eval::Value::Node(redex),

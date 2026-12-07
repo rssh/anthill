@@ -79,7 +79,7 @@ fn omitted_field_var_freshens_per_match() {
     let g3 = unify_goal(&mut kb, n1, one);
     let g4 = unify_goal(&mut kb, n2, two);
 
-    let sols = kb.resolve(&[g1, g2, g3, g4], &ResolveConfig::default());
+    let sols = kb.resolve(&[g1, g2, g3, g4], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -105,7 +105,7 @@ fn single_match_omitted_field_still_answers_unbound() {
     let n_vid = kb.fresh_var(n_name);
     let n = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(n_vid)));
     let g = item_goal(&mut kb, n);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     assert_eq!(sols.len(), 1, "item(id:42, note:?n) matches the one fact");
     let bound = kb.reify(n, &sols[0].subst);
     // Carrier-neutral read: the freshened fill is a `Value::Var` since
@@ -163,7 +163,7 @@ fn explicit_var_fact_matches_bodyless_rule_behavior() {
         let two = kb.alloc(Term::Const(Literal::Int(two_val)));
         let g3 = unify_goal(&mut kb, a, one);
         let g4 = unify_goal(&mut kb, b, two);
-        let sols = kb.resolve(&[g1, g2, g3, g4], &ResolveConfig::default());
+        let sols = kb.resolve(&[g1, g2, g3, g4], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             sols.len(),
             1,
@@ -230,7 +230,7 @@ fn value_entity_operation_info_resolves_without_panic() {
         max_solutions: total + 16,
         ..ResolveConfig::default()
     };
-    let sols = kb.resolve(&[goal], &cfg);
+    let sols = kb.resolve(&[goal], &cfg).expect("the query types");
     assert!(
         sols.len() >= entity_headed,
         "every OperationInfo fact (incl. {entity_headed} value-Entity) must \
@@ -239,12 +239,10 @@ fn value_entity_operation_info_resolves_without_panic() {
     );
 }
 
+/// Read through the carrier-neutral view: since the raw door types its goals (077 S3.5c), an
+/// answer the query's own constant gave rides the occurrence the typing read, where it rode a
+/// `Term` before.
 fn reifies_to_int(kb: &KnowledgeBase, v: &anthill_core::eval::Value, n: i64) -> bool {
-    match v {
-        anthill_core::eval::Value::Int(i) => *i == n,
-        anthill_core::eval::Value::Term { id, .. } => {
-            matches!(kb.get_term(*id), Term::Const(Literal::Int(i)) if *i == n)
-        }
-        _ => false,
-    }
+    use anthill_core::kb::term_view::TermView;
+    v.as_literal(kb) == Some(Literal::Int(n))
 }

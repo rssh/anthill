@@ -161,7 +161,7 @@ sort Color {
         "anthill.reflect.typing.is_entity_of",
         &[red_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -174,7 +174,7 @@ sort Color {
         "anthill.reflect.typing.is_entity_of",
         &[color_term, red_term],
     );
-    let results_neg = kb.resolve(&[goal_neg], &default_config());
+    let results_neg = kb.resolve(&[goal_neg], &default_config()).expect("the query types");
     assert_eq!(
         results_neg.len(),
         0,
@@ -204,7 +204,7 @@ sort Color {
         "anthill.reflect.EntityInfo",
         &[("name", var_x), ("fields", var_f)],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         3,
@@ -235,7 +235,7 @@ sort Color {
         "anthill.reflect.typing.is_entity_of",
         &[red_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "is_entity_of(red, Color) via typing rule should succeed"
@@ -287,7 +287,7 @@ sort Color {
         "anthill.reflect.typing.list_contains",
         &[red, list],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "list_contains(red, [red, green]) should succeed"
@@ -299,7 +299,7 @@ sort Color {
         "anthill.reflect.typing.list_contains",
         &[green, list],
     );
-    let results2 = kb.resolve(&[goal2], &default_config());
+    let results2 = kb.resolve(&[goal2], &default_config()).expect("the query types");
     assert!(
         !results2.is_empty(),
         "list_contains(green, [red, green]) should succeed"
@@ -312,7 +312,7 @@ sort Color {
         "anthill.reflect.typing.list_contains",
         &[blue, list],
     );
-    let results3 = kb.resolve(&[goal3], &default_config());
+    let results3 = kb.resolve(&[goal3], &default_config()).expect("the query types");
     assert!(
         results3.is_empty(),
         "list_contains(blue, [red, green]) should fail"
@@ -340,7 +340,10 @@ fn extract_sort_ref_from_parameterized_type() {
         named_args: SmallVec::new(),
     });
     let t_sym = kb.intern("T");
-    let pt_sym = kb.intern("SortView");
+    // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
+    // data term whose functor names nothing is refused there (WI-1058).
+    let scope = kb.global_scope();
+    let pt_sym = kb.define_symbol("SortView", "SortView", anthill_core::intern::SymbolKind::Entity, scope);
     let inst = kb.alloc(Term::Fn {
         functor: pt_sym,
         pos_args: SmallVec::from_elem(eq_name, 1),
@@ -355,7 +358,7 @@ fn extract_sort_ref_from_parameterized_type() {
         "anthill.reflect.typing.extract_sort_ref",
         &[inst, var_result],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(results.len(), 1, "extract_sort_ref should succeed");
 
     let bound = kb.reify(var_result, &results[0].subst).expect_term();
@@ -386,7 +389,7 @@ fn extract_sort_ref_from_simple_ref() {
         "anthill.reflect.typing.extract_sort_ref",
         &[eq_ref, var_result],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(results.len(), 1, "extract_sort_ref from Ref should succeed");
 
     let bound = kb.reify(var_result, &results[0].subst).expect_term();
@@ -421,7 +424,7 @@ sort Ord {
         "anthill.reflect.SortRequiresInfo",
         &[("sort_ref", ordered_term), ("spec", var_spec)],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "Ord should have at least 1 SortRequiresInfo fact"
@@ -454,7 +457,7 @@ sort Ord {
         "anthill.reflect.typing.refines",
         &[ordered_term, var_spec],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "refines(Ord, ?spec) should find at least Eq[T=T]"
@@ -491,7 +494,7 @@ sort C {
         "anthill.reflect.typing.refines",
         &[c_term, var_spec],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         results.len() >= 2,
         "C refines both B[T=T] (direct) and A[T=T] (transitive), got {} results",
@@ -537,7 +540,7 @@ end
         "anthill.reflect.typing.provides",
         &[var_carrier, var_spec],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "the `provides` rule must resolve at least the SortProvidesInfo \
@@ -565,7 +568,7 @@ sort Color {
         "anthill.reflect.typing.type_compatible",
         &[color_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "type_compatible(Color, Color) should succeed"
@@ -593,7 +596,7 @@ sort Color {
         "anthill.reflect.typing.type_compatible",
         &[red_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "type_compatible(red, Color) should succeed via entity_of"
@@ -634,7 +637,7 @@ sort Ord {
         max_solutions: 5,
         ..ResolveConfig::default()
     };
-    let results = kb.resolve(&[goal], &config);
+    let results = kb.resolve(&[goal], &config).expect("the query types");
     assert!(
         !results.is_empty(),
         "sort_requires(Ord, ?spec) should find at least one spec via SortInfo partial expansion"
@@ -670,7 +673,7 @@ sort Eq {
         max_solutions: 5,
         ..ResolveConfig::default()
     };
-    let results = kb.resolve(&[goal], &config);
+    let results = kb.resolve(&[goal], &config).expect("the query types");
     assert!(
         !results.is_empty(),
         "sort_has_param(Eq, ?param) should find T via SortInfo partial expansion"
@@ -735,7 +738,7 @@ sort Outer {
         "anthill.reflect.EntityInfo",
         &[("name", leaf_term), ("fields", var_f)],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -791,7 +794,7 @@ sort Color {
         "anthill.reflect.EntityInfo",
         &[("name", color_ref)],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(results.len(), 0, "Color should NOT have an EntityInfo fact");
 }
 
@@ -893,7 +896,7 @@ sort Color {
         "anthill.reflect.EntityInfo",
         &[("name", var_x), ("fields", var_f)],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         3,
@@ -925,7 +928,7 @@ sort Color {
         pos_args: SmallVec::from_slice(&[red_ref, var_p]),
         named_args: SmallVec::new(),
     });
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -962,7 +965,7 @@ sort Shape {
         "anthill.reflect.typing.type_compatible",
         &[red_term, shape_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         results.is_empty(),
         "type_compatible(red, Shape) should fail"
@@ -990,7 +993,7 @@ sort Color {
         "anthill.reflect.typing.type_compatible",
         &[red_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "type_compatible(red, Color) should succeed"
@@ -1002,7 +1005,7 @@ sort Color {
         "anthill.reflect.typing.type_compatible",
         &[red_term, green_term],
     );
-    let results2 = kb.resolve(&[goal2], &default_config());
+    let results2 = kb.resolve(&[goal2], &default_config()).expect("the query types");
     assert!(
         results2.is_empty(),
         "type_compatible(red, green) should fail — different entities"
@@ -1030,7 +1033,7 @@ sort Account {
         "anthill.reflect.typing.type_compatible",
         &[checking_term, account_term],
     );
-    let results1 = kb.resolve(&[goal1], &default_config());
+    let results1 = kb.resolve(&[goal1], &default_config()).expect("the query types");
     assert!(
         !results1.is_empty(),
         "type_compatible(checking, Account) should succeed"
@@ -1041,7 +1044,7 @@ sort Account {
         "anthill.reflect.typing.type_compatible",
         &[savings_term, account_term],
     );
-    let results2 = kb.resolve(&[goal2], &default_config());
+    let results2 = kb.resolve(&[goal2], &default_config()).expect("the query types");
     assert!(
         !results2.is_empty(),
         "type_compatible(savings, Account) should succeed"
@@ -1053,7 +1056,7 @@ sort Account {
         "anthill.reflect.typing.type_compatible",
         &[checking_term, savings_term],
     );
-    let results3 = kb.resolve(&[goal3], &default_config());
+    let results3 = kb.resolve(&[goal3], &default_config()).expect("the query types");
     assert!(
         results3.is_empty(),
         "type_compatible(checking, savings) should fail"
@@ -1083,7 +1086,7 @@ sort Color {
         "anthill.reflect.typing.entity_of",
         &[red_term, var_sort],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -1122,7 +1125,7 @@ sort Color {
         "anthill.reflect.typing.entity_of",
         &[var_x, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(
         !results.is_empty(),
         "entity_of(?x, Color) should find entities via delay/reorder"
@@ -1148,7 +1151,7 @@ sort Color {
         "anthill.reflect.typing.entity_of",
         &[color_term, var_sort],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         0,
@@ -1185,7 +1188,7 @@ sort Shape {
         "anthill.reflect.typing.entity_of",
         &[red_term, var_sort1],
     );
-    let results1 = kb.resolve(&[goal1], &default_config());
+    let results1 = kb.resolve(&[goal1], &default_config()).expect("the query types");
     assert_eq!(results1.len(), 1);
     let bound1 = kb.reify(var_sort1, &results1[0].subst).expect_term();
     assert_eq!(bound1, color_term, "red's parent should be Color");
@@ -1197,7 +1200,7 @@ sort Shape {
         "anthill.reflect.typing.entity_of",
         &[circle_term, var_sort2],
     );
-    let results2 = kb.resolve(&[goal2], &default_config());
+    let results2 = kb.resolve(&[goal2], &default_config()).expect("the query types");
     assert_eq!(results2.len(), 1);
     let bound2 = kb.reify(var_sort2, &results2[0].subst).expect_term();
     assert_eq!(bound2, shape_term, "circle's parent should be Shape");
@@ -1208,7 +1211,7 @@ sort Shape {
         "anthill.reflect.typing.entity_of",
         &[red_term, shape_term],
     );
-    let results3 = kb.resolve(&[goal3], &default_config());
+    let results3 = kb.resolve(&[goal3], &default_config()).expect("the query types");
     assert_eq!(results3.len(), 0, "entity_of(red, Shape) should fail");
 }
 
@@ -1232,7 +1235,7 @@ sort Color {
         "anthill.reflect.typing.entity_of",
         &[red_term, color_term],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -1260,7 +1263,7 @@ entity Account(id: Int64, balance: Int64)
         "anthill.reflect.typing.entity_of",
         &[account_term, var_sort],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         0,
@@ -1311,7 +1314,7 @@ end
         "anthill.reflect.typing.entity_of",
         &[account, var_p],
     );
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         0,
@@ -1462,7 +1465,7 @@ fn field_access_entity_extracts_field() {
         &[env_term, field_ident, result_tid],
     );
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         !solutions.is_empty(),
         "field_access should produce a solution"
@@ -1471,15 +1474,15 @@ fn field_access_entity_extracts_field() {
     let resolved = sol
         .subst
         .resolve_as_value(result_var)
-        .map(|v| v.expect_term())
         .expect("result should be bound");
-    // The resolved value should be 42 (the fs field)
-    match kb.get_term(resolved) {
-        Term::Const(anthill_core::kb::term::Literal::Int(n)) => {
-            assert_eq!(*n, 42);
-        }
-        other => panic!("expected Int64 literal 42, got {:?}", other),
-    }
+    // The resolved value should be 42 (the fs field), read through the view: the raw door
+    // types its goal (077 S3.5c), so the field is the typed occurrence's child, not a `Term`.
+    use anthill_core::kb::term_view::TermView;
+    assert_eq!(
+        resolved.as_literal(&kb),
+        Some(Literal::Int(42)),
+        "expected Int64 literal 42, got {resolved:?}"
+    );
 }
 
 #[test]
@@ -1501,7 +1504,7 @@ fn field_access_delays_on_unbound_object() {
         &[obj_tid, field_ident, result_tid],
     );
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     // Should produce a residual (delayed) goal, not a solution with bound result
     if !solutions.is_empty() {
         assert!(
@@ -1551,7 +1554,7 @@ fn field_access_fails_on_bad_field() {
         &[env_term, field_ident, result_tid],
     );
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         solutions.is_empty(),
         "field_access with bad field should fail"
@@ -1597,7 +1600,7 @@ fn field_access_sort_component() {
         &[monoid_term, field_ident, result_tid],
     );
 
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         !solutions.is_empty(),
         "field_access for sort component should succeed"
@@ -1745,7 +1748,7 @@ fn wi297_occurrence_term_literal_synth_resolves() {
 
     let var_t = make_var(&mut kb, "T");
     let goal = make_goal(&mut kb, "wi297.t.probe", &[var_t]);
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -1833,7 +1836,7 @@ fn wi297_occurrence_term_discriminates_literal_kind() {
 
     let var_i = make_var(&mut kb, "Ti");
     let g_int = make_goal(&mut kb, "wi297.b.probe_int", &[var_i]);
-    let r_int = kb.resolve(&[g_int], &default_config());
+    let r_int = kb.resolve(&[g_int], &default_config()).expect("the query types");
     assert_eq!(
         r_int.len(),
         1,
@@ -1844,7 +1847,7 @@ fn wi297_occurrence_term_discriminates_literal_kind() {
 
     let var_s = make_var(&mut kb, "Ts");
     let g_str = make_goal(&mut kb, "wi297.b.probe_str", &[var_s]);
-    let r_str = kb.resolve(&[g_str], &default_config());
+    let r_str = kb.resolve(&[g_str], &default_config()).expect("the query types");
     assert_eq!(
         r_str.len(),
         1,
@@ -1871,7 +1874,7 @@ fn wi297_occurrence_span_builds_source_span() {
     let mut kb = load_with_source(source);
     let var_s = make_var(&mut kb, "s");
     let goal = make_goal(&mut kb, "wi297.sp.probe", &[var_s]);
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -1920,7 +1923,7 @@ fn wi297_sub_occurrences_empty_vs_nonempty() {
 
     let var_k = make_var(&mut kb, "k");
     let g_lit = make_goal(&mut kb, "wi297.su.probe_lit", &[var_k]);
-    let r_lit = kb.resolve(&[g_lit], &default_config());
+    let r_lit = kb.resolve(&[g_lit], &default_config()).expect("the query types");
     assert_eq!(
         r_lit.len(),
         1,
@@ -1931,7 +1934,7 @@ fn wi297_sub_occurrences_empty_vs_nonempty() {
 
     let var_k2 = make_var(&mut kb, "k2");
     let g_cmp = make_goal(&mut kb, "wi297.su.probe_compound", &[var_k2]);
-    let r_cmp = kb.resolve(&[g_cmp], &default_config());
+    let r_cmp = kb.resolve(&[g_cmp], &default_config()).expect("the query types");
     assert_eq!(
         r_cmp.len(),
         1,
@@ -1971,7 +1974,7 @@ fn wi682_node_pattern_binds_reflectable_child() {
 
     let var_k = make_var(&mut kb, "k");
     let g_int = make_goal(&mut kb, "wi682.chain.probe_int", &[var_k]);
-    let r_int = kb.resolve(&[g_int], &default_config());
+    let r_int = kb.resolve(&[g_int], &default_config()).expect("the query types");
     assert_eq!(
         r_int.len(),
         1,
@@ -1983,7 +1986,7 @@ fn wi682_node_pattern_binds_reflectable_child() {
     let var_k2 = make_var(&mut kb, "k2");
     let g_str = make_goal(&mut kb, "wi682.chain.probe_str", &[var_k2]);
     assert_eq!(
-        kb.resolve(&[g_str], &default_config()).len(),
+        kb.resolve(&[g_str], &default_config()).expect("the query types").len(),
         0,
         "a string head child does not re-reflect as int_lit",
     );
@@ -2004,7 +2007,7 @@ fn wi297_occurrence_owner_none_for_body_atom_child() {
     let var_o = make_var(&mut kb, "o");
     let goal = make_goal(&mut kb, "wi297.ow.probe", &[var_o]);
     assert_eq!(
-        kb.resolve(&[goal], &default_config()).len(),
+        kb.resolve(&[goal], &default_config()).expect("the query types").len(),
         0,
         "occurrence_owner has no owner for a body-atom child"
     );
@@ -2030,7 +2033,7 @@ fn wi297_occurrence_span_structured_pattern_matches() {
     let mut kb = load_with_source(source);
     let var_s = make_var(&mut kb, "s");
     let goal = make_goal(&mut kb, "wi297.sps.probe", &[var_s]);
-    let results = kb.resolve(&[goal], &default_config());
+    let results = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert_eq!(
         results.len(),
         1,
@@ -2065,7 +2068,7 @@ fn wi297_occurrence_term_compound_pattern_fails_not_panics() {
     let var_k = make_var(&mut kb, "k");
     let goal = make_goal(&mut kb, "wi297.if.probe", &[var_k]);
     assert_eq!(
-        kb.resolve(&[goal], &default_config()).len(),
+        kb.resolve(&[goal], &default_config()).expect("the query types").len(),
         0,
         "a literal does not match an if_expr pattern (and must not panic)"
     );
@@ -2127,7 +2130,7 @@ fn wi305_operation_body_discriminates_some_vs_none() {
         &[f_ref, some_pat],
     );
     assert_eq!(
-        kb.resolve(&[goal_f], &default_config()).len(),
+        kb.resolve(&[goal_f], &default_config()).expect("the query types").len(),
         1,
         "operation with a body should yield some(value: <node>)",
     );
@@ -2145,7 +2148,7 @@ fn wi305_operation_body_discriminates_some_vs_none() {
         &[g_ref, some_pat_g],
     );
     assert_eq!(
-        kb.resolve(&[goal_g], &default_config()).len(),
+        kb.resolve(&[goal_g], &default_config()).expect("the query types").len(),
         0,
         "declaration-only operation should yield none(), not some(...)",
     );
@@ -6089,7 +6092,7 @@ end
     let my_pred_term = kb.resolve_qualified_name_term("TestSort.my_pred");
     let query = make_goal(&mut kb, "TestSort.test", &[my_pred_term]);
     let config = default_config();
-    let solutions = kb.resolve(&[query], &config);
+    let solutions = kb.resolve(&[query], &config).expect("the query types");
     assert!(
         !solutions.is_empty(),
         "test(my_pred) should succeed — ho_apply(my_pred, 42) resolves my_pred(42)"

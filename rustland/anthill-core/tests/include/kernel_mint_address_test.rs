@@ -609,7 +609,7 @@ fn guard_solutions(kb: &mut KnowledgeBase, ctor: &str) -> Option<usize> {
     }
     let goal = crate::common::query_pattern_term(kb, &pattern);
     Some(
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
             .iter()
             .filter(|s| s.is_definite())
             .count(),

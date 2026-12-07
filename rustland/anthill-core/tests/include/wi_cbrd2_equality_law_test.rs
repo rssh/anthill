@@ -73,7 +73,7 @@ fn counting<R>(f: impl FnOnce() -> R) -> R {
 fn holds(src: &str, ns: &str, rule: &str) -> bool {
     let mut kb = load_kb_with(src);
     let goal = query_pattern_term(&mut kb, &format!("{ns}.{rule}"));
-    let got = counting(|| kb.resolve(&[goal], &Default::default()));
+    let got = counting(|| kb.resolve_typed(&goal, &Default::default()));
     got.iter().any(|s| s.is_definite())
 }
 

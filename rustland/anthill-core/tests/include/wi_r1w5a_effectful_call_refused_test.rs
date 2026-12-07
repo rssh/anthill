@@ -17,9 +17,12 @@
 //! handed to a relation through its head did not reach the call (it does since
 //! WI-20261023-W2JP7).
 //!
-//! RUN TIME KEEPS THE DECLINE for a goal no typer sees — a query's, or one a rule builds at run
-//! time (`?p(?x, ?r)` over an operation it passes as data): such a goal on an effectful
-//! operation is undecided, the decline reported as the bridge reports one, where it failed.
+//! RUN TIME KEEPS THE DECLINE for a goal no typer sees — one a rule builds at run time
+//! (`?p(?x, ?r)` over an operation it passes as data): such a goal on an effectful operation is
+//! undecided, the decline reported as the bridge reports one, where it failed. A query's goal
+//! was one too until 077 S3.5c item 6: a query is a rule body with no head and is typed as one,
+//! so an effectful goal written in it is refused where the query is read
+//! (`an_effectful_goal_written_in_a_query_is_refused_where_it_is_read`).
 //!
 //! THE FUNCTION IS FOUND WHERE THE CLAUSE KNOWS IT (user, 2026-10-23): written in the goal,
 //! an operation's result, a side of `<=>` (`?f <=> (lambda () -> now())`, which types `?f`, as
@@ -34,7 +37,10 @@
 //! ## Back-out
 //!
 //! Each piece made a no-op in place under a switch of its own, one optimized build, the whole
-//! `wi_tests` binary run under each (measured 2026-10-23):
+//! `wi_tests` binary run under each (measured 2026-10-23). The run-time rows named below held a
+//! query's goals then; since 077 S3.5c item 6 those are refused where the query is read, and
+//! the rows ask goals a rule builds at run time instead (`viaRuntimeIf`, `viaRuntimePick`, the
+//! `?p(?x)` goals of `wi_dqd5w` and `wi_nx4fd`). Not measured again under these switches.
 //!
 //! | backed out | fails |
 //! |---|---|
@@ -138,8 +144,12 @@ namespace test.r1w5a.eff
 
   -- A goal built at run time: `?p(?x, ?r)` applies the operation a rule passes as data.
   rule apply2(?p, ?x, ?r) :- ?p(?x, ?r)
+  rule apply1(?p, ?x) :- ?p(?x)
   rule viaRuntime(?r) :- apply2(stampAt, 1, ?r)
   rule viaRuntimeNot() :- not(apply2(stampAt, 1, "2000"))
+  -- A guarded member, named by its label; a result that may be a `Bool`, read as the call.
+  rule viaRuntimeIf(?r) :- apply2(stampIf, true, ?r)
+  rule viaRuntimePick() :- apply1(pick, true)
 end
 "#;
 
@@ -500,33 +510,58 @@ fn a_function_value_and_an_open_row_load() {
     assert!(matches!(rows.as_slice(), [(_, true)]), "one definite answer: {rows:?}");
 }
 
-/// RUN TIME KEEPS THE DECLINE: a goal on an effectful operation that no typer saw — a query's,
-/// and one a rule builds at run time — is undecided, the decline reported, where it found no
-/// clause and failed; a negation over it is undecided, where it held. The decline reads a goal
-/// as the typer does (`KnowledgeBase::operation_goal_reading`): `pick(true)`, whose result is a
-/// type parameter, is the call. Found by `/code-review`: read strictly as a `Bool`, it failed
+/// A QUERY IS A RULE BODY WITH NO HEAD (077 S3.5c item 6): a goal on an effectful operation
+/// written in one is refused where the query is read, naming the call and the effect, as the
+/// clause is at load — a negation over it, a guarded member and a result that may be a `Bool`
+/// alike. Each was undecided at run time before, the decline reported.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over `wi_tests`): with
+/// the effect refusal (`typing::rule_dispatch::push_rule_body_effect`) dropped at a written
+/// query's walk, this row fails, the query not refused.
+#[test]
+fn an_effectful_goal_written_in_a_query_is_refused_where_it_is_read() {
+    let mut kb = load_kb_with(PROGRAM);
+    for (pattern, call) in [
+        ("test.r1w5a.eff.stamp(3)", "test.r1w5a.eff.stamp"),
+        ("not(test.r1w5a.eff.stamp(3))", "test.r1w5a.eff.stamp"),
+        ("test.r1w5a.eff.stamp(?r)", "test.r1w5a.eff.stamp"),
+        ("anthill.prelude.Time.now(?r)", "anthill.prelude.Time.now"),
+        ("not(anthill.prelude.Time.now(\"2000\"))", "anthill.prelude.Time.now"),
+        ("test.r1w5a.eff.loudFlag(1)", "test.r1w5a.eff.loudFlag"),
+        ("not(test.r1w5a.eff.loudFlag(1))", "test.r1w5a.eff.loudFlag"),
+        ("test.r1w5a.eff.stampIf(true, ?r)", "test.r1w5a.eff.stampIf"),
+        ("test.r1w5a.eff.pick(true)", "test.r1w5a.eff.pick"),
+    ] {
+        let refusals = crate::common::query_pattern_refusals(&mut kb, pattern);
+        assert!(
+            refusals.iter().any(|r| r.contains(&format!("the call `{call}`"))
+                && r.contains("performs `Clock`, and a rule body performs no effect")),
+            "{pattern}: refused naming the call and the effect: {refusals:?}"
+        );
+    }
+}
+
+/// RUN TIME KEEPS THE DECLINE: a goal on an effectful operation that no typer saw — one a rule
+/// builds at run time — is undecided, the decline reported, where it found no clause and
+/// failed; a negation over it is undecided, where it held. The decline reads a goal as the
+/// typer does (`KnowledgeBase::operation_goal_reading`): `pick(true)`, whose result is a type
+/// parameter, is the call. Found by `/code-review`: read strictly as a `Bool`, it failed
 /// silently; and the guarded member was named `EffectExpression.guarded`, a row the operation
-/// does not declare.
+/// does not declare. Those two were asked as a query's goals until 077 S3.5c item 6, which
+/// refuses them where the query is read; a rule builds them at run time here.
 #[test]
 fn an_effectful_goal_built_at_run_time_is_undecided() {
     let mut kb = load_kb_with(PROGRAM);
     for pattern in [
-        "test.r1w5a.eff.stamp(3)",
-        "not(test.r1w5a.eff.stamp(3))",
-        "test.r1w5a.eff.stamp(?r)",
-        "anthill.prelude.Time.now(?r)",
-        "not(anthill.prelude.Time.now(\"2000\"))",
-        "test.r1w5a.eff.loudFlag(1)",
-        "not(test.r1w5a.eff.loudFlag(1))",
         "test.r1w5a.eff.viaRuntime(?r)",
         "test.r1w5a.eff.viaRuntimeNot()",
         // A guarded member is named by its label, not by its wrapper.
-        "test.r1w5a.eff.stampIf(true, ?r)",
+        "test.r1w5a.eff.viaRuntimeIf(?r)",
         // A result that may be a `Bool` is a reading, as the typer reads it.
-        "test.r1w5a.eff.pick(true)",
+        "test.r1w5a.eff.viaRuntimePick()",
     ] {
         let goal = query_pattern_term(&mut kb, pattern);
-        let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+        let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
         assert!(
             solutions.len() == 1 && !solutions[0].residual.is_empty() && stats.truncated,
             "{pattern}: one answer, undecided, the search incomplete: {} answers, truncated {}",

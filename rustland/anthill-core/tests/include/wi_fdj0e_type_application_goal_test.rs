@@ -280,7 +280,7 @@ fn a_query_is_the_same_check() {
         (format!("{p}.EffectsRuntime[Effects = {p}.Int64]"), false),
     ] {
         let goal = crate::common::query_pattern_term(&mut kb, &pattern);
-        let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         let got = sols.len() == 1 && sols[0].is_definite();
         assert_eq!(got, holds, "`{pattern}`: {} solution(s)", sols.len());
         if !holds {

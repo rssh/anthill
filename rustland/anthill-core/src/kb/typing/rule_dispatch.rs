@@ -1392,13 +1392,13 @@ fn unify_side_hint(
         return;
     }
     for (var, other) in [(0, 1), (1, 0)] {
-        let Some(Expr::Var(Var::DeBruijn(i))) = pos_args[var].as_expr() else {
+        let Some(Expr::Var(v)) = pos_args[var].as_expr() else {
             continue;
         };
         if matches!(pos_args[other].as_expr(), Some(Expr::Var(_))) || expected[other].is_some() {
             continue;
         }
-        let Some(ty) = env.lookup_debruijn(*i) else {
+        let Some(ty) = env.lookup_clause_var(*v, &pos_args[var]) else {
             continue;
         };
         let concrete = type_is_ground(kb, &ty) && !holds_a_type_var(kb, &ty) && !leaves_a_slot_open(kb, &ty);
@@ -1419,6 +1419,7 @@ fn is_rule_type_variable(kb: &KnowledgeBase, env: &TypingEnv, ty: &Value) -> boo
 fn value_type_in_clause(env: &TypingEnv, value: &Rc<NodeOccurrence>) -> Option<Value> {
     match value.as_expr() {
         Some(Expr::Var(Var::DeBruijn(i))) => env.lookup_debruijn(*i),
+        Some(Expr::Var(Var::Global(v))) => env.lookup_query_var(*v, value).or_else(|| value.inferred_type()),
         _ => value.inferred_type(),
     }
 }
@@ -1852,8 +1853,17 @@ pub(super) fn call_dispatch_shape(
                     // against. ASKED BEFORE the sort rung below, because an eponymous
                     // `sort E { entity E(…) }` is ONE symbol carrying both kinds and
                     // WI-1056 settled that a rule-body `E(a: 1)` is a CONSTRUCTION.
+                    //
+                    // A BOOTSTRAP SCHEMA declares nothing to type the construction by: the
+                    // reflect relations `register_prelude` defines (`MemberInfo`, `EntityInfo`,
+                    // …) carry their field NAMES alone, so that a KB that never loads
+                    // `reflect.anthill` reads the rows its loader emits (WI-834). Such a goal is
+                    // the resolver's, as a builtin's is. MEASURED: typed as a construction, it was
+                    // refused "expected known constructor" once a query was typed as a rule body
+                    // is (077 S3.5c item 6; `parse_test::reflection_inventory_*`,
+                    // `typing_test::entity_info_*`).
                     if kb.is_entity_constructor(*functor) {
-                        return Some(CallDispatch::Call);
+                        return kb.entity_field_types(*functor).map(|_| CallDispatch::Call);
                     }
                     // 5 — a SORT-headed atom is a TYPE or an INSTANCE CLAIM (`rule r(?t)
                     // :- Modifiable[T = ?t]`, `fact Modifiable[T = Cell]`), never a
@@ -2161,7 +2171,25 @@ pub(super) fn collect_rule_var_types(
     let mut st = ClauseConstraints::new();
     st.at = kb.rule_head_span(rid);
     walk_clause(kb, rid, head, body_nodes, &mut st);
-    finish_clause_typing(kb, rid, head, st, Vec::new()).0
+    finish_clause_typing(kb, ClauseSite::Rule { rid, head }, st, Vec::new()).0
+}
+
+/// 077 S3.5c item 6 — A QUERY IS TYPED AS A CLAUSE WITH NO CALLER: [`collect_rule_var_types`] for
+/// the goals `site` holds, with no head to walk. Each variable is free, as a rule's body-only
+/// variable is, and is typed by its goals alone; a variable a quantifier binds is typed in its
+/// scope, as in a rule body. Keyed by the variable's raw id, as a rule's is by its index.
+pub(super) fn collect_query_var_types(kb: &mut KnowledgeBase, site: ClauseSite<'_>) -> ClauseTyping {
+    let ClauseSite::Query { goals, constraint, .. } = site else {
+        unreachable!("a rule's clause is typed with its head ([`collect_rule_var_types`])");
+    };
+    let mut st = ClauseConstraints::new();
+    // Where a finding with no place of its own is reported: the constraint, or the query's
+    // first goal.
+    st.at = constraint.map(|c| c.site).or_else(|| goals.first().map(|g| g.span));
+    for goal in goals {
+        collect_occurrence_type_constraints(kb, goal, None, BodyPos::Goal(GoalCommit::Top), true, &mut st);
+    }
+    finish_clause_typing(kb, site, st, Vec::new()).0
 }
 
 /// The walk of a clause's head term and body goals that [`collect_rule_var_types`] reads its
@@ -2196,8 +2224,7 @@ pub(super) fn walk_clause(
 /// added to the walk — read the same way.
 pub(super) fn finish_clause_typing(
     kb: &mut KnowledgeBase,
-    rid: RuleId,
-    head: TermId,
+    site: ClauseSite<'_>,
     mut st: ClauseConstraints,
     extra: Vec<Value>,
 ) -> (ClauseTyping, Vec<Value>) {
@@ -2205,7 +2232,7 @@ pub(super) fn finish_clause_typing(
     // late position never sets it.
     let contradiction = st.subst.is_contradiction();
     let mut disagreements = Vec::new();
-    let rigids = settle_late_positions(kb, ClauseSite::Rule { rid, head }, &mut st, &mut disagreements);
+    let rigids = settle_late_positions(kb, site, &mut st, &mut disagreements);
     judge_construction_instances(kb, &mut st);
     // What the walk and the late positions found at a place of their own, once each.
     disagreements.extend(std::mem::take(&mut st.found));

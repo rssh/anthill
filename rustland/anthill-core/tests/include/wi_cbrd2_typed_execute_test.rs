@@ -115,6 +115,9 @@ fn raised(op: &str) -> (String, String) {
 /// `sameR`'s clause takes `PartialEq` at its `A`. Cited by a goal built at run time, the query's
 /// types fix `A = Pt` when `KB.execute` reads it, and the dictionary they build is passed, as a
 /// written query `sameR(pt(1, 2), pt(1, 9))` passes it.
+///
+/// Fails under 077 S3.5c's [X] (`KB.execute` runs its query untyped); the design doc's "S3.5c —
+/// built" has the table.
 #[test]
 fn a_relation_goal_built_at_run_time_is_passed_its_dictionary() {
     match call("cited") {
@@ -125,6 +128,9 @@ fn a_relation_goal_built_at_run_time_is_passed_its_dictionary() {
 
 /// A `Pt` compared with an `Int64` is refused where the query is typed, as `malformed_query`,
 /// and `Pt.eq` never runs on the `Int64`.
+///
+/// Fails under 077 S3.5c's [X] (`KB.execute` runs its query untyped); the design doc's "S3.5c —
+/// built" has the table.
 #[test]
 fn a_query_whose_types_do_not_fit_is_refused_before_it_runs() {
     let (ctor, detail) = raised("mismatch");
@@ -169,6 +175,9 @@ fn a_fault_at_a_goal_built_at_run_time_has_no_position() {
 /// `=` built at run time, and the same `=` stored as code in a quote (written so since
 /// WI-20261128-XFD17: a head wraps nothing), answer through `Pt`'s own `eq`: `1` where a
 /// structural comparison gives `0`.
+///
+/// Fails under 077 S3.5c's [X] (`KB.execute` runs its query untyped); the design doc's "S3.5c —
+/// built" has the table.
 #[test]
 fn an_equality_built_at_run_time_answers_through_its_carriers_member() {
     match call("built") {

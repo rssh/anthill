@@ -566,7 +566,10 @@ fn keep_modify_holds(kb: &mut KnowledgeBase, place: Symbol, into: Symbol) -> boo
         pos_args: SmallVec::from_slice(&[p_term, into_term]),
         named_args: SmallVec::new(),
     });
+    // A goal built here, typed where it runs (077 S3.5c). Both arguments are places, so its
+    // typing leaves nothing open: a refusal is a broken `feed` declaration, and is raised.
     kb.resolve(&[goal], &ResolveConfig::default())
+        .unwrap_or_else(|refused| panic!("`keep_modify(place, into)` over two places is refused: {refused}"))
         .iter()
         .any(|s| s.residual.is_empty())
 }

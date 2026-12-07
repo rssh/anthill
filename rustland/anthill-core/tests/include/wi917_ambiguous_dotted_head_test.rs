@@ -34,7 +34,7 @@ use anthill_core::intern::{Contested, ResolveResult};
 use anthill_core::kb::extent::ExtentRegError;
 use anthill_core::kb::{load, KnowledgeBase};
 
-use crate::common::{load_kb_with, mount_extent, query_pattern_term, try_load_kb_with};
+use crate::common::{load_kb_with, mount_extent, try_load_kb_with};
 
 /// Two namespaces declaring the SAME sort names, so a scope seeing both resolves each
 /// HEAD ambiguously. `SortInfo` doubles as an implicit-tier spelling (WI-907's subject),
@@ -209,6 +209,12 @@ fn an_ambiguous_dotted_host_name_is_refused_as_ambiguous_not_absent() {
 /// asks is NEW, and what existed before was the absence of any caller. The pre-fix
 /// measurement is therefore the CLI's, in `wi917_ambiguous_nested_query_name_test`, where
 /// these same three patterns exited 0 with no diagnostic.
+///
+/// The walk is asked of each pattern as the browse conversion reads it, typed by nothing
+/// ([`crate::common::run_time_goal`]), as the CLI asks it of a pattern its typing refused
+/// (`report_refused_query`) and of a `--match` browse. Typed, the data-slot pattern is
+/// refused before any walk (077 S3.5c item 6, a query typed as a rule body is): the bare
+/// intern the ladder leaves for the contested name names nothing.
 #[test]
 fn a_contested_name_is_found_in_every_position_wi863_tolerates() {
     let mut kb = kb_importing(&["wi917.alpha", "wi917.beta"]);
@@ -224,7 +230,7 @@ fn a_contested_name_is_found_in_every_position_wi863_tolerates() {
         "forall_in(?s, nil, tuple(SortInfo(name: ?s)))", // quantifier body
         "w917a(v: SortInfo(name: ?n))",                  // DATA slot, never a goal
     ] {
-        let qt = query_pattern_term(&mut kb, pattern);
+        let qt = crate::common::run_time_goal(&mut kb, pattern);
         let found = kb.ambiguous_query_names(&qt, scope);
         assert_eq!(
             found.len(),
@@ -245,10 +251,16 @@ fn a_contested_name_is_found_in_every_position_wi863_tolerates() {
     }
 }
 
-/// CONTROL, green on both sides, and the one that keeps WI-863's tolerance intact: an
-/// ABSENT name in the same tolerated positions is still NOT reported by this walk. The
-/// two diagnoses are the two answers the ladder can give, and widening the descent must
-/// not widen WHAT is refused.
+/// CONTROL, green on both sides: an ABSENT name in the same positions is still NOT reported
+/// by this walk. The two diagnoses are the two answers the ladder can give, and widening the
+/// descent must not widen WHAT this walk refuses. Asked of the untyped pattern, as its twin
+/// above is.
+///
+/// WI-863's tolerance itself is narrower since 077 S3.5c item 6 (decided with the user
+/// 2026-12-07): a query is typed as a rule body is, and a data term that names nothing is
+/// refused there, as a rule body's is (WI-1058) — `w917a(v: no_such_thing917(?z))` is refused
+/// where it is read. The bare disjunction branch is still left to resolution, by the typing
+/// as by this walk.
 #[test]
 fn an_absent_name_in_a_tolerated_position_is_still_tolerated() {
     let mut kb = kb_importing(&["wi917.alpha", "wi917.beta"]);
@@ -266,11 +278,23 @@ fn an_absent_name_in_a_tolerated_position_is_still_tolerated() {
         "anthill.kernel.push_choice(w917a(v: ?x), no_such_thing917(?z))",
         "w917a(v: no_such_thing917(?z))",
     ] {
-        let qt = query_pattern_term(&mut kb, pattern);
+        let qt = crate::common::run_time_goal(&mut kb, pattern);
         assert!(
             kb.ambiguous_query_names(&qt, scope).is_empty(),
-            "`{pattern}` names nothing at all, and WI-863's reason for tolerating that \
-             there — the branch has no solutions to lose — still holds",
+            "`{pattern}` names nothing at all, which is no ambiguity",
         );
     }
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "w917a(v: no_such_thing917(?z))");
+    assert!(
+        refusals.iter().any(|r| r.contains("`no_such_thing917` names nothing")),
+        "the data slot is refused where the query is read, as a rule body's: {refusals:?}"
+    );
+    assert!(
+        crate::common::query_pattern_refusals(
+            &mut kb,
+            "anthill.kernel.push_choice(w917a(v: ?x), no_such_thing917(?z))"
+        )
+        .is_empty(),
+        "the bare disjunction branch is left to resolution"
+    );
 }

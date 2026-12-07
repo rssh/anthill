@@ -230,7 +230,7 @@ fn classifications(kb: &mut KnowledgeBase) -> Vec<(String, String)> {
         pos_args: SmallVec::from_vec(vec![m, c]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let pairs: Vec<(Value, Value)> = sols
         .iter()
         .filter(|sol| sol.is_definite())
@@ -324,7 +324,7 @@ fn holds_in_org(kb: &mut KnowledgeBase, local: &str, domain: &str) -> bool {
         pos_args: SmallVec::from_elem(addr, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types")
         .iter()
         .any(|sol| sol.is_definite())
 }

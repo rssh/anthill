@@ -81,7 +81,7 @@ end
 /// marked incomplete.
 fn ask(kb: &mut KnowledgeBase, rel: &str) -> (Vec<(String, bool)>, bool) {
     let goal = query_pattern_term(kb, &format!("nfxpz.{rel}(?r)"));
-    let (_, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (_, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     (crate::common::shown_rows(kb, &format!("nfxpz.{rel}")), stats.truncated)
 }
 
@@ -154,21 +154,22 @@ fn a_raise_from_a_host_function_propagates() {
 }
 
 /// CONTROL against this ticket's back-outs: a row with a state effect beside `Error` keeps
-/// the host function from running — one conditional answer, the call left unreduced. (It
-/// failed with the resolver's body-less arm made to take a host function, the 4DYR6 back-out,
-/// measured on the clause before WI-20261013-R1W5A.)
+/// the host function from running. (It failed with the resolver's body-less arm made to take
+/// a host function, the 4DYR6 back-out, measured on the clause before WI-20261013-R1W5A.)
 ///
-/// Written in a rule body the call is refused at load (WI-20261013-R1W5A), so it is asked as
-/// a query.
+/// Written in a rule body the call is refused at load (WI-20261013-R1W5A), and written in a
+/// query it is refused where the query is read since 077 S3.5c item 6, a query typed as a rule
+/// body is. The query was this row's run-time half before item 6 — one conditional answer, the
+/// call left unreduced. No written goal reaches the resolver's arm with it now: a host function
+/// has no function-value form, so it cannot be passed as data to a goal built at run time.
 #[test]
 fn a_state_effect_beside_error_still_refuses() {
     let mut kb = load_kb_with(SRC);
-    let goal = query_pattern_term(&mut kb, "nfxpz.MyS.trimClkErr(\"  a  \") = \"a\"");
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "nfxpz.MyS.trimClkErr(\"  a  \") = \"a\"");
     assert!(
-        solutions.len() == 1 && !solutions[0].residual.is_empty(),
-        "one conditional answer, the call left unreduced: {} answers",
-        solutions.len()
+        refusals.iter().any(|r| r.contains("the call `nfxpz.MyS.trimClkErr`")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "the call written in a query is refused as a rule body's is: {refusals:?}"
     );
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&SRC.replace(

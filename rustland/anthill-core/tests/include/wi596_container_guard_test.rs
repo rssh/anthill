@@ -104,7 +104,7 @@ fn container_law_fires_when_carrier_provides_spec() {
         pos_args: SmallVec::from_slice(&[ibag]),
         named_args: SmallVec::new(),
     });
-    let result = kb.simplify(term);
+    let result = kb.simplify(term).expect("the term types");
     assert_ne!(
         result, term,
         "peek_id must fire over a carrier that provides Bag (IntBag): peek(ibag) rewrites",
@@ -123,16 +123,23 @@ fn container_law_does_not_fire_when_carrier_lacks_spec() {
     let peek = sym(&kb, "test.wi596.Bag.peek");
     let plain = nullary(&mut kb, "test.wi596.Plain.plain");
     // peek(plain()): Plain does NOT provide Bag, so the guard fails and peek_id
-    // does not fire — the redex is left intact (suspend, never NAF-decide).
+    // does not fire (suspend, never NAF-decide). `kb.simplify` types its term as a
+    // file types an operation body (077 S3.5c, question 2 (a)), and the typer fires
+    // `@[simp]` on a call BEFORE it checks the call's arguments: had peek_id fired,
+    // the call would be gone and the term would type. So the refusal of the call that
+    // stands is the guard's verdict, as the load's refusal of such a body is. BACK-OUT,
+    // MEASURED (077 S3.5c item 5): with `simplify` untyped, the term stood, and this row fails.
     let term = kb.alloc(Term::Fn {
         functor: peek,
         pos_args: SmallVec::from_slice(&[plain]),
         named_args: SmallVec::new(),
     });
-    assert_eq!(
-        kb.simplify(term),
-        term,
-        "peek_id must NOT fire over a carrier that lacks Bag (Plain): peek(plain) is left intact",
+    let refused = kb
+        .simplify(term)
+        .expect_err("peek_id must NOT fire over a carrier that lacks Bag (Plain): the call stands");
+    assert!(
+        refused.to_string().contains("peek.s") && refused.to_string().contains("got Plain"),
+        "the call that stands is refused at its carrier argument: {refused}",
     );
 }
 
@@ -152,7 +159,7 @@ fn content_argument_is_not_required_to_provide_the_sort() {
         pos_args: SmallVec::from_slice(&[five, ibag]),
         named_args: SmallVec::new(),
     });
-    let result = kb.simplify(term);
+    let result = kb.simplify(term).expect("the term types");
     assert_ne!(
         result, term,
         "holds_id must fire on the carrier alone (Int64 element need not provide Bag): \
@@ -223,7 +230,7 @@ fn nested_container_law_fires_over_provider() {
         pos_args: SmallVec::from_slice(&[five, ins]),
         named_args: SmallVec::new(),
     });
-    let result = kb.simplify(term);
+    let result = kb.simplify(term).expect("the term types");
     assert_ne!(
         result, term,
         "member_insert must fire over a nested self-returning insert on a Bag \
@@ -258,11 +265,16 @@ fn nested_container_law_does_not_fire_when_carrier_lacks_spec() {
         pos_args: SmallVec::from_slice(&[five, ins]),
         named_args: SmallVec::new(),
     });
-    assert_eq!(
-        kb.simplify(term),
-        term,
-        "member_insert must NOT fire when the inner carrier lacks Bag (Plain): \
-         member(5, insert(plain, 5)) is left intact",
+    // Typed as a file types an operation body (077 S3.5c, question 2 (a)): had
+    // member_insert fired, `member` would be gone; the inner call that stands is refused
+    // at its carrier argument. BACK-OUT, MEASURED (077 S3.5c item 5): with `simplify`
+    // untyped, the term stood, and this row fails.
+    let refused = kb.simplify(term).expect_err(
+        "member_insert must NOT fire when the inner carrier lacks Bag (Plain): the call stands",
+    );
+    assert!(
+        refused.to_string().contains("insert.s") && refused.to_string().contains("got Plain"),
+        "the inner call is refused at its carrier argument: {refused}",
     );
 }
 

@@ -64,7 +64,7 @@ fn kb() -> KnowledgeBase {
 
 fn definite_answers(kb: &mut KnowledgeBase, pattern: &str, config: &ResolveConfig) -> usize {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, _) = kb.resolve_with_stats(&[goal], config);
+    let (solutions, _) = kb.resolve_typed_with_stats(&goal, config);
     solutions.iter().filter(|s| s.is_definite()).count()
 }
 
@@ -108,7 +108,7 @@ fn a_resolvent_that_grows_a_goal_a_level_has_one_proof() {
         dedup_answers: false,
         ..ResolveConfig::default()
     };
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(!stats.truncated, "complete: {stats:?}");
     assert_eq!(solutions.len(), 1, "one proof");
     assert!(solutions[0].is_definite());
@@ -122,7 +122,7 @@ fn a_resolvent_that_grows_a_goal_a_level_has_one_proof() {
 fn goals_that_waited_come_round_in_the_order_they_waited() {
     let mut kb = kb();
     let goal = query_pattern_term(&mut kb, "waits(?x)");
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve_typed(&goal, &ResolveConfig::default());
     assert_eq!(solutions.len(), 1);
     let residual: Vec<String> = solutions[0]
         .residual

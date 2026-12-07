@@ -95,6 +95,49 @@ fn answers(ns: &str, rule: &str) -> Vec<String> {
     rendered
 }
 
+/// [`answers`], the query written at `at`: a bound that leaves a parameter of `Buf` open (its
+/// phantom `N`, a `?`) leaves it to `p`'s citation, which a query fixes by writing it (060.1 §9;
+/// 077 S3.5c — a bare `p(?z)` there is refused where it is asked, as a file refuses it). `at` is
+/// written in the program's names, `Buf` for `test.<ns>.Buf` ([`qualified`]).
+fn answers_at(ns: &str, rule: &str, at: &str) -> Vec<String> {
+    let mut kb = load_kb_with(&program(ns, rule));
+    let at = qualified(ns, at);
+    let found = crate::common::pattern_unary(&mut kb, &format!("test.{ns}.p(?z: {at})"));
+    let mut rendered: Vec<String> = found
+        .into_iter()
+        .map(|(v, definite)| {
+            let text = render(&mut kb, &v);
+            if definite { text } else { format!("{text} (conditional)") }
+        })
+        .collect();
+    rendered.sort();
+    rendered
+}
+
+/// `ty` with each name of the program's and the prelude's written in full, as a query writes it.
+fn qualified(ns: &str, ty: &str) -> String {
+    fn flush(ns: &str, word: &mut String, out: &mut String) {
+        match word.as_str() {
+            "Buf" | "IntBuf" => out.push_str(&format!("test.{ns}.{word}")),
+            "Int64" | "String" | "Bool" | "List" | "Option" => out.push_str(&format!("anthill.prelude.{word}")),
+            _ => out.push_str(word),
+        }
+        word.clear();
+    }
+    let mut out = String::new();
+    let mut word = String::new();
+    for c in ty.chars() {
+        if c.is_alphanumeric() || c == '_' {
+            word.push(c);
+        } else {
+            flush(ns, &mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(ns, &mut word, &mut out);
+    out
+}
+
 fn render(kb: &mut KnowledgeBase, v: &Value) -> String {
     let t = value_to_term(kb, v).expect("an answer of `p` has a term");
     TermPrinter::new(kb).print_term(t)
@@ -189,18 +232,31 @@ fn a_constructor_is_its_type() {
         }
     }
     let mut kb = load_kb_with(&program("bhcvtctorcall", "rule p(x: Option.some(1)) :- true"));
-    assert_eq!(query_unary(&mut kb, "test.bhcvtctorcall.p").len(), 0, "a call is a datum");
+    assert_named_argument(&mut kb, "bhcvtctorcall", "x", "a call is a datum");
     // A call whose head names a SORT (`Leaf` is its own entity) builds a value too.
     let mut kb = load_kb_with(
         "namespace test.bhcvtleaf\n  import anthill.prelude.String\n  sort Leaf\n    entity \
          Leaf(name: String)\n  end\n  rule p(c: Leaf(name: \"tip\")) :- true\nend\n",
     );
-    assert_eq!(query_unary(&mut kb, "test.bhcvtleaf.p").len(), 0, "a sort-headed call is a datum");
-    let held = crate::common::query_pattern_term(&mut kb, "test.bhcvtleaf.p(c: ?v)");
+    assert_named_argument(&mut kb, "bhcvtleaf", "c", "a sort-headed call is a datum");
+}
+
+/// The clause `p(<label>: …) :- true` holds `label` as a NAMED ARGUMENT, and has no positional
+/// column: `p(?r)` is refused where it is read, as a rule body's `p(?r)` is (077 S3.5c item 6),
+/// and `p(<label>: ?v)` answers once, the argument's value. Before item 6 `p(?r)` answered
+/// nothing.
+fn assert_named_argument(kb: &mut KnowledgeBase, ns: &str, label: &str, what: &str) {
+    let refusals = crate::common::query_pattern_refusals(kb, &format!("test.{ns}.p(?r)"));
+    let shape = format!("needs a term a clause of `test.{ns}.p` can match (0 positional + `{label}`)");
+    assert!(
+        refusals.iter().any(|r| r.contains(&shape)),
+        "{what}: `p(?r)` finds no column, refused where it is read: {refusals:#?}"
+    );
+    let held = crate::common::query_pattern_term(kb, &format!("test.{ns}.p({label}: ?v)"));
     assert_eq!(
-        kb.resolve(&[held], &anthill_core::kb::resolve::ResolveConfig::default()).len(),
+        kb.resolve_typed(&held, &anthill_core::kb::resolve::ResolveConfig::default()).len(),
         1,
-        "the call is the named argument `c`'s value"
+        "{what}: the value is the named argument `{label}`'s"
     );
 }
 
@@ -212,7 +268,11 @@ fn a_constructor_is_its_type() {
 fn a_member_read_off_a_bracket_is_its_type() {
     for bound in ["List[T = Buf[T = Int64]].T", "List[T = IntBuf[N = Bool]].T"] {
         for (spelling, rule) in both_spellings(bound) {
-            assert_eq!(answers("bhcvtmember", &rule), vec!["buf(v: 1)"], "{spelling} `{bound}`");
+            assert_eq!(
+                answers_at("bhcvtmember", &rule, "Buf[T = Int64, N = Bool]"),
+                vec!["buf(v: 1)"],
+                "{spelling} `{bound}`"
+            );
         }
     }
     // At the bound's top level, through an alias: `IntBuf[N = Bool].T` is `Int64`.
@@ -304,21 +364,21 @@ fn a_value_is_no_type() {
         "namespace test.bhcvtvaluefence\n  import anthill.prelude.Int64\n{decls}  rule p(x: Buf.tag) \
          :- true\nend\n"
     ));
-    assert_eq!(query_unary(&mut kb, "test.bhcvtvaluefence.p").len(), 0, "a named argument");
+    assert_named_argument(&mut kb, "bhcvtvaluefence", "x", "a named argument");
 }
 
 /// THE CONTROL: a bound that fits answers the rows of its instance and no other, in both
 /// spellings.
 #[test]
 fn a_well_formed_bound_filters() {
-    for (bound, rows) in [
-        ("Buf[T = Int64]", vec!["buf(v: 1)"]),
-        ("Buf[T = String]", vec!["buf(v: \"s\")"]),
-        ("List[T = Buf[T = Int64]]", vec!["[buf(v: 1)]"]),
-        ("IntBuf", vec!["buf(v: 1)"]),
+    for (bound, at, rows) in [
+        ("Buf[T = Int64]", "Buf[T = Int64, N = Bool]", vec!["buf(v: 1)"]),
+        ("Buf[T = String]", "Buf[T = String, N = Bool]", vec!["buf(v: \"s\")"]),
+        ("List[T = Buf[T = Int64]]", "List[T = Buf[T = Int64, N = Bool]]", vec!["[buf(v: 1)]"]),
+        ("IntBuf", "IntBuf[N = Bool]", vec!["buf(v: 1)"]),
     ] {
         for (spelling, rule) in both_spellings(bound) {
-            assert_eq!(answers("bhcvtwell", &rule), rows, "{spelling} `{bound}`");
+            assert_eq!(answers_at("bhcvtwell", &rule, at), rows, "{spelling} `{bound}`");
         }
     }
 }
@@ -329,17 +389,26 @@ fn a_well_formed_bound_filters() {
 #[test]
 fn a_positional_argument_binds_the_parameter_it_takes() {
     for (bound, rows) in [
-        ("Buf[Int64]", vec!["buf(v: 1)"]),
         ("Buf[Int64, Bool]", vec!["buf(v: 1)"]),
         ("Buf[String, N = Bool]", vec!["buf(v: \"s\")"]),
         ("Buf[Int64, N = 3]", vec!["buf(v: 1)"]),
-        ("Buf[?]", vec!["buf(v: \"s\")", "buf(v: 1)"]),
         ("Option[Int64]", vec!["some(value: 1)"]),
-        ("List[Buf[T = Int64]]", vec!["[buf(v: 1)]"]),
-        ("List[T = Buf[Int64]]", vec!["[buf(v: 1)]"]),
     ] {
         for (spelling, rule) in both_spellings(bound) {
             assert_eq!(answers("bhcvtpos", &rule), rows, "{spelling} `{bound}`");
+        }
+    }
+    // A bound that leaves a slot open leaves it to the citation, which the query writes; a `?`'s
+    // slot is open at every type the query writes there.
+    for (bound, at, rows) in [
+        ("Buf[Int64]", "Buf[T = Int64, N = Bool]", vec!["buf(v: 1)"]),
+        ("Buf[?]", "Buf[T = String, N = Bool]", vec!["buf(v: \"s\")"]),
+        ("Buf[?]", "Buf[T = Int64, N = Bool]", vec!["buf(v: 1)"]),
+        ("List[Buf[T = Int64]]", "List[T = Buf[T = Int64, N = Bool]]", vec!["[buf(v: 1)]"]),
+        ("List[T = Buf[Int64]]", "List[T = Buf[T = Int64, N = Bool]]", vec!["[buf(v: 1)]"]),
+    ] {
+        for (spelling, rule) in both_spellings(bound) {
+            assert_eq!(answers_at("bhcvtpos", &rule, at), rows, "{spelling} `{bound}` at `{at}`");
         }
     }
 }

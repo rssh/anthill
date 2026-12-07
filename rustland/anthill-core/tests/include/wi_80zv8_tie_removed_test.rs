@@ -286,7 +286,7 @@ fn a_recursive_field_written_bare_has_no_derived_domain_and_self_has() {
     assert!(tied.has_sort_domain(chain));
     let goal = crate::common::query_pattern_term(&mut tied, "wi80zv8e.d2.two(?c)");
     let definite = tied
-        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count();

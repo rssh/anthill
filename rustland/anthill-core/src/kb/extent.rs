@@ -1597,6 +1597,11 @@ pub enum ExtentReadError {
     /// search never approached. Before the resolver had a fault channel, this case wrote
     /// to stderr from `trace_no_order` and this read returned a silently SHORT row list.
     SearchFaulted { functor: String, detail: String },
+    /// 077 S3.5c — a [`KnowledgeBase::read_facts_resolved`] goal its typing refused
+    /// ([`crate::kb::QueryRefused`]): the read's goal is built at run time, so it is typed where
+    /// it runs, as a written query is, and a type it leaves open is refused before the search.
+    /// `detail` is the refusal. Nothing was read, so the row set is no answer at all.
+    QueryRefused { functor: String, detail: String },
     /// A [`KnowledgeBase::read_facts_resolved`] read of a functor with no declared
     /// field schema ([`KnowledgeBase::entity_field_names`] returned `None`), or a
     /// `selection` naming a field the functor lacks — the Resolve read needs the
@@ -1628,6 +1633,10 @@ impl std::fmt::Display for ExtentReadError {
                 f,
                 "read_facts_resolved(`{functor}`): the resolver could not evaluate part \
                  of the query — {detail}. The row set is undecided, not complete"
+            ),
+            ExtentReadError::QueryRefused { functor, detail } => write!(
+                f,
+                "read_facts_resolved(`{functor}`): the read's goal is refused — {detail}"
             ),
             ExtentReadError::NoFieldSchema { functor } => write!(
                 f,
@@ -1950,12 +1959,17 @@ impl KnowledgeBase {
     ) -> Result<Vec<Value>, ExtentReadError> {
         let goal = self.enumeration_goal(functor, selection)?;
         let config = crate::kb::resolve::ResolveConfig::default();
-        // `resolve_goals_with_stats`, not `resolve_goals_with_truncation`: the latter
-        // drops `ResolveStats::errors`, so a goal this search could not EVALUATE came
-        // back as a short row list with no reason attached. This read already refuses
-        // loudly on truncation for exactly that discipline (a missing answer is
-        // undecided, not refuted); a fault is the same obligation with a different cause.
-        let (solutions, stats) = self.resolve_goals_with_stats(vec![goal.clone()], &config);
+        // With the stats: `ResolveStats::errors` names a goal this search could not EVALUATE,
+        // which would otherwise come back as a short row list with no reason attached. This
+        // read already refuses loudly on truncation for exactly that discipline (a missing
+        // answer is undecided, not refuted); a fault is the same obligation with a different
+        // cause, and so is a goal its typing refuses (077 S3.5c).
+        let (solutions, stats) = self
+            .resolve_goals_with_stats(vec![goal.clone()], &config)
+            .map_err(|refused| ExtentReadError::QueryRefused {
+                functor: self.local_name_of(functor).to_string(),
+                detail: refused.to_string(),
+            })?;
         if let Some(err) = stats.errors.first() {
             return Err(ExtentReadError::SearchFaulted {
                 functor: self.local_name_of(functor).to_string(),

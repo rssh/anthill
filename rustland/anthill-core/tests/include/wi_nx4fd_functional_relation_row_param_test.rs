@@ -354,9 +354,11 @@ fn carriers_own_operation_still_binds() {
 /// The pure twin is what makes the refusal mean anything: one operation answering
 /// nothing is also what an un-drivable fixture answers.
 ///
-/// WRITTEN IN A RULE BODY THE EFFECTFUL GOAL IS REFUSED AT LOAD (WI-20261013-R1W5A), so the
-/// view is asked of the goal at run time, a query's: no definite answer, the search
-/// incomplete, where it found no clause and answered nothing.
+/// WRITTEN IN A RULE BODY THE EFFECTFUL GOAL IS REFUSED AT LOAD (WI-20261013-R1W5A), and
+/// written in a query it is refused where the query is read (077 S3.5c item 6, a query typed as
+/// a rule body is). So the view is asked of a goal a rule builds at run time, `?p(?x, ?r)` over
+/// `loud_twice` passed as data: no definite answer, the search incomplete, where it found no
+/// clause and answered nothing. The query's goal was that row before item 6.
 #[test]
 fn a_concretely_effectful_op_is_still_refused_at_arity_plus_one() {
     let src = r#"
@@ -369,6 +371,8 @@ namespace nx4fd_eff
 
   fact mark(1)
   rule pure_r(?r) :- mark(?m), pure_twice(21, ?r)
+  rule apply2(?p, ?x, ?r) :- ?p(?x, ?r)
+  rule loud_at_run_time(?r) :- mark(?m), apply2(loud_twice, 21, ?r)
 end
 "#;
     let mut kb = load_kb_with(src);
@@ -378,9 +382,15 @@ end
         "the effect-free twin must BIND 42 — otherwise the row below measures an \
          un-drivable fixture rather than the effect gate; got {pure:?}"
     );
-    let goal = crate::common::query_pattern_term(&mut kb, "nx4fd_eff.loud_twice(21, ?r)");
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "nx4fd_eff.loud_twice(21, ?r)");
+    assert!(
+        refusals.iter().any(|r| r.contains("the call `nx4fd_eff.loud_twice`")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "the goal written in a query is refused as a rule body's is: {refusals:?}"
+    );
+    let goal = crate::common::query_pattern_term(&mut kb, "nx4fd_eff.loud_at_run_time(?r)");
     let (solutions, stats) =
-        kb.resolve_with_stats(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+        kb.resolve_typed_with_stats(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert!(
         solutions.iter().all(|s| !s.residual.is_empty()) && stats.truncated,
         "a CONCRETE effect row (`Clock`) must keep the operation out of the \

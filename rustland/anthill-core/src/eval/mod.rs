@@ -1191,36 +1191,16 @@ impl Interpreter {
                 );
                 // The call is the body of an operation of the host's, which requires nothing:
                 // typed where an operation body is, it is held to what an operation body's
-                // call is.
-                let host_op = self.kb.intern("anthill.host.call");
-                let mut env = crate::kb::typing::TypingEnv::empty();
-                env.set_enclosing_op(&mut self.kb, host_op);
+                // call is, what the typing parked included.
+                let mut env = crate::kb::typing::host_call_env(&mut self.kb);
                 if preconditions == Preconditions::Vouched {
                     env.vouch_for_preconditions_of(sym);
                 }
                 for (n, ty) in names.iter().zip(&types) {
                     env.bind_var(*n, ty.clone());
                 }
-                let parked_before = self.kb.unsuppliable_requirements.len();
-                let typed = crate::kb::typing::type_check_node(&mut self.kb, &env, &call, None);
-                // What the typing parked is decided here, as the report after every body is
-                // typed decides it for a body's call: a parked refusal refuses the call.
-                let parked: Vec<_> = self.kb.unsuppliable_requirements.drain(parked_before..).collect();
-                let typed = typed.map_err(|e| refused(&self.kb, host_refusal_text(&self.kb, e)))?;
-                let parked: Vec<_> = parked
-                    .into_iter()
-                    .map(|entry| crate::kb::typing::TypeError::UnsatisfiableRequirement {
-                        span: entry.span,
-                        op: entry.callee_op,
-                        callee_sort: entry.callee_sort,
-                        usage: entry.usage,
-                        refusal: entry.refusal,
-                    })
-                    .collect();
-                if !parked.is_empty() {
-                    let e = crate::kb::typing::TypeError::Multiple { errors: parked };
-                    return Err(refused(&self.kb, host_refusal_text(&self.kb, e)));
-                }
+                let typed = crate::kb::typing::type_host_call(&mut self.kb, &env, &call)
+                    .map_err(|e| refused(&self.kb, host_refusal_text(&self.kb, e)))?;
                 let hit = (std::rc::Rc::clone(&typed.node), typed.ty);
                 if let Some(k) = key {
                     self.host_calls.insert(k, hit.clone());

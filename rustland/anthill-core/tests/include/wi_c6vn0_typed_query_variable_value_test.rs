@@ -259,11 +259,8 @@ fn a_declared_type_the_value_does_not_fit_is_refused() {
         "a value in `var` is refused"
     );
 
-    let q = same_query(&mut kb, NIL, NIL);
-    assert!(
-        matches!(kb.execute_logical_query(&q), Err(LowerError::TypedQueryUntyped)),
-        "the untyped face refuses a typed variable"
-    );
+    // The untyped face that refused a typed variable here is gone (077 S3.5c): every query a
+    // program hands `KB.execute` is typed where it runs.
 }
 
 /// Row (5), the control: the same queries with no declared type type and answer as before —
@@ -299,7 +296,7 @@ fn a_written_typed_variable_types_the_call() {
         ];
         let patterns: Vec<&str> = patterns.iter().map(String::as_str).collect();
         let g = query_goals(&mut kb, &patterns);
-        let sols = kb.resolve(&g, &anthill_core::kb::resolve::ResolveConfig::default());
+        let sols = kb.resolve_typed(&g, &anthill_core::kb::resolve::ResolveConfig::default());
         assert_eq!(sols.iter().filter(|s| s.is_definite()).count(), expected, "ys = {ys}");
         assert_eq!(sols.len(), expected, "ys = {ys}: every answer definite");
     }
@@ -405,8 +402,6 @@ fn a_variable_given_two_types_where_they_meet_is_refused() {
 // * a call read at the query's first type for the name instead of its own occurrences' (the
 //   per-call env in `typed_spec_op_calls`): [`a_typed_variable_types_its_own_branch`], the `Pt`
 //   branch refused at `Int64`;
-// * the untyped face not refusing it (`execute_logical_query`):
-//   [`a_declared_type_the_value_does_not_fit_is_refused`];
 // * `typed_query` not lowered (`lower_query_with`'s arm; the value is then no `LogicalQuery`
 //   constructor): every row that builds one — six.
 //
@@ -416,3 +411,8 @@ fn a_variable_given_two_types_where_they_meet_is_refused() {
 // lowering alone; [`a_declared_type_the_value_does_not_fit_is_refused`] without the stamp, the
 // column check (WI-20261105-CBRD2) refusing the misfit; and
 // [`without_a_declared_type_the_queries_answer_as_before`] under every switch, being the control.
+//
+// Measured again at 077 S3.5c over `wi_tests` (the design doc's "S3.5c — built"): under its [X],
+// `KB.execute` running its query untyped, every row that hands a query to
+// `execute_typed_logical_query_with` / `refute_typed_logical_query_with` fails — seven — and
+// [`a_written_typed_variable_types_the_call`], which types a written query, passes.

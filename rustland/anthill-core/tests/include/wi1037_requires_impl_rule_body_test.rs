@@ -253,8 +253,10 @@ fn a_carrier_with_no_supplier_still_runs_the_default() {
 ///
 /// AND SINCE WI-20261105-CBRD2 the clause is refused at load: the call owes an instance of
 /// `Desc`, which something provides, at a type no head column reaches (decided with the user
-/// 2026-11-14), as its body-less twin is. The run-time half is the call built at run time, which
-/// no load types.
+/// 2026-11-14), as its body-less twin is. Since 077 S3.5c the call built at run time is typed
+/// where it is asked, and refused too: the query puts `Desc` at a type nothing fixes, and has no
+/// caller to pass the dictionary. That call was this row's run-time half, typed by no load, and
+/// the one that reached `spec_call_reads`; no goal reaches that entry check from here now.
 #[test]
 fn an_unbound_carrier_answers_nothing_rather_than_the_default() {
     let ns = "test.wi1037.unbound";
@@ -266,11 +268,13 @@ fn an_unbound_carrier_answers_nothing_rather_than_the_default() {
     );
     let mut kb = crate::common::load_kb_with(&program(ns, " = 1", ""));
     let goal = crate::common::run_time_goal(&mut kb, &format!("{ns}.Desc.describe(?x, ?r)"));
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
-    assert!(
-        sols.iter().all(|sol| !sol.is_definite()),
-        "an unbound carrier must not be answered with the spec's default: {} solution(s)",
-        sols.len(),
+    let refused = kb
+        .resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+        .expect_err("an unbound carrier is refused where the call is asked, not answered with the default");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["test.wi1037.unbound.Desc.describe", "`Desc`", "a type nothing fixes"],
+        "the call built at run time",
     );
 }
 

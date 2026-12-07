@@ -90,7 +90,7 @@ fn answers(body: &str) -> usize {
     );
     let mut kb = crate::common::load_kb_with(&src);
     let goal = crate::common::query_pattern_term(&mut kb, "zz2nx.hold.cc(?v)");
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()

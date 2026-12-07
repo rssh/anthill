@@ -48,7 +48,7 @@ use anthill_core::kb::KnowledgeBase;
 /// the same reason, as `wi_vpewk_host_op_operand_test`'s.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -59,7 +59,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// difference is the whole soundness point.
 fn total(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// THE ACCEPTANCE: a rule body reads a term through the reflection accessors.

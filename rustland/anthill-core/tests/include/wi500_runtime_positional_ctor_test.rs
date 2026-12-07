@@ -45,7 +45,7 @@ fn resolve_verified_at(kb: &mut KnowledgeBase, at: &str) -> usize {
         pos_args: SmallVec::new(),
         named_args: SmallVec::from_elem((at_sym, val), 1),
     });
-    kb.resolve(&[q], &config()).len()
+    kb.resolve(&[q], &config()).expect("the query types").len()
 }
 
 /// Build the positional `Value::Entity { Verified, pos: ["now"], named: [] }`

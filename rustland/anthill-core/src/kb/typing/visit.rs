@@ -579,12 +579,25 @@ pub(super) fn visit_type(
         // the type the constructor stamped (`set_inferred_type`, carrier-neutral);
         // else adopt the context's expected type; else we genuinely don't know it
         // → loud error, never a fabricated one.
-        Expr::Spliced(_) => match occ.inferred_type().or_else(|| expected.clone()) {
+        //
+        // 077 S3.5c item 6 — except a CLOSURE carried into a term built at run time. An
+        // operation handed `f` builds `Holder(f: f, tag: "t")` and queries it, and the query
+        // is typed as a rule body is: the closure carries no type, and a constructor's field
+        // hints only a name or a lambda. It is the caller's value, typed where its builder
+        // typed it, and stands here as a variable bound to it does: at a type of its own,
+        // which the slot it fills fixes. MEASURED: refused as a post-elaboration form without
+        // this (`wi_bxmpk_goal_value_carried_test`'s query rows).
+        Expr::Spliced(carried) => match occ.inferred_type().or_else(|| expected.clone()) {
             Some(ty) => results.push(Ok(TypeResult::pure_value(
                 ty,
                 unwrap_env(env),
                 Rc::clone(&occ),
             ))),
+            None if matches!(carried, Value::Closure(_)) => {
+                let name = kb.intern("closure");
+                let ty = Value::Var(Var::Global(kb.fresh_var(name)));
+                results.push(Ok(TypeResult::pure_value(ty, unwrap_env(env), Rc::clone(&occ))));
+            }
             None => results.push(Err(TypeError::BottomExpr { span: occ_span })),
         },
         Expr::Ref(sym) => {
@@ -1592,7 +1605,9 @@ pub(super) fn visit_type(
             // key `env.bind_var` uses), so the param case now hits exactly too.
             // A genuinely-free `?x` matches nothing and gets a fresh type-var.
             let bound = match var {
-                Var::Global(vid) => env.lookup_var(vid.name()),
+                // 077 S3.5c item 6: a query's variable is read by its id, where no binder in
+                // scope has its name.
+                Var::Global(vid) => env.lookup_var(vid.name()).or_else(|| env.lookup_query_var(*vid, &occ)),
                 // WI-282: a RULE-body var is De Bruijn-encoded (rules carry no
                 // lexical param env); its type comes from the rule's constraint
                 // collection, installed on the env as `debruijn_types`. This is

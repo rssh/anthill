@@ -105,10 +105,10 @@
 //!
 //! | backed out | fails |
 //! |---|---|
-//! | a disagreement made a load error (`push_clause_disagreements`) | every refusal row: here `every_construction_is_typed_against_its_fields`, `a_column_of_no_common_type_is_of_some_type`, `a_goal_that_fixes_the_sorts_parameter_is_that_class`, `a_typed_head_admits_a_value_whose_part_its_bound_fixes`; `wi_0rrqp…::a_body_that_fixes_a_sorts_parameter_is_refused`, `…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_shed7` ×3, `wi1096` ×2, `wi742`, `wi879`, `wi_qmfc5`, `wi_5g28a…::the_tie_refutes_a_mismatched_second_column`, `wi_80zv8` ×2, `declared_field_type_readers…::a_literal_stays_flat_under_a_set_of_a_type_holding_a_value`; the CLI's `resolver_error_render…::the_comparison_written_in_a_clause_is_refused_at_load` and `wi_zz7ph…::one_operation_at_two_carriers_is_two_functions` |
+//! | a disagreement made a load error (`push_clause_disagreements`) | every refusal row: here `every_construction_is_typed_against_its_fields`, `a_column_of_no_common_type_is_of_some_type`, `a_goal_that_fixes_the_sorts_parameter_is_that_class`, `a_typed_head_admits_a_value_whose_part_its_bound_fixes`; `wi_0rrqp…::a_body_that_fixes_a_sorts_parameter_is_refused`, `…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_shed7` ×3, `wi1096` ×2, `wi742`, `wi879`, `wi_qmfc5`, `wi_5g28a…::the_tie_refuses_a_mismatched_second_column_where_read (then `the_tie_refutes_a_mismatched_second_column`)`, `wi_80zv8` ×2, `declared_field_type_readers…::a_literal_stays_flat_under_a_set_of_a_type_holding_a_value`; the CLI's `resolver_error_render…::the_comparison_written_in_a_clause_is_refused_at_load` and `wi_zz7ph…::one_operation_at_two_carriers_is_two_functions` |
 //! | a refusal an earlier check made at a place that holds it reported once (`refused_already`) | `every_construction_is_typed_against_its_fields`, by its three cases an older check refuses too; with the operation's return left out of it (found by /code-review), `a_calls_result_and_a_dot_that_do_not_fit_are_refused`, by WI-1104's spec call |
 //! | the fact sweep leaving an entity fact's own fields to the entity-fact check (`check_fact_constructions`) | `wi_szkv7_clause_frontier…::a_refused_files_own_clauses_are_left_alone`, `…::the_clauses_are_what_the_hand_driven_form_of_a_load_hands_the_typer`, `wi_szkv7_later_equality…::a_failed_loads_derived_rows_do_not_refuse_its_corrected_retry` |
-//! | a construction read at its position before its fields (`constrain_application`) | `wi_0rrqp…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_5g28a…::the_tie_refutes_a_mismatched_second_column`, `wi_80zv8` ×2 — each loaded |
+//! | a construction read at its position before its fields (`constrain_application`) | `wi_0rrqp…::a_constructor_that_does_not_fit_its_position_is_refused`, `wi_5g28a…::the_tie_refuses_a_mismatched_second_column_where_read (then `the_tie_refutes_a_mismatched_second_column`)`, `wi_80zv8` ×2 — each loaded |
 //! | a parameter written by its name read as its variable (`parameters_by_their_variable`) | `wi_0rrqp…::a_body_that_fixes_a_sorts_parameter_is_refused`, by `Outer.Inner` |
 //! | a rigid parameter taking over a sort's placeholder only by the some-coercion (`constrain_var_at`) | `wi_shed7…::the_parameter_form_of_a_type_variable_bound_is_the_sigil_form`: `Sat.model` loaded |
 //! | a disagreement's types read as the whole clause leaves them (`ClauseDisagreement::resolved`) | the same row: `List[T = ?_]` for `List[T = Bit]` |
@@ -345,7 +345,7 @@ fn a_dot_on_a_typed_variable_answers_as_its_written_call() {
     ));
     for rule in ["e1", "e2", "e3"] {
         let goal = crate::common::query_pattern_term(&mut kb, &format!("{ns}.{rule}()"));
-        let sols = kb.resolve(&[goal], &Default::default());
+        let sols = kb.resolve_typed(&goal, &Default::default());
         assert!(
             sols.len() == 1 && sols[0].is_definite(),
             "{rule}: holds, got {} solutions",
@@ -485,18 +485,26 @@ fn a_typed_head_admits_a_value_whose_part_its_bound_fixes() {
             "{rule}: the value, got {rows:?}"
         );
     }
-    // A value handed to the head at run time is held to the bound by its check: refused where
-    // the bound does not fit it, answered where it does.
-    for (rule, value, rows) in [
-        ("n1", "err(error: 5)", 0),
-        ("n1", "err(error: true)", 1),
-        ("n2", "ok(value: \"s\")", 0),
-        ("n2", "ok(value: 5)", 1),
-    ] {
+    // A value a query hands the head is held to the bound: answered where the bound fits it,
+    // refused where the query is read where it does not, as in a clause (077 S3.5c item 6,
+    // decided with the user 2026-12-07). Before, the misfits typed and answered nothing, the
+    // head's check refusing them when the query ran; that check stays, as the guard.
+    for (rule, value) in [("n1", "err(error: true)"), ("n2", "ok(value: 5)")] {
         let pattern = format!("{ns}.{rule}(anthill.prelude.Result.{value})");
         let goal = crate::common::query_pattern_term(&mut kb, &pattern);
-        let got = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
-        assert_eq!(got.len(), rows, "{pattern}");
+        let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
+        assert_eq!(got.len(), 1, "{pattern}");
+    }
+    for (rule, value, says) in [
+        ("n1", "err(error: 5)", "err.error (entity-field): expected Bool, got Int64"),
+        ("n2", "ok(value: \"s\")", "ok.value (entity-field): expected Int64, got String"),
+    ] {
+        let pattern = format!("{ns}.{rule}(anthill.prelude.Result.{value})");
+        crate::common::assert_refused_naming(
+            &crate::common::query_pattern_refusals(&mut kb, &pattern),
+            &[says],
+            &pattern,
+        );
     }
     // The same values a body gives the head are refused at load.
     for (body, says) in [

@@ -60,7 +60,7 @@ use anthill_core::kb::KnowledgeBase;
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// The query `pattern` is refused where it is read, its guard's `Summable` answered by nothing
@@ -289,11 +289,24 @@ namespace test.pw9a0.simp
 end
 
 namespace anthill.prelude.Int64
-  import test.pw9a0.simp.Summable
+  import anthill.prelude.List
+  import test.pw9a0.simp.{Summable, Lib}
   provides Summable[T = Int64]
+  provides Lib[E = Int64]
+  operation keep(x: List[T = Int64], y: Int64) -> Int64 = 0
+end
+
+namespace anthill.prelude.Bool
+  import anthill.prelude.{Int64, List}
+  import test.pw9a0.simp.Lib
+  provides Lib[E = Bool]
+  operation keep(x: List[T = Bool], y: Int64) -> Int64 = 0
 end
 "#,
     );
+    // `Int64` and `Bool` provide `Lib`: `kb.simplify` types its term as a file types an
+    // operation body (077 S3.5c, question 2 (a)), so the law is asked at a carrier that
+    // provides its spec, and the bound alone decides whether it fires.
     let keep = kb
         .try_resolve_symbol("test.pw9a0.simp.Lib.keep")
         .expect("keep symbol");
@@ -309,7 +322,7 @@ end
             pos_args: SmallVec::from_slice(&[list, seven]),
             named_args: SmallVec::new(),
         });
-        kb.simplify(term)
+        kb.simplify(term).expect("the term types")
     }
     // `[1, 2]` is a `List[T = Int64]`; Int64 provides Summable → the bound holds → fire.
     let fired = call(&mut kb, keep, seven, &[Literal::Int(1), Literal::Int(2)]);
@@ -642,7 +655,13 @@ end
         "MAINLINE ANSWERED 2 HERE, including the `[true]` row — the wildcard admitted a \
          binding the bound rejects"
     );
-    assert_eq!(answers(&mut kb, "test.pw9a0.nested.nf([true])"), 0);
+    // `[true]` is refused where the query is read, as in a clause (077 S3.5c item 6, decided with
+    // the user 2026-12-07); before, the query typed, and answered nothing.
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "test.pw9a0.nested.nf([true])"),
+        &["cons.head (entity-field): expected Int64, got Bool"],
+        "`nf([true])`",
+    );
 }
 
 /// THE INTRODUCER ARM of the row above: substituting a bounded type variable into an

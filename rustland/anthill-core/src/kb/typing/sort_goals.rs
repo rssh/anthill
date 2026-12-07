@@ -201,7 +201,9 @@ fn decide_sort_goal(
         residuals: crate::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
-    let (solutions, stats) = kb.resolve_goals_with_stats(vec![substituted.clone()], &definite);
+    // The typer's own search over the provisions, not a program's query (077 S3.5c).
+    let ask = crate::kb::TypedQuery::typers_own(vec![substituted]);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&ask, &definite);
     if !solutions.is_empty() {
         return None;
     }
@@ -210,7 +212,7 @@ fn decide_sort_goal(
         max_solutions: 1,
         ..ResolveConfig::default()
     };
-    let (answered, _) = kb.resolve_goals_with_stats(vec![substituted], &any);
+    let (answered, _) = kb.resolve_typed_with_stats(&ask, &any);
     if let Some(s) = answered.first() {
         let printer = crate::persistence::print::TermPrinter::quoting_source(kb);
         let open: Vec<String> = s

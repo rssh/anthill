@@ -54,7 +54,7 @@ use anthill_core::kb::KnowledgeBase;
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// Solutions whose residual set is EMPTY — a definite row, as opposed to a
@@ -63,7 +63,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// as a definite answer.
 fn definite_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -90,6 +90,8 @@ namespace test.wi742.filter
 
   rule colours(?x: Colour) :- item(?x)
   rule anything(?x) :- item(?x)
+  rule bound_late(?x: Colour) :- item(?v), ?x <=> ?v
+  rule anything_late(?x) :- item(?v), ?x <=> ?v
 end
 "#;
 
@@ -144,8 +146,9 @@ end
 ///
 /// `named_bad` binds `?x` to the value its second argument is asked with: written in the
 /// clause, `?x <=> 5` under `?x: String` is refused at load (068-implementation §6.2,
-/// decision 3; `a_bound_the_body_contradicts_is_refused_at_load`), so the value the guard
-/// refutes is the query's.
+/// decision 3; `a_bound_the_body_contradicts_is_refused_at_load`), and so is a query passing
+/// `5` there, where it is read (077 S3.5c item 6): the value the guard checks is the query's,
+/// and of its column's type.
 const DELAY_SRC: &str = r#"
 namespace test.wi742.delay
   import anthill.prelude.{Int64, String}
@@ -168,11 +171,34 @@ fn delays_then_holds_when_a_later_goal_binds() {
     );
 }
 
+/// The guard is asked before a later goal binds its variable, and REFUTES the value bound:
+/// `bound_late`'s `?x` is bound by `item(?v), ?x <=> ?v`, after its guard, and `thing(n: 1)`
+/// is refuted — 2 of the 3 rows.
+///
+/// The value used to come from the query, `named_bad(?x, 5)`. Since 077 S3.5c item 6 a query
+/// is typed as a rule body is: `5` at `named_bad`'s second column, a `String` by `?x <=> ?v`
+/// under `?x: String`, is refused where it is read, as its clause twin is at load. A value
+/// of another type reaches the guard from a relation whose facts hold several. The module's
+/// back-out of `install_typed_head_domain_goals` was measured on the query form, not again.
 #[test]
 fn refutes_after_a_later_goal_binds() {
+    let mut kb = crate::common::load_kb_with(FILTER_SRC);
+    assert_eq!(answers(&mut kb, "test.wi742.filter.bound_late(?x)"), 2);
+    // CONTROL: the same body with no bound keeps the three rows.
+    assert_eq!(answers(&mut kb, "test.wi742.filter.anything_late(?x)"), 3);
+
     let mut kb = crate::common::load_kb_with(DELAY_SRC);
-    // Same shape, non-conforming binding: the re-asked guard REFUTES.
-    assert_eq!(answers(&mut kb, "test.wi742.delay.named_bad(?x, 5)"), 0);
+    let message = "type mismatch in named_bad._2 (rule-column): expected String, got Int64";
+    let refusals =
+        crate::common::query_pattern_refusals(&mut kb, "test.wi742.delay.named_bad(?x, 5)");
+    assert!(
+        refusals.iter().any(|r| r.contains(message)),
+        "the query is refused where it is read: {refusals:#?}"
+    );
+    let errs = crate::common::load_errors_of(
+        &DELAY_SRC.replace("end\n", "  rule viaRule(?x) :- named_bad(?x, 5)\nend\n"),
+    );
+    assert!(errs.iter().any(|e| e.contains(message)), "as its clause twin is: {errs:#?}");
     // CONTROL: a conforming one holds.
     assert_eq!(definite_answers(&mut kb, "test.wi742.delay.named_bad(?x, \"abe\")"), 1);
 }

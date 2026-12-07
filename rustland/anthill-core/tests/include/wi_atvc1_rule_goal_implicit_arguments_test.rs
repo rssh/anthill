@@ -567,7 +567,7 @@ fn a_residual_goal_prints_as_written() {
         pos_args: smallvec::SmallVec::from_elem(x, 1),
         named_args: smallvec::SmallVec::new(),
     });
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let printer = TermPrinter::new(&kb);
     let printed: Vec<String> = solutions
         .iter()

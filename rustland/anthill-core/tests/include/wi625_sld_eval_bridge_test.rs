@@ -86,7 +86,7 @@ fn host_bodied_match_op_decides_true_at_resolution() {
     let green = ref_term(&mut kb, "gap1.matchop.Color.green");
     let two = int_term(&mut kb, 2);
     let g = goal(&mut kb, "gap1.matchop.code_is", &[green, two]);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -105,7 +105,7 @@ fn host_bodied_match_op_decides_false_at_resolution() {
     let green = ref_term(&mut kb, "gap1.matchop.Color.green");
     let three = int_term(&mut kb, 3);
     let g = goal(&mut kb, "gap1.matchop.code_is", &[green, three]);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         0,
@@ -127,7 +127,7 @@ fn nonground_operand_case_splits_via_unfold() {
     let c = fresh(&mut kb, "_c");
     let v = fresh(&mut kb, "_v");
     let g = goal(&mut kb, "gap1.matchop.code_is", &[c, v]);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     assert!(
         sols.iter().all(|s| s.is_definite()),
         "every solution must be definite (fully narrowed); got {} solution(s)",
@@ -209,7 +209,7 @@ fn recursive_host_bodied_op_runs_at_resolution() {
     let xs = list_term(&mut kb, &[1, 2, 3]);
     let three = int_term(&mut kb, 3);
     let g = goal(&mut kb, "gap1.recop.last_is", &[xs, three]);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -225,7 +225,7 @@ fn recursive_host_bodied_op_runs_at_resolution() {
     let two = int_term(&mut kb, 2);
     let g2 = goal(&mut kb, "gap1.recop.last_is", &[xs2, two]);
     assert_eq!(
-        kb.resolve(&[g2], &ResolveConfig::default()).len(),
+        kb.resolve(&[g2], &ResolveConfig::default()).expect("the query types").len(),
         0,
         "last([1,2,3])=3 ≠ 2"
     );
@@ -279,7 +279,7 @@ const CONTAINS_SRC: &str = r#"
 /// passed the dictionary its own argument types build.
 fn ask(kb: &mut KnowledgeBase, pattern: &str) -> Vec<anthill_core::kb::resolve::Solution> {
     let goal = common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
 }
 
 /// The query `pattern` is refused where it is read, naming `spec`: no provider answers its
@@ -922,7 +922,7 @@ const INSTFACT_SRC: &str = r#"
 /// built by hand is an equality no type reached, an error (kernel-language §8.3).
 fn typed_answers(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
     let goals = common::query_goals(kb, &[pattern]);
-    let sols = kb.resolve(&goals, &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goals, &ResolveConfig::default());
     (sols.len(), sols.iter().filter(|s| s.residual.is_empty()).count())
 }
 

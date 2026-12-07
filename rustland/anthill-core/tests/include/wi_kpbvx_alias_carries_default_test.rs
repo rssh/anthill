@@ -146,9 +146,17 @@ fn boxes(extra: &str) -> String {
 #[test]
 fn a_rule_column_bound_by_the_alias_takes_the_default() {
     let mut kb = load_kb_with(&boxes(""));
-    for (direct, alias, n) in [("ints", "aints", 1), ("anys", "aanys", 2)] {
-        assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{direct}")).len(), n);
-        assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{alias}")).len(), n);
+    for (direct, alias) in [("ints", "aints")] {
+        assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{direct}")).len(), 1);
+        assert_eq!(crate::common::query_unary(&mut kb, &format!("kpbvx.boxes.{alias}")).len(), 1);
+    }
+    // `Box[?]` and `BA` leave the element to the citation: a query writes it (077 S3.5c), and at
+    // each element type the box of that type answers.
+    for rule in ["anys", "aanys"] {
+        for at in ["anthill.prelude.Int64", "anthill.prelude.String"] {
+            let pattern = format!("kpbvx.boxes.{rule}(?r: kpbvx.boxes.Box[T = {at}])");
+            assert_eq!(crate::common::pattern_unary(&mut kb, &pattern).len(), 1, "{pattern}");
+        }
     }
     let errs = load_errors_of(&boxes("  rule bs(?p: B) :- ?p <=> box(a: \"s\", b: \"s\")\n"));
     assert_eq!(errs.len(), 1, "{errs:#?}");
@@ -187,7 +195,7 @@ end
 
 fn answers(kb: &mut anthill_core::kb::KnowledgeBase, q: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, q);
-    kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+    kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .len()
 }
 

@@ -16,7 +16,7 @@ use crate::common::load_kb_with as load_with;
 
 fn resolve_one(kb: &mut KnowledgeBase, goal: TermId) -> bool {
     let cfg = ResolveConfig::default();
-    !kb.resolve(&[goal], &cfg).is_empty()
+    !kb.resolve(&[goal], &cfg).expect("the query types").is_empty()
 }
 
 fn make_call(kb: &mut KnowledgeBase, qn: &str, args: &[TermId]) -> TermId {
@@ -216,7 +216,7 @@ fn resolve_one_definite(kb: &mut KnowledgeBase, goal: TermId) -> bool {
         residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
-    !kb.resolve(&[goal], &cfg).is_empty()
+    !kb.resolve(&[goal], &cfg).expect("the query types").is_empty()
 }
 
 #[test]
@@ -346,7 +346,7 @@ fn unground_collection_is_not_a_definite_solution() {
         residuals: anthill_core::kb::resolve::Residuals::Drop,
         ..ResolveConfig::default()
     };
-    let sols = kb.resolve(&[goal], &cfg);
+    let sols = kb.resolve(&[goal], &cfg).expect("the query types");
     assert!(
         sols.is_empty(),
         "un-ground forall must not yield a definite solution; got {}",

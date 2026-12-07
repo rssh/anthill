@@ -10,10 +10,12 @@
 //! A carrier with no override keeps the structural compare (that IS its `Eq`
 //! instance). `===` (struct_eq) stays structural on every carrier.
 //!
-//! SINCE WI-20260926-K4JGC (proposal 068 §2.3) the `Set` rows answer UNDECIDED: an
-//! `insert` / `empty` chain is an operation application no implementation runs, not data,
-//! so no comparison over it is decided either way. The dispatch rows over `Int64` and
-//! entities are unchanged. `Set`'s route back is WI-20260926-QCJ0B's.
+//! SINCE WI-20260926-K4JGC (proposal 068 §2.3) the `Set` rows answered UNDECIDED: an
+//! `insert` / `empty` chain was an operation application no implementation ran, not data,
+//! so no comparison over it was decided either way. Since 077 S3.5c item 6 each is refused
+//! where the query is read, at its `Set.empty()`, which two providers answer (§8.7;
+//! WI-20261205-GS9DE answers it at what the enclosing call fixes). The dispatch rows over
+//! `Int64` and entities are unchanged. `Set`'s route back is WI-20260926-QCJ0B's.
 //!
 //! `Map` also `provides Eq[T = Map]`, but WI-650 dropped its relational eq and
 //! left the override a bodyless placeholder (the WI-625 host bridge will fill
@@ -50,6 +52,16 @@ const SRC: &str = r#"
       rule sid(?x, ?y) :- ?x === ?y
       rule unbox0(box(v: ?v), ?v) :- true
       rule unbox1(box(v: ?v), ?v) :- eq(1, 1)
+      sort Nest
+        entity leaf
+        entity nest(v: Nest)
+      end
+      sort OBox
+        entity obox(v: Option[T = Int64])
+      end
+      rule unnest0(nest(v: ?v), ?v) :- true
+      rule unnest1(nest(v: ?v), ?v) :- eq(1, 1)
+      rule unobox0(obox(v: ?v), ?v) :- true
     end
 "#;
 
@@ -127,42 +139,47 @@ fn eq_on_entities_without_instance_stays_structural() {
     );
 }
 
-// ── Set: UNDECIDED since WI-20260926-K4JGC (proposal 068 §2.3) ─────────────
+// ── Set: REFUSED WHERE THE QUERY IS READ since 077 S3.5c item 6 ─────────────
 //
-// These rows used to answer by MEMBERSHIP: `Set.eq`'s relational rules matched the
-// unevaluated `insert` / `empty` terms in their heads. Under 068 an operation application
-// is a computation, not data: `Set.insert` / `Set.empty` have no body, no host mapping and
-// no provider, so each `insert` chain is an UNREDUCED call and every comparison over one is
-// UNDECIDED — never true, never false (068 §2: an UNREDUCED operand makes the comparison
-// UNREDUCED). The rows now pin that reading, both directions, so a regression to deciding
-// either way shows. `Set`'s own route back to deciding — an implementation, or a quoted
-// algebra (068 §1.3) — is WI-20260926-QCJ0B's, and these rows are its acceptance.
+// These rows answered by MEMBERSHIP once, and then, since WI-20260926-K4JGC (proposal 068
+// §2.3), UNDECIDED: an `insert` / `empty` chain was an unreduced call, and every comparison
+// over one undecided (`(0, 1)`). FAILED with K4JGC backed out: every row decided again.
 //
-// FAILS with K4JGC backed out: every row below decides again (`(1, 0)` for an equal pair,
-// `(0, 0)` for a different one).
+// Since 077 S3.5c item 6 a query is typed as a rule body is, and a rule body reads the call
+// `Set.empty()` as written (kernel-language §8.7): two providers answer it (`SortedSet`,
+// `HashSet`, proposal 078 S1), and the query is refused where it is read, naming the
+// ambiguity. Each row pins that refusal now (decided with the user 2026-12-07).
+// WI-20261205-GS9DE answers a rule body's `Set.empty()` at what the enclosing call fixes;
+// these rows read their comparisons again then.
 
-/// `(0, 1)`: no definite answer, one undecided — what every comparison over the symbolic
-/// algebra answers now.
-const UNDECIDED: (usize, usize) = (0, 1);
+/// The query `test.wi616.{pred}[A = {at}]({a}, {b})`, the relation's type parameter written.
+fn pattern_at(pred: &str, at: &str, a: &str, b: &str) -> String {
+    format!("test.wi616.{pred}[A = {at}]({a}, {b})")
+}
+
+/// `pattern` is refused where it is read: its `Set.empty()` is ambiguous (§8.7).
+fn assert_empty_is_ambiguous(kb: &mut KnowledgeBase, pattern: &str) {
+    let refusals = crate::common::query_pattern_refusals(kb, pattern);
+    assert!(
+        refusals
+            .iter()
+            .any(|r| r.contains("ambiguous dispatch of `anthill.prelude.Set.empty`")),
+        "`{pattern}` is refused, naming the ambiguous `Set.empty`: {refusals:#?}"
+    );
+}
 
 #[test]
 fn set_eq_over_the_symbolic_algebra_is_undecided() {
     let mut kb = load_kb();
-    for (x, y) in [(&[1, 2][..], &[2, 1][..]), (&[1], &[1, 1]), (&[1, 2], &[1, 2])] {
+    for (x, y) in [
+        (&[1, 2][..], &[2, 1][..]),
+        (&[1], &[1, 1]),
+        (&[1, 2], &[1, 2]),
+        (&[1, 2], &[1, 3]),
+        (&[1], &[1, 2]),
+    ] {
         let (a, b) = (int_set_text(x), int_set_text(y));
-        assert_eq!(
-            split_at(&mut kb, "se", INT_SET, &a, &b),
-            UNDECIDED,
-            "eq({x:?}, {y:?}) over `insert` chains: undecided, not held",
-        );
-    }
-    for (x, y) in [(&[1, 2][..], &[1, 3][..]), (&[1], &[1, 2])] {
-        let (a, b) = (int_set_text(x), int_set_text(y));
-        assert_eq!(
-            split_at(&mut kb, "se", INT_SET, &a, &b),
-            UNDECIDED,
-            "eq({x:?}, {y:?}) over `insert` chains: undecided, not refuted",
-        );
+        assert_empty_is_ambiguous(&mut kb, &pattern_at("se", INT_SET, &a, &b));
     }
 }
 
@@ -171,11 +188,7 @@ fn set_neq_over_the_symbolic_algebra_is_undecided() {
     let mut kb = load_kb();
     for (x, y) in [(&[1, 2][..], &[1, 3][..]), (&[1, 2], &[2, 1])] {
         let (a, b) = (int_set_text(x), int_set_text(y));
-        assert_eq!(
-            split_at(&mut kb, "sne", INT_SET, &a, &b),
-            UNDECIDED,
-            "neq({x:?}, {y:?}) over `insert` chains is undecided",
-        );
+        assert_empty_is_ambiguous(&mut kb, &pattern_at("sne", INT_SET, &a, &b));
     }
 }
 
@@ -186,17 +199,16 @@ fn nested_set_eq_over_the_symbolic_algebra_is_undecided() {
     let a = set_text(&[i12, i3.clone()]);
     let b = set_text(&[i3, i21]);
     let nested = format!("anthill.prelude.Set[T = {INT_SET}]");
-    assert_eq!(split_at(&mut kb, "se", &nested, &a, &b), UNDECIDED);
+    assert_empty_is_ambiguous(&mut kb, &pattern_at("se", &nested, &a, &b));
 }
 
 #[test]
 fn struct_eq_over_the_symbolic_algebra_is_undecided() {
-    // `===` compares the VALUES of its operands (068 §5), and an unreduced call has none —
-    // not even two identical spellings are `===` any more.
+    // `===` compares the VALUES of its operands (068 §5); the operands are refused first.
     let mut kb = load_kb();
     let (a, b) = (int_set_text(&[1, 2]), int_set_text(&[2, 1]));
-    assert_eq!(solution_split(&mut kb, "sid", &a, &b), UNDECIDED);
-    assert_eq!(solution_split(&mut kb, "sid", &a, &a), UNDECIDED);
+    assert_empty_is_ambiguous(&mut kb, &format!("test.wi616.sid({a}, {b})"));
+    assert_empty_is_ambiguous(&mut kb, &format!("test.wi616.sid({a}, {a})"));
 }
 
 // ── Map: `Eq[Map]` declared-but-unimplemented is a LOUD type error (WI-650) ──
@@ -220,7 +232,7 @@ fn eq_with_unbound_var_still_residualizes() {
     let x = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(x_vid)));
     let one = int_term(&mut kb, 1);
     let goal = fn_term(&mut kb, "anthill.prelude.PartialEq.eq", &[x, one]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert!(
         !sols.is_empty(),
         "eq(?x, 1) must SUSPEND (residual solution), not fail outright"
@@ -261,7 +273,7 @@ fn nonlinear_head_output_var_repro() {
         let out_vid = kb.fresh_var(out_name);
         let out = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(out_vid)));
         let goal = fn_term(&mut kb, &format!("test.wi616.{pred}"), &[boxed, out]);
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             sols.len(),
             1,
@@ -277,35 +289,40 @@ fn nonlinear_head_output_var_repro() {
 
 #[test]
 fn nonlinear_head_cyclic_link_occurs_fails() {
-    // `p(box(v: box(v: ?q)), ?q)` against head `p(box(v: ?v), ?v)` requires
-    // ?q = box(v: ?q) — an occurs violation, so the match must FAIL (0
+    // `p(nest(v: nest(v: ?q)), ?q)` against head `p(nest(v: ?v), ?v)` requires
+    // ?q = nest(v: ?q) — an occurs violation, so the match must FAIL (0
     // solutions). The WI-624 link threading routes the query var's own term
     // back into its answer link; without the occurs check in
     // `with_fresh_vars` pass 2 the cyclic σ overflowed the stack in
     // reify/fingerprint (observed: `fatal runtime error: stack overflow`).
+    //
+    // Over `Nest`, a sort whose field is of its own type, since 077 S3.5c item 6: the goal is
+    // typed as a rule body is, and the row's `box(v: box(v: ?q))` put a `Box` at `box.v`, an
+    // `Int64`, refused where it is read ("type mismatch in box.v (entity-field): expected
+    // Int64, got Box"). A cycle a typed goal can ask is one through a recursive type.
     let mut kb = load_kb();
-    for pred in ["unbox0", "unbox1"] {
+    for pred in ["unnest0", "unnest1"] {
         let v_field = kb.intern("v");
-        let box_sym = kb.try_resolve_symbol("test.wi616.Box.box").unwrap();
+        let nest_sym = kb.try_resolve_symbol("test.wi616.Nest.nest").unwrap();
         let q_name = kb.intern("q");
         let q_vid = kb.fresh_var(q_name);
         let q = kb.alloc(Term::Var(anthill_core::kb::term::Var::Global(q_vid)));
         let inner = kb.alloc(Term::Fn {
-            functor: box_sym,
+            functor: nest_sym,
             pos_args: SmallVec::new(),
             named_args: SmallVec::from_slice(&[(v_field, q)]),
         });
         let outer = kb.alloc(Term::Fn {
-            functor: box_sym,
+            functor: nest_sym,
             pos_args: SmallVec::new(),
             named_args: SmallVec::from_slice(&[(v_field, inner)]),
         });
         let goal = fn_term(&mut kb, &format!("test.wi616.{pred}"), &[outer, q]);
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
         assert_eq!(
             sols.len(),
             0,
-            "{pred}(box(box(?q)), ?q) must occurs-fail with zero solutions"
+            "{pred}(nest(nest(?q)), ?q) must occurs-fail with zero solutions"
         );
     }
 }
@@ -319,10 +336,14 @@ fn nonlinear_head_cyclic_link_occurs_fails() {
 
 #[test]
 fn nonlinear_head_doubly_concrete_unifies() {
-    // unbox0(box(v: some(?x)), some(42)): the two ?v occurrences unify,
+    // unobox0(obox(v: some(?x)), some(42)): the two ?v occurrences unify,
     // binding ?x = 42. Before WI-633 the discrim match double-bound the
     // rule var structurally (some(?x) vs some(42) differ) and dropped the
     // candidate: silent 0 solutions.
+    //
+    // Over `OBox`, whose field is an `Option[T = Int64]`, since 077 S3.5c item 6: the goal is
+    // typed as a rule body is, and `box(v: some(?x))` put an `Option` at `box.v`, an `Int64`,
+    // refused where it is read.
     let mut kb = load_kb();
     let some_sym = kb
         .try_resolve_symbol("anthill.prelude.Option.some")
@@ -342,15 +363,15 @@ fn nonlinear_head_doubly_concrete_unifies() {
         named_args: SmallVec::new(),
     });
     let v_field = kb.intern("v");
-    let box_sym = kb.try_resolve_symbol("test.wi616.Box.box").unwrap();
+    let obox_sym = kb.try_resolve_symbol("test.wi616.OBox.obox").unwrap();
     let boxed = kb.alloc(Term::Fn {
-        functor: box_sym,
+        functor: obox_sym,
         pos_args: SmallVec::new(),
         named_args: SmallVec::from_slice(&[(v_field, some_x)]),
     });
-    let goal = fn_term(&mut kb, "test.wi616.unbox0", &[boxed, some_42]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
-    assert_eq!(sols.len(), 1, "unbox0(box(some(?x)), some(42)) must unify");
+    let goal = fn_term(&mut kb, "test.wi616.unobox0", &[boxed, some_42]);
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
+    assert_eq!(sols.len(), 1, "unobox0(obox(some(?x)), some(42)) must unify");
     let bound = kb.reify(x, &sols[0].subst);
     assert!(
         reifies_to_int(&kb, &bound, 42),
@@ -377,7 +398,7 @@ fn nonlinear_head_inverse_orientation_binds() {
     });
     let v42 = int_term(&mut kb, 42);
     let goal = fn_term(&mut kb, "test.wi616.unbox0", &[boxed, v42]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -392,66 +413,19 @@ fn nonlinear_head_inverse_orientation_binds() {
 
 // ── soundness guards from the WI-616 code review ───────────────────────────
 
-/// (definite, undecided-residual) solution counts — the first is what a
-/// residual-dropping consumer (constraint guards, prove) would see; the second
-/// distinguishes BLOCKED from FAILED.
-fn solution_split(kb: &mut KnowledgeBase, pred: &str, a: &str, b: &str) -> (usize, usize) {
-    let (definite, total) =
-        crate::common::pattern_answer_counts(kb, &format!("test.wi616.{pred}({a}, {b})"));
-    (definite, total - definite)
-}
-
-/// [`solution_split`] with the relation's type parameter written at `at`: an `insert` chain is
-/// an unreduced call, whose type the query does not read off it, so the goal's bracket says it.
-fn split_at(kb: &mut KnowledgeBase, pred: &str, at: &str, a: &str, b: &str) -> (usize, usize) {
-    solution_split(kb, &format!("{pred}[A = {at}]"), a, b)
-}
-
 /// `Set[T = Int64]`, written in full.
 const INT_SET: &str = "anthill.prelude.Set[T = anthill.prelude.Int64]";
 
 #[test]
 fn dispatch_on_non_ground_operand_suspends_and_never_binds() {
-    // eq(insert(empty,?x), insert(empty,2)): the carrier (Set) overrides eq, but
-    // the operand is NON-GROUND — `=` is a test and must never bind (?x := 2 via
-    // Set rules would be unification through the back door), and neither may it
-    // decide structurally-false. It suspends: no DEFINITE solution either way,
-    // for eq and for neq. (Re-vehicled from Map onto Set by WI-650, which dropped
-    // Map's relational eq; Set keeps its backed membership eq.)
+    // eq(insert(empty,?x), insert(empty,2)): the carrier (Set) overrides eq, but the operand
+    // is NON-GROUND — `=` is a test and must never bind, nor decide structurally-false; it
+    // suspended, for eq and for neq. Refused where it is read since 077 S3.5c item 6, at its
+    // `Set.empty()` (the section note above; WI-20261205-GS9DE).
     let mut kb = load_kb();
     let (s1, s2) = (set_text(&["?x".to_string()]), int_set_text(&[2]));
-    let (s1, s2) = (s1.as_str(), s2.as_str());
-    let (def_eq, susp_eq) = split_at(&mut kb, "se", INT_SET, s1, s2);
-    assert_eq!(
-        def_eq, 0,
-        "eq over a non-ground overriding carrier must not decide"
-    );
-    assert!(
-        susp_eq > 0,
-        "eq over a non-ground overriding carrier must SUSPEND, not fail"
-    );
-    let (def_ne, susp_ne) = split_at(&mut kb, "sne", INT_SET, s1, s2);
-    assert_eq!(
-        def_ne, 0,
-        "neq over a non-ground overriding carrier must not decide"
-    );
-    assert!(
-        susp_ne > 0,
-        "neq over a non-ground overriding carrier must SUSPEND, not fail"
-    );
-    // `=` never binds: the suspended solutions must leave ?x unbound.
-    use anthill_core::kb::term_view::{TermView, ViewHead};
-    let goal = crate::common::query_pattern_term(&mut kb, &format!("test.wi616.se[A = {INT_SET}]({s1}, {s2})"));
-    let written = anthill_core::kb::load::query_goal_as_written(&mut kb, &goal);
-    let x = TermView::pos_arg(&written, &kb, 0)
-        .and_then(|set| TermView::pos_arg(&set, &kb, 1).map(|x| x.to_value()))
-        .expect("`?x` is the inner `insert`'s element");
-    for sol in kb.resolve(&[goal], &ResolveConfig::default()) {
-        let bound = kb.reify_value(&x, &sol.subst);
-        assert!(
-            matches!(TermView::head(&bound, &kb), ViewHead::Var(_)),
-            "eq must never bind an operand variable; ?x got {bound:?}"
-        );
+    for pred in ["se", "sne"] {
+        assert_empty_is_ambiguous(&mut kb, &pattern_at(pred, INT_SET, &s1, &s2));
     }
 }
 
@@ -461,29 +435,16 @@ fn buried_override_suspends_instead_of_structural_verdict() {
     // override, but a membership-equal Set is BURIED inside — a structural
     // verdict would be wrong in both directions, so the compare suspends
     // (undecided), for eq and neq alike.
+    //
+    // The buried sets are refused where the query is read since 077 S3.5c item 6, at their
+    // `Set.empty()` (the section note above; WI-20261205-GS9DE).
     let mut kb = load_kb();
     let some1 = format!("anthill.prelude.Option.some({})", int_set_text(&[1, 2]));
     let some2 = format!("anthill.prelude.Option.some({})", int_set_text(&[2, 1]));
-    let (some1, some2) = (some1.as_str(), some2.as_str());
     let some_set = format!("anthill.prelude.Option[T = {INT_SET}]");
-    let (def_eq, susp_eq) = split_at(&mut kb, "se", &some_set, some1, some2);
-    assert_eq!(
-        def_eq, 0,
-        "eq(some({{1,2}}), some({{2,1}})) must not decide structurally"
-    );
-    assert!(
-        susp_eq > 0,
-        "eq over a buried override must SUSPEND, not fail"
-    );
-    let (def_ne, susp_ne) = split_at(&mut kb, "sne", &some_set, some1, some2);
-    assert_eq!(
-        def_ne, 0,
-        "neq(some({{1,2}}), some({{2,1}})) must not decide structurally"
-    );
-    assert!(
-        susp_ne > 0,
-        "neq over a buried override must SUSPEND, not fail"
-    );
+    for pred in ["se", "sne"] {
+        assert_empty_is_ambiguous(&mut kb, &pattern_at(pred, &some_set, &some1, &some2));
+    }
     // Purely structural nesting still decides: some(1) vs some(2) has no
     // reachable override.
     let (sa, sb) = ("anthill.prelude.Option.some(1)", "anthill.prelude.Option.some(2)");
@@ -502,14 +463,15 @@ fn buried_override_suspends_instead_of_structural_verdict() {
 #[test]
 fn larger_set_eq_over_the_symbolic_algebra_is_undecided() {
     // It measured the dispatch sub-resolution's own budget (a 12-element permutation took
-    // O(n²) steps and must not truncate). Under 068 §2.3 the comparison never reaches that
-    // sub-resolution — its operands are UNREDUCED calls — so it is undecided, the same as
-    // the small rows above; the budget is re-measured when WI-20260926-QCJ0B gives `Set` a
-    // route back.
+    // O(n²) steps and must not truncate). Under 068 §2.3 the comparison never reached that
+    // sub-resolution, its operands UNREDUCED calls; since 077 S3.5c item 6 it is refused where
+    // it is read, at its `Set.empty()`, as the small rows above are. The budget is re-measured
+    // when `Set` has a route back (WI-20261205-GS9DE, WI-20260926-QCJ0B).
     let mut kb = load_kb();
     let fwd: Vec<i64> = (1..=12).collect();
     let rev: Vec<i64> = (1..=12).rev().collect();
     let (a, b) = (int_set_text(&fwd), int_set_text(&rev));
-    assert_eq!(split_at(&mut kb, "se", INT_SET, &a, &b), UNDECIDED);
-    assert_eq!(split_at(&mut kb, "sne", INT_SET, &a, &b), UNDECIDED);
+    for pred in ["se", "sne"] {
+        assert_empty_is_ambiguous(&mut kb, &pattern_at(pred, INT_SET, &a, &b));
+    }
 }

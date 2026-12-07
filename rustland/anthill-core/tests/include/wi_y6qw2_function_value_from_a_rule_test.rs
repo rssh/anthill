@@ -93,7 +93,7 @@ fn the_answer(kb: &mut KnowledgeBase, name: &str) -> Value {
 /// The answers of a query pattern, how many are definite, and the search's messages.
 fn run_query(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize, Vec<String>) {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let definite = solutions.iter().filter(|s| s.residual.is_empty()).count();
     let messages = stats.errors.iter().map(|e| e.message.clone()).collect();
     (solutions.len(), if stats.truncated { 0 } else { definite }, messages)
@@ -270,18 +270,20 @@ fn a_compound_expression_in_a_query_is_evaluated() {
     }
 }
 
-/// An effectful lambda in a query is declined at run time, as a rule body's goal is: the
-/// answer is undecided and the decline names the effect.
+/// An effectful lambda in a query is refused where the query is read, naming the call it is
+/// handed to and the effect: a query is a rule body with no head, typed as one (077 S3.5c item
+/// 6), and a rule body performs no effect. It was declined at run time before, undecided.
 #[test]
-fn an_effectful_lambda_in_a_query_is_declined() {
+fn an_effectful_lambda_in_a_query_is_refused_where_it_is_read() {
     let mut kb = load_kb_with(PROGRAM);
-    let (all, definite, messages) =
-        run_query(&mut kb, "test.y6.applyThunk(lambda () -> anthill.prelude.Time.now(), ?r)");
-    assert!(all == 1 && definite == 0, "one undecided answer: {all}, {definite} definite");
+    let refusals = crate::common::query_pattern_refusals(
+        &mut kb,
+        "test.y6.applyThunk(lambda () -> anthill.prelude.Time.now(), ?r)",
+    );
     assert!(
-        messages.iter().any(|m| m
-            .contains("it performs `anthill.prelude.Time.Clock`, and a rule body performs no effect")),
-        "the decline is reported: {messages:?}"
+        refusals.iter().any(|r| r.contains("the call `test.y6.applyThunk`")
+            && r.contains("performs `Clock`, and a rule body performs no effect")),
+        "refused naming the call and the effect: {refusals:?}"
     );
 }
 

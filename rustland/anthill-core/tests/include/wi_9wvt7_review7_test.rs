@@ -461,11 +461,11 @@ fn ranking_provisions_at_a_run_time_dispatch_interns_nothing_after_the_first() {
     let cfg = ResolveConfig::default();
     let pattern = "test.r7.rank.r(?x, ?n)";
     let warm = query_pattern_term(&mut kb, pattern);
-    assert_eq!(kb.resolve(&[warm], &cfg).len(), 2, "both items must answer, or this measures nothing");
+    assert_eq!(kb.resolve_typed(&warm, &cfg).len(), 2, "both items must answer, or this measures nothing");
     let after_first = kb.term_store_len();
     for round in 0..4 {
         let goal = query_pattern_term(&mut kb, pattern);
-        assert_eq!(kb.resolve(&[goal], &cfg).len(), 2);
+        assert_eq!(kb.resolve_typed(&goal, &cfg).len(), 2);
         let now = kb.term_store_len();
         assert_eq!(now, after_first, "round #{round}: the store grew by {}", now as i64 - after_first as i64);
     }

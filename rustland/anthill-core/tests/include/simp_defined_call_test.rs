@@ -45,15 +45,20 @@
 //! (6) The span read off the refused call, not its written site:
 //! `a_call_an_equation_wrote_is_located_at_the_call_it_rewrote`.
 //! (7) The typer's fuel the default again (`expr.rs`): `the_limit_is_an_option_of_the_load`
-//! and `a_layer_is_loaded_at_the_runs_limit`, each loading at 60; and `anthill-cli`'s
-//! `simp_limit_flag_test`, every row refused at 151.
+//! and `a_layer_is_loaded_at_the_runs_limit`, each loading at 60; since 077 S3.5c item 5,
+//! `simplify_rewrites_as_far_as_the_loads_limit`, not refused at 60 (MEASURED 2026-12-06); and
+//! `anthill-cli`'s `simp_limit_flag_test`, every row refused at 151.
 //! (8) The refusal naming the default (`fire_refusal_error`): the same two rows, each
 //! refusal at 60 naming 100. The CLI's rows pass, by design: they read the default's.
 //! (9) The load not keeping its option (`load_phase_inner`): the three rows of the limit as
 //! an option, each at 60, and every row of the CLI's. `goal_rewrite_stops_at_the_kbs_limit`
 //! passes, by design: it sets the KB's limit itself.
 //! (10) `KnowledgeBase::simplify` at the default:
-//! `simplify_rewrites_as_far_as_the_loads_limit`, at 60.
+//! `simplify_rewrites_as_far_as_the_loads_limit`, at 60 — while `simplify` rewrote its term
+//! untyped. Since 077 S3.5c item 5 it types the term first, and the typer rewrites the chain
+//! at the load's limit or refuses it, so its own rewriter has nothing left to stop: this row
+//! fails under (7) and (9) instead, and passes (10), by design (MEASURED 2026-12-06: (10) fails
+//! no row of this file).
 //! (11) The resolver's rewrite of a goal at the default: `resolve.rs`'s unit test
 //! `goal_rewrite_stops_at_the_kbs_limit`, at 60. The rows here pass.
 //! (12) A layer loaded with the default options (`KB.loaded`):
@@ -565,31 +570,34 @@ fn the_limit_is_an_option_of_the_load() {
     assert!(matches!(ran, Ok(eval::Value::Int(0))), "`deep()` runs to 0: {ran:?}");
 }
 
-/// `KnowledgeBase::simplify` rewrites as far as the limit of the load that built its KB,
-/// over a term no load typed: a chain of 61 rewrites ends at `0` under 61, and under 60
-/// stops one short, at `peel(z(k: 0))`. The resolver's rewrite of a goal reads the same
-/// limit (`resolve.rs`, `goal_rewrite_stops_at_the_kbs_limit`). BACK-OUTS (9) and (10) fail
-/// this row, at 60.
+/// `KnowledgeBase::simplify` rewrites as far as the limit of the load that built its KB: a
+/// chain of 61 rewrites ends at `0` under 61. Under 60 the term is refused, naming the limit,
+/// as the load refuses the same call in an operation body: `kb.simplify` types its term as a
+/// file types an operation body (077 S3.5c, question 2 (a)), and the typer's rewriting of it
+/// stops at the limit and refuses the call. It stopped one short, at `peel(z(k: 0))`, while
+/// the term was rewritten untyped. The resolver's rewrite of a goal reads the same limit
+/// (`resolve.rs`, `goal_rewrite_stops_at_the_kbs_limit`). BACK-OUTS (7) and (9) fail this row,
+/// at 60; (10) passes it, by design (see the module doc).
 #[test]
 fn simplify_rewrites_as_far_as_the_loads_limit() {
     let src = chain_program("");
-    for (limit, ends) in [(61, true), (60, false)] {
-        let mut kb = load_at_limit(&src, limit).unwrap_or_else(|e| panic!("loads at {limit}: {e:#?}"));
-        let term = peel_term(&mut kb, 60);
-        let simplified = kb.simplify(term);
-        let expected = if ends {
-            kb.alloc(Term::Const(Literal::Int(0)))
-        } else {
-            peel_term(&mut kb, 0)
-        };
-        assert_eq!(
-            simplified,
-            expected,
-            "`simplify` at {limit} gives {:?}, which is not {:?}",
-            kb.get_term(simplified),
-            kb.get_term(expected),
-        );
-    }
+    let mut kb = load_at_limit(&src, 61).unwrap_or_else(|e| panic!("loads at 61: {e:#?}"));
+    let term = peel_term(&mut kb, 60);
+    let simplified = kb.simplify(term).expect("the term types");
+    let zero = kb.alloc(Term::Const(Literal::Int(0)));
+    assert_eq!(
+        simplified,
+        zero,
+        "`simplify` at 61 gives {:?}, which is not 0",
+        kb.get_term(simplified),
+    );
+    let mut kb = load_at_limit(&src, 60).unwrap_or_else(|e| panic!("loads at 60: {e:#?}"));
+    let term = peel_term(&mut kb, 60);
+    let refused = kb.simplify(term).expect_err("at 60 the chain does not end: the term is refused");
+    assert!(
+        refused.to_string().contains(&at_the_limit(60)),
+        "the refusal names the limit 60: {refused}"
+    );
 }
 
 /// `KB.loaded([source])`, called as a program calls it: the layer, or the refusal.

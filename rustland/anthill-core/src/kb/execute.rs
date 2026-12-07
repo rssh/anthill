@@ -74,10 +74,10 @@ pub enum LowerError {
     /// WI-20261124-C6VN0 — a `typed_query` whose `var` is no variable: a value has no type to
     /// declare, and reading it as one would type nothing.
     TypedQueryNotAVariable { got: String },
-    /// WI-20261124-C6VN0 — a `typed_query` handed to a face no typer reads
-    /// ([`KnowledgeBase::execute_logical_query`]): its type would be dropped, so it is refused,
-    /// as a typed variable written in a pattern no typer reads is.
-    TypedQueryUntyped,
+    /// 077 S3.5c — a written constraint's guard checked before any typer run typed its goals:
+    /// a load that stopped before its typer (`LoadOptions::run_typer`), its guard checked by
+    /// hand. The guard runs the goals the typing gives, and there are none yet.
+    ConstraintNotTyped,
 }
 
 impl std::fmt::Display for LowerError {
@@ -105,10 +105,10 @@ impl std::fmt::Display for LowerError {
                 "typed_query `var` is not a variable: {got}; a typed variable declares the type of \
                  a variable, so bind the value to one in `query` (`?x <=> value`)"
             ),
-            LowerError::TypedQueryUntyped => write!(
+            LowerError::ConstraintNotTyped => write!(
                 f,
-                "typed_query is read only by a typed query; this query is not typed, so its type \
-                 would be dropped"
+                "its goals are not typed: no typer has run since the constraint was loaded, and the \
+                 guard runs the goals its typing gives"
             ),
         }
     }
@@ -909,14 +909,24 @@ impl KnowledgeBase {
         })
     }
 
-    /// Construct a lazy search stream over the lowered goals of the given
-    /// `LogicalQuery`, at the default budget ([`ExecuteOptions::default`]); the typed face
-    /// takes another ([`Self::execute_typed_logical_query_with`]).
+    /// A query a program builds as a value, typed when `KB.execute` reads it (proposal 010.1
+    /// §3.2): its goals are routed as a written query's are (`load::convert_query_terms`), so a
+    /// call of a spec's member, `=` among them, is decided at the types the query fixes, and a
+    /// requirement it leaves open is refused before the search starts
+    /// ([`LowerError::QueryRefused`]). The reading is a load of the query, so nothing during the
+    /// search chooses a member. `Relation.splitFirst` runs a relation's query so too: the
+    /// conditions `where`, `join` and `fix` add to it are typed at the columns its goals give their
+    /// variables, and a goal in its citation marker, typed by its citation's load, is kept as it
+    /// was routed.
+    ///
+    /// The search runs at the default budget; [`Self::execute_typed_logical_query_with`]
+    /// takes the caller's.
     ///
     /// Per proposal 026.1 §"Query-lowering at execute": this is the sole
     /// public entry for value-driven KB queries. Every reflect operation
     /// with value args compiles down to assembling a `LogicalQuery` and
-    /// calling this function.
+    /// calling this function. (Its untyped twin, `execute_logical_query`, is gone: a raw
+    /// query is typed where it runs, 077 S3.5c.)
     ///
     /// **THE STREAM IS A BAG OF PROOFS, NOT A SET OF ANSWERS** (WI-FFPGD), which is
     /// why this is the one place that turns `dedup_answers` off. Both consumers say
@@ -943,56 +953,6 @@ impl KnowledgeBase {
     /// (2, not 3 — the recursive clause's re-derivation vanishes) and
     /// `wi737_floundered_relation_test::wi737_same_guard_drains_when_its_vars_are_bound_by_the_body`
     /// (1, not 6 — a zero-column relation's multiplicity IS its proof count).
-    pub fn execute_logical_query(&mut self, q: &Value) -> Result<SearchStream, LowerError> {
-        let goals = self.lower_query(q)?;
-        // No typer reads this query, so a `typed_query` in it would run its guard and drop its
-        // type: refused, as a typed variable in a pattern no typer reads is (WI-20261124-C6VN0).
-        if self.holds_a_typed_variable(&goals) {
-            return Err(LowerError::TypedQueryUntyped);
-        }
-        Ok(self.resolve_lazy(&goals, &execute_config(&ExecuteOptions::default())))
-    }
-
-    /// Does a goal of `goals`, at any depth, hold the guard a typed variable adds
-    /// (`typing::typed_query_variable_goals`) — a `typed_query` lowered into it?
-    fn holds_a_typed_variable(&mut self, goals: &[Value]) -> bool {
-        let pass = super::typing::typed_query_variable_pass(self);
-        let mut values: Vec<Value> = goals.to_vec();
-        while let Some(v) = values.pop() {
-            match v {
-                Value::Node(occ) => {
-                    let mut nodes = vec![occ];
-                    while let Some(n) = nodes.pop() {
-                        if n.synthesized_by() == Some(pass) {
-                            return true;
-                        }
-                        if let Some(expr) = n.as_expr() {
-                            super::node_occurrence::for_each_child(expr, |c| nodes.push(std::rc::Rc::clone(c)));
-                        }
-                    }
-                }
-                Value::Entity { pos, named, .. } => {
-                    values.extend(pos.iter().cloned());
-                    values.extend(named.iter().map(|(_, v)| v.clone()));
-                }
-                _ => {}
-            }
-        }
-        false
-    }
-
-    /// A query a program builds as a value, typed when `KB.execute` reads it (proposal 010.1
-    /// §3.2): its goals are routed as a written query's are (`load::convert_query_terms`), so a
-    /// call of a spec's member, `=` among them, is decided at the types the query fixes, and a
-    /// requirement it leaves open is refused before the search starts
-    /// ([`LowerError::QueryRefused`]). The reading is a load of the query, so nothing during the
-    /// search chooses a member. `Relation.splitFirst` runs a relation's query so too: the
-    /// conditions `where`, `join` and `fix` add to it are typed at the columns its goals give their
-    /// variables, and a goal in its citation marker, typed by its citation's load, is kept as it
-    /// was routed.
-    ///
-    /// The search runs at the default budget; [`Self::execute_typed_logical_query_with`]
-    /// takes the caller's.
     pub fn execute_typed_logical_query(&mut self, q: &Value) -> Result<SearchStream, LowerError> {
         self.execute_typed_logical_query_with(q, &ExecuteOptions::default())
     }
@@ -1009,8 +969,17 @@ impl KnowledgeBase {
         options: &ExecuteOptions,
     ) -> Result<SearchStream, LowerError> {
         let goals = self.lower_query(q)?;
-        let goals = self.type_query_goals(&goals, super::typing::QueryReading::Drained)?;
-        Ok(self.resolve_lazy(&goals, &execute_config(options)))
+        // 077 S3.5c (question 4 (a)) — a query assembled at run time from parts is typed where
+        // it runs, as a written query is, refusals included (`LowerError::QueryRefused`).
+        let query = self.type_query_values(goals)?;
+        Ok(self.resolve_lazy(&query, &execute_config(options)))
+    }
+
+    /// 077 S3.5c — the goals a typing already gave a query, run as
+    /// [`Self::execute_typed_logical_query`] runs a query value's, at the default budget: a
+    /// relation's citation, typed where its body is (`Value::Relation`'s `typed`).
+    pub fn execute_typed_query(&self, query: &super::TypedQuery) -> SearchStream {
+        self.resolve_lazy(query, &execute_config(&ExecuteOptions::default()))
     }
 
     /// WI-20261123-5MMGP — THE REFUTATION OF A QUERY: the search
@@ -1056,8 +1025,8 @@ impl KnowledgeBase {
         options: &ExecuteOptions,
     ) -> Result<RefutationOutcome, LowerError> {
         let goals = self.lower_query(q)?;
-        let goals = self.type_query_goals(&goals, super::typing::QueryReading::Drained)?;
-        let mut stream = self.resolve_lazy_goals_with_proof(goals, &execute_config(options));
+        let query = self.type_query_values(goals)?;
+        let mut stream = self.resolve_lazy_with_proof(&query, &execute_config(options));
         let mut conditional = Vec::new();
         let mut unbuilt: Option<ResolveError> = None;
         let verdict = loop {
@@ -1085,38 +1054,6 @@ impl KnowledgeBase {
         let mut stats = stream.stats();
         stats.errors.extend(unbuilt);
         Ok(RefutationOutcome { verdict, stats })
-    }
-
-    /// `goals` routed as one query's, each as the occurrence the typer read. The typer marks
-    /// what it decided on the occurrence it reads (a call's member), so the goal that runs is
-    /// that occurrence, whatever carrier the goal came on. An integrity guard's goals are typed
-    /// so too, when the guard is checked ([`KnowledgeBase::check_guards_except`]).
-    ///
-    /// `reading` says whose query it is ([`super::typing::QueryReading`]): every caller here
-    /// reads one again from a value — a relation a body drains, held to 060.1 §9 at its citation;
-    /// a guard's goals, held to it where the constraint's clause was typed; a query a program
-    /// builds at run time (`KB.execute`), which S2 does not refuse at run time. A written query
-    /// is typed where the load reads it (`load::convert_query_terms`).
-    pub(crate) fn type_query_goals(
-        &mut self,
-        goals: &[Value],
-        reading: super::typing::QueryReading,
-    ) -> Result<Vec<Value>, LowerError> {
-        let occs: Vec<std::rc::Rc<super::node_occurrence::NodeOccurrence>> = goals
-            .iter()
-            .map(|g| super::node_occurrence::value_as_occurrence(self, g))
-            .collect();
-        let routed = match super::typing::route_query_goals(self, &occs, reading) {
-            Ok(routed) => routed,
-            Err(refused) => {
-                let details: Vec<String> = refused
-                    .iter()
-                    .map(|e| super::load::query_refusal_detail(self, e))
-                    .collect();
-                return Err(LowerError::QueryRefused(details.join("; ")));
-            }
-        };
-        Ok(routed.into_iter().map(Value::Node).collect())
     }
 }
 
@@ -1161,8 +1098,8 @@ pub enum Undecided {
 ///
 /// THE BUDGET AND NOTHING ELSE, and not a [`ResolveConfig`]: a config built the usual way,
 /// `..ResolveConfig::default()`, has `dedup_answers` on, and would turn the bag of proofs this
-/// face answers into a set of answers without anyone asking for it (`execute_logical_query`'s
-/// doc says why the bag is the semantics).
+/// face answers into a set of answers without anyone asking for it
+/// ([`KnowledgeBase::execute_typed_logical_query`]'s doc says why the bag is the semantics).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExecuteOptions {
     /// [`ResolveConfig::max_depth`].
@@ -1202,7 +1139,8 @@ impl ExecuteOptions {
 }
 
 /// The search a `LogicalQuery` runs: every proof is an answer, a relation's multiplicity being
-/// its proof count (`execute_logical_query`'s doc), within `options`' budget.
+/// its proof count ([`KnowledgeBase::execute_typed_logical_query`]'s doc), within `options`'
+/// budget.
 fn execute_config(options: &ExecuteOptions) -> ResolveConfig {
     ResolveConfig {
         max_depth: options.max_depth,
@@ -1274,6 +1212,7 @@ mod tests {
             Value::Relation {
                 query: Rc::new(Value::Unit),
                 columns: Rc::from(vec![]),
+                typed: None,
             },
             Value::FactRef(crate::kb::extent::FactRef::resident(
                 crate::kb::RuleId::from_raw(0),

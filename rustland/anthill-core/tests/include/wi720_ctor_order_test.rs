@@ -68,7 +68,7 @@ fn ids_of(kb: &mut KnowledgeBase, rule_qn: &str) -> Vec<String> {
         max_solutions: 20,
         ..ResolveConfig::default()
     };
-    let solutions = kb.resolve(&[query], &cfg);
+    let solutions = kb.resolve(&[query], &cfg).expect("the query types");
     let mut ids: Vec<String> = solutions
         .iter()
         .map(|sol| {

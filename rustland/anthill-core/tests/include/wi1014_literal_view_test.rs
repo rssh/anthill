@@ -344,7 +344,7 @@ fn a_tuple_literal_occurrence_receiver_projects_its_component() {
         type_args: Vec::new(),
     }));
 
-    let sols = kb.resolve_goals(vec![goal], &ResolveConfig::default());
+    let sols = kb.resolve_goals(vec![goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,

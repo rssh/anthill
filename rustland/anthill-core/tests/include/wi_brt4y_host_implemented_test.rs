@@ -446,7 +446,7 @@ fn a_migrated_pure_operation_reduces_in_a_rule_body() {
         ("brt4y.rulebody.has(1)", 1, 1),
     ] {
         let g = crate::common::query_pattern_term(&mut kb, goal);
-        let sols = kb.resolve(&[g], &ResolveConfig::default());
+        let sols = kb.resolve_typed(&g, &ResolveConfig::default());
         assert_eq!(
             (sols.iter().filter(|s| s.is_definite()).count(), sols.len()),
             (definite, total),

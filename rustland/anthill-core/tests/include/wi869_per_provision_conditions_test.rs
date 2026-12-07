@@ -775,7 +775,7 @@ fn a_conditional_provisions_goals_answer_a_reflect_query() {
         pos_args: smallvec::SmallVec::from_slice(&[pair, v_spec, v_cond]),
         named_args: smallvec::SmallVec::new(),
     });
-    let solutions = kb.resolve(&[goal], &Default::default());
+    let solutions = kb.resolve(&[goal], &Default::default()).expect("the query types");
     // `Pair` writes FIVE conditioned provisions of two goals each — WI-1109 added
     // `provides WeakOrd[Pair] :- WeakOrd[A], WeakOrd[B]` beside the other four, because
     // a lexicographic pair is weakly ordered iff both components are, a strictly weaker

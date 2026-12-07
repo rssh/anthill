@@ -286,7 +286,8 @@ fn split_first_reports_the_cut_at_its_end() {
     };
     let drain = |kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str| {
         let goal = query_pattern_term(kb, pattern);
-        let mut stream = kb.resolve_lazy(&[goal], &config);
+        let query = goal.clone();
+        let mut stream = kb.resolve_lazy(&query, &config);
         let mut rows = 0usize;
         loop {
             match stream.split_first(kb) {
@@ -337,7 +338,7 @@ fn the_eager_doors_are_unchanged() {
     crate::common::supply_invocation_imports(&mut kb, &["test.p9qbf.*"]);
     let config = ResolveConfig::default();
     let goal = query_pattern_term(&mut kb, "Deep(x: ?x)");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(
         solutions.is_empty() && stats.truncated && stats.errors.is_empty(),
         "`Deep`: no row, truncated, no fault; got {} rows, truncated {}, errors {:?}",
@@ -346,7 +347,7 @@ fn the_eager_doors_are_unchanged() {
         stats.errors
     );
     let goal = query_pattern_term(&mut kb, "notDeep");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(
         solutions.iter().all(|s| !s.is_definite()) && stats.truncated,
         "`not(Deep(x: 1))` is undecided over a cut search; got {} rows ({} definite), truncated {}",
@@ -368,7 +369,7 @@ fn a_rule_body_drain_that_was_cut_is_a_truncation_not_a_value() {
     let mut kb = load_kb_with(SRC);
     crate::common::supply_invocation_imports(&mut kb, &["test.p9qbf.*"]);
     let goal = query_pattern_term(&mut kb, "counted(?n)");
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
         solutions.iter().all(|s| !s.is_definite()),
         "a count over a cut search is not an answer; got {} definite rows",

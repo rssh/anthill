@@ -148,7 +148,7 @@ fn ground_pairs(kb: &mut KnowledgeBase, qn: &str) -> Vec<(i64, i64)> {
         max_solutions: 100,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     let mut out = Vec::new();
     for sol in &sols {
         if !sol.is_definite() {
@@ -192,7 +192,7 @@ fn definite_ints(kb: &mut KnowledgeBase, qn: &str) -> Vec<i64> {
         max_solutions: 10,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     let mut out = Vec::new();
     for sol in &sols {
         if !sol.is_definite() {
@@ -268,7 +268,7 @@ fn wi739_bound_first_column_still_yields_two() {
         max_solutions: 100,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     let mut got: Vec<i64> = Vec::new();
     for sol in &sols {
         if !sol.is_definite() {
@@ -307,7 +307,7 @@ fn wi739_zero_head_param_spelling_still_proves() {
         dedup_answers: false,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     assert_eq!(
         sols.len(),
         6,
@@ -337,7 +337,7 @@ fn wi739_guard_on_unbindable_var_still_flounders_honestly() {
         max_solutions: 10,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -376,7 +376,7 @@ fn wi739_hard_failing_builtin_is_not_reordered() {
         max_solutions: 10,
         ..Default::default()
     };
-    let sols = kb.resolve(&[g], &cfg);
+    let sols = kb.resolve(&[g], &cfg).expect("the query types");
     assert!(
         !sols.is_empty(),
         "BigInt.induction(?P) with ?P FREE must not report zero solutions — \

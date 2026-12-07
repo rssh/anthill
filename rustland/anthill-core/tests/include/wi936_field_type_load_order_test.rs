@@ -337,20 +337,35 @@ fn an_untyped_list_literal_lowers_in_either_order() {
             1,
             "…and read as a whole it still answers exactly once",
         );
-        // Asked at run time: written in a clause, the `List` pattern at the `Set` field is
-        // refused at load (068-implementation §6.2, decision 3).
+        // The stored shape, read off the fact. A `List` pattern at the `Set` field is refused
+        // where it is read (068-implementation §6.2, decision 3): in a clause at load, and in a
+        // written query where it is typed, as a rule body is (077 S3.5c item 6). Before item 6
+        // the query asked it and counted no answer.
+        let stored = crate::common::stored_facts(&mut kb, "test.wi936.untyped.bagged");
+        assert!(
+            stored.len() == 1 && stored[0].contains("ListLiteral("),
+            "a `Set[T = Int64]`-DECLARED field keeps its literal flat, in either order: \
+             {stored:?}",
+        );
+        let refusals = crate::common::query_pattern_refusals(
+            &mut kb,
+            "test.wi936.untyped.bagged(test.wi936.untyped.Bagged(tags: \
+             anthill.prelude.List.cons(head: ?h, tail: ?)))",
+        );
+        assert!(
+            refusals.iter().any(|r| r.contains(
+                "type mismatch in Bagged.tags (entity-field): expected Set[T = Int64], got List"
+            )),
+            "the query is refused as a clause is: {refusals:#?}"
+        );
+        // Read through `bagged` itself: `set_whole`'s column is at `Set`, whose provider a
+        // query's variable is passed by no caller, and a bare `set_whole(?r)` is refused where it
+        // is asked, as a file refuses it (077 S3.5c).
         assert_eq!(
             crate::common::pattern_hits(
                 &mut kb,
-                "test.wi936.untyped.bagged(test.wi936.untyped.Bagged(tags: \
-                 anthill.prelude.List.cons(head: ?h, tail: ?)))"
+                "test.wi936.untyped.bagged(test.wi936.untyped.Bagged(tags: ?s))"
             ),
-            0,
-            "a `Set[T = Int64]`-DECLARED field keeps its literal flat — a `cons` \
-             pattern matches nothing, in either order",
-        );
-        assert_eq!(
-            answers(&mut kb, "test.wi936.untyped.set_whole").len(),
             1,
             "…and the fact is there: the zero above is about the SHAPE, not a \
              missing fact",

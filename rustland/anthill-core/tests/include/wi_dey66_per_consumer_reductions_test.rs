@@ -44,15 +44,14 @@
 //! The CONTROL rows pass either way, by design, and each says why at its site.
 
 use anthill_core::eval;
-use anthill_core::kb::load::QueryPattern;
 use anthill_core::kb::op_info::all_operation_params;
 use anthill_core::kb::resolve::ResolveConfig;
 use anthill_core::kb::KnowledgeBase;
 
 /// `(solutions, definite solutions, fault messages, truncated)` of the query `pattern`.
 fn ask(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize, Vec<String>, bool) {
-    let goal: QueryPattern = crate::common::query_pattern_term(kb, pattern);
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let goal = crate::common::query_pattern_term(kb, pattern);
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let definite = sols.iter().filter(|s| s.is_definite()).count();
     let faults = stats.errors.iter().map(|e| e.message.clone()).collect();
     (sols.len(), definite, faults, stats.truncated)

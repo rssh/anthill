@@ -39,12 +39,19 @@
 //!     clause has no answer) and `a_parked_goal_is_never_asked_again` (the clause residualizes
 //!     before its siblings run).
 //!
-//! The unreduced call is asked as a goal built at run time, which no load types: a clause that
-//! writes `Conv.tag("km")` is refused at load, nothing at the call fixing `Conv`'s carrier `A`
-//! (WI-20261013-RYDNV), and so is the query, typed where it is read (WI-20261105-CBRD2), both in
-//! `a_clause_that_writes_the_unreduced_call_is_refused_at_load`. The siblings the clauses gave
-//! it are the goal's other conjuncts. The ledger above was measured on the clause spelling, and
-//! the later spellings were not backed out again.
+//! The ledger above was measured on `Conv.tag("km")`, written in a clause. That clause was
+//! refused at load from WI-20261013-RYDNV, nothing at the call fixing `Conv`'s carrier `A`, and
+//! the rows asked the call as a goal built at run time, which no load typed. Since
+//! WI-20261122-CXR5B the clause loads, `A` read off the one provision, and answers `Meters`' 3;
+//! since 077 S3.5c the goal built at run time is typed where it is asked, and answers 3 too
+//! ([`a_clause_writing_the_call_reads_a_off_the_one_provision`]). So the rows ask a call the
+//! typing admits and nothing runs, [`UNREDUCED`]: `opaque("km")`, of an operation only a guarded
+//! `@[simp]` law defines, where the law declines (`"km"` is not `"m"`). An equation is no
+//! implementation when a call runs (068 §5), and an operation nothing defines at all is refused
+//! at load. It is asked at an operand, not as the goal the WI-938 hook takes, so the hook's
+//! back-out above, measured on the goal, is not measured by [`an_unreduced_call_is_an_undecided_residual_naming_its_cause`]
+//! now. The siblings the clauses gave the call are the goal's other conjuncts. The later
+//! spellings were not backed out again.
 //!
 //! The CONTROLS pass either way, by design, and each says why at its site. The ticket's two
 //! controls outside this module pass unchanged: `wi519_residual_honesty_test` (every residual
@@ -100,6 +107,11 @@ namespace wicynpe
   -- a hypothesis about a call stuck on an eigenvariable
   rule hypo(1) :- (forall(?c), Colour.score(?c, 3) -: Colour.score(?c, 3))
 
+  -- an operation only a guarded law defines: at `"km"` the law declines, and nothing else
+  -- runs the call
+  operation opaque(b: String) -> Int64
+  rule op: opaque(?b) <=> 3 :- ?b = "m" @[simp]
+
   -- CONTROLS
   rule early(?x) :- ?x <=> blue(), Colour.score(?x, 3)
   rule lateEq(x: Colour) :- Colour.score(x) = 3
@@ -116,8 +128,14 @@ const UNREDUCED_CLAUSES: &[&str] = &[
     "  rule absent(1) :- ?s <=> \"km\", Int64.div(1, ?z) = Conv.tag(?s), ?z <=> 0\n",
 ];
 
-/// The unreduced call, as a query goal.
+/// `Conv.tag("km")`, as a query goal: it answers `Meters`' 3 (WI-20261122-CXR5B).
 const TAG: &str = "wicynpe.Conv.tag(\"km\", ?r)";
+
+/// The unreduced call, at an operand: its operation's one law declines at `"km"`. Not the goal
+/// `opaque("km", ?r)`: the functional-relation view takes no operation a rule is written for
+/// (`functional_relation_arity`), so that goal has no candidate and answers nothing, silently —
+/// a gap older than 077 S3.5c, recorded there.
+const UNREDUCED: &str = "?r <=> wicynpe.opaque(\"km\")";
 
 fn kb() -> KnowledgeBase {
     crate::common::load_kb_with(SRC)
@@ -126,7 +144,7 @@ fn kb() -> KnowledgeBase {
 /// Resolve the conjunction `patterns`, built at run time: its solutions and the telemetry.
 fn goals(kb: &mut KnowledgeBase, patterns: &[&str]) -> (Vec<Solution>, ResolveStats) {
     let goals = crate::common::run_time_goals(kb, patterns);
-    kb.resolve_with_stats(&goals, &ResolveConfig::default())
+    kb.resolve_with_stats(&goals, &ResolveConfig::default()).expect("the query types")
 }
 
 fn rows(kb: &mut KnowledgeBase, rel: &str) -> Vec<(String, bool)> {
@@ -136,7 +154,7 @@ fn rows(kb: &mut KnowledgeBase, rel: &str) -> Vec<(String, bool)> {
 /// Resolve `wicynpe.<rel>(?r)`: its solutions and the search's telemetry.
 fn resolve(kb: &mut KnowledgeBase, rel: &str) -> (Vec<Solution>, ResolveStats) {
     let goal = crate::common::query_pattern_term(kb, &format!("wicynpe.{rel}(?r)"));
-    kb.resolve_with_stats(&[goal], &ResolveConfig::default())
+    kb.resolve_typed_with_stats(&goal, &ResolveConfig::default())
 }
 
 /// How many goals the search of `wicynpe.<rel>(?r)` ASKED.
@@ -201,7 +219,8 @@ fn a_call_that_never_gets_its_argument_is_a_conditional_answer() {
 /// `rydnv`'s control over a `Conv` declaring `tag` alone answers 3 — the verdict does not depend
 /// on whether `Conv` declares `conv`. So a clause writing the call loads, and answers `Meters`' 3;
 /// it was refused, `A` read as the carrier because `conv` takes it first. The goal built at run
-/// time, untyped, is still the unreduced one the rows below ask.
+/// time was the unreduced one the rows below asked, typed by no load. Since 077 S3.5c it is typed
+/// where it is asked, as the clause is, and answers 3 too.
 #[test]
 fn a_clause_writing_the_call_reads_a_off_the_one_provision() {
     let src = SRC.replace("\nend\n", &format!("\n{}end\n", UNREDUCED_CLAUSES.concat()));
@@ -209,33 +228,36 @@ fn a_clause_writing_the_call_reads_a_off_the_one_provision() {
     assert!(errs.is_empty(), "the clauses load: {errs:#?}");
     let mut kb = crate::common::load_kb_with(&src);
     assert_eq!(crate::common::one_definite_int(&mut kb, "wicynpe.convTag"), Some(3));
+    let mut plain = crate::common::load_kb_with(SRC);
+    let (answers, faults) = crate::common::run_time_last_ints(&mut plain, TAG);
+    assert_eq!(answers, [(Some(3), true)], "the goal built at run time: {faults:?}");
 }
 
-/// PRVA2's row, the run-time half: no provider supplies `Conv.tag("km")`, so the call is
-/// UNREDUCED — an undecided residual that NAMES its cause, never an empty answer. Before: no
-/// solutions, silently.
+/// PRVA2's row, the run-time half: nothing runs `opaque("km")`, so the call is UNREDUCED — an
+/// undecided residual that NAMES its cause, never an empty answer. Before: no solutions,
+/// silently. (Asked of `Conv.tag("km")` until 077 S3.5c, which answers 3 now.)
 #[test]
 fn an_unreduced_call_is_an_undecided_residual_naming_its_cause() {
     let mut kb = kb();
-    let (sols, _) = goals(&mut kb, &[TAG]);
+    let (sols, _) = goals(&mut kb, &[UNREDUCED]);
     assert_eq!(sols.len(), 1, "one undecided answer; got {} solutions", sols.len());
     let sol = &sols[0];
     assert!(!sol.is_definite());
     let causes: Vec<UnknownCause> = sol.undecided.iter().map(|(_, c)| *c).collect();
     assert_eq!(causes, vec![UnknownCause::Unreduced], "the cause is named");
-    assert!(residual_holds_call(&kb, sol, "tag"), "the residual carries the call");
+    assert!(residual_holds_call(&kb, sol, "opaque"), "the residual carries the call");
 }
 
 /// A PARKED goal keeps its place behind its siblings, so a sibling that fails still refutes
 /// the clause: 0 answers, and the search is complete — a refutation, not an undecided answer.
 /// Passes against the tree before this ticket too (the hook FAILED the goal); fails if a
-/// parked goal residualizes on the spot instead of rotating. The sibling is `1 === 2`: a goal
-/// built at run time has no type, and its `=` would be an equality no type reached, an error
-/// (WI-20261105-CBRD2), not a refutation.
+/// parked goal residualizes on the spot instead of rotating. The sibling is `1 === 2`, written
+/// when a goal built at run time had no type and its `=` was an equality no type reached, an
+/// error (WI-20261105-CBRD2); the door types it since 077 S3.5c.
 #[test]
 fn a_failing_sibling_still_refutes_a_parked_goal() {
     let mut kb = kb();
-    let (sols, stats) = goals(&mut kb, &[TAG, "1 === 2"]);
+    let (sols, stats) = goals(&mut kb, &[UNREDUCED, "1 === 2"]);
     assert!(sols.is_empty(), "`1 === 2` refutes the clause; got {} answers", sols.len());
     assert!(!stats.truncated, "and the search is complete: the answer is 0, definitely");
 }
@@ -251,7 +273,7 @@ fn a_hypothesis_still_answers_a_stuck_call() {
 }
 
 /// An UNREDUCED comparison is not parked while a call beside it still waits on a variable:
-/// `Int64.div(1, ?z) = Conv.tag("km")` is undecided until `?z` is bound — to `0` the division
+/// `Int64.div(1, ?z) = opaque("km")` is undecided until `?z` is bound — to `0` the division
 /// is asked again and RAISES, and the clause has no answer: 0 answers, the raise marking the
 /// answer set incomplete. Parked on the spot, it was never asked again and the clause came
 /// back as one undecided answer naming the UNREDUCED call. The control: bound to `1`, the
@@ -263,7 +285,7 @@ fn a_call_waiting_beside_an_unreduced_one_is_asked_again() {
     let mut kb = kb();
     let absent = |z: &'static str| {
         [
-            "anthill.prelude.Int64.div(1, ?z) = wicynpe.Conv.tag(\"km\")",
+            "anthill.prelude.Int64.div(1, ?z) = wicynpe.opaque(\"km\")",
             z,
         ]
     };
@@ -305,7 +327,7 @@ fn a_suspended_goal_is_asked_once() {
 fn a_parked_goal_is_never_asked_again() {
     let mut kb = kb();
     let bare = ["?a <=> ?b + 1", "?b <=> ?c + 1", "?c <=> 1"];
-    let parked = ["?c <=> wicynpe.Conv.tag(\"km\")", bare[0], bare[1], bare[2]];
+    let parked = ["?c <=> wicynpe.opaque(\"km\")", bare[0], bare[1], bare[2]];
     let (sols, _) = goals(&mut kb, &bare);
     assert_eq!(sols.len(), 1);
     assert!(sols[0].is_definite(), "without the parked goal the siblings answer");

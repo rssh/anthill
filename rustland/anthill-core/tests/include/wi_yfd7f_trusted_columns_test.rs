@@ -103,7 +103,7 @@ fn config() -> ResolveConfig {
 /// The answers of `pattern` and the steps the whole search took.
 fn run(kb: &mut KnowledgeBase, pattern: &str) -> (usize, u64) {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config());
     assert!(!stats.truncated, "`{pattern}` ran to its end: {stats:?}");
     (solutions.len(), stats.steps)
 }
@@ -209,22 +209,42 @@ fn a_cut_keeps_the_callee_fill_before_it() {
 fn a_part_of_another_branch_is_not_trusted() {
     let mut kb = load_kb_with(PROGRAM);
     let goal = query_pattern_term(&mut kb, "yfd7ft.other([true], ?n)");
-    let (solutions, _) = kb.resolve_with_stats(&[goal], &config());
+    let (solutions, _) = kb.resolve_typed_with_stats(&goal, &config());
     assert_eq!(solutions.len(), 3, "`2` from the left branch, `1` and `0` from the right");
     assert!(solutions.iter().all(|s| s.is_definite()), "each definite");
 }
 
 /// CONTROL — A VALUE FROM OUTSIDE IS CHECKED ONCE, where it enters: a query passes no trusted
-/// slot, so `memT`'s own check refuses a list whose tail is no list, at the top, though every
-/// recursive call is trusted.
+/// slot, so a list whose tail is no list is refused at the top, though every recursive call is
+/// trusted. Where it enters is where the query is read since 077 S3.5c item 6: a query is typed as
+/// a rule body is, and the junk is refused there, as in a clause at load. Before item 6 `memT`'s
+/// own check refused it at run time, which no written goal reaches now.
 #[test]
 fn a_query_argument_is_checked_where_it_enters() {
     let mut kb = load_kb_with(PROGRAM);
-    assert_eq!(run(&mut kb, r#"yfd7ft.memT(5, anthill.prelude.List.cons(head: 5, tail: "junk"))"#).0, 0, "the tail is no list");
-    assert_eq!(
-        run(&mut kb, r#"yfd7ft.memT(7, anthill.prelude.List.cons(head: 5, tail: anthill.prelude.List.cons(head: 7, tail: "junk")))"#).0,
-        0,
-        "the junk below the member is refused by the top call's fill",
+    for (pattern, why) in [
+        (r#"yfd7ft.memT(5, anthill.prelude.List.cons(head: 5, tail: "junk"))"#, "the tail is no list"),
+        (
+            r#"yfd7ft.memT(7, anthill.prelude.List.cons(head: 5, tail: anthill.prelude.List.cons(head: 7, tail: "junk")))"#,
+            "the junk below the member",
+        ),
+    ] {
+        crate::common::assert_refused_naming(
+            &crate::common::query_pattern_refusals(&mut kb, pattern),
+            &["cons.tail (entity-field): expected List[T = Int64], got String"],
+            why,
+        );
+    }
+    let end = PROGRAM.rfind("end").expect("the namespace's `end`");
+    let twin = format!(
+        "{}  rule viaRule() :- memT(5, cons(head: 5, tail: \"junk\"))\n{}",
+        &PROGRAM[..end],
+        &PROGRAM[end..]
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&twin),
+        &["cons.tail (entity-field): expected List[T = Int64], got String"],
+        "its clause twin",
     );
     assert_eq!(run(&mut kb, "yfd7ft.memT(7, [5, 7])").0, 1, "a list of `Int64` is a member");
     assert_eq!(
@@ -234,13 +254,21 @@ fn a_query_argument_is_checked_where_it_enters() {
     );
 }
 
-/// CONTROL — `[[]]` against `List[T = Int64]` is refused: the guard's closed reading cannot tell
-/// it from `[]`, and the fill, which can, still runs at the top call.
+/// CONTROL — `[[]]` against `List[T = Int64]` is refused, where the query is read, as in a clause
+/// (077 S3.5c item 6, decided with the user 2026-12-07). Before, the query typed and answered
+/// nothing: the guard's closed reading cannot tell `[[]]` from `[]`, and the fill, which can, ran
+/// at the top call. That fill stays, as the guard; no written goal reaches it with `[[]]` now.
 #[test]
 fn a_nested_empty_list_is_refused_at_a_list_of_int() {
     let mut kb = load_kb_with(PROGRAM);
-    assert_eq!(run(&mut kb, "yfd7ft.ints([[]])").0, 0, "`[[]]` is no `List[T = Int64]`");
-    assert_eq!(run(&mut kb, "yfd7ft.memT(1, [[]])").0, 0, "nor at `memT`");
+    let words = "cons.head (entity-field): expected Int64, got List[T = ?_]";
+    for pattern in ["yfd7ft.ints([[]])", "yfd7ft.memT(1, [[]])"] {
+        crate::common::assert_refused_naming(
+            &crate::common::query_pattern_refusals(&mut kb, pattern),
+            &[words],
+            pattern,
+        );
+    }
 }
 
 /// CONTROL — A TRUSTED CALLEE'S PART BOUND TO ANOTHER TYPE IS STILL REFUTED, never faulted.

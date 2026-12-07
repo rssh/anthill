@@ -118,7 +118,7 @@ fn one(value: &str) -> Vec<(String, bool)> {
 /// The answers of a query pattern, how many are definite, and the search's messages.
 fn run_query(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize, Vec<String>) {
     let goal = query_pattern_term(kb, pattern);
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     let definite = solutions.iter().filter(|s| s.residual.is_empty()).count();
     let messages = stats.errors.iter().map(|e| e.message.clone()).collect();
     (solutions.len(), if stats.truncated { 0 } else { definite }, messages)
@@ -129,18 +129,6 @@ fn assert_holds(kb: &mut KnowledgeBase, pattern: &str) {
     assert!(
         all == 1 && definite == 1,
         "{pattern}: one definite answer, got {all} ({definite} definite): {messages:?}"
-    );
-}
-
-fn assert_undecided(kb: &mut KnowledgeBase, pattern: &str, message: &str) {
-    let (all, definite, messages) = run_query(kb, pattern);
-    assert!(
-        all == 1 && definite == 0,
-        "{pattern}: one undecided answer, got {all} ({definite} definite)"
-    );
-    assert!(
-        messages.iter().any(|m| m.contains(message)),
-        "{pattern}: the fault `{message}` is reported: {messages:?}"
     );
 }
 
@@ -170,14 +158,24 @@ fn a_bare_nullary_name_in_a_query_is_its_call() {
     }
 }
 
-/// An effectful one is declined at run time, as a rule body's goal no typer sees is: the
-/// answer is undecided and the decline names the effect. The negation held.
+/// An effectful one is refused where the query is read, naming the call and the effect: a
+/// query is a rule body with no head, typed as one (077 S3.5c item 6), and a rule body
+/// performs no effect. It was declined at run time before, undecided, and the negation held.
+///
+/// BACK-OUT, MEASURED (077 S3.5c item 6, 2026-12-07, a temporary switch over `wi_tests`): with
+/// the effect refusal (`typing::rule_dispatch::push_rule_body_effect`) dropped at a written
+/// query's walk, this row fails, the query not refused.
 #[test]
-fn an_effectful_nullary_call_in_a_query_is_declined() {
+fn an_effectful_nullary_call_in_a_query_is_refused_where_it_is_read() {
     let mut kb = loaded(false);
-    let clock = "it performs `anthill.prelude.Time.Clock`, and a rule body performs no effect";
-    assert_undecided(&mut kb, "?r <=> test.nq.plainStamp()", clock);
-    assert_undecided(&mut kb, r#"not(test.nq.plainStamp() = "x")"#, clock);
+    for pattern in ["?r <=> test.nq.plainStamp()", r#"not(test.nq.plainStamp() = "x")"#] {
+        let refusals = crate::common::query_pattern_refusals(&mut kb, pattern);
+        assert!(
+            refusals.iter().any(|r| r.contains("the call `test.nq.plainStamp`")
+                && r.contains("performs `Clock`, and a rule body performs no effect")),
+            "{pattern}: refused naming the call and the effect: {refusals:?}"
+        );
+    }
 }
 
 /// At a parameter its callee declares a function type, the bare name is the function, in a
@@ -256,8 +254,10 @@ fn an_effectful_function_value_is_refused_by_its_row() {
 }
 
 /// A call written with parentheses is the call, so at a function parameter it is no function:
-/// refused in a rule body as in an operation body, before and after. A query has no typer, and
-/// its call faults at run time; it answered 7, the name applied.
+/// refused in a rule body as in an operation body, before and after, and in a query where it is
+/// read since 077 S3.5c item 6, a query typed as a rule body is. The query had no typer before:
+/// its call faulted at run time ("unknown operation: test.nq.applyThunk.f"), and before that it
+/// answered 7, the name applied.
 #[test]
 fn a_call_written_with_parentheses_is_no_function() {
     for src in [
@@ -268,7 +268,11 @@ fn a_call_written_with_parentheses_is_no_function() {
     }
     let mut kb = loaded(false);
     supply_invocation_imports(&mut kb, &["test.nq.*"]);
-    assert_undecided(&mut kb, "applyThunk(seven(), ?r)", "unknown operation: test.nq.applyThunk.f");
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "applyThunk(seven(), ?r)");
+    assert!(
+        refusals.iter().any(|r| r.contains("applyThunk.f") && r.contains("expected () -> Int64")),
+        "the query is refused as the rule is: {refusals:?}"
+    );
 }
 
 /// CONTROL, refused either way by design: a relation's column is read with the call, which

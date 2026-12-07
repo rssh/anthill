@@ -215,7 +215,7 @@ fn refusal(kb: &mut KnowledgeBase, q: &Value) -> String {
 /// The definite answers of the written query `pattern`, typed where it is read.
 fn written(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).iter().filter(|s| s.is_definite()).count()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).iter().filter(|s| s.is_definite()).count()
 }
 
 /// A fresh variable `?name`, a goal's unbound output.

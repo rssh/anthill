@@ -44,7 +44,7 @@ end
 /// `None` while undecided (a conditional answer).
 fn holds(kb: &mut KnowledgeBase, pattern: &str) -> Option<bool> {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let got = kb.resolve(&[goal], &ResolveConfig::default());
+    let got = kb.resolve_typed(&goal, &ResolveConfig::default());
     match got.as_slice() {
         [] => Some(false),
         [one] if one.is_definite() => Some(true),

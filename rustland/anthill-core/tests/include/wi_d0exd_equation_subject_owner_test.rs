@@ -372,7 +372,7 @@ fn a_declaration_still_collects_a_predicate_head_from_an_inner_scope() {
     for (goal, want) in [("zk.p(1)", 1), ("zk.p(2)", 1), ("zk.p(9)", 0)] {
         let g = crate::common::query_pattern_term(&mut kb, goal);
         assert_eq!(
-            kb.resolve(&[g], &anthill_core::kb::resolve::ResolveConfig::default()).len(),
+            kb.resolve_typed(&g, &anthill_core::kb::resolve::ResolveConfig::default()).len(),
             want,
             "{goal}"
         );
@@ -623,7 +623,7 @@ fn a_mixed_collision_groups_prescribed_owner_answers() {
     );
     let goal = crate::common::query_pattern_term(&mut kb, "mx2.f(false)");
     assert_eq!(
-        kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default()).len(),
+        kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default()).len(),
         1,
         "and it answers"
     );

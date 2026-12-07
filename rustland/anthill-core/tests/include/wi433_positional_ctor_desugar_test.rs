@@ -43,7 +43,7 @@ fn resolve_unary(kb: &mut KnowledgeBase, functor: &str) -> usize {
         pos_args: SmallVec::from_elem(x, 1),
         named_args: SmallVec::new(),
     });
-    kb.resolve(&[q], &config()).len()
+    kb.resolve(&[q], &config()).expect("the query types").len()
 }
 
 /// The exact 9fa0da6 pre-fix shape: a positional `Verified(?)` sub-pattern in a

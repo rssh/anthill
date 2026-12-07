@@ -15,7 +15,7 @@ use anthill_core::kb::KnowledgeBase;
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 fn clauses(kb: &KnowledgeBase, qn: &str) -> Option<usize> {

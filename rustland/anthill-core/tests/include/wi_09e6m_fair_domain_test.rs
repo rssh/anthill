@@ -114,7 +114,7 @@ fn rows_of(kb: &mut KnowledgeBase, rel: &str, cap: usize, dedup: bool) -> (Vec<S
         max_steps: 400_000,
         ..Default::default()
     };
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (sols, stats) = kb.resolve_with_stats(&[goal], &config).expect("the query types");
     assert!(sols.iter().all(|s| s.is_definite()), "every row definite");
     let shown = sols
         .iter()

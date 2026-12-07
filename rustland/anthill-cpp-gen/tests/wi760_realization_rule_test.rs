@@ -77,7 +77,7 @@ fn realizes(
         ]),
         named: std::rc::Rc::from(Vec::new()),
     };
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     // Read as `realizes_effect` reads it — `answer_binding`, then the name through the
     // view on whichever carrier the answer rides — and loudly: an answer that is no
     // name is a failure, not a row dropped from the list.

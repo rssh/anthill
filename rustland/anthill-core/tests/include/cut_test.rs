@@ -67,7 +67,7 @@ fn cut_commits_to_first_clause() {
     let mut kb = load_with(src);
     let x = fresh(&mut kb, "_x");
     let goal = goal1(&mut kb, "cuttest.commit.a", x);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,
@@ -106,7 +106,7 @@ fn cut_prunes_inner_choice_points() {
         pos_args: SmallVec::from_slice(&[x, y]),
         named_args: SmallVec::new(),
     });
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,
@@ -140,7 +140,7 @@ fn outer_cut_prunes_inner_or() {
     let mut kb = load_with(src);
     let x = fresh(&mut kb, "_x");
     let goal = goal1(&mut kb, "cuttest.distrans.t", x);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,
@@ -178,7 +178,7 @@ fn inner_cut_is_opaque_to_outer_or() {
     let mut kb = load_with(src);
     let x = fresh(&mut kb, "_x");
     let goal = goal1(&mut kb, "cuttest.opaque.outer", x);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let o1 = ref_term(&mut kb, "cuttest.opaque.Tag.o1");
     let o2 = ref_term(&mut kb, "cuttest.opaque.Tag.o2");
     let d1 = ref_term(&mut kb, "cuttest.opaque.Tag.d1");
@@ -233,7 +233,7 @@ fn cut_under_naf_is_scoped_to_the_sub_proof() {
     let mut kb = load_with(src);
     let x = fresh(&mut kb, "_x");
     let goal = goal1(&mut kb, "cuttest.naf.check", x);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,
@@ -257,7 +257,7 @@ fn cut_with_a_ground_guard_succeeds_definitely() {
     let mut kb = load_with(src);
     let five = kb.alloc(Term::Const(Literal::Int(5)));
     let goal = goal1(&mut kb, "cuttest.delay.g", five);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(solutions.len(), 1, "ground guard satisfied → one solution");
     assert!(
         solutions[0].is_definite(),
@@ -280,7 +280,7 @@ fn cut_coexists_with_delay_and_residualization() {
     let mut kb = load_with(src);
     let y = fresh(&mut kb, "_y");
     let goal = goal1(&mut kb, "cuttest.delay2.g", y);
-    let solutions = kb.resolve(&[goal], &ResolveConfig::default());
+    let solutions = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(solutions.len(), 1, "the floundered branch is reported once");
     assert!(
         !solutions[0].is_definite(),

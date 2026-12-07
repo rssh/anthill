@@ -1848,6 +1848,12 @@ mod wi_dapcn_s33_column_domain_test;
 mod wi_dapcn_s34_facts_by_type_test;
 #[path = "include/wi_dapcn_s35_types_from_the_citation_test.rs"]
 mod wi_dapcn_s35_types_from_the_citation_test;
+#[path = "include/wi_dapcn_s35c_scoped_goals_test.rs"]
+mod wi_dapcn_s35c_scoped_goals_test;
+#[path = "include/wi_dapcn_s35c_constraint_query_test.rs"]
+mod wi_dapcn_s35c_constraint_query_test;
+#[path = "include/wi_dapcn_s35c_simplify_typed_test.rs"]
+mod wi_dapcn_s35c_simplify_typed_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;
@@ -2785,3 +2791,7 @@ mod wi_q6wv3_quantifier_binder_selected_test;
 mod wi_v69ps_provision_rule_members_test;
 #[path = "include/wi_v69ps_s3_domain_by_head_test.rs"]
 mod wi_v69ps_s3_domain_by_head_test;
+#[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
+mod wi_dapcn_s35c_law_matched_one_way_test;
+#[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]
+mod wi_dapcn_s35c_query_typed_as_clause_test;

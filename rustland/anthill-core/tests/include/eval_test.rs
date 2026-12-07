@@ -2288,7 +2288,7 @@ end
     // construct a `KB` value from anthill code cleanly yet).
     let search = interp
         .kb_mut()
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("execute lowered");
     let stream_handle = interp.alloc_stream(StreamSource::Resolver {
         search: Some(search),
@@ -2378,7 +2378,7 @@ end
 
     let search = interp
         .kb_mut()
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("execute lowered");
     let stream_handle = interp.alloc_stream(StreamSource::Resolver {
         search: Some(search),

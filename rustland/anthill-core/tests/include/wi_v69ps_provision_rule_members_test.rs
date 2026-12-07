@@ -170,7 +170,7 @@ fn shown_n(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str, n: usize) -> Vec<
         max_solutions: n,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &config)
+    kb.resolve(&[goal], &config).expect("the query types")
         .iter()
         .map(|sol| {
             let value = kb.reify_value(&anthill_core::eval::Value::term(var), &sol.subst);

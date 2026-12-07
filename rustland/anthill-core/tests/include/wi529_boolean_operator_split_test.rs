@@ -195,7 +195,7 @@ end
     });
 
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert_eq!(
         solutions.len(),
         1,

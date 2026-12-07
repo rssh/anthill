@@ -161,7 +161,7 @@ fn goal(kb: &mut KnowledgeBase, rule: &str) -> TermId {
 /// never ran. Only the DEFINITE count tells the two apart.
 fn counts(kb: &mut KnowledgeBase, rule: &str) -> (usize, usize) {
     let g = goal(kb, rule);
-    let sols = kb.resolve(&[g], &ResolveConfig::default());
+    let sols = kb.resolve(&[g], &ResolveConfig::default()).expect("the query types");
     let definite = sols.iter().filter(|s| s.residual.is_empty()).count();
     (definite, sols.len() - definite)
 }

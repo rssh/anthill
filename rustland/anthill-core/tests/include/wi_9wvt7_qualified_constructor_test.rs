@@ -65,7 +65,7 @@ end
 
 fn answers(kb: &mut anthill_core::kb::KnowledgeBase, pattern: &str) -> usize {
     let goal = query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// A FACT HOLDS THE CONSTRUCTOR'S SYMBOL, whichever spelling wrote it: `fact holds(Colour.red)`

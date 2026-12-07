@@ -26,7 +26,7 @@ use crate::common::load_kb_with as load_with;
 
 fn resolve_one(kb: &mut KnowledgeBase, goal: TermId) -> bool {
     let cfg = ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     !solutions.is_empty()
 }
 
@@ -300,7 +300,7 @@ fn gap_minimal_rigid_vs_fact_concrete_does_not_match() {
         max_solutions: 5,
         ..Default::default()
     };
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert!(
         solutions.is_empty(),
         "tree_holds(!l) must not match `fact tree_holds(leaf)` — \
@@ -354,7 +354,7 @@ fn gap_minimal_rigid_vs_concrete_pattern_does_not_match() {
         max_solutions: 5,
         ..Default::default()
     };
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert!(
         solutions.is_empty(),
         "tree_holds(!l) should NOT have solutions — Rigid cannot match \
@@ -421,7 +421,7 @@ fn gap_skolem_does_not_leak_into_caller_solution() {
         &[marker_ref],
     );
     let cfg = anthill_core::kb::resolve::ResolveConfig::default();
-    let solutions = kb.resolve(&[goal], &cfg);
+    let solutions = kb.resolve(&[goal], &cfg).expect("the query types");
     assert!(!solutions.is_empty(), "rule must discharge");
     // Walk every TermId reachable through the solution's substitution
     // and assert no Var::Rigid appears.

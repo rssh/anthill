@@ -242,7 +242,7 @@ fn the_same_program_runs_once_the_embedder_registers_its_keys() {
 
     let mut kb = kb;
     let goal = crate::common::query_pattern_term(&mut kb, "test.zg83.uses(40)");
-    assert_eq!(kb.resolve(&[goal], &ResolveConfig::default()).len(), 1);
+    assert_eq!(kb.resolve_typed(&goal, &ResolveConfig::default()).len(), 1);
 
     let mut interp = Interpreter::new(kb);
     anthill_core::eval::builtins::register_standard_builtins(&mut interp);

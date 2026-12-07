@@ -117,7 +117,7 @@ fn a_verdict_column_is_never_left_unbound() {
     let mut kb = crate::common::load_kb_with(SRC);
     for rel in ["column", "columnSt"] {
         let goal = crate::common::query_pattern_term(&mut kb, &format!("test.cbrd2.su.{rel}(?c, ?r)"));
-        let got = kb.resolve(&[goal], &Default::default());
+        let got = kb.resolve_typed(&goal, &Default::default());
         assert!(
             got.iter().all(|s| !s.is_definite()),
             "`{rel}`: no definite answer with the column unbound; got {} definite",

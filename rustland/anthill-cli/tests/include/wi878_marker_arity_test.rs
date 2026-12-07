@@ -114,12 +114,18 @@ fn size_round_end_at_wrong_arity_is_refused() {
 /// A written marker name at its CANONICAL arity is refused too: no written spelling
 /// means the marker. Before WI-20260827-J03AT, `some_in(?x, [1, 2], tuple(base(?x)))`
 /// was the bounded quantifier and answered `true`.
+///
+/// Written without the converter's `tuple(…)` wrapper since 077 S3.5c item 6: a pattern is
+/// typed as a rule body is where it is read, and `tuple` names nothing, so the typing refused
+/// the pattern for it before the marker name was reached (MEASURED: "rule-body term `tuple`
+/// names nothing"). The row would then pass whether or not the name were the marker. Each
+/// pattern keeps the marker's arity, and every other name in it is declared.
 #[test]
 fn a_written_marker_name_at_its_own_arity_is_refused() {
     for (pattern, name) in [
-        ("some_in(?x, [1, 2], tuple(base(?x)))", "some_in"),
-        ("forall_in(?x, [1, 2], tuple(base(?x)))", "forall_in"),
-        ("forall_impl(tuple(?h), tuple(base(?h)), tuple(base(?h)))", "forall_impl"),
+        ("some_in(?x, [1, 2], base(?x))", "some_in"),
+        ("forall_in(?x, [1, 2], base(?x))", "forall_in"),
+        ("forall_impl(?h, base(?h), base(?h))", "forall_impl"),
     ] {
         let out = query_props(&[pattern]);
         assert!(

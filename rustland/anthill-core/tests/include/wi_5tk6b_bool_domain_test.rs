@@ -91,7 +91,7 @@ fn search(kb: &mut KnowledgeBase, pattern: &str, max_solutions: usize) -> (usize
         max_solutions,
         ..ResolveConfig::default()
     };
-    let (solutions, stats) = kb.resolve_with_stats(&[goal], &config);
+    let (solutions, stats) = kb.resolve_typed_with_stats(&goal, &config);
     assert!(!stats.truncated, "`{pattern}` was truncated: {stats:?}");
     (solutions.iter().filter(|s| s.is_definite()).count(), stats)
 }

@@ -17,7 +17,6 @@
 use anthill_core::eval::{HostValue, Interpreter, Value};
 use anthill_core::intern::Symbol;
 use anthill_core::kb::execute::{ExecuteOptions, LowerError, Refutation, RefutationOutcome, Undecided};
-use anthill_core::kb::load::QueryPattern;
 use anthill_core::kb::resolve::{SearchFailure, SearchLimit, SearchStream, Solution};
 use anthill_core::kb::term::TermId;
 use anthill_core::kb::term_view::{TermView, ViewHead};
@@ -86,11 +85,12 @@ fn entity(kb: &mut KnowledgeBase, qn: &str, fields: Vec<(&str, Value)>) -> Value
 
 /// The `LogicalQuery` of `patterns`, one `pattern_query` per goal joined by `conjunction`, the
 /// goals converted as one query's (they share their variables).
-fn query(kb: &mut KnowledgeBase, patterns: &[&str]) -> (Value, Vec<QueryPattern>) {
+fn query(kb: &mut KnowledgeBase, patterns: &[&str]) -> (Value, anthill_core::kb::TypedQuery) {
     let goals = query_goals(kb, patterns);
     let mut parts: Vec<Value> = goals
+        .goals()
         .iter()
-        .map(|g| entity(kb, "anthill.reflect.LogicalQuery.pattern_query", vec![("term", Value::Node(g.clone()))]))
+        .map(|g| entity(kb, "anthill.reflect.LogicalQuery.pattern_query", vec![("term", g.clone())]))
         .collect();
     let mut q = parts.pop().expect("a query has a goal");
     while let Some(left) = parts.pop() {
@@ -167,7 +167,7 @@ fn last_arg_of_answer(kb: &mut KnowledgeBase, pattern: &str) -> TermId {
         Ok(Some(sol)) if sol.is_definite() => sol,
         other => panic!("`{pattern}` has a definite answer, got {other:?}"),
     };
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goals[0]);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goals.occurrence(0).expect("a typed goal"));
     let last = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&written, kb, pos_arity - 1)
             .expect("the last argument is readable")
@@ -295,7 +295,7 @@ fn a_query_with_an_answer_is_answered() {
     let Refutation::Answered(sol) = &outcome.verdict else {
         panic!("`col(?c), pos(?c)` is answered, got {:?}", outcome.verdict);
     };
-    let first = kb.reify_value(&Value::Node(goals[0].clone()), &sol.subst);
+    let first = kb.reify_value(&goals.goals()[0], &sol.subst);
     assert_eq!(print_value(kb, &first), "col(1)", "the first answer");
 }
 
@@ -427,11 +427,12 @@ fn the_refutation_takes_the_steps_and_gives_the_answers_of_the_typed_execute() {
 }
 
 /// The query's goals under `sol`, printed.
-fn answer(kb: &mut KnowledgeBase, goals: &[QueryPattern], sol: &Solution) -> String {
+fn answer(kb: &mut KnowledgeBase, goals: &anthill_core::kb::TypedQuery, sol: &Solution) -> String {
     let printed: Vec<String> = goals
+        .goals()
         .iter()
         .map(|g| {
-            let v = kb.reify_value(&Value::Node(g.clone()), &sol.subst);
+            let v = kb.reify_value(g, &sol.subst);
             print_value(kb, &v)
         })
         .collect();
@@ -440,7 +441,7 @@ fn answer(kb: &mut KnowledgeBase, goals: &[QueryPattern], sol: &Solution) -> Str
 
 /// The typed execute's stream pulled as the entry pulls it: to its first definite answer or its
 /// end, counting the conditional answers before it.
-fn pull_as_the_entry_does(kb: &mut KnowledgeBase, stream: &mut SearchStream, goals: &[QueryPattern]) -> String {
+fn pull_as_the_entry_does(kb: &mut KnowledgeBase, stream: &mut SearchStream, goals: &anthill_core::kb::TypedQuery) -> String {
     let mut conditional = 0;
     loop {
         match stream.next_solution(kb) {
@@ -456,8 +457,8 @@ fn pull_as_the_entry_does(kb: &mut KnowledgeBase, stream: &mut SearchStream, goa
 
 // BACK-OUTS, measured on a selected run of this file (2026-11-23), each restored after:
 //
-// * [P] the entry's stream made WITHOUT proof mode (`resolve_lazy_goals` for
-//   `resolve_lazy_goals_with_proof`): 4 fail — (1), (2), (3) and (7), each refutation an
+// * [P] the entry's stream made WITHOUT proof mode (`resolve_lazy` for
+//   `resolve_lazy_with_proof`): 4 fail — (1), (2), (3) and (7), each refutation an
 //   `Undecided(Faulted)`, "the search was not made in proof mode".
 // * [R] `SearchStream::query_refutation` reading the first query goal's record alone
 //   (`roots[..1]`): 2 fail — (3) and (7), "the record holds no failed attempt of the goal"

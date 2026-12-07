@@ -121,7 +121,7 @@ fn a_repeated_fact_matching_query_run_is_flat() {
 
     let first = query_pattern_term(&mut kb, "j0rm4.Top(a: ?x)");
     assert_eq!(
-        kb.resolve(&[first], &cfg).len(),
+        kb.resolve_typed(&first, &cfg).len(),
         2,
         "the fixture must actually answer, or this measures nothing",
     );
@@ -130,7 +130,7 @@ fn a_repeated_fact_matching_query_run_is_flat() {
     for i in 0..8 {
         let goal = query_pattern_term(&mut kb, "j0rm4.Top(a: ?x)");
         assert_eq!(
-            kb.resolve(&[goal], &cfg).len(),
+            kb.resolve_typed(&goal, &cfg).len(),
             2,
             "query #{i} must keep answering the same two rows",
         );
@@ -163,7 +163,7 @@ fn the_var_counter_still_moves_and_that_is_correct() {
     // the clause opening — not resolution as such — that mints more.
     let rule_goal = query_pattern_term(&mut kb, "j0rm4.two(?x)");
     let before_resolve = kb.var_counter();
-    let _ = kb.resolve(&[rule_goal], &ResolveConfig::default());
+    let _ = kb.resolve_typed(&rule_goal, &ResolveConfig::default());
     assert!(
         kb.var_counter() > before_resolve,
         "and opening a clause moves it further, which is why 'unchanged across N \
@@ -178,8 +178,8 @@ fn the_var_counter_still_moves_and_that_is_correct() {
 #[test]
 fn distinct_patterns_of_one_functor_do_not_share_fill_variables() {
     let mut kb = load_kb_bare(&[SRC]);
-    let one = query_pattern_term(&mut kb, "j0rm4.Top(a: 1)");
-    let two = query_pattern_term(&mut kb, "j0rm4.Top(a: 4)");
+    let one = crate::common::query_pattern(&mut kb, "j0rm4.Top(a: 1)");
+    let two = crate::common::query_pattern(&mut kb, "j0rm4.Top(a: 4)");
 
     let b = kb.intern("b");
     let read_b = |kb: &KnowledgeBase, p: &anthill_core::kb::load::QueryPattern| {
@@ -211,21 +211,21 @@ fn a_completed_pattern_matches_the_facts_it_used_to() {
 
     let all = query_pattern_term(&mut kb, "j0rm4.Top(a: ?x)");
     assert_eq!(
-        kb.resolve(&[all], &cfg).len(),
+        kb.resolve_typed(&all, &cfg).len(),
         2,
         "an unwritten field matches anything",
     );
 
     let one = query_pattern_term(&mut kb, "j0rm4.Top(a: 1)");
     assert_eq!(
-        kb.resolve(&[one], &cfg).len(),
+        kb.resolve_typed(&one, &cfg).len(),
         1,
         "a written field still discriminates",
     );
 
     let none = query_pattern_term(&mut kb, "j0rm4.Top(a: 99)");
     assert!(
-        kb.resolve(&[none], &cfg).is_empty(),
+        kb.resolve_typed(&none, &cfg).is_empty(),
         "and a field no fact carries still matches nothing",
     );
 }
@@ -241,12 +241,12 @@ fn the_all_fields_fresh_expansion_still_answers() {
     let bare = query_pattern_term(&mut kb, "j0rm4.Top");
     let applied = query_pattern_term(&mut kb, "j0rm4.Top()");
     assert_eq!(
-        kb.resolve(&[bare], &cfg).len(),
+        kb.resolve_typed(&bare, &cfg).len(),
         2,
         "a bare entity name searches for the all-fields-fresh pattern",
     );
     assert_eq!(
-        kb.resolve(&[applied], &cfg).len(),
+        kb.resolve_typed(&applied, &cfg).len(),
         2,
         "and the applied spelling is the same query",
     );
@@ -270,14 +270,14 @@ fn a_list_literal_pattern_still_matches_its_stored_twin() {
 
     let exact = query_pattern_term(&mut kb, "Box(items: [1, 2, 3])");
     assert_eq!(
-        kb.resolve(&[exact], &cfg).len(),
+        kb.resolve_typed(&exact, &cfg).len(),
         1,
         "the written literal must take the same shape the fact stored",
     );
 
     let wrong = query_pattern_term(&mut kb, "Box(items: [1, 2])");
     assert!(
-        kb.resolve(&[wrong], &cfg).is_empty(),
+        kb.resolve_typed(&wrong, &cfg).is_empty(),
         "and a different list must still not match it",
     );
 }
@@ -294,18 +294,30 @@ fn a_list_literal_pattern_still_matches_its_stored_twin() {
 /// so the `Set` row is what caught the remaining half, with the `List` row as its
 /// control. FAILS on the intermediate state (`ListLiteral(1, 2)`), and would fail on the
 /// baseline too if the labels had not been term-printed there.
+///
+/// The `Set` row asks `tagged(Tagged(tags: [1, 2]))` since 077 S3.5c item 6: a query is typed
+/// as a rule body is, and `Tagged(tags: [1, 2])` alone, an entity's fact goal, holds its literal
+/// at the `Set` field as a `List` — refused where it is read, as `rule r() :- Tagged(tags: [1,
+/// 2])` is at load. Inside `tagged`'s argument the literal stays the flat one this row prints.
 #[test]
 fn a_query_pattern_label_prints_both_list_surfaces_as_brackets() {
     use anthill_core::persistence::print::TermPrinter;
     let mut kb = load_kb_with(
         "namespace j0rm4p\n  import anthill.prelude.{List, Set, Int64}\n  \
-         entity Listed(xs: List[T = Int64])\n  entity Tagged(tags: Set[T = Int64])\n\
-         end\n",
+         entity Listed(xs: List[T = Int64])\n  entity Tagged(tags: Set[T = Int64])\n  \
+         fact tagged(Tagged(tags: [1, 2]))\nend\n",
     );
     crate::common::supply_invocation_imports(&mut kb, &["j0rm4p.*"]);
+    let refusals = crate::common::query_pattern_refusals(&mut kb, "Tagged(tags: [1, 2])");
+    assert!(
+        refusals.iter().any(|r| r.contains(
+            "type mismatch in Tagged.tags (entity-field): expected Set[T = Int64], got List[T = Int64]"
+        )),
+        "the entity's own fact goal is refused where it is read: {refusals:#?}"
+    );
 
-    for pattern in ["Listed(xs: [1, 2])", "Tagged(tags: [1, 2])"] {
-        let pat = query_pattern_term(&mut kb, pattern);
+    for pattern in ["Listed(xs: [1, 2])", "tagged(Tagged(tags: [1, 2]))"] {
+        let pat = crate::common::query_pattern(&mut kb, pattern);
         let label = TermPrinter::new(&kb).print_occurrence(&pat);
         assert!(
             label.contains("[1, 2]"),
@@ -322,7 +334,7 @@ fn a_query_pattern_label_prints_both_list_surfaces_as_brackets() {
 #[test]
 fn an_unresolvable_name_still_heads_no_clause() {
     let mut kb = load_kb_bare(&[SRC]);
-    let qt = query_pattern_term(&mut kb, "no_such_thing_j0rm4(?x)");
+    let qt = crate::common::query_pattern(&mut kb, "no_such_thing_j0rm4(?x)");
 
     assert!(
         kb.undefined_functor(&qt).is_some(),

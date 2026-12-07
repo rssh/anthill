@@ -131,7 +131,7 @@ fn assert_flat(pattern: &str, expected_solutions: usize) {
     let cfg = ResolveConfig::default();
     let warm = query_pattern_term(&mut kb, pattern);
     assert_eq!(
-        kb.resolve(&[warm], &cfg).len(),
+        kb.resolve_typed(&warm, &cfg).len(),
         expected_solutions,
         "`{pattern}` must actually answer, or this measures nothing",
     );
@@ -144,7 +144,7 @@ fn assert_flat(pattern: &str, expected_solutions: usize) {
             after_first,
             "`{pattern}` round #{i}: the pattern's CONVERSION grew the store (J0RM4)",
         );
-        assert_eq!(kb.resolve(&[goal], &cfg).len(), expected_solutions);
+        assert_eq!(kb.resolve_typed(&goal, &cfg).len(), expected_solutions);
         let now = kb.term_store_len();
         assert_eq!(
             now,
@@ -282,7 +282,7 @@ fn ground_after_a_compound_link_sees_through_the_leaf() {
         pos: Rc::from(vec![Value::Var(Var::Global(p))]),
         named: Rc::from(Vec::new()),
     };
-    let sols = kb.resolve(&[goal(wrapped), goal(ground)], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal(wrapped), goal(ground)], &ResolveConfig::default()).expect("the query types");
     assert_eq!(sols.len(), 2, "both `Box` facts reach `ground`");
     assert!(
         sols.iter().all(|s| s.is_definite()),
@@ -317,7 +317,7 @@ fn resolve_with_vars(
         ),
         named: Rc::from(Vec::new()),
     };
-    let mut sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let mut sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     sols.retain(|s| s.is_definite());
     (vids, sols)
 }
@@ -572,7 +572,7 @@ fn naf_over_an_unbound_leaf_in_a_spliced_link_flounders() {
             named: Rc::from(Vec::new()),
         }],
         &ResolveConfig::default(),
-    );
+    ).expect("the query types");
     assert!(
         !sols.iter().any(|s| s.is_definite()),
         "NAF over `Box(v: ?f)` with `?f` unbound must flounder, not answer definitely; \

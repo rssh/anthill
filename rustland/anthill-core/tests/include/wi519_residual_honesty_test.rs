@@ -43,7 +43,7 @@ fn resolve(kb: &mut KnowledgeBase, g: TermId, definite_only: bool) -> Vec<Soluti
         },
         ..Default::default()
     };
-    kb.resolve(&[g], &cfg)
+    kb.resolve(&[g], &cfg).expect("the query types")
 }
 
 // ── 1. A floundered goal is a residual, never a definite solution ────────

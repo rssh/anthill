@@ -99,7 +99,7 @@ use smallvec::SmallVec;
 
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 /// Solutions whose residual set is EMPTY. The distinction is the point of half the
@@ -108,7 +108,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// answer.
 fn definite_answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -184,7 +184,7 @@ fn declaration_order_is_the_answer_order() {
         pos_args: SmallVec::from_elem(x, 1),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let order: Vec<String> = sols
         .iter()
         .map(|s| {
@@ -261,13 +261,12 @@ fn an_infinite_domain_is_fair() {
         pos_args: SmallVec::from_elem(w, 1),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(
-        &[goal],
+    let sols = kb.resolve(&[goal],
         &ResolveConfig {
             max_solutions: 30,
             ..Default::default()
         },
-    );
+    ).expect("the query types");
     assert_eq!(sols.len(), 30);
     assert!(sols.iter().all(|s| s.is_definite()));
     // THE FIRST SEVEN LISTS, exactly — the order the ticket WI-20260911-09E6M keeps. Since that
@@ -449,7 +448,7 @@ fn an_explicit_member_goal_answers_what_the_typed_head_does() {
         pos_args: SmallVec::from_slice(&[x]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(sols.len(), 3);
     assert!(sols.iter().all(|s| s.is_definite()));
     // ...and the implicit spelling of the same question answers the same.
@@ -501,6 +500,10 @@ fn a_simp_equation_reads_no_member_and_still_fires() {
     // assertion that nothing was appended — it fails the moment the append stops
     // honouring `is_directional_equation`, and passes with all of WI-743 backed out,
     // which is what makes it a BOUNDARY row rather than a duplicate of the WI-582 one.
+    //
+    // `Colour` provides `Lib`: `kb.simplify` types its term as a file types an operation
+    // body (077 S3.5c, question 2 (a)), so the law is asked at a carrier that provides its
+    // spec.
     let mut kb = crate::common::load_kb_with(
         r#"
 namespace test.wi743.simp
@@ -508,6 +511,8 @@ namespace test.wi743.simp
   sort Colour
     entity red
     entity green
+    provides Lib[A = Colour]
+    operation keep(x: Colour, y: Int64) -> Colour = green
   end
   sort Lib
     sort A = ?
@@ -527,7 +532,7 @@ end
         named_args: SmallVec::new(),
     });
     assert_eq!(
-        kb.simplify(term),
+        kb.simplify(term).expect("the term types"),
         red,
         "the `@[simp]` equation must still fire over a Colour receiver",
     );
@@ -618,13 +623,12 @@ fn a_base_constructor_declared_last_is_still_tried_first() {
         pos_args: SmallVec::from_elem(x, 1),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(
-        &[goal],
+    let sols = kb.resolve(&[goal],
         &ResolveConfig {
             max_solutions: 5,
             ..Default::default()
         },
-    );
+    ).expect("the query types");
     assert_eq!(sols.len(), 5);
     assert!(sols.iter().all(|s| s.is_definite()));
     // BY LENGTH, and the lengths are the whole row: a COUNT passes with the partition
@@ -689,13 +693,12 @@ fn two_recursive_positions_in_one_constructor_are_fair() {
         pos_args: SmallVec::from_elem(x, 1),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(
-        &[goal],
+    let sols = kb.resolve(&[goal],
         &ResolveConfig {
             max_solutions: 12,
             ..Default::default()
         },
-    );
+    ).expect("the query types");
     assert_eq!(sols.len(), 12, "an infinite domain reaches the cap");
     assert!(sols.iter().all(|s| s.is_definite()));
     let l = kb.intern("l");
@@ -756,8 +759,8 @@ fn an_indeterminate_bound_gets_no_generator() {
         "test.wi743.indeterminate.nest(?w: anthill.prelude.List[T = anthill.prelude.List[T = \
          test.wi743.indeterminate.Letter]])",
     );
-    let sols = kb.resolve(
-        &[goal],
+    let sols = kb.resolve_typed(
+        &goal,
         &ResolveConfig {
             max_solutions: 20,
             ..Default::default()
@@ -765,14 +768,25 @@ fn an_indeterminate_bound_gets_no_generator() {
     );
     assert_eq!(sols.len(), 1, "the body binds `?w`; there is one row");
     assert!(sols[0].is_definite());
-    // A TOP-LEVEL bare `List` is `List[T = ?t]` (5G28A), and since WI-20260925-SHED7 it
-    // FILLS: `List`'s `fill` needs no element for `[]`, whose `nil` case never reads the
-    // condition — a definite row — and every longer list waits on `?t`, which nothing
-    // pins, so each is undecided. No element type is invented. The generator is infinite,
-    // so it is read LAZILY: an eager drain would stop only at the depth cap.
-    let first = crate::common::first_unary(&mut kb, "test.wi743.indeterminate.anylist", 3);
-    let definite: Vec<bool> = first.iter().map(|(_, d)| *d).collect();
-    assert_eq!(definite, [true, false, false], "`[]`, then skeletons waiting on `?t`");
+    // A TOP-LEVEL bare `List` is `List[T = ?t]` (5G28A), its `?t` the clause's own, fixed at
+    // each citation (060.1 §9). Asked bare, the query fixes none, and is refused where it is
+    // asked, as a file refuses it (077 S3.5c): no element type is invented, and none is read off
+    // a value. Asked at a type, the generator fills that type's lists, each definite. It is
+    // infinite, so it is read LAZILY: an eager drain would stop only at the depth cap.
+    let refused = crate::common::try_query_unary(&mut kb, "test.wi743.indeterminate.anylist")
+        .expect_err("a bare `anylist(?r)` fixes no element type");
+    assert!(refused.to_string().contains("nothing fixes its `T`"), "{refused}");
+    let first = crate::common::first_pattern_unary(
+        &mut kb,
+        "test.wi743.indeterminate.anylist(?r: anthill.prelude.List[T = test.wi743.indeterminate.Letter])",
+        3,
+    );
+    let shown: Vec<(String, bool)> = first.iter().map(|(v, d)| (crate::common::show_value(&kb, v), *d)).collect();
+    assert_eq!(
+        shown,
+        [("nil".to_string(), true), ("[a]".to_string(), true), ("[b]".to_string(), true)],
+        "`[]`, then the `Letter` lists",
+    );
     // THE CONTROL, and it is what makes the two rows above a boundary rather than a
     // failure to generate: the same sort, the same body shape, with the element type
     // WRITTEN — and it answers.

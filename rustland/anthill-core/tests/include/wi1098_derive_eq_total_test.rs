@@ -239,7 +239,7 @@ fn contains_answers_for_a_provisionless_entity() {
         )
     };
     let goal = crate::common::query_pattern_term(&mut kb, &has("red"));
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     assert_eq!(
         sols.len(),
         1,
@@ -254,7 +254,7 @@ fn contains_answers_for_a_provisionless_entity() {
     );
     let goal2 = crate::common::query_pattern_term(&mut kb, &has("blue"));
     assert_eq!(
-        kb.resolve(&[goal2], &ResolveConfig::default()).len(),
+        kb.resolve_typed(&goal2, &ResolveConfig::default()).len(),
         0,
         "blue is not in [red, green] — and the guard FIRING is what makes this a \
          verdict rather than a block (wi625's `NoEq` twin is the same goal shape at a \

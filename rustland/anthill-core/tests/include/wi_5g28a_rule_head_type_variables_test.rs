@@ -217,29 +217,27 @@ fn a_tied_head_answers_definite_with_an_empty_residual() {
 }
 
 #[test]
-fn the_tie_refutes_a_mismatched_second_column() {
-    // The refuting direction of a tie. PASSES UNDER AXIS B, by measurement: the body
-    // `?res <=> ?x` refutes `["a"]` against `[1, 2]` before any type test decides it. The
-    // pin's own refuting direction is `wi_shed7_fillable_test`'s `tieBad`, which axis B
-    // reddens.
-    //
-    // Asked at run time: written in a clause, `my_rule([1, 2], ["a"])` is refused at load,
-    // the second argument against the column the first one fixes (068-implementation §6.2,
-    // decision 3).
+fn the_tie_refuses_a_mismatched_second_column_where_read() {
+    // The refusing direction of a tie: the second argument against the column the first one
+    // fixes (068-implementation §6.2, decision 3), in one sentence at a query and in a clause.
+    // A query is typed as a rule body is (077 S3.5c item 6, decided with the user 2026-12-07).
+    // Before, the query reached the resolver, where the body `?res <=> ?x` refuted `["a"]`
+    // against `[1, 2]` before any type test decided it; that refutation stays, as the guard, and
+    // no written goal reaches it now. PASSES UNDER AXIS B BY DESIGN: the typing refuses both
+    // before the resolver runs. The pin's own refuting direction is `wi_shed7_fillable_test`'s
+    // `tieBad`, which axis B reddens.
+    let words = "type mismatch in cons.head (entity-field): expected Int64, got String";
     let mut kb = crate::common::load_kb_with(RES);
-    assert_eq!(
-        crate::common::pattern_hits(&mut kb, "zz5g28ar.my_rule([1, 2], [\"a\"])"),
-        0,
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, "zz5g28ar.my_rule([1, 2], [\"a\"])"),
+        &[words],
+        "the query",
     );
     let errs = crate::common::load_errors_of(&RES.replace(
         "end\n",
         "  rule mismatched([1, 2]) :- my_rule([1, 2], [\"a\"])\nend\n",
     ));
-    assert!(
-        errs.len() == 1
-            && errs[0].contains("type mismatch in cons.head (entity-field): expected Int64, got String"),
-        "{errs:#?}"
-    );
+    assert!(errs.len() == 1 && errs[0].contains(words), "{errs:#?}");
 }
 
 #[test]
@@ -374,10 +372,26 @@ fn an_undetermined_element_type_delays_rather_than_enumerating() {
     //
     // READ LAZILY: the generator is infinite, and an eager drain would stop only at the
     // resolver's depth cap — a truncation, not an answer.
+    //
+    // 060.1 §9 and 077 S3.5c answered it again: `?t` is `anylist`'s own type parameter, fixed at
+    // each citation. A query that fixes none is refused where it is asked, as a file refuses it,
+    // so no element domain is guessed, enumerated or read off a value. A query at a type fills
+    // that type's lists, each definite.
     let mut kb = crate::common::load_kb_with(NEST);
-    let first = crate::common::first_unary(&mut kb, "zz5g28an.anylist", 3);
-    let definite: Vec<bool> = first.iter().map(|(_, d)| *d).collect();
-    assert_eq!(definite, [true, false, false], "`[]`, then skeletons waiting on `?t`");
+    let refused = crate::common::try_query_unary(&mut kb, "zz5g28an.anylist")
+        .expect_err("a bare `anylist(?r)` fixes no element type");
+    assert!(refused.to_string().contains("nothing fixes its `T`"), "{refused}");
+    let first = crate::common::first_pattern_unary(
+        &mut kb,
+        "zz5g28an.anylist(?r: anthill.prelude.List[T = zz5g28an.Letter])",
+        3,
+    );
+    let shown: Vec<(String, bool)> = first.iter().map(|(v, d)| (crate::common::show_value(&kb, v), *d)).collect();
+    assert_eq!(
+        shown,
+        [("nil".to_string(), true), ("[a]".to_string(), true), ("[b]".to_string(), true)],
+        "`[]`, then the `Letter` lists",
+    );
 }
 
 // ── DECISION A, REVERSED BY 060.1 §9 item 1: the `[T]` introducer is the rule's type parameter ──

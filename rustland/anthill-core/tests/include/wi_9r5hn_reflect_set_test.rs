@@ -71,7 +71,7 @@ use anthill_core::kb::KnowledgeBase;
 /// DEFINITE solutions only — a suspension must not read as success.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -80,7 +80,7 @@ fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
 /// Definite + floundered: a "decided" answer is `total == answers`.
 fn total(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default()).len()
+    kb.resolve_typed(&goal, &ResolveConfig::default()).len()
 }
 
 const FIXTURE: &str = r#"
@@ -316,7 +316,7 @@ end
         "{goal}: the refused read must SUSPEND the goal — not decide it, not panic"
     );
     let g = crate::common::query_pattern_term(&mut kb, goal);
-    let (_, stats) = kb.resolve_with_stats(&[g], &ResolveConfig::default());
+    let (_, stats) = kb.resolve_typed_with_stats(&g, &ResolveConfig::default());
     assert!(
         stats
             .errors

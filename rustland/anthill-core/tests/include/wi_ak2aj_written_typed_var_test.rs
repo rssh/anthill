@@ -222,10 +222,21 @@ namespace ak2aj.gate
 end
 
 namespace anthill.prelude.Int64
-  import ak2aj.gate.Summable
+  import ak2aj.gate.{Summable, Lib}
   provides Summable[T = Int64]
+  provides Lib[A = Int64]
+  operation keep(x: Int64, y: Int64) -> Int64 = y
+end
+
+namespace anthill.prelude.Bool
+  import ak2aj.gate.Lib
+  provides Lib[A = Bool]
+  operation keep(x: Bool, y: Bool) -> Bool = y
 end
 "#;
+    // `Int64` and `Bool` provide `Lib`: `kb.simplify` types its term as a file types an
+    // operation body (077 S3.5c, question 2 (a)), so the law is asked at a carrier that
+    // provides its spec, and the bound alone decides whether it fires.
     let mut kb = crate::common::load_kb_with(SRC);
     let keep = kb
         .try_resolve_symbol("ak2aj.gate.Lib.keep")
@@ -242,7 +253,7 @@ end
 
     // Int64 provides Summable → the bound holds → the rewrite fires → 5.
     let fires = call(&mut kb, Literal::Int(5), Literal::Int(7));
-    let fired = kb.simplify(fires);
+    let fired = kb.simplify(fires).expect("the term types");
     assert_eq!(
         kb.get_term(fired),
         &Term::Const(Literal::Int(5)),
@@ -254,7 +265,7 @@ end
     // "the annotation is read" from "the annotation is enforced".
     let suspends = call(&mut kb, Literal::Bool(true), Literal::Bool(false));
     assert_eq!(
-        kb.simplify(suspends),
+        kb.simplify(suspends).expect("the term types"),
         suspends,
         "and FAILS over Bool: keep(true, false) is left intact"
     );

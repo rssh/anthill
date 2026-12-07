@@ -18,7 +18,9 @@
 //! * the goals not added (the pattern converted with each typed variable read as its bare
 //!   variable): [`a_typed_query_variable_checks_its_column`] (`?bal: String` answers 2),
 //!   [`a_typed_query_variable_lists_its_types_values`] (one answer, `?c` free),
-//!   [`a_parameterised_type_is_checked_through_its_domain`] (`Option[T = String]` answers 1),
+//!   [`a_parameterised_type_is_checked_through_its_domain`] (`Option[T = String]` answered 1:
+//!   measured before 077 S3.5c item 6, under which that query is refused at `held`'s column,
+//!   and not measured again; item 6's switch for the column check fails this row),
 //!   [`a_type_left_open_is_refused`] and [`a_variable_given_two_types_is_refused`] (each
 //!   converts);
 //! * the goals placed around the whole pattern rather than the goal the variable is written
@@ -40,7 +42,7 @@
 //! undealiased, on both carriers (measured): an alias written as a typed variable's type lowers
 //! to its target's term.
 
-use crate::common::{load_kb_with, pattern_answer_counts, query_pattern_refusals, query_pattern_term};
+use crate::common::{load_kb_with, pattern_answer_counts, query_pattern_refusals};
 use anthill_core::kb::load;
 use anthill_core::parse;
 
@@ -126,8 +128,14 @@ fn a_typed_query_variable_lists_its_types_values() {
 }
 
 /// `Option`'s domain is conditional on its parameter, so its fill runs through the type:
-/// `some(3)` is an `Option[T = Int64]` and no `Option[T = String]`. `held`'s column leaves its
-/// element open, so the second answers nothing rather than being refused.
+/// `some(3)` is an `Option[T = Int64]`, and over `anyOf`, which binds nothing, `?o: Option[T =
+/// Color]` lists `none` and a `some` of each colour.
+///
+/// `some(3)` is no `Option[T = String]`. Since 077 S3.5c item 6 a query is typed as a rule body
+/// is, `held`'s column is at `Option[T = Int64]` by its clause, and `?o: Option[T = String]`
+/// there is refused where it is read, as the head bound of `rule r(?o: Option[T = String]) :-
+/// held(?o)` is at load. Before item 6 the query was held to the column with its element open,
+/// and the fill answered nothing.
 #[test]
 fn a_parameterised_type_is_checked_through_its_domain() {
     assert_eq!(
@@ -135,9 +143,19 @@ fn a_parameterised_type_is_checked_through_its_domain() {
         1
     );
     assert_eq!(
-        definite("test.cbrd2.tqv.held(?o: anthill.prelude.Option[T = String])"),
-        0
+        definite("test.cbrd2.tqv.anyOf(?o: anthill.prelude.Option[T = test.cbrd2.tqv.Color])"),
+        4
     );
+    let misfit = "held._1 (rule-column): expected Option[T = Int64], got Option[T = String]";
+    let errs = refusals("test.cbrd2.tqv.held(?o: anthill.prelude.Option[T = String])");
+    assert!(errs.iter().any(|e| e.contains(misfit)), "the query: {errs:?}");
+    let errs = crate::common::load_errors_of(
+        &SRC.replace(
+            "rule held(?o) :- ?o <=> some(3)\n",
+            "rule held(?o) :- ?o <=> some(3)\n  rule r(?o: Option[T = String]) :- held(?o)\n",
+        ),
+    );
+    assert!(errs.iter().any(|e| e.contains("Option[T = String]")), "its clause twin: {errs:?}");
 }
 
 /// `?o: Option` leaves `T` unwritten: the domain of `Option[T = ?]` is a requirement at an open
@@ -177,7 +195,7 @@ fn a_typed_pattern_naming_nothing_is_reported() {
         "test.cbrd2.tqv.account(?id, ?owner, ?bal)",
         "test.cbrd2.tqv.account(?id, ?owner, ?bal: Int64)",
     ] {
-        let qt = query_pattern_term(&mut kb, pattern);
+        let qt = crate::common::query_pattern(&mut kb, pattern);
         let unknown = kb.undefined_query_goal_functors(&qt);
         assert_eq!(unknown.len(), 1, "`{pattern}` names no relation; got {unknown:?}");
     }
@@ -210,7 +228,7 @@ fn conjunction_refusals(patterns: &[&str]) -> Vec<String> {
 fn conjunction(patterns: &[&str]) -> (usize, usize) {
     let mut kb = load_kb_with(SRC);
     let goals = crate::common::query_goals(&mut kb, patterns);
-    let sols = kb.resolve(&goals, &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goals, &anthill_core::kb::resolve::ResolveConfig::default());
     (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
 }
 

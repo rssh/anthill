@@ -82,7 +82,7 @@ fn a_call_through_a_requirement_enters_a_third_sorts_member() {
     let mut kb = crate::common::load_kb_with(GEN);
     for goal in ["test.bd56.gen.viaGen(7)", "test.bd56.gen.viaUse(7)"] {
         let q = crate::common::query_pattern_term(&mut kb, goal);
-        let sols = kb.resolve(&[q], &anthill_core::kb::resolve::ResolveConfig::default());
+        let sols = kb.resolve_typed(&q, &anthill_core::kb::resolve::ResolveConfig::default());
         assert!(
             sols.len() == 1 && sols[0].is_definite(),
             "`{goal}` should hold once, definitely: {} solution(s)",

@@ -1418,7 +1418,8 @@ Each runs the gate, the families, scaland and the load-recipe controls.
   caller's variable is built from the caller's dictionaries (`List[T = E]` in `pickL[E]`), an open
   compound over the absence (`List[T = ?]`), a tuple from its components. Kind 5: a variable bound to
   a value at every instance passes the absence (`?l <=> [], lst(?l)`).
-- **S3.5c — `kb.resolve` types its goals** (§8.24 (i), decided). It types them as a query is typed
+- **S3.5c — `kb.resolve` types its goals** (§8.24 (i), decided), and `kb.simplify` its term
+  (question 2 (a), decided). It types them as a query is typed
   (`type_query_goals`, `route_query_goals`), and refuses a goal that leaves a type open. First,
   measure: every `kb.resolve` call of the workspace typed so, its refusals and its cost. Rows: kind
   3's 22 tests, bhcvt's 3 bare built columns, the 2 bare checks. cbrd2's
@@ -1428,9 +1429,9 @@ Each runs the gate, the families, scaland and the load-recipe controls.
   `requires SortDomain[T = …]` to write; for a sort's parameter it goes on the citing operation. Kind
   1's rows are rewritten so: 0rrqp's `BOX` writes `operation orderOf(p: Self) -> Int64 requires
   SortDomain[T = T]`. Measurement 3 is refused, and answers 1 with the requirement.
-- **S3.5e — the reads deleted.** R0's fallback, R1's and R2's pins, R3's condition pin; R4 by
-  question 2. A fill or a guard that finds its variable unbound with nothing passed is a fault
-  naming the column. After S3.5a–d nothing reaches it. `domain_value_reads_by_this_thread` stays as
+- **S3.5e — the reads deleted.** R0's fallback, R1's and R2's pins, R3's condition pin; R4, the
+  rewrite reading the types S3.5c gives its term (question 2 (a)). A fill or a guard that finds its
+  variable unbound with nothing passed is a fault naming the column. After S3.5a–d nothing reaches it. `domain_value_reads_by_this_thread` stays as
   the control: 0 in every row.
 
 Then the kernel-language text. §5.3's "and with `?x` bound the clause reads it off the value's
@@ -1488,6 +1489,24 @@ without trusted values. YFD7F's slot stays, and the read lets it reach a guarded
    stated so in §5.3.
    (c) A typed equation fires only where the load typed the redex: `kb.simplify` of a raw term and
    the resolver's rewrite decline it.
+
+**Decided (user, 2026-12-06): question 2 (a).** "Then this typing should be one for both methods.
+So (a)." A term handed to `kb.simplify` is typed as `kb.resolve`'s goals are (§8.24 (i)), and as
+a query from a file is. The rewrite reads its types off that typing, and nothing off the value.
+
+Asked on the way: why code from a file and code from a call are typed differently. They are not
+meant to be. Today a query is read in one of three ways:
+
+- one the program wrote, from a file or the command line, is typed in full: a goal that leaves a
+  type open is refused, and the types are written on the goals (`QueryReading::Written`);
+- one a program builds at run time (`KB.execute`, a constraint's guard, a host's `refute`) is
+  typed, but refuses nothing and keeps nothing; its types are read off its values when it runs
+  (`QueryReading::Drained`). Such a query is often rebuilt from values, and a value has lost the
+  type the program gave it: `tag3(e)` arrives as `tag3([], ?x)`;
+- a term handed to `kb.resolve` or `kb.simplify` is not typed at all.
+
+S3.5c makes them one typing. Its measurement counts first where a full typing refuses a run-time
+query. One rebuilt from values may need the load's types to travel with it; not decided.
 
 ## S3.5a — built (2026-12-06)
 
@@ -1707,3 +1726,909 @@ rows, shed7's `a_type_variable_bound_decides_every_value_it_is_handed` and
 citation marker passed its column nothing (kind 1: S3.5d), and 18 a goal that rode none (kind 3:
 S3.5c). The column types route a goal in 407 tests at a closed type, and in 56 to a caller's own
 read.
+
+## S3.5c — measured (2026-12-06)
+
+What S3.5c would refuse, route, move and cost, before it is built. Measured on 2af448b41 with a
+probe kept out of the build: `docs/measurements/060.1-section9/s35c-probe.patch`, with its runner
+`s35c-runs.sh` and `s35c-census.py` (the runner's header says how to apply, run and read them).
+Each run is the full workspace under `scripts/test.sh` (anthill-core at opt-level 2), with one
+switch, so a moved row names its switch:
+
+- `observe`: a goal no typing reached, handed to `resolve_with_stats`, `resolve_goals_with_stats`
+  or `resolve_goals_with_truncation` from outside the resolver, is typed as a written query
+  (`QueryReading::Written`) on a copy, and runs as before. So is a drained query
+  (`type_query_goals` at `QueryReading::Drained`). 13 386 passed, 11 failed, 26 ignored. The 11
+  are the flatness rows (n20ez's six, j0rm4's, 9wvt7's, 7ypgm's three): the copies interned what
+  they count.
+- `typed-doors`: the door's goals are typed for real, and the typed goals run. A refused query runs
+  as before. 13 379 passed, 18 failed.
+- `typed-strict`: as `typed-doors`, but a refused query does not run. It answers nothing, and the
+  refusal is reported as a run-time fault is (`ResolveStats::errors` and `faults`, the search
+  incomplete). 13 357 passed, 40 failed.
+- `typed-drained`: a drained query is typed as a written one, and keeps its drained reading where
+  the written one refuses. 13 386 passed, 11 failed: observe's 11.
+
+In every run the term handed to `kb.simplify` is typed, as it was handed in, as eval types a
+host's call (`anthill.host.call`). That is how a file types an operation body. The typer's own
+searches (`gamma.rs`, `sort_goals.rs`) are not typed and not counted.
+
+**Who hands the resolver goals no typing reached** (`typed-doors`; calls, with tests in brackets).
+
+| caller | typed | refused | already typed |
+|---|---|---|---|
+| tests' helper `query_unary` (`rel(?x)` built from a name) | 2 577 (1 096) | 42 (14) | – |
+| a test's own line | 501 (331) | 15 (10) | 1 542 (488) |
+| `extent::read_facts_resolved` | 813 (170) | – | – |
+| the `@[simp]` guard (`simp_rewrite::guard_verdict`) | 39 (18) | 50 (12) | 15 (8) |
+| anthill-cpp-gen's `realizes_effect` | 54 (22) | – | – |
+| a constraint's `forall` guard (`eval_forall_guard`) | 52 (26) | – | 9 (3) |
+| `proof_verify::discharge_by_derivation` | 9 (9) | – | – |
+| anthill-core's unit tests | 171 (79) | – | 8 (8) |
+| the CLI's query (`run_query`, typed as written) | – | – | 137 (135) |
+| the pattern helpers, `resolve_with_messages`, `undecided_causes` | – | – | 581 (228) |
+| a constraint's count and negation guards (drained) | – | – | 186 (114) |
+
+In all, 4 323 calls of 1 750 tests hand the resolver goals no typing reached. Typed as a written
+query, 4 216 type and 107 (35 tests) are refused. Three gain a citation marker. 3 072 (1 387
+tests) gain a stamp, a fact key or a column's type: they select facts at the type the typing
+fixes, where they matched at every type (S3.4, S3.5b).
+
+**What typing them moves** (`typed-doors`): 18 rows, in four kinds.
+
+1. Ten rows whose subject is the raw reading. Each moves as the plan says it should.
+   - cbrd2's `a_goal_no_load_typed_is_an_error_when_it_runs`,
+     `a_value_no_load_paired_is_an_error_when_it_runs` and
+     `a_goal_built_at_run_time_is_passed_nothing`: the goal answers, as the query does.
+   - dk0qj's three run-time goals: each answers definitely, and no dictionary is derived from a
+     value (`derived: 0`, was 2).
+   - s4d63's `a_query_goal_is_passed_its_dictionary`: passed, not derived.
+   - cynpe's three: `Conv.tag("km")` reads `A` off the one provision, as the clause has since
+     CXR5B, and answers 3. They ask an unreduced call at run time, and a raw goal no longer
+     reaches one.
+2. Four rows read an answer as a term. A typed goal answers on its occurrence (`Value::Node`):
+   `nonvar_residualizes_when_permanently_unbound`,
+   `a_projection_binding_its_own_receiver_var_is_refused`, typing_test's
+   `field_access_entity_extracts_field` and wi635's `omitted_field_var_freshens_per_match`. The
+   value is right (wi635's is `1`). The rows call `expect_term`, or match `Value::Term`.
+3. One wrong answer: map_keys's `the_laws_guard_compares_at_the_maps_key_type`. `literal()` answers
+   `false`; it should answer `true`. The law's guard `neq(?k, ?k2)` is typed at the redex, at the
+   map's `K`. That typing is written on the call's classification, and the goal has no citation
+   marker. So the probe took the goal for untyped and typed it again as a query. The typing refused
+   it (`neq`'s `PartialEq` at a type nothing fixes), but it had already rewritten the call's
+   classification. The guard then compared the keys by their structure, and the law fired.
+4. Three flatness rows, 7ypgm's. Typing a raw goal at each call interns its fresh type variables:
+   2 to 6 entries a call (`a_head_match_over_an_entity_goal_interns_nothing`: 6).
+
+**What a refusal moves** (`typed-strict`). 40 rows: `typed-doors`' 18 less map_keys, and 23 more.
+
+- 14 rows ask `query_unary`'s `rel(?x)` at a relation whose column holds a type parameter, and
+  get no answer: bhcvt's three, shed7, kpbvx, qv5w5, s33, s34, 9wvt7's two, wi936, wi582's member
+  row, cbrd2's stream row, 8rjk8's indexed-seq row. A file refuses the same query; each row writes
+  the type.
+- 8 rows' subject is a run-time verdict on a goal the typing refuses: gfs6a's four, nar1x, wi1043,
+  wi1044's backtracked receiver, wi879. Each expected an undecided, conditional or faulted answer.
+  One, gfs6a's `a_body_that_never_reads_the_slot_runs`, expected an answer from a call a file
+  refuses.
+- 1 row, 8rjk8's `a_value_guard_and_a_requires_guard_compose`. The `@[simp]` guard is rebuilt and
+  refused, so the law declines.
+
+map_keys passes again. Its guard is refused, the law declines, and the map answers by `K`'s `Eq`.
+The other nine map rows of the guard pass the same way. The guard reads only the answers, so a
+refused guard reads as a false one.
+
+**The refusals** (107 calls, 35 tests).
+
+- The `@[simp]` guard, rebuilt at each fire from the law's condition: 50 calls, 12 tests (the map
+  rows: map_keys, 4dyr6, pwk0x's four, qj6x1's two, brt4y, map_builtins; 8rjk8's two). Each
+  is `neq` at a type nothing fixes. The guard was typed at the redex, and the rebuilt goal lost it.
+- `query_unary`'s `rel(?x)`, over a relation whose column has a type parameter: 42 calls, 14 tests.
+  "Left open" in 10 (shed7, bhcvt's three, 8rjk8, kpbvx, 9wvt7, s33, s34, qv5w5), and "a value
+  whose sort provides" in 4 (wi936, wi582, 9wvt7, cbrd2). A file refuses the same query; the row
+  writes the type.
+- A test's own goal, 15 calls of 10 tests. Its subject is a run-time fault or an undecided answer,
+  and the typing refuses the goal first: gfs6a's four (a requirement no provider answers), nar1x,
+  wi1043 (a call nothing can run), wi1044's two (an ambiguous dispatch, a receiver at a type nothing
+  fixes), wi1037, and wi879 (`gt` of a `String` and an `Int64`).
+
+**Drained queries** (`typed-drained`): 1 412 calls. Typed as written, no row moves. 514 calls of
+318 tests gain stamps the drained reading does not write. The written reading refuses 10 calls of 4
+tests that the drained one takes, each "left open":
+
+- 0rrqp's `tag3` (`KB.execute`), the query `tag3(e)` rebuilt as `tag3([], ?x)`;
+- s33's `tagV` under a `not`, a `forall` and a `|` (`KB.execute`, a constraint's guard);
+- 76kzn's `applies`, at an effect row;
+- s2's guard, `tagV` and `held`.
+
+Each was typed where it is written, at load. The value it is rebuilt from has lost the type that
+fixed it there.
+
+**Where no typing can run today.** The `&self` doors (`resolve_lazy*`) cannot type. 1 221 calls
+reach them, 1 038 with typed goals and 183 without (internal callers capped at 20 a test):
+
+- the goal under a `not` (`step_naf`: 76 calls, 30 tests) and the proof sub-searches
+  (`prove_rule_predicate` 32, `step_sld_proof_of` 3). Each is a part of a query typed as a whole;
+  it takes the types the whole's typing gives it. That is S3.5c's own item, the goals under `not`,
+  `|` and a quantifier.
+- `KB.execute` from a program: anthill-stl's `execute_at` (31 calls, 21 tests) and
+  `execute_logical_query` (25, 18), not typed at all; eval's `kernel_not` (3). These are the drained
+  question below.
+
+**`kb.simplify`.** 68 calls, all from tests. Typed as a file types an operation body: 29 type,
+39 are refused. A file refuses the same terms. Loaded as written,
+`operation f() -> Int64 = keep(5, 7)` and `= Lib.pick(2, 9)` are refused with the probe's words;
+`= Lib.pick(9, 2)` loads, the load's rewrite firing.
+
+- A call of an operation only a guarded law defines, where the law declines: 16 calls, 8 tests
+  (8rjk8's five rows, 7nbzx's two, 8dxvk). Nothing can run it.
+- A law of a spec, at a carrier that does not provide the spec: 12 calls, 8 tests (wi582's three,
+  rule_head_bound, wi743, ak2aj, pw9a0, wi283). `keep(5, 7)` at `Int64`, with no `provides Lib`.
+- An argument that does not fit, on purpose: 5 calls, 4 tests (wi596's two, wi582's sibling row,
+  8rjk8's compose row).
+- A unit test's hand-built term, over symbols a file cannot write (`f`, a bare `add`): 5.
+- simp_defined_call's rewrite limit, the typer's check that a rewriting ends: 1.
+
+16 tests rewrite with a typed equation (R4). In 5 every term they hand it types, and the rewrite
+can read its types off the typing. In 11 a term is refused, and those rows are rewritten.
+
+**Cost.** Typing the door goals no typing reached took 0.53 s of the suite, beside 6.8 s of running
+them. `query_unary`: 0.33 s beside 2.1 s, a median of 94 µs a call. The `@[simp]` guard: 43 ms
+beside 27 ms, a median of 327 µs, more than its search. cpp-gen: 10 ms beside 4 ms.
+`read_facts_resolved`: 24 ms beside 83 ms. The 1 412 drained queries typed as written: 0.32 s (the
+drained typing they have today was not timed apart). The 68 simplify terms: 49 ms beside 32 ms of
+rewriting.
+
+**Taken by default (say if one should go otherwise).**
+
+12. **A typed query is a type.** The typer returns it; the lazy doors and the resolver's internal
+    entry take only it; `kb.resolve` and the `&mut` doors type a raw goal and hand on the typed
+    query. A goal is not told typed by looking at it: the map_keys guard is typed with no marker,
+    and was typed again. The `@[simp]` guard, a clause's body and a constraint's guard hand on what
+    their typing gave them.
+13. **A row that reads an answer reads it through the view** (`TermView`): the four rows of kind 2.
+14. **A row whose subject was the raw reading asks the typed one.** cbrd2's three answer; dk0qj's
+    and s4d63's are passed their dictionaries. cynpe's three need a call the typing admits and no
+    provider answers at run time. The build looks for one; if there is none, their subject is the
+    refusal at load, and the rows say so.
+15. **A `kb.simplify` row whose term a file refuses is rewritten to one a file takes.** A law of a
+    spec is asked at a carrier that provides the spec. A law-defined operation gets what runs it
+    where the law declines. A unit test declares its symbols. The typing has no exception for a
+    law: one typing (question 2 (a)).
+
+**Questions for the user.**
+
+3. **How a refused raw goal reaches its caller.** A raw goal typed at the door can be refused, as
+   a file's query can.
+   (a) **As an error.** `kb.resolve` and the `&mut` doors return the refusal as an `Err`, as
+   `KB.execute` does (`LowerError::QueryRefused`). The typed query's own door cannot be refused, and
+   keeps its signature. About 570 call sites change, most of them in tests: `resolve` 470,
+   `resolve_with_stats` 69, the `_goals` doors 31.
+   (b) **As a run-time fault**, as `typed-strict` does: no answers, and the refusal in
+   `ResolveStats::errors` and `faults`. No signature changes. But `kb.resolve` returns only the
+   answers, so a refusal reads there as "no answer". `typed-strict` shows it: the refused `@[simp]`
+   guard read as a false one, and 10 of its 12 rows passed.
+   Recommended: (a). (b) is silent wherever the stats are not read.
+4. **A query rebuilt from values.** A constraint's guard is lowered again from the constraint's
+   value at each check. `KB.execute` lowers the query value a program hands it. Today both are typed
+   in the drained reading, or, through anthill-stl, not at all.
+   (a) **The load's typing travels with it.** A guard runs the goals its `⊥ :- …` clause was typed
+   to at load, opened at the row's values; it is not lowered again. A query value the program wrote
+   holds the goals the load typed where they are written. Only a query assembled at run time from
+   parts is typed where it runs, as written, refusals included. s2's row already says this:
+   `a_constraint_guard_is_decided_as_its_clause_was_typed`.
+   (b) **Each is typed as written where it runs**, from its values. The four tests above are refused
+   (0rrqp, s33, 76kzn, s2: 10 calls). A guard is checked at the types its rebuilt goals fix, not at
+   those its clause was typed at.
+   Recommended: (a).
+5. **The store, when the same raw goal is asked again.** Typing a goal interns its fresh type
+   variables, 2 to 6 entries. The store is monotone (WI-SPGBP), so a goal typed at every call grows
+   it at every call.
+   (a) **A raw query's typing is kept**, keyed by its goals, until the next load. Asked again, it is
+   not typed again. 7ypgm's three rows hold as written: each measures from the second call.
+   (b) **Typed at every call.** The store grows with each call. 7ypgm's rows type their goals once
+   and run the typed query.
+   Recommended: (a). Not offered: a typer that interns nothing, as the resolver's links stopped
+   doing in n20ez. That is a change to the whole typer.
+
+**S3.5c's build, as measured.** In this order, each step with its rows and its back-outs.
+
+1. The typed query (taken by default 12). The `@[simp]` guard, a clause's body and a constraint's
+   guard hand on what their typing gave them.
+2. The raw doors type their goals (questions 3 and 5).
+3. A goal under a `not`, a `|` or a quantifier takes the whole's typing. `step_naf` and the proof
+   sub-searches run typed goals.
+4. The drained reading goes (question 4): `KB.execute` in anthill-core and anthill-stl, and the
+   constraint guards.
+5. `kb.simplify` types its term (question 2 (a)), and the rewrite reads R4's types off that typing.
+
+Rows: the 18 and the 23 above, the 4 drained, and the 26 tests whose `kb.simplify` term a file
+refuses.
+
+**Decided (user, 2026-12-06): questions 3 (a), 4 (a) and 5 (a).** "Yes, all three."
+
+- A refused raw goal is an `Err` from `kb.resolve` and the other `&mut` doors, as `KB.execute`
+  returns it. The typed query's own door cannot be refused.
+- A query rebuilt from values carries the load's typing. A guard runs the goals its clause was
+  typed to. A query value the program wrote holds the goals typed where they are written. Only a
+  query assembled at run time from parts is typed where it runs.
+- A raw query's typing is kept, keyed by its goals, until the next load.
+
+## S3.5c — built (2026-12-06)
+
+The resolver runs goals a typing gave, and nothing else (060.1 §8.24 (i), §9 item 5). Items 1 to 4
+of the build are built, in the order measured. Item 5, `kb.simplify`, is built after them ("S3.5c
+item 5 — built", below).
+
+**What landed.**
+
+1. **A typed query is a type** (`kb/typed_query.rs`, `TypedQuery`; taken by default 12). The typer
+   returns it: a written query's (`convert_query_terms`), a raw goal's (`type_query`). The lazy
+   doors (`resolve_lazy`) and the typed doors (`resolve_typed*`) take only it. What hands on a
+   typing it already has says so (`TypedQuery::from_typing`): a clause's body opened at an
+   answer's values, a `@[simp]` guard typed at its redex, the goal under a `not`, a proof's
+   sub-goal. The typer's own search over the relations its declarations are stored in is
+   `TypedQuery::typers_own`.
+2. **The raw doors type their goals** (questions 3 (a), 5 (a)). `kb.resolve`, `resolve_with_stats`
+   and the `_goals` doors type the goals as a written query's, and return a refusal as an `Err`
+   (`QueryRefused`, in a written query's words). The typing is kept, keyed by the goals, until the
+   next load (`typed_query_cache`, dropped by `invalidate_rule_goal_columns`).
+3. **A goal under a `not`, a `|` or a quantifier takes the whole's typing.** The walk opens a
+   scope where a goal's commitment ends (`GoalScopes`): each branch of `|` its own, one for a
+   negand's or a quantifier's slots, one for a discharge's parts, and the scope around for a
+   conjunction's. It records each goal on a relation, and each goal over an entity's facts, in its
+   scope (`ScopedGoals`). Once the clause or the query is typed, each scope is read on a copy of
+   the typing around it (`settle_scoped_goals`). Its goals are met with their columns there, and
+   their fact keys and column types are read on that copy and written on them, as the clause's own
+   goals' are. A goal over an entity's facts in a scope is at a fresh instance of its sort, as a
+   committed one is: a goal is no value, and `not`'s declared `query: Term` is not its type.
+
+   Nothing is refused in a scope, as before: §9 holds the goals a clause commits to. A goal in a
+   scope that fixes no type selects its facts at every type, and passes nothing. An argument that
+   does not fit its column fixes nothing there: the goal is read at the columns the rest of it
+   leaves, each column met alone. Measured: 28 such goals in anthill-core, each a fixture that
+   misfits on purpose (yfd7f's `flt(?v)` in a branch and `not(anyBranch(3.5))`, wf14z's branch and
+   negation, atvc1's `not(Wrap[T = Int64].el("a"))`). `step_naf` and the proof sub-searches need no
+   change: the negand they hand their sub-search is the stored one, routed by the load.
+
+   S3.5b's two skips in `stamped_param_at`, closed. Neither fires in the suite. The first is
+   reachable from a file all the same: a typed variable inside a head argument, `rule
+   nested[T](wrap(?x: T)) :- true`, loads and runs, and no column's bound names `T`. Its bound was
+   skipped, the goal passed nothing, and the fill read `T` off the value. Now the argument is typed
+   with each typed variable in it at its bound (`Wrap[T = T]`), and that type is met with the type
+   the goal puts the column at. The second, a slot the goal's column types lack, is a goal whose
+   shape is not the clause's head: named so (`StampedAt::NotItsHead`), and passed nothing.
+4. **The drained reading goes** (question 4 (a)), and `QueryReading` with it.
+   - A quantified constraint's goals are typed as one query at load (`type_constraint_goals`;
+     decided below). Its guard runs them: the condition's, then the body's at each binding
+     (`GuardGoals::Written`, `ConstraintTyping`). A constraint the typing refused is not checked.
+   - A relation an operation body cites carries its goal as typed there (`Value::Relation`'s
+     `typed`). `project` and `rename` keep it. `negate`, `union`, `where`, `join` and `fix` build
+     a query at run time, typed when it is drained, as written.
+   - `KB.execute`, in anthill-core and anthill-stl (`execute_at`), types the query as written. A
+     refusal is `malformed_query`, and nothing is searched.
+   - A host's guard (`KB.add_guard`) is lowered and typed as written, as before.
+
+**Decided (user, 2026-12-06): a quantified constraint is one query, with no clause** ("Query, no
+container"). Question 4 (a) had a guard run the goals its `⊥ :- …` clause was typed to. Nothing
+resolves `⊥`, so that clause was never used as a clause. A quantified constraint's goals are typed
+as one query instead, as λProlog reads `∀x. C(x) ⊃ B(x)`: a goal, not a clause. The binder is one
+variable, and the condition and the body type it together (option (a)). So a type the body fixes
+narrows the range. A denial keeps its clause: it is a rule body with the head `⊥`.
+
+**A constraint's goals are held to what a rule body's goals are held to** (kernel-language §6.2),
+where a written query's are held to §9 alone. Each check below, which its `⊥ :- …` clause had as a
+rule and lost with it, is read for the constraint's goals:
+
+- a domain goal at a type nothing fixes: the walk's findings, as `finish_clause_typing` reports a
+  clause's;
+- every late position that does not fit (a query's types nothing);
+- a goal's argument that does not fit its relation's column (the query arm of
+  `settle_late_positions`). FOUND building the rows: `forall ?x: isInt(?x) -: isColour(?x)` loaded
+  and was reported violated by `wrap(1)`, where its rule twin is refused;
+- a `===` or `!==` goal's two sides at types that do not meet (`settle_equality_sides`). FOUND so:
+  `forall ?x: num(v: ?x) -: ?x === "a"` loaded and was violated, and the `!==` form loaded and held;
+- a call that performs an effect, and a function handed over that performs one (the dispatch walk);
+- a variable's written type, its bound (`settle_constraint_bounds`);
+- one variable at two declared types (`contradictory variable types`);
+- the goal readings and names-nothing checks (`check_rule_body_goals`,
+  `check_rule_body_goal_readings`).
+
+Probed and covered by the query typer's own refusals, so not read again: a spec call at a carrier
+nothing provides (`check_rule_body_requirements`, WI-642's fixture), and an operation's `requires`
+at a carrier that provides nothing (`check_rule_body_operation_requires`, NR6FJ's).
+
+A refusal names the constraint: `in chk.goals (constraint)` (`TypeErrorContext::Constraint`). A call
+at a type nothing fixes says "a constraint has no caller to pass the dictionary". A misfit at one
+goal's place keeps its own context, as a rule's does (`type mismatch in isColour._1 (rule-column)`).
+
+A constraint's written type may leave a parameter for its goals to fix, as decided at S3.4 (s3's
+`holds`, `no ?x: pl(?x: List), q(?x), ?x = [7] -: true`, `q` fixing `T` at `Int64`). A query's
+typed variable that leaves one unwritten is refused. Tried in this build, a refusal of the
+constraint's moved that row, and was taken out.
+
+Where the guard has no typing: one checked before any typer run (a load that stopped before its
+typer) says its goals are not typed (`LowerError::ConstraintNotTyped`). A fact asserted under a
+constraint the load refused is rejected.
+
+**Rows.** New: `wi_dapcn_s35c_scoped_goals_test` (item 3), `wi_dapcn_s35c_constraint_query_test`
+(the constraint's checks and its guard). Moved:
+
+- s2's `qq`, `forall ?x: tagV(?x) -: isInt(?x)`, holds: `isInt` fixes `tagV`'s `T`, and `wrap(red)`
+  is not asked (was violated by it). `typedOne` holds. `open`, `forall ?x: tagV(?x) -: true`, is
+  refused at load.
+- s33's three quantified constraints had the body `isInt(?x)`, which now fixes `?x` for the
+  condition. Their body fixes nothing now (`-: true`). The two whose condition holds `isInt` in a
+  scope (a branch, a quantifier's body) are refused: the scope fixes nothing around it. The
+  control, whose condition writes `isInt(?x)` as a conjunct, loads. s33's negand row: `KB.execute`
+  of `tagV(?x), not(isInt(?x))` is refused where it runs.
+- cbrd2's constraint at a type nothing fixes: one refusal, naming the constraint.
+- g8e02's two labels: `positive` is a denial now, `?x > 0 :- p(?x)`. A quantified constraint stores
+  no goals clause.
+
+**Back-outs** (measured over `wi_tests`, 2026-12-06; one build, a switch per mechanism, removed
+after). With none, 10 640 rows pass, and 10 643 with the three W rows. Each fails the rows it
+names and no other row of the binary.
+
+| | backed out | fails |
+|---|---|---|
+| Q | a constraint's guard runs its goals untyped, lowered as before | 15 rows in 8 files: cbrd2's constraint rows (5) and its stream pairing, kdhqq's two, s2's two guard rows, this step's two guard rows, s3's quantified bounds, fdpj8's op-call guard, s4d63's guard goal |
+| C | a scope is not read: its goals are routed by their arguments' shapes and matched at every type | the three scope rows: a tuple in a scope, a written query's scope, a branch's goal over facts |
+| N | a typed variable inside a head argument is skipped | its row |
+| WB | the branches of `\|` share one scope | `two_branches_type_one_variable_apart` |
+| WN | a negand, a quantifier's body or a discharge inside a scope is read in that scope | `a_scope_inside_a_branch_is_a_scope_of_its_own` |
+| WS | S3.3's reading of a query's scopes for its variables' types: every goal read where its connective stands | `a_goal_in_a_branch_types_no_call_outside_it` |
+| L1 | a constraint's constructions are not judged (`judge_construction_instances`) | 0jwyf's domain goal at a lambda type in a constraint |
+| L2 | a constraint's findings are kept as a query's are | 0jwyf's row, and the comparison row |
+| L3 | the dispatch walk does not read a constraint's goals | 76kzn's three: an effectful call, a function handed over, a refused constraint not checked |
+| L4 | a constraint's bounds are not settled (`settle_constraint_bounds`) | s2's `a_constraint_guard_runs_the_goals_its_typing_gave` |
+| L5a | `check_rule_body_goals` does not read a constraint's goals | 76kzn's `a_constraint_goal_is_typed_and_name_checked` |
+| L5b | `check_rule_body_goal_readings` does not read them | 76kzn's two goal-reading rows |
+| L6 | one variable at two declared types is not refused | the contradiction row |
+| L7 | a constraint's refusal is named as a query's | cbrd2's `a_constraint_at_a_type_nothing_fixes_is_refused_as_its_clause` |
+| L8 | a refused constraint's guard holds | a fact under a refused constraint |
+| L9 | a guard with no typing types its goals where it runs | a guard checked before any typer run |
+| L10 | a constraint goal's argument that does not fit its column fixes nothing | the column row |
+| L11 | a constraint's `===` and `!==` sides are not compared | the comparison row |
+| R | a cited relation's goal is typed again, as written, when it is drained | 0rrqp's `a_bound_at_the_callers_parameter_is_checked_through_its_domain_only` (refused, `tag3`'s `T` open); s33's `a_fill_with_nothing_passed_reads_the_value`, by its count |
+| X | `KB.execute`, and the drain of a relation a combinator builds, run the query untyped | 81 rows in 25 files: the relation algebra's (wi714, wi727, wi729, wi730, wi731, wi739, wi762, wi1127, yqb1y; 46), c6vn0's 7, aagb8's 7, cbrd2's typed execute and condition rows (4), vtkq4's 3, and one to two in eight more |
+| B7 | a quantified constraint's goals clause takes the constraint's own label | g8e02's two label rows |
+
+The W switch of the first run failed no row. It backed out three things at once, and at the top of
+a clause a connective's slots are one scope either way. It was split, and a row written for each.
+The first rows written for WN failed with no switch: a branch's `?y <=> wrap(v: green)` fixes the
+head's column, and the citation passes that type to every branch. They now have a branch that
+answers nothing (`| false`). WS is S3.3's mechanism, not S3.5c's. Since S3.5c no row drove it:
+the typing's scopes refuse s33's scope row first. The WS row asks a rule's goal in a branch; a
+goal over an entity's facts there does not leave `?x` open (Left).
+
+The first run of L6 ended in a SIGSEGV after 96 s, with no stack-overflow message, while wi285's
+deep-nesting row (the binary's longest, two minutes) was running. Run again, L6 failed its one row
+and no other, and wi285's row passed. Not reproduced; seen once.
+
+**Left.**
+
+- ~~**Item 5, `kb.simplify`**~~: built ("S3.5c item 5 — built", below).
+- ~~**A written query is held to §9 alone.**~~ Built: a query is typed as a clause with no caller
+  ("S3.5c item 6 — built", below). Was: a goal's argument that does not fit its column, a `===`
+  side that does not meet the other, any other position that does not fit: each types nothing in
+  a query (the CLI's, `KB.execute`'s, a raw door's), and is refused in a constraint's goals.
+- **A goal over an entity's facts in a scope types its variables for the whole clause.** The walk
+  types its construction in the clause's own typing, as a value is; only its fact key is read in
+  its scope. So `(num(v: ?x) | true), PartialOrd.gte(?x, ?x)` is typed at `Int64`, where a rule's
+  goal in the branch, `(numR(?x) | true)`, leaves `?x` open and the query is refused (MEASURED,
+  writing the WS row). §5.3 says such a goal types its variables for itself alone. Older than
+  S3.5c: S3.4 typed the construction so too.
+- **A sealed load's quantified constraints are typed again at each later load**
+  (`constraint_goals_to_type` asks no seal question). A sealed rule body is typed once, and a later
+  load that changes how it reads is refused (`ChangesSealedCode`); a constraint has no such check.
+  The standard library has no quantified constraint today (its one constraint is a denial), so
+  nothing is typed again in the product.
+- **Typed again, a constraint's goals read the stamps of the earlier typing**: the query arm reads
+  its variables at the columns the load stamped (`seed_typed_query_variables`).
+- **A written type naming a sort's own parameter, in a quantified constraint, is flexible**: read as
+  the parameter's variable, which the goals may fix. A rule's is rigid in its body.
+- **A citation relation carries no fact key**, as the drained reading did. A combinator over a
+  citation (`where`, `join`, …) is typed again as written when it is drained.
+- **Run-time paths no raw goal reaches now.** Each row that reached one asserts the door's refusal
+  or the typed answer instead; whether the suite reaches any of them still is not measured (S4's):
+  the supplier tie read as UNREDUCED (nar1x, cynpe, wi1044), WI-938's stuck state for an unground
+  body-less call (wi1043), the bridge's entry check `spec_call_reads` (wi1037), the
+  `OrdVerdict::SortMismatch` diagnosis (wi879), the per-answer reclassification
+  `classify_unstamped_spec_op_call` (wi1044), the bridge's recorded absence of a slot no provider
+  answers (gfs6a), "passed by no caller" (cbrd2), and the bridge's derivation from values with its
+  sole-provider rule (dk0qj, s4d63).
+- **Older gaps met rewriting the rows**, not built:
+  - 9wvt7's `bareNamed`: its column leaves `T` and `E` open where `lambdaFixed`'s are fixed. The row
+    asks it at a written `Result[T = Int64, E = Boom]`.
+  - A set column at an interface type cannot be asked by a written type: `HashSet` answers nothing
+    for a `SetLiteral` fact. wi936's `bagged` row asks the ground pattern.
+  - A clause whose head column is at an interface (`streams(?x: Stream) :- listed(?x)`) and whose
+    body reads it from a relation of plain values answers nothing for a typed caller (wi582).
+  - The functional-relation view takes no operation a rule is written for
+    (`functional_relation_arity`): `opaque("km", ?r)` of an operation only a guarded `@[simp]` law
+    defines answers nothing, where `?r <=> opaque("km")` is UNREDUCED (cynpe).
+  - cbrd2's `tailOfAny`: the instance the member returns is not seen at a query; the query writes
+    the list's type.
+
+**Reviewed** (/code-review high, 2026-12-06). Five findings.
+
+- Fixed: the kept raw-query typings grew without bound. A query built afresh at each call (an
+  occurrence per `KB.execute`) is never found again, and only a stored clause emptied the map. It
+  is now emptied when it holds 4 096 (`TYPED_QUERY_CACHE_CAP`). Row:
+  `kb::typed_query::tests::a_raw_querys_typing_is_kept_and_the_map_is_bounded`. It fails with the
+  emptying backed out, and only that row.
+- Fixed: a constraint the typer refused was skipped in silence at every later load, and never
+  typed again. It is now typed at each load, as a rule body is, so a later load that leaves it as
+  it was is refused for it too. Row: `a_later_load_is_refused_for_a_constraint_an_earlier_one_refused`
+  (s35c constraint query). It fails with the refused constraint filtered out again, and no other
+  row of the file does.
+- Left: `kernel.not` turns a refused goal into `EvalError::Internal`, which the resolver bridge
+  asserts against in a debug build. It does the same for a flounder, a fault and a cut search.
+  Raising `malformed_query` instead means declaring the raise on `kernel.not`.
+- Left: a goal over an entity's facts in a scope (above).
+- Not a bug: `stamped_param_at`'s `NotItsHead`. A goal's stamp has the goal's own shape, after the
+  loader assigned its positional arguments to declared fields and filled the omitted ones. So a
+  goal whose stamp lacks a head slot cannot match the head.
+
+**Gate** (2026-12-06, with the switches and the probe out). Before the review's fixes:
+`scripts/test.sh` 13 408 passed, 0 failed, 26 ignored. After them: `scripts/test.sh` 13 410
+passed, 0 failed, 26 ignored (the two review rows); `scripts/families.sh` green, no verdict moved;
+`ANTHILL_TEST_TWO_STEP_LOAD=1 ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` 12 321 passed,
+0 failed, 9 ignored.
+
+**Spec** (agreed with the user, 2026-12-06). `kernel-language.md`:
+
+- §6.2: a quantified form is typed as one query. The condition's goals and the body's type the
+  binder together, a written type is read the same way by the guard and the typer, and goals that
+  leave a type open refuse the constraint at load. This replaces "a typed variable is read by the
+  guard as without its type". The rows are s2's `a_constraint_guard_runs_the_goals_its_typing_gave`.
+- §6.2, "Desugars to:": a quantified form desugars to no clause.
+- §5.3, `KB.execute`: a query a program builds is typed as a written query is, and a refused one
+  is searched for nothing. A cited relation keeps its body's typing through `project` and
+  `rename`, and a relation the other combinators build is typed as written when it is drained.
+- §3, labels: only an ordinary denial has a goals clause, `<label>-goals`.
+
+## S3.5c item 5 — built (2026-12-06)
+
+`kb.simplify` types its term (question 2 (a)), and the rewrite reads R4's types off that typing.
+
+**What landed.**
+
+1. **The term is typed as eval types a host's call** (`typing::host_call_env`,
+   `typing::type_host_call`). That is how a file types an operation body: the call is typed in an
+   operation body of `anthill.host.call`. Eval's host call and `kb.simplify` share the two. A
+   requirement the typing parks as unsuppliable is a refusal there, in both
+   (`UnsuppliableRequirement::into_refusal`, which the load's report uses too).
+2. **A refusal is the answer.** `kb.simplify` returns `Result<TermId, QueryRefused>`, as the raw
+   doors do (question 3 (a)), in a written query's words. Nothing is rewritten.
+3. **The rewrite reads the typing.** The typing applies the equations a file's typing applies,
+   where it proves they apply. The resolver's rewriter then runs over the typed occurrence, not
+   over the term handed in. R4 reads a matched occurrence's type off its stamp (`value_type_term`
+   reads `inferred_type` first), so nothing is read off the value. The resolver's phase still
+   fires on the typed node in four rows (wi523's headed equation, 8j8ng's right-side variable,
+   8rjk8's bound the guard fills, pw9a0's compound bound; MEASURED with a print).
+4. **The answer is the typed form**, also where nothing fires: a labelled call comes back in
+   parameter order (WI-20260827-1F0QP). An answer that is not the term handed in does not say a
+   rewrite fired.
+
+**Rows.** New: `wi_dapcn_s35c_simplify_typed_test` (4).
+
+- `keep(Mk.empty(), 5)` fires to `5`, as a file's `Lib.keep(Mk.empty(), 5)` does. The typing
+  reads `Mk.empty()` at its declared result, `List[T = Int64]`. Read off the value, a call has no
+  list type, and the law declined.
+- A requirement nothing at the call supplies is refused, as a file's body refuses the call:
+  WI-945's shape at `Int64`, `Holder.twice(5)` with two providers of `Scaling` that disagree on `F`.
+- A term its typing refuses is an `Err`: `keep([1], true)`, "type mismatch in keep.y (op-arg):
+  expected Int64, got Bool".
+- The control, `keep([1], 5)`, fires either way.
+
+Every caller takes the `Result`: 45 calls in 12 test files, and 5 unit tests. The rows whose term a
+file refuses are rewritten as taken by default 15 says:
+
+- a law of a spec is asked at a carrier that provides it: wi582's three (`Lib` provided by `Int64`
+  and `Bool`; the sibling row by `keep(x: A, y: B)` at two pairs), rule_head_bound, wi743, ak2aj,
+  pw9a0;
+- a law-defined operation has a body that runs it where the law declines: 8rjk8's rows, 7nbzx's;
+- a carrier that does not provide the spec is refused, where the rewrite declined before: wi283's
+  lacks-spec row, wi596's two, 8rjk8's requires-guard row, 7nbzx's enforced row;
+- the unit tests declare their symbols (`simplify_kb`), and one row is added: an undeclared `f(42)`
+  is refused, "unknown functor";
+- simp_defined_call's limit row: at 61 the chain ends at `0`; at 60 the term is refused, naming the
+  limit, as the load refuses the call in an operation body. It stopped one short, at
+  `peel(z(k: 0))`, while the term was rewritten untyped.
+
+A row whose subject is the resolver's rewriter itself drives it alone (`apply_eq_rules` over the
+term), as a value a goal is bound to at run time reaches it: resolve.rs's two gate rows,
+wi283_typer_firing's and simp_rewrite's phases-agree rows, 8dxvk's term half, mhrn1's labelled
+receiver, the second half of wi582's woven row.
+
+**Back-outs** (measured 2026-12-06; one build, a switch per mechanism, removed after). U and R over
+every `kb.simplify` caller (16 modules of `wi_tests`, 165 rows, and the lib's 15); P over all of
+`anthill-core`. With none, every row passes.
+
+| | backed out | fails |
+|---|---|---|
+| U | `simplify` rewrites its term untyped, as before | 10 rows and 1 unit test: this item's three typed rows, wi283's lacks-spec row, wi582's woven row, wi596's two, 7nbzx's enforced row, 8rjk8's compose row, simp_defined_call's limit row; `simplify_refuses_a_term_its_typing_refuses`. The control passes |
+| R | `simplify` types its term, and rewrites the term as handed in | `a_call_is_read_at_its_declared_result`, wi582's woven row |
+| P | a requirement the typing parks is no refusal (`type_host_call`) | 10 rows: this item's parked row, and nine of eval's host calls (wi236, wi818, wi826, wi865, wi868, 7bjgq's two, pwk0x, s4d63) |
+
+simp_defined_call's back-outs, measured again over its file: (7), the typer's fuel the default,
+and (9), the load not keeping its limit, each fail its three rows of the limit, the `simplify` row
+among them; (10), `simplify`'s own rewriter at the default, fails none. The typer rewrites the chain
+at the load's limit or refuses it, so the rewriter has nothing left to stop.
+
+**Reviewed** (/code-review high, 2026-12-06). Six findings.
+
+- Fixed: the refusal row asserted only that the text names `keep`; it asserts the misfit now.
+- Fixed: `simplify`'s doc says its answer is the typed form, and is no evidence of a rewrite.
+- Not a bug: the lowering's `expect`. A law's right side cannot hold an `if` (it does not parse
+  there), so the typer's splice is a term.
+- Not a bug: the resolver's phase over the typed node is driven (above).
+- Left: a term holding a logic variable, and the typing not kept (below).
+
+**Gate** (2026-12-06, switches and probes out, after the review's fixes): `scripts/test.sh` 13 415
+passed, 0 failed, 26 ignored; `scripts/families.sh` green, no verdict moved;
+`ANTHILL_TEST_TWO_STEP_LOAD=1 ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` 12 326 passed, 0
+failed, 9 ignored.
+
+**Found building it** (older than item 5; each holds in an operation body as at `kb.simplify`):
+
+- **A law's labelled call pattern never matches a typed call.** The typer writes a call
+  all-positional, in parameter order (WI-20260827-1F0QP). A law's pattern keeps its labels:
+  `member(?x, insert(?x, s: ?s)) <=> true` does not rewrite `Bag.member(5, Bag.insert(5, s:
+  ibag()))` in a body. Written positionally, `member(?x, insert(?s, ?x))`, it does. A dot call,
+  `ibag().insert(5)`, is not rewritten by either. mhrn1's row drives the rewriter alone.
+- **A law whose right side calls through its guard's requirement alone is refused where the typer
+  fires it.** `pick[T](?x: T) <=> Tagger.code() :- Tagger[C = T, Out = Int64]`: the typer splices
+  the right side as written, where `Tagger.code()` has nothing to select a provider by. A file's
+  `operation outside() -> Int64 = Lib.pick(Red.red)` is refused, "no provider can be selected
+  here", and so is `kb.simplify(pick(red))`. 8dxvk's row drives the rewriter alone.
+- **`[]` is typed `List`, with no element type, where a call takes it at `List[T = Int64]`.** The
+  stamp is the constructor's own type, and the call's instance is not written back on it. A typed
+  equation that reads the element type declines: `Lib.keep([], 5)` in a body runs `Int64.keep`, and
+  `kb.simplify(keep([], 5))` answers the term (MEASURED). The order of the arguments does not change
+  it.
+- **A rewrite's result lowered to a term loses the typer's dispatch.** `kb.simplify(double(5))` is
+  `Summable.plus(5, 5)`. Run untyped (the test-only `run_with_requirements`), it is
+  `OperationBodyMissing`; a host's call types it again first.
+
+**Left.**
+
+- ~~**A term holding a logic variable, where the typer fires a law over it.**~~ Built
+  (2026-12-07): the typer matches a law one way, and `kb.simplify(g(?q, 7))` answers `?q`. The
+  cause, and where else it reached, in "S3.5c item 5 — the typer matches a law one way" below.
+- **`kb.simplify`'s typing is not kept**: each call types its term again (the 68 terms of the
+  measurement: 49 ms beside 32 ms of rewriting). No product caller.
+- **Two product paths still call the rewriter on what they hold.** The resolver's rewrite of a goal
+  under `simplify: true` rewrites a clause's typed goal; a value a binding put in it is read off the
+  value. How much of question 2 (a)'s "the resolver rewrites a body's goal at the types its clause's
+  typing gave it" holds is not measured. Eval's `fact_monotonicity` guard rewrites a reflect call
+  over a symbol, with no typed equation.
+
+## S3.5c item 5 — the typer matches a law one way (2026-12-07)
+
+Found building item 5, and built after it (user, 2026-12-07).
+
+**What was wrong.** A logic variable in a call belongs to the call. The typer's firing matched a
+law's left side both ways (`simp_rewrite::equation_at`, `match_view`, the resolution matcher). So a
+variable of the call took what the law had at its place:
+
+- A variable of the law, which was then left unbound. Under `g(?a, ?b) <=> ?a @[simp]`, the call
+  `g(?x, 7)` bound `?x` to `?a`. The right side's `?a` was spliced as `⊥`, and the load refused the
+  body at the law: "expected surface expression, got bottom / post-elaboration form".
+- A constructor of the law, which the law then fired on. Under `size(nil()) <=> 0 @[simp]`, the
+  call `size(?xs)` was rewritten to `0`. So `sizeByVariable([1, 2])` answered `0`, and nothing said
+  so.
+
+The resolver's rewriter matched one way already (`fire_simp_equation`, `match_view_oneway`).
+`match_view_oneway`'s doc said the typer did too.
+
+**Where a variable meets the typer's firing.**
+
+- An operation body that writes a parameter, a `let`, `lambda` or `match` binder as `?x`. WI-487
+  gives such a variable the binder's own symbol.
+- An operation body's anonymous `?` written as an argument, which WI-20261020-VQPRP admits where
+  a law discards it.
+- A term handed to `kb.simplify`.
+- Not a rule body: its variables are De Bruijn indices, which neither matcher binds.
+- Not a written query: its typing fires no law. `same(?r, g(?q, 7))` under
+  `same(?x, ?y) :- ?x <=> ?y` types and answers alike under both matchers (MEASURED). So does
+  `same(?r, g(5, 7))`: it answers no value, where the rule body `r(?r, ?q) :- ?r <=> g(?q, 7)`
+  answers `5` for `?q = 5`, the law having fired at load.
+
+**What landed.** `equation_at` matches with `match_view_oneway`. A variable of the call is inert
+there: it meets only a variable of the law, which binds to it.
+
+**Rows.** New: `wi_dapcn_s35c_law_matched_one_way_test` (six rows, three controls).
+
+**Back-out** (MEASURED 2026-12-07; `equation_at` matching with `match_view`, as before):
+
+| backed out | fails | passes |
+|---|---|---|
+| the typer matches a law both ways | the six rows: `g(?x, 7)` with `?x` a parameter, a `let` binder or a `match` binder, each refused at load ("got bottom"); `kb.simplify(g(?q, 7))` refused; `sizeByVariable([1, 2])` is `0`; `size(?)` loads, and `sizeOfAny()` is `0` (refused as a `?` read for a value with the change) | the three controls: `g(x, 7)` and `size(xs)` with `x` and `xs` written bare, and the rule body |
+
+**Census** (MEASURED 2026-12-07). A probe at `equation_at` matched each candidate both ways and
+logged where the two disagreed, over `ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` (passed,
+0 failed), and was then removed. Eleven firings disagreed, in two files:
+
+- nine in this change's rows (taken before the anonymous `?` row was added);
+- two in `wi_vqprp_unbound_variable_read_test`: `ite(true, 4, ?)` and `firstOf(4, ?)`. The `?`
+  stands where the law's right side reads nothing, so both ways fire to `4`. Only the law's
+  variable at the `?` is bound one way and left unbound the other.
+
+No stdlib body and no other row puts a variable where the two matchers disagree.
+
+**Reviewed** (/code-review high, 2026-12-07). Four findings.
+
+- Fixed: the lists of where a variable meets the firing left out a `lambda` binder and a body's
+  anonymous `?` (in the row file, `equation_at`'s comment and above).
+- Fixed: no row drove an anonymous `?` at a law's constructor. Both ways, `size(?)` loaded and
+  `sizeOfAny()` was `0`. One way, it is refused as a `?` read for a value (MEASURED both ways; the
+  sixth row).
+- Fixed: the census and the gate were placeholders here.
+- Left, older than this change: a written query's typing fires no law, where a rule body's does.
+  `same(?r, g(5, 7))` answers no value, and `r(?r, 5)` answers `5`. Raised with the user.
+
+**Gate** (2026-12-07, probe out, after the review's fixes): `scripts/test.sh` 13 424 passed, 0
+failed, 26 ignored (item 5's 13 415 and this change's nine); `scripts/families.sh` green, no verdict
+moved; `ANTHILL_TEST_TWO_STEP_LOAD=1 ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core` 12 335
+passed, 0 failed, 9 ignored.
+
+## A query is typed by a driver of its own (measured 2026-12-07)
+
+Asked by the user (2026-12-07): why do a query and a rule have two implementations, if a query can
+be read as a rule?
+
+**What the language says.** A query is a rule body with no head, and gets what a rule-body goal
+gets and nothing of its own (060.1 question 15, decided by the user 2026-11-27). Kernel-language
+§5.3: "A query is typed where it is read, as a rule body's goal is". At run time the two are one:
+the resolver runs a query's goals as it runs a body's. They differ in how they are typed.
+
+**What the code does.** Two drivers, over shared pieces.
+
+- A rule: `type_rule_bodies` (`typing/rules.rs`), once per stored clause. The clause's typing
+  (`collect_rule_var_types`) types its variables. The dispatch walk (`dispatch_calls_in_occ`) runs
+  over every goal it reads (`occ_needs_call_dispatch`): it applies the laws, dispatches dots and
+  spec-operation calls, and refuses what a body may not hold. The walked body is written back
+  (`set_rule_body_nodes`). Every disagreement is reported.
+- A query: `route_query_goals` (`typing/rule_goal_routes.rs`). Its own typing,
+  `query_goal_var_types`, reads the goals through the same `collect_occurrence_type_constraints` and
+  `settle_late_positions`, and keeps only §9 item 2's refusals. The dispatch walk runs only over a
+  goal that calls a spec operation owing an instance, or an operation taking dictionaries
+  (`typed_spec_op_calls`). Every other goal runs as written. A quantified constraint's other goals
+  are walked as well, but only for their refusals: each still runs as written.
+
+**Why there are two.** `type_rule_bodies` is written against a stored clause. It reads the clause
+by its `RuleId`, its variables are De Bruijn indices, and it writes its result into the KB. A query
+is not stored. Its variables are its answers' (`Global`), it has no head, and it is also typed at
+run time (`KB.execute`, a raw door, a guard). Each step that typed queries (073 §6.2, 060.1 §9,
+077 S3.4, S3.5b, S3.5c) added the piece it needed to the query driver. None typed the query as a
+clause.
+
+**Measured** (2026-12-07), under `g(?a, ?b) <=> ?a @[simp]` with `g` body-less, `fact p(5)` and
+`fact q(5)`:
+
+| written | answer |
+|---|---|
+| rule `viaRule() :- p(g(5, 7))` | the law fires at load: one definite answer |
+| query `p(g(5, 7))`, as the CLI reads it | not rewritten: one undecided answer |
+| the same goal at the raw door `kb.resolve_goals` | not rewritten: one undecided answer |
+| the query, with `ResolveConfig { simplify: true }` | still one undecided answer |
+| `constraint qOfG: forall ?x: p(?x) -: q(g(?x, 7))` | refused at load: "not decided … `q(g(5, 7))` holds a call no implementation runs" |
+| `constraint dn: false :- p(?x), not(q(g(?x, 7)))` | loads: a denial is a clause, typed as a rule |
+
+The law is one symptom. The Left item "A written query is held to §9 alone" (S3.5c) lists others:
+a goal's argument that does not fit its column, and a `===` side that does not meet the other, are
+refused in a rule body and pass in a query.
+
+**What the language keeps different.** Two things, both stated already:
+
+- A query has no caller. A type its goals leave open is refused (§9 item 2), where a rule's head
+  column takes it as a type parameter.
+- An effectful call. A rule body's is refused at load (§5.3). A query's "is not run: it is
+  undecided" (§5.3, the paragraph on effects).
+
+**The option.** One clause typing, entered two ways. The query `goals`, over its variables
+`?v₁ … ?vₙ`, is typed as the clause `__query(?v₁, …, ?vₙ) :- goals` with no caller, and is never
+stored. It is closed over its variables, typed by the function `type_rule_bodies` runs for each
+clause (taking the clause, not a `RuleId`), and opened back onto its own variables to run. "No
+caller" is the one flag: a type left open at a head column is refused, not made a parameter. A
+query is then held to what a rule body is held to, the laws included. A check added later is added
+in one place. The quantified constraint, typed as one query, gets it too.
+
+**Questions for the user**, as asked.
+
+1. Type a query as a clause with no caller, through the rule's typing?
+2. An effectful call in a query: refused when the query is typed, as in a rule body (a change to
+   §5.3)? Or left undecided at run time, as §5.3 says now (the flag's second difference)?
+3. Where it goes: S3.5c item 6 under DAPCN, or a ticket of its own? It replaces the Left item "A
+   written query is held to §9 alone".
+
+**Decided (user, 2026-12-07).**
+
+- Question 1: "Yes, build it". S3.5c item 6, under DAPCN.
+- Question 2: "let refuse them in typing". An effectful call in a query is refused when the query
+  is typed, as in a rule body. §5.3's sentence changes.
+- No De Bruijn form (the user: "why we need to transform variables to De Bruijn form?"). The clause
+  typing keys a variable by its own id, a query's `Global` as a rule's index
+  (`stamp_rule_body_var_types`). Only the dispatch walk's environment reads an index alone
+  (`set_debruijn_types`), and it looks a `Global` up by its name, which every anonymous `?`
+  shares. It is given the clause's types by the variable instead. The query is typed as written,
+  and its answer variables are never rebuilt.
+- No head (the user: "if we have no head, than any logical variable in query is unbound, right?").
+  Yes: a rule's head variables are what its caller binds, and a query has no caller. Each of its
+  variables is free, as a rule's body-only variable is, and is typed by its goals alone. A type
+  they leave open has no caller to fill it, and is refused (§9 item 2). The `__query(…)` head
+  sketched above adds nothing, and is not built.
+- Except a variable a quantifier binds (the user: "except is over quantor"). The quantifier binds
+  it: it ranges over the quantifier's domain, within the quantifier's scope, and is typed there
+  for itself (§5.3, a scope types its own variables). So it is in a rule body, and the rule's
+  typing keeps it. No caller fills it in either: its type is fixed in its scope, or refused.
+
+## S3.5c item 6 — a query typed as a clause with no caller (planned, 2026-12-07)
+
+**The build.** One clause typing, entered two ways: a stored rule by `type_rule_bodies`, a query
+by `route_goals`. Each step below is the rule's, run for the query.
+
+1. The typing. `finish_clause_typing` takes the clause's site (`ClauseSite`), not a rule's id and
+   head. A query's goals are read as a body's (`collect_occurrence_type_constraints`), its late
+   positions settled (`settle_late_positions`), its constructions judged, and what was found
+   kept once each. `query_goal_var_types` stays for the typed variables' check alone, which reads
+   the goals again and refuses nothing.
+2. What it refuses. A query's goal is held to its relation's columns, and its `===` sides are
+   compared, as a constraint's are since S3.5c: the `constraint.is_some()` gates in
+   `settle_late_positions` go. Every disagreement is refused, and a contradiction.
+3. The walk's environment reads a clause variable by the variable: a rule's by its index, a
+   query's by its id. A query's variable is read at the type its leaf is stamped at, else at the
+   type the clause's typing gives it. A typed variable is stamped in its scope, so two branches
+   of `|` each read their own (WI-20261124-C6VN0).
+4. The walk. Every query goal the walk reads (`occ_needs_call_dispatch`, or one holding a call
+   `typed_spec_op_calls` types) is walked from the top, as a rule body's goal is. The walked goal
+   is the one that runs. An effectful call is refused (§5.3, changed). The calls owing a
+   dictionary are then checked on the walked goals, as now, and routed.
+
+**What stays different**, by the language or by a measured reason:
+
+- No caller. A type the goals leave open is refused (§9 item 2).
+- The column reader. A query reads a relation's columns as the load stamped them
+  (`stamped_column_type`); a rule reads them off the relation's clauses (`rule_goal_columns_at`).
+  The two differ on `rule held(?o) :- ?o <=> some(3)` (wi_cbrd2, measured when it was settled).
+
+**The spec text, proposed** (§5.3, the effects paragraph; not written yet, shown to the user).
+Its last sentence today:
+
+> A goal on such an operation that no clause writes — a query's, or one a rule builds at run time,
+> `?p(?x, ?r)` over an operation passed as data — is not run: it is undecided, and the decline is
+> reported as the bridge reports one (§5.3, the relational views).
+
+Proposed in its place:
+
+> A query is held to the same rule: it is a rule body with no head. A call in a query whose row
+> holds an effect other than `Error` is refused where the query is typed. So the query
+> `stamp(?x)` is refused, as the clause is. A goal no typing sees is not run. Such a goal is one a
+> rule builds at run time: `?p(?x, ?r)` over an operation passed as data. It is undecided, and the
+> decline is reported as the bridge reports one (§5.3, the relational views).
+
+And in the bridge's paragraph (§5.3, the relational views), "a call that performs one is refused at
+load where a clause writes it …, so what reaches the bridge is a goal no clause wrote" becomes "a
+call that performs one is refused where a clause or a query writes it …, so what reaches the bridge
+is a goal built at run time".
+
+## S3.5c item 6 — built (2026-12-07)
+
+A written query is typed as a clause with no caller, through the rule's typing, as planned in
+"S3.5c item 6 — a query typed as a clause with no caller" above. A query is held to what a rule
+body is held to. What it keeps of its own is that it has no caller: a type its goals leave open is
+refused (§9 item 2).
+
+**Decided (user, 2026-12-07, "Yes, all six").**
+
+1. §5.3's text: written as proposed above. A call in a query whose row holds an effect other than
+   `Error` is refused where the query is typed. A goal no typing sees — one a rule builds at run
+   time — is not run, and is undecided.
+2. A name that names nothing, in a query's data slot, is refused, as in a rule body (WI-1058).
+   WI-863 had let a query hold one.
+3. A misfit is refused where the query is read. A row whose subject is something else is
+   rewritten to the spelling a rule accepts. A row whose subject was the run-time path asserts the
+   refusal. The run-time paths stay, as guards.
+4. A unit test that builds a goal by hand declares its functors. A goal built at run time gets no
+   exemption.
+5. `Set.empty()` in wi616: refused as ambiguous, as in a rule body (WI-20261205-GS9DE builds the
+   answer).
+6. The goal-order row of wi_cbrd2 asserts both orders. The order dependence is the rule typer's,
+   filed as WI-20261207-50795.
+
+**What the build found, beyond the plan.**
+
+- A query reads its relation goals on a copy of its typing (`settle_late_positions`, the query
+  arm). Two kinds of misfit found on the copy were dropped.
+  - A field of a compound argument, found when the argument meets its column
+    (`constrain_occurrence_at`), and a construction the column's instance leaves unmet. MEASURED:
+    `optInt(some("s"))` over `rule optInt(?x: Option[T = Int64]) :- true` answered nothing; its
+    clause twin was refused, "some.value (entity-field): expected Int64, got String". The copy's
+    findings are now read (`judge_construction_instances`, `copy.found`).
+  - A late position's misfit other than a column's (`settle_copied_positions` kept the
+    `RuleColumn` ones alone, as before §9). MEASURED: `intList([idS("a")])` answered nothing; its
+    clause twin was refused, "idS.return (op-return): expected String, got Int64". A query now
+    keeps every misfit. A cycle goal's copy keeps its column misfits alone, as before.
+- A query goal holding a value paired with its dictionary is walked, as the query's typing walked
+  it before. A host builds such a pair too (`term_ser::decode_value`), and a call on it reads the
+  pair's own dictionary where the walk types it (WI-20261129-AAGB8). MEASURED: excluded from the
+  walk by analogy with a rule body's skip, seven rows of wi_aagb8 were refused, "a requirement,
+  `Sp`, fixed where the call of `aagb8.Sp.size` is written". A goal riding in its citation marker,
+  or holding a woven call, is still not walked (MEASURED for the marker: wi_p7vp4's negated
+  citation).
+- Smaller pieces, each with its MEASURED reason at its site: a type written as data in a query is
+  its type value (`query_type_values_at`); a closure carried into a term built at run time stands
+  at a type of its own (`visit.rs`); a goal on a bootstrap schema's relation is the resolver's
+  (`rule_dispatch.rs`); a query's bracket misfit is refused once, by the clause typing (the
+  `query` flag of `relation.rs` is gone); the CLI reports a contested name as the ambiguity
+  (`report_refused_query`, WI-917).
+
+**Census.** Rows whose verdict moved, before they were rewritten:
+
+| kind | rows | rewritten to |
+|---|---|---|
+| an effectful call in a query | 12 | refused where read; a run-time verdict asked through a goal a rule builds at run time |
+| a name that names nothing in a data slot (decision 2) | 6 | refused where read |
+| a misfit (decision 3) | 23, then 9 more once the copy's findings were read | the spelling a rule accepts, or the refusal |
+| a hand-built unit test's undeclared functor (decision 4) | 8 | the functors declared |
+| `Set.empty()` in wi616 (decision 5) | 7 | the ambiguity refusal |
+| goal order in wi_cbrd2 (decision 6) | 1 | both orders |
+
+The run-time paths no written goal reaches now, each a guard: the mixed-carrier fault of
+`builtin_arith` and its non-numeric arm (wi875), the occurs check through `unify` (wi523), a
+tie's refutation (wi_5g28a), a head's bound check on a value a query hands it (wi_wf14z), the
+fill of `[[]]` at a list of `Int64` (wi_yfd7f).
+
+**Rows.** `wi_dapcn_s35c_query_typed_as_clause_test` (BACK-OUTS table at its head). Rewritten:
+the rows above, each saying at its site what it asserted before.
+
+**Back-outs**, measured over `wi_tests` and the CLI suite, one switch per mechanism:
+
+Measured 2026-12-07, one temporary switch each, in one optimized build, then removed. With no
+switch every row passes: `wi_tests` 10 671, the CLI suite 330. A switch backs out a written
+query's mechanism alone unless it says so.
+
+| back out | `wi_tests` rows red | CLI rows red |
+|---|---|---|
+| the walk: a goal walked only where it holds a call owing a dictionary (a constraint's goals too) | 22: item 6's three law rows and its effect row; wi917, wi_073gh, wi_4bxdw, wi_6q43w ×2, wi_76kzn ×2 (a constraint's goals), wi_9wvt7, wi_bhcvt ×2, wi_dqd5w, wi_j0rm4, wi_nx4fd, wi_qqpq2, wi_r1w5a, wi_vpewk, wi_wpvvy, wi_y6qw2 | 3: wi863's data slot, wi875 ×2 |
+| the effect refusal dropped at the walk | 11: item 6's effect row; wi_6q43w, wi_9wvt7, wi_cbrd2, wi_dqd5w, wi_nfxpz, wi_nx4fd, wi_r1w5a, wi_vpewk ×2, wi_y6qw2 | none |
+| a goal not held to its columns, its `===` sides not compared | 10: item 6's two rows; wi523, wi742, wi_8dxvk, wi_cbrd2 (the order row), wi_cbrd2_typed_query_variable, wi_dapcn_s3's projection row, wi_j9ssg, wi_shed7 | none |
+| the contradiction not refused | 1: item 6's row | none |
+| the typing refusing only what §9 item 2 refuses and a column's misfit, as before | 19: item 6's field and call rows; declared_field_type_readers, wi1096 ×2, wi523, wi936, wi_5g28a, wi_80zv8 ×2, wi_dapcn_s2, wi_dapcn_s3 ×3, wi_dy84v, wi_pw9a0, wi_wf14z, wi_yfd7f ×2 | none |
+| the copy's findings not read | 12: item 6's field row; wi_5g28a, wi_80zv8 ×2, wi_dapcn_s2, wi_dapcn_s3 ×3, wi_dy84v, wi_pw9a0, wi_wf14z, wi_yfd7f | none |
+| the copy keeping a column's misfit alone | 1: item 6's copied-positions row | none |
+| a goal holding a value paired with its dictionary not walked | 7: wi_aagb8 | none |
+
+Each row a switch fails fails at the verdict its mechanism gives, read off the panics: a refusal
+not made ("expected a refusal, got a clean load"), the law rows' undecided answer (`(0, 1)`), the
+order row's 43, wi_aagb8's call refused as left open. The CLI's three rows are the walk's: the
+misfit of `add`'s operand is the walk's refusal of a call's argument, as in a rule body (wi875), and
+a name that names nothing in a data slot is the walk's refusal of a name (wi863), as in a rule body.
+
+**Reviewed** (/code-review high, 2026-12-07). Fixed: the test file's back-out table lacked the
+pair walk's row; this record named `wi_tests` alone, and did not say why wi863's row is the
+walk's. Left, each as it was before item 6 or as a rule's is:
+
+- A KB with no dictionary routing (`Routing::new` answers `None`: no `find_dictionary`, as in a
+  `--no-stdlib` program) types no query at all. That was so before item 6, for §9 too.
+- A query's variable inside a lambda is read by its name first (`visit.rs`), so a binder of the
+  same name would shadow it. Not reproduced. Reading it by its id first is not the fix: the walk's
+  map holds every variable leaf of the goals, a lambda's own binder among them.
+- The walk tags its refusals with their goal's file, as a rule body's walk tags an atom's
+  (WI-1026).
+- The CLI reports a contested name alone, and withholds the typing's other refusals: the typing
+  reports that name as one that names nothing.
+- A contradictory query is refused in a rule's words, naming no variable.
+
+**Gate.** `scripts/test.sh` 13 438 / 0 / 26; `scripts/families.sh` green, no verdict moved;
+`ANTHILL_TEST_TWO_STEP_LOAD=1` `anthill-core` 12 349 / 0 / 9.
+
+**Left.**
+
+- WI-20261207-50795: a clause's typing reads its goals in order, so `dflted(?s, ?r), carSrc(?s)`
+  is refused where `carSrc(?s), dflted(?s, ?r)` answers 43.
+- The rule typer accepts `allBase(narrow(3))` (a value of another sort at a `Base` column) and
+  `f((x: true))` (a tuple field at `(x: Int64)`), in a clause and in a query alike; the run answers
+  nothing. Item 6 keeps the two the same, and changes neither.

@@ -70,7 +70,7 @@ fn required_spec(kb: &mut KnowledgeBase, sort_qn: &str) -> Value {
     let sort_term = kb.resolve_qualified_name_term(sort_qn);
     let var_inst = make_var(kb, "inst");
     let goal = make_requires_query(kb, sort_term, var_inst);
-    let solutions = kb.resolve(&[goal], &default_config());
+    let solutions = kb.resolve(&[goal], &default_config()).expect("the query types");
     assert!(!solutions.is_empty(), "should find Requires for {sort_qn}");
     kb.reify(var_inst, &solutions[0].subst)
 }
@@ -121,7 +121,7 @@ fn resolved_binding_short_name(kb: &mut KnowledgeBase, sort_qn: &str, short: &st
         "anthill.reflect.resolve_sort_instantiation_param",
         &[var_inst, key_ref, var_val],
     );
-    let solutions = kb.resolve(&[req_goal, param_goal], &default_config());
+    let solutions = kb.resolve(&[req_goal, param_goal], &default_config()).expect("the query types");
     assert!(
         !solutions.is_empty(),
         "resolve_sort_instantiation_param should succeed for {short}"

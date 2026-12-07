@@ -61,7 +61,7 @@ fn omitted_optional_fact_does_not_match_some_pattern() {
     let id = fresh(&mut kb, "id");
     let n = fresh(&mut kb, "n");
     let goal = call(&mut kb, "test.wi716.has_note", &[id, n]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,
@@ -80,7 +80,7 @@ fn omitted_field_pattern_still_matches_all() {
     let mut kb = load_with(SRC);
     let id = fresh(&mut kb, "id");
     let goal = call(&mut kb, "test.wi716.any_thing", &[id]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         2,
@@ -117,7 +117,7 @@ fn entity_deriving_rule_head_stores_none_for_omitted_optional() {
     let id = fresh(&mut kb, "id");
     let n = fresh(&mut kb, "n");
     let goal = call(&mut kb, "test.wi716d.has_note", &[id, n]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         0,
@@ -156,7 +156,7 @@ fn reflect_term_field_keeps_var_for_omitted_optional() {
         other => panic!("expected a Global var, got {other:?}"),
     };
     let goal = call(&mut kb, "test.wi716r.get_pat", &[p]);
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(sols.len(), 1, "get_pat must find the one Holder");
 
     // ?p's answer, σ fully applied. Read through `TermView`: the stored fact's

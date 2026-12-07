@@ -140,7 +140,7 @@ fn arity_plus_one(src: &str, qn: &str) -> (usize, bool, Option<i64>) {
         pos_args: SmallVec::from_slice(&[arg, rvar]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     let definite = sols.iter().all(|s| s.is_definite()) && !sols.is_empty();
     let bound = sols.first().and_then(|s| match kb.reify(rvar, &s.subst) {
         Value::Term { id, .. } => match kb.get_term(id) {
@@ -230,7 +230,7 @@ fn a_body_less_operation_with_clauses_is_legal() {
         pos_args: SmallVec::from_slice(&[seven, one]),
         named_args: SmallVec::new(),
     });
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.len(),
         1,

@@ -92,6 +92,6 @@ fn the_order_holds_through_a_nested_walk() {
 fn a_bound_position_answers_one_row() {
     let mut kb = load_kb_with(SRC);
     let goal = crate::common::query_pattern_term(&mut kb, "sxz3g.p(sxz3g.L.b)");
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert_eq!(sols.len(), 1);
 }

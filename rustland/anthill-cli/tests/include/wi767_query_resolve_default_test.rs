@@ -51,7 +51,7 @@ fn api_definite_bindings() -> Vec<String> {
         pos: Rc::from(vec![Value::Var(Var::Global(vid))]),
         named: Rc::from(Vec::new()),
     };
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types");
     sols.iter()
         .filter(|s| s.residual.is_empty())
         .map(|s| match s.subst.resolve_as_value(vid) {

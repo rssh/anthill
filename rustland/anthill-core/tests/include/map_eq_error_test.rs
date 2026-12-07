@@ -90,7 +90,7 @@ fn map(interp: &mut anthill_core::eval::Interpreter, op: &str) -> Value {
 fn holds(interp: &mut anthill_core::eval::Interpreter, goal: &str) -> usize {
     let kb = interp.kb_mut();
     let goals = query_goals(kb, &[&format!("mapeq.{goal}")]);
-    kb.resolve(&goals, &ResolveConfig::default()).iter().filter(|s| s.is_definite()).count()
+    kb.resolve_typed(&goals, &ResolveConfig::default()).iter().filter(|s| s.is_definite()).count()
 }
 
 /// A rule-body `eq` / `neq` goal whose operands are typed `Map[Int64, Int64]` by the operation's

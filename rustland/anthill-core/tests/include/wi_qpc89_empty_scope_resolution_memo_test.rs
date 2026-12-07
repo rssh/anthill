@@ -138,14 +138,14 @@ end
 fn definite_ints(kb: &mut KnowledgeBase, pattern: &str) -> Vec<i64> {
     use anthill_core::kb::term_view::{TermView, ViewHead};
     let goal = crate::common::query_pattern_term(kb, pattern);
-    let written = anthill_core::kb::load::query_goal_as_written(kb, &goal);
+    let written = anthill_core::kb::load::query_goal_as_written(kb, goal.occurrence(0).expect("a typed goal"));
     let n = match TermView::head(&written, kb) {
         ViewHead::Functor { pos_arity, .. } => TermView::pos_arg(&written, kb, pos_arity - 1)
             .expect("the last argument is readable")
             .to_value(),
         other => panic!("`{pattern}` is not an application: {other:?}"),
     };
-    kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default())
+    kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default())
         .iter()
         .filter(|sol| sol.is_definite())
         .map(|sol| {

@@ -262,8 +262,11 @@ fn typer_rewrites_redex_under_an_if_branch() {
 #[test]
 fn typer_and_resolver_phases_agree() {
     // Phase agreement (proposal 043 §4.7): the same `@[simp]` rule reduces
-    // add(7, 0) → 7 both in the resolver (term, via `simplify`) and in the
-    // typer (occurrence, via `type_check_node`).
+    // add(7, 0) → 7 both in the resolver (term, via `apply_eq_rules`) and in the
+    // typer (occurrence, via `type_check_node`). The resolver's rewriter is driven
+    // alone: `kb.simplify` types its term first, and that typing fires the rule
+    // itself (077 S3.5c, question 2 (a)), so through it the resolver's half would
+    // pass with the rewriter backed out.
     let mut kb = fresh_kb();
     let add = assert_add_zero(&mut kb);
 
@@ -274,7 +277,13 @@ fn typer_and_resolver_phases_agree() {
         pos_args: SmallVec::from_slice(&[seven_t, zero_t]),
         named_args: SmallVec::new(),
     });
-    assert_eq!(kb.simplify(add_t), seven_t, "resolver phase: add(7,0) → 7");
+    let limit = kb.simp_limit();
+    let (resolver, _) = kb.apply_eq_rules(
+        &anthill_core::eval::Value::term(add_t),
+        limit,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    assert_eq!(resolver.expect_term(), seven_t, "resolver phase: add(7,0) → 7");
 
     let seven_o = occ(Expr::Const(Literal::Int(7)));
     let zero_o = occ(Expr::Const(Literal::Int(0)));

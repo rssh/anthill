@@ -60,7 +60,7 @@ fn resolve(
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &cfg)
+    kb.resolve(&[goal], &cfg).expect("the query types")
 }
 
 fn int_term(kb: &mut KnowledgeBase, n: i64) -> TermId {
@@ -125,10 +125,15 @@ fn unify_recurses_and_binds_subvar() {
 
 #[test]
 fn unify_occurs_check_fails() {
-    // `?v <=> some(?v)` — `?v` occurs in `some(?v)`, so the bind is rejected (no infinite
-    // term) and the goal fails: zero solutions. Asked as a QUERY: written in a rule body the
-    // same goal is refused at load since WI-20261124-YFD7F S0 — its two sides are of no one
-    // finite type — as `?v = some(?v)` always was. A query's goals are not compared.
+    // `?v <=> cons(head: 1, tail: ?v)` — `?v` occurs in the list it is unified with, so the bind
+    // is rejected (no infinite term) and the goal fails: zero solutions. The two sides are of
+    // one finite type, `List[T = Int64]`, so the query is typed as a rule body is (077 S3.5c
+    // item 6) and reaches the unifier's occurs check at run time.
+    //
+    // Its twin over a type that is not recursive, `?v <=> some(?v)`, never reaches it: its two
+    // sides are of no one finite type, and it is refused where it is read — in a rule body at
+    // load since WI-20261124-YFD7F S0, as `?v = some(?v)` always was, and in a query since item
+    // 6. This row asked that twin as a query before item 6, and the query was not typed.
     let refused = crate::common::load_errors_of(
         r#"
         namespace wi523.occurs
@@ -144,15 +149,27 @@ fn unify_occurs_check_fails() {
         "a rule body's `?v <=> some(?v)` is of no finite type",
     );
     let mut kb = crate::common::load_stdlib_kb();
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(
+            &mut kb,
+            "anthill.kernel.unify(?v, anthill.prelude.Option.some(?v))",
+        ),
+        &["unify", "Option[T = Option[T = "],
+        "a query's `?v <=> some(?v)` is refused as the rule body's is",
+    );
     let goal = crate::common::query_pattern_term(
         &mut kb,
-        "anthill.kernel.unify(?v, anthill.prelude.Option.some(?v))",
+        "anthill.kernel.unify(?v, anthill.prelude.List.cons(head: 1, tail: ?v))",
     );
     let cfg = ResolveConfig {
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    assert_eq!(kb.resolve(&[goal], &cfg).len(), 0, "occurs-check rejects ?v <=> some(?v)");
+    assert_eq!(
+        kb.resolve_typed(&goal, &cfg).len(),
+        0,
+        "occurs-check rejects ?v <=> cons(head: 1, tail: ?v)"
+    );
 }
 
 // ── 4. mismatch fails; the chase sees a binding made earlier in the unify ──
@@ -263,7 +280,7 @@ fn unify_headed_equation_fires_in_apply_eq_rules() {
         named_args: SmallVec::from_slice(&[(simp_sym, tru)]),
     });
     kb.assert_fact(head, sort, domain, Some(meta), ClauseLabel::Runtime);
-    let simplified = kb.simplify(one);
+    let simplified = kb.simplify(one).expect("the term types");
     assert_eq!(
         kb.get_term(simplified),
         &Term::Const(Literal::Int(2)),

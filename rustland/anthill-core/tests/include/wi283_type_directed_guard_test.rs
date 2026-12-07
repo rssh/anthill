@@ -205,7 +205,7 @@ fn resolver_fires_requires_guarded_equation_when_carrier_provides_spec() {
     // op2(5, 7) → 5: Int64 provides Magma, so the carried-type guard holds and
     // op2_id fires. Compare by VALUE — the instantiated RHS (WI-584) carries the
     // matched `5`, which need not be the same TermId the test allocated.
-    let result = kb.simplify(term);
+    let result = kb.simplify(term).expect("the term types");
     assert_eq!(
         kb.get_term(result),
         &Term::Const(Literal::Int(5)),
@@ -229,13 +229,22 @@ fn resolver_does_not_fire_requires_guarded_equation_when_carrier_lacks_spec() {
         named_args: SmallVec::new(),
     });
     // op2(true, false): Bool does NOT provide Magma (no `fact Magma[T = Bool]`),
-    // so the carried-type guard fails and op2_id does NOT fire — the term is left
-    // intact. Firing here would erase a call whose `requires Eq[T]` is unmet.
-    assert_eq!(
-        kb.simplify(term),
-        term,
-        "the resolver must NOT fire the requires-guarded op2_id over Bool \
-         (which does not provide Magma): op2(true, false) is left intact",
+    // so the guard fails and op2_id does NOT fire. Firing here would erase a call whose
+    // `requires Eq[T]` is unmet. `kb.simplify` types its term as a file types an
+    // operation body (077 S3.5c, question 2 (a)), and the typer fires `@[simp]` on a call
+    // before it checks it: had op2_id fired, the call would be gone and the term would
+    // type. So the call that stands is refused, as the load refuses `use_bool`'s body
+    // (the negative rows above read that refusal). BACK-OUT, MEASURED (077 S3.5c item 5):
+    // with `simplify` rewriting its term untyped, the term is answered as it stood, and this
+    // row fails.
+    let refused = kb.simplify(term).expect_err(
+        "op2_id must NOT fire over Bool (which does not provide Magma): the call stands",
+    );
+    assert!(
+        refused
+            .to_string()
+            .contains("`anthill.prelude.Bool` provides no `test.wi283guard.Magma`"),
+        "the call that stands has nothing to run at Bool: {refused}",
     );
 }
 

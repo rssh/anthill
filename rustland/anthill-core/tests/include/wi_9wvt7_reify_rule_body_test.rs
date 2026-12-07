@@ -180,7 +180,7 @@ fn caught_boom(kb: &anthill_core::kb::KnowledgeBase, result: &Value) -> String {
 #[track_caller]
 fn faults(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<String> {
     let goal = crate::common::query_pattern_term(kb, &format!("{qn}(?r)"));
-    let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
     assert!(
         sols.iter().all(|s| !s.is_definite()),
         "{qn}: no definite answer for a raise that escaped"
@@ -618,7 +618,12 @@ fn the_advised_repairs_answer() {
     assert_eq!(why(&kb, &r), "b");
     let r = crate::common::one_definite(&mut kb, "test.rrbr.lambdaFixed");
     assert_eq!(why(&kb, &r), "now");
-    let r = crate::common::one_definite(&mut kb, "test.rrbr.bareNamed");
+    // The bare name's column is a `Result` whose `T` and `E` the clause leaves open (its
+    // `lambdaFixed` twin's are fixed): the query writes them, as a file's must (077 S3.5c).
+    let r = crate::common::one_definite_pattern(
+        &mut kb,
+        "test.rrbr.bareNamed(?r: anthill.prelude.Result[T = anthill.prelude.Int64, E = test.rrbr.Boom])",
+    );
     assert_eq!(why(&kb, &r), "now");
     let r = crate::common::one_definite(&mut kb, "test.rrbr.viaVar");
     assert_eq!(why(&kb, &r), "negative");

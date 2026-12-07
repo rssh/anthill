@@ -249,7 +249,7 @@ pub(crate) fn resolve_query(kb: &mut KnowledgeBase, functor_qn: &str, arity: usi
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &cfg).len()
+    kb.resolve(&[goal], &cfg).expect("the query types").len()
 }
 
 /// Resolve `functor_qn(args...)` with explicit GROUND argument terms and return
@@ -271,7 +271,7 @@ fn resolve_query_ground(
         max_solutions: 10,
         ..ResolveConfig::default()
     };
-    kb.resolve(&[goal], &cfg).len()
+    kb.resolve(&[goal], &cfg).expect("the query types").len()
 }
 
 /// Build a ground `point(x: <x>, y: <y>)` entity term in `kb`.

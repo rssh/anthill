@@ -541,12 +541,14 @@ fn a_fact_route_supplier_answers_from_a_rule_body() {
 /// clause spelling, `rule answer(?r) :- Desc.describe(?x, ?r)`, is refused at load since
 /// WI-20261013-RYDNV: its instance is open at a spec nothing provides, in no sort that requires
 /// it, so no condition of the clause could hold. A query is typed where it is read and refused
-/// the same way (WI-20261105-CBRD2); a goal built at run time, which no load types, still
-/// reaches the hook unwoven, which is what this row drives.
+/// the same way (WI-20261105-CBRD2). A goal built at run time, which no load typed, still
+/// reached the hook unwoven, which is what this row drove; since 077 S3.5c the door types it
+/// where it is asked and refuses it as the clause is refused. So the row asserts the refusal,
+/// and the hook's stuck state (a conditional answer, `?r` free) is reached by no goal here now.
+/// The BACK-OUT above was measured on that run-time goal.
 #[test]
 fn an_unground_body_less_goal_binds_no_residual() {
     use anthill_core::kb::resolve::ResolveConfig;
-    use anthill_core::kb::term_view::{TermView, ViewHead};
     let ns = "test.wi1043.unground";
     // `?x` is never bound by any earlier goal, so the call reaching the goal shape has
     // a free carrier argument — the one thing the WI-938 hook must not decide.
@@ -563,24 +565,13 @@ fn an_unground_body_less_goal_binds_no_residual() {
         "the call asked as a query, typed where it is read and refused as its clause spelling is",
     );
     let goal = crate::common::run_time_goal(&mut kb, &format!("{ns}.Desc.describe(?x, ?r)"));
-    let r = match TermView::head(&goal, &kb) {
-        ViewHead::Functor { pos_arity, .. } if pos_arity > 0 => TermView::pos_arg(&goal, &kb, pos_arity - 1)
-            .expect("the result column is readable")
-            .to_value(),
-        other => panic!("not an application: {other:?}"),
-    };
-    let answers: Vec<_> = kb
+    let refused = kb
         .resolve(&[goal], &ResolveConfig::default())
-        .iter()
-        .map(|sol| (kb.reify_value(&r, &sol.subst), sol.is_definite()))
-        .collect();
-    assert_eq!(answers.len(), 1, "one conditional answer; got {answers:?}");
-    let (r, definite) = &answers[0];
-    assert!(!definite, "the call never ran, so the answer is conditional; got {answers:?}");
-    assert!(
-        crate::common::entity_functor(&kb, r).is_none(),
-        "an un-ground body-less spec-op goal must not bind `?r` to the un-reduced call: \
-         got {answers:?}",
+        .expect_err("the goal built at run time is typed where it is asked, and refused");
+    crate::common::assert_refused_naming(
+        refused.refusals(),
+        &["test.wi1043.unground.Desc.describe", "nothing provides `test.wi1043.unground.Desc`"],
+        "the goal built at run time, as the query",
     );
 }
 
@@ -679,7 +670,7 @@ end
     // (definite, total): a suspension must not read as success, nor as a refutation.
     let mut count = |pattern: &str| {
         let goal = crate::common::query_pattern_term(&mut kb, pattern);
-        let sols = kb.resolve(&[goal], &ResolveConfig::default());
+        let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
         (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
     };
     let ns = "test.wi1043.boolview";

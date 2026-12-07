@@ -60,7 +60,7 @@ use crate::common::{interp_for, query_goals};
 fn answers(interp: &mut Interpreter, goal: &str) -> (usize, usize) {
     let kb = interp.kb_mut();
     let goals = query_goals(kb, &[goal]);
-    let all = kb.resolve(&goals, &ResolveConfig::default());
+    let all = kb.resolve_typed(&goals, &ResolveConfig::default());
     (all.iter().filter(|s| s.is_definite()).count(), all.len())
 }
 

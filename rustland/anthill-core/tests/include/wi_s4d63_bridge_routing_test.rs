@@ -34,6 +34,9 @@ end
 /// is violated over `["z"]` and holds over `["a"]`, and the load derives no dictionary from a
 /// value. FAILS, the count, with a goal calling an operation that takes dictionaries left
 /// untyped (`typed_spec_op_calls`): 1 derived for each load.
+///
+/// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
+/// the design doc's "S3.5c — built" has the table.
 #[test]
 fn a_guard_goal_is_passed_its_dictionary() {
     let guard = "  constraint noZ:\n    no ?ls: Box(items: ?ls) -: contains(?ls, \"z\")";
@@ -51,23 +54,24 @@ fn a_guard_goal_is_passed_its_dictionary() {
     }
 }
 
-/// A written query's goal is passed its dictionary too, and answers once; the same goals built
-/// at run time and typed by no load are the route that still derives one (§5.2), the control.
-/// FAILS, the typed half's count, with the goal left untyped.
+/// A written query's goal is passed its dictionary too, and answers once; so are the same goals
+/// built at run time, which the door types where they are asked (077 S3.5c). FAILS, the typed
+/// half's count, with the goal left untyped. The run-time half was the control before S3.5c: no
+/// load typed those goals, and they were the route that still derived a dictionary (§5.2).
 #[test]
 fn a_query_goal_is_passed_its_dictionary() {
     let mut kb = load_kb_with(&boxes("s4d63.br.q", r#"["z"]"#, ""));
     let patterns = ["s4d63.br.q.Box(items: ?ls)", "anthill.prelude.List.contains(?ls, \"z\")"];
     let typed = query_goals(&mut kb, &patterns);
     let before = bridge_derivations_by_this_thread();
-    let sols = kb.resolve(&typed, &ResolveConfig::default());
+    let sols = kb.resolve_typed(&typed, &ResolveConfig::default());
     assert_eq!(sols.iter().filter(|s| s.is_definite()).count(), 1, "one definite answer");
     assert_eq!(bridge_derivations_by_this_thread() - before, 0, "typed: derived nothing");
     let untyped = run_time_goals(&mut kb, &patterns);
     let before = bridge_derivations_by_this_thread();
-    let sols = kb.resolve(&untyped, &ResolveConfig::default());
+    let sols = kb.resolve(&untyped, &ResolveConfig::default()).expect("the run-time goals type");
     assert_eq!(sols.iter().filter(|s| s.is_definite()).count(), 1, "one definite answer");
-    assert!(bridge_derivations_by_this_thread() > before, "run-time goals: derived from the value");
+    assert_eq!(bridge_derivations_by_this_thread() - before, 0, "run-time goals: derived nothing");
 }
 
 /// A query has no caller: a goal whose dictionary is at a type the query leaves open is
@@ -148,7 +152,7 @@ fn a_citation_fills_a_woven_slot_read() {
     ));
     let goals = query_goals(&mut kb, &["s4d63.br.proj.r(s4d63.br.proj.Box.box(v: s4d63.br.proj.Red.red()), ?r)"]);
     let before = bridge_derivations_by_this_thread();
-    let sols = kb.resolve(&goals, &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goals, &ResolveConfig::default());
     assert_eq!(sols.iter().filter(|s| s.is_definite()).count(), 1, "the query answers");
     assert_eq!(bridge_derivations_by_this_thread() - before, 0, "the query: a dictionary derived from the values");
     for rule in ["q", "qv", "q2", "q3"] {

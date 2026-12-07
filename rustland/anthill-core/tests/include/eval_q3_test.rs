@@ -93,6 +93,7 @@ fn q3_alloc_from_value_rejects_closures_streams_lazies() {
     let relation = Value::Relation {
         query: std::rc::Rc::new(Value::Unit),
         columns: std::rc::Rc::from(vec![]),
+        typed: None,
     };
     let err = kb.alloc_from_value(&relation).unwrap_err();
     assert!(
@@ -198,7 +199,7 @@ end
 
     // Collect all solutions via split_first iteration.
     let mut stream = kb
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("execute lowered cleanly");
     let mut solutions = Vec::new();
     loop {
@@ -354,7 +355,7 @@ end
     assert_eq!(goals.len(), 2);
 
     // And execute yields solutions for each facts's x = 1, x = 2.
-    let mut stream = kb.execute_logical_query(&conj).expect("execute conj");
+    let mut stream = kb.execute_typed_logical_query(&conj).expect("execute conj");
     let mut xs = Vec::new();
     while let Some((sol, rest)) = stream.split_first(&mut kb).expect("the search records no fault") {
         match sol.subst.resolve_as_value(vid) {
@@ -475,7 +476,7 @@ end
     let query = entity_named(disj_sym, vec![(left_field, left_q), (right_field, right_q)]);
 
     let mut stream = kb
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("disjunction lowers");
     // Dedup on ?v value — order-insensitive robustness (WI-515 removed the
     // schema-fact auto-stamping that used to multiply matches per branch).
@@ -598,7 +599,7 @@ end
     // "M") and ("beta", "M") — i.e. the disjunction's two branches each
     // composed with the marker fact in the tail. (WI-515: the schema-fact
     // auto-stamping that used to inflate the raw count is gone.)
-    let mut stream = kb.execute_logical_query(&query).expect("disj+conj lowers");
+    let mut stream = kb.execute_typed_logical_query(&query).expect("disj+conj lowers");
     let mut seen: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
     while let Some((sol, rest)) = stream.split_first(&mut kb).expect("the search records no fault") {
         let v_val = sol.subst.resolve_as_value(vid);
@@ -688,7 +689,7 @@ end
     let outer = entity_named(disj_sym, vec![(left_field, inner), (right_field, q_c)]);
 
     let mut stream = kb
-        .execute_logical_query(&outer)
+        .execute_typed_logical_query(&outer)
         .expect("nested disjunction lowers");
     let mut seen = std::collections::HashSet::new();
     while let Some((sol, rest)) = stream.split_first(&mut kb).expect("the search records no fault") {
@@ -779,7 +780,7 @@ end
     );
 
     let mut stream = kb
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("multi-goal lifts cleanly");
     let mut seen = std::collections::HashSet::new();
     while let Some((sol, rest)) = stream.split_first(&mut kb).expect("the search records no fault") {
@@ -935,7 +936,7 @@ end
     );
 
     let mut stream = kb
-        .execute_logical_query(&outer)
+        .execute_typed_logical_query(&outer)
         .expect("multi-goal negation lifts");
     let mut probe_seen = std::collections::HashSet::new();
     while let Some((sol, rest)) = stream.split_first(&mut kb).expect("the search records no fault") {
@@ -1027,7 +1028,7 @@ end
             vec![(left_field, multi_left), (right_field, pq(right_sym))],
         );
         let mut stream = kb
-            .execute_logical_query(&query)
+            .execute_typed_logical_query(&query)
             .expect("multi-goal lifts cleanly");
         let mut seen = std::collections::HashSet::new();
         while let Some((sol, rest)) = stream.split_first(kb).expect("the search records no fault") {
@@ -1132,7 +1133,7 @@ end
             disj_sym,
             vec![(left_field, conj), (right_field, pq(right_sym, a))],
         );
-        let mut stream = kb.execute_logical_query(&query).expect("lowers cleanly");
+        let mut stream = kb.execute_typed_logical_query(&query).expect("lowers cleanly");
         let mut seen = std::collections::HashSet::new();
         while let Some((sol, rest)) = stream.split_first(kb).expect("the search records no fault") {
             if let Some(Value::Term { id: t, .. }) = sol.subst.resolve_as_value(aid) {

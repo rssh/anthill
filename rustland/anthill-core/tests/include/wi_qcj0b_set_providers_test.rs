@@ -196,7 +196,7 @@ fn a_rule_body_answers_each_comparison() {
 fn a_rule_body_runs_hash_sets_own_operations() {
     let mut kb = load_kb_with(OWN_SRC);
     let goal = crate::common::query_pattern_term(&mut kb, "test.qcj0b.rOwn(?r)");
-    let sols = kb.resolve(&[goal], &anthill_core::kb::resolve::ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
     assert_eq!(sols.len(), 1, "rOwn: one answer");
     assert!(sols[0].is_definite(), "rOwn: decided");
 }

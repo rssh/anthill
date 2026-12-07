@@ -913,7 +913,7 @@ fn a_parameter_named_like_a_bracket_channel_takes_an_entry() {
         &mut kb,
         &format!("test.{ns}.holds(test.{ns}.Rb[recv_type = ?a, type_args = {{}}])"),
     );
-    let rows = kb.resolve(&[query], &Default::default());
+    let rows = kb.resolve_typed(&query, &Default::default());
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_definite());
 }
@@ -949,7 +949,7 @@ fn a_query_pattern_refuses_the_entry_by_name() {
         &mut kb,
         &format!("test.{ns}.holds(test.{ns}.Box[V = ?v])"),
     );
-    let rows = kb.resolve(&[query], &Default::default());
+    let rows = kb.resolve_typed(&query, &Default::default());
     assert_eq!(rows.len(), 1);
     assert!(rows[0].is_definite());
 }

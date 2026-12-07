@@ -67,7 +67,7 @@ const TICKET_ROWS: &[&str] = &[
 /// definite or fault the search recorded, rendered.
 fn written(kb: &mut KnowledgeBase, pattern: &str) -> (usize, Vec<String>) {
     let goals = query_goals(kb, &[pattern]);
-    let (sols, stats) = kb.resolve_with_stats(&goals, &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goals, &ResolveConfig::default());
     let mut undecided: Vec<String> = stats.errors.iter().map(|e| e.message.clone()).collect();
     if stats.truncated || stats.out_of_fuel {
         undecided.push("the search was cut".to_string());
@@ -223,7 +223,7 @@ fn a_named_tuple_is_no_query_goal() {
 fn a_parenthesized_list_in_a_query_value_position_is_a_tuple() {
     let mut kb = load_kb_with(SRC);
     let goals = query_goals(&mut kb, &["?t <=> (1, 2)", "?t <=> (?r, 2)", "?r = 1"]);
-    let (sols, stats) = kb.resolve_with_stats(&goals, &ResolveConfig::default());
+    let (sols, stats) = kb.resolve_typed_with_stats(&goals, &ResolveConfig::default());
     assert!(stats.errors.is_empty(), "{:?}", stats.errors);
     assert_eq!(sols.iter().filter(|s| s.is_definite()).count(), 1);
 }

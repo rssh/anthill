@@ -28,6 +28,12 @@
 //!     `labels_that_do_not_fill_the_parameters_are_reported` (`not(…)` over it holds, nothing
 //!     is reported).
 //!
+//! `labels_that_do_not_fill_the_parameters_are_reported` asked its calls in a query, which no
+//! load typed. Since 077 S3.5c item 6 a query is typed as a rule body is, and both calls are
+//! refused where they are read; the row is
+//! `labels_that_do_not_fill_the_parameters_are_refused_where_they_are_read`, and passes under
+//! the back-outs above. No written goal reaches the arm the last one removes.
+//!
 //! Pass either way, by design: the positional twins beside each labelled spelling, and
 //! `a_name_no_parameter_list_declares_keeps_its_labels` — a guard's `find_dictionary` read,
 //! `out:` and `carrier_type:`, reaches the rewrite and is left as written, since that name
@@ -42,7 +48,7 @@ use smallvec::SmallVec;
 /// `[true]` holds, `[]` fails.
 fn verdicts(kb: &mut KnowledgeBase, pattern: &str) -> Vec<bool> {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .map(|sol| sol.is_definite())
         .collect()
@@ -140,7 +146,7 @@ fn a_labelled_builtin_goal_on_a_term_answers_as_on_an_occurrence() {
         pos_args: SmallVec::new(),
         named_args: SmallVec::from_vec(vec![(a, one), (b, five)]),
     });
-    let sols = kb.resolve(&[lt_goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[lt_goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.iter().map(|s| s.is_definite()).collect::<Vec<_>>(),
         vec![true],
@@ -154,7 +160,7 @@ fn a_labelled_builtin_goal_on_a_term_answers_as_on_an_occurrence() {
         pos_args: SmallVec::new(),
         named_args: SmallVec::from_vec(vec![(b, one), (a, five), (result, c_term)]),
     });
-    let sols = kb.resolve(&[sub_goal], &ResolveConfig::default());
+    let sols = kb.resolve(&[sub_goal], &ResolveConfig::default()).expect("the query types");
     assert_eq!(
         sols.iter().map(|s| s.is_definite()).collect::<Vec<_>>(),
         vec![true],
@@ -191,36 +197,43 @@ end
     assert_eq!(crate::common::shown_rows(&mut kb, "wpvvy.clauses.lab"), pos);
 }
 
-/// LABELS THAT DO NOT FILL THE PARAMETERS ARE SAID, NOT ANSWERED: `Int64.lt(x: 1, y: 5)` —
-/// a query, which the load does not type — compares nothing, so `not(…)` over it is
-/// undecided and the search names the call, where it held; and `Int64.sub(x: 5, y: 1)` as an
-/// operand is a fault of the same text. FAILS with `builtin_call_in_param_order` answering
-/// `AsWritten` for such a call: `not(…)` holds, nothing is reported.
+/// LABELS THAT DO NOT FILL THE PARAMETERS ARE REFUSED WHERE THEY ARE READ: `Int64.lt(x: 1, y:
+/// 5)` names no parameter of `lt`, in a query as in a rule body (077 S3.5c item 6), and
+/// `Int64.sub(x: 5, y: 1)` as an operand is refused alike. Before item 6 the query was not
+/// typed: the call compared nothing, `not(…)` over it was undecided and the search named the
+/// call. That is the arm of `builtin_call_in_param_order` this row drove (it held, nothing
+/// reported, with the arm answering `AsWritten`); no written goal reaches it now, and it stays,
+/// a guard.
 #[test]
-fn labels_that_do_not_fill_the_parameters_are_reported() {
+fn labels_that_do_not_fill_the_parameters_are_refused_where_they_are_read() {
     let mut kb = crate::common::load_stdlib_kb();
-    for (pattern, call) in [
+    for (pattern, call, clause) in [
         (
             "not(anthill.prelude.Int64.lt(x: 1, y: 5))",
-            "anthill.prelude.Int64.lt",
+            "lt",
+            "rule r() :- not(Int64.lt(x: 1, y: 5))",
         ),
         (
             "anthill.prelude.Int64.lt(anthill.prelude.Int64.sub(x: 5, y: 1), 9)",
-            "anthill.prelude.Int64.sub",
+            "sub",
+            "rule r() :- Int64.lt(Int64.sub(x: 5, y: 1), 9)",
         ),
     ] {
-        let goal = crate::common::query_pattern_term(&mut kb, pattern);
-        let (sols, stats) = kb.resolve_with_stats(&[goal], &ResolveConfig::default());
-        assert!(
-            sols.iter().all(|s| !s.is_definite()),
-            "`{pattern}` has no definite answer"
+        let names_none = format!(
+            "{call}.x (op-arg): expected a named argument matching a distinct unbound parameter, \
+             got named argument 'x' names no parameter of this operation"
         );
-        let named =
-            format!("this call of `{call}` does not fill the parameters it declares (a, b)");
-        assert!(
-            stats.errors.iter().any(|e| e.message.contains(&named)),
-            "`{pattern}` names the call: {:?}",
-            stats.errors.iter().map(|e| &e.message).collect::<Vec<_>>()
+        crate::common::assert_refused_naming(
+            &crate::common::query_pattern_refusals(&mut kb, pattern),
+            &[&names_none],
+            pattern,
+        );
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&format!(
+                "namespace wpvvy.lab\n  import anthill.prelude.Int64\n  {clause}\nend\n"
+            )),
+            &[&names_none],
+            clause,
         );
     }
 }

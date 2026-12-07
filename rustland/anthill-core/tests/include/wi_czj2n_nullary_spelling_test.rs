@@ -89,7 +89,7 @@ use anthill_core::persistence::Store;
 /// the change is backed out: `?v <=> seven` residualizes rather than failing.
 fn answers(kb: &mut KnowledgeBase, pattern: &str) -> usize {
     let goal = crate::common::query_pattern_term(kb, pattern);
-    kb.resolve(&[goal], &ResolveConfig::default())
+    kb.resolve_typed(&goal, &ResolveConfig::default())
         .iter()
         .filter(|s| s.is_definite())
         .count()
@@ -315,7 +315,7 @@ end
     // would still count 1 against a universal fact.
     let mut kb = crate::common::load_kb_with(SRC);
     let goal = crate::common::query_pattern_term(&mut kb, "zzczj.f.account");
-    let sols = kb.resolve(&[goal], &ResolveConfig::default());
+    let sols = kb.resolve_typed(&goal, &ResolveConfig::default());
     let definite: Vec<_> = sols.iter().filter(|s| s.is_definite()).collect();
     assert_eq!(
         definite.len(),

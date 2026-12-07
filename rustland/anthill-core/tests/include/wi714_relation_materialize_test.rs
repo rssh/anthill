@@ -35,7 +35,7 @@ fn materialized_rows(
 ) -> Vec<Value> {
     let search = interp
         .kb_mut()
-        .execute_logical_query(&query)
+        .execute_typed_logical_query(&query)
         .expect("execute lowered the query");
     let cols: std::rc::Rc<[(Symbol, VarId)]> = columns.into();
     let mut handle = interp.alloc_stream(StreamSource::MaterializedResolver {

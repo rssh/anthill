@@ -486,6 +486,11 @@ fn the_let_value_still_sees_the_enclosing_scope() {
 /// FAILS WHEN BACKED OUT (the query-side gate): `ff(1)` converts as `ff(a: 1)`, under the
 /// field names of `Boxed.ff`, which the global scope never imported. CONTROL, passes
 /// either way: `gg` matches no entity anywhere and stays positional.
+///
+/// The converted pattern is read as the browse conversion gives it, typed by nothing
+/// ([`crate::common::run_time_goal`]; the walk is the written query's,
+/// `convert_query_term_unrouted`). Typed, each pattern is refused where it is read since 077
+/// S3.5c item 6, as a rule body writing it is: `ff` and `gg` name nothing in the global scope.
 #[test]
 fn a_stranger_entity_does_not_rename_a_query_patterns_arguments() {
     use anthill_core::kb::node_occurrence::Expr;
@@ -495,7 +500,12 @@ fn a_stranger_entity_does_not_rename_a_query_patterns_arguments() {
         .expect("the declaring namespace comes first");
     let mut kb = crate::common::load_kb_with(decl);
     for (pattern, name) in [("holdsF(ff(1))", "ff"), ("holdsG(gg(1))", "gg")] {
-        let pat = crate::common::query_pattern_term(&mut kb, pattern);
+        let refusals = crate::common::query_pattern_refusals(&mut kb, pattern);
+        assert!(
+            refusals.iter().any(|r| r.contains(&format!("`{name}` names nothing"))),
+            "`{pattern}` typed is refused as a rule body's: {refusals:?}"
+        );
+        let pat = crate::common::run_time_goal(&mut kb, pattern);
         let arg = match pat.as_expr() {
             Some(Expr::Apply { pos_args, .. }) if pos_args.len() == 1 => pos_args[0].clone(),
             _ => panic!("`{pattern}` converts to a one-argument application"),
