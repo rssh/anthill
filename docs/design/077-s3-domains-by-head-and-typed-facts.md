@@ -2629,6 +2629,7 @@ walk's. Left, each as it was before item 6 or as a rule's is:
 
 - WI-20261207-50795: a clause's typing reads its goals in order, so `dflted(?s, ?r), carSrc(?s)`
   is refused where `carSrc(?s), dflted(?s, ?r)` answers 43.
-- The rule typer accepts `allBase(narrow(3))` (a value of another sort at a `Base` column) and
-  `f((x: true))` (a tuple field at `(x: Int64)`), in a clause and in a query alike; the run answers
-  nothing. Item 6 keeps the two the same, and changes neither.
+- WI-20261207-BGPXB: a rule's column admits a construction of another sort and a tuple of another
+  shape, which an operation's parameter of the same type refuses. `allBase(narrow(3))` at a `Base`
+  column and `f((x: true))` at `(x: Int64)` load, in a clause and in a query alike, and the run
+  answers `no solutions`. Item 6 keeps the two the same, and changes neither.
