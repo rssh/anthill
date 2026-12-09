@@ -160,3 +160,33 @@ fn lift_fans_out_one_clause_per_labeled_head() {
         "expected a <= conclusion:\n{joined}"
     );
 }
+
+/// A PREMISE WRITTEN WITH `<=>` LIFTS AS EQUALITY (user, 2026-12-08: "z3 should also
+/// accept <=> in body as equality"): `abs(?x) <=> ?y` is `(= (anthill_abs …) …)` in the
+/// implication, and the lemma lifts to the clause its `=` twin lifts to. The proofs' own
+/// bodies and a law's premise are `anthill-cli`'s `unify_goal_is_equality_test`.
+///
+/// BACKED OUT (the `anthill.kernel.unify` row of `SMT_BUILTINS`), MEASURED 2026-12-08: FAILS —
+/// the bind was stated as the relation of a rule's predicate, `anthill.kernel.unify/2`, and the
+/// lift refused: "uses what its consumer's document must declare — a carrier's sort, an
+/// operation at it, or the relation of a rule's predicate".
+#[test]
+fn a_premise_written_with_a_bind_lifts_as_equality() {
+    let source = r#"
+        namespace test.lift.bind
+          import anthill.prelude.{Float}
+          import anthill.prelude.Ord.{gte}
+          import anthill.prelude.Float.{abs}
+
+          rule by_bind: gte(?y, 0.0) :- abs(?x) <=> ?y
+          rule by_test: gte(?y, 0.0) :- abs(?x) = ?y
+        end
+    "#;
+    let kb = load_kb_with(source);
+    let by_bind = lift_rule_to_implication_clause(&kb, "test.lift.bind.by_bind").expect("lift");
+    assert_eq!(by_bind.len(), 1);
+    assert!(by_bind[0].contains("(=> (= (anthill_abs "), "{}", by_bind[0]);
+    // THE CONTROL: the `=` twin lifts to the same clause.
+    let by_test = lift_rule_to_implication_clause(&kb, "test.lift.bind.by_test").expect("lift");
+    assert_eq!(by_bind, by_test);
+}

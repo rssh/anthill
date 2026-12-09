@@ -359,6 +359,8 @@ pub struct LoweredLaw {
 ///   * an EQUATION — `lhs <=> rhs`, stored `anthill.kernel.unify(lhs, rhs)` — is
 ///     `(= lhs rhs)`, a side that is `Bool`-valued a formula and not an arithmetic term;
 ///     a guarded one is that under its guard;
+///   * a premise written with `<=>` is `(= lhs rhs)` as one written with `=` is, `?x <=>
+///     e` binding `?x` (the `anthill.kernel.unify` row of `SMT_BUILTINS`);
 ///   * a rule with a conclusion is `(=> premises conclusion)`, as a cited lemma is;
 ///   * a `constraint name: conclusion :- guard` is `(=> guard conclusion)`.
 ///

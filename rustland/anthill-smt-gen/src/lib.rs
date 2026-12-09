@@ -1248,8 +1248,8 @@ impl<'kb> Emitter<'kb> {
             return Ok(());
         }
 
-        // Equation goal: `?var = <expr>` binds the DeBruijn index of
-        // ?var to the SMT translation of <expr>. Variable references
+        // Equation goal: `?var = <expr>`, or `?var <=> <expr>`, binds the DeBruijn
+        // index of ?var to the SMT translation of <expr>. Variable references
         // elsewhere in the body get substituted inline at translate
         // time.
         if self.is_eq_functor(functor) {
@@ -2708,7 +2708,8 @@ impl<'kb> Emitter<'kb> {
     /// (`gte`/`lte`/`gt`/`lt`), equality (`=`/`eq`), and the Bool connectives
     /// (`and`/`or`/`not`) recursively; a bare `true`/`false` literal folds
     /// directly. Any other shape (including a bare Bool variable, which this
-    /// Real-typed emitter can't yet carry) is a *loud* error, not a guess.
+    /// Real-typed emitter can't yet carry) is a *loud* error, not a guess. The bind
+    /// `<=>` is equality here too (its [`SMT_BUILTINS`] row).
     fn translate_condition(
         &mut self,
         occ: &Rc<NodeOccurrence>,
@@ -3085,6 +3086,8 @@ impl<'kb> Emitter<'kb> {
     /// for the same reason the comparisons sit on `PartialOrd`), which is the
     /// [`SmtBuiltin::Eq`] row; a `Term::Fn` may still carry the bare OPERATOR
     /// spelling `=`, which no declaration can mint and so nothing can collide with.
+    /// The bind `<=>` (`anthill.kernel.unify`) has the same row, so a goal written with
+    /// it is `=` too; a head written with it is read before this, as an equation.
     ///
     /// WI-897 — THE SHORT NAME `eq` NO LONGER COUNTS. Matching it turned a user's own
     /// `Widget.eq` into SMT equality over Reals: WI-680's hazard, in the one table
@@ -3135,7 +3138,9 @@ impl<'kb> Emitter<'kb> {
         let qn = self.kb.qualified_name_of(functor);
         // The connective's own address, whole: `<=>` names no functor a source can
         // write (`desugar_target::NO_SURFACE_FUNCTOR`), so a short `unify` is another
-        // symbol and is not asked about here.
+        // symbol and is not asked about here. BEFORE `is_eq_functor`, which answers
+        // `unify` too (a goal written with it is `=`): a head is an equation, whose
+        // sides are each a formula or a value.
         if qn == "anthill.kernel.unify" && pos_args.len() == 2 {
             return HeadShape::Equation;
         }
@@ -4084,6 +4089,18 @@ const SMT_BUILTINS: &[(&str, SmtBuiltin)] = &[
     // exactly this operation. See [`Emitter::is_eq_functor`] for the one spelling
     // that is NOT a symbol — the bare operator `=` a `Term::Fn` may still carry.
     ("anthill.prelude.PartialEq.eq", SmtBuiltin::Eq),
+    // The bind `<=>`, stored `anthill.kernel.unify(lhs, rhs)`, IS `=` TO THE SOLVER IN A
+    // BODY, as at a head (user, 2026-12-08). A head written so is an equation, which
+    // `classify_head` reads before this row: its conclusion is `(= lhs rhs)`. A goal
+    // written so — a law's premise, a cited lemma's, a proof's own body, a condition —
+    // holds where its two sides are one term, and is `(= lhs rhs)` as well; `?x <=> e`
+    // binds `?x` as `?x = e` does. Without this row the goal was read as a call of a
+    // rule's predicate, since the `@[simp]` equations are `unify`'s clauses. A law with
+    // such a premise was left out: "the law's premise `anthill.kernel.unify` is a rule's
+    // predicate". A proof whose body bound so was refused: "the call of
+    // `anthill.kernel.unify` is answered by a fact". MEASURED 2026-12-08 (`anthill-cli`'s
+    // `unify_goal_is_equality_test`; a cited lemma's premise, `lift_implication_test`).
+    ("anthill.kernel.unify", SmtBuiltin::Eq),
 ];
 
 /// The SMT-LIB meaning one anthill operation carries. The payload is the emitted
