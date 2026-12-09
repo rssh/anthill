@@ -15,11 +15,11 @@
 //!   * at a variable the argument is at EVERY instance of (`[]`, `ok(value: "s")`; 060.1 §8.20),
 //!     WI-857's absence, which no fill reads and which is refused, naming why, where one does.
 //!
-//! Where nothing was passed, the fill read the type off the value. Each such read is counted
-//! (`resolve::domain_value_reads_by_this_thread`), and each row here counts none. Since 077 S3.5d a
-//! citation that would pass nothing is refused at load (`a_citation_that_would_pass_nothing_is_refused`,
-//! until then the control that the counter moves): no program reaches the read, which S3.5e
-//! deletes. The counter's mover is that refusal backed out (the design doc's "S3.5d — built").
+//! Where nothing was passed, the fill read the type off the value, and a counter counted each such
+//! read; each row here counted none. Since 077 S3.5d a citation that would pass nothing is refused
+//! at load (`a_citation_that_would_pass_nothing_is_refused`), and since S3.5e the read and its
+//! counter are gone: a fill passed nothing reads its bound as the clause fixed it, and is a fault
+//! where it is still open (the design doc's "S3.5e — built"). The rows assert their answers.
 //!
 //! A `SortDomain` guard no longer keeps a column to its conformance check: it is the domain the
 //! column fills through. So 077's row 2 as 077 wrote it — `?w <=> [?]` with no `fill` — answers
@@ -68,8 +68,6 @@
 //!     by the user's choice (a) (kernel-language §6.2), and rewrote those rows: the scope row's
 //!     constraints now have a body that fixes nothing. The scope row says what S3.5c's own
 //!     switches move.
-
-use anthill_core::kb::resolve::domain_value_reads_by_this_thread;
 
 const PROGRAM: &str = r#"
 namespace s33
@@ -139,12 +137,9 @@ namespace s33
 end
 "#;
 
-/// The rendered answers of the unary relation `qn`, each with whether it is definite, and how many
-/// fills read a type off a value while they were found.
-fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> (Vec<(String, bool)>, usize) {
-    let before = domain_value_reads_by_this_thread();
-    let rows = crate::common::shown_rows(kb, qn);
-    (rows, domain_value_reads_by_this_thread() - before)
+/// The rendered answers of the unary relation `qn`, each with whether it is definite.
+fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<(String, bool)> {
+    crate::common::shown_rows(kb, qn)
 }
 
 fn colours() -> Vec<(String, bool)> {
@@ -197,9 +192,8 @@ fn a_citation_that_would_pass_nothing_is_refused() {
 #[test]
 fn a_concrete_type_at_a_goal_passes_its_dictionary() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.viaColour");
+    let rows = answers(&mut kb, "s33.viaColour");
     assert_eq!(rows, colours(), "the three colours, each definite");
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// THE CALLER'S OWN, AT THE CALLER'S PARAMETER. `pick2(?x)` and `pickE(?x)` cite `pick` at their
@@ -210,9 +204,8 @@ fn a_concrete_type_at_a_goal_passes_its_dictionary() {
 fn the_callers_own_dictionary_at_its_parameter() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
     for qn in ["s33.viaSlot", "s33.viaDeclared"] {
-        let (rows, reads) = answers(&mut kb, qn);
+        let rows = answers(&mut kb, qn);
         assert_eq!(rows, colours(), "{qn}: the three colours, each definite");
-        assert_eq!(reads, 0, "{qn}: no fill read a type off the value");
     }
 }
 
@@ -224,9 +217,8 @@ fn the_callers_own_dictionary_at_its_parameter() {
 #[test]
 fn a_sort_domain_guard_is_the_domain_the_column_fills_through() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.row2");
+    let rows = answers(&mut kb, "s33.row2");
     assert_eq!(rows, colours(), "the three colours, each definite");
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// AN ARGUMENT AT EVERY INSTANCE OF A SLOT (060.1 §8.20). `ok(value: "s")` fixes `n2`'s `?e` as an
@@ -236,9 +228,8 @@ fn a_sort_domain_guard_is_the_domain_the_column_fills_through() {
 #[test]
 fn an_argument_at_every_instance_passes_an_absence() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.viaN2");
+    let rows = answers(&mut kb, "s33.viaN2");
     assert_eq!(rows, vec![("1".to_string(), true)], "`n2` holds of `ok(value: \"s\")`");
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// A CONSTRUCTION THAT LEAVES A PARAMETER OPEN FIXES THE ONES ITS FIELDS WRITE. `ok(value: 5)` is
@@ -253,13 +244,10 @@ fn an_argument_at_every_instance_passes_an_absence() {
 #[test]
 fn a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.viaN4Five");
+    let rows = answers(&mut kb, "s33.viaN4Five");
     assert_eq!(rows, vec![("1".to_string(), true)], "`n4` holds of `ok(value: 5)`");
-    assert_eq!(reads, 0, "no fill read a type off the value");
-    let before = domain_value_reads_by_this_thread();
     let rows = executed(&mut kb, &["?x <=> 1", "s33.n4(anthill.prelude.Result.ok(value: 5))"]).expect("typed");
     assert_eq!(rows, vec![("1".to_string(), true)], "the query's `n4` holds of `ok(value: 5)`");
-    assert_eq!(domain_value_reads_by_this_thread() - before, 0, "the query's fill read no type off the value");
 }
 
 /// A CONCRETE TYPE WITH NO DOMAIN PASSES THE TYPE ITSELF. `viaBag`'s goal
@@ -272,9 +260,8 @@ fn a_construction_that_leaves_a_parameter_open_fixes_the_ones_it_writes() {
 #[test]
 fn a_concrete_type_with_no_domain_passes_the_type_itself() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, reads) = answers(&mut kb, "s33.viaBag");
+    let rows = answers(&mut kb, "s33.viaBag");
     assert_eq!(rows, vec![("1".to_string(), true)], "`n4` holds of `ok(value: bag(items: [1]))`");
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// S2'S GUARD AT SUCH A CONSTRUCTION. A requirement at a parameter a construction writes is built
@@ -334,16 +321,13 @@ end
     );
 }
 
-/// Call the operation `qn` of `PROGRAM`: its value, and how many fills read a type off a value
-/// while it ran.
-fn call(qn: &str) -> (Result<anthill_core::eval::Value, String>, usize) {
+/// Call the operation `qn` of `PROGRAM`: its value.
+fn call(qn: &str) -> Result<anthill_core::eval::Value, String> {
     let mut interp = crate::common::interp_for(PROGRAM);
-    let before = domain_value_reads_by_this_thread();
-    let value = interp
+    interp
         .call(qn, &anthill_core::eval::HostValue::all(&[]))
         .map(|h| h.value)
-        .map_err(|e| format!("{e:?}"));
-    (value, domain_value_reads_by_this_thread() - before)
+        .map_err(|e| format!("{e:?}"))
 }
 
 /// AN OPERATION HOLDING `SortDomain` AT ITS OWN PARAMETER. `countAt[X]` cites `Gen[T = X].cell`, and
@@ -353,12 +337,11 @@ fn call(qn: &str) -> (Result<anthill_core::eval::Value, String>, usize) {
 /// The row is the guard that S3.3 left that source as it was.
 #[test]
 fn an_operation_passes_the_sort_domain_it_holds() {
-    let (n, reads) = call("s33.Driver.colours");
+    let n = call("s33.Driver.colours");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(3))),
         "the three colours, through the operation's own dictionary: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// AN OPERATION'S CITATION AT EVERY INSTANCE (060.1 §8.20). `n2(ok(value: "s"))` in an operation's
@@ -367,12 +350,11 @@ fn an_operation_passes_the_sort_domain_it_holds() {
 /// of the goal the operation asks at run time. Fails under [P], [D], and [B] with [R].
 #[test]
 fn an_operations_citation_at_every_instance_passes_an_absence() {
-    let (n, reads) = call("s33.Driver.everyE");
+    let n = call("s33.Driver.everyE");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`n2` holds of `ok(value: \"s\")`: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// AN OPERATION'S ROUTES ARE ALL ITS CALLEE IS PASSED. `mixed([red], ok(value: "s"))` routes the
@@ -382,12 +364,11 @@ fn an_operations_citation_at_every_instance_passes_an_absence() {
 /// route the column `?r` reads its type off the value. Fails under [P], [D], [B], [T].
 #[test]
 fn an_operations_citation_passes_an_absence_beside_a_routed_column() {
-    let (n, reads) = call("s33.Driver.mixedN");
+    let n = call("s33.Driver.mixedN");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`mixed` holds of `[red]` and `ok(value: \"s\")`: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// THE OPERATION'S OWN, BESIDE AN ABSENCE. `n4(ok(value: v))` in `okAt[X]` puts `n4`'s `?t` at the
@@ -407,12 +388,11 @@ fn an_operations_citation_passes_an_absence_beside_a_routed_column() {
 /// red)` at `Result[T = Colour, E = ?]` and passes `Colour`'s dictionary and the absence.
 #[test]
 fn an_operation_passes_its_own_dictionary_beside_an_absence() {
-    let (n, reads) = call("s33.Driver.okRed");
+    let n = call("s33.Driver.okRed");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`n4` holds of `ok(value: red)`: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// AN OPERATION'S GROUND PART PASSES ITS DICTIONARY. `n4(ok(value: 5))` puts `n4`'s `?t` at
@@ -421,12 +401,11 @@ fn an_operation_passes_its_own_dictionary_beside_an_absence() {
 /// which builds nothing, so the citation passes nothing for it), and [B] with [R].
 #[test]
 fn an_operations_ground_part_passes_its_dictionary() {
-    let (n, reads) = call("s33.Driver.okFive");
+    let n = call("s33.Driver.okFive");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`n4` holds of `ok(value: 5)`: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read a type off the value");
 }
 
 /// AN OPERATION'S GROUND PART WITH NO DOMAIN PASSES THE TYPE ITSELF (077 S3.5b; until S3.5b,
@@ -442,12 +421,11 @@ fn an_operations_ground_part_passes_its_dictionary() {
 /// switch is gone, and not again since.
 #[test]
 fn an_operations_ground_part_with_no_domain_passes_the_type_itself() {
-    let (n, reads) = call("s33.Driver.okBag");
+    let n = call("s33.Driver.okBag");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
         "`n4` holds of `ok(value: bag(items: [1]))`: got {n:?}",
     );
-    assert_eq!(reads, 0, "no fill read `Bag` off the value: the citation passed it");
 }
 
 /// `holder`'s two facts stand at two instances of `Wrap`; `tagV` holds each, its `?t` fixed by

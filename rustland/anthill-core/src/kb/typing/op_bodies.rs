@@ -1566,6 +1566,10 @@ fn type_conjunct_comparisons(
                     call.set_classification(class);
                     kept = true;
                 }
+                // 077 S3.5e — and each place the copy fixed a type at, as typed: a law a proof
+                // uses is instantiated at it (`effects::clause_goal`). The `2` of `neq((a * 2) /
+                // 2, a)` is an `Int64`; read off the literal, it was before S3.5e.
+                carry_determined_types(kb, &copy, &call);
             }
             Err(_) if is_optional => {}
             Err(e) if comparison => refused.push((Value::Node(Rc::clone(&call)), Refusal::Comparison(e))),

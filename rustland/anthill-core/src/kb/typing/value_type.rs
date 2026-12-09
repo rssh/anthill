@@ -479,11 +479,12 @@ fn fresh_type_var(kb: &mut KnowledgeBase) -> Value {
 /// law is a lemma over its type variable — `euclid_div: add[A](mul(?b: A, …), …) = ?a :-
 /// EuclideanDomain[T = A], neq(?b, zero)` holds for every `A` that provides `EuclideanDomain`,
 /// with `zero` that `A`'s — and using it for an expression instantiates `A` at the type of
-/// what its bounded variable stands for there: `2n` is a `BigInt` by its spelling (§2.4), a
-/// typed node by the type the typer gave it. `match_subst` is the head's match, keyed by the
-/// clause's De Bruijn slots; the result binds each such type variable the match leaves free.
-/// A bounded variable whose match has no known type instantiates nothing, and the law is then
-/// not usable there: its bound and its requirement stay open.
+/// what its bounded variable stands for there, as the typer typed it. The goal a proof asks
+/// carries those types (`effects::clause_goal`, 077 S3.5e): `2n`'s place is at `BigInt`, `y`'s
+/// at the type the call gave `y`. `match_subst` is the head's match, keyed by the clause's De
+/// Bruijn slots; the result binds each such type variable the match leaves free. A bounded
+/// variable whose match carries no type instantiates nothing, and the law is then not usable
+/// there: its bound and its requirement stay open. Nothing is read off the value (S3.5e).
 pub(crate) fn law_type_instantiation(
     kb: &mut KnowledgeBase,
     rid: crate::kb::RuleId,
@@ -501,7 +502,15 @@ pub(crate) fn law_type_instantiation(
         let Some(matched) = out.resolve_as_value(Var::DeBruijn(column).as_vid()).cloned() else {
             continue;
         };
-        let ty = value_type_term(kb, &Substitution::new(), &matched);
+        // 077 S3.5e — the type the typer gave it, carried with the goal (`clause_goal`). A place
+        // with none instantiates nothing: read off its value, the name `y` of `risky(x, y)` was
+        // an `Expr`, and the law was dropped there with no word.
+        let Some(ty) = (match &matched {
+            Value::Node(occ) => occ.inferred_type(),
+            _ => None,
+        }) else {
+            continue;
+        };
         if !matches!(ty.head(kb), ViewHead::Var(_)) {
             out.bind_value(kb, type_slot, ty);
         }
@@ -533,6 +542,39 @@ pub(crate) fn law_type_instantiation(
         match instance_dictionary_at(kb, spec, carrier, &ty, &ty) {
             Ok(dict) => out.bind_value(kb, dict_slot, dict),
             Err(_) => out.contradiction = true,
+        }
+    }
+    // 077 S3.5e — and each typed column's `SortDomain` read (`domain_param_read`) at the type its
+    // variable was instantiated at, the dictionary a citation passes there: a goal of the law's
+    // guard passes it on (`nz(?b)` over `nz[A](?b: A)`), and the column's fill reads it. Before
+    // S3.5e the fill read the type off the value where nothing was passed. A variable left open
+    // is passed nothing, and the fill there faults (`lower_apply_domain`).
+    if let Some(fd) = find_dictionary_symbol(kb) {
+        let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+        for read in clause_requirement_reads(kb, fd, &body) {
+            let Some(p) = domain_param_read_slot(kb, &read) else {
+                continue;
+            };
+            let Some(Expr::Var(Var::DeBruijn(d))) = requirement_read_out(kb, fd, &read).and_then(|o| o.as_expr()) else {
+                continue;
+            };
+            let d_slot = Var::DeBruijn(*d).as_vid();
+            if out.resolve_as_value(d_slot).is_some() {
+                continue;
+            }
+            let Some(ty) = out.resolve_as_value(Var::DeBruijn(p).as_vid()).cloned() else {
+                continue;
+            };
+            if !type_is_fixed(kb, &ty) {
+                continue;
+            }
+            let Some(dict) = crate::kb::node_occurrence::value_to_term(kb, &ty)
+                .ok()
+                .and_then(|ty| concrete_domain_or_type(kb, ty))
+            else {
+                continue;
+            };
+            out.bind_value(kb, d_slot, Value::term(dict));
         }
     }
     out
@@ -2715,6 +2757,17 @@ pub(crate) fn typed_pattern_bounds_hold(
     }
     kb.open_rule_provider_requirements(rid, fresh);
     let mut check = msubst.clone();
+    // 077 S3.5e — the types the law's own typing fixed for its bounds' variables
+    // ([`record_fixed_bound_types`]): a variable only the right side writes reads its type here,
+    // and its guard's witness is then checked at it, where its type was read off the witness.
+    for (slot, ty) in kb.rule_fixed_bound_types(rid).to_vec() {
+        let Some(&g) = fresh.get(slot as usize) else {
+            return None; // no opened global for the slot → cannot decide
+        };
+        if check.resolve_as_value(g).is_none() {
+            check.bind_value(kb, g, Value::term(ty));
+        }
+    }
     let mut delayed = false;
     for (db_index, stored) in bounds {
         let Some(&gvid) = fresh.get(db_index as usize) else {
@@ -2741,8 +2794,18 @@ pub(crate) fn typed_pattern_bounds_hold(
         // `Refuted` are both "don't fire" here. The goal reader (WI-742) keeps
         // them apart — that is the whole reason the decision is factored out.
         let bound = walk_type_deep_value(kb, &check, &opened);
+        // 077 S3.5e (question 2 (a); taken by default 22) — THE TYPER'S TYPE, never one read off
+        // a value: a part of the redex binds the bound's variables at the type the typer stamped
+        // on it, at load and in a term `kb.simplify` typed (S3.5c). A value no typing reached —
+        // a raw term handed to `kb.apply_eq_rules`, a value a goal is bound to at run time —
+        // binds none, and the equation is not applied to it. Checking such a value at a bound
+        // with no variable left in it reads nothing, and stays.
+        let stamped = matches!(&matched, Value::Node(occ) if occ.inferred_type().is_some());
         match pin_bound_from_value(kb, &check, &matched, &bound) {
-            TypeBoundPin::Pinned { pin, .. } => {
+            TypeBoundPin::Pinned { pin } => {
+                if !stamped && pin.iter().any(|(_, value)| !kb.value_is_unbound_var(value)) {
+                    return None;
+                }
                 for (&v, value) in pin.iter() {
                     check.bind_value(kb, v, value.clone());
                 }
@@ -2783,6 +2846,51 @@ pub(crate) fn typed_pattern_bounds_hold(
         }
     }
     Some((check, delayed))
+}
+
+/// 077 S3.5e — record, on rule `rid`, the types its clause's typing fixed for the type variables of
+/// its typed bounds ([`KnowledgeBase::rule_fixed_bound_types`]): each typed variable `var_types`
+/// gives a type with no variable in it is unified with its bound, and each frame slot that unifies
+/// to such a type is recorded. `pick(?x) <=> w(?y: ?t) :- src(?y)` types `?y` at `Int64`, by
+/// `src`'s column, so its `?t` is `Int64`: the rewriter reads it there, where it read it off the
+/// guard's witness. A slot the typing leaves open — the law's own type parameter, a part of the
+/// redex's type — is not recorded, and is the redex's ([`typed_pattern_bounds_hold`]).
+pub(crate) fn record_fixed_bound_types(
+    kb: &mut KnowledgeBase,
+    rid: crate::kb::RuleId,
+    var_types: &std::collections::HashMap<u32, Value>,
+) {
+    let bounds = kb.rule_type_bounds(rid).to_vec();
+    if bounds.is_empty() {
+        return;
+    }
+    let name = kb.intern("fixed");
+    let fresh: Vec<VarId> = (0..kb.rule_globals(rid).len()).map(|_| kb.fresh_var(name)).collect();
+    let mut pin = Substitution::new();
+    for (d, stored) in bounds {
+        let Some(ty) = var_types.get(&d) else { continue };
+        if type_mentions_flex_var(kb, ty) {
+            continue;
+        }
+        let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &stored, &fresh);
+        let bound = walk_type_deep_value(kb, &pin, &opened);
+        // A typing at odds with its bound is the typer's refusal, made where the clause is typed.
+        let _ = pin_type_vars(kb, &mut pin, ty, &bound);
+    }
+    let fixed: Vec<(u32, TermId)> = fresh
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &g)| {
+            let ty = walk_type_deep_value(kb, &pin, &pin.resolve_as_value(g)?.clone());
+            if type_mentions_flex_var(kb, &ty) {
+                return None;
+            }
+            let ty = crate::kb::node_occurrence::value_to_term(kb, &ty)
+                .expect("a type the typing fixed is a type, which has a term");
+            Some((slot as u32, ty))
+        })
+        .collect();
+    kb.set_rule_fixed_bound_types(rid, fixed);
 }
 
 /// WI-742 — the three-valued answer to "does this value's CARRIED type satisfy
@@ -2912,17 +3020,22 @@ pub(crate) fn type_bound_verdict_view(
 /// goal enumerate the free type over every derived domain — opens one choice point per
 /// sort in the KB and was measured at WT8WG item 7 as 20 rows for a `nest` clause whose
 /// body binds its variable outright and can have at most ONE answer.
+///
+/// 077 S3.5e — WHAT A CALLER BINDS OF THE PIN is the caller's: the resolver's two readers (the
+/// `domain` builtin and the typed-head `apply_domain`) take the answer as a VERDICT at some
+/// instance and bind only its joins; the rewriter binds it for a value the typer stamped
+/// ([`typed_pattern_bounds_hold`]). The (in, out) reading above is this function's.
 pub(crate) enum TypeBoundPin {
     /// The bound mentions no type variable — this reading does not apply, and the
     /// ordinary [`type_bound_verdict`] owns the pair.
     NotApplicable,
-    /// The value's type pins the bound's variables. `pin` is merged into the caller's σ,
-    /// so it is visible to every later goal — that is what makes a rule's two columns a
-    /// TIE rather than two independent checks. `bound` is the SAME bound resolved through
-    /// that pin, handed back so a caller that must re-ask a question ABOUT the type (the
-    /// typed-head `apply_domain`, which builds its dictionary from it) asks it of the
-    /// pinned type rather than of the variable it started with.
-    Pinned { pin: Substitution, bound: Value },
+    /// The value is of the bound at the instance `pin` names. 077 S3.5e — the resolver's two
+    /// readers take it as a VERDICT, the value of the bound at some instance, and keep of the
+    /// pin only its joins ([`KnowledgeBase::type_variable_joins`]): no type read off a value is
+    /// bound, and two columns of one head are tied by the type their citation passed (S3.5a).
+    /// The rewriter binds it where the value is one the typer stamped
+    /// ([`typed_pattern_bounds_hold`]).
+    Pinned { pin: Substitution },
     /// The value's type is determined and cannot satisfy the bound under ANY pin
     /// (`[1, 2]` against `List[T = ?t]` where σ already holds `?t := String`).
     Refuted,
@@ -2954,9 +3067,10 @@ pub(crate) fn pin_bound_from_value(
 /// and each unknown becomes a FRESH LOGIC VARIABLE in the pin rather than the reflect
 /// `TypeVar` placeholder [`value_type_term`] writes for it. That is the whole point: the
 /// placeholder is a wildcard no later binding can reach, while the variable is what a
-/// second column pins — `same(?a: T, ?b: T)` over `([?h], [red()])` reads `T` as
-/// `List[T = ?e]` off `?a` and `?b` binds `?e := Colour`, which is what resumes `?h`'s
-/// waiting element fill.
+/// second column pinned — `same(?a: T, ?b: T)` over `([?h], [red()])` read `T` as
+/// `List[T = ?e]` off `?a` and `?b` bound `?e := Colour`, which resumed `?h`'s waiting
+/// element fill. Since 077 S3.5e the reader keeps only the joins, and `T` is the type the
+/// citation passed (S3.5a): `List[T = Colour]`, typed off `[red()]` where the query is typed.
 ///
 /// Read by the typed-head `apply_domain` only. The conformance builtin keeps the closed
 /// reading, where an open argument is a suspension, because it decides a VERDICT; this one
@@ -3014,7 +3128,6 @@ fn pin_bound_as_a_bound(
             return if types_compatible(kb, &mut Substitution::new(), &ty, &bound) {
                 TypeBoundPin::Pinned {
                     pin: Substitution::new(),
-                    bound,
                 }
             } else {
                 TypeBoundPin::Refuted
@@ -3050,8 +3163,7 @@ fn pin_bound_as_a_bound(
         Substitution::new()
     };
     if pin_type_vars(kb, &mut pin, &ty, &bound) {
-        let bound = walk_type_deep_value(kb, &pin, &bound);
-        TypeBoundPin::Pinned { pin, bound }
+        TypeBoundPin::Pinned { pin }
     } else {
         TypeBoundPin::Refuted
     }

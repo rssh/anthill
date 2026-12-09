@@ -427,7 +427,10 @@ fn written_at(src: &str, rule: &str, needle: &str) -> String {
 /// The rest passes either way.
 ///
 /// Fails under 077 S3.5c's [Q] (a constraint's guard runs its goals untyped, lowered as before);
-/// the design doc's "S3.5c — built" has the table.
+/// the design doc's "S3.5c — built" has the table. Since 077 S3.5e the body that fixes nothing of
+/// `?e` answers at an `IT` because `IT`'s provision gives `?e` (question 9 (a)); before, the fill
+/// read the element type off the value. FAILS with the guard's elements not met (MG): it answers
+/// nothing (MEASURED 2026-12-09).
 #[test]
 fn a_guards_and_an_equations_bound_variables_are_quantified() {
     let ns = "dapcn.s3.left";

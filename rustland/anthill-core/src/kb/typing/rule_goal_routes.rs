@@ -1503,7 +1503,7 @@ fn pack_call_arguments(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<Rc<Nod
     let instance_sym = kb.try_resolve_symbol("anthill.realization.runtime.Instance")?;
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
     let packed: Vec<Rc<NodeOccurrence>> =
-        body.iter().map(|g| pack_calls_under(kb, g, instance_sym, &[])).collect();
+        body.iter().map(|g| pack_calls_under(kb, g, instance_sym, &[], &[])).collect();
     packed
         .iter()
         .zip(&body)
@@ -1513,12 +1513,14 @@ fn pack_call_arguments(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<Rc<Nod
 
 /// [`pack_call_arguments`] for the tree under `node`, children first. `known` gives the type of
 /// an argument by its term where the caller knows more of it than the argument itself says (a
-/// call's argument substituted into its callee's guard).
+/// call's argument substituted into its callee's guard), and `unpaired` the terms of the arguments
+/// that are a name the caller binds, which are not paired, whatever type their place carries.
 pub(super) fn pack_calls_under(
     kb: &mut KnowledgeBase,
     node: &Rc<NodeOccurrence>,
     instance_sym: Symbol,
     known: &[(TermId, Value)],
+    unpaired: &[TermId],
 ) -> Rc<NodeOccurrence> {
     let Some(expr) = node.as_expr() else {
         return Rc::clone(node);
@@ -1526,7 +1528,7 @@ pub(super) fn pack_calls_under(
     let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
     for_each_child(expr, |c| children.push(Rc::clone(c)));
     let rebuilt: Vec<Rc<NodeOccurrence>> =
-        children.iter().map(|c| pack_calls_under(kb, c, instance_sym, known)).collect();
+        children.iter().map(|c| pack_calls_under(kb, c, instance_sym, known, unpaired)).collect();
     let node = crate::kb::simp_rewrite::reassemble(node, &rebuilt);
     let (functor, pos_args, named_args) = match node.as_expr() {
         Some(Expr::Apply {
@@ -1561,7 +1563,7 @@ pub(super) fn pack_calls_under(
         .enumerate()
         .map(|(i, a)| {
             let at = pos_params.get(i).copied().flatten().and_then(|p| params.get(p));
-            match at.and_then(|(_, ty)| pack_at_type(kb, a, ty, instance_sym, known)) {
+            match at.and_then(|(_, ty)| pack_at_type(kb, a, ty, instance_sym, known, unpaired)) {
                 Some(packed) => {
                     changed = true;
                     packed
@@ -1574,7 +1576,7 @@ pub(super) fn pack_calls_under(
         .iter()
         .map(|(k, a)| {
             let at = params.iter().find(|(p, _)| kb.local_name_of(*p) == kb.local_name_of(*k));
-            match at.map(|(_, ty)| ty.clone()).and_then(|ty| pack_at_type(kb, a, &ty, instance_sym, known)) {
+            match at.map(|(_, ty)| ty.clone()).and_then(|ty| pack_at_type(kb, a, &ty, instance_sym, known, unpaired)) {
                 Some(packed) => {
                     changed = true;
                     (*k, packed)
@@ -1626,10 +1628,14 @@ fn pack_at_type(
     expected: &Value,
     instance_sym: Symbol,
     known: &[(TermId, Value)],
+    unpaired: &[TermId],
 ) -> Option<Rc<NodeOccurrence>> {
     match arg.as_expr()? {
         Expr::Apply { functor, .. } if *functor == instance_sym => return None,
         _ => {}
+    }
+    if !unpaired.is_empty() && unpaired.contains(&crate::kb::node_occurrence::occurrence_to_term(kb, arg)) {
+        return None;
     }
     if let Some(sort) = abstract_carrier_of(kb, expected) {
         let untyped_var = matches!(arg.as_expr(), Some(Expr::Var(_))) && arg.inferred_type().is_none();
@@ -1666,7 +1672,7 @@ fn pack_at_type(
             let mut changed = false;
             let packed: Vec<Rc<NodeOccurrence>> = elems
                 .iter()
-                .map(|e| match pack_at_type(kb, e, &elem, instance_sym, known) {
+                .map(|e| match pack_at_type(kb, e, &elem, instance_sym, known, unpaired) {
                     Some(p) => {
                         changed = true;
                         p
@@ -1689,7 +1695,7 @@ fn pack_at_type(
             let mut field_at = |kb: &mut KnowledgeBase, field: Option<&(Symbol, Value)>, a: &Rc<NodeOccurrence>| {
                 let packed = field
                     .and_then(|(_, fty)| field_type_at(kb, sort, fty, expected, &type_args))
-                    .and_then(|ty| pack_at_type(kb, a, &ty, instance_sym, known));
+                    .and_then(|ty| pack_at_type(kb, a, &ty, instance_sym, known, unpaired));
                 match packed {
                     Some(p) => {
                         changed = true;
@@ -2345,8 +2351,13 @@ fn route_goal(
         GoalWriter::Clause { relation, .. } => relation,
         GoalWriter::Query => callee,
     };
+    // 077 S3.5e — nor for a goal the clause's typing refused (`mark_refused_goals`): at a carrier
+    // the goal fixes, the provision's elements are the goal's columns' types, and a column at
+    // another type is refused there, "expected String, got Int64", where the guard at that type
+    // has no provider. One fault, one refusal, as for the `SortDomain` read (`unheld_at_goal`).
+    let typing_refused = site.column_types().is_some_and(|stamp| stamp.refused);
     if let Some((spec, why)) = declared.iter().find_map(|g| match g {
-        GuardRoute::Unbuilt(spec, why) if !refused_load => Some((*spec, why.clone())),
+        GuardRoute::Unbuilt(spec, why) if !refused_load && !typing_refused => Some((*spec, why.clone())),
         _ => None,
     }) {
         refused.push((

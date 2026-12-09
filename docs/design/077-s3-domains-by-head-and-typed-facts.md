@@ -3069,3 +3069,482 @@ no verdict moved; `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.
   on a KB with the kernel and no prelude. The review put it on the `anthill.kernel.unify` row.
   MEASURED: HEAD's table panics there too, since the kernel's `and`, `or`, `not` and the
   bootstrap's `PartialEq.eq` resolve. Filed with the user as WI-20261208-AVKJ0.
+
+## S3.5e — measured (2026-12-09)
+
+What S3.5e's deletions would move, before it is built. Measured on 49da67521 with a probe kept out
+of the build: `docs/measurements/060.1-section9/s35e-probe.patch`, with its runner `s35e-runs.sh`
+and `s35e-census.py` (the runner's header says how to apply, run and read them). The probe is
+S3.5's census (`s35-probe.patch`) without its switches, and a switch for each read it deletes.
+
+**How.** Two kinds of run. A census logs each read of a type off a value, over the full workspace
+and the families, with what the citation passed at each clause opened. A deletion run takes reads
+away, one switch each:
+
+- [0] R0: a fill passed nothing faults, where it would fall back to its bound.
+- [1] R1: the guard and a `domain` goal hold, and bind no variable to a type read off the value.
+- [2] R2: the conformance check binds no variable to a type read off the value. A join of two
+  variables stays.
+- [3] R3: a derived fill's condition that nothing pinned faults.
+- [4] R4: a `@[simp]` equation's typed variable, at a value with no typer's stamp, declines the
+  rewrite.
+- [5] R0 as the plan words it: a fill passed nothing faults only where its bound, walked through
+  the clause's bindings, is still open.
+- [6] R6 (below): a law used in a proof is instantiated only from a typer's stamp.
+- [7] R3 as question 8 (a) reads it: the condition holds for a bound value, and binds nothing.
+
+**A read the plan did not list: R6.** A proof from Γ takes a guarded `=` law as a premise (§5.3).
+`law_type_instantiation` binds the law's type variable to the type of what its bounded variable
+matched: `A` in `div[A](mul(?a, ?b: A), ?b) = ?a` is the type of what `?b` matched. A typed node
+gives the typer's stamp, and any other value its own type, a literal's by its spelling. The goal a
+proof runs is lowered to a term (`goal_form`), so no match carries a stamp. Each of the 7 tests
+that use a law in a proof reads the type off the value. At a parameter that reads a wrong type, so
+the law is not used there:
+
+```anthill
+rule mul_div: div[A](mul(?a, ?b: A), ?b) = ?a :- EuclideanDomain[T = A], Additive[T = A], neq(?b, zero)
+operation risky(a: Int64, b: Int64) -> Int64 effects { Boom :- neq((a * b) / b, a) } = a
+operation atLiteral(x: Int64) -> Int64 = risky(x, 2)
+operation atParam(x: Int64, y: Int64) -> Int64 = if neq(y, 0) then risky(x, y) else 0
+```
+
+MEASURED: `atLiteral` owes nothing, and `atParam` owes `Boom` ("undeclared effect: Boom"). §5.3
+says the law is instantiated at the type of what `?b` matches, "any other expression's as the typer
+typed it". The typer typed `y` as `Int64`.
+
+To drop `Boom` at a call, the typer proves the guard false: at `risky(x, y)` it proves
+`eq(div(mul(x, y), y), x)`. The law's left side matches it with `?a = x` and `?b = y`; at
+`risky(x, 2)`, with `?b = 2`. Each step, MEASURED with the probe's trace (`ANTHILL_S35E_SHOW_LAW`):
+
+| step | at `risky(x, 2)` | at `risky(x, y)` |
+|---|---|---|
+| the type read for `A` | `Int64`, off the literal | `Expr`, the type of the name `y` as syntax |
+| the law's requirements at `A` | passed `Int64`'s dictionaries | `EuclideanDomain[T = Expr]` has none: the law is dropped |
+| the proof | holds | fails: `atParam` owes `Boom` |
+
+The probe's `ANTHILL_S35E_LAW_INT64` gives the law `Int64` where its match carries no stamp, which
+is what the typer's type of `y` would give. `atParam` still owes `Boom`. Two later steps of the law
+fail at `y`, and neither is a read S3.5e deletes:
+
+- The law's guard `neq(?b, zero)` is the goal `neq(y, zero)`. The branch knows `neq(y, 0)`. A goal
+  meets a branch fact only as written, and `zero` is not `0`. The branch written `if neq(y, zero)`
+  fails the same way.
+- The law's typed column `?b: A` checks that `y` is an `Int64` by its value (`domain(y, Int64)`).
+  In a proof `y` has no value, so the check waits, and the proof gives up. This is S3.5d's Left
+  item "what reads a law over a typed relation fails on its guard".
+
+The untyped twin `div(mul(?a, ?b), ?b) = ?a :- neq(?b, 0)` has neither step: `atParam` loads clean,
+its guard met by the branch fact `neq(y, 0)`. Without the `if`, it owes `Boom`.
+
+**The census.** The full workspace, with the probe logging: 13 455 passed, 0 failed, 26 ignored.
+The families are green. 63 tests read a type off a value, in 23 files, all of `anthill-core`
+(S3.5's census: 442 tests in 102 files). No family reads one, and no row of another crate.
+
+| read | tests | what |
+|---|---|---|
+| R0, a fill passed nothing | 8 | the six law rows and s3's `outs`, the column's dictionary built incomplete; shed7's evidence row, none built |
+| R1, a guard or a `domain` goal | 3 | 2 bind a variable no read names; 1 is a law's guard (8j8ng) |
+| R2, a conformance check | 35 | a join of two variables, or a variable no read names |
+| R3, a derived fill's condition | 2 | shed7's |
+| R4, a `@[simp]` equation's typed variable | 14 at load, 4 at run time | at load, the typer's stamps; at run time one stamp (pw9a0), three values |
+| R5, an operation's requirement read from a value | 2 | aagb8, gfs6a: proposal 073's |
+| R6, a law used in a proof | 7 | each off the value |
+
+**What each deletion moves.** `anthill-core`, optimized, on the shared base. With no switch:
+12 361 passed, 0 failed, 9 ignored.
+
+| deleted | rows red | the rows |
+|---|---|---|
+| [0] | 8 | the six law rows, s3's `outs`, shed7's evidence row |
+| [1] | 0 | |
+| [2] | 0 | |
+| [3] | 2 | shed7's two rows of an unwritten argument |
+| [4] | 3 | 582's `a_typed_equation_calling_through_its_requirement_rewrites_at_both_sites`, 8dxvk's `equation_rhs_uses_the_carriers_separate_dictionary`, 8j8ng's `a_variable_only_on_a_laws_right_side_is_its_conditions` |
+| [0] to [4] | 13 | the sum: no row moves only under two |
+| [5] | 1 | s3's `outs` |
+| [5] [6] | 7 | s3's `outs` and the six law rows |
+| [1] to [6] | 12 | S3.5e as planned, with R6 |
+| [7] | 1 | shed7's `an_unwritten_argument_is_one_type_as_the_typer_reads_it`, at `mixed`: "`B` is a `Circle` from `x`; `y` is no `Circle`" |
+| [1] [2] [4] to [7] | 11 | S3.5e with question 8 (a): the 12 less shed7's `an_unwritten_type_argument_is_read_off_the_value` (renamed `an_unwritten_type_argument_fills_a_bound_value` at the build) |
+
+[1] to [6] over the full workspace: 13 443 passed, 12 failed, 26 ignored. The 12 are the rows
+above: no row of the CLI, anthill-todo or the code generators moves. The families are green under
+it. R6 is in no crate but `anthill-core`.
+
+**The rows, by what the read gave.**
+
+1. **A law used in a proof: 6 rows, R6.** 22s8n's `guard_rows` and `precondition_rows`; v0rpw's
+   `euclid_div_is_used_at_a_euclidean_domain_and_not_at_a_zero_divisor` and
+   `the_field_laws_are_used_at_a_field`; 8j8ng's `a_laws_goal_is_passed_the_laws_instances`; cbrd2's
+   `a_laws_guard_reads_the_dictionary_its_guard_read`. No citation passes the law anything. The
+   instantiation fixes `A` off the literal (`2`, `2n`), and the fill then reads its bound, ground:
+   R0 under [0], not under [5]. Under [6] `A` stays open, the fill faults, and the guard is not
+   refuted: "undeclared effect: Boom".
+2. **A guard's variable that its provision fixes: s3's `outs`, 1 row.** `rule outs[A](?x: A, ?o:
+   List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []`, asked `outs(it(n: 1), ?o)`. The query
+   passes `IT`'s domain for `A`, and nothing for `?e`. The guard does not bind `?e`: its dictionary
+   was passed, and nothing reads its `Out`. The fill reads `List[T = ?e]` with `?e` open, and `[]`
+   is in it at every `?e`. No type is read off the value, but the bound is open: R0 under [5]. The
+   same goal in a rule body, `rule viaRule(?o) :- outs(it(n: 1), ?o)`, loads, and the query
+   `viaRule(?o)` is refused (MEASURED): "the type of `viaRule`'s column `_1` is left open at this
+   goal: it is `List[T = ?e]`, and nothing fixes its `T`". S3.5's census put `outs` in kind 1,
+   "refused at load by S3.5d"; a query's goal is not refused so.
+3. **An unwritten type argument: shed7's 2 rows, R3.** `entity holder(p: Pair2[A = Int64])` leaves
+   `B` unwritten. `Holder`'s derived fill checks `p` at `Pair2[A = Int64, B = ?]`, and the
+   condition pins `B` off the first value it types. No citation can pass `B`: `Holder` has no
+   parameter for it. The probe also writes, at the derivation, each field whose type leaves an
+   argument of a sort with a domain unwritten. Over the full workspace and its standard library
+   there are two: shed7's `Holder`s, at `Pair2` and at `Duo`.
+4. **A rewrite of a value no typing reached: 3 rows, R4.** 582's and 8dxvk's rows drive the
+   resolver's rewriter alone on a raw term (`kb.apply_eq_rules`). 8j8ng's rewrites `pick(3)`
+   through `kb.simplify`, typed, under `pick(?x) <=> w(?y: ?t) :- src(?y) @[simp]`: `?y` is the
+   guard's witness, the fact's `5`, and `?t` is read off it. The law's own typing fixed `?t` at
+   `Int64` at load.
+5. **shed7's evidence row** moves under [0] alone. [0]'s fault takes the place of the row's ("not a
+   dictionary or a type"). Under [5] the bound `7` is ground, and the row's fault is raised.
+6. **R1 and R2 move nothing.** Their pins bind a variable no read names, or join two variables.
+
+So the plan's "after S3.5a–d nothing reaches it" is false at 1 to 4.
+
+**The plan, revised.** S3.5e builds:
+
+- R0: a fill passed nothing reads its bound as the clause fixed it, and faults, naming the column,
+  where the bound is still open ([5]).
+- R1 and R2: no variable is bound to a type read off a value (taken by default 10). No row moves.
+- R6: the proof passes the law the type the typer gave the operand, carried with the goal it
+  proves. The six rows answer as before. `atParam` still owes `Boom`: at `y` the law's `A` is
+  `Int64` and no longer `Expr`, and the law then fails on its guard (the two steps above).
+- R4: the rewriter reads the typer's stamp, and on a raw term it declines. 582's and 8dxvk's rows
+  drive it alone; they are rewritten to assert the decline, beside the typed rewrite they assert
+  already. A variable only on the right side reads the type its law's typing fixed: 8j8ng's row
+  answers as before.
+- R3 and s3's `outs`: questions 8 and 9.
+
+**Taken by default (say if one should go otherwise).**
+
+21. **R6 is S3.5e's.** It reads at load, in the typer's own proof, but it is the same read: a type
+    off a value, where the typer had typed the operand. The proof is given the typer's types.
+22. **A raw term is not rewritten by a typed equation.** `kb.apply_eq_rules` on a term no typing
+    reached declines it, as `kb.simplify` refuses a term its typing refuses. Question 2 (a) said a
+    rewrite reads the typing's types; a raw term has none.
+23. **The two counters go.** `domain_value_reads_by_this_thread` and
+    `domain_value_pins_by_this_thread` count the reads S3.5e deletes. Nothing increments them after
+    it, so they are no control. The rows that assert 0 keep their answers' asserts.
+
+**Questions for the user.**
+
+8. **A field whose type leaves a type argument unwritten** (shed7's 2 rows).
+
+   ```anthill
+   sort Pair2
+     sort A = ?
+     sort B = ?
+     entity pr(a: A, b: B)
+   end
+   sort Holder
+     entity holder(p: Pair2[A = Int64])
+   end
+   rule ok(?h: Holder) :- true
+   rule okOne(1) :- ok(holder(p: pr(a: 1, b: 2)))
+   ```
+
+   Today `okOne` answers 1: the check of `p` reads `B` off `2`.
+   (a) **Checked at some type there.** The field's written part is checked, and `B` at some type in
+   each position, binding nothing, as a wildcard part is (taken by default 9). `okOne` answers 1.
+   A value whose two `B` positions disagree passes: `duo(a: 1, x: circle(r: 1), y: square(s: 2))`
+   is accepted as a `Duo[A = Int64]`. The typer refuses it in an operation body ("expected Circle,
+   got Square").
+   (b) **A fault where such a value is checked** (the plan as written). `okOne` raises at run time,
+   naming the field.
+   (c) **`Holder` has no domain**, as a sort with a field of a function type has none
+   (`field_fillable`). The derivation declines it, naming the field. A typed column at `Holder`
+   checks only that the value is a `Holder` (§5.3, "a sort whose domain is declined"). `okOne`
+   answers 1, and `holder(p: pr(a: "s", b: 2))` passes too.
+
+   A refusal at load is no option of its own: a citation at a type parameter fixed at a declined
+   sort passes the type itself, and the fill only checks that the value conforms (§5.3), so a
+   refusal would hold `rule ok(?h: Holder)` and not `Wrap[T = Holder].el(?x)`.
+   Recommended: (a). An open type in a derived condition is a wildcard part, as one the citation
+   leaves open already is (taken by default 9), and it costs only the tie: the two `B` positions
+   are not held to one type. The census finds no other such field.
+9. **A guard's variable that its provision fixes** (s3's `outs`, item 2 above).
+   (a) **The citation fixes it through the provision.** Where a citation fixes `A`, `A`'s provision
+   of `Tagger` gives `Out`, and the citation passes that type's domain for `?e`, here `Int64`'s.
+   An operation's `requires` clause already fixes its other parameters so (WI-20260829-70XVH).
+   `outs(it(n: 1), ?o)` and `viaRule(?o)` answer `[]`.
+   (b) **Refused at load**, as `viaRule(?o)` is today: nothing fixes `?o`'s element type. The
+   query writes it to answer.
+   (c) **A fault when the fill runs** (the plan as written).
+   Recommended: (a). The program says what `?e` is, and an operation's citation already reads it
+   so. (b) refuses a program whose types are all fixed.
+
+**Decided (user, 2026-12-09): question 8 (a), "Any type there"; question 9 (a), "Fixed by
+provision".** Taken by default 21 to 23: asked to be explained first.
+
+Explained (2026-12-09), and asked: build S3.5e with the three defaults as they are, or also fix the
+two later steps of the law at `y`, so that `atParam` owes no `Boom`? **The user: "Also fix
+atParam".**
+
+## S3.5e — built (2026-12-09)
+
+No type is read off a value (060.1 §9). S3.5e builds the plan as revised above, with questions 8 (a)
+and 9 (a) as decided, the defaults 21 to 23 as taken, and the two later steps of the law at a
+parameter (the user's "Also fix atParam"). `docs/measurements/060.1-section9/s35e-lawparam.anthill`
+now loads clean. Each part's rows and back-outs are below.
+
+**1. The reads deleted.**
+- **R0.** A typed column's fill with no dictionary passed reads its bound as the clause fixed it.
+  Where a variable of the bound is still open, the goal is a fault (`lower_apply_domain`):
+  "apply_domain: the type of a typed column is open where its value `5` is filled: no citation
+  passed it, and nothing in the clause fixed it". A type that is more than the variable is named
+  there: "the type `List[T = ?t]` of a typed column …" (the review's fix). No program the loader
+  admits reaches it. A query that writes the goal does: `apply_domain(?d, 5, ?t, ?b)` is undecided,
+  on that fault. Before S3.5e it read `Int64` off `5`, and held.
+- **R1 and R2** (taken by default 10). The `domain` builtin and the typed head's conformance check
+  answer at some instance of the bound's variables. They keep only the joins of a bound's variable
+  with the value's own open one (`type_variable_joins`), and bind none to a type. Two columns of one
+  head are tied by the type their citation passed (S3.5a): `same([1, 2], ["a"])` over `same[T](?a:
+  T, ?b: T)` is refused where it is typed, and `same([?h], [red()])` answers `red` and `green`.
+  A written `domain` goal binds nothing: `domain([1, 2], List[T = ?t]), domain(["a"], List[T =
+  ?t])` holds.
+- **R3** (question 8 (a)). A derived condition at a type nothing pinned holds for a bound value, and
+  binds nothing. An unbound value waits.
+- **R4** (question 2 (a), taken by default 22). The rewriter binds a typed equation's bound at the
+  type the typer stamped on the redex's part. A value no typing reached binds none, and the equation
+  is not applied to it. A variable only the right side writes reads the type its law's own typing
+  fixed. The rule typer records it on the clause (`record_fixed_bound_types`,
+  `RuleEntry::fixed_bound_types`). 8j8ng's `pick(?x) <=> w(?y: ?t) :- src(?y)` reads `?t` as
+  `Int64`, by `src`'s column, where it read it off the guard's witness.
+- **R6** (taken by default 21). A law a proof uses is instantiated at the type the typer gave what
+  its typed variable matched (`law_type_instantiation`). A place with no such type instantiates
+  nothing, and the law is not used there.
+- **The counters go** (taken by default 23): `domain_value_reads_by_this_thread`,
+  `domain_value_pins_by_this_thread`. The rows that asserted 0 keep their answers' asserts.
+
+**2. The goal a proof asks carries the typer's types** (what R6 reads).
+- An argument's place takes the type the typer gave the argument at the call
+  (`carry_argument_stamps`): `y` of `risky(x, y)` is at `Int64`.
+- Each place takes the fixed type of its twin in the conjunct the goal was built from
+  (`carry_determined_types`, called in `effects::clause_goal`).
+- The conjunct the signature typed takes the fixed types of the copy it was typed on
+  (`type_conjunct_comparisons`). Found: a literal the contract writes, `neq((a * 2) / 2, a)`,
+  lost the law without it, since the stored conjunct carried no type at `2`.
+- Found: wi567's three rows failed. An argument's stamp let the goal's instance pairing pair a name
+  the caller binds with its sort's dictionary (`Instance[Dictionary[impl = List], xs]`), and the
+  goal then met no Γ fact written over `xs`. A name the caller binds is held out of the pairing by
+  its term (`is_a_name_the_caller_binds`, `pack_calls_under`'s `unpaired`).
+- Found: 8j8ng's `a_laws_goal_is_passed_the_laws_instances` faulted under R0, at `nz`'s column. A
+  law's own `SortDomain` reads are bound at the type its variable was instantiated at, the
+  dictionary a citation passes there (`law_type_instantiation`). The law's guard `nz(?b)` over
+  `nz[A](?b: A)` then passes `Int64`'s domain.
+
+**3. "Also fix atParam"** (user, 2026-12-09). Two steps of the law failed at `y` (measured above).
+- The guard `neq(?b, zero)` at `Int64` is woven through `Int64`'s dictionaries, and the branch knows
+  `neq(y, 0)`. A proof meets Γ at the goal's closed values where it meets nothing as written
+  (`gamma_candidates_at_values`, `goal_at_its_closed_values`). A woven call at closed types is read
+  as the plain call. Each argument holding a call over no parameter is evaluated: `zero` is `0`. A
+  closed call's value is what the goal says there, and evaluating it binds nothing.
+- The typed column `?b: A` checks `domain(y, Int64)`. A parameter is at the type the typer gave it
+  for every value it stands for. So a type test whose operand the typer typed at a type with no
+  variable HOLDS where that type conforms to the bound (`domain_holds_by_the_operands_type`).
+  Before, a parameter as the operand left it undecided, and where the type does not conform it
+  still does: a value of a sort that refines the type may stand for the parameter (the review,
+  below).
+
+`atParam` owes nothing now. The controls owe `Boom`: no `if` (`bare`), a branch on another fact
+(`otherFact`, `if neq(y, 1)`), the divisor `0` under the branch (`atZero`). The same holds through a
+law's guard that cites a typed relation (`nz`), and at a generic operation
+(`riskyG[T](a: T, b: T) requires EuclideanDomain[T = T], PartialEq[T = T]`, MEASURED with the CLI:
+`riskyG(x, 2)` and `riskyG(x, y)` under the branch owe nothing, without it `Boom`).
+
+**4. A guard's element is what the carrier's provision says** (question 9 (a);
+`meet_guard_elements`). A goal's columns are at what its callee's guards say there. Where the goal
+fixes a guard's carrier at a concrete type, the type's provision of the spec says each other
+parameter (`spec_instance_at_receiver`, the reading an operation's call makes of its `requires`,
+WI-20260829-70XVH). Each typed column is met with it. The meet runs where a goal is committed, again
+once the clause's other positions are read (a carrier fixed later: `viaLate`), on a query's copy,
+and on a cycle's. In a scope, what does not meet is dropped, as S3.5c decided.
+- `outs(it(n: 1), ?o)` puts `?o` at `List[T = Int64]` and passes `Int64`'s domain. `viaRule`,
+  `viaLate` and the query answer `[]`.
+- What does not meet is the column's misfit, as an operation's call refuses its argument.
+  `toN(m(v: 3), 5, ?r)` is "type mismatch in toN._2 (rule-column): expected String, got Int64".
+  MEASURED: `toNop[X, U](x: X, u: U) -> Int64 requires Conv[A = X, B = U]`, called `toNop(m(v: 3),
+  5)`, is "type mismatch in toNop.u (op-arg): expected String, got Int64". Before S3.5e the routing
+  refused the goal: "no provider answers `Conv[A = Meters, B = Int64]`". A carrier written at two
+  parameters gets one refusal at each column at it, as the call does at each argument:
+  `same(m(v: 3), m(v: 4))` under `Conv[A = X, B = X]` and `sameOp(m(v: 3), m(v: 4))` both report
+  "expected String, got Meters" twice.
+- One fault, one refusal: the routing does not refuse a rule's goal the typing refused, for a
+  guard no provider builds at its types (`GoalColumnStamp::refused`, found by its span,
+  `mark_refused_goals`). A query's goal was marked so too, by identity; that mark failed no row
+  and was taken out (RQ, in the back-out table).
+- Where the carrier's provisions disagree on a parameter, the reading says nothing
+  (`agreed_by_every_provision`), and the routing decides as before: prva2's
+  `an_element_inside_a_column_type_selects_the_instance` answers `8` and `7`.
+
+**Rows that moved**, each rewritten as decided and saying at its site what it asserted before:
+- 582's `a_typed_equation_calling_through_its_requirement_rewrites_at_both_sites` and 8dxvk's
+  `equation_rhs_uses_the_carriers_separate_dictionary` (R4): the raw term, and 8dxvk's occurrence no
+  typing reached, decline; the occurrence with the typer's stamp fires and runs.
+- shed7's `an_unwritten_argument_is_one_type_as_the_typer_reads_it`, renamed
+  `an_unwritten_argument_is_any_type_there` (question 8 (a)): `mixed` answers `1`.
+- s2's `a_guards_element_parameter_is_its_requirements` (question 9 (a)): `go2` answers `7` on the
+  condition that `?u` is a `String`; `go3`'s `5` is refused at its column.
+- prva2's four (question 9 (a), found by the suite): `a_call_no_provision_binds_is_refused`,
+  `a_conversion_row_is_no_instance` and `a_structural_binding_admits_no_carrier` are refused at the
+  column; `a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary`'s `meters` at each of
+  its two columns. The routing's own controls no longer move these rows, since the typing refuses
+  first. The routing's refusal at concrete types is still driven by `goMixed`
+  (`a_variable_binds_its_parameters_alike`).
+- The counters' rows (s33, s35, s35c, s35d): the counts go, and the answers stay.
+- shed7's `an_unwritten_type_argument_is_read_off_the_value`, renamed
+  `an_unwritten_type_argument_fills_a_bound_value` (question 8 (a)): it answered as before, and
+  its name and doc said the type was read off the value.
+- Rows older than S3.5e that a mechanism of it now keeps passing say so at their site, as
+  measured: s3's `a_guards_and_an_equations_bound_variables_are_quantified` (MG), 8j8ng's
+  `a_variable_only_on_a_laws_right_side_is_its_conditions` (FB) and
+  `a_laws_goal_is_passed_the_laws_instances` (LP), wi567's three discharges (UN).
+
+**Rows.** `wi_dapcn_s35e_no_type_off_a_value_test` (8): question 9 (a) (`outs`: a carrier the goal,
+a later bind and a later goal's column fix; `["a"]` and `viaP` refused once in a rule, and `["a"]`
+once in a query); R0's fault, with the type given as its control, and at a type with an open
+variable, named; a written `domain` goal binding no type (R1); a law at a literal and at a parameter
+under its branch, with three controls; a law's guard through a typed relation; a literal the
+contract writes; a generic callee's law at the caller's types (AS).
+
+**Back-outs** (MEASURED 2026-12-09; `ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core --test
+wi_tests` under one switch at a time, `docs/measurements/060.1-section9/s35e-backouts.py`, run by
+`s35e-backouts.sh`). With no switch: 10 689 passed, 0 failed. Each switch fails the rows named and
+no other:
+
+| switch | backed out | rows that fail |
+|---|---|---|
+| R0 | the fill passed nothing reads its bound off the value | s35e's `a_fill_passed_nothing_at_an_open_type_faults`, `a_fill_at_a_type_with_an_open_variable_names_it` |
+| R1 | the `domain` builtin binds the bound's variables | s35e's `a_domain_goal_binds_no_type_off_its_value` |
+| R2 | the typed-head check binds them, into σ | none: the check meets a bound with a variable a pin binds through no door. A query's own `?t` is a placeholder (S3.5c), which no pin binds, and a rule's citation at an open type is refused at load (S3.5d) |
+| R3 | a condition at a type nothing pinned reads it off the value | shed7's `an_unwritten_argument_is_any_type_there` |
+| Q8 | that condition answers nothing, and waits | shed7's `an_unwritten_argument_is_any_type_there`, `an_unwritten_type_argument_fills_a_bound_value` |
+| R4 | the rewriter binds off a value no typing stamped | 582's `a_typed_equation_calling_through_its_requirement_rewrites_at_both_sites`, 8dxvk's `equation_rhs_uses_the_carriers_separate_dictionary` |
+| R6 | a law's type read off its match | none: every place of a proof's goal that meets a law is stamped (AS, CD, OT), and the read gives a stamped place its stamp |
+| FB | the types a law's own typing fixed, read by the rewriter | 8j8ng's `a_variable_only_on_a_laws_right_side_is_its_conditions` |
+| LP | a law's `SortDomain` reads, at its instantiated type | 8j8ng's `a_laws_goal_is_passed_the_laws_instances`; s35e's `a_laws_guard_passes_its_typed_relation_the_laws_type` |
+| AS | an argument's place takes the call's type | s35e's `a_generic_callees_law_is_at_the_callers_types` |
+| CD | a proof's goal takes the conjunct's fixed types | s35e's `a_literal_the_contract_writes_is_at_its_typed_type` |
+| OT | the conjunct keeps the copy's fixed types | the same row |
+| UN | a name the caller binds is held out of the pairing | wi567's `then_branch_not_is_empty_discharges`, `else_branch_is_empty_discharges`, `a_discharged_call_still_evaluates` |
+| GC | Γ met at the goal's closed values | s35e's `a_law_a_proof_uses_is_at_the_typers_types`, `a_laws_guard_passes_its_typed_relation_the_laws_type` |
+| TD | a type test that holds by its operand's type | the same two |
+| MG | the guard's elements met | s2's `a_guards_element_parameter_is_its_requirements`; s35e's `a_guards_element_is_what_the_carriers_provision_says`; s3's `a_guards_and_an_equations_bound_variables_are_quantified`; prva2's `a_call_no_provision_binds_is_refused`, `a_conversion_row_is_no_instance`, `a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary`, `a_structural_binding_admits_no_carrier` |
+| ML | the meet after the walk | s35e's `a_guards_element_is_what_the_carriers_provision_says` (`viaLate2`, a carrier a later goal's column fixes) |
+| UB | the routing's refusal held back for a goal the typing refused | s2's `a_guards_element_parameter_is_its_requirements`; prva2's `a_call_no_provision_binds_is_refused`, `a_conversion_row_is_no_instance`, `a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary`, `a_structural_binding_admits_no_carrier` |
+
+A mark on a query's goal the meet refused (RQ), so that the routing would not refuse it again,
+failed no row, with a row that refuses such a query (`outs(it(n: 1), ["a"])`, once): it was
+taken out. With no switch the second pass ran 10 691 rows (the two new ones), 0 failed.
+
+Two runs of the first pass ended in a SIGSEGV, under R1 (at 64 s) and AS (at 119 s), and neither
+reproduced on a rerun; S3.5d recorded one such too. The table's rows for R1 and AS are the reruns'.
+
+**Left.**
+- **A branch that writes the guard's member by its name** still owes `Boom`: `if neq(y, zero) then
+  risky(x, y)` (MEASURED 2026-12-09). A proof reads the goal's closed calls by their values, and
+  Γ's fact keeps `zero` as written, so `neq(y, 0)` meets no fact. Reading Γ's facts at their
+  closed values too would meet it.
+- **A call over a parameter is met as written**: `goal_at_its_closed_values` evaluates no argument
+  naming a parameter or an eigenvariable of the proof, since the bridge has no instance to pass it.
+- **A misfit the meet finds in a scope is dropped**, as S3.5c decided ("nothing is refused in a
+  scope"), and the site says so.
+- **Two provisions of one spec at one carrier that disagree on an element** fix nothing by the
+  meet, and the routing refuses the goal, "`Tagger[C = IT, Out = ?goal_instance]` is not decided
+  by the goal's types", even where the goal's column fixes the element: `rule viaStr(?o: List[T
+  = String]) :- outs(it(n: 1), ?o)` under `provides Tagger[C = IT, Out = Int64]` and `provides
+  Tagger[C = IT, Out = String]` (MEASURED 2026-12-09, with the CLI; the second provision is
+  refused too, its member `tag` returning `Int64`). The routing's (S3.3); the spec says nothing of
+  this case.
+- **R0's fault is reached by a query, and by a written `apply_domain` goal**, and by no clause
+  the loader admits. A query's goal at a typed column whose type nothing fixes is not refused
+  (S3.5d), and its fill faults: `gen2(?x)` over `rule gen2(?x: ?t) :- ?x <=> ?x` gives one
+  answer, conditional on the residual `apply_domain` goal, with the warning "apply_domain: the
+  type of a typed column is open where its value `?_` is filled: no citation passed it, and
+  nothing in the clause fixed it", and the search is marked incomplete (MEASURED 2026-12-09,
+  found by the review). Before S3.5e the goal waited for the value, and the type was then read
+  off it. `gen2(5)` holds: the query types `5` at `Int64` and passes that type's domain.
+
+**Gate** (2026-12-09, after the review's fixes and RQ's removal): `scripts/test.sh` 13 463 / 0 /
+26 (S3.5d's 13 455 and this step's eight rows); `scripts/families.sh` green, no verdict moved;
+`ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core` 12 369 / 0 / 9
+(the recipe observed TWO-STEP); scaland `testFull` green (871, 2 skipped).
+
+**Reviewed** (/code-review high, 2026-12-09), four findings, all fixed:
+- (important) the gate that let a proof decide a type test over a parameter decided it BOTH ways
+  at the parameter's type. A value of a sort that refines it may stand for the parameter, so a
+  refutation there is unsound: under `not`, `Boom :- domain(s, Other)` over `s: Base` (with
+  `sort Other requires Base`) would have been discharged for a caller passing `other(n: 1)`.
+  The gate now clears the test only where the type holds (`domain_holds_by_the_operands_type`);
+  elsewhere the test stays undecided, as before S3.5e. MEASURED after the fix: both callers of
+  that program owe `Boom`, and `atParam` still loads clean.
+- (nit) R0's fault printed the open type as `?_`; it names the type only where the type is not a
+  bare variable.
+- (nit) the comment over R0's fault, and the entry above, said no program reaches it; a query
+  does (the entry above).
+- (nit) the Γ consult cloned the frame's substitution on every candidate selection.
+
+**Spec — agreed with the user (2026-12-09, "Apply as shown")**, over a preview that showed each item's
+text in place, now and proposed (`docs/kernel-language.md` §5.3 and §8.1). Items (A)–(G) as drafted
+here, with four corrections made while placing them, and (H):
+- (A) §5.3, a bound that is a type variable (line ~3319). Drop "and with `?x` bound the clause
+  reads it off the value's type". Add: "The clause never reads the type off the value. A query's
+  goal is not refused so. If no citation passed the column's dictionary, and a variable of its
+  type is still open when the value is filled, the goal is a fault that names the type: the
+  query `gen2(?x)` over `rule gen2(?x: ?t) :- ?x <=> ?x`."
+- (B) §5.3, the plain-relational `domain(?x, T)` goal (line ~3103). "SUSPENDS where the
+  variable is still unbound or either side is a type VARIABLE" becomes: it suspends where the
+  variable is still unbound. "A bound with a type variable in it is decided at some instance of
+  the variable, and the goal does not bind it: `domain([1, 2], List[T = ?t])` holds and leaves
+  `?t` open, so `domain(["a"], List[T = ?t])` holds after it."
+- (C) guard elements (after line ~2945). "If a citation fixes the carrier, the carrier's
+  provision gives each element the guard leaves open. With `provides Tagger[C = IT, Out =
+  Int64]` on `IT`, `rule outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []`
+  cited as `outs(it(n: 1), ?o)` has `?o` at `List[T = Int64]`. If the goal puts that column at
+  another type, the goal is refused at the column, as an operation's argument is:
+  `outs(it(n: 1), ["a"])` is refused, "expected List[T = Int64], got List[T = String]"."
+- (D) a condition's fill (after line ~3225). "A condition at a type nothing fixes holds for a
+  bound value, at some type, and binds nothing. Such a type is a parameter a field's type leaves
+  unwritten: `B` in `entity holder(p: Pair2[A = Int64])`. No citation can pass it, since the
+  sort has no parameter for it. So two positions at it are not held to one type: `duo(a: 1, x:
+  circle(…), y: square(…))` is in `Duo[A = Int64]`'s domain, though the typer refuses that
+  value in an operation body. An unbound value at such a type waits: nothing enumerates an
+  unknown type."
+- (E) a law used as a lemma (line ~3611). "`A` is the type of what its bounded variable `?b`
+  matches — a literal's by its spelling (§2.4), any other expression's as the typer typed it"
+  becomes "`A` is the type the typer gave what `?b` matches: a literal, a call, or a parameter
+  of the operation". After "`risky(x, 0)` is refused", add: "A parameter is at its type for
+  every value it stands for. So under a branch that knows `neq(y, 0)`, `risky(x, y)` is proved
+  too: `if neq(y, 0) then risky(x, y) else 0`." MEASURED with the `requires` form and the
+  `effects` form alike.
+- (F) typed patterns on equations (after line ~3742). "The guard reads the type the typer gave
+  the matched value, never a type read off the value. A bound with a variable in it binds the
+  variable at that type. If the law's own typing fixed the variable, it is at that type: in
+  `pick(?x) <=> w(?y: ?t) :- src(?y)`, `?t` is the type of `src`'s column. A value no typing
+  reached carries no type: a raw term handed to the rewriter, or a value a goal is bound to at
+  run time. Such a value binds no variable of a bound, so the equation does not fire on it. A
+  bound with no variable in it checks any value, as before."
+- (G) what the rule engine's "unifies" is (lines ~6647, ~6650). "opened per activation and
+  pinned by the value" becomes "opened per activation and fixed at the citation". "`my_rule([1,
+  2], ["a"])` has no solution: the first column fixes `?t`, and the second is checked against
+  it" becomes "`my_rule([1, 2], ["a"])` is refused where it is typed: the first column fixes
+  `?t` at `Int64`, and the second puts it at `String`" (MEASURED earlier in S3.5e, `same`).
+- Corrections made while placing the text. (A): the fault prints no type where the type is a bare
+  variable, as in `gen2`, so the text says the fault reports that the column's type is open. (D): the
+  example is one program, the row's `Holder` and `Duo` (the draft mixed in a `Pair2`). (E): the two
+  new sentences close the paragraph. Right after "`risky(x, 0)` is refused" they would change what
+  the next sentence ("So are the relations a law's guard calls…") refers to. (F): "as before" is
+  dropped, and a value no typing reached "has no type the typer gave it", since a literal still
+  has its own.
+- (H) §5.3, `?x: Summable` (the user, reading the paragraph, 2026-12-09: "it should not be true,
+  we will be able to use Summable in rules"). The load error stays, as the implementation has it,
+  and the paragraph now says it holds the place: "**Not yet:** a spec as the type of a rule's
+  variable. Until its meaning there is designed, writing one is this load error, so that no program
+  depends on a reading chosen by accident." WI-20261006-8DXVK had closed the question as "decided
+  for now and not yet designed". The sentence before it, that a spec is no type of its providers'
+  values (WI-20261005-KSSA4, user 2026-10-05), is kept. No ticket tracks the design.

@@ -196,15 +196,30 @@ fn a_provision_at_several_parameters_answers_a_woven_call() {
 }
 
 /// (c) — the question is the PROVISION at the carriers, not "some carrier provides". No
-/// provision binds `B = Int64`, so the goal `toN(m(v: 3), 5, ?r)`, whose dictionary is built at
-/// load at concrete types (060.1 §1), is refused there, as an operation's call at `(Meters,
-/// Int64)` is. It loaded, and `noRow` was empty. FAILS with the goal's dictionary left to the
-/// read at run time (`GuardRoute::Concrete` unrouted): it loads.
+/// provision binds `B = Int64`, so the goal `toN(m(v: 3), 5, ?r)` is refused at load, as an
+/// operation's call at `(Meters, Int64)` is. It loaded, and `noRow` was empty.
+///
+/// 077 S3.5e (question 9 (a), user 2026-12-09: "Fixed by provision") — refused where the goal is
+/// typed, once, at its column: the goal fixes `toN`'s carrier at `Meters`, whose provision says `U
+/// = String`, so the `5` is "expected String, got Int64". It is the refusal an operation's call
+/// gets: `toNop[X, U](x: X, u: U) -> Int64 requires Conv[A = X, B = U]`, called `toNop(m(v: 3),
+/// 5)`, is refused "type mismatch in toNop.u (op-arg): expected String, got Int64" (MEASURED
+/// 2026-12-09). Before S3.5e this row asserted the routing's refusal, "noRow.body … no provider
+/// answers `Conv[A = Meters, B = Int64]`", built at load at concrete types (060.1 §1).
+/// FAILS with the guard's elements not met (MG): the routing's refusal, as before. FAILS with the
+/// routing's refusal not held back for a goal the typing refused (UB): two refusals (MEASURED 2026-12-09). Its
+/// own control, the goal's dictionary left to the read at run time
+/// (`GuardRoute::Concrete` unrouted), no longer moves this row, since the typing refuses first;
+/// the routing's refusal at concrete types is driven by `goMixed`
+/// (`a_variable_binds_its_parameters_alike`), where the typing's reading of the provision says
+/// nothing.
 #[test]
 fn a_call_no_provision_binds_is_refused() {
+    let errs = crate::common::load_errors_of(&extended(MULTI, NO_ROW));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&extended(MULTI, NO_ROW)),
-        &["noRow.body", "no provider answers `wiprva2.multi.Conv[A = wiprva2.multi.Meters, B = anthill.prelude.Int64]`"],
+        &errs,
+        &["type mismatch in toN._2 (rule-column): expected String, got Int64"],
         "the goal at `(Meters, Int64)`",
     );
 }
@@ -227,7 +242,13 @@ fn a_call_whose_carriers_are_known_at_load_is_not_refused() {
 /// needs `Conv[A = X, B = X]`, which `outer` does not declare, and is refused. One variable at
 /// both parameters is one type: `same[X]` under `Conv[A = X, B = X]` answers `9` over `Twin`'s
 /// `Conv[A = Twin, B = Twin]`, and the goal at `(Meters, Meters)`, which no provision binds, is
-/// refused at load.
+/// refused at load. 077 S3.5e (question 9 (a)) — refused where the goal is typed: `Meters`'
+/// provision says `B = String`, and `B` is `X`, so each column at `X` is "expected String, got
+/// Meters", as an operation's call is refused at each argument, `sameOp[X](x: X, y: X) requires
+/// Conv[A = X, B = X]` called `sameOp(m(v: 3), m(v: 4))` (MEASURED 2026-12-09). Before S3.5e this
+/// row asserted the routing's refusal, "meters.body … no provider answers `Conv[A = Meters, B =
+/// Meters]`"; FAILS with the guard's elements not met (MG): that refusal again, once. FAILS with
+/// UB: three refusals, the two misfits and the routing's (MEASURED 2026-12-09).
 /// FAILS with the declared route matching a carrier alone (measured before the fix): `outer` is
 /// refused, "the clause declares none". FAILS with a carrier written twice read as two carriers
 /// (measured before the fix): `same` is refused, "`Conv.B` in a rule head requires `Conv` of the
@@ -243,12 +264,17 @@ fn a_goal_at_the_callers_two_parameter_guard_passes_its_dictionary() {
     let mut kb = crate::common::load_kb_with(&extended(MULTI, rules));
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.viaOuter"), Some(7), "through `outer`");
     assert_eq!(crate::common::one_definite_int(&mut kb, "wiprva2.multi.twins"), Some(9), "`Twin.conv`");
+    let errs = crate::common::load_errors_of(&extended(
+        MULTI,
+        &format!("{rules}  rule meters(?r) :- same(m(v: 3), m(v: 4), ?r)\n"),
+    ));
+    assert_eq!(errs.len(), 2, "one refusal at each column at `X`: {errs:?}");
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&extended(
-            MULTI,
-            &format!("{rules}  rule meters(?r) :- same(m(v: 3), m(v: 4), ?r)\n"),
-        )),
-        &["meters.body", "no provider answers `wiprva2.multi.Conv[A = wiprva2.multi.Meters, B = wiprva2.multi.Meters]`"],
+        &errs,
+        &[
+            "type mismatch in same._1 (rule-column): expected String, got Meters",
+            "type mismatch in same._2 (rule-column): expected String, got Meters",
+        ],
         "the goal at `(Meters, Meters)`",
     );
     crate::common::assert_refused_naming(
@@ -346,11 +372,21 @@ const CONV2: &str = "  sort Conv2\n    sort A = ?\n    sort B = ?\n    provides 
 /// `Conv.conv(5, 6)` loaded where it is refused (and a `@[simp]` law rewrote it — measured).
 /// FAILS with `is_conversion_row` dropped from the provision question: `noRow` is a
 /// conditional row, and `bad` loads clean.
+///
+/// 077 S3.5e (question 9 (a)) — `noRow` is refused where it is typed, once, at its column, "expected
+/// String, got Int64": the typing reads `Meters`' provision at the carrier, and the conversion row
+/// is no provision there either ([`a_call_no_provision_binds_is_refused`]). Before S3.5e this row
+/// asserted the routing's refusal of `noRow`, "noRow.body … no provider answers `Conv[A = Meters,
+/// B = Int64]`". The control above now moves `bad` alone: `noRow` is refused by the typing first.
+/// FAILS with the guard's elements not met (MG): the routing's refusal, as before. FAILS with UB:
+/// two refusals (MEASURED 2026-12-09).
 #[test]
 fn a_conversion_row_is_no_instance() {
+    let errs = crate::common::load_errors_of(&extended(MULTI, &format!("{CONV2}{NO_ROW}")));
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&extended(MULTI, &format!("{CONV2}{NO_ROW}"))),
-        &["noRow.body", "no provider answers `wiprva2.multi.Conv[A = wiprva2.multi.Meters, B = anthill.prelude.Int64]`"],
+        &errs,
+        &["type mismatch in toN._2 (rule-column): expected String, got Int64"],
         "no provision of `Conv` at `(Meters, Int64)`, the conversion row beside",
     );
     crate::common::expect_load_errors(
@@ -377,6 +413,13 @@ fn conv_program(ns: &str, rows: &str, rules: &str) -> String {
 /// `Meters provides Conv[A = Meters, B = (Int64) -> Int64]`, `toN(m(v: 3), "km")` has no
 /// instance, and `go` is empty. FAILS with such a binding admitting any carrier: the guard
 /// fires, the fetch finds nothing, and `go` is one conditional row.
+///
+/// 077 S3.5e (question 9 (a)) — refused where the goal is typed, once, at its column: `Meters`'
+/// provision says `U` is `(Int64) -> Int64`, and `"km"` is no such value, "expected Int64 ->
+/// Int64, got String". Before S3.5e this row asserted the routing's refusal, "go.body …
+/// `Conv[A = Meters, B = String]`". The control above no longer moves this row: the typing
+/// refuses first. FAILS with the guard's elements not met (MG): the routing's refusal, as before.
+/// FAILS with UB: two refusals (MEASURED 2026-12-09).
 #[test]
 fn a_structural_binding_admits_no_carrier() {
     let src = conv_program(
@@ -385,10 +428,12 @@ fn a_structural_binding_admits_no_carrier() {
          operation conv(a: Meters, b: (Int64) -> Int64) -> Int64 = 7\n  end\n",
         "  rule go(?r) :- toN(m(v: 3), \"km\", ?r)\n",
     );
+    let errs = crate::common::load_errors_of(&src);
+    assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
     crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&src),
-        &["go.body", "`wiprva2.arrow.Conv[A = wiprva2.arrow.Meters, B = anthill.prelude.String]`"],
-        "`String` is no `(Int64) -> Int64`: the goal's dictionary is built at load, and none is",
+        &errs,
+        &["type mismatch in toN._2 (rule-column): expected Int64 -> Int64, got String"],
+        "`String` is no `(Int64) -> Int64`, the type `Meters`' provision gives the column",
     );
 }
 

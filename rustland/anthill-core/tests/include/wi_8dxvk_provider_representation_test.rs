@@ -142,12 +142,19 @@ end
     }
 }
 
-/// The resolver's rewriter builds the equation's right side with the guard's dictionary, on
-/// an occurrence and on a term, and each runs through `Red`'s provider. The rewriter is driven
-/// alone: `kb.simplify` types its term first (077 S3.5c, question 2 (a)), and the typer splices
-/// the right side as written, where `Tagger.code()` has nothing to select a provider by. So
-/// `kb.simplify(pick(red))` is refused, as a file's `Lib.pick(Red.red)` outside `Lib` is
-/// (MEASURED 2026-12-06; recorded in 077's design doc, "S3.5c item 5 — built").
+/// The resolver's rewriter builds the equation's right side with the guard's dictionary, on an
+/// occurrence the typer typed, and it runs through `Red`'s provider. The rewriter is driven alone:
+/// `kb.simplify` types its term first (077 S3.5c, question 2 (a)), and the typer splices the right
+/// side as written, where `Tagger.code()` has nothing to select a provider by. So
+/// `kb.simplify(pick(red))` is refused, as a file's `Lib.pick(Red.red)` outside `Lib` is (MEASURED
+/// 2026-12-06; recorded in 077's design doc, "S3.5c item 5 — built").
+///
+/// 077 S3.5e (question 2 (a); taken by default 22): the rewriter binds `T` at the type the typer
+/// stamped on `red`, never at one read off the value. So the occurrence fires once `red` carries
+/// the stamp a typing gives it, and the raw term, and the occurrence no typing reached, are not
+/// rewritten. Before S3.5e this row asserted that both fired, reading `T` off `red`, and that the
+/// term's right side ran to 7 too. FAILS with the rewriter binding off an unstamped value again
+/// (R4): the raw term is rewritten (MEASURED 2026-12-09). The stamped occurrence fires either way, by design.
 #[test]
 fn equation_rhs_uses_the_carriers_separate_dictionary() {
     let mut interp = common::interp_for(
@@ -192,15 +199,34 @@ end
         100,
         &anthill_core::kb::subst::Substitution::new(),
     );
-    assert!(!term_changes.is_empty(), "the typed equation must fire on the term");
-    let rewritten_term = rewritten_term.expect_term();
+    assert!(
+        term_changes.is_empty() && rewritten_term.expect_term() == term,
+        "a raw term binds no type: the equation is not applied to it"
+    );
     let redex = anthill_core::kb::node_occurrence::materialize_from_handle(kb, term);
+    let (_, unstamped_changes) = kb.apply_eq_rules(
+        &anthill_core::eval::Value::Node(redex.clone()),
+        100,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    assert!(
+        unstamped_changes.is_empty(),
+        "an occurrence no typing reached binds no type: the equation is not applied to it"
+    );
+    let anthill_core::kb::node_occurrence::Expr::Apply { pos_args, .. } =
+        redex.as_expr().expect("`pick(red)` is a call")
+    else {
+        panic!("`pick(red)` is an application: {:?}", redex.as_expr())
+    };
+    let red_sort = kb.try_resolve_symbol("test.dxvkEquation.Red").unwrap();
+    let red_type = kb.alloc(anthill_core::kb::term::Term::Ref(red_sort));
+    pos_args[0].set_inferred_type(anthill_core::eval::Value::term(red_type));
     let (rewritten, changes) = kb.apply_eq_rules(
         &anthill_core::eval::Value::Node(redex),
         100,
         &anthill_core::kb::subst::Substitution::new(),
     );
-    assert!(!changes.is_empty(), "the typed equation must fire");
+    assert!(!changes.is_empty(), "the typed equation must fire where `red` is typed `Red`");
     let anthill_core::eval::Value::Node(rhs) = rewritten else {
         panic!("the RHS must retain its dictionary call")
     };
@@ -209,11 +235,6 @@ end
     assert!(
         matches!(result, Ok(anthill_core::eval::Value::Int(7))),
         "{result:?}"
-    );
-    let term_result = interp.run_with_requirements(rewritten_term, smallvec::SmallVec::new());
-    assert!(
-        matches!(term_result, Ok(anthill_core::eval::Value::Int(7))),
-        "{term_result:?}"
     );
 }
 

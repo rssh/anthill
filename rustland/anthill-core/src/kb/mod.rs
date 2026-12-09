@@ -678,6 +678,13 @@ struct RuleEntry {
     /// stands for ([`node_occurrence::TypeNode::Aliased`]). Every reader reads it through
     /// the view, and closes and opens it with the type walks that take any carrier.
     type_bounds: Vec<(u32, crate::eval::value::Value)>,
+    /// 077 S3.5e — the types the clause's own typing fixed for its typed bounds' type
+    /// variables, at their frame slots: `pick(?x) <=> w(?y: ?t) :- src(?y)`'s `?t` is
+    /// `Int64`, by `src`'s column. The rewriter reads a bound's variable here
+    /// (`typing::typed_pattern_bounds_hold`), where it read the type off the value the guard
+    /// bound. Set by the rule typer (`typing::record_fixed_bound_types`); empty where the
+    /// typing fixed none, and for a clause it did not type.
+    fixed_bound_types: Vec<(u32, TermId)>,
     /// Provider obligations on carrier-type frame slots, closed against the same
     /// frame as type_bounds. These are spec instances, never value types.
     provider_requirements: Vec<RuleProviderRequirement>,
@@ -6247,6 +6254,7 @@ impl KnowledgeBase {
             shared_arity: 0,
             label: None,
             type_bounds: Vec::new(),
+            fixed_bound_types: Vec::new(),
             provider_requirements: Vec::new(),
             type_params: Vec::new(),
             head_projections: Vec::new(),
@@ -11835,6 +11843,17 @@ impl KnowledgeBase {
     /// bound_type)` pairs the firing check reads. Empty for untyped rules.
     pub fn rule_type_bounds(&self, id: RuleId) -> &[(u32, crate::eval::value::Value)] {
         &self.rules[id.index()].type_bounds
+    }
+
+    /// 077 S3.5e — the types `id`'s own typing fixed for its typed bounds' type variables:
+    /// `(De Bruijn index, type)` ([`RuleEntry::fixed_bound_types`]).
+    pub(crate) fn rule_fixed_bound_types(&self, id: RuleId) -> &[(u32, TermId)] {
+        &self.rules[id.index()].fixed_bound_types
+    }
+
+    /// Record what `id`'s typing fixed ([`Self::rule_fixed_bound_types`]); the rule typer's.
+    pub(crate) fn set_rule_fixed_bound_types(&mut self, id: RuleId, fixed: Vec<(u32, TermId)>) {
+        self.rules[id.index()].fixed_bound_types = fixed;
     }
 
     /// Register one explicit provider obligation on a carrier type variable.

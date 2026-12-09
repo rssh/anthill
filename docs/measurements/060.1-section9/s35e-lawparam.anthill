@@ -1,0 +1,15 @@
+namespace probe.lawparam
+  import anthill.prelude.{Int64, BigInt, Bool, PartialEq, Effect, EuclideanDomain, Additive}
+  import anthill.prelude.PartialEq.{eq, neq}
+  import anthill.prelude.Additive.{zero}
+  import anthill.prelude.Multiplicative.{mul}
+  import anthill.prelude.Divisible.{div}
+  sort Boom
+    entity Bang
+    provides Effect[T = Boom]
+  end
+  rule mul_div: div[A](mul(?a, ?b: A), ?b) = ?a :- EuclideanDomain[T = A], Additive[T = A], neq(?b, zero)
+  operation risky(a: Int64, b: Int64) -> Int64 effects { Boom :- neq((a * b) / b, a) } = a
+  operation atLiteral(x: Int64) -> Int64 = risky(x, 2)
+  operation atParam(x: Int64, y: Int64) -> Int64 = if neq(y, 0) then risky(x, y) else 0
+end

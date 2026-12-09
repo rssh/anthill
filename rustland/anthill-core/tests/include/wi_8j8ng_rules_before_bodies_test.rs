@@ -213,6 +213,9 @@ fn risky(ty: &str, contract: &str, call: &str) -> String {
 /// The law proves `(a * b) / b = a` at a divisor its guard holds of — `nz` passed the law's
 /// instances — and not at a zero one, in one load as with the law and `nz` in an earlier one.
 /// The plain `nz` holds at `Int64` alone, and is the condition of the law written at `Int64`.
+/// Since 077 S3.5e `nz`'s column is filled at the domain of the type the law's `A` was
+/// instantiated at; before, the fill read the type off the value. FAILS with that dictionary not
+/// passed (S3.5e's LP): `risky(x, 2)` owes `Boom` (MEASURED 2026-12-09).
 #[test]
 fn a_laws_goal_is_passed_the_laws_instances() {
     let guard = "effects { Boom :- neq((a * b) / b, a) }";
@@ -299,12 +302,14 @@ end
 /// A VARIABLE ONLY ON A LAW'S RIGHT SIDE IS ITS CONDITION'S, not the caller's, so its bound's
 /// variables are left to the condition, which may fix them (user, 2026-12-05: "If inside -
 /// flexible (we control it)"). `pickIt`'s `?y` is bound by `src(?y)`, at `Int64`, and so is its
-/// `?t`: the law loads. The resolver's rewrite takes `pick(3)` to `w(5)`, the bound read on the
-/// guard's witness (wi_8rjk8's `a_bound_the_guard_fills_waits_for_the_guard` has the rest).
+/// `?t`: the law loads. The resolver's rewrite takes `pick(3)` to `w(5)`, the bound read at the
+/// type the law's own typing fixed for `?t` (077 S3.5e; it was read on the guard's witness before;
+/// wi_8rjk8's `a_bound_the_guard_fills_waits_for_the_guard` has the rest).
 ///
 /// FAILS with every variable of an equation's head read as the caller's (measured 2026-12-05):
 /// "type mismatch in pick.?t (rule-type-parameter): expected ?t, got Int64". FAILS with a bound
-/// the match leaves unfilled declining, as before 2026-12-05: `pick(3)` stands.
+/// the match leaves unfilled declining, as before 2026-12-05: `pick(3)` stands. FAILS with the
+/// types the law's typing fixed not read (077 S3.5e's FB): `pick(3)` stands (MEASURED 2026-12-09).
 #[test]
 fn a_variable_only_on_a_laws_right_side_is_its_conditions() {
     let mut kb = crate::common::load_kb_with(

@@ -855,10 +855,15 @@ fn a_typed_equation_rewrites_a_call_in_a_rule_body() {
 /// call: in a rule body `double(5)` is stored as `Summable.plus(5, 5)` (MEASURED), and the
 /// goal runs it through `Int64`'s provider, 10; an operation body is rewritten the same way
 /// (`simp_defined_call_test`, with a later load's calls). The RESOLVER's rewriter, driven
-/// alone on a term no typing reached (as a value a goal is bound to at run time reaches it),
-/// splices the copy the load wove for it, which reads the requirement's dictionary: it runs
-/// to 10. `kb.simplify` types its term first (077 S3.5c, question 2 (a)), so there it is the
-/// typer that fires, as at the rule body: `kb.simplify(double(5))` is `Summable.plus(5, 5)`.
+/// alone on an occurrence whose `5` carries the type a typing gives it, splices the copy the
+/// load wove for it, which reads the requirement's dictionary: it runs to 10. `kb.simplify`
+/// types its term first (077 S3.5c, question 2 (a)), so there it is the typer that fires, as at
+/// the rule body: `kb.simplify(double(5))` is `Summable.plus(5, 5)`.
+/// 077 S3.5e (question 2 (a); taken by default 22): the rewriter binds `?x`'s type at the type the
+/// typer stamped, never at one read off the value, so a term no typing reached is not rewritten.
+/// Before S3.5e this row asserted the rewriter fired on the raw term `double(5)`, reading `Int64`
+/// off `5`, and that it ran to 10. FAILS with the rewriter binding off an unstamped value again
+/// (R4): the raw term is rewritten (MEASURED 2026-12-09). The stamped occurrence fires either way, by design.
 /// BACK-OUTS, MEASURED: the typer skipping typed rules, as before 688b13c0d, fails this row
 /// at the rule body; the resolver splicing the written right-hand side fails it at the
 /// rewriter's term, `OperationBodyMissing` for `Summable.plus` (measured through
@@ -916,13 +921,32 @@ end
         kb.get_term(simplified),
     );
     let limit = kb.simp_limit();
-    let (rewritten, _) = kb.apply_eq_rules(
+    let (raw, raw_changes) = kb.apply_eq_rules(
         &eval::Value::term(term),
         limit,
         &anthill_core::kb::subst::Substitution::new(),
     );
-    let rewritten = rewritten.expect_term();
-    assert_ne!(rewritten, term, "the resolver's rewriter fires `double(5)`");
+    assert!(
+        raw_changes.is_empty() && raw.expect_term() == term,
+        "a raw `double(5)` binds no type: the resolver's rewriter does not apply the equation",
+    );
+    let redex = anthill_core::kb::node_occurrence::materialize_from_handle(kb, term);
+    let anthill_core::kb::node_occurrence::Expr::Apply { pos_args, .. } =
+        redex.as_expr().expect("`double(5)` is a call")
+    else {
+        panic!("`double(5)` is an application: {:?}", redex.as_expr())
+    };
+    let int64 = kb.try_resolve_symbol("anthill.prelude.Int64").expect("Int64");
+    let int64 = kb.alloc(Term::Ref(int64));
+    pos_args[0].set_inferred_type(eval::Value::term(int64));
+    let (rewritten, changes) = kb.apply_eq_rules(
+        &eval::Value::Node(redex),
+        limit,
+        &anthill_core::kb::subst::Substitution::new(),
+    );
+    assert!(!changes.is_empty(), "the resolver's rewriter fires `double(5)` where `5` is typed `Int64`");
+    let rewritten = anthill_core::kb::node_occurrence::value_to_term(kb, &rewritten)
+        .expect("the rewritten call has a term");
     let value = interp.run_with_requirements(rewritten, SmallVec::new());
     assert!(
         matches!(value, Ok(eval::Value::Int(10))),

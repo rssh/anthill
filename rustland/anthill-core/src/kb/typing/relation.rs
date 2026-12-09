@@ -2437,9 +2437,9 @@ fn goal_edge_citation(
 /// can pass the column's read, and a relation reads no type off a value (§9). So is a part two of
 /// the operation's requirements hold under two names, which the citation says neither of.
 ///
-/// `None` — unrouted, the column's fill reading the type off the value — where nothing at the
-/// citation fixes the variable, or a part of a compound has no dictionary to pass (S3.5e takes
-/// the read away).
+/// `None` — unrouted, the column's fill reading its bound as the clause fixed it, and faulting
+/// where it is still open (S3.5e; it read the type off the value before) — where nothing at the
+/// citation fixes the variable, or a part of a compound has no dictionary to pass.
 fn domain_param_citation_route(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,

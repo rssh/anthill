@@ -2944,6 +2944,13 @@ written as a variable, does not discriminate: `Sp[C = A, P = ?p]` reads what `Sp
 reads. An element is a type; a literal, a rule name, a tuple or an arrow type, or a name that
 denotes nothing is a load error naming it.
 
+If a citation fixes the carrier, the carrier's provision gives each element the guard leaves
+open. With `provides Tagger[C = IT, Out = Int64]` on `IT`,
+`rule outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e], ?o <=> []` cited as
+`outs(it(n: 1), ?o)` has `?o` at `List[T = Int64]`. If the goal puts that column at another
+type, the goal is refused at the column, as an operation's argument is:
+`outs(it(n: 1), ["a"])` is refused, "expected List[T = Int64], got List[T = String]".
+
 `require[X]`, `?d = require[X]` and `requires(X)` are not rule-body goals: each is a load
 error naming the forms above, and so is the kernel's dictionary read written by its name.
 
@@ -3101,8 +3108,11 @@ is ordinary — it delays on an unbound operand, wakes by rotation, and
 participates like any other — and at run time it only READS the value's carried
 type. It is three-valued exactly as the equational form is: it holds where the
 carried type conforms, fails that binding where it is refuted, and SUSPENDS
-where the variable is still unbound or either side is a type VARIABLE, never
-deciding an undecided guard by negation-as-failure. **Only a variable withholds
+where the variable is still unbound, never deciding an undecided guard by
+negation-as-failure. A bound with a type variable in it is decided at some instance
+of the variable, and the goal does not bind it: `domain([1, 2], List[T = ?t])` holds
+and leaves `?t` open, so `domain(["a"], List[T = ?t])` holds after it.
+**Only a variable withholds
 a verdict** (WI-20260908-PW9A0): the goal RESTRICTS, so a bound with no nominal
 head — an arrow, a tuple — is decided like any other determined type rather than
 suspended. It used to suspend on those, which handed back as conditional answers
@@ -3222,7 +3232,14 @@ the components of a tuple and the holes of a bound value (`[?, ?]` at
 after another (`rule pair(a: Tree, b: Tree)`), so a free `Tree` reaches
 `node(node(leaf, leaf), leaf)` in the round of size 2, which clause order alone
 never did. A fill that WAITS inside a round — its condition's type not pinned
-yet — generates after the round ends: complete, but not fair against it. The fill's clause
+yet — generates after the round ends: complete, but not fair against it. A condition at a
+type nothing fixes holds for a bound value, at some type, and binds nothing. Such a type is a
+parameter a field's type leaves unwritten: `B` in `entity holder(d: Duo[A = Int64])`, where
+`Duo` declares `entity duo(a: A, x: B, y: B)`. No citation can pass it, since `Holder` has no
+parameter for it. So two positions at it are not held to one type:
+`holder(d: duo(a: 1, x: circle(r: 1), y: square(s: 2)))` is in `Holder`'s domain, though the
+typer refuses that value in an operation body. An unbound value at such a type waits: nothing
+enumerates an unknown type. The fill's clause
 order — base constructors before recursive ones, and inside a case the recursive
 fields before the others — orders the members of ONE size, so a free
 `List[T = Letter]` comes out `[]`, `[a]`, `[b]`, `[c]`, `[a, a]`, `[b, a]`, ….
@@ -3316,9 +3333,12 @@ spec whose member is a sort's `fill` (through `Fillable`, proposal 067) and whos
 instances the loader derives for every sort with one. A citation fills it from its
 caller's evidence —
 `operation countAt[X]() requires SortDomain[T = X] = Wrap[T = X].el.takeN(5).length()`
-counts `Colour`'s three values under `countAt[X = Colour]()` — and with `?x` bound
-the clause reads it off the value's type; without the requirement, the citation
-is refused at load (WI-20260911-5G28A). Inside `countAt` the `X` is RIGID — a name, not a
+counts `Colour`'s three values under `countAt[X = Colour]()`. Without the requirement, the
+citation is refused at load (WI-20260911-5G28A); a query's goal is not. The clause never
+reads the type off the value. If no citation passed the column's dictionary, and a variable
+of its type is still open when the value is filled, the goal stays undecided, and its fault
+says the column's type is open. The query `gen2(?x)` over `rule gen2(?x: ?t) :- ?x <=> ?x`
+stays undecided so. Inside `countAt` the `X` is RIGID — a name, not a
 domain — so the dictionary is the only thing that knows `X`'s domain, and it is
 threaded whole: the citation routes the clause's read to `countAt`'s slot, the
 read hands it to its provider's clauses, and a clause hands it on unchanged to a
@@ -3608,9 +3628,9 @@ not: `isEmpty(s)` is shown where `splitFirst(s) === none` holds.
 (WI-20261117-V0RPW, user decisions 2026-11-17). A guarded law may write the type variable it
 is about and the instances it needs, as a rule does: `rule euclid_div: add[A](mul(?b: A,
 div(?a, ?b)), rem(?a, ?b)) = ?a :- EuclideanDomain[T = A], Additive[T = A], neq(?b, zero)`.
-Using it in a proof instantiates it: `A` is the type of what its bounded variable `?b`
-matches — a literal's by its spelling (§2.4), any other expression's as the typer typed it —
-and each guard is the typer's instance at that type, as a typed citation passes a rule's.
+Using it in a proof instantiates it: `A` is the type the typer gave what its bounded variable
+`?b` matches — a literal, a call, or a parameter of the operation — and each guard is the
+typer's instance at that type, as a typed citation passes a rule's.
 Where nothing provides it, the lemma is not used: `euclid_div` holds at an `Int64` and a
 `BigInt` divisor, and the `Field` laws hold at no carrier that only divides (`Int64` and
 `BigInt` round toward zero, `Float` rounds, so `(1.0 / 49.0) * 49.0` is not `1.0`). A
@@ -3629,7 +3649,9 @@ rules (WI-20261117-8J8NG), and a law's goal is passed the instances the law hold
 clause's goal is passed the clause's: with `rule nz[A](?b: A) :- PartialEq[T = A], Additive[T
 = A], neq(?b, zero)` and the law's guard written `PartialEq[T = A], nz(?b)` beside its other
 two, `risky(x, 2)` is proved in one load as in two, and `risky(x, 0)` in neither. Before, such
-a goal was passed nothing, and the proof was undecided in every load.
+a goal was passed nothing, and the proof was undecided in every load. A parameter is at its
+type for every value it stands for. So under a branch that knows `neq(y, 0)`, `risky(x, y)`
+is proved too: `if neq(y, 0) then risky(x, y) else 0`.
 
 **Every firing site answers alike** — the resolver's rewriter, the typer's operation-body pass and the typer's dot-rule pass all share one guard evaluator — so a tagged rule means the same thing at a resolution goal, in the operation body that spells the same call, and at a method call. At the typer the redex is compile-time syntax, so most guards are simply under-determined and decline; the ones that fire are the ones already decidable from the program text (`nth(xs, -1)` under `nth(?_, ?i) = none :- lt(?i, 0)`), which is constant folding.
 
@@ -3740,6 +3762,14 @@ collapses its three outcomes to fire/don't-fire, which is all a rewrite has.
 Body-goal placement, column typing, and the future output mode are different
 execution duties, not a different meaning for the annotation.
 
+The guard reads the type the typer gave the matched value, never a type read off the value.
+A bound with a variable in it binds the variable at that type. If the law's own typing fixed
+the variable, it is at that type: in `pick(?x) <=> w(?y: ?t) :- src(?y)`, `?t` is the type of
+`src`'s column. A value no typing reached has no type the typer gave it: a raw term handed to
+the rewriter, or a value a goal is bound to at run time. Such a value binds no variable of a
+bound, so the equation does not fire on it. A bound with no variable in it checks any value's
+carried type.
+
 A GUARDED `=` law reads its bounds too (WI-20261117-V0RPW): it is a premise a proof takes
 (above), its bounds become goals of its body, and a proof using the law instantiates the
 law's type variable before its body is asked (§5.3), so the bounds are asked at that type.
@@ -3755,7 +3785,9 @@ bound (`?x: List[T = Summable]`), under an alias of the spec (`sort Sum1 = Summa
 Summable)` goal written in the body of a rule or of a constraint. The same source goal
 in a query reports a diagnostic rather than answering by provision, including under
 negation; qualified sort operands, aliases and nested type positions have the same
-verdict (WI-20261006-8DXVK). A label of an effect
+verdict (WI-20261006-8DXVK). **Not yet:** a spec as the type of a rule's variable. Until its
+meaning there is designed, writing one is this load error, so that no program depends on a
+reading chosen by accident. A label of an effect
 row inside a bound (`?f: (Int64) -> Int64 @ {Error[String]}`) is not what the variable
 is typed at. The requirement that the matched
 value's sort provide the spec is written with the spec's member, as in an operation's
@@ -6644,10 +6676,10 @@ A type member that is no parameter is projected off a value as a parameter is, a
 
 **One principle, two engines (WI-20260911-RS2G4).** A sort's type parameter read inside a member is a **projection off the receiver's instance**, and where that instance comes from is what the two engines differ on. An **operation** READS it: Γ decides at the call — from an argument, from a companion receiver's bracket, from the callee's own bracket, or from the enclosing frame for a bare sibling call — and the body sees a rigid, input only. A **rule** UNIFIES it at the citation: an unwritten parameter of a bound variable's sort (`p(?x: List)`) is a rule-scoped type variable, de Bruijn-bound like a value variable and opened fresh per citation. It flows both ways between the citation's columns: an argument, the citation's bracket or the type it is expected at fixes it, and the other columns read it. The body may not fix it (§5.3). A citation that fixes it by none of these is refused at load (proposal 060.1 §9). Within the sort's own definition `Self` holds the sort's own parameter, which is that instance and not a projection; the sort's bare name there is another instance, its slots at `?` (§5.2). Both halves are delivered (WI-20260911-5G28A for the rule), with one piece of the rule half still open. A citation of a relation declared in a parameterised sort reads its instance **at the citation**, as an operation call does: the receiver bracket (`Wrap[T = Colour].dom`), an applied argument, the expected type, or — inside the sort's own members — the enclosing instance. A parameter none of them fixes is a load error naming the `Wrap[T = …].dom` spelling, and so is one no column mentions that a read of the sort's requirement names: under `sort GSat[C, E] requires Pc2[C = C, Element = E]`, `GSat[C = Bag].model(…)`. A citation is held to this through each goal of the cited clause, as if the goal were cited with the arguments it writes: under `sort Wrap[T]` with `rule dom(?x: Wrap[T = T]) :- true` and `rule again(?y) :- dom(?y)`, `Wrap[T = Colour].again` is refused, since `?y` has no type and the goal reaches `dom` with `T` free, while `Wrap.again(wrap(red))` loads, and so does `Wrap[T = Colour].again` over `rule again(?y: Wrap[T = T]) :- dom(?y)`. A citation also passes the caller's **requirement dictionaries** into the clause: each requirement the cited relation declares, or takes as the condition of a call it makes (§5.3), whose instance the citation's types decide is filled from the caller's own `requires` slots — or built from provisions, at a concrete instance — so `viaRule[A](x: A, y: A) requires WeakOrd[T = A] = cmp(x, y)` answers through the provider its caller selected rather than one re-derived from the value. Where nothing provides the instance a read of the cited sort's requirement is at, or the caller's `requires` does not cover it at a parameter of the caller's, the citation is refused, as a call is (§5.2): under `sort Sat[C] requires Pc2[C = C, Element = Bit]`, `Sat[C = Foo].model(foo())` with no provision of `Pc2[C = Foo, Element = Bit]`. A read the clause's typing makes the requirement of a named slot of a variable's type is filled from that slot as the citation fixes it, as a call reads the slot off its argument: in `sort Box` with `requires O: WeakOrd[T]`, `rule order(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)` types `?p` as `Box[T = t, O = o]` and its read as `WeakOrd[T = t]`, what `O` states there, so `Box.order(mk()).head.c` with `mk() -> Box[T = Int64, O = Ascending]` answers through `Ascending`, also where the caller holds a requirement of its own at `Int64`. A read at another type (`WeakOrd.compare(1, 5, ?c)` in the same clause) is not the slot's, and a witness the slot is fixed to that does not answer the read at the citation's types is refused at the citation, as the call is. Two such slots that the citation fixes to two providers — `rule two(?p, ?q, ?c) :- ?p <=> box(a: ?x, b: ?y), ?q <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)` cited with an `Ascending` box and a `Descending` one — leave the read naming neither, and the citation is refused, as a body's read that two parameters of one carrier answer is (§5.2's collision). So is a read that two requirements of the citing operation answer, one spec at one type under two names: under `requires up: WeakOrd[T = A], down: WeakOrd[T = A]`, the citation `cmp(x, y)` of `rule cmp(?a, ?b, ?c) :- WeakOrd.compare(?a, ?b, ?c)` is refused, as the call `WeakOrd.compare(x, y)` in that body is. A slot fixed to the caller's own parameter is read from that parameter's slot of the caller's frame. A read that arrives filled is checked against the clause's own derivation: where that derivation is not unique, the passed dictionary decides; where it is unique, the two must agree. What is still open is the instance of the sort's parameter itself — its domain — which will travel the same way (`docs/design/060-implementation.md` §7.3).
 
-**What the rule engine's "unifies" is, concretely (WI-20260911-5G28A).** A type variable in a rule-head bound is an ordinary clause variable. It rides the rule's own **frame** — collected at the assert beside the head's and the body's variables, de Bruijn-closed with them, and opened fresh per firing — so two citations of one rule are two instantiations, exactly as two firings are. In a relational clause the enclosing sort's parameter is such a variable too — opened per activation and pinned by the value; an equation's stays the receiver's, read at match time. Three things follow, and they are the whole of the rule half:
+**What the rule engine's "unifies" is, concretely (WI-20260911-5G28A).** A type variable in a rule-head bound is an ordinary clause variable. It rides the rule's own **frame** — collected at the assert beside the head's and the body's variables, de Bruijn-closed with them, and opened fresh per firing — so two citations of one rule are two instantiations, exactly as two firings are. In a relational clause the enclosing sort's parameter is such a variable too — opened per activation and fixed at the citation; an equation's stays the receiver's, read at match time. Three things follow, and they are the whole of the rule half:
 
 * **It ties columns.** `rule my_rule(?x: List[T = ?t], ?res: List[T = ?t])` makes `res`'s element type whatever `x`'s is. A citation opens the bound per citation, so an argument PINS the variable and the surviving columns narrow with it: a concrete `List[T = Int64]` argument gives `res : List[T = Int64]`, and a **rigid** one (`operation op(x: List, y: List)`, where `x`'s type is the projection `List[T = x.T]` of §"How the slot is named") gives `res : List[T = x.T]` — so `-> List[T = x.T]` is accepted and `-> List[T = y.T]` refused, by ordinary σ-equality of one neutral. No receiver re-keying is involved: in a rule the tie IS a variable, not a path.
-* **A citation fixes it.** Each citation fixes the variable: by an argument, by its bracket, or by the type it is expected at. `my_rule([1, 2], ?r)` fixes `?t` to `Int64` and answers `[1, 2]`. `my_rule([1, 2], ["a"])` has no solution: the first column fixes `?t`, and the second is checked against it. If nothing fixes the variable, the citation is refused at load (proposal 060.1 §9): the query `my_rule(?x, ?r)` is refused, naming the column and the slot left open. A goal on a relation whose clauses are all facts is not held to this yet.
+* **A citation fixes it.** Each citation fixes the variable: by an argument, by its bracket, or by the type it is expected at. `my_rule([1, 2], ?r)` fixes `?t` to `Int64` and answers `[1, 2]`. `my_rule([1, 2], ["a"])` is refused where it is typed: the first column fixes `?t` at `Int64`, and the second puts it at `String`. If nothing fixes the variable, the citation is refused at load (proposal 060.1 §9): the query `my_rule(?x, ?r)` is refused, naming the column and the slot left open. A goal on a relation whose clauses are all facts is not held to this yet.
 * **An unwritten parameter is a variable that was not written.** `?x: List` means `?x: List[T = x.T]`, the projection off the column. Every depth is expanded, and a nested slot is a variable of its own (`List[T = List]` is `List[T = List[T = x.T.T]]`). Two bare `List`s in one bound are two element types, unless the author ties them. Another column may write the projection: `?res: List[T = x.T]` ties `res` to `x` (§5.3). This is §"How the slot is named"'s expansion on the rule side.
 
 The solutions of one relation may stand at different instances of a column's sort. Over `fact holder(h: wrap(1))` and `fact holder(h: wrap(red))`, `rule tag(?x: Wrap[T = ?t]) :- holder(h: ?x)` has a solution at `Wrap[T = Int64]` and one at `Wrap[T = Colour]`. So a citation must fix `?t`; it is never read off a value. If no argument, bracket or expected type fixes it, the citation is refused at load: `tag.takeN(5).length()` is refused. The expected type fixes it: `let r: Relation[T = (x: Wrap[T = Colour]), E = {Error}] = tag` is `tag` at `Colour`. A use after the citation does not fix it, since the type an operation body gives an expression is not revised by a later statement. The same holds for a variable the clause's own typing leaves open: an unwritten slot or a `?` in a bound, an entity field's parameter (`holder(h: ?x)` with no bound), a constructor's parameter nothing in the clause fixes (`?x <=> wrap(?y)` over a `?y` nothing types, `?x <=> none`). Once the clause is typed, a column has one type, written or inferred: a head's bound is unified with the type the body gives its variable, and a column the body types at a data sort with a variable in it is given that type as its bound, with the check a written one gets. Where an argument fixes such a variable (for a rule of a sort with parameters, also its bracket or the expected type), the citation reads the solutions at that instance and no other: `rule p(?w, ?x) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)` over `sort Same[T] { entity same(a: T, b: T) }`, cited as `p(wrap(red))`, has the one solution at `Colour`, as the clause with both columns written `Wrap[T = ?e]` has; `rule tag3(?w: List[T = Wrap[T = ?t]], ?x: Wrap[T = ?t]) :- holder(h: ?x)` cited as `tag3(e)`, with `e: List[T = Wrap[T = Colour]]`, has the one at `Colour` for `e = []` too, since the check is handed the instance the citation fixed. A value with free parts stands for its instances at its type, so where nothing fixes the type it cannot be read: `rule gen(?w) :- ?w <=> wrap(inner: ?i)`, reached by `rule elemOfSum(?s) :- gen(?w), ?s <=> sum()`, which never reads `?w`, is refused at load. A citation at the caller's own type parameter `A` needs `requires SortDomain[T = A]`. Without it, the citation is refused at load. *Not reached*: a variable passed to a spec's operation (`Bag.first(?x, ?r)`), which the clause reads as the spec, is given no bound, since a bound is a type the value has. A column of some type (§5.3) is read at an unknown of its own at each citation, and a column nothing in its clause names, which is of every type, at the type its use asks for.

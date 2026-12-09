@@ -1858,6 +1858,8 @@ mod wi_dapcn_s35c_simplify_typed_test;
 mod wi_dapcn_s35d_refused_at_load_test;
 #[path = "include/wi_dapcn_s35d_sort_with_no_constructors_test.rs"]
 mod wi_dapcn_s35d_sort_with_no_constructors_test;
+#[path = "include/wi_dapcn_s35e_no_type_off_a_value_test.rs"]
+mod wi_dapcn_s35e_no_type_off_a_value_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;

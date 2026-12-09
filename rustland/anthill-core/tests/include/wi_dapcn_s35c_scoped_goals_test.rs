@@ -20,7 +20,7 @@
 //! [WS] S3.3's reading of a query's scopes for its variables' types is off, every goal read where
 //! its connective stands.
 
-use anthill_core::kb::resolve::{domain_value_pins_by_this_thread, domain_value_reads_by_this_thread, ResolveConfig};
+use anthill_core::kb::resolve::ResolveConfig;
 
 const SCOPES: &str = r#"
 namespace s35c
@@ -81,17 +81,11 @@ namespace s35c
 end
 "#;
 
-/// The rendered answers of the unary relation `qn`, each with whether it is definite, and how many
-/// pins and fills read a type off a value while they were found.
-fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> (Vec<(String, bool)>, usize, usize) {
-    let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
+/// The rendered answers of the unary relation `qn`, sorted, each with whether it is definite.
+fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<(String, bool)> {
     let mut rows = crate::common::shown_rows(kb, qn);
     rows.sort();
-    (
-        rows,
-        domain_value_pins_by_this_thread() - pins,
-        domain_value_reads_by_this_thread() - reads,
-    )
+    rows
 }
 
 fn definite(shown: &[&str]) -> Vec<(String, bool)> {
@@ -107,9 +101,8 @@ fn definite(shown: &[&str]) -> Vec<(String, bool)> {
 fn a_tuple_in_a_scope_is_passed_its_type() {
     let mut kb = crate::common::load_kb_with(SCOPES);
     for (qn, want) in [("orPair", definite(&["1", "2"])), ("notPair", definite(&["1"])), ("allPair", definite(&["1"]))] {
-        let (rows, pins, reads) = answers(&mut kb, &format!("s35c.{qn}"));
+        let rows = answers(&mut kb, &format!("s35c.{qn}"));
         assert_eq!(rows, want, "{qn}");
-        assert_eq!((pins, reads), (0, 0), "{qn}: no type pinned or read off a value");
     }
 }
 
@@ -155,7 +148,7 @@ fn a_written_querys_scope_is_read_as_a_clauses() {
 #[test]
 fn a_branchs_goal_over_facts_selects_them_at_its_type() {
     let mut kb = crate::common::load_kb_with(SCOPES);
-    let (rows, _, _) = answers(&mut kb, "s35c.orColour");
+    let rows = answers(&mut kb, "s35c.orColour");
     assert_eq!(rows, definite(&["wrap(v: green)", "wrap(v: red)"]));
 }
 
@@ -173,10 +166,10 @@ fn a_typed_variable_inside_a_head_argument_is_passed_its_type() {
         .map(|qn| (qn, answers(&mut kb, &format!("s35c.{qn}"))))
         .collect();
     let want = vec![
-        ("viaNested", (definite(&["wrap(v: green)"]), 0, 0)),
-        ("viaPairNested", (definite(&["(blue, 1)"]), 0, 0)),
+        ("viaNested", definite(&["wrap(v: green)"])),
+        ("viaPairNested", definite(&["(blue, 1)"])),
     ];
-    assert_eq!(got, want, "each answers, no type pinned or read off a value");
+    assert_eq!(got, want, "each answers");
 }
 
 /// CONTROL — AN ARGUMENT THAT DOES NOT FIT ITS COLUMN FIXES NOTHING THERE. `not(Wrap[T =
@@ -186,9 +179,8 @@ fn a_typed_variable_inside_a_head_argument_is_passed_its_type() {
 #[test]
 fn an_argument_that_does_not_fit_fixes_nothing() {
     let mut kb = crate::common::load_kb_with(SCOPES);
-    let (rows, pins, reads) = answers(&mut kb, "s35c.notStr");
+    let rows = answers(&mut kb, "s35c.notStr");
     assert_eq!(rows, definite(&["1"]));
-    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
 /// TWO BRANCHES TYPE ONE VARIABLE APART: each branch of `|` is a scope of its own. In
@@ -203,7 +195,7 @@ fn an_argument_that_does_not_fit_fixes_nothing() {
 #[test]
 fn two_branches_type_one_variable_apart() {
     let mut kb = crate::common::load_kb_with(SCOPES);
-    let (rows, _, _) = answers(&mut kb, "s35c.eachBranch");
+    let rows = answers(&mut kb, "s35c.eachBranch");
     assert_eq!(rows, definite(&["1", "2"]));
 }
 
@@ -246,7 +238,7 @@ fn a_scope_inside_a_branch_is_a_scope_of_its_own() {
     let mut kb = crate::common::load_kb_with(SCOPES);
     let got: Vec<_> = ["nestedNot", "nestedAll"]
         .into_iter()
-        .map(|qn| (qn, answers(&mut kb, &format!("s35c.{qn}")).0))
+        .map(|qn| (qn, answers(&mut kb, &format!("s35c.{qn}"))))
         .collect();
     let want = vec![
         ("nestedNot", definite(&["wrap(v: 1)"])),

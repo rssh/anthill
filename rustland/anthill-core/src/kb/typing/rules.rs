@@ -424,6 +424,10 @@ pub(super) fn type_rule_bodies(
             continue;
         };
         let typing = collect_rule_var_types(kb, rid, head, &body_nodes);
+        // 077 S3.5e — what the typing fixed for the head's typed variables, for the rewriter.
+        if !typing.contradiction {
+            record_fixed_bound_types(kb, rid, &typing.var_types);
+        }
         // 077 S3.4 — each goal over a parametrized relation of facts at the type the clause
         // fixes, written on the goal for the routing pass to carry into its marker.
         stamp_fact_goal_keys(&body_nodes, &typing.fact_keys);
@@ -1281,8 +1285,9 @@ pub(super) fn domain_dictionary_over(
 /// `d`, the new clause variable its `out` is. What a citation passes the variable's dictionary
 /// in: at a concrete type the dictionary built at load, at the caller's own parameter the
 /// caller's read of it, at a parameter the citation's argument is at every instance of an
-/// absence (060.1 §8.20). Unrouted, it binds nothing, and the fill reads the type
-/// (`KnowledgeBase::lower_apply_domain`).
+/// absence (060.1 §8.20). Unrouted, it binds nothing, and the fill reads its bound as the clause
+/// fixed it, and faults where that is still open (`KnowledgeBase::lower_apply_domain`; 077 S3.5e
+/// took away the read off the value).
 ///
 /// Stamped by the typed-head pass, so it runs as no goal (`resolve::is_routing_only_read`) and
 /// every reader of a clause's typed-head goals sees it as one; told from the column's own read by

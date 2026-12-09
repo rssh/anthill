@@ -13,8 +13,9 @@
 //! its `SortDomain` is implicit beside the guard's requirement, a citation passes both, and the
 //! column fills as any typed column does.
 //!
-//! Each pin of a type off a value is counted (`resolve::domain_value_pins_by_this_thread`), as
-//! each fill that reads one is (`domain_value_reads_by_this_thread`, S3.3).
+//! Each pin of a type off a value was counted, as each fill that read one was (S3.3), and each row
+//! here asserted none. 077 S3.5e deleted the pins and the reads, and the counters with them (the
+//! design doc's "S3.5e — built"): the rows assert their answers.
 //!
 //! BACK-OUTS, measured over `wi_tests` (2026-12-06; one build, a switch per mechanism, removed
 //! after). Each fails the rows it names and no other row of the binary. The control passed under
@@ -48,8 +49,6 @@
 //!     `an_operations_ground_part_with_no_domain_passes_the_type_itself`, by its count.
 //!   * [Q] the typed variables' check of a query writes its goals' fact keys and column types
 //!     again, which clears them: the typed query row, by its count of clauses matched by type.
-
-use anthill_core::kb::resolve::{domain_value_pins_by_this_thread, domain_value_reads_by_this_thread};
 
 const PROGRAM: &str = r#"
 namespace s35a
@@ -110,16 +109,9 @@ namespace anthill.prelude.Int64
 end
 "#;
 
-/// The rendered answers of the unary relation `qn`, each with whether it is definite, and how many
-/// pins and fills read a type off a value while they were found.
-fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> (Vec<(String, bool)>, usize, usize) {
-    let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
-    let rows = crate::common::shown_rows(kb, qn);
-    (
-        rows,
-        domain_value_pins_by_this_thread() - pins,
-        domain_value_reads_by_this_thread() - reads,
-    )
+/// The rendered answers of the unary relation `qn`, each with whether it is definite.
+fn answers(kb: &mut anthill_core::kb::KnowledgeBase, qn: &str) -> Vec<(String, bool)> {
+    crate::common::shown_rows(kb, qn)
 }
 
 fn definite(shown: &[&str]) -> Vec<(String, bool)> {
@@ -133,9 +125,8 @@ fn definite(shown: &[&str]) -> Vec<(String, bool)> {
 #[test]
 fn a_guarded_column_fills_through_its_sort_domain() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, pins, reads) = answers(&mut kb, "s35a.colours");
+    let rows = answers(&mut kb, "s35a.colours");
     assert_eq!(rows, definite(&["red", "green", "blue"]), "the three colours, each definite");
-    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
 /// A GUARDED CLAUSE BINDS ITS TYPE FROM THE DICTIONARY IT WAS PASSED. `tagged(1, ?t)` and
@@ -148,9 +139,8 @@ fn a_guarded_column_fills_through_its_sort_domain() {
 fn a_guarded_clause_binds_its_type_from_what_it_was_passed() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
     for (qn, want) in [("s35a.viaInt", "1"), ("s35a.viaColour", "3")] {
-        let (rows, pins, reads) = answers(&mut kb, qn);
+        let rows = answers(&mut kb, qn);
         assert_eq!(rows, definite(&[want]), "{qn}");
-        assert_eq!((pins, reads), (0, 0), "{qn}: no type pinned or read off a value");
     }
 }
 
@@ -162,9 +152,8 @@ fn a_guarded_clause_binds_its_type_from_what_it_was_passed() {
 #[test]
 fn a_value_of_another_type_is_refuted_against_the_passed_type() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, pins, reads) = answers(&mut kb, "s35a.atInt");
+    let rows = answers(&mut kb, "s35a.atInt");
     assert_eq!(rows, definite(&["1"]), "the `Int64` fact alone");
-    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
 /// A TUPLE'S DICTIONARY NAMES ITS COMPONENTS. `viaPair(?p: (Colour, Colour)) :- anyP(?p)` puts
@@ -175,10 +164,9 @@ fn a_value_of_another_type_is_refuted_against_the_passed_type() {
 #[test]
 fn a_tuples_dictionary_names_its_components() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, pins, reads) = answers(&mut kb, "s35a.viaPair");
+    let rows = answers(&mut kb, "s35a.viaPair");
     assert_eq!(rows.len(), 9, "the nine pairs of colours: {rows:?}");
     assert!(rows.iter().all(|(_, definite)| *definite), "each definite: {rows:?}");
-    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
 /// A TYPE WITH NO DOMAIN IS PASSED, AND BOUND, AS ITSELF. `n4(ok(value: bag(items: [1])))` puts
@@ -188,9 +176,8 @@ fn a_tuples_dictionary_names_its_components() {
 #[test]
 fn a_type_passed_itself_is_bound_as_itself() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let (rows, pins, reads) = answers(&mut kb, "s35a.viaBag");
+    let rows = answers(&mut kb, "s35a.viaBag");
     assert_eq!(rows, definite(&["1"]));
-    assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
 /// AN OPERATION THAT HOLDS THE GUARD'S SPEC AND NOT THE COLUMN'S DOMAIN IS REFUSED AT LOAD (077
@@ -229,11 +216,8 @@ fn an_operation_holding_no_sort_domain_is_refused() {
         ],
         "viaOp",
     );
-    let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
     let src = via_op("Marker[T = A], anthill.reflect.SortDomain[T = A]");
     assert_eq!(crate::common::run_int64(&src, "s35a.Driver.intOp"), Ok(1));
-    let read = domain_value_pins_by_this_thread() - pins + domain_value_reads_by_this_thread() - reads;
-    assert_eq!(read, 0, "the citation passed `A`'s domain: nothing pinned or read off the value");
 }
 
 // ── S3.5b — the routes S3.3 left ────────────────────────────────────────────────────────────
@@ -282,14 +266,12 @@ namespace s35b
 end
 "#;
 
-/// [`answers`] over [`ROUTES`]: each of `qns` answers `1`, definite, with nothing pinned or read
-/// off a value.
+/// [`answers`] over [`ROUTES`]: each of `qns` answers `1`, definite.
 fn each_answers_one_reading_nothing(qns: &[&str]) {
     let mut kb = crate::common::load_kb_with(ROUTES);
     for qn in qns {
-        let (rows, pins, reads) = answers(&mut kb, &format!("s35b.{qn}"));
+        let rows = answers(&mut kb, &format!("s35b.{qn}"));
         assert_eq!(rows, definite(&["1"]), "{qn}");
-        assert_eq!((pins, reads), (0, 0), "{qn}: no type pinned or read off a value");
     }
 }
 

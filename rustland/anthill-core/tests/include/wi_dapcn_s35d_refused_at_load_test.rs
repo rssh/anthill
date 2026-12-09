@@ -29,8 +29,6 @@
 //!
 //! BACK-OUTS: the design doc's "S3.5d — built" has the table.
 
-use anthill_core::kb::resolve::{domain_value_pins_by_this_thread, domain_value_reads_by_this_thread};
-
 const PROGRAM: &str = r#"
 namespace s35d
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
@@ -69,12 +67,6 @@ fn refused_once(src: &str, words: &[&str], label: &str) {
     crate::common::assert_refused_naming(&errs, words, label);
 }
 
-/// `entry`'s `Int64` with how many types were pinned or read off a value while it ran.
-fn counted(src: &str, entry: &str) -> (Result<i64, String>, usize) {
-    let before = domain_value_pins_by_this_thread() + domain_value_reads_by_this_thread();
-    let n = crate::common::run_int64(src, entry);
-    (n, domain_value_pins_by_this_thread() + domain_value_reads_by_this_thread() - before)
-}
 
 /// AN OPERATION'S CITATION AT A TYPE IT HOLDS NO `SortDomain` AT IS REFUSED, naming the line to
 /// write, and the line written answers through the domain the operation holds, reading nothing off
@@ -139,11 +131,7 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
         let label = words[0];
         refused_once(&program(&extra.replace("REQ", ""), &ops.replace("REQ", "")), words, label);
         let held = program(&extra.replace("REQ", requirement), &ops.replace("REQ", requirement));
-        assert_eq!(
-            counted(&held, "s35d.Driver.run"),
-            (Ok(want), 0),
-            "{label}: the repair answers, reading nothing off a value",
-        );
+        assert_eq!(crate::common::run_int64(&held, "s35d.Driver.run"), Ok(want), "{label}: the repair answers");
     }
 }
 
@@ -211,9 +199,9 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
         refused_once(&program(clause, ""), words, label);
         refused_once(&program(clause, cite), words, &format!("{label}, cited"));
         assert_eq!(
-            counted(&program(repaired, run), "s35d.Driver.run"),
-            (Ok(want), 0),
-            "{label}: the repair answers, reading nothing off a value",
+            crate::common::run_int64(&program(repaired, run), "s35d.Driver.run"),
+            Ok(want),
+            "{label}: the repair answers",
         );
     }
 }
@@ -287,15 +275,12 @@ fn a_scopes_goal_passes_what_a_committed_goal_would() {
         "",
     );
     let mut kb = crate::common::load_kb_with(&src);
-    let before = domain_value_pins_by_this_thread() + domain_value_reads_by_this_thread();
     let rows = (crate::common::shown_rows(&mut kb, "s35d.notMade"), crate::common::shown_rows(&mut kb, "s35d.twoIn"));
-    let read = domain_value_pins_by_this_thread() + domain_value_reads_by_this_thread() - before;
     let definite = |r: &[&str]| r.iter().map(|s| (s.to_string(), true)).collect::<Vec<_>>();
     assert_eq!(
-        (rows, read),
-        ((Vec::new(), definite(&["red", "green"])), 0),
-        "`wrap(red)` is in `Wrap`'s domain at `Colour`; `red` and `green` through the recursion; \
-         nothing read off a value",
+        rows,
+        (Vec::new(), definite(&["red", "green"])),
+        "`wrap(red)` is in `Wrap`'s domain at `Colour`; `red` and `green` through the recursion",
     );
 }
 

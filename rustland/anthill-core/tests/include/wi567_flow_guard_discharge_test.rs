@@ -89,6 +89,9 @@ fn assert_effect_refused(errs: &[String], what: &str) {
 
 // ── The two discharge arms — the witnesses ──────────────────────────
 
+/// 077 S3.5e — FAILS with a name the caller binds paired at the type its place carries (UN,
+/// `is_a_name_the_caller_binds`): the guard is asked of `Instance(d, xs)`, which Γ's fact about
+/// `xs` does not meet, and `Error[EmptyStream]` is owed (MEASURED 2026-12-09).
 #[test]
 fn then_branch_not_is_empty_discharges() {
     // THE TICKET'S OWN CLAUSE (2), verbatim: `head` inside `if not(isEmpty(l))`
@@ -108,6 +111,9 @@ fn then_branch_not_is_empty_discharges() {
     );
 }
 
+/// 077 S3.5e — FAILS with a name the caller binds paired at the type its place carries (UN,
+/// `is_a_name_the_caller_binds`): the guard is asked of `Instance(d, xs)`, which Γ's fact about
+/// `xs` does not meet, and `Error[EmptyStream]` is owed (MEASURED 2026-12-09).
 #[test]
 fn else_branch_is_empty_discharges() {
     // The other polarity: the ELSE arm of `if isEmpty(xs)`. Here Γ's fact is
@@ -209,6 +215,9 @@ end
 
 // ── The discharged program still RUNS ───────────────────────────────
 
+/// 077 S3.5e — FAILS with a name the caller binds paired at the type its place carries (UN,
+/// `is_a_name_the_caller_binds`): the guard is asked of `Instance(d, xs)`, which Γ's fact about
+/// `xs` does not meet, and `Error[EmptyStream]` is owed (MEASURED 2026-12-09).
 #[test]
 fn a_discharged_call_still_evaluates() {
     // A load verdict is not evidence that anything works: `then_branch_…` above

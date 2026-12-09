@@ -443,12 +443,15 @@ end
     );
 }
 
-/// A type argument a field's type leaves UNWRITTEN is read off the value: `Holder`'s field is
-/// `Pair2[A = Int64]`, `B` unwritten, and the bound `holder(p: pr(a: 1, b: 2))` pins `B` from
-/// `2` and fills it. FAILS with the `NotYet(Some(_))` read backed out (the condition waits on its
-/// fresh variable for ever): `okOne` is a floundered, conditional row.
+/// A type argument a field's type leaves UNWRITTEN holds a bound value at some type: `Holder`'s
+/// field is `Pair2[A = Int64]`, `B` unwritten, and `holder(p: pr(a: 1, b: 2))` fills (077 S3.5e,
+/// question 8 (a)). Nothing is read off `2`. Before S3.5e the row was
+/// `an_unwritten_type_argument_is_read_off_the_value`: `B` was pinned from `2`, and filled.
+/// FAILS with the condition answering nothing there (Q8; R3's read not put back): `okOne` is a
+/// floundered, conditional row (MEASURED 2026-12-09). Passes with R3's read put back, by design: it
+/// reads `Int64` off `2`, and `2` fills at it.
 #[test]
-fn an_unwritten_type_argument_is_read_off_the_value() {
+fn an_unwritten_type_argument_fills_a_bound_value() {
     const UNWRITTEN: &str = r#"
 namespace shed7unwritten
   import anthill.prelude.Int64
@@ -810,17 +813,19 @@ end
     }
 }
 
-/// An UNWRITTEN type argument is ONE type, read off the first value it types — as the TYPER reads
-/// it (kernel-language §8: an unwritten parameter is a variable that was not written). `Duo[A =
-/// Int64]` leaves `B` unwritten; `duo(… x: circle(r: 1), y: circle(r: 2))` fills, and `duo(… x:
-/// circle(r: 1), y: square(s: 2))` does not — `B` is `Circle` from `x`, and a `Square` is none,
-/// though both provide `Shape`. The typer refuses the same value in an operation body,
-/// "expected Circle, got Square": the domain and the typer agree. (Filling each position through
-/// its own type instead — "any type" — would accept `y: "s"` too, which the typer refuses as
-/// well.) FAILS with the `NotYet(Some(_))` read backed out (`K9`): the condition waits on its variable
-/// for ever, and both relations flounder.
+/// An UNWRITTEN type argument is ANY type there, for the domain (077 S3.5e, question 8 (a), user
+/// 2026-12-09: "Any type there"): a condition at a type nothing pinned holds for a bound value and
+/// binds nothing, so two positions at it are not held to one type. `Duo[A = Int64]` leaves `B`
+/// unwritten; `duo(… x: circle(r: 1), y: circle(r: 2))` fills, and so does `duo(… x: circle(r:
+/// 1), y: square(s: 2))`. Before S3.5e the second did not, and this row asserted so: `B` was read
+/// as `Circle` off `x`'s value, and a `Square` is none. The TYPER reads `B` as one type (kernel-
+/// language §8: an unwritten parameter is a variable that was not written), and refuses the same
+/// value in an operation body, "expected Circle, got Square"; the rule's goal loads, as a rule
+/// column's misfit does (WI-20261207-BGPXB). FAILS with the type read off the value again (R3):
+/// `mixed` answers nothing. FAILS with the condition answering nothing there (Q8): `same` is a
+/// conditional row (both MEASURED 2026-12-09).
 #[test]
-fn an_unwritten_argument_is_one_type_as_the_typer_reads_it() {
+fn an_unwritten_argument_is_any_type_there() {
     const DUO: &str = r#"
 namespace shed7duo
   import anthill.prelude.Int64
@@ -858,7 +863,11 @@ end
 "#;
     let mut kb = crate::common::load_kb_with(DUO);
     assert_eq!(crate::common::one_definite_int(&mut kb, "shed7duo.same"), Some(1), "one `B`, a `Circle`");
-    assert!(crate::common::shown_rows(&mut kb, "shed7duo.mixed").is_empty(), "`B` is a `Circle` from `x`; `y` is no `Circle`");
+    assert_eq!(
+        crate::common::one_definite_int(&mut kb, "shed7duo.mixed"),
+        Some(1),
+        "`B` is no one type here: `x` is a `Circle`, `y` a `Square`",
+    );
     let typed = format!(
         "{}\n  sort Driver\n    operation mk() -> Holder = holder(d: duo(a: 1, x: circle(r: 1), y: square(s: 2)))\n  end\nend\n",
         DUO.trim_end().trim_end_matches("end").trim_end(),
@@ -866,7 +875,7 @@ end
     let errs = crate::common::try_load_kb_with(&typed).err().expect("the typer refuses the value");
     assert!(
         errs.iter().any(|e| e.contains("expected Circle, got Square")),
-        "the typer reads `B` the same way: {errs:?}",
+        "the typer reads `B` as one type: {errs:?}",
     );
 }
 

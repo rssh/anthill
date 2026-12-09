@@ -1133,10 +1133,19 @@ const CONV: &str = "  sort Conv\n    sort A = ?\n    sort B = ?\n    operation c
 /// A PARAMETER A GUARD NAMES AT AN ELEMENT IS THE GUARD'S (060.1 §8.7), and rigid in the body as
 /// every guarded parameter is since 077 S3.4 (kernel-language §5.3): `toS`, whose body makes `?u` a
 /// `String`, is refused, "expected U, got String" — under S2 `U` was left to the requirement's
-/// routing and `toS` answered 7. `toN`, which reads `?u` at `U`, answers 7 cited at `"km"`, and a
-/// citation that fixes no `U` is refused once, by the routing. Before S2, `U` was read as a
-/// parameter no guard bounds: `toS` was refused, and the open citation twice. FAILS with the guarded
-/// parameter flexible in the body (measured 2026-12-05): `toS` loads.
+/// routing and `toS` answered 7. `toN`, which reads `?u` at `U`, answers 7 cited at `"km"`. Before
+/// S2, `U` was read as a parameter no guard bounds: `toS` was refused, and the open citation twice.
+/// FAILS with the guarded parameter flexible in the body (measured 2026-12-05): `toS` loads.
+///
+/// 077 S3.5e (question 9 (a), user 2026-12-09: "Fixed by provision") — a citation that fixes the
+/// guard's carrier fixes its element by the carrier's provision: `Meters` provides `Conv[A =
+/// Meters, B = String]`, so `toN(m(v: 3), ?u, ?r)` puts `U` at `String`. `go2` loads, and answers 7
+/// on the condition that `?u` is a `String`, which `String`'s domain does not generate. A column the
+/// goal puts at another type is refused once, by its misfit: `go3`'s `5`. Before S3.5e this row
+/// asserted `go2` refused, once, by the routing: "fix no type at the guard's elements".
+/// FAILS with the guard's elements not met (MG): `go2` is refused by the routing, as before. FAILS
+/// with the routing's refusal not held back for a goal the typing refused (UB): `go3` is refused
+/// twice, by its misfit and by the routing's "no provider answers" (MEASURED 2026-12-09).
 #[test]
 fn a_guards_element_parameter_is_its_requirements() {
     let ns = "dapcn.s2.element";
@@ -1153,9 +1162,19 @@ fn a_guards_element_parameter_is_its_requirements() {
     let to_n = "  rule toN[X, U](?x: X, ?u: U, ?r) :- Conv[A = X, B = U], Conv.conv(?x, ?u, ?r)\n";
     let src = program(ns, &format!("{CONV}{to_n}  rule go(?r) :- toN(m(v: 3), \"km\", ?r)\n"));
     assert_eq!(ints(&src, &format!("{ns}.go")), [7]);
-    let errs = load_errors_of(&program(ns, &format!("{CONV}{to_n}  rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n")));
+    let mut kb = load_kb_with(&program(ns, &format!("{CONV}{to_n}  rule go2(?r) :- toN(m(v: 3), ?u, ?r)\n")));
+    let rows = query_unary(&mut kb, &format!("{ns}.go2"));
+    assert!(
+        matches!(rows.as_slice(), [(v, false)] if crate::common::scalar_int(&kb, v) == Some(7)),
+        "`go2`: 7, on the condition that `?u` is a `String`: {rows:?}",
+    );
+    let errs = load_errors_of(&program(ns, &format!("{CONV}{to_n}  rule go3(?r) :- toN(m(v: 3), 5, ?r)\n")));
     assert_eq!(errs.len(), 1, "one refusal: {errs:?}");
-    assert_refused_naming(&errs, &["fix no type at the guard's elements"], "the routing's");
+    assert_refused_naming(
+        &errs,
+        &["type mismatch in toN._2 (rule-column): expected String, got Int64"],
+        "the column the provision puts at `String`",
+    );
 }
 
 /// WHETHER A GUARD BOUNDS A PARAMETER IS READ OFF EVERY CLAUSE THAT DECLARES IT (§8.4): `p[E]`, one

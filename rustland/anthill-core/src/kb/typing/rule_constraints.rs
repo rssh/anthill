@@ -2611,6 +2611,11 @@ pub(super) fn settle_late_positions(
                             fact_slots,
                             declared,
                         });
+                        // 077 S3.5e — and at what its callee's guards say there.
+                        let committed = cited.last().expect("pushed above");
+                        disagreements.extend(
+                            meet_guard_elements(kb, st, std::slice::from_ref(committed)),
+                        );
                     }
                     Err((label, arg, column)) => {
                         let fixed = fits_once_parameters_vary(kb, st, &rigids, |kb, varying| {
@@ -2771,6 +2776,8 @@ pub(super) fn settle_late_positions(
     settle_equality_sides(kb, st, equality_sides, disagreements);
     match site {
         ClauseSite::Rule { .. } => {
+            // 077 S3.5e — a carrier the clause fixed after its goal was read.
+            disagreements.extend(meet_guard_elements(kb, st, &cited));
             refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
             let cycle_column_types =
                 refuse_unfixed_cycle_goals(kb, site, st, cycle_goals, &frame, &rigids, disagreements);
@@ -2840,6 +2847,8 @@ pub(super) fn settle_late_positions(
             }
             let misfits = settle_copied_positions(kb, site, &mut copy, &rigids);
             disagreements.extend(misfits);
+            // 077 S3.5e — at what each callee's guards say there.
+            disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
             refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
             // 077 S3.4 — a query's goals over facts too (§8.15): `holder(h: ?x)` at the prompt fixes
             // no type, and is refused as a rule body's goal is.
@@ -2955,6 +2964,9 @@ fn settle_scoped_goals(
         // item 3): a scope's goal is read on a copy of the typing around it. Refusing its misfit
         // here would refuse what S3.5c loads.
         drop(settle_copied_positions(kb, site, &mut scope, rigids));
+        // 077 S3.5e — at what each callee's guards say there; what does not meet is dropped, as
+        // above.
+        drop(meet_guard_elements(kb, &mut scope, &cited));
         scope.fact_goals = fact_goals
             .iter()
             .filter(|(s, _)| *s == n)
@@ -3364,6 +3376,8 @@ fn refuse_unfixed_cycle_goals(
     let mut misfits = settle_copied_positions(kb, site, &mut copy, rigids);
     misfits.retain(|d| matches!(d.context, TypeErrorContext::RuleColumn { .. }));
     disagreements.extend(misfits);
+    // 077 S3.5e — at what each callee's guards say there.
+    disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
     settle_goal_column_types(kb, site, &copy, &cited, rigids)
 }
@@ -4634,6 +4648,154 @@ fn constrain_goal_at_columns(
     Ok(())
 }
 
+/// 077 S3.5e (060.1 §9; question 9 (a) of the design doc, decided 2026-12-09) — A GOAL'S COLUMNS
+/// ARE AT WHAT ITS CALLEE'S GUARDS SAY THERE. A guard names the other parameters of its spec with
+/// variables of its clause (`outs[A](?x: A, ?o: List[T = ?e]) :- Tagger[C = A, Out = ?e]`). Where
+/// a goal puts the guard's carrier at a concrete type, that type's provision of the spec says
+/// each of them, and the goal's columns are at what it says: `outs(it(n: 1), ?o)` puts `?o` at
+/// `List[T = Int64]`, `IT`'s `Out`, and so passes `Int64`'s `SortDomain` for `?e`. An operation's
+/// call reads its `requires` so (WI-20260829-70XVH, [`bind_op_type_params_from_op_requires`]).
+/// Before, nothing fixed `?e`: the query's column was left open, and the fill of `?o` read its
+/// bound with `?e` open.
+///
+/// Each clause of the goal's relation is read on its own. Its typed head variables' bounds are met
+/// with the goal's columns as the typing `st` leaves them, as the routing meets them with the
+/// goal's stamp (`stamped_param_at`); a clause whose bounds do not meet them says nothing. Each of
+/// its guards whose carrier that fixes at a concrete type is read at its provision there
+/// ([`spec_instance_at_receiver`]), and each typed column is met with the goal's at what the
+/// provisions say. What does not meet the typing is answered as the column's misfit: what the
+/// guard says there, against what the goal has. Called where a goal is committed and again once
+/// the clause's other positions are read, for a carrier fixed later; the second reading finds
+/// again what the first found, which [`found_once`] keeps once.
+fn meet_guard_elements(
+    kb: &mut KnowledgeBase,
+    st: &mut ClauseConstraints,
+    cited: &[CitedGoal],
+) -> Vec<ClauseDisagreement> {
+    let mut misfits = Vec::new();
+    let name = kb.intern("guard_element");
+    for CitedGoal { functor, goal, columns, .. } in cited {
+        let Some(Expr::Apply { pos_args, named_args, .. }) = goal.as_expr() else {
+            continue;
+        };
+        let clauses: Vec<RuleId> = kb.rules_by_functor_iter(*functor).collect();
+        for crid in clauses {
+            let requirements = kb.rule_provider_requirements(crid).to_vec();
+            if requirements.is_empty() {
+                continue;
+            }
+            let frame_len = (kb.rule_arity(crid) as usize).max(kb.rule_globals(crid).len());
+            let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+            let slots = rule_head_var_slots(kb, crid);
+            // The clause's typed head columns, opened, each beside the goal's column there.
+            let mut pins = Substitution::new();
+            let mut typed: Vec<(SlotKey, Value)> = Vec::new();
+            let mut meets = true;
+            for (column, bound) in kb.rule_type_bounds(crid).to_vec() {
+                let Some(&(key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
+                    continue;
+                };
+                let Some((_, ColumnType::Of(at))) = columns.iter().find(|(s, _)| *s == key) else {
+                    continue;
+                };
+                let at = walk_type_deep_value(kb, &st.subst, at);
+                let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
+                if !pin_type_vars(kb, &mut pins, &at, &opened) {
+                    meets = false;
+                    break;
+                }
+                typed.push((key, opened));
+            }
+            if !meets || typed.is_empty() {
+                continue;
+            }
+            // What each guard's provision says of the clause's variables.
+            let mut said = Substitution::new();
+            for requirement in requirements {
+                let Some(spec) = sort_functor_of_view(kb, &Value::term(requirement.instance)) else {
+                    continue;
+                };
+                let Some(carrier_pvid) = clause_carrier_param(kb, spec).and_then(|p| type_param_vid_in_sort(kb, spec, p))
+                else {
+                    continue;
+                };
+                let Some(&carrier) = fresh.get(requirement.carrier as usize) else {
+                    continue;
+                };
+                let carrier_at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(carrier)));
+                if !instance_is_concrete(kb, &carrier_at) {
+                    continue;
+                }
+                let Some(provision) = spec_instance_at_receiver(kb, spec, carrier_pvid, &carrier_at) else {
+                    continue;
+                };
+                let Term::Fn { named_args: bindings, .. } = kb.get_term(requirement.instance).clone() else {
+                    continue;
+                };
+                for (param, element) in bindings.iter() {
+                    let Some(pvid) = type_param_vid_in_sort(kb, spec, *param).filter(|p| *p != carrier_pvid) else {
+                        continue;
+                    };
+                    let Some(provided) = provision.resolve_as_value(pvid).cloned() else {
+                        continue;
+                    };
+                    let provided = resolve_type_deep_value(kb, &provision, &provided);
+                    if !type_is_determined(kb, &provided) {
+                        continue;
+                    }
+                    let (element, _) = crate::kb::node_occurrence::open_value_type(kb, &Value::term(*element), &fresh);
+                    let mut trial = said.clone();
+                    if pin_type_vars(kb, &mut trial, &provided, &element) {
+                        said = trial;
+                    }
+                }
+            }
+            if said.is_empty() {
+                continue;
+            }
+            for (key, opened) in typed {
+                let speaks = kb.mentions_var(&opened, &|v| {
+                    matches!(v, Var::Global(g) if said.resolve_as_value(g).is_some())
+                });
+                if !speaks {
+                    continue;
+                }
+                let Some((_, ColumnType::Of(at))) = columns.iter().find(|(s, _)| *s == key) else {
+                    continue;
+                };
+                let at = walk_type_deep_value(kb, &st.subst, at);
+                let as_said = walk_type_deep_value(kb, &said, &opened);
+                let as_said = walk_type_deep_value(kb, &pins, &as_said);
+                let mut trial = st.trial();
+                if unify_types(kb, &mut trial.subst, &at, &as_said) && !trial.subst.contradiction {
+                    st.commit(trial);
+                    continue;
+                }
+                let arg = match key {
+                    SlotKey::Pos(i) => pos_args.get(i),
+                    SlotKey::Named(k) => named_args
+                        .iter()
+                        .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(k))
+                        .map(|(_, a)| a),
+                };
+                let label = match key {
+                    SlotKey::Pos(i) => kb.intern(&positional_label(i)),
+                    SlotKey::Named(k) => k,
+                };
+                misfits.push(ClauseDisagreement {
+                    span: arg.map(|a| a.span),
+                    context: TypeErrorContext::RuleColumn {
+                        relation: *functor,
+                        column: label,
+                    },
+                    misfit: Misfit::types(kb, &st.subst, &as_said, &at),
+                });
+            }
+        }
+    }
+    misfits
+}
+
 /// An argument at a column of some type ([`ColumnType::Some`]): a filter, which types nothing,
 /// read once every other position of the clause is ([`demands_on_some_type`]).
 fn meet_some_type(st: &mut ClauseConstraints, arg: &Rc<NodeOccurrence>, column: (Symbol, Symbol)) {
@@ -4739,9 +4901,9 @@ pub(super) struct CitedGoal {
 /// fix ([`head_reached`]). The citing clause's own sort parameters are its own: one the goal's
 /// bracket names (`Box[T = T].held(?b)` in `sort Box`), and those a goal on a relation of the
 /// clause's sort leaves unwritten, which stand at the clause's instance
-/// ([`at_the_clause_instance`]). Any other is a type nothing at the goal fixes: the clause
-/// would read it off the value when it runs, which §9 withdraws, so the goal is refused at load,
-/// naming the column and the slot left open ([`open_slot_named`]).
+/// ([`at_the_clause_instance`]). Any other is a type nothing at the goal fixes: no type is read
+/// off a value when the clause runs (§9, 077 S3.5e), so the goal is refused at load, naming the
+/// column and the slot left open ([`open_slot_named`]).
 ///
 /// A GOAL ALREADY REFUSED for what an argument writes — an argument, a call's result, a lambda
 /// that does not fit its column — is not refused again for what that leaves open.

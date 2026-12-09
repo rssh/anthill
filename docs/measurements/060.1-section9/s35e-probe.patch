@@ -1,0 +1,659 @@
+diff --git a/rustland/anthill-core/src/dapcn_s35e.rs b/rustland/anthill-core/src/dapcn_s35e.rs
+new file mode 100644
+index 000000000..eb75ebc0c
+--- /dev/null
++++ b/rustland/anthill-core/src/dapcn_s35e.rs
+@@ -0,0 +1,122 @@
++//! TEMPORARY — WI-20261127-DAPCN S3.5e census probe (proposal 060.1 §9 item 5; 077 S3.5e, "the
++//! reads deleted"): every run-time read of a type off a value that is left after S3.5a–d, and what
++//! the citation had passed for the type it read. Derived from S3.5's probe (`s35-probe.patch`),
++//! without its back-out switches. Not for commit: measured, then backed out.
++//!
++//! `ANTHILL_DAPCN_S35E=log` records each distinct hit, `tag \t scope \t who \t detail`, into
++//! `ANTHILL_DAPCN_S35E_LOG` (default `/tmp/dapcn_s35e.log`). Unset, every hook is a no-op and the
++//! build behaves as HEAD does. `who` is the test (libtest names each test's thread after it),
++//! or `main:<pid>:<argv>` for a spawned binary.
++
++use std::cell::{Cell, RefCell};
++use std::collections::{HashMap, HashSet};
++use std::io::Write;
++use std::sync::{Mutex, OnceLock};
++
++use crate::kb::term::VarId;
++
++#[inline]
++pub fn on() -> bool {
++    static M: OnceLock<bool> = OnceLock::new();
++    *M.get_or_init(|| std::env::var("ANTHILL_DAPCN_S35E").as_deref() == Ok("log"))
++}
++
++fn who() -> String {
++    let t = std::thread::current();
++    match t.name() {
++        Some(n) if n != "main" => n.to_string(),
++        _ => format!(
++            "main:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++    }
++}
++
++static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
++
++/// Record one hit. `scope` is `stdlib`, `prog` or `?` (no place known).
++pub fn hit(tag: &str, scope: &str, detail: &str) {
++    if !on() {
++        return;
++    }
++    let mut line = format!("{tag}\t{scope}\t{}\t{detail}", who());
++    line.retain(|c| c != '\n');
++    {
++        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
++        if !g.get_or_insert_with(HashSet::new).insert(line.clone()) {
++            return;
++        }
++    }
++    line.push('\n');
++    let path = std::env::var("ANTHILL_DAPCN_S35E_LOG").unwrap_or_else(|_| "/tmp/dapcn_s35e.log".into());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++/// `stdlib` for a source the standard library was loaded from, else `prog`.
++pub fn scope_of_name(name: &str) -> &'static str {
++    if name.contains("stdlib/anthill/") || name.starts_with("anthill/") {
++        "stdlib"
++    } else {
++        "prog"
++    }
++}
++
++/// What an opened clause's requirement read names a type variable through.
++#[derive(Clone, Debug)]
++pub enum ReadOf {
++    /// A typed column's parameter read (077 S3.3): the variable its `out` is.
++    Param { out: VarId, clause: String },
++    /// The carrier of a guard's read (a requirement other than a parameter read), by spec.
++    GuardCarrier { spec: String, clause: String },
++}
++
++thread_local! {
++    static READS: RefCell<HashMap<VarId, ReadOf>> = RefCell::new(HashMap::new());
++    /// Where the builtin goal being run was written, for the run-time hooks.
++    pub static SPAN: Cell<Option<crate::span::SourceSpan>> = const { Cell::new(None) };
++    /// Set while the TYPER fires a `@[simp]` equation at load (`simp_rewrite`).
++    pub static IN_TYPER_FIRE: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Note that the opened variable `var` is named by `of`.
++pub fn note_read(var: VarId, of: ReadOf) {
++    READS.with(|r| {
++        let mut r = r.borrow_mut();
++        // A long search opens clauses for ever: keep the map bounded.
++        if r.len() > 2_000_000 {
++            r.clear();
++        }
++        r.insert(var, of);
++    });
++}
++
++/// What names `var`, if an opened clause's read does.
++pub fn read_of(var: VarId) -> Option<ReadOf> {
++    READS.with(|r| r.borrow().get(&var).cloned())
++}
++
++/// `ANTHILL_DAPCN_S35E_DELETE` holding `0`–`4`: a read deleted, for the census of what each
++/// deletion moves. [0] a fill with nothing passed is a fault, where it read the type off the
++/// value; [1] the guard and a `domain` goal hold with no pin; [2] the conformance check binds no
++/// variable to a type it read off the value, and keeps a join of two variables; [3] a condition
++/// nothing pinned is a fault; [4] a `@[simp]` equation's typed variable read off a value with no
++/// typer's stamp declines the rewrite; [5] a fill passed nothing faults only where its bound,
++/// walked, is still open (the plan's rule: a variable nothing passed and nothing fixed); [6] a
++/// guarded `=` law in a proof is instantiated only from a typer's stamp on what its bounded
++/// variable matched (`law_type_instantiation`), never from the value; [7] a derived condition
++/// at a type nothing pinned holds for a bound value and binds nothing (the value is checked at
++/// some type there), where [3] faults.
++///
++/// Two more switches trace one law in a proof (077's "A read the plan did not list: R6"), read
++/// at their sites: `ANTHILL_S35E_SHOW_LAW` writes to stderr what a law's bounded variable
++/// matched and the type read for it (`law_type_instantiation`), each goal the typer proves from
++/// Γ with its answer (`prove_from_gamma`), and each goal looked up in Γ with the facts that unify
++/// with it (`gamma_candidates_for`); `ANTHILL_S35E_LAW_INT64` gives a law `Int64` where its match
++/// carries no typer's stamp, which is what the typer's type gives at `lawparam`'s `y`.
++pub fn delete(k: char) -> bool {
++    static M: OnceLock<String> = OnceLock::new();
++    M.get_or_init(|| std::env::var("ANTHILL_DAPCN_S35E_DELETE").unwrap_or_default()).contains(k)
++}
+diff --git a/rustland/anthill-core/src/kb/fill_derive.rs b/rustland/anthill-core/src/kb/fill_derive.rs
+index 0b8bcdf2c..897c015d1 100644
+--- a/rustland/anthill-core/src/kb/fill_derive.rs
++++ b/rustland/anthill-core/src/kb/fill_derive.rs
+@@ -1107,6 +1107,20 @@ fn evidence(kb: &mut KnowledgeBase, t: TermId, c: &Candidate, entry: &SortDomain
+         .expect("a fillable field type's sort has a SortDomain");
+     // A sort whose `fill` reads no dictionary is filled through its type, whatever its
+     // arguments; so is a type that names none of the sort's parameters.
++    if crate::dapcn_s35e::on() && !target.conditions.is_empty() {
++        for &j in &target.conditions {
++            if condition_arg_term(kb, t, &target.params[j]).is_none() {
++                let sort = kb.qualified_name_of(c.job.sort).to_string();
++                let param = kb.local_name_of(target.params[j].key).to_string();
++                let ty = kb.qualified_name_of(head).to_string();
++                crate::dapcn_s35e::hit(
++                    "D-unwritten-arg",
++                    crate::dapcn_s35e::scope_of_name(&sort),
++                    &format!("`{sort}` field at `{ty}` leaves `{param}`"),
++                );
++            }
++        }
++    }
+     if target.conditions.is_empty() || !term_mentions_params(kb, t, &c.job.params) {
+         return Evidence::Type(t);
+     }
+diff --git a/rustland/anthill-core/src/kb/resolve.rs b/rustland/anthill-core/src/kb/resolve.rs
+index 5a9c7c285..60e0a6bab 100644
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -3478,6 +3478,16 @@ impl SearchStream {
+         let Some(gamma) = self.config.gamma.clone() else {
+             return Vec::new();
+         };
++        // Probe (`dapcn_s35e`, `ANTHILL_S35E_SHOW_LAW`): each goal looked up in Γ, and the facts that unify with it.
++        if std::env::var("ANTHILL_S35E_SHOW_LAW").is_ok() {
++            let pr = crate::persistence::print::TermPrinter::new(kb);
++            let hits: Vec<String> = gamma
++                .query_resolved_value(kb, goal_value, true, |f| f.clone())
++                .into_iter()
++                .map(|(f, _)| pr.print_value(&f))
++                .collect();
++            eprintln!("S35E-GAMMA goal `{}` unifies with {:?}", pr.print_value(goal_value), hits);
++        }
+         gamma
+             .query_resolved_value(kb, goal_value, true, |f| f.clone())
+             .into_iter()
+@@ -7621,6 +7631,9 @@ impl SearchStream {
+             } else {
+                 SmallVec::new()
+             };
++            if crate::dapcn_s35e::on() {
++                s35_probe_open(kb, rid, &original_goal, &fresh_nodes, &merged);
++            }
+ 
+             // Pre-check: delay propagation on caller vars (over the occurrence body)
+             if !caller_fresh_vars.is_empty()
+@@ -8691,6 +8704,13 @@ impl KnowledgeBase {
+         answer_subst: &Substitution,
+         faults: &mut ReduceFaults,
+     ) -> BuiltinResult {
++        if crate::dapcn_s35e::on() {
++            let span = match goal {
++                Value::Node(occ) if occ.span.end() > occ.span.start() => Some(occ.span),
++                _ => None,
++            };
++            crate::dapcn_s35e::SPAN.with(|c| c.set(span));
++        }
+         // Every builtin reads its goal carrier-agnostically through `TermView`
+         // (WI-482): a rule-body `Value::Node` occurrence resolves without
+         // lowering the whole goal to a hash-consed `TermId`.
+@@ -9619,6 +9639,14 @@ impl KnowledgeBase {
+             super::typing::TypeBoundPin::NotApplicable => {}
+             super::typing::TypeBoundPin::Pinned { pin, .. } => {
+                 note_domain_value_pin(self, &pin);
++                if crate::dapcn_s35e::on() && !pin.bindings.is_empty() {
++                    let place = s35_builtin_place(self);
++                    let tag = if guard { "R1-guard-pin" } else { "R1-domain-pin" };
++                    s35_pin_hits(self, tag, subst, &pin, place);
++                }
++                if crate::dapcn_s35e::delete('1') && pin.bindings.iter().any(|(_, v)| !self.value_is_unbound_var(v)) {
++                    return BuiltinResult::Success;
++                }
+                 return BuiltinResult::SuccessWithBindings(pin)
+             }
+             super::typing::TypeBoundPin::Refuted => return BuiltinResult::Failure,
+@@ -9892,6 +9920,25 @@ impl KnowledgeBase {
+                     super::typing::TypeBoundPin::NotApplicable => {}
+                     super::typing::TypeBoundPin::Pinned { pin: p, bound: b } => {
+                         note_domain_value_pin(self, &p);
++                        if crate::dapcn_s35e::on() && !p.bindings.is_empty() {
++                            let place = s35_goal_place(self, goal);
++                            let d0 = self.walk_arg(goal.pos_arg(self, 0), subst);
++                            let routed = d0.as_ref().is_some_and(|d| !self.value_is_unbound_var(d));
++                            let tag = if routed { "R2-conform-pin-routed" } else { "R2-conform-pin-unrouted" };
++                            s35_pin_hits(self, tag, subst, &p, place);
++                        }
++                        let mut p = p;
++                        let mut b = b;
++                        if crate::dapcn_s35e::delete('2') && p.bindings.iter().any(|(_, v)| !self.value_is_unbound_var(v)) {
++                            let mut kept = Substitution::new();
++                            for (v, val) in p.bindings.iter() {
++                                if self.value_is_unbound_var(val) {
++                                    kept.bind_value(self, *v, val.clone());
++                                }
++                            }
++                            p = kept;
++                            b = bound.clone();
++                        }
+                         // An EMPTY pin — the bound was pinned already — says nothing σ does
+                         // not, and σ is not copied for it.
+                         if !p.bindings.is_empty() {
+@@ -9924,6 +9971,30 @@ impl KnowledgeBase {
+                     _ => {
+                         if !self.is_dictionary_value(&bound) {
+                             note_domain_value_read();
++                            if crate::dapcn_s35e::on() {
++                                let (scope, place) = s35_goal_place(self, goal);
++                                let built_state = if pos_arity == 4 { "built-incomplete" } else { "no-built" };
++                                let ground = if self.value_is_ground(&bound_now, scratch.as_ref().unwrap_or(subst)) { "ground" } else { "open" };
++                                crate::dapcn_s35e::hit(
++                                    &format!("R0-fill-reads-value-{built_state}-{ground}"),
++                                    scope,
++                                    &place,
++                                );
++                            }
++                            if crate::dapcn_s35e::delete('5')
++                                && !self.value_is_ground(&bound_now, scratch.as_ref().unwrap_or(subst))
++                            {
++                                return ApplyDomainLowering::Error(
++                                    "S3.5e [5]: a typed column's fill was passed nothing, and its bound is open"
++                                        .to_string(),
++                                );
++                            }
++                            if crate::dapcn_s35e::delete('0') {
++                                return ApplyDomainLowering::Error(
++                                    "S3.5e [0]: a typed column's fill was passed nothing, and would read its type off the value"
++                                        .to_string(),
++                                );
++                            }
+                         }
+                         bound_now
+                     }
+@@ -9961,6 +10032,18 @@ impl KnowledgeBase {
+                 .filter(|x| !self.value_is_unbound_var(x));
+             if let Some(ty) = bound_x.and_then(|x| super::typing::value_type_open(self, scratch, &x)) {
+                 note_domain_value_read();
++                if crate::dapcn_s35e::on() {
++                    let (scope, place) = s35_goal_place(self, goal);
++                    crate::dapcn_s35e::hit("R3-condition-pin", scope, &place);
++                }
++                if crate::dapcn_s35e::delete('3') {
++                    return ApplyDomainLowering::Error(
++                        "S3.5e [3]: a condition's type nothing pinned would be read off the value".to_string(),
++                    );
++                }
++                if crate::dapcn_s35e::delete('7') {
++                    return ApplyDomainLowering::Holds { pin: None };
++                }
+                 let mut p = Substitution::new();
+                 p.bind_value(self, var, ty.clone());
+                 read = self.domain_evidence(ty, scratch);
+@@ -12675,6 +12758,10 @@ impl KnowledgeBase {
+             let Some(ty) = super::typing::value_type_open(self, subst, witness) else {
+                 return BuiltinResult::delay();
+             };
++            if crate::dapcn_s35e::on() {
++                let (scope, place) = s35_builtin_place(self);
++                crate::dapcn_s35e::hit("R5a-sortdomain-read-from-value", scope, &place);
++            }
+             return match self.domain_evidence(ty, subst) {
+                 DomainEvidence::Dict { value, .. } => self.bind_read_out(out, value, subst),
+                 DomainEvidence::NotYet(_) => BuiltinResult::delay(),
+@@ -12799,6 +12886,11 @@ impl KnowledgeBase {
+         } else {
+             if !supplied {
+                 VALUE_READS.with(|c| c.set(c.get() + 1));
++                if crate::dapcn_s35e::on() {
++                    let (scope, place) = s35_builtin_place(self);
++                    let spec = self.qualified_name_of(spec_sort).to_string();
++                    crate::dapcn_s35e::hit("R5c-op-read-from-value", scope, &format!("{place} {spec}"));
++                }
+             }
+             super::typing::fetch_dictionary(
+                 self, subst, spec_sort, op_functor, arg_vals, bracket, rung,
+@@ -25328,3 +25420,227 @@ end
+     }
+ }
+ 
++
++// ── TEMPORARY — WI-20261127-DAPCN S3.5 census probe (`crate::dapcn_s35e`) ────────────────────
++
++/// The scope and place of a goal with a written occurrence.
++fn s35_goal_place(kb: &KnowledgeBase, goal: &Value) -> (&'static str, String) {
++    match goal {
++        Value::Node(occ) if occ.span.end() > occ.span.start() => {
++            let src = kb.source_name(occ.span.source);
++            (crate::dapcn_s35e::scope_of_name(src), format!("{}:{}", src, occ.span.span.start))
++        }
++        _ => ("?", String::new()),
++    }
++}
++
++/// The scope and place of the builtin goal being run.
++fn s35_builtin_place(kb: &KnowledgeBase) -> (&'static str, String) {
++    match crate::dapcn_s35e::SPAN.with(|c| c.get()) {
++        Some(sp) => {
++            let src = kb.source_name(sp.source);
++            (crate::dapcn_s35e::scope_of_name(src), format!("{}:{}", src, sp.span.start))
++        }
++        None => ("?", String::new()),
++    }
++}
++
++/// The scope and label of clause `rid`.
++pub(crate) fn s35_clause_label(kb: &KnowledgeBase, rid: RuleId) -> (&'static str, String) {
++    let name = crate::kb::head_functor_and_arity(kb, kb.rule_head_value(rid))
++        .map(|(f, _)| kb.qualified_name_of(f).to_string())
++        .unwrap_or_default();
++    match kb.rule_head_span(rid) {
++        Some(sp) => {
++            let src = kb.source_name(sp.source);
++            (crate::dapcn_s35e::scope_of_name(src), format!("`{name}` @ {src}:{}", sp.span.start))
++        }
++        None => ("?", format!("`{name}`")),
++    }
++}
++
++/// What the citation passed for the variable `v`: `noread` (no read of an opened clause names
++/// it), `guard:<Spec>` (a guard's carrier), or a typed column's parameter read —
++/// `param-unpassed` (nothing passed), `param-dict` (a dictionary, and the type it names),
++/// `param-nondict` (something else: the type itself, an absence).
++fn s35_passed(kb: &mut KnowledgeBase, subst: &Substitution, v: VarId) -> (String, Option<TermId>) {
++    match crate::dapcn_s35e::read_of(v) {
++        None => ("noread".to_string(), None),
++        Some(crate::dapcn_s35e::ReadOf::GuardCarrier { spec, .. }) => (format!("guard:{spec}"), None),
++        Some(crate::dapcn_s35e::ReadOf::Param { out, .. }) => {
++            let Some(d) = kb.walk_arg(Some(ViewItem::Owned(Value::Var(Var::Global(out)))), subst) else {
++                return ("param-?".to_string(), None);
++            };
++            if kb.value_is_unbound_var(&d) {
++                return ("param-unpassed".to_string(), None);
++            }
++            let Some(dict) = crate::eval::dictionary::Dictionary::from_view(kb, &d) else {
++                let printed = crate::persistence::print::TermPrinter::new(kb).print_value(&d);
++                return (format!("param-nondict[{}]", printed.chars().take(60).collect::<String>()), None);
++            };
++            let named = super::typing::sort_domain_dictionary_type(kb, &dict);
++            ("param-dict".to_string(), Some(named))
++        }
++    }
++}
++
++/// How a pin `v := pinned`, read off a value, compares with what the citation passed. Where `v`
++/// is named by a read: `param-agree` (the dictionary names the type the value pinned),
++/// `param-narrower` (the value's type is more open: it unifies, the dictionary says more),
++/// `param-partial` (the dictionary names a wildcard), `param-disagree` (another type), or what
++/// [`s35_passed`] says. Where `v` is the VALUE's own open variable and `pinned` a variable a read
++/// names (the open reading's direction): `valueopen-…`.
++pub(crate) fn s35_classify(kb: &mut KnowledgeBase, subst: &Substitution, v: VarId, pinned: &Value) -> String {
++    let pinned_now = kb.reify_value(pinned, subst);
++    let (passed, named) = s35_passed(kb, subst, v);
++    if passed == "noread" {
++        if let Some(w) = kb.value_global_var(&pinned_now) {
++            let (passed_w, _) = s35_passed(kb, subst, w);
++            if passed_w != "noread" {
++                let head = passed_w.split('[').next().unwrap_or("").to_string();
++                return format!("valueopen-{head}");
++            }
++        }
++        let printer = crate::persistence::print::TermPrinter::new(kb);
++        let vp = printer.print_value(&Value::Var(Var::Global(v)));
++        let pp = printer.print_value(&pinned_now);
++        return format!("noread[{vp} := {}]", pp.chars().take(80).collect::<String>());
++    }
++    if kb.value_is_unbound_var(&pinned_now) {
++        // The value's own open variable now stands for the parameter: a later pin of it is
++        // the parameter's.
++        if let (Some(w), Some(of)) = (kb.value_global_var(&pinned_now), crate::dapcn_s35e::read_of(v)) {
++            crate::dapcn_s35e::note_read(w, of);
++        }
++        let head = passed.split('[').next().unwrap_or("").to_string();
++        return format!("{head}-valueopen");
++    }
++    let Some(named) = named else { return passed };
++    let pinned_t = crate::kb::node_occurrence::value_to_term(kb, &pinned_now).ok();
++    if pinned_t == Some(named) {
++        return "param-agree".to_string();
++    }
++    let named_v = Value::term(named);
++    let printer = crate::persistence::print::TermPrinter::new(kb);
++    let (n, p) = (printer.print_value(&named_v), printer.print_value(&pinned_now));
++    if n.contains("__any_type") {
++        return format!("param-partial[{n} vs {p}]");
++    }
++    let mut scratch = Substitution::with_parent(subst.clone());
++    match kb.unify_values(named_v, pinned_now, &mut scratch) {
++        UnifyOutcome::Fail => format!("param-disagree[{n} vs {p}]"),
++        _ => format!("param-narrower[{n} vs {p}]"),
++    }
++}
++
++/// One hit per binding of `pin`, classed.
++pub(crate) fn s35_pin_hits(
++    kb: &mut KnowledgeBase,
++    tag: &str,
++    subst: &Substitution,
++    pin: &Substitution,
++    place: (&'static str, String),
++) {
++    let bindings: Vec<(VarId, Value)> = pin.bindings.iter().map(|(v, val)| (*v, val.clone())).collect();
++    for (v, val) in bindings {
++        let class = s35_classify(kb, subst, v, &val);
++        let class_head = class.split('[').next().unwrap_or("").to_string();
++        crate::dapcn_s35e::hit(&format!("{tag}:{class_head}"), place.0, &format!("{} {class}", place.1));
++    }
++}
++
++/// At a clause just opened, its citation's dictionaries bound: note what each read names, and
++/// class each typed column whose bound holds a variable — `routed` (its dictionary bound),
++/// `built` (built whole from what the citation passed), `unrouted` (its fill will read the
++/// value) — and each conformance goal whose bound still holds one (`conform-open`), by whether
++/// the citing goal rode a citation marker (`marked`) or not (`bare`).
++fn s35_probe_open(
++    kb: &mut KnowledgeBase,
++    rid: RuleId,
++    original_goal: &Value,
++    fresh_nodes: &[Rc<NodeOccurrence>],
++    merged: &Substitution,
++) {
++    let (clause_scope, clause) = s35_clause_label(kb, rid);
++    let marked = if within_requirements_args(kb, original_goal).is_some() { "marked" } else { "bare" };
++    if let Some(fd) = super::typing::find_dictionary_symbol(kb) {
++        let reads = super::typing::clause_requirement_reads(kb, fd, fresh_nodes);
++        // Guards first, so a variable a parameter read names too is noted as the parameter's.
++        let mut guard_carriers: Vec<VarId> = Vec::new();
++        let mut ordered: Vec<&Rc<NodeOccurrence>> = reads.iter().filter(|r| !super::typing::is_domain_param_read(kb, r)).collect();
++        ordered.extend(reads.iter().filter(|r| super::typing::is_domain_param_read(kb, r)));
++        for read in ordered {
++            let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else { continue };
++            let Some(Expr::Var(Var::Global(carrier))) = pos_args.get(2).and_then(|c| c.as_expr()) else {
++                continue;
++            };
++            if super::typing::is_domain_param_read(kb, read) {
++                let Some(out) = super::typing::requirement_read_out(kb, fd, read) else { continue };
++                let Some(Expr::Var(Var::Global(out))) = out.as_expr() else { continue };
++                if guard_carriers.contains(carrier) {
++                    let d = kb.reify_value(&Value::Var(Var::Global(*out)), merged);
++                    let passed = if kb.value_is_unbound_var(&d) { "unpassed" } else { "passed" };
++                    let (cs, cp) = s35_goal_place(kb, original_goal);
++                    crate::dapcn_s35e::hit(
++                        &format!("OPEN-guarded-param-{passed}-{marked}"),
++                        clause_scope,
++                        &format!("{clause} cited@ {cs}:{cp}"),
++                    );
++                }
++                crate::dapcn_s35e::note_read(
++                    *carrier,
++                    crate::dapcn_s35e::ReadOf::Param { out: *out, clause: clause.clone() },
++                );
++            } else {
++                guard_carriers.push(*carrier);
++                let spec = pos_args
++                    .get(1)
++                    .map(|s| {
++                        let v = Value::Node(Rc::clone(s));
++                        crate::persistence::print::TermPrinter::new(kb).print_value(&v)
++                    })
++                    .unwrap_or_default();
++                crate::dapcn_s35e::note_read(
++                    *carrier,
++                    crate::dapcn_s35e::ReadOf::GuardCarrier { spec, clause: clause.clone() },
++                );
++            }
++        }
++    }
++    let (cite_scope, cite_place) = s35_goal_place(kb, original_goal);
++    let detail = format!("{clause} cited@ {cite_scope}:{cite_place}");
++    for n in fresh_nodes {
++        let Some(Expr::Apply { functor, pos_args, .. }) = n.as_expr() else { continue };
++        let tag = kb.builtin_of(*functor);
++        if tag == Some(BuiltinTag::TypeDomain) && pos_args.len() == 2 && super::typing::is_typed_head_domain_goal(kb, n) {
++            let b = match pos_args[1].as_expr() {
++                Some(Expr::Spliced(v)) => kb.reify_value(v, merged),
++                _ => kb.reify_value(&Value::Node(Rc::clone(&pos_args[1])), merged),
++            };
++            if kb.mentions_var(&b, &|v| matches!(v, Var::Global(_))) {
++                crate::dapcn_s35e::hit(&format!("OPEN-conform-open-{marked}"), clause_scope, &detail);
++            }
++            continue;
++        }
++        if tag != Some(BuiltinTag::ApplyDomain) || !(pos_args.len() == 3 || pos_args.len() == 4) {
++            continue;
++        }
++        let Some(Expr::Spliced(b)) = pos_args[2].as_expr() else { continue };
++        let b = kb.reify_value(b, merged);
++        if !kb.mentions_var(&b, &|v| matches!(v, Var::Global(_))) {
++            continue;
++        }
++        let d = kb.reify_value(&Value::Node(Rc::clone(&pos_args[0])), merged);
++        let class = if !kb.value_is_unbound_var(&d) {
++            "routed"
++        } else if pos_args.len() == 4 && {
++            let built = Value::Node(Rc::clone(&pos_args[3]));
++            kb.dictionary_is_complete(&built, merged)
++        } {
++            "built"
++        } else {
++            "unrouted"
++        };
++        crate::dapcn_s35e::hit(&format!("OPEN-column-{class}-{marked}"), clause_scope, &detail);
++    }
++}
+diff --git a/rustland/anthill-core/src/kb/simp_rewrite.rs b/rustland/anthill-core/src/kb/simp_rewrite.rs
+index d39254659..58f65a567 100644
+--- a/rustland/anthill-core/src/kb/simp_rewrite.rs
++++ b/rustland/anthill-core/src/kb/simp_rewrite.rs
+@@ -1164,7 +1164,10 @@ fn equation_at(
+         subst
+     } else {
+         let decline = super::typing::UnfilledBound::Decline;
+-        super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh, decline)?.0
++        crate::dapcn_s35e::IN_TYPER_FIRE.with(|c| c.set(true));
++        let held = super::typing::typed_pattern_bounds_hold(kb, rid, &subst, &fresh, decline);
++        crate::dapcn_s35e::IN_TYPER_FIRE.with(|c| c.set(false));
++        held?.0
+     };
+     // WI-20260820-8RJK8 — the equation's own `:- guard`, post-match. The TYPER
+     // fires guarded equations too, and that is a decision rather than a
+diff --git a/rustland/anthill-core/src/kb/typing/gamma.rs b/rustland/anthill-core/src/kb/typing/gamma.rs
+index 1ddb586e8..7e2f1b8f9 100644
+--- a/rustland/anthill-core/src/kb/typing/gamma.rs
++++ b/rustland/anthill-core/src/kb/typing/gamma.rs
+@@ -36,11 +36,17 @@ pub fn prove_from_gamma(kb: &mut KnowledgeBase, flow: &FlowEnv, goal: &Value) ->
+     };
+     // The typer's own proof, not a program's query (077 S3.5c).
+     let query = crate::kb::TypedQuery::typers_own(vec![crate::kb::resolve::goal_value(goal)]);
+-    in_gamma_proof(kb, |kb| {
++    // Probe (`dapcn_s35e`, `ANTHILL_S35E_SHOW_LAW`): each goal the typer proves from Γ, and its answer.
++    let show = std::env::var("ANTHILL_S35E_SHOW_LAW").is_ok().then(|| crate::persistence::print::TermPrinter::new(kb).print_value(goal));
++    let proved = in_gamma_proof(kb, |kb| {
+         kb.resolve_typed(&query, &config)
+             .iter()
+             .any(|s| s.residual.is_empty())
+-    })
++    });
++    if let Some(g) = show {
++        eprintln!("S35E-PROVE `{g}` -> {proved}");
++    }
++    proved
+ }
+ 
+ /// `prove` run as a proof from Γ, [`KnowledgeBase::gamma_proof_depth`] raised around it.
+diff --git a/rustland/anthill-core/src/kb/typing/value_type.rs b/rustland/anthill-core/src/kb/typing/value_type.rs
+index 7fbf64b8f..0b31aa31e 100644
+--- a/rustland/anthill-core/src/kb/typing/value_type.rs
++++ b/rustland/anthill-core/src/kb/typing/value_type.rs
+@@ -501,7 +501,29 @@ pub(crate) fn law_type_instantiation(
+         let Some(matched) = out.resolve_as_value(Var::DeBruijn(column).as_vid()).cloned() else {
+             continue;
+         };
++        let stamped = matches!(&matched, Value::Node(occ) if occ.inferred_type().is_some());
++        if crate::dapcn_s35e::on() {
++            let place = crate::kb::resolve::s35_clause_label(kb, rid);
++            let from = if stamped { "stamp" } else { "value" };
++            crate::dapcn_s35e::hit(&format!("R6-law-instantiation-{from}"), place.0, &place.1);
++        }
++        if crate::dapcn_s35e::delete('6') && !stamped {
++            continue;
++        }
+         let ty = value_type_term(kb, &Substitution::new(), &matched);
++        // Probe (`dapcn_s35e`): `ANTHILL_S35E_SHOW_LAW` writes what the law's bounded variable matched
++        // and the type read; `ANTHILL_S35E_LAW_INT64` takes `Int64` where the match has no stamp.
++        let ty = if std::env::var("ANTHILL_S35E_LAW_INT64").is_ok() && !stamped {
++            Value::term(kb.make_sort_ref_by_name("Int64"))
++        } else {
++            ty
++        };
++        if std::env::var("ANTHILL_S35E_SHOW_LAW").is_ok() {
++            let pr = crate::persistence::print::TermPrinter::new(kb);
++            eprintln!("S35E-LAW {}: matched `{}` (typer's type on it: {}), type read: `{}`",
++                crate::kb::resolve::s35_clause_label(kb, rid).1, pr.print_value(&matched),
++                if stamped { "yes" } else { "none" }, pr.print_value(&ty));
++        }
+         if !matches!(ty.head(kb), ViewHead::Var(_)) {
+             out.bind_value(kb, type_slot, ty);
+         }
+@@ -2743,6 +2765,20 @@ pub(crate) fn typed_pattern_bounds_hold(
+         let bound = walk_type_deep_value(kb, &check, &opened);
+         match pin_bound_from_value(kb, &check, &matched, &bound) {
+             TypeBoundPin::Pinned { pin, .. } => {
++                let stamped = matches!(&matched, Value::Node(occ) if occ.inferred_type().is_some());
++                if crate::dapcn_s35e::on() && !pin.bindings.is_empty() {
++                    let place = crate::kb::resolve::s35_clause_label(kb, rid);
++                    let at = if crate::dapcn_s35e::IN_TYPER_FIRE.with(|c| c.get()) { "load" } else { "run" };
++                    let from = if stamped { "stamp" } else { "value" };
++                    let tag = format!("R4-simp-guard-pin-{at}-{from}");
++                    crate::kb::resolve::s35_pin_hits(kb, &tag, &check, &pin, place);
++                }
++                if crate::dapcn_s35e::delete('4')
++                    && !stamped
++                    && pin.bindings.iter().any(|(_, v)| !kb.value_is_unbound_var(v))
++                {
++                    return None;
++                }
+                 for (&v, value) in pin.iter() {
+                     check.bind_value(kb, v, value.clone());
+                 }
+@@ -2772,6 +2808,11 @@ pub(crate) fn typed_pattern_bounds_hold(
+         };
+         let instance = kb.term_from_debruijn(r.instance, fresh);
+         let instance = walk_type_deep_value(kb, &check, &Value::term(instance));
++        if crate::dapcn_s35e::on() {
++            let (scope, place) = crate::kb::resolve::s35_clause_label(kb, rid);
++            let tag = if crate::dapcn_s35e::IN_TYPER_FIRE.with(|c| c.get()) { "R4b-simp-guard-dict-load" } else { "R4b-simp-guard-dict-run" };
++            crate::dapcn_s35e::hit(tag, scope, &place);
++        }
+         let FindDictFetch::Fetched(dictionary) =
+             fetch_dictionary_from_type(kb, &check, &instance, &carrier, DefaultRung::Consult, None)
+         else {
+diff --git a/rustland/anthill-core/src/lib.rs b/rustland/anthill-core/src/lib.rs
+index 442b32882..c1cf9ef80 100644
+--- a/rustland/anthill-core/src/lib.rs
++++ b/rustland/anthill-core/src/lib.rs
+@@ -31,6 +31,7 @@
+ #![allow(rustdoc::private_intra_doc_links)]
+ 
+ pub mod codegen;
++pub mod dapcn_s35e;
+ pub mod eval;
+ pub mod fs_util;
+ pub mod intern;

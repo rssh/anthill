@@ -1743,6 +1743,9 @@ impl CallSigma {
     /// which `isEmpty(Instance(d, xs))` no longer matches, and a goal over a name that is no
     /// value is never evaluated, so no bridge reads its sort. Nor is a term the call hands two
     /// parameters (`f([], [])`): which of their types it is read at is not the term's to say.
+    /// A NAME the caller binds is held out by its term (077 S3.5e): its place carries the type
+    /// the call gave it ([`carry_argument_stamps`]), for a law a proof uses, and is not paired by
+    /// it.
     fn instances_paired_at_the_call(&self, kb: &mut KnowledgeBase, goal: Value) -> Value {
         let Some(instance) = kb.try_resolve_symbol("anthill.realization.runtime.Instance") else {
             return goal;
@@ -1756,12 +1759,28 @@ impl CallSigma {
             .collect();
         let terms: Vec<TermId> = typed.iter().map(|(t, _)| *t).collect();
         typed.retain(|(t, _)| terms.iter().filter(|u| *u == t).count() == 1);
-        let packed = pack_calls_under(kb, &occ, instance, &typed);
+        let unpaired: Vec<TermId> = self
+            .args
+            .iter()
+            .filter(|(_, arg)| is_a_name_the_caller_binds(kb, arg))
+            .filter_map(|(param, _)| self.terms.get(param).copied())
+            .collect();
+        let packed = pack_calls_under(kb, &occ, instance, &typed, &unpaired);
         if Rc::ptr_eq(&packed, &occ) {
             goal
         } else {
             Value::Node(packed)
         }
+    }
+}
+
+/// Is `occ` itself a name the caller binds — a variable, or a name that is no constructor (a
+/// parameter, a `let`) — the place [`names_a_binding`] finds first?
+fn is_a_name_the_caller_binds(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>) -> bool {
+    match occ.as_expr() {
+        Some(Expr::VarRef { .. } | Expr::Var(_)) => true,
+        Some(Expr::Ref(name) | Expr::Ident(name)) => !kb.is_constructor_symbol(*name),
+        _ => false,
     }
 }
 
@@ -1862,6 +1881,7 @@ pub(crate) fn clause_goal(
     let mut carried = false;
     if let Some(typed) = &typed {
         carry_comparison_members(kb, typed, &goal);
+        carry_determined_types(kb, typed, &goal);
         carried = true;
     }
     if !args.is_empty() {
@@ -1879,8 +1899,11 @@ pub(crate) fn clause_goal(
 }
 
 /// Where `written`, a clause's conjunct, names a parameter `args` binds, the calls of the goal
-/// `to` built from it take the typer's stamps of the argument's ([`carry_call_stamps`]).
-/// Whether a call took any.
+/// `to` built from it take the typer's stamps of the argument's ([`carry_call_stamps`]), and the
+/// argument's place takes the type the typer gave the argument at the call (077 S3.5e): a law a
+/// proof uses is instantiated at it (`law_type_instantiation`). At `risky(x, y)` over `risky(a:
+/// Int64, b: Int64)`, `y`'s place is at `Int64`; read off its value, the name `y` was an `Expr`,
+/// and `mul_div`'s `A` with it. Whether anything was carried.
 fn carry_argument_stamps(
     kb: &KnowledgeBase,
     written: &Rc<NodeOccurrence>,
@@ -1895,10 +1918,31 @@ fn carry_argument_stamps(
         if let Some(Expr::VarRef { name: p } | Expr::Ref(p) | Expr::Ident(p)) = w.as_expr() {
             if let Some(arg) = args.get(p) {
                 carried |= carry_call_stamps(kb, arg, t);
+                // The goal is a copy the substitution built; the clause as stored is never stamped.
+                if let Some(ty) = arg.inferred_type().filter(|_| !Rc::ptr_eq(w, t)) {
+                    t.set_inferred_type(ty);
+                    carried = true;
+                }
             }
         }
     });
     carried
+}
+
+/// 077 S3.5e — each place of `to` takes the type the typer gave its twin in `from`, where that type
+/// is fixed — a literal's, a call's at closed types — and `to`'s place has none: the conjunct the
+/// signature typed, from the copy it typed (`type_conjunct_comparisons`), and the goal built from
+/// it, from the conjunct. A type that names the operation's own type parameters says nothing of the
+/// call, and an argument's place takes the argument's type instead ([`carry_argument_stamps`]).
+pub(super) fn carry_determined_types(kb: &KnowledgeBase, from: &Rc<NodeOccurrence>, to: &Rc<NodeOccurrence>) {
+    walk_call_pairs(kb, from, to, &mut |f, t, _| {
+        if Rc::ptr_eq(f, t) || t.inferred_type().is_some() {
+            return;
+        }
+        if let Some(ty) = f.inferred_type().filter(|ty| type_is_fixed(kb, ty)) {
+            t.set_inferred_type(ty);
+        }
+    });
 }
 
 /// Each call of `to`, the goal-term twin of `from` materialized, takes the typer's stamps of its

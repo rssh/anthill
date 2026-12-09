@@ -138,8 +138,6 @@ pub(crate) fn note_untyped_equality() {
 thread_local! {
     static VALUE_DISPATCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static DOMAIN_VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static DOMAIN_VALUE_PINS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_PAIRINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BRIDGE_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -162,38 +160,6 @@ pub(crate) fn note_bridge_derivation() {
 /// instrument for tests, as [`untyped_equalities_by_this_thread`] is.
 pub fn value_reads_by_this_thread() -> usize {
     VALUE_READS.with(|c| c.get())
-}
-
-/// Proposal 077 S3.3 — how many times a typed column's `fill` read the domain it fills off the
-/// VALUE's type ON THIS THREAD, ever: an `apply_domain` whose bound names a type variable, run
-/// with no dictionary a citation passed for the column or for every variable its dictionary is
-/// built from ([`KnowledgeBase::lower_apply_domain`]), or a condition of a `fill` whose type
-/// nothing pinned, pinned by the value at it. Each such read is what 060.1 §9 removes; S3.5
-/// refuses them. An instrument for tests, as [`value_reads_by_this_thread`] is.
-pub fn domain_value_reads_by_this_thread() -> usize {
-    DOMAIN_VALUE_READS.with(|c| c.get())
-}
-
-/// Count one domain read off a value ([`domain_value_reads_by_this_thread`]).
-fn note_domain_value_read() {
-    DOMAIN_VALUE_READS.with(|c| c.set(c.get() + 1));
-}
-
-/// Proposal 077 S3.5 — how many times a typed column's guard, its conformance check or a `domain`
-/// goal PINNED a type variable of its bound off the VALUE's type ON THIS THREAD, ever: a pin that
-/// binds a variable to a type (`typing::pin_bound_from_value`, `pin_bound_from_value_open`). A pin
-/// that only joins a variable to the value's own open one reads nothing, and is not counted.
-/// Where the citation passed the variable's dictionary, the clause binds it when it opens, and
-/// nothing is pinned. An instrument for tests, as [`domain_value_reads_by_this_thread`] is.
-pub fn domain_value_pins_by_this_thread() -> usize {
-    DOMAIN_VALUE_PINS.with(|c| c.get())
-}
-
-/// Count `pin` ([`domain_value_pins_by_this_thread`]) where it binds a variable to a type.
-fn note_domain_value_pin(kb: &KnowledgeBase, pin: &Substitution) {
-    if pin.bindings.iter().any(|(_, v)| !kb.value_is_unbound_var(v)) {
-        DOMAIN_VALUE_PINS.with(|c| c.set(c.get() + 1));
-    }
 }
 
 /// How many values the resolver's bridge has paired with a dictionary found from their own sort
@@ -530,7 +496,8 @@ pub enum BuiltinTag {
     /// `apply_domain(E, ?x)`: `SortDomain[…].fill(?x)` through the evidence `E` — a
     /// dictionary, or a TYPE whose dictionary is built one level at a time as `fill` reads
     /// it. The typed-head form `apply_domain(?d, ?x, B)` first conforms `?x` to the bound
-    /// `B`, then fills through `?d` when a citation routed one, else through `B`.
+    /// `B`, then fills through `?d` when a citation routed one, else through `B` as the clause
+    /// fixed it — where a variable of `B` is still open, the goal faults (077 S3.5e).
     ///
     /// A METACALL WITH A DETERMINATE FUNCTOR, which is the whole reason it exists: `?d(?x)`
     /// — a variable functor — reaches no clause. `step_init` REPLACES this goal with the
@@ -3432,7 +3399,7 @@ impl SearchStream {
             .filter(|subst| !subst.is_contradiction())
             .map(Candidate::Assumption)
             .collect();
-        candidates.extend(self.gamma_candidates_for(kb, &goal_value));
+        candidates.extend(self.gamma_candidates_at_values(kb, &goal_value, &frame.subst));
         candidates
     }
 
@@ -3464,6 +3431,109 @@ impl SearchStream {
             Some(lhs) => !kb.value_is_flex(&lhs),
             None => true,
         }
+    }
+
+    /// [`Self::gamma_candidates_for`] the goal as written, and where none is, the goal at the
+    /// values of its closed calls ([`Self::goal_at_its_closed_values`], 077 S3.5e): a law's guard
+    /// `neq(?b, zero)`, instantiated at `Int64`, is `neq(y, 0)`, which the branch `if neq(y, 0)`
+    /// assumes. Met as written alone, `zero` is no `0`, and the law was not used there. Sound: a
+    /// closed call's value is what the goal says there, and no variable is bound by evaluating it.
+    fn gamma_candidates_at_values(&self, kb: &mut KnowledgeBase, goal_value: &Value, subst: &Substitution) -> Vec<Candidate> {
+        let found = self.gamma_candidates_for(kb, goal_value);
+        if !found.is_empty() || self.config.gamma.is_none() {
+            return found;
+        }
+        match self.goal_at_its_closed_values(kb, goal_value, subst) {
+            Some(evaluated) => self.gamma_candidates_for(kb, &evaluated),
+            None => found,
+        }
+    }
+
+    /// 077 S3.5e — in a proof from Γ, `goal` at the values of its closed calls: each argument that
+    /// holds a call over no parameter of the proof evaluated, and a call woven through dictionaries
+    /// at closed types (`apply_within`) read as the plain call it is there — what Γ's hypotheses
+    /// are written as. A law's guard `neq(?b, zero)`, its `A` at `Int64`, is woven through
+    /// `Int64`'s dictionaries: at its values it is `neq(y, 0)`, which the branch `if neq(y, 0)`
+    /// assumes. The plain call names the member the woven one does: at closed types a call is
+    /// dispatched to the provider whose dictionary was built there. An argument naming a parameter
+    /// (`var_ref`) or one of the proof's eigenvariables is left as written: a call over one cannot
+    /// run here (the bridge has no instance to pass it). `None` where nothing changed, or an
+    /// argument faulted or was stuck: the goal is met as written alone.
+    fn goal_at_its_closed_values(&self, kb: &mut KnowledgeBase, goal: &Value, subst: &Substitution) -> Option<Value> {
+        let woven = match goal {
+            Value::Node(occ) => match occ.as_expr() {
+                Some(Expr::ApplyWithin {
+                    functor,
+                    args,
+                    named_args,
+                    requirements,
+                    ..
+                }) if requirements
+                    .iter()
+                    .all(|r| kb.value_is_ground(&Value::Node(Rc::clone(r)), subst)) =>
+                {
+                    Some((
+                        *functor,
+                        args.iter().map(|a| Value::Node(Rc::clone(a))).collect::<Vec<_>>(),
+                        named_args
+                            .iter()
+                            .map(|(k, a)| (*k, Value::Node(Rc::clone(a))))
+                            .collect::<Vec<_>>(),
+                    ))
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        let mut changed = woven.is_some();
+        let (functor, pos, named) = match woven {
+            Some(parts) => parts,
+            None => {
+                let ViewHead::Functor { functor, pos_arity, .. } = goal.head(kb) else {
+                    return None;
+                };
+                let mut pos = Vec::with_capacity(pos_arity);
+                for i in 0..pos_arity {
+                    pos.push(goal.pos_arg(kb, i)?.to_value());
+                }
+                let mut named = Vec::new();
+                for key in goal.named_keys(kb) {
+                    named.push((key, goal.named_arg(kb, key)?.to_value()));
+                }
+                (functor, pos, named)
+            }
+        };
+        let skolems = self.config.opaque_skolems.clone();
+        let mut faults = ReduceFaults::default();
+        let mut holes = Holes::default();
+        let mut at_value = |kb: &mut KnowledgeBase, child: Value| -> Option<Value> {
+            if !kb.value_holds_call(&child)
+                || kb.value_has_open_world_ref(&child, subst)
+                || skolems.as_deref().is_some_and(|s| kb.value_mentions_opaque_skolem(&child, subst, &s.all))
+            {
+                return Some(child);
+            }
+            let (value, ch) = kb.evaluate_with_holes(child, subst, &mut faults, &mut holes).ok()?;
+            changed |= ch;
+            Some(value)
+        };
+        let mut pos_values = Vec::with_capacity(pos.len());
+        for child in pos {
+            pos_values.push(at_value(kb, child)?);
+        }
+        let mut named_values = Vec::with_capacity(named.len());
+        for (key, child) in named {
+            named_values.push((key, at_value(kb, child)?));
+        }
+        drop(at_value);
+        if !changed || !faults.is_empty() || !holes.entries.is_empty() {
+            return None;
+        }
+        Some(Value::Entity {
+            functor,
+            pos: Rc::from(pos_values),
+            named: Rc::from(named_values),
+        })
     }
 
     /// Proposal 050 (WI-537) — the Γ-overlay candidates for a goal: each
@@ -4186,8 +4256,9 @@ impl SearchStream {
             // without a whole-goal reify — only its args are reified as terms.
             // WI-20260911-5G28A S3, WI-20260925-SHED7 — `apply_domain` becomes the provider's
             // `fill` goal, in place, like `ho_apply` above. The typed-head form first
-            // CONFORMS, and its pin (the bound's variables, read off the value) is merged
-            // into σ here, occurs-checked as a builtin's bindings are. A goal that cannot be
+            // CONFORMS, and its pin is merged into σ here, occurs-checked as a builtin's
+            // bindings are: since 077 S3.5e only the joins of the bound's variables with the
+            // value's own open ones, no type read off the value. A goal that cannot be
             // lowered yet falls through to the builtin, which delays it.
             if tag == BuiltinTag::ApplyDomain || tag == BuiltinTag::ApplyMember {
                 let subst = frame.subst.clone();
@@ -4412,7 +4483,7 @@ impl SearchStream {
             if self.config.gamma.is_some() {
                 let frame_subst = self.stack.last().unwrap().subst.clone();
                 let goal_value = kb.reify_value(&goal_val, &frame_subst);
-                let gamma_cands = self.gamma_candidates_for(kb, &goal_value);
+                let gamma_cands = self.gamma_candidates_at_values(kb, &goal_value, &frame_subst);
                 if !gamma_cands.is_empty() {
                     let f = self.stack.last_mut().unwrap();
                     f.state = FrameState::ChoicePoint {
@@ -4446,6 +4517,18 @@ impl SearchStream {
                 // and "this ranges over a universal" (a legitimate answer) are opposite
                 // verdicts that were both reported as `Error[RelationFloundered]`.
                 open_world_operand = kb.value_has_open_world_ref(&goal_value, &frame_subst);
+                // 077 S3.5e — EXCEPT A TYPE TEST THAT HOLDS BY WHAT THE TYPER TYPED. A parameter
+                // is at the type the typer gave it for every value it stands for, which its
+                // occurrence carries (`effects::clause_goal`): `y` of `risky(x, y)`, matched by a
+                // law's typed column `?b: A` at `Int64`, is checked `domain(y, Int64)`, and holds.
+                // A type that does not conform to the bound, or has a variable in it, says
+                // nothing for every value, and the test is undecided as before.
+                if open_world_operand
+                    && matches!(tag, BuiltinTag::TypeDomain | BuiltinTag::TypeDomainGuard)
+                    && kb.domain_holds_by_the_operands_type(&goal_val, &frame_subst)
+                {
+                    open_world_operand = false;
+                }
             }
             // NAF needs sub-resolution context — handle it specially.
             //
@@ -4468,7 +4551,7 @@ impl SearchStream {
             // whose effect is on the choice-point stack, not a proposition an
             // assumption could stand in for — and untested for `HoApply`, which
             // has no Γ fixture. A NON-builtin goal is covered by a SECOND consult
-            // further down (`gamma_candidates_for` again, alongside the KB rules),
+            // further down (`gamma_candidates_at_values` again, alongside the KB rules),
             // which is why `not` — a builtin — was the one shape that could not
             // see an assumption identical to itself.
             //
@@ -8953,6 +9036,20 @@ impl KnowledgeBase {
     /// (WI-722) binds a param to — read as a `TypeMismatch` there and as a variable
     /// here. No σ is taken because none is needed: a caller that HAS one walks
     /// first ([`Self::walk_arg`]), and the answer is about the walked value.
+    /// 077 S3.5e — of a pin read off a value (`typing::pin_bound_from_value` and its open
+    /// reading), the JOINS alone: each binding of a variable to another, unbound one — the
+    /// bound's variable joined to the value's own open one — which reads no type. A binding of
+    /// a variable to a type is the read S3.5e deleted, and is dropped.
+    pub(crate) fn type_variable_joins(&self, pin: &Substitution) -> Substitution {
+        let mut joins = Substitution::new();
+        for (v, val) in pin.bindings.iter() {
+            if self.value_is_unbound_var(val) {
+                joins.bind_value(self, *v, val.clone());
+            }
+        }
+        joins
+    }
+
     pub fn value_is_unbound_var(&self, v: &Value) -> bool {
         match v {
             Value::Term { id: t, .. } => matches!(self.terms.get(*t), Term::Var(_)),
@@ -9163,6 +9260,29 @@ impl KnowledgeBase {
             }
             _ => false,
         }
+    }
+
+    /// 077 S3.5e — does the type test `goal` (`domain(x, T)`) hold by the type the typer gave its
+    /// operand? A parameter is at that type for every value it stands for. So where the operand is
+    /// an occurrence typed at a type with no variable in it, and that type conforms to the bound,
+    /// every value it stands for is in the bound, and the test holds, though the operand names a
+    /// parameter ([`Self::value_has_open_world_ref`]). Where the type does not conform, a value
+    /// it stands for may still be in the bound — a value of a sort that refines it — so the type
+    /// does not refute the test, which stays undecided.
+    pub(crate) fn domain_holds_by_the_operands_type(&mut self, goal: &Value, subst: &Substitution) -> bool {
+        let Some(operand) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
+            return false;
+        };
+        let typed = matches!(&operand, Value::Node(occ)
+            if occ.inferred_type().is_some_and(|ty| super::typing::type_is_fixed(self, &ty)));
+        let Some(bound) = self.walk_arg(goal.pos_arg(self, 1), subst).filter(|_| typed) else {
+            return false;
+        };
+        let bound = bound.carried().clone();
+        matches!(
+            super::typing::type_bound_verdict_view(self, subst, &operand, &bound),
+            super::typing::TypeBoundVerdict::Holds
+        )
     }
 
     /// WI-067 / proposal 050: does a goal value reference an OPEN-WORLD binder /
@@ -9593,7 +9713,9 @@ impl KnowledgeBase {
         // entitled to write. WI-20260911-WT8WG makes it read through the VIEW instead,
         // as a type bound by unification is read. Nothing is admitted that was not
         // admitted before: the generated path keeps its own arm, byte for byte.
-        // WI-20260911-5G28A — READ THE TYPE OFF THE VALUE, (in, out), BEFORE any verdict.
+        // WI-20260911-5G28A — READ THE TYPE OFF THE VALUE, (in, out), BEFORE any verdict. The
+        // history below is why a bound with a variable is answered here and not parked; 077
+        // S3.5e took the READ away, and what stays is the answer (its paragraph, after).
         //
         // A bound that MENTIONS a type variable (`List[T = ?t]` — this ticket's tie
         // between two head columns, and since this ticket also the expansion of an
@@ -9604,22 +9726,36 @@ impl KnowledgeBase {
         // that PARKED instead of deciding.
         //
         // The value is already known to be bound (the delay above), and a value's type is
-        // functionally determined by it, so the variable is an OUTPUT to be READ, not a
-        // choice point to be guessed. Pinning it here is what makes the tie work: `?x`
-        // pins `?t := Int64` into the answer σ and the `?res` goal is then checked against
-        // `List[Int64]` — which is why `my_rule([1, 2], ["a"])` refutes rather than
-        // answering conditionally.
+        // functionally determined by it, so the variable was an OUTPUT to be READ, not a
+        // choice point to be guessed. Pinning it here was what made the tie work: `?x`
+        // pinned `?t := Int64` into the answer σ and the `?res` goal was then checked against
+        // `List[Int64]` — which was why `my_rule([1, 2], ["a"])` refuted rather than
+        // answering conditionally. Since 077 S3.5e the citation's typing ties them (S3.5a):
+        // that query is refused where it is typed.
         //
         // CARRIER-NEUTRALLY, one read for both operand spellings. The generated splice and
         // a source-written `domain(?x, T)` ask the same question of the same pair, so
         // asking it once above the carrier split is what keeps them from drifting; the
         // split below still owns the NO-VARIABLE case, where the two carriers genuinely
         // differ in how a type is walked.
+        //
+        // 077 S3.5e — A VERDICT, NOT A READ. The value conforms to the bound at some instance of
+        // its variables, or the goal fails, and none of them is bound to the type read off the
+        // value (taken by default 10). Where a citation passed the column's type, the clause
+        // bound the variable when it opened (S3.5a), and the check is asked at that type, which
+        // is what ties two columns of one head now. Where nothing was passed — an inferred
+        // column, a written `domain` goal's own variable — the value is checked at some
+        // instance, and the variable stays as it was. A join of the bound's variable with the
+        // value's own open one reads no type, and stays.
         match super::typing::pin_bound_from_value(self, subst, &value, bound.carried()) {
             super::typing::TypeBoundPin::NotApplicable => {}
             super::typing::TypeBoundPin::Pinned { pin, .. } => {
-                note_domain_value_pin(self, &pin);
-                return BuiltinResult::SuccessWithBindings(pin)
+                let joins = self.type_variable_joins(&pin);
+                return if joins.bindings.is_empty() {
+                    BuiltinResult::Success
+                } else {
+                    BuiltinResult::SuccessWithBindings(joins)
+                };
             }
             super::typing::TypeBoundPin::Refuted => return BuiltinResult::Failure,
             super::typing::TypeBoundPin::Blocked => return undecided(self),
@@ -9631,8 +9767,8 @@ impl KnowledgeBase {
             // WI-20260911-5G28A NARROWED WHAT REACHES THIS ARM, and it is now a BACKSTOP
             // rather than the answer for a variable-bearing bound. `pin_bound_from_value`
             // above takes every bound `type_mentions_flex_var` names — a `TypeVar`, a
-            // `FlexVar`, a `Skolem` — and READS the type off the value instead of
-            // withholding. What is left for this arm is the one variable form
+            // `FlexVar`, a `Skolem` — and DECIDES it at some instance of its variables
+            // instead of withholding (binding none of them to a type, 077 S3.5e). What is left for this arm is the one variable form
             // `type_head` reports as `Error` rather than as a variable: a `Var::DeBruijn`,
             // which an opened splice should never carry and which nothing above claims.
             // Keeping the delay for it is WI-067's rule applied to a form no reader here
@@ -9844,10 +9980,12 @@ impl KnowledgeBase {
     /// to: the provider's `fill` goal, handed its dictionary.
     ///
     /// `apply_domain(D, ?x)` fills `?x` through the evidence `D`; the TYPED-HEAD form
-    /// `apply_domain(?d, ?x, B)` first CONFORMS — reads `?x`'s type into the bound `B`'s
-    /// variables, which is what ties two columns of one head — and fills through `?d` when a
-    /// caller routed one, else through `B` itself. Where the bound is GROUND, `B` is its
-    /// dictionary, built at load, and the conform has nothing to read (WI-20261124-YFD7F S1).
+    /// `apply_domain(?d, ?x, B)` first CONFORMS — checks `?x` against the bound `B` at some
+    /// instance of its variables, binding none of them to a type read off `?x` (077 S3.5e; two
+    /// columns of one head are tied by the type their citation passed) — and fills through
+    /// `?d` when a caller routed one, else through `B` as the clause fixed it, faulting where a
+    /// variable of it is still open. Where the bound is GROUND, `B` is its dictionary, built at
+    /// load, and the conform has nothing to read (WI-20261124-YFD7F S1).
     /// Where `B` is a TYPE, a domain involves no choice among providers, so a sort's
     /// `SortDomain` is read off the type one level at a time, and a condition is resolved only
     /// when `fill` reads it (060 §2.3, decided — `[]`'s `nil` case never reads its element's).
@@ -9876,6 +10014,8 @@ impl KnowledgeBase {
         let mut pin: Option<Substitution> = None;
         let evidence: Value;
         let mut conform: Option<(Value, Value)> = None;
+        // Whether the conform found the value of the bound at some instance of its variables.
+        let mut conforms = false;
         if pos_arity == 3 || pos_arity == 4 {
             let (Some(x_now), Some(bound)) = (
                 self.walk_arg(goal.pos_arg(self, 1), subst),
@@ -9886,34 +10026,44 @@ impl KnowledgeBase {
                 );
             };
             let bound = bound.carried().clone();
-            let mut bound_now = bound.clone();
+            // 077 S3.5e — THE CONFORM IS A VERDICT: the value is of the bound at some instance of
+            // its variables, or the goal fails, and none of them is bound to the type read off
+            // the value — the domain builtin's rule (taken by default 10). Only a join of the
+            // bound's variable with the value's own open one is kept: it reads no type.
             if !self.value_is_unbound_var(&x_now) {
                 match super::typing::pin_bound_from_value_open(self, subst, &x_now, &bound) {
                     super::typing::TypeBoundPin::NotApplicable => {}
-                    super::typing::TypeBoundPin::Pinned { pin: p, bound: b } => {
-                        note_domain_value_pin(self, &p);
-                        // An EMPTY pin — the bound was pinned already — says nothing σ does
-                        // not, and σ is not copied for it.
-                        if !p.bindings.is_empty() {
+                    super::typing::TypeBoundPin::Pinned { pin: p, .. } => {
+                        let joins = self.type_variable_joins(&p);
+                        // No join says nothing σ does not, and σ is not copied for it.
+                        if !joins.bindings.is_empty() {
                             let mut s = Substitution::with_parent(subst.clone());
-                            for (v, val) in p.bindings.iter() {
+                            for (v, val) in joins.bindings.iter() {
                                 s.bind_value(self, *v, val.clone());
                             }
                             scratch = Some(s);
-                            pin = Some(p);
+                            pin = Some(joins);
                         }
-                        bound_now = b;
+                        conforms = true;
                     }
                     super::typing::TypeBoundPin::Refuted => return ApplyDomainLowering::Fail,
                     super::typing::TypeBoundPin::Blocked => return ApplyDomainLowering::NotYet,
                 }
-                conform = Some((x_now, bound_now.clone()));
+                conform = Some((x_now, bound.clone()));
             }
             let d = self.walk_arg(goal.pos_arg(self, 0), subst);
             // 077 S3.3 — with no dictionary routed for the column, the one built at load from
             // what the citation passed for each of the bound's variables, once every one of them
-            // was passed; else the bound itself, its type read off the value. A ground bound's
-            // third operand is its dictionary, and reads nothing.
+            // was passed. A ground bound's third operand is its dictionary.
+            //
+            // 077 S3.5e — ELSE THE BOUND AS THE CLAUSE FIXED IT, never a type read off the value.
+            // Where a variable of it is still open, no citation passed the column's type and no
+            // goal of the clause fixed it: a fault, naming the type. After S3.5a–d no clause the
+            // loader admits reaches it — a citation at a type its citer holds no domain at is
+            // refused at load (S3.5d), and a guard's variable its provision fixes is passed
+            // through the provision (question 9 (a)). A query's goal is not refused so, and
+            // reaches it: `gen2(?x)` over `rule gen2(?x: ?t) :- ?x <=> ?x`, whose answer is then
+            // conditional on the fault. So does a written `apply_domain`.
             let built = (pos_arity == 4)
                 .then(|| self.walk_arg(goal.pos_arg(self, 3), subst))
                 .flatten();
@@ -9921,11 +10071,21 @@ impl KnowledgeBase {
                 Some(d) if !self.value_is_unbound_var(&d) => d,
                 _ => match built {
                     Some(built) if self.dictionary_is_complete(&built, subst) => built,
+                    _ if self.value_is_ground(&bound, scratch.as_ref().unwrap_or(subst)) => bound,
                     _ => {
-                        if !self.is_dictionary_value(&bound) {
-                            note_domain_value_read();
-                        }
-                        bound_now
+                        let at = scratch.as_ref().unwrap_or(subst);
+                        let (ty, value) = (self.reify_value(&bound, at), self.reify_value(&x, at));
+                        // A bare variable prints as `?_`, which names nothing the program wrote.
+                        let named = (!self.value_is_unbound_var(&ty))
+                            .then(|| crate::persistence::print::TermPrinter::new(self).print_value(&ty));
+                        let printer = crate::persistence::print::TermPrinter::new(self);
+                        return ApplyDomainLowering::Error(format!(
+                            "apply_domain: the type{} of a typed column is open where its value \
+                             `{}` is filled: no citation passed it, and nothing in the clause \
+                             fixed it",
+                            named.map(|ty| format!(" `{ty}`")).unwrap_or_default(),
+                            printer.print_value(&value),
+                        ));
                     }
                 },
             };
@@ -9938,33 +10098,22 @@ impl KnowledgeBase {
             evidence = d;
         }
         let scratch = scratch.as_ref().unwrap_or(subst);
-        let mut read = self.domain_evidence(evidence, scratch);
-        // A CONDITION'S TYPE NOTHING HAS PINNED — an argument its type leaves unwritten
-        // (`holder(p: Pair[A = Int64])`'s `B`), or a type variable a tie shares: a BOUND value
-        // pins it with its own type, read off it as a typed head's bound is
-        // (`pin_bound_from_value_open`), and that type then fills it. Waiting instead waited for
-        // ever on a variable no goal could reach — `holder(p: pair(a: 1, b: 2))` floundered
-        // where the retired `domain_leaf` answered it. An unbound value still waits: nothing
-        // enumerates an unknown type.
-        //
-        // ONE TYPE, pinned by the FIRST value it types — as the TYPER reads an unwritten
-        // parameter (kernel-language §8: a variable that was not written). `duo(x: circle(…),
-        // y: square(…))` under `Duo[A = Int64]` is refused here, and the typer refuses the same
-        // value in an operation body ("expected Circle, got Square"); filling each position
-        // through its own type would accept `y: "s"` as well. And it reads the value OPEN, so an
-        // unknown part of its type interns a fresh variable per step — the typed-head pin path's
-        // growth, recorded for SHED7's rework (a transient pin path end to end).
-        if let (DomainEvidence::NotYet(Some(var)), 2) = (&read, pos_arity) {
-            let var = *var;
-            let bound_x = self
+        let read = self.domain_evidence(evidence, scratch);
+        // A CONDITION'S TYPE NOTHING HAS PINNED — an argument a field's type leaves unwritten
+        // (`holder(p: Pair2[A = Int64])`'s `B`): no citation can pass it, since the sort has no
+        // parameter for it. 077 S3.5e (question 8 (a), user 2026-12-09: "Any type there") — a
+        // BOUND value holds there at some type, binding nothing, as a part a dictionary names
+        // `__any_type` does (taken by default 9). No type is read off the value, so two
+        // positions at it are not held to one type: `duo(a: 1, x: circle(…), y: square(…))` is
+        // a `Duo[A = Int64]` here, which the typer refuses in an operation body ("expected
+        // Circle, got Square"). The field's written part is checked as before. An unbound value
+        // waits: nothing enumerates an unknown type.
+        if let (DomainEvidence::NotYet(Some(_)), 2) = (&read, pos_arity) {
+            if self
                 .walk_arg(goal.pos_arg(self, 1), scratch)
-                .filter(|x| !self.value_is_unbound_var(x));
-            if let Some(ty) = bound_x.and_then(|x| super::typing::value_type_open(self, scratch, &x)) {
-                note_domain_value_read();
-                let mut p = Substitution::new();
-                p.bind_value(self, var, ty.clone());
-                read = self.domain_evidence(ty, scratch);
-                pin = Some(p);
+                .is_some_and(|x| !self.value_is_unbound_var(&x))
+            {
+                return ApplyDomainLowering::Holds { pin };
             }
         }
         match read {
@@ -10015,6 +10164,8 @@ impl KnowledgeBase {
             // A BOUND whose type has no domain — a function type, a tuple, a spec, an
             // abstract sort: the conformance check is all it has, and `?x` unbound keeps
             // §2's ladder (delay, flounder at the drain).
+            // The conform found the value of the bound at some instance: the check is all it has.
+            DomainEvidence::NoDomainType(_) if conforms => ApplyDomainLowering::Holds { pin },
             DomainEvidence::NoDomainType(_) if conform.is_some() => {
                 let (x_now, bound_now) = conform.expect("checked");
                 match super::typing::type_bound_verdict_view(self, scratch, &x_now, &bound_now) {
@@ -10271,14 +10422,6 @@ impl KnowledgeBase {
             }
             _ => false,
         }
-    }
-
-    /// Is `v` a `Dictionary(…)` — an `apply_domain`'s third operand where the bound is ground
-    /// (WI-20261124-YFD7F S1) — rather than a type?
-    fn is_dictionary_value(&self, v: &Value) -> bool {
-        crate::kb::term_view::dictionary_view_syms(self).is_some_and(|(ctor, _)| {
-            matches!(v.head(self), ViewHead::Functor { functor, .. } if functor == ctor)
-        })
     }
 
     /// Is `v` a dictionary VALUE this read built — an entity of the dictionary constructor whose
@@ -19254,8 +19397,9 @@ pub(crate) fn within_requirements_goal(
 /// WI-20260925-SHED7 — what [`KnowledgeBase::lower_apply_domain`] makes of an
 /// `apply_domain` goal.
 pub(crate) enum ApplyDomainLowering {
-    /// Replace the goal with the provider's `fill` goal, merging the conform `pin` (the
-    /// bound's variables, read off the value) into σ.
+    /// Replace the goal with the provider's `fill` goal, merging the conform `pin` into σ: the
+    /// joins of the bound's variables with the value's own open ones (077 S3.5e — no type read
+    /// off the value is bound).
     Goal {
         goal: Value,
         pin: Option<Substitution>,
