@@ -75,7 +75,7 @@ namespace test.cbrd2.exec
   operation divZero() -> Int64 effects Error[ResolveStreamFailure] =
     ask(make_fn("anthill.prelude.Int64.div", [as_term(1), as_term(0), fresh_var[Term]("r")]))
 
-  operation same[A](a: A, b: A) -> Int64 effects Error requires PartialEq[T = A] =
+  operation same[A](a: A, b: A) -> Int64 effects Error requires PartialEq[T = A], anthill.reflect.SortDomain[T = A] =
     match sameR(a, b).splitFirst()
       case none() -> 0
       case some(_) -> 1

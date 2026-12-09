@@ -1606,11 +1606,13 @@ fn two_orders(ops: &str) -> String {
     TWO_ORDERS.replace("OPS", ops)
 }
 
-/// `t[A](x: A, y: A)` requiring `requires`, with `body`.
+/// `t[A](x: A, y: A)` requiring `requires`, with `body`. It holds `A`'s `SortDomain` too, which a
+/// citation of a rule column typed at `A` passes (077 S3.5d): holding none, each citation is
+/// refused for that as well.
 fn two_orders_op(requires: &str, body: &str) -> String {
     format!(
         "    operation t[A](x: A, y: A) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
-         requires {requires} =\n      {body}\n"
+         requires {requires}, anthill.reflect.SortDomain[T = A] =\n      {body}\n"
     )
 }
 
@@ -1651,7 +1653,7 @@ fn a_citation_two_named_requirements_answer_is_refused() {
     let ns = "wi50zmn.cite.Cite";
     let repair = format!(
         "    operation viaOne[A](x: A, y: A) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
-         requires WeakOrd[T = A] =\n      cmp(x, y).head.c\n{}\
+         requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n      cmp(x, y).head.c\n{}\
          {}\
          {}",
         two_orders_op(two, "add(mul(up.compare(x, y), 100), viaOne[WeakOrd = down](x, y))"),
@@ -1680,7 +1682,8 @@ fn a_citation_two_named_requirements_answer_is_refused() {
         "at `Int64` itself neither requirement is at the read's type",
     );
     let ops = "    operation t[A, B](x: A, y: A, z: B) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-               requires up: WeakOrd[T = A], other: WeakOrd[T = B] =\n      cmp(x, y).head.c\n    \
+               requires up: WeakOrd[T = A], other: WeakOrd[T = B], anthill.reflect.SortDomain[T = A] =\n      \
+               cmp(x, y).head.c\n    \
                operation run() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
                t[A = Int64, B = Int64, up = Descending, other = Ascending](1, 5, 0)\n";
     assert_eq!(drive(&two_orders(ops), &format!("{ns}.run")), 4, "two names at two types");

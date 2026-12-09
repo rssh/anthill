@@ -63,9 +63,10 @@ namespace s35c
   rule isColourW(?x: Wrap[T = Colour]) :- holder(h: ?x)
   -- Two branches put one variable at two types.
   rule eachBranch(?n) :- (isIntW(?y), tagV(?y), ?n <=> 1) | (isColourW(?y), tagV(?y), ?n <=> 2)
-  -- A negand and a quantifier's body inside a branch. The other branch answers nothing.
-  rule nestedNot(?y) :- (tagV(?y), not(isColourW(?y))) | false
-  rule nestedAll(?y) :- (tagV(?y), (forall ?z in []: isColourW(?y))) | false
+  -- A negand and a quantifier's body inside a branch. The other branch answers nothing. The
+  -- head types `?y`: typed in the branch alone, it is refused at load (077 S3.5d).
+  rule nestedNot(?y: Wrap[T = Int64]) :- (tagV(?y), not(isColourW(?y))) | false
+  rule nestedAll(?y: Wrap[T = Int64]) :- (tagV(?y), (forall ?z in []: isColourW(?y))) | false
 
   -- A relation of one `Int64` column, and a rule over it.
   entity num(v: Int64)
@@ -208,20 +209,40 @@ fn two_branches_type_one_variable_apart() {
 
 /// A SCOPE INSIDE A BRANCH IS A SCOPE OF ITS OWN: a negand's goals, and a quantifier's body, fix
 /// nothing of the branch around them. In `nestedNot(?y) :- (tagV(?y), not(isColourW(?y))) |
-/// false` nothing the branch commits to fixes `tagV`'s `T`: `tagV` selects its facts at every
-/// type, and the negation keeps `wrap(1)`. Read in the branch's scope, the negand's
-/// `isColourW(?y)` fixed `T` at `Colour`: `tagV` answered `wrap(red)` alone, and the negation
-/// dropped it. In `nestedAll`, the vacuous `forall ?z in []: isColourW(?y)` holds for each of
-/// `tagV`'s answers. Read in the branch's scope, its body fixed `T` at `Colour`, and `wrap(1)` was
-/// not answered. The other branch, `false`, answers nothing. It is there so that the negand and
-/// the quantifier stand in a branch: at the top of a clause their slots are a scope either way.
-/// Nor may the other branch type `?y`: a type one branch gives the head's variable is its
-/// relation's column, which the citation passes to every branch (MEASURED, building this row:
-/// with `| ?y <=> wrap(v: green)`, `tagV` was at `Colour` in the first branch too).
+/// false` nothing the branch commits to fixes `tagV`'s `T`. The other branch, `false`, answers
+/// nothing. It is there so that the negand and the quantifier stand in a branch: at the top of a
+/// clause their slots are a scope either way. Nor may the other branch type `?y`: a type one
+/// branch gives the head's variable is its relation's column, which the citation passes to every
+/// branch (MEASURED, building this row: with `| ?y <=> wrap(v: green)`, `tagV` was at `Colour`
+/// in the first branch too).
 ///
-/// Fails under [WN], each by its answers.
+/// Until 077 S3.5d, `tagV` selected its facts at every type there, and the negation kept
+/// `wrap(1)`; in `nestedAll`, the vacuous `forall ?z in []: isColourW(?y)` held for each of
+/// `tagV`'s answers, `wrap(1)` and `wrap(red)`. Since S3.5d a typed column cited at a type nothing
+/// fixes is refused at load (question 6 (a) of its design doc): each clause is refused, naming
+/// `?y`. Read in the branch's scope, the negand's `isColourW(?y)` (or the quantifier's body) fixed
+/// `T` at `Colour`, and the clause loaded. With `?y`'s type written in the head, the repair the
+/// refusal names (`SCOPES`), each answers `wrap(1)` alone: `tagV` at `Int64`, the negand failing
+/// for it, the vacuous quantifier holding.
+///
+/// Fails under [WN], each by its loading. The repair's answers pass either way.
 #[test]
 fn a_scope_inside_a_branch_is_a_scope_of_its_own() {
+    let untyped = SCOPES
+        .replace("rule nestedNot(?y: Wrap[T = Int64]) :-", "rule nestedNot(?y) :-")
+        .replace("rule nestedAll(?y: Wrap[T = Int64]) :-", "rule nestedAll(?y) :-");
+    let errs = crate::common::load_errors_of(&untyped);
+    assert_eq!(errs.len(), 2, "one refusal a clause: {errs:?}");
+    for clause in ["nestedNot", "nestedAll"] {
+        crate::common::assert_refused_naming(
+            &errs,
+            &[
+                &format!("`{clause}` cites `s35c.tagV` at the type of its column `?y`, which it leaves open"),
+                &format!("write the type of `?y` in `{clause}`'s head"),
+            ],
+            clause,
+        );
+    }
     let mut kb = crate::common::load_kb_with(SCOPES);
     let got: Vec<_> = ["nestedNot", "nestedAll"]
         .into_iter()
@@ -229,7 +250,7 @@ fn a_scope_inside_a_branch_is_a_scope_of_its_own() {
         .collect();
     let want = vec![
         ("nestedNot", definite(&["wrap(v: 1)"])),
-        ("nestedAll", definite(&["wrap(v: 1)", "wrap(v: red)"])),
+        ("nestedAll", definite(&["wrap(v: 1)"])),
     ];
     assert_eq!(got, want);
 }

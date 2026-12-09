@@ -65,12 +65,14 @@ fn int(interp: &mut anthill_core::eval::Interpreter, ns: &str, op: &str) -> i64 
     }
 }
 
-/// `driver[A](x: A, y: A) requires WeakOrd[T = A] = <rule>(x, y).head.c`, and its two rivals'
-/// calls at `(1, 5)`: `Descending` answers `4`, `Ascending` `-4`, `Int64`'s own `-1`.
+/// `driver[A](x: A, y: A) requires WeakOrd[T = A], SortDomain[T = A] = <rule>(x, y).head.c`, and
+/// its two rivals' calls at `(1, 5)`: `Descending` answers `4`, `Ascending` `-4`, `Int64`'s own
+/// `-1`. The cited columns are typed at `A`, so the citation passes `A`'s `SortDomain`, which the
+/// driver holds (077 S3.5d: without it the citation is refused at load).
 fn cite_pair(op: &str, rule: &str) -> String {
     format!(
         "  operation {op}[A](x: A, y: A) -> Int64 effects {{Error, Error[EmptyStream]}}\n    \
-         requires WeakOrd[T = A] = {rule}(x, y).head.c\n  \
+         requires WeakOrd[T = A], SortDomain[T = A] = {rule}(x, y).head.c\n  \
          operation {op}D() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
          {op}[A = Int64, WeakOrd = Descending](1, 5)\n  \
          operation {op}A() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
@@ -122,7 +124,7 @@ fn every_kind_of_read_is_handed_on() {
          rule order[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)\n  \
          rule outO[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], order(?p, ?c)\n{}{}  \
          operation viaO[A](p: Pr[T = A]) -> Int64 effects {{Error, Error[EmptyStream]}}\n    \
-         requires WeakOrd[T = A] = outO(p).head.c\n  \
+         requires WeakOrd[T = A], SortDomain[T = A] = outO(p).head.c\n  \
          operation viaOD() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
          viaO[A = Int64, WeakOrd = Descending](Pr.pr(a: 1, b: 5))\n  \
          operation viaOA() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
@@ -194,9 +196,11 @@ fn a_recursive_goal_hands_on_what_its_clause_took() {
         rule oddS(?l) :- ?l <=> cons(?h, nil())\n  \
         rule oddS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), \
              Int64.lte(?c, 0), evenS(?t)\n  \
-        operation isSorted[A](l: List[T = A]) -> Int64 effects {Error} requires WeakOrd[T = A] =\n    \
+        operation isSorted[A](l: List[T = A]) -> Int64 effects {Error}\n    \
+          requires WeakOrd[T = A], SortDomain[T = A] =\n    \
           sorted(l).takeN(1).length()\n  \
-        operation isEven[A](l: List[T = A]) -> Int64 effects {Error} requires WeakOrd[T = A] =\n    \
+        operation isEven[A](l: List[T = A]) -> Int64 effects {Error}\n    \
+          requires WeakOrd[T = A], SortDomain[T = A] =\n    \
           evenS(l).takeN(1).length()\n  \
         operation sortedD() -> Int64 effects {Error} = isSorted[A = Int64, WeakOrd = Descending]([5, 3, 1])\n  \
         operation sortedA() -> Int64 effects {Error} = isSorted[A = Int64, WeakOrd = Ascending]([5, 3, 1])\n  \
@@ -251,17 +255,27 @@ fn bracket(rules: &str) -> String {
 /// spellings that are the same goal: an alias fixing the parameter (`WI.el`) and a dot on a
 /// written type (`(Wrap[T = Int64]).el`). Each was refused at load from 2827691a, because a
 /// rule goal passed its callee nothing. FAILS under [P], [B] and [M]: every instance answers.
-/// The bare goal answers all three under every axis, and an operation's goal reads its own
-/// bracket as it always did — the controls.
+/// An operation's goal reads its own bracket as it always did — the control.
+///
+/// The bare goal `bare(?x) :- Wrap.el(?x)` answered all three under every axis, each value read
+/// at its own type. Since 077 S3.5d it is refused at load (question 6 (a) of its design doc): it
+/// cites `el` at the type of its untyped column, which no citation of `bare` can say. The repair
+/// the refusal names, `bare[A](?x: A)`, answers one instance a citation, as the bracket does.
 #[test]
 fn a_bracket_on_a_rule_body_goal_is_read() {
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&bracket("  rule bare(?x) :- Wrap.el(?x)\n")),
+        &["`bare` cites `atvc1.br.Wrap.el` at the type of its column `?x`", "write the type of `?x` in `bare`'s head"],
+        "the bare goal",
+    );
     let mut kb = crate::common::load_kb_with(&bracket(
         "  rule atInt(?x) :- Wrap[T = Int64].el(?x)\n  \
          rule atColour(?x) :- Wrap[T = Colour].el(?x)\n  \
          rule negated(1) :- not(Wrap[T = Int64].el(\"a\"))\n  \
          rule alias(?x) :- WI.el(?x)\n  \
          rule dotted(?x) :- (Wrap[T = Int64]).el(?x)\n  \
-         rule bare(?x) :- Wrap.el(?x)\n  \
+         rule bare[A](?x: A) :- Wrap.el(?x)\n  \
+         rule bareInt(?x) :- bare[A = Int64](?x)\n  \
          rule op(?m) :- Map[K = String, V = Int64].empty(?m)\n",
     ));
     let ints = |kb: &mut anthill_core::kb::KnowledgeBase, rel: &str| -> Vec<Option<i64>> {
@@ -281,11 +295,7 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
         Some(1),
         "`\"a\"` is no `Int64`, so the negand holds"
     );
-    assert_eq!(
-        crate::common::definite_unary(&mut kb, "atvc1.br.bare").len(),
-        3,
-        "CONTROL: the bare goal reads every instance"
-    );
+    assert_eq!(ints(&mut kb, "bareInt"), [Some(1)], "the bare goal's repair, cited at `Int64`");
     assert_eq!(
         crate::common::definite_unary(&mut kb, "atvc1.br.op").len(),
         1,
@@ -338,17 +348,14 @@ namespace atvc1.free
     rule again(?y) :- dom(?y)
     rule againT(?y: Wrap[T = T]) :- dom(?y)
     rule again2(?z) :- again(?z)
-    rule againOr(?y) :- dom(?y) | dom(?y)
     rule el(?x: T) :- src(?x)
     rule twice(?y) :- dom(?y), dom(?y)
     rule twice(?y) :- dom(?y)
-    rule inner(?v) :- dom(wrap(?v))
   end
   fact src(1)
   fact src("a")
   fact src(red)
   rule anyDom(?y) :- Wrap.dom(?y)
-  rule bare(?x) :- Wrap.el(?x)
 "#;
 
 fn free(ops: &str) -> String {
@@ -365,28 +372,34 @@ fn free_op(name: &str, expr: &str) -> String {
 /// goal `dom(?y)` reaches `dom` with `Wrap`'s `T` free, and the bracket on `Wrap[T =
 /// Colour].again` fixes nothing `again` reads. It is the refusal the goal written as a
 /// citation in an operation gets (`Wrap.dom` with no bracket). Refused: the bracket, no
-/// bracket, two rules deep, a goal under `|`, a rule outside the sort, a goal over facts
-/// (`bare`, which answered 3 before, as each value's type was read off the value), a bracket at
-/// a caller's own parameter, a column inside a construction (`dom(wrap(?v))`, named in the
-/// refusal), and a relation reaching `dom` from three goals in two clauses (refused once). The
-/// clause is not refused: a citation that types the goal's argument answers — the column's type
-/// written (`againT`, 3), a value for it (1, two rules deep too, and outside the sort), the
-/// caller's own parameter carried by the value (1). FAILS under [M]: the refusals say "a
-/// variable of its body that nothing types", naming no column. FAILS under [U]: every refused
-/// program loads, and each floundered at run time (measured) but `bare`'s. The answering rows
-/// pass under every axis.
+/// bracket, two rules deep, a rule outside the sort, a bracket at a caller's own parameter, and
+/// a relation reaching `dom` from three goals in two clauses (refused once). The clause is not
+/// refused: a citation that types the goal's argument answers — the column's type written
+/// (`againT`, 3), a value for it (1, two rules deep too, and outside the sort), the caller's own
+/// parameter carried by the value (1). FAILS under [M]: the refusals say "a variable of its body
+/// that nothing types", naming no column. FAILS under [U]: every refused program loads, and each
+/// floundered at run time (measured). The answering rows pass under every axis.
 ///
 /// SINCE 060.1 §9 (WI-20261127-DAPCN S2) a citation fixes the types of the relation it cites
 /// or is refused (`refuse_unfixed_citation`): where the cited column's type holds the free `T`
 /// — `again`'s `?y` is a `Wrap[T = ?]` — that is the refusal, at the same citation, naming the
-/// column; row (g)'s refusal answers where the column has no type at all (`againOr`'s `?y`
-/// under `|`, `bare`'s `?x`, `inner`'s `?v`). A goal on a relation of the clause's own sort stands
-/// at the clause's instance, as an operation's sibling call does: `rule counted(1) :- dom(?w)`
-/// reads `dom` at `counted`'s own `T`, and loads, as it did before §9. The first cut of S2
-/// refused it at its goal, reading `dom` at a `T` of its own (DAPCN's review: no spelling of a
-/// sibling goal then loaded). Cited from an operation body, bracket or not, it is row (g)'s: its
-/// `?w` is a variable of its body nothing types (MEASURED the same before §9, at S2's first half
-/// and at its second).
+/// column.
+///
+/// SINCE 077 S3.5d a clause whose goal cites a typed column at a type the clause holds no
+/// `SortDomain` at is refused at load, cited or not, once (question 6 (a) of its design doc). Row
+/// (g)'s citations of such a clause were refused at the citation; each is refused at the clause
+/// now, and the citation adds nothing: a column passed whole to goals under `|`, each typing it
+/// for its branch alone (`againOr`, its column named); a goal over facts at an untyped column
+/// (`bare`, which answered 3 before, as each value's type was read off the value); a column
+/// inside a construction (`dom(wrap(?v))`, its column named). With `?y`'s type written,
+/// `againOr(?y: Self)`, cited at `Colour` each branch answers its three values. So is a goal on a relation of the clause's
+/// own sort, which stands at the clause's instance, as an operation's sibling call does: `rule
+/// counted(1) :- dom(?w)` reads `dom` at `counted`'s own `T`, and loaded before S3.5d (DAPCN's
+/// review of S2: no spelling of a sibling goal then loaded). The refusal names the sort's `T`:
+/// the goal stands at the clause's instance. With a column at it, `counted(1, ?w: Self)`, the
+/// clause loads, and cited at `Colour` it answers its three values. FAILS with S3.5d's
+/// rule-body refusal backed out: the four clauses load, and their citations are refused as row
+/// (g)'s were.
 #[test]
 fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
     let at_the_column = [
@@ -405,71 +418,72 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
             name,
         );
     }
-    let untyped_column = [
-        ("Wrap[T = Colour].againOr.takeN(5).length()", "orGoal", "Wrap.againOr", "?y", "againOr"),
-        ("bare.takeN(5).length()", "facts", "bare", "?x", "bare"),
-        ("Wrap[T = Colour].inner.takeN(5).length()", "inner", "Wrap.inner", "?v", "inner"),
-    ];
-    for (expr, name, cited, column, clause) in untyped_column {
-        let errs = crate::common::load_errors_of(&free(&free_op(name, expr)));
-        assert_eq!(errs.len(), 1, "{name}: one refusal, got {errs:?}");
-        crate::common::assert_refused_naming(
-            &errs,
-            &[
-                &format!("is not determined at this citation of `atvc1.free.{cited}`"),
-                &format!("in `{clause}` is given `{column}`"),
-                &format!("write the type of `{column}` in `{clause}`"),
-            ],
-            name,
-        );
-    }
     let errs = crate::common::load_errors_of(&free(
         "    operation atB[A]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[T = A] =\n      \
          Wrap[T = A].again.takeN(5).length()\n",
     ));
     assert_eq!(errs.len(), 1, "a bracket at the caller's parameter: {errs:?}");
     crate::common::assert_refused_naming(&errs, &["`again`'s column `y`", "left open at this citation"], "atB");
-    let counted = free("").replace(
-        "    rule twice(?y) :- dom(?y), dom(?y)\n",
-        "    rule counted(1) :- dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
+
+    // 077 S3.5d — refused at the clause, once, cited or not.
+    let in_wrap = |clause: &str, op: &str| {
+        free(op).replace("    rule twice(?y) :- dom(?y), dom(?y)\n", &format!("    {clause}\n    rule twice(?y) :- dom(?y), dom(?y)\n"))
+    };
+    let at_the_clause = [
+        (
+            in_wrap("rule againOr(?y) :- dom(?y) | dom(?y)", ""),
+            in_wrap("rule againOr(?y) :- dom(?y) | dom(?y)", &free_op("orGoal", "Wrap[T = Colour].againOr.takeN(5).length()")),
+            "`againOr` cites `atvc1.free.Wrap.dom` at the type of its column `?y`, which it leaves open",
+        ),
+        (
+            free("").replace("  rule anyDom(?y) :- Wrap.dom(?y)\n", "  rule anyDom(?y) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
+            free(&free_op("facts", "bare.takeN(5).length()"))
+                .replace("  rule anyDom(?y) :- Wrap.dom(?y)\n", "  rule anyDom(?y) :- Wrap.dom(?y)\n  rule bare(?x) :- Wrap.el(?x)\n"),
+            "`bare` cites `atvc1.free.Wrap.el` at the type of its column `?x`, which it leaves open",
+        ),
+        (
+            in_wrap("rule inner(?v) :- dom(wrap(?v))", ""),
+            in_wrap("rule inner(?v) :- dom(wrap(?v))", &free_op("inner", "Wrap[T = Colour].inner.takeN(5).length()")),
+            "`inner` cites `atvc1.free.Wrap.dom` at the type of its column `?v`, which it leaves open",
+        ),
+        (
+            in_wrap("rule counted(1) :- dom(?w)", ""),
+            in_wrap("rule counted(1) :- dom(?w)", &free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()")),
+            "`counted` cites `atvc1.free.Wrap.dom` at its sort's parameter `T`, which no column of `counted` carries",
+        ),
+        (
+            in_wrap("rule countedOr(1) :- dom(?w) | dom(?w)", ""),
+            in_wrap("rule countedOr(1) :- dom(?w) | dom(?w)", &free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(5).length()")),
+            "`countedOr` cites `atvc1.free.Wrap.dom` at its sort's parameter `T`, which no column of `countedOr` carries",
+        ),
+    ];
+    for (uncited, cited, words) in at_the_clause {
+        for src in [uncited, cited] {
+            let errs = crate::common::load_errors_of(&src);
+            assert_eq!(errs.len(), 1, "one refusal, at the clause: {errs:?}");
+            crate::common::assert_refused_naming(&errs, &[words], words);
+        }
+    }
+    let counted = in_wrap(
+        "rule counted(1, ?w: Self) :- dom(?w)",
+        &free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()"),
     );
-    let errs = crate::common::load_errors_of(&counted);
-    assert_eq!(errs, Vec::<String>::new(), "a sibling goal stands at the clause's instance");
-    let counted_cited = free(&free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()")).replace(
-        "    rule twice(?y) :- dom(?y), dom(?y)\n",
-        "    rule counted(1) :- dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
+    let mut interp = crate::common::interp_for(&counted);
+    assert_eq!(int(&mut interp, "atvc1.free.Program", "countedCited"), 3, "with a column at `T`, `Colour`'s three");
+    let again_or = in_wrap(
+        "rule againOr(?y: Self) :- dom(?y) | dom(?y)",
+        &free_op("orGoal", "Wrap[T = Colour].againOr.takeN(10).length()"),
     );
-    let errs = crate::common::load_errors_of(&counted_cited);
-    assert_eq!(errs.len(), 1, "counted, cited: one refusal, got {errs:?}");
-    crate::common::assert_refused_naming(
-        &errs,
-        &[
-            "is not determined at this citation of `atvc1.free.Wrap.counted`",
-            "in `counted` is given a variable of its body that nothing types",
-        ],
-        "counted, cited",
-    );
-    // Row (g)'s refusal of a variable of the body that nothing types answers where §9 does not
-    // read the goal — one under `|`, which the clause does not commit to.
-    let counted_or = free(&free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(5).length()")).replace(
-        "    rule twice(?y) :- dom(?y), dom(?y)\n",
-        "    rule countedOr(1) :- dom(?w) | dom(?w)\n    rule twice(?y) :- dom(?y), dom(?y)\n",
-    );
-    let errs = crate::common::load_errors_of(&counted_or);
-    assert_eq!(errs.len(), 1, "a variable of the body under `|`: {errs:?}");
-    crate::common::assert_refused_naming(
-        &errs,
-        &["in `countedOr` is given a variable of its body that nothing types"],
-        "countedOr",
-    );
+    let mut interp = crate::common::interp_for(&again_or);
+    assert_eq!(int(&mut interp, "atvc1.free.Program", "orGoal"), 6, "with `?y` typed, `Colour`'s three in each branch");
 
     let ops = [
         free_op("typed", "Wrap[T = Colour].againT.takeN(5).length()"),
         free_op("valued", "Wrap.again(wrap(red)).takeN(5).length()"),
         free_op("valuedDeep", "Wrap.again2(wrap(red)).takeN(5).length()"),
         free_op("valuedOutside", "anyDom(wrap(red)).takeN(5).length()"),
-        "    operation at[A](w: Wrap[T = A]) -> Int64 effects {Error, Error[EmptyStream]} = \
-         Wrap.again(w).takeN(5).length()\n"
+        "    operation at[A](w: Wrap[T = A]) -> Int64 effects {Error, Error[EmptyStream]} \
+         requires SortDomain[T = A] = Wrap.again(w).takeN(5).length()\n"
             .to_string(),
         free_op("rigid", "at[A = Colour](wrap(red))"),
     ]
@@ -494,7 +508,7 @@ fn a_later_load_routes_a_goal_again_for_its_callees_new_clause() {
         "  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n{}  \
          operation count[A](x: A, y: A) -> Int64 effects {{Error}}\n    \
-         requires WeakOrd[T = A] = outer(x, y).takeN(5).length()\n  \
+         requires WeakOrd[T = A], SortDomain[T = A] = outer(x, y).takeN(5).length()\n  \
          operation countD() -> Int64 effects {{Error}} = count[A = Int64, WeakOrd = Descending](1, 5)\n",
         cite_pair("viaOuter", "outer"),
     );
@@ -578,7 +592,7 @@ fn a_residual_goal_prints_as_written() {
 
 const PATTERN: &str = r#"
 namespace atvc1.pat
-  import anthill.reflect.{TypeValue, TypePattern}
+  import anthill.reflect.{TypeValue, TypePattern, SortDomain}
   import anthill.prelude.{Int64, String, List, Error, Result}
 
   -- `Base` declares no constructor: a `requires` naming one is refused (proposal 074 stage 5).
@@ -605,9 +619,9 @@ namespace atvc1.pat
   rule outer[P](?p: P, ?n, ?r) :- TypeValue[T = P], TypePattern[T = P], either(?p, ?n, ?r)
 
   operation viaEither[P](p: P, n: Int64) -> Int64 effects {Error}
-      requires TypeValue[T = P], TypePattern[T = P] = either(p, n).takeN(5).length()
+      requires TypeValue[T = P], TypePattern[T = P], SortDomain[T = P] = either(p, n).takeN(5).length()
   operation viaOuter[P](p: P, n: Int64) -> Int64 effects {Error}
-      requires TypeValue[T = P], TypePattern[T = P] = outer(p, n).takeN(5).length()
+      requires TypeValue[T = P], TypePattern[T = P], SortDomain[T = P] = outer(p, n).takeN(5).length()
 
   operation directCaught() -> Int64 effects {Error} = viaEither[P = List[T = Int64]]([], 0 - 1)
   operation outerCaught() -> Int64 effects {Error} = viaOuter[P = List[T = Int64]]([], 0 - 1)

@@ -499,7 +499,7 @@ const MEMBERS: &str = "namespace v69ps.s2c
   rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
   rule fillAt[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
   sort Driver
-    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], anthill.reflect.SortDomain[T = X] =
       picks[A = X]().takeN(10).collect()
     operation listFill[X]() -> List[T = (x: X)] effects {Error} requires SortDomain[T = X] =
       fillAt[A = X]().takeN(10).collect()
@@ -583,7 +583,7 @@ const COND_MEMBERS: &str = "namespace v69ps.s2c2
   end
   rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
   sort Driver
-    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], anthill.reflect.SortDomain[T = X] =
       picks[A = X]().takeN(10).collect()
     operation boxes() -> List[T = (x: Box[T = Colour])] effects {Error} = listPicks[X = Box[T = Colour]]()
     operation bags() -> List[T = (x: Bag[T = Colour])] effects {Error} = listPicks[X = Bag[T = Colour]]()
@@ -660,7 +660,7 @@ const RECURSIVE: &str = "namespace v69ps.rec
   rule lists(?x: L[T = Colour]) :- true
   rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
   sort Driver
-    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X] =
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], anthill.reflect.SortDomain[T = X] =
       picks[A = X]().takeN(3).collect()
     operation trees() -> List[T = (x: Tr[T = Colour])] effects {Error} = listPicks[X = Tr[T = Colour]]()
     operation ors() -> List[T = (x: Or[T = Colour])] effects {Error} = listPicks[X = Or[T = Colour]]()

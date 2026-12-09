@@ -2423,17 +2423,22 @@ pub(crate) fn op_requires_chain_rc(
             continue;
         };
         let is_param_slot = |e: &RequiresEntry| matches!(e.supply, SupplySource::FromParam { .. });
+        // Of the goal's spec alone: `requires_entry_covers_goal` compares bindings, and two
+        // specs both have a `T` (its precondition, which every other caller checks). Unchecked,
+        // `requires SortDomain[T = A]` covered `b`'s `WeakOrd[T = A]` slot in `cite[A](b: Box[T
+        // = A])`, and the frame held no slot of `b`'s (077 S3.5d, MEASURED).
+        let covers = |kb: &mut KnowledgeBase, e: &RequiresEntry| {
+            e.required_sort == goal.spec_sort && requires_entry_covers_goal(kb, e, &goal, None)
+        };
         let covered_otherwise = entries
             .iter()
             .filter(|e| !is_param_slot(e))
             .chain(sort_half.iter())
-            .any(|e| requires_entry_covers_goal(kb, e, &goal, None));
+            .any(|e| covers(kb, e));
         if covered_otherwise {
             continue;
         }
-        let contested = entries
-            .iter()
-            .position(|e| is_param_slot(e) && requires_entry_covers_goal(kb, e, &goal, None));
+        let contested = entries.iter().position(|e| is_param_slot(e) && covers(kb, e));
         match contested {
             Some(i) => {
                 if let (

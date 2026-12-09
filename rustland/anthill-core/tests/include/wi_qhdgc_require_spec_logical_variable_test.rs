@@ -304,13 +304,16 @@ fn a_tuple_type_stays_refused() {
 #[test]
 fn the_head_parameter_spelling_already_passed() {
     // CONTROL: `?x: ?t` is a head parameter whose TYPE is a logical variable — the evidence
-    // that a variable is no category error in type position. Loads on either tree.
+    // that a variable is no category error in type position. Loads on either tree, and answers
+    // where its citation fixes `?t` (`inner(red(), ?r)`, at `Red`). It was cited through
+    // `item(?x)`, a relation of facts at `Red` and at `Blue`, where `?x` is of some type: no
+    // citation can say which type's domain `inner`'s column takes there, and 077 S3.5d refuses
+    // that at load (question 6 (a) of its design doc).
     let src = two_carrier("test.qhdgc.param", "Sp[C = A]").replace(
         "  rule g[A]",
-        "  rule answer(?r) :- item(?x), inner(?x, ?r)\n  rule inner(?x: ?t, ?r) :- ?r <=> 1\n  rule g[A]",
+        "  rule answer(?r) :- inner(red(), ?r)\n  rule inner(?x: ?t, ?r) :- ?r <=> 1\n  rule g[A]",
     );
-    assert!(
-        crate::common::try_load_kb_with(&src).is_ok(),
-        "the head-parameter control must load on either tree",
-    );
+    let mut kb = crate::common::try_load_kb_with(&src)
+        .unwrap_or_else(|errs| panic!("the head-parameter control must load on either tree: {errs:?}"));
+    assert_eq!(crate::common::one_definite_int(&mut kb, "test.qhdgc.param.answer"), Some(1));
 }

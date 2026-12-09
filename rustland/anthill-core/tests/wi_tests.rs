@@ -1854,6 +1854,10 @@ mod wi_dapcn_s35c_scoped_goals_test;
 mod wi_dapcn_s35c_constraint_query_test;
 #[path = "include/wi_dapcn_s35c_simplify_typed_test.rs"]
 mod wi_dapcn_s35c_simplify_typed_test;
+#[path = "include/wi_dapcn_s35d_refused_at_load_test.rs"]
+mod wi_dapcn_s35d_refused_at_load_test;
+#[path = "include/wi_dapcn_s35d_sort_with_no_constructors_test.rs"]
+mod wi_dapcn_s35d_sort_with_no_constructors_test;
 
 #[path = "include/x13yv_map_map_chain_test.rs"]
 mod x13yv_map_map_chain_test;

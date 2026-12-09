@@ -465,28 +465,58 @@ fn a_drained_citation_is_not_refused_again() {
 /// bracket is read in the clause's own terms. Inside `sort Box[T]`, `held(?b)` with no bracket and
 /// `Box[T = T].held(?b)` read `held` at the clause's own `T`, as an operation's sibling call is read
 /// (`place_sibling_call_at_callers_instance`); `Box[T = U].held(?b)` in `sort Outer[U]` reads it at
-/// the clause's `U`; under a head's bound at `T` the bracket's `T` is the bound's. Each loads and
-/// answers. The first cut read the bracket into the relation's own variable before opening the
-/// columns, which renamed what the bracket wrote: each was refused as leaving `T` open, and
-/// `Box[T = List[T = T]].held(?b)` bound the variable to a type holding itself — the load
-/// overflowed the stack.
+/// the clause's `U`; under a head's bound at `T` the bracket's `T` is the bound's. The first cut
+/// read the bracket into the relation's own variable before opening the columns, which renamed what
+/// the bracket wrote: each was refused as leaving `T` open, and `Box[T = List[T = T]].held(?b)`
+/// bound the variable to a type holding itself — the load overflowed the stack.
+///
+/// 077 S3.5d — `held`'s column is typed at `Self`, so each goal passes `held` the `SortDomain` at
+/// the type it puts the sort's parameter at. A clause holds one at its sort's parameter through a
+/// column of its own that carries it. `bare(?n)`, `own(?n)`, `nested(?n)` and `other(?n)` carry
+/// none, and each is refused at load, naming the parameter its goal stands at: the clause's own,
+/// `T` in `Box` and `U` in `Outer`. Until S3.5d each loaded, and its goal read the type off each
+/// value. With a column at the parameter, the repair the refusal names, each loads and answers at
+/// a citation that fixes it (`viaBare`, …).
 #[test]
 fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     let ns = "dapcn.s2.own";
-    let src = program(
+    let written = program(
         ns,
         "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n    \
          rule bare(?n) :- held(?b), ?n <=> 1\n    \
          rule own(?n) :- Box[T = T].held(?b), ?n <=> 1\n    \
-         rule nested(?n) :- Box[T = List[T = T]].held(?b), ?n <=> 1\n    \
-         rule bound(?b: Box[T = T]) :- Box[T = T].held(?b)\n  end\n  \
+         rule nested(?n) :- Box[T = List[T = T]].held(?b), ?n <=> 1\n  end\n  \
          sort Outer[U]\n    entity outer(u: U)\n    rule other(?n) :- Box[T = U].held(?b), ?n <=> 1\n  end\n  \
+         entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n",
+    );
+    let errs = load_errors_of(&written);
+    assert_eq!(errs.len(), 4, "one refusal a clause: {errs:?}");
+    for (clause, param) in [("bare", "T"), ("own", "T"), ("nested", "T"), ("other", "U")] {
+        assert_refused_naming(
+            &errs,
+            &[&format!("`{clause}` cites `{ns}.Box.held` at its sort's parameter `{param}`, which no column of `{clause}` carries")],
+            clause,
+        );
+    }
+    let src = program(
+        ns,
+        "  sort Box[T]\n    entity box(v: T)\n    rule held(?b: Self) :- stock(b: ?b)\n    \
+         rule bare(?n, ?b: Self) :- held(?b), ?n <=> 1\n    \
+         rule own(?n, ?b: Self) :- Box[T = T].held(?b), ?n <=> 1\n    \
+         rule nested(?n, ?b: Box[T = List[T = T]]) :- Box[T = List[T = T]].held(?b), ?n <=> 1\n    \
+         rule bound(?b: Box[T = T]) :- Box[T = T].held(?b)\n  end\n  \
+         sort Outer[U]\n    entity outer(u: U)\n    \
+         rule other(?n, ?b: Box[T = U]) :- Box[T = U].held(?b), ?n <=> 1\n  end\n  \
          entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n  fact stock(b: Box.box(v: \"a\"))\n  \
+         fact stock(b: Box.box(v: [1]))\n  \
+         rule viaBare(?n) :- Box[T = Int64].bare(?n, ?)\n  \
+         rule viaOwn(?n) :- Box[T = Int64].own(?n, ?)\n  \
+         rule viaNested(?n) :- Box[T = Int64].nested(?n, ?)\n  \
+         rule viaOther(?n) :- Outer[U = String].other(?n, ?)\n  \
          rule top(?b) :- Box[T = Int64].bound(?b)\n",
     );
-    for rule in ["Box.bare", "Box.own", "Box.nested", "Outer.other"] {
-        let answers = ints(&src, &format!("{ns}.{rule}"));
-        assert!(!answers.is_empty() && answers.iter().all(|n| *n == 1), "{rule}: {answers:?}");
+    for rule in ["viaBare", "viaOwn", "viaNested", "viaOther"] {
+        assert_eq!(ints(&src, &format!("{ns}.{rule}")), [1], "{rule}: the one box at its instance");
     }
     let mut kb = load_kb_with(&src);
     assert_eq!(

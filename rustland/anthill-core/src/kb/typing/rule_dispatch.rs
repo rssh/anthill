@@ -2292,11 +2292,11 @@ pub(super) fn finish_clause_typing(
     // In the terms `var_types` is in: walked to the end, with the rigids the parameters again.
     let column_types: Vec<GoalColumnTypes> = std::mem::take(&mut st.column_types)
         .into_iter()
-        .map(|GoalColumnTypes { goal, columns }| {
+        .map(|GoalColumnTypes { goal, columns, refused }| {
             let columns = resolve(kb, &Value::term(columns));
             let columns = crate::kb::node_occurrence::value_to_term(kb, &columns)
                 .expect("a goal's column types are types, which have terms");
-            GoalColumnTypes { goal, columns }
+            GoalColumnTypes { goal, columns, refused }
         })
         .collect();
     let extra = extra.iter().map(|ty| resolve(kb, ty)).collect();

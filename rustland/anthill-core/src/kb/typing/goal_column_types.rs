@@ -30,6 +30,8 @@ use super::*;
 pub(super) struct GoalColumnTypes {
     pub(super) goal: Rc<NodeOccurrence>,
     pub(super) columns: TermId,
+    /// 077 S3.5d — has the clause's typing refused the goal ([`mark_refused_goals`])?
+    pub(super) refused: bool,
 }
 
 /// 077 S3.5b — the types each goal of `cited` puts its relation's columns at, once the clause or
@@ -90,6 +92,7 @@ pub(super) fn settle_goal_column_types(
         out.push(GoalColumnTypes {
             goal: Rc::clone(&goal.goal),
             columns,
+            refused: false,
         });
     }
     out
@@ -101,12 +104,40 @@ pub(super) fn settle_goal_column_types(
 pub(super) fn stamp_goal_column_types(body: &[Rc<NodeOccurrence>], types: &[GoalColumnTypes]) {
     let mut stack: Vec<Rc<NodeOccurrence>> = body.to_vec();
     while let Some(occ) = stack.pop() {
-        let columns = types.iter().find(|t| Rc::ptr_eq(&t.goal, &occ)).map(|t| t.columns);
+        let columns = types
+            .iter()
+            .find(|t| Rc::ptr_eq(&t.goal, &occ))
+            .map(|t| crate::kb::node_occurrence::GoalColumnStamp {
+                columns: t.columns,
+                refused: t.refused,
+                unheld: false,
+            });
         if columns.is_some() || occ.column_types().is_some() {
             occ.set_column_types(columns);
         }
         if let Some(expr) = occ.as_expr() {
             for_each_child(expr, |c| stack.push(Rc::clone(c)));
         }
+    }
+}
+
+/// 077 S3.5d — mark each goal of `types` the clause's typing refused: one a refusal of
+/// `disagreements` or `found` is written within, as 060.1 §9 item 2's refusal tells a goal
+/// refused already ([`refuse_unfixed_relation_goals`]). The routing refuses no such goal again
+/// for the `SortDomain` its caller holds no read of (`rule_goal_routes::domain_param_route`): one
+/// fault, one refusal.
+pub(super) fn mark_refused_goals(
+    types: &mut [GoalColumnTypes],
+    disagreements: &[ClauseDisagreement],
+    found: &[ClauseDisagreement],
+) {
+    for written in types {
+        let Some(extent) = occurrence_extent(&written.goal) else {
+            continue;
+        };
+        written.refused = disagreements
+            .iter()
+            .chain(found.iter())
+            .any(|d| d.span.is_some_and(|s| span_within(s, extent)));
     }
 }

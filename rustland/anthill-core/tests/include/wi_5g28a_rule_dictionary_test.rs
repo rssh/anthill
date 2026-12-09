@@ -64,7 +64,6 @@
 //! backed out again.
 
 use anthill_core::eval::Value;
-use anthill_core::kb::KnowledgeBase;
 
 // ── 1. the op→rule citation ─────────────────────────────────────────────────
 
@@ -96,12 +95,12 @@ namespace wi5g28a.ord
     -- rigid `A`, with the requirement at `A`
     operation direct[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] = WeakOrd.compare(x, y)
     operation viaRule[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = cmp(x, y).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y).head.c
     operation viaBare[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = cmpBare(x, y).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmpBare(x, y).head.c
     -- the relation RETURNED: it is run after `made`'s frame has popped
     operation made[A](x: A, y: A) -> Relation[T = (c: Int64), E = {Error}]
-      requires WeakOrd[T = A] = cmp(x, y)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y)
 
     operation directDesc() -> Int64 = direct[A = Int64, WeakOrd = Descending](1, 5)
     operation directAsc() -> Int64 = direct[A = Int64, WeakOrd = Ascending](1, 5)
@@ -233,16 +232,16 @@ namespace wi5g28a.rank
 
   sort Driver
     operation viaRule[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = rankOf(x).head.r
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rankOf(x).head.r
     operation heat() -> Int64 effects {Error, Error[EmptyStream]} =
       viaRule[A = Colour, Rank = ByHeat](red())
     operation name() -> Int64 effects {Error, Error[EmptyStream]} =
       viaRule[A = Colour, Rank = ByName](red())
     operation own() -> Int64 effects {Error, Error[EmptyStream]} = rankOf(red()).head.r
     operation bothAt[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = rankBoth(x, dark()).head.r1
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rankBoth(x, dark()).head.r1
     operation bothOther[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = rankBoth(x, dark()).head.r2
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rankBoth(x, dark()).head.r2
     operation heatAt() -> Int64 effects {Error, Error[EmptyStream]} =
       bothAt[A = Colour, Rank = ByHeat](red())
     operation heatOther() -> Int64 effects {Error, Error[EmptyStream]} =
@@ -290,21 +289,6 @@ fn a_call_at_another_carrier_keeps_its_own_dispatch() {
     assert_eq!(drive_rank("heatAt"), 30, "the passed dictionary reaches the call at its carrier");
     assert_eq!(drive_rank("heatOther"), 5, "and not the call at `dark()`");
     assert_eq!(drive_rank("ownOther"), 5, "nor does a DERIVED one");
-}
-
-/// The sort a symbol answer names, by qualified name — read through the view, since an
-/// answer may ride a `SymbolRef` or a nullary term.
-fn sort_named(kb: &KnowledgeBase, v: &Value) -> String {
-    use anthill_core::kb::term_view::{TermView, ViewHead};
-    match v.head(kb) {
-        ViewHead::Ident(s)
-        | ViewHead::Functor {
-            functor: s,
-            pos_arity: 0,
-            ..
-        } => kb.qualified_name_of(s).to_string(),
-        _ => panic!("expected an answer naming a sort, got {v:?}"),
-    }
 }
 
 // ── 3. demo2: enumerate, and call the caller's operation on each value ──────
@@ -355,7 +339,7 @@ namespace wi5g28a.demo2
   end
 
   sort Driver
-    operation countAt[X]() -> Int64 effects {Error} requires Score[T = X] =
+    operation countAt[X]() -> Int64 effects {Error} requires Score[T = X], anthill.reflect.SortDomain[T = X] =
       Wrap[T = X].top.takeN(5).length()
     operation countHeat() -> Int64 effects {Error} = countAt[X = Colour, Score = ByHeat]()
     operation countName() -> Int64 effects {Error} = countAt[X = Colour, Score = ByName]()
@@ -363,69 +347,76 @@ namespace wi5g28a.demo2
 end
 "#;
 
-/// The projected spelling — the one whose answer NAMES the provider (`wrap(red())` under
-/// `ByHeat`, `wrap(blue())` under `ByName`) once the case works end to end.
+/// The projected spelling — the one whose answer NAMES the provider: `wrap(red())` under
+/// `ByHeat`, `wrap(blue())` under `ByName`.
 const DEMO2_PROJECTED: &str = "    operation topAt[X]() -> Wrap[T = X] effects {Error, Error[EmptyStream]}\n      \
-     requires Score[T = X] = Wrap[T = X].top.head.x\n    \
+     requires Score[T = X], anthill.reflect.SortDomain[T = X] = Wrap[T = X].top.head.x\n    \
      operation topHeat() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} =\n      \
-     topAt[X = Colour, Score = ByHeat]()\n";
+     topAt[X = Colour, Score = ByHeat]()\n    \
+     operation topName() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} =\n      \
+     topAt[X = Colour, Score = ByName]()\n";
 
 fn demo2(projected: bool) -> String {
     DEMO2_PROGRAM.replace("{projected}", if projected { DEMO2_PROJECTED } else { "" })
 }
 
-/// Assert `call` RAISES `relation_floundered` — the drain's verdict on a relation that was
-/// left with goals it could neither prove nor refute.
-fn raises_relation_floundered(program: &str, entry: &str) {
+/// `entry`'s value, rendered.
+fn demo2_value(program: &str, entry: &str) -> String {
     let mut interp = crate::common::interp_for(program);
-    let err = interp
-        .call(&format!("wi5g28a.demo2.Driver.{entry}"), &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
-        .expect_err("PINNED: the relation is undecided; if an answer comes back, flip this row");
-    match &err {
-        anthill_core::eval::EvalError::Raised { payload, .. } => {
-            let raised = sort_named(interp.kb(), payload);
-            assert!(
-                raised.ends_with(".relation_floundered"),
-                "{entry}: the clause is left suspended, so the drain raises \
-                 `relation_floundered`; got `{raised}`",
-            );
-        }
-        other => panic!("{entry}: expected a raised `relation_floundered`, got {other:?}"),
+    let got = interp
+        .call(&format!("wi5g28a.demo2.Driver.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value)
+        .unwrap_or_else(|e| panic!("{entry}: {e:?}"));
+    match &got {
+        Value::Node(occ) => anthill_core::persistence::print::TermPrinter::new(interp.kb()).print_occurrence(occ),
+        Value::Int(n) => n.to_string(),
+        other => panic!("{entry}: expected a term or an `Int64`, got {other:?}"),
     }
 }
 
-/// PINNED — the projected spelling LOADS and FLOUNDERS. §7.3's S1 flipped its load verdict
-/// (the citation typed `top`'s column at `Wrap`'s own `T` and refused the return the author
-/// wrote, `expected Wrap[T = ?X], got Wrap[T = ?T]`); S2 flipped its run-time one, from
-/// `.head` raising `empty_stream` on an empty relation to the drain raising
-/// `relation_floundered` — the causes are `demo2_the_count_flounders`'. The row the whole
-/// case flips to is `wrap(red())` under `ByHeat` and `wrap(blue())` under `ByName`.
-#[test]
-fn demo2_the_projected_spelling_loads_and_flounders() {
-    raises_relation_floundered(&demo2(true), "topHeat");
-}
-
-/// PINNED — UNDECIDED, and SAID SO: `countAt` raises `relation_floundered` under both
-/// providers, where the answer is `1` under each. Before §7.3's S2 it answered `0`, a
-/// SILENT wrong answer: `Score.score(?v, 3)` ran value-directed while `?v` was still
-/// unbound — the typed head's generator is appended after it — and answered nothing
-/// (WI-20260924-35E14), so the clause failed. S2 WEAVES that call, which sits at its
-/// read's own witness `?v`, so it now waits for its dictionary, and the read waits for
-/// `?v`; nothing binds `?v`, so both goals are left suspended and the drain raises.
+/// THE PROJECTED SPELLING NAMES ITS PROVIDER: `topAt[X = Colour, Score = ByHeat]()` answers
+/// `wrap(red())`, and under `ByName` `wrap(blue())` — the row the case was pinned to flip to.
+/// §7.3's S1 flipped its load verdict (the citation typed `top`'s column at `Wrap`'s own `T`
+/// and refused the return the author wrote, `expected Wrap[T = ?X], got Wrap[T = ?T]`); S2
+/// flipped its run-time one, from `.head` raising `empty_stream` on an empty relation to the
+/// drain raising `relation_floundered` (the causes are `demo2_the_count_answers_under_each_provider`'s).
 ///
-/// WHAT IS STILL MISSING, each named so the flip is read right: `X`'s domain in the clause
-/// to bind `?v` (§7.3 S3); the caller's `Score` dictionary for this read — its witness is a
-/// BODY variable, so only the bracket `Score[T]`, written with `Wrap`'s own `T`, says which
-/// instance it is, and S2 routes a read from its witness's column; reading the bracket
-/// under the citation's σ is observable only once S3(d) lets a clause typed at the sort's
-/// parameter answer at all. (The clause wrote that bracket as `?d = require[Score[T]]`; since
-/// proposal 060.1 §5 the requirement is the sort's own, `requires Score[T = T]`, which a rule
-/// of the sort uses as its operations do (§8.2) — measured, the count flounders the same
-/// with it and with no requirement written.) (A `require` whose only provider is a WITNESS sort answered
-/// nothing, WI-20260924-DG57J; that is closed, `wi_dg57j_witness_only_requirement_test`.)
+/// Since 077 S3.5d `topAt` holds `X`'s `SortDomain`: a citation at its own type parameter is
+/// refused at load otherwise. The citation passes it (S3.5b), the clause binds its parameter read
+/// to it (S3.5a), and `?v` is filled from `Colour`'s domain. Without the requirement it raised
+/// `relation_floundered` (this row as pinned, passing at 662512cca). Passes under each of S3.5d's
+/// switches, by design: the requirement is written.
 #[test]
-fn demo2_the_count_flounders() {
-    for entry in ["countHeat", "countName"] {
-        raises_relation_floundered(&demo2(false), entry);
-    }
+fn demo2_the_projected_spelling_names_its_provider() {
+    let program = demo2(true);
+    assert_eq!(
+        (demo2_value(&program, "topHeat"), demo2_value(&program, "topName")),
+        ("wrap(v: red)".to_string(), "wrap(v: blue)".to_string()),
+    );
+}
+
+/// `countAt` answers `1` under each provider: under `ByHeat` only `red` scores 3, under `ByName`
+/// only `blue` does. Before §7.3's S2 it answered `0`, a SILENT wrong answer:
+/// `Score.score(?v, 3)` ran value-directed while `?v` was still unbound — the typed head's
+/// generator is appended after it — and answered nothing (WI-20260924-35E14), so the clause
+/// failed. S2 WEAVES that call, which sits at its read's own witness `?v`, so it waits for its
+/// dictionary, and the read waits for `?v`. Until 077 S3.5d nothing bound `?v`: both goals were
+/// left suspended, and the drain raised `relation_floundered` under both providers.
+///
+/// What was missing was `X`'s domain in the clause to bind `?v` (§7.3 S3), and the caller's
+/// `Score` dictionary for this read, whose witness is a BODY variable, so only the bracket
+/// `Score[T]`, written with `Wrap`'s own `T`, says which instance it is. Since S3.5d `countAt`
+/// holds `X`'s `SortDomain`, as [`demo2_the_projected_spelling_names_its_provider`]'s `topAt`
+/// does, and the clause fills `?v` from it. (The clause wrote that bracket as `?d =
+/// require[Score[T]]`; since proposal 060.1 §5 the requirement is the sort's own, `requires
+/// Score[T = T]`, which a rule of the sort uses as its operations do (§8.2).) (A `require` whose
+/// only provider is a WITNESS sort answered nothing, WI-20260924-DG57J; that is closed,
+/// `wi_dg57j_witness_only_requirement_test`.)
+#[test]
+fn demo2_the_count_answers_under_each_provider() {
+    let program = demo2(false);
+    assert_eq!(
+        (demo2_value(&program, "countHeat"), demo2_value(&program, "countName")),
+        ("1".to_string(), "1".to_string()),
+    );
 }

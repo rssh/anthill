@@ -371,7 +371,7 @@ namespace test.gfs6a.sel
   import anthill.prelude.{Int64, Error, EmptyStream, WeakOrd}
   rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   operation viaRule[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = cmp(x, y).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y).head.c
   sort Descending
     provides WeakOrd[T = Int64]
     operation compare(a: Int64, b: Int64) -> Int64 = Int64.sub(b, a)
@@ -380,7 +380,7 @@ namespace test.gfs6a.sel
       viaRule[A = Int64, WeakOrd = Descending](1, 5)
   operation desc2(k: Int64) -> Int64 effects {Error, Error[EmptyStream]} = desc(k)
   operation fwd[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = viaRule(x, y)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaRule(x, y)
   operation fwdDesc(k: Int64) -> Int64 effects {Error, Error[EmptyStream]} =
       fwd[A = Int64, WeakOrd = Descending](1, 5)
   rule selected(?r) :- ?r <=> desc(0)

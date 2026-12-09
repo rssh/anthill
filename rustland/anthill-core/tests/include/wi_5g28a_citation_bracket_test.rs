@@ -128,19 +128,20 @@ fn the_expected_type_pins_the_parameter() {
 #[test]
 fn a_rigid_in_the_bracket_is_that_rigid() {
     loads(
-        "  operation a[X]() -> Wrap[T = X] effects {Error, Error[EmptyStream]} =\n\
+        "  operation a[X]() -> Wrap[T = X] effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = X] =\n\
          \x20   Wrap[T = X].dom.head.x\n",
         "the operation's own `X` in the bracket is the `X` of the declared return",
     );
     // The two wrong programs are the CONTROL: `X` is this body's rigid, equal to itself
-    // alone — neither a concrete type nor another parameter.
+    // alone — neither a concrete type nor another parameter. Each holds `X`'s `SortDomain`,
+    // which the citation at `X` passes: holding none, each is refused for that too (077 S3.5d).
     refused(
-        "  operation a[X]() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} =\n\
+        "  operation a[X]() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = X] =\n\
          \x20   Wrap[T = X].dom.head.x\n",
         &["expected Wrap[T = Colour], got Wrap[T = ?X]"],
     );
     refused(
-        "  operation a[X, Y]() -> Wrap[T = Y] effects {Error, Error[EmptyStream]} =\n\
+        "  operation a[X, Y]() -> Wrap[T = Y] effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = X] =\n\
          \x20   Wrap[T = X].dom.head.x\n",
         &["expected Wrap[T = ?Y], got Wrap[T = ?X]"],
     );
@@ -164,7 +165,7 @@ fn a_member_of_the_sort_cites_its_own_instance() {
     // sibling rule; and a WRITTEN bracket beats the enclosing instance, as it does for an
     // operation call inside the sort.
     let src = program_with_members(
-        "    operation inside() -> Int64 effects {Error} = dom.takeN(5).length()\n\
+        "    operation inside() -> Int64 effects {Error} requires anthill.reflect.SortDomain[T = T] = dom.takeN(5).length()\n\
          \x20   operation other() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} =\n\
          \x20     Wrap[T = Colour].dom.head.x\n",
         "",

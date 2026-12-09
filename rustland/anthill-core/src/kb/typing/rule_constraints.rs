@@ -2779,6 +2779,8 @@ pub(super) fn settle_late_positions(
             // 077 S3.5b — and the types each goal it commits to puts its columns at.
             let mut column_types = settle_goal_column_types(kb, site, st, &cited, &rigids);
             column_types.extend(cycle_column_types);
+            // 077 S3.5d — each with whether the refusals above, or the walk's, are about it.
+            mark_refused_goals(&mut column_types, disagreements, &st.found);
             // 077 S3.5c — and the goals it does not commit to, each in its scope.
             let scoped = std::mem::take(&mut st.scoped);
             let (keys, scoped_columns) = settle_scoped_goals(kb, site, st, scoped, &frame, &rigids);
@@ -2945,6 +2947,14 @@ fn settle_scoped_goals(
                 declared,
             });
         }
+        // 077 S3.5d — what the scope's goals hold that is typed late — a call's result, a dot's,
+        // a lambda's — is read on the scope, as on a query's copy ([`settle_copied_positions`]).
+        // Left unread, `not(genHas(a(), "b"))` put `genHas`'s `M` at nothing, where the
+        // committed `genHas(a(), "b")` puts it at `a()`'s `Assoc`. What does not fit is dropped,
+        // as below: S3.5c decided that NOTHING IS REFUSED IN A SCOPE (design doc, "S3.5c — built",
+        // item 3): a scope's goal is read on a copy of the typing around it. Refusing its misfit
+        // here would refuse what S3.5c loads.
+        drop(settle_copied_positions(kb, site, &mut scope, rigids));
         scope.fact_goals = fact_goals
             .iter()
             .filter(|(s, _)| *s == n)
@@ -2954,10 +2964,57 @@ fn settle_scoped_goals(
         let mut unreported: Vec<ClauseDisagreement> = Vec::new();
         settle_fact_goals(kb, site, &mut scope, &cited, frame, rigids, false, &mut unreported);
         keys.append(&mut scope.fact_keys);
-        column_types.extend(settle_goal_column_types(kb, site, &scope, &cited, rigids));
+        let back = in_the_clause_variables(kb, typing, &scope);
+        for mut written in settle_goal_column_types(kb, site, &scope, &cited, rigids) {
+            if !back.is_empty() {
+                let renamed = walk_type_deep_value(kb, &back, &Value::term(written.columns));
+                written.columns = crate::kb::node_occurrence::value_to_term(kb, &renamed)
+                    .expect("a goal's column types are a term, and renaming a variable keeps it one");
+            }
+            column_types.push(written);
+        }
         read.push(scope);
     }
     (keys, column_types)
+}
+
+/// 077 S3.5d — A SCOPE'S COLUMN TYPES NAME THE CLAUSE'S OWN VARIABLES. A scope is read on a copy
+/// of the clause's typing ([`settle_scoped_goals`]), and meeting a goal's columns there may bind
+/// a flexible type variable of the clause to a fresh one of the goal's: `memU`'s `?e`, met in a
+/// branch with its own recursion's columns, came out as the recursion's copy of it. The routing
+/// knows a variable of the caller's only by the stamps the clause's typing wrote
+/// ([`caller_slot_at`]), so the recursion was routed nothing, where the same goal committed
+/// passes the clause's read. The answer maps each such fresh variable back to the clause's: for
+/// each free variable of the clause's typing (`typing`, the clause's committed one) that the
+/// scope's reading leaves at another free variable, no variable of the clause's itself, that
+/// variable is read as the clause's. A variable the scope fixes, or meets with another of the
+/// clause's, is left as the scope has it.
+fn in_the_clause_variables(
+    kb: &mut KnowledgeBase,
+    typing: &ClauseConstraints,
+    scope: &ClauseConstraints,
+) -> Substitution {
+    let mut held: Vec<VarId> = Vec::new();
+    let mut seen_held: HashSet<u32> = HashSet::new();
+    let types: Vec<Value> = typing.var_types.values().cloned().collect();
+    for ty in types {
+        let ty = walk_type_deep_value(kb, &typing.subst, &ty);
+        crate::kb::node_occurrence::collect_value_type(kb, &ty, &mut held, &mut seen_held);
+    }
+    let mut back = Substitution::new();
+    let mut renamed: HashSet<u32> = HashSet::new();
+    for &v in &held {
+        let at = walk_type_deep_value(kb, &scope.subst, &Value::Var(Var::Global(v)));
+        let ViewHead::Var(Var::Global(w)) = at.head(kb) else {
+            continue;
+        };
+        if w == v || seen_held.contains(&w.raw()) || !renamed.insert(w.raw()) {
+            continue;
+        }
+        let clause_var = kb.alloc(Term::Var(Var::Global(v)));
+        back.bind_term(kb, w, clause_var);
+    }
+    back
 }
 
 /// 060.1 §8.15 — A QUERY'S TYPED VARIABLE FIXES THE COLUMNS IT IS AT, as a typed argument does
@@ -3124,7 +3181,7 @@ fn has_equality_family_head(kb: &mut KnowledgeBase, rid: RuleId) -> bool {
 /// …`, `div.b` where `?b`'s bound does not fit). The head's functor is the connective (`eq.A`),
 /// which names nothing the author wrote. A left side that applies nothing (`?x === ?y`) keeps
 /// `own`. A refusal in the body names the clause as before ([`ClauseSite::name`]).
-fn reported_owner(kb: &mut KnowledgeBase, rid: RuleId, own: Option<Symbol>) -> Option<Symbol> {
+pub(super) fn reported_owner(kb: &mut KnowledgeBase, rid: RuleId, own: Option<Symbol>) -> Option<Symbol> {
     if has_equality_family_head(kb, rid) {
         crate::kb::simp_rewrite::stored_lhs_functor(kb, rid).or(own)
     } else {

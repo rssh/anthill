@@ -187,8 +187,8 @@ const BOX: &str = r#"
     entity box(a: T, b: T)
     rule order(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     rule orderPos(?p, ?c) :- ?p <=> box(?x, ?y), WeakOrd.compare(?x, ?y, ?c)
-    operation orderOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = order(p).head.c
-    operation orderPosOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = orderPos(p).head.c
+    operation orderOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = order(p).head.c
+    operation orderPosOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderPos(p).head.c
     operation directOf(p: Self) -> Int64 = match p case box(a, b) -> WeakOrd.compare(a, b)
   end
 "#;
@@ -337,7 +337,7 @@ fn a_typed_clause_meets_one_bound_at_the_sorts_parameter() {
     entity box(a: T, b: T)
     rule bound(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     rule bound(?p: Self, ?c) :- ?c <=> 0
-    operation boundOf(p: Self, c: Int64) -> Int64 effects {Error} = bound(p, c).takeN(5).length()
+    operation boundOf(p: Self, c: Int64) -> Int64 effects {Error} requires anthill.reflect.SortDomain[T = T] = bound(p, c).takeN(5).length()
   end
   sort Driver
     import NS.Box.{box}
@@ -374,15 +374,15 @@ const PR_DECLS: &str = r#"
 const PR_DRIVER: &str = r#"
   sort Driver
     operation via[A](p: Pr[T = A]) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = ordPr(p).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordPr(p).head.c
     operation viaLeft[A](p: Pr[T = A]) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = ordLeft(p).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordLeft(p).head.c
     operation viaNested[A](o: Outer[U = A]) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = ordNested(o).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordNested(o).head.c
     operation viaTwoStep[A](o: Outer[U = A]) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = ordTwoStep(o).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordTwoStep(o).head.c
     operation viaTwo[A](p: Pr[T = A], q: Pr[T = Int64]) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = Int64.add(ordPr(p).head.c, ordPr(q).head.c)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = Int64.add(ordPr(p).head.c, ordPr(q).head.c)
 
     operation desc() -> Int64 effects {Error, Error[EmptyStream]} =
       via[A = Int64, WeakOrd = Descending](pr(a: 1, b: 5))
@@ -445,7 +445,7 @@ fn each_clause_of_a_relation_is_met_on_its_own() {
   rule ordBoth[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), WeakOrd.compare(?y, ?x, ?c)
   sort Driver
     operation viaBoth[A](p: Pr[T = A], c: Int64) -> Int64 effects {Error}
-      requires WeakOrd[T = A] = ordBoth(p, c).takeN(5).length()
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = ordBoth(p, c).takeN(5).length()
     operation four() -> Int64 effects {Error} =
       viaBoth[A = Int64, WeakOrd = Descending](pr(a: 1, b: 5), 4)
     operation minusFour() -> Int64 effects {Error} =
@@ -527,7 +527,7 @@ fn a_column_the_citation_gives_no_type_pins_nothing() {
          import {early}.{{Pr, Descending, mixed}}\n  \
          import {early}.Pr.{{pr}}\n  \
          operation via[A](p: Pr[T = A]) -> Int64 effects {{Error, Error[EmptyStream]}}\n    \
-         requires WeakOrd[T = A] = mixed(p).head.c\n  \
+         requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = mixed(p).head.c\n  \
          operation desc() -> Int64 effects {{Error, Error[EmptyStream]}} =\n    \
          via[A = Int64, WeakOrd = Descending](pr(a: 1, b: 5))\nend\n"
     );
@@ -948,29 +948,44 @@ fn an_inferred_column_is_checked_as_a_written_one() {
     }
 }
 
-/// STATED LIMIT, PASSES EITHER WAY: a bound filled at the caller's own type parameter is
-/// checked only where the caller holds that parameter's `SortDomain`. `at[A = Colour]([])`
-/// reads both of `tag3`'s solutions; under `requires SortDomain[T = A]`, the one at `Colour`.
+/// A BOUND FILLED AT THE CALLER'S OWN TYPE PARAMETER IS CHECKED THROUGH THAT PARAMETER'S
+/// `SortDomain`, which the caller holds. Under `requires SortDomain[T = A]`, `atHeld[A =
+/// Colour]([])` reads `tag3`'s one solution at `Colour`.
 ///
-/// Fails under 077 S3.5c's [R] (a cited relation's goal is typed again, as written, when it is
-/// drained); the design doc's "S3.5c — built" has the table.
+/// Until 077 S3.5d this was a stated limit: `at`, holding no `SortDomain` at `A`, passed nothing,
+/// and `at[A = Colour]([])` read both of `tag3`'s solutions, each value's type read off the value.
+/// Since S3.5d a citation at a type its operation holds no `SortDomain` at is refused at load
+/// (question 6 (a) of its design doc), naming the requirement to write. Fails under 077 S3.5c's
+/// [R] (a cited relation's goal is typed again, as written, when it is drained); the design doc's
+/// "S3.5c — built" has the table. The refusal fails with S3.5d's operation refusal backed out.
 #[test]
 fn a_bound_at_the_callers_parameter_is_checked_through_its_domain_only() {
     let ns = "wi0rrqp.l2";
-    let src = program(
-        ns,
-        &format!(
-            "{WRAP}{TWO_INSTANCES}  \
-             rule tag3(?w: List[T = Wrap[T = ?t]], ?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
-             operation at[A](e: List[T = Wrap[T = A]]) -> Int64 effects {{Error}} = tag3(e).takeN(5).length()\n  \
-             operation atHeld[A](e: List[T = Wrap[T = A]]) -> Int64 effects {{Error}}\n    \
-             requires anthill.reflect.SortDomain[T = A] = tag3(e).takeN(5).length()\n  \
-             operation open() -> Int64 effects {{Error}} = at[A = Colour]([])\n  \
-             operation held() -> Int64 effects {{Error}} = atHeld[A = Colour]([])\n"
-        ),
+    let src = |at: &str| {
+        program(
+            ns,
+            &format!(
+                "{WRAP}{TWO_INSTANCES}  \
+                 rule tag3(?w: List[T = Wrap[T = ?t]], ?x: Wrap[T = ?t]) :- holder(h: ?x)\n  \
+                 operation atHeld[A](e: List[T = Wrap[T = A]]) -> Int64 effects {{Error}}\n    \
+                 requires anthill.reflect.SortDomain[T = A] = tag3(e).takeN(5).length()\n  \
+                 operation held() -> Int64 effects {{Error}} = atHeld[A = Colour]([])\n{at}"
+            ),
+        )
+    };
+    let errs = crate::common::load_errors_of(&src(
+        "  operation at[A](e: List[T = Wrap[T = A]]) -> Int64 effects {Error} = tag3(e).takeN(5).length()\n",
+    ));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &[
+            "`at` cites `wi0rrqp.l2.tag3` at its type parameter `A`, and holds no `SortDomain` there",
+            "write `requires SortDomain[T = A]` on `at`",
+        ],
+        "at",
     );
-    let mut interp = crate::common::interp_for(&src);
-    assert_eq!(call_int(&mut interp, &format!("{ns}.open")), 2, "no SortDomain held: both");
+    let mut interp = crate::common::interp_for(&src(""));
     assert_eq!(call_int(&mut interp, &format!("{ns}.held")), 1, "SortDomain held: the one at `Colour`");
 }
 
@@ -1173,7 +1188,7 @@ fn an_operations_own_requires_reached_through_a_constructor_is_filled() {
              rule signPr[A](?p: Pr[T = A], ?c) :- WeakOrd[T = A], ?p <=> pr(a: ?x, b: ?y), Util.sign(?x, ?y, ?c)\n  \
              sort Driver\n    \
              operation viaSign[A](p: Pr[T = A]) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
-             requires WeakOrd[T = A] = signPr(p).head.c\n    \
+             requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = signPr(p).head.c\n    \
              operation desc() -> Int64 effects {{Error, Error[EmptyStream]}} =\n      \
              viaSign[A = Int64, WeakOrd = Descending](pr(a: 1, b: 5))\n    \
              operation asc() -> Int64 effects {{Error, Error[EmptyStream]}} =\n      \
@@ -1204,8 +1219,8 @@ fn a_head_bound_beside_the_constructor_reads_the_same() {
     entity box(a: T, b: T)
     rule orderSelf(?p: Self, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
     rule orderAtT(?p: Box[T = T], ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)
-    operation selfOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = orderSelf(p).head.c
-    operation atTOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = orderAtT(p).head.c
+    operation selfOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderSelf(p).head.c
+    operation atTOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = T] = orderAtT(p).head.c
   end
   sort Driver
     import NS.Box.{box}
@@ -1349,7 +1364,7 @@ const OUTSIDE: &str = r#"
   sort Out
     import NS.Box.{box}
     operation mk() -> Box[T = Int64, O = Ascending] = box(a: 1, b: 5)
-    operation cite[A](b: Box[T = A]) -> Int64 effects {Error, Error[EmptyStream]} = Box.order(b).head.c
+    operation cite[A](b: Box[T = A]) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = A] = Box.order(b).head.c
     operation call[A](b: Box[T = A]) -> Int64 = Box.directOf(b)
     operation cited() -> Int64 effects {Error, Error[EmptyStream]} = cite(mk())
     operation called() -> Int64 = call(mk())
@@ -1551,7 +1566,7 @@ fn a_slot_at_the_citers_own_parameter_is_refused_for_a_call_and_a_citation() {
     crate::common::assert_refused_naming(
         &crate::common::load_errors_of(&outside(
             "wi0rrqp.pcite",
-            "operation cite[A, P](b: Box[T = A, O = P]) -> Int64 effects {Error, Error[EmptyStream]} =\n      \
+            "operation cite[A, P](b: Box[T = A, O = P]) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = A] =\n      \
              Box.order(b).head.c\n    \
              operation cited() -> Int64 effects {Error, Error[EmptyStream]} = cite(mk())",
         )),
@@ -1604,8 +1619,8 @@ fn each_clause_reaches_its_own_of_two_requirements_on_one_sort() {
     entity entry(k1: K, k2: K, v1: V, v2: V)
     rule keyOrder(?p, ?c) :- ?p <=> entry(k1: ?a, k2: ?b, v1: ?, v2: ?), WeakOrd.compare(?a, ?b, ?c)
     rule valOrder(?p, ?c) :- ?p <=> entry(k1: ?, k2: ?, v1: ?a, v2: ?b), WeakOrd.compare(?a, ?b, ?c)
-    operation keyOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = keyOrder(p).head.c
-    operation valOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} = valOrder(p).head.c
+    operation keyOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = K], anthill.reflect.SortDomain[T = V] = keyOrder(p).head.c
+    operation valOf(p: Self) -> Int64 effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = K], anthill.reflect.SortDomain[T = V] = valOrder(p).head.c
   end
   sort Driver
     import NS.Pair2.{entry}
@@ -1865,7 +1880,7 @@ fn one_provider_or_a_named_parameter_is_read() {
             "operation agree() -> Int64 effects {Error, Error[EmptyStream]} = \
              CBox.two(asc(), asc()).head.c\n    \
              operation first[A](b1: CBox[T = A], b2: CBox[T = A]) -> Int64 effects {Error, \
-             Error[EmptyStream]} = CBox.order(b1).head.c\n    \
+             Error[EmptyStream]} requires anthill.reflect.SortDomain[T = A] = CBox.order(b1).head.c\n    \
              operation runFirst() -> Int64 effects {Error, Error[EmptyStream]} = first(asc(), desc())\n    \
              operation viaP[A](p: CBox[T = A], q: CBox[T = A]) -> Int64 = CBox.direct(p)\n    \
              operation runViaP() -> Int64 = viaP(desc(), asc())",
@@ -1878,7 +1893,7 @@ fn one_provider_or_a_named_parameter_is_read() {
         &TWO_BOXES.replace(
             "OPS",
             "operation second[A](b1: CBox[T = A], b2: CBox[T = A]) -> Int64 effects {Error, \
-             Error[EmptyStream]} = CBox.order(b2).head.c",
+             Error[EmptyStream]} requires anthill.reflect.SortDomain[T = A] = CBox.order(b2).head.c",
         ),
     ));
     assert!(
@@ -1979,7 +1994,8 @@ fn a_named_slot_is_filled_only_by_what_the_citation_writes() {
     let source = |body: &str| program(ns, &format!("{RANKED}  sort Cite\n    import NS.Ranked.{{ranked}}\n{body}  end\n"));
     let via = |requires: &str, ranked: &str, call: &str, cite: &str| {
         format!(
-            "    operation via[A](x: A, y: A) -> Int64 {e} requires {requires} = {ranked}.{call}\n    \
+            "    operation via[A](x: A, y: A) -> Int64 {e} requires {requires}, anthill.reflect.SortDomain[T = A] =\n      \
+             {ranked}.{call}\n    \
              operation t() -> Int64 {e} = {cite}\n"
         )
     };

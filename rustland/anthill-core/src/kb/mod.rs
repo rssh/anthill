@@ -4632,7 +4632,8 @@ impl KnowledgeBase {
     }
 
     /// WI-20261115-YR3N7 — is `rel` a sort's DERIVED `fill`, one clause per constructor
-    /// (`kb::fill_derive`)? Not its value face, nor a written or primitive domain's relation.
+    /// (`kb::fill_derive`)? Not its value face, nor a written domain's or an outer-type test's
+    /// relation.
     pub(crate) fn is_derived_fill_relation(&self, rel: Symbol) -> bool {
         self.fill_relation_sort(rel)
             .and_then(|s| self.sort_domain(s))

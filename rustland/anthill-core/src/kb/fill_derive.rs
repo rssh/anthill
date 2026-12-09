@@ -60,6 +60,10 @@
 //! `true`, then `false`. Not a hand-written domain: that is domain-defining, and a disjunction in
 //! its body would propose each literal to a bound value in turn (WI-20261115-YR3N7).
 //!
+//! **NOR HAS A SORT WITH NO CONSTRUCTORS** (proposal 077 question 9): `sort Base end`, whose
+//! values are those of the sorts that require it, gets the same waiting check,
+//! `Base.__fill(?x) :- anthill.kernel.domain(?x, Base)` ([`derive_no_constructors`]).
+//!
 //! **THE DICTIONARY IS HANDED IN, NEVER A HEAD ARGUMENT** (060 §5): `?self` is the clause's
 //! implicit parameter — a requirement READ, which `apply_domain` fills through the citation
 //! channel (`resolve::within_requirements_goal`), handing the WHOLE dictionary to each clause
@@ -99,8 +103,11 @@ pub(crate) enum SortDomainKind {
     /// §1) — it IS the generator, and replaces the derivation (060 §2.2). A block's may have
     /// conditions, which its clauses read where a derived clause does ([`WrittenDomain`]).
     Written,
-    /// An INFINITE literal sort: `fill` is the waiting type check.
-    Primitive,
+    /// `fill` is the OUTER-TYPE TEST, `anthill.kernel.domain(?x, T)`: it waits on an unbound
+    /// value and generates nothing ([`derive_outer_type_test`]). An INFINITE literal sort's,
+    /// and a sort's with no constructors that declares no operation (`sort Base end`, proposal
+    /// 077 question 9).
+    OuterTypeTest,
 }
 
 /// The primitives whose values are FINITELY MANY literals, each with its literals in generation
@@ -173,13 +180,12 @@ impl SortDomainEntry {
     /// (`resolve::FrameState::SizeRounds`)? A derived `fill` with a case with fields does — the
     /// only kind of case a round pays for; one of nullary constructors only is answered whole in
     /// a round of size 0, so it opens none. A written domain does: its own relation may reach
-    /// fills that pay, and they then share one round. A primitive's waiting check generates
-    /// nothing.
+    /// fills that pay, and they then share one round. The outer-type test generates nothing.
     pub(crate) fn generates_by_size(&self) -> bool {
         match self.kind {
             SortDomainKind::Derived => self.fielded,
             SortDomainKind::Written => true,
-            SortDomainKind::Primitive => false,
+            SortDomainKind::OuterTypeTest => false,
         }
     }
 }
@@ -205,7 +211,8 @@ struct Candidate {
 }
 
 /// Derive the `SortDomain` of every sort in `pending` — a sort with constructors, each with
-/// its written `domain` when it has one — and of every primitive.
+/// its written `domain` when it has one, and a sort with no constructors and no type parameter
+/// ([`derive_no_constructors`]) — and of every primitive.
 ///
 /// Runs at the drain, after every file's sorts are loaded: a field type naming a
 /// parameterised sort bare is repaired against that sort's parameter list, which a forward
@@ -218,6 +225,10 @@ pub(crate) fn run(
     derive_primitives(kb, &mut errors);
     let mut candidates: Vec<Candidate> = Vec::new();
     for (job, written) in pending {
+        if written.is_none() && job.ctors.is_empty() {
+            derive_no_constructors(kb, &job, &mut errors);
+            continue;
+        }
         if let Some(WrittenDomain { fill, conditions }) = written {
             // A WRITTEN domain is the sort's `fill` as it stands, read at the conditions it
             // writes — where the typer lays them out, after `SortDomain`'s own chain and the
@@ -420,8 +431,9 @@ fn value_face_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Option<Symbol> {
 }
 
 /// The internal relation `<sort>.__fill`, which only `sort`'s `SortDomain` entry names: a
-/// DERIVED `fill`'s cases, one clause per constructor, and a primitive's waiting check where
-/// its `.domain` names something else ([`value_face_symbol`]).
+/// DERIVED `fill`'s cases, one clause per constructor, a primitive's waiting check where its
+/// `.domain` names something else ([`value_face_symbol`]), and the outer-type test of a sort
+/// with no constructors ([`derive_no_constructors`]).
 fn internal_fill_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Symbol {
     let qn = kb.qualified_name_of(sort).to_string();
     let internal = format!("{qn}.__fill");
@@ -461,47 +473,169 @@ fn derive_primitives(kb: &mut KnowledgeBase, errors: &mut Vec<LoadError>) {
             derive_literal_cases(kb, sort, domain, literals);
             continue;
         }
-        let Some(check) = kb.try_resolve_symbol(crate::kb::typing::TYPE_DOMAIN_GOAL) else {
-            errors.push(LoadError::Other {
-                message: format!(
-                    "WI-20260925-SHED7: `{}` is not declared, so the primitive `{qn}` has no \
-                     `fill`",
-                    crate::kb::typing::TYPE_DOMAIN_GOAL
-                ),
-            });
-            return;
-        };
         // A primitive's one clause is its face too: it has a variable head.
         let fill = value_face_symbol(kb, sort).unwrap_or_else(|| internal_fill_symbol(kb, sort));
-        let self_type = kb.make_sort_ref(sort);
-        let (x_var, x) = fresh_global_var(kb, "x");
-        let head = pos_fn(kb, fill, &[x]);
-        let body = vec![pos_fn(kb, check, &[x, self_type])];
-        let body_nodes = kb.term_body_to_nodes(&body);
-        // WI-20261121-G8E02 — the primitive's one clause, labeled by the relation it is
-        // the clause of (`Int64.domain`), which names it alone.
-        let rid = kb.assert_rule_debruijn_with_nodes(
-            head,
-            body_nodes,
-            ClauseKind::Rule,
-            domain,
-            None,
-            ClauseLabel::Derived(fill),
-        );
-        kb.install_rule_type_bounds(rid, &[(x_var, crate::eval::value::Value::term(self_type))]);
-        kb.record_sort_domain(
-            sort,
-            SortDomainEntry {
-                fill,
-                params: Vec::new(),
-                conditions: Vec::new(),
-                sub_offset: 0,
-                kind: SortDomainKind::Primitive,
-                reads: 0,
-                fielded: false,
-            },
-        );
+        if !derive_outer_type_test(kb, sort, domain, fill, errors) {
+            return;
+        }
     }
+}
+
+/// Proposal 077 question 9 (decided 2026-11-27; for `sort Base end`, user 2026-12-08) — the
+/// `SortDomain` of a sort with no constructors and no type parameter, the only such sort the
+/// loader queues (`load::exit_sort_with_body`), and only one that takes the outer-type test
+/// ([`why_no_outer_type_test`]): `load::derive_sort_domains` declined every other
+/// ([`declined_with_no_constructors`]). It has no constructor to walk, so its `fill` is the
+/// outer-type test, which accepts a value of a sort that requires it (`domain(boom("b"), Base)`
+/// holds where `Boom requires Base`), refutes another, and waits on an unbound one. Its relation
+/// is the internal `<Sort>.__fill`: it gets no `.domain` to cite, as `Bool` gets none
+/// ([`derive_literal_cases`]).
+fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut Vec<LoadError>) {
+    debug_assert!(
+        why_no_outer_type_test(kb, job.sort).is_none(),
+        "a sort with no constructors that takes no outer-type test is declined before it is derived",
+    );
+    let fill = internal_fill_symbol(kb, job.sort);
+    derive_outer_type_test(kb, job.sort, job.domain, fill, errors);
+}
+
+/// Proposal 077 question 9 — why `sort`, a sort with no constructors and no type parameter, takes
+/// NO outer-type test as its `fill`; `None` where it takes one. It takes one where its values are
+/// those of the sorts that require it: its chain declares no operation (`SortClass::OperationFree`),
+/// or its values of its own come from a provision at itself alone
+/// (`typing::own_values_by_a_provision_alone`: `Handle provides PartialEq[T = Handle]`, which makes
+/// no value; user, 2026-12-08). A spec (`SortClass::Dictionary`) is checked by its value's
+/// provider, a deep test (077 question 9, refined 2026-12-05) not built; a sort an operation of
+/// its own returns or receives values of (`SortClass::OwnValues`) holds values the outer-type
+/// test has not been measured on. ONE RULE for the derivation ([`declined_with_no_constructors`])
+/// and for a later load ([`refuse_outer_type_tests_given_an_operation`]), so a program has the
+/// test in one load exactly where it has it in two.
+fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
+    use crate::kb::typing::SortClass;
+    match crate::kb::typing::sort_class(kb, sort) {
+        SortClass::OperationFree => None,
+        SortClass::OwnValues if crate::kb::typing::own_values_by_a_provision_alone(kb, sort) => None,
+        SortClass::Dictionary => Some(
+            "a value typed at it is its provider, which checks it — a test not built yet (proposal \
+             077 question 9, refined 2026-12-05)",
+        ),
+        SortClass::OwnValues => Some(
+            "its values are its own (an operation of its own returns or receives one), and no \
+             check of them is built yet (proposal 077 question 9)",
+        ),
+        // The loader queues this job for a sort body that declares no constructor, and the
+        // class says it has one.
+        SortClass::Data => Some(
+            "it declares no constructor in its body, and has constructors: its domain is not \
+             derived from one declaration of them",
+        ),
+    }
+}
+
+/// Proposal 077 question 9 — does `sort`, a sort with no constructors and no type parameter, have
+/// NO domain ([`why_no_outer_type_test`])? Then the reason is recorded and `true` is answered,
+/// before its own `domain` relation or a `SortDomain` block of it is read as its domain
+/// (`load::derive_sort_domains`' first pass): a domain written there would stand beside a value
+/// no outer-type test was measured on. A citation at such a sort is refused at load, as before
+/// (proposal 077 S3.5d).
+pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol) -> bool {
+    let Some(why) = why_no_outer_type_test(kb, sort) else {
+        return false;
+    };
+    decline(kb, sort, format!("a sort with no constructors has no domain when {why}"));
+    true
+}
+
+/// Proposal 077 question 9 — A SORT WHOSE DOMAIN IS THE OUTER-TYPE TEST IS GIVEN NO OPERATION
+/// LATER. The test was derived where the sort took it ([`why_no_outer_type_test`]: its chain
+/// declared no operation), and a domain once derived is not derived again
+/// (`load::derive_sort_domains`). A later load that declares one — a secondary entry's operation
+/// (`namespace q9.Base operation tick() -> Int64 = 1 end`), or one on a sort it requires — makes
+/// the sort a spec, whose value is its provider, or a sort an operation of its own makes values
+/// of, and the test checks neither. So that load is refused, naming the sort, and so is every load
+/// after it while the sort stands so (`/code-review`). The primitives are not asked: their test is
+/// what their values are.
+///
+/// A later PROVISION at the sort itself is not refused (`namespace Handle provides PartialEq[T =
+/// Handle] end`, `wi_szkv7`'s abstract `Handle` given an equality): the sort still takes the test,
+/// by the same rule that gives it the test when the provision is in its own load. MEASURED, the
+/// refusal's first form, any change of the sort's class, failed two of `wi_szkv7`'s rows.
+pub(crate) fn refuse_outer_type_tests_given_an_operation(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let mut sorts: Vec<Symbol> = kb
+        .sort_domains
+        .iter()
+        .filter(|(_, e)| e.kind == SortDomainKind::OuterTypeTest)
+        .map(|(s, _)| s.sym())
+        .filter(|&s| !crate::kb::load::is_prelude_sort_qn(kb.qualified_name_of(s)))
+        .collect();
+    sorts.sort_by_key(|s| s.to_bits());
+    sorts
+        .into_iter()
+        .filter_map(|s| {
+            let why = why_no_outer_type_test(kb, s)?;
+            Some(LoadError::Other {
+                message: format!(
+                    "`{qn}`'s domain is the outer-type test, derived when its chain declared no \
+                     operation (proposal 077 question 9). A later load changes that: {why}. The \
+                     test does not check the values `{qn}` has then. Declare its operations in \
+                     the load that declares `{qn}`",
+                    qn = kb.qualified_name_of(s),
+                ),
+            })
+        })
+        .collect()
+}
+
+/// Give `sort` the OUTER-TYPE TEST as its `fill` — `fill(?x) :- anthill.kernel.domain(?x,
+/// Sort)`, asserted under `domain`, the clause typed at the sort — and record it as the sort's
+/// `SortDomain` entry ([`SortDomainKind::OuterTypeTest`]). `false`, said in `errors`, when
+/// this KB never declared the test.
+fn derive_outer_type_test(
+    kb: &mut KnowledgeBase,
+    sort: Symbol,
+    domain: Symbol,
+    fill: Symbol,
+    errors: &mut Vec<LoadError>,
+) -> bool {
+    let Some(check) = kb.try_resolve_symbol(crate::kb::typing::TYPE_DOMAIN_GOAL) else {
+        errors.push(LoadError::Other {
+            message: format!(
+                "WI-20260925-SHED7: `{}` is not declared, so the sort `{}` has no `fill`",
+                crate::kb::typing::TYPE_DOMAIN_GOAL,
+                kb.qualified_name_of(sort),
+            ),
+        });
+        return false;
+    };
+    let self_type = kb.make_sort_ref(sort);
+    let (x_var, x) = fresh_global_var(kb, "x");
+    let head = pos_fn(kb, fill, &[x]);
+    let body = vec![pos_fn(kb, check, &[x, self_type])];
+    let body_nodes = kb.term_body_to_nodes(&body);
+    // WI-20261121-G8E02 — the one clause, labeled by the relation it is the clause of
+    // (`Int64.domain`, `Base.__fill`), which names it alone.
+    let rid = kb.assert_rule_debruijn_with_nodes(
+        head,
+        body_nodes,
+        ClauseKind::Rule,
+        domain,
+        None,
+        ClauseLabel::Derived(fill),
+    );
+    kb.install_rule_type_bounds(rid, &[(x_var, crate::eval::value::Value::term(self_type))]);
+    kb.record_sort_domain(
+        sort,
+        SortDomainEntry {
+            fill,
+            params: Vec::new(),
+            conditions: Vec::new(),
+            sub_offset: 0,
+            kind: SortDomainKind::OuterTypeTest,
+            reads: 0,
+            fielded: false,
+        },
+    );
+    true
 }
 
 /// A FINITE primitive's `fill`, in the shape a sort's nullary constructors get

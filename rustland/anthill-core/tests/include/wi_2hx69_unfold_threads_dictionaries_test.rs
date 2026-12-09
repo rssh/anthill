@@ -156,17 +156,17 @@ namespace wi2hx69
 
   sort Driver
     operation citeOwn[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = C.code(byOwn(x, y).head.c)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = C.code(byOwn(x, y).head.c)
     operation descOwn() -> Int64 effects {Error, Error[EmptyStream]} =
       citeOwn[A = Int64, WeakOrd = Descending](1, 5)
     operation plainOwn() -> Int64 effects {Error, Error[EmptyStream]} = C.code(byOwn(1, 5).head.c)
     operation citeVia[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = C.code(byVia(x, y).head.c)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = C.code(byVia(x, y).head.c)
     operation descVia() -> Int64 effects {Error, Error[EmptyStream]} =
       citeVia[A = Int64, WeakOrd = Descending](1, 5)
     operation plainVia() -> Int64 effects {Error, Error[EmptyStream]} = C.code(byVia(1, 5).head.c)
     operation citeHold[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = C.code(byHold(x, y).head.c)
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = C.code(byHold(x, y).head.c)
     operation descHold() -> Int64 effects {Error, Error[EmptyStream]} =
       citeHold[A = Int64, WeakOrd = Descending](1, 5)
     operation plainHold() -> Int64 effects {Error, Error[EmptyStream]} = C.code(byHold(1, 5).head.c)

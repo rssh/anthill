@@ -58,7 +58,7 @@ namespace {ns}
   rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
   rule same(?k, ?c) :- ?c <=> ?k
   operation made[A](x: A, y: A) -> Relation[T = (c: Int64), E = {{Error}}]
-    requires WeakOrd[T = A] = cmp(x, y)
+    requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y)
   operation madeN(k: Int64) -> Relation[T = (c: Int64), E = {{Error}}] = same(k)
   operation firstIs(r: Relation[T = (c: Int64), E = {{Error}}], k: Int64) -> Bool
     effects {{Error, Error[EmptyStream]}} = eq(r.head.c, k)

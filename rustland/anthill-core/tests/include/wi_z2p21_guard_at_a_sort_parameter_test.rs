@@ -228,7 +228,7 @@ fn cited_from_an_operation_body() {
 fn a_generic_callers_bracket_passes_its_requirement() {
     let tail = format!(
         "{}  sort U\n    import anthill.prelude.{{Int64, Bool, Error, EmptyStream}}\n    \
-         operation kr[X]() -> Int64 effects {{Error, Error[EmptyStream]}} requires Sp[C = Red, P = X] = \
+         operation kr[X]() -> Int64 effects {{Error, Error[EmptyStream]}} requires Sp[C = Red, P = X], anthill.reflect.SortDomain[T = X] = \
          Box[P = X].g(red()).head.r\n    \
          operation atBool() -> Int64 effects {{Error, Error[EmptyStream]}} = kr[X = Bool]()\n    \
          operation atInt() -> Int64 effects {{Error, Error[EmptyStream]}} = kr[X = Int64]()\n  end\n",
@@ -276,7 +276,7 @@ fn an_element_at_an_introducer_is_fixed_by_the_citation_either_way() {
   rule viaBool(?r) :- g[B = Bool](red(), true, ?r)
   sort U
     import anthill.prelude.{Int64, Bool, Error, EmptyStream}
-    operation kr[X](v: X) -> Int64 effects {Error, Error[EmptyStream]} requires Sp[C = Red, P = X] = \
+    operation kr[X](v: X) -> Int64 effects {Error, Error[EmptyStream]} requires Sp[C = Red, P = X], anthill.reflect.SortDomain[T = X] = \
       g[B = X](red(), v).head.r
     operation rBool() -> Int64 effects {Error, Error[EmptyStream]} = kr(true)
     operation rInt() -> Int64 effects {Error, Error[EmptyStream]} = kr(3)

@@ -409,10 +409,19 @@ fn a_law_is_asserted_of_a_carriers_own_sort_and_not_at_a_concrete_carrier() {
 }
 
 /// A LAW'S PREMISE THAT IS A RULE'S PREDICATE IS NOT DROPPED. A cited lemma's is passed
-/// over; a law is assumed, and `eq(weight(?a), weight(?b)) :- related(?a, ?b)` without
-/// its premise is "every two weights are equal" — the first cut asserted that, and
-/// `gt(weight(?a), weight(?b))` was refuted of every carrier (/code-review,
-/// reproduced). The law is left out, and said with why.
+/// over; a law is assumed, and `eq(weight(?a), weight(?b)) :- related(weight(?a),
+/// weight(?b))` without its premise is "every two weights are equal" — the first cut
+/// asserted that, and `gt(weight(?a), weight(?b))` was refuted of every carrier
+/// (/code-review, reproduced). The law is left out, and said with why.
+///
+/// `related` is over the weights, `Int64` (077 S3.5d; the user chose it, 2026-12-08). It was
+/// over the sort's `T`, `related(?a: T, ?b: T)` cited as `related(?a, ?b)`, and since S3.5d
+/// that program is refused at load: the law cites `related` at `T`, and an equation holds no
+/// `SortDomain` there. Citing `related` at a closed type is one repair the refusal names. The
+/// other, `rule weight[A](?a: A) = weight(?b) :- require SortDomain[T = A], related(?a, ?b)`,
+/// loads too, and the prover then leaves the law out for its bound `A`, which has no SMT sort
+/// (MEASURED), not for its premise. PASSES EITHER WAY, BY DESIGN, with S3.5d backed out: the
+/// program no longer cites at the sort's parameter.
 #[test]
 fn a_law_whose_premise_is_a_rules_predicate_is_left_out_whole() {
     let out = prove_dry_run("prem", RULE_PREMISE);
@@ -442,8 +451,8 @@ namespace test.zz7ph.prem
   sort Spec
     sort T = ?
     operation weight(a: T) -> Int64
-    rule related(?a: T, ?b: T) :- eq(weight(?a), 7), eq(weight(?b), 7)
-    rule same_weight: eq(weight(?a), weight(?b)) :- related(?a, ?b)
+    rule related(?x: Int64, ?y: Int64) :- eq(?x, 7), eq(?y, 7)
+    rule same_weight: eq(weight(?a), weight(?b)) :- related(weight(?a), weight(?b))
   end
 
   sort Scope
@@ -510,6 +519,13 @@ end
 /// body. Decided by the proved rule's name alone, `outer` read it over the reals and
 /// proved `gt(?x, ?w), gt(?w, ?x)` unsatisfiable of a carrier `PartialOrd` says nothing
 /// of (/code-review, reproduced).
+///
+/// Since 077 S3.5d the program is refused at load, before anything is lowered: `outer` cites
+/// `both`'s columns, typed at `PScope`'s `T`, at a type nothing in `outer` fixes, and holds no
+/// `SortDomain` there (060.1 §9 item 5). Until then the lowering refused it, "`PScope.both`:
+/// nothing gives `?var_…`", which stays as its guard: a loaded rule outside the scope fixes the
+/// type it reads `both` at. FAILS with S3.5d's rule refusal backed out: the lowering's refusal
+/// is the one reported.
 #[test]
 fn a_rule_of_a_parametric_scope_inlined_from_outside_it_is_refused_too() {
     let out = prove_dry_run(
@@ -532,9 +548,10 @@ end
     let refused = errors(&out);
     assert_eq!(refused.len(), 1, "stderr:\n{}", out.stderr);
     assert!(
-        refused[0].starts_with(
-            "error: test.zz7ph.inl.outer: `test.zz7ph.inl.PScope.both`: nothing gives `?var_"
-        ),
+        refused[0].contains(
+            "`outer` cites `test.zz7ph.inl.PScope.both` at a type nothing in it fixes, and holds \
+             no `SortDomain` there"
+        ) && refused[0].contains("write the type in the goal's bracket"),
         "{}",
         refused[0]
     );

@@ -17,8 +17,9 @@
 //! each fill that reads one is (`domain_value_reads_by_this_thread`, S3.3).
 //!
 //! BACK-OUTS, measured over `wi_tests` (2026-12-06; one build, a switch per mechanism, removed
-//! after). Each fails the rows it names and no other row of the binary. The control passes under
-//! each, by design.
+//! after). Each fails the rows it names and no other row of the binary. The control passed under
+//! each, by design. Since 077 S3.5d the control's program is refused at load: no program passes
+//! nothing, and the counters' mover is that refusal backed out (the design doc's "S3.5d — built").
 //!
 //!   * [G] a guarded column keeps its conformance check and gets no parameter read (S3.3's
 //!     taken by default 2): the guarded fill and the guarded binding. Outside this file, the three
@@ -100,14 +101,6 @@ namespace s35a
   end
   rule n4(?r: Result[T = ?t, E = ?e]) :- true
   rule viaBag(1) :- n4(ok(value: bag(items: [1])))
-
-  -- An operation holding the guard's spec and not the column's domain: it passes nothing for the
-  -- column (S3.5d refuses it at load).
-  sort Driver
-    operation viaOp[A](x: A) -> Int64 effects {Error} requires Marker[T = A] =
-      tagged(x).head.t
-    operation intOp() -> Int64 effects {Error} = viaOp[A = Int64](1)
-  end
 end
 
 namespace anthill.prelude.Int64
@@ -200,16 +193,47 @@ fn a_type_passed_itself_is_bound_as_itself() {
     assert_eq!((pins, reads), (0, 0), "no type pinned or read off a value");
 }
 
-/// THE CONTROL: AN OPERATION THAT HOLDS THE GUARD'S SPEC AND NOT THE COLUMN'S DOMAIN passes the
-/// column nothing, and the clause still reads `A` off the value. Passes either way, BY DESIGN: it
-/// is the control that the counters the rows above hold at zero are ones a citation that passes
-/// nothing moves. S3.5d refuses the citation at load, naming `requires SortDomain[T = A]`.
+/// AN OPERATION THAT HOLDS THE GUARD'S SPEC AND NOT THE COLUMN'S DOMAIN IS REFUSED AT LOAD (077
+/// S3.5d): `viaOp[A]` cites `tagged` at its own `A` holding `Marker[T = A]` alone, and the refusal
+/// names the `SortDomain[T = A]` to add. With it, `viaOp[A = Int64](1)` answers `1`, and nothing
+/// is pinned or read off the value: the citation passes `A`'s domain, which the clause binds `A`
+/// to when it opens.
+///
+/// Until S3.5d this was THE CONTROL, passing either way BY DESIGN: `viaOp` loaded, its citation
+/// passed the column nothing, and the clause read `A` off the value (counted), the control that
+/// the counters the rows above hold at zero are ones a citation that passes nothing moves. No
+/// program passes nothing now: the counters' mover is this refusal backed out (measured on s33's
+/// `countUnheldAt`, in the design doc's "S3.5d — built"). FAILS with S3.5d's operation refusal
+/// backed out: the program loads.
 #[test]
-fn an_operation_holding_no_sort_domain_passes_nothing() {
+fn an_operation_holding_no_sort_domain_is_refused() {
+    let via_op = |requires: &str| {
+        let anchor = "  rule viaBag(1) :- n4(ok(value: bag(items: [1])))\n";
+        PROGRAM.replace(
+            anchor,
+            &format!(
+                "{anchor}  sort Driver\n    \
+                 operation viaOp[A](x: A) -> Int64 effects {{Error}} requires {requires} =\n      \
+                 tagged(x).head.t\n    \
+                 operation intOp() -> Int64 effects {{Error}} = viaOp[A = Int64](1)\n  end\n"
+            ),
+        )
+    };
+    let errs = crate::common::load_errors_of(&via_op("Marker[T = A]"));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &[
+            "`viaOp` cites `s35a.tagged` at its type parameter `A`, and holds no `SortDomain` there",
+            "add `SortDomain[T = A]` to the `requires` of `viaOp`",
+        ],
+        "viaOp",
+    );
     let (pins, reads) = (domain_value_pins_by_this_thread(), domain_value_reads_by_this_thread());
-    assert_eq!(crate::common::run_int64(PROGRAM, "s35a.Driver.intOp"), Ok(1));
+    let src = via_op("Marker[T = A], anthill.reflect.SortDomain[T = A]");
+    assert_eq!(crate::common::run_int64(&src, "s35a.Driver.intOp"), Ok(1));
     let read = domain_value_pins_by_this_thread() - pins + domain_value_reads_by_this_thread() - reads;
-    assert!(read > 0, "the clause read `A` off the value: counted {read}");
+    assert_eq!(read, 0, "the citation passed `A`'s domain: nothing pinned or read off the value");
 }
 
 // ── S3.5b — the routes S3.3 left ────────────────────────────────────────────────────────────

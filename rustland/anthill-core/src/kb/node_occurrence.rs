@@ -72,6 +72,20 @@ pub enum ApplyDispatch {
 
 // ── NodeOccurrence ──────────────────────────────────────────────
 
+/// Proposal 077 S3.5b — what a clause's typing wrote on a goal it cites
+/// ([`NodeOccurrence::column_types`]): the goal's application with each argument the type its
+/// relation's column is at there, and whether the typing refused the goal — for what an
+/// argument writes, or for a type it leaves open. 077 S3.5d: a goal the typing refused is not
+/// refused again where its routing finds nothing to pass; and `unheld`, whether the routing
+/// refused it for a type its clause holds no `SortDomain` at, is not refused again where a
+/// citation of the clause reads the goals that pass nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GoalColumnStamp {
+    pub columns: TermId,
+    pub refused: bool,
+    pub unheld: bool,
+}
+
 /// Positional wrapper. Carries span + owner around content; the inner
 /// `NodeKind` discriminates what kind of content (expression, rule head,
 /// future kinds).
@@ -1634,14 +1648,14 @@ impl NodeOccurrence {
     /// Proposal 077 S3.5b — record the types this goal puts its relation's columns at, in its
     /// clause's terms, or clear them. One writer ([`super::typing::stamp_goal_column_types`]).
     /// No-op on non-Expr kinds.
-    pub fn set_column_types(&self, columns: Option<TermId>) {
+    pub fn set_column_types(&self, columns: Option<GoalColumnStamp>) {
         if let NodeKind::Expr { column_types, .. } = &self.kind {
             column_types.set(columns);
         }
     }
 
     /// The types [`Self::set_column_types`] recorded, or `None`.
-    pub fn column_types(&self) -> Option<TermId> {
+    pub fn column_types(&self) -> Option<GoalColumnStamp> {
         match &self.kind {
             NodeKind::Expr { column_types, .. } => column_types.get(),
             _ => None,
@@ -1800,7 +1814,7 @@ pub enum NodeKind {
         /// goal is at every instance (060.1 §8.20). Written by the typing pass
         /// ([`super::typing::stamp_goal_column_types`]); read by the routing pass for what a typed
         /// column's parameter read is passed. `None` on every other node.
-        column_types: Cell<Option<TermId>>,
+        column_types: Cell<Option<GoalColumnStamp>>,
         /// Typer-attached inferred type for this occurrence (WI-284):
         /// the `TypeResult.ty` the typer computes but historically
         /// discarded. Kept here — a third per-node annotation alongside

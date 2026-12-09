@@ -98,7 +98,7 @@ namespace test.cbrd2.chain.cited
   import anthill.prelude.{Int64, Error, EmptyStream, Ord}
   import test.cbrd2.chain.{cmpOrd, Descending, Ascending}
   operation viaOrd[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-    requires Ord[T = A] = cmpOrd(x, y).head.c
+    requires Ord[T = A], anthill.reflect.SortDomain[T = A] = cmpOrd(x, y).head.c
   operation viaD() -> Int64 effects {Error, Error[EmptyStream]} =
     viaOrd[A = Int64, Ord = Descending](1, 5)
   operation viaA() -> Int64 effects {Error, Error[EmptyStream]} =

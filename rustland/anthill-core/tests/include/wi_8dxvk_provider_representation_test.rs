@@ -79,11 +79,14 @@ end
     );
 }
 
+/// `generic` holds `A`'s `SortDomain` beside its `Tagger`: `keep`'s column is typed at `A`, and
+/// the citation passes the column's domain (077 S3.5d refuses it at load without one).
 #[test]
 fn rigid_caller_threads_selected_dictionary_to_introduced_requirement() {
     let src = r#"
 namespace test.dxvkRigid
  import anthill.prelude.{Int64, Bool, Error, EmptyStream}
+ import anthill.reflect.SortDomain
  sort Tagger
   sort C = ?
   sort Out = ?
@@ -104,7 +107,7 @@ namespace test.dxvkRigid
  rule keep[A](?x: A, ?r) :- require t: Tagger[C = A, Out = Int64], t.code(?r)
  sort Driver
   operation generic[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-    requires Tagger[C = A, Out = Int64] = keep(x).head.r
+    requires Tagger[C = A, Out = Int64], SortDomain[T = A] = keep(x).head.r
   operation selected() -> Int64 effects {Error, Error[EmptyStream]} = generic[A = Red, Tagger = Other](red())
  end
 end

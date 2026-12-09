@@ -451,6 +451,18 @@ fn an_operation_returns_the_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
         })
 }
 
+/// Proposal 077 question 9 (user, 2026-12-08: a sort that only provides a spec at itself gets the
+/// waiting type check, in one load as in two) — has `sort` values of its own
+/// ([`SortClass::OwnValues`]) BY A PROVISION AT ITSELF ALONE? It provides a spec at itself
+/// ([`provides_at_itself`]: `Handle provides PartialEq[T = Handle]`), its chain declares no
+/// operation (so no operation of its own returns or receives its value), and it is not opaque.
+/// Such a provision says an operation of the SPEC receives the sort's value. It makes none: the
+/// sort's values are still those of the sorts that require it.
+pub(crate) fn own_values_by_a_provision_alone(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let canon = kb.canonical_sort_sym(sort);
+    !kb.opaque_sorts.contains(&canon) && !chain_declares_an_operation(kb, canon) && provides_at_itself(kb, canon)
+}
+
 /// Does `sort` provide a spec with one of the spec's parameters bound to `sort` itself
 /// (`Symbol provides PartialEq[T = Symbol]`) — which makes it that spec's carrier, a sort with
 /// values of its own? A binding to the sort's own PARAMETER (`Ord provides WeakOrd[T = T]`)

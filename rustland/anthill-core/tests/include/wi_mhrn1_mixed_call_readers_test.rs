@@ -347,7 +347,7 @@ fn a_mixed_bool_view_call_answers_through_the_callers_dictionary() {
         "  rule less[A](?a: A, ?b: A) :- WeakOrd[T = A], Util.isLess(?b, x: ?a)\n  \
          sort Driver\n    \
          operation citeLess[A](x: A, y: A) -> Bool effects {Error, Error[EmptyStream]}\n      \
-         requires WeakOrd[T = A] =\n      \
+         requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n      \
          let r = less(x, y)\n      \
          r.isEmpty\n    \
          operation lessDesc() -> Bool effects {Error, Error[EmptyStream]} =\n      \
@@ -376,7 +376,7 @@ fn a_mixed_value_slot_call_takes_the_callers_dictionary() {
         "  rule viaOp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], ?c <=> Util.sign(?b, x: ?a)\n  \
          sort Driver\n    \
          operation cite[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-         requires WeakOrd[T = A] = viaOp(x, y).head.c\n    \
+         requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaOp(x, y).head.c\n    \
          operation desc() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
          cite[A = Int64, WeakOrd = Descending](1, 5)\n    \
          operation asc() -> Int64 effects {Error, Error[EmptyStream]} =\n      \

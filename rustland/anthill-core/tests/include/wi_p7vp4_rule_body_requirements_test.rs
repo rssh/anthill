@@ -71,7 +71,7 @@ namespace wip7vp4.ord
 
   sort Driver
     operation viaRule[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = cmp(x, y).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y).head.c
     operation viaInt[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
       requires WeakOrd[T = A] = cmpInt().head.c
 
@@ -355,7 +355,7 @@ namespace wip7vp4.slots
 
   sort Driver
     operation cite[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires WeakOrd[T = A] = viaOp(x, y).head.c
+      requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaOp(x, y).head.c
     operation desc() -> Int64 effects {Error, Error[EmptyStream]} =
       cite[A = Int64, WeakOrd = Descending](1, 5)
     operation asc() -> Int64 effects {Error, Error[EmptyStream]} =
@@ -645,7 +645,7 @@ fn a_woven_slot_call_that_waits_keeps_its_slots() {
                   rule late[A](?b: A, ?e: A, ?c) :- WeakOrd[T = A], Util.sign(?b, ?a, ?c), same2(?e, ?a)\n  \
                   sort Driver\n    \
                   operation citeLate[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-                  requires WeakOrd[T = A] = late(x, y).head.c\n    \
+                  requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = late(x, y).head.c\n    \
                   operation lateDesc() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
                   citeLate[A = Int64, WeakOrd = Descending](1, 5)\n  \
                   end\n";
@@ -666,7 +666,7 @@ fn a_slot_routes_whichever_parameter_pins_it() {
                   rule rOrder[A](?b: A, ?y: A, ?c) :- WeakOrd[T = A], same2(?y, ?a), Util.sign(?a, ?b, ?c)\n  \
                   sort Driver\n    \
                   operation citeOrder[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-                  requires WeakOrd[T = A] = rOrder(x, y).head.c\n    \
+                  requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = rOrder(x, y).head.c\n    \
                   operation orderDesc() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
                   citeOrder[A = Int64, WeakOrd = Descending](1, 5)\n  \
                   end\n";
@@ -724,7 +724,7 @@ namespace wip7vp4.partial
 
   sort Driver
     operation cite[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Score[T = A] = viaBoth(x).head.c
+      requires Score[T = A], anthill.reflect.SortDomain[T = A] = viaBoth(x).head.c
     operation heat() -> Int64 effects {Error, Error[EmptyStream]} =
       cite[A = Colour, Score = ByHeat](red())
   end
@@ -897,7 +897,7 @@ fn a_bool_view_call_answers_through_the_callers_dictionary() {
     let driver = "  rule less[A](?a: A, ?b: A) :- WeakOrd[T = A], Util.isLess(?a, ?b)\n  \
                   sort Driver\n    \
                   operation citeLess[A](x: A, y: A) -> Bool effects {Error, Error[EmptyStream]}\n      \
-                  requires WeakOrd[T = A] =\n      \
+                  requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n      \
                   let r = less(x, y)\n      \
                   r.isEmpty\n    \
                   operation lessDesc() -> Bool effects {Error, Error[EmptyStream]} =\n      \
@@ -963,7 +963,7 @@ namespace wip7vp4.negated
 
   sort Driver
     operation negCite[A](x: A) -> Bool effects {Error, Error[EmptyStream]}
-      requires Score[T = A] =
+      requires Score[T = A], anthill.reflect.SortDomain[T = A] =
       let r = negate(viaBoth(x, 3))
       r.isEmpty
     operation negHeat() -> Bool effects {Error, Error[EmptyStream]} =
@@ -1018,7 +1018,7 @@ fn a_subtype_argument_does_not_block_a_slot_route() {
                   rule viaS[A](?a: A, ?b: A, ?s, ?c) :- WeakOrd[T = A], Util2.sign2(?a, ?b, ?s, ?c)\n  \
                   sort Driver\n    \
                   operation citeS[A](x: A, y: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-                  requires WeakOrd[T = A] = viaS(x, y, circle()).head.c\n    \
+                  requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = viaS(x, y, circle()).head.c\n    \
                   operation subtypeDesc() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
                   citeS[A = Int64, WeakOrd = Descending](1, 5)\n  \
                   end\n";
@@ -1248,7 +1248,7 @@ namespace wip7vp4.split
   sort Driver
     import anthill.prelude.{Error, EmptyStream}
     operation citeW[X](x: X) -> Colour effects {Error, Error[EmptyStream]}
-      requires Palette[T = X] = w(x: x).head.c
+      requires Palette[T = X], anthill.reflect.SortDomain[T = X] = w(x: x).head.c
     operation warmCool() -> Colour effects {Error, Error[EmptyStream]} =
       citeW[X = Rod, Palette = Cool](rod())
   end
@@ -1275,7 +1275,7 @@ fn a_named_argument_bool_view_call_answers_through_the_callers_dictionary() {
     let driver = "  rule lessN[A](?a: A, ?b: A) :- WeakOrd[T = A], Util.isLess(x: ?a, y: ?b)\n  \
                   sort Driver\n    \
                   operation citeLessN[A](x: A, y: A) -> Bool effects {Error, Error[EmptyStream]}\n      \
-                  requires WeakOrd[T = A] =\n      \
+                  requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n      \
                   let r = lessN(x, y)\n      \
                   r.isEmpty\n    \
                   operation lessNDesc() -> Bool effects {Error, Error[EmptyStream]} =\n      \
@@ -1334,7 +1334,7 @@ fn cite_driver(sort: &str, rule: &str) -> String {
     format!(
         "  sort {sort}\n    \
          operation cite[A](x: A, y: A) -> Int64 effects {{Error, Error[EmptyStream]}}\n      \
-         requires WeakOrd[T = A] = {rule}(x, y).head.c\n    \
+         requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = {rule}(x, y).head.c\n    \
          operation desc() -> Int64 effects {{Error, Error[EmptyStream]}} =\n      \
          cite[A = Int64, WeakOrd = Descending](1, 5)\n    \
          operation asc() -> Int64 effects {{Error, Error[EmptyStream]}} =\n      \

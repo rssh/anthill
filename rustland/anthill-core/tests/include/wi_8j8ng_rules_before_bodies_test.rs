@@ -126,7 +126,7 @@ const CMP_RULE: &str = r#"  sort Descending
   rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)"#;
 
 const MADE: &str = r#"  operation made[A](x: A, y: A) -> Relation[T = (c: Int64), E = {Error}]
-    requires WeakOrd[T = A] = cmp(x, y)
+    requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y)
   operation firstIs(r: Relation[T = (c: Int64), E = {Error}], k: Int64) -> Bool
     effects {Error, Error[EmptyStream]} = eq(r.head.c, k)"#;
 

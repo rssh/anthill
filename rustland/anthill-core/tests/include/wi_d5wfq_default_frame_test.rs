@@ -291,7 +291,7 @@ namespace d5wfq.generic
     operation m() -> C = Pc2.both()
     rule model(vs: C) :- vs <=> Pc2.both()
     rule modelArg(vs: C) :- vs <=> Pc2.fillOne([])
-    operation count() -> Int64 effects {Error} = model.takeN(5).length()
+    operation count() -> Int64 effects {Error} requires anthill.reflect.SortDomain[T = C] = model.takeN(5).length()
   end
   sort OSat[C, E]
     requires Pc2[C = C, Element = E]
@@ -399,7 +399,7 @@ namespace d5wfq.cite
     requires Pc2[C = C, Element = E]
     rule model(vs: C) :- vs <=> Pc2.both()
     rule plain(vs: C) :- vs === vs
-    operation count() -> Int64 effects {Error} = model.takeN(5).length()
+    operation count() -> Int64 effects {Error} requires anthill.reflect.SortDomain[T = C] = model.takeN(5).length()
   end
   sort DSat[C, E = Bit]
     requires Pc2[C = C, Element = E]

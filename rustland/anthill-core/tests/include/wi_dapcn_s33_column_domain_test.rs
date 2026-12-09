@@ -15,9 +15,11 @@
 //!   * at a variable the argument is at EVERY instance of (`[]`, `ok(value: "s")`; 060.1 §8.20),
 //!     WI-857's absence, which no fill reads and which is refused, naming why, where one does.
 //!
-//! Where nothing was passed, the fill still reads the type off the value, as before; S3.5 refuses
-//! that. Each such read is counted (`resolve::domain_value_reads_by_this_thread`), and each row
-//! here counts none but the control and an operation's ground part with no domain, which say why.
+//! Where nothing was passed, the fill read the type off the value. Each such read is counted
+//! (`resolve::domain_value_reads_by_this_thread`), and each row here counts none. Since 077 S3.5d a
+//! citation that would pass nothing is refused at load (`a_citation_that_would_pass_nothing_is_refused`,
+//! until then the control that the counter moves): no program reaches the read, which S3.5e
+//! deletes. The counter's mover is that refusal backed out (the design doc's "S3.5d — built").
 //!
 //! A `SortDomain` guard no longer keeps a column to its conformance check: it is the domain the
 //! column fills through. So 077's row 2 as 077 wrote it — `?w <=> [?]` with no `fill` — answers
@@ -29,9 +31,9 @@
 //!
 //! BACK-OUTS, measured at these rows (2026-12-04; one build, a switch per mechanism; the design
 //! doc's "S3.3 — built" has the table). The type-itself row came after the switches, from the
-//! review, and was measured by an edit in place under [C] and [Y]. The control (`a_fill_with_nothing_passed_reads_the_value`)
-//! and `an_operation_passes_the_sort_domain_it_holds` pass under every one, by design (each says
-//! why).
+//! review, and was measured by an edit in place under [C] and [Y]. The control (then
+//! `a_fill_with_nothing_passed_reads_the_value`, refused at load since S3.5d) and
+//! `an_operation_passes_the_sort_domain_it_holds` pass under every one, by design (each says why).
 //!
 //!   * [P] no parameter reads (the clause builds no dictionary), and [D] the run time ignoring
 //!     the built one: the nine rows that pass a dictionary or an absence through a parameter read
@@ -133,10 +135,6 @@ namespace s33
     operation okRed() -> Int64 effects {Error} = okAt[X = Colour](red)
     operation okFive() -> Int64 effects {Error} = n4(ok(value: 5)).takeN(9).length()
     operation okBag() -> Int64 effects {Error} = n4(ok(value: bag(items: [1]))).takeN(9).length()
-    -- KIND 1 (060.1 §8.23; S3.5d refuses it at load): `X` is held by no `SortDomain`, so the
-    -- citation passes the cell nothing, and its fill reads the element's type off the value.
-    operation countUnheldAt[X]() -> Int64 effects {Error} = Gen[T = X].cell.takeN(9).length()
-    operation unheld() -> Int64 effects {Error} = countUnheldAt[X = Colour]()
   end
 end
 "#;
@@ -153,30 +151,41 @@ fn colours() -> Vec<(String, bool)> {
     ["[red]", "[green]", "[blue]"].iter().map(|s| (s.to_string(), true)).collect()
 }
 
-/// THE INSTRUMENT COUNTS. A citation at a caller's type parameter the caller holds no
-/// `SortDomain` for passes nothing (060.1 §8.23, refused at load by S3.5d): `countUnheldAt[X]`
-/// cites `Gen[T = X].cell` so, and the cell's fill reads the element's type off the value, and
-/// cannot generate it. Passes either way, BY DESIGN: it is the control that the counter the rows
-/// below hold at zero is one a fill with nothing passed moves.
+/// A CITATION THAT WOULD PASS NOTHING IS REFUSED AT LOAD (077 S3.5d; 060.1 §8.23, §9 item 5).
+/// `countUnheldAt[X]` cites `Gen[T = X].cell` at its own type parameter, and holds no `SortDomain`
+/// there: refused, naming the line to write. With it, `countAt` answers the three colours
+/// ([`an_operation_passes_the_sort_domain_it_holds`]). A goal asked with no citation is typed
+/// where it is asked, as a written query is (077 S3.5c): the bare `pick(?r)` fixes no element
+/// type, and is refused before anything runs.
 ///
-/// Until 077 S3.5c the mover was `pick` asked with no citation, a goal no load routed. A goal
-/// built at run time is typed where it is asked now, as a written query is: the bare `pick(?r)`
-/// fixes no element type, and is refused before anything runs.
-///
-/// Passes under S3.3's switches, by design. Fails under 077 S3.5c's [R], by its count: the
-/// citation's goal, typed again as written when it is drained, reads nothing off the value.
+/// Until S3.5d this was THE INSTRUMENT'S CONTROL, passing either way BY DESIGN: `countUnheldAt`
+/// loaded, its citation passed the cell nothing, and the cell's fill read the element's type off
+/// the value (counted), and could not generate it. Until S3.5c the mover was the bare `pick(?r)`,
+/// a goal no load routed. No program passes nothing now, so the rows below hold the counter at
+/// zero with no row of the suite moving it: its mover is this refusal backed out, measured in the
+/// design doc's "S3.5d — built". FAILS with S3.5d's operation refusal backed out: the program
+/// loads.
 #[test]
-fn a_fill_with_nothing_passed_reads_the_value() {
+fn a_citation_that_would_pass_nothing_is_refused() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
     let refused = crate::common::try_query_unary(&mut kb, "s33.pick")
         .expect_err("a bare `pick(?r)` fixes no element type");
     assert!(refused.to_string().contains("nothing fixes its `T`"), "{refused}");
-    let (n, reads) = call("s33.Driver.unheld");
-    assert!(
-        !matches!(n, Ok(anthill_core::eval::Value::Int(3))),
-        "passed nothing, the cell cannot generate its element: got {n:?}",
+    let unheld = PROGRAM.replace(
+        "    operation okBag()",
+        "    operation countUnheldAt[X]() -> Int64 effects {Error} = Gen[T = X].cell.takeN(9).length()\n    \
+         operation okBag()",
     );
-    assert!(reads > 0, "and its fill read the element's type off the value: counted {reads}");
+    let errs = crate::common::load_errors_of(&unheld);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &[
+            "`countUnheldAt` cites `s33.Gen.cell` at its type parameter `X`, and holds no `SortDomain` there",
+            "write `requires SortDomain[T = X]` on `countUnheldAt`",
+        ],
+        "countUnheldAt",
+    );
 }
 
 /// A CONCRETE TYPE AT THE GOAL. `viaColour`'s `pick(?x)` puts `pick`'s element at `Colour`, and

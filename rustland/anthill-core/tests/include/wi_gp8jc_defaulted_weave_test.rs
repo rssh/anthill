@@ -277,11 +277,11 @@ namespace gp8jc.rank
 
   sort Driver
     operation bothAt[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = rankBoth(x, dark()).head.r1
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rankBoth(x, dark()).head.r1
     operation bothOther[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = rankBoth(x, dark()).head.r2
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rankBoth(x, dark()).head.r2
     operation mixedDirect[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}
-      requires Rank[T = A] = mixed(x).head.r2
+      requires Rank[T = A], anthill.reflect.SortDomain[T = A] = mixed(x).head.r2
     operation heatAt() -> Int64 effects {Error, Error[EmptyStream]} =
       bothAt[A = Colour, Rank = ByHeat](red())
     operation heatOther() -> Int64 effects {Error, Error[EmptyStream]} =

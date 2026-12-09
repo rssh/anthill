@@ -491,13 +491,13 @@ fn cited_counts(ns: &str, rules: &str, rel: &str) -> [(i64, Option<i64>); 3] {
         &[ORDERS],
         &format!(
             "{rules}\n  sort Driver\n    \
-             operation n[A](x: A, y: A) -> Int64 effects {{Error}} requires WeakOrd[T = A] = \
+             operation n[A](x: A, y: A) -> Int64 effects {{Error}} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = \
              {rel}(x, y).takeN(5).length()\n    \
              operation desc() -> Int64 effects {{Error}} = n[A = Int64, WeakOrd = Descending](1, 5)\n    \
              operation asc() -> Int64 effects {{Error}} = n[A = Int64, WeakOrd = Ascending](1, 5)\n    \
              operation plain() -> Int64 effects {{Error}} = {rel}(1, 5).takeN(5).length()\n    \
              operation first[A](x: A, y: A) -> Int64 effects {{Error, Error[EmptyStream]}} \
-             requires WeakOrd[T = A] = {rel}(x, y).head.c\n    \
+             requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = {rel}(x, y).head.c\n    \
              operation descC() -> Int64 effects {{Error, Error[EmptyStream]}} = \
              first[A = Int64, WeakOrd = Descending](1, 5)\n    \
              operation ascC() -> Int64 effects {{Error, Error[EmptyStream]}} = \

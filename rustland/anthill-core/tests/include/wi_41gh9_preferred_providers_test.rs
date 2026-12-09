@@ -677,7 +677,7 @@ fn under_unranked_the_facts_choose_nothing() {
                rule rk[A](?a: A, ?c) :- Rank[T = A], Rank.rank(?a, ?c)\n  \
                sort Driver\n    \
                operation viaRule[A](x: A) -> Int64 effects {Error, Error[EmptyStream]}\n      \
-               requires Rank[T = A] = rk(x).head.c\n    \
+               requires Rank[T = A], anthill.reflect.SortDomain[T = A] = rk(x).head.c\n    \
                operation chosen() -> Int64 effects {Error, Error[EmptyStream]} =\n      \
                viaRule[A = Int64, Rank = ByName](1)\n    \
                operation silent() -> Int64 = Rank.rank(1)\n  end\nend\n";

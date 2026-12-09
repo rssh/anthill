@@ -23427,7 +23427,9 @@ pub(crate) struct DomainJob {
     pub(crate) domain: Symbol,
     /// The sort's declared type parameters in declaration order.
     pub(crate) params: Vec<crate::kb::fill_derive::DomainParam>,
-    /// One entry per constructor, in DECLARATION order.
+    /// One entry per constructor, in DECLARATION order. EMPTY for a sort with no constructors
+    /// and no type parameter (`sort Base end`; proposal 077 question 9), whose `fill` is the
+    /// outer-type test ([`crate::kb::fill_derive::run`]).
     pub(crate) ctors: Vec<DomainCtor>,
     /// The SORT DECLARATION's own span — where the derived `<Sort>.domain` clause
     /// reports its head (WI-20260911-WT8WG).
@@ -23464,10 +23466,13 @@ pub(crate) struct DomainCtor {
 /// fields first inside a case) as the specification of order, and each primitive's
 /// waiting type check.
 ///
-/// A SORT WITH NO DOMAIN — a field nothing can fill, a sort with no constructors that is
-/// no primitive — keeps WI-742's ladder: its bound is the conformance check alone, which
-/// delays and flounders loudly at the drain. [`KnowledgeBase::sort_domain_decline_reason`]
-/// says why a candidate declined.
+/// A SORT WITH NO DOMAIN — a field nothing can fill; a sort with no constructors that has a
+/// type parameter, or an operation declared on it or on a sort it requires — keeps WI-742's
+/// ladder: its bound is the conformance check alone, which delays and flounders loudly at the
+/// drain. A sort with no constructors and no type parameter whose chain declares no operation
+/// (`sort Base end`), a provision at itself or not, has the outer-type test (proposal 077 question
+/// 9, `fill_derive::why_no_outer_type_test`). [`KnowledgeBase::sort_domain_decline_reason`] says
+/// why a candidate declined.
 pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     let mut errors: Vec<LoadError> = Vec::new();
     let jobs = std::mem::take(&mut kb.domain_jobs);
@@ -23496,6 +23501,13 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         if kb.has_sort_domain(job.sort) {
             // Already defined — a re-load of the same file, or an earlier batch. A
             // second derivation would be a second set of answers, not a replacement.
+            continue;
+        }
+        // Proposal 077 question 9 — a sort with no constructors takes a domain only where
+        // `fill_derive::why_no_outer_type_test` gives it the outer-type test. Any other is
+        // declined HERE, before its own `domain` relation or a `SortDomain` block of it is read
+        // as its domain below (`/code-review`).
+        if job.ctors.is_empty() && super::fill_derive::declined_with_no_constructors(kb, job.sort) {
             continue;
         }
         let sort_qn = kb.qualified_name_of(job.sort).to_string();
@@ -23681,6 +23693,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // (`kb::fill_derive`). Every sort's parameters are recorded now, so a field naming a
     // parameterised sort bare can be repaired against its declaration.
     errors.extend(super::fill_derive::run(kb, pending));
+    errors.extend(super::fill_derive::refuse_outer_type_tests_given_an_operation(kb));
     errors
 }
 
@@ -50103,6 +50116,17 @@ impl<'a> Loader<'a> {
             // has an induction principle and an infinite domain), while a derived
             // domain also needs every field's type to be one this can name.
             self.collect_domain_job(&entities, sort_functor, domain_params, s.span);
+        } else if param_refs.is_empty()
+            && !s.is_type_param
+            && !is_prelude_sort_qn(self.kb.qualified_name_of(sort_functor))
+        {
+            // Proposal 077 question 9 (user, 2026-11-27; for `sort Base end`, 2026-12-08) —
+            // A SORT WITH NO CONSTRUCTORS HAS A DOMAIN TOO. It has none to walk, so its job
+            // has no constructors; the drain gives it the outer-type test, which waits on an
+            // unbound value and generates nothing (`fill_derive::run`), or says why not. A
+            // sort with a type parameter is not queued: its test is the deep one (077 question
+            // 9, refined 2026-12-05), not built. A primitive is `fill_derive`'s own.
+            self.collect_domain_job(&[], sort_functor, domain_params, s.span);
         }
     }
 

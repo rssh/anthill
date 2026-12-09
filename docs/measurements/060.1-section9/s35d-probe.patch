@@ -1,0 +1,437 @@
+diff --git a/rustland/anthill-core/src/dapcn_s35d.rs b/rustland/anthill-core/src/dapcn_s35d.rs
+new file mode 100644
+index 000000000..0fda5f626
+--- /dev/null
++++ b/rustland/anthill-core/src/dapcn_s35d.rs
+@@ -0,0 +1,81 @@
++//! TEMPORARY — WI-20261127-DAPCN S3.5d measurement probe (077 S3.5d; 060.1 §9 item 5, §8.23).
++//! Not for commit: measured, then kept as a patch beside the S3.5 probes
++//! (`docs/measurements/060.1-section9/`).
++//!
++//! At load, each route that passes a typed column's parameter read NOTHING is written, with what
++//! left it so:
++//!   `op-…`   an operation body's citation (`relation::domain_param_citation_route`);
++//!   `goal-…` a rule body's goal or a query's (`rule_goal_routes::domain_param_route`).
++//!
++//! `ANTHILL_DAPCN_S35D=log` writes them and changes nothing. `=refuse` writes them and refuses
++//! the S3.5d class at load:
++//!   `op-rigid`    the citation fixes the column's variable at a rigid of the citing operation
++//!                 (its own type parameter or its sort's) that its chain holds no `SortDomain`
++//!                 for;
++//!   `goal-caller` a rule-body goal fixes it at a variable of the calling clause, or at a
++//!                 compound over one, that the clause holds no `SortDomain` read for.
++//!
++//! Each distinct line is written once a process, to `ANTHILL_DAPCN_S35D_LOG` (default
++//! `/tmp/dapcn_s35d.log`): `tag \t who \t detail`. `who` is the test (libtest names each test's
++//! thread after it), or `main:<pid>:<argv>` for a spawned binary.
++
++use std::collections::HashSet;
++use std::io::Write;
++use std::sync::{Mutex, OnceLock};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Mode {
++    Off,
++    Log,
++    Refuse,
++}
++
++pub fn mode() -> Mode {
++    static M: OnceLock<Mode> = OnceLock::new();
++    *M.get_or_init(|| match std::env::var("ANTHILL_DAPCN_S35D").as_deref() {
++        Ok("log") => Mode::Log,
++        Ok("refuse") => Mode::Refuse,
++        _ => Mode::Off,
++    })
++}
++
++pub fn on() -> bool {
++    mode() != Mode::Off
++}
++
++pub fn refuse() -> bool {
++    mode() == Mode::Refuse
++}
++
++fn who() -> String {
++    let t = std::thread::current();
++    match t.name() {
++        Some(n) if n != "main" => n.to_string(),
++        _ => format!(
++            "main:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++    }
++}
++
++static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
++
++/// Write one hit, once a process.
++pub fn hit(tag: &str, detail: String) {
++    if !on() {
++        return;
++    }
++    let mut line = format!("{tag}\t{}\t{}", who(), detail.replace(['\n', '\t'], " "));
++    {
++        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
++        if !g.get_or_insert_with(HashSet::new).insert(line.clone()) {
++            return;
++        }
++    }
++    line.push('\n');
++    let path = std::env::var("ANTHILL_DAPCN_S35D_LOG").unwrap_or_else(|_| "/tmp/dapcn_s35d.log".into());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
+diff --git a/rustland/anthill-core/src/kb/typing/relation.rs b/rustland/anthill-core/src/kb/typing/relation.rs
+index 091570e2b..579f86cbc 100644
+--- a/rustland/anthill-core/src/kb/typing/relation.rs
++++ b/rustland/anthill-core/src/kb/typing/relation.rs
+@@ -1515,6 +1515,8 @@ pub(crate) struct PendingCitationRoutes {
+     /// goal read as a citation is not: the goal's own router completes what its bracket leaves
+     /// ([`super::rule_goal_routes`]).
+     from_operation_body: bool,
++    /// S3.5D PROBE — how many leading `param_rigids` are the enclosing sort's.
++    sort_rigid_len: usize,
+ }
+ 
+ /// Route a citation an operation or `const` body writes ([`route_citation`]).
+@@ -1545,6 +1547,7 @@ fn citation_routes(
+         declared,
+         selections,
+         from_operation_body: true,
++        sort_rigid_len: env.enclosing_instance_param_rigids().len(),
+     };
+     kb.pending_citation_routes.push(pending);
+ }
+@@ -1990,7 +1993,7 @@ fn citation_requirement_routes(
+             // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` at the
+             // type this citation fixes it to.
+             if let Some(p) = domain_param_read_slot(kb, read) {
+-                let route = domain_param_citation_route(kb, pending, p, &fresh, &carrier_subst);
++                let route = domain_param_citation_route(kb, pending, p, &fresh, &carrier_subst, misfits);
+                 any |= route.is_some();
+                 routes.push(route);
+                 continue;
+@@ -2354,6 +2357,7 @@ fn goal_edge_citation(
+         declared,
+         selections,
+         from_operation_body: false,
++        sort_rigid_len: 0,
+     };
+     Ok((edge, unfixed))
+ }
+@@ -2384,43 +2388,80 @@ fn domain_param_citation_route(
+     p: u32,
+     fresh: &[VarId],
+     carrier_subst: &Substitution,
++    misfits: &mut Vec<CarriedMisfit>,
+ ) -> Option<TermId> {
++    // S3.5D PROBE — what the hit names: the cited relation, where it is cited from.
++    let probe_where = |kb: &KnowledgeBase| {
++        format!(
++            "rel={} in_op={} p={p}",
++            kb.qualified_name_of(pending.relation),
++            pending.from_operation_body
++        )
++    };
+     if carrier_subst.is_contradiction() {
++        crate::dapcn_s35d::hit("op-contradiction", probe_where(kb));
+         return None;
+     }
+-    let at = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned()?;
++    let Some(at) = fresh
++        .get(p as usize)
++        .and_then(|f| carrier_subst.resolve_as_value(*f).cloned())
++    else {
++        crate::dapcn_s35d::hit("op-unfixed", probe_where(kb));
++        return None;
++    };
+     let at = walk_type_deep_value(kb, carrier_subst, &at);
+     // The typer's mark for a type it could not infer (`[]` is `List[T = ??T]`, `ok(value: "s")`
+     // a `Result` at `E = ??_`) is open: the argument is at every instance of it.
+     let at = open_literal_type_vars(kb, &at);
+-    let at = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
++    let Ok(at) = crate::kb::node_occurrence::value_to_term(kb, &at) else {
++        crate::dapcn_s35d::hit("op-noterm", probe_where(kb));
++        return None;
++    };
+     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+     let syms = ProjectionSyms::resolve(kb)?;
+     let (chain, param_rigids, subst) = (&pending.chain, pending.param_rigids.as_slice(), &pending.subst);
+     let in_operation = pending.from_operation_body;
+     let (mut at_rigid, mut at_ground) = (Vec::new(), Vec::new());
++    // S3.5D PROBE — the part each closure could not route.
++    let mut probe_rigids: Vec<Var> = Vec::new();
++    let mut probe_vars: Vec<Var> = Vec::new();
++    let mut probe_grounds: Vec<TermId> = Vec::new();
+     let built = domain_dictionary_over(
+         kb,
+         &syms,
+         spec,
+         at,
+-        &mut |kb, v| match v {
+-            Var::Rigid(_) => {
+-                let rigid = Value::term(kb.alloc(Term::Var(v)));
+-                sort_domain_route(kb, chain, param_rigids, subst, spec, &rigid, &syms, &mut at_rigid)
++        &mut |kb, v| {
++            let routed = match v {
++                Var::Rigid(_) => {
++                    let rigid = Value::term(kb.alloc(Term::Var(v)));
++                    sort_domain_route(kb, chain, param_rigids, subst, spec, &rigid, &syms, &mut at_rigid)
++                }
++                Var::Global(_) if in_operation => every_instance_absence(kb),
++                _ => None,
++            };
++            if routed.is_none() {
++                if v.is_rigid() {
++                    probe_rigids.push(v);
++                } else {
++                    probe_vars.push(v);
++                }
+             }
+-            Var::Global(_) if in_operation => every_instance_absence(kb),
+-            _ => None,
++            routed
+         },
+         // An operation's route is a dictionary eval builds, as its column read's is: a ground
+         // part with no domain to build passes nothing. A rule-body goal's is a value the fill
+         // reads, which may be the type itself (`concrete_domain_or_type`).
+         &mut |kb, ty| {
+-            if in_operation {
++            let routed = if in_operation {
+                 sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(ty), &syms, &mut at_ground)
+             } else {
+                 concrete_domain_or_type(kb, ty)
++            };
++            if routed.is_none() {
++                probe_grounds.push(ty);
+             }
++            routed
+         },
+     );
+     let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
+@@ -2434,6 +2475,48 @@ fn domain_param_citation_route(
+     if built.is_none() && in_operation && passes_as_itself(kb, at) {
+         return Some(passed_type_route(kb, at));
+     }
++    if built.is_none() && crate::dapcn_s35d::on() {
++        let shown = type_display_name(kb, at);
++        let place = probe_where(kb);
++        if let Some(v) = probe_rigids.first().copied() {
++            // Which of the body's rigids: its sort's (the first `sort_rigid_len`) or its own.
++            let index = param_rigids
++                .iter()
++                .position(|(_, t)| matches!(kb.get_term(*t), Term::Var(w) if *w == v));
++            let (name, whose) = match index {
++                Some(i) => (
++                    kb.local_name_of(param_rigids[i].0.name()).to_string(),
++                    if i < pending.sort_rigid_len { "sort" } else { "own" },
++                ),
++                None => ("?".to_string(), "unlisted"),
++            };
++            crate::dapcn_s35d::hit(
++                "op-rigid",
++                format!("{place} whose={whose} name={name} at={shown} at_rigid={}", at_rigid.len()),
++            );
++            if in_operation && crate::dapcn_s35d::refuse() {
++                misfits.push(CarriedMisfit::Unprovided {
++                    requirement: format!("SortDomain[T = {name}]"),
++                    owner: pending.relation,
++                    why: format!(
++                        "S3.5D PROBE: the citation fixes a typed column at `{name}`, which the \
++                         citing operation holds no `SortDomain` for; write `requires \
++                         SortDomain[T = {name}]`"
++                    ),
++                });
++            }
++        } else if let Some(v) = probe_vars.first() {
++            crate::dapcn_s35d::hit("op-var", format!("{place} var={v:?} at={shown}"));
++        } else if let Some(g) = probe_grounds.first().copied() {
++            let ground = type_display_name(kb, g);
++            crate::dapcn_s35d::hit("op-ground", format!("{place} ground={ground} at={shown}"));
++        } else {
++            crate::dapcn_s35d::hit(
++                "op-other",
++                format!("{place} at={shown} at_rigid={} at_ground={}", at_rigid.len(), at_ground.len()),
++            );
++        }
++    }
+     built
+ }
+ 
+diff --git a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+index b24328cc4..b939b5545 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -2870,12 +2870,153 @@ fn domain_param_route(
+     p: u32,
+ ) -> GuardRoute {
+     match stamped_param_at(kb, site, callee_clause, p) {
+-        StampedAt::At(at) => return stamped_type_route(kb, fd, caller, &at),
+-        StampedAt::Open => return GuardRoute::NoGuard,
++        StampedAt::At(at) => {
++            let route = stamped_type_route(kb, fd, caller, &at);
++            if matches!(route, GuardRoute::NoGuard) && crate::dapcn_s35d::on() {
++                return s35d_probe_stamped(kb, fd, caller, site, callee_clause, p, &at);
++            }
++            return route;
++        }
++        StampedAt::Open => {
++            crate::dapcn_s35d::hit("goal-open", s35d_probe_where(kb, caller, callee_clause, p));
++            return GuardRoute::NoGuard;
++        }
+         // The clause never answers the goal, so it is passed nothing.
+-        StampedAt::NotItsHead => return GuardRoute::NoGuard,
++        StampedAt::NotItsHead => {
++            crate::dapcn_s35d::hit("goal-notitshead", s35d_probe_where(kb, caller, callee_clause, p));
++            return GuardRoute::NoGuard;
++        }
+         StampedAt::Unstamped => {}
+     }
++    let route = domain_param_route_unstamped(kb, fd, caller, site, callee_clause, p);
++    if matches!(route, GuardRoute::NoGuard) {
++        crate::dapcn_s35d::hit("goal-unstamped", s35d_probe_where(kb, caller, callee_clause, p));
++    }
++    route
++}
++
++/// S3.5D PROBE — the relation of clause `rid`, for a hit.
++fn s35d_probe_rel(kb: &KnowledgeBase, rid: RuleId) -> String {
++    match kb.rule_head_value(rid) {
++        Value::Term { id, .. } => kb
++            .head_functor(*id)
++            .map(|f| kb.qualified_name_of(f).to_string())
++            .unwrap_or_else(|| "?".into()),
++        _ => "?node".into(),
++    }
++}
++
++/// S3.5D PROBE — where a goal's route was asked: the caller and the callee.
++fn s35d_probe_where(kb: &KnowledgeBase, caller: Option<RuleId>, callee_clause: RuleId, p: u32) -> String {
++    let caller = match caller {
++        Some(rid) => s35d_probe_rel(kb, rid),
++        None => "<query>".into(),
++    };
++    format!("caller={caller} callee={} p={p}", s35d_probe_rel(kb, callee_clause))
++}
++
++/// S3.5D PROBE — a stamped goal's route that passes nothing, classed; in refuse mode the S3.5d
++/// class (a variable of the calling clause it holds no `SortDomain` read at) is refused as an
++/// undeclared requirement.
++fn s35d_probe_stamped(
++    kb: &mut KnowledgeBase,
++    fd: Symbol,
++    caller: Option<RuleId>,
++    site: &Rc<NodeOccurrence>,
++    callee_clause: RuleId,
++    p: u32,
++    at: &Value,
++) -> GuardRoute {
++    let _ = site;
++    let place = s35d_probe_where(kb, caller, callee_clause, p);
++    let shown = type_display_name_value(kb, at);
++    let any = fact_key_any(kb);
++    let term = crate::kb::node_occurrence::value_to_term(kb, at).ok();
++    if term == Some(any) {
++        crate::dapcn_s35d::hit("goal-any-nosd", format!("{place} at={shown}"));
++        return GuardRoute::NoGuard;
++    }
++    // Every variable of the type, and those the caller holds no read at.
++    let mut vars: Vec<Var> = Vec::new();
++    fn collect<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Var>) {
++        match ty.head(kb) {
++            ViewHead::Var(v) => out.push(v),
++            ViewHead::Functor { pos_arity, .. } => {
++                view_any_child(kb, ty, pos_arity, |c| {
++                    collect(kb, c, out);
++                    false
++                });
++            }
++            _ => {}
++        }
++    }
++    collect(kb, at, &mut vars);
++    if vars.is_empty() {
++        crate::dapcn_s35d::hit("goal-concrete", format!("{place} at={shown}"));
++        return GuardRoute::NoGuard;
++    }
++    let Some(rid) = caller else {
++        crate::dapcn_s35d::hit("goal-query-var", format!("{place} at={shown}"));
++        return GuardRoute::NoGuard;
++    };
++    let mut unread: Vec<Var> = Vec::new();
++    for v in &vars {
++        if callers_own_domain(kb, fd, rid, &Value::Var(*v)).is_none() {
++            unread.push(*v);
++        }
++    }
++    if unread.is_empty() {
++        crate::dapcn_s35d::hit("goal-caller-allread", format!("{place} at={shown}"));
++        return GuardRoute::NoGuard;
++    }
++    // What the first unread variable is to the caller.
++    let v = Value::Var(unread[0]);
++    let class = if caller_param_at(kb, rid, &v).is_some() {
++        "declared-param".to_string()
++    } else if type_reaches_the_head(kb, rid, &v) {
++        let columns: Vec<u32> = rule_head_var_slots(kb, rid).iter().map(|(_, _, d)| *d).collect();
++        let bounds: Vec<u32> = kb.rule_type_bounds(rid).iter().map(|(d, _)| *d).collect();
++        let target = unread[0];
++        let hits: Vec<(u32, bool)> = clause_var_stamps(kb, rid)
++            .into_iter()
++            .filter(|(d, _)| columns.contains(d))
++            .filter(|(_, stamp)| kb.mentions_var(stamp, &|w| w == target))
++            .map(|(d, _)| (d, bounds.contains(&d)))
++            .collect();
++        let typed = hits.iter().any(|(_, b)| *b);
++        format!("head-{}", if typed { "typed" } else { "inferred" })
++    } else {
++        "body".to_string()
++    };
++    let whole = if vars.len() == 1 && term.is_some_and(|t| matches!(kb.get_term(t), Term::Var(_))) {
++        "var"
++    } else {
++        "compound"
++    };
++    let target = unread[0];
++    let in_clause = clause_var_stamps(kb, rid).iter().any(|(_, s)| kb.mentions_var(s, &|w| w == target));
++    crate::dapcn_s35d::hit(
++        "goal-caller",
++        format!("{place} class={class} shape={whole} at={shown} in_clause_stamps={in_clause} var={target:?}"),
++    );
++    if crate::dapcn_s35d::refuse() {
++        if let Some(spec) = kb.try_resolve_symbol(SORT_DOMAIN_SPEC) {
++            return GuardRoute::Undeclared(spec, None);
++        }
++    }
++    GuardRoute::NoGuard
++}
++
++/// [`domain_param_route`] for a goal its typing wrote no column types on (S3.5D PROBE: split
++/// out, unchanged).
++fn domain_param_route_unstamped(
++    kb: &mut KnowledgeBase,
++    fd: Symbol,
++    caller: Option<RuleId>,
++    site: &Rc<NodeOccurrence>,
++    callee_clause: RuleId,
++    p: u32,
++) -> GuardRoute {
+     let at = guard_carrier_at_goal(kb, site, callee_clause, p);
+     if let Some(at) = at.as_ref().filter(|at| instance_is_concrete(kb, at)) {
+         return match crate::kb::node_occurrence::value_to_term(kb, at)
+diff --git a/rustland/anthill-core/src/lib.rs b/rustland/anthill-core/src/lib.rs
+index 442b32882..14b8ee1ea 100644
+--- a/rustland/anthill-core/src/lib.rs
++++ b/rustland/anthill-core/src/lib.rs
+@@ -31,6 +31,7 @@
+ #![allow(rustdoc::private_intra_doc_links)]
+ 
+ pub mod codegen;
++pub mod dapcn_s35d;
+ pub mod eval;
+ pub mod fs_util;
+ pub mod intern;

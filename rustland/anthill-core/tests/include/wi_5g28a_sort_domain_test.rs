@@ -129,16 +129,30 @@ fn a_bound_value_is_read_through_its_carried_type() {
     );
 }
 
-/// CONTROL — passes either way, BY DESIGN: with `?x` free and no caller, nothing names a
-/// domain, so the clause cannot generate. It flounders LOUDLY — an undecided answer, never
-/// an empty set — which is what the conformance goal alone did before S3.
+/// A FREE TYPE VARIABLE WITH NO CALLER IS REFUSED AT LOAD (077 S3.5d; question 6 (a) of the
+/// design doc, decided 2026-12-07). `anyEl(?x) :- Wrap.el(?x)` cites `el` at the type of its own
+/// untyped column, and no citation of `anyEl` can say which: an untyped column states no
+/// requirement (kernel-language §8.1). Until S3.5d it loaded, and floundered when it ran —
+/// undecided rows only. The repair the refusal names, the column's type written in the head
+/// (`anyEl[A](?x: A)`), is passed `A`'s domain at each citation: `anyEl[A = Colour](?x)` answers
+/// the three colours, definite. FAILS with S3.5d's rule-body refusal backed out: `anyEl` loads.
 #[test]
-fn a_free_type_variable_with_no_caller_stays_undecided() {
-    let mut kb = crate::common::load_kb_with(&uncited("  rule anyEl(?x) :- Wrap.el(?x)\n"));
-    let answers = crate::common::query_unary(&mut kb, "wi5g28a.s3u.anyEl");
-    assert!(
-        !answers.is_empty() && answers.iter().all(|(_, definite)| !*definite),
-        "no domain and no caller: undecided rows only, got {answers:?}",
+fn a_free_type_variable_with_no_caller_is_refused() {
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&uncited("  rule anyEl(?x) :- Wrap.el(?x)\n")),
+        &[
+            "`anyEl` cites `wi5g28a.s3u.Wrap.el` at the type of its column `?x`, which it leaves open",
+            "write the type of `?x` in `anyEl`'s head",
+        ],
+        "no domain and no caller",
+    );
+    let mut kb = crate::common::load_kb_with(&uncited(
+        "  rule anyEl[A](?x: A) :- Wrap.el(?x)\n  rule colours(?x) :- anyEl[A = Colour](?x)\n",
+    ));
+    assert_eq!(
+        crate::common::definite_unary(&mut kb, "wi5g28a.s3u.colours").len(),
+        3,
+        "the repair, cited at `Colour`",
     );
 }
 

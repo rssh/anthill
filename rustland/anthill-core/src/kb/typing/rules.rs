@@ -1015,7 +1015,7 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         let own_fill = own_fill_kind(kb, rid);
         if matches!(
             own_fill,
-            Some(crate::kb::fill_derive::SortDomainKind::Derived | crate::kb::fill_derive::SortDomainKind::Primitive)
+            Some(crate::kb::fill_derive::SortDomainKind::Derived | crate::kb::fill_derive::SortDomainKind::OuterTypeTest)
         ) {
             continue;
         }
@@ -1578,8 +1578,8 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 /// Can a value of the bound's type be FILLED: its sort has a `SortDomain`, and so does every
 /// argument that sort's `fill` reads — its conditions? A tuple can where each of its components
 /// can. A variable counts: its domain is its parameter read's, which each citation passes,
-/// under a guard or not (077 S3.5). A function type or abstract sort keeps only the
-/// conformance check.
+/// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
+/// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
 fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
         return fields

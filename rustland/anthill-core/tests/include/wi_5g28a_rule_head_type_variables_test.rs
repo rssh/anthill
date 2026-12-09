@@ -38,6 +38,17 @@ use anthill_core::persistence::print::TermPrinter;
 /// The head that TIES two columns to one unwritten element type, plus an operation that
 /// cites it with `params` and declares `ret`.
 fn tied(params: &str, ret: &str) -> String {
+    tied_requiring(params, ret, "")
+}
+
+/// [`tied`], the operation holding `requires` too. A citation at `x.T`, a projection of the
+/// operation's own parameter, passes the `SortDomain` the operation holds there: holding none, it
+/// is refused at load (077 S3.5d), as the rows at `x.T` would be.
+fn tied_at_x(params: &str, ret: &str) -> String {
+    tied_requiring(params, ret, " requires anthill.reflect.SortDomain[T = x.T]")
+}
+
+fn tied_requiring(params: &str, ret: &str, requires: &str) -> String {
     format!(
         "namespace zz5g28a\n\
          \x20 import anthill.prelude.{{List, Int64, String, EmptyStream}}\n\
@@ -45,7 +56,7 @@ fn tied(params: &str, ret: &str) -> String {
          \x20 rule my_rule(?x: List[T = ?t], ?res: List[T = ?t]) :- ?res <=> ?x\n\
          \n\
          \x20 operation o({params}) -> {ret}\n\
-         \x20   effects {{Error, Error[EmptyStream]}}\n\
+         \x20   effects {{Error, Error[EmptyStream]}}{requires}\n\
          \x20   = my_rule(x).head.res\n\
          end\n"
     )
@@ -94,7 +105,7 @@ fn a_mismatched_return_is_refused_through_the_pin() {
 
 #[test]
 fn a_rigid_argument_pins_the_tie_to_its_own_projection() {
-    crate::common::expect_loaded(crate::common::try_load_kb_with(&tied(
+    crate::common::expect_loaded(crate::common::try_load_kb_with(&tied_at_x(
         "x: List, y: List",
         "List[T = x.T]",
     )));
@@ -106,7 +117,7 @@ fn the_other_receivers_projection_is_refused() {
     // in a RULE the tie IS a variable, so `?t := o.x.T` and `y.T` is a different neutral —
     // refused by ordinary σ-equality of one projection.
     crate::common::expect_load_errors(
-        crate::common::try_load_kb_with(&tied("x: List, y: List", "List[T = y.T]")),
+        crate::common::try_load_kb_with(&tied_at_x("x: List, y: List", "List[T = y.T]")),
         &["expected List[T = y.T], got List[T = x.T]"],
     );
 }
@@ -134,7 +145,7 @@ fn the_accepted_rigid_row_evaluates() {
                \x20 rule my_rule(?x: List[T = ?t], ?res: List[T = ?t]) :- ?res <=> ?x\n\
                \n\
                \x20 operation op4(x: List, y: List) -> List[T = x.T]\n\
-               \x20   effects {Error, Error[EmptyStream]}\n\
+               \x20   effects {Error, Error[EmptyStream]} requires anthill.reflect.SortDomain[T = x.T]\n\
                \x20   = my_rule(x).head.res\n\
                \n\
                \x20 operation drive() -> List[T = Letter]\n\

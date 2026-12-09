@@ -100,9 +100,9 @@ fn a_citations_bracket_binds_what_the_rule_declares() {
     let ns = "j9ssg.bracket";
     let rules = format!(
         "  operation two[A](x: A, y: A, d: Bool) -> Int64 {EFFECTS}\n    \
-         requires up: WeakOrd[T = A], down: WeakOrd[T = A] =\n    \
+         requires up: WeakOrd[T = A], down: WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if d then cmp[WeakOrd = down](x, y).head.c else cmp[WeakOrd = up](x, y).head.c\n  \
-         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] = cmp(x, y).head.c\n"
+         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmp(x, y).head.c\n"
     );
     let got = answers(
         ns,
@@ -171,7 +171,7 @@ fn a_bracket_entry_the_rule_does_not_declare_or_admit_is_refused() {
     let errs = crate::common::load_errors_of(&program(
         ns,
         &format!(
-            "  operation g[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] =\n    \
+            "  operation g[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
              cmp[WeakOrd = Ascending](x, y).head.c\n"
         ),
     ));
@@ -232,7 +232,7 @@ fn a_specs_own_rule_reads_the_spec_at_its_own_parameter() {
                 operation cmp2(a: Int64, b: Int64) -> Int64 = sub(b, a)\n  end\n  \
                 import anthill.prelude.PartialEq.{eq}\n";
     let rules = format!(
-        "{spec}  operation viaLaw[A](x: A, y: A) -> Int64 {EFFECTS} requires Cmp2[T = A] =\n    \
+        "{spec}  operation viaLaw[A](x: A, y: A) -> Int64 {EFFECTS} requires Cmp2[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          Cmp2.le(x, y).takeN(1).length()\n"
     );
     expect(
@@ -267,7 +267,7 @@ fn two_names_at_a_citation_name_the_bracket_that_chooses() {
     let two = |rule: &str| {
         format!(
             "  operation g2[A](x: A, y: A) -> Int64 {EFFECTS}\n    \
-             requires up: WeakOrd[T = A], down: WeakOrd[T = A] = {rule}(x, y).head.c\n"
+             requires up: WeakOrd[T = A], down: WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = {rule}(x, y).head.c\n"
         )
     };
     let errs = crate::common::load_errors_of(&program(ns, &two("cmp")));
@@ -294,8 +294,8 @@ fn a_bracket_reaches_the_declared_rule_a_goal_calls() {
     let rules = format!(
         "  rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], cmp(?a, ?b, ?c)\n  \
          operation two[A](x: A, y: A) -> Int64 {EFFECTS}\n    \
-         requires up: WeakOrd[T = A], down: WeakOrd[T = A] = outer[WeakOrd = down](x, y).head.c\n  \
-         operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] = outer(x, y).head.c\n"
+         requires up: WeakOrd[T = A], down: WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = outer[WeakOrd = down](x, y).head.c\n  \
+         operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = outer(x, y).head.c\n"
     );
     let got = answers(
         ns,
@@ -327,14 +327,14 @@ fn a_recursion_passes_its_declared_requirement_at_every_turn() {
          rule oddS(?l) :- ?l <=> cons(?h, nil())\n  \
          rule oddS[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t),\n      \
          ?t <=> cons(?h2, ?r), WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), evenS(?t)\n  \
-         operation isEven[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A] =\n    \
+         operation isEven[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if evenS(l).isEmpty() then 0 else 1\n  \
          rule skipN[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), chkN(?t)\n  \
          rule skipN(?l) :- ?l <=> nil()\n  \
          rule chkN[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r),\n      \
          WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), skipN(?t)\n  \
          rule chkN(?l) :- ?l <=> nil()\n  \
-         operation isSkip[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A] =\n    \
+         operation isSkip[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if skipN(l).isEmpty() then 0 else 1\n  \
          rule triA[E](?l: List[T = E]) :- WeakOrd[T = E], triB(?l)\n  \
          rule triB[E](?l: List[T = E]) :- WeakOrd[T = E], triC(?l)\n  \
@@ -342,7 +342,7 @@ fn a_recursion_passes_its_declared_requirement_at_every_turn() {
          rule triC(?l) :- ?l <=> cons(?h, nil())\n  \
          rule triC[E](?l: List[T = E]) :- WeakOrd[T = E], ?l <=> cons(?h, ?t), ?t <=> cons(?h2, ?r),\n      \
          WeakOrd.compare(?h, ?h2, ?c), Int64.lte(?c, 0), triA(?t)\n  \
-         operation isTri[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A] =\n    \
+         operation isTri[A](l: List[T = A]) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          if triA(l).isEmpty() then 0 else 1\n"
     );
     let at = |op: &str, witness: &str, list: &str| format!("{op}[A = Int64, WeakOrd = {witness}]({list})");
@@ -504,9 +504,9 @@ fn several_requirements_at_one_parameter_are_an_operations() {
         "  rule p[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], Eq[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule same[A](?a: A, ?b: A) :- WeakOrd[T = A], Eq[T = A], Eq.eq(?a, ?b, true)\n  \
          rule p2[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
-         operation both[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], Eq[T = A] =\n    \
+         operation both[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], Eq[T = A], anthill.reflect.SortDomain[T = A] =\n    \
          p(x, y).head.c\n  \
-         operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] = p2(x, y).head.c\n"
+         operation one[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = p2(x, y).head.c\n"
     );
     let got = answers(
         ns,
@@ -558,7 +558,7 @@ fn require_with_the_keyword_is_the_guard() {
          rule rcNamed[A](?a: A, ?b: A, ?c) :- require WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)\n  \
          rule rcTwo[A](?a: A, ?b: A, ?c) :- require WeakOrd[T = A], require Eq[T = A],\n      \
          WeakOrd.compare(?a, ?b, ?c)\n  \
-         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] = rc(x, y).head.c\n"
+         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = rc(x, y).head.c\n"
     );
     let got = answers(
         ns,
@@ -617,9 +617,9 @@ fn a_requirement_under_a_name_is_called_and_bound_by_it() {
          up.compare(?a, ?b, ?c), WeakOrd.compare(?a, ?b, ?d)\n  \
          rule inValue[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], ?c <=> up.compare(?a, ?b)\n  \
          rule inNot[A](?a: A, ?b: A) :- require up: WeakOrd[T = A], not(up.compare(?a, ?b, 0))\n  \
-         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A] = cmpN(x, y).head.c\n  \
+         operation via[A](x: A, y: A) -> Int64 {EFFECTS} requires WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = cmpN(x, y).head.c\n  \
          operation pass[A](x: A, y: A) -> Int64 {EFFECTS}\n    \
-         requires u: WeakOrd[T = A], d: WeakOrd[T = A] = both[up = u, down = d](x, y).head.c\n"
+         requires u: WeakOrd[T = A], d: WeakOrd[T = A], anthill.reflect.SortDomain[T = A] = both[up = u, down = d](x, y).head.c\n"
     );
     let got = answers(
         ns,

@@ -2633,3 +2633,439 @@ walk's. Left, each as it was before item 6 or as a rule's is:
   shape, which an operation's parameter of the same type refuses. `allBase(narrow(3))` at a `Base`
   column and `f((x: true))` at `(x: Int64)` load, in a clause and in a query alike, and the run
   answers `no solutions`. Item 6 keeps the two the same, and changes neither.
+
+## S3.5d — measured (2026-12-07)
+
+What S3.5d would refuse, before it is built. Measured on 662512cca with a probe kept out of the
+build: `docs/measurements/060.1-section9/s35d-probe.patch`, with its runner `s35d-runs.sh` and
+`s35d-census.py` (the runner's header says how to apply, run and read them).
+
+**How.** At load, the probe writes each route that passes a typed column's parameter read nothing,
+with what left it so. An operation body's citation is written at
+`relation::domain_param_citation_route` (`op-…`), a rule body's goal and a query's at
+`rule_goal_routes::domain_param_route` (`goal-…`). In `refuse` mode two classes are refused:
+
+- `op-rigid`: an operation's citation fixes the column's variable at the operation's own type
+  parameter, or at its sort's, and the operation holds no `SortDomain` there. Refused as an
+  unprovided requirement (`CarriedMisfit::Unprovided`), naming `requires SortDomain[T = X]`.
+- `goal-caller`: a rule-body goal fixes it at a variable of the calling clause, or at a compound
+  over one, and the clause holds no read there. Refused as an undeclared requirement
+  (`GuardRoute::Undeclared`).
+
+One run: the full workspace under `scripts/test.sh`, refusing. HEAD passes every row, so a row that
+fails is one the refusal moves. 13 264 passed, 174 failed, 26 ignored (HEAD: 13 438 / 0 / 26). No
+hit is in the standard library, the examples or anthill-todo.
+
+**The hits.**
+
+| class | tests | files | refused |
+|---|---|---|---|
+| `op-rigid`, the operation's own type parameter | 111 | 22 | yes |
+| `op-rigid`, its sort's parameter | 21 | 3 | yes |
+| `goal-caller`, a variable of the calling clause | 63, and 3 CLI runs | 17 | yes |
+| `goal-query-var`, a variable of a query | 19 | 12 | no |
+| `op-ground`, a projection of an argument (`x.T`) | 3 | 1 | no |
+| `op-var`, a rule-body goal's bracket | 3 | 1 | no |
+| `goal-open` and `op-contradiction` | 1 | 1 | no |
+
+**The 174 rows the refusal moves.**
+
+1. **An operation at its own type parameter or its sort's: 125 rows in 23 files.** The plan's class
+   (§9 item 5, §8.23). At the operation's own parameter 106, at its sort's 17, at both 2. They cite
+   at 137 sites, 56 of them 0rrqp's `BOX` fixture under its namespaces. 0rrqp 21, p7vp4 18, s33 13,
+   5g28a's rule_dictionary 9, j9ssg 9, d5wfq 8, atvc1 7, 2hx69 6, cbrd2's typed_execute 6, s35 6,
+   rydnv 5, v69ps 3, and 11 files with one or two. Each is repaired by the line the refusal names.
+   atvc1's `cite_pair` writes `operation viaOrd[A](x: A, y: A) -> Int64 requires WeakOrd[T = A] =
+   ord(x, y).head.c`, and adds `SortDomain[T = A]` to its `requires`, as atvc1's `viaNot` already
+   does since S3.5a.
+2. **A rule-body goal: 46 rows, and 3 of the CLI.** Sorted by reading each row's failure and its
+   fixture. On one row of each kind, the probe also wrote whether the variable is one of the
+   calling clause's own stamps (`in_clause_stamps`).
+   1. **Refused at HEAD already: 19 rows in 10 files.** The goal is at a variable no head column
+      reaches (§8.8's case). S2 refuses it as left open, or a guard's routing refuses it
+      (`` `Marker` at `keep`'s `A` ``). The probe's refusal came second, or took the place of the
+      one the row names. s2 6, 8dxvk 5, cbrd2 2, and one each in 3tfwv, atvc1, p7vp4, s8cbv, and
+      the CLI's kf2sd and zz7ph (`inl`).
+   2. **A goal in a scope: 25 rows in 3 files.** S3.5c reads a scope on a copy of the clause's
+      typing (`settle_scoped_goals`). The column types it writes there do not name the clause's
+      own variables: in each of the three, the variable is in none of the clause's stamps.
+      - yfd7f's `memU`, 10 rows: `(?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail:
+        ?t), memU(?x, ?t))`. The recursive goal is at `memU`'s own type variable. A committed
+        recursion passes the clause's own read (`a_typed_recursion_on_its_own_tail_is_linear`).
+      - h6323's `notGenAssoc` and `notGenMap`, 7 rows: `not(genHas(a(), "b"))` leaves `genHas`'s
+        `M` open. `genAssoc`'s committed `genHas(a(), "b")` fixes it at `Assoc`.
+      - s35c's `nestedNot` and `nestedAll`, 8 rows: `(tagV(?y), not(isColourW(?y))) | false`
+        leaves `tagV`'s `?t` open. `?y` is the head's, and no committed goal types it.
+   3. **A clause at its sort's parameter, which no column of its own carries: 2 rows.** s2's
+      `a_goal_on_the_clauses_own_sort_stands_at_its_instance`: `rule bare(?n) :- held(?b), ?n <=>
+      1` in `sort Box[T]`, over `rule held(?b: Self) :- stock(b: ?b)`. `Box.own`, `Box.nested` and
+      `Outer.other` write the goal's bracket at the sort's parameter. And the CLI's zz7ph `prem`:
+      the law `same_weight: eq(weight(?a), weight(?b)) :- related(?a, ?b)` in `sort Spec`, over
+      `rule related(?a: T, ?b: T)`. This is the plan's class on a rule. §9 item 6 says where the
+      requirement goes: "a `SortDomain` at a `T` that no typed column names … is written where it
+      is needed".
+   4. **A typed column cited at a type the caller's column leaves a bare variable: 3 rows.**
+      - 5g28a's `a_free_type_variable_with_no_caller_stays_undecided`: `rule anyEl(?x) :-
+        Wrap.el(?x)`. A control: with `?x` free, undecided rows only.
+      - atvc1's `a_bracket_on_a_rule_body_goal_is_read`: `rule bare(?x) :- Wrap.el(?x)`. Its
+        control: "the bare goal reads every instance", three answers over `src(1)`, `src("a")` and
+        `src(red)`.
+      - qhdgc's `the_head_parameter_spelling_already_passed`: `rule answer(?r) :- item(?x),
+        inner(?x, ?r)` over `rule inner(?x: ?t, ?r)`, where `item` is a relation of facts at `Red`
+        and at `Blue`. A control: `?x: ?t` is no category error.
+
+      The caller holds no read there. An untyped column states no requirement (§8.1), and a column
+      of some type (§5.3) has no type to state.
+
+**Not refused by the probe.**
+
+- **An operation's citation at a projection of its argument**, 3 rows in 5g28a's
+  rule_head_type_variables: `operation op4(x: List, y: List) -> List[T = x.T] =
+  my_rule(x).head.res`. Each call sets `x.T`, as it sets a type parameter. A requirement may be
+  written at a projection (WI-20260909-S8CBV): `requires SortDomain[T = x.T]`.
+- **A query's goal at a variable of the query**, 19 tests in 12 files. A query has no caller, and
+  a type its goals leave open is refused (S3.5c item 6). The rows are such refusals, or queries
+  that run with nothing passed, which S3.5e meets.
+- **A rule-body goal's bracket, read at a variable** (`op-var`, 3 tests of s2). The bracket's
+  citation is written apart from the goal's route. In `a_goals_bracket_reads_the_clauses_own_parameter`
+  the goal's route passes the clause's read, and the row passes. The other two are rows of 2.1 and
+  2.3.
+- **wf14z's `two_clauses_of_different_sorts_are_of_some_type_for_a_rule_goal_too`**: a goal left
+  open, and a contradiction. Known since S3.5b.
+
+**Taken by default (say if one should go otherwise).**
+
+16. **The refusal is at the caller's type parameters, and nowhere else.** For an operation: its own,
+    its sort's, and a projection of its argument (`x.T`). For a rule: its sort's (2.3), and its
+    declared ones. No rule in the suite cites at a declared one with nothing passed: a typed column
+    or a guard always gives it a read. A variable no head column reaches stays S2's and the
+    routing's, with no second refusal: 2.1's 19 rows keep theirs.
+17. **The refusal names the citing operation or rule, the type, and the line to write.** An
+    operation writes `requires SortDomain[T = X]`, or adds it to the `requires` it has. A rule
+    writes `require SortDomain[T = T]` in its body (§9 item 6). For example: "`orderOf` cites
+    `order` at its sort's `T`, and holds no `SortDomain` there: write `requires SortDomain[T = T]`
+    on `orderOf`".
+18. **A scope's goals are read in the clause's terms.** This is a gap of S3.5c, found here. The
+    column types `settle_scoped_goals` writes name the clause's own variables, and a call's
+    argument types a goal in a scope as it types a committed one. `memU`'s recursion then passes
+    `memU`'s own read, and h6323's negand passes `Assoc`'s domain. Rows: the 17 of 2.2's `memU` and
+    h6323.
+19. **S3.5d's refusal holds in a scope too.** It is about what the caller holds, not about the
+    goal. S3.5c's "nothing is refused in a scope" stays for a misfit.
+20. **The rows are rewritten so.** 1's rows add the line and keep their subject. 2.3's clauses
+    write the requirement, and their citations fix the parameter (`Box[T = Int64].bare(?n)`).
+    zz7ph's `prem` law writes it in its premise, and is still left out of the lowering whole, its
+    subject. A row whose subject was "it loads" with nothing passed asserts the refusal, and that
+    its repair answers. Measurement 3 is refused, and answers 1 with the requirement.
+
+**Questions for the user.**
+
+6. **A typed column cited at a type nothing names.** 2.4's three clauses, and s35c's `nestedNot` and
+   `nestedAll` once a scope is read in the clause's terms (18). The caller's column is a bare
+   variable, or of some type, or typed only in a scope. No citation can pass anything there. Today
+   the fill reads the value; S3.5e deletes that read.
+   (a) **Refused at load**, as a goal over facts that fixes no type is (§8.13), and as a citation
+   that leaves a parameter open is (§9 item 2). The refusal names the repair: type the caller's
+   column (`rule anyEl[A](?x: A) :- Wrap[T = A].el(?x)`), or write the goal's bracket
+   (`tagV[T = Int64](?y)`). 5g28a's and atvc1's controls assert the refusal. qhdgc's drops `answer`.
+   s35c's two rules write the bracket, and their answers change.
+   (b) **Passed the absence** (§8.20): the callee runs at every instance. A bound value is checked
+   against nothing, and a free one waits for the body to bind it. The five keep their answers. But
+   §5.3 says "a fill that reads an absence is refused", and here the argument holds a value of the
+   type, as `ok(value: "s")` at `E` does not. That sentence would change.
+   Recommended: (a). It is what was decided for a query's open type (S3.5c item 6: "its type is
+   fixed in its scope, or refused").
+7. **The kernel-language text**, proposed:
+   - §5.3, "Each variable of a typed column's bound is a domain parameter", after "An operation
+     passes what its `requires SortDomain[T = X]` holds.": "If the caller holds no `SortDomain`
+     there, the citation is refused at load. The refusal names the line to write.
+     `operation countAt[X]() = Wrap[T = X].el.takeN(5).length()` is refused, and
+     `requires SortDomain[T = X]` is the repair. The same holds at the caller's sort's parameter,
+     and at a projection of its argument (`x.T`). The requirement goes on the citing operation. A
+     rule writes it in its body: `require SortDomain[T = T]`."
+   - §5.3, the `countAt` sentence: "with neither, the bound keeps §2's ladder" becomes "without the
+     requirement, the citation is refused at load". Its "with `?x` bound the clause reads it off
+     the value's type" stays until S3.5e.
+   - §8.1, *Not reached*: "a bound at the caller's own type parameter `A` is checked only where the
+     caller holds `requires SortDomain[T = A]`" goes. In the paragraph's text instead: "A citation
+     at the caller's own type parameter `A` needs `requires SortDomain[T = A]`. Without it, the
+     citation is refused at load."
+
+**Decided (user, 2026-12-07): question 6 (a)**, "ok, in this case (a)". Asked first: does this mean
+untyped rules stop working while typed? No. An untyped rule over facts or over untyped rules passes
+nothing and needs nothing. An untyped rule that cites a typed rule at a type something fixes — a
+bracket, an argument of a known type, `?x <=> 1` — passes that type's domain. An untyped column
+whose inferred type has an open slot is a type parameter of its rule since S2 (§8.21). What is
+refused is an untyped column, or a variable of some type, handed to a typed column with nothing to
+say which type: the three clauses of 2.4 in the suite, and s35c's two in a scope. What goes is one
+citation that reads values of several types through a typed rule: atvc1's `bare(?x)` answered
+`1`, `"a"` and `red`. One citation per type remains, as §8.13 decided for facts. Question 7 is
+asked again with the build. Taken by default 16 to 20 stand.
+
+**The build, as measured.** In this order, each step with its rows and its back-outs.
+
+1. A scope's goals read in the clause's terms (18).
+2. The refusal (16, 17, 19): at an operation's citation (`domain_param_citation_route`), and at a
+   rule-body goal at its clause's sort parameter (`domain_param_route`).
+3. Question 6's answer.
+4. The rows rewritten (20): 1's 125, 2.3's 2, and 2.4's 3 under question 6 (a).
+
+Each step runs the gate, the families, scaland and the load-recipe controls.
+
+## S3.5d — built (2026-12-08)
+
+A typed column cited at a type its citer holds no `SortDomain` at is refused at load (§9 item 5,
+§8.23), as measured and planned in "S3.5d — measured" above, question 6 (a) as decided. The build
+followed the measured order. Each step's rows and back-outs are below.
+
+**1. A scope's goals are read in the clause's terms (18).** S3.5c reads a scope on a copy of the
+clause's typing (`settle_scoped_goals`). Two things were missing on the copy.
+- Its late positions — a call's result, a dot, a lambda — were never read (`settle_copied_positions`,
+  as a query's copy reads them). `not(genHas(a(), "b"))` put `genHas`'s `M` at nothing, where the
+  committed `genHas(a(), "b")` puts it at `a()`'s `Assoc`.
+- Meeting a goal's columns on the copy could bind a variable of the clause to a fresh one of the
+  goal's. `memU`'s recursion in its branch came out at its own copy of `?e`, and the routing,
+  which knows a caller's variable only by the clause's stamps, passed it nothing.
+  `in_the_clause_variables` maps each such fresh variable back to the clause's.
+
+h6323's negands pass `Assoc`'s and `Map`'s domains, and yfd7f's `memU` passes its own read.
+
+**2. The operation refusal (16, 17).** `relation::domain_param_citation_route` refuses
+(`CarriedMisfit::UnheldDomain`) an operation's citation at its own type parameter, its sort's, or
+a projection of its argument (`x.T`), where it holds no `SortDomain`. The refusal names the line:
+"write `requires SortDomain[T = X]` on `op`", or "add `SortDomain[T = X]` to the `requires` of
+`op`". A `const`'s citation at a type of its own is refused in its own words. A sort-level
+`requires SortDomain[T = T]` satisfies an operation of the sort, as any requirement of its sort
+does (measured O3).
+
+**3. The rule refusal (16, 19, question 6 (a)).** `rule_goal_routes::domain_param_route` answers
+`GuardRoute::Unheld` for a goal whose typed column is at a type its clause holds no read at. The
+routing refuses it (`route_goal`) unless something else passes there: a bracket's route, a carried
+route, or the clause's own recursion. A query's goal is never refused so (S3.5c item 6 refuses
+what a query leaves open). Three kinds, each with its repair (`UnheldGoal`):
+- **OpenColumn**: the type of a head column the clause leaves open. That is an untyped column, one
+  of some type, or a column passed whole and typed only in a scope (`head_column_at_param`:
+  `orEl(?x) :- Wrap.el(?x) | Wrap.el(?x)`). The repair: "write the type of `?x` in `orEl`'s head".
+- **SortParam**: the clause's sort parameter, which no column of the clause carries. The repair:
+  "type a column of `counted` at `T`, or cite `dom` at a closed type".
+- **Unfixed**: a type nothing in the clause fixes. The repair: "write the type in the goal's
+  bracket, or give the argument there a type, by a value of it or a goal the clause commits to".
+
+**An equation is held to what a rule is held to** (the user, 2026-12-08: an equation rule has no
+difference from a normal rule, "we have same SortDomain and require in condition"). An untagged
+guarded `=` law is routed as a clause since WI-20261117-8J8NG, and S3.5d refuses it as it refuses a
+rule. Its sides are no columns that carry a type: an equation reads a type through its condition
+(WI-582). So at its sort's parameter the refusal names the repairs an equation can write: "introduce
+a parameter, write it in an argument's type and require its domain, `rule size[A](?x: A) = … :-
+require SortDomain[T = A], …`, or cite `dom` at a closed type". MEASURED: both load, and the
+equation's bound variable alone (`rule weight(?a: T) = weight(?b) :- related(?a, ?b)`) does not, as
+`require SortDomain[T = T]` at the sort's own parameter does not, for a rule or an equation. A
+`@[simp]` equation's guard is not routed: the rewriter passes it nothing (S3.5e).
+
+One fault, one refusal.
+- A clause is refused once for each kind it holds no read at (`Routing::unheld_refused`).
+  `dom(?y) | dom(?y)` is one fault.
+- A citation of the refused clause adds nothing. `GoalColumnStamp::unheld` marks the goal, and
+  `goals_passing_nothing` skips it.
+- A goal the clause's typing refused already is not refused again. `mark_refused_goals` sets
+  `GoalColumnStamp::refused`: §9 item 2's refusal, and a guard's routing refusal, keep theirs.
+
+**4. Found, beyond the plan.**
+- **A written requirement of another spec answered a parameter's slot.** `requires.rs`'s frame
+  screen asked whether an entry covers a parameter slot's goal by its bindings alone.
+  `requires_entry_covers_goal` has the spec test as a precondition, which its other callers check.
+  So `requires SortDomain[T = A]` covered `b`'s `WeakOrd[T = A]` slot in `cite[A](b: Box[T =
+  A])`, and the frame held no slot of `b`'s: refused, "a requirement the caller writes answers it".
+  Any written requirement at the same bindings did so before S3.5d. The screen now tests the spec
+  first.
+- **Default 17's rule repair does not load.** `require SortDomain[T = T]` in a rule body is
+  refused by the loader: "states a requirement of a type parameter the rule's head introduces, and
+  this one names none". A sort-level `requires SortDomain[T]` is not handed to a clause with no
+  column at the parameter (§8.1, `sort_param_slots`), as a guard at a type no head column reaches
+  is not (G1). So the SortParam refusal names the two repairs that load. MEASURED: s2's four
+  clauses, rewritten with a column at the sort's `T` (`bare(?n, ?b: Self)`), cited at closed types,
+  answer `1` each.
+- **demo2 answers.** 5g28a's `demo2_the_count_flounders` and
+  `demo2_the_projected_spelling_loads_and_flounders` were pinned to flip when an answer came back.
+  With the `requires SortDomain[T = X]` S3.5d asks of `countAt` and `topAt`, the clause fills `?v`
+  from `Colour`'s domain. `countAt` answers `1` under each provider, and `topAt` answers
+  `wrap(red)` under `ByHeat` and `wrap(blue)` under `ByName`: the rows the doc named. Renamed to
+  `demo2_the_count_answers_under_each_provider` and
+  `demo2_the_projected_spelling_names_its_provider`.
+- **The instruments' controls have no mover.** No program path passes nothing now. MEASURED: an
+  untyped load (`run_typer: false`) and a typed query against it count none either. s33's
+  `a_fill_with_nothing_passed_reads_the_value` and s35's
+  `an_operation_holding_no_sort_domain_passes_nothing` become the refusals of their programs. The
+  counters' mover is the operation refusal backed out (below). S3.5e's plan keeps the counter as
+  the control at 0.
+- **s35c's two rules** type their head (`nestedNot(?y: Wrap[T = Int64])`). Question 6 (a) wrote
+  "the goal's bracket"; the refusal names the head, and either loads. Each answers `wrap(1)` alone.
+
+**5. A sort with no constructors has a domain** (proposal 077 question 9, decided 2026-11-27; for
+atvc1's `Base`, the user, 2026-12-08: "Waiting type check"). S3.5d asks an operation that cites a
+typed rule at its own `P` to hold `SortDomain[T = P]`, and atvc1's `Base` (`sort Base end`, whose
+values are `Boom`'s and `Other`'s) had none: `viaEither[P = Base](boom("b"), 7)` was refused at the
+call. Now the loader queues a domain job for a sort body that declares no constructor and no type
+parameter (`load::exit_sort_with_body`), and the drain gives it the outer-type test where no
+operation is declared on the sort, in its body, in a secondary entry or on a sort it requires
+(`SortClass::OperationFree`): `Base.__fill(?x) :- anthill.kernel.domain(?x, Base)`, the clause an
+infinite primitive's `fill` is (`fill_derive::derive_no_constructors`,
+`SortDomainKind::OuterTypeTest`, was `Primitive`). It holds for `boom("b")`, refutes `lone(1)` and
+waits on an unbound value (MEASURED with the builtin, before the change). Its `SortDomain` and
+`Fillable` rows follow, as for every sort with a domain (S3.1). It gets no `.domain` name, as `Bool`
+gets none. The stdlib's sorts it reaches: `Nothing`, `Suspension`, `External`, `Console`'s three
+markers, `Time.Clock`, `anthill.cli.Main`, and `anthill.logic`'s `Minimal`, `Constructive` and
+`Classical`.
+- **A sort that provides a spec at itself has it too** (the user, 2026-12-08: "yes", asked whether
+  such a sort should have the test in one load as it has it in two). `Handle provides
+  PartialEq[T = Handle]` makes `Handle` a sort with values of its own (`SortClass::OwnValues`): an
+  operation of the spec receives one. It makes none, so the sort's values are still those of the
+  sorts that require it (`typing::own_values_by_a_provision_alone`: no operation in its chain,
+  not opaque). MEASURED: no stdlib sort is such a sort, so the stdlib's domains do not move.
+- **Not the other sorts with no constructors.** A spec (`SortClass::Dictionary`: `Time`, `Branch`)
+  is checked by its value's provider, the deep test of question 9's refinement (2026-12-05), not
+  built. A sort whose own operation returns or receives its value (`SortClass::OwnValues`:
+  `NamedTuple`, `KB`, `Substitution`, `Filesystem`, the three stores) holds values the outer-type
+  test was not measured on. A sort with a type parameter (`Set`, `KVStore`) waits for the deep test
+  too. Each is declined with its reason recorded, and a citation at it is refused at load as
+  before. ONE RULE decides it (`fill_derive::why_no_outer_type_test`), asked FIRST, before the
+  sort's own `domain` relation or a `SortDomain` block of it is read as its domain
+  (`fill_derive::declined_with_no_constructors`, from `derive_sort_domains`' first pass; review):
+  a spec that wrote a `domain` would otherwise have had it as its domain.
+- **A later load that declares an operation on such a sort is refused** (review). The domain was
+  derived where the sort's chain declared none, and a domain once derived is not derived again, so
+  `namespace q9.Base operation tick() -> Int64 = 1 end` loaded after `sort Base end` would leave a
+  spec with the outer-type test. Each load's drain asks every outer-type-test sort but the
+  primitives the same rule again (`fill_derive::refuse_outer_type_tests_given_an_operation`):
+  "`q9.Base`'s domain is the outer-type test, derived when its chain declared no operation …
+  Declare its operations in the load that declares `q9.Base`". The operation declared with the
+  sort loads, and the sort then has no domain.
+- **A later provision at such a sort is not refused.** `wi_szkv7` gives the abstract `Handle` an
+  equality in a later load (`namespace Handle provides PartialEq[T = Handle] end`). By the one
+  rule the sort still takes the test, as it takes it with the provision in its own load. MEASURED:
+  the refusal's first form asked whether the class changed, and failed two of `wi_szkv7`'s rows
+  (`a_discarded_layer_leaves_the_record_as_the_base_had_it`,
+  `a_failed_loads_derived_rows_do_not_refuse_its_corrected_retry`).
+- A typed head at such a sort now has the fill appended, as one at `Int64` has: `rule tb(?x: Base)
+  :- true` asked of an unbound `?x` leaves `__domain_guard(?x, Base), domain(?x, Base)`, where it
+  left the guard alone.
+- Rows: `wi_dapcn_s35d_sort_with_no_constructors_test` (7): a generic operation called at `Base`,
+  the fill checking a bound value and waiting on an unbound one, the fill generating nothing (as
+  `Int64`'s: a count over it raises `relation_floundered`), the sorts left out refused, the later
+  load's operation refused (with the operation declared together as its control), a sort providing
+  a spec at itself with the test in one load, and a later provision at `Base` loading, its fill
+  still checking.
+- Census (the full gate, 2026-12-08): no row moved but atvc1's two `PATTERN` rows, which pass.
+- Back-outs, measured 2026-12-08 over `wi_tests` (10 683 rows run), each failing these rows and no
+  other. The switches are kept, applied and taken out by
+  `docs/measurements/060.1-section9/s35d-base-backouts.py`, and run by `s35d-base-backouts.sh`.
+  - [N] (no job for such a sort): the three rows of the domain's use, the two later-load rows and
+    the one-load provision row, and atvc1's two `PATTERN` rows.
+  - [C] (every class of such a sort given the test, with no later-load refusal): the
+    sorts-left-out row (`Ticker`'s citation loads), the later operation's row, and q2c01's
+    `a_rule_variable_typed_at_the_sort_is_refused`, whose refusal of `?x: Ticker` goes.
+  - [L] (the later-load refusal answering nothing): the later operation's row.
+  - [K] (the refusal's first form, any change of class): the later provision's row and
+    `wi_szkv7`'s two rows; the one-load provision row; and three rows whose sorts with no
+    constructors provide a spec at themselves in their own load, each refused at its load's end:
+    4zrtg's `a_later_load_registers_the_proof_records_one_call_registers` (`B`), cxr5b's
+    `a_constructor_less_providers_own_provision_owes_nothing_in_either_order` (`MyBag`), s8cyd's
+    `a_specs_laws_are_its_own_requirements` (`X`). So the provision rule reaches those three
+    fixtures' sorts too, and each row passes with it. The later operation's row fails as well:
+    its refusal names another reason.
+  - [P] (a sort with values of its own by a provision declined again): the one-load provision
+    row, the later provision's row and `wi_szkv7`'s two rows.
+- One run under [N], before the refusal was narrowed, ended with the test binary killed by SIGSEGV
+  at 116 s, with no panic and no "overflowed its stack" line. The run under [N] after it, and the
+  sixteen other runs of `wi_tests` measured here, did not. Its log was overwritten by the second
+  run, so the row in flight is not known.
+  `wi285_unrec_test::deeply_nested_else_if_types_without_host_stack_overflow` runs a minute in
+  every run and was in flight at that time in the others.
+
+**Census.** Rows whose verdict moved, before they were rewritten (the full gate, before the row
+rewrites):
+
+| kind | rows | rewritten to |
+|---|---|---|
+| an operation at its own type parameter or its sort's (1) | 125, in 23 files | the line the refusal names, each row keeping its subject |
+| an operation at a projection of its argument | 3 | `requires SortDomain[T = x.T]` (5g28a) |
+| a rule goal at its sort's parameter (2.3) | 1, and 1 CLI | s2's columns at `T`; zz7ph's `prem` cites `related` over `Int64`, at the weights (the user's choice) |
+| a rule goal at an open column (2.4) and in a scope (s35c) | 3 and 8 | the refusal, and its repair answering |
+| an instrument's control | 2 | the refusal of its program |
+| a rule outside a parametric scope inlining one of its rules | 1 CLI | the refusal at load |
+| a pinned flounder | 2 | the answers it was pinned to flip to |
+
+**Rows.** `wi_dapcn_s35d_refused_at_load_test`: the operation refusal at each of its kinds with
+its repair, the rule refusal at each kind (once, cited or not) with its repair, an equation's
+refusal with its two repairs, step 1, and the frame screen's spec test. Rewritten: the rows above,
+each saying at its site what it asserted before.
+
+**Back-outs.** Measured 2026-12-07, one temporary switch each, in one optimized build, then
+removed; MEASURED AGAIN 2026-12-08 on the tree with the law and `Base` decisions, `wi_tests` and
+the CLI suite under every switch. With no switch, `wi_tests` ran 10 681 rows and the CLI suite
+334, and failed only `wi_szkv7`'s two rows the later-load refusal's first form refused (above,
+fixed since). Beyond those, each switch fails the rows it names and no other.
+
+| | backed out | `wi_tests` rows red | CLI rows red |
+|---|---|---|---|
+| OP | the operation refusal (`CarriedMisfit::UnheldDomain`) | 4: this step's operation row; 0rrqp's `a_bound_at_the_callers_parameter_is_checked_through_its_domain_only`, s33's `a_citation_that_would_pass_nothing_is_refused`, s35's `an_operation_holding_no_sort_domain_is_refused` | none |
+| RU | the rule refusal (`GuardRoute::Unheld` routed as no guard) | 7: this step's rule row and equation row; 5g28a_sort_domain's `a_free_type_variable_with_no_caller_is_refused`, atvc1's `a_bracket_on_a_rule_body_goal_is_read` and `a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused`, s2's `a_goal_on_the_clauses_own_sort_stands_at_its_instance`, s35c's `a_scope_inside_a_branch_is_a_scope_of_its_own` | 1: zz7ph's `a_rule_of_a_parametric_scope_inlined_from_outside_it_is_refused_too` |
+| DD | one refusal per fault: the dedupe per clause and kind, and a citation's `unheld` stamp | 2: this step's rule row; atvc1's `a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused` | none |
+| HC | a head column typed only in a scope read as open (`head_column_at_param`) | 3: this step's rule row; atvc1's same row, s35c's scope row | none |
+| ST | a goal the typing refused not refused again (`GoalColumnStamp::refused`) | 4: s2's `a_base_clause_at_an_instance_leaves_the_column_open`, `a_goal_of_the_clauses_own_cycle_is_held_to_it`, `a_goal_refused_for_its_argument_is_refused_once`, `a_guarded_parameter_is_its_requirements` | 1: kf2sd's `a_clause_is_selected_by_the_frame_being_read_and_no_other` |
+| SL | step 1's late positions on a scope's copy (`settle_copied_positions`) | 8: this step's step-1 row; h6323 ×7 | none |
+| SR | step 1's renaming (`in_the_clause_variables`) | 11: this step's step-1 row; yfd7f ×10 | none |
+| EQW | an equation's wording of the sort-parameter refusal | 1: this step's equation row | none |
+| SG | the frame screen's spec test (`requires.rs`) | 4: this step's slot row; 0rrqp's `a_citation_outside_the_sort_reads_the_slot_its_argument_carries`, `a_slot_the_arguments_own_type_says_is_read`, `one_provider_or_a_named_parameter_is_read` | none |
+
+The step-1 row was rewritten after the first runs. Its first form, a construction under the
+negation and a typed head, drove neither of step 1's switches; its final form fails under SL and
+under SR (above). Under OP, s33's `countUnheldAt` shape loads, raises at run, and reads one type
+off a value, pinning none: the counter's mover.
+
+**Spec** (agreed with the user, 2026-12-08: "Write it as shown"; the two sentences on a later
+load, added after the review: "yes"; a provision at itself, after the review: "yes").
+kernel-language §5.3: an operation's, a rule's and an equation's citation at a type its citer
+holds no `SortDomain` at is refused at load, each with the line that repairs it, and a query's goal
+is not refused so; the `countAt` sentence ("without the requirement, the citation is refused at
+load"); a sort with no constructors and no type parameter, with no operation declared on it, in a
+secondary entry or on a sort it requires, has the waiting check, a provision at itself or not; the
+other sorts with no constructors have none yet; and a later load that declares an operation on it
+is refused. §8.1: a citation at the caller's own type parameter `A` needs `requires SortDomain[T =
+A]`. `reflect.anthill`'s `SortDomain` doc says the same of a sort with no constructors.
+
+**Gate** (the final tree, 2026-12-08). scripts/test.sh 13 455 / 0 / 26; scripts/families.sh green,
+no verdict moved; `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`
+12 361 / 0 / 9; scaland `testFull` green (871 tests, 2 skipped).
+
+**Left.**
+
+- **What reads a law over a typed relation fails on its guard**, for reasons older than S3.4
+  (MEASURED 2026-12-08, the same on a build of 2026-12-02). A proof from Γ does not prove `dom(w)`
+  of a parameter `w` where `dom`'s column is typed, so `size(?w) = 0 :- dom(?w)` proves no
+  precondition `eq(size(w), 0)`, at a closed type too; with the guard `gt(1, 0)` it does. A
+  `@[simp]` equation with such a guard does not fire: `size(?w) = 0 :- dom(?w) @[simp]` loads, and
+  `size(wrap(red))` answers 5 where the guard `gt(1, 0)` gives 0. So S3.5d's equation row asserts
+  that the repairs load, and runs none of them.
+- **A `@[simp]` equation is not held to S3.5d.** Its guard is not routed, since the rewriter passes
+  it nothing, so `size(?w) = 0 :- dom(?w) @[simp]` loads where its untagged twin is refused. A
+  bracket in its guard is refused as read by no one. S3.5e's firing side.
+- **The prover leaves out a law over a parameter its head introduces**:
+  `rule weight[A](?a: A) = weight(?b) :- require SortDomain[T = A], related(?a, ?b)` is left out
+  because "the bound of `?var_3` has no SMT sort", as `Field`'s three `[A]` laws are.
+- **S2's gap**: an operation's citation of a negand over a construction, asked as a query, is
+  refused by S2's walk ("given a variable of its body that nothing types"). Step 1's row says so.
+- **A law's refusal is named by its subject**, `size.body`, `weight.body`, and not by its label,
+  `same_weight` (S3.4's `reported_owner`).
+- **The operation refusal's context names the callee's rule**: "type mismatch in tag3.rule (rule):
+  … `at` cites `wi0rrqp.l2.tag3`".
+- **Reviewed (/code-review high), 2026-12-08.** Fixed: the class of a sort with no constructors
+  asked after its written `domain` was read; a later load's operation leaving the outer-type test
+  (refused; a later provision is not, above); the spec's "no operation", narrower than the class.
+  Asked after the review and decided by the user: a sort that provides a spec at itself has the
+  test in one load too (above), so one program has it in one load exactly where it has it in two.
+  Left: a misfit found in a scope is dropped (`rule_constraints.rs`), as S3.5c decided ("nothing
+  is refused in a scope"), and the site now says so. Not this step's: the SMT builtin table panics
+  on a KB with the kernel and no prelude. The review put it on the `anthill.kernel.unify` row.
+  MEASURED: HEAD's table panics there too, since the kernel's `and`, `or`, `not` and the
+  bootstrap's `PartialEq.eq` resolve. Filed with the user as WI-20261208-AVKJ0.

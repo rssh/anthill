@@ -258,6 +258,12 @@ namespace anthill.reflect
      infinite primitive's `fill` is the waiting type check: it leaves the variable free
      and decides once something binds it. `Bool`, whose values are finitely many, is
      derived a clause per literal, `fill(true)` and `fill(false)` (WI-20260911-5TK6B).
+     A sort with no constructors and no type parameter, with no operation declared on it
+     or on a sort it requires (`sort Base end`, whose values are those of the sorts that
+     require it), gets the waiting type check too (proposal 077 question 9), a provision at
+     itself (`provides PartialEq[T = Base]`) or not. A spec, a sort whose own operation
+     returns or receives its value, an opaque sort and a sort with a type parameter have
+     none yet.
 
      The relation a provider's `fill` runs is derived beside the sort, a clause per
      constructor — the constructor in its head, so a bound value selects one clause and an
