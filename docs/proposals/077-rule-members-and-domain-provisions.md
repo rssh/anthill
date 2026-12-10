@@ -372,6 +372,15 @@ end
   (reasoned from 060.1 §9 item 2, not run).*
 - **`Fillable` is unchanged.** It is the interface a solver asks for (`fill`); `check` is
   `SortDomain`'s.
+- **A written domain's `check` is derived from its `fill`** (user, 2026-12-10). A written domain
+  may list fewer values than its type has, and a typed column then answers only those: over
+  `provides SortDomain[T = Colour] where rule fill(red) :- true  rule fill(green) :- true end`,
+  `rule all(?x: Colour) :- true` answers `red` and `green`, and `all(blue)` answers nothing. Each
+  clause of `fill` gives a clause of `checkCase` with the same head, and its `fill` goals become
+  `check` goals; a rule of the block that `fill` reaches gets a twin the same way. So
+  `check(blue)` fails and `check(red)` holds: `check` and `fill` agree on every value. A block
+  may write its own `check` instead. Not taken: a `check` from the type's constructors, under
+  which `check(blue)` holds and `fill` refutes it; and a block that must write `check` itself.
 
 **What each use becomes:**
 
@@ -532,6 +541,19 @@ generates — the 33 rows the fill moved stay as they are.
      variable — are made trusted by EXTENDING THE EVIDENCE RULE, not by weakening what a call
      that is not trusted does; the double walk is then left at a true entry, once per value
      coming in.
+     **AMENDED (user, 2026-12-10): not a clause holding a cut.** No call in such a clause is
+     trusted, a call whose value the clause has established included. The callee runs its
+     `check` in front and its `fill` after. Trust would move the callee's `fill` past the cut:
+     over `rule pair(?m: List[T = Bool]) :- ?m <=> [?, ?]` and `rule firstPair(?l: List[T =
+     Bool]) :- pair(?l), !`, `firstPair(?l)` answers `[true, true]` alone, and trusted it would
+     answer all four lists. The `check` there is redundant, so a bound value is walked twice.
+     S3b's census found 3 such calls, all in tests (`docs/design/077-s3b-check-member.md`, C1).
+     A third kind of slot, which skips the `check` and keeps the `fill`, is not built.
+     **AMENDED (user, 2026-12-10): two more kinds are trusted.** A call whose bracket fixes the
+     callee's bound at the type its argument is established at: `Wrap[T = Bool].el(true)`, over
+     `rule el(?x: T) :- true` in `sort Wrap[T]`, where `true` is a `Bool`. And a constant or a
+     construction with no variable, typed at load as a literal is: `p(red)`, `p(wrap(v: 1))`.
+     S3b's census found 234 and 357 such calls, both kinds larger than three of the four above.
    - **Rows move:** a mistyped value is refused before the body, so a row that faults or
      answers today may refuse (YFD7F's S4 prototype moved 15 anthill-core rows on the bound
      alone). The count is S1's.

@@ -146,11 +146,59 @@ pub(crate) fn param_bindings(params: &[DomainParam]) -> Vec<(Symbol, TermId)> {
     params.iter().map(|p| (p.key, p.var)).collect()
 }
 
+/// Proposal 077 §9, S3b — which of `SortDomain`'s two rule members a dispatch runs: `fill`
+/// (`apply_domain`), which generates, or `check` (`apply_check`), which walks a bound value and
+/// waits on an unbound part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DomainMember {
+    Fill,
+    Check,
+}
+
+impl DomainMember {
+    /// The member's name, as a program writes it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            DomainMember::Fill => "fill",
+            DomainMember::Check => "check",
+        }
+    }
+
+    /// The kernel goal that dispatches to it, by its short name.
+    pub(crate) fn goal_name(self) -> &'static str {
+        match self {
+            DomainMember::Fill => "apply_domain",
+            DomainMember::Check => "apply_check",
+        }
+    }
+
+    /// The kernel goal that dispatches to it, qualified.
+    pub(crate) fn goal_qn(self) -> &'static str {
+        match self {
+            DomainMember::Fill => crate::kb::typing::APPLY_DOMAIN_GOAL,
+            DomainMember::Check => crate::kb::typing::APPLY_CHECK_GOAL,
+        }
+    }
+}
+
 /// One sort's `SortDomain` — see `KnowledgeBase::sort_domains`.
 #[derive(Clone, Debug)]
 pub(crate) struct SortDomainEntry {
     /// The relation `fill` runs at this sort: `<Sort>.domain`.
     pub(crate) fill: Symbol,
+    /// Proposal 077 §9, S3b — the relation `check` runs at this sort: the waiting clause
+    /// `check(?x) :- nonvar(?x), checkCase(?x)` in front of the cases ([`Self::check_cases`]); the
+    /// `fill` relation itself where it is the outer-type test, which waits on its own.
+    pub(crate) check: Symbol,
+    /// How many of the `check` relation's clauses read the dictionary — 0 or 1, the waiting
+    /// clause reading it only to hand it to cases that read it. As [`Self::reads`] is for `fill`,
+    /// and scanned instead for a written domain's.
+    pub(crate) check_reads: usize,
+    /// The relation of `check`'s CASES, the constructor in the head (`checkCase`, §9): derived from
+    /// the constructors, copied from a written `fill` (decision (A)), or a `SortDomain` block's
+    /// own `check`, which the waiting clause stands in front of as it does of derived cases.
+    /// `None` where `check` is the outer-type test.
+    pub(crate) check_cases: Option<Symbol>,
     /// The sort's declared type parameters in declaration order.
     pub(crate) params: Vec<DomainParam>,
     /// The CONDITIONS, as indices into `params`, in the order the dictionary holds them: the
@@ -198,6 +246,9 @@ impl SortDomainEntry {
 /// (`typing::lower_block_condition_goals`).
 pub(crate) struct WrittenDomain {
     pub(crate) fill: Symbol,
+    /// 077 S3b — the block's own `check`, where it writes one; `None` derives it from `fill`
+    /// ([`derive_written_check`]).
+    pub(crate) check: Option<Symbol>,
     pub(crate) conditions: Vec<usize>,
 }
 
@@ -229,7 +280,7 @@ pub(crate) fn run(
             derive_no_constructors(kb, &job, &mut errors);
             continue;
         }
-        if let Some(WrittenDomain { fill, conditions }) = written {
+        if let Some(WrittenDomain { fill, check, conditions }) = written {
             // A WRITTEN domain is the sort's `fill` as it stands, read at the conditions it
             // writes — where the typer lays them out, after `SortDomain`'s own chain and the
             // sort's sort-level `requires`, as for a derived one.
@@ -238,18 +289,40 @@ pub(crate) fn run(
             } else {
                 crate::kb::typing::sort_domain_sub_offset(kb, job.sort)
             };
-            kb.record_sort_domain(
-                job.sort,
-                SortDomainEntry {
-                    fill,
-                    params: job.params.clone(),
-                    conditions,
-                    sub_offset,
-                    kind: SortDomainKind::Written,
-                    reads: 0,
-                    fielded: false,
-                },
-            );
+            // 077 S3b — its `check`: the waiting clause, in front of the block's own `check` or
+            // of the cases derived from `fill` (decision (A)). A written `check` waits as a
+            // derived one does (§5.3: `check` generates nothing).
+            let check_rel = check_symbol(kb, job.sort);
+            let cases = match check {
+                Some(written) => written,
+                None => check_case_symbol(kb, job.sort),
+            };
+            let unconditional = conditions.is_empty();
+            let entry = SortDomainEntry {
+                fill,
+                check: check_rel,
+                // A written domain's reads are scanned where it is called (`resolve::fill_goal`).
+                check_reads: 0,
+                check_cases: Some(cases),
+                params: job.params.clone(),
+                conditions,
+                sub_offset,
+                kind: SortDomainKind::Written,
+                reads: 0,
+                fielded: false,
+            };
+            kb.record_sort_domain(job.sort, entry.clone());
+            match check {
+                None => derive_written_check(kb, job.sort, &entry),
+                Some(written) => wait_in_written_check(kb, fill, written, check_rel),
+            }
+            // The waiting clause hands the cases nothing where no condition is read; where one
+            // is, it is emitted once the typer has lowered the cases' goals
+            // ([`emit_written_check_waits`]), which gives them their reads.
+            if unconditional {
+                let wait = WaitSyms::resolve(kb);
+                emit_check_wait_with(kb, &wait, None, &entry, job.domain, Some(job.span), 0);
+            }
             continue;
         }
         let self_type = domain_self_type(kb, job.sort, &job.params);
@@ -341,6 +414,7 @@ pub(crate) fn run(
             continue;
         }
         let fill = internal_fill_symbol(kb, c.job.sort);
+        let (check, cases) = (check_symbol(kb, c.job.sort), check_case_symbol(kb, c.job.sort));
         if let Some(face) = value_face_symbol(kb, c.job.sort) {
             faces.insert(canon, face);
         }
@@ -357,6 +431,10 @@ pub(crate) fn run(
             c.job.sort,
             SortDomainEntry {
                 fill,
+                check,
+                // Counted as the clauses are emitted, below, as `reads` is.
+                check_reads: 0,
+                check_cases: Some(cases),
                 params: c.job.params.clone(),
                 conditions: conds,
                 sub_offset,
@@ -376,9 +454,10 @@ pub(crate) fn run(
             continue;
         };
         let reads = emit_fill_clauses(kb, &syms, c, &entry);
-        kb.sort_domain_mut(c.job.sort)
-            .expect("the entry was recorded above")
-            .reads = reads;
+        let check_reads = emit_check_wait(kb, &syms, &entry, c.job.domain, Some(c.job.span), reads);
+        let recorded = kb.sort_domain_mut(c.job.sort).expect("the entry was recorded above");
+        recorded.reads = reads;
+        recorded.check_reads = check_reads;
         if let Some(&face) = faces.get(&kb.canonical_sort_sym(c.job.sort)) {
             emit_value_face(kb, &syms, c, &entry, face);
         }
@@ -435,14 +514,33 @@ fn value_face_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Option<Symbol> {
 /// `.domain` names something else ([`value_face_symbol`]), and the outer-type test of a sort
 /// with no constructors ([`derive_no_constructors`]).
 fn internal_fill_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Symbol {
+    internal_symbol(kb, sort, "__fill", "__fill")
+}
+
+/// 077 S3b — `<Sort>.__check`, `check`'s waiting clause, printed `check`.
+fn check_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Symbol {
+    internal_symbol(kb, sort, "__check", "check")
+}
+
+/// 077 S3b — `<Sort>.__checkCase`, `check`'s derived or copied cases, printed `checkCase`.
+fn check_case_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Symbol {
+    internal_symbol(kb, sort, "__checkCase", "checkCase")
+}
+
+/// `<Sort>.<name>`, a relation of the derivation's own that no program names: `__fill`, and
+/// `check`'s `__check`, `__checkCase` and the copies of the rules a written `fill` reaches (077
+/// S3b). Printed `shown`: a waiting `check` is an answer's residual, `nonvar(?_), checkCase(?_)`,
+/// which reads as §5.3 writes the clause. Only the printed name: the symbol is found by its
+/// qualified name, which no program declares, and no scope holds it under `shown`.
+fn internal_symbol(kb: &mut KnowledgeBase, sort: Symbol, name: &str, shown: &str) -> Symbol {
     let qn = kb.qualified_name_of(sort).to_string();
-    let internal = format!("{qn}.__fill");
+    let internal = format!("{qn}.{name}");
     if let Some(&sym) = kb.symbols.by_qualified_name.get(&internal) {
         return sym;
     }
     let scope = kb.symbols.scope_id(sort);
     kb.symbols
-        .define_qualified_only("__fill", &internal, SymbolKind::Goal, scope)
+        .define_qualified_only(shown, &internal, SymbolKind::Goal, scope)
 }
 
 /// Every PRIMITIVE sort this KB declares — a sort whose values are LITERALS, not constructor
@@ -627,6 +725,11 @@ fn derive_outer_type_test(
         sort,
         SortDomainEntry {
             fill,
+            // 077 §9: a primitive's `check` is the outer-type test, the clause its `fill` is —
+            // it waits on an unbound value and walks nothing.
+            check: fill,
+            check_reads: 0,
+            check_cases: None,
             params: Vec::new(),
             conditions: Vec::new(),
             sub_offset: 0,
@@ -659,35 +762,44 @@ fn derive_literal_cases(
     literals: &[(&str, Literal)],
 ) {
     let fill = internal_fill_symbol(kb, sort);
-    kb.record_sort_domain(
-        sort,
-        SortDomainEntry {
-            fill,
-            params: Vec::new(),
-            conditions: Vec::new(),
-            sub_offset: 0,
-            kind: SortDomainKind::Derived,
-            reads: 0,
-            fielded: false,
-        },
-    );
+    let (check, cases) = (check_symbol(kb, sort), check_case_symbol(kb, sort));
+    let entry = SortDomainEntry {
+        fill,
+        check,
+        check_reads: 0,
+        check_cases: Some(cases),
+        params: Vec::new(),
+        conditions: Vec::new(),
+        sub_offset: 0,
+        kind: SortDomainKind::Derived,
+        reads: 0,
+        fielded: false,
+    };
+    kb.record_sort_domain(sort, entry.clone());
     for (name, lit) in literals {
-        let value = kb.alloc(Term::Const(lit.clone()));
-        let head = pos_fn(kb, fill, &[value]);
-        let body_nodes = kb.term_body_to_nodes(&[]);
-        // WI-20261121-G8E02 — a case is labeled by the domain and its literal,
-        // `<Sort>.domain-<literal>`, as a constructor's case is by its constructor.
-        let case_label = format!("domain-{name}");
-        let case_label = kb.derived_label(sort, &case_label);
-        kb.assert_rule_debruijn_with_nodes(
-            head,
-            body_nodes,
-            ClauseKind::Rule,
-            domain,
-            None,
-            ClauseLabel::Derived(case_label),
-        );
+        // 077 S3b — `check`'s case beside `fill`'s, the literal in the head of each (§9: `Bool`'s
+        // `check` is `List`'s shape).
+        for (relation, prefix) in [(fill, "domain"), (cases, "check")] {
+            let value = kb.alloc(Term::Const(lit.clone()));
+            let head = pos_fn(kb, relation, &[value]);
+            let body_nodes = kb.term_body_to_nodes(&[]);
+            // WI-20261121-G8E02 — a case is labeled by the domain and its literal,
+            // `<Sort>.domain-<literal>`, as a constructor's case is by its constructor;
+            // `check`'s, `<Sort>.check-<literal>`.
+            let case_label = format!("{prefix}-{name}");
+            let case_label = kb.derived_label(sort, &case_label);
+            kb.assert_rule_debruijn_with_nodes(
+                head,
+                body_nodes,
+                ClauseKind::Rule,
+                domain,
+                None,
+                ClauseLabel::Derived(case_label),
+            );
+        }
     }
+    let wait = WaitSyms::resolve(kb);
+    emit_check_wait_with(kb, &wait, None, &entry, domain, None, 0);
 }
 
 /// The CONDITIONS of every candidate — the parameters some field fills — as a LEAST
@@ -866,6 +978,8 @@ fn field_fillable(
 /// The resolver primitive a derived clause is spelled with.
 struct ClauseSyms {
     apply: Symbol,
+    /// `apply_check`, the dispatch `check`'s cases write (077 S3b).
+    apply_check: Symbol,
     /// What a PARAMETRIC `fill` needs to read its dictionary — `None` in a KB that never
     /// loaded `anthill.reflect`, where no parametric sort has a domain.
     reads: Option<ReadSyms>,
@@ -895,6 +1009,7 @@ impl ClauseSyms {
         })();
         Some(Self {
             apply: kb.try_resolve_symbol(crate::kb::typing::APPLY_DOMAIN_GOAL)?,
+            apply_check: kb.try_resolve_symbol(crate::kb::typing::APPLY_CHECK_GOAL)?,
             reads,
         })
     }
@@ -909,6 +1024,7 @@ impl ClauseSyms {
 }
 
 /// How one field is filled — see [`fill_goal`].
+#[derive(Clone)]
 enum Evidence {
     /// The dictionary the clause was handed: the recursion.
     SelfDict,
@@ -978,6 +1094,7 @@ fn emit_fill_clauses(
             kb.make_entity_term(ctor, SmallVec::new(), named)
         };
         let mut fills: Vec<TermId> = Vec::with_capacity(fs.len());
+        let mut checks: Vec<TermId> = Vec::with_capacity(fs.len());
         let mut reads_self = false;
         // RECURSIVE FIELDS FIRST inside the case — the other half of fairness.
         for want_rec in [true, false] {
@@ -987,35 +1104,147 @@ fn emit_fill_clauses(
                 }
                 let ev = evidence(kb, t, c, entry);
                 reads_self |= ev.reads_self();
+                // 077 S3b — `check`'s case reads each field as `fill`'s does, through the same
+                // evidence, and runs its `check`.
+                checks.push(domain_goal(kb, syms, syms.apply_check, ev.clone(), vars[k], self_var));
                 fills.push(fill_goal(kb, syms, ev, vars[k], self_var));
             }
         }
-        let mut body: Vec<TermId> = Vec::with_capacity(fills.len() + 1);
         if reads_self {
-            // The clause's IMPLICIT PARAMETER: its own dictionary, a requirement read the
-            // citation channel fills — only where the clause reads a condition, so `fill(nil)`
-            // is a fact. Witnessed by the head's constructor pattern, the value itself once
-            // the head has matched: an unfilled read derives the dictionary from its type.
-            body.push(dictionary_read(kb, syms, ctor_term, self_var));
             reading += 1;
         }
-        body.extend(fills);
-        let head = pos_fn(kb, entry.fill, &[ctor_term]);
-        let body_nodes = kb.term_body_to_nodes(&body);
-        // WI-20261121-G8E02 — a case is labeled by the domain and its constructor,
-        // `<Sort>.domain-<ctor>`: the derivation makes one clause of `fill` per
-        // constructor, and the constructor is what tells them apart.
-        let case_label = format!("domain-{}", kb.local_name_of(ctor));
-        let case_label = kb.derived_label(c.job.sort, &case_label);
-        let rid = kb.assert_rule_debruijn_with_nodes(
-            head,
-            body_nodes,
-            ClauseKind::Rule,
-            c.job.domain,
-            None,
-            ClauseLabel::Derived(case_label),
-        );
-        kb.set_rule_head_span(rid, c.job.span);
+        let ctor_name = kb.local_name_of(ctor).to_string();
+        // `fill`'s case, then `check`'s (077 S3b, §9: "the derivation emits `fill`, `check` and
+        // `checkCase` from one walk of the constructors").
+        let cases = entry.check_cases.expect("a derived domain's `check` has cases");
+        for (relation, goals, prefix) in [(entry.fill, fills, "domain"), (cases, checks, "check")] {
+            let mut body: Vec<TermId> = Vec::with_capacity(goals.len() + 1);
+            if reads_self {
+                // The clause's IMPLICIT PARAMETER: its own dictionary, a requirement read the
+                // citation channel fills — only where the clause reads a condition, so `fill(nil)`
+                // is a fact. Witnessed by the head's constructor pattern, the value itself once
+                // the head has matched: an unfilled read derives the dictionary from its type.
+                body.push(dictionary_read(kb, syms, ctor_term, self_var));
+            }
+            body.extend(goals);
+            let head = pos_fn(kb, relation, &[ctor_term]);
+            let body_nodes = kb.term_body_to_nodes(&body);
+            // WI-20261121-G8E02 — a case is labeled by the domain and its constructor,
+            // `<Sort>.domain-<ctor>`: the derivation makes one clause of `fill` per
+            // constructor, and the constructor is what tells them apart. `check`'s,
+            // `<Sort>.check-<ctor>`.
+            let case_label = format!("{prefix}-{ctor_name}");
+            let case_label = kb.derived_label(c.job.sort, &case_label);
+            let rid = kb.assert_rule_debruijn_with_nodes(
+                head,
+                body_nodes,
+                ClauseKind::Rule,
+                c.job.domain,
+                None,
+                ClauseLabel::Derived(case_label),
+            );
+            kb.set_rule_head_span(rid, c.job.span);
+        }
+    }
+    reading
+}
+
+/// What `check`'s waiting clause is spelled with (077 S3b): `nonvar`, and the marker that hands
+/// the cases the dictionary — both registered by the bootstrap.
+struct WaitSyms {
+    nonvar: Symbol,
+    within: Symbol,
+}
+
+impl WaitSyms {
+    fn resolve(kb: &mut KnowledgeBase) -> Self {
+        WaitSyms {
+            nonvar: kb
+                .try_resolve_symbol(NONVAR_GOAL)
+                .expect("bootstrap registers `nonvar`"),
+            within: kb
+                .try_resolve_symbol(crate::kb::resolve::WITHIN_REQUIREMENTS)
+                .expect("bootstrap registers the `__within_requirements` marker"),
+        }
+    }
+}
+
+/// The builtin `check`'s waiting clause asks first (`kernel-language.md` §8.3: a clause that asks
+/// `nonvar` of an unbound variable of its caller does not run while it is unbound).
+const NONVAR_GOAL: &str = "anthill.reflect.nonvar";
+
+/// Proposal 077 §9, S3b — emit `entry`'s `check`, the ONE WAITING CLAUSE in front of its cases:
+/// `check(?x) :- nonvar(?x), checkCase(?x)`. It does not run while `?x` is unbound, so `check`
+/// waits where `fill` generates, by the ordinary semantics of a rule (§8.3), and each case waits
+/// on its own open part through its fields' `check`. The case goal rides in the marker a
+/// citation's dictionaries ride (`__within_requirements`), one slot per read of the cases: where
+/// `case_reads` of them read the dictionary, the clause reads it too and hands it to them,
+/// `check(?x) :- nonvar(?x), find_dictionary(SortDomain, SortDomain, ?x, out: ?self),
+/// __within_requirements(checkCase(?x), checkCase, ?self, …)`; where none does, the marker hands
+/// nothing, `__within_requirements(checkCase(?x), checkCase)`. Returns how many reads the clause
+/// has, 0 or 1 — what `apply_check` hands it ([`SortDomainEntry::check_reads`]).
+///
+/// ALWAYS IN THE MARKER, as a routed goal is: the rule sweep does not type a clause that holds one
+/// (`typing::rules::type_rule_bodies`). The clause is the kernel's, and its `?x` is at the type the
+/// dispatch names, which no typing of the clause could fix: read as a written goal, `checkCase(?x)`
+/// at a sort whose type parameters no field reads (`Host[A, B]`, `entity host`) is a goal over
+/// facts at an open type, which §8.13 refuses. MEASURED with the plain goal where the cases read
+/// no dictionary ([G] in `docs/measurements/077-s3b/s3b1-backouts.py`): 49 rows of wi_tests in 22
+/// files fail, 45 refused so, two panicking on a sort the loader had refused (WI-954), two
+/// comparing load errors; and `wi_v69ps_s3b_check_member_test`'s row at a parameter no field reads.
+fn emit_check_wait(
+    kb: &mut KnowledgeBase,
+    syms: &ClauseSyms,
+    entry: &SortDomainEntry,
+    domain: Symbol,
+    span: Option<crate::span::SourceSpan>,
+    case_reads: usize,
+) -> usize {
+    let wait = WaitSyms::resolve(kb);
+    emit_check_wait_with(kb, &wait, syms.reads.as_ref(), entry, domain, span, case_reads)
+}
+
+/// [`emit_check_wait`], given its symbols: `reads` is needed only where `case_reads > 0`.
+fn emit_check_wait_with(
+    kb: &mut KnowledgeBase,
+    wait: &WaitSyms,
+    reads: Option<&ReadSyms>,
+    entry: &SortDomainEntry,
+    domain: Symbol,
+    span: Option<crate::span::SourceSpan>,
+    case_reads: usize,
+) -> usize {
+    let cases = entry
+        .check_cases
+        .expect("a waiting clause is emitted in front of cases");
+    let x = fresh_global(kb, "x");
+    let mut body = vec![pos_fn(kb, wait.nonvar, &[x])];
+    let case_goal = pos_fn(kb, cases, &[x]);
+    let relation = kb.alloc(Term::Ref(cases));
+    let mut marker = vec![case_goal, relation];
+    let reading = if case_reads > 0 {
+        let reads = reads.expect("cases that read a dictionary are derived only where its read resolves");
+        let self_var = fresh_global(kb, "self");
+        body.push(dictionary_read_with(kb, reads, x, self_var));
+        marker.extend(std::iter::repeat_n(self_var, case_reads));
+        1
+    } else {
+        0
+    };
+    body.push(pos_fn(kb, wait.within, &marker));
+    let head = pos_fn(kb, entry.check, &[x]);
+    let body_nodes = kb.term_body_to_nodes(&body);
+    // Labeled by the relation it is the one clause of (`<Sort>.__check`).
+    let rid = kb.assert_rule_debruijn_with_nodes(
+        head,
+        body_nodes,
+        ClauseKind::Rule,
+        domain,
+        None,
+        ClauseLabel::Derived(entry.check),
+    );
+    if let Some(span) = span {
+        kb.set_rule_head_span(rid, span);
     }
     reading
 }
@@ -1064,7 +1293,11 @@ fn emit_value_face(
 /// `find_dictionary(SortDomain, SortDomain, witness, out: out)` — a `fill`'s read of its own
 /// `SortDomain` dictionary.
 fn dictionary_read(kb: &mut KnowledgeBase, syms: &ClauseSyms, witness: TermId, out: TermId) -> TermId {
-    let reads = syms.reads();
+    dictionary_read_with(kb, syms.reads(), witness, out)
+}
+
+/// [`dictionary_read`], given its symbols.
+fn dictionary_read_with(kb: &mut KnowledgeBase, reads: &ReadSyms, witness: TermId, out: TermId) -> TermId {
     let spec_ref = kb.alloc(Term::Ref(reads.spec));
     kb.alloc(Term::Fn {
         functor: reads.find_dictionary,
@@ -1126,8 +1359,21 @@ fn evidence(kb: &mut KnowledgeBase, t: TermId, c: &Candidate, entry: &SortDomain
 /// The goal that fills `v` through `ev`: `apply_domain`, the one dispatch — the evidence names
 /// whose `fill` runs, never a relation named here.
 fn fill_goal(kb: &mut KnowledgeBase, syms: &ClauseSyms, ev: Evidence, v: TermId, self_var: TermId) -> TermId {
+    domain_goal(kb, syms, syms.apply, ev, v, self_var)
+}
+
+/// `apply(evidence, v)` for `apply_domain` or `apply_check` (077 S3b): the evidence names whose
+/// member runs.
+fn domain_goal(
+    kb: &mut KnowledgeBase,
+    syms: &ClauseSyms,
+    apply: Symbol,
+    ev: Evidence,
+    v: TermId,
+    self_var: TermId,
+) -> TermId {
     let e = evidence_term(kb, syms, ev, self_var);
-    pos_fn(kb, syms.apply, &[e, v])
+    pos_fn(kb, apply, &[e, v])
 }
 
 /// The TERM `apply_domain` reads its dictionary from.
@@ -1278,4 +1524,429 @@ fn pos_fn(kb: &mut KnowledgeBase, f: Symbol, args: &[TermId]) -> TermId {
         pos_args: SmallVec::from_slice(args),
         named_args: SmallVec::new(),
     })
+}
+
+/// Proposal 077 §9, S3b, decision (A) (user, 2026-12-10: "Derived from its fill") — a WRITTEN
+/// domain's `check`, where its block writes none: each clause of `fill` is copied into a case of
+/// `check` with the same head, and its `fill` goals are made `check` goals — its own recursion a
+/// call of `check`, a condition's `SortDomain[T = …].fill` that condition's `.check`, and a rule
+/// `fill` reaches that reaches `fill` back is copied the same way under a name of its own. So
+/// `check` and `fill` agree on every value: a written domain that lists fewer values than its type
+/// has (`fill(red)`, `fill(green)` at a `Colour` of three) checks `blue` false, as a column typed
+/// there answers no `blue`. A goal of another relation is kept as written, so where one binds a part
+/// of the value, the copy binds it too.
+///
+/// The cases are typed by the typer as the clauses they copy are, and a conditional block's are
+/// lowered with them (`typing::block_members`); the waiting clause is emitted by the caller
+/// (unconditional) or once the cases are lowered ([`emit_written_check_waits`]).
+fn derive_written_check(kb: &mut KnowledgeBase, sort: Symbol, entry: &SortDomainEntry) {
+    let cases = entry.check_cases.expect("a derived `check` has cases");
+    let mut renames: HashMap<Symbol, Symbol> = HashMap::new();
+    renames.insert(kb.canonical_sym(entry.fill), entry.check);
+    let mut copies: Vec<(Symbol, Symbol)> = vec![(entry.fill, cases)];
+    for r in rules_reaching(kb, entry.fill) {
+        // Printed as the rule it copies is.
+        let shown = kb.local_name_of(r).to_string();
+        let twin = internal_symbol(kb, sort, &format!("__check_{shown}"), &shown);
+        kb.record_domain_check_twin(twin, sort);
+        renames.insert(kb.canonical_sym(r), twin);
+        copies.push((r, twin));
+    }
+    let member = MemberRename::resolve(kb);
+    let mut n = 0;
+    for (from, to) in copies {
+        for rid in kb.rules_by_functor(from) {
+            n += 1;
+            copy_clause(kb, rid, to, &renames, member, sort, n);
+        }
+    }
+}
+
+/// The rules `fill`'s clauses reach, at any depth, that reach `fill` back — the ones whose copies
+/// call `check` where they call `fill`. In interning order, so the copies are named alike on every
+/// run.
+fn rules_reaching(kb: &KnowledgeBase, fill: Symbol) -> Vec<Symbol> {
+    let fill = kb.canonical_sym(fill);
+    let calls = call_graph(kb, &[fill]);
+    let mut reaching: HashSet<Symbol> = HashSet::new();
+    loop {
+        let before = reaching.len();
+        for (&r, callees) in &calls {
+            if r != fill && callees.iter().any(|c| *c == fill || reaching.contains(c)) {
+                reaching.insert(r);
+            }
+        }
+        if reaching.len() == before {
+            break;
+        }
+    }
+    let mut reaching: Vec<Symbol> = reaching.into_iter().collect();
+    reaching.sort_by_key(|s| s.to_bits());
+    reaching
+}
+
+/// Each relation the clauses of `roots` reach at any depth, `roots` included, by goals written
+/// without a bracket, with the relations its own clauses call so: canonical, each once.
+fn call_graph(kb: &KnowledgeBase, roots: &[Symbol]) -> HashMap<Symbol, Vec<Symbol>> {
+    let mut calls: HashMap<Symbol, Vec<Symbol>> = HashMap::new();
+    let mut stack: Vec<Symbol> = roots.iter().map(|&r| kb.canonical_sym(r)).collect();
+    let mut seen: HashSet<Symbol> = stack.iter().copied().collect();
+    while let Some(r) = stack.pop() {
+        let mut callees: Vec<Symbol> = Vec::new();
+        for rid in kb.rules_by_functor(r) {
+            let mut nodes: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> =
+                kb.rule_body_nodes(rid).to_vec();
+            while let Some(node) = nodes.pop() {
+                let Some(expr) = node.as_expr() else { continue };
+                crate::kb::node_occurrence::for_each_child(expr, |c| nodes.push(std::rc::Rc::clone(c)));
+                if let crate::kb::node_occurrence::Expr::Apply { functor, recv_type: None, .. } = expr {
+                    let callee = kb.canonical_sym(*functor);
+                    if !kb.rules_by_functor(callee).is_empty() && !callees.contains(&callee) {
+                        callees.push(callee);
+                    }
+                }
+            }
+        }
+        for &c in &callees {
+            if seen.insert(c) {
+                stack.push(c);
+            }
+        }
+        calls.insert(r, callees);
+    }
+    calls
+}
+
+/// 077 S3b — a `SortDomain` block's OWN `check` waits as a derived one does: the waiting clause
+/// stands in front of it ([`SortDomainEntry::check_cases`]), and each call of it the block's rules
+/// write — its own recursion, a helper's, `fill`'s — is made a call of the waiting clause
+/// `check_rel`, so an unbound part waits there too. Rewritten in place: the block's rules are its
+/// own, and no name outside the block reaches them (kernel-language §8.7). A conditional block's
+/// calls are read through its dictionary after this, as calls of its own member
+/// (`typing::block_members`, `Lowered::Own`).
+fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, written: Symbol, check_rel: Symbol) {
+    let written = kb.canonical_sym(written);
+    let graph = call_graph(kb, &[fill, written]);
+    let mut callers: Vec<Symbol> = graph
+        .iter()
+        .filter(|(_, callees)| callees.contains(&written))
+        .map(|(&r, _)| r)
+        .collect();
+    callers.sort_by_key(|s| s.to_bits());
+    let renames: HashMap<Symbol, Symbol> = HashMap::from([(written, check_rel)]);
+    for r in callers {
+        for rid in kb.rules_by_functor(r) {
+            let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+            let renamed: Vec<_> = body.iter().map(|n| rename_goals(kb, n, &renames, MemberRename::NONE)).collect();
+            if renamed.iter().zip(&body).any(|(a, b)| !std::rc::Rc::ptr_eq(a, b)) {
+                kb.set_rule_body_nodes(rid, renamed);
+            }
+        }
+    }
+}
+
+/// What a copied clause's goal of `Fillable.fill` becomes: `SortDomain.check`, where the goal is
+/// `SortDomain`'s — at a `SortDomain` bracket, or at a requirement, with none.
+#[derive(Clone, Copy)]
+struct MemberRename {
+    fill: Option<Symbol>,
+    check: Option<Symbol>,
+    sort_domain: Option<Symbol>,
+}
+
+impl MemberRename {
+    /// Renames no member: a block's own `check` keeps the goals it writes.
+    const NONE: MemberRename = MemberRename { fill: None, check: None, sort_domain: None };
+
+    fn resolve(kb: &mut KnowledgeBase) -> Self {
+        MemberRename {
+            fill: kb
+                .try_resolve_symbol(&format!("{}.fill", crate::kb::typing::FILLABLE_SPEC))
+                .map(|f| kb.canonical_sym(f)),
+            check: kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_CHECK),
+            sort_domain: kb
+                .try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC)
+                .map(|s| kb.canonical_sort_sym(s)),
+        }
+    }
+
+    fn target(&self, kb: &KnowledgeBase, functor: Symbol, recv: Option<&crate::eval::value::Value>) -> Option<Symbol> {
+        if self.fill != Some(kb.canonical_sym(functor)) {
+            return None;
+        }
+        let at_sort_domain = match recv {
+            None => true,
+            Some(recv) => recv
+                .head(kb)
+                .functor_sym()
+                .is_some_and(|h| Some(kb.canonical_sort_sym(h)) == self.sort_domain),
+        };
+        at_sort_domain.then_some(self.check).flatten()
+    }
+}
+
+/// Copy clause `rid` as a clause of `to`: its head's arguments, its written bounds (`?x: Hue`, so
+/// the typed-head pass puts a written domain's guard on the copy as on the clause), its body with
+/// each goal of a relation in `renames` made a goal of its copy, and each `fill` goal of
+/// `SortDomain` made its `check` goal ([`MemberRename`]). Labeled `<Sort>.check-<n>`; at the
+/// copied clause's head span; recorded as `rid`'s copy (`KnowledgeBase::written_check_copy_of`).
+fn copy_clause(
+    kb: &mut KnowledgeBase,
+    rid: crate::kb::RuleId,
+    to: Symbol,
+    renames: &HashMap<Symbol, Symbol>,
+    member: MemberRename,
+    sort: Symbol,
+    n: usize,
+) {
+    let arity = kb.rule_arity(rid) as usize;
+    let fresh: Vec<VarId> = (0..arity)
+        .map(|i| {
+            let name = kb.intern(&format!("c{i}"));
+            kb.fresh_var(name)
+        })
+        .collect();
+    let head = kb.rule_head_value(rid).clone();
+    let opened = |kb: &mut KnowledgeBase, item: Option<crate::eval::value::Value>| -> TermId {
+        let v = item.expect("a written domain's clause head has the arguments it shows");
+        let t = crate::kb::node_occurrence::value_to_term(kb, &v)
+            .expect("a written domain's clause head is a term");
+        kb.term_from_debruijn(t, &fresh)
+    };
+    let (pos_arity, keys) = match head.head(kb) {
+        ViewHead::Functor { pos_arity, .. } => (pos_arity, head.named_keys(kb)),
+        _ => (0, Vec::new()),
+    };
+    let pos_args: SmallVec<[TermId; 4]> = (0..pos_arity)
+        .map(|i| {
+            let item = head.pos_arg(kb, i).map(|a| a.to_value());
+            opened(kb, item)
+        })
+        .collect();
+    let named_args: SmallVec<[(Symbol, TermId); 2]> = keys
+        .into_iter()
+        .map(|k| {
+            let item = head.named_arg(kb, k).map(|a| a.to_value());
+            (k, opened(kb, item))
+        })
+        .collect();
+    let new_head = kb.alloc(Term::Fn {
+        functor: to,
+        pos_args: pos_args.into_iter().collect(),
+        named_args: named_args.into_iter().collect(),
+    });
+    let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+    let body: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = body
+        .iter()
+        .map(|n| {
+            let o = crate::kb::node_occurrence::open_debruijn_node(kb, n, &fresh);
+            rename_goals(kb, &o, renames, member)
+        })
+        .collect();
+    // The written bounds, opened on the same frame: a bound's own type variables are frame
+    // slots (`assert_rule_debruijn_with_bound_vars`), so every slot of the clause's frame is
+    // handed to the copy's.
+    let bounds: Vec<(VarId, crate::eval::value::Value)> = kb
+        .rule_type_bounds(rid)
+        .to_vec()
+        .into_iter()
+        .map(|(d, bound)| {
+            let (bound, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, &fresh);
+            (fresh[d as usize], bound)
+        })
+        .collect();
+    let domain = kb.rule_domain(rid);
+    let label = kb.derived_label(sort, &format!("check-{n}"));
+    let copy = kb.assert_rule_debruijn_with_bound_vars(
+        new_head,
+        body,
+        &fresh,
+        ClauseKind::Rule,
+        domain,
+        None,
+        ClauseLabel::Derived(label),
+    );
+    if !bounds.is_empty() {
+        kb.install_rule_type_bounds(copy, &bounds);
+    }
+    if let Some(span) = kb.rule_head_span(rid) {
+        kb.set_rule_head_span(copy, span);
+    }
+    kb.record_written_check_copy(copy, rid);
+}
+
+/// `node` with each goal of a relation in `renames` made a goal of its copy, and each `fill` goal of
+/// `SortDomain` its `check` goal, at any depth.
+fn rename_goals(
+    kb: &KnowledgeBase,
+    node: &std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>,
+    renames: &HashMap<Symbol, Symbol>,
+    member: MemberRename,
+) -> std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence> {
+    use crate::kb::node_occurrence::Expr;
+    let Some(expr) = node.as_expr() else {
+        return std::rc::Rc::clone(node);
+    };
+    let mut children = Vec::new();
+    crate::kb::node_occurrence::for_each_child(expr, |c| children.push(std::rc::Rc::clone(c)));
+    let renamed: Vec<_> = children.iter().map(|c| rename_goals(kb, c, renames, member)).collect();
+    let node = if renamed.iter().zip(&children).all(|(a, b)| std::rc::Rc::ptr_eq(a, b)) {
+        std::rc::Rc::clone(node)
+    } else {
+        crate::kb::simp_rewrite::reassemble(node, &renamed)
+    };
+    let Some(Expr::Apply {
+        recv_type,
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+    }) = node.as_expr()
+    else {
+        return node;
+    };
+    let to = renames
+        .get(&kb.canonical_sym(*functor))
+        .copied()
+        .or_else(|| member.target(kb, *functor, recv_type.as_ref()));
+    match to {
+        Some(to) => node.rebuilt_expr(Expr::Apply {
+            recv_type: recv_type.clone(),
+            functor: to,
+            pos_args: pos_args.clone(),
+            named_args: named_args.clone(),
+            type_args: type_args.clone(),
+        }),
+        None => node,
+    }
+}
+
+/// Proposal 077 S3b — the waiting clause of each conditional WRITTEN domain, in front of its
+/// cases: copied from its `fill` ([`derive_written_check`]), or the block's own `check`
+/// ([`wait_in_written_check`]). Emitted once the typer has lowered the cases' goals through the
+/// block's dictionary (`typing::block_members`), since it hands the cases that dictionary, one
+/// slot per read the lowering gave them. Idempotent: a `check` with a clause is left as it is, so
+/// a sealed load's is not emitted again.
+pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
+    let entries: Vec<SortDomainEntry> = kb
+        .sort_domains
+        .values()
+        .filter(|e| e.kind == SortDomainKind::Written && e.check_cases.is_some())
+        .cloned()
+        .collect();
+    let mut todo: Vec<SortDomainEntry> = entries
+        .into_iter()
+        .filter(|e| kb.rules_by_functor(e.check).is_empty())
+        .collect();
+    if todo.is_empty() {
+        return;
+    }
+    todo.sort_by_key(|e| e.check.to_bits());
+    // A written domain's `check` was derived, so the drain resolved these (`run`).
+    let syms = ClauseSyms::resolve(kb).expect("a derived `check` was built where `apply_domain` is registered");
+    let wait = WaitSyms::resolve(kb);
+    for entry in todo {
+        let cases = entry.check_cases.expect("filtered above");
+        let reads: usize = crate::kb::typing::requirement_read_counts(kb, cases)
+            .iter()
+            .map(|(_, c)| c)
+            .sum();
+        // At the place of the cases it stands in front of. A case is a copy of a `fill` clause,
+        // made before the typer ran, so it stays where the load refused the clause it copies
+        // (MEASURED: `wi_v69ps_provision_rule_members_test`'s refused `Pair` block). A written
+        // domain has a `fill` clause, or its block is refused (`Loader::block_refusal`), so a
+        // `check` with no case to wait in front of is a fault of the derivation: loud. But for a
+        // block refused after its domain was derived, for a helper that calls a member
+        // (`load::file_block_members`): it is taken out whole, its `check` with it, and its
+        // refusal is the report. Nothing waits in front of no case there.
+        let Some(first) = kb.rules_by_functor(cases).first().copied() else {
+            assert!(
+                kb.rules_by_functor(entry.fill).is_empty(),
+                "077 S3b: the written domain whose `check` is `{}` has no case, and its `fill` has clauses",
+                kb.qualified_name_of(entry.check),
+            );
+            continue;
+        };
+        let domain = kb.rule_domain(first);
+        let span = kb.rule_head_span(first);
+        emit_check_wait_with(kb, &wait, syms.reads.as_ref(), &entry, domain, span, reads);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::eval::Value;
+    use crate::kb::resolve::ResolveConfig;
+    use crate::kb::{KnowledgeBase, TypedQuery};
+
+    const PROGRAM: &str = "namespace s3b1u\n  import anthill.prelude.{Int64, List}\n  \
+                           import anthill.reflect.{SortDomain}\n  \
+                           rule chkL(?x) :- SortDomain[T = List[T = Int64]].check(?x)\nend\n";
+
+    /// `(definite, total)` answers of `pattern`, handed to the search as a host hands a value in:
+    /// converted with no typing, so no typing refuses it first.
+    fn untyped_counts(kb: &mut KnowledgeBase, pattern: &str) -> (usize, usize) {
+        let parsed = crate::parse::parse(&format!("fact {pattern}\n")).expect("parse the goal");
+        let errs = crate::kb::load::scan_query_definitions(kb, &[&parsed]);
+        assert!(errs.is_empty(), "{errs:?}");
+        let ids: Vec<_> = parsed
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                crate::parse::ir::Item::Fact(f) => Some(f.term),
+                _ => None,
+            })
+            .collect();
+        let scope = kb.global_scope();
+        let mut var_map = std::collections::HashMap::new();
+        let goals = crate::kb::load::convert_patterns_untyped(kb, &parsed, &ids, scope, &mut var_map)
+            .unwrap_or_else(|errs| panic!("convert `{pattern}`: {errs:?}"));
+        let query = TypedQuery::from_typing(goals.into_iter().map(Value::Node).collect());
+        let sols = kb.resolve_typed(&query, &ResolveConfig::default());
+        (sols.iter().filter(|s| s.is_definite()).count(), sols.len())
+    }
+
+    const BOUND: &str = "namespace s3b1v\n  import anthill.reflect.{SortDomain}\n  sort Pal\n    \
+                         entity pr\n    rule domain(?x: Pal) :- true\n  end\n  \
+                         rule chkP(?x) :- SortDomain[T = Pal].check(?x)\nend\n";
+
+    /// 077 S3b — A COPIED CASE KEEPS ITS CLAUSE'S WRITTEN BOUND (`copy_clause`): `Pal`'s `domain`
+    /// holds for a `Pal` by its bound alone, its body for anything. So `5`, a value no typing
+    /// reached, is refuted by the copy's guard, as by the clause's. FAILS under [B] in
+    /// `docs/measurements/077-s3b/s3b1-backouts.py` (the bounds not copied: `5` holds), [A] (no
+    /// case: `pr` is refuted) and [V].
+    #[test]
+    fn a_copied_case_keeps_its_clauses_bound() {
+        let mut kb = crate::kb::test_support::load_stdlib(Some(BOUND));
+        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(s3b1v.Pal.pr)"), (1, 1));
+        assert_eq!(untyped_counts(&mut kb, "s3b1v.chkP(5)"), (0, 0), "`5` is no `Pal`");
+    }
+
+    /// 077 S3b step 1 — `check` WALKS A VALUE NO TYPING REACHED: a host's `cons(head: 5, tail:
+    /// "junk")` is no `List[T = Int64]`, and neither is `cons(head: "s", tail: nil)`; `[5]` is. A
+    /// written goal cannot carry such a value, since a query is typed where it is read
+    /// (`wi_yfd7f_trusted_columns_test`'s `a_query_argument_is_checked_where_it_enters`). FAILS under
+    /// three switches of `docs/measurements/077-s3b/s3b1-backouts.py`: [D] (no cases: `[5]` is
+    /// refuted), [V], and [H]: handed no dictionary, the case reads the element's off the value,
+    /// and `cons(head: "s", tail: nil)` holds — a type read off a value.
+    #[test]
+    fn check_refutes_a_value_no_typing_reached() {
+        let mut kb = crate::kb::test_support::load_stdlib(Some(PROGRAM));
+        let list = "anthill.prelude.List";
+        assert_eq!(
+            untyped_counts(&mut kb, &format!("s3b1u.chkL({list}.cons(head: 5, tail: {list}.nil))")),
+            (1, 1),
+            "`[5]` is a `List[T = Int64]`"
+        );
+        assert_eq!(
+            untyped_counts(&mut kb, &format!("s3b1u.chkL({list}.cons(head: 5, tail: \"junk\"))")),
+            (0, 0),
+            "the tail is no list"
+        );
+        assert_eq!(
+            untyped_counts(&mut kb, &format!("s3b1u.chkL({list}.cons(head: \"s\", tail: {list}.nil))")),
+            (0, 0),
+            "the head is no `Int64`"
+        );
+    }
 }

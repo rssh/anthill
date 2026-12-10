@@ -1,0 +1,19 @@
+namespace s3b.r3
+  import anthill.prelude.{Bool, Int64, List}
+  import anthill.reflect.SortDomain
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+
+  -- row 3: a value the typer has at X, cited without the requirement
+  operation hasNo[X](v: X) -> Int64 effects {Error} = Wrap[T = X].el.takeN(9).length()
+  -- row 4: a fill at a rigid without the dictionary
+  operation noDict[X]() -> Int64 effects {Error} = Wrap[T = X].el.takeN(9).length()
+end

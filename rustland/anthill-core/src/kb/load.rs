@@ -23591,11 +23591,22 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             .copied()
             .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
             .filter(|&sym| !kb.rules_by_functor(sym).is_empty());
+        // 077 S3b — the block's own `check`, where it writes one; else `check` is derived from
+        // its `fill` (decision (A), `fill_derive::derive_written_check`). A block with no `fill`
+        // is refused where its rules are admitted (`Loader::block_refusal`), so a `check` here
+        // stands beside one.
+        let block_check = kb
+            .symbols
+            .by_qualified_name
+            .get(&format!("{sort_qn}.check#SortDomain"))
+            .copied()
+            .filter(|&sym| kb.has_kind(sym, SymbolKind::Goal))
+            .filter(|&sym| !kb.rules_by_functor(sym).is_empty());
         // A block is read at the conditions its provision writes (077 S2b): `sort Box[T] …
         // provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where … end`.
         let mut block: Option<super::fill_derive::WrittenDomain> = None;
         if let Some(fill) = block_sym {
-            let not_one_ary = kb.rules_by_functor(fill).into_iter().find(|&rid| {
+            let not_one_ary = [Some(fill), block_check].into_iter().flatten().flat_map(|rel| kb.rules_by_functor(rel)).find(|&rid| {
                 !matches!(
                     kb.rule_head_value(rid).head(kb),
                     ViewHead::Functor {
@@ -23615,14 +23626,24 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                     .rule_head_span(rid)
                     .map(|span| format!(" (at {})", render_decl_site(kb, span)))
                     .unwrap_or_default();
+                let member = if block_check.is_some_and(|c| kb.rules_by_functor(c).contains(&rid)) {
+                    "check"
+                } else {
+                    "fill"
+                };
                 Some(format!(
-                    "`{sort_qn}`'s `SortDomain` block: its `fill`{at} takes one argument, the \
-                     value it fills — `fill(red)`, `fill(?x)`"
+                    "`{sort_qn}`'s `SortDomain` block: its `{member}`{at} takes one argument, the \
+                     value it {} — `{member}(red)`, `{member}(?x)`",
+                    if member == "check" { "checks" } else { "fills" },
                 ))
             } else {
                 match sort_domain_block_conditions(kb, job.sort, &job.params) {
                     Ok(conditions) => {
-                        block = Some(super::fill_derive::WrittenDomain { fill, conditions });
+                        block = Some(super::fill_derive::WrittenDomain {
+                            fill,
+                            check: block_check,
+                            conditions,
+                        });
                         None
                     }
                     Err(why) => Some(format!("`{sort_qn}`'s `SortDomain` block: {why}")),
@@ -23632,8 +23653,10 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 errors.push(LoadError::Other { message });
                 // A refused block loads nothing: its clauses are taken out, so a member goal in
                 // them is not refused a second time, as unread, by the typer.
-                for rid in kb.rules_by_functor(fill) {
-                    kb.retract(rid);
+                for rel in [Some(fill), block_check].into_iter().flatten() {
+                    for rid in kb.rules_by_functor(rel) {
+                        kb.retract(rid);
+                    }
                 }
                 continue;
             }
@@ -23681,6 +23704,7 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
         let written = block.or_else(|| {
             hand_sym.map(|fill| super::fill_derive::WrittenDomain {
                 fill,
+                check: None,
                 conditions: Vec::new(),
             })
         });
@@ -23733,16 +23757,18 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             let conditional = kb.sort_domain(job.provider).is_some_and(|e| {
                 e.kind == super::fill_derive::SortDomainKind::Written && !e.conditions.is_empty()
             });
+            // Its members: `fill`, and `check` where the block writes one (077 S3b).
             let fill: Vec<Symbol> = job
                 .names
                 .iter()
                 .zip(&relations)
-                .filter(|(n, _)| n.as_str() == "fill")
+                .filter(|(n, _)| n.as_str() == "fill" || n.as_str() == "check")
                 .filter_map(|(_, r)| *r)
                 .collect();
             if conditional {
                 if let Some(why) = helper_reaching_a_member(kb, &job.names, &relations, &fill) {
-                    refuse_block(kb, &mut errors, &job, &relations, why);
+                    let taken = refuse_block(kb, &mut errors, &job, &relations, why);
+                    take_out_derived_check(kb, job.provider, &taken);
                 }
             }
             continue;
@@ -23830,13 +23856,14 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 
 /// Proposal 077 S2c — refuse a provision block, with `why`: the error, and its clauses taken out —
 /// a refused block loads nothing.
+/// Returns the clauses it takes out.
 fn refuse_block(
     kb: &mut KnowledgeBase,
     errors: &mut Vec<LoadError>,
     job: &BlockJob,
     relations: &[Option<Symbol>],
     why: String,
-) {
+) -> Vec<crate::kb::RuleId> {
     errors.push(LoadError::Other {
         message: format!(
             "the `where` block of the provision at {}: {why}",
@@ -23848,7 +23875,28 @@ fn refuse_block(
         .flatten()
         .flat_map(|&rel| kb.rules_by_functor(rel))
         .collect();
-    for rid in clauses {
+    for &rid in &clauses {
+        kb.retract(rid);
+    }
+    clauses
+}
+
+/// 077 S3b — the `check` a refused `SortDomain` block's domain derived before the refusal
+/// (`fill_derive::run`), taken out with the block: the copies of the clauses `taken`
+/// (`KnowledgeBase::written_check_copy_of`) and the waiting clause. Left in, a copy is typed and
+/// routed alone, the clause it copies gone, and refused for the fault the block's refusal reports,
+/// in words about a `check` the program never wrote. MEASURED: a helper that calls `fill` in a
+/// conditional block drew "type mismatch in check.rule … `anthill.reflect.SortDomain.check(…)`"
+/// beside the helper's refusal.
+fn take_out_derived_check(kb: &mut KnowledgeBase, provider: Symbol, taken: &[crate::kb::RuleId]) {
+    let mut out = kb.written_check_copies_of(taken);
+    if let Some(entry) = kb
+        .sort_domain(provider)
+        .filter(|e| e.kind == super::fill_derive::SortDomainKind::Written)
+    {
+        out.extend(kb.rules_by_functor(entry.check));
+    }
+    for rid in out {
         kb.retract(rid);
     }
 }

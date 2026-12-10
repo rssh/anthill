@@ -513,6 +513,19 @@ pub enum BuiltinTag {
     /// re-asks it; still undecided at the drain, it flounders loudly.
     ApplyDomain,
 
+    /// Proposal 077 §9, S3b (WI-20261127-V69PS) — `apply_check(D, ?x)`: `SortDomain`'s other
+    /// member, `check`, at the provider the evidence `D` names. [`Self::ApplyDomain`]'s twin: the
+    /// same evidence, read by the same lowering ([`KnowledgeBase::lower_apply_domain`], given
+    /// [`crate::kb::fill_derive::DomainMember::Check`]), which replaces it with the provider's
+    /// `check` goal (`SortDomainEntry::check`), handed `D` on its reads, and opens no rounds: a
+    /// `check` generates nothing. The waiting on an unbound value is the `check` relation's own
+    /// clause (`check(?x) :- nonvar(?x), checkCase(?x)`, §9), not the dispatch's.
+    ///
+    /// Reached here only when the lowering could not decide — the evidence not readable yet, or
+    /// a tuple's value unbound (a tuple has no `check` relation yet) — and DELAYS, as
+    /// `apply_domain` does.
+    ApplyCheck,
+
     /// Proposal 077 S2c (WI-20261127-V69PS) — `apply_member(D, Spec, member, args…)`: the rule
     /// `member` of the spec `Spec`, at the provider the dictionary `D` names. Like
     /// [`Self::ApplyDomain`], A METACALL WITH A DETERMINATE FUNCTOR: `step_init` REPLACES it with
@@ -4260,16 +4273,27 @@ impl SearchStream {
             // bindings are: since 077 S3.5e only the joins of the bound's variables with the
             // value's own open ones, no type read off the value. A goal that cannot be
             // lowered yet falls through to the builtin, which delays it.
-            if tag == BuiltinTag::ApplyDomain || tag == BuiltinTag::ApplyMember {
+            if tag == BuiltinTag::ApplyDomain
+                || tag == BuiltinTag::ApplyMember
+                || tag == BuiltinTag::ApplyCheck
+            {
                 let subst = frame.subst.clone();
                 // `Some((goal, pin))` when decided: the `fill` goal to run next (none when
                 // the bound held with nothing left to run), and the conform pin.
                 // `apply_member` (proposal 077 S2c) lowers to its relation's goal the same way,
                 // with no conform and no rounds.
-                let lowering = if tag == BuiltinTag::ApplyMember {
-                    kb.lower_apply_member(&goal_val, &subst)
-                } else {
-                    kb.lower_apply_domain(&goal_val, &subst)
+                let lowering = match tag {
+                    BuiltinTag::ApplyMember => kb.lower_apply_member(&goal_val, &subst),
+                    BuiltinTag::ApplyCheck => kb.lower_apply_domain(
+                        &goal_val,
+                        &subst,
+                        super::fill_derive::DomainMember::Check,
+                    ),
+                    _ => kb.lower_apply_domain(
+                        &goal_val,
+                        &subst,
+                        super::fill_derive::DomainMember::Fill,
+                    ),
                 };
                 let decided: Option<(Option<(Value, bool)>, Option<Substitution>)> =
                     match lowering {
@@ -8974,6 +8998,8 @@ impl KnowledgeBase {
             // type is still unpinned, a value with no domain still unbound), and every fault the
             // evidence could name was the lowering's to report.
             BuiltinTag::ApplyDomain => BuiltinResult::delay(),
+            // `apply_check` likewise (proposal 077 S3b).
+            BuiltinTag::ApplyCheck => BuiltinResult::delay(),
             // `apply_member` likewise: reached only while its dictionary is still a variable.
             BuiltinTag::ApplyMember => BuiltinResult::delay(),
             BuiltinTag::DomainSub => BuiltinResult::Error(ResolveError::new(
@@ -9998,10 +10024,18 @@ impl KnowledgeBase {
         &mut self,
         goal: &Value,
         subst: &Substitution,
+        member: super::fill_derive::DomainMember,
     ) -> ApplyDomainLowering {
         let ViewHead::Functor { pos_arity, .. } = goal.head(self) else {
             return ApplyDomainLowering::Error("apply_domain: not an application".to_string());
         };
+        // 077 S3b — `check` has the two-operand form alone: a typed column's guard is still
+        // `__domain_guard` (S3b step 4 makes it the `check`).
+        if member == super::fill_derive::DomainMember::Check && pos_arity != 2 {
+            return ApplyDomainLowering::Error(format!(
+                "apply_check: takes a dictionary and a value, and is given {pos_arity} operands"
+            ));
+        }
         let Some(x_item) = goal.pos_arg(self, 1) else {
             return ApplyDomainLowering::Error(
                 "apply_domain: the goal carries no value operand".to_string(),
@@ -10125,27 +10159,36 @@ impl KnowledgeBase {
                         "apply_domain: the goal carries no value operand".to_string(),
                     );
                 };
-                match self.tuple_fill_goal(x_now, value, scratch) {
+                match self.tuple_fill_goal(x_now, value, scratch, member) {
                     // A component's fill may generate: the components share the round. Asked of
                     // every tuple, a tuple of primitives too, which pays the round's constant
                     // (a frame, the end, the pop) for nothing: which components can generate is
                     // a question of their dictionaries, and a condition's dictionary is built
                     // only when `fill` reads it (060 §2.3), not here.
-                    TupleFill::Goal(goal) => ApplyDomainLowering::Goal { goal, pin, rounds: true },
+                    // A `check` generates nothing, so its components open no round (077 S3b).
+                    TupleFill::Goal(goal) => ApplyDomainLowering::Goal {
+                        goal,
+                        pin,
+                        rounds: member == super::fill_derive::DomainMember::Fill,
+                    },
                     TupleFill::Holds => ApplyDomainLowering::Holds { pin },
                     TupleFill::Fail => ApplyDomainLowering::Fail,
+                    TupleFill::NotYet => ApplyDomainLowering::NotYet,
                     TupleFill::Error(why) => ApplyDomainLowering::Error(format!("apply_domain: {why}")),
                 }
             }
             DomainEvidence::Dict { impl_sort, value } => {
-                // The provider's `fill`, from its `SortDomain` entry.
-                let Some((fill, kind, reads, rounds)) = self
-                    .sort_domain(impl_sort)
-                    .map(|e| (e.fill, e.kind, e.reads, e.generates_by_size()))
-                else {
+                // The provider's `fill`, or its `check` (077 S3b), from its `SortDomain` entry. A
+                // `check` opens no rounds: it generates nothing.
+                let Some((fill, kind, reads, rounds)) = self.sort_domain(impl_sort).map(|e| match member {
+                    super::fill_derive::DomainMember::Fill => (e.fill, e.kind, e.reads, e.generates_by_size()),
+                    super::fill_derive::DomainMember::Check => (e.check, e.kind, e.check_reads, false),
+                }) else {
                     return ApplyDomainLowering::Error(format!(
-                        "apply_domain: `{}` provides no `fill`",
+                        "{}: `{}` provides no `{}`",
+                        member.goal_name(),
                         self.qualified_name_of(impl_sort),
+                        member.name(),
                     ));
                 };
                 // A DERIVED domain is its own sort's constructors and nothing else: no sort
@@ -10553,7 +10596,20 @@ impl KnowledgeBase {
     /// A bound one is read BY LABEL, as a tuple is read (`kernel-language.md` §4.5): a value of
     /// the type by width and permutation — `(b: "s", a: 1, c: true)` at `(a: Int64, b: String)`
     /// — is a member. A value that is no tuple, or lacks a label, is none.
-    fn tuple_fill_goal(&mut self, x: Value, dict: Value, subst: &Substitution) -> TupleFill {
+    ///
+    /// 077 S3b — `member` is `fill` or `check`. A tuple has no `check` relation yet (S3b step 6
+    /// gives every type a provision), so its `check` is built here as its `fill` is: each
+    /// component's `check`, read by label; at an unbound tuple it waits, here at the dispatch.
+    fn tuple_fill_goal(
+        &mut self,
+        x: Value,
+        dict: Value,
+        subst: &Substitution,
+        member: super::fill_derive::DomainMember,
+    ) -> TupleFill {
+        if member == super::fill_derive::DomainMember::Check && self.value_is_unbound_var(&x) {
+            return TupleFill::NotYet;
+        }
         let dict = match self.tuple_fillable_dictionary(dict, subst) {
             Ok(dict) => dict,
             Err(why) => return TupleFill::Error(why),
@@ -10578,7 +10634,7 @@ impl KnowledgeBase {
             ));
         }
         let (Some(apply), Some(unify), Some(and), Some(tuple)) = (
-            self.try_resolve_symbol(super::typing::APPLY_DOMAIN_GOAL),
+            self.try_resolve_symbol(member.goal_qn()),
             self.try_resolve_symbol("anthill.kernel.unify"),
             self.try_resolve_symbol("anthill.kernel.push_and"),
             self.try_resolve_symbol(crate::parse::desugar_target::qualified(
@@ -19428,6 +19484,8 @@ enum TupleFill {
     Holds,
     /// The value is no tuple of the type.
     Fail,
+    /// 077 S3b — a tuple's `check` of an unbound value: it waits.
+    NotYet,
     /// The dictionary is malformed.
     Error(String),
 }

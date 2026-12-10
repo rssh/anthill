@@ -523,6 +523,10 @@ fn elaborate_rules(
     // dictionary its `fill` is handed — after the typer has read them as written, before the
     // routing refuses a spec's rule goal no clause answers (`block_members`).
     lower_block_condition_goals(kb);
+    // Proposal 077 S3b: the waiting clause of a written domain's `check` derived from a
+    // conditional `fill`, which hands the cases the dictionary the lowering above read them
+    // through (`fill_derive::emit_written_check_waits`).
+    crate::kb::fill_derive::emit_written_check_waits(kb);
     // Proposal 077 S3.1: a spec's rule member at a concrete bracket (`SortDomain[T =
     // Colour].fill(?x)`), read through the dictionary built here — after the blocks' own goals,
     // before the routing's bracket check, which refused it before (`block_members`).

@@ -187,6 +187,7 @@ kb_scoped_fields!(
     domain_params,
     sort_domains,
     fill_relations,
+    written_check_copies,
     domain_jobs,
     // Proposal 077 S2c — a layer's blocks file their members beside its domains.
     rule_members,
@@ -505,6 +506,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         domain_params: _,
         sort_domains: _,
         fill_relations: _,
+        written_check_copies: _,
         domain_jobs: _,
         rule_members: _,
         block_jobs: _,

@@ -1,0 +1,12 @@
+namespace s3b.r6
+  import anthill.prelude.{List}
+  import anthill.prelude.List.{cons}
+
+  sort Colour
+    entity red
+    entity green
+  end
+
+  rule ll(?w: List[T = List[T = ?t]]) :- true
+  rule firstX(?x: Colour, ?l: List[T = Colour]) :- ?l <=> cons(head: ?x, tail: ?)
+end

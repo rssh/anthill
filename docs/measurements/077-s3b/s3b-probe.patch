@@ -1,0 +1,504 @@
+diff --git a/rustland/anthill-core/src/kb/resolve.rs b/rustland/anthill-core/src/kb/resolve.rs
+index f77d345e2..3f9031676 100644
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -4262,6 +4262,25 @@ impl SearchStream {
+             // lowered yet falls through to the builtin, which delays it.
+             if tag == BuiltinTag::ApplyDomain || tag == BuiltinTag::ApplyMember {
+                 let subst = frame.subst.clone();
++                if crate::s3b_census::on() && tag == BuiltinTag::ApplyDomain {
++                    // TEMPORARY probe (`crate::s3b_census`): the fill's value, the second operand
++                    // of the typed-head form `apply_domain(?d, ?x, B)`.
++                    // A typed column's own fill (the typed-head pass wrote it), or a fill inside
++                    // a walk (a derived fill's clause, a `domain` builtin's).
++                    let own = matches!(&goal_val, Value::Node(occ)
++                        if super::typing::is_typed_head_domain_goal(kb, occ));
++                    if let Some(v) = kb.walk_arg(goal_val.pos_arg(kb, 1), &subst) {
++                        let t = match (own, kb.value_is_unbound_var(&v), kb.value_is_ground(&v, &subst)) {
++                            (true, true, _) => "colfill-unbound",
++                            (true, false, true) => "colfill-ground",
++                            (true, false, false) => "colfill-partial",
++                            (false, true, _) => "innerfill-unbound",
++                            (false, false, true) => "innerfill-ground",
++                            (false, false, false) => "innerfill-partial",
++                        };
++                        crate::s3b_census::count(t, 1);
++                    }
++                }
+                 // `Some((goal, pin))` when decided: the `fill` goal to run next (none when
+                 // the bound held with nothing left to run), and the conform pin.
+                 // `apply_member` (proposal 077 S2c) lowers to its relation's goal the same way,
+@@ -7825,6 +7844,7 @@ impl SearchStream {
+                         );
+                     };
+                     trusted_goals.extend(goals.iter().copied());
++                    crate::s3b_census::count("trusted-column-opened", 1);
+                 }
+             }
+             let fresh_nodes: Vec<Rc<NodeOccurrence>> =
+@@ -8967,7 +8987,26 @@ impl KnowledgeBase {
+             BuiltinTag::FindDictionary => self.builtin_find_dictionary(goal, answer_subst),
+             BuiltinTag::TypeApplication => self.builtin_type_application(goal, answer_subst),
+             BuiltinTag::TypeDomain => self.builtin_type_domain(goal, answer_subst, false),
+-            BuiltinTag::TypeDomainGuard => self.builtin_type_domain(goal, answer_subst, true),
++            BuiltinTag::TypeDomainGuard => {
++                // TEMPORARY probe (`crate::s3b_census`): where the deep check refused, what the
++                // shallow guard said of the same value.
++                let _ = crate::s3b_census::take_deep_refusal();
++                let r = self.builtin_type_domain(goal, answer_subst, true);
++                if let Some(text) = crate::s3b_census::take_deep_refusal() {
++                    let shallow = match &r {
++                        BuiltinResult::Success
++                        | BuiltinResult::SuccessWithBindings(_)
++                        | BuiltinResult::SuccessSplicing { .. } => "deep-moves",
++                        BuiltinResult::Delay { .. } => "deep-refuses-shallow-waits",
++                        _ => "deep-refuses-shallow-refutes",
++                    };
++                    crate::s3b_census::count(shallow, 1);
++                    if shallow != "deep-refuses-shallow-refutes" {
++                        crate::s3b_census::cite("run", shallow, &text);
++                    }
++                }
++                r
++            }
+             // `apply_domain` that `step_init` could not lower DELAYS. It is reached only on that
+             // lowering's fall-through, in the same step and under the same σ — so its evidence
+             // is not readable yet (a dictionary variable no citation filled, a condition whose
+@@ -9677,6 +9716,47 @@ impl KnowledgeBase {
+                 )));
+             }
+         }
++        if crate::s3b_census::on() {
++            // TEMPORARY probe (`crate::s3b_census`).
++            let tag = match (guard, self.value_is_unbound_var(&value), self.value_is_ground(&value, subst)) {
++                (true, true, _) => "guard-unbound",
++                (true, false, true) => "guard-ground",
++                (true, false, false) => "guard-partial",
++                (false, true, _) => "domain-unbound",
++                (false, false, true) => "domain-ground",
++                (false, false, false) => "domain-partial",
++            };
++            crate::s3b_census::count(tag, 1);
++            if guard && self.value_is_ground(&value, subst) && crate::s3b_census::deep_check().is_some() {
++                let ground_bound = match *bound.carried() {
++                    Value::Term { id, .. } => !self.mentions_var(&TermIdView(id), &|_| true),
++                    _ => false,
++                };
++                if !ground_bound {
++                    crate::s3b_census::count("deep-bound-open", 1);
++                } else {
++                    let resolved = self.reify_value(&value, subst);
++                    match crate::kb::node_occurrence::value_to_term(self, &resolved) {
++                        Ok(tid) => {
++                            let ty = bound.carried().clone();
++                            if super::typing::probe_077_deep_check(self, tid, &ty) {
++                                crate::s3b_census::count("deep-holds", 1);
++                            } else {
++                                crate::s3b_census::count("deep-refuses", 1);
++                                let p = crate::persistence::print::TermPrinter::new(self);
++                                let text = format!("{} at {}", p.print_value(&resolved), p.print_value(&ty));
++                                crate::s3b_census::cite("run", "deep-refuses", &text);
++                                crate::s3b_census::note_deep_refusal(text);
++                                if crate::s3b_census::deep_check() == Some(true) {
++                                    return BuiltinResult::Failure;
++                                }
++                            }
++                        }
++                        Err(_) => crate::s3b_census::count("deep-no-term", 1),
++                    }
++                }
++            }
++        }
+         if self.value_is_unbound_var(&value) {
+             return BuiltinResult::delay();
+         }
+diff --git a/rustland/anthill-core/src/kb/typing/relation.rs b/rustland/anthill-core/src/kb/typing/relation.rs
+index 29dd78b23..fbcabc62a 100644
+--- a/rustland/anthill-core/src/kb/typing/relation.rs
++++ b/rustland/anthill-core/src/kb/typing/relation.rs
+@@ -1950,6 +1950,34 @@ fn citation_requirement_routes(
+     let mut routes: SmallVec<[Option<TermId>; 2]> = SmallVec::new();
+     let mut any = false;
+     for rid in rids {
++        // TEMPORARY probe (`crate::s3b_census`): a body's citation of a typed column is plain;
++        // by whether the citation's argument binds the column or the clause generates it.
++        if crate::s3b_census::on() && !matches!(pending.from, CitedFrom::RuleGoal) {
++            let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
++            let reads = clause_requirement_reads(kb, fd, &body);
++            let head_slots = rule_head_var_slots(kb, rid);
++            let src = kb.source_name(pending.occ.span.source).to_string();
++            let why = match pending.from {
++                CitedFrom::Body { citing: Some(_), .. } => "opbody",
++                _ => "const",
++            };
++            for r in reads.iter().filter(|r| is_typed_head_domain_goal(kb, r) && !is_domain_param_read(kb, r)) {
++                let column = match r.as_expr() {
++                    Some(Expr::Apply { pos_args, .. }) => match pos_args.get(2).and_then(|a| a.as_expr()) {
++                        Some(Expr::Var(Var::DeBruijn(d))) => Some(*d),
++                        _ => None,
++                    },
++                    _ => None,
++                };
++                let name = column.and_then(|d| head_slots.iter().find(|(_, _, dd)| *dd == d).map(|s| s.1));
++                let bound = name.is_some_and(|n| pending.bound_types.iter().any(|(b, _)| *b == n));
++                crate::s3b_census::cite(
++                    crate::s3b_census::scope_of_name(&src),
++                    &format!("plain:{why}-{}", if bound { "bound" } else { "gen" }),
++                    &format!("{qn} @ {src}:{}", pending.occ.span.span.start),
++                );
++            }
++        }
+         let slots = rule_head_var_slots(kb, rid);
+         let name = kb.intern("citation_carrier");
+         // The clause's typed heads pinned at the citation's column types: what a provider's read
+diff --git a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+index 877cfc593..3c5efafd4 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -2486,6 +2486,43 @@ fn route_goal(
+             trusted_slot(kb, evidence, *rid, site, crid, &read, bracket)
+         })
+         .collect();
++    // TEMPORARY probe (`crate::s3b_census`): each typed column's citation, trusted or why not.
++    if crate::s3b_census::on() {
++        for (j, &(crid, k)) in positions.iter().enumerate() {
++            let Some(read) = callee_reads.get(&crid).and_then(|r| r.get(k)).map(Rc::clone) else {
++                continue;
++            };
++            if !is_typed_head_domain_goal(kb, &read) || is_domain_param_read(kb, &read) {
++                continue;
++            }
++            let outcome = if matches!(trusted.get(j), Some(Some(_))) {
++                "trusted".to_string()
++            } else {
++                let why = super::trusted_columns::census_why_plain(
++                    kb,
++                    writer.clause(),
++                    evidence.as_ref().map(|(_, e)| e),
++                    site,
++                    crid,
++                    &read,
++                );
++                format!("plain:{why}")
++            };
++            let callee_name = crate::kb::head_functor_and_arity(kb, kb.rule_head_value(crid))
++                .map(|(f, _)| kb.qualified_name_of(f).to_string())
++                .unwrap_or_default();
++            if writer.clause().is_none() {
++                crate::s3b_census::cite("query", &outcome, &callee_name);
++            } else {
++                let src = kb.source_name(site.span.source).to_string();
++                crate::s3b_census::cite(
++                    crate::s3b_census::scope_of_name(&src),
++                    &outcome,
++                    &format!("{callee_name} @ {src}:{}", site.span.span.start),
++                );
++            }
++        }
++    }
+     let slots: Vec<GoalSlot> = (0..total)
+         .map(|j| {
+             if let Some(Some(t)) = trusted.get(j) {
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index ad281bc1f..db94a4b78 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -1124,7 +1124,29 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
+                     prepended.push(goal(guard_sym, vec![var(), ty()]));
+                     appended.extend(goals);
+                 }
+-                None => prepended.push(goal(dom_sym, vec![var(), ty()])),
++                None => {
++                    // TEMPORARY probe (`crate::s3b_census`): a typed column with no fill.
++                    if crate::s3b_census::on() {
++                        let why = if written_domain {
++                            "written-domain-clause"
++                        } else if !bound_is_fillable(kb, bound_tid) {
++                            "unfillable"
++                        } else {
++                            "no-dictionary"
++                        };
++                        let src = kb.source_name(anchor.span.source).to_string();
++                        let rel = crate::kb::head_functor_and_arity(kb, kb.rule_head_value(rid))
++                            .map(|(f, _)| kb.qualified_name_of(f).to_string())
++                            .unwrap_or_default();
++                        let ty = crate::persistence::print::TermPrinter::new(kb).print_value(&Value::term(bound_tid));
++                        crate::s3b_census::cite(
++                            crate::s3b_census::scope_of_name(&src),
++                            &format!("nofill:{why}"),
++                            &format!("{rel} at {ty} @ {src}:{}", anchor.span.span.start),
++                        );
++                    }
++                    prepended.push(goal(dom_sym, vec![var(), ty()]))
++                }
+             }
+         }
+         // The parameter reads after the fills: each runs as no goal
+diff --git a/rustland/anthill-core/src/kb/typing/sorts.rs b/rustland/anthill-core/src/kb/typing/sorts.rs
+index 4162d07af..69eeef37c 100644
+--- a/rustland/anthill-core/src/kb/typing/sorts.rs
++++ b/rustland/anthill-core/src/kb/typing/sorts.rs
+@@ -1686,6 +1686,13 @@ fn extract_sym_list(kb: &KnowledgeBase, list_tid: TermId) -> Vec<Symbol> {
+         .collect()
+ }
+ 
++/// TEMPORARY probe (`crate::s3b_census`; 077 S1 (e)'s `s1e-probe.patch`): the deep check, the
++/// load's field-by-field value check, run at run time.
++pub(crate) fn probe_077_deep_check(kb: &mut KnowledgeBase, value: TermId, ty: &Value) -> bool {
++    let dummy = kb.intern("__probe_077");
++    check_value_against_type(kb, value, ty, dummy, dummy, None).is_none()
++}
++
+ /// Check a value against a declared type. Returns Some(TypeError) on mismatch.
+ ///
+ /// Takes `&mut KnowledgeBase` because the parameterized-spec path runs
+diff --git a/rustland/anthill-core/src/kb/typing/trusted_columns.rs b/rustland/anthill-core/src/kb/typing/trusted_columns.rs
+index 3e8918eea..783dd7979 100644
+--- a/rustland/anthill-core/src/kb/typing/trusted_columns.rs
++++ b/rustland/anthill-core/src/kb/typing/trusted_columns.rs
+@@ -302,6 +302,95 @@ pub(super) fn trusted_slot(
+     })))
+ }
+ 
++/// TEMPORARY probe (`crate::s3b_census`): why the evidence rule leaves a typed column's
++/// citation on the plain dictionary, retracing [`Evidence::at_goal`] and [`trusted_slot`].
++pub(super) fn census_why_plain(
++    kb: &mut KnowledgeBase,
++    writer: Option<RuleId>,
++    evidence: Option<&Evidence>,
++    site: &Rc<NodeOccurrence>,
++    callee: RuleId,
++    read: &Rc<NodeOccurrence>,
++) -> &'static str {
++    let Some(rid) = writer else {
++        return "query";
++    };
++    let Some(evidence) = evidence else {
++        let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
++        return if holds_a_cut(kb, &body) { "cut" } else { "scope" };
++    };
++    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
++        return "no-read";
++    };
++    let Some(Expr::Var(Var::DeBruijn(column))) = pos_args.get(2).and_then(|a| a.as_expr()) else {
++        return "no-read";
++    };
++    let column = *column;
++    let Some(bound) = kb.rule_type_bounds(callee).iter().find(|(d, _)| *d == column).map(|b| b.1.clone()) else {
++        return "no-bound";
++    };
++    let bound = dealiased(kb, &bound);
++    let Some(key) = rule_head_var_slots(kb, callee).into_iter().find(|(_, _, d)| *d == column).map(|s| s.0) else {
++        return "no-slot";
++    };
++    let Some(arg) = goal_arg_at(kb, site, &key) else {
++        return "no-arg";
++    };
++    if evidence.of_arg(kb, &arg).is_none() {
++        return census_arg_form(kb, &arg);
++    }
++    let Ok(bound_term) = crate::kb::node_occurrence::value_to_term(kb, &bound) else {
++        return "no-bound-term";
++    };
++    if !term_mentions_var(kb, bound_term) {
++        "established-not-at-bound"
++    } else if callee != rid {
++        "bound-with-variable"
++    } else {
++        "own-recursion-other-variables"
++    }
++}
++
++/// TEMPORARY probe (`crate::s3b_census`): the form of an argument the evidence rule did not
++/// establish.
++fn census_arg_form(kb: &KnowledgeBase, arg: &Rc<NodeOccurrence>) -> &'static str {
++    fn has_var(n: &Rc<NodeOccurrence>) -> bool {
++        match n.as_expr() {
++            Some(Expr::Var(_)) => true,
++            Some(e) => {
++                let mut found = false;
++                crate::kb::node_occurrence::for_each_child(e, |c| found |= has_var(c));
++                found
++            }
++            None => false,
++        }
++    }
++    let v = has_var(arg);
++    match arg.as_expr() {
++        Some(Expr::Var(_)) => "unest:var",
++        Some(Expr::Const(_)) => "unest:literal",
++        Some(Expr::Ref(_)) | Some(Expr::Ident(_)) => "unest:ref",
++        Some(Expr::ListLit(_)) => if v { "unest:list-var" } else { "unest:list-ground" },
++        Some(Expr::SetLit(_)) => if v { "unest:set-var" } else { "unest:set-ground" },
++        Some(Expr::TupleLit { .. }) => if v { "unest:tuple-var" } else { "unest:tuple-ground" },
++        Some(Expr::Apply { functor, .. }) => {
++            if kb.is_entity_constructor(*functor) || kb.is_constructor_symbol(*functor) {
++                if v { "unest:ctor-var" } else { "unest:ctor-ground" }
++            } else if v {
++                "unest:call-var"
++            } else {
++                "unest:call-ground"
++            }
++        }
++        Some(Expr::Constructor { .. }) => if v { "unest:ctor2-var" } else { "unest:ctor2-ground" },
++        Some(Expr::Spliced(_)) => "unest:spliced",
++        Some(Expr::DotApply { .. }) => "unest:dot",
++        Some(Expr::Lambda { .. }) => "unest:lambda",
++        Some(_) => "unest:other",
++        None => "unest:none",
++    }
++}
++
+ /// The argument goal `site` writes at its callee's column `key`.
+ fn goal_arg_at(kb: &KnowledgeBase, site: &Rc<NodeOccurrence>, key: &SlotKey) -> Option<Rc<NodeOccurrence>> {
+     let Some(Expr::Apply { pos_args, named_args, .. }) = site.as_expr() else {
+diff --git a/rustland/anthill-core/src/lib.rs b/rustland/anthill-core/src/lib.rs
+index 442b32882..de4b66995 100644
+--- a/rustland/anthill-core/src/lib.rs
++++ b/rustland/anthill-core/src/lib.rs
+@@ -37,4 +37,5 @@ pub mod intern;
+ pub mod kb;
+ pub mod parse;
+ pub mod persistence;
++pub mod s3b_census;
+ pub mod span;
+diff --git a/rustland/anthill-core/src/s3b_census.rs b/rustland/anthill-core/src/s3b_census.rs
+new file mode 100644
+index 000000000..f65e049f4
+--- /dev/null
++++ b/rustland/anthill-core/src/s3b_census.rs
+@@ -0,0 +1,134 @@
++//! TEMPORARY — 077 S3b census probe (WI-20261127-V69PS; `docs/design/077-s3b-check-member.md`,
++//! "The census"). Not for commit: measured, then backed out.
++//!
++//! `ANTHILL_077_S3B=log` writes into `ANTHILL_077_S3B_LOG` (default `/tmp/s3b_census.log`):
++//!  * each distinct citation of a typed column, at load: `CITE \t scope \t who \t outcome \t at`,
++//!    the outcome `trusted` or `plain:<why>`;
++//!  * each typed column given no fill, at load: `CITE \t scope \t who \t nofill:<why> \t at`;
++//!  * at the end of each thread: `COUNT \t tag \t who \t n`, what ran: the guard in front of a
++//!    body and a written `domain` goal, each on an unbound, a ground and a partly bound value;
++//!    a typed column's own fill and a fill inside a walk, the same three ways; and the typed
++//!    columns a trusted slot dropped at a body's opening.
++//!
++//! Unset, every hook is a no-op. `who` is the test (libtest names each test's thread after it),
++//! `main:<pid>:<argv>` for a spawned binary's main thread (its counts are written at exit:
++//! measured on the CLI), or `unnamed:<pid>:<argv>` for a thread a test spawned.
++
++use std::cell::RefCell;
++use std::collections::{HashMap, HashSet};
++use std::io::Write;
++use std::sync::{Mutex, OnceLock};
++
++/// `ANTHILL_077_DEEP_CHECK`: `count` runs the deep check (077 S1 (e)) at the guard on a ground
++/// value at a ground bound and counts what it says; `fail` also fails the guard where it refuses.
++/// `None` unset, `Some(false)` for `count`, `Some(true)` for `fail`. Read only while `on()`.
++pub fn deep_check() -> Option<bool> {
++    static M: OnceLock<Option<bool>> = OnceLock::new();
++    *M.get_or_init(|| match std::env::var("ANTHILL_077_DEEP_CHECK").as_deref() {
++        Ok("count") => Some(false),
++        Ok("fail") => Some(true),
++        _ => None,
++    })
++}
++
++#[inline]
++pub fn on() -> bool {
++    static M: OnceLock<bool> = OnceLock::new();
++    *M.get_or_init(|| std::env::var("ANTHILL_077_S3B").as_deref() == Ok("log"))
++}
++
++fn who() -> String {
++    let t = std::thread::current();
++    match t.name() {
++        Some(n) if n != "main" => n.to_string(),
++        None => format!(
++            "unnamed:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++        _ => format!(
++            "main:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++    }
++}
++
++fn write_out(text: &str) {
++    let path = std::env::var("ANTHILL_077_S3B_LOG").unwrap_or_else(|_| "/tmp/s3b_census.log".into());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(text.as_bytes());
++    }
++}
++
++static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
++
++/// `stdlib` for a source the standard library was loaded from, else `prog`.
++pub fn scope_of_name(name: &str) -> &'static str {
++    if name.contains("stdlib/anthill/") || name.starts_with("anthill/") {
++        "stdlib"
++    } else {
++        "prog"
++    }
++}
++
++/// One citation of a typed column, once per distinct line.
++pub fn cite(scope: &str, outcome: &str, at: &str) {
++    if !on() {
++        return;
++    }
++    let mut line = format!("CITE\t{scope}\t{}\t{outcome}\t{at}", who());
++    line.retain(|c| c != '\n');
++    {
++        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
++        if !g.get_or_insert_with(HashSet::new).insert(line.clone()) {
++            return;
++        }
++    }
++    line.push('\n');
++    write_out(&line);
++}
++
++struct Counts {
++    who: String,
++    n: HashMap<&'static str, u64>,
++}
++
++impl Drop for Counts {
++    fn drop(&mut self) {
++        let mut out = String::new();
++        for (tag, n) in &self.n {
++            out.push_str(&format!("COUNT\t{tag}\t{}\t{n}\n", self.who));
++        }
++        if !out.is_empty() {
++            write_out(&out);
++        }
++    }
++}
++
++thread_local! {
++    static COUNTS: RefCell<Option<Counts>> = const { RefCell::new(None) };
++    static DEEP_REFUSAL: RefCell<Option<String>> = const { RefCell::new(None) };
++}
++
++/// The deep check refused the value the guard being run reads (`value at type`).
++pub fn note_deep_refusal(text: String) {
++    DEEP_REFUSAL.with(|d| *d.borrow_mut() = Some(text));
++}
++
++/// The refusal noted since the last take, if any.
++pub fn take_deep_refusal() -> Option<String> {
++    DEEP_REFUSAL.with(|d| d.borrow_mut().take())
++}
++
++/// Add `n` to this thread's count of `tag`.
++pub fn count(tag: &'static str, n: u64) {
++    if !on() {
++        return;
++    }
++    let _ = COUNTS.try_with(|c| {
++        let mut c = c.borrow_mut();
++        let counts = c.get_or_insert_with(|| Counts { who: who(), n: HashMap::new() });
++        *counts.n.entry(tag).or_insert(0) += n;
++    });
++}

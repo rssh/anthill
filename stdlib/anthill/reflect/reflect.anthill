@@ -273,6 +273,14 @@ namespace anthill.reflect
   sort SortDomain
     sort T = ?
     provides Fillable[T = T]
+    {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
+       constructor, and an unbound part is waited on — `check` generates nothing. Its one
+       clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
+       the constructor in the head. Derived beside `fill` for a sort with constructors and
+       for `Bool`; an infinite primitive's, and a sort's with no constructors, is the outer-
+       type test its `fill` is. A `SortDomain` block may write its own; else its `check` is
+       derived from its `fill`, so the two agree on every value (decision (A), 2026-12-10). >}
+    rule check(?x)
   end
 
   sort NodeOccurrence = ?

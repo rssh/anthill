@@ -1,0 +1,50 @@
+namespace s3b.c1
+  import anthill.prelude.{Int64, Bool, List, String}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import s3b.c1.Colour.{red, green, blue}
+
+  -- A written domain that lists fewer values than its type has.
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import s3b.c1.Hue.{hr, hg, hb}
+
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+  end
+  import s3b.c1.Box.{nobox, box}
+
+  -- A conditional written domain, with its own recursion.
+  sort Tr[T]
+    entity leaf(v: T)
+    entity node(l: Tr[T = T], r: Tr[T = T])
+    provides SortDomain[T = Tr[T = T]] :- SortDomain[T = T] where
+      rule fill(leaf(v: ?v)) :- SortDomain[T = T].fill(?v)
+      rule fill(node(l: ?l, r: ?r)) :- fill(?l), fill(?r)
+    end
+  end
+  import s3b.c1.Tr.{leaf, node}
+
+  rule chkC(?x) :- SortDomain[T = Colour].check(?x)
+  rule chkH(?x) :- SortDomain[T = Hue].check(?x)
+  rule chkBH(?x) :- SortDomain[T = Box[T = Hue]].check(?x)
+  rule chkLB(?x) :- SortDomain[T = List[T = Bool]].check(?x)
+  rule chkI(?x) :- SortDomain[T = Int64].check(?x)
+  rule chkB(?x) :- SortDomain[T = Bool].check(?x)
+  rule chkTH(?x) :- SortDomain[T = Tr[T = Hue]].check(?x)
+  rule later(?b) :- chkBH(?b), ?b <=> box(v: hr)
+  rule partial(?b) :- chkBH(?b), ?b <=> box(v: ?w)
+end

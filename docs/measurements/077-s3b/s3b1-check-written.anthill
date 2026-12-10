@@ -1,0 +1,55 @@
+namespace s3b.c2
+  import anthill.prelude.{Int64, Bool, List, String}
+  import anthill.reflect.{SortDomain}
+
+  -- A block that writes its own `check`: it is used, not one derived from `fill`.
+  sort Own
+    entity oa
+    entity ob
+    provides SortDomain[T = Own] where
+      rule fill(oa) :- true
+      rule fill(ob) :- true
+      rule check(?x) :- ?x <=> oa()
+    end
+  end
+  import s3b.c2.Own.{oa, ob}
+
+  -- The older spelling: a `domain` rule in the sort's body.
+  sort Pal
+    entity pr
+    entity pg
+    entity pb
+    rule domain(?x) :- ?x <=> pr() | ?x <=> pg()
+  end
+  import s3b.c2.Pal.{pr, pg, pb}
+
+  -- An unconditional block with its own recursion.
+  sort Nat
+    entity z
+    entity s(p: Nat)
+    entity w
+    provides SortDomain[T = Nat] where
+      rule fill(z) :- true
+      rule fill(s(p: ?p)) :- fill(?p)
+    end
+  end
+  import s3b.c2.Nat.{z, s, w}
+
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import s3b.c2.Hue.{hr, hg, hb}
+
+  rule chkO(?x) :- SortDomain[T = Own].check(?x)
+  rule chkP(?x) :- SortDomain[T = Pal].check(?x)
+  rule chkN(?x) :- SortDomain[T = Nat].check(?x)
+  rule chkT(?x) :- SortDomain[T = (a: Hue, b: Hue)].check(?x)
+  rule viaReq[A](?x: A) :- SortDomain[T = A], SortDomain.check(?x)
+  rule useReq(?x: Hue) :- viaReq(?x)
+end

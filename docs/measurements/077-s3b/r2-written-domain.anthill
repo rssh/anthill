@@ -1,0 +1,18 @@
+namespace s3b.r2
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.SortDomain
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule isT(?x) :- anthill.kernel.domain(?x, T)
+    rule el(?x: T) :- true
+  end
+
+  rule viaIsT(?r) :- Wrap[T = Bool].isT(true), ?r <=> 1
+  rule viaIsTNo(?r) :- Wrap[T = Bool].isT(5), ?r <=> 1
+  rule viaEl(?r) :- Wrap[T = Bool].el(true), ?r <=> 1
+  operation countIsT[X]() -> Int64 requires SortDomain[T = X] effects {Error} = Wrap[T = X].isT.takeN(9).length()
+  operation countEl[X]() -> Int64 requires SortDomain[T = X] effects {Error} = Wrap[T = X].el.takeN(9).length()
+  operation atBoolIsT() -> Int64 effects {Error} = countIsT[X = Bool]()
+  operation atBoolEl() -> Int64 effects {Error} = countEl[X = Bool]()
+end

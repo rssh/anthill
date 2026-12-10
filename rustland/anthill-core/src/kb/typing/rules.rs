@@ -370,13 +370,28 @@ pub(super) fn type_rule_bodies(
     // Read once: typing rewrites bodies and asserts no equation.
     let simp = simp_gate(kb);
     let carrier_reads = kb.register_pass(CARRIER_PROVIDER_DICTIONARY_PASS);
+    // 077 S3b — the clauses that drew a refusal here, for a copy of one (below).
+    let mut drew: HashSet<crate::kb::RuleId> = HashSet::new();
+    let mut typing: Option<(crate::kb::RuleId, usize)> = None;
     // WI-20261010-9BKZ4 — a sealed load's rule bodies were typed by that load.
     for rid in which.rules(kb) {
+        if let Some((previous, mark)) = typing.replace((rid, errors.len())) {
+            if errors.len() > mark {
+                drew.insert(previous);
+            }
+        }
         // A clause's refusals — a contradiction, a position that does not fit — at every
         // load that types it, as one load over everything reports them, but a refused
         // load's: that load reported them, and its corrected retry is not refused over its
         // clauses, which stay ([`KnowledgeBase::is_clause_of_a_refused_load`]).
-        let reports = !kb.is_clause_of_a_refused_load(rid);
+        // Nor a written domain's `check` copied from its `fill` (077 S3b) where the clause it
+        // copies drew one: the fault is that clause's, reported there. The copy is made after
+        // the clause, so the clause is typed first.
+        let copied_clause_drew = kb.written_check_copy_of(rid).is_some_and(|original| {
+            debug_assert!(original.index() < rid.index(), "a copy is made after the clause it copies");
+            drew.contains(&original)
+        });
+        let reports = !kb.is_clause_of_a_refused_load(rid) && !copied_clause_drew;
         if kb.is_fact(rid) {
             // A fact has no body; what it constructs is read as a clause's head is.
             if reports {
@@ -836,6 +851,15 @@ pub(crate) const TYPE_DOMAIN_GUARD: &str = "anthill.kernel.__domain_guard";
 /// the bound names a type VARIABLE: `apply_domain(?d, ?x)` runs the domain the `SortDomain`
 /// dictionary `?d` names. See [`crate::kb::resolve::BuiltinTag::ApplyDomain`].
 pub(crate) const APPLY_DOMAIN_GOAL: &str = "anthill.kernel.apply_domain";
+
+/// Proposal 077 §9, S3b (WI-20261127-V69PS) — `apply_domain`'s twin for `SortDomain`'s other
+/// member: `apply_check(?d, ?x)` runs the `check` of the domain the evidence `?d` names. See
+/// [`crate::kb::resolve::BuiltinTag::ApplyCheck`].
+pub(crate) const APPLY_CHECK_GOAL: &str = "anthill.kernel.apply_check";
+
+/// Proposal 077 §9, S3b — `SortDomain`'s own rule member, declared in
+/// `anthill/reflect/reflect.anthill` beside the `fill` it provides through `Fillable`.
+pub(crate) const SORT_DOMAIN_CHECK: &str = "anthill.reflect.SortDomain.check";
 
 /// Proposal 077 S2c (WI-20261127-V69PS) — the metacall a spec's RULE MEMBER is reached through:
 /// `apply_member(?d, Spec, member, args…)` runs the relation that answers `Spec`'s `member` at

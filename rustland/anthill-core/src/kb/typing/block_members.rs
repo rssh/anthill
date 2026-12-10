@@ -38,7 +38,10 @@ struct BlockSyms {
     /// `Fillable.fill` and `SortDomain`, canonical: the member and spec `apply_domain` reads.
     fill_member: Option<Symbol>,
     sort_domain: Option<Symbol>,
+    /// `SortDomain.check`, canonical: the member `apply_check` reads (077 S3b).
+    check_member: Option<Symbol>,
     apply_domain: Symbol,
+    apply_check: Symbol,
     apply_member: Symbol,
     find_dictionary: Symbol,
     sub: Symbol,
@@ -54,7 +57,11 @@ impl BlockSyms {
             sort_domain: kb
                 .try_resolve_symbol(SORT_DOMAIN_SPEC)
                 .map(|s| kb.canonical_sort_sym(s)),
+            check_member: kb
+                .try_resolve_symbol(SORT_DOMAIN_CHECK)
+                .map(|c| kb.canonical_sym(c)),
             apply_domain: kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?,
+            apply_check: kb.try_resolve_symbol(APPLY_CHECK_GOAL)?,
             apply_member: kb.try_resolve_symbol(APPLY_MEMBER_GOAL)?,
             find_dictionary: find_dictionary_symbol(kb)?,
             sub: kb.try_resolve_symbol(crate::kb::fill_derive::DOMAIN_SUB)?,
@@ -146,6 +153,15 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
         for (decl, entry) in &kb.sort_domains {
             if entry.kind == crate::kb::fill_derive::SortDomainKind::Written && !entry.conditions.is_empty() {
                 add(decl.sym(), sort_domain, entry.fill, fill);
+                // 077 S3b — its `check`, written or derived from `fill`, and the cases a derived
+                // one copies from `fill`'s clauses, read through the same dictionary: a case's
+                // call of `check` is its recursion, and its condition's `check` reads a slot.
+                if let Some(check) = syms.check_member {
+                    add(decl.sym(), sort_domain, entry.check, check);
+                    if let Some(cases) = entry.check_cases {
+                        add(decl.sym(), sort_domain, cases, check);
+                    }
+                }
             }
         }
     }
@@ -233,12 +249,37 @@ pub(super) fn lower_block_condition_goals(kb: &mut KnowledgeBase) {
 /// What a goal of a conditional block's clause is read as, through the clause's own dictionary.
 enum Lowered {
     /// `C[T = P].m(x…)`, its bracket condition `k`'s: read through slot `k` of the dictionary,
-    /// `fill` at a `SortDomain` condition by `apply_domain`.
-    Condition { k: usize, spec: Symbol, member: Symbol, fill: bool },
+    /// `fill` at a `SortDomain` condition by `apply_domain`, `check` by `apply_check`.
+    Condition { k: usize, spec: Symbol, member: Symbol, dispatch: Dispatch },
     /// A call of the block's own member relation (`pick(?l)` in `pick`'s own clause, its
     /// recursion): read through the dictionary the clause was handed, as a derived clause
     /// recurses (`fill_derive`'s `SelfDict`) — at the block's own type.
-    Own { member: Symbol, fill: bool },
+    Own { member: Symbol, dispatch: Dispatch },
+}
+
+/// Which kernel goal a lowered member goal is dispatched by: `SortDomain`'s two members have
+/// their own (`apply_domain` for `fill`, `apply_check` for `check`, 077 S3b), reading a
+/// `SortDomain` dictionary; any other spec's member is `apply_member`'s.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Dispatch {
+    Fill,
+    Check,
+    Member,
+}
+
+impl Dispatch {
+    fn of(syms: &BlockSyms, spec: Symbol, member: Symbol, arity: usize) -> Self {
+        if syms.sort_domain != Some(spec) || arity != 1 {
+            return Dispatch::Member;
+        }
+        if syms.fill_member == Some(member) {
+            Dispatch::Fill
+        } else if syms.check_member == Some(member) {
+            Dispatch::Check
+        } else {
+            Dispatch::Member
+        }
+    }
 }
 
 /// What `node` is read as in a clause of `block` ([`Lowered`]), or `None` for any other node.
@@ -267,8 +308,8 @@ fn lowered_goal(
             .relations
             .iter()
             .find(|(r, _)| kb.canonical_sym(*r) == relation)?;
-        let fill = syms.fill_member == Some(member) && syms.sort_domain == Some(block.spec) && pos_args.len() == 1;
-        return Some(Lowered::Own { member, fill });
+        let dispatch = Dispatch::of(syms, block.spec, member, pos_args.len());
+        return Some(Lowered::Own { member, dispatch });
     };
     let ViewHead::Functor {
         functor: head,
@@ -292,12 +333,12 @@ fn lowered_goal(
             })
     })?;
     let member = kb.canonical_sym(*functor);
-    let fill = syms.fill_member == Some(member) && syms.sort_domain == Some(head) && pos_args.len() == 1;
+    let dispatch = Dispatch::of(syms, head, member, pos_args.len());
     Some(Lowered::Condition {
         k,
         spec: head,
         member,
-        fill,
+        dispatch,
     })
 }
 
@@ -344,8 +385,8 @@ fn lower_node(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc
         let at = |e: Expr| NodeOccurrence::new_expr(e, node.span, node.owner);
         let synthesized = |e: Expr| NodeOccurrence::synthesized_expr(e, Rc::clone(node), cx.pass, node.owner);
         let own = || at(Expr::Var(Var::DeBruijn(cx.self_index)));
-        let (dictionary, spec, member, fill) = match lowered {
-            Lowered::Condition { k, spec, member, fill } => {
+        let (dictionary, spec, member, dispatch) = match lowered {
+            Lowered::Condition { k, spec, member, dispatch } => {
                 let slot = synthesized(Expr::Apply {
                     recv_type: None,
                     functor: cx.syms.sub,
@@ -356,17 +397,19 @@ fn lower_node(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, cx: &LowerCx) -> Rc
                     named_args: Vec::new(),
                     type_args: Vec::new(),
                 });
-                (slot, spec, member, fill)
+                (slot, spec, member, dispatch)
             }
-            Lowered::Own { member, fill } => (own(), cx.block.spec, member, fill),
+            Lowered::Own { member, dispatch } => (own(), cx.block.spec, member, dispatch),
         };
         let args: Vec<Rc<NodeOccurrence>> = pos_args.iter().map(|a| lower_node(kb, a, cx)).collect();
-        let (functor, operands) = if fill {
-            (cx.syms.apply_domain, vec![dictionary, Rc::clone(&args[0])])
-        } else {
-            let mut operands = vec![dictionary, at(Expr::Ref(spec)), at(Expr::Ref(member))];
-            operands.extend(args);
-            (cx.syms.apply_member, operands)
+        let (functor, operands) = match dispatch {
+            Dispatch::Fill => (cx.syms.apply_domain, vec![dictionary, Rc::clone(&args[0])]),
+            Dispatch::Check => (cx.syms.apply_check, vec![dictionary, Rc::clone(&args[0])]),
+            Dispatch::Member => {
+                let mut operands = vec![dictionary, at(Expr::Ref(spec)), at(Expr::Ref(member))];
+                operands.extend(args);
+                (cx.syms.apply_member, operands)
+            }
         };
         return synthesized(Expr::Apply {
             recv_type: None,
@@ -545,6 +588,30 @@ pub(super) fn member_weave(
             apply: kb
                 .try_resolve_symbol(APPLY_DOMAIN_GOAL)
                 .expect("`apply_domain` is a bootstrap builtin"),
+            spec_member: None,
+            pass,
+        });
+    }
+    // 077 S3b — `check`, `SortDomain`'s own member: `apply_check(D, x)`, its dispatch, as
+    // `apply_domain` is `fill`'s, and under `SortDomain` alone for the same reason.
+    let check = kb
+        .try_resolve_symbol(SORT_DOMAIN_CHECK)
+        .map(|c| kb.canonical_sym(c));
+    if check == Some(kb.canonical_sym(member)) {
+        let sort_domain = kb
+            .try_resolve_symbol(SORT_DOMAIN_SPEC)
+            .map(|s| kb.canonical_sort_sym(s));
+        if sort_domain != Some(spec) {
+            return Err(format!(
+                "`check` under a `{}` requirement is not dispatched (proposal 077 §9): a `check` \
+                 relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
+                kb.local_name_of(spec),
+            ));
+        }
+        return Ok(Weave::Member {
+            apply: kb
+                .try_resolve_symbol(APPLY_CHECK_GOAL)
+                .expect("`apply_check` is a bootstrap builtin"),
             spec_member: None,
             pass,
         });

@@ -101,12 +101,35 @@ pub(super) fn route_rule_goal_requirements(
         }
         clauses.push((rid, relation));
     }
+    // A written domain's `check` copied from its `fill` (077 S3b) is routed as the clause it
+    // copies, and where that clause is refused, so is the copy, for the same fault: one fault,
+    // one refusal, the clause's. MEASURED: a bracket on a parameter no condition reads was
+    // refused twice, as `fill` and as `check` (`wi_v69ps_provision_rule_members_test`'s `Pair`).
+    // A copy's refusal is held until every clause is routed, and reported where the clause it
+    // copies drew none: the fault is then the copy's alone.
+    let mut drew: HashSet<RuleId> = HashSet::new();
+    let mut held = Vec::new();
     for (rid, relation) in clauses {
+        let mut own = Vec::new();
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, &mut refused);
+            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, &mut own);
         }
-        route_clause_goals(kb, &mut routing, rid, relation, &mut refused);
+        route_clause_goals(kb, &mut routing, rid, relation, &mut own);
+        match kb.written_check_copy_of(rid) {
+            Some(original) => held.push((original, own)),
+            None => {
+                if !own.is_empty() {
+                    drew.insert(rid);
+                }
+                refused.extend(own);
+            }
+        }
+    }
+    for (original, own) in held {
+        if !drew.contains(&original) {
+            refused.extend(own);
+        }
     }
     refused
 }

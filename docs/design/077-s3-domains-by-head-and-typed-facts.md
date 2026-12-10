@@ -6,8 +6,11 @@ written into 060.1 §8.13, §8.24 and §8.25. S2's plan: `docs/design/077-s2-rul
 S3.1 built the same day: what landed, what it measured and where it left the plan are in
 "S3.1 — built", at the end. S3.2 built the same day: "S3.2 — built", after it. S3.3 built
 2026-12-04: "S3.3 — built"; its kernel-language text agreed with the user and written the
-same day (§5.3). S3.4's first step, its census, measured 2026-12-05: "S3.4 — measured", last.
-Next: S3.4's build.
+same day (§5.3). S3.4 measured and built 2026-12-05. S3.5 built in five steps: S3.5a and S3.5b
+2026-12-06, S3.5c 2026-12-06 to 2026-12-07, S3.5d 2026-12-08 (commit 5c4fd610c), S3.5e 2026-12-09
+(commit 93213a999), each with its kernel-language text agreed with the user. Each step's record is
+its section below, in order. The five slices of S3 are built. Next: 077 S3b (the `check` member,
+proposal 077 §9), then S4 and S5; 060.1 §9 S5 (the text).
 
 ## What the stage owes
 

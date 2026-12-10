@@ -2190,6 +2190,12 @@ pub struct KnowledgeBase {
     /// a goal generated from their bound would run it again (060-typedomains §0).
     pub(crate) fill_relations: HashMap<Symbol, Symbol>,
 
+    /// 077 S3b — each clause of a written domain's `check` copied from its `fill`
+    /// (`fill_derive::derive_written_check`), mapped to the clause it copies. A refusal of the
+    /// copy is the copied clause's where that clause draws one too, and is dropped there: one
+    /// fault, one refusal ([`Self::written_check_copy_of`]).
+    pub(crate) written_check_copies: HashMap<RuleId, RuleId>,
+
     /// WI-743 — the derivations collected during the item walk and drained ONCE by
     /// [`load::derive_sort_domains`], after every file's sorts are loaded.
     ///
@@ -3680,6 +3686,7 @@ impl KnowledgeBase {
             domain_params: HashMap::new(),
             sort_domains: HashMap::new(),
             fill_relations: HashMap::new(),
+            written_check_copies: HashMap::new(),
             domain_jobs: Vec::new(),
             rule_members: HashMap::new(),
             block_jobs: Vec::new(),
@@ -4614,7 +4621,50 @@ impl KnowledgeBase {
     pub(crate) fn record_sort_domain(&mut self, sort: Symbol, entry: fill_derive::SortDomainEntry) {
         let canon = self.canonical_sort_sym(sort);
         self.fill_relations.insert(entry.fill, canon);
+        // 077 S3b — its `check`, and the cases a derived one waits in front of, are its own
+        // domain relations too: the typed-head pass leaves them to the derivation, as it leaves
+        // `fill` (`typing::rules::own_fill_kind`), and puts a written domain's guard alone on a
+        // copied case whose clause writes a bound (`fill_derive::copy_clause` copies it).
+        self.fill_relations.insert(entry.check, canon);
+        if let Some(cases) = entry.check_cases {
+            self.fill_relations.insert(cases, canon);
+        }
         self.sort_domains.insert(Decl::of(canon), entry);
+    }
+
+    /// 077 S3b — record `rel`, the copy a written domain's derived `check` makes of a rule its
+    /// `fill` reaches (`fill_derive::derive_written_check`), as one of `sort`'s own domain
+    /// relations ([`Self::fill_relation_sort`]).
+    pub(crate) fn record_domain_check_twin(&mut self, rel: Symbol, sort: Symbol) {
+        let canon = self.canonical_sort_sym(sort);
+        self.fill_relations.insert(rel, canon);
+    }
+
+    /// 077 S3b — record `copy`, a clause of a written domain's `check` derived from its `fill`
+    /// (`fill_derive::derive_written_check`, decision (A)), as the copy of `original`.
+    pub(crate) fn record_written_check_copy(&mut self, copy: RuleId, original: RuleId) {
+        self.written_check_copies.insert(copy, original);
+    }
+
+    /// 077 S3b — the clause `rid` copies, where `rid` is a clause of a written domain's `check`
+    /// derived from its `fill`: a copy of a `fill` clause, or of a rule `fill` reaches. The copy
+    /// renames `fill` to `check`, which have one signature, so a fault in it is the copied
+    /// clause's: the typer's sweep and the routing drop a copy's refusal where that clause draws
+    /// one, and report it where it draws none, since then the fault is the copy's alone.
+    pub(crate) fn written_check_copy_of(&self, rid: RuleId) -> Option<RuleId> {
+        self.written_check_copies.get(&rid).copied()
+    }
+
+    /// 077 S3b — the live copies of `originals` ([`Self::written_check_copy_of`]), in clause order.
+    pub(crate) fn written_check_copies_of(&self, originals: &[RuleId]) -> Vec<RuleId> {
+        let mut copies: Vec<RuleId> = self
+            .written_check_copies
+            .iter()
+            .filter(|(&copy, original)| originals.contains(original) && !self.rules[copy.index()].retracted)
+            .map(|(&copy, _)| copy)
+            .collect();
+        copies.sort_by_key(|r| r.index());
+        copies
     }
 
     /// WI-20261115-YR3N7 — `sort`'s `SortDomain` entry, to complete while its `fill` is
@@ -4633,7 +4683,8 @@ impl KnowledgeBase {
     }
 
     /// WI-20260925-SHED7 — the sort whose `fill` relation — or derived value face, which
-    /// calls it (WI-20261115-YR3N7) — `rel` is, or `None` for any other relation.
+    /// calls it (WI-20261115-YR3N7), or `check` relation (077 S3b) — `rel` is, or `None` for any
+    /// other relation.
     pub(crate) fn fill_relation_sort(&self, rel: Symbol) -> Option<Symbol> {
         self.fill_relations.get(&rel).copied()
     }
@@ -15268,6 +15319,12 @@ impl KnowledgeBase {
         self.register_builtin_tag(
             crate::kb::typing::APPLY_DOMAIN_GOAL,
             BuiltinTag::ApplyDomain,
+        );
+        // Proposal 077 S3b — `SortDomain`'s `check`, reached as `fill` is. Minted by the typer
+        // and the domain derivation, never by the converter. See [`BuiltinTag::ApplyCheck`].
+        self.register_builtin_tag(
+            crate::kb::typing::APPLY_CHECK_GOAL,
+            BuiltinTag::ApplyCheck,
         );
         // Proposal 077 S2c — a spec's rule member, reached through a dictionary. Minted by the
         // typer, never by the converter. See [`BuiltinTag::ApplyMember`].

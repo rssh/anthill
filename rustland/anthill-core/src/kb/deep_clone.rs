@@ -1274,6 +1274,7 @@ impl KnowledgeBase {
             domain_params: plain(&self.domain_params),
             sort_domains: plain(&self.sort_domains),
             fill_relations: plain(&self.fill_relations),
+            written_check_copies: plain(&self.written_check_copies),
             domain_jobs: plain(&self.domain_jobs),
             rule_members: plain(&self.rule_members),
             block_jobs: plain(&self.block_jobs),
