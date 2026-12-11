@@ -3323,26 +3323,62 @@ not again inside it** (WI-20261124-YFD7F). A goal of a rule body hands
 each typed column of its callee that has a domain either the column's
 dictionary — the callee checks and fills its argument as above — or that
 dictionary with the caller's evidence that the argument conforms, and the
-callee then runs neither the column's guard nor its fill. The caller has
-that evidence for an argument it has ESTABLISHED at the column's type: one
-of its own typed columns that has a fill; a part of one destructured by a
-`<=>` on the way to the goal — a conjunct of the clause, or of the branch
-of `|` the goal is in — at its field's type (`?t` of
-`?l <=> cons(head: ?, tail: ?t)`, `?l` a `List[T = Int64]`, is a
-`List[T = Int64]`); or a literal. The type is the one the caller's CHECK
-established, never the goal's own unification, and it must be the callee's
-column type: ground, or, in a goal of the clause's own relation reaching
-the clause itself, the column's own type at its own variables. So the
-caller's check covers the value — or its caller's, where it was trusted in
-turn — down to a goal handed none: a query's, a host's, a citation's. A
-value from outside is checked once, where it enters, and its holes are
-filled there: `rule outerPair(?l: List[T = Bool]) :- pair(?l)` answers
-`pair`'s four lists, filled by `outerPair`'s fill. `memT(?x: Int64,
-?l: List[T = Int64])`'s recursion on its own tail walks the list once —
-n steps where it took n². A goal under a negation or a quantifier, and
-every goal of a clause that holds a cut, is handed the plain dictionary:
-the cut would commit past the cells a trusted callee's fill no longer
-fills before it.
+callee then runs neither the column's guard nor its fill.
+
+The caller has that evidence for an argument it has ESTABLISHED at the column's type:
+
+- one of its own typed columns that has a fill;
+- a part of one destructured by a `<=>` on the way to the goal, at its field's type
+  (`?t` of `?l <=> cons(head: ?, tail: ?t)`, `?l` a `List[T = Int64]`, is a `List[T = Int64]`);
+- the variable of a bounded quantifier over such a list, at its element type (`?x` of
+  `forall ?x in ?l`);
+- a literal, or a constructor with no fields (`red`);
+- a construction whose every field is written with such an argument (`box(v: red)`, and
+  `[red, ?c]` where `?c` is one), and a tuple whose every component is;
+- a call with no variable, of an operation with no type parameter that declares no effect, at
+  its declared result type (`theRed()`).
+
+The first three are the caller's check itself.
+The last three say only that the value is of its type.
+So they are evidence only where the type's domain holds every value of the type.
+It does where no sort the type reaches has a written domain.
+A written domain may list fewer values than its sort has.
+`isHue(hb)` is refuted where `Hue`'s domain lists `hr` and `hg`, though `hb` is a `Hue`.
+
+"On the way to the goal" is through the clause's conjunctions, the branch of `|` the goal is in,
+a `not`, a bounded quantifier's body and a `forall … -:`'s consequents.
+
+The type is the one the caller's CHECK established, never the goal's own unification.
+It must be the callee's column type, or narrower.
+At a narrower type the caller's check says only that the value is of the column type.
+So a narrower type is evidence only where the column type's domain holds every value of it.
+`viaC(?c: Circle) :- isShape(?c)` is refuted at `circle(r: 2)`, where `Circle` refines `Shape`
+and `Shape`'s domain lists `circle(r: 1)`.
+Where the column type has a variable, there are two cases.
+In a goal of the clause's own relation reaching the clause itself, it is the column's own type at
+its own variables (`memU` on its own tail).
+In any other goal, it is read at the type the goal fixes it at.
+`Wrap[T = Bool].el(true)` over `rule el(?x: T)` is at `Bool`.
+A type there with no domain is passed as it is, and is not trusted.
+
+So the caller's check covers the value, or its caller's where it was trusted in turn.
+It goes down to a goal handed none: a query's, or a host's.
+A value from outside is checked once, where it enters, and its holes are filled there.
+`rule outerPair(?l: List[T = Bool]) :- pair(?l)` answers `pair`'s four lists, filled by
+`outerPair`'s fill.
+`memT(?x: Int64, ?l: List[T = Int64])`'s recursion on its own tail walks the list once: n steps
+where it took n².
+
+An operation body's citation hands the evidence for a column its argument binds.
+The argument is a value of the column's type: the citation was typed so.
+So it is handed only where that type has no variable and its domain holds every value of it.
+It is handed only where the argument's value is ground.
+An operation a rule body calls may hold the caller's unknown there, and the callee's fill is what
+generates it.
+A column the citation leaves free is generated, and is handed the plain dictionary.
+
+Every goal of a clause that holds a cut is handed the plain dictionary.
+The cut would commit past the cells a trusted callee's fill no longer fills before it.
 
 **`<Sort>.domain` is the VALUE face of the same relation** — the sort's domain
 cited by name, as an ordinary `Relation` (proposal 052). It is DERIVED beside the

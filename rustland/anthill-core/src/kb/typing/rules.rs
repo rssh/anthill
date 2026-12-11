@@ -1639,7 +1639,7 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 /// can. A variable counts: its domain is its parameter read's, which each citation passes,
 /// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
 /// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
-fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
+pub(super) fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
         return fields
             .iter()

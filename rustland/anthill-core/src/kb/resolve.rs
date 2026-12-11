@@ -140,6 +140,15 @@ thread_local! {
     static VALUE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static VALUE_PAIRINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static BRIDGE_DERIVATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TRUSTED_COLUMNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// 077 S3b step 3 — how many typed columns the search has opened ON THIS THREAD, ever, with a
+/// TRUSTED slot ([`TRUSTED_READ`]): each one's guard and fill ran as no goal, the caller having
+/// established its argument (`typing::trusted_columns`). An instrument for tests, as
+/// [`untyped_equalities_by_this_thread`] is: that a call is trusted, or is not.
+pub fn trusted_columns_by_this_thread() -> usize {
+    TRUSTED_COLUMNS.with(|c| c.get())
 }
 
 /// How many times a call's dictionaries were derived from its argument values ON THIS THREAD,
@@ -7849,6 +7858,7 @@ impl SearchStream {
                         );
                     };
                     trusted_goals.extend(goals.iter().copied());
+                    TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
                 }
             }
             let fresh_nodes: Vec<Rc<NodeOccurrence>> =
@@ -19188,6 +19198,23 @@ pub(crate) fn trusted_read_symbol(kb: &mut KnowledgeBase) -> Symbol {
     let sym = kb.intern(TRUSTED_READ);
     kb.trusted_read_sym.set(Some(sym));
     sym
+}
+
+/// 077 S3b step 3 — the [`TRUSTED_READ`] slot `__trusted(d)` over the dictionary `d` an
+/// operation body's citation evaluated for a typed column its argument binds
+/// (`Interpreter::citation_requirements`).
+pub(crate) fn trusted_slot_value(kb: &mut KnowledgeBase, d: Value) -> Value {
+    Value::Entity {
+        functor: trusted_read_symbol(kb),
+        pos: vec![d].into(),
+        named: Vec::new().into(),
+    }
+}
+
+/// `slot` as a plain one: the dictionary a [`TRUSTED_READ`] slot wraps, and any other slot as it
+/// is (`Interpreter::build_relation_value`, at an argument with something unbound in it).
+pub(crate) fn without_trust(kb: &KnowledgeBase, slot: Value) -> Value {
+    trusted_read_inner(kb, &slot).unwrap_or(slot)
 }
 
 /// The dictionary a [`TRUSTED_READ`] slot wraps, on whichever carrier the marker reached here

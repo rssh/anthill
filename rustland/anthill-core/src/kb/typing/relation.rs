@@ -2097,6 +2097,33 @@ fn citation_requirement_routes(
                 clause_types.as_ref(),
                 misfits,
             );
+            // 077 S3b step 3 (proposal 077 question 8) — an operation's or a `const`'s body
+            // cites a typed column at an argument it binds: the argument is a value of the
+            // body, which the typer has at the column's type here (it refuses the citation
+            // otherwise), and a value conforms to its type (type preservation). Where the
+            // domain at that type holds every value of it, the column is handed its dictionary
+            // as TRUSTED, and its guard and fill run as no goal (`typing::trusted_columns`). A
+            // column the citation leaves free is generated, and keeps the plain dictionary; so
+            // does one at a type a written domain checks (it may list fewer values), and one
+            // at a type with a variable, a generic operation's.
+            // A type passed as it is (no domain, 077 S3.3) is no dictionary, and a trusted
+            // slot always wraps one (060.1 §8.18).
+            let route = match route {
+                Some(dict)
+                    if pending.from.is_body()
+                        && passed_type_of_route(kb, dict).is_none()
+                        && bound_column_type_at_citation(kb, rid, read, &slots, bound_types, &fresh, &carrier_subst)
+                            .is_some_and(|ty| domain_holds_every_value(kb, &ty)) =>
+                {
+                    let trusted = crate::kb::resolve::trusted_read_symbol(kb);
+                    Some(kb.alloc(Term::Fn {
+                        functor: trusted,
+                        pos_args: SmallVec::from_slice(&[dict]),
+                        named_args: SmallVec::new(),
+                    }))
+                }
+                route => route,
+            };
             any |= route.is_some();
             routes.push(route);
         }
@@ -2106,6 +2133,38 @@ fn citation_requirement_routes(
     } else {
         SmallVec::new()
     }
+}
+
+/// 077 S3b step 3 — where `read`, a requirement read of the cited clause `rid` whose head slots
+/// are `slots`, is a typed column's own `SortDomain` read (not a parameter read) at a column the
+/// citation binds with an argument (`bound_types`): the column's type as the citation fixes it,
+/// its bound opened at `fresh` and walked through `carrier_subst`. `None` for any other read.
+fn bound_column_type_at_citation(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    read: &Rc<NodeOccurrence>,
+    slots: &[(SlotKey, Symbol, u32)],
+    bound_types: &[(Symbol, Value)],
+    fresh: &[VarId],
+    carrier_subst: &Substitution,
+) -> Option<Value> {
+    if !is_typed_head_domain_goal(kb, read) || is_domain_param_read(kb, read) {
+        return None;
+    }
+    let Some(Expr::Apply { pos_args, .. }) = read.as_expr() else {
+        return None;
+    };
+    let Some(Expr::Var(Var::DeBruijn(column))) = pos_args.get(2).and_then(|a| a.as_expr()) else {
+        unreachable!("a typed column's read is of its column variable");
+    };
+    let column = *column;
+    let (_, name, _) = slots.iter().find(|(_, _, d)| *d == column)?;
+    if !bound_types.iter().any(|(bound, _)| bound == name) {
+        return None;
+    }
+    let bound = kb.rule_type_bounds(rid).iter().find(|(d, _)| *d == column).map(|(_, b)| b.clone())?;
+    let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, &bound, fresh);
+    Some(walk_type_deep_value(kb, carrier_subst, &opened))
 }
 
 /// ROW (g) of WI-20261102-ATVC1 — a citation through a goal that reaches its callee with a
@@ -2623,6 +2682,25 @@ pub(crate) fn passed_type_of_route(kb: &KnowledgeBase, route: TermId) -> Option<
         } if *f == functor => match (pos_args.as_slice(), named_args.is_empty()) {
             ([ty], true) => Some(*ty),
             _ => unreachable!("a `{PASSED_TYPE_FUNCTOR}` route holds its one type, as `passed_type_route` builds it"),
+        },
+        _ => None,
+    }
+}
+
+/// 077 S3b step 3 — the route a citation's TRUSTED route `__trusted(route)` wraps
+/// ([`crate::kb::resolve::TRUSTED_READ`]; built in [`citation_requirement_routes`]), or `None`
+/// for any other route. Eval builds the dictionary of the inner route and hands the clause
+/// `__trusted(dictionary)`.
+pub(crate) fn trusted_route_inner(kb: &KnowledgeBase, route: TermId) -> Option<TermId> {
+    let functor = kb.symbols.lookup(crate::kb::resolve::TRUSTED_READ)?;
+    match kb.get_term(route) {
+        Term::Fn {
+            functor: f,
+            pos_args,
+            named_args,
+        } if *f == functor => match (pos_args.as_slice(), named_args.is_empty()) {
+            ([inner], true) => Some(*inner),
+            _ => unreachable!("a trusted route holds its one route, as `citation_requirement_routes` builds it"),
         },
         _ => None,
     }

@@ -209,16 +209,29 @@ fn a_small_state_is_checked_at_the_default_limits() {
 /// a `Product` its one clause, the dispatch costs nothing and the dictionary the call hands in is
 /// not read again. The constant differs (the column's guard and clause). FAILS under [W] (27 per
 /// element), [F] (14) and [R] (11).
+///
+/// The typed column is asked by a QUERY's goal, which hands it the plain dictionary, so it checks
+/// the list. Since 077 S3b step 3 a rule's goal that passes the literal list (`t1 :- only_lp([…])`)
+/// is trusted, and the list is not walked: its cost does not grow with the list. That half FAILS
+/// with step 3's trust of a construction with no variable backed out (S3b.3's CG), where it is
+/// the walk's 10 per element again, and under CO, NC and FT, which each leave a part of the list
+/// untrusted.
 #[test]
 fn a_checked_list_costs_what_a_clause_per_constructor_costs() {
     let mut kb = load_kb_with(SHOP);
     let mut steps = |q: &str| search(&mut kb, &format!("yr3n7.{q}"), 1).1.steps;
     let (i1, i2, i4) = (steps("i1"), steps("i2"), steps("i4"));
     let (t1, t2, t4) = (steps("t1"), steps("t2"), steps("t4"));
+    let (c1, c2, c4) = (
+        steps("only_lp([yr3n7.Product(1, 2)])"),
+        steps("only_lp([yr3n7.Product(1, 2), yr3n7.Product(3, 4)])"),
+        steps("only_lp([yr3n7.Product(1, 2), yr3n7.Product(3, 4), yr3n7.Product(5, 6), yr3n7.Product(7, 8)])"),
+    );
     let hand = (i4 - i2) / 2;
     assert_eq!(i2 - i1, hand, "the hand-written clauses cost the same per element: {i1} {i2} {i4}");
-    assert_eq!(t2 - t1, hand, "typed {t1} {t2} {t4} against written {i1} {i2} {i4}");
-    assert_eq!((t4 - t2) / 2, hand, "typed {t1} {t2} {t4} against written {i1} {i2} {i4}");
+    assert_eq!(c2 - c1, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
+    assert_eq!((c4 - c2) / 2, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
+    assert_eq!((t2 - t1, t4 - t2), (0, 0), "a rule's goal passing the literal is trusted: {t1} {t2} {t4}");
 }
 
 /// A GROUND CHECK LEAVES NO CASE UNTRIED: after its one answer the search asks no goal again —

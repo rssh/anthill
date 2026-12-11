@@ -1281,16 +1281,29 @@ impl Interpreter {
         // from several citations needs no rule: each leaf's goal carries its own. The
         // resolver unwraps it and binds the reads when it opens a clause
         // ([`crate::kb::resolve::WITHIN_REQUIREMENTS`]).
+        //
+        // 077 S3b step 3 — a TRUSTED slot (`citation_requirements`) runs the callee's guard and
+        // fill of its column as no goal, and the fill is what generates an unbound part. A value
+        // an operation is handed through the bridge may hold its caller's unknowns (068 §2), and
+        // nothing after the citation fills them. So where an argument holds anything unbound,
+        // every slot of the citation is handed on plain, and the callee checks and fills.
+        let all_ground = supplied_pos
+            .iter()
+            .chain(supplied_named.iter().map(|(_, v)| v))
+            .all(|v| self.kb.value_is_ground_no_subst(v));
+        let requirements: Vec<Value> = if all_ground {
+            requirements.to_vec()
+        } else {
+            requirements
+                .iter()
+                .map(|r| crate::kb::resolve::without_trust(&self.kb, r.clone()))
+                .collect()
+        };
         let goal_atom = if requirements
             .iter()
             .any(|r| !crate::kb::resolve::is_unrouted_read(&self.kb, r))
         {
-            crate::kb::resolve::within_requirements_goal(
-                &mut self.kb,
-                goal_atom,
-                ref_sym,
-                requirements.to_vec(),
-            )
+            crate::kb::resolve::within_requirements_goal(&mut self.kb, goal_atom, ref_sym, requirements)
         } else {
             goal_atom
         };
@@ -1324,13 +1337,23 @@ impl Interpreter {
         let mut out: Vec<Value> = Vec::with_capacity(routes.len());
         for route in routes.iter() {
             let dict = match route {
-                // 077 S3.5b — a type with no domain, passed as it is.
-                Some(tid) => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
-                    Some(ty) => Some(Value::term(ty)),
-                    None => {
-                        let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
-                        self.try_eval_requirement_chain_node(&node)?.map(|d| d.into_value())
+                // 077 S3b step 3 — a typed column the citation's argument binds: the dictionary
+                // of the route inside, handed on as TRUSTED. Where this frame cannot build it,
+                // the read derives its own and the column is checked.
+                Some(tid) => match crate::kb::typing::trusted_route_inner(&self.kb, *tid) {
+                    Some(inner) => {
+                        let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, inner);
+                        self.try_eval_requirement_chain_node(&node)?
+                            .map(|d| crate::kb::resolve::trusted_slot_value(&mut self.kb, d.into_value()))
                     }
+                    // 077 S3.5b — a type with no domain, passed as it is.
+                    None => match crate::kb::typing::passed_type_of_route(&self.kb, *tid) {
+                        Some(ty) => Some(Value::term(ty)),
+                        None => {
+                            let node = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
+                            self.try_eval_requirement_chain_node(&node)?.map(|d| d.into_value())
+                        }
+                    },
                 },
                 None => None,
             };

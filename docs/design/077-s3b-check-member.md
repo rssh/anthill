@@ -1052,3 +1052,369 @@ a written goal. The rule stands (R1 and OV above); the example becomes the colum
 > A column the typer infers can hold one.
 > Over `rule firstOf(?fs, ?r) :- ?fs <=> [?f], applyAny(?f, ?r)`, `?fs` is `List[T = () -> X]`.
 > `firstOf([lambda () -> 5], ?r)` checks the list at some `X`, and binds no `X`.
+
+## S3b.3 — measured (2026-12-11)
+
+Step 3 of the plan: the trust rule widened. Measured on 7408bbe55.
+
+**The census again, at the step's base.** The census probe (`s3b-probe.patch`) on 7408bbe55, in a
+worktree, over the workspace (13 491 / 0 / 26; the families green; the probe moves no verdict). The
+kinds of C1, within a few sites of it:
+
+| the slot, and why | sites | tests |
+|---|---:|---:|
+| trusted (YFD7F) | 34 | 34 |
+| plain: an operation body's citation, at a column its argument binds | 584 | 193 |
+| plain: an operation body's citation, at a column it generates | 174 | 129 |
+| plain: the callee's bound has a variable, and the goal is no recursion of the clause on itself | 235 | 161 |
+| plain: a variable the clause did not establish | 192 | 180 |
+| plain: a constant (`red`) | 178 | 126 |
+| plain: a construction with no variable (`wrap(v: 1)`) | 176 | 145 |
+| plain: a call (`f(x)`), with no variable / with one | 8 / 3 | 10 / 3 |
+| plain: a construction with a variable | 9 | 20 |
+| plain: a tuple with no variable | 3 | 14 |
+| plain: a goal under `not` or a quantifier | 31 | 46 |
+| plain: a clause holding a cut | 3 | 19 |
+| plain: established, at another type than the bound | 4 | 4 |
+| plain: no head slot for the column | 4 | 8 |
+| plain: a written domain's clause | 6 | 13 |
+| a column with no `fill` (C5) | 55 | 41 |
+| a query's goal | 323 | 242 |
+
+A trusted slot dropped a column's guard and `fill` 1 784 times, in 20 tests.
+
+**The rule, built in the tree and run.** The workspace with the wider rule (below), at its first
+build: 13 485 / 7 / 26. The 7 are H6323's map rows, one fault: `genHas[M](?x: M, …)` cited as
+`genHas(m(), "a")` puts `M` at `Map[K = String, V = Int64]`, an interface type with no
+`SortDomain`, and the trusted slot asked for its dictionary. Fixed: a type with no domain is not
+trusted (below). No other row moved.
+
+A probe kept out of the build (`ANTHILL_S3B3_PROBE`, in the resolver where a trusted column is
+opened) logged each trusted column's value as its clause opened: 3 376 ground and 13 not (a few
+more lines were garbled by threads writing at once). About 3 400 trusted columns, where HEAD had
+1 784. The 13 are each a rule calling a rule, the caller's own typed column holding the value, its
+`fill` after its body generating it: `viaColour(?x: List[T = Colour]) :- pick(?x)`, `cited(?x:
+(Colour, Size)) :- any(?x)`, YFD7F's `a_trusted_call_leaves_its_generation_to_the_caller`. No
+operation body's citation met a value with an unbound part, in the whole suite.
+
+**Found by the step's own rows**, each fixed in the build:
+- **An operation body's citation at a value with an unbound part.** A rule body may call an
+  operation with an unbound argument (068 §2), and the body's citation then binds the column to the
+  caller's unknown:
+
+  ```anthill
+  rule isColour(?c: Colour) :- true
+  operation colourCount(c: Colour) -> Int64 effects {Error} = isColour(c).takeN(9).length()
+  rule viaBridge(?n) :- ?n <=> colourCount(?c)
+  ```
+
+  `viaBridge(?n)` answered `?n = 2` before (`isColour`'s `fill` generates `red` and `green`) and
+  `?n = 1` trusted (the `fill` ran as no goal). Trust must change no answer, so the citation is
+  trusted only where its argument values are ground.
+- **A list literal was not trusted.** In a rule body `[red, green]` is a construction of `cons` and
+  `nil`, and `cons`'s `tail` names the sort at its own parameter by another variable than the one
+  the check put at the bound's argument: the tail's type stayed open. Fixed: a field is read as a
+  destructured field is (`field_type_at`).
+- **A call that raises.** A goal's argument that is a call is reduced before the callee's clause
+  opens; a raise inside the body is caught at the bridge, and the call stays in the goal as
+  written. The callee's guard is what refuted it:
+
+  ```anthill
+  entity oops(why: Int64)
+  operation boom() -> Colour effects {Error[T = oops]} = Error.raise(oops(why: 1))
+  rule viaBoom(1) :- isColour(boom())
+  ```
+
+  `viaBoom(?n)` answered nothing before, and `viaBoom(1)`, definite, trusted. Fixed: a call is
+  trusted only where its operation declares no effect. Such a call always reduces, to a value of
+  its declared result type. A pure call's value is the reduced one where the callee reads it:
+  `isRedF(theRed())` over `rule isRedF(?c: Colour) :- redFact(?c)` and `fact redFact(red)` holds,
+  trusted or not.
+
+## S3b.3 — built (2026-12-11)
+
+In the order a call meets it.
+
+**The evidence rule** (`typing::trusted_columns`). What a clause establishes on the way to a goal,
+and what an argument conforms to, are as before (YFD7F S2), with these added:
+- **The argument.** A nullary constructor of the bound's sort (`red`). A construction of one whose
+  every field is written with an argument that conforms at the field's type in the bound
+  (`box(v: red)`; `box(v: ?c)`, `?c` established): a parameter of the sort is its argument there,
+  and the sort at its own parameters is the bound itself (`field_type_at`); any other field type
+  with the sort's parameters substituted, where that leaves no variable. A list literal is such a
+  construction. A tuple: each component written once, positional at its position and named by its
+  label, each conforming at its own type. A call that holds no variable, of an operation with no
+  type parameter that declares no effect, at its declared result type or narrower (type
+  preservation; the type the clause's typing met the call with is not read). A generic
+  operation's call is not trusted, nor one of an operation that may raise.
+- **The bound.** Where it has a variable and the goal is no recursion of the clause on itself, the
+  type the goal fixes it at (`rule_goal_routes::column_bound_at_goal`, from the goal's column types,
+  `stamped_param_at`), where that has no variable. A type there with no domain (an interface:
+  `Map`) is passed as it is (077 S3.3) and is not trusted: a trusted slot always wraps a dictionary
+  (060.1 §8.18).
+- **The path.** A goal under `not` (it runs once its goal is ground, which the clause's own `fill`
+  walks after the body whatever the negation answered); in a bounded quantifier's body (`forall ?x
+  in ?l`, `some ?x in ?l`, the conjunction or the disjunction of its instances in the clause's own
+  frame), the binder at the element type of the list where the clause established it; among a
+  `forall … -:`'s consequents, which run as goals of the clause (its binders are rigid witnesses
+  nothing establishes, its antecedents assumptions).
+
+**An operation body's citation** (`relation::citation_requirement_routes`). A typed column's read,
+at a column the citation's argument binds, is routed `__trusted(route)`; a column the citation
+leaves free is generated, and keeps the plain route. The argument is a value of the body, at the
+column's type or narrower as the typer checked the citation (`types_compatible`, or the pin at a
+bound with a variable). Eval builds the dictionary of the inner route in the citing frame and hands
+`__trusted(d)` (`Interpreter::citation_requirements`, `resolve::trusted_slot_value`), where every
+argument value is ground (`build_relation_value`); otherwise every slot of the citation is handed
+plain (`resolve::without_trust`), and the callee checks and fills.
+
+**A written domain.** Every kind above but the established variable says only that the value is
+of its type. That is that it is in the type's domain only where the domain holds every value of
+the type: derived from the constructors, the outer-type test, or none. A written domain may list
+fewer (found by the review, below). So a construction is trusted only at a sort whose domain is
+derived, and a call's value and an operation body's citation only at a type with no variable
+every sort of which — through its arguments, a tuple's components and its constructors' field
+types — has a domain that is not written (`trusted_columns::domain_holds_every_value`). So is an
+established variable at a type narrower than the column's: its check says only that the value is
+of the column's type (found applying the spec text, below).
+
+**A count**, for the rows: `resolve::trusted_columns_by_this_thread`, one per trusted column the
+search opens.
+
+**Rows**: `wi_v69ps_s3b3_trust_widened_test` (16), each driving goals and asserting the answers and
+how many columns opened trusted, with a control beside the kind. One row of the suite moved:
+YR3N7's `a_checked_list_costs_what_a_clause_per_constructor_costs` measured a typed list's check
+through rule goals that pass the literal list (`t1 :- only_lp([Product(1, 2)])`). Those goals are
+trusted now, and the list is not walked. The row now measures the check through query goals,
+which are never trusted, and asserts that the rule goals' cost no longer grows with the list.
+
+**Left untrusted**, each keeping its check: a query's goal; a variable no goal of the clause
+established; a call with a variable, of a generic operation, or of one that declares an effect; a
+goal of a clause holding a cut (decided); a construction that leaves a field unwritten; a type
+with no domain (step 6); a value at a type a written domain checks, but a variable the clause
+established at that type itself, which its own check covers.
+
+### S3b.3 — back-outs (MEASURED 2026-12-11)
+
+One switch at a time (`docs/measurements/077-s3b/s3b3-backouts.py`, run by `s3b3-backouts.sh`).
+Two runs. The first, optimized, over wi_tests and anthill-core's unit tests: with the switches
+compiled in and none set, 718 and 10 727 passed, and the one row that failed was YR3N7's cost row,
+then rewritten (above). The second, unoptimized, over the final rows of this step's file and
+YR3N7's row, every switch again, EF added: with none set, 18 passed. In both, each switch failed
+the rows named and no other. The rows are this step's file's, but for YR3N7's cost row (YR3N7) and
+H6323's seven map rows (H6323).
+
+| switch | backs out | fails |
+|---|---|---|
+| OB | an operation body's citation hands its column the plain dictionary | `an_operation_bodys_citation_is_trusted`; `a_citation_at_a_value_with_an_unbound_part_is_not_trusted` (`viaBridgeRed`) |
+| IN | a bound with a variable not read at the type the goal fixes it at | `a_bound_the_goal_fixes_is_read_there`, `a_tuple_is_trusted` |
+| CO | a literal not trusted | `a_bound_the_goal_fixes_is_read_there`; YR3N7 |
+| NC | a nullary constructor not trusted | `a_constructor_and_a_construction_with_no_variable_are_trusted`, `a_list_literal_is_trusted`, `a_tuple_is_trusted`; YR3N7 |
+| CG | a construction with no variable not trusted | `a_constructor_and_a_construction_with_no_variable_are_trusted`, `a_list_literal_is_trusted`; YR3N7 |
+| CV | a construction with a variable not trusted | `a_construction_with_an_established_variable_is_trusted`, `a_list_literal_is_trusted` |
+| TU | a tuple not trusted | `a_tuple_is_trusted` |
+| CL | a call not trusted | `a_call_with_no_variable_is_trusted` |
+| EF | a call of an operation that declares an effect trusted | `a_call_with_no_variable_is_trusted`: `viaBoom(1)` holds |
+| NO | a goal under `not` not on the path | `a_goal_under_not_is_trusted` |
+| QU | a goal under a bounded quantifier not on the path | `a_goal_under_a_bounded_quantifier_is_trusted`; `a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`, at its control `viaSquares` (0 trusted, not 2) |
+| FI | a goal among a `forall … -:`'s consequents not on the path | `a_consequent_of_forall_impl_is_trusted` |
+| BT | a bounded quantifier's binder not typed at the element type | `a_goal_under_a_bounded_quantifier_is_trusted`; `a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`, at its control `viaSquares` (0 trusted, not 2) |
+| GR | an operation body's citation trusted whatever its arguments hold | `a_citation_at_a_value_with_an_unbound_part_is_not_trusted`: `viaBridge(?n)` answers 1, not 2 |
+| ND | a type with no domain trusted | `a_type_with_no_domain_is_not_trusted`; H6323. Each at the dictionary builder's assertion, "a fillable bound is a tuple or has a head with a domain" |
+| FT | a construction's field read only through the sort's parameters | `a_list_literal_is_trusted`; YR3N7 |
+| WD | a construction trusted at a sort whose domain is written | `a_constructor_a_written_domain_leaves_out_is_not_trusted`: `viaHb(1)`, `viaBoxHb(1)`, `viaPaletteC(1)` hold |
+| DV | a call's and an operation body's value trusted at a type a written domain checks | `a_value_at_a_type_a_written_domain_checks_is_not_trusted`: `viaCallHb(1)`, `viaPalette(1)` hold, `hbCount()` is 1; `a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`; `a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value` |
+| NA | a variable the clause checked at a narrower type trusted whatever the column's domain | `a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`: `viaCircle(circle(r: 2))` holds, trusted; `a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`: `viaCircles([circle(r: 2)])` holds, trusted |
+
+EF, WD and DV were added after the first run, each with the fix it backs out, so they were run in
+the second only; that run was made again after the review, over the 14 rows (20 with none set). In
+the first run ND failed every row of this step's file, at the load of the program they share; the
+no-domain row then got a program of its own, and the second run measured ND as above. NA was added
+with the fix found applying the spec text (below). It puts back the code as it was before that
+fix, under which the gate had passed, so it fails no row outside this file by construction. After
+that fix was reviewed (below), every switch was run again, unoptimized, over the 16 rows and
+YR3N7's (22 passed with none set): each failed the rows named and no other.
+
+**Passing under every switch, by design:** the controls beside each kind (`anyBox`, `viaGeneric`,
+`everyColour`), which nothing trusts.
+
+**The literal was trusted before this step** (YFD7F's evidence rule read a literal at its sort),
+and no YFD7F row failed under CO: no row drove it. This step's bracket row (`el(true)`) and
+YR3N7's cost row (`Product(1, 2)`'s fields) now do.
+
+### S3b.3 — reviewed (/code-review high, 2026-12-11)
+
+Two findings, both fixed, each with a row and a switch:
+- **A constructor at a sort whose domain is written.** `Hue` declares `hr`, `hg` and `hb`, and its
+  `SortDomain` block's `fill` lists `hr` and `hg`. The query `isHue(hb)` answers nothing, and
+  `viaHb(1) :- isHue(hb)` held, trusted; so did `box(v: hb)` at `Box[T = Hue]`. Fixed: a
+  construction is trusted only at a sort whose domain is derived from its constructors (WD).
+- **A value the typer has at such a type.** The same at a call (`isHue(theHb())`), at an
+  operation body's citation (`hueCount(hb)` counted 1), and at a derived sort whose field is
+  at `Hue` (`isPalette(thePalette())`, `entity Palette(main: Hue)`). Fixed: such a value is
+  trusted only where the domain at the column's type holds every value of it (DV).
+
+Checked and not a finding: a named tuple's components are matched by label, so a permuted literal
+(`(b: 2, a: 1)` at `(a: Int64, b: Int64)`) is trusted. Permutation is subtyping (kernel-language
+§4.5), and the derived check admits it: the query `anyAB((b: 2, a: 1))` holds. A wider literal is
+not trusted (the counts differ), and the check admits it too.
+
+### S3b.3 — gate (2026-12-11)
+
+`scripts/test.sh` 13 505 / 0 / 26. `scripts/families.sh` green, no verdict moved.
+`ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core` 12 410 / 0 / 9.
+No stdlib file changed, so scaland was not run.
+
+Again after the fix found applying the spec text (below): `scripts/test.sh` 13 506 / 0 / 26, the
+new row the one more. `scripts/families.sh` green, no verdict moved.
+`ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core` 12 411 / 0 / 9.
+
+Again after that fix's review was fixed (below): `scripts/test.sh` 13 507 / 0 / 26, the split row
+the one more. `scripts/families.sh` green, no verdict moved.
+`ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core` 12 412 / 0 / 9.
+
+### S3b.3 — the spec text (agreed with the user 2026-12-11, "Apply as shown"; applied)
+
+kernel-language §5.3, the paragraph "**A typed column is checked where its value enters the typed
+program, not again inside it**". Its first two sentences stay. From "The caller has that evidence …"
+to its end is new. The whole paragraph, as it reads there:
+
+> **A typed column is checked where its value enters the typed program,
+> not again inside it** (WI-20261124-YFD7F). A goal of a rule body hands
+> each typed column of its callee that has a domain either the column's
+> dictionary — the callee checks and fills its argument as above — or that
+> dictionary with the caller's evidence that the argument conforms, and the
+> callee then runs neither the column's guard nor its fill.
+>
+> The caller has that evidence for an argument it has ESTABLISHED at the column's type:
+>
+> - one of its own typed columns that has a fill;
+> - a part of one destructured by a `<=>` on the way to the goal, at its field's type
+>   (`?t` of `?l <=> cons(head: ?, tail: ?t)`, `?l` a `List[T = Int64]`, is a `List[T = Int64]`);
+> - the variable of a bounded quantifier over such a list, at its element type (`?x` of
+>   `forall ?x in ?l`);
+> - a literal, or a constructor with no fields (`red`);
+> - a construction whose every field is written with such an argument (`box(v: red)`, and
+>   `[red, ?c]` where `?c` is one), and a tuple whose every component is;
+> - a call with no variable, of an operation with no type parameter that declares no effect, at
+>   its declared result type (`theRed()`).
+>
+> The first three are the caller's check itself.
+> The last three say only that the value is of its type.
+> So they are evidence only where the type's domain holds every value of the type.
+> It does where no sort the type reaches has a written domain.
+> A written domain may list fewer values than its sort has.
+> `isHue(hb)` is refuted where `Hue`'s domain lists `hr` and `hg`, though `hb` is a `Hue`.
+>
+> "On the way to the goal" is through the clause's conjunctions, the branch of `|` the goal is in,
+> a `not`, a bounded quantifier's body and a `forall … -:`'s consequents.
+>
+> The type is the one the caller's CHECK established, never the goal's own unification.
+> It must be the callee's column type, or narrower.
+> Where the column type has a variable, there are two cases.
+> In a goal of the clause's own relation reaching the clause itself, it is the column's own type at
+> its own variables (`memU` on its own tail).
+> In any other goal, it is read at the type the goal fixes it at.
+> `Wrap[T = Bool].el(true)` over `rule el(?x: T)` is at `Bool`.
+> A type there with no domain is passed as it is, and is not trusted.
+>
+> So the caller's check covers the value, or its caller's where it was trusted in turn.
+> It goes down to a goal handed none: a query's, or a host's.
+> A value from outside is checked once, where it enters, and its holes are filled there.
+> `rule outerPair(?l: List[T = Bool]) :- pair(?l)` answers `pair`'s four lists, filled by
+> `outerPair`'s fill.
+> `memT(?x: Int64, ?l: List[T = Int64])`'s recursion on its own tail walks the list once: n steps
+> where it took n².
+>
+> An operation body's citation hands the evidence for a column its argument binds.
+> The argument is a value of the column's type: the citation was typed so.
+> So it is handed only where that type has no variable and its domain holds every value of it.
+> It is handed only where the argument's value is ground.
+> An operation a rule body calls may hold the caller's unknown there, and the callee's fill is what
+> generates it.
+> A column the citation leaves free is generated, and is handed the plain dictionary.
+>
+> Every goal of a clause that holds a cut is handed the plain dictionary.
+> The cut would commit past the cells a trusted callee's fill no longer fills before it.
+
+What it changes in the text there now:
+- It adds the kinds of evidence step 3 built, and the rule a written domain sets.
+- It removes "A goal under a negation or a quantifier … is handed the plain dictionary": such a
+  goal is now on the way to the goal.
+- "down to a goal handed none: a query's, a host's, a citation's" loses "a citation's": an
+  operation body's citation now hands evidence, where its argument is ground.
+- The cut sentence stays, split in two.
+
+### S3b.3 — found applying the spec text (2026-12-11)
+
+The applied paragraph says the established type "must be the callee's column type, or narrower".
+A probe of the narrower case found that a variable the caller checked at a NARROWER sort was
+trusted at a column whose domain is written, and the goal held where the column's check refutes
+the value:
+
+```anthill
+sort Shape
+  provides SortDomain[T = Shape] where
+    rule fill(circle(r: 1)) :- true
+  end
+end
+enum Circle requires Shape
+  entity circle(r: Int64)
+end
+rule isShape(?s: Shape) :- true
+rule isCircle(?c: Circle) :- true
+rule viaC(?c: Circle) :- isShape(?c)
+rule viaU(?c) :- isCircle(?c), isShape(?c)
+```
+
+The query `isShape(circle(r: 2))` answers nothing. `viaC(circle(r: 2))` held: `?c` is `viaC`'s own
+column, checked at `Circle`, which admits `circle(r: 2)`, and the goal handed `isShape` its trust.
+The control `viaU(circle(r: 2))`, whose `?c` no column of its own checked, answers nothing. The
+build of 7408bbe55 answers the same: YFD7F's evidence rule compared the established type with the
+bound by `types_compatible`, which admits a narrower type. Step 3 widened its reach: the binder of
+`forall ?x in ?l`, `?l` a `List[T = Circle]`, was trusted at `Shape` the same way
+(`viaCircles([circle(r: 2)])` held).
+
+A sort that is refined has no constructors (§5.1): its domain is the outer-type test, or written.
+The outer-type test holds every value of the type, a refining sort's included. A written one may
+not.
+
+**Fixed.** A variable established at a type narrower than the column's is trusted only where the
+column type's domain holds every value of it (`domain_holds_every_value`, the test the call arm
+takes). At the column's type itself (`views_structurally_equal`) it is trusted as before: the
+caller's check is the callee's. Rows:
+`a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`, with `viaSquare` as
+its control (`Square` refines `Figure`, whose domain is the outer-type test), trusted; and
+`a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`, the same
+through `forall ?x in ?l`, with `viaSquares` as its control. Switch NA puts back the old reading.
+
+**The spec text** (agreed with the user 2026-12-11, "Add them"; applied). In the paragraph applied
+above, after "It must be the callee's column type, or narrower.":
+
+> At a narrower type the caller's check says only that the value is of the column type.
+> So a narrower type is evidence only where the column type's domain holds every value of it.
+> `viaC(?c: Circle) :- isShape(?c)` is refuted at `circle(r: 2)`, where `Circle` refines `Shape`
+> and `Shape`'s domain lists `circle(r: 1)`.
+
+### S3b.3 — the fix reviewed (/code-review high, 2026-12-11)
+
+Over `trusted_columns.rs`, this step's rows and the switches. No correctness finding. Three nits,
+fixed:
+- **The quantifier case was not measured under NA.** The one row asserted `viaCircle` before
+  `viaCircles`, so under NA it stopped at `viaCircle`, and it dated both to YFD7F, where a
+  quantifier's binder is on the path only since step 3. Split: the quantifier binder has a row of
+  its own, with `viaSquares` as its control, trusted one column per element.
+- **A literal took no domain test**, where the spec text applied above says a literal is evidence
+  only where the type's domain holds every value of it. It takes `domain_holds_every_value` now.
+  No program reaches a literal at a type where the test fails: a literal's sort is a sealed
+  standard-library primitive, the standard library writes no domain, and providing a spec makes
+  no subtype. So no row drives it, and it has no switch: backed out, it is the code the gate
+  passed with.
+- **The module doc's first bullet** called a column of the caller evidence at any type; it now
+  says at a narrower type only where the bound's domain holds every value of it.
+
+Checked and not a finding: a part destructured from a value whose domain is written, where the
+written domain does not check the field. Over `sort Bx { entity bx(v: Hue) }` with
+`fill(bx(v: ?x))`, `isBx(bx(v: hb))` holds, and `viaV(?b: Bx) :- ?b <=> bx(v: ?v), isHue(?v)`
+answers nothing at `bx(v: hb)`, as the query `isHue(hb)` does (measured on the CLI built before
+the fix; the fix does not touch destructuring).

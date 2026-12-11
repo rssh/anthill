@@ -3264,6 +3264,40 @@ fn unheld_goal_refusal(
     }
 }
 
+/// 077 S3b step 3 — the type goal `site` puts `callee_clause`'s column bound `bound` at: each type
+/// variable the bound names at the type the goal's column types put it at ([`stamped_param_at`]),
+/// the type the routing builds the column's parameter reads at ([`domain_param_route`]). `None`
+/// where one is left open, or put at a type that still holds a variable, or the mark of every
+/// instance: a bound at SOME instance is at no one type its check would run at. Read by the
+/// evidence rule (`trusted_columns::trusted_slot`), which trusts an argument established there.
+pub(super) fn column_bound_at_goal(
+    kb: &mut KnowledgeBase,
+    site: &Rc<NodeOccurrence>,
+    callee_clause: RuleId,
+    bound: &Value,
+) -> Option<Value> {
+    let term = crate::kb::node_occurrence::value_to_term(kb, bound).ok()?;
+    let vars = debruijn_vars(kb, term);
+    let any = fact_key_any(kb);
+    let name = kb.intern("column_at_goal");
+    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
+    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let mut at_goal = Substitution::new();
+    for p in vars {
+        let StampedAt::At(at) = stamped_param_at(kb, site, callee_clause, p) else {
+            return None;
+        };
+        let at_term = crate::kb::node_occurrence::value_to_term(kb, &at).ok()?;
+        if !instance_is_concrete(kb, &at) || replace_subterm(kb, at_term, any, any).1 {
+            return None;
+        }
+        let &var = fresh.get(p as usize)?;
+        at_goal.bind_value(kb, var, at);
+    }
+    let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, bound, &fresh);
+    Some(walk_type_deep_value(kb, &at_goal, &opened))
+}
+
 /// What a goal's column types ([`stamp_goal_column_types`]) say of the type a callee clause's
 /// type variable is at ([`stamped_param_at`]).
 enum StampedAt {

@@ -1,0 +1,45 @@
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -7859,6 +7859,42 @@
+                     };
+                     trusted_goals.extend(goals.iter().copied());
+                     TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
++                    // TEMPORARY probe (077 S3b step 3's measurement, not to be committed): a
++                    // trusted column whose value is not ground where its clause opens.
++                    if let Some(log) = std::env::var_os("ANTHILL_S3B3_PROBE") {
++                        let guard = kb.try_resolve_symbol(super::typing::TYPE_DOMAIN_GUARD);
++                        for &g in goals.iter() {
++                            let Some(Expr::Apply { functor, pos_args, .. }) = fresh_nodes[g].as_expr() else {
++                                continue;
++                            };
++                            if Some(*functor) != guard {
++                                continue;
++                            }
++                            let Some(v) = pos_args.first() else { continue };
++                            let v = Value::Node(Rc::clone(v));
++                            let ground = kb.value_deep_ground(&v, &merged);
++                            let rel = kb
++                                .rule_head_value(rid)
++                                .head(kb)
++                                .functor_sym()
++                                .map(|f| kb.qualified_name_of(f).to_string())
++                                .unwrap_or_default();
++                            let reified = kb.reify_value(&v, &merged);
++                            let shown = crate::persistence::print::TermPrinter::new(kb).print_value(&reified);
++                            let test = std::thread::current().name().unwrap_or("?").to_string();
++                            use std::io::Write;
++                            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {
++                                let _ = writeln!(
++                                    f,
++                                    "{}\t{}\t{}\t{}",
++                                    if ground { "ground" } else { "NONGROUND" },
++                                    test,
++                                    rel,
++                                    shown
++                                );
++                            }
++                        }
++                    }
+                 }
+             }
+             let fresh_nodes: Vec<Rc<NodeOccurrence>> =
