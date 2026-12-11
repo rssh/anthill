@@ -1,0 +1,21 @@
+namespace s3b6.p10
+  import anthill.prelude.{Int64, String, Function, Error, List}
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation mkF() -> (Int64) -> Int64 = inc
+  operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+
+  rule fn(?f: (Int64) -> Int64) :- true
+  rule fnE(?f: (Int64) -> Int64 @ {Error}) :- true
+
+  rule r1(?n) :- fn(inc), ?n <=> 1
+  rule r2(?n) :- ?f <=> inc, fn(?f), ?n <=> 1
+  rule r3(?n) :- ?f <=> mkF(), fn(?f), ?n <=> 1
+  rule r4(?n) :- ?f <=> mkL(), fn(?f), ?n <=> 1
+  rule r5(?n) :- fn(lambda (x: Int64) -> x + 3), ?n <=> 1
+  rule r6(?n) :- ?f <=> lambda (x: Int64) -> x + 4, fn(?f), ?n <=> 1
+  rule r7(?n) :- fnE(boom), ?n <=> 1
+  rule r8(?n) :- fnE(inc), ?n <=> 1
+end

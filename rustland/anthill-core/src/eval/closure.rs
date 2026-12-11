@@ -67,6 +67,11 @@ pub struct Closure {
     /// the frame slot its argument fills where the closure is applied (the typer's stamp on the
     /// lambda, [`NodeOccurrence::instance_binders`]). `None` for every other closure.
     pub instance_binders: Option<Rc<[(Symbol, Symbol)]>>,
+    /// 077 S3b step 6a — the type the typer stamped on the lambda the closure was made from
+    /// ([`NodeOccurrence::inferred_type`]), its effects included: what a type test reads the
+    /// closure at (`typing::value_type`'s `closure_value_type`), since nothing else on it says.
+    /// `None` for a lambda no typer ran over (a load with `run_typer: false`).
+    pub lambda_type: Option<Value>,
 }
 
 struct Slot {
@@ -291,6 +296,7 @@ mod tests {
             relabel: None,
             result_conversion: None,
             instance_binders: None,
+            lambda_type: None,
         }
     }
 
@@ -340,6 +346,7 @@ mod tests {
             relabel: None,
             result_conversion: None,
             instance_binders: None,
+            lambda_type: None,
         });
         let pat = h.with(|c| c.param_pattern.clone());
         assert!(Rc::ptr_eq(&pat, &param));
@@ -364,6 +371,7 @@ mod tests {
             relabel: None,
             result_conversion: None,
             instance_binders: None,
+            lambda_type: None,
         };
         let pa = NodeOccurrence::new_pattern(Pattern::Wildcard, span, None);
         let pb = NodeOccurrence::new_pattern(Pattern::Wildcard, span, None);

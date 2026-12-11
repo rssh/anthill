@@ -1,0 +1,34 @@
+namespace s3b6a.conv
+  import anthill.prelude.{Int64, String, List}
+  sort Base
+    sort B = ?
+    operation tag(b: Self) -> Int64
+  end
+  sort Carrier
+    entity carrier(n: Int64)
+    provides Base[B = Int64]
+    operation tag(b: Carrier) -> Int64 = b.n
+  end
+  sort Sp
+    sort T = ?
+    operation mk(s: Self) -> (xs: List[T = Int64]) -> Base[B = Int64]
+  end
+  sort Car
+    entity car(n: Int64)
+    provides Sp[T = Int64]
+    operation mk(c: Car) -> (xs: List[T = Int64]) -> Carrier = lambda (xs) -> carrier(n: 42)
+  end
+  import s3b6a.conv.Car.{car}
+  operation getB() -> (xs: List[T = Int64]) -> Base[B = Int64] = Sp.mk(car(n: 1))
+  operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x
+  operation tagOf(f: (xs: List[T = Int64]) -> Base[B = Int64]) -> Int64 = Base.tag(f([1]))
+  rule toBase(?f: (xs: List[T = Int64]) -> Base[B = Int64]) :- true
+  rule toCarrier(?f: (xs: List[T = Int64]) -> Carrier) :- true
+  rule made("M", ?f) :- ?f <=> Sp.mk(car(n: 1))
+  rule made("G", ?f) :- ?f <=> getB()
+  rule made("N", ?f) :- ?f <=> mkN()
+  rule madeBase(?t) :- made(?t, ?f), toBase(?f)
+  rule madeCarrier(?t) :- made(?t, ?f), toCarrier(?f)
+  rule onlyG(?f) :- ?f <=> getB()
+  rule taggedG(?n) :- onlyG(?f), ?n <=> tagOf(?f)
+end

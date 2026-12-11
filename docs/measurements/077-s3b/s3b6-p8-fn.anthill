@@ -1,0 +1,14 @@
+namespace s3b6.p8
+  import anthill.prelude.{Int64, Function}
+  import s3b6.p2.{fn}
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation mkF() -> (Int64) -> Int64 = inc
+
+  rule fnU(?f) :- true
+  rule f1(?n) :- fn(inc), ?n <=> 1
+  rule f2(?n) :- ?f <=> inc, fn(?f), ?n <=> 1
+  rule f3(?n) :- fn(mkF()), ?n <=> 1
+  rule f4(?n) :- fnU(inc), ?n <=> 1
+  rule f5(?n) :- ?f <=> mkF(), fn(?f), ?n <=> 1
+end

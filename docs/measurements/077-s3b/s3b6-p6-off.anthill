@@ -1,0 +1,19 @@
+namespace s3b6.p6
+  import anthill.prelude.{List, Int64, String, Bool}
+  import anthill.reflect.{SortDomain}
+  import s3b6.p2.{Marker, Tag, anyMarked, fn}
+  import s3b6.p2.Tag.{tag}
+
+  sort STag
+    entity stag(s: String)
+    requires Marker[T = String]
+  end
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+
+  rule m1(?n) :- anyMarked(tag(n: 1)), ?n <=> 1
+  rule f1(?n) :- fn(inc), ?n <=> 1
+
+
+end

@@ -1,0 +1,18 @@
+namespace s3b6.p4
+  import anthill.prelude.{List, Int64, String, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Summable
+    operation zero() -> Int64
+  end
+  sort Num
+    entity num(n: Int64)
+    provides Summable where
+      operation zero() -> Int64 = 0
+    end
+  end
+
+  operation countAt[X]() -> Int64 requires SortDomain[T = X] = 1
+  operation atSpec() -> Int64 = countAt[X = Summable]()
+  rule sp(?s: Summable) :- true
+end

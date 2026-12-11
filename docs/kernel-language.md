@@ -3216,6 +3216,17 @@ An infinite primitive's `check` is the conformance check its `fill` is.
 So is the `check` of a sort with no constructors.
 A tuple's `check` is its components' `check`.
 
+**The conformance check reads a function value's type** (proposal 077 §9).
+An operation's reference is at its signature, effects included.
+Over `operation inc(x: Int64) -> Int64` and `operation boom(x: Int64) -> Int64 effects {Error}`, `rule pure(?f: (Int64) -> Int64) :- true` holds of `inc` and not of `boom`.
+`rule raising(?f: (Int64) -> Int64 @ {Error}) :- true` holds of both.
+A closure is at the type of its lambda, effects included.
+The check waits where that type has a variable or a type parameter.
+A closure made by `operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a` waits: what `A` was is on no part of it.
+A generic operation's reference waits too: `idf[T]`'s type is a `∀`, which the check does not instantiate.
+A closure whose result is converted where it is used (§8.2) waits.
+A value the host makes, a map or a stream, waits.
+
 A written domain's `check` is derived from its `fill`.
 Each `fill` clause gives a case with the same head.
 Its `fill` goals become `check` goals.

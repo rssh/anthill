@@ -2807,6 +2807,8 @@ mod wi_v69ps_s3b3_trust_widened_test;
 mod wi_v69ps_s3b5_check_only_test;
 #[path = "include/wi_v69ps_s3b4_check_in_front_test.rs"]
 mod wi_v69ps_s3b4_check_in_front_test;
+#[path = "include/wi_v69ps_s3b6a_function_values_test.rs"]
+mod wi_v69ps_s3b6a_function_values_test;
 #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
 mod wi_dapcn_s35c_law_matched_one_way_test;
 #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]

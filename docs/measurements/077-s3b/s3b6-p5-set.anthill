@@ -1,0 +1,16 @@
+namespace s3b6.p5
+  import anthill.prelude.{List, Int64, String, Bool, Set, HashSet, Stream}
+  import anthill.reflect.{SortDomain}
+
+  operation s12() -> HashSet[T = Int64] = HashSet.insert(HashSet.insert(HashSet.empty(), 1), 2)
+  operation sab() -> HashSet[T = String] = HashSet.insert(HashSet.empty(), "a")
+
+  rule inSet(?s: Set[T = Int64]) :- true
+  rule inHash(?s: HashSet[T = Int64]) :- true
+  rule inStream(?s: Stream[T = Int64, E = {}]) :- true
+  rule untyped(?s) :- true
+
+  rule viaSet(?n) :- inSet(s12()), ?n <=> 1
+  rule viaHash(?n) :- inHash(s12()), ?n <=> 1
+  rule viaStream(?n) :- inStream([1, 2]), ?n <=> 1
+end

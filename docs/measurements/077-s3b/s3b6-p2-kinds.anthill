@@ -1,0 +1,41 @@
+namespace s3b6.p2
+  import anthill.prelude.{List, Int64, String, Bool, Option}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.{SortDomain}
+
+  -- An abstract sort with a parameter, no operation.
+  sort Marker
+    sort T = ?
+  end
+  sort Tag
+    entity tag(n: Int64)
+    requires Marker[T = Int64]
+  end
+
+  -- An abstract sort with no parameter, no operation: its domain is the outer-type test.
+  sort Base
+  end
+  sort Boom
+    entity boom(why: String)
+    requires Base
+  end
+
+  -- An opaque sort: values of its own by declaration.
+  sort Handle = ?
+
+  fact tags(tag(n: 1))
+  fact tags(tag(n: 2))
+
+  rule marked(?m: Marker[T = Int64]) :- ?m <=> tag(n: 1)
+  rule anyMarked(?m: Marker[T = Int64]) :- true
+  rule based(?b: Base) :- ?b <=> boom(why: "x")
+  rule anyHandle(?h: Handle) :- true
+  rule fn(?f: (Int64) -> Int64) :- true
+  rule tup(?t: (Int64, Bool)) :- true
+  rule optSome(?o: some[T = Int64]) :- true
+
+  operation countAt[X]() -> Int64 requires SortDomain[T = X] = 1
+  operation atTuple() -> Int64 = countAt[X = (Int64, Bool)]()
+  operation atList() -> Int64 = countAt[X = List[T = Int64]]()
+end

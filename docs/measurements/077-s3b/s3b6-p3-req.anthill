@@ -1,0 +1,8 @@
+namespace s3b6.p3
+  import anthill.prelude.{List, Int64, String, Bool, Option}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.{SortDomain}
+  import s3b6.p2.{Marker, Base, Handle, countAt}
+
+  operation at() -> Int64 = countAt[X = some[T = Int64]]()
+end

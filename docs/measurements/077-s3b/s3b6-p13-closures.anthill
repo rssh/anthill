@@ -1,0 +1,20 @@
+namespace s3b6.p13
+  import anthill.prelude.{Int64, String, Error}
+
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+  operation mkLE() -> (Int64) -> Int64 @ {Error} = lambda (x: Int64) -> boom(x)
+  operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a
+  operation mkI() -> (Int64) -> Int64 = constF(5)
+  operation mkS() -> (Int64) -> String = constF("s")
+
+  rule fn(?f: (Int64) -> Int64) :- true
+  rule fnE(?f: (Int64) -> Int64 @ {Error}) :- true
+
+  rule anyF("L", ?f) :- ?f <=> mkL()
+  rule anyF("LE", ?f) :- ?f <=> mkLE()
+  rule anyF("I", ?f) :- ?f <=> mkI()
+  rule anyF("S", ?f) :- ?f <=> mkS()
+  rule pickP(?t) :- anyF(?t, ?f), fn(?f)
+  rule pickE(?t) :- anyF(?t, ?f), fnE(?f)
+end

@@ -1,0 +1,232 @@
+//! 077 S3b step 6a (proposal 077 §9; WI-20261127-V69PS) — THE TYPE TEST READS A FUNCTION VALUE'S
+//! TYPE. Nothing in a function value's structure shows its type: an operation's reference is a
+//! name, a closure an arena handle. Read structurally, the reference was a sort named after the
+//! operation and the closure an unknown, so a column typed at a function type refused every
+//! reference and waited on every closure. The test now reads a reference at its operation's
+//! signature and a closure at the type the typer stamped on its lambda, effects included
+//! (`typing::value_type`, "077 S3b step 6a"). Where that type names a variable or a type
+//! parameter, or a closure is used at a type its stamp is not, the test waits, as before.
+//!
+//! The back-outs, temporary switches (`ANTHILL_S3B6A_BACKOUT`), are measured in
+//! `docs/design/077-s3b-check-member.md` ("S3b.6a — back-outs"): [R] no reference read, as before;
+//! [C] no closure read, as before; [F] a type read whatever it names (a closure's stamp as it is,
+//! a generic operation's ∀ at fresh variables); [V] a closure converted where it is used read at
+//! its stamp; [B] the name of an operation with no body read as a reference.
+
+use crate::common::{load_kb_with, shown_rows};
+use anthill_core::kb::KnowledgeBase;
+
+/// Operation references, written as names in a table whose column has no type, and the values
+/// the evaluator makes: its references (`mkF`) and its closures, one written in a generic
+/// operation (`constF`). A generic reference that carries a requirement (`same`) beside a closure
+/// of a fixed type (`strEq`).
+const PROGRAM: &str = r#"
+namespace s3b6a
+  import anthill.prelude.{Int64, String, Bool, Error, PartialEq}
+  import anthill.prelude.PartialEq.{eq}
+  import anthill.prelude.BigInt.{gt}
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation idf[T](x: T) -> T = x
+  operation same[T](a: T, b: T) -> Bool requires PartialEq[T = T] = eq(a, b)
+  operation mkF() -> (Int64) -> Int64 = inc
+  operation mkSame() -> (a: Int64, b: Int64) -> Bool = same
+  operation mkStrEq() -> (a: String, b: String) -> Bool = lambda (a: String, b: String) -> a = b
+  operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+  operation mkLE() -> (Int64) -> Int64 @ {Error} = lambda (x: Int64) -> boom(x)
+  operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a
+  operation mkI() -> (Int64) -> Int64 = constF(5)
+  operation mkS() -> (Int64) -> String = constF("s")
+  operation applyTo(f: (Int64) -> Int64, x: Int64) -> Int64 = f(x)
+
+  rule pure(?f: (Int64) -> Int64) :- true
+  rule raising(?f: (Int64) -> Int64 @ {Error}) :- true
+  rule toString(?f: (Int64) -> String) :- true
+  rule anInt(?x: Int64) :- true
+  rule eqInt(?f: (a: Int64, b: Int64) -> Bool) :- true
+  rule eqString(?f: (a: String, b: String) -> Bool) :- true
+
+  fact named("inc", inc)
+  fact named("shout", shout)
+  fact named("boom", boom)
+  fact named("idf", idf)
+  fact named("gt", gt)
+  rule namedPure(?t) :- named(?t, ?f), pure(?f)
+  rule namedRaising(?t) :- named(?t, ?f), raising(?f)
+  rule namedToString(?t) :- named(?t, ?f), toString(?f)
+  rule namedInt(?t) :- named(?t, ?f), anInt(?f)
+
+  rule made("F", ?f) :- ?f <=> mkF()
+  rule made("L", ?f) :- ?f <=> mkL()
+  rule made("LE", ?f) :- ?f <=> mkLE()
+  rule made("I", ?f) :- ?f <=> mkI()
+  rule made("S", ?f) :- ?f <=> mkS()
+  rule madePure(?t) :- made(?t, ?f), pure(?f)
+  rule madeRaising(?t) :- made(?t, ?f), raising(?f)
+  rule madeApplied(?n) :- made(?t, ?f), pure(?f), ?n <=> applyTo(?f, 1)
+
+  rule eqs("same", ?f) :- ?f <=> mkSame()
+  rule eqs("strEq", ?f) :- ?f <=> mkStrEq()
+  rule eqsInt(?t) :- eqs(?t, ?f), eqInt(?f)
+  rule eqsString(?t) :- eqs(?t, ?f), eqString(?f)
+end
+"#;
+
+/// A closure whose result is converted where it is used (proposal 073 §2): `getB` returns
+/// `Car.mk`'s lambda, stamped `(xs: List) -> Carrier`, at `(xs: List) -> Base`, so each result it
+/// gives is a `Base` instance. `Sp.mk(car(n: 1))` called in a rule body hands back the same lambda
+/// unconverted. `mkN`'s is a function of neither type.
+const CONVERTED: &str = r#"
+namespace s3b6a.conv
+  import anthill.prelude.{Int64, String, List}
+  sort Base
+    sort B = ?
+    operation tag(b: Self) -> Int64
+  end
+  sort Carrier
+    entity carrier(n: Int64)
+    provides Base[B = Int64]
+    operation tag(b: Carrier) -> Int64 = b.n
+  end
+  sort Sp
+    sort T = ?
+    operation mk(s: Self) -> (xs: List[T = Int64]) -> Base[B = Int64]
+  end
+  sort Car
+    entity car(n: Int64)
+    provides Sp[T = Int64]
+    operation mk(c: Car) -> (xs: List[T = Int64]) -> Carrier = lambda (xs) -> carrier(n: 42)
+  end
+  import s3b6a.conv.Car.{car}
+  operation getB() -> (xs: List[T = Int64]) -> Base[B = Int64] = Sp.mk(car(n: 1))
+  operation mkN() -> (Int64) -> Int64 = lambda (x: Int64) -> x
+  operation tagOf(f: (xs: List[T = Int64]) -> Base[B = Int64]) -> Int64 = Base.tag(f([1]))
+  rule toBase(?f: (xs: List[T = Int64]) -> Base[B = Int64]) :- true
+  rule toCarrier(?f: (xs: List[T = Int64]) -> Carrier) :- true
+  rule made("M", ?f) :- ?f <=> Sp.mk(car(n: 1))
+  rule made("G", ?f) :- ?f <=> getB()
+  rule made("N", ?f) :- ?f <=> mkN()
+  rule madeBase(?t) :- made(?t, ?f), toBase(?f)
+  rule madeCarrier(?t) :- made(?t, ?f), toCarrier(?f)
+  rule onlyG(?f) :- ?f <=> getB()
+  rule taggedG(?n) :- onlyG(?f), ?n <=> tagOf(?f)
+end
+"#;
+
+/// `(answer, definite)` for each answer of the unary relation `s3b6a.<name>`.
+fn answers(kb: &mut KnowledgeBase, name: &str) -> Vec<(String, bool)> {
+    shown_rows(kb, &format!("s3b6a.{name}"))
+}
+
+/// `(answer, definite)` rows from `(answer, definite)` literals.
+fn expect(rows: &[(&str, bool)]) -> Vec<(String, bool)> {
+    rows.iter().map(|(a, d)| (a.to_string(), *d)).collect()
+}
+
+/// AN OPERATION'S REFERENCE IS AT ITS SIGNATURE. Written as a name in a table: `inc` passes a
+/// column of `(Int64) -> Int64`; `shout`, a `(String) -> String`, does not, nor `boom`, which
+/// raises `Error` where the column's function is pure. At `(Int64) -> Int64 @ Error` `boom` passes
+/// and so does `inc`, which raises nothing. `BigInt.gt` has no body the evaluator runs as a value
+/// and is refused, as it was. The evaluator's own reference, `mkF()`'s `inc`, passes and is
+/// applied: `applyTo(?f, 1)` is 2.
+///
+/// FAILS under [R] (every name is refused, and `mkF()`'s reference too), under [F] (`idf`, read at
+/// fresh variables, is refused where it waits) and under [B] (`gt` waits at each column).
+#[test]
+fn an_operations_reference_is_at_its_signature() {
+    let mut kb = load_kb_with(PROGRAM);
+    assert_eq!(
+        answers(&mut kb, "namedPure"),
+        expect(&[("\"inc\"", true), ("\"idf\"", false)])
+    );
+    assert_eq!(
+        answers(&mut kb, "namedRaising"),
+        expect(&[("\"inc\"", true), ("\"boom\"", true), ("\"idf\"", false)])
+    );
+    let made = answers(&mut kb, "madePure");
+    assert_eq!(made.first(), Some(&("\"F\"".to_string(), true)), "{made:?}");
+    let applied = answers(&mut kb, "madeApplied");
+    assert_eq!(applied.first(), Some(&("2".to_string(), true)), "{applied:?}");
+}
+
+/// A CLOSURE IS AT ITS LAMBDA'S TYPE, EFFECTS INCLUDED. `mkL()`'s closure passes `(Int64) ->
+/// Int64` and is applied (`applyTo(?f, 1)` is 3); `mkLE()`'s raises `Error`, which that column
+/// refuses and `(Int64) -> Int64 @ Error` takes. `mkStrEq()`'s `(a: String, b: String) -> Bool`
+/// passes a column of that type and is refused at `(a: Int64, b: Int64) -> Bool`.
+///
+/// FAILS under [C] (every closure waits at every column), and under [R] and [F], by the
+/// references in its tables: `mkF()`'s is refused under [R], and `same`, which waits, is refused
+/// under both.
+#[test]
+fn a_closure_is_at_its_lambdas_type() {
+    let mut kb = load_kb_with(PROGRAM);
+    let pure: Vec<_> = answers(&mut kb, "madePure").into_iter().filter(|(_, d)| *d).collect();
+    assert_eq!(pure, expect(&[("\"F\"", true), ("\"L\"", true)]));
+    let raising: Vec<_> = answers(&mut kb, "madeRaising").into_iter().filter(|(_, d)| *d).collect();
+    assert_eq!(raising, expect(&[("\"F\"", true), ("\"L\"", true), ("\"LE\"", true)]));
+    let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| *d).collect();
+    assert_eq!(applied, expect(&[("2", true), ("3", true)]));
+    assert_eq!(
+        answers(&mut kb, "eqsString"),
+        expect(&[("\"same\"", false), ("\"strEq\"", true)])
+    );
+    assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
+}
+
+/// A TYPE THAT NAMES A VARIABLE OR A TYPE PARAMETER WAITS. `constF[A]`'s lambda is stamped `(Int64)
+/// -> A`, and what `A` was at the call is on no part of the closure: `mkI()`'s, which answers 5,
+/// and `mkS()`'s, which answers `"s"`, each wait at `(Int64) -> Int64`, and `mkI()`'s is applied
+/// beneath the wait. `idf[T]`'s reference is a ∀, which the test does not instantiate: it waits
+/// at every column, `Int64`'s too; so does `same[T]`'s, made at `Int64` with its requirement's
+/// dictionary.
+///
+/// FAILS under [F] (read at `(Int64) -> A`, `mkI()`'s closure is refused where it belongs, and
+/// `idf` and `same`, read at fresh variables, are refused at every column), under [R] (`idf` and
+/// `same` are refused, as before), under [C] (`mkL()`'s and `mkLE()`'s closures wait beside `mkI()`'s
+/// and `mkS()`'s) and under [B] (`gt` waits beside `idf`).
+#[test]
+fn a_type_that_names_a_variable_waits() {
+    let mut kb = load_kb_with(PROGRAM);
+    let waiting: Vec<_> = answers(&mut kb, "madePure").into_iter().filter(|(_, d)| !*d).collect();
+    assert_eq!(waiting, expect(&[("\"I\"", false), ("\"S\"", false)]));
+    let applied: Vec<_> = answers(&mut kb, "madeApplied").into_iter().filter(|(_, d)| !*d).collect();
+    assert_eq!(applied, expect(&[("5", false), ("\"s\"", false)]));
+    assert_eq!(answers(&mut kb, "namedToString"), expect(&[("\"idf\"", false)]));
+    assert_eq!(answers(&mut kb, "namedInt"), expect(&[("\"idf\"", false)]));
+    assert_eq!(answers(&mut kb, "eqsInt"), expect(&[("\"same\"", false)]));
+}
+
+/// A CLOSURE CONVERTED WHERE IT IS USED WAITS. `getB()`'s closure gives `Base` instances (`tagOf`
+/// applies it: 42), though its lambda is stamped `(xs: List) -> Carrier`: it waits at `(xs: List)
+/// -> Base` and at `(xs: List) -> Carrier`. `Sp.mk(car(n: 1))`'s, unconverted, gives the
+/// carriers its stamp says, and is decided at both: at `Carrier` by its stamp, at `Base` by the
+/// comparison, which takes a provider's type where its interface is wanted, as it takes a
+/// `Carrier` value at a `Base` column. `mkN()`'s is refused at both.
+///
+/// FAILS under [V] (`G` passes the `Carrier` column, whose results are no carriers) and under [C]
+/// (`M` waits, and `N` waits where it is refused).
+#[test]
+fn a_closure_converted_where_it_is_used_waits() {
+    let mut kb = load_kb_with(CONVERTED);
+    assert_eq!(answers(&mut kb, "conv.taggedG"), expect(&[("42", true)]));
+    assert_eq!(
+        answers(&mut kb, "conv.madeCarrier"),
+        expect(&[("\"M\"", true), ("\"G\"", false)])
+    );
+    assert_eq!(
+        answers(&mut kb, "conv.madeBase"),
+        expect(&[("\"M\"", true), ("\"G\"", false)])
+    );
+}
+
+/// CONTROL, passing under every back-out by design: no function value is an `Int64`. `inc`, `shout`
+/// and `boom` are refused at `anInt`'s column, read at their signatures now and at sorts named
+/// after them before; `gt` as before. None passes; `idf` waits (its ∀, above).
+#[test]
+fn no_function_value_is_an_int() {
+    let mut kb = load_kb_with(PROGRAM);
+    let definite: Vec<_> = answers(&mut kb, "namedInt").into_iter().filter(|(_, d)| *d).collect();
+    assert_eq!(definite, expect(&[]));
+}

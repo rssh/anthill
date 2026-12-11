@@ -202,6 +202,7 @@ impl Interpreter {
                 relabel: c.relabel.clone(),
                 result_conversion: Some((result.clone(), receiver.cloned())),
                 instance_binders: c.instance_binders.clone(),
+                lambda_type: c.lambda_type.clone(),
             })
         })?;
         let env = handle.clone_env();

@@ -1,0 +1,527 @@
+diff --git a/rustland/anthill-core/src/kb/fill_derive.rs b/rustland/anthill-core/src/kb/fill_derive.rs
+index 8edcf5cb8..2c6181a21 100644
+--- a/rustland/anthill-core/src/kb/fill_derive.rs
++++ b/rustland/anthill-core/src/kb/fill_derive.rs
+@@ -124,6 +124,30 @@ const FINITE_PRIMITIVES: &[(&str, &[(&str, Literal)])] = &[(
+     &[("true", Literal::Bool(true)), ("false", Literal::Bool(false))],
+ )];
+ 
++/// 077 S3b step 6 PROTOTYPE — the switch: `off` (default) as at HEAD; `A`, every sort with no
++/// constructors that is no interface type (an abstract carrier) gets the outer-type test as its
++/// `check` and its `fill`, a sort with type parameters too, and an arrow takes `Function`'s.
++pub(crate) fn s3b6_a() -> bool {
++    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("ANTHILL_S3B6").as_deref() {
++        Ok("A") => true,
++        Ok("off") | Err(_) => false,
++        Ok(other) => panic!("ANTHILL_S3B6={other}: off or A"),
++    })
++}
++
++/// 077 S3b step 6a PROTOTYPE — the switch `ANTHILL_S3B6_READ`: unset as at HEAD; `1`, the type
++/// test reads a function value's type (an operation's reference by its signature, a closure by
++/// the types stamped on its parameter and body) and a host handle's sort.
++pub(crate) fn s3b6_read() -> bool {
++    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("ANTHILL_S3B6_READ").as_deref() {
++        Ok("1") => true,
++        Ok("0") | Err(_) => false,
++        Ok(other) => panic!("ANTHILL_S3B6_READ={other}: 0 or 1"),
++    })
++}
++
+ /// Is `qn` the qualified name of a [`FINITE_PRIMITIVES`] entry? Such a sort gets no
+ /// `<Sort>.domain` name at all (`load::DefinePass::exit_scope`): see [`derive_literal_cases`].
+ pub(crate) fn is_finite_primitive_qn(qn: &str) -> bool {
+@@ -598,7 +622,20 @@ fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut
+         "a sort with no constructors that takes no outer-type test is declined before it is derived",
+     );
+     let fill = internal_fill_symbol(kb, job.sort);
+-    derive_outer_type_test(kb, job.sort, job.domain, fill, errors);
++    if derive_outer_type_test(kb, job.sort, job.domain, fill, errors) && !job.params.is_empty() {
++        // 077 S3b step 6 PROTOTYPE — a sort with type parameters: its test is at the sort
++        // applied to its parameters, and its entry knows them.
++        kb.sort_domain_mut(job.sort).expect("recorded").params = job.params.clone();
++    }
++    // 077 S3b step 6 PROTOTYPE — an arrow is a `Function`: its entry answers an arrow's head too.
++    if s3b6_a() && kb.qualified_name_of(job.sort) == "anthill.prelude.Function" {
++        if let (Some(arrow), Some(entry)) = (
++            kb.try_resolve_symbol("anthill.prelude.TypeExtractor.Arrow"),
++            kb.sort_domain(job.sort).cloned(),
++        ) {
++            kb.sort_domains.insert(crate::intern::Decl::of(arrow), entry);
++        }
++    }
+ }
+ 
+ /// Proposal 077 question 9 — why `sort`, a sort with no constructors and no type parameter, takes
+@@ -614,6 +651,21 @@ fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut
+ /// test in one load exactly where it has it in two.
+ fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
+     use crate::kb::typing::SortClass;
++    // 077 S3b step 6 PROTOTYPE — every class but an interface type, whose test is the deep one.
++    if s3b6_a() {
++        return match crate::kb::typing::sort_class(kb, sort) {
++            SortClass::Data => Some("it declares no constructor in its body, and has constructors"),
++            // A spec: no value is typed at it (074 stage 3, WI-20261006-8DXVK).
++            SortClass::Dictionary => Some(
++                "a value typed at it is its provider, which checks it — a test not built yet (proposal \
++                 077 question 9, refined 2026-12-05)",
++            ),
++            _ if crate::kb::typing::is_abstract_carrier_sort(kb, sort) => {
++                Some("an interface type: its values are its providers', checked by them (step 6 B)")
++            }
++            _ => None,
++        };
++    }
+     match crate::kb::typing::sort_class(kb, sort) {
+         SortClass::OperationFree => None,
+         SortClass::OwnValues if crate::kb::typing::own_values_by_a_provision_alone(kb, sort) => None,
+@@ -668,6 +720,8 @@ pub(crate) fn refuse_outer_type_tests_given_an_operation(kb: &mut KnowledgeBase)
+         .iter()
+         .filter(|(_, e)| e.kind == SortDomainKind::OuterTypeTest)
+         .map(|(s, _)| s.sym())
++        // 077 S3b step 6 PROTOTYPE — an arrow's head answers `Function`'s entry; it is no sort.
++        .filter(|&s| kb.has_kind(s, SymbolKind::Sort))
+         .filter(|&s| !crate::kb::load::is_prelude_sort_qn(kb.qualified_name_of(s)))
+         .collect();
+     sorts.sort_by_key(|s| s.to_bits());
+@@ -709,7 +763,13 @@ fn derive_outer_type_test(
+         });
+         return false;
+     };
++    // 077 S3b step 6 PROTOTYPE — a sort with type parameters is tested at itself applied to them.
++    // The test is at the bare sort, any instance; the clause's bound names every parameter.
+     let self_type = kb.make_sort_ref(sort);
++    let bound_type = match kb.domain_params_of(kb.canonical_sort_sym(sort)) {
++        Some(params) if s3b6_a() && !params.is_empty() => domain_self_type(kb, sort, &params),
++        _ => self_type,
++    };
+     let (x_var, x) = fresh_global_var(kb, "x");
+     let head = pos_fn(kb, fill, &[x]);
+     let body = vec![pos_fn(kb, check, &[x, self_type])];
+@@ -734,7 +794,7 @@ fn derive_outer_type_test(
+         None,
+         ClauseLabel::Derived(fill),
+     );
+-    kb.install_rule_type_bounds(rid, &[(x_var, crate::eval::value::Value::term(self_type))]);
++    kb.install_rule_type_bounds(rid, &[(x_var, crate::eval::value::Value::term(bound_type))]);
+     kb.record_sort_domain(
+         sort,
+         SortDomainEntry {
+diff --git a/rustland/anthill-core/src/kb/load.rs b/rustland/anthill-core/src/kb/load.rs
+index 54b8b86b2..890f66ea2 100644
+--- a/rustland/anthill-core/src/kb/load.rs
++++ b/rustland/anthill-core/src/kb/load.rs
+@@ -50182,7 +50182,7 @@ impl<'a> Loader<'a> {
+             // has an induction principle and an infinite domain), while a derived
+             // domain also needs every field's type to be one this can name.
+             self.collect_domain_job(&entities, sort_functor, domain_params, s.span);
+-        } else if param_refs.is_empty()
++        } else if (param_refs.is_empty() || crate::kb::fill_derive::s3b6_a())
+             && !s.is_type_param
+             && !is_prelude_sort_qn(self.kb.qualified_name_of(sort_functor))
+         {
+diff --git a/rustland/anthill-core/src/kb/sort_domain_derive.rs b/rustland/anthill-core/src/kb/sort_domain_derive.rs
+index 7bda617c2..ae435efc5 100644
+--- a/rustland/anthill-core/src/kb/sort_domain_derive.rs
++++ b/rustland/anthill-core/src/kb/sort_domain_derive.rs
+@@ -72,6 +72,10 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
+         if s == spec_canon || already.any_at_sort(kb, s) {
+             continue;
+         }
++        // 077 S3b step 6 PROTOTYPE — an arrow's head answers `Function`'s entry; it is no sort.
++        if !kb.has_kind(s, crate::intern::SymbolKind::Sort) {
++            continue;
++        }
+         let Some(entry) = kb.sort_domain(s).cloned() else {
+             continue;
+         };
+diff --git a/rustland/anthill-core/src/kb/typing/dict.rs b/rustland/anthill-core/src/kb/typing/dict.rs
+index 7a77c8501..affbfc4f2 100644
+--- a/rustland/anthill-core/src/kb/typing/dict.rs
++++ b/rustland/anthill-core/src/kb/typing/dict.rs
+@@ -493,6 +493,17 @@ impl RequirementRefusal {
+         usage: RequirementUse,
+     ) -> String {
+         let op_qn = kb.qualified_name_of(op);
++        // 077 S3b step 6 PROBE.
++        if self.dep_text.starts_with("anthill.reflect.SortDomain[") && std::env::var_os("ANTHILL_S3B6_LOG").is_some() {
++            use std::io::Write;
++            let test = std::thread::current().name().unwrap_or("?").to_string();
++            let line = format!("requires\trequires\t{op_qn}\t-\t{}\t{test}\n", self.dep_text.replace('\t', " "));
++            if let Some(path) = std::env::var_os("ANTHILL_S3B6_LOG") {
++                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++                    let _ = f.write_all(line.as_bytes());
++                }
++            }
++        }
+         let site = usage.site();
+         let is_construction = usage == RequirementUse::Construction;
+         // What the author does instead, where the repair is not to add the provision.
+diff --git a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+index cf0ee77b0..9432eea29 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -2833,6 +2833,20 @@ fn dictionary_at_goal(
+ /// a read at those types fetches it; `Err` with what the fetch says where it fetches none — no
+ /// provision there, or two that answer — said of the goal at load.
+ pub(super) fn fetch_at_goal(kb: &mut KnowledgeBase, spec: &Value, at: &Value) -> Result<Value, String> {
++    let r = fetch_at_goal_inner(kb, spec, at);
++    // 077 S3b step 6 PROBE.
++    if r.is_err() && std::env::var_os("ANTHILL_S3B6_LOG").is_some() {
++        let is_sd = spec.head(kb).functor_sym().is_some_and(|f| super::rules::is_sort_domain_spec(kb, f));
++        if is_sd {
++            if let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, at) {
++                super::rules::s3b6_census(kb, "fetch", None, "-", t);
++            }
++        }
++    }
++    r
++}
++
++fn fetch_at_goal_inner(kb: &mut KnowledgeBase, spec: &Value, at: &Value) -> Result<Value, String> {
+     let none = Substitution::new();
+     match fetch_dictionary_from_type(kb, &none, spec, at, DefaultRung::Consult, None) {
+         FindDictFetch::Fetched(dict) => Ok(dict),
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 6511296d7..853d5bc34 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -689,6 +689,22 @@ fn install_inferred_column_bounds(
+         return;
+     }
+     let slots = rule_head_var_slots(kb, rid);
++    // 077 S3b step 6 PROBE — every unwritten column whose type has no variable and gets no check.
++    if std::env::var_os("ANTHILL_S3B6_LOG").is_some() {
++        for &(_, _, d) in &slots {
++            if kb.rule_type_bounds(rid).iter().any(|(b, _)| *b == d) {
++                continue;
++            }
++            let Some(ty) = var_types.get(&d).cloned() else { continue };
++            if resolved_var(kb, &ty).is_some() || type_mentions_flex_var(kb, &ty) || check_only_column_type(kb, &ty) {
++                continue;
++            }
++            if let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &ty) {
++                let t = with_written_binding_keys(kb, t);
++                s3b6_census(kb, "inferred", functor, &d.to_string(), t);
++            }
++        }
++    }
+     // Most clauses stop here: no unwritten column of it has an inferred type with a variable in
+     // it or a sort with constructors at its head, and reading through the bounds cannot put one
+     // there.
+@@ -827,6 +843,62 @@ fn check_only_column_type(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+     bound_is_fillable(kb, t) && matches!(ground_domain_route(kb, t), Some(Ok(_)))
+ }
+ 
++/// 077 S3b step 6 PROBE — the census of the types with no `SortDomain`: one line per site, its
++/// kind, the place, the relation, the slot, the type and the thread (the test) that met it.
++pub(crate) fn s3b6_census(kb: &mut KnowledgeBase, site: &str, relation: Option<Symbol>, slot: &str, ty: TermId) {
++    let Some(path) = std::env::var_os("ANTHILL_S3B6_LOG") else { return };
++    let ty = dealias_type(kb, ty);
++    let kind = s3b6_kind(kb, ty);
++    use std::io::Write;
++    let relation = relation.map(|f| kb.qualified_name_of(f).to_string()).unwrap_or_default();
++    let printed = crate::persistence::print::TermPrinter::new(kb).print_term(ty).replace('\t', " ").replace('\n', " ");
++    let test = std::thread::current().name().unwrap_or("?").to_string();
++    let line = format!("{kind}\t{site}\t{relation}\t{slot}\t{printed}\t{test}\n");
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++/// 077 S3b step 6 PROBE — the census's kind of the type `t`.
++pub(crate) fn s3b6_kind(kb: &mut KnowledgeBase, t: TermId) -> String {
++    if let Some(fields) = schema_fields(kb, &Value::term(t)) {
++        let fill = fields.iter().all(|(_, c)| matches!(c, Value::Term { id, .. } if bound_is_fillable(kb, *id)));
++        return if fill { "tuple".into() } else { "tuple-nodomain".into() };
++    }
++    let (s, applied) = match kb.get_term(t) {
++        Term::Var(_) => return "var".into(),
++        Term::Ref(s) => (*s, false),
++        Term::Fn { functor, .. } => (*functor, true),
++        _ => return "other-term".into(),
++    };
++    let app = if applied { "-applied" } else { "" };
++    if let Some(e) = kb.sort_domain(s) {
++        let k = e.kind;
++        return if bound_is_fillable(kb, t) { format!("domain-{k:?}") } else { format!("domain-{k:?}-nofill") };
++    }
++    let qn = kb.qualified_name_of(s).to_string();
++    if qn == "anthill.prelude.Function" || qn == "anthill.prelude.TypeExtractor.Arrow" {
++        return "fn".into();
++    }
++    if kb.has_kind(s, crate::intern::SymbolKind::Sort) {
++        let class = crate::kb::typing::sort_class(kb, s);
++        let ctors = kb.sort_has_constructors(s);
++        return match class {
++            SortClass::Data => format!("data-declined{}", if ctors { "" } else { "-noctor" }),
++            SortClass::OwnValues => format!("ownvalues{app}"),
++            SortClass::OperationFree => format!("opfree{app}"),
++            SortClass::Dictionary => format!("spec{app}"),
++        };
++    }
++    if kb.is_constructor_symbol(s) {
++        return format!("other-ctor:{qn}");
++    }
++    if kb.has_kind(s, crate::intern::SymbolKind::Entity) {
++        return "ctor-type".into();
++    }
++    format!("other:{qn}")
++}
++
+ /// The body of rule `rid` with its dots on a written type replaced by the calls their
+ /// written spellings make ([`written_type_dots_as_calls`]), stored back where one was
+ /// replaced. `None` where one was refused: the refusal is in `errors`, tagged with its
+@@ -1224,6 +1296,12 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
+                 }
+                 None => {
+                     assert!(!check_only, "a check-only column's type has a domain: the rule typer asked");
++                    // 077 S3b step 6 PROBE.
++                    {
++                        let rel = kb.rule_head_value(rid).head(kb).functor_sym();
++                        let site = if written_domain { "column-writtendomain" } else { "column" };
++                        s3b6_census(kb, site, rel, &db_index.to_string(), bound_tid);
++                    }
+                     prepended.push(goal(dom_sym, vec![var(), ty()]))
+                 }
+             }
+@@ -1618,6 +1696,10 @@ pub(crate) fn typed_query_variable_goals(
+     } else {
+         None
+     };
++    if fill.is_none() {
++        // 077 S3b step 6 PROBE.
++        s3b6_census(kb, "query", None, "-", bound);
++    }
+     Ok(match fill {
+         Some(fill) => (goal(guard_sym, vec![var_occ(), ty()]), fill),
+         None => (goal(dom_sym, vec![var_occ(), ty()]), Vec::new()),
+diff --git a/rustland/anthill-core/src/kb/typing/value_type.rs b/rustland/anthill-core/src/kb/typing/value_type.rs
+index e802bf05f..9675d273f 100644
+--- a/rustland/anthill-core/src/kb/typing/value_type.rs
++++ b/rustland/anthill-core/src/kb/typing/value_type.rs
+@@ -1012,6 +1012,12 @@ fn value_type_term_d(
+             return t;
+         }
+     }
++    // 077 S3b step 6a PROTOTYPE — a function value's type, and a host handle's sort.
++    if crate::kb::fill_derive::s3b6_read() {
++        if let Some(t) = s3b6a_value_type(kb, v) {
++            return t;
++        }
++    }
+     // Bound the structural recursion (deep / cyclic values) — see TYPE_DEPTH_CAP.
+     if depth >= TYPE_DEPTH_CAP {
+         return fresh_type_var(kb);
+@@ -2986,6 +2992,7 @@ pub(crate) fn type_bound_verdict_view(
+     // sides are determined types there is a verdict, and withholding one leaves a row
+     // the guard was written to reject standing as a conditional answer.
+     if type_is_undetermined(kb, &ty) || type_is_undetermined(kb, bound) {
++        s3b6a_census(kb, subst, "verdict", value, bound, Some(&ty), "blocked");
+         return TypeBoundVerdict::Blocked; // WI-067 — never NAF-decide an open variable
+     }
+     // A spec over a parameter in a stored bound is the requirement a head wrote through
+@@ -2993,6 +3000,7 @@ pub(crate) fn type_bound_verdict_view(
+     // it. The spec written as the variable's type is refused at load
+     // ([`check_rule_sort_uses`]), so no bound holds one as a type.
+     let holds = types_compatible(kb, &mut Substitution::new(), &ty, bound);
++    s3b6a_census(kb, subst, "verdict", value, bound, Some(&ty), if holds { "holds" } else { "refuted" });
+     if holds {
+         TypeBoundVerdict::Holds
+     } else {
+@@ -3000,6 +3008,163 @@ pub(crate) fn type_bound_verdict_view(
+     }
+ }
+ 
++/// 077 S3b step 6a PROTOTYPE — the type of a function value and the sort of a host's handle:
++/// - an operation's reference, written in a rule body (a term or node headed by the operation,
++///   with no argument) or minted by the evaluator (`OpRef`): its signature's arrow, as the typer
++///   types the reference (`operation_as_function_value`); a nullary operation's term is the call
++///   `s12()` and has its result type;
++/// - a closure: the arrow of the types stamped on its parameter pattern and its body, with no
++///   effect;
++/// - a host's handle: the sort it represents at fresh parameters.
++/// `None` for any other value.
++fn s3b6a_value_type(kb: &mut KnowledgeBase, v: &Value) -> Option<Value> {
++    let host = |kb: &mut KnowledgeBase, qn: &str| -> Option<Value> {
++        let sym = kb.try_resolve_symbol(qn)?;
++        let bare = kb.make_sort_ref(sym);
++        Some(Value::term(crate::kb::load::expand_unwritten_type_params(kb, bare)))
++    };
++    // A spliced value is the value it carries.
++    let v = v.carried();
++    match v {
++        Value::OpRef { op, .. } => return s3b6a_op_type(kb, *op, false),
++        Value::Closure(h) => {
++            let (param, body) = h.with(|c| (Rc::clone(&c.param_pattern), Rc::clone(&c.body)));
++            // The parameter's type: stamped, else written on the pattern.
++            let p = param.inferred_type().or_else(|| match &param.kind {
++                crate::kb::node_occurrence::NodeKind::Pattern { type_ann: Some(ann), .. } => {
++                    crate::kb::node_occurrence::pattern_annotation_value(kb, ann)
++                }
++                _ => None,
++            })?;
++            let r = body.inferred_type()?;
++            let span = crate::span::SourceSpan::new(crate::span::SourceId::from_raw(0), 0, 0);
++            return Some(make_arrow_value(kb, &p, &r, &[], &[], span, None));
++        }
++        Value::Map(_) => return host(kb, "anthill.prelude.Map"),
++        Value::Stream(_) => return host(kb, "anthill.prelude.LogicalStream"),
++        Value::Cell(_) => return host(kb, "anthill.prelude.Cell"),
++        Value::Kb(_) => return host(kb, "anthill.reflect.KB"),
++        Value::Substitution(_) => return host(kb, "anthill.reflect.Substitution"),
++        Value::FactRef(_) => return host(kb, "anthill.reflect.FactRef"),
++        _ => {}
++    }
++    match v.head(kb) {
++        ViewHead::Functor { functor, pos_arity: 0, named_arity: 0 }
++            if kb.has_kind(functor, crate::intern::SymbolKind::Operation) =>
++        {
++            s3b6a_op_type(kb, functor, true)
++        }
++        // The evaluator's `OpRef` crossed into a term: `anthill.reflect.OpRef(op: inc, …)`.
++        ViewHead::Functor { functor, .. }
++            if kb.qualified_name_of(functor) == "anthill.realization.runtime.OpRef" =>
++        {
++            let key = v
++                .named_keys(kb)
++                .into_iter()
++                .find(|k| kb.local_name_of(*k) == "op")?;
++            let op = v.named_arg(kb, key)?.to_value();
++            let ViewHead::Functor { functor: op, .. } = op.head(kb) else { return None };
++            s3b6a_op_type(kb, op, false)
++        }
++        _ => None,
++    }
++}
++
++/// 077 S3b step 6a PROTOTYPE — the type of operation `op`'s reference: its arrow, as the typer
++/// types it; a nullary operation's term (`written`) is a call, typed at its result.
++fn s3b6a_op_type(kb: &mut KnowledgeBase, op: Symbol, written: bool) -> Option<Value> {
++    if written && super::eta::operation_is_nullary(kb, op) {
++        let info = lookup_operation_info_full(kb, op)?;
++        return Some(info.return_type.clone());
++    }
++    let occ = crate::kb::node_occurrence::NodeOccurrence::new_expr(
++        crate::kb::node_occurrence::Expr::Ref(op),
++        crate::span::SourceSpan::new(crate::span::SourceId::from_raw(0), 0, 0),
++        None,
++    );
++    let ty = super::eta::operation_as_function_value(kb, op, &occ)?;
++    // A ∀ is instantiated here, each reference at fresh variables.
++    Some(super::eta::instantiate_poly_type(kb, &ty).map(|i| i.ty).unwrap_or(ty))
++}
++
++/// 077 S3b step 6a PROBE — the census of the values the type test meets: a function value or a
++/// host's at any bound, and any value at a function type. One line per verdict to
++/// `$ANTHILL_S3B6_LOG`: `6a, site, carrier, bound, type read, verdict, test`.
++pub(crate) fn s3b6a_census(
++    kb: &mut KnowledgeBase,
++    subst: &Substitution,
++    site: &str,
++    value: &Value,
++    bound: &Value,
++    ty: Option<&Value>,
++    verdict: &str,
++) {
++    let Some(path) = std::env::var_os("ANTHILL_S3B6_LOG") else { return };
++    let carrier = s3b6a_carrier(kb, subst, value);
++    let fn_bound = s3b6a_is_fn_type(kb, bound);
++    let carrier = match (carrier, fn_bound) {
++        (Some(c), _) => c,
++        (None, true) => "data".to_string(),
++        (None, false) if std::env::var_os("ANTHILL_S3B6_ALL").is_some() => "any".to_string(),
++        (None, false) => return,
++    };
++    let printer = crate::persistence::print::TermPrinter::new(kb);
++    let clean = |s: String| s.replace(['\t', '\n'], " ");
++    let bound_s = clean(printer.print_value(bound));
++    let ty_s = ty.map(|t| clean(printer.print_value(t))).unwrap_or_else(|| "-".into());
++    let test = std::thread::current().name().unwrap_or("?").to_string();
++    let line = format!("6a\t{site}\t{carrier}\t{bound_s}\t{ty_s}\t{verdict}\t{test}\n");
++    use std::io::Write;
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++/// 077 S3b step 6a PROBE — the carrier of `value` (walked through σ) where it is a function
++/// value or a host's; `None` for any other value and an unbound one.
++fn s3b6a_carrier(kb: &KnowledgeBase, subst: &Substitution, value: &Value) -> Option<String> {
++    let mut v = value.carried().clone();
++    for _ in 0..64 {
++        let Some(g) = kb.value_global_var(&v) else { break };
++        match kb.chase_var(g, subst) {
++            Some(next) if kb.value_global_var(next) != Some(g) => v = next.carried().clone(),
++            _ => return None,
++        }
++    }
++    Some(match &v {
++        Value::Closure(_) => "closure".into(),
++        Value::OpRef { .. } => "opref".into(),
++        Value::Stream(_) => "host-stream".into(),
++        Value::Map(_) => "host-map".into(),
++        Value::Cell(_) => "host-cell".into(),
++        Value::Kb(_) => "host-kb".into(),
++        Value::Substitution(_) => "host-subst".into(),
++        Value::FactRef(_) => "host-factref".into(),
++        Value::SymbolRef(s) => format!("symref-{:?}", kb.kind_of(*s)),
++        _ => match v.head(kb) {
++            ViewHead::Functor { functor, pos_arity: 0, named_arity: 0 }
++                if kb.has_kind(functor, crate::intern::SymbolKind::Operation) =>
++            {
++                if matches!(v, Value::Node(_)) { "op-ref-node".into() } else { "op-ref-term".into() }
++            }
++            ViewHead::Opaque => "opaque-other".into(),
++            _ => match &v {
++                Value::Node(occ) if occ.inferred_type().is_some_and(|t| s3b6a_is_fn_type(kb, &t)) => {
++                    "fn-node".into()
++                }
++                _ => return None,
++            },
++        },
++    })
++}
++
++/// 077 S3b step 6a PROBE — is `t` a function type: an arrow, or `Function` applied.
++fn s3b6a_is_fn_type(kb: &KnowledgeBase, t: &Value) -> bool {
++    let ViewHead::Functor { functor, .. } = t.head(kb) else { return false };
++    let qn = kb.qualified_name_of(functor);
++    qn == "anthill.prelude.Function" || qn == "anthill.prelude.TypeExtractor.Arrow"
++}
++
+ /// WI-20260911-5G28A — what a `domain` goal can say about a bound that MENTIONS A TYPE
+ /// VARIABLE, read in mode **(in, out)**: the value is the INPUT and the type is the
+ /// OUTPUT, because a value's type is FUNCTIONALLY DETERMINED by the value
+@@ -3125,7 +3290,9 @@ fn pin_bound_as_a_bound(
+         // with a variable in its bound whose value the guard could type.
+         if !type_mentions_flex_var(kb, &bound) {
+             let ty = value_type_term(kb, subst, value);
+-            return if types_compatible(kb, &mut Substitution::new(), &ty, &bound) {
++            let holds = types_compatible(kb, &mut Substitution::new(), &ty, &bound);
++            s3b6a_census(kb, subst, "pin-closed", value, &bound, Some(&ty), if holds { "holds" } else { "refuted" });
++            return if holds {
+                 TypeBoundPin::Pinned {
+                     pin: Substitution::new(),
+                 }
+@@ -3148,6 +3315,7 @@ fn pin_bound_as_a_bound(
+         Some(value_type_term(kb, subst, value)).filter(|ty| !type_is_undetermined(kb, ty))
+     };
+     let Some(ty) = ty else {
++        s3b6a_census(kb, subst, "pin", value, &bound, None, "blocked");
+         return TypeBoundPin::Blocked;
+     };
+     // A carrier of the bound with provider requirements has them checked against the value's
+@@ -3162,7 +3330,9 @@ fn pin_bound_as_a_bound(
+     } else {
+         Substitution::new()
+     };
+-    if pin_type_vars(kb, &mut pin, &ty, &bound) {
++    let pinned = pin_type_vars(kb, &mut pin, &ty, &bound);
++    s3b6a_census(kb, subst, "pin", value, &bound, Some(&ty), if pinned { "holds" } else { "refuted" });
++    if pinned {
+         TypeBoundPin::Pinned { pin }
+     } else {
+         TypeBoundPin::Refuted

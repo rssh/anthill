@@ -1,0 +1,11 @@
+namespace s3b6.p12
+  import anthill.prelude.{Map, MapReadable, Int64, String, Bool}
+
+  operation m() -> Map[K = String, V = Int64] = Map.put(Map.put(Map.empty(), "a", 1), "b", 2)
+  operation mInt() -> Map[K = Int64, V = Int64] = Map.put(Map.empty(), 1, 1)
+
+  rule isSI(?x: Map[K = String, V = Int64]) :- true
+  rule anyMap(?x) :- ?x <=> m()
+  rule anyMap(?x) :- ?x <=> mInt()
+  rule viaAny(?n) :- anyMap(?x), isSI(?x), ?n <=> 1
+end

@@ -1,0 +1,6 @@
+namespace s3b6.p7
+  import anthill.prelude.{List, Int64, String, Bool}
+  import anthill.kernel.{domain}
+  import s3b6.p2.{Marker, Tag}
+  import s3b6.p2.Tag.{tag}
+end

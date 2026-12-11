@@ -2807,6 +2807,25 @@ fn opref_key(kb: &KnowledgeBase, k: &str) -> Symbol {
     accessor_key(kb, OPREF_QNAME, accessor, "OpRef")
 }
 
+/// 077 S3b step 6a — the operation an `OpRef` names, read off the term an `OpRef` is
+/// ([`opref_shape`]), which the evaluator's `Value::OpRef` views as too, so one reader serves
+/// both: `Some(op)` when `functor` heads `v`, is the `OpRef` constructor, and its `op` field holds
+/// a name. `None` for any other value, an `OpRef` pattern whose `op` is a variable among them.
+pub(crate) fn opref_operation<V: TermView>(kb: &KnowledgeBase, v: &V, functor: Symbol) -> Option<Symbol> {
+    if kb.qualified_name_of(functor) != OPREF_QNAME {
+        return None;
+    }
+    match v.named_arg(kb, opref_key(kb, "op"))?.head(kb) {
+        ViewHead::Functor {
+            functor: op,
+            pos_arity: 0,
+            named_arity: 0,
+        }
+        | ViewHead::Ident(op) => Some(op),
+        _ => None,
+    }
+}
+
 /// WI-1040 — the `(constructor, `impl` key)` a dictionary is spelled with.
 ///
 /// THE ONE OWNER OF BOTH NAMES, for every side: the σ producer, the eval

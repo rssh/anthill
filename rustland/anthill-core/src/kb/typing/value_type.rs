@@ -1012,6 +1012,10 @@ fn value_type_term_d(
             return t;
         }
     }
+    // 077 S3b step 6a — a closure, spliced or not, is at its lambda's type.
+    if let Value::Closure(h) = v.carried() {
+        return closure_value_type(kb, h);
+    }
     // Bound the structural recursion (deep / cyclic values) — see TYPE_DEPTH_CAP.
     if depth >= TYPE_DEPTH_CAP {
         return fresh_type_var(kb);
@@ -1032,8 +1036,15 @@ fn value_type_term_d(
         ViewHead::Functor {
             functor,
             pos_arity,
-            ..
+            named_arity,
         } => {
+            // 077 S3b step 6a — an operation's reference is at its signature, which its
+            // structure does not show.
+            if pos_arity == 0 {
+                if let Some(t) = reference_value_type(kb, v, functor, named_arity) {
+                    return t;
+                }
+            }
             let pos_types = child_types_pos(kb, subst, v, pos_arity, depth + 1, sort_headed);
             let named_types = child_types_named(kb, subst, v, depth + 1, sort_headed);
             constructor_value_type(kb, functor, &pos_types, &named_types)
@@ -1041,6 +1052,90 @@ fn value_type_term_d(
         // Bare identifier / bottom / opaque handle — no structural type to read.
         ViewHead::Ident(_) | ViewHead::Bottom | ViewHead::Opaque => fresh_type_var(kb),
     }
+}
+
+// ── 077 S3b step 6a: the type of a function value ──────────────────────────────────────────
+//
+// Nothing in a function value's structure shows its type: an operation's reference is a name,
+// a closure an arena handle. Read structurally, `inc` was a sort named `inc` and a closure an
+// unknown, so a type test refused the first at every function type and waited on the second.
+// These read each at the type the typer gives it, so the test decides both (kernel-language
+// §5.3; record in docs/design/077-s3b-check-member.md, "S3b.6a"). A function value whose type
+// they cannot read is at a fresh variable, on which a type test waits: it is never refused
+// or passed on a guess.
+
+/// A closure is at the type the typer stamped on its lambda ([`Closure::lambda_type`]), its
+/// effects included: `lambda (x: Int64) -> boom(x)` reads as `(Int64) -> Int64 @ Error`.
+///
+/// It waits (a fresh variable) where that type is not the closure's own:
+/// - the stamp names a variable or a type parameter. A lambda written in a generic operation is
+///   stamped at the operation's parameter — `constF[A]`'s `lambda (u: Int64) -> a` at `(Int64)
+///   -> A` — and what `A` was at the call is on no part of the closure: a frame keeps no type
+///   arguments (WI-20260919-N31XX). Read at `A`, `constF(5)` is refused at `(Int64) -> Int64`;
+///   read with `A` unknown, `constF("s")` passes there.
+/// - its result is converted where it is used (proposal 073 §2): it answers at the abstract type
+///   it was used at, which its lambda's stamp is not.
+/// - no typer ran over its lambda (a load with `run_typer: false`).
+///
+/// [`Closure::lambda_type`]: crate::eval::closure::Closure::lambda_type
+fn closure_value_type(kb: &mut KnowledgeBase, h: &crate::eval::closure::ClosureHandle) -> Value {
+    let stamp = h.with(|c| match c.result_conversion {
+        Some(_) => None,
+        None => c.lambda_type.clone(),
+    });
+    match stamp {
+        Some(t) if type_is_fixed(kb, &t) => t,
+        _ => fresh_type_var(kb),
+    }
+}
+
+/// An operation's reference — the evaluator's `OpRef`, the term it crosses into a clause as, or
+/// a bare name of an operation with parameters that the evaluator can run — is at the arrow the
+/// typer gives the reference ([`operation_reference_type`]), or waits. `None` for a value headed
+/// by `functor` that is no reference: a constructor, the name of an operation with no body (the
+/// typer makes no reference of one), or the bare name of an operation with no parameters, which
+/// at a value is the operation's call (WI-6Q43W).
+fn reference_value_type(
+    kb: &mut KnowledgeBase,
+    v: &Value,
+    functor: Symbol,
+    named_arity: usize,
+) -> Option<Value> {
+    let op = match crate::kb::term_view::opref_operation(kb, v, functor) {
+        Some(op) => op,
+        None if named_arity == 0
+            && kb.has_kind(functor, crate::intern::SymbolKind::Operation)
+            && !super::eta::operation_is_nullary(kb, functor)
+            && op_has_runnable_body(kb, functor) =>
+        {
+            functor
+        }
+        None => return None,
+    };
+    Some(operation_reference_type(kb, op).unwrap_or_else(|| fresh_type_var(kb)))
+}
+
+/// The type of operation `op`'s reference: the arrow the typer types the reference at
+/// ([`eta::operation_as_function_value`]), its effects included — `inc(x: Int64) -> Int64`
+/// reads as `(Int64) -> Int64`, `boom(x: Int64) -> Int64 effects {Error}` as `(Int64) -> Int64
+/// @ Error`. Whatever evidence a reference carries (a dispatch dictionary, the operation's own
+/// requirements) is fixed at the instance this arrow already is.
+///
+/// `None` where that arrow names a variable or a type parameter, and the reference waits. A
+/// generic operation's is a ∀ (`idf[T](x: T) -> T`'s `∀T. (T) -> T`), and a type test compares
+/// types and instantiates no ∀: read at fresh variables, `(?T) -> ?T`, it is refused at `(Int64)
+/// -> Int64`, which `idf` is. A member of a sort with parameters is at them; an unwritten result
+/// variable is a skolem (WI-1063).
+fn operation_reference_type(kb: &mut KnowledgeBase, op: Symbol) -> Option<Value> {
+    // The reference is read off no source: the occurrence only carries a span for what the
+    // typer would report, and nothing is reported here.
+    let occ = crate::kb::node_occurrence::NodeOccurrence::new_expr(
+        crate::kb::node_occurrence::Expr::Ref(op),
+        crate::span::SourceSpan::new(crate::span::SourceId::from_raw(0), 0, 0),
+        None,
+    );
+    let ty = super::eta::operation_as_function_value(kb, op, &occ)?;
+    type_is_fixed(kb, &ty).then_some(ty)
 }
 
 /// WI-283 — the type-directed firing guard for `@[simp]` rewriting.

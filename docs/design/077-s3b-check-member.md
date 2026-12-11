@@ -228,6 +228,18 @@ deep `check` stands in front (step 4).
    (`Map`, `Stream`, `Set`) checks deep through the value's provider, and its `fill` waits; a spec,
    a function type, an abstract sort, a projection and a constructor written as a type each get a
    provision whose `check` is the outer-type test and whose `fill` waits.
+   **SPLIT (user, 2026-12-11, "Yes, split it"), from what S3b.6's measure found:** five steps, each
+   measured, reviewed and committed on its own, in this order.
+   - 6a. The type test reads a function value's type (an operation's reference by its signature, a
+     closure by the type the typer stamped on it). A value the host makes (a map, a stream, a
+     cell) waits as it does today: moved to 6c (user, 2026-12-11, "Move them to 6c").
+   - 6b. A sort with no constructors gets a domain whose dictionary carries its type's arguments,
+     so `check` tests the whole type (`Marker[T = Int64]`, a function type).
+   - 6c. An interface type (`Set`, `Stream`, `Map`) is checked deep, through the value's provider;
+     with it, a value the host makes is read at its sort and the types its contents show.
+   - 6d. An opaque sort, a constructor written as a type, a projection. A spec gets none: a value
+     typed at one is refused at load.
+   - 6e. The columns a clause writes no type on, at the types that now have a domain.
 
 **Questions for the user.**
 - A clause holding a cut (C1: 3 sites). A cut is the body goal `!`: once the search reaches it, it
@@ -2181,3 +2193,330 @@ n steps where it took n².":
 that type as its bound, with the check a written one gets." gains a parenthesis before its period:
 
 > (a column it types at a sort with no variable is only checked, *A typed column's tests*, §5.3)
+
+## S3b.6 — measured (2026-12-11)
+
+Step 6 of the plan: a `SortDomain` for every type (question 9). Measured on 41763b318.
+
+**The census** (`docs/measurements/077-s3b/s3b6-census-probe.patch`, its reader `s3b6-census.py`):
+the places a type with no `SortDomain` meets a typed column, a query's typed variable, a written
+`SortDomain` bracket, a `requires SortDomain[T = X]`, or an unwritten column whose inferred type
+has no variable. One run over the whole workspace: 13 520 passed, 0 failed, 26 ignored, as at
+41763b318, so the probe moves no answer. A site counts once.
+
+Written typed columns, each with the waiting `domain(?x, T)` as its only goal: 50 sites, all in
+tests.
+
+| the type | sites | tests |
+|---|---:|---:|
+| an interface type: `Sp` (9), `Stream` (3), `Map[K = String, V = Int64]` (2), `Bag` (2), `Leaf`, `Cap[P = Int64]` | 18 | 19 |
+| a function type: `(Int64) -> Int64`, `Function[E = {Error}, A = Int64, B = Int64]`, `(Summable) -> Int64` | 7 | 4 |
+| a sort with constructors whose argument has no domain: `List[T = Summable]`, `List[T = () -> ?]`, `List[T = some]`, `List[T = v.T]`, `Wrap[T = T]` at the sort's own parameter | 7 | 6 |
+| a spec (`Ticker`, `Marker`, `Eqq`, `Ord`, `Summable`, `Sizer`), each a row of 074 stage 3's refusal | 6 | 5 |
+| a constructor written as a type: `buf[]`, `buf[T = Int64]`, `some[T = Int64]`, `none[]` | 5 | 2 |
+| a sort whose domain was declined: `Holder` (a field with no domain), `Box2[R = {Clock}]` | 2 | 3 |
+| a type projection: `List[T = ?].N`, `Buf[T = ?, N = ?].N` | 2 | 2 |
+| an abstract sort with a parameter and no operation: `Marker` | 1 | 1 |
+| a name that names nothing, each a row of a refusal | 2 | 2 |
+
+Elsewhere:
+- **A query's typed variable:** 2 sites, `?x: Sp` (3 tests) and `?x: Holder[]`.
+- **A written `SortDomain` bracket refused**, "no provider answers": 3 sites, each a row of the
+  refusal: at an arrow, at `Marker[T = Int64]`, at `Summable[T = Int64]`.
+- **A `requires SortDomain[T = X]` refused:** 5 sites, each a row of "has none": S3.5d's `KV[K =
+  Int64]`, `Mon` and `Ticker`, its later load that gives `Base` an operation, and HWD8A's tuple
+  holding an arrow.
+- **An unwritten column whose inferred type has no variable and gets no check** (step 5 checks a
+  sort with constructors only): `Bool` 147 sites; the primitives 3 672; `Type` 103,
+  `NodeOccurrence` 35, `Symbol` 30, `Sp` 15 and five more sorts with values of their own, 191
+  (39 in the stdlib, its reflect relations); a tuple 28; a function type 15; a sort whose domain
+  was declined 24 (5 in the stdlib); an interface type, `Map`, `Stream`, `Set`, `Cell`, 18.
+
+**Today, by kind** (the debug CLI, `rustland/target/s3b6/probes/`, not kept):
+- `requires SortDomain[T = X]` holds at a tuple and at a sort with no constructors and no
+  parameter (`Base`), and is refused at a function type ("a STRUCTURAL FORMER"), at an abstract
+  sort with a parameter (`Marker[T = Int64]`), at an opaque sort (`sort Handle = ?`), at a spec and
+  at a constructor written as a type. The refusal's repair still names a witness sort, which
+  S3.1 refuses.
+- **An interface type answers nothing for a provider's value**, as the ticket recorded on
+  eee2ed315: over `rule inSet(?s: Set[T = Int64]) :- true`, `rule viaSet(?n) :- inSet(s12()), ?n
+  <=> 1` answers no solutions, where `s12()` is a `HashSet[T = Int64]`; the same value at
+  `inHash(?s: HashSet[T = Int64])` answers. A rule whose body reads a fact of a provider's value
+  and passes it to an interface column answers nothing either: the call passes
+  `Instance(Dictionary(impl: MyBag), ?b)`, which no fact holds.
+- `HashSet` has no domain: its field `m` is a `Map`, which has none.
+
+**Prototype A** (`s3b6-probe.patch`, switch `ANTHILL_S3B6=A`): every sort with no constructors
+that is neither an interface type nor a spec gets the outer-type test as its `check` and its
+`fill`, a sort with type parameters too, tested at the bare sort (`domain(?x, Marker)`); an arrow
+answers `Function`'s entry. Measured on the debug CLI (`rustland/target/s3b6/probes/`, not kept):
+- A column at `Marker[T = Int64]` or `(Int64) -> Int64` is a column with a domain: guard, `check`,
+  `fill` and read, through `Dictionary(impl: Marker)` and `Dictionary(impl: Arrow)`. `requires
+  SortDomain[T = Marker[T = Int64]]` holds; at an arrow, an opaque sort and a constructor written
+  as a type it is still refused.
+- **The test at the bare sort lets a value of another instance through.** Over
+
+  ```anthill
+  sort STag
+    entity stag(s: String)
+    requires Marker[T = String]
+  end
+  fact markers(tag(n: 1))           -- a Marker[T = Int64]
+  fact markers(stag(s: "a"))        -- a Marker[T = String]
+  rule pass(?m) :- markers(?m), anyMarked(?m)    -- anyMarked(?m: Marker[T = Int64]) :- true
+  ```
+
+  `pass(?m)` answers `tag(n: 1)` today, and `tag(n: 1)` and `stag(s: "a")` under A: the call
+  hands a complete argument, so only `check` runs (step 4), and `check` asks `Marker` alone.
+  `SortDomain[T = Marker[T = Int64]].check(stag(s: "a"))` answers 1 for the same reason. The
+  value holds no `T`, so no walk of it can tell: the check must compare the type the value's
+  sort gives `Marker` (`String`) with the column's (`Int64`), and so must know `Int64`.
+  `Dictionary(impl: Marker)` does not name it. With the test at `Marker[T = ?T]` instead, `?T`
+  is a variable of the clause nothing binds, and `anyMarked(tag(n: 1))` answers nothing.
+- **A function value passes no function-typed column's test, today and under A.** Over `rule
+  fn(?f: (Int64) -> Int64) :- true` and `operation inc(x: Int64) -> Int64 = x + 1`, `fn(inc)`,
+  `?f <=> inc, fn(?f)` and `?f <=> mkF(), fn(?f)` answer nothing at 41763b318: the kernel's test
+  reads no type off an operation's reference (`inc` is typed as a sort named `inc`) nor off a
+  closure (a handle). `fn(mkF())` answers 1 under A only because the call is trusted and runs no
+  test. The values carry what the test needs: an `OpRef` names its operation, whose signature is
+  the type; a `Closure` holds its parameter pattern and body, on which the typer stamped theirs.
+- An opaque sort, `sort Handle = ?`, is loaded with no body (`load_abstract_sort`) and never
+  reaches the queue, so it has no domain under A either. The kernel's test reads no type off a
+  host's handle (a stream, a map, a cell, a closure): it waits on one for ever.
+- A column written at a sort with a domain that leaves a parameter open is a column at a type
+  with a variable: 8DXVK's `rule viaM(?x: Marker) :- src(?x)` loads, and its query `viaM(?x)` is
+  refused, "the type of `viaM`'s column `_1` is left open at this goal: it is `Marker[T = ?T]`",
+  as `?x: List` is. It answered `[1]` by `Int64`'s provision.
+- A spec gets no domain: a value typed at one is refused at load (074 stage 3), and with a domain
+  at `Summable` the refusal of `SortDomain[T = Summable[T = Int64]].check` names another reason
+  (wi582's row fails). So the plan's "a spec … gets a provision" has nothing to give one to.
+
+**The workspace under A** (`s3b6-runs.sh … A`): 13 515 passed, 5 failed, 26 ignored. The five:
+- 8DXVK's `query_domain_answers_an_operation_free_sort_by_provision`: `viaM(?x)` at `Marker`
+  with its `T` open is refused, above.
+- S3.5d's `a_sort_with_an_operation_or_a_parameter_has_none`: `KV[K = Int64]` has a domain now,
+  as the plan asks.
+- H6323's `a_generic_reader_decides_in_a_rule_body` and S3b.3's
+  `a_type_with_no_domain_is_not_trusted`: `Map` is no interface type to `is_abstract_carrier_sort`
+  (the host represents it and no sort provides it), so A gives it the outer-type test. The call
+  `genHas(m(), "a")` is then trusted: `genMap` answers definitely and `notGenMap` is refuted,
+  where both were conditional on `domain(?x, Map[…])`. The plan checks `Map` deep, as an
+  interface type.
+- DAPCN S2's `a_lambda_in_a_collection_is_typed_by_its_body`: `firstOf([lambda () -> 5], ?r)`
+  answers nothing where it answered 1. `firstOf`'s column `?fs` is inferred at `List[T = () ->
+  ?X]`, which has a domain once an arrow has one, and its element's `check` is the test that
+  reads no closure's type.
+
+The census under A: the written columns at a function type (7), at `Marker` (1) and at `Map` (2)
+have a domain, and so do the inferred ones at a function type (15) and at `Map` and `Cell` (12),
+which stay unchecked (step 5 checks a sort with constructors only). Left with none: the interface
+types (`Stream` 13, `Set` 4, `Sp`, `Cap`, `Bag`, `Leaf`), the specs, the constructors written as
+a type, the projections, the declined sorts, and `requires SortDomain[T = X]` at `Ticker` (a
+spec) and at a tuple holding an arrow (the requirement's search reads an arrow as a former with
+no instance). `Mon` and `KV[K = Int64]` have one; `Base`'s refusal is the later load's, by design.
+
+## S3b.6a — measured (2026-12-11)
+
+Step 6a: the type test reads a function value's type and the sort of a value the host makes. The
+census and the prototype are in `s3b6-probe.patch` (`value_type.rs`, `s3b6a_census`,
+`s3b6a_value_type`), the prototype behind `ANTHILL_S3B6_READ=1`.
+
+**What the test reads today** (41763b318, the debug CLI, `s3b6-p10-fnvals.anthill`; every probe
+program of S3b.6 and S3b.6a is `docs/measurements/077-s3b/s3b6-p*.anthill`):
+
+```anthill
+operation inc(x: Int64) -> Int64 = x + 1
+operation boom(x: Int64) -> Int64 effects {Error} = x
+operation mkF() -> (Int64) -> Int64 = inc
+operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+rule fn(?f: (Int64) -> Int64) :- true
+rule fnE(?f: (Int64) -> Int64 @ {Error}) :- true
+```
+
+| goal | the value the test meets | the type it reads | answers |
+|---|---|---|---|
+| `fn(inc)`, `?f <=> inc, fn(?f)` | the reference, a node with no stamped type | `inc`, a sort named so | nothing |
+| `?f <=> mkF(), fn(?f)` | the evaluator's `OpRef`, as a term | `OpRef` | nothing |
+| `?f <=> mkL(), fn(?f)` | a closure, spliced in a node | none: a handle | 1, conditional on `domain(<Closure>, (Int64) -> Int64)` |
+| `fn(lambda (x: Int64) -> x + 3)` | the lambda's node | its stamped `(Int64) -> Int64` | 1 |
+| `fnE(boom)`, `fnE(inc)` | the reference | `boom`, `inc` | nothing |
+
+**The prototype** reads an operation's reference (written, or the evaluator's `OpRef`) as the
+arrow the typer gives the reference (`operation_as_function_value`, a `∀` instantiated); a nullary
+operation's term as the call it is, at its result type; a closure as the arrow of its parameter's
+type (stamped, else written on the pattern) and its body's stamped type, with no effect; and a
+host's handle (a map, a stream, a cell, a KB, a substitution, a fact reference) as the sort it
+represents at fresh parameters. With it every goal of the table answers 1 definitely, and over
+
+```anthill
+fact fns(inc)
+fact fns(shout)       -- operation shout(x: String) -> String
+fact fns(boom)
+rule pickF(?f) :- fns(?f), fn(?f)
+```
+
+`pickF(?f)` answers `inc` alone, where today it answers nothing: `shout` is refused at its type,
+`boom` at its effect.
+
+A closure's effect row is on no part of the value: the prototype reads one as pure, which is
+right for every closure the typer admits at a pure column and too weak for one a host hands in.
+The lambda's own stamped type, read where the closure is made, would carry it.
+
+**What 6a does not reach.** Over `rule inSet(?s: Set[T = Int64]) :- true`, `inSet(s12())` with
+`s12()` a `HashSet[T = Int64]` answers nothing with the prototype too. The value the column meets
+is the `HashSet` whose field `m` is the host's map; read with that map's sort at fresh parameters,
+the set's element type is still unknown, and the comparison with `Set[T = Int64]` refuses it. The
+element type is in the map's keys: reading it is the deep check of 6c.
+
+**The workspace** (`s3b6-runs.sh … off off+ANTHILL_S3B6_READ=1`): with the probe alone, 13 520
+passed, 0 failed, 26 ignored; with the read, 13 517 passed, 3 failed. The census of the type test
+over the run: no test hands a function value to a column at a function type (the two verdicts at
+an arrow are pw9a0's lists, refused by design); 4 are a nullary operation's call at a list, which
+the read leaves as it is; 9 are a host's map at `Map[K = String, V = Int64]`, all in H6323 and
+S3b.3, and waiting today. The three that fail are those maps: `genMap`, `viaVar`, `getVar` and
+`genMapSize(2)` answer definitely, `notGenMap` and `notViaVar` are refuted, and S3b.3's `viaMap`, which calls
+`anyP(noMap())`, answers definitely, where each asserts the conditional answer of a test that waits.
+
+**The host's value read by its sort alone is the shallow test.** The map reads as `Map` with its
+parameters unknown, which the comparison takes as any type, so the test holds without reading a
+key. Over
+
+```anthill
+operation m() -> Map[K = String, V = Int64] = Map.put(Map.put(Map.empty(), "a", 1), "b", 2)
+operation mInt() -> Map[K = Int64, V = Int64] = Map.put(Map.empty(), 1, 1)
+rule isSI(?x: Map[K = String, V = Int64]) :- true
+rule anyMap(?x) :- ?x <=> m()
+rule anyMap(?x) :- ?x <=> mInt()
+rule viaAny(?n) :- anyMap(?x), isSI(?x), ?n <=> 1
+```
+
+`viaAny(?n)` answers 1 twice, each conditional on `domain(<Map>, Map[K = String, V = Int64])`,
+today; with the read, 1 twice definitely: the map of `Int64` keys passes a column of `String`
+keys. Read with its parameters as variables that wait instead, the map's test waits as it does
+today, and the read decides nothing the suite asks. A map's parameters are in its entries, which
+6c's deep check reads.
+
+**Decided with the user (2026-12-11), "Move them to 6c".** 6a reads function values alone: an
+operation's reference and a closure. A value the host makes keeps waiting at the type test, as it
+does today, and 6c reads it with what it holds. The host arms of the prototype are dropped from
+the build; the three tests above stay as they are.
+
+**A closure's type is its lambda's stamp** (probe `s3b6-p13-closures.anthill`, `ANTHILL_S3B6_DEBUG` printing the type the
+typer stamped on each lambda the evaluator makes a closure of):
+
+```anthill
+operation boom(x: Int64) -> Int64 effects {Error} = x
+operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+operation mkLE() -> (Int64) -> Int64 @ {Error} = lambda (x: Int64) -> boom(x)
+operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a
+operation mkI() -> (Int64) -> Int64 = constF(5)
+operation mkS() -> (Int64) -> String = constF("s")
+rule fn(?f: (Int64) -> Int64) :- true
+rule fnE(?f: (Int64) -> Int64 @ {Error}) :- true
+rule anyF("L", ?f) :- ?f <=> mkL()
+rule anyF("LE", ?f) :- ?f <=> mkLE()
+rule anyF("I", ?f) :- ?f <=> mkI()
+rule anyF("S", ?f) :- ?f <=> mkS()
+rule pickP(?t) :- anyF(?t, ?f), fn(?f)
+rule pickE(?t) :- anyF(?t, ?f), fnE(?f)
+```
+
+| goal | today | the prototype | right |
+|---|---|---|---|
+| `pickP(?t)` | L, LE, I, S, each waiting | L, LE | L, I |
+| `pickE(?t)` | L, LE, I, S, each waiting | L, LE | L, LE, I |
+
+The stamps: `mkL`'s lambda `(Int64) -> Int64`, `mkLE`'s `(Int64) -> Int64 @ Error`, `constF`'s
+`(Int64) -> !A`, at both calls. So the stamp carries the effects the prototype's rebuild from the
+parameter and the body dropped (LE passes the pure column), and a lambda written in a generic
+operation is stamped at the operation's parameter, whose binding at the call (`A = Int64` for
+`mkI`, `String` for `mkS`) is on no part of the closure: since WI-20260919-N31XX a frame keeps no
+type arguments, and a body's read of one is a dispatch through a requirement. Read at `!A`, `I`
+is refused where it belongs; read with `A` unknown, `S` would pass where it does not. Neither is
+sound: such a closure waits, as it does today.
+
+## S3b.6a — the build (2026-12-11)
+
+**One rule for both kinds of function value.** A function value is read at the type the typer
+gives it when that type names no variable and no type parameter; otherwise a type test waits on
+it, as it waited on every closure before. Nothing is refused or passed on a guess.
+
+- An operation's reference — the evaluator's `OpRef`, the term an `OpRef` is, or the bare name of
+  an operation with parameters and a body the evaluator runs — is at the arrow the typer gives the
+  reference (`eta::operation_as_function_value`), effects included. A generic operation's is a ∀,
+  and the type test compares types and instantiates none: read at fresh variables, `idf[T]`'s
+  `(?T) -> ?T` was refused at `(Int64) -> Int64` (measured), so it waits. Unifying the ∀ with the
+  bound instead would refuse `idf` at `(Int64) -> Int64 @ {Error}`, where a pure function passes.
+  With every generic reference waiting, the evidence a reference carries (`dict`, `opreqs`) needs
+  no rule of its own: a reference with no type parameter is fixed at the instance its arrow
+  already is.
+- A closure is at its lambda's stamp, which the evaluator now keeps on the closure where it makes
+  one (`Closure::lambda_type`, set in `reduce_lambda` and `closure_of_applied_lambda_node`, copied
+  by the conversion's copy). A closure converted where it is used (proposal 073 §2) waits: its
+  results are `Base` instances where its stamp says `Carrier`.
+- The bare name of an operation with no parameters is its call at a value (WI-6Q43W) and is read
+  as before; so is the name of an operation with no body the evaluator runs as a value
+  (`BigInt.gt`), which the typer makes no reference of.
+
+Where: `kb/typing/value_type.rs` (`closure_value_type`, `reference_value_type`,
+`operation_reference_type`, called from `value_type_term_d`), `kb/term_view.rs`
+(`opref_operation`), `eval/closure.rs` (`lambda_type`), `eval/eval.rs`, `eval/instance.rs`. The
+prototype's host arms are gone (6c's).
+
+**Found on the way, not 6a's.** `Sp.mk(car(n: 1))` called in a rule body hands back `Car.mk`'s
+closure unconverted, where an operation body's call converts it (`getB`), and `tagOf` cannot apply
+it: its call stays conditional, today and with 6a. The type test now passes that closure at
+`(xs: List) -> Base` definitely, as the comparison takes `Carrier` where `Base` is wanted — as it
+takes a plain `Carrier` value at a `Base` column today (probe `s3b6-p14-conv.anthill`). Both are the reading of an
+interface type, 6c's.
+
+## S3b.6a — back-outs (2026-12-11)
+
+Temporary switches, `ANTHILL_S3B6A_BACKOUT` holding their letters, one build, the five rows of
+`wi_v69ps_s3b6a_function_values_test` run under each:
+
+| back-out | what it does | fails |
+|---|---|---|
+| [R] | no reference read, as before | `an_operations_reference_is_at_its_signature`, `a_closure_is_at_its_lambdas_type` (by `mkF` and `same`), `a_type_that_names_a_variable_waits` |
+| [C] | no closure read, as before | `a_closure_is_at_its_lambdas_type`, `a_type_that_names_a_variable_waits`, `a_closure_converted_where_it_is_used_waits` |
+| [F] | a type read whatever it names: a stamp as it is, a ∀ at fresh variables | `an_operations_reference_is_at_its_signature`, `a_closure_is_at_its_lambdas_type` (by `same`), `a_type_that_names_a_variable_waits` |
+| [V] | a converted closure read at its stamp | `a_closure_converted_where_it_is_used_waits` |
+| [B] | the name of an operation with no body read as a reference | `an_operations_reference_is_at_its_signature`, `a_type_that_names_a_variable_waits` |
+
+`no_function_value_is_an_int` passes under each, by design.
+
+## S3b.6a — the spec text (proposed, 2026-12-11)
+
+In `docs/kernel-language.md` §5.3, after "A tuple's `check` is its components' `check`.":
+
+> **The conformance check reads a function value's type** (proposal 077 §9).
+> An operation's reference is at its signature, effects included.
+> Over `operation inc(x: Int64) -> Int64` and `operation boom(x: Int64) -> Int64 effects {Error}`, `rule pure(?f: (Int64) -> Int64) :- true` holds of `inc` and not of `boom`.
+> `rule raising(?f: (Int64) -> Int64 @ {Error}) :- true` holds of both.
+> A closure is at the type of its lambda, effects included.
+> The check waits where that type has a variable or a type parameter.
+> A closure made by `operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a` waits: what `A` was is on no part of it.
+> A generic operation's reference waits too: `idf[T]`'s type is a `∀`, which the check does not instantiate.
+> A closure whose result is converted where it is used (§8.2) waits.
+> A value the host makes, a map or a stream, waits.
+
+**Decided with the user (2026-12-11): the spec text, "Apply as shown"** — in
+`docs/kernel-language.md` §5.3, after "A tuple's `check` is its components' `check`.".
+
+## S3b.6a — the gate (2026-12-11)
+
+On the build, the back-out switches removed:
+
+- `scripts/test.sh`, full: 13 525 passed, 0 failed, 26 ignored — 13 520 before, and the five rows
+  of `wi_v69ps_s3b6a_function_values_test`.
+- `scripts/families.sh`: passes, no verdict moved.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 12 430
+  passed, 0 failed, 9 ignored, the recipe observed `TWO-STEP`.
+
+The review (`/code-review high`) asked whether a fact holding an operation's name, now keyed by
+the name's arrow where the program loads, is met by its goals and keeps its key across a later
+load: no test moved, under the shared base or two steps. A generic operation's name now waits at
+a column that is no function type, where it was refused: kept, as the spec text says. The
+per-record cost of the reader (`qualified_name_of` and a compare on every record whose arguments
+are all named) was left: the full run's tests took 306.7 s summed, against 308.6 s for the run
+before the read (`runs6a/off`, the census probe's build with the read off).

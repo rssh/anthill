@@ -1,0 +1,38 @@
+namespace s3b6.p14
+  import anthill.prelude.{Int64, String, List}
+  sort Base
+    sort B = ?
+    operation tag(b: Self) -> Int64
+  end
+  sort Carrier
+    entity carrier(n: Int64)
+    provides Base[B = Int64]
+    operation tag(b: Carrier) -> Int64 = b.n
+  end
+  sort Sp
+    sort T = ?
+    operation mk(s: Self) -> (xs: List[T = Int64]) -> Base[B = Int64]
+  end
+  sort Car
+    entity car(n: Int64)
+    provides Sp[T = Int64]
+    operation mk(c: Car) -> (xs: List[T = Int64]) -> Carrier = lambda (xs) -> carrier(n: 42)
+  end
+  import s3b6.p14.Car.{car}
+  operation getB() -> (xs: List[T = Int64]) -> Base[B = Int64] = Sp.mk(car(n: 1))
+  operation getB2() -> (xs: List[T = Int64]) -> Base[B = Int64] = Car.mk(car(n: 1))
+  operation tagOf(f: (xs: List[T = Int64]) -> Base[B = Int64]) -> Int64 = Base.tag(f([1]))
+  rule fnB(?f: (xs: List[T = Int64]) -> Base[B = Int64]) :- true
+  rule fnC(?f: (xs: List[T = Int64]) -> Carrier) :- true
+  rule anyX("M", ?f) :- ?f <=> Sp.mk(car(n: 1))
+  rule anyX("D", ?f) :- ?f <=> Car.mk(car(n: 1))
+  rule anyX("G", ?f) :- ?f <=> getB()
+  rule anyX("G2", ?f) :- ?f <=> getB2()
+  rule tagX(?t, ?n) :- anyX(?t, ?f), ?n <=> tagOf(?f)
+  operation getV() -> Base[B = Int64] = carrier(n: 1)
+  rule isB(?b: Base[B = Int64]) :- true
+  rule anyV("c", ?v) :- ?v <=> carrier(n: 1)
+  rule anyV("g", ?v) :- ?v <=> getV()
+  rule pickV(?t) :- anyV(?t, ?v), isB(?v)
+  rule pickB(?t) :- anyX(?t, ?f), fnB(?f)
+end

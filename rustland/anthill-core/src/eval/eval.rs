@@ -590,7 +590,13 @@ impl Interpreter {
             } => self.start_match(scrutinee, branches),
             Expr::Lambda { param, body } => {
                 let relabel = lambda_relabel(&self.kb, occ, param);
-                self.reduce_lambda(Rc::clone(param), body.clone(), relabel, occ.instance_binders())
+                self.reduce_lambda(
+                    Rc::clone(param),
+                    body.clone(),
+                    relabel,
+                    occ.instance_binders(),
+                    occ.inferred_type(),
+                )
             }
             Expr::Proof { body, .. } => {
                 // WI-538: an in-body proof is a static (type-level)
@@ -1709,6 +1715,8 @@ impl Interpreter {
         relabel: Option<Rc<[Symbol]>>,
         // Proposal 073 §2 — the parameters that are instances, and the slot each fills.
         instance_binders: Option<Rc<[(Symbol, Symbol)]>>,
+        // 077 S3b step 6a — the type the typer stamped on the lambda (`Closure::lambda_type`).
+        lambda_type: Option<Value>,
     ) -> Result<StepOutcome, EvalError> {
         // WI-511: `param` is a Pattern-kind Rc<NodeOccurrence>, stored
         // directly on the closure and read by `match_pattern` on the Pattern
@@ -1746,6 +1754,7 @@ impl Interpreter {
             relabel,
             result_conversion: None,
             instance_binders,
+            lambda_type,
         });
         Ok(StepOutcome::Deliver(Value::Closure(handle)))
     }
@@ -5028,6 +5037,7 @@ impl Interpreter {
             relabel,
             result_conversion: None,
             instance_binders: occ.instance_binders(),
+            lambda_type: occ.inferred_type(),
         });
         Value::Closure(handle)
     }

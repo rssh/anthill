@@ -1,0 +1,51 @@
+namespace s3b6a
+  import anthill.prelude.{Int64, String, Bool, Error, PartialEq}
+  import anthill.prelude.PartialEq.{eq}
+  import anthill.prelude.BigInt.{gt}
+
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation idf[T](x: T) -> T = x
+  operation same[T](a: T, b: T) -> Bool requires PartialEq[T = T] = eq(a, b)
+  operation mkF() -> (Int64) -> Int64 = inc
+  operation mkSame() -> (a: Int64, b: Int64) -> Bool = same
+  operation mkStrEq() -> (a: String, b: String) -> Bool = lambda (a: String, b: String) -> a = b
+  operation mkL() -> (Int64) -> Int64 = lambda (x: Int64) -> x + 2
+  operation mkLE() -> (Int64) -> Int64 @ {Error} = lambda (x: Int64) -> boom(x)
+  operation constF[A](a: A) -> (Int64) -> A = lambda (u: Int64) -> a
+  operation mkI() -> (Int64) -> Int64 = constF(5)
+  operation mkS() -> (Int64) -> String = constF("s")
+  operation applyTo(f: (Int64) -> Int64, x: Int64) -> Int64 = f(x)
+
+  rule pure(?f: (Int64) -> Int64) :- true
+  rule raising(?f: (Int64) -> Int64 @ {Error}) :- true
+  rule toString(?f: (Int64) -> String) :- true
+  rule anInt(?x: Int64) :- true
+  rule eqInt(?f: (a: Int64, b: Int64) -> Bool) :- true
+  rule eqString(?f: (a: String, b: String) -> Bool) :- true
+
+  fact named("inc", inc)
+  fact named("shout", shout)
+  fact named("boom", boom)
+  fact named("idf", idf)
+  fact named("gt", gt)
+  rule namedPure(?t) :- named(?t, ?f), pure(?f)
+  rule namedRaising(?t) :- named(?t, ?f), raising(?f)
+  rule namedToString(?t) :- named(?t, ?f), toString(?f)
+  rule namedInt(?t) :- named(?t, ?f), anInt(?f)
+
+  rule made("F", ?f) :- ?f <=> mkF()
+  rule made("L", ?f) :- ?f <=> mkL()
+  rule made("LE", ?f) :- ?f <=> mkLE()
+  rule made("I", ?f) :- ?f <=> mkI()
+  rule made("S", ?f) :- ?f <=> mkS()
+  rule madePure(?t) :- made(?t, ?f), pure(?f)
+  rule madeRaising(?t) :- made(?t, ?f), raising(?f)
+  rule madeApplied(?t, ?n) :- made(?t, ?f), pure(?f), ?n <=> applyTo(?f, 1)
+
+  rule eqs("same", ?f) :- ?f <=> mkSame()
+  rule eqs("strEq", ?f) :- ?f <=> mkStrEq()
+  rule eqsInt(?t) :- eqs(?t, ?f), eqInt(?f)
+  rule eqsString(?t) :- eqs(?t, ?f), eqString(?f)
+end

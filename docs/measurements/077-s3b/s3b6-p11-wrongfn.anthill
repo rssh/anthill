@@ -1,0 +1,11 @@
+namespace s3b6.p11
+  import anthill.prelude.{Int64, String, Function, Error}
+  import s3b6.p10.{fn, fnE, inc, shout, boom}
+
+  fact fns(inc)
+  fact fns(shout)
+  fact fns(boom)
+
+  rule pickF(?f) :- fns(?f), fn(?f)
+  rule allF(?f) :- fns(?f)
+end

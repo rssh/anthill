@@ -1,0 +1,55 @@
+namespace s3b6.p1
+  import anthill.prelude.{List, Int64, String, Bool}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+
+  -- An interface type: its operations receive on `Self`, so a value of a sort that provides it
+  -- is one of its values.
+  sort Bag
+    sort T = ?
+    operation size(b: Self) -> Int64
+  end
+
+  sort MyBag
+    sort T = ?
+    entity mybag(n: Int64, items: List[T = T])
+    provides Bag[T = T] where
+      operation size(b: MyBag[T = T]) -> Int64 = b.n
+    end
+  end
+
+  fact src(mybag(n: 1, items: [1, 2]))
+  fact src(mybag(n: 2, items: ["s"]))
+  fact src(mybag(n: 3, items: []))
+
+  -- A typed column at the interface type.
+  rule bagged(?b: Bag[T = Int64]) :- src(?b)
+  rule anyBag(?b: Bag[T = Int64]) :- true
+end
+
+namespace s3b6.p1b
+  import anthill.prelude.{List, Int64, String, Bool}
+  import s3b6.p1.{Bag, MyBag, src, bagged, anyBag}
+  import s3b6.p1.MyBag.{mybag}
+
+  rule viaSrc(?n) :- src(?b), bagged(?b), ?n <=> 1
+  rule viaAny(?n) :- anyBag(?b), ?n <=> 1
+  rule viaLit(?n) :- anyBag(mybag(n: 5, items: [1])), ?n <=> 1
+end
+
+namespace s3b6.p1c
+  import anthill.prelude.{List, Int64, String, Bool}
+  import s3b6.p1.{Bag, MyBag, src, bagged, anyBag}
+  import s3b6.p1.MyBag.{mybag}
+
+  rule allSrc(?b) :- src(?b)
+  rule allBagged(?b) :- src(?b), bagged(?b)
+end
+
+namespace s3b6.p1d
+  import anthill.prelude.{List, Int64, String, Bool}
+  import s3b6.p1.{Bag, MyBag, src, bagged, anyBag}
+  import s3b6.p1.MyBag.{mybag}
+
+  rule nOf(?n) :- src(?b), bagged(?b), ?b <=> mybag(n: ?n, items: ?)
+end

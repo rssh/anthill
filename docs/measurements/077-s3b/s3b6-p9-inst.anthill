@@ -1,0 +1,21 @@
+namespace s3b6.p9
+  import anthill.prelude.{Int64, String}
+  import s3b6.p2.{Marker, Tag}
+  import s3b6.p2.Tag.{tag}
+
+  sort STag
+    entity stag(s: String)
+    requires Marker[T = String]
+  end
+
+  fact markers(tag(n: 1))
+  fact markers(stag(s: "a"))
+
+  rule mk(?m: Marker[T = Int64]) :- markers(?m)
+end
+namespace s3b6.p9b
+  import s3b6.p9.{markers}
+  import s3b6.p2.{anyMarked}
+  rule pass(?m) :- markers(?m), anyMarked(?m)
+  rule all(?m) :- markers(?m)
+end
