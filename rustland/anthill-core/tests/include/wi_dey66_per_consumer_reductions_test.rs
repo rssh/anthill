@@ -256,16 +256,28 @@ fn tuple_rows(kb: &mut KnowledgeBase, rel: &str) -> Vec<(String, bool)> {
     crate::common::shown_rows(kb, &format!("test.dey66.tuple.{rel}"))
 }
 
-/// 3HN0N's row (DSEXA's 2026-10-11 note): the `match (xs, d)` spelling answers the two
-/// definite rows its `match xs` twin does. Before: one conditional row, residual
-/// `eq(firstof(?_, 9), 9)`.
+/// 3HN0N's row (DSEXA's 2026-10-11 note): the `match (xs, d)` spelling answers the two rows its
+/// `match xs` twin does, and the match is narrowed in each. Before: one conditional row, residual
+/// `eq(firstof(?_, 9), 9)`. Since 077 S3b step 5 the list with its tail open waits on its
+/// column's check, and on nothing else: the clause's typing types `?r` at `List[T = Int64]`, a
+/// check-only column, and nothing binds the tail. FAILS under that step's [C] and [N] (both rows
+/// are definite); the twin's rows and the narrowing pass either way.
 #[test]
 fn a_match_on_a_tuple_narrows_the_component_it_tests() {
     let mut kb = crate::common::load_kb_with(TUPLES);
     let rows = tuple_rows(&mut kb, "value");
     assert_eq!(rows, tuple_rows(&mut kb, "valuem"));
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert!(rows.iter().all(|(_, definite)| *definite), "{rows:?}");
+    assert_eq!(
+        rows,
+        [("cons(head: 9, tail: ?_)".to_string(), false), ("nil".to_string(), true)],
+    );
+    let goal = crate::common::query_pattern_term(&mut kb, "test.dey66.tuple.value(?r)");
+    for sol in kb.resolve_typed(&goal, &ResolveConfig::default()) {
+        let printer = anthill_core::persistence::print::TermPrinter::new(&kb);
+        for waiting in sol.residual.iter().map(|g| printer.print_value(g)) {
+            assert!(!waiting.contains("firstof"), "the match is narrowed: {waiting}");
+        }
+    }
 }
 
 /// The known component's pattern drops an arm it cannot match: `drops(cons(…), 9)` matches

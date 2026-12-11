@@ -2539,7 +2539,7 @@ fn route_goal(
             .is_some_and(|read| is_typed_head_domain_goal(kb, read))
     });
     let evidence = match writer.clause() {
-        Some(rid) if reads_a_typed_column => Evidence::at_goal(kb, rid, site).map(|e| (rid, e)),
+        Some(rid) if reads_a_typed_column => GoalEvidence::at_goal(kb, rid, site).map(|e| (rid, e)),
         _ => None,
     };
     let trusted: Vec<Option<Value>> = positions

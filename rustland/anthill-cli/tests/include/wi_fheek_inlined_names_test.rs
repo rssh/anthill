@@ -478,7 +478,9 @@ end
 /// at `get`'s, an `Option[T = t]`, a bound no SMT sort lowers — as the written `fwd(?o:
 /// Option[T = ?t], ?r)` was refused before. Its document was `leaf`'s, and it is `leafN`'s,
 /// the same claim through a column over an option sort with no parameter (`OF`), which gets
-/// no bound.
+/// no bound the emitter reads: since 077 S3b step 5 it is a check-only column, whose bound
+/// `ProgramClause::type_bounds` leaves out. FAILS under that step's [S], where the emitter reads
+/// it: `built` and `leafN` are refused, "the bound of … has no SMT sort".
 #[test]
 fn a_construction_crosses_into_an_inlined_rule_closed_over_its_callers_frame() {
     let out = dry_run("ctor", CTOR);
@@ -604,6 +606,8 @@ end
 /// rule's own variable, which BR7P3's naming retired; it is this refusal now (/code-review).
 /// The claims compare `?y` with itself: `related` ties its two columns to one type, so `?y`
 /// is a `P`, and a `Float` beside it is refused at load (068-implementation §6.2, decision 3).
+/// FAILS under 077 S3b.5's [S], where the emitter reads a check-only column's bound: `inl` and
+/// `top` are refused, "the bound of … has no SMT sort".
 #[test]
 fn a_construction_written_as_a_term_is_refused() {
     let out = dry_run(

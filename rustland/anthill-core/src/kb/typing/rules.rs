@@ -665,8 +665,9 @@ fn refused_position(context: &TypeErrorContext) -> Option<(Symbol, Option<Symbol
 /// `Wrap[T = ?e]` read the one.
 ///
 /// A column whose type is a variable, or names none, gets nothing: the first is one nothing
-/// in the clause types, and a concrete type the clause gives holds for every value it makes,
-/// so a check there would change no answer. A written bound is kept, read through the
+/// in the clause types. A type with no variable is a CHECK-ONLY column's (077 S3b step 5): the
+/// type's `check` in front of the body and no `fill`, so the clause answers no value the type's
+/// domain leaves out. A written bound is kept, read through the
 /// clause's typing ([`unified_column_types`]) so a tie the body makes reaches it. Not for an
 /// equation, a sort's own `fill`, or a clause the typed-head pass has already extended.
 fn install_inferred_column_bounds(
@@ -688,14 +689,17 @@ fn install_inferred_column_bounds(
         return;
     }
     let slots = rule_head_var_slots(kb, rid);
-    // Nearly every clause stops here: no unwritten column of it has an inferred type with a
-    // variable in it, and reading through the bounds cannot put one there.
+    // Most clauses stop here: no unwritten column of it has an inferred type with a variable in
+    // it or a sort with constructors at its head, and reading through the bounds cannot put one
+    // there.
     let has_bound = |d: u32| kb.rule_type_bounds(rid).iter().any(|(b, _)| *b == d);
     if !slots.iter().any(|(_, _, d)| {
         !has_bound(*d)
-            && var_types
-                .get(d)
-                .is_some_and(|t| resolved_var(kb, t).is_none() && type_mentions_flex_var(kb, t))
+            && var_types.get(d).is_some_and(|t| {
+                resolved_var(kb, t).is_none()
+                    && (type_mentions_flex_var(kb, t)
+                        || sort_functor_of_view(kb, t).is_some_and(|s| kb.sort_has_constructors(s)))
+            })
     }) {
         return;
     }
@@ -715,12 +719,28 @@ fn install_inferred_column_bounds(
         .map(|(d, _)| (*d, unified.get(d).cloned().expect("a written bound's slot is unified")))
         .collect();
     let mut added = false;
+    let mut check_only: Vec<u32> = Vec::new();
     for &(_, _, d) in &slots {
         if bounds.iter().any(|(seen, _)| *seen == d) {
             continue;
         }
         let Some(ty) = unified.get(&d) else { continue };
-        if resolved_var(kb, ty).is_some() || !type_mentions_flex_var(kb, ty) {
+        if resolved_var(kb, ty).is_some() {
+            continue;
+        }
+        // 077 S3b step 5 — a type with no variable is a CHECK-ONLY column's: the type's `check`
+        // in front of the body, and no `fill` (`install_typed_head_domain_goals`). The clause
+        // gives the column its values, and the check refuses one the type does not hold. Where
+        // the type has no check, no bound, as at HEAD: a sort whose bound is not fillable or
+        // whose `SortDomain` has no route at it, as at a type with no `SortDomain`. Such a column
+        // answers what its body binds, unchecked; giving it a check is 077 S3b step 6's
+        // (`docs/design/077-s3b-check-member.md`, "S3b.5 — measured", the census).
+        if !type_mentions_flex_var(kb, ty) {
+            if check_only_column_type(kb, ty) {
+                bounds.push((d, ty.clone()));
+                check_only.push(d);
+                added = true;
+            }
             continue;
         }
         // A DATA SORT's type only. A variable passed to a spec's operation
@@ -791,6 +811,20 @@ fn install_inferred_column_bounds(
         })
         .collect();
     kb.extend_rule_frame_with_bounds(rid, &extra, closed);
+    kb.mark_check_only_bounds(rid, &check_only);
+}
+
+/// 077 S3b step 5 — whether a column the clause types at `ty`, a type with no variable, is a
+/// check-only column: `ty` is a sort with constructors, its bound is fillable, and its
+/// `SortDomain` has a dictionary at it, so the typed-head pass has a `check` to put in front.
+/// Read on the bound as it is keyed when installed.
+fn check_only_column_type(kb: &mut KnowledgeBase, ty: &Value) -> bool {
+    if !sort_functor_of_view(kb, ty).is_some_and(|s| kb.sort_has_constructors(s)) {
+        return false;
+    }
+    let t = crate::kb::node_occurrence::value_to_term(kb, ty).expect("a column's type is a type, which has a term");
+    let t = with_written_binding_keys(kb, t);
+    bound_is_fillable(kb, t) && matches!(ground_domain_route(kb, t), Some(Ok(_)))
 }
 
 /// The body of rule `rid` with its dots on a written type replaced by the calls their
@@ -1092,6 +1126,9 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         let mut params: Vec<(u32, u32)> = Vec::new();
         let mut param_reads: Vec<Rc<NodeOccurrence>> = Vec::new();
         for (db_index, bound) in bounds {
+            // 077 S3b step 5 — a column the clause's typing typed at a type with no variable:
+            // the `check` in front, and no guard and no fill.
+            let check_only = kb.is_check_only_bound(rid, db_index);
             // The goals added here are the rule's own, and a rule reads the type a bound
             // stands for: its term, with no name it was written by.
             let bound_tid = crate::kb::node_occurrence::value_to_term(kb, &bound)
@@ -1172,11 +1209,23 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                             NodeOccurrence::new_expr(e, a.span, a.owner)
                         })
                         .collect();
-                    prepended.push(goal(guard_sym, vec![var(), ty()]));
-                    prepended.push(goal(check_sym, operands));
-                    appended.extend(goals);
+                    if check_only {
+                        // The read stays, after the body: the check's operands name its `out`,
+                        // and a trusted call binds it as it binds a fill's.
+                        let [_fill, read] = <[Rc<NodeOccurrence>; 2]>::try_from(goals)
+                            .unwrap_or_else(|_| unreachable!("a typed column's goals are its fill and its read"));
+                        prepended.push(goal(check_sym, operands));
+                        appended.push(read);
+                    } else {
+                        prepended.push(goal(guard_sym, vec![var(), ty()]));
+                        prepended.push(goal(check_sym, operands));
+                        appended.extend(goals);
+                    }
                 }
-                None => prepended.push(goal(dom_sym, vec![var(), ty()])),
+                None => {
+                    assert!(!check_only, "a check-only column's type has a domain: the rule typer asked");
+                    prepended.push(goal(dom_sym, vec![var(), ty()]))
+                }
             }
         }
         // The parameter reads after the fills: each runs as no goal
@@ -1454,6 +1503,19 @@ pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) ->
             || type_term_head_sym(kb, bound).is_some_and(|h| kb.has_sort_domain(h)),
         "a fillable bound is a tuple or has a head with a domain",
     );
+    let route = ground_domain_route(kb, bound)?;
+    Some(route.unwrap_or_else(|misfits| {
+        panic!(
+            "a fillable ground bound `{}` has a `SortDomain` dictionary at load ({misfits} misfit(s))",
+            crate::persistence::print::TermPrinter::new(kb).print_term(bound),
+        )
+    }))
+}
+
+/// The `SortDomain` dictionary at the ground bound `bound`, built at load; `Err` with the
+/// number of misfits where no route builds one, and `None` where the knowledge base has no
+/// `SortDomain`.
+fn ground_domain_route(kb: &mut KnowledgeBase, bound: TermId) -> Option<Result<TermId, usize>> {
     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     let syms = ProjectionSyms::resolve(kb)?;
     let mut misfits = Vec::new();
@@ -1467,13 +1529,7 @@ pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) ->
         &syms,
         &mut misfits,
     );
-    Some(dict.unwrap_or_else(|| {
-        panic!(
-            "a fillable ground bound `{}` has a `SortDomain` dictionary at load ({} misfit(s))",
-            crate::persistence::print::TermPrinter::new(kb).print_term(bound),
-            misfits.len(),
-        )
-    }))
+    Some(dict.ok_or(misfits.len()))
 }
 
 /// The goals a query's typed variable `?x: T` adds (proposal 010.1 §3.1): the ones a typed rule

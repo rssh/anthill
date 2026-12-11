@@ -129,9 +129,10 @@ fn assert_linear(kb: &mut KnowledgeBase, rel: &str) -> [u64; 3] {
 }
 
 /// THE TICKET'S ROW — the typed `memT` walks its list ONCE: the steps double with the list,
-/// and stay within a small factor of the unchecked `memX`'s. FAILS under [T] and [D]: 7 322 /
-/// 27 147 / … at n = 50 / 100, quadratic. And under 077 S3b.4's T, a trusted call that runs its
-/// column's `check`: 10 099 / 37 674 / 145 324 at n = 50 / 100 / 200.
+/// and stay within a small factor of `memX`'s, whose `?l` writes no type. FAILS under [T] and
+/// [D]: 7 322 / 27 147 / … at n = 50 / 100, quadratic. And under 077 S3b.4's T, a trusted call
+/// that runs its column's `check`: 10 099 / 37 674 / 145 324 at n = 50 / 100 / 200. And under
+/// 077 S3b.5's [X], where `memX` is quadratic (the row below).
 #[test]
 fn a_typed_recursion_on_its_own_tail_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
@@ -152,9 +153,13 @@ fn an_inferred_column_with_a_variable_is_linear() {
     assert_linear(&mut kb, "memU");
 }
 
-/// CONTROL — the unchecked `memX` is linear whatever is trusted: it has no list check to skip.
+/// `memX`, whose `?l` writes no type, is linear. It was the control, with no list check to skip,
+/// until 077 S3b step 5: its typing types `?l` at `List[T = Int64]`, a check-only column, whose
+/// check walks the list. Its recursion on its tail is trusted, a check-only callee by a check-only
+/// caller, and runs no check again. FAILS under that step's [X] (a check-only column is evidence
+/// for no callee, and each tail is checked again: quadratic).
 #[test]
-fn an_unchecked_list_column_is_linear() {
+fn a_list_column_the_clause_does_not_type_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
     assert_linear(&mut kb, "memX");
 }

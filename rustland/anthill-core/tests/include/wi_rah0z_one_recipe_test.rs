@@ -294,6 +294,11 @@ const PINNED: &[(&str, usize, &str)] = &[
         "registers a host function before the load, whose raise is of the unknown type",
     ),
     (
+        "include/wi_v69ps_s3b5_check_only_test.rs",
+        1,
+        "registers a host function before the load, which hands a check-only column a junk list",
+    ),
+    (
         "include/wi_dapcn_s35c_constraint_query_test.rs",
         1,
         "checks a constraint's guard between a load that stops before its typer and the typer run by hand",

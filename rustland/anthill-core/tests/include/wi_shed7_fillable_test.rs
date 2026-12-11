@@ -128,6 +128,8 @@ fn a_type_variable_bound_decides_every_value_it_is_handed() {
 /// B) redden it — the row flounders — and so do the two pins together; [P] alone does not,
 /// since the guard pins `?e` from `?b` before any fill waits on `[?h]`'s open type. And so does
 /// 077 S3b.4's G, where a value with an unbound part runs no fill: one answer, `?h` not generated.
+/// And 077 S3b.5's [E]: `q`'s `?h` is a check-only column at `Colour`, and taken as evidence for
+/// `same`'s columns, which fill, `[?h]` is trusted: one conditional `?_`.
 #[test]
 fn the_second_column_pins_the_first_columns_element() {
     let mut kb = crate::common::load_kb_with(PROGRAM);

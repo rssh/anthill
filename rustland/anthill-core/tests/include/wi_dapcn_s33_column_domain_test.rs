@@ -213,7 +213,9 @@ fn the_callers_own_dictionary_at_its_parameter() {
 /// `?w: List[T = A]` fills through the dictionary the bracket passes: `?w <=> [?]` answers the three
 /// colours. Before S3.3 the written `SortDomain[T = A]` guard kept the column to its conformance
 /// check, which cannot generate: one conditional `[?_]`, `domain([?_], List[T = Colour])` left.
-/// Fails under [7] alone: the bracket routes the column's own read, as before S3.3.
+/// Fails under [7] alone: the bracket routes the column's own read, as before S3.3. And under 077
+/// S3b.5's [E]: `row2`'s `?w` is a check-only column at `List[T = Colour]`, and taken as evidence
+/// for `declaredSD`'s column, which fills, it answers one conditional `[?_]`.
 #[test]
 fn a_sort_domain_guard_is_the_domain_the_column_fills_through() {
     let mut kb = crate::common::load_kb_with(PROGRAM);

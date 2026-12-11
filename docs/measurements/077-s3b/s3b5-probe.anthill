@@ -1,0 +1,26 @@
+namespace s3b5
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  sort Box[T]
+    entity box(v: T)
+  end
+
+  fact pal(hr)
+  fact pal(hb)
+
+  rule anyHue(?h) :- pal(?h)
+  rule boxed(?b) :- ?b <=> box(v: hb)
+  rule takesBox(?b) :- ?b <=> box(v: ?h), pal(?h)
+  rule firstX(?x, ?l) :- ?l <=> cons(head: ?x, tail: ?), ?x <=> 5
+end

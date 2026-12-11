@@ -584,11 +584,37 @@ fn a_later_load_that_files_again_the_facts_a_woven_clause_selects_is_refused() {
 /// load of both selects.
 ///
 /// FAILS with the refusal made where the relation is filed with no key too
-/// (`Refiled::by_type`): the later load is refused. The one load's answers pass either way: they
-/// are the control.
+/// (`Refiled::by_type`): the later load is refused. Since 077 S3b step 5 the later clause reads a
+/// dictionary, its column a check-only one at `List[T = String]`, so it FAILS under that step's [L]
+/// too (the row below). The one load's answers pass either way: they are the control.
 #[test]
 fn a_later_load_that_makes_a_relation_one_of_no_type_loads_over_a_woven_clause() {
     let rule = "  rule kw([1], ?b) :- ?b <=> [\"r\"]\n";
+    let mut kb = load_kb_with(&woven_first(""));
+    expect_loaded(load_in_a_later_call(
+        &mut kb,
+        &format!("namespace s34.woven\n  import anthill.prelude.{{String, List}}\n{rule}end\n"),
+        LoadOptions::default(),
+    ));
+    let mut one = load_kb_with(&woven_first(rule));
+    let answers = rows(&mut one, "woven.kwString");
+    assert_eq!(answers, definite(&["[\"a\"]", "[\"r\"]", "nil"]));
+    assert_eq!(rows(&mut kb, "woven.kwString"), answers);
+}
+
+/// A LATER LOAD'S CLAUSE THAT READS A DICTIONARY LOADS OVER A WOVEN CLAUSE, AND ANSWERS AS ONE LOAD
+/// (077 S3b step 5). `rule kw([1], ?b: List[T = String]) :- ?b <=> ["r"]` reads its column's
+/// dictionary, and `kwAt`'s goal was woven by the first load with no slot for it. The layout the
+/// slots follow is `kw`'s clauses in load order, so the later clause comes after every clause the
+/// goal was woven for, and its read finds its own dictionary, as a read nothing was routed to
+/// does. Before step 5 the open looked the slot up and panicked: "a citation marker carries one
+/// slot per position of its relation's layout".
+///
+/// FAILS under step 5's [L] (the slot is looked up, and the open panics). The one load's answers
+/// pass either way: they are the control.
+#[test]
+fn a_later_load_whose_clause_reads_a_dictionary_loads_over_a_woven_clause() {
+    let rule = "  rule kw([1], ?b: List[T = String]) :- ?b <=> [\"r\"]\n";
     let mut kb = load_kb_with(&woven_first(""));
     expect_loaded(load_in_a_later_call(
         &mut kb,

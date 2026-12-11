@@ -19,6 +19,11 @@
 //!    to a clause that was handed a plain slot or none, whose fill runs: a query's goal, a
 //!    host's call, a citation that hands no trust; at a type narrower than the bound, only
 //!    where the bound's domain holds every value of the bound (below);
+//!  * 077 S3b step 5 — a CHECK-ONLY column of the caller, which its typing typed at a type with
+//!    no variable and which has its type's `check` and no fill, for a check-only column of the
+//!    callee only ([`GoalEvidence`]). Its check covers the value: at an unbound argument it
+//!    waits until the body binds it. A callee column with a fill that trusted it would drop
+//!    the fill that generates the value, and the caller has no fill to generate it;
 //!  * a part of an established value destructured by a committed `<=>` on the way to the
 //!    goal — a conjunct of the clause, or of the branch of `|` the goal is in, never one of
 //!    another branch (WI-20261124-C6VN0) — at the type of its field in the established type
@@ -81,13 +86,24 @@
 use super::*;
 
 /// What clause `rid` has established of its variables on the way to one of its goals
-/// ([`Evidence::at_goal`]): each variable's type, as its check established it, closed in the
+/// ([`GoalEvidence::at_goal`]): each variable's type, as its check established it, closed in the
 /// clause's frame.
+#[derive(Clone)]
 pub(super) struct Evidence {
     types: HashMap<u32, Value>,
 }
 
-impl Evidence {
+/// 077 S3b step 5 — what clause `rid` has established on the way to one of its goals, for each
+/// kind of column of the callee: a check-only column of the clause establishes its type for a
+/// check-only callee column only (the module doc).
+pub(super) struct GoalEvidence {
+    /// From the clause's columns with a fill, and what follows from them on the way to the goal.
+    filled: Evidence,
+    /// From its check-only columns too: what a check-only callee column reads.
+    checked: Evidence,
+}
+
+impl GoalEvidence {
     /// What clause `rid` has established on the way to its goal `site`; `None` where `site`
     /// stands under a goal other than a conjunction, a disjunction, a negation, a bounded
     /// quantifier or a `forall … -:`'s consequents ([`path_to_goal`]), where nothing the clause
@@ -107,8 +123,9 @@ impl Evidence {
         }
         let path = path_to_goal(kb, &body, site, unify)?;
         let bounds: Vec<(u32, Value)> = kb.rule_type_bounds(rid).to_vec();
-        let mut types: HashMap<u32, Value> = HashMap::new();
-        // The columns with a fill: those the typed-head pass gave a read.
+        let mut filled: HashMap<u32, Value> = HashMap::new();
+        let mut checked: HashMap<u32, Value> = HashMap::new();
+        // The columns the typed-head pass gave a read: those with a fill, and the check-only.
         for goal in &body {
             // A parameter read (077 S3.3) is of a type variable, no column's.
             if !is_typed_head_domain_goal(kb, goal) || is_domain_param_read(kb, goal) {
@@ -126,10 +143,34 @@ impl Evidence {
             let Some((_, bound)) = bounds.iter().find(|(b, _)| b == d) else {
                 unreachable!("a typed column's read is of a column with a bound");
             };
-            types.insert(*d, dealiased(kb, bound));
+            let ty = dealiased(kb, bound);
+            if !kb.is_check_only_bound(rid, *d) {
+                filled.insert(*d, ty.clone());
+            }
+            checked.insert(*d, ty);
         }
-        // Through the `<=>` goals on the path and the binders of the quantifiers the goal stands
-        // in, to a fixpoint: each pass that types no new variable ends it.
+        let any_check_only = checked.len() > filled.len();
+        let filled = Evidence::along(kb, &path, filled);
+        let checked = if any_check_only { Evidence::along(kb, &path, checked) } else { filled.clone() };
+        Some(GoalEvidence { filled, checked })
+    }
+
+    /// The evidence the column at De Bruijn index `column` of the callee's clause `callee` reads:
+    /// a check-only column reads the clause's check-only columns too.
+    fn for_column(&self, kb: &KnowledgeBase, callee: RuleId, column: u32) -> &Evidence {
+        if kb.is_check_only_bound(callee, column) {
+            &self.checked
+        } else {
+            &self.filled
+        }
+    }
+}
+
+impl Evidence {
+    /// What the clause's columns establish, `types`, carried through the `<=>` goals on `path`
+    /// and the binders of the quantifiers the goal stands in, to a fixpoint: each pass that types
+    /// no new variable ends it.
+    fn along(kb: &mut KnowledgeBase, path: &GoalPath, mut types: HashMap<u32, Value>) -> Self {
         loop {
             let known = types.len();
             for goal in &path.unifications {
@@ -158,7 +199,7 @@ impl Evidence {
                 break;
             }
         }
-        Some(Evidence { types })
+        Evidence { types }
     }
 
     /// The type `arg`, an argument of the goal, is established at where it is a variable the
@@ -608,7 +649,7 @@ fn tuple_goals(kb: &KnowledgeBase, body: &Rc<NodeOccurrence>) -> Vec<Rc<NodeOccu
 /// a read that is no typed column's.
 pub(super) fn trusted_slot(
     kb: &mut KnowledgeBase,
-    evidence: &Evidence,
+    evidence: &GoalEvidence,
     rid: RuleId,
     site: &Rc<NodeOccurrence>,
     callee: RuleId,
@@ -626,6 +667,7 @@ pub(super) fn trusted_slot(
         return None;
     };
     let column = *column;
+    let evidence = evidence.for_column(kb, callee, column);
     let bound = kb.rule_type_bounds(callee).iter().find(|(d, _)| *d == column)?.1.clone();
     let bound = dealiased(kb, &bound);
     let key = rule_head_var_slots(kb, callee).into_iter().find(|(_, _, d)| *d == column)?.0;

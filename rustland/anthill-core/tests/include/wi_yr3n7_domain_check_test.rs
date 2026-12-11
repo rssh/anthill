@@ -100,7 +100,9 @@ namespace yr3n7
   fact ldom(nil)
   rule ldom(cons(head: ?h, tail: ?t)) :- ldom(?t), pdom(?h)
   rule only_lp(?l: List[T = Product]) :- true
-  rule only_lpc(?l) :- SortDomain[T = List[T = Product]].check(?l)
+  rule k1 :- SortDomain[T = List[T = Product]].check([Product(1, 2)])
+  rule k2 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4)])
+  rule k4 :- SortDomain[T = List[T = Product]].check([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)])
   rule i1 :- ldom([Product(1, 2)])
   rule i2 :- ldom([Product(1, 2), Product(3, 4)])
   rule i4 :- ldom([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)])
@@ -242,9 +244,12 @@ fn a_checked_list_costs_what_a_clause_per_constructor_costs() {
 }
 
 /// A `check` WRITTEN AS A GOAL costs, per element, what the same domain written by hand a clause
-/// per constructor costs (077 S3b step 4): `only_lpc(?l) :- SortDomain[T = List[T = Product]].
-/// check(?l)`, asked of a bound list, goes to the `check`'s cases, not through its waiting clause,
-/// and each case's own dictionary read runs as no goal once the dispatch has bound it.
+/// per constructor costs (077 S3b step 4): `k1 :- SortDomain[T = List[T = Product]].check([…])`,
+/// asked of a bound list, goes to the `check`'s cases, not through its waiting clause, and each
+/// case's own dictionary read runs as no goal once the dispatch has bound it. Asked from a
+/// nullary relation, as `i1` asks the hand-written clauses: a relation with a column the check
+/// types, `only_lpc(?l) :- SortDomain[T = List[T = Product]].check(?l)` until 077 S3b step 5, has
+/// a check-only column since, whose own check walks the list before the written one does.
 /// FAILS under S3b.4's A and R (the table in `docs/design/077-s3b-check-member.md`, "S3b.4 —
 /// back-outs").
 #[test]
@@ -252,11 +257,7 @@ fn a_check_written_as_a_goal_costs_what_a_clause_per_constructor_costs() {
     let mut kb = load_kb_with(SHOP);
     let mut steps = |q: &str| search(&mut kb, &format!("yr3n7.{q}"), 1).1.steps;
     let (i1, i2, i4) = (steps("i1"), steps("i2"), steps("i4"));
-    let (k1, k2, k4) = (
-        steps("only_lpc([yr3n7.Product(1, 2)])"),
-        steps("only_lpc([yr3n7.Product(1, 2), yr3n7.Product(3, 4)])"),
-        steps("only_lpc([yr3n7.Product(1, 2), yr3n7.Product(3, 4), yr3n7.Product(5, 6), yr3n7.Product(7, 8)])"),
-    );
+    let (k1, k2, k4) = (steps("k1"), steps("k2"), steps("k4"));
     let hand = (i4 - i2) / 2;
     assert_eq!(i2 - i1, hand, "the hand-written clauses cost the same per element: {i1} {i2} {i4}");
     assert_eq!((k2 - k1, (k4 - k2) / 2), (hand, hand), "the `check` {k1} {k2} {k4} against written {i1} {i2} {i4}");
@@ -282,7 +283,10 @@ fn a_ground_check_leaves_no_case_untried() {
 
 /// THE CONTROLS, passing under every axis (the ticket's rows 4 and 7, and the partly bound
 /// query): a wrong-type value is refused, a value built from a mixed column is refused by the
-/// fill though the guard accepts it, and a partly bound order still binds its id.
+/// fill though the guard accepts it, and a partly bound order still binds its id. Since 077 S3b
+/// step 5 the clause that builds the value refuses it too: `mk3`'s typing types `?s` at `S`, a
+/// check-only column, whose check refuses `S(products: [1])`. FAILS under that step's [C] and [N]
+/// (`mk3` answers both values); the mixed column holds both either way.
 #[test]
 fn the_controls_refuse_and_bind_as_before() {
     let mut kb = load_kb_with(SHOP);
@@ -293,7 +297,8 @@ fn the_controls_refuse_and_bind_as_before() {
     assert!(matches!(ids[0], Value::Int(2)), "{ids:?}");
 
     let mut kb = load_kb_with(MIXED);
-    assert_eq!(definite_unary(&mut kb, "yr3n7m.mk3").len(), 2, "untyped: both values");
+    assert_eq!(definite_unary(&mut kb, "yr3n7m.h3").len(), 2, "the mixed column holds both values");
+    assert_eq!(definite_unary(&mut kb, "yr3n7m.mk3").len(), 1, "built: `S(products: [1])` refused");
     assert_eq!(definite_unary(&mut kb, "yr3n7m.typed").len(), 1, "typed: `S(products: [1])` refused");
 }
 

@@ -286,12 +286,19 @@ end
 
     // A DATA slot reads it the same way since WI-20260902-JB6RS: a bare constructor in a
     // data context is its instance (kernel-language.md §4.4), so `?t <=> account` binds
-    // the all-fields-fresh pattern, not the name. The entity's TYPE is `account[]`.
-    let bound = only_value(&mut kb, "zzczj.f.data_slot");
+    // the all-fields-fresh pattern, not the name. The entity's TYPE is `account[]`. Since 077
+    // S3b step 5 the answer waits: the clause's typing types `?t` at `account[]`, a check-only
+    // column, and its check waits on the pattern's fields, which nothing binds. FAILS under that
+    // step's [C] and [N] (the answer is definite); the pattern passes either way.
+    let slot = crate::common::query_unary(&mut kb, "zzczj.f.data_slot");
+    let [(bound, definite)] = &slot[..] else {
+        panic!("`data_slot` answers once: {slot:?}");
+    };
     assert!(
-        bound.is_some_and(|v| kb.value_symbol(&v).is_none()),
+        kb.value_symbol(bound).is_none(),
         "a bare entity in a DATA slot binds the pattern, not the name"
     );
+    assert!(!definite, "the column's check waits on the pattern's fields");
 
     // THE FACT HEAD: `fact account` is the universal claim, so a specific goal finds it.
     const BARE_FACT: &str = "\

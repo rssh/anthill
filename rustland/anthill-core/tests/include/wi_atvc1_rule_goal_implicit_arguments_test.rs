@@ -310,7 +310,9 @@ fn a_bracket_on_a_rule_body_goal_is_read() {
 /// relation with no clause of its own. Since proposal 077 S3.1 it reads the dictionary built at
 /// load, and answers both colours, as its advised repair does — a variable typed at the sort,
 /// `rule colours(?x: Colour) :- true` (`wi_v69ps_s3_domain_by_head_test`, where the member goals
-/// still refused are rowed).
+/// still refused are rowed). That last repair, `filled(?x) :- colours(?x)`, FAILS under 077
+/// S3b.5's [E]: `filled`'s `?x` is a check-only column at `Colour`, and taken as evidence for
+/// `colours`' column, which fills, it answers nothing definite.
 #[test]
 fn a_bracket_nothing_reads_is_refused_and_its_repairs_answer() {
     crate::common::assert_refused_naming(

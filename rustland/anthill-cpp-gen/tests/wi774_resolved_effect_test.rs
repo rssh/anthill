@@ -109,6 +109,9 @@ fn supported_effects_diagnostic(guard_holds: bool) -> String {
           import anthill.prelude.Console.{{ConsoleOutput}}
           import anthill.prelude.Option.{{some, none}}
           import anthill.realization.{{EffectMapping, ReceiverForm}}
+          -- The constructor imported: a clause that names one it does not import holds the bare
+          -- name, and since 077 S3b step 5 `realizes_effect` refuses it (its column's check).
+          import anthill.realization.ReceiverForm.{{MutRef}}
 
           sort Logger
             operation shout(msg: String) -> Unit

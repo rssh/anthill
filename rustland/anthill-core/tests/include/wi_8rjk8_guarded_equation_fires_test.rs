@@ -878,16 +878,24 @@ end
     );
 }
 
-/// `qn`'s one body goal, opened and rewritten by the resolver's own rewriter as the
-/// occurrence it is — the path a search with `simplify: true` takes (`proof … by derivation`
-/// is one) — and lowered to a term.
+/// `qn`'s one written body goal, its `<=>`, opened and rewritten by the resolver's own rewriter
+/// as the occurrence it is — the path a search with `simplify: true` takes (`proof … by
+/// derivation` is one) — and lowered to a term. Since 077 S3b step 5 the body holds two goals
+/// more, which the clause does not write: its column, which its typing types at the equation's
+/// result sort, is a check-only one, with its type's `check` in front and its dictionary read
+/// after.
 fn rewritten_body_goal(kb: &mut KnowledgeBase, qn: &str) -> TermId {
     use anthill_core::eval::Value;
     use anthill_core::kb::subst::Substitution;
     let rid = kb.rule_id_by_qn(qn).unwrap_or_else(|| panic!("rule {qn}"));
     let (goals, _) = kb.with_fresh_vars(rid, &Substitution::new());
-    let [goal] = &goals[..] else {
-        panic!("{qn} has one body goal, got {}", goals.len());
+    let unify = kb.resolve_symbol("anthill.kernel.unify");
+    let written: Vec<_> = goals
+        .iter()
+        .filter(|g| matches!(g.as_expr(), Some(Expr::Apply { functor, .. }) if *functor == unify))
+        .collect();
+    let [goal] = &written[..] else {
+        panic!("{qn} has one `<=>` goal, got {} among {} goals", written.len(), goals.len());
     };
     let goal = Value::Node(std::rc::Rc::clone(goal));
     let (out, _) = kb.apply_eq_rules(&goal, 100, &Substitution::new());

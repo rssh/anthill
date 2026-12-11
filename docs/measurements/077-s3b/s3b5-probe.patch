@@ -1,0 +1,400 @@
+diff --git a/rustland/anthill-core/src/kb/deep_clone.rs b/rustland/anthill-core/src/kb/deep_clone.rs
+index d469aed79..3e724378b 100644
+--- a/rustland/anthill-core/src/kb/deep_clone.rs
++++ b/rustland/anthill-core/src/kb/deep_clone.rs
+@@ -1354,6 +1354,7 @@ impl KnowledgeBase {
+             unsuppliable_requirements: plain(&self.unsuppliable_requirements),
+             citation_refusals: Vec::new(),
+             pending_citation_routes: Vec::new(),
++            check_only_columns: plain(&self.check_only_columns),
+             rules_elaborated: self.rules_elaborated,
+             bodies_in_run: None,
+             // ── memo caches whose rows hold an `Rc` START EMPTY — see the module docs.
+diff --git a/rustland/anthill-core/src/kb/layer.rs b/rustland/anthill-core/src/kb/layer.rs
+index b3c96e83f..bccd48ac9 100644
+--- a/rustland/anthill-core/src/kb/layer.rs
++++ b/rustland/anthill-core/src/kb/layer.rs
+@@ -271,6 +271,8 @@ kb_scoped_fields!(
+     unsuppliable_requirements,
+     citation_refusals,
+     pending_citation_routes,
++    // 077 S3b step 5 PROTOTYPE — a layer's sweep marks its clauses' check-only columns.
++    check_only_columns,
+     dispatch_rewrites,
+     // ── memo caches ────────────────────────────────────────────
+     //
+@@ -595,6 +597,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
+         unsuppliable_requirements: _,
+         citation_refusals: _,
+         pending_citation_routes: _,
++        check_only_columns: _,
+         dispatch_rewrites: _,
+         requires_chain_cache: _,
+         requires_tree_cache: _,
+diff --git a/rustland/anthill-core/src/kb/mod.rs b/rustland/anthill-core/src/kb/mod.rs
+index 418150b42..a38eca68f 100644
+--- a/rustland/anthill-core/src/kb/mod.rs
++++ b/rustland/anthill-core/src/kb/mod.rs
+@@ -3016,6 +3016,9 @@ pub struct KnowledgeBase {
+     // rules it cites, routed once it has: one in a body typed on demand from the rule sweep.
+     // See `typing::route_citation`.
+     pub(crate) pending_citation_routes: Vec<typing::PendingCitationRoutes>,
++    /// 077 S3b step 5 PROTOTYPE — the inferred concrete columns the rule sweep gave a
++    /// check-only bound, `(clause, column slot)`, read by the typed-head pass after it.
++    pub(crate) check_only_columns: std::collections::HashSet<(RuleId, u32)>,
+     /// WI-20261117-8J8NG — has the typer run elaborated its rules ([`typing::route_citation`])?
+     /// `true` outside a run: what the KB holds was elaborated by the run that loaded it.
+     pub(crate) rules_elaborated: bool,
+@@ -3759,6 +3762,7 @@ impl KnowledgeBase {
+             unsuppliable_requirements: Vec::new(),
+             citation_refusals: Vec::new(),
+             pending_citation_routes: Vec::new(),
++            check_only_columns: std::collections::HashSet::new(),
+             rules_elaborated: true,
+             bodies_in_run: None,
+             dispatch_rewrites: HashMap::new(),
+@@ -9624,7 +9628,13 @@ impl KnowledgeBase {
+             domain: rule.domain,
+             meta: rule.meta,
+             shared_arity: rule.shared_arity,
+-            type_bounds: rule.type_bounds.clone(),
++            // 077 S3b step 5 PROTOTYPE — a check-only column's bound is no typed head variable.
++            type_bounds: rule
++                .type_bounds
++                .iter()
++                .filter(|(d, _)| !self.check_only_columns.contains(&(id, *d)))
++                .cloned()
++                .collect(),
+             frame_type_params: if rule.type_bounds.is_empty() {
+                 Vec::new()
+             } else {
+diff --git a/rustland/anthill-core/src/kb/resolve.rs b/rustland/anthill-core/src/kb/resolve.rs
+index 96e1e5b8b..241c6c73e 100644
+--- a/rustland/anthill-core/src/kb/resolve.rs
++++ b/rustland/anthill-core/src/kb/resolve.rs
+@@ -7842,7 +7842,7 @@ impl SearchStream {
+                          no typed column's read: the typer hands one only to a typed column",
+                     );
+                 };
+-                column_goals_dropped.extend([column.guard, column.check, column.fill]);
++                column_goals_dropped.extend([column.guard, Some(column.check), column.fill].into_iter().flatten());
+                 TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
+             }
+             for column in columns.iter().filter(|c| bound_reads.get(c.read) != Some(&ReadRoute::Trusted)) {
+@@ -19341,12 +19341,12 @@ struct TypedColumnGoals {
+     /// The column's `SortDomain` read: its index among the clause's requirement reads.
+     read: usize,
+     /// HEAD's shallow guard, `__domain_guard(?x, B)`: the value's carried type, waiting while
+-    /// the value is unbound.
+-    guard: usize,
++    /// the value is unbound. `None` at a check-only column (077 S3b step 5 PROTOTYPE).
++    guard: Option<usize>,
+     /// The deep `check`, `apply_check(?d, ?x, …)` with the fill's operands: the whole value.
+     check: usize,
+-    /// The fill after the body, `apply_domain(?d, ?x, …)`.
+-    fill: usize,
++    /// The fill after the body, `apply_domain(?d, ?x, …)`. `None` at a check-only column.
++    fill: Option<usize>,
+ }
+ 
+ /// WI-20261124-YFD7F S3, 077 S3b step 4 — every typed column of clause `rid` that has a
+@@ -19406,16 +19406,20 @@ fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<Typed
+                 .find(|(_, f, first, x)| *f == member && *first == Some(d) && *x == Some(column))
+         };
+         let (check_at, fill_at) = (at(check), at(apply));
+-        let (Some(g), Some(c), Some(f)) = (guard_at, check_at, fill_at) else {
+-            unreachable!(
++        match (guard_at, check_at, fill_at) {
++            (Some(g), Some(c), Some(f)) => {
++                out.push(TypedColumnGoals { read: i, guard: Some(g.0), check: c.0, fill: Some(f.0) })
++            }
++            // 077 S3b step 5 PROTOTYPE — a check-only column.
++            (None, Some(c), None) => out.push(TypedColumnGoals { read: i, guard: None, check: c.0, fill: None }),
++            _ => unreachable!(
+                 "a typed column's read without its guard, check and fill beside it (guard {}, \
+                  check {}, fill {})",
+                 guard_at.is_some(),
+                 check_at.is_some(),
+                 fill_at.is_some(),
+-            );
+-        };
+-        out.push(TypedColumnGoals { read: i, guard: g.0, check: c.0, fill: f.0 });
++            ),
++        }
+     }
+     out
+ }
+@@ -19439,18 +19443,28 @@ fn untrusted_column_drops(
+     opened: &[Rc<NodeOccurrence>],
+     subst: &Substitution,
+ ) -> [Option<usize>; 2] {
+-    let Some(Expr::Apply { pos_args, .. }) = opened[column.fill].as_expr() else {
+-        unreachable!("a typed column's fill is an application");
++    let Some(Expr::Apply { pos_args, .. }) = opened[column.fill.unwrap_or(column.check)].as_expr() else {
++        unreachable!("a typed column's fill and check are applications");
+     };
+     let x = kb
+         .walk_arg(Some(ViewItem::Node(Rc::clone(&pos_args[1]))), subst)
+-        .expect("a typed column's fill has its value operand");
++        .expect("a typed column's fill and check have their value operand");
++    let (Some(guard), Some(fill)) = (column.guard, column.fill) else {
++        // 077 S3b step 5 PROTOTYPE — a check-only column: the `check`, or nothing at an unbound
++        // argument under `N`.
++        let unbound = kb.value_global_var(&x).is_some();
++        return if unbound && super::typing::s3b5_mode() == super::typing::S3b5Mode::NoTest {
++            [Some(column.check), None]
++        } else {
++            [None, None]
++        };
++    };
+     if kb.value_global_var(&x).is_some() {
+         [Some(column.check), None]
+     } else if kb.value_is_ground(&x, subst) {
+-        [Some(column.guard), Some(column.fill)]
++        [Some(guard), Some(fill)]
+     } else {
+-        [Some(column.guard), None]
++        [Some(guard), None]
+     }
+ }
+ 
+diff --git a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+index 29a79d353..dd2f378dc 100644
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -2539,15 +2539,31 @@ fn route_goal(
+             .is_some_and(|read| is_typed_head_domain_goal(kb, read))
+     });
+     let evidence = match writer.clause() {
+-        Some(rid) if reads_a_typed_column => Evidence::at_goal(kb, rid, site).map(|e| (rid, e)),
++        Some(rid) if reads_a_typed_column => Evidence::at_goal(kb, rid, site, false).map(|e| (rid, e)),
++        _ => None,
++    };
++    // 077 S3b step 5 PROTOTYPE — a check-only callee column trusts the caller's check-only
++    // columns too: it has no fill to drop.
++    let evidence_with_checks = match writer.clause() {
++        Some(rid) if reads_a_typed_column && !kb.check_only_columns.is_empty() => {
++            Evidence::at_goal(kb, rid, site, true).map(|e| (rid, e))
++        }
+         _ => None,
+     };
+     let trusted: Vec<Option<Value>> = positions
+         .iter()
+         .enumerate()
+         .map(|(j, &(crid, k))| {
+-            let (rid, evidence) = evidence.as_ref()?;
+             let read = Rc::clone(callee_reads.get(&crid)?.get(k)?);
++            let callee_check_only = match read.as_expr() {
++                Some(Expr::Apply { pos_args, .. }) => match pos_args.get(2).and_then(|a| a.as_expr()) {
++                    Some(Expr::Var(Var::DeBruijn(c))) => kb.check_only_columns.contains(&(crid, *c)),
++                    _ => false,
++                },
++                _ => false,
++            };
++            let (rid, evidence) =
++                if callee_check_only { evidence_with_checks.as_ref()? } else { evidence.as_ref()? };
+             // The goal's bracket fixes the column's instance where it built one: that is the
+             // dictionary the slot carries, the evidence beside it.
+             let bracket = built.get(j).copied().flatten().map(Value::term);
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 44621687a..851420ee9 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -691,11 +691,13 @@ fn install_inferred_column_bounds(
+     // Nearly every clause stops here: no unwritten column of it has an inferred type with a
+     // variable in it, and reading through the bounds cannot put one there.
+     let has_bound = |d: u32| kb.rule_type_bounds(rid).iter().any(|(b, _)| *b == d);
++    // 077 S3b step 5 PROTOTYPE — a concrete type goes on too, while the probe runs.
++    let probing = s3b5_mode() != S3b5Mode::Off || s3b5_logging();
+     if !slots.iter().any(|(_, _, d)| {
+         !has_bound(*d)
+             && var_types
+                 .get(d)
+-                .is_some_and(|t| resolved_var(kb, t).is_none() && type_mentions_flex_var(kb, t))
++                .is_some_and(|t| resolved_var(kb, t).is_none() && (probing || type_mentions_flex_var(kb, t)))
+     }) {
+         return;
+     }
+@@ -715,12 +717,22 @@ fn install_inferred_column_bounds(
+         .map(|(d, _)| (*d, unified.get(d).cloned().expect("a written bound's slot is unified")))
+         .collect();
+     let mut added = false;
++    let mut check_only: Vec<u32> = Vec::new();
+     for &(_, _, d) in &slots {
+         if bounds.iter().any(|(seen, _)| *seen == d) {
+             continue;
+         }
+         let Some(ty) = unified.get(&d) else { continue };
+-        if resolved_var(kb, ty).is_some() || !type_mentions_flex_var(kb, ty) {
++        if resolved_var(kb, ty).is_some() {
++            continue;
++        }
++        if !type_mentions_flex_var(kb, ty) {
++            // 077 S3b step 5 PROTOTYPE — a concrete type: a check-only bound.
++            if s3b5_check_only_column(kb, rid, d, ty) {
++                bounds.push((d, ty.clone()));
++                check_only.push(d);
++                added = true;
++            }
+             continue;
+         }
+         // A DATA SORT's type only. A variable passed to a spec's operation
+@@ -791,6 +803,91 @@ fn install_inferred_column_bounds(
+         })
+         .collect();
+     kb.extend_rule_frame_with_bounds(rid, &extra, closed);
++    for d in check_only {
++        kb.check_only_columns.insert((rid, d));
++    }
++}
++
++/// 077 S3b step 5 PROTOTYPE — what an inferred concrete column gets, from `ANTHILL_S3B5`: unset
++/// or `off`, nothing (the last commit); `W`, the `check` in front, which waits on an unbound
++/// argument; `N`, the `check` in front, dropped at an unbound argument.
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub(crate) enum S3b5Mode {
++    Off,
++    Wait,
++    NoTest,
++}
++
++pub(crate) fn s3b5_mode() -> S3b5Mode {
++    static MODE: std::sync::OnceLock<S3b5Mode> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("ANTHILL_S3B5").as_deref() {
++        Ok("W") => S3b5Mode::Wait,
++        Ok("N") => S3b5Mode::NoTest,
++        Ok("off") | Err(_) => S3b5Mode::Off,
++        Ok(other) => panic!("ANTHILL_S3B5={other}: off, W or N"),
++    })
++}
++
++fn s3b5_log_path() -> Option<&'static str> {
++    static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
++    PATH.get_or_init(|| std::env::var("ANTHILL_S3B5_LOG").ok()).as_deref()
++}
++
++fn s3b5_logging() -> bool {
++    s3b5_log_path().is_some()
++}
++
++/// 077 S3b step 5 PROTOTYPE — the census line of an inferred concrete column, and whether it
++/// gets a check-only bound: a data sort's type whose dictionary builds at load.
++fn s3b5_check_only_column(kb: &mut KnowledgeBase, rid: crate::kb::RuleId, d: u32, ty: &Value) -> bool {
++    let term = crate::kb::node_occurrence::value_to_term(kb, ty).ok();
++    let kind: String = match (sort_functor_of_view(kb, ty), term) {
++        (Some(s), Some(t)) if kb.sort_has_constructors(s) => {
++            let t = with_written_binding_keys(kb, t);
++            if !bound_is_fillable(kb, t) {
++                "data-nofill".to_string()
++            } else if ground_domain_dictionary_opt(kb, t).is_none() {
++                "data-noroute".to_string()
++            } else {
++                format!("data-{:?}", kb.sort_domain(s).map(|e| e.kind))
++            }
++        }
++        (Some(s), _) if kb.has_sort_domain(s) => {
++            format!("prim-{:?}", kb.sort_domain(s).map(|e| e.kind))
++        }
++        (Some(_), _) => "nodomain".to_string(),
++        (None, _) if schema_fields(kb, ty).is_some() => "tuple".to_string(),
++        (None, _) => "other".to_string(),
++    };
++    if let Some(path) = s3b5_log_path() {
++        use std::io::Write;
++        let head = kb.rule_head_value(rid).head(kb).functor_sym();
++        let functor = head.map(|f| kb.qualified_name_of(f).to_string()).unwrap_or_default();
++        let printed = crate::persistence::print::TermPrinter::new(kb).print_value(ty);
++        let test = std::thread::current().name().unwrap_or("?").to_string();
++        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++            let _ = writeln!(f, "{kind}\t{functor}\t{d}\t{printed}\t{test}");
++        }
++    }
++    s3b5_mode() != S3b5Mode::Off && kind.starts_with("data-Some(")
++}
++
++/// 077 S3b step 5 PROTOTYPE — [`ground_domain_dictionary`] that answers `None` where no route
++/// builds, for the census.
++fn ground_domain_dictionary_opt(kb: &mut KnowledgeBase, bound: TermId) -> Option<TermId> {
++    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
++    let syms = ProjectionSyms::resolve(kb)?;
++    let mut misfits = Vec::new();
++    sort_domain_route(
++        kb,
++        &DictChain::empty(),
++        &[],
++        &Substitution::new(),
++        spec,
++        &Value::term(bound),
++        &syms,
++        &mut misfits,
++    )
+ }
+ 
+ /// The body of rule `rid` with its dots on a written type replaced by the calls their
+@@ -1092,6 +1189,8 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
+         let mut params: Vec<(u32, u32)> = Vec::new();
+         let mut param_reads: Vec<Rc<NodeOccurrence>> = Vec::new();
+         for (db_index, bound) in bounds {
++            // 077 S3b step 5 PROTOTYPE — an inferred concrete column: the `check` alone.
++            let check_only = kb.check_only_columns.contains(&(rid, db_index));
+             // The goals added here are the rule's own, and a rule reads the type a bound
+             // stands for: its term, with no name it was written by.
+             let bound_tid = crate::kb::node_occurrence::value_to_term(kb, &bound)
+@@ -1172,11 +1271,21 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
+                             NodeOccurrence::new_expr(e, a.span, a.owner)
+                         })
+                         .collect();
+-                    prepended.push(goal(guard_sym, vec![var(), ty()]));
+-                    prepended.push(goal(check_sym, operands));
+-                    appended.extend(goals);
++                    if check_only {
++                        // 077 S3b step 5 PROTOTYPE — the `check` in front and the read, no guard
++                        // and no fill.
++                        prepended.push(goal(check_sym, operands));
++                        appended.extend(goals.into_iter().skip(1));
++                    } else {
++                        prepended.push(goal(guard_sym, vec![var(), ty()]));
++                        prepended.push(goal(check_sym, operands));
++                        appended.extend(goals);
++                    }
++                }
++                None => {
++                    assert!(!check_only, "a check-only column's bound has a dictionary: the sweep built it");
++                    prepended.push(goal(dom_sym, vec![var(), ty()]))
+                 }
+-                None => prepended.push(goal(dom_sym, vec![var(), ty()])),
+             }
+         }
+         // The parameter reads after the fills: each runs as no goal
+diff --git a/rustland/anthill-core/src/kb/typing/trusted_columns.rs b/rustland/anthill-core/src/kb/typing/trusted_columns.rs
+index 0f8ea1a04..ed423b6fb 100644
+--- a/rustland/anthill-core/src/kb/typing/trusted_columns.rs
++++ b/rustland/anthill-core/src/kb/typing/trusted_columns.rs
+@@ -93,7 +93,14 @@ impl Evidence {
+     /// quantifier or a `forall … -:`'s consequents ([`path_to_goal`]), where nothing the clause
+     /// established is carried to it, where the clause holds a cut, and where `site` is no goal
+     /// of the clause's body at all.
+-    pub(super) fn at_goal(kb: &mut KnowledgeBase, rid: RuleId, site: &Rc<NodeOccurrence>) -> Option<Self> {
++    pub(super) fn at_goal(
++        kb: &mut KnowledgeBase,
++        rid: RuleId,
++        site: &Rc<NodeOccurrence>,
++        // 077 S3b step 5 PROTOTYPE — whether the clause's check-only columns count: for a
++        // check-only callee column only, which has no fill a trusted call would drop.
++        check_only: bool,
++    ) -> Option<Self> {
+         let fd = find_dictionary_symbol(kb)?;
+         let unify = kb.try_resolve_symbol("anthill.kernel.unify")?;
+         let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
+@@ -126,6 +133,11 @@ impl Evidence {
+             let Some((_, bound)) = bounds.iter().find(|(b, _)| b == d) else {
+                 unreachable!("a typed column's read is of a column with a bound");
+             };
++            // 077 S3b step 5 PROTOTYPE — a check-only column has no fill: a callee that trusts it
++            // drops the fill that generates its value, and nothing generates it.
++            if !check_only && kb.check_only_columns.contains(&(rid, *d)) {
++                continue;
++            }
+             types.insert(*d, dealiased(kb, bound));
+         }
+         // Through the `<=>` goals on the path and the binders of the quantifiers the goal stands

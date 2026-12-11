@@ -113,6 +113,8 @@ fn qfnra_cfg() -> ProofConfig {
     }
 }
 
+/// FAILS under 077 S3b.5's [S], where the emitter reads a check-only column's bound: "the bound
+/// of `?var_2` has no SMT sort".
 #[test]
 fn cross_namespace_import_inlines_to_concrete_geometry() {
     let kb = load_kb_with(&source_with_import());
@@ -151,6 +153,8 @@ fn cross_namespace_import_z3_says_unsat() {
     );
 }
 
+/// FAILS under 077 S3b.5's [S], where the emitter reads a check-only column's bound: the error
+/// is "the bound of `?var_2` has no SMT sort", not the functor's.
 #[test]
 fn unresolved_functor_is_a_loud_error() {
     // Without the import the `position_distance` functor never resolves to

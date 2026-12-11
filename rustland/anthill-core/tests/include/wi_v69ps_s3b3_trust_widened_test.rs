@@ -276,9 +276,11 @@ fn a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_ever
 
 /// A CONSTRUCTION WITH A VARIABLE IS TRUSTED WHERE THE CLAUSE ESTABLISHED THE VARIABLE.
 /// `boxOf(?c: Colour) :- isBox(box(v: ?c))`: `?c` is `boxOf`'s own typed column, at `Colour`,
-/// the type of `box`'s field in `Box[T = Colour]`. The control, `anyBox(?c)`, types no column:
-/// its `?c` is no value anything checked, and `isBox` checks the box. The control passes under
-/// every back-out, by design.
+/// the type of `box`'s field in `Box[T = Colour]`. The control, `anyBox(?c)`, writes no type on
+/// `?c`: since 077 S3b step 5 it is a check-only column at `Colour`, which is evidence for no
+/// column that fills, so `isBox` checks the box. The control passes under every back-out of step
+/// 3, by design, and FAILS under 077 S3b.5's [E], where the check-only column is evidence for
+/// `isBox`'s: the call is trusted.
 /// FAILS under CV.
 #[test]
 fn a_construction_with_an_established_variable_is_trusted() {

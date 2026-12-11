@@ -121,7 +121,9 @@ fn definite(shown: &[&str]) -> Vec<(String, bool)> {
 /// A GUARDED COLUMN FILLS THROUGH ITS OWN `SortDomain`. `anyOf[A](?x: A) :- Marker[T = A], true`
 /// leaves `?x` open, and `anyOf[A = Colour](?x)` passes `Colour`'s `SortDomain` beside its
 /// `Marker`: the column's fill generates the three colours. Before S3.5 the guard kept the column
-/// to its conformance check, which cannot generate: one undecided answer. Fails under [G].
+/// to its conformance check, which cannot generate: one undecided answer. Fails under [G]. And
+/// under 077 S3b.5's [E]: `colours`' `?x` is a check-only column at `Colour`, and taken as
+/// evidence for `anyOf`'s column, which fills, it answers one conditional `?_`.
 #[test]
 fn a_guarded_column_fills_through_its_sort_domain() {
     let mut kb = crate::common::load_kb_with(PROGRAM);

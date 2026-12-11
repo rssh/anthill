@@ -610,7 +610,9 @@ fn lf1_dir() -> PathBuf {
 ///
 /// FAILS WITH lf1 AS IT WAS (`fact real_pose_at(0, Leader, …)` beside the step): the
 /// four are refused, each naming `real_pose_at/3`. The emitter's change backed out, it
-/// passes either way — which is the point: the model no longer leans on the reading.
+/// passes either way — which is the point: the model no longer leans on the reading. FAILS
+/// under 077 S3b.5's [S], where the emitter reads a check-only column's bound: the proofs are
+/// refused, "the bound of … has no SMT sort".
 #[test]
 fn lf1s_proofs_read_the_launch_geometry_and_not_the_recursion() {
     let dir = lf1_dir();
@@ -899,7 +901,9 @@ fn a_clause_is_selected_by_the_frame_being_read_and_no_other() {
 /// The two leaks of `a_clause_is_selected_by_the_frame_being_read_and_no_other`, and
 /// `chosen`, over option sorts with no parameter: `gain`'s column is an `OF` and `wrap`'s
 /// an `OOF`, types with no variable in them, so no citation leaves one open (060.1 §9)
-/// and neither gets a bound (WI-20261013-WF14Z). The frames are read as the `Option`
+/// and neither gets a bound the emitter reads (WI-20261013-WF14Z gave them none; since 077
+/// S3b step 5 each is a check-only column, whose bound `ProgramClause::type_bounds` leaves
+/// out). The frames are read as the `Option`
 /// fixture's were before those two: `claim0` and `claim_a` are refused in the world of
 /// the clause whose head is the nullary `nf`, and `chosen` selects by what its call
 /// writes. (`claim0` came here from the `Option` fixture with WI-20261127-DAPCN.)
@@ -938,6 +942,8 @@ namespace test.kf2sd.framesn
 end
 "#;
 
+/// FAILS under 077 S3b.5's [S], where the emitter reads a check-only column's bound: `claim_a`
+/// is refused, "the bound of `?var_2` has no SMT sort".
 #[test]
 fn a_clause_is_selected_by_the_frame_being_read_through_a_column() {
     let out = dry_run("framesn", FRAMES_NOMINAL);

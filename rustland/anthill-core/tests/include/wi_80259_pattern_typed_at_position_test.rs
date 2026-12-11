@@ -809,14 +809,21 @@ fn a_constructor_is_never_matched_by_its_last_segment() {
     );
 }
 
-/// WHAT IS STILL READ BY ITS NAME, pinned as it is: a value whose functor the LOADER left
-/// unresolved. A fact written where `red` is not imported holds the name `red` — an atom,
-/// no constructor of anything — and `case red()` over that field answers through the
-/// matcher's comparison of the atom's name (`eval::pattern::functor_matches`). With one
-/// symbol compared and nothing else this died `match_failed` (MEASURED, review): the
-/// defect is the fact, which is not held to its field's type where it is loaded.
+/// A NAME THE LOADER LEFT UNRESOLVED IN DATA, pinned as it is: a value whose functor the LOADER
+/// left unresolved. A fact written where `red` is not imported holds the name `red` — an atom,
+/// no constructor of anything. Where nothing checks it, `case red()` over that field answers
+/// through the matcher's comparison of the atom's name (`eval::pattern::functor_matches`); with
+/// one symbol compared and nothing else this died `match_failed` (MEASURED, review). The defect
+/// is the fact, which is not held to its field's type where it is loaded.
+///
+/// Since 077 S3b step 5 the clause that reads the field refuses the name: `col`'s typing types
+/// `?c` at `Color`, a check-only column, and its check holds of no atom. So `go()` answers `0`,
+/// the empty list's arm, where it answered `7` through the matcher. With `red` imported where the
+/// fact is written, the fact holds the constructor, and `go()` answers `7` (the control). FAILS
+/// under that step's [C] and [N] (`go()` answers `7` without the import); the control passes
+/// either way.
 #[test]
-fn a_name_the_loader_left_unresolved_in_data_is_read_by_that_name() {
+fn a_name_the_loader_left_unresolved_in_data_is_refused_where_a_column_checks_it() {
     let src = r#"
 namespace wi80259.data.shop
   import anthill.prelude.{Int64}
@@ -849,7 +856,13 @@ namespace wi80259.data.user
       case nil() -> 0
 end
 "#;
-    assert_eq!(run_int64(src, "wi80259.data.user.go"), Ok(7));
+    assert_eq!(run_int64(src, "wi80259.data.user.go"), Ok(0), "the name `red`, refused by `col`'s check");
+    let imported = src.replace(
+        "  fact item(c: red, n: 1)\n",
+        "  import wi80259.data.shop.Color.{red}\n  fact item(c: red, n: 1)\n",
+    );
+    assert_ne!(imported, src, "the fixture writes the fact");
+    assert_eq!(run_int64(&imported, "wi80259.data.user.go"), Ok(7), "the control: the constructor `red`");
 }
 
 /// NOT REACHED, pinned as it is. A name the scope resolved to something that is no

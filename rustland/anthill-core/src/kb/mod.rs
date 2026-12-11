@@ -685,6 +685,14 @@ struct RuleEntry {
     /// bound. Set by the rule typer (`typing::record_fixed_bound_types`); empty where the
     /// typing fixed none, and for a clause it did not type.
     fixed_bound_types: Vec<(u32, TermId)>,
+    /// 077 S3b step 5 — the CHECK-ONLY columns among `type_bounds`, by De Bruijn index: an
+    /// unwritten head column the clause's typing typed at a sort with constructors and no
+    /// variable (`typing::install_inferred_column_bounds`). The typed-head pass gives such a
+    /// column its type's `check` in front of the body and no `fill`; a written bound, and one
+    /// the typing gave with a variable in it, gets both. Every slot here has a bound there, and
+    /// keeps it: a writer of the bounds copies them and only prepends frame variables, which
+    /// moves no De Bruijn index.
+    check_only_bounds: Vec<u32>,
     /// Provider obligations on carrier-type frame slots, closed against the same
     /// frame as type_bounds. These are spec instances, never value types.
     provider_requirements: Vec<RuleProviderRequirement>,
@@ -6321,6 +6329,7 @@ impl KnowledgeBase {
             label: None,
             type_bounds: Vec::new(),
             fixed_bound_types: Vec::new(),
+            check_only_bounds: Vec::new(),
             provider_requirements: Vec::new(),
             type_params: Vec::new(),
             head_projections: Vec::new(),
@@ -9624,8 +9633,16 @@ impl KnowledgeBase {
             domain: rule.domain,
             meta: rule.meta,
             shared_arity: rule.shared_arity,
-            type_bounds: rule.type_bounds.clone(),
-            frame_type_params: if rule.type_bounds.is_empty() {
+            // A check-only column's bound (077 S3b step 5) is the typing's, not a typed head
+            // variable the clause writes: the emitter declares a variable's sort from what is
+            // written, and has none for many a sort a body types a column at.
+            type_bounds: rule
+                .type_bounds
+                .iter()
+                .filter(|(d, _)| !rule.check_only_bounds.contains(d))
+                .cloned()
+                .collect(),
+            frame_type_params: if rule.type_bounds.iter().all(|(d, _)| rule.check_only_bounds.contains(d)) {
                 Vec::new()
             } else {
                 // The same reversal `install_rule_type_bounds` keys a bound by: the
@@ -11922,6 +11939,27 @@ impl KnowledgeBase {
         self.rules[id.index()].fixed_bound_types = fixed;
     }
 
+    /// 077 S3b step 5 — whether `id`'s bound at De Bruijn index `d` is a check-only column's
+    /// ([`RuleEntry::check_only_bounds`]): its type's `check` in front, and no `fill`.
+    pub(crate) fn is_check_only_bound(&self, id: RuleId, d: u32) -> bool {
+        self.rules[id.index()].check_only_bounds.contains(&d)
+    }
+
+    /// 077 S3b step 5 — mark `id`'s bounds at `slots` check-only ([`Self::is_check_only_bound`]);
+    /// the rule typer's, right after it installed them.
+    pub(crate) fn mark_check_only_bounds(&mut self, id: RuleId, slots: &[u32]) {
+        let entry = &mut self.rules[id.index()];
+        for d in slots {
+            assert!(
+                entry.type_bounds.iter().any(|(b, _)| b == d),
+                "a check-only column is a column with a bound"
+            );
+            if !entry.check_only_bounds.contains(d) {
+                entry.check_only_bounds.push(*d);
+            }
+        }
+    }
+
     /// Register one explicit provider obligation on a carrier type variable.
     pub(crate) fn add_type_var_provider_requirement(&mut self, carrier: VarId, instance: TermId) {
         if self
@@ -12203,6 +12241,10 @@ impl KnowledgeBase {
         entry.globals = globals;
         entry.arity = entry.globals.len() as u32;
         entry.type_bounds = bounds;
+        debug_assert!(
+            entry.check_only_bounds.iter().all(|d| entry.type_bounds.iter().any(|(b, _)| b == d)),
+            "a writer of a clause's bounds keeps its check-only columns' bounds",
+        );
     }
 
     /// WI-20260903-FCZ3N — install this equation's WRITTEN RHS occurrence (see the

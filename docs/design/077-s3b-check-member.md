@@ -1,10 +1,11 @@
 # 077 S3b — the `check` member (proposal 077 §9, question 8)
 
 Status: drawn 2026-12-10 (WI-20261127-V69PS), against the code on 93213a999. S3 is built (its
-record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Of S3b's six steps, four are
+record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Of S3b's six steps, five are
 built: step 1, the `check` member (e3ba66c8f); step 2, the written `domain` goal goes (7408bbe55);
-step 3, the trust rule widened (7455da8f6); and step 4, the guard is the deep `check` ("S3b.4 —
-built", reviewed, gated, its spec text applied 2026-12-11). The programs below are kept in
+step 3, the trust rule widened (7455da8f6); step 4, the guard is the deep `check` (b3701b120); and
+step 5, a column that checks and does not generate ("S3b.5 — built", reviewed, gated, its spec
+text applied 2026-12-11). The programs below are kept in
 `docs/measurements/077-s3b/`.
 
 ## What S3b owes
@@ -1859,3 +1860,324 @@ fill."
 prepended to the body. A sentence at the end of its first paragraph:
 
 > A type with a domain gets more: its `check` in front, and its `fill` after the body (*A typed column's tests*, §5.3).
+
+## S3b.5 — measured (2026-12-11)
+
+Step 5 of the plan: a column that checks and does not generate (YFD7F's S4). Measured on
+b3701b120, with the rule built in the tree as a prototype behind a switch, `ANTHILL_S3B5`
+(`docs/measurements/077-s3b/s3b5-probe.patch`; the runs `s3b5-runs.sh`, the census
+`s3b5-census.py`).
+
+**The prototype.** `install_inferred_column_bounds` gives an unwritten head column the type the
+typer infers for it when that type has no variable, is a sort with constructors, and has a
+dictionary route for its `SortDomain`. Such a column is CHECK-ONLY: the typed-head pass puts the
+type's `check` in front of the body (`apply_check`, with the operands the column's fill would
+have) and the column's dictionary read after it, and no guard and no fill. A trusted call drops
+the check. The switch says what the check does where the caller hands an unbound argument:
+
+- **W**: the check runs, and waits until the body binds the value. Every value the clause answers
+  is checked.
+- **N**: the check is dropped at the open. Only a value the caller hands in, complete or in part,
+  is checked.
+
+Unset, the prototype builds no check-only column and writes the census.
+
+**The census** (the run with the switch unset): the unwritten head columns whose inferred type has
+no variable, by distinct site.
+
+| the inferred type | sites | in the stdlib | tests |
+|---|---|---|---|
+| a sort with constructors, a derived domain | 553 | 30 | 1343 |
+| a sort with constructors, a written domain | 13 | 0 | 14 |
+| a sort with constructors whose bound is not fillable | 34 | 5 | 38 |
+| a sort with no dictionary route (a bare `Box`, `Option[T = ?T]`) | 6 | 1 | 5 |
+| a type with no `SortDomain` | 210 | 39 | 960 |
+| `Bool` | 147 | 0 | 136 |
+| a primitive (its check is the outer-type test) | 3650 | 82 | 2928 |
+| a tuple | 30 | 0 | 52 |
+| other | 15 | 0 | 40 |
+
+The first two kinds are check-only in the prototype: 566 sites, 30 in the stdlib, among them
+`TotalFloat`'s `eq` and the realization's `realizes_effect` and `effect_map_entry`. The census
+writes a line in several writes, so about 56 of its 116 566 lines interleave and are not counted.
+
+**Found by the runs**, each fixed in the prototype:
+
+- **Trust.** Step 3's evidence counts a column the typed-head pass gave a read. A check-only column
+  has one, so its callee was trusted and dropped its `fill`, and nothing generated the value.
+  DAPCN's S3.3 and S3.5 rows and SHED7's `the_second_column_pins_the_first_columns_element`
+  answered one conditional `[?_]` where they generated three colours. Under N, WI-742's
+  `typed_hits(?v) :- src(?v), ok(?v)` answered `thing(n: 1)` as a `Colour`. Counting no
+  check-only column as evidence made YFD7F's two linear rows quadratic: `memX`'s recursion on its
+  tail checked each tail again. The fix kept: a check-only column is evidence for a check-only
+  callee column only, which has no `fill` to drop.
+- **The SMT emitter** reads a clause's typed head variables (`ProgramClause::type_bounds`) and
+  refused a check-only bound it has no SMT sort for: 6 rows of smt-gen, FHEEK and KF2SD. A
+  check-only bound is left out of `ProgramClause::type_bounds`.
+
+**The workspace**, with both fixes:
+
+| | passed / failed / ignored |
+|---|---|
+| switch unset | 13 515 / 0 / 26, HEAD's |
+| W | 13 503 / 12 / 26 |
+| N | 13 511 / 4 / 26 |
+
+**Moved in both modes (4):**
+
+- **8RJK8, two rows.** Their helper `rewritten_body_goal` takes the opened body's one goal, and
+  `q1(?r) :- ?r <=> pick(1)` has three now: the check, the goal and the read.
+- **YR3N7's `a_check_written_as_a_goal_costs_what_a_clause_per_constructor_costs`.** `only_lpc(?l)
+  :- SortDomain[T = List[T = Product]].check(?l)` types `?l` by its written check, so the column's
+  check runs in front of it: 20 steps per element where 10.
+- **S3.4's `a_later_load_that_makes_a_relation_one_of_no_type_loads_over_a_woven_clause`
+  panics** in `bind_citation_reads`: "a citation marker carries one slot per position of its
+  relation's layout". The later load's `rule kw([1], ?b) :- ?b <=> ["r"]` gets a read, and
+  `kwAt`'s marker, woven by the first load, has no slot for it. HEAD panics the same way when that
+  clause writes the type, `?b: List[T = String]` (MEASURED with the switch unset). The layout is
+  read off the relation at the open (`requirement_read_counts`), and the slots off the marker. So
+  the panic is HEAD's; step 5 makes it reachable without a written type.
+
+**Moved under W only (8)**, in three groups. Each test asks with an unbound argument, so N runs no
+check there.
+
+- **A value outside a written domain is dropped.** V69PS's
+  `a_sortdomain_blocks_fill_is_its_carriers_domain`: `Colour`'s block lists `red` and `green`, and
+  the carrier's own `rule fill(?x) :- ?x <=> blue()` answers nothing where it answered `blue`.
+- **A value the body builds outside its type is dropped.**
+  - YR3N7's `the_controls_refuse_and_bind_as_before`: `rule mk3(?s) :- h3(?e), ?s <=> S(products:
+    [?e])`, over `fact h3(1)` and `fact h3(Product(1, 2))`, answers `S(products: [Product(1,
+    2)])` alone where it answered both.
+  - A fact that names a constructor its namespace does not import holds the bare name. 80259's
+    row says of it: "the defect is the fact, which is not held to its field's type where it is
+    loaded". 80259's `col(?c) :- item(c: ?c, n: ?n)` drops the name `red`, so `go()` answers 0
+    where it answered 7. cpp-gen's WI-760 and WI-774 rows lose `MutRef` from `realizes_effect`:
+    their facts name `MutRef` without importing it. With `ReceiverForm.{SharedRef, MutRef}`
+    imported, W answers `MutRef` (MEASURED by the CLI).
+- **An answer with an open part turns conditional.** The check waits on the open part, and
+  nothing binds it. CZJ2N's `data_slot(?t) :- ?t <=> account` answers the pattern `account(id: ?,
+  name: ?)`, VNWAW's `slotVd(?t) :- ?t <=> zzvd.inner.acct` the pattern `acct(n: ?)`, and DEY66's
+  `value(?r)` the list `cons(head: 9, tail: ?_)`.
+
+**A small program** (`s3b5-probe.anthill`): `Hue` has `hr`, `hg` and `hb`, and its written domain
+lists `hr` and `hg`.
+
+```anthill
+fact pal(hr)
+fact pal(hb)
+rule anyHue(?h) :- pal(?h)
+rule boxed(?b) :- ?b <=> box(v: hb)
+rule takesBox(?b) :- ?b <=> box(v: ?h), pal(?h)
+rule firstX(?x, ?l) :- ?l <=> cons(head: ?x, tail: ?), ?x <=> 5
+```
+
+| query | switch unset | W | N |
+|---|---|---|---|
+| `anyHue(?h)` | `hr`, `hb` | `hr` | `hr`, `hb` |
+| `anyHue(hb)` | true | no | no |
+| `boxed(?b)` | `box(v: hb)` | none | `box(v: hb)` |
+| `takesBox(box(v: hb))` | true | no | no |
+| `firstX(?x, [5, 6])` | 5 | 5 | 5 |
+
+Under N a relation refuses a value it answers: `anyHue(?h)` answers `hb`, and `anyHue(hb)` is
+refused.
+
+**Row 1's junk, handed in by a host** (`s3b5-host-junk-probe.rs`, a probe row kept out of the
+build). `operation junk() -> List[T = Int64]` is bound to a host function that returns
+`cons(head: 5, tail: "junk")`. The typer types `memX`'s `?l` at `List[T = Int64]`:
+
+```anthill
+rule memX(?x: Int64, ?l) :- (?l <=> cons(head: ?x, tail: ?)) | (?l <=> cons(head: ?, tail: ?t), memX(?x, ?t))
+```
+
+| goal | switch unset | W | N |
+|---|---|---|---|
+| the query `memX(5, Src.junk())` | 1 | 0 | 0 |
+| `viaVar(?n) :- ?l <=> Src.junk(), memX(5, ?l), ?n <=> 1` | 1 | 0 | 0 |
+| `viaRule(?n) :- memX(5, Src.junk()), ?n <=> 1` | 1 | 1 | 1 |
+| the query `memU(5, Src.junk())`, `memX` with both columns untyped | 0 | 0 | 0 |
+| the query `memX(5, [5, 6])` | 1 | 1 | 1 |
+
+`viaRule`'s call is trusted (step 3: a call with no variable, of an operation with no type
+parameter that declares no effect), so `memX` runs no check there. `memU`'s `?l` is typed `List[T
+= ?A]`, with a variable, and HEAD already gives it the guard and the fill.
+
+**Cost.** The suite's largest binary, `wi_tests`: 128.5 s with the switch unset, 128.3 s under W,
+123.1 s under N. anthill-todo's `cmd_tests`: 97 s in each. YFD7F's linear rows hold in both
+modes. YFD7F's measure of the full bound, guard and fill, took anthill-core from about 260 s to
+1231 s.
+
+## S3b.5 — the plan and the questions (2026-12-11)
+
+- **What the check does where the caller hands an unbound argument.** W: it waits until the body
+  binds the value, and checks it, so a relation never answers a value it would refuse. N: it is
+  dropped, and only a value the caller hands in is checked; `anyHue(?h)` answers `hb` and
+  `anyHue(hb)` refuses it, and a check-only callee trusted by a check-only caller relies on a
+  check the caller did not run. **DECIDED (user, 2026-12-11): W.** The 8 rows W alone moves are
+  pinned again with what they answer now, each with its reason at its site.
+- **A clause loaded after a woven citation.** The layout a citation's slots follow is the
+  relation's clauses in load order, read at the open. A later load's clause with a read comes
+  after every clause the citation was woven for, and the marker carries no slot for it. MEASURED
+  in the prototype: such a clause finds its own dictionaries, as a read nothing was routed to does.
+  S3.4's row answers `["a"]`, `["r"]` and `nil`, as one load of both does, and so does its clause
+  with the type written, `?b: List[T = String]`, which panics at HEAD. Taken without a question:
+  the S3.4 review decided this later load loads (the user, 2026-12-05), and the spec says nothing
+  of a woven citation over a later load. Refusing it would refuse a load that loads at HEAD.
+
+The build, from the prototype:
+
+1. **Check-only columns.** An unwritten head column whose inferred type has no variable, is a sort
+   with constructors, has a fillable bound and has a dictionary route for its `SortDomain` gets
+   that type as its bound, marked check-only on its clause. A type with no route or no fill gets
+   nothing, as at HEAD (40 sites of the census), and so does a primitive, `Bool`, a tuple and a type
+   with no `SortDomain` (4 037 sites; the last is step 6's).
+2. **The typed-head pass** gives a check-only column the type's `check` in front of the body, with
+   the operands its fill would have, and its dictionary read after the body: no guard, no fill.
+3. **The open.** A trusted check-only column drops its check. Untrusted, it keeps it, and at an
+   unbound value the check waits (W).
+4. **Trust.** A check-only column is evidence for a check-only callee column only: a callee with a
+   `fill` keeps it.
+5. **The SMT emitter** reads no check-only bound (`ProgramClause::type_bounds` leaves it out).
+6. **A clause loaded after a woven citation** finds its own dictionaries.
+7. **Rows.** New: row 1's junk from a host, W's answers over a written domain (`anyHue`), nothing
+   generates (an open tail answers once, conditional), a later load's clause with a written type
+   over a woven citation. Pinned again: the 8 rows W moves, each with its reason; 8RJK8's helper
+   reads the body's own goal; YR3N7's cost row asks its check from a nullary relation, as `i1`
+   asks the hand-written clauses; cpp-gen's two fixtures import the constructors they name.
+
+## S3b.5 — built (2026-12-11)
+
+From the prototype, with W as decided. The prototype's switches are gone (its patch is kept,
+`docs/measurements/077-s3b/s3b5-probe.patch`); each mechanism has a back-out switch instead
+(below).
+
+**The mark** (`RuleEntry::check_only_bounds`). A check-only column has a bound in `type_bounds`, as
+a written one does, and its De Bruijn index in `check_only_bounds` too. The rule typer marks it
+(`KnowledgeBase::mark_check_only_bounds`, which asserts each slot has a bound), and the readers ask
+`is_check_only_bound`. A writer of the bounds only prepends frame variables, which moves no De
+Bruijn index, so the mark stays valid (`extend_rule_frame_with_bounds` asserts so in a debug
+build). `deep_clone` copies it.
+
+**The rule typer** (`typing::install_inferred_column_bounds`). A column whose inferred type has no
+variable is given that type as its bound, marked check-only, where the type is a sort with
+constructors, its bound is fillable and its `SortDomain` has a dictionary route
+(`check_only_column_type`, through `ground_domain_route`, which `ground_domain_dictionary` now
+calls too). Any other such column gets nothing, as at HEAD.
+
+**The typed-head pass** (`typing::install_typed_head_domain_goals`). A check-only column gets the
+type's `check` in front of the body, with the operands its fill would have, and its dictionary read
+after the body. It gets no guard and no fill. A check-only column whose type has no domain is a
+fault: the rule typer asked.
+
+**The open** (`resolve::untrusted_column_drops`). `typed_column_goal_positions` finds a column's
+goals as a `TypedColumnGoals { read, tests }`, where `tests` is `ColumnTests::Filled { guard, check,
+fill }` or `ColumnTests::CheckOnly { check }`. A column whose goals do not match its mark is a
+fault. A check-only column that is not trusted drops nothing, so its check runs whatever its
+argument (W). A trusted one drops its check.
+
+**Trust** (`typing::trusted_columns`). A goal's evidence is a `GoalEvidence { filled, checked }`.
+`filled` is HEAD's: what the clause's columns with a fill establish. `checked` adds its check-only
+columns. A callee's check-only column reads `checked`, and a column with a fill reads `filled`
+(`GoalEvidence::for_column`). `checked` is a second fixpoint along the path only where the clause
+has a check-only column.
+
+**The SMT emitter** reads no check-only bound: `ProgramClause::type_bounds` leaves them out. The
+emitter declares a variable's sort from what the clause writes.
+
+**A clause loaded after a woven citation** (`resolve::bind_citation_reads`). Where the clause's
+reads lie past the marker's slots, it comes after every clause the citation was woven for, and its
+reads find their own dictionaries.
+
+**MEASURED** (2026-12-11, the whole workspace, before the rows): 13 504 passed, 12 failed, 26
+ignored. The 12 are the 11 rows W moves (8 under W alone, and 3 under W and N) and RAH0Z's guard,
+which names the probe's host registration.
+
+### S3b.5 — back-outs (MEASURED 2026-12-11)
+
+`docs/measurements/077-s3b/s3b5-backouts.py` puts seven switches in the tree, each read from
+`ANTHILL_S3B5_OUT`, and `s3b5-backouts.sh` runs `anthill-core`'s unit tests and `wi_tests` under
+each, optimized; S and the control run `anthill-cli`'s `cli_tests` and `anthill-smt-gen`'s tests
+too. G fills every check-only column, as YFD7F measured the full bound (anthill-core over 1 200
+s), so it runs step 5's own rows alone. The switches are out of the tree again.
+
+| switch | what it backs out | rows that fail |
+|---|---|---|
+| none | nothing: the switches compiled in, none set | 0, of 718 unit, 10 745 `wi_tests`, 335 `cli_tests`, 133 smt-gen |
+| C | no check-only column, as before step 5 | 8: step 5's `a_clause_answers_no_value_its_columns_type_refuses`, `a_check_only_column_generates_nothing` and `a_list_a_host_hands_in_is_checked_where_it_enters`; 80259, CZJ2N, DEY66, VNWAW, YR3N7's controls |
+| N | the check dropped at an unbound argument | 7: C's, but the host's junk list, which is handed in bound |
+| G | a check-only column filled as well: guard, check and fill | 1: `a_check_only_column_generates_nothing` |
+| E | a check-only column is evidence for every callee column | 6: `a_check_only_caller_is_no_evidence_for_a_callee_that_fills`; ATVC1's last repair, DAPCN S3.3's row 2, DAPCN S3.5's guarded column, SHED7's tie, S3b.3's control `anyBox` |
+| X | a check-only column is evidence for no callee column | 2: YFD7F's `a_list_column_the_clause_does_not_type_is_linear` and `a_typed_recursion_on_its_own_tail_is_linear` |
+| L | a later load's clause looks its reads up in the woven citation's slots | 2: S3.4's two later-load rows (the open panics) |
+| S | the SMT emitter reads a check-only bound | 6: smt-gen's cross-namespace rows (2), FHEEK (2) and KF2SD (2) in `cli_tests` |
+
+Each row says at its site which switches fail it. Passing under every switch, by design: 8RJK8's
+two rows (the helper reads the body's own `<=>`), YR3N7's cost row (its checks are asked from
+nullary relations), the provision row (`green` is in the domain), cpp-gen's two fixtures (they
+import the constructors they name), and the twins and controls of step 5's rows.
+
+### S3b.5 — reviewed (/code-review high, 2026-12-11)
+
+Five findings, all minor; four fixed, one measured and needing no change:
+
+- `install_inferred_column_bounds`' doc said a concrete type "would change no answer" with a
+  check. It now says such a type gives a check-only column. Fixed.
+- A sort whose `SortDomain` route does not build gets no check, silently. That is HEAD's and the
+  plan's (step 6's); the site now says so, and names the census. Fixed.
+- `check_only_column_type` reads the bound undealiased, and the weaving dealiases it. MEASURED, no
+  change: a column inferred through an alias is checked (`sort Tint = Hue`, `entity item(c:
+  Tint)`, `rule direct(?h) :- item(c: ?h)` answers `hr` alone over `hr` and `hb`), and a type
+  that is no alias reads the same either way, so the weaving's assert cannot fire.
+- `program_clause` decided `frame_type_params` on the bounds before it left the check-only ones
+  out. It decides on those it hands. Fixed.
+- A garbled comment at the open's trusted drop. Fixed.
+
+### S3b.5 — gate (2026-12-11)
+
+After the review's fixes: `scripts/test.sh`, the whole workspace, 13 520 passed, 0 failed, 26
+ignored (step 4's 13 515, and step 5's five new rows); `scripts/families.sh` green, every family
+run (8 465 programs) and no verdict moved; the two-step control (`ANTHILL_TEST_OPT=2
+ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`), 12 425 passed, 0 failed, 9
+ignored (step 4's 12 420, and the five). No stdlib file changed, so scaland is not run.
+
+### S3b.5 — the spec text (agreed with the user 2026-12-11, "Yes"; applied)
+
+**§5.3, *A typed column's tests*,** after "A query's typed variable runs the guard and the `fill`.":
+
+> A column the clause writes no type on has the type the clause's typing gives it (§8.1).
+> If that type has no variable, is a sort with constructors and has a domain, the column runs the
+> `check` alone.
+> It has no guard and no `fill`, so it generates no value.
+> The `check` runs whatever the argument.
+> At an unbound argument it waits until the body binds the value.
+> So the clause answers no value the type's domain leaves out.
+> Over `fact pal(hr)` and `fact pal(hb)`, `rule anyHue(?h) :- pal(?h)` answers `hr` alone, where
+> `Hue`'s domain lists `hr` and `hg`.
+> `rule openHues(?l) :- ?l <=> cons(head: hr, tail: ?)` answers once: the tail stays open, and the
+> `check` waits on it.
+> A value from outside is checked where it enters.
+> Where a host's `junk()` returns `cons(head: 5, tail: "junk")`, `memX(5, junk())` is refuted, over
+> `rule memX(?x: Int64, ?l) :- …`.
+> At any other type with no variable the column has no test: an inferred `Bool`, `Int64` or tuple
+> holds what the body binds.
+
+**§5.3, the trust rule,** after the paragraph that ends "`isHue(hb)` is refuted where `Hue`'s
+domain lists `hr` and `hg`, though `hb` is a `Hue`.":
+
+> A column of the caller that checks and does not fill is evidence too, with its parts and its
+> binders as above.
+> It is evidence only for a callee's column that does not fill either.
+> A callee's column with a `fill` is not trusted on it: trusted, it would drop its `fill`, and
+> nothing would generate the value.
+> `rule viaColours(?x) :- colours(?x)`, over `rule colours(?x: Colour) :- true`, answers the three
+> colours.
+
+and after "`memT(?x: Int64, ?l: List[T = Int64])`'s recursion on its own tail walks the list once:
+n steps where it took n².":
+
+> So does `memX(?x: Int64, ?l)`'s, whose `?l` checks and does not fill.
+
+**§8.1,** the sentence "… and a column the body types at a data sort with a variable in it is given
+that type as its bound, with the check a written one gets." gains a parenthesis before its period:
+
+> (a column it types at a sort with no variable is only checked, *A typed column's tests*, §5.3)

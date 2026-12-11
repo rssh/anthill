@@ -107,7 +107,7 @@ const DOMAINS: &str = "namespace v69ps.s2b
       rule fill(red) :- true
       rule fill(green) :- true
     end
-    rule fill(?x) :- ?x <=> blue()
+    rule fill(?x) :- ?x <=> green()
   end
   import v69ps.s2b.Colour.{red, green, blue}
   rule all(?x: Colour) :- true
@@ -126,8 +126,10 @@ end
 
 /// A `SortDomain` BLOCK'S `fill` IS ITS CARRIER'S DOMAIN (077 §1): a column typed `Colour` answers
 /// the block's `red` and `green`, not the three values the derivation gives; the carrier's own rule
-/// `fill` takes none of the block's clauses and answers `blue` alone (077 §2: a head in a block
-/// names the block's own rule); and a block's rule calls its sibling, `fill(?p)` in `Nat`'s, so the
+/// `fill` takes none of the block's clauses and answers `green` alone (077 §2: a head in a block
+/// names the block's own rule). It answered `blue` until 077 S3b step 5, since which its typing
+/// types `?x` at `Colour`, a check-only column, whose check refuses the `blue` the block's domain
+/// leaves out; `green` is in it, so the row passes under every switch of that step, by design; and a block's rule calls its sibling, `fill(?p)` in `Nat`'s, so the
 /// domain answers `z`, `s(z)`, `s(s(z))` in order. FAILS with `derive_sort_domains` not reading
 /// the block (the column answers 3), and with the converter not naming the block's rules its own
 /// (the carrier's `fill` answers the block's values too).
@@ -148,7 +150,7 @@ fn a_sortdomain_blocks_fill_is_its_carriers_domain() {
     assert!(colours.iter().any(|c| c.ends_with("red")) && colours.iter().any(|c| c.ends_with("green")), "{colours:?}");
     let own = shown(&mut kb, "v69ps.s2b.Colour.fill");
     assert_eq!(own.len(), 1, "the carrier's own `fill`: {own:?}");
-    assert!(own[0].ends_with("blue"), "{own:?}");
+    assert!(own[0].ends_with("green"), "{own:?}");
     let first: Vec<String> = shown_n(&mut kb, "v69ps.s2b.nats", 3);
     assert!(first[0].ends_with("z") && first[1].contains("s(p: ") && first[2].contains("s(p: s(p: "), "{first:?}");
 }

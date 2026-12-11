@@ -341,9 +341,15 @@ rule slotVd(?t) :- ?t <=> zzvd.inner.acct
         "…and so does a RULE BODY's — the third walk, and the one this ticket edits"
     );
 
-    let mut bound = crate::common::definite_unary(&mut kb, "slotVd");
-    assert_eq!(bound.len(), 1, "`slotVd` binds exactly once; got {bound:?}");
-    let bound = bound.pop().expect("checked above");
+    // Since 077 S3b step 5 the answer waits: the clause's typing types `?t` at `acct`'s type, a
+    // check-only column, and its check waits on the pattern's field, which nothing binds. FAILS
+    // under that step's [C] and [N] (the answer is definite); the shape passes either way.
+    let slot = crate::common::query_unary(&mut kb, "slotVd");
+    let [(bound, definite)] = &slot[..] else {
+        panic!("`slotVd` binds exactly once; got {slot:?}");
+    };
+    assert!(!definite, "the column's check waits on the pattern's field");
+    let bound = bound.clone();
     // Read the shape through `TermView`, not by matching a `Value` variant: one term
     // reaches a test on three carriers and an enum match reads the first and panics on
     // the other two.
