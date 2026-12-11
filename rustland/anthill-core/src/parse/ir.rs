@@ -282,6 +282,18 @@ impl SimpleTermStore {
         self.entries[id.index()].span
     }
 
+    /// Give `id` the span of the node it stands for, where it was allocated before that span
+    /// was known: an infix chain's outermost operator, minted from its operands' spans
+    /// ([`super::pratt::desugar_infix_chain`]), spans the whole `infix_term`.
+    pub(crate) fn set_span(&mut self, id: ParseTermId, span: Span) {
+        self.entries[id.index()].span = span;
+    }
+
+    /// Whether `id` was allocated after the store held `len` terms ([`Self::len`]).
+    pub(crate) fn allocated_since(&self, id: ParseTermId, len: usize) -> bool {
+        id.index() >= len
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

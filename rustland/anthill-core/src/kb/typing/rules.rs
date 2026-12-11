@@ -1318,7 +1318,7 @@ pub(super) fn domain_dictionary_over(
 /// its label ([`is_domain_param_read`]). Not a guard's read (no `carrier_type`): a guard's
 /// routing refuses a goal that leaves its requirement unsupplied, and this one, in S3.3, is
 /// refused nowhere.
-fn domain_param_read(
+pub(super) fn domain_param_read(
     kb: &mut KnowledgeBase,
     rid: crate::kb::RuleId,
     spec: Symbol,
@@ -1473,6 +1473,36 @@ pub(crate) fn typed_query_variable_goals(
             .to_string());
     };
     let bound = dealias_type(kb, bound);
+    // A spec over its parameter is no value's type (WI-20261006-8DXVK), nor is a sort with a
+    // dictionary and no parameter (074 stage 3): a rule's variable typed at one is refused at
+    // load (`provision::check_rule_sort_uses`), and a query's is refused here, for the same
+    // reason. MEASURED before (077 S3b step 2): `mixed(?x: Marker)` over `fact mixed(1)` and `fact
+    // mixed("a")` reached the kernel's test at run time, which warned and answered both values,
+    // each on a residual `domain(…, Marker)`.
+    let spec_as_type = match parameter_spec_written_as_type(kb, &TermIdView(bound)) {
+        Some((spec, param)) => Some((spec, Some(param))),
+        None => parameterless_spec_written_as_type(kb, &TermIdView(bound)).map(|spec| (spec, None)),
+    };
+    if let Some((spec, param)) = spec_as_type {
+        let var_name = kb.local_name_of(var.name()).to_owned();
+        let spec = kb.qualified_name_of(spec).to_owned();
+        let why = match param {
+            Some(param) => {
+                let param = short_name_of(kb.local_name_of(param)).to_owned();
+                format!(
+                    "a spec over its parameter `{param}`: a value whose sort provides it is the \
+                     `{param}` of a `{spec}`, not a `{spec}`"
+                )
+            }
+            None => "a sort with a dictionary and no parameter: a value typed at it is its \
+                     provider, and a value whose sort provides it is not one"
+                .to_string(),
+        };
+        return Err(format!(
+            "the query's typed variable `?{var_name}` is typed `{spec}`, {why}, so nothing \
+             matches; type it at the provider's own sort"
+        ));
+    }
     let expanded = crate::kb::load::expand_unwritten_type_params(kb, bound);
     if term_mentions_var(kb, expanded) {
         return Err(format!(

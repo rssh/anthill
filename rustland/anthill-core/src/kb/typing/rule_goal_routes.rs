@@ -80,7 +80,10 @@ pub(super) fn route_rule_goal_requirements(
                 let mut written: Vec<Rc<NodeOccurrence>> =
                     if law { Vec::new() } else { kb.rule_body_nodes(rid).to_vec() };
                 written.extend(kb.rule_equation_rhs_node(rid));
-                refuse_unread_brackets(kb, &written, &[], false, &mut refused);
+                // An equation's head is renamed by no block (`block_rule_names_of` reads an
+                // application's), so no equation is a block's rule.
+                let at = WrittenIn::Clause { of_a_block: false };
+                refuse_unread_brackets(kb, &written, &[], false, at, &mut refused);
             }
             if !law {
                 continue;
@@ -113,7 +116,10 @@ pub(super) fn route_rule_goal_requirements(
         let mut own = Vec::new();
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, &mut own);
+            // A written domain's `check` copied from its `fill` is of the block `fill` is written in.
+            let of_a_block = kb.is_block_rule(relation) || kb.written_check_copy_of(rid).is_some();
+            let at = WrittenIn::Clause { of_a_block };
+            refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, at, &mut own);
         }
         route_clause_goals(kb, &mut routing, rid, relation, &mut own);
         match kb.written_check_copy_of(rid) {
@@ -375,12 +381,18 @@ fn route_goals(
         .collect();
     stamp_query_variable_types(kb, query, &sites, &fixed);
     // A bracket nothing reads — on a goal of a relation that declares nothing for it, or on a
-    // relation that is no goal — is refused, as in a rule body (060.1 §2), never dropped.
+    // relation that is no goal — is refused, as in a rule body (060.1 §2), never dropped. A
+    // spec's rule member at a concrete bracket is lowered below, or refused there: one refusal.
     let mut refused = Vec::new();
-    refuse_unread_brackets(kb, query, &sites, false, &mut refused);
+    refuse_unread_brackets(kb, query, &sites, true, WrittenIn::Query, &mut refused);
     refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
     stamp_typed_variable_types(kb, query, &sites, &mut refused);
     let walked = walk_query_goals(kb, site, &sites, &typing.var_types, &mut refused);
+    // 077 S3b step 2 (user, 2026-12-10, "Read brackets in queries") — a spec's rule member at a
+    // concrete bracket (`SortDomain[T = List[T = Letter]].check(nil())`), read through the
+    // dictionary built here as a clause's is (`lower_concrete_member_goals`): after the walk,
+    // which typed the goal as written at its bracket; before the routing.
+    let walked = lower_query_member_goals(kb, walked, &mut refused);
     let mut sites = walked.clone();
     for goal in &walked {
         nested_goals(kb, goal, &mut sites);
@@ -448,6 +460,39 @@ fn route_goals(
             })
         })
         .collect())
+}
+
+/// The query's `goals` with each spec's rule member at a concrete bracket lowered, at any depth
+/// ([`lower_concrete_member_goal`], the lowering a clause's goals take); its refusals join
+/// `refused`.
+fn lower_query_member_goals(
+    kb: &mut KnowledgeBase,
+    goals: Vec<Rc<NodeOccurrence>>,
+    refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
+) -> Vec<Rc<NodeOccurrence>> {
+    let mut sites = goals.clone();
+    for goal in &goals {
+        nested_goals(kb, goal, &mut sites);
+    }
+    let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
+    for site in sites {
+        match lower_concrete_member_goal(kb, &site) {
+            Some(Ok(lowered)) => wraps.push((site, lowered)),
+            Some(Err(refusal)) => refused.push(refusal),
+            None => {}
+        }
+    }
+    if wraps.is_empty() {
+        return goals;
+    }
+    goals
+        .iter()
+        .map(|goal| {
+            map_proved_goals(kb, goal, &|_, n| {
+                wraps.iter().find(|(site, _)| Rc::ptr_eq(site, n)).map(|(_, w)| Rc::clone(w))
+            })
+        })
+        .collect()
 }
 
 /// 077 S3.5c item 6 — THE QUERY'S GOALS WALKED AS A RULE BODY'S ARE ([`dispatch_calls_in_occ`]),
@@ -3921,8 +3966,9 @@ pub(super) fn frame_slot_of(globals: &[VarId], var: VarId) -> Option<u32> {
 }
 
 /// The frame slots of clause `rid` that stand for parameters of the sort it is written in: the
-/// clause variable a typed head at the parameter (`?x: T`) is bound to. A parameter no typed
-/// head names has none.
+/// clause variable a typed head at the parameter (`?x: T`) is bound to, or a `check` at it reads
+/// its dictionary through (077 S3b step 2, `lower_parameter_check_goal`). A parameter neither
+/// names has none.
 pub(super) fn sort_param_slots(kb: &KnowledgeBase, rid: RuleId) -> Vec<u32> {
     let globals = kb.rule_globals(rid);
     kb.type_param_syms_of(kb.rule_domain(rid))
@@ -4809,6 +4855,24 @@ fn same_instance_at_the_goal(
         })
 }
 
+/// Where the goals [`refuse_unread_brackets`] walks are written, as its refusal names the place,
+/// and whether the clause is a provision's `where` block's, whose parameter's domain is read
+/// through a condition of the provision.
+#[derive(Clone, Copy)]
+enum WrittenIn {
+    Clause { of_a_block: bool },
+    Query,
+}
+
+impl WrittenIn {
+    fn said(self) -> &'static str {
+        match self {
+            WrittenIn::Clause { .. } => "a rule body",
+            WrittenIn::Query => "a query",
+        }
+    }
+}
+
 /// A sort's bracket on a relation named in `written` — a clause's body, or an equation's —
 /// where no routing reads it: anywhere but at one of the clause's goal `sites`
 /// (`?r <=> Wrap[T = Int64].el`), or as a goal of a relation with no clause of its own
@@ -4816,15 +4880,18 @@ fn same_instance_at_the_goal(
 /// would answer at every instance.
 ///
 /// `members_lowered`: whether [`lower_concrete_member_goals`] has read `written`'s goals — a
-/// clause's, which it lowered or refused. A rule member's goal at a concrete bracket is then its
-/// to answer for, and not refused again here. Nothing lowers a query's goals, nor an equation's.
+/// clause's, which it lowered or refused — or will ([`lower_query_member_goals`], a query's, 077
+/// S3b step 2). A rule member's goal at a concrete bracket is then its to answer for, and not
+/// refused again here. Nothing lowers an equation's.
 fn refuse_unread_brackets(
     kb: &mut KnowledgeBase,
     written: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
     members_lowered: bool,
+    written_in: WrittenIn,
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
+    let place = written_in.said();
     let mut stack: Vec<Rc<NodeOccurrence>> = written.to_vec();
     let mut unread: Vec<(Rc<NodeOccurrence>, Symbol, bool)> = Vec::new();
     while let Some(node) = stack.pop() {
@@ -4842,8 +4909,8 @@ fn refuse_unread_brackets(
             // A clause's member goal at a concrete bracket was lowered, or refused where it could
             // not be (077 S3.1): one refusal, not two. MEASURED with the lowering off and this
             // skip kept, such a goal loaded and answered nothing — so the skip reads the flag,
-            // never the goal's shape alone. A query's goal is lowered by no one; its pattern takes
-            // no receiver bracket today (`load`'s query conversion refuses one).
+            // never the goal's shape alone. A query's is lowered after its walk (077 S3b step 2,
+            // `lower_query_member_goals`), and an equation's by no one.
             let lowered_there = members_lowered && goal && concrete_member_goal(kb, &node).is_some();
             if relation && recv_type.is_some() && !lowered_there && (!goal || !kb.has_clauses_under(*functor)) {
                 unread.push((Rc::clone(&node), *functor, goal));
@@ -4867,7 +4934,7 @@ fn refuse_unread_brackets(
                         },
                         expected: format!("the relation written without the bracket, `{name}(…)`"),
                         actual: format!(
-                            "a bracket on `{name}` in a rule body is read where the relation is a \
+                            "a bracket on `{name}` in {place} is read where the relation is a \
                              goal, and is not here — the binding would be dropped. Write it as a \
                              goal, or cite it from an operation body"
                         ),
@@ -4891,6 +4958,17 @@ fn refuse_unread_brackets(
                 Some(Expr::Apply { recv_type: Some(recv), .. })
                     if recv.named_field(kb, "T").is_some_and(|t| matches!(t.head(kb), ViewHead::Var(_)))
             );
+            // 077 S3b step 2 — at the enclosing sort's PARAMETER itself (`SortDomain[T = T]` in a
+            // rule of `sort Wrap[T]`), its canonical variable: `check` there is lowered
+            // (`lower_parameter_check_goal`), and `fill` is written as the typed column.
+            let at_sort_parameter = matches!(
+                node.as_expr(),
+                Some(Expr::Apply { recv_type: Some(recv), .. })
+                    if recv.named_field(kb, "T").is_some_and(|t| matches!(
+                        t.head(kb),
+                        ViewHead::Var(Var::Global(v)) if kb.type_param_of_canonical_var(v).is_some()
+                    ))
+            );
             // The spec whose condition reads it: the bracket's own (`SortDomain` for `fill`).
             let bracket_spec = match node.as_expr() {
                 Some(Expr::Apply { recv_type: Some(recv), .. }) => recv.head(kb).functor_sym(),
@@ -4898,6 +4976,10 @@ fn refuse_unread_brackets(
             };
             let member_of_a_spec = rule_member_spec(kb, relation).is_some();
             let domain = match (is_fill, at_parameter, bracket_spec) {
+                (true, true, Some(_)) if at_sort_parameter && !matches!(written_in, WrittenIn::Clause { of_a_block: true }) => "; a value of the sort's parameter \
+                     is filled by a typed column — `rule r(?x: T) :- …` fills `?x` through the \
+                     dictionary the citation passes at `T`"
+                    .to_string(),
                 (_, true, Some(spec)) if is_fill || member_of_a_spec => {
                     let spec = kb.local_name_of(spec).to_string();
                     format!(
@@ -4914,12 +4996,12 @@ fn refuse_unread_brackets(
                 _ => String::new(),
             };
             format!(
-                "a sort's type bracket on `{name}` in a rule body is not read — `{name}` has no \
+                "a sort's type bracket on `{name}` in {place} is not read — `{name}` has no \
                  clause of its own, so the goal reaches none the bracket could select{domain}"
             )
         } else {
             format!(
-                "a sort's type bracket on `{name}` in a rule body is not read where the relation \
+                "a sort's type bracket on `{name}` in {place} is not read where the relation \
                  is no goal — a value is passed no type argument, so the binding would be \
                  dropped and the relation read at every instance. Write it as a goal, where the \
                  bracket selects the instance, cite it from an operation body, or write it \

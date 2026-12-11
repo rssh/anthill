@@ -2799,6 +2799,8 @@ mod wi_v69ps_provision_rule_members_test;
 mod wi_v69ps_s3_domain_by_head_test;
 #[path = "include/wi_v69ps_s3b_check_member_test.rs"]
 mod wi_v69ps_s3b_check_member_test;
+#[path = "include/wi_v69ps_s3b2_written_type_test_test.rs"]
+mod wi_v69ps_s3b2_written_type_test_test;
 #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
 mod wi_dapcn_s35c_law_matched_one_way_test;
 #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]

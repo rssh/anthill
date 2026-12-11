@@ -1,0 +1,12 @@
+-- 077 S3b step 2, found: a clause whose head is a kernel builtin loads, and adds answers.
+-- MEASURED 2026-12-10 on 4f0453ad4: loads clean; then
+--   anthill query --path <this file> -i 'anthill.prelude.*' 'anthill.kernel.domain(?x, Int64)'
+--   answers `?x = 1` (definite) beside the builtin's waiting answer, "2 solution(s), 1 conditional".
+-- (This line said "`fact anthill.kernel.nonvar(1)` loads too", which is no evidence: that name is
+-- no builtin — the builtin is `anthill.reflect.nonvar` — so the fact declared a relation of its own.)
+-- Since step 2 this clause is refused (`LoadError::ClauseOfTypeTest`), at every load. Every other
+-- builtin stays additive with a program's clauses (kernel-language §5.3, WI-899).
+namespace s3b2.head
+  import anthill.prelude.{Int64}
+  fact anthill.kernel.domain(1, Int64)
+end

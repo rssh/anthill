@@ -48,7 +48,7 @@ pub(super) struct ClauseConstraints {
     pub(super) instances: Vec<ConstructionInstance>,
     /// Variables only a demand has typed so far — a call's argument at a parameter of a
     /// stated type —, with the first such demand; any other position, a test among them
-    /// (`domain(?v, T)`, `<=>` against a construction or a literal, a head's bound), takes a
+    /// (`SortDomain[T = X].check(?v)`, `<=>` against a construction or a literal, a head's bound), takes a
     /// variable off. The arguments a column of some type meets ([`ColumnType::Some`]), read
     /// once every other position is, and the variables nothing types that such a column
     /// takes, with the column.
@@ -384,9 +384,6 @@ pub(super) enum Misfit {
         var: Symbol,
         column: (Symbol, Symbol),
     },
-    /// A position that takes a type holds an expression that is none — an `if`, a lambda —
-    /// named by its form.
-    NoType { form: &'static str },
     /// Proposal 062 — a construction makes an instance of a sort at which one of the
     /// sort's goals over its parameters fails; the refusal, as the typer raises it.
     SortGoal { error: TypeError },
@@ -545,19 +542,12 @@ impl ClauseDisagreement {
                 },
                 actual: format!(
                     "a value of some type: `{}.{}` has no type its clauses share; a test \
-                     narrows `{}` first — `domain`, `<=>` against a construction or a literal, \
-                     a head's bound",
+                     narrows `{}` first — `SortDomain[T = X].check`, `<=>` against a \
+                     construction or a literal, a head's bound",
                     kb.local_name_of(*relation),
                     kb.local_name_of(*label),
                     kb.local_name_of(*var),
                 ),
-                site: TypeError::here(),
-            },
-            Misfit::NoType { form } => TypeError::Other {
-                span,
-                context: self.context.clone(),
-                expected: "a type".to_string(),
-                actual: format!("{form}, which is no type"),
                 site: TypeError::here(),
             },
             Misfit::SortGoal { error } => error.clone(),
@@ -1220,7 +1210,22 @@ fn walk_occurrence_type_constraints(
     let nested = match parts {
         Some((functor, pos_args, named_args)) => {
             if goal {
-                constrain_domain_test(kb, functor, pos_args, committed, st);
+                if refuse_written_type_test(kb, occ, functor, pos_args, named_args, st) {
+                    return;
+                }
+                // A `check` the typer lowered to its dispatch (`apply_check`,
+                // `typing::block_members`) narrows as the goal written in its place: a relation's
+                // columns are typed again off its stored clauses ([`rule_goal_columns_unopened`]),
+                // which hold the lowered goal. MEASURED before: over `rule onlyInt(?x) :-
+                // SortDomain[T = Int64].check(?x)`, a rule body's `onlyInt(true)` was refused at
+                // load and the query `onlyInt(true)` answered nothing.
+                let mut written = occ;
+                while let Some(from) = written.synthesized_from() {
+                    written = from;
+                }
+                if let Some(written) = written.as_expr() {
+                    constrain_check_test(kb, written, committed, st);
+                }
             }
             // WI-20261124-YFD7F S0 — `<=>` and `===` are resolver builtins, which the call check
             // that types `=` and `!=` (a spec operation's call) skips
@@ -2049,51 +2054,220 @@ fn constrain_literal_arg(
     unify_types(kb, subst, expected_type, &lit_type);
 }
 
-/// `domain(?v, T)`, the run-time type test: `?v` is a `T` where the test holds, as a position
-/// that declares `T` says, and it is narrowed. A `T` the loader refuses — naming no sort, a spec
-/// over its parameter — says nothing.
+/// 077 S3b step 2 (proposal 077 §6, §9; WI-20261127-V69PS) — A PROGRAM DOES NOT WRITE THE
+/// KERNEL'S TYPE TESTS. It asks whether a value is an `X` with `SortDomain[T = X].check(?x)`.
+/// `anthill.kernel.domain` — the outer-type test a primitive's `check`, a sort with no
+/// constructors' `fill` and a typed head's conformance check are built on — and
+/// `anthill.kernel.__domain_guard`, the guard in front of a typed head's body, are the kernel's
+/// own. A goal of either written in a rule body, a constraint or a query, at any depth (under a
+/// negation, in a branch, under a quantifier), is refused at the goal, naming the `check` to
+/// write where there is one: at a type with no variable, and at the enclosing sort's parameter,
+/// whose dictionary the citation passes. A type with a variable, a type a variable holds and an
+/// expression that is no type have none (user, 2026-12-10, "Refused, no repair"). A query built
+/// by a host is typed as a written one is, and refused the same way.
 ///
-/// A `T` written as a value that is no type — `domain(?v, lambda () -> 1)`, `domain(?v, if b
-/// then Int64 else String)` — is refused here, at the `T` ([`Misfit::NoType`]): it has no term
-/// form, which every type written in a clause has, and the test it asks holds of nothing. At
-/// every goal of the clause, under a `not` or a quantifier too, where `committed` is false and
-/// nothing is narrowed.
-fn constrain_domain_test(
+/// Answers whether `occ` was refused, so that its operands are not walked: one fault, one
+/// refusal. A goal a pass built ([`NodeOccurrence::synthesized_by`]) is the kernel's, and passes.
+fn refuse_written_type_test(
     kb: &mut KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
     functor: Symbol,
     pos_args: &[Rc<NodeOccurrence>],
+    named_args: &[(Symbol, Rc<NodeOccurrence>)],
+    st: &mut ClauseConstraints,
+) -> bool {
+    use crate::kb::resolve::BuiltinTag;
+    if !matches!(
+        kb.builtin_of(functor),
+        Some(BuiltinTag::TypeDomain | BuiltinTag::TypeDomainGuard)
+    ) || occ.synthesized_by().is_some()
+    {
+        return false;
+    }
+    // An operand as written; a goal a host built has no source, and is printed.
+    let text = |kb: &KnowledgeBase, o: &Rc<NodeOccurrence>| {
+        kb.source_text(o.span).map(str::to_string).unwrap_or_else(|| {
+            crate::persistence::print::TermPrinter::new(kb).print_occurrence(o)
+        })
+    };
+    let test = kb.qualified_name_of(functor).to_string();
+    let (expected, actual) = match (pos_args, named_args.is_empty()) {
+        ([value, ty], true) => match written_test_type(kb, ty) {
+            Ok(()) => (
+                format!(
+                    "the type test a program writes, `SortDomain[T = {}].check({})`",
+                    text(kb, ty),
+                    text(kb, value)
+                ),
+                format!("`{test}`, the kernel's own test, which a program does not write"),
+            ),
+            Err(why) => (
+                "the type test a program writes, `SortDomain[T = X].check(…)`, its `X` the \
+                 enclosing sort's parameter or a type with no variable that a `SortDomain` \
+                 provision answers"
+                    .to_string(),
+                format!(
+                    "`{test}`, the kernel's own test, which a program does not write, at `{}`, \
+                     which {}",
+                    text(kb, ty),
+                    why.said(kb)
+                ),
+            ),
+        },
+        _ => (
+            "the type test a program writes, `SortDomain[T = X].check(?x)`, of one value"
+                .to_string(),
+            format!(
+                "`{test}`, the kernel's own test, which a program does not write, with {} \
+                 positional and {} named operands",
+                pos_args.len(),
+                named_args.len()
+            ),
+        ),
+    };
+    st.found.push(ClauseDisagreement {
+        span: Some(occ.span),
+        context: TypeErrorContext::WrittenTypeTest { test: functor },
+        misfit: Misfit::Said { expected, actual },
+    });
+    true
+}
+
+/// Why a written kernel test names no `check` to write instead ([`written_test_type`]).
+enum NoCheck {
+    /// An expression with no term form: `lambda () -> 1`, an `if`.
+    NoType,
+    /// A sort written with a declared parameter left out, which has no default: `Marker` for
+    /// `sort Marker  sort T = ?  end`.
+    Unwritten(Vec<Symbol>),
+    /// Any other type that holds a variable: `List[T = ?e]`, `?t`.
+    Variable,
+    /// A type with no variable that no `SortDomain` provision answers, whose `check` would be
+    /// refused in turn: a spec's instance, an abstract sort's with a parameter, a function type.
+    NoSortDomain,
+}
+
+impl NoCheck {
+    /// The reason, after "which".
+    fn said(&self, kb: &KnowledgeBase) -> String {
+        match self {
+            NoCheck::NoType => "is no type".to_string(),
+            NoCheck::Unwritten(params) => {
+                let names: Vec<String> =
+                    params.iter().map(|p| format!("`{}`", kb.local_name_of(*p))).collect();
+                match names.as_slice() {
+                    [one] => format!("leaves its parameter {one} unwritten"),
+                    _ => format!("leaves its parameters {} unwritten", names.join(", ")),
+                }
+            }
+            NoCheck::Variable => "holds a variable".to_string(),
+            NoCheck::NoSortDomain => "has no `SortDomain`, so no `check` tests it".to_string(),
+        }
+    }
+}
+
+/// Whether `SortDomain[T = …]` reads `ty`, the type a written kernel test names
+/// ([`refuse_written_type_test`]), so that the refusal names a `check` that loads: a type with no
+/// variable that a `SortDomain` provision answers, or a sort's parameter, which the enclosing
+/// sort's rule body reads through the dictionary its citation passes. `Err` says why not.
+fn written_test_type(kb: &mut KnowledgeBase, ty: &Rc<NodeOccurrence>) -> Result<(), NoCheck> {
+    let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &Value::Node(Rc::clone(ty))) else {
+        return Err(NoCheck::NoType);
+    };
+    let at = Value::term(t);
+    if super::rule_goal_routes::instance_is_concrete(kb, &at) {
+        let spec = kb
+            .try_resolve_symbol(super::rules::SORT_DOMAIN_SPEC)
+            .expect("`SortDomain` is declared where a kernel test is typed");
+        let param = kb.intern("T");
+        let bracket = kb.fn_value(spec, Vec::new(), vec![(param, at.clone())]);
+        return match super::rule_goal_routes::fetch_at_goal(kb, &bracket, &at) {
+            Ok(_) => Ok(()),
+            Err(_) => Err(NoCheck::NoSortDomain),
+        };
+    }
+    // A sort's parameter is written by its name, and lowers to a reference to it.
+    if let Term::Ref(param) = kb.get_term(t) {
+        if is_sort_param_symbol(kb, *param) {
+            return Ok(());
+        }
+    }
+    // A sort whose declared parameter is left out, with no default to take.
+    if let Some((base, written)) = super::visit::sort_application_parts(kb, &at) {
+        let unwritten: Vec<Symbol> = kb
+            .type_param_syms_of(base)
+            .iter()
+            .copied()
+            .filter(|q| {
+                let short = kb.local_name_of(*q);
+                !written.iter().any(|(k, _)| kb.local_name_of(*k) == short)
+                    && !kb.sort_param_defaults.contains_key(q)
+            })
+            .collect();
+        if !unwritten.is_empty() {
+            return Err(NoCheck::Unwritten(unwritten));
+        }
+    }
+    Err(NoCheck::Variable)
+}
+
+/// 077 S3b step 2 (user, 2026-12-10, "Yes, check narrows") — `SortDomain[T = X].check(?v)` at
+/// a type with no variable holds only where `?v` is an `X`, so it narrows `?v` to `X`, as the
+/// kernel's `domain(?v, X)` did while a program wrote it: over `fact holds(1)` and `fact
+/// holds("a")`, `holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)` passes an
+/// `Int64`. Only a goal the clause commits to narrows; a branch or a negation tests for itself.
+///
+/// At the enclosing sort's parameter, `SortDomain[T = T].check(?x)` in a rule of `sort Wrap[T]`,
+/// it narrows `?x` to `T`, as `domain(?x, T)` did and as a head's bound `?x: T` types its column:
+/// a citation then types the argument at the `T` it fixes (`Wrap[T = Bool].isT(5)` is refused at
+/// the argument), and the goal reads the dictionary the citation passes there
+/// (`block_members::lower_parameter_check_goal`).
+fn constrain_check_test(
+    kb: &mut KnowledgeBase,
+    expr: &Expr,
     committed: bool,
     st: &mut ClauseConstraints,
 ) {
-    if kb.builtin_of(functor) != Some(crate::kb::resolve::BuiltinTag::TypeDomain) {
-        return;
-    }
-    let [value, ty] = pos_args else { return };
-    let Ok(ty_term) = crate::kb::node_occurrence::value_to_term(kb, &Value::Node(Rc::clone(ty)))
-    else {
-        let form = match ty.as_expr() {
-            Some(Expr::Lambda { .. } | Expr::LambdaWithin { .. }) => "a lambda",
-            Some(Expr::If { .. }) => "an `if`",
-            Some(Expr::Match { .. }) => "a `match`",
-            Some(Expr::Let { .. }) => "a `let`",
-            _ => "an expression",
-        };
-        st.found.push(ClauseDisagreement {
-            span: Some(ty.span),
-            context: TypeErrorContext::DomainGoal,
-            misfit: Misfit::NoType { form },
-        });
-        return;
-    };
     if !committed {
         return;
     }
-    let Some(d) = value.var_key(kb) else { return };
-    let ty = ty_term;
-    let ty = Value::term(ty);
-    if type_mentions_unresolved_name(kb, &ty) || parameter_spec_written_as_type(kb, &ty).is_some() {
+    let Expr::Apply {
+        recv_type: Some(recv),
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+    } = expr
+    else {
+        return;
+    };
+    let ([value], true, true) = (pos_args.as_slice(), named_args.is_empty(), type_args.is_empty())
+    else {
+        return;
+    };
+    let (Some(check), Some(sort_domain)) = (
+        kb.try_resolve_symbol(SORT_DOMAIN_CHECK),
+        kb.try_resolve_symbol(SORT_DOMAIN_SPEC),
+    ) else {
+        return;
+    };
+    if kb.canonical_sym(*functor) != kb.canonical_sym(check)
+        || recv.head(kb).functor_sym().map(|s| kb.canonical_sort_sym(s))
+            != Some(kb.canonical_sort_sym(sort_domain))
+    {
         return;
     }
+    let Some(ty) = recv.named_field(kb, "T").map(|t| t.to_value()) else { return };
+    // At the enclosing sort's parameter the bracket reads the parameter's canonical variable,
+    // the type a head's bound `?x: T` gives its column; the citation fixes it (row 2).
+    let at_parameter = matches!(
+        ty.head(kb),
+        ViewHead::Var(Var::Global(v)) if kb.type_param_of_canonical_var(v).is_some()
+    );
+    if !at_parameter && !super::rule_goal_routes::instance_is_concrete(kb, &ty) {
+        return;
+    }
+    let Some(d) = value.var_key(kb) else { return };
     constrain_vid(kb, d, &ty, false, None, st);
 }
 

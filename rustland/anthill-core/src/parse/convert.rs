@@ -2791,7 +2791,16 @@ impl<'a> Converter<'a> {
                         }
                     }
                 }
+                let before = self.terms.len();
                 let tid = match desugar_infix_chain(&elements, &mut self.terms, &mut self.symbols) {
+                    // The chain IS the node: its outermost operator spans the text as written.
+                    // Merged from its operands' spans, it lost a parenthesis at either end, which
+                    // the parenthesized operand is unwrapped from — `(Int64) -> Int64` began at
+                    // `Int64`, and a message quoting it printed `Int64) -> Int64`.
+                    Ok(tid) if self.terms.allocated_since(tid, before) => {
+                        self.terms.set_span(tid, span);
+                        tid
+                    }
                     Ok(tid) => tid,
                     Err(msg) => {
                         self.err(format!("infix desugaring: {msg}"), node);

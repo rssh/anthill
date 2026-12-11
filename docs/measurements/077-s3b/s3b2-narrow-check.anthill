@@ -1,0 +1,16 @@
+-- 077 S3b step 2, question 1: `check` in the place of s3b2-narrow-domain.anthill's `domain`.
+-- MEASURED 2026-12-10 on 4f0453ad4: refused at load, at `U.ilen(?v)`:
+--   type mismatch in ilen.n (op-arg): expected Int64, got a value of some type: `holds._1` has no
+--   type its clauses share; a test narrows `v` first — `domain`, `<=>` against a construction …
+namespace s3b2.wcheck
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+  entity pt(x: Int64, y: Int64)
+  sort U
+    operation ilen(n: Int64) -> Int64 = n
+  end
+  fact holds(1)
+  fact holds("a")
+  fact holds(pt(x: 1, y: 2))
+  rule g(?r) :- holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)
+end

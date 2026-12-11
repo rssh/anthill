@@ -327,6 +327,9 @@ namespace s3b1g
   end
   import s3b1g.Wg.{gs, gl}
   rule chkWg(?x) :- SortDomain[T = Wg[T = Bool]].check(?x)
+  fact heldW(gl(v: true, next: gs))
+  fact heldW(gl(v: 5, next: gs))
+  rule viaHeld(?x) :- heldW(?x), chkWg(?x)
 end
 "#;
 
@@ -334,7 +337,11 @@ end
 /// dictionary (`typing::block_members`), which reaches the waiting clause, and the waiting clause
 /// hands the cases the element's dictionary. `Wg[T = Bool]`'s holds for `gl(v: true, next: gs)`,
 /// refutes `gl(v: 5, …)`, and waits on an unbound part and on an unbound value. A program of its
-/// own, so a refused load fails this row alone. FAILS under [D] (`gl(v: true, …)` is refuted:
+/// own, so a refused load fails this row alone. `gl(v: 5, …)` reaches the `check` through
+/// `heldW`, whose column holds both values: since 077 S3b step 2 a `check` narrows its relation's
+/// column wherever the relation is read, so the query `chkWg(gl(v: 5, …))` is refused at the
+/// column, as a rule body's goal is (MEASURED: before step 2 the query typed, and answered
+/// nothing). FAILS under [D] (`gl(v: true, …)` is refuted:
 /// `Bool` has no case), [H] (`gl(v: 5, …)` holds: handed nothing, the cases read the dictionary off
 /// the value's type — a type read off a value), [K] (no waiting clause: the first goal answers
 /// nothing), [WC] (`?n` is `gs`, definite, and 98 conditional answers), [W] (`?n` is generated:
@@ -347,7 +354,16 @@ fn a_conditional_blocks_own_check_waits_too() {
     let mut kb = crate::common::load_kb_with(OWN_CONDITIONAL);
     let (gl, gs) = ("s3b1g.Wg.gl", "s3b1g.Wg.gs");
     assert_eq!(counts(&mut kb, &format!("s3b1g.chkWg({gl}(v: true, next: {gs}))")), (1, 1));
-    assert_eq!(counts(&mut kb, &format!("s3b1g.chkWg({gl}(v: 5, next: {gs}))")), (0, 0));
+    assert_eq!(
+        crate::common::shown_rows(&mut kb, "s3b1g.viaHeld"),
+        [("gl(v: true, next: gs)".to_string(), true)],
+        "`gl(v: 5, …)` refuted"
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, &format!("s3b1g.chkWg({gl}(v: 5, next: {gs}))")),
+        &["type mismatch in gl.v (entity-field): expected Bool, got Int64"],
+        "the query at the column the `check` narrows",
+    );
     assert_eq!(counts(&mut kb, &format!("s3b1g.chkWg({gl}(v: true, next: ?n))")), (0, 1), "`?n` waits");
     assert_eq!(counts(&mut kb, "s3b1g.chkWg(?x)"), (0, 1), "waits whole");
 }

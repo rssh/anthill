@@ -1955,8 +1955,12 @@ fn citation_requirement_routes(
         // The clause's typed heads pinned at the citation's column types: what a provider's read
         // reads its instance through, and what fixes the clause's own sort's parameters for a
         // read of that sort's requirement.
+        // The frame slots standing for the cited sort's parameters (077 S3b step 2: a clause's
+        // `check` at its sort's parameter puts the parameter's variable there).
+        let param_slots = sort_param_slots(kb, rid);
         let fresh: Vec<_> = if kb.rule_provider_requirements(rid).is_empty()
             && kb.rule_type_bounds(rid).is_empty()
+            && param_slots.is_empty()
         {
             Vec::new()
         } else {
@@ -2021,6 +2025,36 @@ fn citation_requirement_routes(
                     continue;
                 }
                 if !pin_type_vars(kb, &mut carrier_subst, &value, &Value::Var(Var::Global(slot))) {
+                    carrier_subst.contradiction = true;
+                }
+            }
+        }
+        // 077 S3b step 2 — a clause variable standing for the cited sort's parameter that no
+        // column pinned above, at what this citation fixes the parameter to: this citation's
+        // variable for it where a column opened it, else what the bracket writes. `Wrap[T =
+        // Bool].isT(true)` over `rule isT(?x) :- SortDomain[T = T].check(?x)` reads `Bool`'s
+        // domain there. A column's pin stands where there is one.
+        if !fresh.is_empty() && !param_slots.is_empty() {
+            let globals = kb.rule_globals(rid).to_vec();
+            let mut fixed: Vec<(crate::kb::term::VarId, Value)> = Vec::new();
+            for o in &pending.opened {
+                fixed.push((o.canonical, walk_type_deep_value(kb, subst, &Value::Var(Var::Global(o.var)))));
+            }
+            for u in &pending.unopened {
+                if let Some(written) = &u.written {
+                    fixed.push((u.canonical, walk_type_deep_value(kb, subst, written)));
+                }
+            }
+            for (canonical, value) in fixed {
+                let Some(slot) = frame_slot_of(&globals, canonical) else { continue };
+                let Some(&var) = fresh.get(slot as usize) else { continue };
+                if !param_slots.contains(&slot)
+                    || carrier_subst.resolve_as_value(var).is_some()
+                    || resolved_var(kb, &value).is_some()
+                {
+                    continue;
+                }
+                if !pin_type_vars(kb, &mut carrier_subst, &value, &Value::Var(Var::Global(var))) {
                     carrier_subst.contradiction = true;
                 }
             }

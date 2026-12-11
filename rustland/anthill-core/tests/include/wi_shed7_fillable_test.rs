@@ -676,47 +676,48 @@ end
     );
 }
 
-/// A WRITTEN `domain(…)` asks one question, of two operands: a stray one is a located ERROR,
+/// A WRITTEN `domain(…)` asked one question, of two operands: a stray one was a located ERROR,
 /// never read. `domain(?x, Int64, early: false)` once made the check stand aside — the `early`
 /// label turned it into the typed head's guard — and `chk` answered `"s"` definitely, a
 /// `String` through an `Int64` check. The guard is its own internal builtin now
-/// (`__domain_guard`), and `domain` refuses the shape. FAILS with the shape check removed: the
-/// label is ignored, the goal refutes `"s"` quietly, and no fault is reported.
+/// (`__domain_guard`), and `domain` refuses the shape at run time.
 ///
-/// Asked at `String`, `gen`'s column type: a query is typed as a rule body is (077 S3.5c item
-/// 6), and `domain(?x, Int64)` beside `gen`'s `String` column is refused where it is read, as in a
-/// clause at load (068-implementation §6.2, decision 3). Before item 6 the row asked the check at
-/// `Int64`, where it refuted `"s"`; at `String` the label ignored would let `"s"` through
-/// definitely, which the first assertion refuses.
+/// 077 S3b step 2 (user, 2026-12-10): the kernel's `domain` is not written in a program or a query,
+/// whatever its operands. The query is refused where it is typed, and the refusal says what it
+/// got: two positional operands and one named. The test a program writes is
+/// `SortDomain[T = X].check(?x)`: at `String` it holds of `"s"`, and at `Int64` it narrows `?x`, so
+/// `gen`'s `String` column refuses it, in a query and in a clause (068-implementation §6.2,
+/// decision 3; "Yes, check narrows"). FAILS with the refusal backed out (`refuse_written_type_test`):
+/// the query types, and the builtin reports the stray operand at run time instead. The run-time
+/// report is a fault check now: every goal that reaches it was built by the kernel.
 #[test]
 fn a_written_domain_with_a_stray_operand_is_an_error() {
     const WRITTEN: &str = r#"
 namespace shed7written
   import anthill.prelude.Int64
+  import anthill.reflect.SortDomain
   import anthill.kernel.*
 
   fact gen("s")
 end
 "#;
-    use anthill_core::kb::resolve::ResolveConfig;
     let mut kb = crate::common::load_kb_with(WRITTEN);
-    let goal = crate::common::query_pattern_term(
-        &mut kb,
-        "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String, early: false), \
-         shed7written.gen(?x))",
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(
+            &mut kb,
+            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String, early: false), \
+             shed7written.gen(?x))",
+        ),
+        &["got `anthill.kernel.domain`, the kernel's own test, which a program does not write, \
+           with 2 positional and 1 named operands"],
+        "the stray operand, where the query is typed",
     );
-    let (sols, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
-    assert!(sols.iter().all(|s| !s.is_definite()), "no definite answer through a malformed check");
-    assert!(
-        stats.errors.iter().any(|e| e.message.contains("exactly two positional operands")),
-        "the stray operand is reported: {:?}",
-        stats.errors.iter().map(|e| e.message.clone()).collect::<Vec<_>>(),
-    );
-    // CONTROL — passes either way, BY DESIGN: the two-operand check holds of `"s"`.
+    // CONTROL — passes either way, BY DESIGN: the test a program writes holds of `"s"`.
     assert_eq!(
         crate::common::pattern_answer_counts(
             &mut kb,
-            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.String), shed7written.gen(?x))"
+            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.String].check(?x), \
+             shed7written.gen(?x))"
         ),
         (1, 1),
         "`\"s\"` is a `String`"
@@ -724,14 +725,15 @@ end
     crate::common::assert_refused_naming(
         &crate::common::query_pattern_refusals(
             &mut kb,
-            "anthill.kernel.and(anthill.kernel.domain(?x, anthill.prelude.Int64), shed7written.gen(?x))",
+            "anthill.kernel.and(anthill.reflect.SortDomain[T = anthill.prelude.Int64].check(?x), \
+             shed7written.gen(?x))",
         ),
         &["gen._1 (rule-column): expected String, got Int64"],
         "the check at `Int64`, asked where it is read",
     );
     let errs = crate::common::load_errors_of(&WRITTEN.replace(
         "  fact gen(\"s\")\n",
-        "  fact gen(\"s\")\n  rule chkPlain(?x) :- domain(?x, Int64), gen(?x)\n",
+        "  fact gen(\"s\")\n  rule chkPlain(?x) :- SortDomain[T = Int64].check(?x), gen(?x)\n",
     ));
     assert!(
         errs.len() == 1 && errs[0].contains("type mismatch in gen._1 (rule-column): expected String, got Int64"),

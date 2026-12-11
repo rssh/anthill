@@ -65,7 +65,7 @@ const SHOP: &str = r#"
 namespace yr3n7
   import anthill.prelude.{List, Int64}
   import anthill.prelude.List.{cons, nil}
-  import anthill.kernel.{domain}
+  import anthill.reflect.{SortDomain}
   enum OrderStatus
     entity CREATED
     entity PAID
@@ -93,8 +93,10 @@ namespace yr3n7
   rule q_part(?id) :- ?s <=> st(), has_order(?s, Order(id: ?id, status: CREATED))
 
   -- the same domain written by hand, ONE CLAUSE PER CONSTRUCTOR, the constructor in the head
-  rule intdom(?x) :- domain(?x, Int64)
-  rule pdom(Product(id: ?i, price: ?p)) :- intdom(?i), intdom(?p)
+  -- an `Int64` field is checked by `Int64`'s own `check`, its `Int64.domain` clause, as the typed
+  -- column's `fill` reaches it (077 S3b step 2: `intdom(?x) :- domain(?x, Int64)` before, which a
+  -- program no longer writes; through a clause of its own the check costs a relation more)
+  rule pdom(Product(id: ?i, price: ?p)) :- SortDomain[T = Int64].check(?i), SortDomain[T = Int64].check(?p)
   fact ldom(nil)
   rule ldom(cons(head: ?h, tail: ?t)) :- ldom(?t), pdom(?h)
   rule only_lp(?l: List[T = Product]) :- true

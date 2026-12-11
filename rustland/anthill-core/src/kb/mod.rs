@@ -1359,8 +1359,6 @@ pub(crate) enum RuleSortSite {
     /// `?x: Sort.member` — the member of a spec named in a head variable's bound, which
     /// is that spec required of the matched value's sort.
     HeadMember(Symbol),
-    /// `domain(?x, Sort)` written in a body — the sort anywhere in the goal's type.
-    DomainGoal,
 }
 
 /// WI-840/WI-841 (058 §4.7) — one NAMED requirement slot of an operation or a sort:
@@ -4687,6 +4685,14 @@ impl KnowledgeBase {
     /// other relation.
     pub(crate) fn fill_relation_sort(&self, rel: Symbol) -> Option<Symbol> {
         self.fill_relations.get(&rel).copied()
+    }
+
+    /// Proposal 077 §2 — is `relation` a rule written in a provision's `where` block? The block
+    /// names each rule it writes `name#Spec` (`parse::convert::block_rule_names_of`), read so by
+    /// `load::file_block_members`; no written identifier holds a `#` (the grammar's
+    /// `_identifier_token`).
+    pub(crate) fn is_block_rule(&self, relation: Symbol) -> bool {
+        self.local_name_of(relation).contains('#')
     }
 
     /// WI-20261115-YR3N7 — is `rel` a sort's DERIVED `fill`, one clause per constructor

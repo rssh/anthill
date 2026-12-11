@@ -9,19 +9,23 @@ over the domain of assignments. The formula is
 **An assignment is a `List[Bit]`**, one cell per variable, so the domain is a
 recursive type again — and it is the SAME derived domain as in
 [`alphabet-words`](../alphabet-words/), over a different element sort. What the
-loader derives from `sort Bit` and from the prelude's `List`:
+loader derives from `sort Bit` and from the prelude's `List`, each sort's
+`SortDomain` provision (kernel-language §5.3):
 
 ```anthill
-domain(?x, Bit)          :- ?x <=> t() | ?x <=> f()
-domain(?x, List[T = ?T]) :- ?x <=> nil()
-                          | (?x <=> cons(head: ?h, tail: ?t)
-                               & domain(?t, List[T = ?T]) & domain(?h, ?T))
+Bit provides SortDomain[T = Bit]                                  -- derived
+  rule fill(t)
+  rule fill(f)
+List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]    -- derived
+  rule fill(nil)
+  rule fill(cons(head: ?h, tail: ?t)) :- fill(?t), SortDomain[T].fill(?h)
 ```
 
-The `List` clause is not merely identical to the other example's — it IS the
-other example's, one derived clause for the one `List` sort. That is what the
-type travelling as an argument buys: `List[T = Bit]` and `List[T = Letter]`
-reach one clause and differ only in what `?T` binds to.
+The `List` clauses are not merely identical to the other example's — they ARE
+the other example's, one derived provision for the one `List` sort. That is what
+the element's domain travelling as a dictionary buys: `List[T = Bit]` and
+`List[T = Letter]` reach the same clauses and differ only in the dictionary the
+condition `SortDomain[T = T]` is handed.
 
 **The formula is the test.** Negation is two facts; a two-literal clause is a
 rule with two **exclusive** cases:
@@ -75,9 +79,9 @@ scope answers — so an entity in a file you never imported could silently decid
 what your term means. A written functor that resolves to nothing is no longer
 read as an entity application.
 
-The `domain` relation used to be hand-written here too, in exactly the shape
-above; WI-743 derives it from the sort declarations and the explicit goal went
-with it.
+The domain used to be hand-written here too, as a relation `domain(?x, T)` in
+the shape the loader then derived; WI-743 derives it from the sort declarations
+and the explicit goal went with it.
 
 ## Running
 

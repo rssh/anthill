@@ -1778,8 +1778,11 @@ pub enum TypeErrorContext {
         rule: Symbol,
         param: Symbol,
     },
-    /// The type a `domain(?x, T)` goal written in a clause asks about.
-    DomainGoal,
+    /// 077 S3b step 2 — a goal of one of the kernel's type tests, `anthill.kernel.domain` or its
+    /// guard, written in a clause, a constraint or a query: `test` is the builtin.
+    WrittenTypeTest {
+        test: Symbol,
+    },
     /// 077 S3.5c — a quantified constraint's goals, typed as one query (kernel-language §6.2):
     /// what is wrong with them as a whole, or a call in them no caller can pass a requirement
     /// to. A misfit at one goal's place keeps that place's own context.
@@ -1875,7 +1878,7 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { rule, .. } => kb.local_name_of(*rule).to_string(),
             TypeErrorContext::SortParameter { sort, .. } => kb.local_name_of(*sort).to_string(),
             TypeErrorContext::RuleTypeParameter { rule, .. } => kb.local_name_of(*rule).to_string(),
-            TypeErrorContext::DomainGoal => "domain".to_string(),
+            TypeErrorContext::WrittenTypeTest { test } => kb.local_name_of(*test).to_string(),
             TypeErrorContext::Constraint { label } => kb.local_name_of(*label).to_string(),
         }
     }
@@ -1917,7 +1920,7 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { .. } => "rule-bound",
             TypeErrorContext::SortParameter { .. } => "sort-parameter",
             TypeErrorContext::RuleTypeParameter { .. } => "rule-type-parameter",
-            TypeErrorContext::DomainGoal => "domain-goal",
+            TypeErrorContext::WrittenTypeTest { .. } => "type-test",
             TypeErrorContext::Constraint { .. } => "constraint",
         }
     }
@@ -1956,7 +1959,7 @@ impl TypeErrorContext {
             TypeErrorContext::RuleBound { var, .. } => kb.local_name_of(*var).to_string(),
             TypeErrorContext::SortParameter { param, .. } => kb.local_name_of(*param).to_string(),
             TypeErrorContext::RuleTypeParameter { param, .. } => kb.local_name_of(*param).to_string(),
-            TypeErrorContext::DomainGoal => "type".to_string(),
+            TypeErrorContext::WrittenTypeTest { .. } => "goal".to_string(),
             TypeErrorContext::Constraint { .. } => "goals".to_string(),
         }
     }

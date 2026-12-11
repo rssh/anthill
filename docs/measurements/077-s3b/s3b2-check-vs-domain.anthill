@@ -1,0 +1,53 @@
+-- 077 S3b step 2 (WI-20261127-V69PS): what `SortDomain[T = X].check(?x)` answers where the
+-- written `anthill.kernel.domain(?x, X)` did. Record: docs/design/077-s3b-check-member.md, C7.
+--   anthill query --path <this file> -i 's3b2.cmp.*' '<goal>'
+-- MEASURED 2026-12-10 on 4f0453ad4:
+--   dI(5) cI(5) dC(red) cC(red) dL([red, blue]) cL([red, blue]) dB(boom("b")) cB(boom("b")) cT((1, true))  true
+--   dB(red) cB(red) cH(hb) dT((1, true)) dT((1, 2)) cT((1, 2))                                           no solutions
+--   dH(hb) dL([red, ?y])                                                                                  true
+--   cL([red, ?y])  conditional, residual `nonvar(?_), checkCase(?_)` (waits on ?y)
+--   dI(?x) cI(?x)  conditional, residual `domain(?_, Int64)`;  dC(?x) `domain(?_, Colour)`, cC(?x) `nonvar(?_), checkCase(?_)`
+namespace s3b2.cmp
+  import anthill.prelude.{Int64, String, List, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  -- a written domain that lists fewer values than the type has
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  -- a sort with no constructors, and a sort that refines it
+  sort Base
+  end
+  sort Boom
+    requires Base
+    entity boom(why: String)
+  end
+  import s3b2.cmp.Colour.{red, green, blue}
+  import s3b2.cmp.Hue.{hr, hg, hb}
+  import s3b2.cmp.Boom.{boom}
+
+  rule dI(?x) :- anthill.kernel.domain(?x, Int64)
+  rule cI(?x) :- SortDomain[T = Int64].check(?x)
+  rule dC(?x) :- anthill.kernel.domain(?x, Colour)
+  rule cC(?x) :- SortDomain[T = Colour].check(?x)
+  rule dH(?x) :- anthill.kernel.domain(?x, Hue)
+  rule cH(?x) :- SortDomain[T = Hue].check(?x)
+  rule dL(?x) :- anthill.kernel.domain(?x, List[T = Colour])
+  rule cL(?x) :- SortDomain[T = List[T = Colour]].check(?x)
+  rule dB(?x) :- anthill.kernel.domain(?x, Base)
+  rule cB(?x) :- SortDomain[T = Base].check(?x)
+  -- a tuple type written as the goal's operand is read as a tuple of two values
+  rule dT(?x) :- anthill.kernel.domain(?x, (Int64, Bool))
+  rule cT(?x) :- SortDomain[T = (Int64, Bool)].check(?x)
+end

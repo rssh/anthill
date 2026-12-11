@@ -2900,6 +2900,20 @@ pub enum LoadError {
         functor: String,
         span: Span,
     },
+    /// 077 S3b step 2 (user, 2026-12-10, "Only the type tests") — a `fact` or a `rule` whose
+    /// head is one of the kernel's type tests, `anthill.kernel.domain` or
+    /// `anthill.kernel.__domain_guard`, which no program writes. A clause of one passed values
+    /// the test refutes: over `fact anthill.kernel.domain("a", Int64)`, `SortDomain[T =
+    /// Int64].check("a")` held (MEASURED 2026-12-10, `Loader::refuse_if_head_is_a_type_test`).
+    /// Every other builtin is additive with a program's clauses (kernel-language §5.3,
+    /// WI-899), and is not refused.
+    ClauseOfTypeTest {
+        /// The refused item's kind — `"fact"` or `"rule"`.
+        kind: &'static str,
+        /// The test's qualified name.
+        functor: String,
+        span: Span,
+    },
     /// WI-20260822-NDG34 (spec §5.9): a `fact` or a `rule` clause whose head names a
     /// `const`, at any arity. A goal naming the const is the const's value, so the clause
     /// was reached by no bare goal: `rule flag :- true` beside `const flag: Bool = false`
@@ -3684,6 +3698,7 @@ impl LoadError {
             | LoadError::SelfTypeMisuse { span, .. }
             | LoadError::TypeParamShadowsSlot { span, .. }
             | LoadError::FunctorOwnedByExtent { span, .. }
+            | LoadError::ClauseOfTypeTest { span, .. }
             | LoadError::ClauseHeadNamesNoRelation { span, .. }
             | LoadError::EquationSubjectNamesNoFunction { span, .. }
             | LoadError::MacroRejected { span, .. }
@@ -4828,6 +4843,17 @@ impl LoadError {
                     functor
                 )
             }
+            LoadError::ClauseOfTypeTest {
+                kind,
+                functor,
+                span,
+            } => {
+                format!(
+                    "{}: {}",
+                    loc.format_start(*span),
+                    clause_of_type_test_message(kind, functor)
+                )
+            }
             LoadError::ArrowTermInExprPosition { span } => {
                 format!("{}: {}", loc.format_start(*span), arrow_expr_hint())
             }
@@ -5490,49 +5516,6 @@ fn collect_negated_unify_violations(
         }
         if let node_occurrence::NodeKind::Expr { expr, .. } = &occ.kind {
             node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
-        }
-    }
-}
-
-/// WI-20261005-KSSA4 — the sorts named in the type of every `domain(?x, T)` goal at or
-/// under `node`, read off whatever carrier the body lowering gave the type
-/// (`typing::collect_sorts_written_as_types`, the one reader of "which sorts does this
-/// type write").
-fn collect_domain_goal_sorts(kb: &KnowledgeBase, node: &Rc<NodeOccurrence>, out: &mut Vec<Symbol>) {
-    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(node)];
-    while let Some(occ) = stack.pop() {
-        if kb.get_builtin_view(&occ) == Some(BuiltinTag::TypeDomain) {
-            if let Some(ty) = occ.pos_arg(kb, 1) {
-                super::typing::collect_sorts_written_as_types(kb, &ty, out);
-            }
-            continue;
-        }
-        if let node_occurrence::NodeKind::Expr { expr, .. } = &occ.kind {
-            node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
-        }
-    }
-}
-
-/// [`collect_domain_goal_sorts`] over a stored TERM — a constraint's body, which is kept
-/// as one and never becomes body occurrences.
-fn collect_domain_goal_sorts_in_term(kb: &KnowledgeBase, term: TermId, out: &mut Vec<Symbol>) {
-    let mut stack = vec![term];
-    while let Some(t) = stack.pop() {
-        let view = TermIdView(t);
-        if kb.get_builtin_view(&view) == Some(BuiltinTag::TypeDomain) {
-            if let Some(ty) = view.pos_arg(kb, 1) {
-                super::typing::collect_sorts_written_as_types(kb, &ty, out);
-            }
-            continue;
-        }
-        if let Term::Fn {
-            pos_args,
-            named_args,
-            ..
-        } = kb.get_term(t)
-        {
-            stack.extend(pos_args.iter().copied());
-            stack.extend(named_args.iter().map(|(_, a)| *a));
         }
     }
 }
@@ -6803,6 +6786,19 @@ impl std::fmt::Display for LoadError {
                     "resident {} for '{}' is refused: the functor is owned by a mounted \
                      extent source; seed it through the store's own channel at {}..{}",
                     kind, functor, span.start, span.end,
+                )
+            }
+            LoadError::ClauseOfTypeTest {
+                kind,
+                functor,
+                span,
+            } => {
+                write!(
+                    f,
+                    "{} at {}..{}",
+                    clause_of_type_test_message(kind, functor),
+                    span.start,
+                    span.end,
                 )
             }
             LoadError::ArrowTermInExprPosition { span } => {
@@ -8304,6 +8300,8 @@ fn query_bracket_errors(kb: &mut KnowledgeBase, scope: ScopeId, file: &ParsedFil
             } else if Some(k) == recv_type_key
                 && matches!(aux.as_ref(), ParseAux::TypeExpr(_))
                 && !(goals.contains(&id) && kb.is_entity_constructor(callee_sym))
+                // 077 S3b step 2 — on a relation the converter reads it, as a rule body does.
+                && !cites_a_relation
             {
                 errors.push(LoadError::InvalidTypeArgument {
                     detail: format!(
@@ -18666,6 +18664,14 @@ fn clause_head_names_no_relation_message(kind: &str, named: NotARelation, name: 
         ),
     };
     format!("this {kind}'s head {why}. Give the relation a name of its own.")
+}
+
+/// The text of [`LoadError::ClauseOfTypeTest`], said once for both renderings.
+fn clause_of_type_test_message(kind: &str, functor: &str) -> String {
+    format!(
+        "a {kind} whose head is `{functor}` is refused: `{functor}` is the kernel's type test, \
+         which a program does not write, and a clause of it would pass a value the test refutes"
+    )
 }
 
 /// WI-20261029-50361 — the one wording of [`LoadError::EquationSubjectNamesNoFunction`].
@@ -29798,18 +29804,37 @@ fn convert_query_node(
             // 077 S3.4 — and a receiver bracket on a goal over an entity's facts is no argument:
             // it fixes the type the goal selects them by, read below.
             let recv_type_key = parse_symbols.lookup("recv_type");
-            let goal_receiver = fold == ConstFold::Goal
-                && kb.is_entity_constructor(kb_functor)
-                && named_args.iter().any(|&(k, v)| {
-                    Some(k) == recv_type_key
-                        && matches!(parse_terms.get(v), Term::ParseAux(aux)
-                            if matches!(aux.as_ref(), crate::parse::ir::ParseAux::TypeExpr(_)))
-                });
+            let has_receiver = named_args.iter().any(|&(k, v)| {
+                Some(k) == recv_type_key
+                    && matches!(parse_terms.get(v), Term::ParseAux(aux)
+                        if matches!(aux.as_ref(), crate::parse::ir::ParseAux::TypeExpr(_)))
+            });
+            let goal_receiver = fold == ConstFold::Goal && kb.is_entity_constructor(kb_functor) && has_receiver;
+            // 077 S3b step 2 (user, 2026-12-10, "Read brackets in queries") — a sort's bracket on
+            // a relation (`Wrap[T = Bool].el(true)`, `SortDomain[T = Int64].check(?v)`) is read as
+            // a rule body reads it (`Loader::build_recv_type`): the query's typing lowers or routes
+            // it at a goal, and refuses it anywhere else, as a clause's routing does
+            // (`typing::route_query_goals`). Not in a quote's content, which is code no routing
+            // reads: refused there, by name, where its `ParseAux` used to reach no reader.
+            let relation_receiver = !goal_receiver && has_receiver && query_goal_bracket_reader(kb, kb_functor);
+            if relation_receiver && fold == ConstFold::Off {
+                errors.push(
+                    LoadError::InvalidTypeArgument {
+                        detail: format!(
+                            "a sort's type bracket on `{functor_name}` is not read in a quoted \
+                             term of a query pattern — nothing routes the code a quote holds; \
+                             quote `{functor_name}` without it"
+                        ),
+                        span: Some(parse_terms.span(parse_id)),
+                    }
+                    .located_in(parsed),
+                );
+            }
             let named_args: SmallVec<[(Symbol, ParseTermId); 2]> = named_args
                 .iter()
                 .copied()
                 .filter(|&(k, _)| !(goal_bracket && Some(k) == type_args_key))
-                .filter(|&(k, _)| !(goal_receiver && Some(k) == recv_type_key))
+                .filter(|&(k, _)| !((goal_receiver || relation_receiver) && Some(k) == recv_type_key))
                 .collect();
             let goal_slots = match fold {
                 ConstFold::Goal => const_fold_goal_slots(kb, kb_functor, pos_args.len()),
@@ -30207,6 +30232,33 @@ fn convert_query_node(
                     loader.with_goal_receiver_bracket(parse_id, Some(expr))
                 })
                 .expect("the bracket's reader gives back the goal it is handed")
+            } else if relation_receiver && fold != ConstFold::Off {
+                let recv = lend_to_loader(kb, parsed, scope, var_map, errors, |loader| {
+                    loader.build_recv_type(parse_id, kb_functor)
+                });
+                match expr {
+                    Expr::Apply {
+                        recv_type: None,
+                        functor,
+                        pos_args,
+                        named_args,
+                        type_args,
+                    } => Expr::Apply {
+                        recv_type: recv,
+                        functor,
+                        pos_args,
+                        named_args,
+                        type_args,
+                    },
+                    Expr::Ref(functor) => Expr::Apply {
+                        recv_type: recv,
+                        functor,
+                        pos_args: Vec::new(),
+                        named_args: Vec::new(),
+                        type_args: Vec::new(),
+                    },
+                    other => unreachable!("a relation's goal is an application or its name, got {other:?}"),
+                }
             } else {
                 expr
             };
@@ -34432,40 +34484,6 @@ impl<'a> Loader<'a> {
                 })
             }
             _ => bound,
-        }
-    }
-
-    /// WI-20261005-KSSA4 — record every sort name a `domain(?x, T)` goal written in a
-    /// rule body puts in its `T`, for `typing::check_rule_sort_uses`. The goal asks
-    /// whether the value is a `T`, the question a head variable's type asks, so a sort
-    /// written there is read the same way. At any depth of a goal: under a negation or
-    /// in a branch of a disjunction it is the same goal.
-    fn note_written_domain_goal_sorts(&mut self, body_nodes: &[Rc<NodeOccurrence>]) {
-        for node in body_nodes {
-            let mut sorts: Vec<Symbol> = Vec::new();
-            collect_domain_goal_sorts(self.kb, node, &mut sorts);
-            self.record_domain_goal_sorts(sorts, node.span);
-        }
-    }
-
-    /// …and in a CONSTRAINT's body, which is the same question written in the same words.
-    /// Unrecorded, `constraint c :- one(?x), domain(?x, Summable)` loaded where the rule
-    /// body `one(?x), domain(?x, Summable)` is a load error (MEASURED).
-    fn note_constraint_domain_goal_sorts(&mut self, body: TermId, span: SourceSpan) {
-        let mut sorts: Vec<Symbol> = Vec::new();
-        collect_domain_goal_sorts_in_term(self.kb, body, &mut sorts);
-        self.record_domain_goal_sorts(sorts, span);
-    }
-
-    fn record_domain_goal_sorts(&mut self, sorts: Vec<Symbol>, span: SourceSpan) {
-        for sort in sorts {
-            if self.kb.has_kind(sort, SymbolKind::Sort) {
-                self.kb.record_rule_sort_use(crate::kb::RuleSortUse {
-                    sort,
-                    site: crate::kb::RuleSortSite::DomainGoal,
-                    span,
-                });
-            }
         }
     }
 
@@ -50806,6 +50824,47 @@ impl<'a> Loader<'a> {
         }
     }
 
+    /// 077 S3b step 2 — refuse a `fact` or a `rule` whose head is one of the kernel's type tests
+    /// ([`LoadError::ClauseOfTypeTest`]), and return `true` so the caller stores no clause. A
+    /// program does not write the tests (`typing::refuse_written_type_test`), and a clause of one
+    /// passed values the test refutes: over `fact anthill.kernel.domain("a", Int64)`, written in a
+    /// namespace of the program's or in `namespace anthill.kernel` reopened, `SortDomain[T =
+    /// Int64].check("a")` held (MEASURED 2026-12-10). A relation of the program's own that is
+    /// merely named `domain` is in the program's namespace, and is no test.
+    ///
+    /// Only the type tests (user, 2026-12-10, "Only the type tests"): every other builtin is
+    /// additive with a program's clauses (kernel-language §5.3, WI-899), so `rule
+    /// push_choice(left(3), right(3)) :- true` adds the answer `3` to the builtin's. Every load is
+    /// held to it, the library's own included, which writes no clause of a test. An equation is
+    /// none either: its head is its connective.
+    fn refuse_if_head_is_a_type_test(
+        &mut self,
+        head: TermId,
+        parse_head: ParseTermId,
+        kind: &'static str,
+    ) -> bool {
+        let Some(functor) = self.kb.head_functor(head) else {
+            return false;
+        };
+        if !matches!(
+            self.kb.builtin_of(functor),
+            Some(
+                crate::kb::resolve::BuiltinTag::TypeDomain
+                    | crate::kb::resolve::BuiltinTag::TypeDomainGuard
+            )
+        ) {
+            return false;
+        }
+        let span = self.parsed.terms.span(parse_head);
+        let functor = self.kb.qualified_name_of(functor).to_string();
+        self.errors.push(LoadError::ClauseOfTypeTest {
+            kind,
+            functor,
+            span,
+        });
+        true
+    }
+
     /// WI-797 / proposal 057 §"Mounts": if `head`'s functor is owned by a mounted
     /// [`ExtentSource`](crate::kb::extent) (`kb.extents`), record a
     /// [`LoadError::FunctorOwnedByExtent`] and return `true` so the caller skips
@@ -51044,6 +51103,7 @@ impl<'a> Loader<'a> {
         // resident source fact for it is refused (single owner).
         if self.reported_ambiguity_since(reported)
             || self.refuse_if_extent_owned(term, "fact", self.parsed.terms.span(f.term))
+            || self.refuse_if_head_is_a_type_test(term, f.term, "fact")
             || self.refuse_if_head_names_no_relation(term, f.term, "fact", false)
         {
             self.current_owner = prev_owner;
@@ -52497,6 +52557,7 @@ impl<'a> Loader<'a> {
                     // (single owner) — refuse any head owned by a mounted source.
                     if self.reported_ambiguity_since(reported)
                         || self.refuse_if_extent_owned(head, "rule", self.parsed.terms.span(*tid))
+                        || self.refuse_if_head_is_a_type_test(head, *tid, "rule")
                         || self.refuse_if_head_names_no_relation(
                             head,
                             *tid,
@@ -52603,7 +52664,6 @@ impl<'a> Loader<'a> {
         // every variable bound by an earlier positive goal — else NAF on an
         // unbound unification is unsound.
         self.check_negated_unify_allowedness(&body_nodes);
-        self.note_written_domain_goal_sorts(&body_nodes);
 
         // WI-1090 / WI-888: a BODYLESS head written with a connective that does not
         // DEFINE (`lhs === rhs`, `lhs = rhs`) is a definition that cannot define, so it
@@ -54294,7 +54354,6 @@ impl<'a> Loader<'a> {
                     return;
                 };
                 let span = SourceSpan::from_span(self.source_id, c.span);
-                self.note_constraint_domain_goal_sorts(lq, span);
                 // 077 S3.5c: the guard runs the goals the typer gives them, typed as one query
                 // ([`ConstraintGoals`]). No clause holds them: nothing resolves one, and the
                 // checks a rule body's goals are held to read them where they are.
@@ -54486,7 +54545,6 @@ impl<'a> Loader<'a> {
             pos_args,
             named_args: SmallVec::new(),
         });
-        self.note_constraint_domain_goal_sorts(constraint_term, span);
         // WI-5XBBQ — a `constraint` item is SOURCE-WRITTEN, like `fact` and `rule`.
         // It heads at the kernel meta-name `Constraint`, which no candidate program
         // can mint, so the guardians gate refuses one a loaded candidate writes — the

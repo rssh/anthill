@@ -2991,7 +2991,8 @@ that checks it, and a fact asserted under it is rejected. A typed variable in a 
 as one in a rule head:
 `account(?id, ?o, ?b: Int64)` checks `?b`, `anyOf(?c: Colour)` over `rule anyOf(?c) :- true`,
 which binds nothing, lists `Colour`'s values, and `?o: Option`, whose type leaves a parameter
-unwritten, is refused, as is `?b: String` over an `Int64` column. Its type is checked in the goal
+unwritten, is refused, as is `?b: String` over an `Int64` column, and `?x: Summable`, a spec
+over its parameter, as a rule's variable is. Its type is checked in the goal
 it is written in: at the top of a query it is held to the whole query, as a head's bound is to
 the body, and under `not` or in a branch of `|` it types that negand or branch and is held to its
 columns, and the typer reads the variable at that type there, as a rule body reads a head
@@ -3079,13 +3080,12 @@ A position that does not fit what the rest of the clause says of it is a load er
 by the position: a construction's argument against its field, in a body, a head or a fact; a
 rule goal's argument against the callee's column; a head's bound against the body; a call's
 result, a result column and a dot's value against the slot they fill; and two positions of
-one variable. So is a `domain(?v, T)` goal whose `T` is no type — a lambda, an `if` — wherever
-in the clause it stands. The enclosing sort's parameter is rigid in the clause: in `sort Box3[T]`, `rule
+one variable. The enclosing sort's parameter is rigid in the clause: in `sort Box3[T]`, `rule
 pr(?x: Self) :- ?x <=> b3(v: 5)` is refused, `expected T, got Int64`, while `rule pr(?x:
 Box3)`, an open slot, loads. A column whose clauses give it no common type is of some type: a
 value read from it goes wherever any type is taken, and a demand on it (a call's argument at
-a parameter of a stated type, a dot) is refused until a test narrows it: `domain(?v, T)`,
-`<=>` against a construction or a literal, or a head's bound. A clause that puts such a value
+a parameter of a stated type, a dot) is refused until a test narrows it: `SortDomain[T =
+X].check(?v)`, `<=>` against a construction or a literal, or a head's bound. A clause that puts such a value
 in its own head column, and types it nowhere else, makes that column of some type too: over
 `fact holds(1)` and `fact holds("a")`, `rule anyHolds(?x) :- holds(?x)`. A citation reads a
 column of some type at an unknown of its own: over `rule mix(?v) :- isInt(?v)` and `rule
@@ -3110,8 +3110,10 @@ type. It is three-valued exactly as the equational form is: it holds where the
 carried type conforms, fails that binding where it is refuted, and SUSPENDS
 where the variable is still unbound, never deciding an undecided guard by
 negation-as-failure. A bound with a type variable in it is decided at some instance
-of the variable, and the goal does not bind it: `domain([1, 2], List[T = ?t])` holds
-and leaves `?t` open, so `domain(["a"], List[T = ?t])` holds after it.
+of the variable. The check binds none of its variables. A column the typer infers can
+hold one. Over `operation applyAny[X](f: () -> X) -> X = f()` and `rule firstOf(?fs, ?r)
+:- ?fs <=> [?f], applyAny(?f, ?r)`, `?fs` is `List[T = () -> X]`. `firstOf([lambda () -> 5], ?r)` checks the list at some `X`, and
+binds no `X`.
 **Only a variable withholds
 a verdict** (WI-20260908-PW9A0): the goal RESTRICTS, so a bound with no nominal
 head — an arrow, a tuple — is decided like any other determined type rather than
@@ -3228,7 +3230,28 @@ So it waits on an unbound part, as a derived `check` does.
 A goal reaches `check` as it reaches `fill`.
 `SortDomain[T = Colour].check(?x)` reads `Colour`'s domain.
 Under a requirement `SortDomain[T = A]`, `SortDomain.check(?x)` reads the requirement's.
+In a rule of `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the citation passes at `T`.
+Over `rule isT(?x) :- SortDomain[T = T].check(?x)`, `Wrap[T = Bool].isT(true)` holds.
+`check` narrows its value, as every test does: there, `isT`'s column is `T`.
+`fill` at the parameter is written as a typed column: `rule el(?x: T) :- true`.
+In a provision's `where` block, the parameter's `check` reads the provision's condition (§8.7).
+`provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v) end` loads.
+Without the condition, that `check` is refused.
 *Not yet*: a typed column's guard is the conformance check, not `check`.
+
+**A program does not write the kernel's type test** (proposal 077 §9).
+The kernel's tests are `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`.
+The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of a sort with no constructors.
+A program writes `SortDomain[T = X].check(?x)` instead.
+A goal of a kernel test in a rule body, a constraint or a query is refused where it is typed.
+If a `check` loads in its place, the refusal names it.
+`domain(?v, Int64)` names `SortDomain[T = Int64].check(?v)`.
+If none loads, the refusal says why: the type holds a variable, leaves a parameter unwritten, is no type, or has no `SortDomain`.
+`domain(?v, List[T = ?e])` is refused so, with no repair.
+A fact or a rule whose head is a kernel test is refused too.
+Such a clause would pass a value the test refutes.
+Over `fact anthill.kernel.domain("a", Int64)`, `SortDomain[T = Int64].check("a")` would hold.
+Every other builtin is additive with a program's clauses (§5.3, WI-899).
 
 **The head decides the mode** (WI-20261115-YR3N7). A bound value selects the one
 clause its constructor heads, so a typed column CHECKS it and proposes no other
@@ -3822,11 +3845,9 @@ A variable's type is read as a parameter's is (§8.2). A sort with a dictionary 
 type of the values of the sorts that provide it, so a variable typed at one matches
 nothing, and `?x: Summable` is a load error where it is written — bare, inside a
 bound (`?x: List[T = Summable]`), under an alias of the spec (`sort Sum1 = Summable`,
-`?x: Sum1`), in either spelling of the head, and as the type of a `domain(?x,
-Summable)` goal written in the body of a rule or of a constraint. The same source goal
-in a query reports a diagnostic rather than answering by provision, including under
-negation; qualified sort operands, aliases and nested type positions have the same
-verdict (WI-20261006-8DXVK). **Not yet:** a spec as the type of a rule's variable. Until its
+`?x: Sum1`), in either spelling of the head. A query's typed variable at such a spec is
+refused too: `mixed(?x: Summable)`. Qualified sort names, aliases and nested type positions
+have the same verdict (WI-20261006-8DXVK). **Not yet:** a spec as the type of a rule's variable. Until its
 meaning there is designed, writing one is this load error, so that no program depends on a
 reading chosen by accident. A label of an effect
 row inside a bound (`?f: (Int64) -> Int64 @ {Error[String]}`) is not what the variable
@@ -4401,7 +4422,7 @@ A requirement a call fixes only in part is answered at load as §8.7 answers a d
 
 **Both call-site spellings validate alike, and a type is held to the first rule only** (WI-20260911-TX0G6). A companion receiver's binding of a named slot, `SortedSet[T = String, O = W].empty()`, is refused exactly where the callee's `SortedSet.empty[T = String, O = W]()` is, and in the same words. That covers a value with no sort head and a sort that provides nothing. A **type** that carries a named slot's witness — the type of a parameter, a result or a `let`, or the type inference writes for a bracket-less construction — is held to the first rule only, that the witness provide the spec: `SortedSet.empty[T = Pair[Int64, Int64]]()` itself infers `O = Pair`, the prelude's own ordering of pairs, and every later call reads that back out of the value's type. A named slot bound at a call to one of the enclosing declaration's own **parameters** selects nothing. It is a **forward**: `[O = OE]` inside a sort declaring `requires OE: WeakOrd[E]` means whatever that sort's caller chose for `OE`, and it means the same in either bracket spelling as in a type. A forward is answered by the enclosing frame's dictionary **for that parameter**, and by nothing else. That dictionary is the parameter's own named slot, on the sort or on the operation, or a slot a requirement of the enclosing declaration binds to it: `requires PersistentCollection[C = SortedSet[T = E, O = OE], …]` holds `SortedSet`'s own `O` dictionary, for `OE`. A requirement that merely covers the slot's goal is not the parameter's and is never used in its place — another parameter's slot of the same spec, or an anonymous `requires WeakOrd[E]` — and no dictionary is constructed for the goal either. The value was built with the parameter's provider, and any other answers for a different ordering. So a **plain** parameter (`[O = P]`, or a set typed `O = P`, beside `sort P = ?`) that no such requirement ties to a dictionary is refused. The refusal is the same on every route a forward takes: a direct call, a call through the spec, an operation used as a function value, and either bracket spelling (WI-20260923-WN9P8). A key reached by a spec short name (rung 2 above) binds no parameter, so it has nothing to forward through: a value there that names a requirement of the enclosing declaration on that sort is a selection of it (*A call through a requirement's name*, above), and any other parameter is refused.
 
-The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. A spec's rule member is the exception (proposal 077), at a type with no variable. Its bracket names the provider whose clauses answer. `SortDomain[T = Colour].fill(?x)` answers `Colour`'s values, and `SortDomain[T = Colour].check(?x)` checks one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
+The bracket is read in exactly **three** positions: on a call **in an operation body**, written applicatively or as a dot; on a citation of a rule that declares type parameters or requirements, in an operation body or as a rule-body goal, as a call's is — `cmp[A = Int64, WeakOrd = Descending](1, 5, ?c)`; and as a rule **head's** type-variable introducer, where only the *bare* form is accepted (`keep[T](…) = …`, §8 — a concrete binding such as `r[A = Int64](…)` is an error). Written **anywhere else** it is a load error naming the callee — a rule-body goal of a relation that declares nothing, a `fact` head, a `constraint`, an operation's `requires` / `ensures` contract expression, and any other position: the rule is *"read or refused"*, enforced by checking that some lowering consumed the bracket rather than by a list of positions, so an unlisted position refuses too. A sort's bracket written before a relation's name in a rule-body goal is read as a citation reads it (§8.1): over `rule el(?x: T) :- src(?x)` in `sort Wrap[T]`, the goal `Wrap[T = Int64].el(?x)` passes `el` the `SortDomain[T = Int64]` its typed head reads and answers `src`'s `Int64` values alone, and so does the goal through an alias that fixes `T`. A query's goal reads the bracket as a rule body's does. Over `rule el(?x: T) :- true` in `sort Wrap[T]`, `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column. A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds. Written before a relation named as a value (`?r <=> Wrap[T = Int64].el`), or before a goal of a relation with no clause of its own, it is refused: nothing passes it on. A spec's rule member is the exception (proposal 077), at a type with no variable. Its bracket names the provider whose clauses answer. `SortDomain[T = Colour].fill(?x)` answers `Colour`'s values, and `SortDomain[T = Colour].check(?x)` checks one (§5.3). A rule body selects an instance on a citation of a rule that declares the requirement; elsewhere it calls an operation whose body carries the bracket (proposal 058 §4.2). This is distinct from a parameterized **type** written in term position (`is_modifiable(Cell[V = Int64])`, §5.2), which is a different production and remains valid wherever a type may be written. A bracket written alone on an operation or a relation — `two[1, 2]`, `mine[1, 2]`, a head `fact myrel[T = Red]` — is a load error in every position: a rule is an operation, and the bracket on either writes its type arguments, never its arguments.
 
 A dot call carries the bracket of the call it resolves to. The bracket written on the member of a dot on a value is the type arguments of the call the dot is replaced by: over `ByHeat` and `ByName` both providing `Score[T = Colour]`, `red().score[Score = ByHeat]()` is `Score.score[Score = ByHeat](red())`, and `xs.map(f).map[Dst = Int64](g)` binds the second `map`'s `Dst`. The bracket is read where a call's is, by the rule above, and a key the call does not take is refused as on the applicative spelling. A selection of a provider of the spec the receiver's own member backs makes the dot that spec operation's call: `leaf().describe[Desc = W]()` is `Desc.describe[Desc = W](leaf())`. A dot that makes no operation call refuses the bracket: one that reads a field or a relation's column (`p.x[T = Int64]()`), one a `@[simp]` dot rule rewrites, and one on a receiver that denotes a sort (`t.tag[T = Int64]()` after `let t = Box[V = Int64]`), whose call is written on the sort. A qualified companion receiver keeps the bracket and reads it as the call's type arguments: `Map[K = String, V = Int64].empty[T = Int64]()` means what `Map.empty[T = Int64]()` means. Off a call the bracket is not admitted (`?x.field[T = Int]` is a syntax error).
 

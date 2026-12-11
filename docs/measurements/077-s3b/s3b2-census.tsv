@@ -1,0 +1,36 @@
+rule	wi582_typed_rule_pattern_test::a_written_domain_goal_at_the_spec_is_refused	14:30	?a	Summable	2+0
+constraint	wi582_typed_rule_pattern_test::a_domain_goal_in_a_constraint_is_refused_too	11:3	?x	Summable	2+0
+constraint	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_in_a_constraint_whose_type_is_a_lambda_is_refused	6:3	?x	lambda_expr(pattern_tuple, 1)	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_in_a_disjunction_whose_type_is_a_lambda_is_refused	6:58	?v	Int64	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_in_a_disjunction_whose_type_is_a_lambda_is_refused	6:30	?v	(()) => 1	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_under_a_negation_whose_type_is_a_lambda_is_refused	6:31	?v	(()) => 1	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_over_a_variable_loads_either_way	6:45	?v	?t	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_under_a_discharge_whose_type_is_an_if_is_refused	6:51	?w	if true then Int64 else String	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_over_a_type_answers_either_way	6:27	?v	Int64	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_whose_type_is_a_lambda_is_refused	6:27	?v	(()) => 1	2+0
+rule	wi_0jwyf_type_with_no_term_form_test::a_domain_goal_whose_type_is_an_if_is_refused	6:27	?v	if true then Int64 else String	2+0
+query	wi_8dxvk_rule_requirements_test::query_domain_answers_an_operation_free_sort_by_provision	1:1	1	Marker	2+0
+query	wi_8dxvk_rule_requirements_test::query_domain_answers_an_operation_free_sort_by_provision	1:1	true	Marker	2+0
+query	wi_8dxvk_rule_requirements_test::query_domain_refuses_a_parameter_spec_instead_of_answering_by_provision	1:1	1	Marker	2+0
+rule	wi_dapcn_s35e_no_type_off_a_value_test::a_domain_goal_binds_no_type_off_its_value	5:24	[1, 2]	List[T = ?t]	2+0
+rule	wi_dapcn_s35e_no_type_off_a_value_test::a_domain_goal_binds_no_type_off_its_value	5:54	["a"]	List[T = ?t]	2+0
+rule	wi_dapcn_s35e_no_type_off_a_value_test::a_domain_goal_binds_no_type_off_its_value	6:24	[1, 2]	List[T = String]	2+0
+query	wi_shed7_fillable_test::a_written_domain_with_a_stray_operand_is_an_error	1:1	?x	String	2+1
+query	wi_shed7_fillable_test::a_written_domain_with_a_stray_operand_is_an_error	1:1	?x	String	2+0
+query	wi_shed7_fillable_test::a_written_domain_with_a_stray_operand_is_an_error	1:1	?x	Int64	2+0
+rule	wi_shed7_fillable_test::a_written_domain_with_a_stray_operand_is_an_error	7:24	?x	Int64	2+0
+rule	wi_wf14z_clause_typed_as_a_whole_test::a_column_of_no_common_type_is_of_some_type	33:28	?v	Int64	2+0
+rule	wi_wf14z_clause_typed_as_a_whole_test::a_relation_that_passes_a_column_of_some_type_on_is_of_some_type	34:31	?v	Int64	2+0
+rule	wi_wt8wg_domain_value_face_test::a_written_bound_carrying_a_type_variable_is_read_off_the_value	12:41	?x	List[T = ?e]	2+0
+rule	wi_wt8wg_domain_value_face_test::a_written_bound_carrying_a_type_variable_is_read_off_the_value	13:41	?x	List[T = Letter]	2+0
+rule	wi_wt8wg_domain_value_face_test::a_written_bound_carrying_a_type_variable_is_read_off_the_value	14:27	?x	Int64	2+0
+rule	wi_wt8wg_domain_value_face_test::a_written_conformance_goal_reads_its_type_through_the_view	13:39	?x	Colour	2+0
+rule	wi_wt8wg_domain_value_face_test::a_written_conformance_goal_reads_its_type_through_the_view	14:23	?y	Int64	2+0
+rule	wi_wt8wg_domain_value_face_test::the_sorts_domain_relation_is_writable_from_a_rule_body	13:39	?x	Colour	2+0
+rule	wi_wt8wg_domain_value_face_test::the_sorts_domain_relation_is_writable_from_a_rule_body	14:23	?y	Int64	2+0
+rule	wi_wt8wg_domain_value_face_test::the_minted_name_does_not_shadow_the_kernel_goal	11:22	?x	Colour	2+0
+rule	wi_yr3n7_domain_check_test::a_checked_list_costs_what_a_clause_per_constructor_costs	33:22	?x	Int64	2+0
+rule	wi_yr3n7_domain_check_test::a_ground_check_leaves_no_case_untried	33:22	?x	Int64	2+0
+rule	wi_yr3n7_domain_check_test::an_unbound_column_generates_by_size_then_in_declaration_order	33:22	?x	Int64	2+0
+rule	wi_yr3n7_domain_check_test::a_small_state_is_checked_at_the_default_limits	33:22	?x	Int64	2+0
+rule	wi_yr3n7_domain_check_test::the_controls_refuse_and_bind_as_before	33:22	?x	Int64	2+0

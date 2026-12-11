@@ -9659,11 +9659,15 @@ impl KnowledgeBase {
         subst: &Substitution,
         guard: bool,
     ) -> BuiltinResult {
-        // A WRITTEN `domain(…)` can carry any shape; the question has exactly one. A stray
-        // operand is refused rather than ignored — a label here once changed the answer.
+        // The question has exactly one shape. No program writes the test (077 S3b step 2: a
+        // written one is refused where it is typed, `typing::refuse_written_type_test`), so a
+        // goal of another shape is a generator's fault, refused rather than read — a stray label
+        // here once changed the answer.
         if !matches!(goal.head(self), ViewHead::Functor { pos_arity: 2, named_arity: 0, .. }) {
             return BuiltinResult::Error(ResolveError::new(
-                "domain(?x, T) takes exactly two positional operands — the value and its type"
+                "domain(?x, T): a type test whose operands are not the value and its type — no \
+                 program writes the test, so its generator and this reader disagree about its \
+                 shape"
                     .to_string(),
             ));
         }
@@ -9688,16 +9692,21 @@ impl KnowledgeBase {
                     .to_string(),
             ));
         };
-        // Provider obligations have their own channel. Every domain operand is
-        // a value type, regardless of whether the source or compiler wrote it.
+        // Provider obligations have their own channel: every operand is a value's type. A
+        // spec over its parameter is none (WI-20261006-8DXVK), and nothing builds the test at
+        // one — a rule's typed column there is refused at load (`provision::
+        // check_rule_sort_uses`), a query's typed variable where the query is typed
+        // (`typing::typed_query_variable_goals`), and no program writes the test (077 S3b step
+        // 2). So one here is a generator's fault, refused rather than answered.
         if !guard {
             if let Some((spec, param)) =
                 super::typing::parameter_spec_written_as_type(self, bound.carried())
             {
                 return BuiltinResult::Error(ResolveError::new(format!(
-                    "a `domain` goal asks whether a value is a `{}`, a spec over its \
-                     parameter `{}`: a provider's value is its carrier, not the spec; \
-                     use a typed-head requirement instead",
+                    "domain(?x, T): a generated type test asks whether a value is a `{}`, a spec \
+                     over its parameter `{}`, which no value is — a typed column or a query \
+                     variable at it is refused where it is typed, so a generator built this test \
+                     at a type no value has",
                     self.qualified_name_of(spec),
                     self.local_name_of(param),
                 )));
@@ -9759,8 +9768,10 @@ impl KnowledgeBase {
         // answering conditionally. Since 077 S3.5e the citation's typing ties them (S3.5a):
         // that query is refused where it is typed.
         //
-        // CARRIER-NEUTRALLY, one read for both operand spellings. The generated splice and
-        // a source-written `domain(?x, T)` ask the same question of the same pair, so
+        // CARRIER-NEUTRALLY, one read for both operand carriers. The typer's splice (a typed
+        // head's guard, a query's typed variable) and a goal built from a term (a sort's
+        // outer-type test, `fill_derive`) ask the same question of the same pair — no program
+        // writes the goal since 077 S3b step 2 — so
         // asking it once above the carrier split is what keeps them from drifting; the
         // split below still owns the NO-VARIABLE case, where the two carriers genuinely
         // differ in how a type is walked.
@@ -9770,7 +9781,7 @@ impl KnowledgeBase {
         // value (taken by default 10). Where a citation passed the column's type, the clause
         // bound the variable when it opened (S3.5a), and the check is asked at that type, which
         // is what ties two columns of one head now. Where nothing was passed — an inferred
-        // column, a written `domain` goal's own variable — the value is checked at some
+        // column — the value is checked at some
         // instance, and the variable stays as it was. A join of the bound's variable with the
         // value's own open one reads no type, and stays.
         match super::typing::pin_bound_from_value(self, subst, &value, bound.carried()) {

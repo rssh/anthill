@@ -91,6 +91,9 @@
 //! | a dot on a value of some type refused (`demands_on_some_type`) | `a_column_of_no_common_type_is_of_some_type`, by its dot |
 //! | a parameter of the callee's own type no demand (`constrain_application`) | `a_spec_operations_carrier_takes_a_value_of_some_type` |
 //!
+//! 077 S3b step 2 took the written `domain` goal out of the language: the test that narrows is
+//! `SortDomain[T = X].check` (`constrain_check_test`), and the `domain` row above is its case now.
+//!
 //! A goal on its own relation reading the clause's own head was a part too, and no row failed
 //! with it backed out: the memo answers nothing for a relation while its clauses are being
 //! read, and the relation's columns after, which is the one type the decision asks for. It
@@ -867,7 +870,7 @@ fn a_column_of_occurrences_quotes_its_argument() {
 
 /// Decision 2's table fixture: `pt`'s two `Int64` fields, `Hold.holder` over a `pt`, `holds`'
 /// three facts of no common type, and `U`'s operations at a value of each.
-const DATA: &str = "  import anthill.kernel.{domain}\n  entity pt(x: Int64, y: Int64)\n  entity wrap(v: Int64)\n  \
+const DATA: &str = "  import anthill.reflect.{SortDomain}\n  entity pt(x: Int64, y: Int64)\n  entity wrap(v: Int64)\n  \
     sort Hold\n    entity holder(h: pt)\n  end\n  import NS.Hold.{holder}\n  \
     sort U\n    operation ilen(n: Int64) -> Int64 = n\n    operation px(p: pt) -> Int64 = p.x\n  end\n  \
     fact holds(1)\n  fact holds(\"a\")\n  fact holds(pt(x: 1, y: 2))\n";
@@ -919,7 +922,8 @@ fn a_construction_that_fits_loads() {
 
 /// A COLUMN OF NO COMMON TYPE IS OF SOME TYPE: `holds` answers its three values, and a demand
 /// on a value read out of it — a call's argument, a dot — is refused until a test narrows it:
-/// `domain`, `<=>` against a construction, a head's bound. A column two rule clauses give
+/// `SortDomain[T = X].check` (077 S3b step 2; `domain` before), `<=>` against a construction, a
+/// head's bound. A column two rule clauses give
 /// different types is one too. Before, the column was a variable and every demand read the
 /// value at the type it asked for: `ilen` handed back a `String` as an `Int64`.
 #[test]
@@ -928,7 +932,7 @@ fn a_column_of_no_common_type_is_of_some_type() {
     // (shape, clause, how many rows `g` answers)
     for (shape, clause, rows) in [
         ("read", "  rule g(?r) :- holds(?r)\n", 3),
-        ("narrowed by `domain`", "  rule g(?r) :- holds(?v), domain(?v, Int64), ?r <=> U.ilen(?v)\n", 1),
+        ("narrowed by `check`", "  rule g(?r) :- holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)\n", 1),
         ("narrowed by `<=>`", "  rule g(?r) :- holds(?v), ?v <=> pt(x: ?a, y: ?), ?r <=> U.px(?v)\n", 1),
         ("narrowed by a head's bound", "  rule n(?v: Int64, ?r) :- holds(?v), ?r <=> U.ilen(?v)\n  rule g(?r) :- n(?v, ?r)\n", 1),
         ("typed by a later goal", "  fact one(1)\n  rule g(?r) :- holds(?v), one(?v), ?r <=> U.ilen(?v)\n", 1),
@@ -938,8 +942,8 @@ fn a_column_of_no_common_type_is_of_some_type() {
         assert_eq!(got, rows, "{shape}");
     }
     let some = "got a value of some type: `holds._1` has no type its clauses share; a test \
-                narrows `v` first — `domain`, `<=>` against a construction or a literal, a \
-                head's bound";
+                narrows `v` first — `SortDomain[T = X].check`, `<=>` against a construction or \
+                a literal, a head's bound";
     for (shape, clause, says) in [
         (
             "a call's argument",
@@ -1160,7 +1164,7 @@ fn a_relation_that_passes_a_column_of_some_type_on_is_of_some_type() {
     let mut kb = crate::common::load_kb_with(&program(
         ns,
         &format!(
-            "{DATA}{passes}  rule g(?r) :- anyHolds(?v), domain(?v, Int64), ?r <=> U.ilen(?v)\n"
+            "{DATA}{passes}  rule g(?r) :- anyHolds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)\n"
         ),
     ));
     assert_eq!(crate::common::one_definite_int(&mut kb, &format!("{ns}.g")), Some(1));

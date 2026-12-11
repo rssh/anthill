@@ -363,16 +363,21 @@ namespace anthill.prelude.Int64
 end
 "#;
 
-/// A WRITTEN `domain` GOAL AT THE SPEC IS THE SAME QUESTION, asked in a body: is the matched
+/// A WRITTEN `domain` GOAL AT THE SPEC WAS THE SAME QUESTION, asked in a body: is the matched
 /// value a `Summable`? No value is — `Int64` provides it, and is its `T` — so the goal
-/// holds of nothing and is refused where it is written (WI-20261005-KSSA4). It answered by
-/// provision before: `d(?b)` held of the row whose first column is an `Int64`.
+/// held of nothing and was refused where it was written (WI-20261005-KSSA4). It answered by
+/// provision before that: `d(?b)` held of the row whose first column is an `Int64`.
+///
+/// 077 S3b step 2 (user, 2026-12-10): the kernel's `domain` is not written in a program, and the
+/// goal is refused at its place whatever its type. At the spec it names no `check` to write:
+/// written bare, `Summable` leaves its parameter `T` unwritten, and `Summable[T = Int64]` has no
+/// `SortDomain`.
 ///
 /// THE CONTROL is the bound spelling of what the goal meant, `d[A](?a: A, ?b) … :-
 /// Summable[A]`, which loads and answers the `Int64` row where the query fixes `A` — `d(1,
 /// ?b)` is `10`, `d(true, ?b)` is refused, nothing providing `Summable` at `Bool` (a query is
-/// typed where it is read, proposal 073 §6.2). FAILS with the body's goal sorts
-/// not recorded (`note_written_domain_goal_sorts`): the program loads.
+/// typed where it is read, proposal 073 §6.2). FAILS with the refusal backed out
+/// (`refuse_written_type_test`): the program loads.
 #[test]
 fn a_written_domain_goal_at_the_spec_is_refused() {
     let program = |rule: &str| {
@@ -400,16 +405,24 @@ end
 "#
         )
     };
-    let errs = crate::common::load_errors_of(&program(
-        "rule d(?b) :- src(?a, ?b), domain(?a, Summable)\n  rule outd(?b) :- d(?b)",
-    ));
-    assert_eq!(errs.len(), 1, "one refusal, at the goal; got {errs:#?}");
-    assert!(
-        errs[0].contains("a `domain` goal asks whether a value is a `test.wi582domain.Summable`")
-            && errs[0].contains("so the goal holds of nothing"),
-        "the refusal says what the goal asks and why nothing answers; got {}",
-        errs[0],
-    );
+    for (bound, why) in [
+        ("Summable", "at `Summable`, which leaves its parameter `T` unwritten"),
+        ("Summable[T = Int64]", "at `Summable[T = Int64]`, which has no `SortDomain`, so no `check` tests it"),
+    ] {
+        let errs = crate::common::load_errors_of(&program(&format!(
+            "rule d(?b) :- src(?a, ?b), domain(?a, {bound})\n  rule outd(?b) :- d(?b)"
+        )));
+        assert_eq!(errs.len(), 1, "one refusal, at the goal; got {errs:#?}");
+        assert!(
+            errs[0].starts_with("14:30: ")
+                && errs[0].contains(
+                    "got `anthill.kernel.domain`, the kernel's own test, which a program does not write"
+                )
+                && errs[0].contains(why),
+            "the refusal says why no `check` is named; got {}",
+            errs[0],
+        );
+    }
     let mut kb = crate::common::load_kb_with(&program(
         "rule d[A](?a: A, ?b) :- src(?a, ?b), Summable[A]",
     ));
@@ -585,12 +598,12 @@ fn an_alias_of_the_spec_is_refused_as_the_spec_is() {
 }
 
 /// A `domain` GOAL IN A CONSTRAINT IS THE SAME GOAL. `constraint c: false :- one(?x),
-/// domain(?x, Summable)` asks of a value what a rule body's goal asks, and holds of nothing for the
-/// same reason. Recorded only where a rule is loaded, it loaded there and held by
-/// provision — the reading the refusal's own text says is not made.
+/// domain(?x, Summable)` asks of a value what a rule body's goal asks. Recorded only where a rule
+/// was loaded, it once loaded there and held by provision. 077 S3b step 2 refuses the kernel's
+/// `domain` written anywhere, a constraint's body as a rule's: at its place, naming no `check`,
+/// since `Summable` leaves its parameter `T` unwritten.
 ///
-/// FAILS with a constraint's body not recorded (`note_constraint_domain_goal_sorts`): the
-/// program loads.
+/// FAILS with the refusal backed out (`refuse_written_type_test`): the program loads.
 #[test]
 fn a_domain_goal_in_a_constraint_is_refused_too() {
     let ns = "test.wi582constraint";
@@ -601,10 +614,12 @@ fn a_domain_goal_in_a_constraint_is_refused_too() {
     ));
     assert_eq!(errs.len(), 1, "one refusal, at the goal; got {errs:#?}");
     assert!(
-        errs[0].contains(&format!(
-            "a `domain` goal asks whether a value is a `{ns}.Summable`"
-        )) && errs[0].contains("so the goal holds of nothing"),
-        "the refusal says what the goal asks; got {}",
+        errs[0].starts_with("12:17: ")
+            && errs[0].contains(
+                "got `anthill.kernel.domain`, the kernel's own test, which a program does not write, \
+                 at `Summable`, which leaves its parameter `T` unwritten"
+            ),
+        "the refusal is at the goal, and says why no `check` is named; got {}",
         errs[0],
     );
 }

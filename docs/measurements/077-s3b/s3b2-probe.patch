@@ -1,0 +1,157 @@
+diff --git a/rustland/anthill-core/src/kb/load.rs b/rustland/anthill-core/src/kb/load.rs
+index ac3dfcc6b..e94002423 100644
+--- a/rustland/anthill-core/src/kb/load.rs
++++ b/rustland/anthill-core/src/kb/load.rs
+@@ -28120,6 +28120,9 @@ pub fn convert_query_terms(
+     }
+     let spans: Vec<Span> = goals.iter().map(|(id, _)| parsed.terms.span(*id)).collect();
+     let goals: Vec<QueryPattern> = goals.into_iter().map(|(_, g)| g).collect();
++    for g in &goals {
++        crate::v69ps_s3b2::nodes(kb, "query", g);
++    }
+     // The file a query's own nodes are in, which is no file a load registered: a refusal placed
+     // in another — at a node a law's right side spliced in — is located in that file.
+     let own: Vec<crate::span::SourceId> = goals.iter().map(|g| g.span.source).collect();
+@@ -34442,6 +34445,7 @@ impl<'a> Loader<'a> {
+     /// in a branch of a disjunction it is the same goal.
+     fn note_written_domain_goal_sorts(&mut self, body_nodes: &[Rc<NodeOccurrence>]) {
+         for node in body_nodes {
++            crate::v69ps_s3b2::nodes(self.kb, "rule", node);
+             let mut sorts: Vec<Symbol> = Vec::new();
+             collect_domain_goal_sorts(self.kb, node, &mut sorts);
+             self.record_domain_goal_sorts(sorts, node.span);
+@@ -34452,6 +34456,7 @@ impl<'a> Loader<'a> {
+     /// Unrecorded, `constraint c :- one(?x), domain(?x, Summable)` loaded where the rule
+     /// body `one(?x), domain(?x, Summable)` is a load error (MEASURED).
+     fn note_constraint_domain_goal_sorts(&mut self, body: TermId, span: SourceSpan) {
++        crate::v69ps_s3b2::term(self.kb, "constraint", body, span);
+         let mut sorts: Vec<Symbol> = Vec::new();
+         collect_domain_goal_sorts_in_term(self.kb, body, &mut sorts);
+         self.record_domain_goal_sorts(sorts, span);
+diff --git a/rustland/anthill-core/src/lib.rs b/rustland/anthill-core/src/lib.rs
+index 442b32882..91568bd8c 100644
+--- a/rustland/anthill-core/src/lib.rs
++++ b/rustland/anthill-core/src/lib.rs
+@@ -30,6 +30,7 @@
+ //! the command at the top is the one whose warnings count.
+ #![allow(rustdoc::private_intra_doc_links)]
+ 
++pub mod v69ps_s3b2;
+ pub mod codegen;
+ pub mod eval;
+ pub mod fs_util;
+diff --git a/rustland/anthill-core/src/v69ps_s3b2.rs b/rustland/anthill-core/src/v69ps_s3b2.rs
+new file mode 100644
+index 000000000..fabf78a08
+--- /dev/null
++++ b/rustland/anthill-core/src/v69ps_s3b2.rs
+@@ -0,0 +1,109 @@
++//! TEMPORARY — WI-20261127-V69PS 077 S3b step 2 census probe: every `anthill.kernel.domain` goal
++//! a program WRITES (a rule body, a constraint, a query), with the test that loaded it, its place,
++//! its arguments and its shape. The typer's and the derivation's own goals are not written, and no
++//! hook sees them. Not for commit: measured, then backed out (`docs/measurements/077-s3b/
++//! s3b2-probe.patch`).
++//!
++//! `ANTHILL_S3B2=log` records each distinct hit, `tag \t who \t site \t value \t type \t shape`,
++//! into `ANTHILL_S3B2_LOG` (default `/tmp/v69ps_s3b2.log`). Unset, every hook is a no-op and the
++//! build behaves as HEAD does. `who` is the test (libtest names each test's thread after it), or
++//! `main:<pid>:<argv>` for a spawned binary.
++
++use std::collections::HashSet;
++use std::io::Write;
++use std::rc::Rc;
++use std::sync::{Mutex, OnceLock};
++
++use crate::kb::node_occurrence::{self, NodeOccurrence};
++use crate::kb::resolve::BuiltinTag;
++use crate::kb::term::TermId;
++use crate::kb::term_view::{TermIdView, TermView, ViewHead};
++use crate::kb::KnowledgeBase;
++use crate::span::SourceSpan;
++
++#[inline]
++pub fn on() -> bool {
++    static M: OnceLock<bool> = OnceLock::new();
++    *M.get_or_init(|| std::env::var("ANTHILL_S3B2").as_deref() == Ok("log"))
++}
++
++fn who() -> String {
++    let t = std::thread::current();
++    match t.name() {
++        Some(n) if n != "main" => n.to_string(),
++        _ => format!(
++            "main:{}:{}",
++            std::process::id(),
++            std::env::args().skip(1).collect::<Vec<_>>().join(" ")
++        ),
++    }
++}
++
++static SEEN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
++
++fn hit(line: String) {
++    let mut line = line;
++    line.retain(|c| c != '\n');
++    {
++        let mut g = SEEN.lock().unwrap_or_else(|e| e.into_inner());
++        if !g.get_or_insert_with(HashSet::new).insert(line.clone()) {
++            return;
++        }
++    }
++    line.push('\n');
++    let path = std::env::var("ANTHILL_S3B2_LOG").unwrap_or_else(|_| "/tmp/v69ps_s3b2.log".into());
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++fn report<V: TermView>(kb: &KnowledgeBase, tag: &str, goal: &V, site: SourceSpan) {
++    let printer = crate::persistence::print::TermPrinter::new(kb);
++    let (pos, named) = match TermView::head(goal, kb) {
++        ViewHead::Functor { pos_arity, named_arity, .. } => (pos_arity, named_arity),
++        _ => (0, 0),
++    };
++    let arg = |i: usize| {
++        TermView::pos_arg(goal, kb, i)
++            .map(|it| printer.print_value(&it.to_value()))
++            .unwrap_or_else(|| "-".into())
++    };
++    let site = crate::kb::load::render_decl_site(kb, site);
++    hit(format!("{tag}\t{}\t{site}\t{}\t{}\t{pos}+{named}", who(), arg(0), arg(1)));
++}
++
++/// Each written `domain` goal at or under `node`: a rule body's (`tag` = `rule`) or a query's.
++pub fn nodes(kb: &KnowledgeBase, tag: &str, node: &Rc<NodeOccurrence>) {
++    if !on() {
++        return;
++    }
++    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(node)];
++    while let Some(occ) = stack.pop() {
++        if kb.get_builtin_view(&occ) == Some(BuiltinTag::TypeDomain) {
++            report(kb, tag, &occ, occ.span);
++            continue;
++        }
++        if let node_occurrence::NodeKind::Expr { expr, .. } = &occ.kind {
++            node_occurrence::for_each_child(expr, |c| stack.push(Rc::clone(c)));
++        }
++    }
++}
++
++/// Each written `domain` goal in a constraint's body, kept as a term.
++pub fn term(kb: &KnowledgeBase, tag: &str, body: TermId, span: SourceSpan) {
++    if !on() {
++        return;
++    }
++    let mut stack = vec![body];
++    while let Some(t) = stack.pop() {
++        let view = TermIdView(t);
++        if kb.get_builtin_view(&view) == Some(BuiltinTag::TypeDomain) {
++            report(kb, tag, &view, span);
++            continue;
++        }
++        if let crate::kb::term::Term::Fn { pos_args, named_args, .. } = kb.get_term(t) {
++            stack.extend(pos_args.iter().copied());
++            stack.extend(named_args.iter().map(|(_, a)| *a));
++        }
++    }
++}

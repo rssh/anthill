@@ -1,8 +1,10 @@
 # 077 S3b — the `check` member (proposal 077 §9, question 8)
 
 Status: drawn 2026-12-10 (WI-20261127-V69PS), against the code on 93213a999. S3 is built (its
-record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Nothing is built here yet. The
-programs below are kept in `docs/measurements/077-s3b/`.
+record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Of S3b's six steps, two are
+built: step 1, the `check` member (e3ba66c8f), and step 2, the written `domain` goal goes ("S3b.2 —
+built", reviewed, gated, its spec text applied 2026-12-11). The programs below are kept in
+`docs/measurements/077-s3b/`.
 
 ## What S3b owes
 
@@ -576,3 +578,477 @@ and answers: `rule fC(?x) :- SortDomain[T = Colour].fill(?x)` answers `red` and 
 2026-12-10, CLI). And §8.7's provision paragraph (proposal 066) says a `where` block "holds operations only", where
 077 S2 admits rule members (`rule fill(…)`). The text above writes `SortDomain[T = Colour].check(?x)`,
 so it contradicts the first.
+
+## S3b.2 — measured (2026-12-10)
+
+Step 2 of the plan: the written `domain` goal goes. Measured on 4f0453ad4.
+
+**The probe.** `docs/measurements/077-s3b/s3b2-probe.patch`, kept out of the build. It hooks the
+three places the loader reads a goal a program wrote: a rule body's goals
+(`note_written_domain_goal_sorts`), a constraint's body (`note_constraint_domain_goal_sorts`) and a
+query's goals (`convert_query_terms`). With `ANTHILL_S3B2=log` it writes each `anthill.kernel.domain`
+goal it meets to `ANTHILL_S3B2_LOG`: the place, the test, the span, the two operands and the arity.
+Run over the workspace (`scripts/test.sh`, 13 480 / 0 / 26; the probe moves no verdict) and the
+families (no hit). The log is `s3b2-census.tsv`.
+
+```bash
+git apply docs/measurements/077-s3b/s3b2-probe.patch
+cd rustland && ANTHILL_S3B2=log ANTHILL_S3B2_LOG=<out>/census.tsv scripts/test.sh
+git apply -R docs/measurements/077-s3b/s3b2-probe.patch
+```
+
+### C6. The written goals, by row
+
+29 goals in 25 rows of 8 test files (36 lines in the log: a program several rows load is logged
+once per row). None in the stdlib, in the examples' programs, in the families, or in the CLI's and
+anthill-todo's suites. Beside them, one in documentation: the alphabet-words README's query
+`anthill.kernel.domain(nil(), List[T = Letter])`. C4's "about 45" counted prose too.
+`wi_7fp1m`'s `domain/2` goals are a relation of that test's own, not the kernel's, and
+`wi_dapcn_s35d`'s are printed residuals.
+
+| what the row is about | rows | the rows |
+|---|---:|---|
+| (a) a type test at a type with no variable, one step of the program | 9 | wf14z 2 (the test that narrows a value of some type), yr3n7 5 (one clause, `intdom`), wt8wg's `the_sorts_domain_relation_is_writable_from_a_rule_body` (its program writes two), 0jwyf's control `a_domain_goal_over_a_type_answers_either_way` |
+| (b) a query at a type with no variable | 2 | 8dxvk's `query_domain_answers_an_operation_free_sort_by_provision` and `query_domain_refuses_a_parameter_spec_instead_of_answering_by_provision` (`domain(1, Marker)`, `domain(true, Marker)`) |
+| (c) the written goal's own shape | 11 | 0jwyf 6 (a lambda or an `if` as the type, in a body, under `not`, in a disjunction, under a discharge, in a constraint), wi582 2 (a spec as the type, in a body and in a constraint), shed7's `a_written_domain_with_a_stray_operand_is_an_error` (a third operand), wt8wg's `a_written_conformance_goal_reads_its_type_through_the_view` (a written type operand's carrier) and `the_minted_name_does_not_shadow_the_kernel_goal` (the name written inside a sort) |
+| (d) a type with a variable, or a type held in a variable | 3 | dapcn s35e's `a_domain_goal_binds_no_type_off_its_value` (`List[T = ?t]`), wt8wg's `a_written_bound_carrying_a_type_variable_is_read_off_the_value` (`List[T = ?e]`), 0jwyf's control `a_domain_goal_over_a_variable_loads_either_way` (`?t`, bound to `Int64`) |
+
+Other places a program might write the name, MEASURED with the CLI:
+- **An operation body** cannot: `operation isInt(x: Int64) -> Bool = anthill.kernel.domain(x,
+  Int64)` is refused, "expected known operation or arrow-typed variable, got unknown functor".
+- **The guard's name can be written.** `rule g(?x) :- anthill.kernel.__domain_guard(?x, Int64)`
+  loads; `g(5)` holds, `g("a")` answers nothing, `g(?x)` waits.
+- **A clause whose head is a kernel builtin loads, and adds answers** (`s3b2-builtin-head.anthill`).
+  Over `fact anthill.kernel.domain(1, Int64)`, the query `anthill.kernel.domain(?x, Int64)` answers
+  `?x = 1` definitely, beside the builtin's waiting answer. So it is every builtin, not `domain`
+  alone: nothing in the loader asked whether a head is a builtin's. CORRECTED in the build: this
+  line also said "`fact anthill.kernel.nonvar(1)` loads too", which is no evidence of it.
+  `anthill.kernel.nonvar` is no builtin (the builtin is `anthill.reflect.nonvar`), so that fact
+  declared a relation of the program's own, and it loads after the step too.
+
+### C7. What `check` answers where `domain` did
+
+MEASURED with the CLI over `s3b2-check-vs-domain.anthill`: `dX(?x) :- anthill.kernel.domain(?x, X)`
+beside `cX(?x) :- SortDomain[T = X].check(?x)`.
+
+| the type | the value | `domain` | `check` |
+|---|---|---|---|
+| `Int64` | `5` | holds | holds |
+| `Colour`, derived | `red` | holds | holds |
+| `List[T = Colour]` | `[red, blue]` | holds | holds |
+| `Base`, no constructors | `boom("b")`, of a sort that refines `Base` | holds | holds |
+| `Base` | `red` | nothing | nothing |
+| each of the above | unbound | waits | waits |
+| `List[T = Colour]` | `[red, ?y]` | holds: the outer type only | waits on `?y`: the whole value |
+| `Hue`, a written domain of `hr` and `hg` | `hb` | holds | nothing: `check` agrees with `fill` (decision A) |
+| `(Int64, Bool)` | `(1, true)` | **nothing** | holds |
+
+The tuple row is a fault of the written goal: a tuple type written as an operand is read as a tuple
+of two values. In a rule body, `?x <=> (1, true), anthill.kernel.domain(?x, (Int64, Bool))` is
+refused at load, "expected TupleLiteral[_1 = Int64, _2 = Bool], got (_1: Int64, _2: Bool)". A typed
+head at the tuple type holds of `(1, true)`. The fault goes with the written goal.
+
+A waiting answer prints differently: `domain(?_, Colour)` before, `nonvar(?_), checkCase(?_)` after.
+A primitive's still prints `domain(?_, Int64)`: its `check` is the outer-type test.
+
+Where `check` cannot stand in today, each refused at load:
+- **At the enclosing sort's parameter** (row 2, `s3b2-r2-check.anthill`). In `sort Wrap[T]`, `rule
+  isT(?x) :- SortDomain[T = T].check(?x)` is refused: "a sort's type bracket on
+  `anthill.reflect.SortDomain.check` in a rule body is not read". The refusal offers a requirement
+  the clause states; written so, `rule isT(?x) :- SortDomain[T = T], SortDomain.check(?x)` is refused
+  too, with `?x: T` or without: "no requirement of the clause covers this goal".
+- **At a type with a variable, or a type held in a variable** (`s3b2-type-variable.anthill`).
+  `SortDomain[T = List[T = ?t]].check([1, 2])` and `SortDomain[T = ?t].check(?v)` are refused: the
+  bracket is not read. Written with `domain`, both load and answer.
+- **At a type with no `SortDomain`.** `domain(?f, (Int64) -> Int64)` loads; `SortDomain[T = (Int64)
+  -> Int64].check(?f)` is refused, "no provider answers `SortDomain[T = Int64 -> Int64]`". Step 6
+  gives every type a `SortDomain`. C6 found no program that writes `domain` at such a type.
+  CORRECTED in the build: 8dxvk's two query rows write it at `Marker`, an abstract sort with a
+  parameter and no `SortDomain` (step 6), and wi582's at the spec `Summable`; each is refused in
+  the build, saying the type "has no `SortDomain`" or "leaves its parameter `T` unwritten".
+- **In a query.** A query reads no bracket before a goal: `Wrap[T = Bool].el(true)` and
+  `SortDomain[T = Bool].fill(?x)` are refused as `SortDomain[T = List[T = Letter]].check(nil())` is,
+  "a companion receiver's type bracket is not read in a query pattern — nothing lowers it … so the
+  binding would be parsed and then dropped".
+- **As a test that narrows** (`s3b2-narrow-domain.anthill`, `s3b2-narrow-check.anthill`). Over
+  `fact holds(1)`, `fact holds("a")` and `fact holds(pt(x: 1, y: 2))`, `rule g(?r) :- holds(?v),
+  anthill.kernel.domain(?v, Int64), ?r <=> U.ilen(?v)` loads, and `g(?r)` answers `?r = 1`. With
+  `SortDomain[T = Int64].check(?v)` in its place it is refused at `U.ilen(?v)`: "expected Int64, got
+  a value of some type … a test narrows `v` first — `domain`, `<=>` against a construction …".
+  The typer narrows by the kernel goal only (`constrain_domain_test`).
+
+## S3b.2 — the plan and the questions (2026-12-10)
+
+**The plan.**
+1. **The refusal.** One check where the loader reads a goal a program wrote: a rule body, at any
+   depth (under `not`, in a disjunction, under a quantifier or a discharge), a constraint's body, and
+   a query's goals (the CLI's `--pattern` and `--query-file`). A goal of `anthill.kernel.domain`,
+   however the name is reached (qualified, or imported), is refused at its span. The text names the
+   repair with the operands as written: "`anthill.kernel.domain` is not written in a program; the
+   test is `SortDomain[T = Int64].check(?v)`". `__domain_guard`, the same test under the guard's
+   name, is refused the same way. The goals the loader and the typer build are not touched: a typed
+   head's guard and its conformance check, a sort with no constructors' `fill`, a primitive's
+   `check`. None is read from source.
+2. **Row 2.** The bracket at the enclosing sort's parameter is read in the sort's rule body. In
+   `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the citation passes at `T`,
+   as a typed column at `T` reads it. Proposal 077 §9 says so: "Its dictionary is threaded as
+   `fill`'s … the citation's instance at a sort's parameter (row 2's `T`)". Then
+   `Wrap[T = Bool].isT(true)` answers 1. A citation that leaves `T` free is read as it is for `el`.
+   `fill` at the sort's parameter stays refused; its refusal names the typed column.
+3. **The rows** (C6). (a): rewritten with `check`; each keeps its assertions. (b): as question 2
+   decides. (c): each keeps its program and asserts the new refusal at the goal. The refusals they
+   asserted (a type with no term form, a spec as the goal's type) are then reached by no program;
+   their code goes where nothing else reaches it, measured in the build. The builtin's run-time
+   check of its shape stays, since a host can build the goal; shed7's row builds the goal itself to
+   reach it. (d): as question 3 decides.
+4. **Documentation.** The alphabet-words README's query is rewritten (question 2). Its description of
+   the domain relation, and tiny-sat's, are stale since SHED7 (a sort's domain is its `fill`); both
+   are rewritten. The kernel-language sentences that show a written `domain` change with the step,
+   all in §5.3: the type with no term form, "a test narrows it", the WI-742 paragraph's example, and
+   the spec as the goal's type. Their text is agreed with the user after the build.
+5. Back-outs, review and gate, as for step 1.
+
+Not in step 2: the guard in front stays `__domain_guard` (step 4); a type with no `SortDomain` has no
+`check` until step 6.
+
+**Questions for the user.**
+1. **Does `check` narrow, as `domain` did?** Over `s3b2-narrow-check.anthill`, `rule g(?r) :-
+   holds(?v), SortDomain[T = Int64].check(?v), ?r <=> U.ilen(?v)`.
+   (A) Yes: at a type with no variable, `check` narrows `?v` to that type, as `domain` did. `g(?r)`
+   answers `?r = 1`. `check` holds only of an `Int64`, so it is the same test. The spec's list of
+   tests names `check`. (B) No: the program writes another test (`<=>` against a literal, or a head's
+   bound), and the list of tests loses `domain`.
+   **DECIDED (user, 2026-12-10): (A), "Yes, check narrows".**
+2. **A query.** The README's query, rewritten, is refused: a query reads no bracket before a goal.
+   (A) A query reads the bracket before a relation's goal as a rule body reads it, and refuses a
+   written `domain` as a rule body does. `SortDomain[T = List[T = Letter]].check(nil())` and
+   `Wrap[T = Bool].el(true)` then answer. (B) A query refuses `domain`, and the repair is a rule:
+   `rule isWord(?w) :- SortDomain[T = List[T = Letter]].check(?w)`, queried `isWord(nil())`.
+   (C) A query keeps `domain` until it reads brackets.
+   **DECIDED (user, 2026-12-10): (A), "Read brackets in queries".**
+3. **A type with a variable, or held in a variable.** `rule twoTypes(?r) :- domain([1, 2], List[T =
+   ?t]), domain(["a"], List[T = ?t]), ?r <=> 1` answers `?r = 1`; `rule r(?v, ?t) :- ?v <=> 1, ?t <=>
+   Int64, domain(?v, ?t)` answers `?v = 1, ?t = Int64`. Neither has a `check` spelling.
+   (A) Refused, with no repair to name: the type is written in the bracket, with no variable, or as
+   the sort's parameter. The 3 rows become rows of the refusal. The builtin's answer at a bound with
+   a variable is still reached by the typer's own goals; S3.5e's rows of a typed head hold it.
+   (B) `check` at a type a variable holds: the dictionary is built at run time from the type.
+   **DECIDED (user, 2026-12-10): (A), "Refused, no repair".**
+4. **A clause whose head is a kernel builtin.** Over `fact anthill.kernel.domain(1, Int64)`,
+   `anthill.kernel.domain(?x, Int64)` answers `?x = 1`. Every builtin admits such a clause.
+   (A) Refused at load in step 2, for every builtin. (B) A ticket of its own. (C) Left.
+   **DECIDED (user, 2026-12-10): (A), "Refuse in step 2".**
+   **REVISITED (user, 2026-12-10), "Only the type tests".** The suite found what the question did
+   not show: kernel-language §5.3 says a builtin and a program's clauses are additive (WI-899), and
+   four rows hold it — `push_choice`, `struct_eq`, `unify` and `Additive.add` each take a written
+   clause beside the builtin. MEASURED with the refusal off: over `rule push_choice(left(3),
+   right(3)) :- true`, `answer(?n)` gives 1, 2 and 3; over `fact anthill.kernel.domain("a",
+   Int64)`, `SortDomain[T = Int64].check("a")` holds. Asked again with both programs: (A) only the
+   type tests, `anthill.kernel.domain` and `anthill.kernel.__domain_guard`, which no program writes;
+   (B) every builtin, rewriting §5.3's WI-899 paragraph and the four rows. The user chose (A).
+
+## S3b.2 — built (2026-12-10)
+
+Built from the plan and the four decisions above. In the order a program meets it.
+
+**The refusal** (`typing::rule_constraints::refuse_written_type_test`). A goal of
+`anthill.kernel.domain` or `anthill.kernel.__domain_guard` that no pass built is refused at its
+span, wherever the typer meets a goal: a rule body at any depth, a constraint's body, and a query.
+A host-built query is typed by the same pass (`type_query`), so `kb.resolve*` refuses it too. The
+goals the kernel builds carry the stamp of the pass that built them
+(`NodeOccurrence::synthesized_by`): a typed head's guard and its fill, a typed query variable's, and
+a sort's outer-type test (`fill_derive::OUTER_TYPE_TEST_PASS`, new in the step). The refusal is
+`TypeError::WrittenTypeTest`, read as "type mismatch in domain.goal (type-test)".
+
+The text names the `check` to write, with the operands as written, where that `check` loads:
+"expected the type test a program writes, `SortDomain[T = Int64].check(?v)`, got
+`anthill.kernel.domain`, the kernel's own test, which a program does not write". Where none loads it
+says why, after "at `{the type}`, which": "is no type" (a lambda or an `if` as the operand), "leaves
+its parameter `T` unwritten" (`Box`, `Marker`), "holds a variable" (`List[T = ?e]`, `?t`), "has no
+`SortDomain`, so no `check` tests it" (`(Int64) -> Int64`, `Marker[T = Int64]`). The last one is
+asked of the typer's own reading of the bracket (`fetch_at_goal`), so no refusal names a repair that
+is refused in turn. Found while building it: an arrow type was quoted as `Int64) -> Int64`. The infix
+desugaring spanned the outermost operator by its operands, and a parenthesized operand by its
+inside. The chain's node now takes the span of the text as written (`parse::convert`, `BuildFrame::
+Infix`; `SimpleTermStore::set_span`).
+
+A tuple type names its `check`, and the `check` works: `SortDomain[T = (Int64, Bool)].check(?f)`
+holds of `(1, true)` and not of `(1, 2)` (C7's last row).
+
+**`check` narrows** (question 1). `constrain_check_test` narrows a committed goal's value to the
+bracket's type where it has no variable, and to the parameter where the bracket is the enclosing
+sort's parameter. `g(?r)` over `s3b2-narrow-check.anthill` answers `?r = 1`. Found by the rows: a
+relation's column types are typed again off its stored clauses (`relation_goal_columns`), and by
+then the typer has lowered the `check` to its dispatch. So over `rule onlyInt(?x) :- SortDomain[T =
+Int64].check(?x)`, a rule body's `onlyInt(true)` was refused at load, and the query `onlyInt(true)`
+answered nothing. A lowered goal now narrows as the goal written in its place
+(`NodeOccurrence::synthesized_from`), and the query is refused with the rule body's text. One step-1
+row moved with it: `chkWg(gl(v: 5, …))` is refused at the column now. Its refutation is asserted
+through a relation whose column holds both values (`heldW`).
+
+**Row 2** (`typing::block_members::lower_parameter_check_goal`). In `sort Wrap[T]`, `SortDomain[T =
+T].check(?x)` reads the dictionary the citation passes at `T`, as a typed column at `T` reads it.
+The clause takes `T`'s canonical variable into its frame, and the parameter read a typed column's
+bound takes (`domain_param_read`). A citation pins the sort's parameter slots to what it writes there
+(`typing::relation`). `Wrap[T = Bool].isT(true)`, `Wrap.isT(true)` and `Wrap[T = Wrap[T =
+Bool]].isT(wrap(v: true))` answer 1. Of `holds(true)` and `holds(5)`, `viaSome` answers `true` alone.
+`Wrap.isT(?x)` waits, printed `apply_check(?_, ?_)`.
+
+`fill` at the sort's parameter stays refused. Its refusal now says a value of the sort's parameter is
+filled by a typed column. Not in a provision's `where` block: there the repair is a condition of the
+provision, as before. Found by `wi_v69ps_provision_rule_members_test`'s `Pair`, whose refusal lost
+that repair. A block's rule is told by the name the block gives it (`Pair.fill#SortDomain`,
+`KnowledgeBase::is_block_rule`); no written identifier holds a `#`.
+
+**A query reads brackets** (question 2). The query converter reads the bracket before a relation's
+goal, as a rule body's converter does (`load.rs`, `relation_receiver`). The loader's earlier refusal
+of such a bracket is kept for a bracket on no relation. A rule member's goal at a concrete bracket
+is lowered as a clause's is (`lower_query_member_goals`). A bracket the query does not read is
+refused with the rule body's text, naming "a query" (`WrittenIn`): a bracket that holds a variable,
+one on a relation that is no goal, and one in a quoted term. The alphabet-words README's query is
+`SortDomain[T = List[T = Letter]].check(nil())`, which answers `true`.
+
+**A clause of the kernel's type test** (question 4, narrowed; `LoadError::ClauseOfTypeTest`). A
+fact or a rule whose head is `anthill.kernel.domain` or `anthill.kernel.__domain_guard` is refused,
+its head written qualified, imported, or in `namespace anthill.kernel` reopened. Built first for
+every builtin, and only after a sealed load. The suite then failed four rows that write a clause of
+another builtin on purpose: `push_choice` (wi899), `struct_eq` (wi1090), `unify` (wi948) and
+`Additive.add` (wi894). Kernel-language §5.3 makes a builtin and a program's clauses additive
+(WI-899). Asked again with both programs, the user chose "Only the type tests". So every other
+builtin stays additive: over `rule push_choice(left(3), right(3)) :- true`, `answer(?n)` answers
+1, 2 and 3. Every load is held to it, the library's own included, since the library writes no clause
+of a type test. Under `ANTHILL_TEST_FRESH_LOAD=1`, which loads the library and each program in one
+call, the library's own clauses draw no such refusal: anthill-core's verdicts there are the default
+recipe's, but for 6 rows that differ on HEAD too (the gate, below). So the row names no recipe, and
+`wi_rah0z`'s `PINNED` has no entry for this file. An equation is none either: its head is its
+connective.
+
+**A query's typed variable at a spec.** Found by the step. Once no program writes the kernel's test,
+the resolver's run-time refusal of a test at a spec ("a `domain` goal asks whether a value is a
+`Marker`, a spec over its parameter `T`…") was still reached by one path: a query's typed variable.
+`mixed(?x: Marker)` over `fact mixed(1)` and `fact mixed("a")` warned and answered both values, each
+on a residual `domain(…, Marker)`. A rule's variable typed so is refused at load
+(`provision::check_rule_sort_uses`). The query's is now refused where the query is typed
+(`typing::typed_query_variable_goals`), with the same reason.
+
+**The resolver's run-time checks are faults now.** No program writes the test, and nothing builds it
+at a spec. So the builtin's check of its operands' shape, and its check of a spec as the type, are
+reached only by a generator's fault. They stay, as loud errors that say so. The plan expected a host
+to reach the shape check. It does not: a host-built query is typed and refused first, as shed7's row
+shows ("with 2 positional and 1 named operands").
+
+**Rows that moved**, each rewritten and saying so at its site:
+- `wi_0jwyf` (7): each written goal refused at its place, saying why there is no repair. The
+  controls: `SortDomain[T = Int64].check(?v)` answers, and a type holding a literal lowers.
+- `wi_wt8wg` (3): the written conformance goal is refused at 13:39 and 14:23 naming its `check`; a
+  minted name does not shadow the kernel's goal; a bound with a type variable is refused, with no
+  repair. Each control loads the `check` version.
+- `wi_8dxvk` (2): the host-built and written queries at `Marker` are refused ("leaves its parameter
+  `T` unwritten"; at `Marker[T = Int64]`, "has no `SortDomain`"). A typed column at the
+  operation-free `Marker` answers by provision, and at the spec it is refused.
+- `wi582` (2): the written goal at `Summable` and at `Summable[T = Int64]` is refused, in a body and
+  in a constraint.
+- `wi_shed7` (1): the written goal with a stray operand is refused in a query; `check` at `String`
+  answers over `gen`; at `Int64` the column is refused.
+- `wi_dapcn_s35e` (1): R1's row is `a_domain_goal_at_a_type_with_a_variable_is_refused`.
+- `wi_yr3n7` (1): `pdom` writes `SortDomain[T = Int64].check` inline. `check` at a primitive is the
+  outer-type test, one relation more than the builtin: through the `intdom` wrapper the cost row read
+  14 steps an element where it read 10.
+- `wi_wf14z` (2): the test that narrows is `check`.
+- `wi_v69ps_s3b_check_member_test` (1): `chkWg(gl(v: 5, …))` above.
+- New: `wi_v69ps_s3b2_written_type_test_test` (10).
+- anthill-cli `wi_5g28a_query_bracket_test` (3, found by the gate): its rows asserted that a query
+  refuses a receiver bracket, "type bracket is not read in a query pattern". The query reads it now,
+  as a rule body does (question 2): `Wrap[T = Colour].holds`, applied or paren-less, and with a tuple
+  type in the bracket, answers `true` once. A new row shows the bracket is read, not dropped:
+  `Wrap[T = Colour].el(5)` is refused at the column, where the unbracketed `Wrap.el(5)` answers (the
+  fixture gains `rule el(?x: T) :- true`). Measured over that file: QC fails the four rows that read
+  a bracket, the CLI panicking ("parse-only Term::ParseAux"); QB fails the same four, refused as
+  before the step; the call-site row and the control pass under both.
+
+**Documentation.** The alphabet-words and tiny-sat READMEs show a sort's domain as its derived
+`SortDomain` provision, and the queries use `check`.
+
+**Not changed.** The qualified spelling of an inherited member names nothing:
+`anthill.reflect.SortDomain[T = Bool].fill(?x)` is refused in a rule body and a query alike, where
+the imported `SortDomain[T = Bool].fill(?x)` answers (`fill` is `Fillable`'s, which `SortDomain`
+provides). Measured before the step too.
+
+### S3b.2 — back-outs (MEASURED 2026-12-10 and 2026-12-11)
+
+One switch at a time over wi_tests and anthill-core's unit tests, optimized
+(`docs/measurements/077-s3b/s3b2-backouts.py`, run by `s3b2-backouts.sh`). Each switch fails the rows
+named and no other. T through QL were measured before the narrowing of question 4 and the review's
+fix. That run's baseline, with the switches compiled in and none set, failed the four rows of other
+builtins that the first cut refused (wi899, wi1090, wi894, wi948); they are left out below. BH, BB,
+WI, FP, BK, QS, R1 and OV were measured after both, over a baseline that fails nothing (718 and
+10 716). Every switch was then run again, unoptimized, over the two rows added since: NEW-ROWS
+below. Short names for this file's rows: "clause refusal" is
+`the_kernels_type_test_written_in_a_clause_is_refused_naming_its_check`, "query refusal" is
+`the_kernels_type_test_in_a_query_is_refused_naming_its_check`, "narrows" is
+`check_narrows_as_domain_did`, "row 2" is `a_check_at_the_sorts_parameter_reads_the_citations_dictionary`,
+"query reads" is `a_query_reads_a_goals_bracket`, "query refuses" is
+`a_query_refuses_a_bracket_it_does_not_read`, "type-test heads" is
+`a_clause_of_the_kernels_type_test_is_refused`, "block's check" is
+`a_blocks_check_at_the_parameter_reads_the_provisions_condition`, "spec-typed variable" is
+`a_querys_typed_variable_at_a_spec_is_refused`. Step 1's "conditional own check" is
+`a_conditional_blocks_own_check_waits_too`.
+
+| switch | backs out | fails |
+|---|---|---|
+| T | the written kernel test not refused | clause refusal, query refusal; wi582's `a_written_domain_goal_at_the_spec_is_refused` and `a_domain_goal_in_a_constraint_is_refused_too`; wi_0jwyf's 7 (every written goal); wi_8dxvk's `query_domain_answers_an_operation_free_sort_by_provision` and `query_domain_is_refused_and_a_spec_column_too`; wi_dapcn_s35e's `a_domain_goal_at_a_type_with_a_variable_is_refused`; wi_shed7's `a_written_domain_with_a_stray_operand_is_an_error`; wi_wt8wg's 3 |
+| S | the outer-type test not stamped by its pass | 161 of 718 unit tests and 10 496 of 10 715 rows: every load is refused at the library's own outer-type tests |
+| ND | a concrete type's `check` named without asking for its `SortDomain` | clause refusal; wi582's spec row; wi_8dxvk's `query_domain_is_refused_and_a_spec_column_too` |
+| UW | a parameter left unwritten said to be a variable | clause refusal; wi582's 2; wi_8dxvk's 2 |
+| SP | an infix term spanned by its operands | clause refusal (the arrow quoted `Int64) -> Int64`) |
+| BH | a clause of a type test not refused | type-test heads |
+| BB | a block's `check` at the parameter lowered as a sort rule's | block's check |
+| NC | `check` at a type with no variable narrows nothing | narrows; step 1's conditional own check; wi_shed7's stray-operand row; wi_wf14z's `a_column_of_no_common_type_is_of_some_type` and `a_relation_that_passes_a_column_of_some_type_on_is_of_some_type` |
+| NP | `check` at the sort's parameter narrows nothing | row 2 |
+| WR | a lowered `check` read as its dispatch | row 2, narrows; step 1's conditional own check |
+| PL | `check` at the sort's parameter not lowered | row 2 |
+| CP | a citation's sort-parameter slot not pinned | row 2 |
+| QC | a query's converter reads no bracket on a relation | query refusal, query reads, query refuses, row 2; wi_8dxvk's query row; wi_shed7's stray-operand row |
+| QB | the loader refuses that bracket before conversion | the same six as QC |
+| QL | a query's rule-member goals not lowered | query refusal, query reads; wi_8dxvk's query row; wi_shed7's stray-operand row |
+| WI | a query's unread bracket said to be in "a rule body" | query refuses |
+| FP | `fill` at the parameter refused without naming the typed column | `fill_at_the_sorts_parameter_names_the_typed_column` |
+| BK | a block's clause read as a sort's own | wi_v69ps_provision_rule_members_test's `a_block_this_stage_does_not_load_is_refused` (`Pair` loses "a condition of the provision") |
+| QS | a query's typed variable at a spec not refused | spec-typed variable |
+| R1 | S3.5e's R1: the builtin binds a bound's variables to the value's type | none, BY DESIGN (OV) |
+| OV | not a back-out: a panic wherever R1 would bind | wi_dapcn_s2's `a_lambda_in_a_collection_is_typed_by_its_body` |
+
+NEW-ROWS, MEASURED 2026-12-11 (unoptimized, the two rows only): every switch passes type-test heads
+and block's check but S, which fails both at the load, as it fails every load. So each is held by its
+own switch alone, BH and BB above.
+
+**R1 and OV, read together.** R1 fails no row. OV says why. Once no program writes the test, the one
+bound with an open variable the builtin still meets is a column the typer inferred. Over `rule
+firstOf(?fs, ?r) :- ?fs <=> [?f], applyAny(?f, ?r)`, `firstOf` writes no bound, and its column `?fs` is
+`List[T = () -> X]`. `firstOf([lambda () -> 5], ?r)` is checked at that bound with `X` open, and R1
+would bind `X` to `Int64` (printed: "`List[T = () -> ?_]` of `[(()) => 5]`, pinned `_ = Int64`").
+Nothing else reads that `X` at run time, so the binding moves no answer. A program where it would
+move one has a type variable two goals share, which a citation must fix: `mixed(?x), mixed(?y),
+same(?x, ?y)` over `same[T](?a: T, ?b: T)` is refused where it is typed ("nothing fixes `same`'s
+type parameter `T` … A relation reads no type off a value"), in a query and in a rule body alike.
+
+### S3b.2 — reviewed (/code-review high, 2026-12-11)
+
+Three findings.
+
+1. **Fixed.** A provision block's `check` at the sort's parameter, with no condition on the
+   provision, passed a value of any type. `lower_parameter_check_goal` read the block's rule as a
+   rule of the sort and lowered the goal through a citation's dictionary. No citation passes a block
+   rule one, so the read was routed by nothing, and the check held at some type. Over
+   `provides SortDomain[T = Box[T = T]] where rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T =
+   T].check(?v)`, `SortDomain[T = Box[T = Int64]].check(box(v: true))` held (MEASURED). Before the
+   step the routing refused that goal, naming the provision's condition. Now a block's rule, and a
+   `check` copied from one, is left to the routing again: one refusal, the one `fill` gets there.
+   With the condition written, the box of a `Bool` is refuted and the box of an `Int64` passes. Row:
+   `a_blocks_check_at_the_parameter_reads_the_provisions_condition` (switch BB).
+2. **Fixed.** Where the parameter read could not be built, the clause kept the frame slot just
+   added for it. The read fails only where `SortDomain` has no carrier or the kernel no dictionary,
+   so it is now an `expect`, a fault.
+3. **Skipped.** `constrain_check_test` narrows at any sort's parameter, not only the clause's own.
+   A bracket at another sort's parameter is refused by the routing, so at most a second refusal
+   follows. The constraint walk does not know its clause, and threading it in is more than the nit.
+
+### S3b.2 — gate (2026-12-11)
+
+- `scripts/test.sh`: 13 487 passed, 3 failed, 26 ignored. The 3 were anthill-cli's
+  `wi_5g28a_query_bracket_test` rows, which asserted the query's old refusal of a receiver
+  bracket. They are rewritten (rows that moved, above), and `cli_tests` then passes, 335 / 0.
+- `scripts/families.sh`: green, no verdict moved.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 12 396 / 0 / 9.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_FRESH_LOAD=1 scripts/test.sh -p anthill-core`: 12 390 / 6 / 9. The
+  6 fail on HEAD (4f0453ad4) under the same recipe too, MEASURED: `wi_2ksaa`'s
+  `a_sort_nothing_provides_is_its_own_provider`, four of `wi_5cz9f`'s, each refused at 139:35,
+  "`Additive.neg.dispatch` … `ProjAdditive` provides it but leaves `X` open" (a program's provider
+  loaded in one call with the library changes how a library call dispatches), and `wi_64272`'s
+  `a_later_load_may_not_make_a_sealed_specs_member_a_row`, whose subject is a later load, which the
+  one-call recipe has none of. None of the 6 is this step's.
+- scaland: not run. The step changes no stdlib file.
+
+### S3b.2 — the spec text (kernel-language §5.3, §5.4; applied 2026-12-11)
+
+Agreed with the user (2026-12-11, "Apply as shown"). Each change is to `docs/kernel-language.md`.
+Short sentences, one idea each. Two examples gained the program they were measured over, where
+the paragraph they land in would otherwise read them against another one: (G) is written over
+`rule el(?x: T) :- true`, since that §5.4 paragraph's own `el` reads `src`; and (H) defines
+`applyAny`, `operation applyAny[X](f: () -> X) -> X = f()`. (E)'s `mixed(?x: Summable)` was
+measured over a `Summable` declared as wi582 declares it: the query is refused with its reason.
+The spec's other mentions of `domain(…)` are the guard the kernel generates (§5.3's typed head,
+the carrier-selecting guard of WI-742) or a sort's own `domain` relation, its value face; none has
+a program write the kernel's test.
+
+**(A) A program does not write the kernel's test** (§5.3, a new paragraph after "*Not yet*: a
+typed column's guard is the conformance check, not `check`."):
+
+> **A program does not write the kernel's type test** (proposal 077 §9).
+> The kernel's tests are `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`.
+> The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of a
+> sort with no constructors.
+> A program writes `SortDomain[T = X].check(?x)` instead.
+> A goal of a kernel test in a rule body, a constraint or a query is refused where it is typed.
+> If a `check` loads in its place, the refusal names it.
+> `domain(?v, Int64)` names `SortDomain[T = Int64].check(?v)`.
+> If none loads, the refusal says why: the type holds a variable, leaves a parameter unwritten, is
+> no type, or has no `SortDomain`.
+> `domain(?v, List[T = ?e])` is refused so, with no repair.
+> A fact or a rule whose head is a kernel test is refused too.
+> Such a clause would pass a value the test refutes.
+> Over `fact anthill.kernel.domain("a", Int64)`, `SortDomain[T = Int64].check("a")` would hold.
+> Every other builtin is additive with a program's clauses (§5.3, WI-899).
+
+**(B) `check` at the sort's parameter** (§5.3, after "Under a requirement `SortDomain[T = A]`,
+`SortDomain.check(?x)` reads the requirement's."):
+
+> In a rule of `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the citation
+> passes at `T`.
+> Over `rule isT(?x) :- SortDomain[T = T].check(?x)`, `Wrap[T = Bool].isT(true)` holds.
+> `check` narrows its value, as every test does: there, `isT`'s column is `T`.
+> `fill` at the parameter is written as a typed column: `rule el(?x: T) :- true`.
+> In a provision's `where` block, the parameter's `check` reads the provision's condition (§8.7).
+> `provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where rule fill(?x) :- ?x <=> box(v:
+> ?v), SortDomain[T = T].check(?v) end` loads.
+> Without the condition, that `check` is refused.
+
+**(C) The tests that narrow** (§5.3, the sentence "a demand on it … is refused until a test narrows
+it: `domain(?v, T)`, `<=>` against a construction or a literal, or a head's bound."): `domain(?v,
+T)` becomes `SortDomain[T = X].check(?v)`.
+
+**(D) A type with no term form** (§5.3, the sentence "So is a `domain(?v, T)` goal whose `T` is no
+type — a lambda, an `if` — wherever in the clause it stands."): deleted. (A) covers it: the goal is
+refused whatever its `T`, and the refusal says "is no type".
+
+**(E) A spec as a variable's type** (§5.3, "… and as the type of a `domain(?x, Summable)` goal
+written in the body of a rule or of a constraint. The same source goal in a query reports a
+diagnostic rather than answering by provision, including under negation; qualified sort operands,
+aliases and nested type positions have the same verdict (WI-20261006-8DXVK)."):
+
+> … in either spelling of the head.
+> A query's typed variable at such a spec is refused too: `mixed(?x: Summable)`.
+> Qualified sort names, aliases and nested type positions have the same verdict
+> (WI-20261006-8DXVK).
+
+**(F) A query's typed variable** (§5.3, "… and `?o: Option`, whose type leaves a parameter
+unwritten, is refused, as is `?b: String` over an `Int64` column."): add "and `?x: Summable`, a spec
+over its parameter, as a rule's variable is".
+
+**(G) A query reads a goal's bracket** (§5.4, the bracket paragraph, after "… and so does the goal
+through an alias that fixes `T`."):
+
+> A query's goal reads the bracket as a rule body's does.
+> `Wrap[T = Bool].el(true)` holds, and `Wrap[T = Bool].el(5)` is refused at the column.
+> A spec's rule member is lowered there too: `SortDomain[T = Int64].check(5)` holds.
+
+**(H) The example of a bound with a variable** (§5.3, "A bound with a type variable in it is
+decided at some instance of the variable, and the goal does not bind it: `domain([1, 2], List[T =
+?t])` holds and leaves `?t` open, so `domain(["a"], List[T = ?t])` holds after it."): the example is
+a written goal. The rule stands (R1 and OV above); the example becomes the column the typer infers:
+
+> A bound with a type variable in it is decided at some instance of the variable.
+> The check binds none of its variables.
+> A column the typer infers can hold one.
+> Over `rule firstOf(?fs, ?r) :- ?fs <=> [?f], applyAny(?f, ?r)`, `?fs` is `List[T = () -> X]`.
+> `firstOf([lambda () -> 5], ?r)` checks the list at some `X`, and binds no `X`.

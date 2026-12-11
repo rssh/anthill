@@ -14,7 +14,8 @@
 //!     `lower_apply_domain`'s `NotYet(Some(_))` read (a condition's type, off a bound element). Back
 //!     out ONE and every row here passes (the closed pin alone reddens only WT8WG's
 //!     `a_written_bound_carrying_a_type_variable_is_read_off_the_value`, a written `domain`
-//!     having no other reader); all THREE (both pins returning `NotApplicable`, the `NotYet(Some(_))`
+//!     having no other reader — a row of 077 S3b step 2's refusal since, renamed
+//!     `…_is_refused`); all THREE (both pins returning `NotApplicable`, the `NotYet(Some(_))`
 //!     arm skipped) redden `a_tied_head_answers_definite_with_an_empty_residual`,
 //!     `a_bound_body_decides_in_one_row`, `the_accepted_rigid_row_evaluates` and
 //!     `the_bound_variable_is_opened_per_firing` — eleven rows over the domain suites,

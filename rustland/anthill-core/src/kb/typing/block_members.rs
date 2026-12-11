@@ -716,10 +716,12 @@ pub(super) fn refuse_uncovered_member_goals(
 /// ([`member_weave`]). Refused, located at the goal: a bracket at which the provisions build no
 /// dictionary, with what the fetch says; `fill` under another spec than `SortDomain`, as under a
 /// requirement. Left to the routing's bracket check (`refuse_unread_brackets`): a bracket naming a
-/// type variable — a block's condition reads it ([`lower_block_condition_goals`]), and the check
-/// refuses any other —, the member applied where it is no goal, and a directional equation's
-/// goal, which the rewriter runs. A query's pattern takes no receiver bracket yet (`load`'s query
-/// conversion refuses one).
+/// type variable — a block's condition reads it ([`lower_block_condition_goals`]), a `check` at
+/// the clause's own sort's parameter is lowered through the citation's dictionary
+/// ([`lower_parameter_check_goal`]), and the check refuses any other —, the member applied where
+/// it is no goal, and a directional equation's goal, which the rewriter runs. A query's goals are
+/// lowered by [`lower_concrete_member_goal`] too, after the query's walk (077 S3b step 2,
+/// `rule_goal_routes::lower_query_member_goals`).
 ///
 /// AFTER the typer has read the goal as written, which typed its arguments at the bracket; BEFORE
 /// the routing, whose bracket check refused every such goal before S3.1. Idempotent: a lowered
@@ -737,12 +739,22 @@ pub(super) fn lower_concrete_member_goals(
             continue;
         }
         let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
+        // 077 S3b step 2 — the parameter reads a `check` at the sort's parameter takes, one per
+        // parameter, put before the body's goals ([`lower_parameter_check_goal`]).
+        let mut param_reads = ParameterReads::default();
         for site in goal_sites(kb, rid) {
             match lower_concrete_member_goal(kb, &site) {
                 Some(Ok(lowered)) => wraps.push((site, lowered)),
                 Some(Err(refusal)) => refused.push(refusal),
-                None => {}
+                None => {
+                    if let Some(lowered) = lower_parameter_check_goal(kb, rid, &site, &mut param_reads) {
+                        wraps.push((site, lowered));
+                    }
+                }
             }
+        }
+        if !param_reads.reads.is_empty() {
+            kb.prepend_generated_body_goals(rid, param_reads.reads);
         }
         if wraps.is_empty() {
             continue;
@@ -760,6 +772,125 @@ pub(super) fn lower_concrete_member_goals(
         kb.set_rule_body_nodes(rid, body);
     }
     refused
+}
+
+/// The parameter reads [`lower_parameter_check_goal`] gives one clause: each parameter's
+/// canonical variable with the frame slot its read's dictionary is bound to, and the reads.
+#[derive(Default)]
+struct ParameterReads {
+    at: Vec<(crate::kb::term::VarId, u32)>,
+    reads: Vec<Rc<NodeOccurrence>>,
+}
+
+/// 077 S3b step 2 (proposal 077 §9, row 2) — `SortDomain[T = T].check(?x)` in a rule of `sort
+/// Wrap[T]`, `T` the clause's own sort's parameter: read through the dictionary the citation
+/// passes at `T`, as a typed column at `T` reads its own. `Wrap[T = Bool].isT(true)` over `rule
+/// isT(?x) :- SortDomain[T = T].check(?x)` holds.
+///
+/// The clause takes `T`'s canonical variable into its frame where no typed head put it there
+/// ([`sort_param_slots`] reads it then), and the PARAMETER READ a typed column's bound takes
+/// ([`domain_param_read`]): a citation routes it at the type its bracket, or its arguments, fix
+/// `T` to (`citation_requirement_routes`). The goal becomes `apply_check(?d, ?x)`, `?d` the read's
+/// `out`. Unrouted — nothing at the citation fixes `T` — the check holds of a bound value at some
+/// type and waits on an unbound one, as a condition's type nothing pinned does (077 S3.5e,
+/// question 8 (a)); an operation's body passes an absence there, refused where it is read.
+///
+/// `None` for any other goal: a bracket at another sort's parameter, or at a type with a variable,
+/// is the routing's to refuse (`refuse_unread_brackets`), and so is `fill` at the parameter, whose
+/// spelling is the typed column (`rule el(?x: T)`).
+fn lower_parameter_check_goal(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    site: &Rc<NodeOccurrence>,
+    reads: &mut ParameterReads,
+) -> Option<Rc<NodeOccurrence>> {
+    let Some(Expr::Apply {
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+        recv_type: Some(recv),
+    }) = site.as_expr()
+    else {
+        return None;
+    };
+    if pos_args.len() != 1 || !named_args.is_empty() || !type_args.is_empty() {
+        return None;
+    }
+    let check = kb.try_resolve_symbol(SORT_DOMAIN_CHECK)?;
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    if kb.canonical_sym(*functor) != kb.canonical_sym(check)
+        || recv.head(kb).functor_sym().map(|s| kb.canonical_sort_sym(s)) != Some(kb.canonical_sort_sym(spec))
+    {
+        return None;
+    }
+    let ViewHead::Var(Var::Global(param_var)) = recv.named_field(kb, "T")?.to_value().head(kb) else {
+        return None;
+    };
+    if !is_own_sort_parameter(kb, rid, param_var) {
+        return None;
+    }
+    // A provision block's rule, and a `check` copied from one, is answered through the block's
+    // dictionary, which its condition passes (`lower_block_condition_goals`): no citation passes
+    // one here. Lowered, the read was routed by nothing and the check held at some type —
+    // MEASURED (review of step 2): `SortDomain[T = Box[T = Int64]].check(box(v: true))` held
+    // over `provides SortDomain[T = Box[T = T]] where rule fill(?x) :- ?x <=> box(v: ?v),
+    // SortDomain[T = T].check(?v)`. Left to the routing, which refuses it naming the condition.
+    let relation = match kb.rule_head_value(rid).clone() {
+        Value::Term { id, .. } => kb.head_functor(id),
+        _ => None,
+    };
+    if relation.is_some_and(|r| kb.is_block_rule(r)) || kb.written_check_copy_of(rid).is_some() {
+        return None;
+    }
+    let d = match reads.at.iter().find(|(v, _)| *v == param_var) {
+        Some(&(_, d)) => d,
+        None => {
+            let p = match frame_slot_of(kb.rule_globals(rid), param_var) {
+                Some(p) => p,
+                None => {
+                    // Prepended, so its index is the frame's old length.
+                    let p = kb.rule_globals(rid).len() as u32;
+                    let bounds = kb.rule_type_bounds(rid).to_vec();
+                    kb.extend_rule_frame_with_bounds(rid, &[param_var], bounds);
+                    p
+                }
+            };
+            let pass = typed_head_domain_pass(kb);
+            // It fails only where `SortDomain` has no carrier or the kernel no dictionary,
+            // both declared wherever `SortDomain` resolves.
+            let (d, read) = domain_param_read(kb, rid, spec, p, site, pass, site.owner)
+                .expect("`SortDomain`'s parameter read is built wherever `SortDomain` resolves");
+            reads.at.push((param_var, d));
+            reads.reads.push(read);
+            d
+        }
+    };
+    let apply = kb.try_resolve_symbol(APPLY_CHECK_GOAL)?;
+    let pass = kb.register_pass(RULE_MEMBER_WEAVE_PASS);
+    Some(NodeOccurrence::synthesized_expr(
+        Expr::Apply {
+            recv_type: None,
+            functor: apply,
+            pos_args: vec![
+                NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(d)), site.span, site.owner),
+                Rc::clone(&pos_args[0]),
+            ],
+            named_args: Vec::new(),
+            type_args: Vec::new(),
+        },
+        Rc::clone(site),
+        pass,
+        site.owner,
+    ))
+}
+
+/// Whether `var` is the canonical variable of a parameter of the sort clause `rid` is written in.
+pub(super) fn is_own_sort_parameter(kb: &mut KnowledgeBase, rid: RuleId, var: crate::kb::term::VarId) -> bool {
+    kb.type_param_syms_of(kb.rule_domain(rid))
+        .to_vec()
+        .into_iter()
+        .any(|p| type_param_global_var(kb, p) == Some(var))
 }
 
 /// A rule-member goal whose bracket names no variable, read by [`lower_concrete_member_goals`]:
@@ -792,7 +923,7 @@ pub(super) fn concrete_member_goal(
 
 /// The goal `site` lowered ([`lower_concrete_member_goals`]), or its refusal; `None` for a goal
 /// [`concrete_member_goal`] does not read.
-fn lower_concrete_member_goal(
+pub(super) fn lower_concrete_member_goal(
     kb: &mut KnowledgeBase,
     site: &Rc<NodeOccurrence>,
 ) -> Option<Result<Rc<NodeOccurrence>, (TypeError, Option<crate::span::SourceId>)>> {

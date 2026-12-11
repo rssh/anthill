@@ -1,0 +1,23 @@
+-- 077 S3b step 2: row 2 (r2-written-domain.anthill) with its goal written as `check`.
+-- MEASURED 2026-12-10 on 4f0453ad4: refused at load, at the goal:
+--   type mismatch in check.rule (rule): expected the relation written without the bracket,
+--   `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on
+--   `anthill.reflect.SortDomain.check` in a rule body is not read — … ; a parameter's `SortDomain`
+--   is read in its sort's `SortDomain` block, through a condition of the provision … or, written
+--   without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+-- The requirement spelling, `rule isT(?x) :- SortDomain[T = T], SortDomain.check(?x)`, with or
+-- without `?x: T`, is refused too: "no requirement of the clause covers this goal".
+-- Step 2 makes this file load and `viaIsT(?r)` answer `?r = 1`.
+namespace s3b2.r2c
+  import anthill.prelude.{Bool, Int64}
+  import anthill.reflect.SortDomain
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule isT(?x) :- SortDomain[T = T].check(?x)
+    rule el(?x: T) :- true
+  end
+
+  rule viaIsT(?r) :- Wrap[T = Bool].isT(true), ?r <=> 1
+  rule viaEl(?r) :- Wrap[T = Bool].el(true), ?r <=> 1
+end

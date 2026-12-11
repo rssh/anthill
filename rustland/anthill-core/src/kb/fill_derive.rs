@@ -93,6 +93,10 @@ use crate::kb::{ClauseKind, ClauseLabel, KnowledgeBase, SymbolKind};
 /// operand, never run as a goal (`resolve::BuiltinTag::DomainSub`).
 pub(crate) const DOMAIN_SUB: &str = "anthill.kernel.__domain_sub";
 
+/// The pass that stamps the outer-type test it gives a sort as its `fill`
+/// ([`derive_outer_type_test`]): the kernel's own goal, which a program does not write.
+const OUTER_TYPE_TEST_PASS: &str = "anthill.kb.passes.outer_type_test";
+
 /// Where a sort's `SortDomain` comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SortDomainKind {
@@ -709,7 +713,17 @@ fn derive_outer_type_test(
     let (x_var, x) = fresh_global_var(kb, "x");
     let head = pos_fn(kb, fill, &[x]);
     let body = vec![pos_fn(kb, check, &[x, self_type])];
-    let body_nodes = kb.term_body_to_nodes(&body);
+    // 077 S3b step 2 — the goal is the kernel's, and says so: stamped by the pass that builds it,
+    // so the typer's refusal of a written kernel test (`refuse_written_type_test`) passes it.
+    let pass = kb.register_pass(OUTER_TYPE_TEST_PASS);
+    let body_nodes: Vec<std::rc::Rc<crate::kb::node_occurrence::NodeOccurrence>> = kb
+        .term_body_to_nodes(&body)
+        .into_iter()
+        .map(|goal| {
+            let expr = goal.as_expr().expect("a goal built from a term is an expression").clone();
+            crate::kb::node_occurrence::NodeOccurrence::synthesized_expr(expr, goal, pass, None)
+        })
+        .collect();
     // WI-20261121-G8E02 — the one clause, labeled by the relation it is the clause of
     // (`Int64.domain`, `Base.__fill`), which names it alone.
     let rid = kb.assert_rule_debruijn_with_nodes(

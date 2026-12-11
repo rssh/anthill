@@ -1,0 +1,12 @@
+-- 077 S3b step 2, question 3: a written `domain` at a type with a variable, and at a type held in
+-- a variable. MEASURED 2026-12-10 on 4f0453ad4 (anthill query -i 's3b2.tvar.*'):
+--   twoTypes(?r)  ?r = 1        r(?v, ?t)  ?v = 1, ?t = Int64        rs(?v, ?t)  no solutions
+-- With `check` in their places, `SortDomain[T = List[T = ?t]].check([1, 2])` and
+-- `SortDomain[T = ?t].check(?v)` are each refused at load: the bracket at a variable is not read
+-- ("a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read").
+namespace s3b2.tvar
+  import anthill.prelude.{Int64, String, List}
+  rule twoTypes(?r) :- anthill.kernel.domain([1, 2], List[T = ?t]), anthill.kernel.domain(["a"], List[T = ?t]), ?r <=> 1
+  rule r(?v, ?t) :- ?v <=> 1, ?t <=> Int64, anthill.kernel.domain(?v, ?t)
+  rule rs(?v, ?t) :- ?v <=> 1, ?t <=> String, anthill.kernel.domain(?v, ?t)
+end

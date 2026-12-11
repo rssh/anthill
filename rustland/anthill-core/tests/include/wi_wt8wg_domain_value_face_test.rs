@@ -79,7 +79,8 @@
 //!    `a_written_conformance_goal_reads_its_type_through_the_view`. Under the back-out it
 //!    is not a wrong answer but an ABORT (`debug_assert!(false, "the bound operand is not
 //!    a type term")`), which is what a source-written `domain(?x, Colour)` in mode (in)
-//!    did before this ticket.
+//!    did before this ticket. 077 S3b step 2 took the written goal out of the language
+//!    (refused at load), and the row is `a_written_conformance_goal_is_the_check_now`.
 //!  * **[h] the citation DIAGNOSTIC** (`domain_value_face_refusal` returns `None`) —
 //!    exactly 2: `a_parameterised_sorts_citation_names_its_owner` and
 //!    `a_declined_sorts_citation_says_why_the_domain_is_missing`. Both citations are
@@ -109,7 +110,8 @@
 //!    Its axis moved with it — the back-out is `typing::pin_bound_from_value`, not
 //!    `resolve::view_has_type_variable` (still load-bearing, but now for the `Var::DeBruijn`
 //!    form alone). Its two controls stay at 1-definite and 0 either way, which is what
-//!    makes the middle number readable.
+//!    makes the middle number readable. 077 S3b step 2 refuses the written goal, and the
+//!    row is `a_written_bound_carrying_a_type_variable_is_refused`.
 //!  * `a_domain_at_an_unrecognised_arity_declines_readably` — with the silent `return`,
 //!    the fixture still loads and the goal face still answers 3, and BOTH decline records
 //!    are `None`. That row fails on the reason alone, which is the whole point: the
@@ -347,6 +349,26 @@ fn a_written_domain_annotated_with_its_own_sort_does_not_loop() {
 const KERNEL_SRC: &str = r#"
 namespace test.wt8wg.kernel
   import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  import anthill.kernel.*
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  rule members(?x) :- Colour.domain(?x)
+  rule redConforms() :- ?x <=> red(), SortDomain[T = Colour].check(?x)
+  rule isAnInt(?y) :- SortDomain[T = Int64].check(?y)
+end
+"#;
+
+/// `KERNEL_SRC` as it was written before 077 S3b step 2: the conformance goals are the kernel's
+/// own `domain`, which a program no longer writes.
+const KERNEL_WRITTEN_SRC: &str = r#"
+namespace test.wt8wg.kernel
+  import anthill.prelude.{Int64}
   import anthill.kernel.*
 
   sort Colour
@@ -374,14 +396,27 @@ fn the_sorts_domain_relation_is_writable_from_a_rule_body() {
     );
 }
 
-/// …and the CONFORMANCE goal beside it no longer aborts on a source-written type operand.
-/// Before this ticket `domain(?x, Colour)` with `?x` bound hit
-/// `debug_assert!(false, "the bound operand is not a type term")` at resolve.rs — an
-/// abort in a debug build and a resolver `Error` in release — because the reader demanded
-/// the `Value::Term` carrier the TYPER's splice produces. A written goal's operand rides
-/// whatever the body lowering produced, so it is read through the VIEW.
+/// …and the CONFORMANCE goal beside it is `SortDomain[T = Colour].check(?x)`.
+///
+/// WT8WG made the written `domain(?x, Colour)` read its type through the VIEW: before it, the
+/// goal with `?x` bound hit `debug_assert!(false, "the bound operand is not a type term")` at
+/// resolve.rs, because the reader demanded the `Value::Term` carrier the TYPER's splice
+/// produces. 077 S3b step 2 (user, 2026-12-10) took the written goal out of the language: it is
+/// refused at load, naming the test a program writes, and that test conforms and refutes as the
+/// written goal did. FAILS with the refusal backed out (`refuse_written_type_test`): the written
+/// program loads.
 #[test]
-fn a_written_conformance_goal_reads_its_type_through_the_view() {
+fn a_written_conformance_goal_is_the_check_now() {
+    let errors = crate::common::load_errors_of(KERNEL_WRITTEN_SRC);
+    assert!(
+        errors.len() == 2
+            && errors[0].starts_with("13:39: type mismatch in domain.goal (type-test): expected the \
+                 type test a program writes, `SortDomain[T = Colour].check(?x)`, got \
+                 `anthill.kernel.domain`, the kernel's own test, which a program does not write")
+            && errors[1].starts_with("14:23: type mismatch in domain.goal (type-test): expected the \
+                 type test a program writes, `SortDomain[T = Int64].check(?y)`"),
+        "each written goal refused at its place, naming its `check`, got {errors:#?}"
+    );
     let mut kb = try_load_kb_with(KERNEL_SRC).expect("loads");
     assert_eq!(
         definite_answers(&mut kb, "test.wt8wg.kernel.redConforms()"),
@@ -568,6 +603,12 @@ end
 /// a LOAD ERROR — *expected a term a clause of `Colour.domain` can match (1 positional),
 /// got 2 positional*. The mint is `define_qualified_only` now (WI-422's API, for exactly
 /// this leak), and the value face loses nothing: it is cited as `Colour.domain`.
+///
+/// 077 S3b step 2 (user, 2026-12-10) refuses the kernel goal a program writes, so the fixture's
+/// `mine` is refused at load now; WHICH goal the refusal names is what this row reads. It names
+/// `anthill.kernel.domain` and its repair, `SortDomain[T = Colour].check(?x)`: the short name
+/// inside the sort still reaches the kernel's goal, and not `Colour.domain`, whose shadowing was
+/// the load error above. The citation half is read on the fixture without `mine`.
 #[test]
 fn the_minted_name_does_not_shadow_the_kernel_goal() {
     const SRC: &str = r#"
@@ -586,45 +627,38 @@ namespace test.wt8wg.shadow
   operation cited() -> Int64 effects Error = Colour.domain.takeN(9).length()
 end
 "#;
-    let mut kb = try_load_kb_with(SRC)
-        .expect("a 2-ary kernel `domain` goal inside a sort body must still load");
-    assert_eq!(
-        answers(&mut kb, "test.wt8wg.shadow.Colour.mine(?x)"),
-        1,
-        "and it is the CONFORMANCE goal, which delays on an unbound `?x` — WI-742's \
-         ladder, unchanged"
+    let errors = crate::common::load_errors_of(SRC);
+    assert!(
+        errors.len() == 1
+            && errors[0].starts_with("11:22: type mismatch in domain.goal (type-test): expected the \
+                 type test a program writes, `SortDomain[T = Colour].check(?x)`, got \
+                 `anthill.kernel.domain`"),
+        "the goal inside the sort is the KERNEL's, refused as one, got {errors:#?}"
     );
     // THE OTHER HALF: the qualified-only mint must still serve the citation.
-    assert_eq!(int_op(SRC, "test.wt8wg.shadow.cited"), 3);
+    let cited = SRC.replace("    rule mine(?x) :- domain(?x, Colour)\n", "");
+    assert_eq!(int_op(&cited, "test.wt8wg.shadow.cited"), 3);
 }
 
 /// `/code-review` FINDING — A SOURCE-WRITTEN BOUND CARRYING A TYPE VARIABLE IS READ OFF
 /// THE VALUE.
 ///
-/// THIS ROW USED TO ASSERT A WITHHELD VERDICT, and WI-20260911-5G28A is what changed it —
-/// deliberately, and in the direction that ticket exists for. The finding behind it stands
-/// unaltered: `type_is_undetermined` walks for type variables only on the `Value::Term`
-/// carrier, every other carrier is called DETERMINED as soon as its head is decidable, and
-/// so the source-written arm reached `types_compatible` with a free `?e` and came back
+/// The finding: `type_is_undetermined` walked for type variables only on the `Value::Term`
+/// carrier, so the source-written arm reached `types_compatible` with a free `?e` and came back
 /// REFUTED — a verdict, where WI-067's rule is that an open variable never gets one. WT8WG
-/// answered that with a DELAY (`view_has_type_variable`), which was the only honest answer
-/// while nothing could determine `?e`.
+/// answered it with a DELAY; WI-20260911-5G28A read `List[T = Letter]` off the bound value and
+/// pinned `?e`, so the row was 1 DEFINITE; 077 S3.5e took the read off the value away, and the
+/// goal decided at some instance of `?e`, binding nothing.
 ///
-/// 5G28A DETERMINES IT. A value's type is functionally determined by the value (WI-578),
-/// so with `?x` bound to `[a()]` the goal READS `List[T = Letter]` off it and pins
-/// `?e := Letter` (`typing::pin_bound_from_value`). The row is therefore 1 DEFINITE, not
-/// 1 conditional — WI-067 is intact, because nothing decided the open variable: it was
-/// instantiated from its only determiner, and ordinary conformance then applied.
-///
-/// THE PIN IS NOT `unify_types`, and that is the carrier half of the same finding: `?e`
-/// rides an `Expr::Var` occurrence here (a source-written bound lowers as an ordinary
-/// expression), which `resolved_var` does not recognise as a type variable — measured, the
-/// first cut of the pin answered 0 for this very fixture. See `typing::pin_type_vars`.
-///
-/// THE TWO CONTROLS ARE STILL THE POINT, and they are unchanged either way: they are what
-/// make the middle number readable.
+/// 077 S3b step 2 (user, 2026-12-10, "Refused, no repair") took the written goal out of the
+/// language. The test a program writes is `SortDomain[T = X].check(…)`, its `X` the enclosing
+/// sort's parameter or a type with no variable, so a bound that holds a variable has no repair to
+/// name: the goal is refused at its place, saying the type "holds a variable". The two controls
+/// are the closed bounds, refused naming their `check`, and that `check` decides as the written
+/// goal did: it holds of `[a()]` at `List[T = Letter]`. FAILS with the refusal backed out
+/// (`refuse_written_type_test`): the program loads.
 #[test]
-fn a_written_bound_carrying_a_type_variable_is_read_off_the_value() {
+fn a_written_bound_carrying_a_type_variable_is_refused() {
     const SRC: &str = r#"
 namespace test.wt8wg.openbound
   import anthill.prelude.{Int64, String, List}
@@ -641,29 +675,32 @@ namespace test.wt8wg.openbound
   rule intBound(?x)    :- domain(?x, Int64)
 end
 "#;
-    let mut kb = try_load_kb_with(SRC).expect("loads");
-    assert_eq!(
-        (
-            answers(&mut kb, "test.wt8wg.openbound.varBound(?x)"),
-            definite_answers(&mut kb, "test.wt8wg.openbound.varBound(?x)")
-        ),
-        (1, 1),
-        "a free `?e` in the bound is PINNED from the value's own type (`List[T = Letter]`), \
-         so the row DECIDES — it was (1, 0) until WI-20260911-5G28A, when withholding was \
-         the only honest answer available"
+    let errors = crate::common::load_errors_of(SRC);
+    let refused = |at: &str, says: &str| errors.iter().any(|e| e.starts_with(at) && e.contains(says));
+    assert!(
+        errors.len() == 3
+            && refused(
+                "12:41: ",
+                "expected the type test a program writes, `SortDomain[T = X].check(…)`, its `X` \
+                 the enclosing sort's parameter or a type with no variable that a `SortDomain` \
+                 provision answers, got `anthill.kernel.domain`, the kernel's own test, which a \
+                 program does not write, at `List[T = ?e]`, which holds a variable",
+            )
+            && refused("13:41: ", "expected the type test a program writes, `SortDomain[T = List[T = Letter]].check(?x)`")
+            && refused("14:27: ", "expected the type test a program writes, `SortDomain[T = Int64].check(?x)`"),
+        "the open bound refused with no repair, the closed ones naming theirs, got {errors:#?}"
     );
+    // CONTROL: the closed bound's `check` decides, and holds.
+    let checked = SRC
+        .replace("  import anthill.kernel.*\n", "  import anthill.reflect.{SortDomain}\n")
+        .replace("  rule varBound(?x)    :- ?x <=> [a()], domain(?x, List[T = ?e])\n", "")
+        .replace("domain(?x, List[T = Letter])", "SortDomain[T = List[T = Letter]].check(?x)")
+        .replace("domain(?x, Int64)", "SortDomain[T = Int64].check(?x)");
+    let mut kb = try_load_kb_with(&checked).expect("loads");
     assert_eq!(
         definite_answers(&mut kb, "test.wt8wg.openbound.groundBound(?x)"),
         1,
         "CONTROL: the same shape with a closed bound reaches a verdict and HOLDS"
-    );
-    // The value comes from the QUERY: written in the clause, `?x <=> [a()], domain(?x, Int64)`
-    // is refused at load since WI-20261124-YFD7F S0, as `?x = [a()]` was.
-    assert_eq!(
-        answers(&mut kb, "test.wt8wg.openbound.intBound([test.wt8wg.openbound.Letter.a()])"),
-        0,
-        "CONTROL: and a closed bound the value does not satisfy REFUTES — so the row \
-         above is a withheld verdict, not a guard that never decides anything"
     );
 }
 

@@ -167,17 +167,39 @@ namespace s35e.domains
 end
 "#;
 
-/// A WRITTEN `domain` GOAL CHECKS ITS VALUE AT SOME INSTANCE OF ITS TYPE, AND BINDS NONE OF ITS
-/// VARIABLES (R1, taken by default 10): `domain([1, 2], List[T = ?t])` holds and leaves `?t` as it
-/// was, so `domain(["a"], List[T = ?t])` holds after it too, and `twoTypes` answers. Before S3.5e the
-/// first bound `?t` to `Int64`, read off `[1, 2]`, and the second was refuted. A bound with no
-/// variable left in it is checked as before: `atString` answers nothing.
-/// FAILS with the `domain` builtin binding the bound's variables again (R1's pin backed out):
-/// `twoTypes` answers nothing. `atString` passes either way, by design.
+/// A WRITTEN `domain` GOAL CHECKED ITS VALUE AT SOME INSTANCE OF ITS TYPE, AND BOUND NONE OF ITS
+/// VARIABLES (R1, taken by default 10): `domain([1, 2], List[T = ?t])` held and left `?t` as it
+/// was, so `domain(["a"], List[T = ?t])` held after it too, and `twoTypes` answered.
+///
+/// 077 S3b step 2 (user, 2026-12-10, "Refused, no repair"): the kernel's `domain` is not written in
+/// a program. A goal at a type that holds a variable names no `check`: `twoTypes`'s two goals are
+/// refused at their places, saying their type holds a variable. `atString`'s names its `check`,
+/// which refutes `[1, 2]` as the written goal did: `atString` answers nothing (the control). The
+/// builtin still decides a typed head's guard at some instance and binds nothing (S3.5e (B)).
+/// FAILS with the refusal backed out (`refuse_written_type_test`): the program loads.
 #[test]
-fn a_domain_goal_binds_no_type_off_its_value() {
-    let mut kb = load_kb_with(DOMAINS);
-    assert_eq!(shown_rows(&mut kb, "s35e.domains.twoTypes"), [("1".to_string(), true)]);
+fn a_domain_goal_at_a_type_with_a_variable_is_refused() {
+    let errors = crate::common::load_errors_of(DOMAINS);
+    let at = |line_col: &str, says: &str| {
+        errors.iter().any(|e| e.starts_with(line_col) && e.contains(says))
+    };
+    let no_repair = "got `anthill.kernel.domain`, the kernel's own test, which a program does not \
+                     write, at `List[T = ?t]`, which holds a variable";
+    assert!(
+        errors.len() == 3
+            && at("5:24: ", no_repair)
+            && at("5:54: ", no_repair)
+            && at("6:24: ", "`SortDomain[T = List[T = String]].check([1, 2])`"),
+        "two refusals with no repair, one naming its `check`: {errors:#?}"
+    );
+    let checked = DOMAINS
+        .replace("  import anthill.kernel.{domain}\n", "  import anthill.reflect.{SortDomain}\n")
+        .replace(
+            "  rule twoTypes(?r) :- domain([1, 2], List[T = ?t]), domain([\"a\"], List[T = ?t]), ?r <=> 1\n",
+            "",
+        )
+        .replace("domain([1, 2], List[T = String])", "SortDomain[T = List[T = String]].check([1, 2])");
+    let mut kb = load_kb_with(&checked);
     assert_eq!(shown_rows(&mut kb, "s35e.domains.atString"), []);
 }
 

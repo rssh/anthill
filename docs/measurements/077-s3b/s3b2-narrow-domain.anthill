@@ -1,0 +1,14 @@
+-- 077 S3b step 2, question 1: a written `domain` narrows a value of some type for the typer.
+-- Twin: s3b2-narrow-check.anthill. MEASURED 2026-12-10 on 4f0453ad4:
+--   anthill query --path <this file> -i 's3b2.wdomain.*' 'g(?r)'    ?r = 1, 1 solution
+namespace s3b2.wdomain
+  import anthill.prelude.{Int64, String}
+  entity pt(x: Int64, y: Int64)
+  sort U
+    operation ilen(n: Int64) -> Int64 = n
+  end
+  fact holds(1)
+  fact holds("a")
+  fact holds(pt(x: 1, y: 2))
+  rule g(?r) :- holds(?v), anthill.kernel.domain(?v, Int64), ?r <=> U.ilen(?v)
+end

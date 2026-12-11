@@ -1161,9 +1161,9 @@ pub(crate) fn check_bare_spec_narrowings(
 /// ([`spec_has_carrier_param`]). It was read as "the matched value's sort provides
 /// `Summable`" — the spec taken for its carrier — and is refused where it is written, as
 /// a rule that can match nothing would otherwise say nothing. A sort that is its own
-/// carrier is a type of its providers' values and is left alone (`?s: Stream`). A
-/// `domain(?x, Summable)` goal written in a body asks the same question of the same pair
-/// and is refused the same way.
+/// carrier is a type of its providers' values and is left alone (`?s: Stream`). A written
+/// `domain(?x, Summable)` goal asked the same question until a program stopped writing the
+/// kernel's test (077 S3b step 2, `typing::rule_constraints::refuse_written_type_test`).
 ///
 /// THE REQUIREMENT IS WRITTEN `?x: Summable.T`, or by a type variable the head introduces
 /// and the body bounds (`keep[A](?x: A, ?y) … :- Summable[A]`). A member named there must
@@ -1178,7 +1178,7 @@ pub(crate) fn check_rule_sort_uses(
     for written in uses {
         let sort = kb.canonical_sort_sym(written.sort);
         let message = match written.site {
-            RuleSortSite::HeadBound | RuleSortSite::DomainGoal => {
+            RuleSortSite::HeadBound => {
                 // AN ALIAS IS THE TYPE IT STANDS FOR: `sort Sums = List[T = Summable]`
                 // writes the spec as a type as surely as the bracket does. Read as its own
                 // name it was no spec at all, and `?xs: Sums` loaded and matched by
@@ -1192,17 +1192,12 @@ pub(crate) fn check_rule_sort_uses(
                     if let Some(spec) = parameterless_spec_written_as_type(kb, &TermIdView(written_type)) {
                         let site = crate::kb::load::render_decl_site(kb, written.span);
                         let sort_name = kb.qualified_name_of(spec).to_owned();
-                        let what = if matches!(written.site, RuleSortSite::HeadBound) {
-                            "a rule variable is typed"
-                        } else {
-                            "a `domain` goal asks whether a value is a"
-                        };
                         errors.push(crate::kb::load::LoadError::Other {
                             message: format!(
-                                "{site}: {what} `{sort_name}`, a sort with a dictionary and no \
-                                 parameter: a value typed at it is its provider, and a value \
-                                 whose sort provides it is not one, so nothing matches. Bound \
-                                 the variable at the provider's own sort"
+                                "{site}: a rule variable is typed `{sort_name}`, a sort with a \
+                                 dictionary and no parameter: a value typed at it is its \
+                                 provider, and a value whose sort provides it is not one, so \
+                                 nothing matches. Bound the variable at the provider's own sort"
                             ),
                         });
                     }
@@ -1211,25 +1206,14 @@ pub(crate) fn check_rule_sort_uses(
                 let site = crate::kb::load::render_decl_site(kb, written.span);
                 let sort_name = kb.qualified_name_of(spec).to_owned();
                 let param = short_name_of(kb.local_name_of(param)).to_owned();
-                if matches!(written.site, RuleSortSite::HeadBound) {
-                    format!(
-                        "{site}: a rule variable is typed `{sort_name}`, a spec over its \
-                         parameter `{param}`: a value whose sort provides it is the `{param}` \
-                         of a `{sort_name}`, not a `{sort_name}`, so nothing matches. Write \
-                         `{sort_name}.{param}` to require `{sort_name}` of the matched \
-                         value's sort, or introduce a type variable and bound it — \
-                         `r[A](?x: A, …) :- {sort_name}[A]`"
-                    )
-                } else {
-                    format!(
-                        "{site}: a `domain` goal asks whether a value is a `{sort_name}`, a \
-                         spec over its parameter `{param}`: a value whose sort provides it is \
-                         the `{param}` of a `{sort_name}`, not a `{sort_name}`, so the goal \
-                         holds of nothing. Require `{sort_name}` of the value's sort where a \
-                         head types it — `?x: {sort_name}.{param}`, or \
-                         `r[A](?x: A, …) :- {sort_name}[A]`"
-                    )
-                }
+                format!(
+                    "{site}: a rule variable is typed `{sort_name}`, a spec over its \
+                     parameter `{param}`: a value whose sort provides it is the `{param}` \
+                     of a `{sort_name}`, not a `{sort_name}`, so nothing matches. Write \
+                     `{sort_name}.{param}` to require `{sort_name}` of the matched \
+                     value's sort, or introduce a type variable and bound it — \
+                     `r[A](?x: A, …) :- {sort_name}[A]`"
+                )
             }
             RuleSortSite::HeadMember(member) => {
                 let member = short_name_of(kb.local_name_of(member)).to_owned();
