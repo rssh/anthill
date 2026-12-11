@@ -1,8 +1,9 @@
 # 077 S3b — the `check` member (proposal 077 §9, question 8)
 
 Status: drawn 2026-12-10 (WI-20261127-V69PS), against the code on 93213a999. S3 is built (its
-record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Of S3b's six steps, two are
-built: step 1, the `check` member (e3ba66c8f), and step 2, the written `domain` goal goes ("S3b.2 —
+record: `docs/design/077-s3-domains-by-head-and-typed-facts.md`). Of S3b's six steps, four are
+built: step 1, the `check` member (e3ba66c8f); step 2, the written `domain` goal goes (7408bbe55);
+step 3, the trust rule widened (7455da8f6); and step 4, the guard is the deep `check` ("S3b.4 —
 built", reviewed, gated, its spec text applied 2026-12-11). The programs below are kept in
 `docs/measurements/077-s3b/`.
 
@@ -1418,3 +1419,443 @@ written domain does not check the field. Over `sort Bx { entity bx(v: Hue) }` wi
 `fill(bx(v: ?x))`, `isBx(bx(v: hb))` holds, and `viaV(?b: Bx) :- ?b <=> bx(v: ?v), isHue(?v)`
 answers nothing at `bx(v: hb)`, as the query `isHue(hb)` does (measured on the CLI built before
 the fix; the fix does not touch destructuring).
+
+## S3b.4 — measured (2026-12-11)
+
+Step 4 of the plan: the guard is the deep `check`. Measured on 7455da8f6, with the rule built in
+the tree as a prototype, and changes to its cost behind switches kept out of the build.
+
+**The check in front.** The typed-head pass puts the column type's `check` in front of the body
+where it put `__domain_guard(?x, B)`: `apply_check`, with the operands of the column's own fill
+(for a ground bound, the dictionary built at load where the type would be). The lowering takes that typed-head form for `check` as it does for `fill`, conform
+included. A trusted call drops it with the fill: `typed_column_goal_positions` finds it by the
+read's `out` and the column, as it finds the fill.
+
+The workspace with the check alone: 13 499 / 8 / 26. No answer of the suite moved. The 8:
+
+- **Five print the guard.** S3.5d's `countAt[X = Base]()` raises `relation_floundered(goals:
+  [domain(?_, Base), domain(?_, Base)])` where it raised `[__domain_guard(?_, Base), domain(?_,
+  Base)]`: `Base`'s check is its outer-type test. P7VP4's list of a woven body's goals has
+  `apply_check` where it had `__domain_guard`. FHEEK's three SMT documents number an inlined
+  rule's own variables two higher (`var_4` for `var_2`): the emitter names every variable of the
+  inlined body, the goals it skips included, and the check in front names each column's
+  dictionary before the body's own variables.
+- **Three measure the cost**: YR3N7's typed list, YFD7F's typed recursion against the unchecked
+  one, and 0WT09's depth of a checked state. The table below.
+
+**Why the check costs more than the fill.** The fill's case is the clause the dispatch opens,
+`fill(cons(head: ?h, tail: ?t)) :- fill_T(?h), fill(?t)`, and its own dictionary read runs as no
+goal once the dispatch's marker has bound it (YR3N7). The check enters each node through its
+waiting clause first, `check(?x) :- nonvar(?x), find_dictionary(…, out: ?self),
+__within_requirements(checkCase(?x), …)`, and its case's read runs as a goal. A `List[T =
+Product]` costs 18 steps per element in the check where it costs 10 in the fill, and nests one
+level more per cell. At a call that is not trusted both walk it: 28 steps per element.
+
+**Three changes, each behind a switch** (the prototype's, read from the environment and not
+kept: A, R and B are back-out switches of `docs/measurements/077-s3b/s3b4-backouts.py` now):
+
+- **(A) A bound value's `check` goes to its cases**, as a `fill` goes to its own. The waiting
+  clause's `nonvar` is the question the lowering has just answered. An unbound value still enters
+  the waiting clause, so a waiting answer prints as before.
+- **(R) A derived `check` case's own read runs as no goal** once the dispatch's marker has bound
+  it, as a `fill` case's does.
+- **(B) A typed column whose argument is ground when its clause opens runs no fill.** The check in
+  front has walked the whole value, and the fill of a ground value generates nothing. Dropped at
+  the open, where a trusted column's guard and fill are dropped, by the column's positions: a
+  written `apply_domain(?d, "s", Int64, ?b)` keeps its fill (S3.5e's rows ask it).
+
+Optimized, each row's numbers. YR3N7: a query's goal `only_lp([…])` of 1, 2 and 4 products, at
+`rule only_lp(?l: List[T = Product]) :- true` (the same domain written a clause per constructor:
+15 / 25 / 45). A query's goal hands the plain dictionary, so the call is not trusted. YFD7F: the
+typed `memT` against the unchecked `memX` at n = 200. 0WT09: the depth a state of 4 and of 8
+products needs.
+
+| | YR3N7 (per element) | YFD7F | 0WT09 |
+|---|---|---|---|
+| HEAD (7455da8f6) | 17 / 27 / 47 (10) | 4628 ÷ 3222 = 1.44 | 8 / 12 |
+| the check alone | 40 / 68 / 124 (28) | 7238 ÷ 3225 = 2.24 | 14 / 22 |
+| A | 29 / 50 / 92 (21) | 6233 ÷ 3225 = 1.93 | 8 / 12 |
+| A + R | 28 / 48 / 88 (20) | 6033 ÷ 3225 = 1.87 | 8 / 12 |
+| R + B | 26 / 43 / 77 (17) | 5629 ÷ 3221 = 1.75 | 14 / 22 |
+| A + B | 16 / 27 / 49 (11) | 4824 ÷ 3221 = 1.50 | 8 / 12 |
+| A + R + B | 15 / 25 / 45 (10) | 4624 ÷ 3221 = 1.44 | 8 / 12 |
+
+With A and R the check costs what the fill costs, and a bound value is walked twice at a call
+that is not trusted: the cost proposal 077's question 8 priced. With B too, a ground argument is
+walked once, as at HEAD, and the typed list costs what the hand-written clauses cost. The rows'
+bounds: YR3N7 asks 10 per element, YFD7F at most twice the unchecked walk, 0WT09 at most a level
+per product; A + R fails YR3N7's alone. Unoptimized, YFD7F's row overflows the native stack
+under every combination, and at HEAD too. The suite's largest binary took 124.8 s with no change
+and 126.9 s with all three.
+
+**Generating from an unbound argument.** Measured after the table with a probe row, kept out of
+the build: `rule cl(?l: List[T = Hue3]) :- true`, where `Hue3` has three entities, asked `cl(?l)`
+for its first 1, 10 and 40 answers.
+
+| | 1 | 10 | 40 |
+|---|---|---|---|
+| HEAD | 8 | 95 | 344 |
+| the check in front, every combination above | 16 | 261 | 931 |
+| U, below | 6 | 71 | 255 |
+| S, below | 8 | 95 | 344 |
+
+The check waits on `?l`. The fill after the body generates each list, and the check, woken,
+walks every list again: 2.7 times HEAD at 40 answers. B does not apply, since the argument is not
+ground. Two more changes, each behind an opt-in switch, decide at the open by the argument:
+
+- **(U) An argument that is an unbound variable runs no check**, and the fill generates. That
+  costs less than HEAD, which woke its shallow guard once per answer. But the workspace with A,
+  R, B and U fails two rows besides the three that print, and each holds what the waiting guard
+  is for:
+  - `wi_shed7_fillable_test::a_value_bound_after_the_body_opened_is_type_tested_first`. Over
+    `rule inc(?x: Int64, ?y) :- add(?x, 1, ?y), !` and `rule b(?v, ?z) :- inc(?x, ?), ?x <=> ?v,
+    ?z <=> 1`, `not(b(2.5, 1))` is definite: the guard waits on `?x`, and refuses `2.5` before
+    `add` faults on it. With U, `add(2.5, 1, ?y)` runs first.
+  - `wi_yfd7f_trusted_columns_test::a_part_a_branch_binds_to_another_type_is_refuted_by_the_waiting_guard`.
+    `viaBranch(?p: Pair[A = Int64], ?y)` is called with `?p` unbound. Its body binds `?p` to
+    `pr(a: ?v)`, and a branch binds `?v` to `2.5`. The waiting guard refutes it before the
+    trusted `inc` faults on it. With U, `noBranch` is not definite.
+
+  So U is out.
+- **(S) An argument that is an unbound variable runs HEAD's shallow guard** in place of the
+  check, `__domain_guard(?x, B)`. The typed-head pass installs both, and the open keeps one. It
+  costs what HEAD costs, and both rows pass. They are HEAD's behavior: HEAD's guard waits on a
+  field typed by a type parameter, `a` of `pr(a: A)`. A part the body binds in any other field is
+  left to the fill after the body, as at HEAD. For one,
+  `domain(cons(head: 5, tail: "junk"), List[T = Int64])` holds (proposal 077 §9, measured 1).
+
+A first build of S rebuilt the guard at the open from the check's operands. It ran out of fuel:
+a typed-head form for a ground bound carries the dictionary built at load where the type would
+be, so the guard asked `__domain_guard(?_, Dictionary(…))`.
+
+The same probe asked a ground value that a written `fill` admits by two clauses (`fill(da) :-
+true` and `fill(?x) :- ?x <=> da()`). It is answered once in every combination: 14 steps at HEAD,
+28 with A + R, 10 with B.
+
+And a block whose own `check` refuses a value its `fill` admits, as step 1's `Own` does (its
+`fill` lists `oa` and `ob`, its `check` holds for `oa`). Over `rule ownCol(?x: Own) :- true`,
+`ownCol(ob)` answers once at HEAD and nothing with the check in front, in every combination. HEAD
+asked the shallow guard and the `fill`. No row of the suite asks it.
+
+The other way round, a block whose own `check` accepts a value its `fill` does not list: `sort Two`
+with `ta` and `tb`, its block `rule fill(ta) :- true` and `rule check(?x) :- true`, and `rule
+twoCol(?x: Two) :- true`. `twoCol(ta)` answers once everywhere. `twoCol(tb)` answers nothing at
+HEAD and with both walks, and once with B: the `fill` that would refuse it is dropped. This is
+the one case where B moves an answer. For every other domain the `check` and the `fill` come from
+one walk of the constructors (step 1), so on a complete value they agree.
+
+A query's typed variable generates through its fill too, behind the check. Over `rule anyL(?l) :-
+true`, `anyL(?l: List[T = Hue3])` costs 11 / 98 / 347 steps at HEAD and 22 / 267 / 937 with the
+check in front. S changes only a clause's open, so the prototype's query keeps the check.
+
+**Found by the runs**, each fixed in the prototype:
+
+- **A typed query variable** (proposal 077 §9's table: "as a typed column"). Its guard is the
+  check too, `apply_check(D, ?x, T)`, through the dictionary its fill runs through, its type
+  third. Five readers read a query's typed variable and its type off its guard
+  (`typed_query_variable_of`). Built first with the dictionary and no type, the reader handed them
+  the dictionary as the type: 25 rows failed, 24 naming the variable typed `Dictionary(…)` and one
+  asserting its query is not refused.
+- **A check that finds no dictionary.** Where a typed column's type is open and no citation
+  passed it, the fill raises a fault (`apply_domain: the type … is open where its value … is
+  filled`). The check raises it too at a bound value (`apply_check: … is checked`) and waits at
+  an unbound one. Under B a check that held there would leave the value checked by nothing. No
+  row reaches it.
+- **A test helper read the guard.** `pattern_first_variable` (`tests/common`) took a typed
+  pattern's variable from the conjunction's first argument, the guard `__domain_guard(?r, T)`,
+  by its operand order. 11 rows. It reads the variable off the check now (`apply_check(D, ?r,
+  T)`, or `domain(?r, T)` at a type with no domain), and an untyped pattern's off its goal's
+  first argument. Read off the written goal instead, it found the variable wrapped as an instance
+  where the column is a spec's (`streams(?r: List[T = Int64])` at `Stream`), which the guard
+  never was.
+- **The emitter's names.** It names only the variables of the goals it writes now. Two of FHEEK's
+  documents are HEAD's again. The third, `own_names_run_on_across_the_worlds_of_a_document`,
+  numbers `var_8` where HEAD numbered `var_11`: HEAD named three skipped fills' dictionaries
+  there.
+
+**Left by the prototype.** Without S, nothing produces `__domain_guard` any more: a typed column's
+guard and a query's are the check. Its builtin, its tag in S3.5e's open-world exception, and the
+step-2 refusals of a written one name a kernel test nothing builds.
+
+**The workspace with A, R and B** and the fixes above: 13 504 / 3 / 26. The 3 print what changed:
+S3.5d's residual, P7VP4's list and FHEEK's `var_8`. No answer of the suite moved, and the cost
+rows hold as written.
+
+**The workspace with A, R, B and S**: 13 506 / 2 / 26. The 2 print what changed: P7VP4's list
+holds `__domain_guard` and `apply_check` both, and FHEEK's document numbers its variables
+otherwise. S3.5d's residual is HEAD's again.
+
+## S3b.4 — the plan and the questions (2026-12-11)
+
+The build, from the prototype:
+
+1. **The check in front.** A typed column's guard is `apply_check`, with the operands of its fill.
+   The lowering takes the typed-head form for `check`. A check that finds no dictionary waits on
+   an unbound value and raises the fill's fault on a bound one.
+2. **The check costs what the fill costs** (A, R). A bound value's `check` goes to its cases. A
+   derived `check` case's own read runs as no goal once the marker has bound it.
+3. **What the open keeps** at a call that is not trusted, by the two questions below.
+4. **A query's typed variable** gets the check, `apply_check(D, ?x, T)` (077 §9's table: "as a
+   typed column"). With S it keeps HEAD's guard: its variable is unbound when the query starts.
+5. **`__domain_guard`.** Without S nothing produces it, and it goes: its builtin, its
+   registration, its tag in S3.5e's open-world exception and in the step-2 refusals, and
+   `builtin_type_domain`'s guard flag. With S it stays, as an unbound argument's guard.
+6. **The emitter names only what it writes**, and `pattern_first_variable` reads a typed pattern's
+   variable off the goal in front of it.
+7. **Rows.** The ones that print are updated, each saying why at its site. New rows drive the
+   step:
+   - a host's `cons(head: 5, tail: "junk")` at `List[T = Int64]` is refused in front of a body
+     that would fault on `"junk"` (question 8 reasoned it; nothing ran it);
+   - a goal `SortDomain[T = List[T = Product]].check(…)` at a bound list costs 10 steps per
+     element, what its fill costs;
+   - `ownCol(ob)` answers nothing: a block's own `check` decides at a typed column;
+   - the costs of whichever of B and S is taken, with their controls.
+8. **Back-outs**, one temporary switch per mechanism, each row naming the switches that fail it.
+   Then the review, the gate, and the spec text: kernel-language §5.3's *Not yet* line, the
+   kernel tests paragraph, the typed-head entry ("compiles to a `domain(?x, T)` goal
+   PREPENDED") and the placement paragraph.
+
+**Question 1: a ground argument (B).** Question 8 decided that a call that is not trusted runs the
+`check` in front of its body and the `fill` after it. Where the argument is ground when the call
+starts, the fill has nothing to generate, and it walks again what the check walked. `only_lp([…])`,
+over `rule only_lp(?l: List[T = Product]) :- true`, costs 20 steps per product against HEAD's 10.
+With B the open drops that fill, and it costs 10. No answer of the suite moves with B.
+
+One thing differs beyond cost. A block that writes its own `check` beside its `fill` decides a
+ground value by its `check` alone. Without B, the value must pass its `fill` too. Measured above:
+`twoCol(tb)` answers once with B and nothing without it. No row has a block whose `check` admits a
+value its `fill` refuses.
+
+**Decided with the user (2026-12-11): yes, B.** A call that is not trusted skips the `fill` after
+the body when its argument is complete when the call starts. A hand-written `check` included:
+`twoCol(tb)` answers once. (Asked one question at a time, after a card of two questions was
+closed unanswered; the user asked first whether a `fill` can give no solution.)
+
+**Question 2: an unbound argument (S).** The check in front waits on the value. When the fill
+after the body generates it, the woken check walks it again. `cl(?l)`, over `rule cl(?l: List[T =
+Hue3]) :- true`, costs 931 steps for 40 lists against HEAD's 344. With S the open keeps HEAD's
+shallow guard there instead: 344, and no answer of the suite moves. Dropping the check with
+nothing in its place (U) fails the two rows that hold what the waiting guard is for.
+
+What S gives up: a part the body binds, of the wrong type, where HEAD's guard does not look. As
+decided, the woken check refuses it as soon as it is bound. With S, the fill after the body
+refuses it, as at HEAD, and the body runs on it until then. HEAD's guard looks at the outer
+constructor and at a field typed by a type parameter (`a` of `pr(a: A)`), not at `tail` of
+`cons`.
+
+**Decided with the user (2026-12-11): yes, S.** A call that is not trusted, whose argument is an
+unbound variable when the call starts, runs HEAD's shallow guard in front of its body in place of
+the deep `check`. A query's typed variable keeps HEAD's guard too, and `__domain_guard` stays.
+Asked after the user's answer to question 1, as one question with its program; dropping the
+check with nothing in its place (U) was named and not offered.
+
+A partly bound argument keeps both under either answer, and the parts the fill generates are
+walked twice.
+
+B and S are not the one-walk form question 8 withdrew. That form split one value: its bound parts
+in front, its open parts after, so the fill had to know what the check walked. B and S choose per
+column, by its argument at the call, as the trust rule does. Each choice is still a body of
+untyped goals:
+
+| the argument at the call | as decided | with B and S |
+|---|---|---|
+| trusted | nothing | nothing |
+| ground | `check`, body, `fill` | `check`, body |
+| an unbound variable | `check`, body, `fill` | `__domain_guard`, body, `fill` |
+| partly bound | `check`, body, `fill` | `check`, body, `fill` |
+
+## S3b.4 — built (2026-12-11)
+
+From the prototype, with B and S as decided. The prototype's switches are gone; each mechanism has
+a back-out switch instead (below).
+
+**The typed-head pass** (`typing::install_typed_head_domain_goals`). A column whose type has a
+domain gets three goals, where it got two. In front of the body: HEAD's guard `__domain_guard(?x,
+B)`, then `apply_check` with the operands of the column's fill. After the body: the fill. A type
+with no domain keeps `domain(?x, B)` in front, as before.
+
+**The open** (`resolve::untrusted_column_drops`). Both tests stand in the stored body, and the
+open keeps one. `typed_column_goal_positions` finds a column's three goals by provenance and by
+the variables they share, as a `TypedColumnGoals` (a column that lacks one is a fault). Then, per
+column:
+
+| the argument at the call | what runs |
+|---|---|
+| trusted (step 3) | nothing |
+| an unbound variable | `__domain_guard`, body, `fill` |
+| a value with an unbound part | `check`, body, `fill` |
+| complete (ground) | `check`, body |
+
+**A waiting answer's residual** (`waiting_clause_residual`) is opened from the stored body too, so
+it held both tests. It drops what the open drops, by the same function. A trusted call is not
+known there, so its column prints the goals of a call that is not trusted.
+
+**A and R** are kept as measured: a bound value's `check` goes to its cases (`DomainEvidence::Dict`
+in `lower_apply_domain`), and a derived `check` case's own read is dropped at the open
+(`derived_fill_read_position`, through `is_derived_check_case_relation`).
+
+**Taken out with the prototype.** A query's typed variable keeps HEAD's guard (decision 2), so its
+`apply_check` form, `typed_query_variable_of`'s reading of it and `pattern_first_variable`'s are
+gone: all three are HEAD's again. So is "a check that finds no dictionary waits on an unbound
+value": with S no open keeps a `check` at an unbound argument, and the branch was dead. At a
+bound value the `check` raises the fill's fault, naming itself (`apply_check: … is checked`).
+
+**The emitter** names only the variables of the goals it writes (`anthill-smt-gen`, the inlined
+clause's own variables). A variable only a goal it passes over holds takes no name.
+
+**Rows.** `wi_v69ps_s3b4_check_in_front_test` (7):
+
+- `pick(box(v: hb), ?n)` answers `2`. `pick`'s first clause, at `Box[T = Hue]`, cuts. HEAD's guard
+  passed `box(v: hb)`, the cut committed, and the fill refuted it, too late for the second clause:
+  no answer. `Hue`'s written domain leaves `hb` out.
+- `many(box(v: hb), ?n, ?m)` costs what `few` costs: neither body runs. `many`'s body enumerates
+  a hundred answers.
+- `ownCol(ob)` answers nothing: `Own`'s own `check` decides in front. `ownCol(?x)` answers `oa`
+  and `ob`: the column generates with the block's `fill` (review finding 1, kept).
+- `twoCol(tb)` answers once: no fill after the `check` (decision 1). `twoCol(?x)` answers `ta`.
+- `cl([?a, h2])` answers three times: a value with an unbound part keeps its fill.
+- `cl(?l)` costs what the query `anyL(?l: List[T = Hue3])` costs, but for a constant, to 1, 10
+  and 40 answers: 8 / 95 / 344 and 11 / 98 / 347, HEAD's numbers. Both run the guard and the fill.
+- `late(?x)`, over `rule late(?x: Hue3) :- nonvar(?x)`, is one waiting answer, and its residual
+  is `__domain_guard(?x, Hue3), nonvar(?x), apply_domain(…)`: the open's drops at an unbound
+  argument, made again where the residual opens the clause's body (written after the back-out
+  run, which found no row that failed under W).
+
+YR3N7 has a row of its own for a `check` written as a goal, `only_lpc(?l) :- SortDomain[T =
+List[T = Product]].check(?l)`: 10 steps per element, what the fill costs. It was an assertion of
+the cost row first, and was split out: under A and R that row's typed list failed first and hid
+it. P7VP4's list of a woven body's goals holds `apply_check`. FHEEK's `own_names_run_on_across_the_worlds_of_a_document` numbers
+`?c` `var_8`, not `var_11`. HEAD's numbering of `two`'s first clause named five variables of its
+own: `?b`, its `PartialOrd` dictionary, its column's dictionary, and two variables that only the
+reads at the clause's end hold. Now it names the first two. Measured with a probe of the emitter's
+names, not kept.
+
+**Not built: the plan's row of a host's `cons(head: 5, tail: "junk")`.** No typed entry hands such
+a value to a column. A query is typed as a rule body is, and refuses it where it enters (YFD7F's
+`a_query_argument_is_checked_where_it_enters`, 077 S3.5c item 6). A clause refuses it at load, and
+an operation's parameter hands it trusted. What the `check` catches and the guard does not is a
+value its type admits and a written domain leaves out: `pick`, `many`, `ownCol`.
+
+### S3b.4 — back-outs (MEASURED 2026-12-11)
+
+One temporary switch per mechanism (`docs/measurements/077-s3b/s3b4-backouts.py`, run by
+`s3b4-backouts.sh`), optimized. Each ran `wi_tests` and `anthill-core`'s unit tests; N, the
+emitter's, ran `anthill-cli`'s `cli_tests` and `anthill-smt-gen`'s tests. With the switches
+compiled in and none set, everything passed: 10 738 and 718, 335 and the SMT tests. Three rows
+were written after that run: the `check` written as a goal (split out of YR3N7's cost row, where
+the typed list's assertion failed first and hid it), the waiting answer, and the generation half
+of the `ownCol` and `twoCol` rows. They were measured under every switch, the run narrowed to the
+step's rows and YR3N7's (`S3B4_FILTER`).
+
+| switch | backs out | fails |
+|---|---|---|
+| K | step 4: a call that is not trusted runs the guard and the fill, whatever its argument | `a_value_its_domain_leaves_out_is_refused_before_the_body` (`pick(box(v: hb), ?n)` answers nothing), `the_body_does_not_run_on_a_value_its_domain_leaves_out`, `a_blocks_own_check_is_the_test_in_front` (`ownCol(ob)` holds), `a_complete_value_runs_no_fill` (`twoCol(tb)` does not) |
+| B | a complete argument keeps its fill | `a_complete_value_runs_no_fill`; YR3N7's `a_checked_list_costs_what_a_clause_per_constructor_costs` (20 per element) |
+| G | an argument with an unbound part runs no fill | `a_value_with_an_unbound_part_keeps_its_fill` (one answer, `?a` not generated); SHED7's `the_second_column_pins_the_first_columns_element` and `the_split_first_solver_finishes` (one answer each, its cell not generated) |
+| S | an unbound argument runs the `check` | `an_unbound_argument_runs_the_guard_in_front` (`cl` 16 / 261 / 931 against the query's 11 / 98 / 347); `a_waiting_answer_prints_the_test_the_clause_runs` (the `check` in place of the guard); `a_blocks_own_check_is_the_test_in_front` (`ownCol(?x)` answers `oa` alone); S3.5d's `its_fill_generates_nothing_as_an_infinite_primitives_does` (the flounder holds `domain(?_, Base)` twice) |
+| A | a bound value's `check` enters the waiting clause | YR3N7's two cost rows (17 per element); 0WT09's `a_typed_columns_check_is_as_deep_as_its_value` (14 for four products, 22 for eight) |
+| R | a derived `check` case's own read runs as a goal | YR3N7's two cost rows (11 per element) |
+| T | a trusted call runs its column's `check` | YR3N7's `a_checked_list_costs_what_a_clause_per_constructor_costs`, its trusted half (10 per element); YFD7F's `a_typed_recursion_on_its_own_tail_is_linear` and `an_inferred_column_with_a_variable_is_linear` (quadratic: `memT` 10 099 / 37 674 / 145 324 at n = 50 / 100 / 200) |
+| W | a waiting answer's residual prints both tests | `a_waiting_answer_prints_the_test_the_clause_runs` |
+| N | the emitter names the variables of every goal | FHEEK's three documents: `apart`'s `?y` is `var_4` (not `var_2`), `sorted`'s `?b` is not `var_7`, and `many`'s `?b` and `?c` are `var_7` and `var_12` |
+
+**Passing under every switch, by design:** P7VP4's list of a woven body's goals, which is the
+stored body's: the switches change what the open runs. No row asks whether a query's typed
+variable runs the guard on its own; `an_unbound_argument_runs_the_guard_in_front` compares the
+column's cost with the query's, so a query that ran the `check` would fail it (the prototype's
+did: 22 / 267 / 937).
+
+### S3b.4 — reviewed (/code-review high, 2026-12-11)
+
+Six findings, on the diff with the back-out switches taken out.
+
+1. **A block's own `check` and its `fill` answer apart.** Over `Own` (its `fill` lists `oa` and
+   `ob`, its `check` holds `oa`) and `rule ownCol(?x: Own) :- true`, `ownCol(?x)` answers `oa` and
+   `ob`, and `ownCol(ob)` answers nothing. Over `Two` (its `fill` lists `ta`, its `check` holds
+   every `Two`), `twoCol(?x)` answers `ta` and `twoCol(tb)` holds. Measured on the CLI. At the last
+   commit the `fill` decided both ways: `ownCol(ob)` held and `twoCol(tb)` did not. It comes of the
+   two decisions together: a given value is tested by the `check` alone (B), and an unbound one is
+   generated by the `fill` behind the guard (S). **Decided with the user (2026-12-11): "yes",
+   keep it.** The spec says that a typed column tests a given value with the block's `check` and
+   generates with its `fill`, so the two should agree. Not taken: a column whose type reaches a
+   block with its own `check` runs that `check` on a generated value too, which needs a test of
+   which types reach such a block, as step 3's trust rule has, and walks each generated value
+   again.
+2. **An open-type `check` faults in front of the body**, where the fill faulted only after a body
+   that held. No change: the fault is a generator's (a typed column's type is open where no
+   citation passed it), and raising it before the body is the loud error the project prefers. No
+   row reaches it.
+3. **The open looks a clause's typed columns up at every open**, with its length assertion, where
+   it did only for a clause handed a trusted slot. No change: once per rule per query, as the
+   neighbouring caches are, and the prototype measured no cost in the suite (124.8 s against
+   126.9 s for its largest binary). The gate runs the assertion over every opened clause.
+4. **A bound value's `check` goes to its cases with the `fill`'s read count.** No change: the
+   derivation hands a derived domain's cases exactly that count (`emit_check_wait` is given the
+   `fill`'s `reads`), and a written domain's count is scanned at the call (`fill_goal`). A comment
+   says so at the dispatch.
+5. **A waiting answer's residual does not see trust** (pre-existing): a trusted column's residual
+   prints the goals of a call that is not trusted, as it printed the guard and the fill before.
+   Kept, as recorded under "built".
+6. **The rows' back-out statements** were written before the back-out run. Each is stated as
+   measured now (the back-outs, above).
+
+### S3b.4 — gate (2026-12-11)
+
+`scripts/test.sh` 13 515 / 0 / 26: eight more than step 3's 13 507, the seven rows of
+`wi_v69ps_s3b4_check_in_front_test` and YR3N7's row split out of its cost row. `scripts/families.sh`
+green, no verdict moved. `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p
+anthill-core` 12 420 / 0 / 9, the recipe observed `TWO-STEP`. No stdlib file changed, so scaland
+was not run.
+
+### S3b.4 — the spec text (agreed with the user 2026-12-11, "Apply as shown"; applied)
+
+Four places in kernel-language §5.3, each applied as written here. The kernel-tests paragraph
+stays as it is: with S the kernel still builds `__domain_guard`, as a typed column's guard and a
+query's.
+
+**1. The *Not yet* line** after `check`'s paragraphs. Old:
+
+> *Not yet*: a typed column's guard is the conformance check, not `check`.
+
+New:
+
+> **A typed column's tests** (proposal 077 §9, question 8).
+> A column whose type has a domain has two tests in front of the body: the conformance guard and the type's `check`.
+> Its `fill` stands after the body.
+> A call runs what its argument needs, when the clause opens:
+>
+> - An unbound argument runs the guard and the `fill`. The guard waits, and the `fill` generates.
+> - A complete argument runs the `check` alone. A `fill` would walk the value again.
+> - An argument with an unbound part runs the `check` and the `fill`. The `fill` generates the unbound parts.
+> - A trusted call runs none of the three (below).
+>
+> So `p(box(v: hb))` over `rule p(?b: Box[T = Hue]) :- body` is refused before `body` runs, where `Hue`'s domain leaves `hb` out.
+> The guard alone would not refuse it: `hb` is a `Hue`.
+> A typed column tests a value it is given with its type's `check`, and generates a value with its `fill`.
+> A block's own `check` and `fill` should agree.
+> Where they do not, the column answers by them: where `Two`'s `check` holds every `Two` and its `fill` lists `ta`, `rule q(?x: Two) :- true` holds of `tb`, and `q(?x)` answers `ta` alone.
+> A query's typed variable runs the guard and the `fill`.
+
+**2. The placement paragraph.** Old:
+
+> **The generated goal is APPENDED, where §2's conformance guard is prepended**,
+> and the two placements are not interchangeable: a generator ahead of the written
+> body enumerates a recursive type forever before the body can prune it. The
+> conformance guard stays, and is what a sort with no domain has.
+
+New:
+
+> **The generated goal is APPENDED, where the tests are prepended**,
+> and the two placements are not interchangeable: a generator ahead of the written
+> body enumerates a recursive type forever before the body can prune it. A test
+> generates nothing, so it can stand in front. The
+> conformance guard stays, and is what a sort with no domain has.
+
+**3. The trust paragraph** (WI-20261124-YFD7F). Old: "and the callee then runs neither the
+column's guard nor its fill." New: "and the callee then runs neither the column's tests nor its
+fill."
+
+**4. The typed-head entry** (WI-742), which says the annotation compiles to a `domain(?x, T)` goal
+prepended to the body. A sentence at the end of its first paragraph:
+
+> A type with a domain gets more: its `check` in front, and its `fill` after the body (*A typed column's tests*, §5.3).

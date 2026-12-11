@@ -2114,11 +2114,17 @@ impl<'kb> Emitter<'kb> {
         }
 
         // WI-20261012-BR7P3 — the variables of its own, named apart from every variable
-        // of the document before any goal of the body writes one.
-        let own = self.name_own_variables(
-            callee.head_args.iter().chain(&clause.body_nodes),
-            &mut callee_str,
-        )?;
+        // of the document before any goal of the body writes one. Only of the goals the
+        // document writes: a goal [`Self::process_body_goal`] passes over writes no variable,
+        // so one only it names — a typed column's dictionary, read and handed to its `check`
+        // and its fill — takes no name (077 S3b step 4: the `check` in front named each
+        // column's dictionary ahead of the body's own variables, and moved their names).
+        let kb = self.kb;
+        let written = clause
+            .body_nodes
+            .iter()
+            .filter(|g| !is_typed_head_domain_goal(kb, g) && !is_inferred_requirement_read(kb, g));
+        let own = self.name_own_variables(callee.head_args.iter().chain(written), &mut callee_str)?;
 
         // Process the callee's body. We share the global
         // `assertions` / `field_consts` / `referenced_entities` /

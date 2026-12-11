@@ -953,9 +953,11 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 /// after the body, and in front of the body the TYPE TEST:
 ///
 /// ```text
-/// rule p(?x: B) :- body      ≡      rule p(?x) :- __domain_guard(?x, B), body,
-///                                                 SortDomain[B].fill(?x)
+/// rule p(?x: B) :- body      ≡      rule p(?x) :- __domain_guard(?x, B), SortDomain[B].check(?x),
+///                                                 body, SortDomain[B].fill(?x)
 /// ```
+///
+/// of which a call runs what its argument asks for (077 S3b step 4, below).
 ///
 /// This is proposal 060's rule at its third instance: a type-level declaration written in a
 /// rule clause becomes a generated body goal. The head stays structurally bare — the
@@ -996,8 +998,19 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 /// no binding decides it any more, and the fill, which reads the open type, owns it.
 ///
 /// Where the closed reading leaves a ground value's type open and the fill would REFUSE it
-/// (`[[]]` against `List[T = Int64]`), the body still runs first: the guard cannot tell it
-/// from `[]`, which the fill accepts. The boundary is the closed reading's.
+/// (`[[]]` against `List[T = Int64]`), the guard cannot tell it from `[]`, which the fill
+/// accepts. The deep check below can.
+///
+/// 077 S3b STEP 4 — THE DEEP `check` STANDS BESIDE THE GUARD, through the dictionary the fill
+/// runs through: `apply_check` with the fill's own operands. Both stand in front of the body,
+/// and the clause's open keeps what the call's argument asks for (`resolve`'s
+/// `untrusted_column_drops`; proposal 077 question 8, amended with the user 2026-12-11): a
+/// TRUSTED call runs none of the three goals (WI-20261124-YFD7F); a value in the argument runs
+/// the `check`, which walks it whole and refuses a part its domain leaves out before the body
+/// runs on it (`box(v: hb)` at `Box[T = Hue]`, where `Hue`'s written domain leaves `hb` out,
+/// passes the guard, which reads the outer type); an unbound variable runs the guard, since the
+/// `check` could only wait and would walk again each value the fill generates; and a GROUND
+/// argument runs no fill, which would walk the value the `check` walked.
 ///
 /// A SORT'S OWN `fill` CLAUSES GET NOTHING: they are the generator, and their bound is the
 /// column type a citation reads — a goal generated from it would run them again
@@ -1009,9 +1022,10 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 /// an empty body (§6.1) and is still a clause that answers — or a GUARDED `=` LAW, whose body
 /// a proof from Γ runs when it takes the law as a premise (WI-20261117-V0RPW).
 pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
-    let (Some(dom_sym), Some(guard_sym)) = (
+    let (Some(dom_sym), Some(guard_sym), Some(check_sym)) = (
         kb.try_resolve_symbol(TYPE_DOMAIN_GOAL),
         kb.try_resolve_symbol(TYPE_DOMAIN_GUARD),
+        kb.try_resolve_symbol(APPLY_CHECK_GOAL),
     ) else {
         return; // builtins not registered — nothing to generate against
     };
@@ -1145,7 +1159,21 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
             // with no fill keeps the waiting conformance check, which is all it has.
             match fill {
                 Some(goals) => {
+                    // 077 S3b step 4 — the deep `check` beside the guard, through the dictionary
+                    // the fill runs through: the fill's own operands, each a node of its own. The
+                    // open keeps one of the two (see the doc above).
+                    let Some(Expr::Apply { pos_args, .. }) = goals[0].as_expr() else {
+                        unreachable!("a typed column's fill is an application");
+                    };
+                    let operands = pos_args
+                        .iter()
+                        .map(|a| {
+                            let e = a.as_expr().expect("a fill's operand is an expression").clone();
+                            NodeOccurrence::new_expr(e, a.span, a.owner)
+                        })
+                        .collect();
                     prepended.push(goal(guard_sym, vec![var(), ty()]));
+                    prepended.push(goal(check_sym, operands));
                     appended.extend(goals);
                 }
                 None => prepended.push(goal(dom_sym, vec![var(), ty()])),

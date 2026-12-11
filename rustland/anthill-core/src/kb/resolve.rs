@@ -2580,12 +2580,11 @@ pub struct SearchStream {
     /// a clause of a DERIVED `fill` ([`derived_fill_read_position`]), which the body open drops
     /// once a marker has bound it. Static per rule, as `routing_read_cache` is.
     fill_read_cache: HashMap<RuleId, Option<usize>>,
-    /// WI-20261124-YFD7F — per-query cache: rule → for each of its typed columns that has a
-    /// `SortDomain` read, the read's index among the clause's requirement reads and the body
-    /// positions of the column's own guard and fill ([`typed_column_goal_positions`]), which
-    /// the body open drops when a caller hands the read a TRUSTED slot. Static per rule, as
-    /// `fill_read_cache` is.
-    trusted_column_cache: HashMap<RuleId, Rc<[(usize, SmallVec<[usize; 2]>)]>>,
+    /// WI-20261124-YFD7F, 077 S3b step 4 — per-query cache: rule → each of its typed columns
+    /// that has a `SortDomain` read, with the body positions of the column's own goals
+    /// ([`typed_column_goal_positions`]), of which the body open drops what the call does not
+    /// run ([`SearchStream::typed_columns`]). Static per rule, as `fill_read_cache` is.
+    typed_column_cache: HashMap<RuleId, Rc<[TypedColumnGoals]>>,
     /// WI-20260911-09E6M — per-query cache: rule → is it a case of a DERIVED `fill` whose
     /// constructor has fields, the case a round's budget pays for ([`SizeBudget`]). Static per
     /// rule, as `fill_read_cache` is.
@@ -7825,44 +7824,32 @@ impl SearchStream {
             }
             .filter(|_| bound_reads.first() == Some(&ReadRoute::Bound));
             // WI-20261124-YFD7F S3 — a typed column whose caller handed its read a TRUSTED slot
-            // has its argument established upstream, and its generation owned there: its guard
-            // and its fill run as no goal (`typing::trusted_columns` says when a caller may).
-            // Dropped with the routing-only reads, after every reader of the opened body has
-            // seen it whole; neither goal is one the delay pre-check waits on (both reorderable).
-            let mut trusted_goals: SmallVec<[usize; 4]> = SmallVec::new();
-            if bound_reads.contains(&ReadRoute::Trusted) {
-                let columns = match self.trusted_column_cache.get(&rid) {
-                    Some(cached) => Rc::clone(cached),
-                    None => {
-                        // Once per rule (cached), so checked in every build: a misaligned
-                        // body would drop the wrong goals in silence.
-                        assert_eq!(
-                            kb.rule_body_nodes(rid).len(),
-                            fresh_nodes.len(),
-                            "an opened body keeps its stored body's positions",
-                        );
-                        let found: Rc<[(usize, SmallVec<[usize; 2]>)]> =
-                            typed_column_goal_positions(kb, rid).into();
-                        self.trusted_column_cache.insert(rid, Rc::clone(&found));
-                        found
-                    }
-                };
-                for (i, route) in bound_reads.iter().enumerate() {
-                    if *route != ReadRoute::Trusted {
-                        continue;
-                    }
-                    let Some((_, goals)) = columns.iter().find(|(read, _)| *read == i) else {
-                        unreachable!(
-                            "a trusted slot reached requirement read {i} of clause {rid:?}, which is \
-                             no typed column's read: the typer hands one only to a typed column",
-                        );
-                    };
-                    trusted_goals.extend(goals.iter().copied());
-                    TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
+            // has its argument established upstream, and its generation owned there: its guard,
+            // check and fill run as no goal (`typing::trusted_columns` says when a caller may).
+            // 077 S3b step 4 — any other column runs what its argument asks for
+            // ([`untrusted_column_drops`]). Dropped with the routing-only reads, after every
+            // reader of the opened body has seen it whole; none of the three is a goal the delay
+            // pre-check waits on (all reorderable).
+            let columns = self.typed_columns(kb, rid, fresh_nodes.len());
+            let mut column_goals_dropped: SmallVec<[usize; 4]> = SmallVec::new();
+            for (i, route) in bound_reads.iter().enumerate() {
+                if *route != ReadRoute::Trusted {
+                    continue;
                 }
+                let Some(column) = columns.iter().find(|c| c.read == i) else {
+                    unreachable!(
+                        "a trusted slot reached requirement read {i} of clause {rid:?}, which is \
+                         no typed column's read: the typer hands one only to a typed column",
+                    );
+                };
+                column_goals_dropped.extend([column.guard, column.check, column.fill]);
+                TRUSTED_COLUMNS.with(|c| c.set(c.get() + 1));
+            }
+            for column in columns.iter().filter(|c| bound_reads.get(c.read) != Some(&ReadRoute::Trusted)) {
+                column_goals_dropped.extend(untrusted_column_drops(kb, column, &fresh_nodes, &merged).into_iter().flatten());
             }
             let fresh_nodes: Vec<Rc<NodeOccurrence>> =
-                if routing_reads.is_empty() && fill_read.is_none() && trusted_goals.is_empty() {
+                if routing_reads.is_empty() && fill_read.is_none() && column_goals_dropped.is_empty() {
                     fresh_nodes
                 } else {
                     fresh_nodes
@@ -7871,7 +7858,7 @@ impl SearchStream {
                         .filter(|(i, _)| {
                             !routing_reads.contains(i)
                                 && fill_read != Some(*i)
-                                && !trusted_goals.contains(i)
+                                && !column_goals_dropped.contains(i)
                         })
                         .map(|(_, n)| n)
                         .collect()
@@ -8039,13 +8026,39 @@ impl SearchStream {
                 _ => subst.bind_compressed([(goal_var, linked)], kb),
             }
         }
+        // 077 S3b step 4 — a typed column's goals as the open would keep them: both of its
+        // tests stand in the stored body, and the clause runs one ([`untrusted_column_drops`]).
+        // A trusted call is not known here, so its column prints the untrusted one's goals.
+        let dropped: SmallVec<[usize; 4]> = self
+            .typed_columns(kb, rid, fresh_nodes.len())
+            .iter()
+            .flat_map(|column| untrusted_column_drops(kb, column, &fresh_nodes, subst).into_iter().flatten())
+            .collect();
         let mut body = Vec::with_capacity(fresh_nodes.len());
-        for n in fresh_nodes {
-            if !is_routing_only_read(kb, &n) {
+        for (i, n) in fresh_nodes.into_iter().enumerate() {
+            if !is_routing_only_read(kb, &n) && !dropped.contains(&i) {
                 body.push(kb.reify_value_transient(&Value::Node(n), subst));
             }
         }
         Some(body)
+    }
+
+    /// The typed columns of clause `rid` ([`typed_column_goal_positions`]), cached per rule.
+    /// `opened_len` is the length of the body as opened: once per rule, so checked in every
+    /// build, it must be the stored body's, or the positions would drop the wrong goals in
+    /// silence.
+    fn typed_columns(&mut self, kb: &mut KnowledgeBase, rid: RuleId, opened_len: usize) -> Rc<[TypedColumnGoals]> {
+        if let Some(cached) = self.typed_column_cache.get(&rid) {
+            return Rc::clone(cached);
+        }
+        assert_eq!(
+            kb.rule_body_nodes(rid).len(),
+            opened_len,
+            "an opened body keeps its stored body's positions",
+        );
+        let found: Rc<[TypedColumnGoals]> = typed_column_goal_positions(kb, rid).into();
+        self.typed_column_cache.insert(rid, Rc::clone(&found));
+        found
     }
 }
 
@@ -8191,7 +8204,7 @@ impl KnowledgeBase {
             cut_cache: HashMap::new(),
             routing_read_cache: HashMap::new(),
             fill_read_cache: HashMap::new(),
-            trusted_column_cache: HashMap::new(),
+            typed_column_cache: HashMap::new(),
             fielded_case_cache: HashMap::new(),
             read_layout_cache: HashMap::new(),
             truncated: false,
@@ -10050,13 +10063,6 @@ impl KnowledgeBase {
         let ViewHead::Functor { pos_arity, .. } = goal.head(self) else {
             return ApplyDomainLowering::Error("apply_domain: not an application".to_string());
         };
-        // 077 S3b — `check` has the two-operand form alone: a typed column's guard is still
-        // `__domain_guard` (S3b step 4 makes it the `check`).
-        if member == super::fill_derive::DomainMember::Check && pos_arity != 2 {
-            return ApplyDomainLowering::Error(format!(
-                "apply_check: takes a dictionary and a value, and is given {pos_arity} operands"
-            ));
-        }
         let Some(x_item) = goal.pos_arg(self, 1) else {
             return ApplyDomainLowering::Error(
                 "apply_domain: the goal carries no value operand".to_string(),
@@ -10135,11 +10141,16 @@ impl KnowledgeBase {
                             .then(|| crate::persistence::print::TermPrinter::new(self).print_value(&ty));
                         let printer = crate::persistence::print::TermPrinter::new(self);
                         return ApplyDomainLowering::Error(format!(
-                            "apply_domain: the type{} of a typed column is open where its value \
-                             `{}` is filled: no citation passed it, and nothing in the clause \
+                            "{}: the type{} of a typed column is open where its value \
+                             `{}` is {}: no citation passed it, and nothing in the clause \
                              fixed it",
+                            member.goal_name(),
                             named.map(|ty| format!(" `{ty}`")).unwrap_or_default(),
                             printer.print_value(&value),
+                            match member {
+                                super::fill_derive::DomainMember::Fill => "filled",
+                                super::fill_derive::DomainMember::Check => "checked",
+                            },
                         ));
                     }
                 },
@@ -10201,9 +10212,21 @@ impl KnowledgeBase {
             DomainEvidence::Dict { impl_sort, value } => {
                 // The provider's `fill`, or its `check` (077 S3b), from its `SortDomain` entry. A
                 // `check` opens no rounds: it generates nothing.
+                // 077 S3b step 4 — a BOUND value's `check` goes to its cases, as a `fill` goes to
+                // its own: the waiting clause's `nonvar` is the question just answered here. An
+                // unbound value enters the waiting clause, and waits there (S3b step 1). The
+                // cases are handed the `fill`'s read count: a derived domain's are derived with
+                // it (`fill_derive::emit_check_wait` is given the `fill`'s `reads`), and a written
+                // domain's are scanned at the call (`fill_goal`).
+                let x_bound = self
+                    .walk_arg(goal.pos_arg(self, 1), scratch)
+                    .is_some_and(|x| !self.value_is_unbound_var(&x));
                 let Some((fill, kind, reads, rounds)) = self.sort_domain(impl_sort).map(|e| match member {
                     super::fill_derive::DomainMember::Fill => (e.fill, e.kind, e.reads, e.generates_by_size()),
-                    super::fill_derive::DomainMember::Check => (e.check, e.kind, e.check_reads, false),
+                    super::fill_derive::DomainMember::Check => match e.check_cases {
+                        Some(cases) if x_bound => (cases, e.kind, e.reads, false),
+                        _ => (e.check, e.kind, e.check_reads, false),
+                    },
                 }) else {
                     return ApplyDomainLowering::Error(format!(
                         "{}: `{}` provides no `{}`",
@@ -19289,17 +19312,19 @@ fn is_routing_only_read(kb: &KnowledgeBase, n: &NodeOccurrence) -> bool {
         || super::typing::is_typed_head_domain_pass(kb, by)
 }
 
-/// WI-20261115-YR3N7 — where the clause `rid` of a DERIVED `fill` (`kb::fill_derive`) holds its
-/// own `SortDomain` read in the opened `body`, or `None` for any other clause, or a fill clause
-/// that reads no condition. A derived clause holds at most one read, its first goal — so it is
-/// the first [`bind_citation_reads`] reports.
+/// WI-20261115-YR3N7 — where the clause `rid` of a DERIVED `fill` (`kb::fill_derive`), or of a
+/// derived `check`'s cases (077 S3b step 4), holds its own `SortDomain` read in the opened
+/// `body`, or `None` for any other clause, or a clause that reads no condition. A derived clause
+/// holds at most one read, its first goal — so it is the first [`bind_citation_reads`] reports.
 fn derived_fill_read_position(
     kb: &KnowledgeBase,
     rid: RuleId,
     body: &[Rc<NodeOccurrence>],
 ) -> Option<usize> {
     let functor = kb.rule_head_value(rid).head(kb).functor_sym()?;
-    if !kb.is_derived_fill_relation(functor) {
+    // 077 S3b step 4 — and a derived `check` case's own read, bound by the marker as a fill
+    // case's is: the `check` costs per node what the `fill` costs.
+    if !kb.is_derived_fill_relation(functor) && !kb.is_derived_check_case_relation(functor) {
         return None;
     }
     let fd = super::typing::find_dictionary_symbol(kb)?;
@@ -19307,22 +19332,39 @@ fn derived_fill_read_position(
     super::typing::requirement_read_out(kb, fd, first).map(|_| 0)
 }
 
-/// WI-20261124-YFD7F S3 — for each typed column of clause `rid` that has a `SortDomain` read
-/// ([`super::typing::install_typed_head_domain_goals`]): the read's index among the clause's
-/// requirement reads, in the order [`bind_citation_reads`] reports them, and the body positions
-/// of the column's own guard (`__domain_guard(?x, B)`, the column variable its first operand)
-/// and fill (`apply_domain(?d, ?x, B)`, the read's `out` its first). By PROVENANCE and by the
-/// variables the three goals share, never by position: a later pass may put goals between them.
-/// Read off the STORED body, whose positions the opened one keeps: opened, the column variable
-/// is the caller's value (`body_rename`). A column whose read finds no guard or no fill is a
-/// body the typed-head pass did not write, and is a fault.
-fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<(usize, SmallVec<[usize; 2]>)> {
+/// 077 S3b step 4 — one typed column of a clause: its `SortDomain` read's index among the
+/// clause's requirement reads, in the order [`bind_citation_reads`] reports them, and the body
+/// positions of the column's own goals ([`super::typing::install_typed_head_domain_goals`]). Both
+/// of its tests stand in front of the body, and the open keeps one ([`untrusted_column_drops`]).
+#[derive(Clone, Copy, Debug)]
+struct TypedColumnGoals {
+    /// The column's `SortDomain` read: its index among the clause's requirement reads.
+    read: usize,
+    /// HEAD's shallow guard, `__domain_guard(?x, B)`: the value's carried type, waiting while
+    /// the value is unbound.
+    guard: usize,
+    /// The deep `check`, `apply_check(?d, ?x, …)` with the fill's operands: the whole value.
+    check: usize,
+    /// The fill after the body, `apply_domain(?d, ?x, …)`.
+    fill: usize,
+}
+
+/// WI-20261124-YFD7F S3, 077 S3b step 4 — every typed column of clause `rid` that has a
+/// `SortDomain` read, with its goals ([`TypedColumnGoals`]): the guard (`__domain_guard(?x, B)`,
+/// the column variable its first operand), the check and the fill (`apply_check(?d, ?x, …)` and
+/// `apply_domain(?d, ?x, …)`, the read's `out` the first operand of each and the column variable
+/// the second). By PROVENANCE and by the variables the goals share, never by position: a later
+/// pass may put goals between them. Read off the STORED body, whose positions the opened one
+/// keeps: opened, the column variable is the caller's value (`body_rename`). A column whose read
+/// lacks one of the three is a body the typed-head pass did not write, and is a fault.
+fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<TypedColumnGoals> {
     let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
     let Some(fd) = super::typing::find_dictionary_symbol(kb) else {
         return Vec::new();
     };
-    let (Some(guard), Some(apply)) = (
+    let (Some(guard), Some(check), Some(apply)) = (
         kb.try_resolve_symbol(super::typing::TYPE_DOMAIN_GUARD),
+        kb.try_resolve_symbol(super::typing::APPLY_CHECK_GOAL),
         kb.try_resolve_symbol(super::typing::APPLY_DOMAIN_GOAL),
     ) else {
         return Vec::new();
@@ -19347,7 +19389,7 @@ fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<(usiz
     let reads = super::typing::clause_requirement_reads(kb, fd, &body);
     let mut out = Vec::new();
     for (i, read) in reads.iter().enumerate() {
-        // A parameter read (077 S3.3) is no column's: it has no guard or fill of its own.
+        // A parameter read (077 S3.3) is no column's: it has no goals of its own.
         if !super::typing::is_typed_head_domain_goal(kb, read) || super::typing::is_domain_param_read(kb, read) {
             continue;
         }
@@ -19358,17 +19400,58 @@ fn typed_column_goal_positions(kb: &mut KnowledgeBase, rid: RuleId) -> Vec<(usiz
         let d = var_of(super::typing::requirement_read_out(kb, fd, read))
             .expect("a typed column's read has a variable `out`");
         let guard_at = generated.iter().find(|(_, f, x, _)| *f == guard && *x == Some(column));
-        let fill_at = generated.iter().find(|(_, f, first, x)| *f == apply && *first == Some(d) && *x == Some(column));
-        let (Some(g), Some(f)) = (guard_at, fill_at) else {
+        let at = |member: Symbol| {
+            generated
+                .iter()
+                .find(|(_, f, first, x)| *f == member && *first == Some(d) && *x == Some(column))
+        };
+        let (check_at, fill_at) = (at(check), at(apply));
+        let (Some(g), Some(c), Some(f)) = (guard_at, check_at, fill_at) else {
             unreachable!(
-                "a typed column's read with no guard or no fill beside it (guard {}, fill {})",
+                "a typed column's read without its guard, check and fill beside it (guard {}, \
+                 check {}, fill {})",
                 guard_at.is_some(),
+                check_at.is_some(),
                 fill_at.is_some(),
             );
         };
-        out.push((i, SmallVec::from_slice(&[g.0, f.0])));
+        out.push(TypedColumnGoals { read: i, guard: g.0, check: c.0, fill: f.0 });
     }
     out
+}
+
+/// 077 S3b step 4 (proposal 077 question 8, amended with the user 2026-12-11) — the goals of a
+/// typed column whose call is NOT trusted that the call does not run, by the column's argument
+/// when the clause opens ([`TypedColumnGoals`]):
+///
+/// - an UNBOUND variable: the deep `check`. It could only wait, and it would walk again each
+///   value the fill after the body generates. HEAD's shallow guard waits in its place, and still
+///   refuses a value bound later before a goal that would fault on it.
+/// - a value with an unbound part: the guard. The `check` walks what is bound and waits on the
+///   rest, and the fill generates the rest.
+/// - a GROUND value: the guard and the fill. The `check` walks it whole, and the fill of a
+///   complete value generates nothing: it would only walk the value again.
+///
+/// `opened` is the opened body, and `subst` the substitution it opens under.
+fn untrusted_column_drops(
+    kb: &KnowledgeBase,
+    column: &TypedColumnGoals,
+    opened: &[Rc<NodeOccurrence>],
+    subst: &Substitution,
+) -> [Option<usize>; 2] {
+    let Some(Expr::Apply { pos_args, .. }) = opened[column.fill].as_expr() else {
+        unreachable!("a typed column's fill is an application");
+    };
+    let x = kb
+        .walk_arg(Some(ViewItem::Node(Rc::clone(&pos_args[1]))), subst)
+        .expect("a typed column's fill has its value operand");
+    if kb.value_global_var(&x).is_some() {
+        [Some(column.check), None]
+    } else if kb.value_is_ground(&x, subst) {
+        [Some(column.guard), Some(column.fill)]
+    } else {
+        [Some(column.guard), None]
+    }
 }
 
 /// WI-20260911-09E6M — is the clause `rid` a case of a DERIVED `fill` (`kb::fill_derive`) whose

@@ -100,6 +100,7 @@ namespace yr3n7
   fact ldom(nil)
   rule ldom(cons(head: ?h, tail: ?t)) :- ldom(?t), pdom(?h)
   rule only_lp(?l: List[T = Product]) :- true
+  rule only_lpc(?l) :- SortDomain[T = List[T = Product]].check(?l)
   rule i1 :- ldom([Product(1, 2)])
   rule i2 :- ldom([Product(1, 2), Product(3, 4)])
   rule i4 :- ldom([Product(1, 2), Product(3, 4), Product(5, 6), Product(7, 8)])
@@ -216,6 +217,12 @@ fn a_small_state_is_checked_at_the_default_limits() {
 /// with step 3's trust of a construction with no variable backed out (S3b.3's CG), where it is
 /// the walk's 10 per element again, and under CO, NC and FT, which each leave a part of the list
 /// untrusted.
+///
+/// Since 077 S3b step 4 the query's call runs the column's `check` in front of the body, and no
+/// fill after it: the list is complete. FAILS under S3b.4's A (17 per element: the `check` enters
+/// each cell through its waiting clause), R (11: each case's own read runs as a goal) and B (20:
+/// the fill walks the list again). The trusted half FAILS under T, a trusted call that runs its
+/// column's `check` (10 per element).
 #[test]
 fn a_checked_list_costs_what_a_clause_per_constructor_costs() {
     let mut kb = load_kb_with(SHOP);
@@ -232,6 +239,27 @@ fn a_checked_list_costs_what_a_clause_per_constructor_costs() {
     assert_eq!(c2 - c1, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
     assert_eq!((c4 - c2) / 2, hand, "typed {c1} {c2} {c4} against written {i1} {i2} {i4}");
     assert_eq!((t2 - t1, t4 - t2), (0, 0), "a rule's goal passing the literal is trusted: {t1} {t2} {t4}");
+}
+
+/// A `check` WRITTEN AS A GOAL costs, per element, what the same domain written by hand a clause
+/// per constructor costs (077 S3b step 4): `only_lpc(?l) :- SortDomain[T = List[T = Product]].
+/// check(?l)`, asked of a bound list, goes to the `check`'s cases, not through its waiting clause,
+/// and each case's own dictionary read runs as no goal once the dispatch has bound it.
+/// FAILS under S3b.4's A and R (the table in `docs/design/077-s3b-check-member.md`, "S3b.4 —
+/// back-outs").
+#[test]
+fn a_check_written_as_a_goal_costs_what_a_clause_per_constructor_costs() {
+    let mut kb = load_kb_with(SHOP);
+    let mut steps = |q: &str| search(&mut kb, &format!("yr3n7.{q}"), 1).1.steps;
+    let (i1, i2, i4) = (steps("i1"), steps("i2"), steps("i4"));
+    let (k1, k2, k4) = (
+        steps("only_lpc([yr3n7.Product(1, 2)])"),
+        steps("only_lpc([yr3n7.Product(1, 2), yr3n7.Product(3, 4)])"),
+        steps("only_lpc([yr3n7.Product(1, 2), yr3n7.Product(3, 4), yr3n7.Product(5, 6), yr3n7.Product(7, 8)])"),
+    );
+    let hand = (i4 - i2) / 2;
+    assert_eq!(i2 - i1, hand, "the hand-written clauses cost the same per element: {i1} {i2} {i4}");
+    assert_eq!((k2 - k1, (k4 - k2) / 2), (hand, hand), "the `check` {k1} {k2} {k4} against written {i1} {i2} {i4}");
 }
 
 /// A GROUND CHECK LEAVES NO CASE UNTRIED: after its one answer the search asks no goal again —

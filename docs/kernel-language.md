@@ -3121,6 +3121,7 @@ suspended. It used to suspend on those, which handed back as conditional answers
 exactly the rows the guard exists to reject. A guard still
 undischarged when the search ends leaves its answer CONDITIONAL; it is never
 presented as a definite row.
+A type with a domain gets more: its `check` in front, and its `fill` after the body (*A typed column's tests*, §5.3).
 
 Two consequences follow, and both are the point of running the goal rather than
 recording the bound. The relation's declared column type (052) becomes true BY
@@ -3237,7 +3238,22 @@ Over `rule isT(?x) :- SortDomain[T = T].check(?x)`, `Wrap[T = Bool].isT(true)` h
 In a provision's `where` block, the parameter's `check` reads the provision's condition (§8.7).
 `provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v) end` loads.
 Without the condition, that `check` is refused.
-*Not yet*: a typed column's guard is the conformance check, not `check`.
+**A typed column's tests** (proposal 077 §9, question 8).
+A column whose type has a domain has two tests in front of the body: the conformance guard and the type's `check`.
+Its `fill` stands after the body.
+A call runs what its argument needs, when the clause opens:
+
+- An unbound argument runs the guard and the `fill`. The guard waits, and the `fill` generates.
+- A complete argument runs the `check` alone. A `fill` would walk the value again.
+- An argument with an unbound part runs the `check` and the `fill`. The `fill` generates the unbound parts.
+- A trusted call runs none of the three (below).
+
+So `p(box(v: hb))` over `rule p(?b: Box[T = Hue]) :- body` is refused before `body` runs, where `Hue`'s domain leaves `hb` out.
+The guard alone would not refuse it: `hb` is a `Hue`.
+A typed column tests a value it is given with its type's `check`, and generates a value with its `fill`.
+A block's own `check` and `fill` should agree.
+Where they do not, the column answers by them: where `Two`'s `check` holds every `Two` and its `fill` lists `ta`, `rule q(?x: Two) :- true` holds of `tb`, and `q(?x)` answers `ta` alone.
+A query's typed variable runs the guard and the `fill`.
 
 **A program does not write the kernel's type test** (proposal 077 §9).
 The kernel's tests are `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`.
@@ -3313,9 +3329,10 @@ written a clause per constructor does. Only a sort with NO cases (an infinite
 primitive such as `String`, an abstract sort, a spec) keeps §2's ladder: delay,
 re-ask on binding, flounder loudly at the end.
 
-**The generated goal is APPENDED, where §2's conformance guard is prepended**,
+**The generated goal is APPENDED, where the tests are prepended**,
 and the two placements are not interchangeable: a generator ahead of the written
-body enumerates a recursive type forever before the body can prune it. The
+body enumerates a recursive type forever before the body can prune it. A test
+generates nothing, so it can stand in front. The
 conformance guard stays, and is what a sort with no domain has.
 
 **A typed column is checked where its value enters the typed program,
@@ -3323,7 +3340,7 @@ not again inside it** (WI-20261124-YFD7F). A goal of a rule body hands
 each typed column of its callee that has a domain either the column's
 dictionary — the callee checks and fills its argument as above — or that
 dictionary with the caller's evidence that the argument conforms, and the
-callee then runs neither the column's guard nor its fill.
+callee then runs neither the column's tests nor its fill.
 
 The caller has that evidence for an argument it has ESTABLISHED at the column's type:
 

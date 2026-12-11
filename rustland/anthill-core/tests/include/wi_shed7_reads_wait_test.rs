@@ -225,7 +225,8 @@ fn every_read_waits() {
 /// / 158). FAILS with wake-on-bind removed or the bridge's gate restored: `readBind`,
 /// `readWait` and `readUnsat` are cut at the depth limit — the last an unsatisfiable formula
 /// reported as undecided. `checkGiven`, `checkRefused` and `complete` pass either way, by
-/// design: a given list is read, not generated.
+/// design: a given list is read, not generated. FAILS under 077 S3b.4's G, where a value with an
+/// unbound part runs no fill: `complete` is one answer with its cell not generated.
 #[test]
 fn the_split_first_solver_finishes() {
     let mut kb = crate::common::load_kb_with(READS);

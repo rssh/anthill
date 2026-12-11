@@ -155,7 +155,9 @@ fn its_fill_checks_a_bound_value_and_waits_on_an_unbound_one() {
 
 /// ITS `fill` GENERATES NOTHING, AS AN INFINITE PRIMITIVE'S DOES: asked of an unbound value, it
 /// is one answer conditional on the outer-type test, and a citation that would count its values
-/// comes out as the `Int64` twin's does. FAILS under [N]: the program is refused at load.
+/// comes out as the `Int64` twin's does. FAILS under [N]: the program is refused at load. And
+/// under 077 S3b.4's S, where the count's unbound argument runs the column's `check`, `Base`'s
+/// outer-type test, in place of the guard: the flounder holds `domain(?_, Base)` twice.
 #[test]
 fn its_fill_generates_nothing_as_an_infinite_primitives_does() {
     let src = program(

@@ -390,7 +390,7 @@ end
 | the whole check of a typed column with no fill | that type's `check`: a function type, a spec, an abstract sort and a tuple each get a `SortDomain` provision whose `check` is the outer-type test and whose `fill` waits (open questions 4 and 9, decided) |
 | a typed query variable `?x: T` | as a typed column |
 | an infinite primitive's `fill` | the same clause, through the provision written in stdlib source (§1); `check` is the same clause |
-| the guard `__domain_guard` in front of a body | the deep `check` at a call that is not trusted, nothing at a trusted one (open question 8, decided) |
+| the guard `__domain_guard` in front of a body | the deep `check` at a call that is not trusted, nothing at a trusted one (open question 8, decided); the guard stays at an unbound argument (amended 2026-12-11) |
 | the residual `domain(?_, Int64)` | the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's outer-type test |
 
 **A goal at a rigid is a requirement.** A rigid `X` has no value at run time; what knows its domain
@@ -554,6 +554,16 @@ generates — the 33 rows the fill moved stay as they are.
      `rule el(?x: T) :- true` in `sort Wrap[T]`, where `true` is a `Bool`. And a constant or a
      construction with no variable, typed at load as a literal is: `p(red)`, `p(wrap(v: 1))`.
      S3b's census found 234 and 357 such calls, both kinds larger than three of the four above.
+     **AMENDED (user, 2026-12-11): a call that is not trusted runs what its argument needs when
+     the call starts.** A complete argument runs the `check` alone: a `fill` after the body would
+     walk again what the `check` walked (`only_lp([…])` costs 10 steps per product, not 20). A
+     block's own `check` then decides alone: where `Two`'s `check` holds every `Two` and its
+     `fill` lists `ta`, `twoCol(tb)` holds. An unbound argument runs the shallow guard in front,
+     not the `check`, and the `fill` after it: a waiting `check` would walk again each value the
+     `fill` generates (`cl(?l)` costs 931 steps for 40 lists, not 344). A query's typed variable
+     keeps the guard too. A partly bound argument runs both. Each choice is per column, at the
+     call, as trust is: not the one-walk form withdrawn below
+     (`docs/design/077-s3b-check-member.md`, S3b.4).
    - **Rows move:** a mistyped value is refused before the body, so a row that faults or
      answers today may refuse (YFD7F's S4 prototype moved 15 anthill-core rows on the bound
      alone). The count is S1's.

@@ -142,7 +142,9 @@ fn siblings_do_not_add_their_depths() {
 /// and go into the fuel now.
 ///
 /// FAILS UNDER [D]: eight orders beside eight products add their whole check's steps, and
-/// each further product adds its check's steps, not one level.
+/// each further product adds its check's steps, not one level. And under 077 S3b.4's A, where a
+/// bound value's `check` enters each cell through its waiting clause: 14 for four products, 22
+/// for eight.
 #[test]
 fn a_typed_columns_check_is_as_deep_as_its_value() {
     let mut kb = kb();

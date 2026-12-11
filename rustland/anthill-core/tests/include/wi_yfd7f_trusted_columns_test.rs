@@ -130,7 +130,8 @@ fn assert_linear(kb: &mut KnowledgeBase, rel: &str) -> [u64; 3] {
 
 /// THE TICKET'S ROW — the typed `memT` walks its list ONCE: the steps double with the list,
 /// and stay within a small factor of the unchecked `memX`'s. FAILS under [T] and [D]: 7 322 /
-/// 27 147 / … at n = 50 / 100, quadratic.
+/// 27 147 / … at n = 50 / 100, quadratic. And under 077 S3b.4's T, a trusted call that runs its
+/// column's `check`: 10 099 / 37 674 / 145 324 at n = 50 / 100 / 200.
 #[test]
 fn a_typed_recursion_on_its_own_tail_is_linear() {
     let mut kb = load_kb_with(PROGRAM);
@@ -144,7 +145,7 @@ fn a_typed_recursion_on_its_own_tail_is_linear() {
 
 /// A column whose type the clause leaves open — `?l` inferred `List[T = ?e]`, checked — is
 /// trusted in the clause's own recursion at its own variables: `memU` is linear too. FAILS
-/// under [T] and [D].
+/// under [T] and [D], and under 077 S3b.4's T (9 895 / 37 270 / 144 520 at n = 50 / 100 / 200).
 #[test]
 fn an_inferred_column_with_a_variable_is_linear() {
     let mut kb = load_kb_with(PROGRAM);

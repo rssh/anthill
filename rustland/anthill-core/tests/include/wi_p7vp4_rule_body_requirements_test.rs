@@ -781,6 +781,11 @@ fn an_unground_slot_call_is_refused() {
 /// is a computation, and a body-less spec op at a ground carrier DISPATCHES by that carrier
 /// wherever it is written, so `?s` is `Num.circle`'s `num(v: 9)`. FAILS with K4JGC backed
 /// out: `?s` is the written term again.
+///
+/// The typed column `?r: A` stands in the body as its guard, its `check` and its fill: since 077
+/// S3b step 4 the deep `check` (`apply_check`) stands beside the guard, and the open runs one of
+/// the two by the argument. The list is the STORED body's, so it passes under every switch of
+/// S3b.4's back-outs, by design: they change what the open runs.
 #[test]
 fn a_body_less_operand_is_the_clauses_condition() {
     const PROGRAM: &str = r#"
@@ -807,6 +812,7 @@ end
         crate::common::body_calls(&kb, "wip7vp4.symbolic.mk"),
         vec![
             ("__domain_guard".to_string(), false, Vec::new()),
+            ("apply_check".to_string(), false, Vec::new()),
             ("apply_domain".to_string(), false, Vec::new()),
             ("circle".to_string(), true, Vec::new()),
             ("find_dictionary".to_string(), false, Vec::new()),

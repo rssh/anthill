@@ -314,6 +314,8 @@ end
 /// (`by_fact`), a head's number (`by_number`) or an entity's row (`by_row`) gave the rule's
 /// own `?y` a value — `(= var_0 5.0)` beside the claim's `(<= var_0 3.0)` — and the three
 /// false claims proved. Now `?y` is substituted where nothing wrote it, as before 1KF32.
+/// FAILS under 077 S3b.4's N, where the emitter names the variables of the goals it passes over
+/// too: `apart`'s `?y` is `var_4`, the typed column's `check` in front naming its dictionary first.
 #[test]
 fn an_inlined_rules_own_variable_is_named_apart_from_the_clauses() {
     let out = dry_run("own", OWN);
@@ -383,6 +385,8 @@ fn an_inlined_rules_own_variable_is_named_apart_from_the_clauses() {
 /// dispatches through the dictionary `Scope`'s `requires` holds, WI-20260909-SM910; `var_5`
 /// before), and the read of `T`'s `SortDomain` its typed columns fill through (077 S3.3;
 /// `var_6` before). By its index it was `p`'s `?y`: the document said `(lt@T var_1 var_1)`.
+/// FAILS under 077 S3b.4's N, where the emitter names the variables of the goals it passes over
+/// too: `?b` is not `var_7`.
 #[test]
 fn an_own_variable_of_a_declared_sort_is_declared_at_it() {
     let out = dry_run(
@@ -548,7 +552,16 @@ fn a_construction_crosses_into_an_inlined_rule_closed_over_its_callers_frame() {
 /// `two`, whose clause 1 reads it for its `lt` (WI-20261105-CBRD2): two more names of the frame
 /// (`var_6` before). And each of the three clauses reads `T`'s `SortDomain`, which its typed
 /// column `?x: T` / `?a: T` fills through (077 S3.3): `two`'s `?b` is `var_6` (`var_5` before),
-/// and `?c` `var_11` (`var_8` before).
+/// and `?c` was `var_11` (`var_8` before).
+///
+/// `?c` is `var_8` since 077 S3b step 4, which put the column's deep `check` in front of the
+/// body: the emitter names only the variables of the goals it writes. A variable that only a
+/// goal it passes over holds (the column's guard, `check`, read and fill, and a requirement
+/// read) takes no name. Before, clause 1 of `two` named five variables of its own: `?b`, its
+/// `PartialOrd` dictionary, its column's dictionary, and two variables that only the reads at
+/// the clause's end hold. Now it names the first two. FAILS under 077 S3b.4's N, that filter
+/// backed out: the `check` in front names the column's dictionary first, and `?b` is `var_7`,
+/// `?c` `var_12`.
 #[test]
 fn own_names_run_on_across_the_worlds_of_a_document() {
     let out = dry_run(
@@ -576,9 +589,9 @@ end
     for line in [
         format!("(declare-const var_2 {t})"),
         format!("(declare-const var_6 {t})"),
-        "(declare-const var_11 Real)".to_owned(),
+        "(declare-const var_8 Real)".to_owned(),
         format!("(and (anthill.prelude.PartialOrd.lt@{t} var_2 var_6) (>= 0.0 5.0))"),
-        "(and (<= var_11 1.0) (>= 1.0 5.0))".to_owned(),
+        "(and (<= var_8 1.0) (>= 1.0 5.0))".to_owned(),
     ] {
         assert!(document.contains(&line.as_str()), "`{line}`:\n{}", document.join("\n"));
     }

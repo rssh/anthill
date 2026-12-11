@@ -4704,6 +4704,15 @@ impl KnowledgeBase {
             .is_some_and(|e| e.kind == fill_derive::SortDomainKind::Derived && e.fill == rel)
     }
 
+    /// 077 S3b step 4 — is `rel` the relation of a DERIVED domain's `check` cases? A case reads
+    /// the dictionary as a derived `fill` case does, and the body open drops that read once the
+    /// dispatch's marker has bound it (`resolve`'s `derived_fill_read_position`).
+    pub(crate) fn is_derived_check_case_relation(&self, rel: Symbol) -> bool {
+        self.fill_relation_sort(rel)
+            .and_then(|s| self.sort_domain(s))
+            .is_some_and(|e| e.kind == fill_derive::SortDomainKind::Derived && e.check_cases == Some(rel))
+    }
+
     /// WI-743 — `sort`'s declared type parameters, recorded when its domain is derived
     /// (see [`Self::domain_params`]). `None` when the sort has none recorded. Cloned,
     /// because the caller is mid-derivation and needs `&mut self` to build terms with them.
