@@ -4,8 +4,10 @@
 //! sub-dictionary per component in the type's own order, and the labels beside them, so
 //! `type_value` reads the type back off its evidence. Before, a tuple had no instance:
 //! `type_value[T = (a: Int64, b: String)]()` and `tyOf((1, "s"))` were refused at load as "a
-//! STRUCTURAL FORMER". An arrow still has none (WI-20261021-VF8GT). A type pattern at a tuple,
-//! refused at this stage, admits by label since WI-20261116-HWD8A, whose rows hold it.
+//! STRUCTURAL FORMER". An arrow had none either (WI-20261021-VF8GT) until 077 S3b step 6b: it is
+//! the `Function` application it is, whose instance holds where each of its parts has one
+//! ([`a_tuple_holding_an_arrow_answers_its_type`]). A type pattern at a tuple, refused at this
+//! stage, admits by label since WI-20261116-HWD8A, whose rows hold it.
 //!
 //! The ticket's `PartialEq.eq(type_value[T = (a: Int64, b: String)](), (a: Int64, b: String))`
 //! is not written here: a tuple written as a value is a tuple of `Type` values, `(a: Type, b:
@@ -37,7 +39,22 @@
 //!   [`the_dictionary_carries_the_tuples_labels`] and the four rows that read an answer.
 //!
 //! The last case of [`a_component_without_an_instance_is_named`], an arrow alone, holds under
-//! every switch, by design: an arrow was refused before.
+//! every switch, by design: an arrow over a type with no instance was refused before.
+//!
+//! 077 S3b step 6b, each change backed out alone with its temporary switch (MEASURED 2026-12-11):
+//!
+//! * The arrow not read as the `Function` it is (`a`): [`a_tuple_holding_an_arrow_answers_its_type`],
+//!   the tuple refused at its arrow; [`a_component_without_an_instance_is_named`], the bracket's
+//!   dispatch naming the arrow and not `Term`; and
+//!   [`an_arrow_over_a_callers_parameter_needs_its_evidence`], whose program with the clause
+//!   declared loads and dies when run — the refusal reads an arrow's parts, which only this
+//!   change gives an instance.
+//! * An effect row given no `TypeValue` of its own (`r`): the first and the third, `E` answered
+//!   `Nothing` and not `{}`.
+//! * The part finder reading only a former (`p`): [`a_component_without_an_instance_is_named`],
+//!   every case over `Term` loading and dying when run, `tyOf((1, t))` too.
+//! * The caller-evidence refusal not reading an arrow's parts (`c`):
+//!   [`an_arrow_over_a_callers_parameter_needs_its_evidence`], its three programs loading.
 
 use anthill_core::eval::{Interpreter, Value};
 use anthill_core::kb::KnowledgeBase;
@@ -48,8 +65,8 @@ fn src(ns: &str, body: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, Bool, String, Type, List, Cell, PartialEq, Error, Result}}
-  import anthill.reflect.{{TypeValue, TypePattern}}
+  import anthill.prelude.{{Int64, Bool, String, Type, List, Cell, PartialEq, Error, Result, Function, Option}}
+  import anthill.reflect.{{TypeValue, TypePattern, Term}}
   import anthill.realization.runtime.{{Dictionary}}
   sort Box
     sort V = ?
@@ -158,41 +175,102 @@ fn a_generic_reader_is_handed_a_tuples_dictionary() {
 }
 
 /// A tuple with a component that has no instance has none, and the refusal names the
-/// component: an arrow, at `TypeValue` and at `PartialEq`, nested in a tuple, inside a list.
-/// An arrow alone is refused as before.
+/// component: `Term`, which has no `TypeValue` — met inside an arrow, nested in a tuple, inside a
+/// list, and as a component itself — and an arrow at `PartialEq`, which no arrow provides. An
+/// arrow alone is refused at its part that has none: its instance is its parts' (077 S3b step
+/// 6b), as a tuple's is its components'.
 #[test]
 fn a_component_without_an_instance_is_named() {
     let ns = "test.r411a7.t4";
-    let component = "nothing provides it at its component `Int64 -> Int64`";
+    let term = "nothing provides it at its component `anthill.reflect.Term`";
     for (body, tokens) in [
         (
-            "  operation g() -> Type = tyOf((1, lambda (x: Int64) -> x))",
-            vec!["its carrier `(_1: Int64, _2: Int64 -> Int64)` is a tuple", component],
+            "  operation g() -> Type = tyOf((1, lambda (x: Term) -> 1))",
+            vec!["its carrier `(_1: Int64, _2: Term -> Int64)` is a tuple", term],
         ),
         (
-            "  operation g() -> Type = tyOf((1, (true, lambda (x: Int64) -> x)))",
-            vec![component],
+            "  operation g() -> Type = tyOf((1, (true, lambda (x: Term) -> 1)))",
+            vec![term],
+        ),
+        // A component with no instance that is no former: it loaded, and died when run, its slot
+        // never bound (MEASURED before 077 S3b step 6b).
+        (
+            "  operation g(t: Term) -> Type = tyOf((1, t))",
+            vec!["its carrier `(_1: Int64, _2: Term)` is a tuple", term],
         ),
         (
             "  operation g(f: (Int64) -> Int64) -> Bool = same((1, f), (1, f))",
-            vec!["which provides `anthill.prelude.PartialEq` where each of its components does", component],
+            vec![
+                "which provides `anthill.prelude.PartialEq` where each of its components does",
+                "nothing provides it at its component `Int64 -> Int64`: an arrow carries no provision itself",
+            ],
         ),
         (
-            "  operation g() -> Type = TypeValue.type_value[T = (Int64, (Int64) -> Int64)]()",
-            vec!["unresolved: anthill.reflect.TypeValue[T = Int64 -> Int64]", "an arrow has none"],
+            "  operation g() -> Type = TypeValue.type_value[T = (Int64, (Term) -> Int64)]()",
+            vec![
+                "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
+                "a tuple's or an arrow's only where each type argument, component or part has one",
+            ],
         ),
         (
-            "  operation g() -> Type = tyOf([(1, lambda (x: Int64) -> x)])",
-            vec!["has a STRUCTURAL FORMER — an arrow — among its type arguments"],
+            "  operation g() -> Type = tyOf([(1, lambda (x: Term) -> 1)])",
+            vec![
+                "`anthill.reflect.TypeValue[T = anthill.prelude.List[T = (_1: Int64, _2: Term -> Int64)]]`",
+                "no row of `anthill.reflect.TypeValue` answers here",
+            ],
         ),
         (
-            "  operation g() -> Type = tyOf(lambda (x: Int64) -> x)",
-            vec!["its carrier is `Int64 -> Int64`, a STRUCTURAL FORMER"],
+            "  operation g() -> Type = tyOf(lambda (x: Term) -> 1)",
+            vec![
+                "its carrier `Term -> Int64` is an arrow, which provides `anthill.reflect.TypeValue` where each of its parts does",
+                "nothing provides it at its part `anthill.reflect.Term`",
+            ],
         ),
     ] {
         let errs = load_errors_of(&src(ns, body));
         assert_eq!(errs.len(), 1, "{body}: {errs:#?}");
         assert_refused_naming(&errs, &tokens, body);
+    }
+}
+
+/// 077 S3b step 6b — A TUPLE HOLDING AN ARROW ANSWERS ITS TYPE, and so does an arrow alone: an
+/// arrow is the `Function` application it is (kernel-language §4.4), whose `TypeValue` is derived
+/// where each of its parts has one, and the answer is that application, its row `{}` for a pure
+/// function — equal to `Function[A = Int64, B = Int64, E = {}]` written out, and to
+/// `Function[A = Int64, B = Int64]`, whose `E` defaults to `{}`. The same through a value and
+/// through a bracket. The controls: an arrow from `String` is another type, and so is one that
+/// raises `Error[String]`.
+///
+/// (Compared by value, not printed: the term holds a type application's arguments in the order
+/// the term store canonicalizes a schema-less functor's to, interning order, which puts `E`
+/// first; the CLI prints them in declared order.)
+///
+/// Fails under back-outs `a` (refused at load) and `r` (`E` answered `Nothing`).
+#[test]
+fn a_tuple_holding_an_arrow_answers_its_type() {
+    let ns = "test.r411a7.t6";
+    let fun = "Function[A = Int64, B = Int64, E = {}]";
+    let program = src(
+        ns,
+        &format!(
+            "  operation viaValue() -> Bool = PartialEq.eq(tyOf((1, lambda (x: Int64) -> x)), TypeValue.type_value[T = (Int64, {fun})]())\n  \
+             operation viaBracket() -> Bool = PartialEq.eq(TypeValue.type_value[T = (Int64, (Int64) -> Int64)](), TypeValue.type_value[T = (Int64, {fun})]())\n  \
+             operation alone() -> Bool = PartialEq.eq(tyOf(lambda (x: Int64) -> x), {fun})\n  \
+             operation aloneDefault() -> Bool = PartialEq.eq(tyOf(lambda (x: Int64) -> x), Function[A = Int64, B = Int64])\n  \
+             operation otherParam() -> Bool = PartialEq.eq(tyOf(lambda (x: String) -> 1), {fun})\n  \
+             operation otherRow() -> Bool = PartialEq.eq(TypeValue.type_value[T = (Int64) -> Int64 @ {{Error[String]}}](), {fun})"
+        ),
+    );
+    let mut interp = interp_for(&program);
+    for (entry, want) in [
+        ("viaValue", true),
+        ("viaBracket", true),
+        ("alone", true),
+        ("aloneDefault", true),
+        ("otherParam", false),
+        ("otherRow", false),
+    ] {
+        assert_eq!(bool_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }
 }
 
@@ -224,6 +302,42 @@ fn a_tuple_over_a_callers_parameter_needs_its_evidence() {
     let mut interp = interp_for(&program);
     assert_eq!(type_of(&mut interp, &format!("{ns}.h")), "(a: Bool, b: List[T = (Bool, Int64)])");
     assert_eq!(type_of(&mut interp, &format!("{ns}.w")), "(String, Int64)");
+}
+
+/// 077 S3b step 6b — AN ARROW OVER A CALLER'S TYPE PARAMETER NEEDS ITS EVIDENCE, as a tuple
+/// over one does: the arrow's instance is its parts', so the refusal names `TypeValue[T = E]`,
+/// at the arrow alone, inside `Option`, and beside a part with an instance. With the clause
+/// declared, the call runs, and answers the `Function` application at the caller's type.
+///
+/// Fails with the caller-evidence refusal not reading an arrow's parts (the temporary back-out
+/// `c`): the three programs load clean, and the first, run, dies "requirement param
+/// `__req_typevalue` not bound in caller frame" (MEASURED). Fails under `a` too, the program with
+/// the clause declared dying so when run, and under `r`, `E` answered `Nothing`.
+#[test]
+fn an_arrow_over_a_callers_parameter_needs_its_evidence() {
+    let ns = "test.r411a7.t7";
+    for body in [
+        "  operation g[E](f: (E) -> Int64) -> Type = tyOf(f)",
+        "  operation g[E](f: (Int64) -> E) -> Type = tyOf(Option.some(f))",
+        "  operation g[E](f: (E, Int64) -> Bool) -> Type = tyOf(f)",
+    ] {
+        let errs = load_errors_of(&src(ns, body));
+        assert_eq!(errs.len(), 1, "{body}: {errs:#?}");
+        assert_refused_naming(
+            &errs,
+            &["holds `E`, a type parameter of the CALLING operation", "Declare `requires anthill.reflect.TypeValue[T = E]`"],
+            body,
+        );
+    }
+    let program = src(
+        ns,
+        "  operation g[E](f: (E) -> Int64) -> Type requires TypeValue[T = E] = tyOf(f)\n  \
+         operation h() -> Bool = PartialEq.eq(g(lambda (x: String) -> 1), Function[A = String, B = Int64, E = {}])\n  \
+         operation other() -> Bool = PartialEq.eq(g(lambda (x: String) -> 1), Function[A = Int64, B = Int64, E = {}])",
+    );
+    let mut interp = interp_for(&program);
+    assert!(bool_of(&mut interp, &format!("{ns}.h")), "the arrow at the caller's `String`");
+    assert!(!bool_of(&mut interp, &format!("{ns}.other")), "the control: another parameter type");
 }
 
 /// The local names of `Dictionary.labels(d)`'s answer: `None` for `none()`, the list's symbols

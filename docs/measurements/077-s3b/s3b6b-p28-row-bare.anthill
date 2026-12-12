@@ -1,0 +1,8 @@
+namespace s3b6b.rb
+  import anthill.prelude.{Int64, Type, Function, Error, Option}
+  import anthill.reflect.{TypeValue}
+  operation tvErrBare() -> Type = TypeValue.type_value[T = Function[A = Int64, B = Int64, E = {Error}]]()
+  operation tvOption() -> Type = TypeValue.type_value[T = Option]()
+  operation tvErrorSort() -> Type = TypeValue.type_value[T = Error]()
+  rule rOption(?t) :- ?t <=> tvOption()
+end

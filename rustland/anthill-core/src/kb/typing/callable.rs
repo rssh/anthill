@@ -7,7 +7,7 @@ use super::*;
 /// surface — the ONE place `kb::typing` spells it (WI-802). NOT crate-wide:
 /// `eval`'s `runtime_carrier_sort` names it too, as one row of its value→carrier
 /// table, where it is a PRODUCER rather than a recognizer.
-pub(super) const FUNCTION_SPEC_QNAME: &str = "anthill.prelude.Function";
+pub(crate) const FUNCTION_SPEC_QNAME: &str = "anthill.prelude.Function";
 
 /// WI-802: the ONE recognizer for the stdlib `Function[A, B, E]` sort — the
 /// surface spelling of the typer's canonical `arrow` (see [`arrow_parts`]).

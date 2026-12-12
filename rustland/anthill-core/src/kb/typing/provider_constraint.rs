@@ -338,6 +338,18 @@ pub(crate) fn type_of_type_value_dictionary(
     if kb.minted_param(head) == Some(crate::kb::MintedParam::PatternSlot) {
         return open_slot.ok_or_else(|| "a pattern's open slot read with no error layer".to_string());
     }
+    // 077 S3b step 6b — an effect row's instance (`synth`'s `row_type_value_instance`): one
+    // sub-dictionary per label, read back as the closed row of their types.
+    if kb.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows") == Some(head) {
+        let mut labels: Vec<TermId> = Vec::with_capacity(dict.arity());
+        for i in 0..dict.arity() {
+            let sub = dict
+                .sub(i)
+                .ok_or_else(|| format!("an effect row's dictionary has no sub-dictionary {i}"))?;
+            labels.push(type_of_type_value_dictionary(kb, &sub, open_slot)?);
+        }
+        return Ok(kb.build_canonical_effects_rows(&labels));
+    }
     if let Some(labels) = dict.labels() {
         let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(labels.len());
         for (i, label) in labels.into_iter().enumerate() {

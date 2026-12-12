@@ -12,6 +12,12 @@
 //! [C] no closure read, as before; [F] a type read whatever it names (a closure's stamp as it is,
 //! a generic operation's ∀ at fresh variables); [V] a closure converted where it is used read at
 //! its stamp; [B] the name of an operation with no body read as a reference.
+//!
+//! Since 077 S3b step 6b a column at a function type is checked through `Function`'s dictionary,
+//! and four rows here fail under that step's [V] and [K] (the dictionary not read at run time, or
+//! read with a sort's layout): `an_operations_reference_is_at_its_signature`,
+//! `a_closure_is_at_its_lambdas_type`, `a_type_that_names_a_variable_waits` and
+//! `a_closure_converted_where_it_is_used_waits` (`wi_v69ps_s3b6b_whole_type_test_test`).
 
 use crate::common::{load_kb_with, shown_rows};
 use anthill_core::kb::KnowledgeBase;

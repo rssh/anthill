@@ -463,6 +463,13 @@ pub(super) const TYPE_CTORS: [&TypeCtor; 6] = [
     &MEMBERSHIP_CTOR,
 ];
 
+/// 077 S3b step 6b — is `sort` one of the family's constructor sorts ([`TYPE_CTORS`])? A type
+/// written with one reduces to another type, and its values are that type's.
+pub(crate) fn is_type_ctor_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let qn = kb.qualified_name_of(kb.canonical_sort_sym(sort));
+    TYPE_CTORS.iter().any(|c| c.qn == qn)
+}
+
 /// WI-734 — the family's constructor sorts, resolved once. Kept out of the per-operand
 /// path deliberately: [`operand_not_yet_known`] runs once per operand per reduction and
 /// `try_resolve_symbol` is a string-keyed lookup, which the gated boundary

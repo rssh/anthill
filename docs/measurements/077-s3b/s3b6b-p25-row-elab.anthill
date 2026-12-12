@@ -1,0 +1,16 @@
+namespace s3b6b.re
+  import anthill.prelude.{Int64, Type, Function, Bool, Nothing}
+  import anthill.reflect.{TypeValue}
+
+  operation tyEmpty() -> Type = Function[A = Int64, B = Int64, E = {}]
+  operation tyNothing() -> Type = Function[A = Int64, B = Int64, E = Nothing]
+  operation sameWritten() -> Bool = tyEmpty() = tyNothing()
+  operation tvNothing() -> Type = TypeValue.type_value[T = Nothing]()
+  operation tvGen[X]() -> Type requires TypeValue[T = X] = TypeValue.type_value[T = X]()
+  operation tvGenRow() -> Type = tvGen[X = Function[A = Int64, B = Int64, E = {}]]()
+
+  rule rEmpty(?t) :- ?t <=> tyEmpty()
+  rule rSame(?b) :- ?b <=> sameWritten()
+  rule rTvNothing(?t) :- ?t <=> tvNothing()
+  rule rGenRow(?t) :- ?t <=> tvGenRow()
+end

@@ -1684,15 +1684,10 @@ fn build_dispatching_dict_from_chain(
                         // spellings` is the row that says so. Parking only the op half
                         // would have split them.
                         //
-                        // A library spec at a sort holding a structural former is the
-                        // former's refusal, as at a call.
-                        if let Some(former @ FormerCarrier::Within { .. }) =
-                            former_carrier(kb, dep).filter(|former| {
-                                former_is_the_cause(kb, dep, former, Some(nomatch))
-                            })
-                        {
-                            *slot = Some(Box::new(former_refusal(kb, dep, &former)));
-                        } else if let Some(unprovided) =
+                        // A library spec at a sort holding a structural former is refused as
+                        // at any sort with no instance (077 S3b step 6b: the library's specs
+                        // read through every former, [`FormerCarrier`]).
+                        if let Some(unprovided) =
                             unprovided_provision(kb, dep, failed_spec(nomatch, dep.required_sort))
                         {
                             let construction = describe_resolution_failure(kb, nomatch);
@@ -3169,7 +3164,7 @@ pub(super) fn build_op_scoped_dicts(
                     _ if former_cause => None,
                     (
                         Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })),
-                        None | Some(FormerCarrier::At(_) | FormerCarrier::InTuple { .. }),
+                        _,
                     ) => {
                         unprovided_provision(kb, &dep, failed_spec(nomatch, dep.required_sort))
                             .map(|u| (u, describe_resolution_failure(kb, nomatch)))
@@ -5257,7 +5252,7 @@ pub(super) fn goal_pinned_carrier(kb: &KnowledgeBase, goal: &SortGoal) -> Option
 /// around it. The boundary refuses evidence that names no payload sort now
 /// (`Interpreter::enter_reify_boundary`), so there is no wide case left for an exemption
 /// to protect (WI-20260908-9WVT7).
-fn former_carrier(kb: &KnowledgeBase, dep: &RequiresEntry) -> Option<FormerCarrier> {
+fn former_carrier(kb: &mut KnowledgeBase, dep: &RequiresEntry) -> Option<FormerCarrier> {
     let goal = goal_from_requires_entry(kb, dep)?;
     // EVERY BINDING, not just the carrier one. `spec_carrier_param_or_sole` names the
     // parameter a declared OPERATION receives on, which is the right question for
@@ -5277,65 +5272,141 @@ fn former_carrier(kb: &KnowledgeBase, dep: &RequiresEntry) -> Option<FormerCarri
         // a provision could name it, and [`unprovided_provision`] says so — nor is a
         // variable, which is one of the open cases the arms beside this one own.
         is_structural_former(kb, v).then_some(v)
-    });
-    if let Some(former) = former {
-        // A tuple at a spec it provides where each of its components does is no former
-        // there: the component that has no instance is.
-        if matches!(type_head(kb, former), TypeHead::NamedTuple)
-            && reads_through_tuples(kb, dep.required_sort)
-        {
-            return tuple_component_former(kb, dep.required_sort, former).map(|component| {
-                FormerCarrier::InTuple {
-                    tuple: format_value_for_goal(kb, former),
-                    component: format_value_for_goal(kb, &component),
-                }
-            });
-        }
-        return Some(FormerCarrier::At(format_value_for_goal(kb, former)));
+    })
+    .cloned();
+    let former = former?;
+    // A tuple or an arrow at a spec it provides where each of its parts does is no former
+    // there: the part that has no instance is.
+    if let Some(kind) = read_through(kb, dep.required_sort, &former) {
+        let part = former_part(kb, dep.required_sort, &former)?;
+        return Some(FormerCarrier::In {
+            carrier: format_value_for_goal(kb, &former),
+            kind,
+            part_former: former_kind(kb, &part),
+            part: format_value_for_goal(kb, &part),
+        });
     }
-    let library = library_instances(kb, dep.required_sort)?;
-    goal.bindings.iter().find_map(|(_, v)| {
-        holds_former(kb, dep.required_sort, v).then(|| FormerCarrier::Within {
-            within: format_value_for_goal(kb, v),
-            library,
-        })
-    })
+    Some(FormerCarrier::At(format_value_for_goal(kb, &former)))
 }
 
-/// Does `v` hold, through sort applications (the positions a sort's instance is conditioned
-/// on) and, for a spec whose instance at a tuple is its components' ([`reads_through_tuples`]),
-/// through tuples, a structural former no instance of `spec` is derived at?
-fn holds_former(kb: &KnowledgeBase, spec: Symbol, v: &Value) -> bool {
-    let through_tuples = reads_through_tuples(kb, spec);
-    type_any_part(kb, v, &|te| match te {
-        TypeExtractor::NamedTuple(_) if through_tuples => None,
-        TypeExtractor::Arrow { .. } | TypeExtractor::NamedTuple(_) => Some(true),
-        TypeExtractor::Parameterized { .. } => None,
-        _ => Some(false),
-    })
+/// A former a spec reads through: its instance there is its parts'.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FormerKind {
+    Tuple,
+    Arrow,
 }
 
-/// The component of the tuple `tuple` that leaves it without an instance of `spec`, a spec a
-/// tuple provides where each of its components does: an arrow, at any depth of tuples, or for
-/// the library's specs ([`library_instances`]) a component that holds one ([`holds_former`]).
-/// `None` where no component is such a former, and the tuple's instance is what its
-/// components' answer.
-fn tuple_component_former(kb: &KnowledgeBase, spec: Symbol, tuple: &Value) -> Option<Value> {
-    let library = library_instances(kb, spec).is_some();
-    schema_fields(kb, tuple)?.into_iter().find_map(|(_, component)| match type_head(kb, &component) {
-        TypeHead::Arrow => Some(component),
-        TypeHead::NamedTuple => tuple_component_former(kb, spec, &component),
-        _ if library && holds_former(kb, spec, &component) => Some(component),
+impl FormerKind {
+    /// The former with its article, as a refusal names it.
+    fn noun(self) -> &'static str {
+        match self {
+            FormerKind::Tuple => "a tuple",
+            FormerKind::Arrow => "an arrow",
+        }
+    }
+
+    /// What the former's instance is read off.
+    fn parts(self) -> &'static str {
+        match self {
+            FormerKind::Tuple => "components",
+            FormerKind::Arrow => "parts",
+        }
+    }
+
+    /// One of them.
+    fn part(self) -> &'static str {
+        match self {
+            FormerKind::Tuple => "component",
+            FormerKind::Arrow => "part",
+        }
+    }
+}
+
+/// The kind of former `ty` is, by its head; `None` for any other type.
+fn former_kind(kb: &KnowledgeBase, ty: &Value) -> Option<FormerKind> {
+    match type_head(kb, ty) {
+        TypeHead::NamedTuple => Some(FormerKind::Tuple),
+        TypeHead::Arrow => Some(FormerKind::Arrow),
         _ => None,
-    })
+    }
+}
+
+/// Is `ty` a former whose instance of `spec` is its parts': a tuple at a spec a tuple provides
+/// where each of its components does ([`reads_through_tuples`]), or an arrow at one an arrow
+/// provides where each of its parts does ([`reads_through_arrows`]).
+fn read_through(kb: &KnowledgeBase, spec: Symbol, ty: &Value) -> Option<FormerKind> {
+    match type_head(kb, ty) {
+        TypeHead::NamedTuple if reads_through_tuples(kb, spec) => Some(FormerKind::Tuple),
+        TypeHead::Arrow if reads_through_arrows(kb, spec) => Some(FormerKind::Arrow),
+        _ => None,
+    }
+}
+
+/// The parts of `ty`, a former `spec` reads through ([`read_through`]), whose instances its own
+/// is built from: a tuple's components; an arrow's parameter — the tuple of its parameters where
+/// it takes more than one — its result, and each label of its effect row, the parts `Function`'s
+/// instance asks at (077 S3b step 6b).
+fn former_parts(kb: &mut KnowledgeBase, ty: &Value) -> Vec<Value> {
+    match extract_type(kb, ty) {
+        TypeExtractor::NamedTuple(fields) => fields.into_iter().map(|(_, c)| c).collect(),
+        TypeExtractor::Arrow {
+            param,
+            result,
+            effects,
+            ..
+        } => {
+            let mut parts = vec![param, result];
+            match decompose_effect_row_raw(kb, &Substitution::new(), &effects) {
+                Some((labels, tails, absent)) if tails.is_empty() && absent.is_empty() => {
+                    parts.extend(labels);
+                }
+                // An open row, or one a label is taken out of, names no one type: the row is
+                // the part.
+                _ => parts.push(effects),
+            }
+            parts
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The part of `ty`, a former `spec` reads through ([`read_through`]), that leaves it without an
+/// instance of `spec`: a former `spec` does not read through, met at any depth of those it does,
+/// or a part no instance answers at — a spec, a sort with no instance, a type left unsaid (asked
+/// of the resolver). A part that holds a type parameter of the scope is not named: whether it has
+/// an instance is the scope's evidence to say, which the arms beside [`former_carrier`] read.
+/// `None` where every part has one.
+///
+/// A PART WITH NO INSTANCE THAT IS NO FORMER is named too. Only a former was, and a tuple holding
+/// a sort with no `TypeValue` was no refusal's: `tyOf((1, t))` over `t: Term` loaded and died when
+/// run, its slot never bound (MEASURED, 077 S3b step 6b), where `tyOf(t)` is refused at load.
+fn former_part(kb: &mut KnowledgeBase, spec: Symbol, ty: &Value) -> Option<Value> {
+    for part in former_parts(kb, ty) {
+        if read_through(kb, spec, &part).is_some() {
+            if let Some(inner) = former_part(kb, spec, &part) {
+                return Some(inner);
+            }
+            continue;
+        }
+        if is_structural_former(kb, &part) {
+            return Some(part);
+        }
+        if holds_scope_parameter(kb, &part) {
+            continue;
+        }
+        if !matches!(resolve_spec_at(kb, spec, &part), Some(ResolutionResult::Resolved(_))) {
+            return Some(part);
+        }
+    }
+    None
 }
 
 /// Is the structural former `former`, which a binding of `dep` is or holds, what the
 /// requirement cannot be supplied for?
 ///
-/// * For the library's specs, the only ones that read a former within a binding
-///   ([`FormerCarrier::Within`]): where the search failed at one of them, since no instance
-///   of any of them is derived at a former, whatever the scope holds.
+/// * For the library's specs, which read through every former ([`read_through`]): where the
+///   search failed at one of them, at the part [`former_part`] names, whatever the scope
+///   holds.
 /// * For a program's spec, whose binding IS the former ([`FormerCarrier::At`]): where no
 ///   provision answered AT
 ///   the former — a failure forwarded from a provision's own condition says one did, and the
@@ -5352,9 +5423,7 @@ fn former_is_the_cause(
     former: &FormerCarrier,
     failure: Option<&ResolutionResult>,
 ) -> bool {
-    if matches!(former, FormerCarrier::Within { .. })
-        || library_instances(kb, dep.required_sort).is_some()
-    {
+    if library_instances(kb, dep.required_sort).is_some() {
         return failure
             .is_none_or(|f| library_instances(kb, failed_spec(f, dep.required_sort)).is_some());
     }
@@ -5372,12 +5441,12 @@ fn former_is_the_cause(
     else {
         return true;
     };
-    if matches!(former, FormerCarrier::InTuple { .. }) {
-        // The component is the former a row could answer at.
-        let Some(component) = tuple_component_former(kb, dep.required_sort, &value) else {
+    if matches!(former, FormerCarrier::In { .. }) {
+        // The part is the former a row could answer at.
+        let Some(part) = former_part(kb, dep.required_sort, &value) else {
             return true;
         };
-        value = component;
+        value = part;
     }
     if !holds_scope_parameter(kb, &value) {
         return true;
@@ -5487,24 +5556,34 @@ fn former_refusal(
                  a requirement the frame never bound. {repair}",
                 covered = derived_instances_cover(kb, dep.required_sort),
             ),
-            FormerCarrier::InTuple { tuple, component } => format!(
-                "its carrier `{tuple}` is a tuple, which provides `{spec}` where each of its \
-                 components does, and nothing provides it at its component `{component}`: an \
-                 arrow carries no provision itself (a `provides` row is written on a sort), and \
-                 the derived instances cover {covered} only, so this slot stays empty. {repair}",
-                covered = derived_instances_cover(kb, dep.required_sort),
-            ),
-            FormerCarrier::Within { within, .. } => format!(
-                "its carrier `{within}` has a STRUCTURAL FORMER — {kind} — among \
-                 its type arguments, and nothing provides `{spec}` at it: a sort's instance \
-                 holds only where each of its type arguments has one, and a former has none. \
-                 {repair}",
-                kind = if reads_through_tuples(kb, dep.required_sort) {
-                    "an arrow"
-                } else {
-                    "a tuple or an arrow"
-                },
-            ),
+            FormerCarrier::In {
+                carrier,
+                kind,
+                part,
+                part_former,
+            } => {
+                let why = match part_former {
+                    Some(former) => format!(
+                        ": {} carries no provision itself (a `provides` row is written on a \
+                         sort), and the derived instances cover {} only, so this slot stays empty",
+                        former.noun(),
+                        derived_instances_cover(kb, dep.required_sort),
+                    ),
+                    None => ", so this slot stays empty".to_owned(),
+                };
+                format!(
+                    "its carrier `{carrier}` is {}, which provides `{spec}` where each of its {} \
+                     does{}, and nothing provides it at its {} `{part}`{why}. {repair}",
+                    kind.noun(),
+                    kind.parts(),
+                    if *kind == FormerKind::Arrow {
+                        ", as the `Function` application it is"
+                    } else {
+                        ""
+                    },
+                    kind.part(),
+                )
+            }
         },
         pinned: None,
         unprovided: None,
@@ -5513,22 +5592,25 @@ fn former_refusal(
 }
 
 /// Where [`former_carrier`] found the structural former, rendered.
+///
+/// A binding that HOLDS a former among a sort's type arguments (`Option[T = (Int64) -> Int64]`)
+/// is no longer this refusal's (077 S3b step 6b): a former the library's specs could not read
+/// through stood there, an arrow, and every former is one they read through now, a tuple's
+/// instance being its components' and an arrow's its parts'. Such a type is refused as any sort
+/// with no instance is ([`unprovided_provision`]).
 enum FormerCarrier {
-    /// A binding IS the former: `(a: Int64, b: String)`.
+    /// A binding IS the former, at a spec that does not read through it: `(a: Int64, b:
+    /// String)` at a program's spec.
     At(String),
-    /// A binding is a tuple, at a spec a tuple provides where each of its components does
-    /// ([`reads_through_tuples`]), and `component` is the former its instance fails at
-    /// ([`tuple_component_former`]): `(Int64, Int64 -> Int64)`.
-    InTuple { tuple: String, component: String },
-    /// A binding holds one among its type arguments: `Option[T = (Int64) -> Int64]`.
-    /// Only for the specs whose instances the library supplies ([`library_instances`]):
-    /// a sort's instance of any of them holds only where each type argument has one, so none
-    /// reaches the type, and no row can stand in. For any other spec a row naming the
-    /// whole type may answer, where the spec's own requirements hold at it, and
-    /// [`unprovided_provision`] advises it.
-    Within {
-        within: String,
-        library: LibraryInstances,
+    /// A binding is a former at a spec that reads through it ([`read_through`]), and `part` is
+    /// the part its instance fails at ([`former_part`]): `(Int64, Int64 -> Int64)` at
+    /// `PartialEq`, `Term -> Int64` at `TypeValue`. `part_former` is the part's own kind where
+    /// it is a former the spec does not read through.
+    In {
+        carrier: String,
+        kind: FormerKind,
+        part: String,
+        part_former: Option<FormerKind>,
     },
 }
 
@@ -5549,16 +5631,17 @@ impl LibraryInstances {
             LibraryInstances::TypeValue => {
                 "no row of `anthill.reflect.TypeValue` answers here, and none may be written: \
                  every instance is derived, one for a sort that is no spec, for a parametric \
-                 sort or a tuple only where each of its type arguments or components has one. \
-                 Pass a value whose type is such a type, every type argument of it written"
+                 sort, a tuple or an arrow only where each of its type arguments, components or \
+                 parts has one. Pass a value whose type is such a type, every type argument of it \
+                 written"
             }
             LibraryInstances::TypePattern => {
                 "no row of `anthill.reflect.TypePattern` answers here, and none may be \
                  written: its one row is `TypeValuePattern`'s, which answers wherever the type has \
-                 a `TypeValue`, one derived for a sort that is no spec, for a parametric sort or a \
-                 tuple only where each of its type arguments or components has one. Name such a \
-                 type, every type argument of it written — for an `Error.reify`, raise a value of \
-                 one in the thunk"
+                 a `TypeValue`, one derived for a sort that is no spec, for a parametric sort, a \
+                 tuple or an arrow only where each of its type arguments, components or parts has \
+                 one. Name such a type, every type argument of it written — for an `Error.reify`, \
+                 raise a value of one in the thunk"
             }
         }
     }
@@ -5571,8 +5654,9 @@ impl LibraryInstances {
     fn former_repair_at_call(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
-                "Name a type in the call's bracket that holds no arrow: every `TypeValue` \
-                 instance is derived, one for a sort or a tuple, and none may be written"
+                "Name a type in the call's bracket each part of which has an instance: every \
+                 `TypeValue` instance is derived, one for a sort, a tuple or an arrow, and none \
+                 may be written"
             }
             LibraryInstances::TypePattern => self.former_repair(),
         }
@@ -5582,13 +5666,13 @@ impl LibraryInstances {
     fn former_repair(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
-                "Pass a value whose type holds no arrow: every `TypeValue` instance is \
-                 derived, and none may be written"
+                "Pass a value whose type has an instance at each of its parts: every \
+                 `TypeValue` instance is derived, and none may be written"
             }
             LibraryInstances::TypePattern => {
-                "Name a type that holds no arrow — for an `Error.reify`, raise a value of one \
-                 in the thunk: the one `TypePattern` row is `TypeValuePattern`'s, and none may \
-                 be written"
+                "Name a type that has a `TypeValue` at each of its parts — for an \
+                 `Error.reify`, raise a value of one in the thunk: the one `TypePattern` row is \
+                 `TypeValuePattern`'s, and none may be written"
             }
         }
     }
@@ -5613,27 +5697,38 @@ pub(super) fn library_instances(kb: &KnowledgeBase, spec: Symbol) -> Option<Libr
 /// sort. Not the row for the specs whose instances come from the library
 /// ([`library_instances`]), where it would be refused in turn or never read.
 fn former_repair(kb: &KnowledgeBase, spec: Symbol, former: &FormerCarrier) -> String {
-    match former {
-        FormerCarrier::Within { library, .. } => library.former_repair().to_owned(),
-        FormerCarrier::At(at) | FormerCarrier::InTuple { component: at, .. } => match library_instances(kb, spec) {
-            Some(library) => library.former_repair().to_owned(),
-            None => format!(
-                "Give some sort the row that names this former — `provides {}[… = {at}]` — \
-                 or pass a value whose type is a sort",
-                kb.qualified_name_of(spec)
-            ),
-        },
+    let at = match former {
+        FormerCarrier::At(at) | FormerCarrier::In { part: at, .. } => at,
+    };
+    match library_instances(kb, spec) {
+        Some(library) => library.former_repair().to_owned(),
+        None => format!(
+            "Give some sort the row that names this former — `provides {}[… = {at}]` — \
+             or pass a value whose type is a sort",
+            kb.qualified_name_of(spec)
+        ),
     }
 }
 
 /// What the derived instances of `spec` cover, for a refusal at a structural former: a
-/// tuple's too where its instance at a tuple is its components' ([`reads_through_tuples`]).
+/// tuple's too where its instance at a tuple is its components' ([`reads_through_tuples`]), and an
+/// arrow's where its instance at an arrow is its parts' ([`reads_through_arrows`]).
 pub(super) fn derived_instances_cover(kb: &KnowledgeBase, spec: Symbol) -> &'static str {
-    if reads_through_tuples(kb, spec) {
-        "sorts and tuples"
-    } else {
-        "sorts"
+    match (reads_through_tuples(kb, spec), reads_through_arrows(kb, spec)) {
+        (true, true) => "sorts, tuples and arrows",
+        (true, false) => "sorts and tuples",
+        (false, true) => "sorts and arrows",
+        (false, false) => "sorts",
     }
+}
+
+/// Is `spec`'s instance at an arrow its parts': one of the library's specs ([`library_instances`]).
+/// An arrow is the `Function` application it is (kernel-language §4.4), and `TypeValue`'s instance
+/// of `Function` is derived, conditioned on each part's; `TypePattern`'s one row asks the arrow's
+/// `TypeValue` (077 S3b step 6b). Any other spec is provided at an arrow only by a row that names
+/// it, which a former's refusal advises.
+pub(super) fn reads_through_arrows(kb: &KnowledgeBase, spec: Symbol) -> bool {
+    library_instances(kb, spec).is_some()
 }
 
 /// Is `spec`'s instance at a tuple its components': a spec a tuple provides ([`tuple_spec_of`]),
@@ -6216,6 +6311,33 @@ fn caller_writeable_application(
                 });
             }
             return Some(format!("({})", parts.join(", ")));
+        }
+    }
+    // AN ARROW, for the library's specs: it is the `Function` application it is (kernel-language
+    // §4.4), whose derived instance is conditioned on each part's, so the caller's unknown in a
+    // part is the one it holds no evidence for (`tyOf(f)` over `f: (E) -> Int64` lacks
+    // `TypeValue[T = E]`). Its parts are read as an application's: the parameter (the tuple of
+    // them, where it takes several), the result, and a row written in full. 077 S3b step 6b — the
+    // former refusal answered before, an arrow being no type the library's specs read through, and
+    // once they read through one that call loaded and died when run (MEASURED).
+    if cx.library_type_value.is_some() {
+        if let TypeExtractor::Arrow {
+            param,
+            result,
+            effects,
+            ..
+        } = extract_type(kb, v)
+        {
+            let (param, _) = caller_part(kb, cx, &param, met, no_instance)?;
+            let (result, _) = caller_part(kb, cx, &result, met, no_instance)?;
+            let row = if is_empty_row(kb, &effects) {
+                String::new()
+            } else if type_is_ground(kb, &effects) {
+                format!(" @ {}", format_value_for_goal(kb, &effects))
+            } else {
+                return None;
+            };
+            return Some(format!("{param} -> {result}{row}"));
         }
     }
     let TypeExtractor::Parameterized { base, bindings } = extract_type(kb, v) else {

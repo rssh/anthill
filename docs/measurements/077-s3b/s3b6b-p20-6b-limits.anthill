@@ -1,0 +1,12 @@
+namespace s3b6b.lim
+  import anthill.prelude.{Int64}
+  import s3b6b.{Marker, markers}
+
+  -- L1. A field at the marker type over the sort's own parameter.
+  sort Box
+    sort T = ?
+    entity box(m: Marker[T = T])
+  end
+  rule anyBox(?b: Box[T = Int64]) :- true
+  rule passB(?t) :- markers(?t, ?m), anyBox(box(m: ?m))
+end

@@ -889,6 +889,11 @@ fn dictionary_named_type(
     if entry.params.is_empty() {
         return base;
     }
+    // 077 S3b step 6b — a whole-type test's conditions are `TypeValue` dictionaries.
+    if entry.kind == crate::kb::fill_derive::SortDomainKind::TypeTest {
+        return read_whole_type_test_dictionary(kb, dict, &mut |kb, _| Ok(unnamed(kb)))
+            .expect("an unread part is unnamed, never refused");
+    }
     let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.params.len());
     for (j, param) in entry.params.iter().enumerate() {
         let sub = entry
@@ -903,6 +908,55 @@ fn dictionary_named_type(
         bindings.push((param.key, ty));
     }
     kb.make_parameterized_type(base, &bindings)
+}
+
+/// 077 S3b step 6b — the type a WHOLE-TYPE TEST's dictionary names
+/// (`fill_derive::SortDomainKind::TypeTest`): its sort at the type each condition's `TypeValue`
+/// dictionary names, as `TypeValue.type_value` reads one ([`type_of_type_value_dictionary`]).
+/// `Marker`'s `Dictionary(Dictionary(impl: Int64), impl: Marker)` names `Marker[T = Int64]`. The
+/// run-time test reads it (`resolve`'s `lower_apply_domain`), and so do a parameter read and a fact
+/// key ([`dictionary_named_type`]): one reader of the layout. `Err` names the parameter whose
+/// sub-dictionary is missing or names no type.
+pub(crate) fn whole_type_test_dictionary_type(
+    kb: &mut KnowledgeBase,
+    dict: &crate::eval::dictionary::Dictionary,
+) -> Result<TermId, String> {
+    read_whole_type_test_dictionary(kb, dict, &mut |_, why| Err(why))
+}
+
+/// [`whole_type_test_dictionary_type`], with `unread` answering for a parameter whose
+/// sub-dictionary is missing or names no type: the run-time test refuses it, and
+/// [`dictionary_named_type`] unnames that parameter alone (`Marker[T = ?t]`), as it unnames each
+/// part it reads no type for.
+fn read_whole_type_test_dictionary(
+    kb: &mut KnowledgeBase,
+    dict: &crate::eval::dictionary::Dictionary,
+    unread: &mut dyn FnMut(&mut KnowledgeBase, String) -> Result<TermId, String>,
+) -> Result<TermId, String> {
+    let carrier = dict.impl_sort();
+    let entry = kb
+        .sort_domain(carrier)
+        .cloned()
+        .expect("a whole-type test's dictionary names a sort with its entry");
+    let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.conditions.len());
+    for (k, &j) in entry.conditions.iter().enumerate() {
+        let key = entry.params[j].key;
+        let read = match dict.sub(entry.sub_offset + k) {
+            Some(sub) => type_of_type_value_dictionary(kb, &sub, None),
+            None => Err(format!(
+                "`{}`'s dictionary has no sub-dictionary for its parameter `{}`",
+                kb.qualified_name_of(carrier),
+                kb.local_name_of(key),
+            )),
+        };
+        let ty = match read {
+            Ok(ty) => ty,
+            Err(why) => unread(kb, why)?,
+        };
+        bindings.push((key, ty));
+    }
+    let base = kb.make_sort_ref(carrier);
+    Ok(kb.make_parameterized_type(base, &bindings))
 }
 
 /// A tuple's `SortDomain` dictionary's components, each with its label: the labelled dictionary

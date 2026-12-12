@@ -1,0 +1,11 @@
+namespace s3b6b.tvr
+  import anthill.prelude.{Int64, Type, Function}
+  import anthill.reflect.{TypeValue}
+
+  operation tvFunEmpty() -> Type = TypeValue.type_value[T = Function[A = Int64, B = Int64, E = {}]]()
+  operation tvFunOmitted() -> Type = TypeValue.type_value[T = Function[A = Int64, B = Int64]]()
+  operation same() -> Bool = tvFunEmpty() = Function[A = Int64, B = Int64, E = {}]
+  rule rEmpty(?t) :- ?t <=> tvFunEmpty()
+  rule rOmitted(?t) :- ?t <=> tvFunOmitted()
+  rule rSame(?b) :- ?b <=> same()
+end

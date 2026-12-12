@@ -1358,6 +1358,11 @@ pub(super) fn domain_dictionary_over(
         )?;
         return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
     }
+    // 077 S3b step 6b — a whole-type test over a type with a variable reads the variable as a TYPE
+    // (`TypeValue`), and a column's reads are its variables' `SortDomain`s: none is built.
+    if type_test_type(kb, &Value::term(ty)).is_some() {
+        return None;
+    }
     let head = type_term_head_sym(kb, ty)?;
     let Some(entry) = kb.sort_domain(head).cloned() else {
         // A TYPE ALIAS has its target's domain (`dealias_type`); a bare name is the only form
@@ -1500,8 +1505,9 @@ fn ground_fill_goals(
 pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) -> Option<TermId> {
     debug_assert!(
         schema_fields(kb, &Value::term(bound)).is_some()
+            || type_test_type(kb, &Value::term(bound)).is_some()
             || type_term_head_sym(kb, bound).is_some_and(|h| kb.has_sort_domain(h)),
-        "a fillable bound is a tuple or has a head with a domain",
+        "a fillable bound is a tuple, an arrow or has a head with a domain",
     );
     let route = ground_domain_route(kb, bound)?;
     Some(route.unwrap_or_else(|misfits| {
@@ -1723,17 +1729,23 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 /// can. A variable counts: its domain is its parameter read's, which each citation passes,
 /// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
 /// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
-pub(super) fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
+pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
+    // 077 S3b step 6b — a whole-type test is fillable where its dictionary is built at load:
+    // the type names no variable, and each argument has a `TypeValue` (`Marker[T = Term]` has
+    // none, `Term` having none). Asked of the builder itself, so the two cannot disagree.
+    if type_test_type(kb, &Value::term(t)).is_some() {
+        return !term_mentions_var(kb, t) && matches!(ground_domain_route(kb, t), Some(Ok(_)));
+    }
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
         return fields
             .iter()
             .all(|(_, c)| matches!(c, Value::Term { id, .. } if bound_is_fillable(kb, *id)));
     }
-    match kb.get_term(t) {
+    match kb.get_term(t).clone() {
         Term::Var(_) => true,
-        Term::Ref(s) => kb.has_sort_domain(*s),
+        Term::Ref(s) => kb.has_sort_domain(s),
         Term::Fn { functor, .. } => {
-            let Some(entry) = kb.sort_domain(*functor) else {
+            let Some(entry) = kb.sort_domain(functor).cloned() else {
                 return false;
             };
             entry.conditions.iter().all(|&j| {
@@ -1743,6 +1755,23 @@ pub(super) fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
         }
         _ => false,
     }
+}
+
+/// Proposal 077 S3b step 6b — the sort whose WHOLE-TYPE TEST checks the type `ty`, and `ty` as the
+/// test reads it, where its domain is one (`fill_derive::SortDomainKind::TypeTest`): a marker or
+/// `Function` applied, or an ARROW, read as the `Function` application it is (kernel-language
+/// §4.4: `(Int64) -> Int64` is `Function[A = Int64, B = Int64, E = {}]`). `None` for any other
+/// type.
+pub(crate) fn type_test_type(kb: &KnowledgeBase, ty: &Value) -> Option<(Symbol, Value)> {
+    let ty = arrow_as_function(kb, ty).unwrap_or_else(|| ty.clone());
+    let head = match ty.head(kb) {
+        ViewHead::Functor { functor, .. } => functor,
+        ViewHead::Ident(s) => s,
+        _ => return None,
+    };
+    let head = kb.canonical_sort_sym(head);
+    let kind = kb.sort_domain(head)?.kind;
+    (kind == crate::kb::fill_derive::SortDomainKind::TypeTest).then_some((head, ty))
 }
 
 /// Does the stored type term mention a variable — a rule-scoped one, or the enclosing sort's

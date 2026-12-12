@@ -532,7 +532,7 @@ fn is_data<V: TermView>(kb: &KnowledgeBase, v: &V, depth: usize) -> Result<bool,
 /// An arrow as the `Function` application it is: its parameter's type — the tuple of its
 /// parameters where it takes more than one — at `A`, its result at `B`, its effect row at
 /// `E`, keyed by `Function`'s own parameters. `None` where the arrow's parts are not read.
-fn arrow_as_function<V: TermView>(kb: &KnowledgeBase, v: &V) -> Option<Value> {
+pub(super) fn arrow_as_function<V: TermView>(kb: &KnowledgeBase, v: &V) -> Option<Value> {
     let TypeExtractor::Arrow {
         param,
         result,
@@ -653,7 +653,7 @@ fn two_rows<A: TermView, B: TermView>(
 }
 
 /// The empty effect row, `{}`.
-fn is_empty_row<V: TermView>(kb: &KnowledgeBase, v: &V) -> bool {
+pub(super) fn is_empty_row<V: TermView>(kb: &KnowledgeBase, v: &V) -> bool {
     let TypeExtractor::EffectsRows(expression) = extract_type(kb, v) else {
         return false;
     };

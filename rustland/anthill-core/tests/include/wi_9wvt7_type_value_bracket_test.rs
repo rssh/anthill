@@ -37,7 +37,8 @@
 //!   * the slot deferral asking for a sole clause → [`two_clauses_and_the_bracket_says_which`];
 //!   * a sub-interface counted as a provider → [`what_needs_no_bracket_runs`] and
 //!     `wi752_dotted_ladder_test`;
-//!   * the builtin counted as serving every carrier → [`a_tuple_or_an_arrow_has_no_instance`].
+//!   * the builtin counted as serving every carrier → [`an_arrow_over_a_type_with_no_instance_has_none`]
+//!     (measured at a plain arrow, which had no instance until 077 S3b step 6b; not measured again).
 
 use crate::common::{assert_refused_naming, load_errors_of, run_int64};
 
@@ -46,7 +47,7 @@ fn program(ns: &str, decls: &str, main: &str) -> String {
     format!(
         "namespace probe.{ns}\n  import anthill.prelude.{{Int64, String, List, Type, Option, Pair, \
          PartialEq, Eq}}\n  import anthill.prelude.Option.{{some}}\n  import anthill.reflect.\
-         {{TypeValue}}\n{decls}  operation bit(c: Bool) -> Int64 = if c then 1 else 0\n  operation \
+         {{TypeValue, Term}}\n{decls}  operation bit(c: Bool) -> Int64 = if c then 1 else 0\n  operation \
          main() -> Int64 =\n    {main}\nend\n"
     )
 }
@@ -206,33 +207,46 @@ const DESC_AT: &str = "  sort Desc\n    sort T = ?\n    operation d(x: T) -> Typ
                        Box) -> Type = TypeValue.type_value[T = {at}]()\n  end\n  operation dOf[X](x: \
                        X) -> Type requires Desc[T = X] = Desc.d(x)\n";
 
-/// AN ARROW HAS NO INSTANCE, so `type_value` at one is refused at load, in a free operation
-/// and in a provision's member alike, advising a type with no arrow in the bracket. The
-/// builtin's `@[host_implemented]` claim exempted the call from the refusal a callee nobody
+/// AN ARROW OVER A TYPE WITH NO INSTANCE HAS NONE, so `type_value` at one is refused at load, in
+/// a free operation and in a provision's member alike, naming the part that has none (`Term`).
+/// The builtin's `@[host_implemented]` claim exempted the call from the refusal a callee nobody
 /// implements gets; the call loaded with no dictionary to hand it, and in `Box.d`, entered
 /// through `Desc`, it answered `Box`, through the dictionary `d`'s own frame was entered
 /// with. A sort at the same place runs, and so does a tuple, whose instance is its
-/// components' (WI-20261116-411A7).
+/// components' (WI-20261116-411A7), and an arrow whose parts have one, whose instance is its
+/// parts' (077 S3b step 6b): `dOf(box(1))` is the arrow's type, and not `Box`.
 ///
-/// FAILS with the builtin counted as serving every carrier: the two calls load, and
-/// `dOf(box(1))` answers `Box`.
+/// Until that step every arrow was refused here. FAILS with the builtin counted as serving every
+/// carrier: the two calls load, and `dOf(box(1))` answers `Box` (measured at a plain arrow before
+/// the step). FAILS with the arrow not read as the `Function` it is (the temporary back-out `a`):
+/// the arrow over `Term` is refused as a former, naming the arrow, and the plain arrow's `Box.d`
+/// is refused at load.
 #[test]
-fn an_arrow_has_no_instance() {
+fn an_arrow_over_a_type_with_no_instance_has_none() {
     let decls = format!(
-        "  operation arr() -> Type = TypeValue.type_value[T = (x: Int64) -> Int64]()\n{}",
-        DESC_AT.replace("{at}", "(x: Int64) -> Int64")
+        "  operation arr() -> Type = TypeValue.type_value[T = (x: Term) -> Int64]()\n{}",
+        DESC_AT.replace("{at}", "(x: Term) -> Int64")
     );
     let errs = load_errors_of(&program("tvformer", &decls, "0"));
     assert_refused_naming(
         &errs,
         &[
-            "its carrier is `Int64 -> Int64`, a tuple or an arrow",
-            "the derived instances cover sorts and tuples only",
-            "Name a type in the call's bracket that holds no arrow",
+            "anthill.reflect.TypeValue.type_value.dispatch",
+            "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
+            "a tuple's or an arrow's only where each type argument, component or part has one",
         ],
-        "a type-argument at a former",
+        "a type-argument at an arrow over `Term`",
     );
     assert_eq!(errs.len(), 2, "one refusal per call: {errs:#?}");
+    assert_eq!(
+        run(
+            "tvformerarrow",
+            &DESC_AT.replace("{at}", "(x: Int64) -> Int64"),
+            "bit(PartialEq.eq(dOf(box(1)), TypeValue.type_value[T = (Int64) -> Int64]())) + 2 * \
+             bit(PartialEq.eq(dOf(box(1)), Box))"
+        ),
+        Ok(1)
+    );
     assert_eq!(
         run(
             "tvformertuple",

@@ -191,16 +191,16 @@ fn its_fill_generates_nothing_as_an_infinite_primitives_does() {
     assert_eq!(raised("q9.Driver.generatedAtInt").replace("Int64", "Base"), at_base);
 }
 
-/// A SORT WITH NO CONSTRUCTORS THAT DECLARES AN OPERATION, OR A TYPE PARAMETER, HAS NO DOMAIN,
-/// and a citation at it is refused at load, as before: a spec (`Ticker`), a sort whose operation
-/// returns its own value (`Mon`), a sort with a parameter (`KV`). PASSES under [N], BY DESIGN;
-/// FAILS under [C], on `Ticker` and `Mon`.
+/// A SORT WITH NO CONSTRUCTORS THAT DECLARES AN OPERATION HAS NO DOMAIN, and a citation at it is
+/// refused at load, as before: a spec (`Ticker`), a sort whose operation returns its own value
+/// (`Mon`). PASSES under [N], BY DESIGN; FAILS under [C]. A sort with a type parameter and no
+/// operation (`sort KV sort K = ? end`) had none too, until 077 S3b step 6b gave it the whole-type
+/// test (`wi_v69ps_s3b6b_whole_type_test_test`).
 #[test]
-fn a_sort_with_an_operation_or_a_parameter_has_none() {
+fn a_sort_with_an_operation_has_none() {
     for (decl, at) in [
         ("  sort Ticker\n    operation tick() -> Int64\n  end\n", "Ticker"),
         ("  sort Mon\n    operation unit(x: Int64) -> Self\n  end\n", "Mon"),
-        ("  sort KV\n    sort K = ?\n  end\n", "KV[K = Int64]"),
     ] {
         let src = program(decl, &format!("    operation run() -> Int64 effects {{Error}} = countAt[X = {at}]()\n"));
         let errs = crate::common::load_errors_of(&src);

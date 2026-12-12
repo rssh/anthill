@@ -1,0 +1,12 @@
+namespace s3b6b.rows
+  import anthill.prelude.{Int64, String, Type, Function, Bool, Error}
+  import anthill.reflect.{TypeValue}
+
+  operation tvErr() -> Type = TypeValue.type_value[T = Function[A = Int64, B = Int64, E = {Error[T = String]}]]()
+  operation tvArrowErr() -> Type = TypeValue.type_value[T = (Int64) -> Int64 @ {Error[T = String]}]()
+  operation sameErr() -> Bool = tvErr() = Function[A = Int64, B = Int64, E = {Error[T = String]}]
+
+  rule rErr(?t) :- ?t <=> tvErr()
+  rule rArrowErr(?t) :- ?t <=> tvArrowErr()
+  rule rSameErr(?b) :- ?b <=> sameErr()
+end

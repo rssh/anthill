@@ -1,0 +1,12 @@
+namespace s3b6b.w
+  import anthill.prelude.{Int64}
+  import s3b6b.{Marker, markers}
+
+  -- A rule written once for every T: its column is checked through the dictionary its caller passes.
+  sort Wrap
+    sort T = ?
+    entity w
+    rule el(?x: T) :- true
+  end
+  rule passW(?t) :- markers(?t, ?m), Wrap[T = Marker[T = Int64]].el(?m)
+end

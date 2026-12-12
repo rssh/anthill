@@ -33,8 +33,8 @@
 //! * `fill_open_slots` not through a tuple: [`a_tuple_pattern_admits_by_label`], `(a: Option)`
 //!   refused at load, `Option`'s `T` left without a `TypeValue`.
 //! * The stage-2 refusal of a pattern at a tuple put back (`tuple_pattern_refusal`): every
-//!   pattern row is refused at load, and [`a_tuple_holding_an_arrow_is_still_refused`] is
-//!   refused without naming the arrow.
+//!   pattern row is refused at load, and [`a_tuple_holding_an_arrow_with_no_instance_is_refused`]
+//!   is refused without naming the arrow.
 //! * No tuple evidence in the resolver (`domain_evidence_of_type`): a typed head, a typed query
 //!   variable, a tuple field and a citation each answer one conditional row,
 //!   `domain(?_, (Colour, Size))` left over.
@@ -55,7 +55,7 @@
 //! * No `SortDomain` or `Fillable` instance at a tuple (`tuple_instance`):
 //!   [`a_requirement_at_a_tuple_is_answered`] refused at load as a structural former (with the
 //!   `Fillable` instance alone taken out, at `fillableAt`'s call), and
-//!   [`a_tuple_holding_an_arrow_is_still_refused`] refused without naming the arrow.
+//!   [`a_tuple_holding_an_arrow_with_no_instance_is_refused`] refused without naming the arrow.
 //! * `TypePattern` not read through tuples in the former refusal (`dict::reads_through_tuples`):
 //!   `wi_n31xx_type_value_read_rule_test`'s `Option` holding an arrow is told of "a tuple or an
 //!   arrow".
@@ -63,8 +63,11 @@
 //! * No refusal of a `SortDomain` written at a tuple (`typing::written_tuple_provisions`'s second
 //!   half): [`a_written_sort_domain_at_a_tuple_is_refused`], the four programs loading clean.
 //!
-//! [`a_tuple_holding_an_arrow_is_still_refused`] is refused under every switch, by design: an
-//! arrow has no instance before or after; what moves is the text, which names the arrow.
+//! [`a_tuple_holding_an_arrow_with_no_instance_is_refused`] is refused under every switch, by
+//! design: the arrow has no instance before or after; what moves is the text, which names it.
+//! (Every arrow had none until 077 S3b step 6b; one whose parts have a `TypeValue` has one since,
+//! a `TypePattern` and a `SortDomain`, and [`a_pattern_at_a_tuple_holding_an_arrow_admits_its_type`]
+//! drives the first; that row's arrow takes a `Term`.)
 
 use anthill_core::eval::{Interpreter, Value};
 
@@ -75,7 +78,7 @@ fn src(ns: &str, body: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Bool, String, Option, List, Error, EmptyStream, Result}}
-  import anthill.reflect.{{TypeValue, TypePattern, SortDomain, Fillable, type_admits}}
+  import anthill.reflect.{{TypeValue, TypePattern, SortDomain, Fillable, type_admits, Term}}
   sort Colour
     entity red
     entity green
@@ -313,24 +316,58 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
     }
 }
 
-/// A tuple with an arrow component still has no instance (WI-20261021-VF8GT): a pattern at it and
-/// a `SortDomain` at it are refused at load, naming the component.
+/// A tuple with an arrow component that has no instance has none: a pattern or a `SortDomain` at
+/// one whose arrow takes a `Term`, which has no `TypeValue`, is refused at load naming `Term`
+/// (WI-20261021-VF8GT). Fails under 077 S3b step 6b's back-out `a`: the pattern's dispatch names
+/// the arrow, which then has no instance, and not `Term`; under its [Q] and [U], where the arrow has
+/// no `SortDomain` and the refusal names the arrow; and under its [T], where it names
+/// `SortDomain[T = Term]`. An arrow whose parts have a `TypeValue` has
+/// a `SortDomain` since step 6b, the whole-type test: `wi_v69ps_s3b6b_whole_type_test_test` drives
+/// a requirement at a tuple holding one.
 #[test]
-fn a_tuple_holding_an_arrow_is_still_refused() {
+fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
     let ns = "test.hwd8a.arrow";
     for (body, tokens) in [
         (
-            "  operation g() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = Int64]())\n",
-            &["anthill.reflect.TypeValue[T = Int64 -> Int64]", "an arrow has none"][..],
+            "  operation g() -> Bool = TypePattern.admits[T = (Int64, (Term) -> Int64)](TypeValue.type_value[T = Int64]())\n",
+            &[
+                "anthill.reflect.TypePattern.admits.dispatch",
+                "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
+            ][..],
         ),
         (
             "  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(9).length()\n  \
-             operation g() -> Int64 effects {Error} = countAt[X = (Int64, (Int64) -> Int64)]()\n",
-            &["nothing provides it at its component `Int64 -> Int64`"][..],
+             operation g() -> Int64 effects {Error} = countAt[X = (Int64, (Term) -> Int64)]()\n",
+            &[
+                "a provision answers it, but `anthill.reflect.TypeValue[T = anthill.reflect.Term]` beneath it \
+                 does not hold",
+            ][..],
         ),
     ] {
         let errs = load_errors_of(&src(ns, body));
         assert_refused_naming(&errs, tokens, body);
+    }
+}
+
+/// 077 S3b step 6b — A PATTERN AT A TUPLE HOLDING AN ARROW ADMITS ITS TYPE. An arrow is the
+/// `Function` application it is (kernel-language §4.4), whose `TypeValue` holds where each of its
+/// parts has one, so the tuple has a `TypePattern` too: at `(Int64, (Int64) -> Int64)` it admits
+/// that type, and neither `Int64` nor the tuple whose arrow takes a `String`.
+///
+/// Fails with the arrow not read as the `Function` it is (the temporary back-out `a`): the three
+/// calls are refused at load, the arrow having no `TypeValue`.
+#[test]
+fn a_pattern_at_a_tuple_holding_an_arrow_admits_its_type() {
+    let ns = "test.hwd8a.arrowok";
+    let program = src(
+        ns,
+        "  operation same() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = (Int64, (Int64) -> Int64)]())\n  \
+         operation other() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = Int64]())\n  \
+         operation otherArrow() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = (Int64, (String) -> Int64)]())\n",
+    );
+    let mut interp = interp_for(&program);
+    for (entry, want) in [("same", true), ("other", false), ("otherArrow", false)] {
+        assert_eq!(bool_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }
 }
 

@@ -1,0 +1,57 @@
+namespace s3b6b
+  import anthill.prelude.{List, Int64, String, Bool, Error}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+
+  -- A sort with no constructors, a type parameter and no operation: a marker.
+  sort Marker
+    sort T = ?
+  end
+  sort Tag
+    entity tag(n: Int64)
+    requires Marker[T = Int64]
+  end
+  sort STag
+    entity stag(s: String)
+    requires Marker[T = String]
+  end
+
+  fact markers("tag", tag(n: 1))
+  fact markers("stag", stag(s: "a"))
+
+  -- M1. A column at the marker type.
+  rule anyMarked(?m: Marker[T = Int64]) :- true
+  rule passM(?t) :- markers(?t, ?m), anyMarked(?m)
+
+  -- M2. A list of the marker type.
+  rule marks(?l: List[T = Marker[T = Int64]]) :- true
+  rule passML(?t) :- markers(?t, ?m), marks([?m])
+
+  -- M3. An entity whose field is at the marker type.
+  sort Holder
+    entity holder(m: Marker[T = Int64])
+  end
+  rule held(?h: Holder) :- true
+  rule passMH(?t) :- markers(?t, ?m), held(holder(m: ?m))
+
+
+  -- Arrows.
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  fact named("inc", inc)
+  fact named("shout", shout)
+  fact named("boom", boom)
+
+  -- F2. A list of a function type.
+  rule fnL(?l: List[T = (Int64) -> Int64]) :- true
+  rule passFL(?t) :- named(?t, ?f), fnL([?f])
+
+  -- F3. An entity whose field is at a function type.
+  sort Handler
+    entity handler(f: (Int64) -> Int64)
+  end
+  rule handled(?h: Handler) :- true
+  rule passFH(?t) :- named(?t, ?f), handled(handler(f: ?f))
+
+end

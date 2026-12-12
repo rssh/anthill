@@ -1,0 +1,13 @@
+namespace s3b6b.tvf
+  import anthill.prelude.{Int64, Type, Function, Error}
+  import anthill.reflect.{TypeValue}
+
+  operation tvInt() -> Type = TypeValue.type_value[T = Int64]()
+  operation tvFun() -> Type = TypeValue.type_value[T = Function[A = Int64, B = Int64]]()
+  operation tvGen[X]() -> Type requires TypeValue[T = X] = TypeValue.type_value[T = X]()
+  operation tvGenFun() -> Type = tvGen[X = Function[A = Int64, B = Int64]]()
+
+  rule rInt(?t) :- ?t <=> tvInt()
+  rule rFun(?t) :- ?t <=> tvFun()
+  rule rGenFun(?t) :- ?t <=> tvGenFun()
+end

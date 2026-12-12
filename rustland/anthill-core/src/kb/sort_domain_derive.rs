@@ -64,6 +64,7 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
     // receives on, which `SortDomain` has none of, `sort W { provides SortDomain[T = Colour] }`
     // was filed under `W`, and `Colour` was derived a second row beside it.
     let already = super::typing::ProvisionsOfSpec::of(kb, spec);
+    let mut errors = Vec::new();
     let mut sorts: Vec<Symbol> = kb.sort_domains.keys().map(|d| d.sym()).collect();
     // Registration order would be nicer than a hash walk; the symbol's index is the order
     // the sorts were interned in, which is stable for one program.
@@ -77,10 +78,30 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
         };
         // Each condition is the parameter the sort DECLARES for it — not the `j`-th of its
         // type parameters, which counts a WI-452 marked structured one too.
+        //
+        // 077 S3b step 6b — a WHOLE-TYPE TEST reads each argument as a TYPE, so its conditions
+        // are `TypeValue`'s: `Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]`,
+        // and `Function`'s over `A`, `B` and `E`.
+        let cond_spec = match entry.kind {
+            super::fill_derive::SortDomainKind::TypeTest => {
+                let Some(type_value) = super::typing::type_value_spec_sym(kb) else {
+                    errors.push(super::load::LoadError::Other {
+                        message: format!(
+                            "077 S3b: `{}`'s domain is the whole-type test, whose conditions are \
+                             `anthill.reflect.TypeValue`, which this KB never loaded",
+                            kb.qualified_name_of(s),
+                        ),
+                    });
+                    continue;
+                };
+                type_value
+            }
+            _ => spec,
+        };
         let conds: Vec<(Symbol, Symbol)> = entry
             .conditions
             .iter()
-            .map(|&j| (spec, entry.params[j].decl))
+            .map(|&j| (cond_spec, entry.params[j].decl))
             .collect();
         super::eq_derive::assert_derived_provision(kb, s, spec, &conds);
         if let Some(fillable) = fillable {
@@ -92,7 +113,6 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
     // conditions at the offset the loader recorded, and a dictionary the typer builds from
     // these rows must hold them there. Checked now that the rows exist, because a drift
     // would not fail anything — it would hand an element's `fill` the wrong dictionary.
-    let mut errors = Vec::new();
     let mut entries: Vec<(Symbol, super::fill_derive::SortDomainEntry)> = kb
         .sort_domains
         .iter()

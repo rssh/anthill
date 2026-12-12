@@ -1,0 +1,13 @@
+namespace s3b6b.sp
+  import anthill.prelude.{Int64, Type, Function, Bool}
+
+  operation tyArrow() -> Type = (Int64) -> Int64
+  operation tyFun() -> Type = Function[A = Int64, B = Int64]
+  operation tyFunE() -> Type = Function[A = Int64, B = Int64, E = {}]
+  operation same1() -> Bool = tyArrow() = tyFun()
+  operation same2() -> Bool = tyArrow() = tyFunE()
+  rule rA(?t) :- ?t <=> tyArrow()
+  rule rF(?t) :- ?t <=> tyFun()
+  rule rS1(?b) :- ?b <=> same1()
+  rule rS2(?b) :- ?b <=> same2()
+end

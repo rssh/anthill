@@ -371,15 +371,14 @@ end
 "#,
     ),
     (
-        "an arrow",
+        "an arrow over a sort with no instance",
         r#"
 namespace test.rrbo
   import anthill.prelude.{Int64, String, Error, Result}
-  sort Other
-    entity other(n: Int64)
-  end
-  -- DECLARES the arrow label and raises nothing: a raise at an arrow is refused at the raise.
-  operation raiseArrow(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} = n
+  import anthill.reflect.{Term}
+  -- DECLARES the arrow label and raises nothing: a raise at this arrow is refused at the raise.
+  -- An arrow's `TypeValue` is its parts' (077 S3b step 6b), and `Term` has none.
+  operation raiseArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64]} = n
   rule arrowWide(?r) :- Error.reify(lambda () -> raiseArrow(7), ?r)
 end
 "#,
@@ -426,8 +425,10 @@ end
 /// the refusal is the boundary's: no one pattern admits `Error[T = ?P]` and `Error[T = Other]`;
 /// FAILS with the typer leaving a call to the clause only outside a form
 /// (`clause_supplies_requirements`): the raise is refused first, naming its `TypeValue`. An arrow
-/// is refused at the boundary, which has no pattern at it (a tuple's is caught, since
-/// WI-20261116-HWD8A). Where the thunk raises nothing open — a spec as
+/// over a sort with no `TypeValue` is refused at the boundary, which has no pattern at it, naming
+/// that sort (an arrow whose parts have one is caught since 077 S3b step 6b,
+/// [`a_rule_body_boundary_at_an_arrow_catches_it`]; a tuple's since WI-20261116-HWD8A). Where the
+/// thunk raises nothing open — a spec as
 /// the payload, no `Error` label — the refusal is the pattern's. The boundary catches by that evidence, and with none it refuses to run, so the
 /// call can never answer: with (d)'s load refusal backed out the programs load and
 /// `either(7, 7, ?r)` is undecided at every query. Before the boundary refused to run with
@@ -438,22 +439,24 @@ end
 /// leaves an element open (WI-20261016-YM8HD). "Pin the element at this call" is not a
 /// bracket — a rule-body goal reads none — but a payload whose type the clause knows, which
 /// `the_advised_repairs_answer` drives. Where the call pins every element it is the account
-/// an operation body gives: an arrow, the structural former's; a spec, which has no `TypeValue`,
+/// an operation body gives: an arrow, the part that has no instance; a spec, which has no `TypeValue`,
 /// that no row of `TypePattern` answers. A collection whose element is open raises at `List`,
 /// its element unwritten (proposal 074 stage 8, H5), and the boundary's refusal is the two-label
 /// one. FAILS
 /// with the rule-body gate's two pinned arms backed out: those three shapes are told "this
-/// call pins no element".
+/// call pins no element". FAILS under 077 S3b step 6b's back-out `p` (the part finder reading only
+/// a former): the arrow over `Term` loads.
 #[test]
 fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
     for (shape, src) in UNFILLED_PATTERN_PROGRAMS {
         let errs = crate::common::load_errors_of(src);
         assert!(!errs.is_empty(), "{shape}: refused, got a clean load");
-        let wants: &[&str] = if shape == "an arrow" {
+        let wants: &[&str] = if shape == "an arrow over a sort with no instance" {
             &[
-                "anthill.reflect.TypePattern[T = Int64 -> Int64]",
-                "a STRUCTURAL FORMER",
-                "Name a type that holds no arrow",
+                "anthill.reflect.TypePattern[T = Term -> Int64]",
+                "its carrier `Term -> Int64` is an arrow",
+                "nothing provides it at its part `anthill.reflect.Term`",
+                "Name a type that has a `TypeValue` at each of its parts",
             ]
         } else if shape == "a rule variable's type beside a second label" {
             &[
@@ -489,6 +492,36 @@ fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
         };
         crate::common::assert_refused_naming(&errs, wants, shape);
     }
+}
+
+/// 077 S3b step 6b — A RULE-BODY BOUNDARY AT AN ARROW CATCHES IT. An arrow is the `Function`
+/// application it is (kernel-language §4.4), whose `TypeValue` holds where each of its parts has
+/// one, so the boundary has a pattern at `(Int64) -> Int64`: the thunk that returns answers
+/// `ok(value: 7)`, and the closure it raises is the payload of the `err` it answers.
+///
+/// Fails with the arrow not read as the `Function` it is (the temporary back-out `a`): both
+/// clauses are refused at load, `TypeValue[T = Int64 -> Int64]` beneath the pattern not holding,
+/// as every arrow was before the step. Fails under the step's [V] and [K] too: the closure's
+/// column at the arrow is checked through `Function`'s dictionary, which is then not read, or read
+/// with a sort's layout.
+#[test]
+fn a_rule_body_boundary_at_an_arrow_catches_it() {
+    let mut kb = crate::common::load_kb_with(
+        r#"
+namespace test.rrba
+  import anthill.prelude.{Int64, Error, Result}
+  operation raiseArrow(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} =
+    if n < 0 then Error.raise(lambda (x: Int64) -> x + n) else n
+  rule arrowOk(?r) :- Error.reify(lambda () -> raiseArrow(7), ?r)
+  rule arrowErr(?r) :- Error.reify(lambda () -> raiseArrow(0 - 1), ?r)
+end
+"#,
+    );
+    let r = crate::common::one_definite(&mut kb, "test.rrba.arrowOk");
+    assert_eq!(crate::common::result_ok_int(&kb, &r), 7, "the thunk returns");
+    let r = crate::common::one_definite(&mut kb, "test.rrba.arrowErr");
+    let payload = crate::common::result_err_payload(&kb, &r);
+    assert!(matches!(payload, Value::Closure(_)), "the raised closure is caught: {payload:?}");
 }
 
 /// A GENERIC operation that reifies at its own `P` (`requires TypePattern[T = P]`), cited from

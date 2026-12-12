@@ -33,7 +33,10 @@
 //!
 //! SCOPE: sorts. A tuple's instance is not a row: the resolver builds it from its
 //! components' (`typing::synth`'s `tuple_instance`), as `NamedTuple`'s, with the tuple's
-//! labels beside the sub-dictionaries. An arrow has none.
+//! labels beside the sub-dictionaries. An arrow is the `Function` application it is
+//! (kernel-language §4.4), so its `TypeValue` provider is `Function`'s row, derived here as
+//! any sort's. The effect row at its `E` has its own, built from its effects' by the resolver
+//! (`typing::synth`'s `row_type_value_instance`).
 
 use std::collections::HashSet;
 

@@ -10210,6 +10210,42 @@ impl KnowledgeBase {
                     TupleFill::Error(why) => ApplyDomainLowering::Error(format!("apply_domain: {why}")),
                 }
             }
+            // 077 S3b step 6b — A WHOLE-TYPE TEST's dictionary holds each argument's `TypeValue`:
+            // the type is rebuilt from them, as `TypeValue.type_value` rebuilds one, and a bound
+            // value is tested against it. An unbound one waits: nothing enumerates the values of
+            // a marker or of a function type. `fill` and `check` alike.
+            DomainEvidence::Dict { impl_sort, value }
+                if self
+                    .sort_domain(impl_sort)
+                    .is_some_and(|e| e.kind == super::fill_derive::SortDomainKind::TypeTest) =>
+            {
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                    return ApplyDomainLowering::Error(
+                        "apply_domain: the goal carries no value operand".to_string(),
+                    );
+                };
+                if self.value_is_unbound_var(&x_now) {
+                    return ApplyDomainLowering::NotYet;
+                }
+                // A whole-type test's dictionary is built in full where it is built: a type with a
+                // variable builds none (`typing::rules::domain_dictionary_over`).
+                let read = crate::eval::dictionary::Dictionary::from_view(self, &value)
+                    .ok_or_else(|| {
+                        format!("`{}`'s dictionary is not built in full", self.qualified_name_of(impl_sort))
+                    })
+                    .and_then(|dict| super::typing::whole_type_test_dictionary_type(self, &dict));
+                let ty = match read {
+                    Ok(ty) => ty,
+                    Err(why) => {
+                        return ApplyDomainLowering::Error(format!("{}: {why}", member.goal_name()))
+                    }
+                };
+                match super::typing::type_bound_verdict_view(self, scratch, &x_now, &Value::term(ty)) {
+                    super::typing::TypeBoundVerdict::Holds => ApplyDomainLowering::Holds { pin },
+                    super::typing::TypeBoundVerdict::Refuted => ApplyDomainLowering::Fail,
+                    super::typing::TypeBoundVerdict::Blocked => ApplyDomainLowering::NotYet,
+                }
+            }
             DomainEvidence::Dict { impl_sort, value } => {
                 // The provider's `fill`, or its `check` (077 S3b), from its `SortDomain` entry. A
                 // `check` opens no rounds: it generates nothing.
@@ -10789,6 +10825,13 @@ impl KnowledgeBase {
             }
             return DomainEvidence::NoDomainType(ty);
         };
+        // 077 S3b step 6b — a TYPE handed where a whole-type test's dictionary goes — a derived
+        // field's evidence (`fill_derive`'s `Evidence::Type`), a citation that passed the type
+        // (077 S3.3) — is tested at itself, which holds every argument as a type. A dictionary built
+        // from it here would hold the arguments where their `TypeValue`s go.
+        if entry.kind == super::fill_derive::SortDomainKind::TypeTest {
+            return DomainEvidence::NoDomainType(ty);
+        }
         let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
             return DomainEvidence::NoDomain(
                 "this KB never loaded `anthill.realization.runtime.Dictionary`".to_string(),

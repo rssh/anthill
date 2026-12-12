@@ -4011,6 +4011,23 @@ pub(super) fn sort_domain_route(
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
     let ty = walk_type_deep_value(kb, subst, ty);
+    // 077 S3b step 6b — A WHOLE-TYPE TEST's dictionary holds each argument's `TypeValue`, the
+    // route of `TypeValue` at it, after the layout's prefix: its provision is `Marker provides
+    // SortDomain[T = Marker[T = T]] :- TypeValue[T = T]` (`sort_domain_derive`). An arrow is the
+    // `Function` application it is.
+    if let Some((head, ty)) = type_test_type(kb, &ty) {
+        let entry = kb.sort_domain(head).cloned().expect("a whole-type test has its entry");
+        let type_value = type_value_spec_sym(kb)?;
+        let mut subs: Vec<TermId> = (0..entry.sub_offset)
+            .map(|_| build_dictionary_term(kb, syms, head, &[]))
+            .collect();
+        for &j in &entry.conditions {
+            let arg = crate::kb::fill_derive::condition_arg(kb, &ty, &entry.params[j])?.to_value();
+            let built = anchor_sort_goal(kb, type_value, &[arg], &[])?;
+            subs.push(resolve_route(kb, chain, param_rigids, subst, &built.goal, None, false, misfits)?);
+        }
+        return Some(build_dictionary_term(kb, syms, head, &subs));
+    }
     if let Some(fields) = schema_fields(kb, &ty) {
         let named_tuple = kb.named_tuple_sort()?;
         let mut subs: Vec<TermId> = Vec::with_capacity(fields.len());

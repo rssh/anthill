@@ -1625,6 +1625,35 @@ pub(super) fn match_candidate_against_goal(
     }
     // One reading of the candidate's head serves the two arms that turn on it.
     let candidate_head = type_head(kb, candidate_value);
+    // (1.4) 077 S3b step 6b — EVERY ARROW IS A `Function` (kernel-language §4.4): at a
+    // provision written at `Function`, bare or applied, the goal's arrow is that application,
+    // its parameter at `A`, its result at `B`, its row at `E` ([`arrow_as_function`]). Matched as
+    // the arrow, no provision of `Function` answered it: `TypeValue[T = (Int64) -> Int64]` was
+    // refused where `TypeValue[T = Function[A = Int64, B = Int64]]` loaded (MEASURED), `Function`'s
+    // derived row being written at the bare `Function`, which arm (3) reads by its sort.
+    if matches!(type_head(kb, per_call_value), TypeHead::Arrow) {
+        let names_function = match candidate_head {
+            TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => kb
+                .try_resolve_symbol(FUNCTION_SPEC_QNAME)
+                .is_some_and(|f| same_sort_canonical(kb, f, s)),
+            _ => false,
+        };
+        if names_function {
+            if let Some(as_function) = arrow_as_function(kb, per_call_value) {
+                return match_candidate_against_goal(
+                    kb,
+                    impl_sort,
+                    at,
+                    candidate_value,
+                    &as_function,
+                    impl_params,
+                    impl_subst,
+                    notes,
+                    sigma,
+                );
+            }
+        }
+    }
     // (1.5) Candidate side is an ARROW — matched part by part, the parts paired as two
     // arrows are related ([`arrow_part_pairs`]): the parameters of a list by position,
     // the names lining up or one list written without names. A goal that is no arrow —

@@ -1,0 +1,11 @@
+namespace s3b6b.r
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  import s3b6b.{Marker, markers, named}
+
+  -- M4. The type test written.
+  rule checkM(?t) :- markers(?t, ?m), SortDomain[T = Marker[T = Int64]].check(?m)
+
+  -- F4. The type test written.
+  rule checkF(?t) :- named(?t, ?f), SortDomain[T = (Int64) -> Int64].check(?f)
+end

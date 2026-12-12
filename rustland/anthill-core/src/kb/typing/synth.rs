@@ -1526,6 +1526,68 @@ fn labelled_tuple_instance(
     })
 }
 
+/// 077 S3b step 6b — `TypeValue` at an effect row: a closed row names one type, and its instance
+/// holds one sub-dictionary per label, in the row's canonical order, under the row's own head
+/// (`TypeExtractor.EffectsRows`), which [`type_of_type_value_dictionary`] reads back as that row.
+/// `{}` holds none. No provision row stands for a row, so without this one the search answered
+/// `TypeValue[T = {}]` with `Nothing`'s instance, the bottom type being compatible with the empty
+/// row, and `Function[A = Int64, B = Int64, E = {}]`'s `TypeValue` answered `E = Nothing`; and it
+/// answered `TypeValue[T = {Error}]` with none (MEASURED). A row with an open tail or a lacks
+/// label names no one type, and is refused. `None` for any other goal.
+fn row_type_value_instance(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    rung: DefaultRung,
+) -> Option<ResolutionResult> {
+    let type_value = kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
+    if kb.canonical_sort_sym(goal.spec_sort) != kb.canonical_sort_sym(type_value) {
+        return None;
+    }
+    let [(_, ty)] = goal.bindings.as_slice() else {
+        return None;
+    };
+    if !matches!(type_head(kb, ty), TypeHead::EffectsRows) {
+        return None;
+    }
+    let rows = kb.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")?;
+    let refused = |kb: &KnowledgeBase, why: &str| ResolutionResult::NoMatch {
+        goal_text: format_goal(kb, goal),
+        hint: why.to_string(),
+        spec: goal.spec_sort,
+        forwarded: false,
+    };
+    let ty = ty.clone();
+    let Some((present, tails, absent)) = decompose_effect_row_raw(kb, &Substitution::new(), &ty) else {
+        return Some(refused(kb, "the effect row is not one the typer reads"));
+    };
+    if !tails.is_empty() || !absent.is_empty() {
+        return Some(refused(
+            kb,
+            "an effect row with an open tail or a lacks label names no one type, so it has no \
+             `TypeValue`",
+        ));
+    }
+    let mut sub_resolutions = Vec::with_capacity(present.len());
+    for label in &present {
+        let Some(sub) = spec_goal_at(kb, goal.spec_sort, label) else {
+            return Some(component_goal_unbuilt(kb, goal, goal.spec_sort, label));
+        };
+        match resolve_inner(kb, &sub, scope, stack, None, None, rung, &mut None) {
+            ResolutionResult::Resolved(node) => sub_resolutions.push(node),
+            failure => return Some(failure),
+        }
+    }
+    Some(ResolutionResult::Resolved(ResolvedRequiresNode::Conditional {
+        impl_sort: rows,
+        spec_sort: goal.spec_sort,
+        bindings: goal.bindings.clone(),
+        sub_resolutions,
+        labels: None,
+    }))
+}
+
 /// The refusal of a tuple's instance of a spec laid out over one slot of its chain, `slot`
 /// (`Eq` over `PartialEq`, `SortDomain` over `Fillable`), where the spec's chain is another.
 fn tuple_chain_refusal(kb: &KnowledgeBase, goal: &SortGoal, slot: Symbol, chain_len: usize) -> ResolutionResult {
@@ -1884,6 +1946,11 @@ pub(super) fn resolve_inner<'a>(
     if let Some(answer) = tuple_instance(kb, goal, scope, stack, rung) {
         return answer;
     }
+    // An effect row provides `TypeValue` where each of its labels does, as a tuple does where
+    // each component does: no provision row stands for a row either ([`row_type_value_instance`]).
+    if let Some(answer) = row_type_value_instance(kb, goal, scope, stack, rung) {
+        return answer;
+    }
 
     // A SPEC WHOSE CONTRACT ASKS FOR ITSELF AT A LARGER TYPE is answered by no provision:
     // each answer would ask again at a larger type, a goal no stack holds twice, so the walk
@@ -2192,8 +2259,8 @@ pub(super) fn resolve_inner<'a>(
                 let ground = goal.bindings.iter().all(|(_, v)| type_is_ground(kb, v));
                 format!(
                     "no impl provides {0}: its instances are derived, for a sort that is no \
-                     spec, a parametric one's or a tuple's only where each type argument or \
-                     component has one, and an arrow has none; none may be written{1}",
+                     spec, and a parametric one's, a tuple's or an arrow's only where each type \
+                     argument, component or part has one; none may be written{1}",
                     kb.qualified_name_of(goal.spec_sort),
                     if ground {
                         String::new()

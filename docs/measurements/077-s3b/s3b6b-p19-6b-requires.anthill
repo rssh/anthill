@@ -1,0 +1,14 @@
+namespace s3b6b.q
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  import s3b6b.{Marker}
+
+  -- M5. A requirement of the domain.
+  operation countAt[X]() -> Int64 requires SortDomain[T = X] = 1
+  operation atMarker() -> Int64 = countAt[X = Marker[T = Int64]]()
+  rule reqM(?n) :- ?n <=> atMarker()
+
+  -- F5. A requirement of the domain.
+  operation atArrow() -> Int64 = countAt[X = (Int64) -> Int64]()
+  rule reqF(?n) :- ?n <=> atArrow()
+end

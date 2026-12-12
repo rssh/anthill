@@ -335,7 +335,10 @@ fn invalid_guard_bindings_are_load_errors() {
 /// Marker)`, which a query no longer writes (077 S3b step 2); the column's conformance check is
 /// the same kernel test, built by the typer. FAILS with an operation-free sort read as a spec
 /// over its parameter, where the column is refused at load as the spec's is above. Without the
-/// provision nothing is a `Marker` (the control).
+/// provision nothing is a `Marker` (the control). Since 077 S3b step 6b `Marker` has a whole-type
+/// test, and the bare `Marker` builds no dictionary for it (its `T` is unwritten). FAILS under that
+/// step's [B] (a dictionary taken to exist: the load panics) and [R] (`Marker`'s `T` filled with a
+/// fresh variable, which leaves the query's column open: refused).
 #[test]
 fn query_domain_answers_an_operation_free_sort_by_provision() {
     let rule = "rule viaM(?x: Marker) :- src(?x)";

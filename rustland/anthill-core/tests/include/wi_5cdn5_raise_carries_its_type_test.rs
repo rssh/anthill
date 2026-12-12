@@ -690,41 +690,49 @@ fn a_failed_match_is_caught_at_its_sort() {
     }
 }
 
-/// A RAISE AT AN ARROW IS REFUSED AT THE RAISE, naming the arrow — and at a sort holding one
-/// among its type arguments: neither has a `TypeValue`, which `Error.raise` requires. (Until
-/// stage (d) the raise loaded and the boundary around it was refused.) A raise at a tuple, or
-/// at a sort holding one, loads: a tuple's `TypeValue` is its components' (WI-20261116-411A7).
+/// A RAISE AT A FORMER WITH A PART THAT HAS NO `TypeValue` IS REFUSED AT THE RAISE, naming the
+/// part — and at a sort holding such a former among its type arguments: neither has the
+/// `TypeValue` `Error.raise` requires. (Until stage (d) the raise loaded and the boundary around
+/// it was refused.) A raise at a tuple, at an arrow, or at a sort holding one, loads: a tuple's
+/// `TypeValue` is its components' (WI-20261116-411A7), an arrow's its parts' (077 S3b step 6b,
+/// [`a_raised_arrow_is_caught_at_its_type`]). Until that step every arrow was refused here.
+///
+/// Fails under step 6b's back-out `p` (the part finder reading only a former): the raise over
+/// `Term` loads. Fails under `a` too: the raise at a plain arrow is refused.
 #[test]
-fn a_raise_at_a_former_is_refused_at_the_raise() {
+fn a_raise_at_a_former_with_no_instance_is_refused_at_the_raise() {
     for (shape, src, wants) in [
         (
-            "an arrow",
+            "an arrow over a sort with no instance",
             r#"
 namespace test.c5f
   import anthill.prelude.{Int64, String, Error}
-  operation raisesArrow(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} =
-    Error.raise(lambda (x: Int64) -> x)
+  import anthill.reflect.{Term}
+  operation raisesArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64]} =
+    Error.raise(lambda (x: Term) -> n)
 end
 "#,
             &[
-                "anthill.reflect.TypeValue[T = Int64 -> Int64]",
+                "anthill.reflect.TypeValue[T = Term -> Int64]",
                 "cannot be supplied for call to `anthill.prelude.Error.raise`",
-                "a STRUCTURAL FORMER",
+                "its carrier `Term -> Int64` is an arrow",
+                "nothing provides it at its part `anthill.reflect.Term`",
             ][..],
         ),
         (
-            "a sort holding an arrow",
+            "a sort holding such an arrow",
             r#"
 namespace test.c5f
   import anthill.prelude.{Int64, String, Error, Option}
   import anthill.prelude.Option.{some}
-  operation raisesOpt() -> Int64 effects {Error[Option[T = (Int64) -> Int64]]} =
-    Error.raise(some(lambda (x: Int64) -> x))
+  import anthill.reflect.{Term}
+  operation raisesOpt() -> Int64 effects {Error[Option[T = (Term) -> Int64]]} =
+    Error.raise(some(lambda (x: Term) -> 1))
 end
 "#,
             &[
-                "anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Int64 -> Int64]]",
-                "has a STRUCTURAL FORMER — an arrow — among its type arguments",
+                "anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]",
+                "no row of `anthill.reflect.TypeValue` answers here",
             ][..],
         ),
     ] {
@@ -741,10 +749,60 @@ namespace test.c5f
     Error.raise((a: n, b: "s"))
   operation raisesOpt() -> Int64 effects {Error[Option[T = (a: Int64, b: String)]]} =
     Error.raise(some((a: 1, b: "s")))
+  operation raisesArrow(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} =
+    Error.raise(lambda (x: Int64) -> x)
+  operation raisesOptArrow() -> Int64 effects {Error[Option[T = (Int64) -> Int64]]} =
+    Error.raise(some(lambda (x: Int64) -> x))
 end
 "#,
     );
-    assert!(errs.is_empty(), "a raise at a tuple loads: {errs:#?}");
+    assert!(errs.is_empty(), "a raise at a tuple or at an arrow loads: {errs:#?}");
+}
+
+/// 077 S3b step 6b — A RAISED FUNCTION VALUE IS CAUGHT AT ITS TYPE. An arrow is the `Function`
+/// application it is, whose `TypeValue` is derived where each of its parts has one, so the raise
+/// carries `(Int64) -> Int64` and a boundary admits by it: `caughtFn(5)` catches the closure and
+/// applies it, `15`; and of nested boundaries, the inner at `(String) -> Int64` lets it pass and
+/// the outer at `(Int64) -> Int64` catches it, `"outer"`.
+///
+/// Fails with the arrow not read as the `Function` it is (the temporary back-out `a`): the
+/// boundary has no evidence of the type it catches, and `caughtFn` answers nothing. Passes with
+/// the effect row's own `TypeValue` backed out (`r`): `{}` came back as `Nothing`, which the
+/// pattern reads as the empty row.
+#[test]
+fn a_raised_arrow_is_caught_at_its_type() {
+    let mut interp = crate::common::interp_for(
+        r#"
+namespace test.c5a
+  import anthill.prelude.{Int64, String, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+  operation raisesFn(n: Int64) -> Int64 effects {Error[(Int64) -> Int64]} =
+    Error.raise(lambda (x: Int64) -> x + n)
+  operation caughtFn(n: Int64) -> Int64 =
+    match Error.reify[T1 = (Int64) -> Int64](lambda () -> raisesFn(n))
+      case ok(v) -> v
+      case err(f) -> f(10)
+  operation innerS(n: Int64) -> String effects {Error[(Int64) -> Int64]} =
+    match Error.reify[T1 = (String) -> Int64](lambda () -> raisesFn(n))
+      case ok(_) -> "none"
+      case err(_) -> "inner"
+  operation nested(n: Int64) -> String =
+    match Error.reify[T1 = (Int64) -> Int64](lambda () -> innerS(n))
+      case ok(s) -> s
+      case err(_) -> "outer"
+end
+"#,
+    );
+    let caught = interp
+        .call("test.c5a.caughtFn", &anthill_core::eval::HostValue::all(&[Value::Int(5)]))
+        .map(|h| h.value)
+        .unwrap_or_else(|e| panic!("caughtFn(5): {e}"));
+    assert_eq!(crate::common::scalar_int(interp.kb(), &caught), Some(15), "caughtFn(5)");
+    let nested = interp
+        .call("test.c5a.nested", &anthill_core::eval::HostValue::all(&[Value::Int(5)]))
+        .map(|h| h.value)
+        .unwrap_or_else(|e| panic!("nested(5): {e}"));
+    assert_eq!(crate::common::scalar_str(interp.kb(), &nested).as_deref(), Some("outer"), "nested(5)");
 }
 
 /// A RAISED `Term` IS REFUSED AT LOAD: `Term` has no `TypeValue` (it is no sort a type

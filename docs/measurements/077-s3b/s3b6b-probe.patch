@@ -1,0 +1,314 @@
+diff --git a/rustland/anthill-core/src/kb/fill_derive.rs b/rustland/anthill-core/src/kb/fill_derive.rs
+index 8edcf5cb8..0b4837e45 100644
+--- a/rustland/anthill-core/src/kb/fill_derive.rs
++++ b/rustland/anthill-core/src/kb/fill_derive.rs
+@@ -409,6 +409,24 @@ pub(crate) fn run(
+         }
+     }
+     let alive = fillable_fixpoint(kb, &candidates, &conditions, &declined);
++    // 077 S3b step 6b PROBE — a sort derived through a field at a type that is its own domain.
++    if crate::kb::typing::s3b6b() {
++        for c in &candidates {
++            if !alive.contains(&kb.canonical_sort_sym(c.job.sort)) {
++                continue;
++            }
++            if let Some(&(_, t)) = c
++                .fields
++                .iter()
++                .flatten()
++                .find(|&&(_, t)| crate::kb::typing::mentions_whole_type_test(kb, t))
++            {
++                let qn = kb.qualified_name_of(c.job.sort).to_string();
++                crate::kb::typing::S3B6B_NEW_SORTS.with(|n| n.borrow_mut().insert(qn.clone()));
++                crate::kb::typing::s3b6b_census(kb, "derived", &qn, t);
++            }
++        }
++    }
+     // Record every surviving entry BEFORE emitting any clause: a field of a later sort in
+     // this batch is filled through an earlier one's `fill`, and the other way round.
+     let mut faces: HashMap<Symbol, Symbol> = HashMap::new();
+@@ -612,7 +630,7 @@ fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut
+ /// test has not been measured on. ONE RULE for the derivation ([`declined_with_no_constructors`])
+ /// and for a later load ([`refuse_outer_type_tests_given_an_operation`]), so a program has the
+ /// test in one load exactly where it has it in two.
+-fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
++pub(crate) fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
+     use crate::kb::typing::SortClass;
+     match crate::kb::typing::sort_class(kb, sort) {
+         SortClass::OperationFree => None,
+@@ -958,6 +976,11 @@ fn field_fillable(
+     if t == c.self_type || param_index(kb, t, &c.job.params).is_some() {
+         return true;
+     }
++    // 077 S3b step 6b PROTOTYPE — a type that is its own domain.
++    if crate::kb::typing::whole_type_test_type(kb, t) {
++        crate::kb::typing::s3b6b_census(kb, "field", kb.qualified_name_of(c.job.sort), t);
++        return true;
++    }
+     // A tuple can be filled where each of its components can.
+     if let Some(components) = tuple_components(kb, t) {
+         return components
+@@ -1347,6 +1370,10 @@ fn evidence(kb: &mut KnowledgeBase, t: TermId, c: &Candidate, entry: &SortDomain
+             .unzip();
+         return Evidence::Tuple(labels, subs);
+     }
++    // 077 S3b step 6b PROTOTYPE — a type that is its own domain is filled through itself.
++    if crate::kb::typing::whole_type_test_type(kb, t) {
++        return Evidence::Type(t);
++    }
+     let head = type_head(kb, t).expect("a fillable field type has a nominal head");
+     let target = kb
+         .sort_domain(head)
+diff --git a/rustland/anthill-core/src/kb/typing/block_members.rs b/rustland/anthill-core/src/kb/typing/block_members.rs
+index 8e0b6acfb..5aec66586 100644
+--- a/rustland/anthill-core/src/kb/typing/block_members.rs
++++ b/rustland/anthill-core/src/kb/typing/block_members.rs
+@@ -964,9 +964,23 @@ pub(super) fn lower_concrete_member_goal(
+     let Some(at) = carrier else {
+         return Some(refuse(kb, "the bracket binds no type the spec is provided at".to_string()));
+     };
+-    let dictionary = match fetch_at_goal(kb, &bracket, &at) {
+-        Ok(dict) => dict,
+-        Err(why) => return Some(refuse(kb, why)),
++    // 077 S3b step 6b PROTOTYPE — at a type that is its own domain, the type itself.
++    let own = if s3b6b() && is_sort_domain_spec(kb, spec) {
++        crate::kb::node_occurrence::value_to_term(kb, &at)
++            .ok()
++            .filter(|&t| whole_type_test_type(kb, t))
++    } else {
++        None
++    };
++    let dictionary = match own {
++        Some(t) => {
++            s3b6b_census(kb, "bracket", kb.qualified_name_of(member), t);
++            Value::term(t)
++        }
++        None => match fetch_at_goal(kb, &bracket, &at) {
++            Ok(dict) => dict,
++            Err(why) => return Some(refuse(kb, why)),
++        },
+     };
+     let leaf = |e: Expr| NodeOccurrence::new_expr(e, site.span, site.owner);
+     let mut operands = vec![leaf(Expr::Spliced(dictionary))];
+diff --git a/rustland/anthill-core/src/kb/typing/relation.rs b/rustland/anthill-core/src/kb/typing/relation.rs
+index aa7cdfe95..25003c890 100644
+--- a/rustland/anthill-core/src/kb/typing/relation.rs
++++ b/rustland/anthill-core/src/kb/typing/relation.rs
+@@ -2579,8 +2579,10 @@ fn domain_param_citation_route(
+         // reads, which may be the type itself (`concrete_domain_or_type`).
+         &mut |kb, ty| {
+             if in_operation {
++                let was = S3B6B_OPERATION_ROUTE.with(|c| c.replace(true));
+                 let route =
+                     sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(ty), &syms, &mut at_ground);
++                S3B6B_OPERATION_ROUTE.with(|c| c.set(was));
+                 if route.is_none() && value_contains_projection(kb, &Value::term(ty)) {
+                     unheld
+                         .borrow_mut()
+@@ -2967,7 +2969,10 @@ fn route_requirement_read(
+     if is_sort_domain_spec(kb, spec_sort) {
+         let ty = arg_types.first()?.clone();
+         let syms = ProjectionSyms::resolve(kb)?;
+-        return sort_domain_route(kb, chain, param_rigids, subst, spec_sort, &ty, &syms, misfits);
++        let was = S3B6B_OPERATION_ROUTE.with(|c| c.replace(c.get() || pending.from.is_body()));
++        let route = sort_domain_route(kb, chain, param_rigids, subst, spec_sort, &ty, &syms, misfits);
++        S3B6B_OPERATION_ROUTE.with(|c| c.set(was));
++        return route;
+     }
+     let anchor = is_anchor_form(kb, spec_sort, op_functor);
+     let read_goal = |kb: &mut KnowledgeBase, types: &[Value]| {
+@@ -4011,6 +4016,15 @@ pub(super) fn sort_domain_route(
+     misfits: &mut Vec<CarriedMisfit>,
+ ) -> Option<TermId> {
+     let ty = walk_type_deep_value(kb, subst, ty);
++    // 077 S3b step 6b PROTOTYPE — a type that is its own domain is its own evidence.
++    if s3b6b() && !S3B6B_OPERATION_ROUTE.with(|c| c.get()) {
++        if let Ok(t) = crate::kb::node_occurrence::value_to_term(kb, &ty) {
++            if whole_type_test_type(kb, t) {
++                s3b6b_census(kb, "route", "-", t);
++                return Some(t);
++            }
++        }
++    }
+     if let Some(fields) = schema_fields(kb, &ty) {
+         let named_tuple = kb.named_tuple_sort()?;
+         let mut subs: Vec<TermId> = Vec::with_capacity(fields.len());
+diff --git a/rustland/anthill-core/src/kb/typing/rules.rs b/rustland/anthill-core/src/kb/typing/rules.rs
+index 6511296d7..5ea26f817 100644
+--- a/rustland/anthill-core/src/kb/typing/rules.rs
++++ b/rustland/anthill-core/src/kb/typing/rules.rs
+@@ -1192,6 +1192,24 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
+                         .map(Vec::from)
+                 })
+             };
++            if fill.is_some() && s3b6b() && mentions_s3b6b_new_sort(kb, bound_tid) {
++                let site = kb
++                    .rule_head_value(rid)
++                    .head(kb)
++                    .functor_sym()
++                    .map(|f| kb.qualified_name_of(f).to_string())
++                    .unwrap_or_default();
++                s3b6b_census(kb, if check_only { "check-only-at-new" } else { "column-at-new" }, &site, bound_tid);
++            }
++            if fill.is_some() && s3b6b() && mentions_whole_type_test(kb, bound_tid) {
++                let site = kb
++                    .rule_head_value(rid)
++                    .head(kb)
++                    .functor_sym()
++                    .map(|f| kb.qualified_name_of(f).to_string())
++                    .unwrap_or_default();
++                s3b6b_census(kb, if check_only { "column-check-only" } else { "column" }, &site, bound_tid);
++            }
+             // The fill APPENDED, and the guard in front of the body (see the doc above); a bound
+             // with no fill keeps the waiting conformance check, which is all it has.
+             match fill {
+@@ -1500,6 +1518,7 @@ fn ground_fill_goals(
+ pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) -> Option<TermId> {
+     debug_assert!(
+         schema_fields(kb, &Value::term(bound)).is_some()
++            || whole_type_test_type(kb, bound)
+             || type_term_head_sym(kb, bound).is_some_and(|h| kb.has_sort_domain(h)),
+         "a fillable bound is a tuple or has a head with a domain",
+     );
+@@ -1613,6 +1632,10 @@ pub(crate) fn typed_query_variable_goals(
+             None,
+         )
+     };
++    // 077 S3b step 6b PROBE.
++    if s3b6b() && bound_is_fillable(kb, bound) && (mentions_s3b6b_new_sort(kb, bound) || mentions_whole_type_test(kb, bound)) {
++        s3b6b_census(kb, "query", "-", bound);
++    }
+     let fill = if bound_is_fillable(kb, bound) {
+         ground_fill_goals(kb, bound, &var_occ, span, &goal)
+     } else {
+@@ -1724,6 +1747,10 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
+ /// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
+ /// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
+ pub(super) fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
++    // 077 S3b step 6b PROTOTYPE — a type that is its own domain.
++    if whole_type_test_type(kb, t) {
++        return true;
++    }
+     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
+         return fields
+             .iter()
+@@ -1745,6 +1772,119 @@ pub(super) fn bound_is_fillable(kb: &KnowledgeBase, t: TermId) -> bool {
+     }
+ }
+ 
++/// 077 S3b step 6b PROTOTYPE — the switch `ANTHILL_S3B6B`: unset as at HEAD; `1`, a function type
++/// and a marker applied are their own domain where they name one type: the check is the type test
++/// at the WHOLE type, and the evidence a citation passes is the type itself.
++pub(crate) fn s3b6b() -> bool {
++    static MODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *MODE.get_or_init(|| match std::env::var("ANTHILL_S3B6B").as_deref() {
++        Ok("1") => true,
++        Ok("0") | Err(_) => false,
++        Ok(other) => panic!("ANTHILL_S3B6B={other}: 0 or 1"),
++    })
++}
++
++/// 077 S3b step 6b PROTOTYPE — is `t` a type whose domain is the type test at the WHOLE type, its
++/// evidence the type itself: a function type, or a MARKER applied — a sort with no constructors
++/// and a type parameter that takes the outer-type test (`fill_derive::why_no_outer_type_test`) —
++/// with every parameter written; and with no variable and no projection, so it names one type
++/// wherever it is read.
++pub(crate) fn whole_type_test_type(kb: &KnowledgeBase, t: TermId) -> bool {
++    if !s3b6b() || term_mentions_var(kb, t) || value_contains_projection(kb, &Value::term(t)) {
++        return false;
++    }
++    let Some(head) = type_term_head_sym(kb, t) else {
++        return false;
++    };
++    let qn = kb.qualified_name_of(head);
++    if qn == "anthill.prelude.TypeExtractor.Arrow" || qn == "anthill.prelude.Function" {
++        return true;
++    }
++    is_marker_sort(kb, head) && marker_written_whole(kb, head, t)
++}
++
++/// 077 S3b step 6b PROTOTYPE — a sort with no constructors and a type parameter that takes the
++/// outer-type test, and has no domain of its own.
++pub(crate) fn is_marker_sort(kb: &KnowledgeBase, s: Symbol) -> bool {
++    kb.has_kind(s, crate::intern::SymbolKind::Sort)
++        && kb.sort_domain(s).is_none()
++        && !kb.type_param_syms_of(kb.canonical_sort_sym(s)).is_empty()
++        && !crate::kb::load::is_prelude_sort_qn(kb.qualified_name_of(s))
++        && !is_sort_param_symbol(kb, s)
++        && crate::kb::fill_derive::why_no_outer_type_test(kb, s).is_none()
++}
++
++/// Does `t`, an application of the marker `s`, write each of its parameters?
++fn marker_written_whole(kb: &KnowledgeBase, s: Symbol, t: TermId) -> bool {
++    let n = kb.type_param_syms_of(kb.canonical_sort_sym(s)).len();
++    match kb.get_term(t) {
++        Term::Fn {
++            pos_args, named_args, ..
++        } => pos_args.is_empty() && named_args.len() == n,
++        _ => false,
++    }
++}
++
++/// 077 S3b step 6b PROTOTYPE — does `t` hold a part [`whole_type_test_type`] reads?
++pub(crate) fn mentions_whole_type_test(kb: &KnowledgeBase, t: TermId) -> bool {
++    if whole_type_test_type(kb, t) {
++        return true;
++    }
++    match kb.get_term(t) {
++        Term::Fn {
++            pos_args, named_args, ..
++        } => {
++            pos_args.iter().any(|&a| mentions_whole_type_test(kb, a))
++                || named_args.iter().any(|&(_, a)| mentions_whole_type_test(kb, a))
++        }
++        _ => false,
++    }
++}
++
++/// 077 S3b step 6b PROBE — one census line, `kind \t site \t type \t test`, to `ANTHILL_S3B6B_LOG`.
++pub(crate) fn s3b6b_census(kb: &KnowledgeBase, kind: &str, site: &str, t: TermId) {
++    let Some(path) = std::env::var_os("ANTHILL_S3B6B_LOG") else {
++        return;
++    };
++    use std::io::Write;
++    let test = std::thread::current().name().unwrap_or("?").to_string();
++    let ty = crate::persistence::print::TermPrinter::new(kb).print_term(t).replace('\t', " ");
++    let line = format!("{kind}\t{site}\t{ty}\t{test}\n");
++    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
++        let _ = f.write_all(line.as_bytes());
++    }
++}
++
++thread_local! {
++    /// 077 S3b step 6b PROBE — the sorts this thread's loads derived a domain for through a field at
++    /// a type that is its own domain, by qualified name: what a column at one now checks.
++    pub(crate) static S3B6B_NEW_SORTS: std::cell::RefCell<std::collections::HashSet<String>> =
++        std::cell::RefCell::new(std::collections::HashSet::new());
++}
++
++/// 077 S3b step 6b PROBE — does `t` name a sort [`S3B6B_NEW_SORTS`] holds?
++pub(crate) fn mentions_s3b6b_new_sort(kb: &KnowledgeBase, t: TermId) -> bool {
++    let named = |s: Symbol| S3B6B_NEW_SORTS.with(|n| n.borrow().contains(kb.qualified_name_of(s)));
++    match kb.get_term(t) {
++        Term::Ref(s) => named(*s),
++        Term::Fn {
++            functor, pos_args, named_args,
++        } => {
++            named(*functor)
++                || pos_args.iter().any(|&a| mentions_s3b6b_new_sort(kb, a))
++                || named_args.iter().any(|&(_, a)| mentions_s3b6b_new_sort(kb, a))
++        }
++        _ => false,
++    }
++}
++
++thread_local! {
++    /// 077 S3b step 6b PROTOTYPE — set while an operation's citation is routed: eval builds a
++    /// dictionary from such a route, and a type is no dictionary, so [`whole_type_test_type`]'s
++    /// shortcut in `sort_domain_route` stands aside there (S3.5b's whole-type pass still holds).
++    pub(crate) static S3B6B_OPERATION_ROUTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
++}
++
+ /// Does the stored type term mention a variable — a rule-scoped one, or the enclosing sort's
+ /// parameter opened per activation? Either way it is not known until the clause runs.
+ pub(super) fn term_mentions_var(kb: &KnowledgeBase, t: TermId) -> bool {
