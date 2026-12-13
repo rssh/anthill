@@ -6,6 +6,7 @@ pub mod defaults;
 pub mod preferences;
 pub(crate) mod discrim;
 pub(crate) mod entity_slots;
+pub mod effect_ctor;
 pub(crate) mod eq_derive;
 pub(crate) mod type_value_derive;
 pub(crate) mod sort_domain_derive;
@@ -68,6 +69,7 @@ const SORT_SCOPED_BUILTIN_RELATIONS: &[(&str, BuiltinTag)] =
 use crate::parse::desugar_target as dt;
 use crate::span::{SourceRegistry, SourceSpan};
 use discrim::SubstTree;
+use effect_ctor::EffectCtor;
 use node_occurrence::NodeOccurrence;
 use resolve::BuiltinTag;
 use term::{Term, TermId, TermSource, TermStore, Var, VarId};
@@ -14223,14 +14225,30 @@ impl KnowledgeBase {
 
     // ── EffectExpression builders (WI-307 v1a) ──────────────────────────
 
+    /// THE term builder of the row algebra: `ctor` applied to `args`, one per field in
+    /// declared order (`ctor.fields()`). The named builders below are this at one
+    /// constructor; none spells a constructor or a field of its own (WI-20260930-K5KQ9).
+    pub fn make_effect_expression(&mut self, ctor: EffectCtor, args: &[TermId]) -> TermId {
+        let fields = ctor.fields();
+        assert_eq!(
+            args.len(),
+            fields.len(),
+            "`{}` takes {} argument(s), one per field {fields:?}",
+            ctor.local_name(),
+            fields.len()
+        );
+        let sym = self.effect_ctor_sym(ctor);
+        let named_args: SmallVec<[(Symbol, TermId); 2]> = fields
+            .iter()
+            .zip(args)
+            .map(|(field, &arg)| (self.intern(field), arg))
+            .collect();
+        self.make_entity_term(sym, SmallVec::new(), named_args)
+    }
+
     /// EffectExpression `empty_row` — the closed empty row `{}` (pure).
     pub fn make_effect_expression_empty_row(&mut self) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.empty_row");
-        self.alloc(Term::Fn {
-            functor: sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        })
+        self.make_effect_expression(EffectCtor::EmptyRow, &[])
     }
 
     /// WI-337: bootstrap-safe variant of the
@@ -14246,26 +14264,15 @@ impl KnowledgeBase {
     /// the soundness-preserving fallback (typically "reject the missing
     /// side" so the check returns false without claiming compatibility).
     pub fn try_make_empty_effects_rows(&mut self) -> Option<TermId> {
-        let empty_sym = self.try_resolve_symbol("anthill.prelude.EffectExpression.empty_row")?;
-        let rows_sym = self.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")?;
-        let empty = self.alloc(Term::Fn {
-            functor: empty_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let expr_key = self.intern("effects_expr");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((expr_key, empty));
-        Some(self.make_entity_term(rows_sym, SmallVec::new(), named_args))
+        self.try_effect_ctor_sym(EffectCtor::EmptyRow)?;
+        self.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")?;
+        let empty = self.make_effect_expression_empty_row();
+        Some(self.make_effects_rows_type(empty))
     }
 
     /// EffectExpression `present(label: Type)` — a single present effect.
     pub fn make_effect_expression_present(&mut self, label: TermId) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.present");
-        let label_key = self.intern("label");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((label_key, label));
-        self.make_entity_term(sym, SmallVec::new(), named_args)
+        self.make_effect_expression(EffectCtor::Present, &[label])
     }
 
     /// EffectExpression `guarded(label: Type, guard: List[reflect.Term])` — a
@@ -14275,47 +14282,27 @@ impl KnowledgeBase {
     /// `present(label)` (not produced here). Conservatively present until discharge
     /// (WI-067).
     pub fn make_effect_expression_guarded(&mut self, label: TermId, guard: TermId) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.guarded");
-        let label_key = self.intern("label");
-        let guard_key = self.intern("guard");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((label_key, label));
-        named_args.push((guard_key, guard));
-        self.make_entity_term(sym, SmallVec::new(), named_args)
+        self.make_effect_expression(EffectCtor::Guarded, &[label, guard])
     }
 
     /// EffectExpression `absent(label: Type)` — `-e` absence guarantee.
     /// Unused in v1a (presence-only); reserved for v1b's `lacks` constraints.
     pub fn make_effect_expression_absent(&mut self, label: TermId) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.absent");
-        let label_key = self.intern("label");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((label_key, label));
-        self.make_entity_term(sym, SmallVec::new(), named_args)
+        self.make_effect_expression(EffectCtor::Absent, &[label])
     }
 
     /// EffectExpression `open(tail: Type)` — a row variable tail, carrying
     /// the tail `Type` (a `Term::Var` for an unbound row, or a resolved row
     /// type after substitution).
     pub fn make_effect_expression_open(&mut self, tail: TermId) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.open");
-        let tail_key = self.intern("tail");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((tail_key, tail));
-        self.make_entity_term(sym, SmallVec::new(), named_args)
+        self.make_effect_expression(EffectCtor::Open, &[tail])
     }
 
     /// EffectExpression `merge(left, right)` — union of two expressions.
     /// The canonical row form right-folds present labels into this:
     /// `merge(present(l₁), merge(present(l₂), …, tail))`.
     pub fn make_effect_expression_merge(&mut self, left: TermId, right: TermId) -> TermId {
-        let sym = self.resolve_symbol("anthill.prelude.EffectExpression.merge");
-        let left_key = self.intern("left");
-        let right_key = self.intern("right");
-        let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
-        named_args.push((left_key, left));
-        named_args.push((right_key, right));
-        self.make_entity_term(sym, SmallVec::new(), named_args)
+        self.make_effect_expression(EffectCtor::Merge, &[left, right])
     }
 
     /// Wrap an EffectExpression in the `effects_rows(effects_expr: …)` Type
@@ -14398,13 +14385,6 @@ impl KnowledgeBase {
         // labels are still wrapped in `present(label)`. Mixed input is
         // sorted by display name with the wrapper applied so canonical
         // form is stable regardless of how each atom arrived.
-        use crate::kb::term::Term;
-        let absent_sym = self.try_resolve_symbol("anthill.prelude.EffectExpression.absent");
-        let present_sym = self.try_resolve_symbol("anthill.prelude.EffectExpression.present");
-        // WI-478: a `guarded(label, guard)` atom (a ground guarded effect) is, like
-        // `present`/`absent`, already a complete EffectExpression atom — keep it
-        // as-is rather than wrapping the whole `guarded(…)` Fn in `present(…)`.
-        let guarded_sym = self.try_resolve_symbol("anthill.prelude.EffectExpression.guarded");
         let mut atoms: Vec<TermId> = Vec::new();
         // WI-441: ALL row-tail Vars are collected — a row UNION (`{SourceEffects,
         // TransformEffects}`, the lazy combinators' merge row) folds each as its own
@@ -14416,26 +14396,22 @@ impl KnowledgeBase {
             // WI-441: a SORT-level row param referenced in a written row lowers
             // as `Ref(S.E)` (it is not a type param of the CURRENT scope) — its
             // `SortAlias` target Var is the row tail every other reader binds.
-            let row_var = self.row_tail_var_of(e);
-            match self.get_term(e) {
-                _ if row_var.is_some() => {
-                    let v = row_var.expect("checked is_some");
-                    if !tail_vars.contains(&v) {
-                        tail_vars.push(v);
-                    }
+            if let Some(v) = self.row_tail_var_of(e) {
+                if !tail_vars.contains(&v) {
+                    tail_vars.push(v);
                 }
-                Term::Fn { functor, .. }
-                    if Some(*functor) == absent_sym
-                        || Some(*functor) == present_sym
-                        || Some(*functor) == guarded_sym =>
-                {
-                    // Pre-built EffectExpression atom (WI-327 `-E` →
-                    // `absent(E)`, any prior `present(E)` wrapper, or a WI-478
-                    // `guarded(label, guard)`). Keep as-is.
-                    atoms.push(e);
+                continue;
+            }
+            match self.effect_ctor_of(&e) {
+                // Pre-built EffectExpression atom (WI-327 `-E` → `absent(E)`, any prior
+                // `present(E)` wrapper, or a WI-478 `guarded(label, guard)` — like
+                // `present`/`absent`, already a complete atom). Keep as-is.
+                Some(EffectCtor::Absent | EffectCtor::Present | EffectCtor::Guarded) => {
+                    atoms.push(e)
                 }
-                _ => {
-                    // Bare label — wrap in present().
+                // Bare label — wrap in present(). A row's structure standing where a label
+                // goes is wrapped too, as it always was; the row readers refuse it.
+                Some(EffectCtor::Merge | EffectCtor::Open | EffectCtor::EmptyRow) | None => {
                     let wrapped = self.make_effect_expression_present(e);
                     atoms.push(wrapped);
                 }
@@ -18527,8 +18503,8 @@ mod tests {
 
         let arrow_sym = kb.resolve_symbol("anthill.prelude.TypeExtractor.Arrow");
         let effects_rows_sym = kb.resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows");
-        let merge_sym = kb.resolve_symbol("anthill.prelude.EffectExpression.merge");
-        let absent_sym = kb.resolve_symbol("anthill.prelude.EffectExpression.absent");
+        let merge_sym = kb.effect_ctor_sym(EffectCtor::Merge);
+        let absent_sym = kb.effect_ctor_sym(EffectCtor::Absent);
 
         let param_key = kb.intern("param");
         let result_key = kb.intern("result");

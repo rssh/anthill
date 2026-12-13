@@ -908,75 +908,49 @@ pub(crate) fn effects_rows_to_flat_list(kb: &KnowledgeBase, ty: TermId) -> Vec<T
     let mut out: Vec<TermId> = Vec::new();
     let mut stack: Vec<TermId> = vec![expr];
     while let Some(node) = stack.pop() {
-        match kb.get_term(node) {
-            // Bare Var inside effects_rows is an open-row tail
-            // (`effects_rows(?expr)`). Treat
-            // as if wrapped in `open(tail = ?expr)` — pushing it to `out`
-            // keeps the row-tail visible to downstream readers.
-            Term::Var(_) => out.push(node),
-            Term::Fn {
-                functor,
-                named_args,
-                ..
-            } => {
-                let name = kb.local_name_of(*functor);
-                match name {
-                    "empty_row" => {}
-                    "present" => {
-                        if let Some(label) = get_named_arg(kb, named_args, "label") {
-                            out.push(label);
-                        }
-                    }
-                    // WI-478: a guarded atom is CONSERVATIVELY PRESENT (no discharge
-                    // in phase 1) — surface its label exactly like `present`, dropping
-                    // the `guard`. So a guarded effect propagates / is satisfiable like
-                    // the unconditional one until discharge (WI-067) lands.
-                    "guarded" => {
-                        if let Some(label) = get_named_arg(kb, named_args, "label") {
-                            out.push(label);
-                        }
-                    }
-                    "absent" => {
-                        // v1a presence-only — lacks-constraint slot lands w/ v1b.
-                    }
-                    "open" => {
-                        if let Some(tail) = get_named_arg(kb, named_args, "tail") {
-                            out.push(tail);
-                        }
-                    }
-                    "merge" => {
-                        // Push right first so left is visited first (LIFO).
-                        // The walk is shape-agnostic: nested merges in
-                        // either subtree are descended structurally rather
-                        // than peeked at the head — non-canonical
-                        // associativity no longer drops payload.
-                        if let Some(r) = get_named_arg(kb, named_args, "right") {
-                            stack.push(r);
-                        }
-                        if let Some(l) = get_named_arg(kb, named_args, "left") {
-                            stack.push(l);
-                        }
-                    }
-                    _ => {
-                        // Unknown functor inside an EffectExpression payload
-                        // — likely an upstream construction bug. Surface in
-                        // dev builds; tolerate in release (caller decides).
-                        debug_assert!(
-                            false,
-                            "unexpected functor in EffectExpression walk: {}",
-                            name
-                        );
-                    }
-                }
-            }
-            // WI-511: a 0-ary effect constructor (`empty_row`) is stored as the
-            // canonical `Ref` form after the alloc flip; the closed empty row
-            // carries no atoms — same as the `Fn{empty_row}` arm above.
-            Term::Ref(s) if kb.local_name_of(*s) == "empty_row" => {}
-            // Term::Ref / Const / Ident / Bottom inside an EffectExpression
-            // are ill-typed — surface in dev, ignore in release.
-            _ => {
-                debug_assert!(false, "unexpected term shape in EffectExpression walk");
+        // Bare Var inside effects_rows is an open-row tail (`effects_rows(?expr)`). Treat
+        // as if wrapped in `open(tail = ?expr)` — pushing it to `out` keeps the row-tail
+        // visible to downstream readers.
+        if matches!(kb.get_term(node), Term::Var(_)) {
+            out.push(node);
+            continue;
+        }
+        // WI-511: a 0-ary constructor (`empty_row`) is the bare `Ref` its canon makes, read
+        // by `effect_ctor_of` as an application is.
+        let Some(ctor) = kb.effect_ctor_of(&TermIdView(node)) else {
+            // Anything else inside an EffectExpression payload — a functor of no
+            // constructor, a literal — is an upstream construction bug. Surface it in dev
+            // builds; tolerate it in release (the caller decides).
+            debug_assert!(
+                false,
+                "unexpected term in EffectExpression walk: {:?}",
+                kb.get_term(node)
+            );
+            continue;
+        };
+        let child = |key: &str| match kb.get_term(node) {
+            Term::Fn { named_args, .. } => get_named_arg(kb, named_args, key),
+            _ => None,
+        };
+        match ctor {
+            EffectCtor::EmptyRow => {}
+            EffectCtor::Present => out.extend(child("label")),
+            // WI-478: a guarded atom is CONSERVATIVELY PRESENT (no discharge in phase 1) —
+            // surface its label exactly like `present`, dropping the `guard`. So a guarded
+            // effect propagates / is satisfiable like the unconditional one until
+            // discharge (WI-067) lands.
+            EffectCtor::Guarded => out.extend(child("label")),
+            // v1a presence-only — lacks-constraint slot lands w/ v1b.
+            EffectCtor::Absent => {}
+            EffectCtor::Open => out.extend(child("tail")),
+            EffectCtor::Merge => {
+                // Push right first so left is visited first (LIFO). The walk is
+                // shape-agnostic: nested merges in either subtree are descended
+                // structurally rather than peeked at the head — non-canonical
+                // associativity no longer drops payload.
+                let (left, right) = (child("left"), child("right"));
+                stack.extend(right);
+                stack.extend(left);
             }
         }
     }

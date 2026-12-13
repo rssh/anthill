@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use smallvec::SmallVec;
 
+use super::effect_ctor::EffectCtor;
 use super::entity_slots::{self, expr_node};
 use super::node_occurrence::{self, Expr, NodeOccurrence, ReflectForm};
 use super::op_info::{AddedBy, AddedClause, OperationContract, WrittenClause};
@@ -2421,6 +2422,21 @@ pub enum LoadError {
         namespace: String,
         span: Span,
     },
+    /// WI-20260930-K5KQ9 — the declaration of `anthill.prelude.EffectExpression` and the
+    /// engine's one classification of its constructors ([`EffectCtor`]) disagree. Every
+    /// reader of a row decodes a constructor there and matches it exhaustively, so a
+    /// constructor the declaration writes and the table does not is one no reader can
+    /// see — it was refused by one, printed as a label by another, unknown to a third —
+    /// and one the table has and the declaration does not is built by the engine with no
+    /// declaration behind it. Both are a mismatch between the library and the engine
+    /// built with it, refused where the sort's body loads.
+    EffectExpressionDrift {
+        /// Constructors the declaration writes that [`EffectCtor`] does not classify.
+        unclassified: Vec<String>,
+        /// Constructors [`EffectCtor`] classifies that the declaration does not write.
+        undeclared: Vec<String>,
+        span: Span,
+    },
     /// WI-582 / WI-903 — a typed rule pattern (`?x: T`) written on a rule shape
     /// whose firing site never consults it. The bound is read by ONE predicate,
     /// [`super::typing::typed_pattern_bounds_hold`], at the two sites that fire a
@@ -3733,6 +3749,7 @@ impl LoadError {
             | LoadError::AliasArgumentRebound { span, .. }
             | LoadError::PublicAliasOfInternal { span, .. }
             | LoadError::ProvidesClauseNeedsSort { span, .. }
+            | LoadError::EffectExpressionDrift { span, .. }
             | LoadError::RuleHeadOwnedByNoScope { span, .. }
             | LoadError::RuleHeadImportCapturedByLocal { span, .. }
             | LoadError::PredicateHeadsSpanFiles { span, .. }
@@ -5136,6 +5153,17 @@ impl LoadError {
                     provides_needs_sort_message(namespace)
                 )
             }
+            LoadError::EffectExpressionDrift {
+                unclassified,
+                undeclared,
+                span,
+            } => {
+                format!(
+                    "{}: {}",
+                    loc.format_start(*span),
+                    effect_expression_drift_message(unclassified, undeclared)
+                )
+            }
             LoadError::ProvidesNamesDataSort {
                 spec,
                 provider,
@@ -5702,6 +5730,19 @@ impl std::fmt::Display for LoadError {
                     f,
                     "{} at {}..{}",
                     provides_needs_sort_message(namespace),
+                    span.start,
+                    span.end
+                )
+            }
+            LoadError::EffectExpressionDrift {
+                unclassified,
+                undeclared,
+                span,
+            } => {
+                write!(
+                    f,
+                    "{} at {}..{}",
+                    effect_expression_drift_message(unclassified, undeclared),
                     span.start,
                     span.end
                 )
@@ -10424,6 +10465,31 @@ fn secondary_entry_message(
          sort's own scope (proposal 059 R2/R3), and may add members and spec claims, \
          never identity. Write it in the sort's own declaration instead, or at an \
          address no sort occupies."
+    )
+}
+
+/// WI-20260930-K5KQ9 — the sentence for [`LoadError::EffectExpressionDrift`], one owner
+/// for both renderings ([`provides_needs_sort_message`] says why).
+fn effect_expression_drift_message(unclassified: &[String], undeclared: &[String]) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if !unclassified.is_empty() {
+        parts.push(format!(
+            "it declares {} that the engine does not classify",
+            unclassified.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !undeclared.is_empty() {
+        parts.push(format!(
+            "it does not declare {}, which the engine builds",
+            undeclared.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    format!(
+        "`{}` does not match the engine's constructors of the effect-row algebra: {}. Every \
+         reader of a row matches the constructors in `EffectCtor` (kb/effect_ctor.rs) and no \
+         others, so the declaration and that table change together.",
+        EffectCtor::SORT,
+        parts.join("; ")
     )
 }
 
@@ -16921,9 +16987,13 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // form for the arrow.effects field without depending on stdlib load
     // order. The stdlib `sort.anthill` re-declares the enum; the loader's
     // existing `if defined` guards make the re-declare idempotent.
+    //
+    // EVERY constructor the engine classifies, read off the one table
+    // (WI-20260930-K5KQ9) — `guarded` was the one this list left out, so a builder of it
+    // panicked on a KB the stdlib had not loaded where its siblings' did not.
     let effect_expr_sort_sym = kb.symbols.define(
         "EffectExpression",
-        "anthill.prelude.EffectExpression",
+        EffectCtor::SORT,
         SymbolKind::Sort,
         prelude_scope,
     );
@@ -16935,36 +17005,14 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
             is_enclosing: true,
         },
     );
-    kb.symbols.define(
-        "empty_row",
-        "anthill.prelude.EffectExpression.empty_row",
-        SymbolKind::Entity,
-        effect_expr_sort_scope,
-    );
-    kb.symbols.define(
-        "present",
-        "anthill.prelude.EffectExpression.present",
-        SymbolKind::Entity,
-        effect_expr_sort_scope,
-    );
-    kb.symbols.define(
-        "absent",
-        "anthill.prelude.EffectExpression.absent",
-        SymbolKind::Entity,
-        effect_expr_sort_scope,
-    );
-    kb.symbols.define(
-        "open",
-        "anthill.prelude.EffectExpression.open",
-        SymbolKind::Entity,
-        effect_expr_sort_scope,
-    );
-    kb.symbols.define(
-        "merge",
-        "anthill.prelude.EffectExpression.merge",
-        SymbolKind::Entity,
-        effect_expr_sort_scope,
-    );
+    for &ctor in EffectCtor::ALL {
+        kb.symbols.define(
+            ctor.local_name(),
+            ctor.qualified_name(),
+            SymbolKind::Entity,
+            effect_expr_sort_scope,
+        );
+    }
 
     // anthill.prelude.EffectsRuntime — variant-7 kind anchor (WI-320).
     // Pre-registered so the bridge-fact emission below can resolve the
@@ -49942,6 +49990,29 @@ impl<'a> Loader<'a> {
     /// carrier bindings). Returns the carrier bindings it displaced, which
     /// [`Self::exit_sort_with_body`] puts back. The descent between the two
     /// halves is [`walk_scopes`]'s (WI-953).
+    /// WI-20260930-K5KQ9 — the constructors the body of `EffectExpression` declares
+    /// (`declared`), held to the engine's one classification of them ([`EffectCtor`]) both
+    /// ways: [`LoadError::EffectExpressionDrift`] for a difference.
+    fn check_effect_expression_constructors(&mut self, declared: &[Symbol], span: Span) {
+        let unclassified: Vec<String> = declared
+            .iter()
+            .filter(|&&c| self.kb.effect_ctor(c).is_none())
+            .map(|&c| self.kb.local_name_of(c).to_string())
+            .collect();
+        let undeclared: Vec<String> = EffectCtor::ALL
+            .iter()
+            .filter(|&&ctor| !declared.iter().any(|&c| self.kb.effect_ctor(c) == Some(ctor)))
+            .map(|ctor| ctor.local_name().to_string())
+            .collect();
+        if !unclassified.is_empty() || !undeclared.is_empty() {
+            self.errors.push(LoadError::EffectExpressionDrift {
+                unclassified,
+                undeclared,
+                span,
+            });
+        }
+    }
+
     fn enter_sort_with_body(
         &mut self,
         s: &SortWithBody,
@@ -49997,12 +50068,14 @@ impl<'a> Loader<'a> {
         // same fields separately (the sort-body double-lower), so the fact and the
         // registry were two lowerings of one written type.
         let ei_syms = self.entity_info_syms();
+        let mut declared_ctors: Vec<Symbol> = Vec::new();
         for item in &s.items {
             if let Item::Entity(e) = item {
                 if !entity_is_direct_child(e) {
                     continue;
                 }
                 let ctor_term = self.name_to_sort_term(&e.name);
+                declared_ctors.push(self.kb.name_term_sym(ctor_term));
                 // WI-926 (§6.3): an eponymous constructor resolves to the sort's
                 // OWN symbol, so there is no entity→parent edge to record — the
                 // two ends would be the same node. Registering it would make
@@ -50025,6 +50098,10 @@ impl<'a> Loader<'a> {
                 let lowered = self.declared_field_values(e, self.kb.name_term_sym(ctor_term));
                 self.emit_entity_info(e, ctor_term, &lowered, &ei_syms, parent_domain);
             }
+        }
+
+        if self.kb.qualified_name_of(sort_domain) == EffectCtor::SORT {
+            self.check_effect_expression_constructors(&declared_ctors, s.span);
         }
 
         // Emit member facts for direct children

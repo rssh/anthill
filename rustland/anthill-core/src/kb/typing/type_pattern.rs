@@ -657,11 +657,7 @@ pub(super) fn is_empty_row<V: TermView>(kb: &KnowledgeBase, v: &V) -> bool {
     let TypeExtractor::EffectsRows(expression) = extract_type(kb, v) else {
         return false;
     };
-    matches!(
-        expression.head(kb),
-        ViewHead::Functor { functor: f, .. }
-            if kb.qualified_name_of(f) == "anthill.prelude.EffectExpression.empty_row"
-    )
+    kb.effect_ctor_of(&expression) == Some(EffectCtor::EmptyRow)
 }
 
 /// [`below`] for two sort-headed types; `owner` is the sort whose parameters `b`'s arguments

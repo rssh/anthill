@@ -279,35 +279,6 @@ pub(super) fn named_tuple_value(
     }
 }
 
-/// WI-20260929-0RP29 — the `EffectExpression` node forms that hold children (`empty_row`
-/// holds none and reads as a sort reference).
-#[derive(Clone, Copy)]
-pub(super) enum EffectForm {
-    Merge,
-    Present,
-    Absent,
-    Guarded,
-    Open,
-}
-
-/// The `EffectExpression` form headed by `f`, or `None` for any other head. A constructor
-/// this does not list falls to the application arm, which refuses to rebuild under it.
-pub(super) fn effect_expr_form(kb: &KnowledgeBase, f: Symbol) -> Option<EffectForm> {
-    Some(
-        match kb
-            .qualified_name_of(f)
-            .strip_prefix("anthill.prelude.EffectExpression.")?
-        {
-            "merge" => EffectForm::Merge,
-            "present" => EffectForm::Present,
-            "absent" => EffectForm::Absent,
-            "guarded" => EffectForm::Guarded,
-            "open" => EffectForm::Open,
-            _ => return None,
-        },
-    )
-}
-
 /// WI-20260929-0RP29 — a type child on a carrier the type builders take, or why it is not a
 /// type. A term, an occurrence and a variable are children as they are. A raw LEAF a σ walk
 /// left (`Value::SymbolRef`, the `Term::Ref` not yet interned) is held as its term, as
@@ -382,30 +353,35 @@ pub(super) fn entity_type_on_builders(kb: &mut KnowledgeBase, v: &Value) -> Resu
                 _ => Err("a spec view that holds a value, which is not a type".to_string()),
             }
         }
-        TypeExtractor::Parameterized { base, bindings } => match effect_expr_form(kb, base) {
+        TypeExtractor::Parameterized { base, bindings } => match kb.effect_ctor(base) {
             Some(form) => {
                 let read = |kb: &mut KnowledgeBase, key: &str| -> Result<TypeChild, String> {
                     let c = required(kb, key)?;
                     child(kb, c)
                 };
                 let node = match form {
-                    EffectForm::Merge => EffectExprNode::Merge {
+                    EffectCtor::Merge => EffectExprNode::Merge {
                         left: read(kb, "left")?,
                         right: read(kb, "right")?,
                     },
-                    EffectForm::Open => EffectExprNode::Open {
+                    EffectCtor::Open => EffectExprNode::Open {
                         tail: read(kb, "tail")?,
                     },
-                    EffectForm::Present => EffectExprNode::Present {
+                    EffectCtor::Present => EffectExprNode::Present {
                         label: read(kb, "label")?,
                     },
-                    EffectForm::Absent => EffectExprNode::Absent {
+                    EffectCtor::Absent => EffectExprNode::Absent {
                         label: read(kb, "label")?,
                     },
-                    EffectForm::Guarded => EffectExprNode::Guarded {
+                    EffectCtor::Guarded => EffectExprNode::Guarded {
                         label: read(kb, "label")?,
                         guard: required(kb, "guard")?,
                     },
+                    // Nullary, so an application of it holds arguments it does not have.
+                    EffectCtor::EmptyRow => {
+                        return Err("the empty row applied to arguments, which it has none of"
+                            .to_string())
+                    }
                 };
                 Ok(Value::Node(NodeOccurrence::new_effect_expr(
                     node, sp, owner,

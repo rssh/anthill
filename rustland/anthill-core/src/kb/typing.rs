@@ -39,6 +39,7 @@ use std::rc::Rc;
 use smallvec::SmallVec;
 
 use super::discrim::SubstTree;
+use super::effect_ctor::EffectCtor;
 use super::load::LoadError;
 use super::node_occurrence::{
     for_each_child, for_each_pattern_binder, for_each_pattern_child, materialize_from_handle,

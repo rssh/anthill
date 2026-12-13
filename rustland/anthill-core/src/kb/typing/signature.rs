@@ -4196,18 +4196,15 @@ pub(super) fn peel_effect_atom_noting_absence(
         // By the constructor's qualified name, as `row_atoms` reads them: a sort of the
         // program's own named `absent` is no wrapper (MEASURED: `effects {absent[label =
         // Int64]}` over a user effect `absent` was refused, its label read as the effect).
-        let wrapper = cur.head(kb).functor_sym().map(|f| kb.qualified_name_of(f)).filter(|qn| {
-            matches!(
-                *qn,
-                "anthill.prelude.EffectExpression.guarded"
-                    | "anthill.prelude.EffectExpression.absent"
-                    | "anthill.prelude.EffectExpression.present"
-            )
-        });
-        let Some(wrapper) = wrapper else {
-            return (cur, denied);
+        let absent = match kb.effect_ctor_of(&cur) {
+            Some(EffectCtor::Absent) => true,
+            Some(EffectCtor::Guarded | EffectCtor::Present) => false,
+            // Not an atom over a label: what the peel reached.
+            Some(EffectCtor::Merge | EffectCtor::Open | EffectCtor::EmptyRow) | None => {
+                return (cur, denied)
+            }
         };
-        denied |= wrapper == "anthill.prelude.EffectExpression.absent";
+        denied |= absent;
         match named_child_value(kb, &cur, label_key) {
             Some(inner) => cur = inner,
             // A wrapper with no `label` child is malformed; return it so the caller
@@ -5023,15 +5020,16 @@ enum DeclaredLabel {
 }
 
 fn declared_member_label(kb: &KnowledgeBase, e: &Value) -> DeclaredLabel {
-    match e.head(kb).functor_sym().map(|f| kb.qualified_name_of(f)) {
-        Some("anthill.prelude.EffectExpression.absent") => DeclaredLabel::Denied,
-        Some(
-            "anthill.prelude.EffectExpression.present" | "anthill.prelude.EffectExpression.guarded",
-        ) => match view_child_value(kb, e, "label") {
+    match kb.effect_ctor_of(e) {
+        Some(EffectCtor::Absent) => DeclaredLabel::Denied,
+        Some(EffectCtor::Present | EffectCtor::Guarded) => match view_child_value(kb, e, "label") {
             Some(label) => DeclaredLabel::Label(label),
             None => DeclaredLabel::Unread,
         },
-        _ => DeclaredLabel::Label(e.clone()),
+        // A member that is no atom over a label is read as the label it stands for.
+        Some(EffectCtor::Merge | EffectCtor::Open | EffectCtor::EmptyRow) | None => {
+            DeclaredLabel::Label(e.clone())
+        }
     }
 }
 

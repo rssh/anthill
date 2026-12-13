@@ -2657,6 +2657,50 @@ pub enum EffectExprNode {
     EmptyRow,
 }
 
+impl EffectExprNode {
+    /// The constructor this node is — the one classification
+    /// ([`crate::kb::effect_ctor`], WI-20260930-K5KQ9), so the view reads the node's
+    /// functor and fields off it and spells neither.
+    pub fn ctor(&self) -> crate::kb::effect_ctor::EffectCtor {
+        use crate::kb::effect_ctor::EffectCtor;
+        match self {
+            EffectExprNode::Merge { .. } => EffectCtor::Merge,
+            EffectExprNode::Present { .. } => EffectCtor::Present,
+            EffectExprNode::Guarded { .. } => EffectCtor::Guarded,
+            EffectExprNode::Absent { .. } => EffectCtor::Absent,
+            EffectExprNode::Open { .. } => EffectCtor::Open,
+            EffectExprNode::EmptyRow => EffectCtor::EmptyRow,
+        }
+    }
+
+    /// The node's children in its constructor's declared field order — `ctor().fields()[i]`
+    /// names `children()[i]` — so a reader keyed by field takes the child by position and
+    /// spells no field of its own.
+    pub fn children(&self) -> SmallVec<[EffectChild<'_>; 2]> {
+        match self {
+            EffectExprNode::Merge { left, right } => {
+                SmallVec::from_buf([EffectChild::Type(left), EffectChild::Type(right)])
+            }
+            EffectExprNode::Present { label } | EffectExprNode::Absent { label } => {
+                smallvec::smallvec![EffectChild::Type(label)]
+            }
+            EffectExprNode::Guarded { label, guard } => {
+                SmallVec::from_buf([EffectChild::Type(label), EffectChild::Goals(guard)])
+            }
+            EffectExprNode::Open { tail } => smallvec::smallvec![EffectChild::Type(tail)],
+            EffectExprNode::EmptyRow => SmallVec::new(),
+        }
+    }
+}
+
+/// A child of an [`EffectExprNode`]: a type, or the goals a `guarded` atom's guard holds
+/// (a `List[reflect.Term]`, which is no type).
+#[derive(Clone, Copy)]
+pub enum EffectChild<'a> {
+    Type(&'a TypeChild),
+    Goals(&'a Value),
+}
+
 /// Walk a NodeOccurrence tree top-down, invoking `visit(occ, class)`
 /// at every `NodeKind::Expr` whose `classification` RefCell is set.
 /// Children of every Expr variant are visited regardless of whether
@@ -4248,7 +4292,7 @@ pub(crate) fn type_in_clause_canon(kb: &mut KnowledgeBase, t: TermId) -> TermId 
 
 /// Is `functor` a row's tail atom, `open(tail)`?
 fn is_open_row_atom(kb: &KnowledgeBase, functor: Symbol) -> bool {
-    kb.qualified_name_of(functor) == "anthill.prelude.EffectExpression.open"
+    kb.effect_ctor(functor) == Some(crate::kb::effect_ctor::EffectCtor::Open)
 }
 
 /// [`type_in_clause_canon`] of a type on whatever carrier it rides: a type that holds a

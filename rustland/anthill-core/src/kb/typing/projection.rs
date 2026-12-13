@@ -1668,7 +1668,7 @@ fn eliminate_in(
         TypeExtractor::Parameterized { base, bindings } if is_sort_view_functor(kb, base) => {
             eliminate_spec_view(kb, ty, bindings, cx)
         }
-        TypeExtractor::Parameterized { base, bindings } => match effect_expr_form(kb, base) {
+        TypeExtractor::Parameterized { base, bindings } => match kb.effect_ctor(base) {
             Some(form) => eliminate_effect_expr(kb, ty, form, sp, owner, cx),
             None => {
                 let Some(bindings) = eliminate_named(kb, bindings, cx)? else {
@@ -1872,7 +1872,7 @@ fn eliminate_spec_view(
 fn eliminate_effect_expr(
     kb: &mut KnowledgeBase,
     ty: &Value,
-    form: EffectForm,
+    form: EffectCtor,
     sp: crate::span::SourceSpan,
     owner: Option<Symbol>,
     cx: &Discharge,
@@ -1884,7 +1884,7 @@ fn eliminate_effect_expr(
             .map(|mut vs| vs.pop().expect("one child in, one out")))
     };
     let node = match form {
-        EffectForm::Merge => {
+        EffectCtor::Merge => {
             let halves = [
                 required_child(kb, ty, "left", cx)?,
                 required_child(kb, ty, "right", cx)?,
@@ -1894,8 +1894,8 @@ fn eliminate_effect_expr(
             };
             EffectExprNode::Merge { left, right }
         }
-        EffectForm::Open | EffectForm::Present => {
-            let key = if matches!(form, EffectForm::Open) {
+        EffectCtor::Open | EffectCtor::Present => {
+            let key = if matches!(form, EffectCtor::Open) {
                 "tail"
             } else {
                 "label"
@@ -1908,15 +1908,17 @@ fn eliminate_effect_expr(
                 return child_type_value(kb, expr, cx).map(Some);
             }
             let c = value_to_type_child_at(kb, &v, sp, owner);
-            if matches!(form, EffectForm::Open) {
+            if matches!(form, EffectCtor::Open) {
                 EffectExprNode::Open { tail: c }
             } else {
                 EffectExprNode::Present { label: c }
             }
         }
+        // Nullary: no child to eliminate.
+        EffectCtor::EmptyRow => return Ok(None),
         // An absent or guarded atom is placed over its label, or over each atom of the row the
         // label grounded to ([`distribute_atom_over_row`]).
-        EffectForm::Absent => {
+        EffectCtor::Absent => {
             let Some(label) = only(kb, "label")? else {
                 return Ok(None);
             };
@@ -1924,7 +1926,7 @@ fn eliminate_effect_expr(
             let absent = |c: TypeChild| EffectExprNode::Absent { label: c };
             return distribute_atom_over_row(kb, &row, &absent, sp, owner, cx).map(Some);
         }
-        EffectForm::Guarded => {
+        EffectCtor::Guarded => {
             let guard = required_child(kb, ty, "guard", cx)?;
             if value_contains_projection(kb, &guard) {
                 return Err(cx.refuse(
@@ -1965,17 +1967,9 @@ fn distribute_atom_over_row(
     cx: &Discharge,
 ) -> Result<Value, TypeError> {
     let node = |node: EffectExprNode| Value::Node(NodeOccurrence::new_effect_expr(node, sp, owner));
-    if let Some(s) = view_ref_symbol(kb, expr) {
-        if kb.qualified_name_of(s) == "anthill.prelude.EffectExpression.empty_row" {
-            return Ok(expr.clone());
-        }
-    }
-    let form = match extract_type(kb, expr) {
-        TypeExtractor::Parameterized { base, .. } => effect_expr_form(kb, base),
-        _ => None,
-    };
-    match form {
-        Some(EffectForm::Merge) => {
+    match kb.effect_ctor_of(expr) {
+        Some(EffectCtor::EmptyRow) => Ok(expr.clone()),
+        Some(EffectCtor::Merge) => {
             let left = required_child(kb, expr, "left", cx)?;
             let right = required_child(kb, expr, "right", cx)?;
             let left = distribute_atom_over_row(kb, &left, atom, sp, owner, cx)?;
@@ -1985,17 +1979,17 @@ fn distribute_atom_over_row(
                 right: value_to_type_child_at(kb, &right, sp, owner),
             }))
         }
-        Some(EffectForm::Present) => {
+        Some(EffectCtor::Present) => {
             let label = required_child(kb, expr, "label", cx)?;
             let label = value_to_type_child_at(kb, &label, sp, owner);
             Ok(node(atom(label)))
         }
-        Some(EffectForm::Open) => {
+        Some(EffectCtor::Open) => {
             let tail = required_child(kb, expr, "tail", cx)?;
             let row = effects_rows_inner(kb, &tail).unwrap_or(tail);
             distribute_atom_over_row(kb, &row, atom, sp, owner, cx)
         }
-        Some(EffectForm::Guarded | EffectForm::Absent) => Err(cx.refuse(
+        Some(EffectCtor::Guarded | EffectCtor::Absent) => Err(cx.refuse(
             "a guarded or absent effect grounded to a row holding an atom already guarded or \
              absent, which does not distribute over it",
         )),
@@ -3590,7 +3584,7 @@ fn rows_equal(kb: &mut KnowledgeBase, x: &Value, y: &Value) -> bool {
 /// The tail of a row that is nothing but a tail (`{X}`): that row IS `X`.
 fn sole_row_tail(kb: &mut KnowledgeBase, row: &Value) -> Option<Value> {
     let inner = effects_rows_inner(kb, row)?;
-    if resolved_functor_name(kb, &inner) != Some("open") {
+    if kb.effect_ctor_of(&inner) != Some(EffectCtor::Open) {
         return None;
     }
     let key = kb.intern("tail");

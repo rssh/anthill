@@ -1370,17 +1370,6 @@ pub(super) fn occurs_through(
     view_holds_var(kb, v, &|w| reaches(kb, subst, vid, &read, w))
 }
 
-/// Short functor name of a resolved type, carrier-agnostically (via [`TermView`]).
-pub(super) fn resolved_functor_name<'a>(
-    kb: &'a KnowledgeBase,
-    r: &impl TermView,
-) -> Option<&'a str> {
-    // WI-436: a bare `Ref(c)` is the 0-ary application of `c` — read its functor
-    // symbol off either spelling (`functor_sym` accepts both `Functor` and
-    // `Ref`), so a 0-ary EffectExpression / reflect constructor canonicalized to
-    // the bare `Ref` (`empty_row`, `wildcard`, …) is still recognized by name.
-    r.head(kb).functor_sym().map(|sym| kb.local_name_of(sym))
-}
 
 /// WI-342 P3: unify two `denoted` types by their carried value. For the value
 /// forms produced today the carried value is an `Expr::Ref(sym)` / `Term::Ref`

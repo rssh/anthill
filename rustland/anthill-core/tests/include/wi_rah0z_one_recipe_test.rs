@@ -179,6 +179,12 @@ const PINNED: &[(&str, usize, &str)] = &[
         "a census by source PATH, the stdlib's own among them; the recipe's stdlib has none",
     ),
     (
+        "include/wi_k5kq9_effect_ctor_test.rs",
+        2,
+        "loads the library with `EffectExpression`'s declaration edited, which the drift \
+         check refuses — the library's own load, which no recipe makes",
+    ),
+    (
         "include/wi_brt4y_host_implemented_test.rs",
         3,
         "loads `stdlib/anthill/` WITHOUT its binding layer, which is refused; and (WI-059) \

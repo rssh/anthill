@@ -8912,7 +8912,7 @@ fn rekeyed_return(
                 Some(arrow_value(kb, &param, &result, &e, binders, sp, owner))
             }
             TypeExtractor::Parameterized { base, bindings }
-                if !is_sort_view_functor(kb, base) && effect_expr_form(kb, base).is_none() =>
+                if !is_sort_view_functor(kb, base) && kb.effect_ctor(base).is_none() =>
             {
                 let mut any = false;
                 let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(bindings.len());

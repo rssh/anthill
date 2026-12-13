@@ -22,7 +22,7 @@ use crate::intern::Symbol;
 use crate::parse::desugar_target as dt;
 
 use super::node_occurrence::{
-    canonical_ctor_args, positional_ctor_fields, EffectExprNode, Expr, MatchBranch,
+    canonical_ctor_args, positional_ctor_fields, EffectChild, EffectExprNode, Expr, MatchBranch,
     NodeOccurrence, Pattern, TypeChild, TypeNode,
 };
 use super::persist_subst::BindValue;
@@ -1735,10 +1735,6 @@ fn type_functor_sym(kb: &KnowledgeBase, short: &str) -> Option<Symbol> {
     kb.try_resolve_symbol(&format!("anthill.prelude.TypeExtractor.{short}"))
 }
 
-fn effect_functor_sym(kb: &KnowledgeBase, short: &str) -> Option<Symbol> {
-    kb.try_resolve_symbol(&format!("anthill.prelude.EffectExpression.{short}"))
-}
-
 /// A `TypeChild` as a non-borrowing [`ViewItem`]: ground → `Term`, poisoned →
 /// `Node` (a cheap `Rc` clone). Neither variant borrows from `child`, so the
 /// returned item is free of the caller's borrow.
@@ -1935,36 +1931,27 @@ fn type_node_named<'a>(
     }
 }
 
+/// The node's functor and arity, both read off its constructor ([`EffectExprNode::ctor`],
+/// WI-20260930-K5KQ9) — the arity is the constructor's declared field count.
 fn effect_expr_head(en: &EffectExprNode, kb: &KnowledgeBase) -> ViewHead {
-    let (short, named_arity) = match en {
-        EffectExprNode::Merge { .. } => ("merge", 2),
-        EffectExprNode::Present { .. } => ("present", 1),
-        EffectExprNode::Guarded { .. } => ("guarded", 2),
-        EffectExprNode::Absent { .. } => ("absent", 1),
-        EffectExprNode::Open { .. } => ("open", 1),
-        EffectExprNode::EmptyRow => ("empty_row", 0),
-    };
-    match effect_functor_sym(kb, short) {
+    let ctor = en.ctor();
+    match kb.try_effect_ctor_sym(ctor) {
         Some(f) => ViewHead::Functor {
             functor: f,
             pos_arity: 0,
-            named_arity,
+            named_arity: ctor.fields().len(),
         },
         None => ViewHead::Opaque,
     }
 }
 
+/// The node's field keys in declared order — the term twin's canonical named-arg order.
 fn effect_expr_keys(en: &EffectExprNode, kb: &KnowledgeBase) -> Vec<Symbol> {
-    let keys: &[&str] = match en {
-        EffectExprNode::Merge { .. } => &["left", "right"],
-        EffectExprNode::Present { .. } | EffectExprNode::Absent { .. } => &["label"],
-        // Declared field order `guarded(label, guard)` — matches the term twin's
-        // canonical named-arg order (as `merge`'s `[left, right]`).
-        EffectExprNode::Guarded { .. } => &["label", "guard"],
-        EffectExprNode::Open { .. } => &["tail"],
-        EffectExprNode::EmptyRow => &[],
-    };
-    keys.iter().filter_map(|k| kb.lookup_symbol(k)).collect()
+    en.ctor()
+        .fields()
+        .iter()
+        .filter_map(|k| kb.lookup_symbol(k))
+        .collect()
 }
 
 fn effect_expr_named<'a>(
@@ -1972,38 +1959,18 @@ fn effect_expr_named<'a>(
     kb: &KnowledgeBase,
     sym: Symbol,
 ) -> Option<ViewItem<'a>> {
-    let key = |k: &str| kb.lookup_symbol(k);
-    match en {
-        EffectExprNode::Merge { left, right } => {
-            if Some(sym) == key("left") {
-                Some(type_child_view_item(left))
-            } else if Some(sym) == key("right") {
-                Some(type_child_view_item(right))
-            } else {
-                None
-            }
-        }
-        EffectExprNode::Present { label } | EffectExprNode::Absent { label }
-            if Some(sym) == key("label") =>
-        {
-            Some(type_child_view_item(label))
-        }
-        // `label` is a `TypeChild`; `guard` is the `Value`-carried `List[reflect.Term]`
-        // (borrowed as `ViewItem::Value`, walked like the term's list — as NamedTuple).
-        EffectExprNode::Guarded { label, guard } => {
-            if Some(sym) == key("label") {
-                Some(type_child_view_item(label))
-            } else if Some(sym) == key("guard") {
-                Some(ViewItem::Value(guard))
-            } else {
-                None
-            }
-        }
-        EffectExprNode::Open { tail } if Some(sym) == key("tail") => {
-            Some(type_child_view_item(tail))
-        }
-        _ => None,
-    }
+    // The field `sym` names, by its position among the constructor's declared fields, which
+    // is the child's position ([`EffectExprNode::children`]).
+    let i = en
+        .ctor()
+        .fields()
+        .iter()
+        .position(|k| kb.lookup_symbol(k) == Some(sym))?;
+    Some(match en.children()[i] {
+        EffectChild::Type(c) => type_child_view_item(c),
+        // A guard's goals ride a `Value` — borrowed, and walked like the term's list.
+        EffectChild::Goals(v) => ViewItem::Value(v),
+    })
 }
 
 /// Shared `named_arg` for a Value-carried Type / EffectExpression occurrence —

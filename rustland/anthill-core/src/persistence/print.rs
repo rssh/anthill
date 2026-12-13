@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::eval::value::Value;
 use crate::intern::{is_positional_label_at, Symbol};
+use crate::kb::effect_ctor::EffectCtor;
 use crate::kb::node_occurrence::{Expr, NodeKind, NodeOccurrence, TypeNode};
 use crate::kb::term::{Literal, Term, TermId, TermSource, Var};
 use crate::kb::term_view::{type_child_view_item, TermView, ViewHead, ViewItem};
@@ -1294,6 +1295,13 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
         }
     }
 
+    /// The `EffectExpression` constructor `f` is ([`EffectCtor`], the one classification —
+    /// WI-20260930-K5KQ9), read off the view's name for it. A type face classifies as its
+    /// constructor, as [`KnowledgeBase::effect_ctor`] says why.
+    fn effect_ctor(&self, f: Symbol) -> Option<EffectCtor> {
+        EffectCtor::of_qualified_name(self.view.qualified_name(f))
+    }
+
     /// The symbol a bare name is: a `Ref`, the nullary application that is the same term
     /// (WI-20260902-CZJ2N), an unresolved `Ident`.
     fn bare_name(&self, item: &V::Item) -> Option<Symbol> {
@@ -1820,9 +1828,19 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
                 "anthill.prelude.TypeExtractor.Nothing" if !s.is_type_face() => {
                     buf.push_str("nothing")
                 }
-                // The empty row standing alone, as its occurrence was written: `{}`.
-                "anthill.prelude.EffectExpression.empty_row" => buf.push_str("{}"),
-                _ => buf.push_str(self.view.sym_name(s)),
+                _ => match self.effect_ctor(s) {
+                    // The empty row standing alone, as its occurrence was written: `{}`.
+                    Some(EffectCtor::EmptyRow) => buf.push_str("{}"),
+                    // Every other constructor holds fields, so a bare one is its name.
+                    Some(
+                        EffectCtor::Present
+                        | EffectCtor::Guarded
+                        | EffectCtor::Absent
+                        | EffectCtor::Open
+                        | EffectCtor::Merge,
+                    )
+                    | None => buf.push_str(self.view.sym_name(s)),
+                },
             },
             ViewHead::Functor {
                 functor: f,
@@ -1873,9 +1891,7 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
             // An effect row's algebra standing alone, unwrapped, in a type position: its atoms,
             // as a row's `{…}` holds them — the spelling its occurrence was given (the empty
             // row, nullary, is the bare-name arm's).
-            q if q.starts_with("anthill.prelude.EffectExpression.") => {
-                buf.push_str(&self.effect_atoms(item).join(", "))
-            }
+            _ if self.effect_ctor(f).is_some() => buf.push_str(&self.effect_atoms(item).join(", ")),
             // Any other functor is the parameterized type `S[k = v, …]` (WI-361: the base sort
             // IS the functor, the bindings ARE the named args).
             base => {
@@ -2080,27 +2096,37 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
     }
 
     fn collect_effect_atoms(&self, item: &V::Item, out: &mut Vec<String>) {
-        let form = self.application(item).map(|(f, _, _)| self.view.qualified_name(f));
-        match form {
-            Some("anthill.prelude.TypeExtractor.EffectsRows") => {
-                if let Some(row) = self.child(item, "effects_expr") {
-                    self.collect_effect_atoms(&row, out);
-                }
+        let Some((f, _, _)) = self.application(item) else {
+            // A variable — a row's tail — is one atom, its type.
+            out.push(self.type_text(item));
+            return;
+        };
+        if self.view.qualified_name(f) == "anthill.prelude.TypeExtractor.EffectsRows" {
+            if let Some(row) = self.child(item, "effects_expr") {
+                self.collect_effect_atoms(&row, out);
             }
-            Some("anthill.prelude.EffectExpression.empty_row") => {}
-            Some("anthill.prelude.EffectExpression.merge") => {
+            return;
+        }
+        let Some(ctor) = self.effect_ctor(f) else {
+            // A label standing where the row is (a bare `effects Modify[c]`) is one atom.
+            out.push(self.type_text(item));
+            return;
+        };
+        match ctor {
+            EffectCtor::EmptyRow => {}
+            EffectCtor::Merge => {
                 for side in ["left", "right"] {
                     if let Some(c) = self.child(item, side) {
                         self.collect_effect_atoms(&c, out);
                     }
                 }
             }
-            Some("anthill.prelude.EffectExpression.present") => {
+            EffectCtor::Present => {
                 if let Some(l) = self.child(item, "label") {
                     out.push(self.type_text(&l));
                 }
             }
-            Some("anthill.prelude.EffectExpression.absent") => {
+            EffectCtor::Absent => {
                 if let Some(l) = self.child(item, "label") {
                     out.push(format!("-{}", self.type_text(&l)));
                 }
@@ -2108,7 +2134,7 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
             // WI-478: `guarded(label, guard)` renders as the surface `E :- g1, …` — a single
             // goal uses the bare form, a conjunctive guard the parenthesized `( E :- g1, g2 )`
             // so it round-trips through the parser.
-            Some("anthill.prelude.EffectExpression.guarded") => {
+            EffectCtor::Guarded => {
                 if let Some(l) = self.child(item, "label") {
                     let label = self.type_text(&l);
                     let goals: Vec<String> = self
@@ -2126,12 +2152,11 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
                     });
                 }
             }
-            Some("anthill.prelude.EffectExpression.open") => {
+            EffectCtor::Open => {
                 if let Some(tail) = self.child(item, "tail") {
                     out.push(self.type_text(&tail));
                 }
             }
-            _ => out.push(self.type_text(item)),
         }
     }
 

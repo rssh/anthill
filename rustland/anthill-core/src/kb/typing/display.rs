@@ -816,25 +816,20 @@ fn qualified_form_display<V: TermView>(
             named_child_display(kb, v, "name", spelling)
         ));
     }
-    let short = qualified.strip_prefix("anthill.prelude.EffectExpression.")?;
-    match short {
-        "present" => Some(named_child_display(kb, v, "label", spelling)),
-        "absent" => Some(format!("-{}", named_child_display(kb, v, "label", spelling))),
+    match kb.effect_ctor(functor)? {
+        EffectCtor::Present => Some(named_child_display(kb, v, "label", spelling)),
+        EffectCtor::Absent => Some(format!("-{}", named_child_display(kb, v, "label", spelling))),
         // The guard is what a name must not leave out: there the atom is the application
         // it is, guard and label both ([`type_application_display`]).
-        "guarded" if spelling == Spelling::Qualified => None,
-        "guarded" => Some(named_child_display(kb, v, "label", spelling)),
-        "open" => Some(named_child_display(kb, v, "tail", spelling)),
+        EffectCtor::Guarded if spelling == Spelling::Qualified => None,
+        EffectCtor::Guarded => Some(named_child_display(kb, v, "label", spelling)),
+        EffectCtor::Open => Some(named_child_display(kb, v, "tail", spelling)),
         // The closed empty row. `{}` is how the language spells it; the term renderer had
         // no arm and leaked the CONSTRUCTOR name, so `Stream[E = {}]` read
         // `Stream[E = {empty_row}]` on that carrier. Five refusal assertions pinned that
         // text and now pin `E = {}` (WI-1059 ×2, WI-1061 ×2, WI-1063).
-        "empty_row" => Some(String::new()),
-        "merge" => Some(row_display(kb, v, spelling)),
-        // A constructor under this prefix that is none of the above: not a form this
-        // renders, so it takes the generic application arm and shows its children rather
-        // than being guessed at.
-        _ => None,
+        EffectCtor::EmptyRow => Some(String::new()),
+        EffectCtor::Merge => Some(row_display(kb, v, spelling)),
     }
 }
 
@@ -868,27 +863,23 @@ fn collect_row_parts<V: TermView>(
     labels: &mut Vec<(String, String)>,
     rest: &mut Vec<String>,
 ) {
-    let form = match part.head(kb) {
-        ViewHead::Functor {
-            functor: f, ..
-        } => kb
-            .qualified_name_of(f)
-            .strip_prefix("anthill.prelude.EffectExpression."),
-        _ => None,
-    };
-    match form {
-        Some("merge") => {
+    match kb.effect_ctor_of(part) {
+        Some(EffectCtor::Merge) => {
             for side in ["left", "right"] {
                 if let Some(child) = named_child(kb, part, side) {
                     collect_row_parts(kb, &child, spelling, labels, rest);
                 }
             }
         }
-        Some("present" | "absent" | "guarded") => labels.push((
+        Some(EffectCtor::Present | EffectCtor::Absent | EffectCtor::Guarded) => labels.push((
             effect_atom_order_key_of(kb, part),
             type_display_name_view(kb, part, spelling),
         )),
-        _ => rest.push(type_display_name_view(kb, part, spelling)),
+        // A tail, the empty terminator (which renders to nothing and is dropped), and
+        // whatever is no constructor — a row variable — are the rest of the row.
+        Some(EffectCtor::Open | EffectCtor::EmptyRow) | None => {
+            rest.push(type_display_name_view(kb, part, spelling))
+        }
     }
 }
 

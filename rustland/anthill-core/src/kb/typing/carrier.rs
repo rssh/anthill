@@ -4635,7 +4635,7 @@ pub(super) fn push_effect_with_guard_discharge(
         let kept = !present.is_empty();
         out.extend(present);
         kept
-    } else if has_guarded && resolved_functor_name(kb, &walked) == Some("guarded") {
+    } else if has_guarded && kb.effect_ctor_of(&walked) == Some(EffectCtor::Guarded) {
         // A STANDALONE guarded atom (how a partial primitive declares its single effect:
         // `div … effects { Error[…] :- eq(b, 0) }`). Refute σ(guard) from Γ; drop the
         // atom on a positive proof of ¬guard, else keep it conservatively present

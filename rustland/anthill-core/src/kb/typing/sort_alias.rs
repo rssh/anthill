@@ -243,7 +243,7 @@ pub(super) fn map_type_bottom_up(
     let (sp, owner) = site_of(ty);
     let rebuilt: Option<Value> = match extract_type(kb, ty) {
         TypeExtractor::Parameterized { base, bindings }
-            if !is_sort_view_functor(kb, base) && effect_expr_form(kb, base).is_none() =>
+            if !is_sort_view_functor(kb, base) && kb.effect_ctor(base).is_none() =>
         {
             let mut changed = false;
             let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(bindings.len());
@@ -381,7 +381,7 @@ fn open_top_level_slots(
     minted: &mut Vec<OpenedSlot>,
 ) -> Option<Value> {
     let (base, written) = sort_application_parts(kb, ty)?;
-    if is_sort_view_functor(kb, base) || effect_expr_form(kb, base).is_some() {
+    if is_sort_view_functor(kb, base) || kb.effect_ctor(base).is_some() {
         return None;
     }
     let declared: SmallVec<[Symbol; 4]> = sort_type_params_as_pairs(kb, base)
@@ -439,7 +439,7 @@ fn open_placeholders(
     let (sp, owner) = site_of(ty);
     match extract_type(kb, ty) {
         TypeExtractor::Parameterized { base, bindings }
-            if !is_sort_view_functor(kb, base) && effect_expr_form(kb, base).is_none() =>
+            if !is_sort_view_functor(kb, base) && kb.effect_ctor(base).is_none() =>
         {
             let mut changed = false;
             let mut out: Vec<(Symbol, Value)> = Vec::with_capacity(bindings.len());
@@ -699,7 +699,7 @@ pub(crate) fn leaves_a_slot_open(kb: &mut KnowledgeBase, ty: &Value) -> bool {
             let Some((base, written)) = sort_application_parts(kb, ty) else {
                 return false;
             };
-            if is_sort_view_functor(kb, base) || effect_expr_form(kb, base).is_some() {
+            if is_sort_view_functor(kb, base) || kb.effect_ctor(base).is_some() {
                 return false;
             }
             // The declaration's names, which the loader may ask before a refused one's
@@ -915,7 +915,7 @@ pub(super) fn row_holding(kb: &mut KnowledgeBase, atom: &Value) -> Value {
 fn expand_application(kb: &mut KnowledgeBase, node: &Value, how: SlotExpansion) -> Option<Value> {
     let (sp, owner) = site_of(node);
     let (base, written) = sort_application_parts(kb, node)?;
-    if is_sort_view_functor(kb, base) || effect_expr_form(kb, base).is_some() {
+    if is_sort_view_functor(kb, base) || kb.effect_ctor(base).is_some() {
         return None;
     }
     let mut changed = false;

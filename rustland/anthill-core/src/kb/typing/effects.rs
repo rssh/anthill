@@ -33,22 +33,17 @@ pub(super) fn effects_rows_inner<V: TermView>(kb: &KnowledgeBase, v: &V) -> Opti
 /// read under a substitution).
 pub(super) fn row_atoms<V: TermView>(kb: &KnowledgeBase, v: &V) -> Option<RowAtoms> {
     fn walk(kb: &KnowledgeBase, expr: &Value, atoms: &mut RowAtoms) -> Option<()> {
-        let f = expr.head(kb).functor_sym()?;
-        match kb.qualified_name_of(f) {
-            "anthill.prelude.EffectExpression.empty_row" => {}
-            "anthill.prelude.EffectExpression.open" => atoms.open = true,
-            "anthill.prelude.EffectExpression.present"
-            | "anthill.prelude.EffectExpression.guarded" => {
+        match kb.effect_ctor_of(expr)? {
+            EffectCtor::EmptyRow => {}
+            EffectCtor::Open => atoms.open = true,
+            EffectCtor::Present | EffectCtor::Guarded => {
                 atoms.present.push(view_child_value(kb, expr, "label")?)
             }
-            "anthill.prelude.EffectExpression.absent" => {
-                atoms.absent.push(view_child_value(kb, expr, "label")?)
-            }
-            "anthill.prelude.EffectExpression.merge" => {
+            EffectCtor::Absent => atoms.absent.push(view_child_value(kb, expr, "label")?),
+            EffectCtor::Merge => {
                 walk(kb, &view_child_value(kb, expr, "left")?, atoms)?;
                 walk(kb, &view_child_value(kb, expr, "right")?, atoms)?;
             }
-            _ => return None,
         }
         Some(())
     }
@@ -181,9 +176,13 @@ pub(super) fn decompose_effect_row_raw(
             continue;
         }
 
-        match resolved_functor_name(kb, &node) {
-            Some("empty_row") => {}
-            Some("present") => {
+        // WI-339 F13: anything that is no constructor of the algebra — hard reject.
+        let Some(ctor) = kb.effect_ctor_of(&node) else {
+            return None;
+        };
+        match ctor {
+            EffectCtor::EmptyRow => {}
+            EffectCtor::Present => {
                 if let Some(l) = named_child_value(kb, &node, label_key) {
                     // An instance member's row whose carrier σ fixes is the row the
                     // provisions say ([`read_instance_member`]) — read here, or by a walk
@@ -202,24 +201,24 @@ pub(super) fn decompose_effect_row_raw(
             // the label) is WI-067, out of phase 1's scope. So it contributes its
             // label exactly like `present`, ignoring the `guard` child. This keeps
             // the row a sound over-approximation until discharge lands.
-            Some("guarded") => {
+            EffectCtor::Guarded => {
                 if let Some(l) = named_child_value(kb, &node, label_key) {
                     present.push(l);
                 }
             }
-            Some("absent") => {
+            EffectCtor::Absent => {
                 if let Some(l) = named_child_value(kb, &node, label_key) {
                     absent.push(l);
                 }
             }
-            Some("open") => {
+            EffectCtor::Open => {
                 if let Some(t) = named_child_value(kb, &node, tail_key) {
                     // Re-walk through the open-tail: a bound row variable
                     // resolves to a concrete EffectExpression here.
                     stack.push(t);
                 }
             }
-            Some("merge") => {
+            EffectCtor::Merge => {
                 if let Some(r) = named_child_value(kb, &node, right_key) {
                     stack.push(r);
                 }
@@ -227,8 +226,6 @@ pub(super) fn decompose_effect_row_raw(
                     stack.push(l);
                 }
             }
-            // WI-339 F13: unknown functor / unexpected shape — hard reject.
-            _ => return None,
         }
     }
 
@@ -734,20 +731,25 @@ pub(super) fn collect_guarded_atoms(
             stack.push(inner);
             continue;
         }
-        match resolved_functor_name(kb, &node) {
-            Some("guarded") => {
+        // Anything that is no constructor of the algebra holds no guarded atom (rejecting
+        // it is `decompose_effect_row`'s concern).
+        let Some(ctor) = kb.effect_ctor_of(&node) else {
+            continue;
+        };
+        match ctor {
+            EffectCtor::Guarded => {
                 let label = named_child_value(kb, &node, label_key);
                 let guard = named_child_value(kb, &node, guard_key);
                 if let (Some(l), Some(g)) = (label, guard) {
                     out.push((l, g));
                 }
             }
-            Some("open") => {
+            EffectCtor::Open => {
                 if let Some(t) = named_child_value(kb, &node, tail_key) {
                     stack.push(t);
                 }
             }
-            Some("merge") => {
+            EffectCtor::Merge => {
                 if let Some(r) = named_child_value(kb, &node, right_key) {
                     stack.push(r);
                 }
@@ -755,9 +757,7 @@ pub(super) fn collect_guarded_atoms(
                     stack.push(l);
                 }
             }
-            // present / absent / empty_row / unknown: no guarded atom to collect
-            // (an unknown shape is `decompose_effect_row`'s concern to reject).
-            _ => {}
+            EffectCtor::Present | EffectCtor::Absent | EffectCtor::EmptyRow => {}
         }
     }
     out
@@ -2249,20 +2249,12 @@ fn multi_tail_rows_compat(
 /// binding (`open(?ρ)` from `bind_row_tail`) and a walked bound row are bare
 /// expressions, not `effects_rows` wrappers.
 pub(super) fn value_is_bare_effect_expr(kb: &KnowledgeBase, v: &impl TermView) -> bool {
-    // WI-436: `empty_row` is a 0-ary constructor → bare `Ref` head; read the
-    // functor symbol off either spelling so a bare empty row is still classified
-    // as a bare EffectExpression node.
-    v.head(kb).functor_sym().is_some_and(|sym| {
-        matches!(
-            kb.qualified_name_of(sym)
-                .strip_prefix("anthill.prelude.EffectExpression."),
-            // WI-478: a bare `guarded(…)` atom is a complete EffectExpression node
-            // (kept in step with the same list in `explode_incurred_effect_row`), so
-            // a top-level bare guarded atom is row-shaped and decomposes via the row
-            // algebra rather than falling through as an opaque value.
-            Some("merge" | "present" | "guarded" | "absent" | "open" | "empty_row")
-        )
-    })
+    // WI-436: `empty_row` is a 0-ary constructor → bare `Ref` head, which
+    // `effect_ctor_of` reads as it reads an application. WI-478: a bare `guarded(…)` atom
+    // is a complete EffectExpression node too, so a top-level bare guarded atom is
+    // row-shaped and decomposes via the row algebra rather than falling through as an
+    // opaque value. EVERY constructor is one (WI-20260930-K5KQ9).
+    kb.effect_ctor_of(v).is_some()
 }
 
 /// WI-329 — the strictly NARROWER sibling of [`value_is_bare_effect_expr`]: the bare
@@ -2281,13 +2273,12 @@ pub(super) fn value_is_bare_effect_expr(kb: &KnowledgeBase, v: &impl TermView) -
 /// the 15 standalone `guarded` elements in the `wi067` + `wi478` fixtures, and no test
 /// could see it because both routes keep the label.
 pub(super) fn value_is_bare_row_expr(kb: &KnowledgeBase, v: &impl TermView) -> bool {
-    v.head(kb).functor_sym().is_some_and(|sym| {
-        matches!(
-            kb.qualified_name_of(sym)
-                .strip_prefix("anthill.prelude.EffectExpression."),
-            Some("merge" | "present" | "open" | "empty_row")
-        )
-    })
+    match kb.effect_ctor_of(v) {
+        Some(EffectCtor::Merge | EffectCtor::Present | EffectCtor::Open | EffectCtor::EmptyRow) => {
+            true
+        }
+        Some(EffectCtor::Guarded | EffectCtor::Absent) | None => false,
+    }
 }
 
 /// WI-441: row-shaped = an `effects_rows` wrapper OR a bare `EffectExpression`
@@ -2391,14 +2382,14 @@ pub(super) fn map_row_present_labels(
             _ => None,
         };
     }
-    match resolved_functor_name(kb, row).map(str::to_owned).as_deref() {
-        Some("present") => {
+    match kb.effect_ctor_of(row) {
+        Some(EffectCtor::Present) => {
             let key = kb.intern("label");
             let label = named_child_value(kb, row, key)?;
             let mapped = f(kb, &label)?;
             Some(with_named_child(kb, row, key, mapped))
         }
-        Some("merge") => {
+        Some(EffectCtor::Merge) => {
             let (left_key, right_key) = (kb.intern("left"), kb.intern("right"));
             let left = named_child_value(kb, row, left_key)
                 .and_then(|l| map_row_present_labels(kb, &l, f));
@@ -2967,18 +2958,9 @@ pub(super) fn bind_row_tail(
     // call panic-on-miss `resolve_symbol`. Probe the symbols first;
     // if any are missing, reject the binding (sound — we can't
     // synthesize the inner term, so we can't claim the bind holds).
-    if kb
-        .try_resolve_symbol("anthill.prelude.EffectExpression.empty_row")
-        .is_none()
-        || kb
-            .try_resolve_symbol("anthill.prelude.EffectExpression.open")
-            .is_none()
-        || kb
-            .try_resolve_symbol("anthill.prelude.EffectExpression.present")
-            .is_none()
-        || kb
-            .try_resolve_symbol("anthill.prelude.EffectExpression.merge")
-            .is_none()
+    if [EffectCtor::EmptyRow, EffectCtor::Open, EffectCtor::Present, EffectCtor::Merge]
+        .into_iter()
+        .any(|c| kb.try_effect_ctor_sym(c).is_none())
     {
         return false;
     }

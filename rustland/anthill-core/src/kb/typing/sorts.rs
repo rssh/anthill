@@ -1060,11 +1060,13 @@ fn check_sort_parameter_carriers(kb: &KnowledgeBase) -> Vec<TypeError> {
 /// must not be read as the kernel algebra atom — that would admit an effect
 /// the row never declared.
 pub(super) fn guarded_effect_label(kb: &KnowledgeBase, v: &Value) -> Option<Value> {
-    let sym = v.head(kb).functor_sym()?;
-    if kb.qualified_name_of(sym) == "anthill.prelude.EffectExpression.guarded" {
-        named_child_value(kb, v, kb.lookup_symbol("label")?)
-    } else {
-        None
+    match kb.effect_ctor_of(v)? {
+        EffectCtor::Guarded => named_child_value(kb, v, kb.lookup_symbol("label")?),
+        EffectCtor::Present
+        | EffectCtor::Absent
+        | EffectCtor::Open
+        | EffectCtor::Merge
+        | EffectCtor::EmptyRow => None,
     }
 }
 
