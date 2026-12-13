@@ -3,9 +3,9 @@
 - id: WI-20260930-K5KQ9-the-effectexpression
 - created: 2026-09-30T12:27:49Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-09-30T12:27:49Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-13T23:16:51Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
