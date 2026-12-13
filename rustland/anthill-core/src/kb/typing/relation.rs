@@ -2085,6 +2085,14 @@ fn citation_requirement_routes(
                 routes.push(route);
                 continue;
             }
+            // 077 S3b.6b+ — a rule's implicit `SortDomain` read: the `SortDomain` of its type at
+            // the types this citation fixes it to.
+            if let Some((_, tau)) = domain_type_read_type(kb, read) {
+                let route = domain_type_citation_route(kb, pending, rid, &tau, &fresh, &carrier_subst, misfits);
+                any |= route.is_some();
+                routes.push(route);
+                continue;
+            }
             let route = route_requirement_read(
                 kb,
                 pending,
@@ -2187,6 +2195,7 @@ fn refuse_goals_left_free(
     }
     path.push(pending.relation);
     let qn = kb.qualified_name_of(pending.relation).to_string();
+    let base = subst_with_unopened(kb, pending);
     for rid in kb.rule_ids_by_qn(&qn) {
         let goals = goals_passing_nothing(kb, rid);
         if goals.is_empty() {
@@ -2194,22 +2203,48 @@ fn refuse_goals_left_free(
         }
         let slots = rule_head_var_slots(kb, rid);
         let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-        let clause_types = ClauseTypes::at_citation(
-            kb,
-            &body,
-            &slots,
-            &pending.column_types,
-            &pending.bound_types,
-            &pending.subst,
-        );
+        let clause_types =
+            ClauseTypes::at_citation(kb, &body, &slots, &pending.column_types, &pending.bound_types, &base);
         for (goal, callee) in goals {
             if path.contains(&callee) {
                 continue;
             }
-            refuse_goal_left_free(kb, pending, &slots, clause_types.as_ref(), &goal, callee, path, misfits);
+            refuse_goal_left_free(kb, pending, &base, rid, &slots, clause_types.as_ref(), &goal, callee, path, misfits);
         }
     }
     path.pop();
+}
+
+/// 077 S3b.6b+ — `pending`'s substitution, with each parameter of the cited sort that no column
+/// mentions bound to what the citation writes for it ([`unopened_citation_params`]). A goal of
+/// the cited clause whose bracket names such a parameter stands at the citation's type there:
+/// `Wrap[T = A].el(?x)` in `rule go(?t)` of `sort Fwd`, cited `Fwd[A = Int64].go`, is at `Wrap[T
+/// = Int64]`. Such a parameter is the sort's canonical variable in the clause, which no column
+/// renamed ([`open_citation_params`]); before a rule took its `SortDomain` implicitly, a goal
+/// that read it was refused where the clause loaded.
+///
+/// The bindings are THIS citation's, in a layer of their own over `pending.subst`, which they
+/// shadow. The canonical variable is every clause of the sort's, so an outer citation of the
+/// sort may have bound it already: in `rule go(?t) :- Fwd[A = String].goS(?t)` cited `Fwd[A =
+/// Int64].go`, `goS`'s goals are at `String`, not at the `Int64` the outer layer holds. What the
+/// citation writes is read through the outer layer first, so `Fwd[A = Option[T = A]]` is at
+/// `Option[T = Int64]` there and does not name itself. A parameter the citation writes nothing
+/// for (a goal with no bracket on its clause's own sort) keeps the outer layer's: it stands at
+/// the clause's instance. One whose written type still names it — the outer layer fixes nothing
+/// for it — is left free, and the goals that read it are refused as not determined; bound, it
+/// would be a cycle.
+fn subst_with_unopened(kb: &mut KnowledgeBase, pending: &PendingCitationRoutes) -> Substitution {
+    let mut subst = Substitution::with_parent(pending.subst.clone());
+    for u in &pending.unopened {
+        if let Some(written) = &u.written {
+            let written = walk_type_deep_value(kb, &pending.subst, written);
+            let canonical = Var::Global(u.canonical);
+            if !kb.mentions_var(&written, &|v| v == canonical) {
+                subst.bind_value(kb, u.canonical, written);
+            }
+        }
+    }
+    subst
 }
 
 /// [`refuse_goals_left_free`] for one goal of the cited clause, `goal` of `callee`.
@@ -2217,6 +2252,8 @@ fn refuse_goals_left_free(
 fn refuse_goal_left_free(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,
+    base: &Substitution,
+    rid: RuleId,
     slots: &[(SlotKey, Symbol, u32)],
     clause_types: Option<&ClauseTypes>,
     goal: &Rc<NodeOccurrence>,
@@ -2242,9 +2279,7 @@ fn refuse_goal_left_free(
         match arg.as_expr() {
             Some(Expr::Var(Var::DeBruijn(d))) => {
                 match slots.iter().find(|(_, _, di)| di == d) {
-                    Some((_, name, _)) => {
-                        citation_column_type(kb, *name, column_types, bound_types, &pending.subst)
-                    }
+                    Some((_, name, _)) => citation_column_type(kb, *name, column_types, bound_types, base),
                     None => clause_types?.witness_type(kb, *d),
                 }
             }
@@ -2262,7 +2297,7 @@ fn refuse_goal_left_free(
         goal,
         callee,
         arg_type,
-        &pending.subst,
+        base,
         pending.chain.clone(),
         pending.param_rigids.clone(),
     ) else {
@@ -2286,7 +2321,7 @@ fn refuse_goal_left_free(
     }
     let mut columns = Vec::new();
     for name in &passed {
-        let untyped = match citation_column_type(kb, *name, column_types, bound_types, &pending.subst) {
+        let untyped = match citation_column_type(kb, *name, column_types, bound_types, base) {
             Some(ty) => {
                 let ty = walk_type_deep_value(kb, &edge.subst, &ty);
                 resolved_var(kb, &ty).is_some() || occurs_in_view(kb, free, &ty)
@@ -2296,6 +2331,45 @@ fn refuse_goal_left_free(
         if untyped {
             columns.push(*name);
         }
+    }
+    // 077 S3b.6b+ — a goal with no bracket on a relation of a sort that encloses the cited clause
+    // stands at the clause's instance (`rule_goal_routes::sibling_param_at`): where no head column
+    // of the clause reaches the parameter, it is the clause's own, at what this citation writes
+    // for it, and the clause takes its `SortDomain` there implicitly. `Wrap[T = Colour].counted`
+    // over `rule counted(1) :- dom(?w)` in `sort Wrap[T]` reads `dom` at `Colour`. A citation that
+    // writes nothing for it is refused by its route ([`domain_type_citation_route`]).
+    if columns.is_empty()
+        && call_recv_type_of(goal).is_none()
+        && sort_encloses(kb, kb.rule_domain(rid), param)
+    {
+        if let Some(canonical) = type_param_global_var(kb, param) {
+            let at = walk_type_deep_value(kb, base, &Value::Var(Var::Global(canonical)));
+            let mut edge = edge;
+            edge.subst.bind_value(kb, free, at);
+            refuse_goals_left_free(kb, &edge, path, misfits);
+            return;
+        }
+    }
+    // The parameter stands at a parameter of the cited sort this citation fixes nothing for —
+    // it writes nothing, or a type that names the parameter itself ([`subst_with_unopened`]) —
+    // where the citation is refused for that already (`CarriedMisfit::Unfixed`, the route of the
+    // implicit `SortDomain` read the cited clause takes there: [`domain_type_citation_route`]).
+    // `Fwd.go` over `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` is refused for `Fwd`'s `A`,
+    // and `Wrap`'s `T`, at `A` (met with `?x`'s type), says nothing more: one fault, one refusal.
+    let at_unfixed_param = pending.unopened.iter().any(|u| {
+        if base.resolve_as_value(u.canonical).is_some() {
+            return false;
+        }
+        let at = walk_type_deep_value(kb, &edge.subst, &Value::Var(Var::Global(u.canonical)));
+        resolved_var(kb, &at) == Some(free)
+            && kb.type_param_of_canonical_var(u.canonical).is_some_and(|at_param| {
+                misfits
+                    .iter()
+                    .any(|m| matches!(m, CarriedMisfit::Unfixed { param, .. } if *param == at_param))
+            })
+    });
+    if at_unfixed_param {
+        return;
     }
     // One refusal per goal relation and parameter: another goal of the clause, or another
     // clause, meeting it says nothing more.
@@ -2546,6 +2620,64 @@ fn domain_param_citation_route(
     }
     let at = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned()?;
     let at = walk_type_deep_value(kb, carrier_subst, &at);
+    domain_route_at(kb, pending, at, misfits)
+}
+
+/// Proposal 077 S3b.6b+ — what a citation passes clause `rid`'s IMPLICIT `SortDomain` read at
+/// `tau`, a type in the clause's frame ([`REQUIREMENT_DOMAIN_TYPE_LABEL`]): the `SortDomain` of
+/// `tau` at the types the citation fixes its variables to — `carrier_subst`, the clause's typed
+/// heads pinned at the citation's column types and its sort's parameters at what the citation
+/// writes for them — routed as a typed column's parameter read is ([`domain_route_at`]).
+/// `Fwd[A = Int64].go(?t)` passes `go`'s read at `Marker[T = A]` the dictionary of `Marker[T =
+/// Int64]`. A parameter of the clause's sort the citation fixes nothing for is refused
+/// ([`CarriedMisfit::Unfixed`]): the read is at no type. One it fixes at a variable of a citing
+/// clause (`Fwd[A = B].go(?t)` in a rule of `sort Outer` with `B`) is that clause's to pass, from
+/// what it holds (`rule_goal_routes`' routing of the goal): `None` here.
+fn domain_type_citation_route(
+    kb: &mut KnowledgeBase,
+    pending: &PendingCitationRoutes,
+    rid: crate::kb::RuleId,
+    tau: &Value,
+    fresh: &[VarId],
+    carrier_subst: &Substitution,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Option<TermId> {
+    if carrier_subst.is_contradiction() {
+        return None;
+    }
+    let cited = cited_param_values(kb, pending);
+    for d in debruijn_vars(kb, tau.expect_term()) {
+        let Some(&var) = fresh.get(d as usize) else {
+            return None;
+        };
+        if carrier_subst.resolve_as_value(var).is_some() {
+            continue;
+        }
+        if let Some(param) = callee_sort_param_at(kb, rid, d) {
+            if cited_param_written(&cited, param).is_none() {
+                misfits.push(CarriedMisfit::Unfixed {
+                    param,
+                    sort: kb.rule_domain(rid),
+                });
+            }
+            return None;
+        }
+    }
+    let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, tau, fresh);
+    let at = walk_type_deep_value(kb, carrier_subst, &opened);
+    domain_route_at(kb, pending, at, misfits)
+}
+
+/// The route of a `SortDomain` read a citation fixes at the type `at` — a typed column's
+/// parameter read ([`domain_param_citation_route`]) or a rule's implicit read
+/// ([`domain_type_citation_route`]) — laid out as [`domain_dictionary_over`] lays a dictionary
+/// out, each part as [`domain_param_citation_route`] says.
+fn domain_route_at(
+    kb: &mut KnowledgeBase,
+    pending: &PendingCitationRoutes,
+    at: Value,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Option<TermId> {
     // The typer's mark for a type it could not infer (`[]` is `List[T = ??T]`, `ok(value: "s")`
     // a `Result` at `E = ??_`) is open: the argument is at every instance of it.
     let at = open_literal_type_vars(kb, &at);
@@ -2593,6 +2725,37 @@ fn domain_param_citation_route(
         },
     );
     let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
+    // 077 S3b.6b+ — a whole-type test over a type of the operation's (`Marker[T = X]`) is built
+    // from no part's `SortDomain`, so `domain_dictionary_over` builds none. Its `SortDomain`
+    // there is the operation's requirement at the whole type, or the provisions' from what the
+    // operation holds (`Marker`'s, from `TypeValue[T = X]`: [`sort_domain_route`]). Where neither
+    // answers, the operation is refused naming the line, as at a type variable.
+    if built.is_none()
+        && in_operation
+        && at_rigid.is_empty()
+        && at_ground.is_empty()
+        && unheld.borrow().is_none()
+        && type_test_type(kb, &Value::term(at)).is_some()
+        && kb.mentions_var(&Value::term(at), &|v| matches!(v, Var::Rigid(_)))
+    {
+        // What either route says where it answers nothing (two providers, say) is the fault, and
+        // is said in place of the line to write.
+        let mut tried = Vec::new();
+        if let Some(goal) = anchor_sort_goal(kb, spec, &[Value::term(at)], &[]) {
+            if let Some(route) = resolve_route(kb, chain, param_rigids, subst, &goal.goal, None, false, &mut tried) {
+                return Some(route);
+            }
+        }
+        if let Some(route) = sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(at), &syms, &mut tried) {
+            return Some(route);
+        }
+        if tried.is_empty() {
+            let shown = rigids_by_name(kb, pending, at);
+            unheld.borrow_mut().get_or_insert(UnheldAt::Rigid(shown));
+        } else {
+            misfits.extend(tried);
+        }
+    }
     // 077 S3.5b — at a WHOLE closed type with no domain to build (a sort no `SortDomain`
     // provision covers, a function type), the type itself, as a rule goal passes it: eval passes
     // it as it is ([`passed_type_of_route`]), and the clause binds its variable to it when it
@@ -2614,6 +2777,21 @@ fn domain_param_citation_route(
         }
     }
     built
+}
+
+/// `at` as a requirement names it, each rigid of the operation's typing by its name
+/// ([`unheld_rigid`]): `Marker[T = X]`, not `Marker[T = ?X]`.
+fn rigids_by_name(kb: &mut KnowledgeBase, pending: &PendingCitationRoutes, at: TermId) -> String {
+    let named = rewrite_type_leaves(kb, &Value::term(at), &|kb, leaf| match leaf.head(kb) {
+        ViewHead::Var(v @ Var::Rigid(_)) => {
+            let name = unheld_rigid(kb, pending, v).said().1.to_string();
+            let name = kb.intern(&name);
+            Some(Value::term(kb.make_name_term_from_sym(name)))
+        }
+        _ => None,
+    })
+    .unwrap_or_else(|| Value::term(at));
+    type_display_name_value(kb, &named)
 }
 
 /// 077 S3.5d — what rigid `v` of an operation body's typing is to the operation, as a
@@ -3639,6 +3817,12 @@ pub(super) fn cited_param_values(
         });
     }
     params
+}
+
+/// What `params`, a citation's ([`cited_param_values`]), fixes the cited sort's parameter
+/// `param` to, or `None` where it fixes nothing for it.
+pub(super) fn cited_param_written(params: &[CitedParam], param: Symbol) -> Option<Value> {
+    params.iter().find(|c| c.param == param).and_then(|c| c.written.clone())
 }
 
 /// The route of a read of the requirement at `spec_sort` that the sort clause `rid` is written

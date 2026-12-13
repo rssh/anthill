@@ -2954,16 +2954,20 @@ type, the goal is refused at the column, as an operation's argument is:
 `require[X]`, `?d = require[X]` and `requires(X)` are not rule-body goals: each is a load
 error naming the forms above, and so is the kernel's dictionary read written by its name.
 
-A rule takes a dictionary at a type variable only where it declares it. A requirement that
-a rule-body call or goal needs is supplied as an operation call's is (§5.2): at a concrete
-instance it is built from the provisions, and at an instance that names a type a head column
-reaches, by the requirements the clause declares, directly or through a conditional
-provision; the clause is refused where none supplies it. A goal of another rule needs the
-requirements that rule's clauses declare. Over `rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T =
-A], WeakOrd.compare(?a, ?b, ?c)`, `rule ints(?c) :- cmp(1, 2, ?c)` loads, `rule outer(?a, ?b,
-?c) :- cmp(?a, ?b, ?c)` is refused, and `rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A],
-cmp(?a, ?b, ?c)` loads and hands `cmp` the dictionary it holds, at every turn of a recursion
-too. A rule of a sort holds the requirements its sort states, as the sort's operations do: in
+A rule takes a dictionary at a type variable only where it declares it.
+`SortDomain` is the one exception: a rule takes it with no line written (below).
+A call or a goal in a rule body may need a requirement.
+It is found at load by one search, as for an operation call (§5.2).
+The search looks in the requirements the clause declares, and in the program's `provides` declarations.
+A declared requirement can answer it directly, or through a conditional `provides`.
+If the search finds nothing, the clause is refused at load.
+A goal of another rule needs the requirements that rule's clauses declare.
+Take `rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)`.
+`rule ints(?c) :- cmp(1, 2, ?c)` loads and gives `-1`: `Int64` provides `WeakOrd`.
+`rule outer(?a, ?b, ?c) :- cmp(?a, ?b, ?c)` is refused: it declares no `WeakOrd`.
+`rule outer[A](?a: A, ?b: A, ?c) :- WeakOrd[A], cmp(?a, ?b, ?c)` loads.
+It hands `cmp` the requirement it holds, at every turn of a recursion too.
+A rule of a sort holds the requirements its sort states, as the sort's operations do: in
 `sort Holder` with `requires Marker[T = T]`, `rule viaH(?x: T, ?t) :- keep(?x, ?t)` passes
 `keep` its `Marker[A]` at `T`, and `Holder[T = Int64].viaH(1, ?t)` answers through `Int64`'s.
 It holds them at the sort's own parameters, and at an instance built of them (`Self`), not at
@@ -3540,14 +3544,20 @@ The same holds at the operation's sort's parameter, and at a projection of its
 argument (`x.T`).
 
 A rule holds the `SortDomain` of each type variable its typed columns name.
-A goal of the rule at another type is refused too.
+It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Marker[T = A]`).
+This is a hidden column of the rule: each citation fills it at the type it fixes there.
+Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`.
+`Fwd[A = Int64].go(?t)` answers `"v"`, and `Fwd[A = String].go(?t)` answers `"s"`.
+If a citation fixes nothing there, it is refused at load, naming the bracket to write: `rule bare(?t) :- Fwd.go(?t)`.
+An operation takes no `SortDomain` implicitly.
+If it cites `go` at its type parameter `X`, it writes `requires SortDomain[T = X]`.
+A goal of the rule at any other type is refused.
 At an untyped column, `rule anyEl(?x) :- Wrap.el(?x)` is refused: write the type
 of `?x` in the head.
-At the rule's sort parameter, which no column carries: type a column at it, or
-cite the goal at a closed type.
 At a type nothing in the rule fixes: write it in the goal's bracket.
 
 An equation rule is held to the same.
+But it takes no `SortDomain` implicitly: it holds one only through its condition.
 Its two sides carry no type: it reads a type through its condition.
 So at its sort's parameter it introduces a parameter and requires its domain,
 `rule weight[A](?a: A) = weight(?b) :- require SortDomain[T = A], related(?a, ?b)`,

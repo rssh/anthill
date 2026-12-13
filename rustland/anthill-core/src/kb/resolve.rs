@@ -19319,7 +19319,7 @@ pub(crate) enum ReadRoute {
     Trusted,
 }
 
-/// Does this opened body goal exist only to RECEIVE a citation's dictionary? Two reads do,
+/// Does this opened body goal exist only to RECEIVE a citation's dictionary? Three reads do,
 /// and each is a no-op as a goal:
 ///  * a SLOT read (WI-20260925-P7VP4, `slot: k`) — the woven call it precedes reads its `out`
 ///    from σ, bound when the clause opened if a citation routed it, and derives that slot
@@ -19329,9 +19329,12 @@ pub(crate) enum ReadRoute {
 ///  * a TYPED HEAD's `SortDomain` read (WI-20260925-SHED7) — the `apply_domain` it follows
 ///    reads its `out` from σ, bound when the clause opened if a citation routed it; unrouted,
 ///    the goal built a dictionary from the value's type that no later goal reads, the
-///    `apply_domain` before it having filled through the bound itself.
+///    `apply_domain` before it having filled through the bound itself;
+///  * a rule's IMPLICIT `SortDomain` read (proposal 077 S3b.6b+, `domain_type: true`) — the
+///    goals it was taken for read its `out` from σ, bound when the clause opened by the
+///    citation, which the typer refuses where it passes nothing.
 ///
-/// Both stay in the STORED body: they are the reads a citation's layout indexes
+/// All three stay in the STORED body: they are the reads a citation's layout indexes
 /// (`requirement_read_counts`) and the typer routes to (`requirement_read_out`). Only the
 /// opened body the resolver runs drops them. Recognised by PROVENANCE, never by shape — a
 /// derived `fill` clause's own `SortDomain` read is the same shape and does run: unrouted, it
@@ -19353,6 +19356,7 @@ fn is_routing_only_read(kb: &KnowledgeBase, n: &NodeOccurrence) -> bool {
     }
     let labelled = |name: &str| named_args.iter().any(|(k, _)| kb.local_name_of(*k) == name);
     labelled(super::typing::REQUIREMENT_SLOT_LABEL) && !labelled(super::typing::REQUIREMENT_IN_FORM_LABEL)
+        || labelled(super::typing::REQUIREMENT_DOMAIN_TYPE_LABEL)
         || super::typing::is_typed_head_domain_pass(kb, by)
 }
 

@@ -1898,6 +1898,15 @@ pub(crate) const REQUIREMENT_SLOT_LABEL: &str = "slot";
 /// ([`super::install_typed_head_domain_goals`]). Present on no read an author writes.
 pub(crate) const REQUIREMENT_DOMAIN_PARAM_LABEL: &str = "domain_param";
 
+/// Proposal 077 S3b.6b+ — the label of a rule's IMPLICIT `SortDomain` read:
+/// `find_dictionary(SortDomain[T = τ], SortDomain, out: ?#d, domain_type: true)` holds the
+/// `SortDomain` of a type `τ` a goal of the clause needs and nothing the clause holds builds —
+/// `Marker[T = A]` in `sort Fwd` with `A`, or `A` itself where no column carries it. A rule
+/// takes it with no line written, and each citation of the clause passes it at the type it
+/// fixes `τ` to (kernel-language §5.3). It runs as no goal (`resolve::is_routing_only_read`).
+/// Present on no read an author writes.
+pub(crate) const REQUIREMENT_DOMAIN_TYPE_LABEL: &str = "domain_type";
+
 /// The label of a read for a call under a form the evaluator runs whole (a `let`, `match`,
 /// `if` or `lambda`). Two things follow. A SLOT read derives its slot from the call's
 /// argument values where no citation supplied it, as the bridge does for a call in a goal.

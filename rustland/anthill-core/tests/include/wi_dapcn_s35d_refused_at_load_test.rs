@@ -12,9 +12,10 @@
 //!     X]` to the `requires` of `op`" (`relation::CarriedMisfit::UnheldDomain`);
 //!   * a RULE-BODY GOAL (`rule_goal_routes::UnheldGoal`), once a clause and type, cited or not, at:
 //!     the type of a head column the clause leaves open, untyped or typed in a scope alone (write
-//!     its type in the head); its sort's parameter, which no column of the clause carries (type a
-//!     column at it, or cite the callee at a closed type); a type nothing in the clause fixes
-//!     (write it in the goal's bracket, or give the argument a type).
+//!     its type in the head); a type nothing in the clause fixes (write it in the goal's bracket,
+//!     or give the argument a type). At its sort's parameter, which no column of the clause
+//!     carries, it was refused too until 077 S3b.6b+: a rule takes the `SortDomain` there
+//!     implicitly now, and each citation fills it (`wi_v69ps_s3b6p_implicit_domain_test`).
 //!
 //! A query's goal is not refused so: a query has no caller, and a type its goals leave open is
 //! refused by its typing (S3.5c item 6). Nor is a goal the clause's own recursion passes its read
@@ -138,17 +139,23 @@ fn an_operations_citation_at_a_type_it_holds_no_domain_at_is_refused() {
 /// A RULE-BODY GOAL AT A TYPE ITS CLAUSE HOLDS NO `SortDomain` AT IS REFUSED, ONCE A CLAUSE AND
 /// TYPE, CITED OR NOT, naming the repair, and the repair answers. At an untyped head column
 /// (`anyEl`); at a head column typed in a branch alone (`orEl`: each branch's goal types `?x` for
-/// its branch, and two goals at one such type are one fault); at its sort's parameter, which no
-/// column carries (`Pair.counted`); at a type nothing in the clause fixes (`some`). A citation of
-/// the refused clause adds no refusal of its own (`goals_passing_nothing` skips the goal the
-/// routing refused). Until S3.5d each loaded: `anyEl` read each value's type off the value, and
-/// `counted`'s goal stood at the clause's instance with nothing passed. FAILS with the rule
-/// refusal backed out: each uncited clause loads.
+/// its branch, and two goals at one such type are one fault); at a type nothing in the clause
+/// fixes (`some`). A citation of the refused clause adds no refusal of its own
+/// (`goals_passing_nothing` skips the goal the routing refused). Until S3.5d each loaded: `anyEl`
+/// read each value's type off the value. FAILS with the rule refusal backed out: each uncited
+/// clause loads.
+///
+/// AT ITS SORT'S PARAMETER, which no column carries (`Pair.counted`), the goal was refused too,
+/// from S3.5d until 077 S3b.6b+: "`counted` cites `s35d.Pair.dom` at its sort's parameter `T`,
+/// which no column of `counted` carries". Since S3b.6b+ a rule takes the `SortDomain` there
+/// implicitly (decided with the user 2026-12-12), and the clause loads as written, and answers
+/// `Colour`'s three values at `Pair[T = Colour]`, as its repair with a column at `T` does. FAILS
+/// under S3b.6b+'s [I] and [S] (`wi_v69ps_s3b6p_implicit_domain_test`): the refusal comes back.
 #[test]
 fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
     // (the clause, a citation of it, the repair, the repair's driver, the refusal's words, the
     // repair's answer)
-    let cases: [(&str, &str, &str, &str, &[&str], i64); 4] = [
+    let cases: [(&str, &str, &str, &str, &[&str], i64); 3] = [
         (
             "  rule anyEl(?x) :- Wrap.el(?x)\n",
             "    operation cited() -> Int64 effects {Error} = anyEl.takeN(5).length()\n",
@@ -172,17 +179,6 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
             6,
         ),
         (
-            "  sort Pair[T]\n    rule dom(?w: Wrap[T = T]) :- true\n    rule counted(1) :- dom(?w)\n  end\n",
-            "    operation cited() -> Int64 effects {Error} = Pair[T = Colour].counted.takeN(5).length()\n",
-            "  sort Pair[T]\n    rule dom(?w: Wrap[T = T]) :- true\n    rule counted(1, ?w: Wrap[T = T]) :- dom(?w)\n  end\n",
-            "    operation run() -> Int64 effects {Error} = Pair[T = Colour].counted.takeN(5).length()\n",
-            &[
-                "`counted` cites `s35d.Pair.dom` at its sort's parameter `T`, which no column of `counted` carries",
-                "type a column of `counted` at `T`, or cite `dom` at a closed type",
-            ],
-            3,
-        ),
-        (
             "  rule some(1) :- Wrap.el(?x)\n",
             "    operation cited() -> Int64 effects {Error} = some.takeN(5).length()\n",
             "  rule some(1) :- Wrap[T = Colour].el(?x)\n",
@@ -204,11 +200,25 @@ fn a_rule_goal_at_a_type_its_clause_holds_no_domain_at_is_refused_once() {
             "{label}: the repair answers",
         );
     }
+    // 077 S3b.6b+ — at the sort's parameter, as written and as repaired: `Colour`'s three.
+    let pair = |counted: &str| {
+        format!("  sort Pair[T]\n    rule dom(?w: Wrap[T = T]) :- true\n    {counted}\n  end\n")
+    };
+    let run = "    operation run() -> Int64 effects {Error} = Pair[T = Colour].counted.takeN(5).length()\n";
+    for counted in ["rule counted(1) :- dom(?w)", "rule counted(1, ?w: Wrap[T = T]) :- dom(?w)"] {
+        assert_eq!(
+            crate::common::run_int64(&program(&pair(counted), run), "s35d.Driver.run"),
+            Ok(3),
+            "{counted}: `Colour`'s three",
+        );
+    }
 }
 
 /// AN EQUATION IS HELD TO WHAT A RULE IS HELD TO (the user, 2026-12-08: an equation rule has no
 /// difference from a normal rule, "we have same SortDomain and require in condition"). An
-/// untagged law of `Pair` that cites `dom` at the sort's `T` is refused, as `counted` is above.
+/// untagged law of `Pair` that cites `dom` at the sort's `T` is refused, as `counted` above was
+/// until 077 S3b.6b+. An equation takes no `SortDomain` implicitly, as a rule now does: it holds
+/// one only by its condition's `require`.
 /// Its sides are no columns that carry `T`: an equation reads a type through its condition
 /// (WI-582). So the refusal names the two repairs an equation can write, and each loads:
 /// `require SortDomain[T = A]` under a parameter the law introduces, and the goal at a closed

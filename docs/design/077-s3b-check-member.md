@@ -236,9 +236,22 @@ deep `check` stands in front (step 4).
    - 6b. A sort with no constructors gets a domain whose dictionary carries its type's arguments,
      so `check` tests the whole type (`Marker[T = Int64]`, a function type).
    - 6c. An interface type (`Set`, `Stream`, `Map`) is checked deep, through the value's provider;
-     with it, a value the host makes is read at its sort and the types its contents show.
+     with it, a value the host makes is read at its sort and the types its contents show. ADDED
+     (user, 2026-12-12, "Add to step 6c"): a fact that holds a function value is found by a goal
+     at its function type. The key a fact is filed under and the key a goal looks it up by are
+     built from an arrow whose parameters' names do not count (kernel-language §4.4), so `fact
+     fholder(h: inc)` answers `FH[E = (Int64) -> Int64].fholder(h: ?w)` (see "K failed nothing"
+     under S3b.6b's back-outs for the measure and the cause).
    - 6d. An opaque sort, a constructor written as a type, a projection. A spec gets none: a value
-     typed at one is refused at load.
+     typed at one is refused at load. ADDED (user, 2026-12-12, "Yes" to adding it here rather
+     than to a ticket of its own): a column whose type is written with a type constructor
+     (`Concat`, `Without`, …) is read as the type it reduces to, by the typer at load and by the
+     test at run time; today the typer refuses a value of the reduced type, and the column
+     refuses every value (see "Type constructors are left out" under S3b.6b). ADDED too (user,
+     2026-12-12, "Add to step 6d"): a column at a type with a higher-kinded parameter
+     (`HK[F = Option]`) keeps the constructor written there bare, where the loader now expands it
+     to `Option[T = ?T]` and refuses the clause's goal at load ("P failed nothing" under
+     S3b.6b's back-outs has the measure and the site).
    - 6e. The columns a clause writes no type on, at the types that now have a domain.
 
 **Questions for the user.**
@@ -2906,7 +2919,13 @@ Int64)]].check(?r)` answered nothing over `(x: 1, y: 2)`, where it was refused a
 `why_no_outer_type_test` now declines them (`typing::is_type_ctor_sort`), and the written test is
 refused at load again. FOUND, NOT 6b's: a COLUMN at that type (`rule colC(?r: Concat[A = (x:
 Int64), B = (y: Int64)]) :- true`) refuses `(x: 1, y: 2)`, before 6b as after, where `(x: Int64, y:
-Int64)` accepts it: the column's type is not reduced.
+Int64)` accepts it: the column's type is not reduced. Re-measured after the commit (2026-12-12,
+both builds alike; probes `rustland/target/s3b6/probes/t/c102`, `d/d15`): a column at `Without[T =
+(x: Int64, y: Int64), Drop = (y: Int64)]` refuses `(x: 1)` too; and where the typer knows the
+argument's type (`recs` holding `(x: 1, y: 2)` alone) the program is refused at load, "expected
+Concat[A = (x: Int64), B = (y: Int64)], got (x: Int64, y: Int64)". The typer reduces a type
+constructor elsewhere (`typing::reduce_type_ctor`, at a call's result), not at a column's type.
+DECIDED (user, 2026-12-12): step 6d takes it (the plan, above).
 
 **The suite with the test** (`ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core --test
 wi_tests`): 10 764 passed, 2 failed, both as planned. S3.5d's `KV[K = Int64]` has a domain now
@@ -2949,6 +2968,14 @@ What the table showed, and what changed after it:
   answers `otag` alone, and under P `otag` and `ltag` (its sort requires `HK[F = List]`). A row
   drives it now. FOUND, NOT 6b's: a COLUMN at `HK[F = Option]` is refused at the query as
   `HK[F = Option[T = ?T]]`, left open, before 6b as after — R's mechanism, at `Option`.
+  Re-measured after the commit (2026-12-12, probes `rustland/target/s3b6/probes/d/d16`, `d17`):
+  on both builds `rule colO(?x: HK[F = Option]) :- true` and its goal `colO(?x)` are refused at
+  load, "the type of `colO`'s column `_1` is left open at this goal: it is `HK[F = Option[T =
+  ?T]]` … write the column's type in `colO`'s head", which the head does; the written
+  `SortDomain[T = HK[F = Option]].check` answers `otag` with 6b. The site:
+  `load::expand_unwritten_type_params_named` recurses into a written argument at a declared
+  parameter and expands a bare `Option` there, the parameter being higher-kinded or not.
+  DECIDED (user, 2026-12-12, "Add to step 6d"): step 6d takes it (the plan, above).
 - **K failed nothing.** The run-time test read the dictionary on its own
   (`resolve`'s `type_test_dictionary_type`), and the reader K backed out
   (`fact_goals::dictionary_named_type`) served a parameter read's carrier and a fact key. The
@@ -2957,6 +2984,19 @@ What the table showed, and what changed after it:
   `FH[E = (Int64) -> Int64].fholder(h: ?w)` answers nothing over `fact fholder(h: inc)`, before 6b
   as after). The two readers are now one (`typing::whole_type_test_dictionary_type`), which the
   run-time test reads through.
+  Re-measured after the commit (2026-12-12, probes `rustland/target/s3b6/probes/d/d18`, `d19`):
+  with `fact fholder(h: inc)`, `fact fholder(h: dbl)` (`dbl(y: Int64)`) and `fact fholder(h:
+  7)`, a goal at `FH[E = Int64]` answers `7`, and one at `FH[E = (Int64) -> Int64]`, at `FH[E =
+  Function[A = Int64, B = Int64]]`, at `FH[E = (x: Int64) -> Int64]` or at `FH[E = (y: Int64) ->
+  Int64]` answers nothing, on both builds; `heldAt[T = (Int64) -> Int64]`, through `SortDomain`'s
+  dictionary, answers nothing with 6b (refused at load before it). THE CAUSE, read off the keys
+  with a print added by hand and taken out: `inc`'s fact is filed under `__fact_type(Arrow(param:
+  Int64, result: Int64, effects: EffectsRows(empty_row), binders: [x]))` — the reference's type
+  (6a's `reference_value_type`) keeps the parameter's NAME — and the goal looks up the same arrow
+  with no `binders` entry. The tree compares the two terms as they are, where kernel-language §4.4
+  makes two arrows that differ only in their parameters' names one type
+  (`typing::function_parts_at_one_binders`, which unification goes through). DECIDED (user,
+  2026-12-12, "Add to step 6c"): step 6c takes it (the plan, above).
 - **A marker a value's sort PROVIDES** (`Int64 provides Marker[T = Int64]`, 8dxvk's program) is
   tested as one it requires: `1` passes `Marker[T = Int64]`, column and written test, and fails
   `Marker[T = Bool]` (`c104`). A row drives it.
@@ -3012,6 +3052,43 @@ site. No other row of the selection moves.
 FOUND, NOT THE STEP'S: the refusal of that citation says "`A`, which no column of `go` carries"
 where a column of `go` is at `A`; the column carries `A`'s `SortDomain`, and the marker asks
 for its `TypeValue`.
+
+RE-MEASURED after the commit (2026-12-12, probes `rustland/target/s3b6/probes/d/d20`–`d35`, both
+builds alike unless said): the explanation above is WRONG — the marker is not the cause. In `sort
+Fwd` with `sort A = ?`, over `fact vals("i", 1)` and `fact vals("s", "a")`:
+
+- `rule goWhole(?a: A) :- Wrap.el(?a)` and `rule goBracket(?a: A) :- Wrap[T = A].el(?a)` load: the
+  goal passes the column itself.
+- `rule goOther(?a: A, ?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` is refused at load, "`goOther`
+  cites `el` at its sort's parameter `A`, which no column of `goOther` carries … type a column of
+  `goOther` at `A`, or cite `el` at a closed type". The same with `requires SortDomain[T = A]` on
+  `Fwd` (`d30`), at `Option[T = A]` (`d31`), at `Marker[T = A]` with `requires TypeValue[T = A]`
+  (`d32`, c110's shape) or `requires SortDomain[T = Marker[T = A]]` (`d33`). A `require
+  TypeValue[T = A]` in the body is refused: `require` names a parameter the rule's head
+  introduces (`d22`). Cited at a closed type, `Wrap[T = Marker[T = Int64]].el(?m)`, it loads and
+  answers `tag` (`d24`).
+- kernel-language §5.3 (the paragraph "A rule holds the `SortDomain` of each type variable its
+  typed columns name"): "At the rule's sort parameter, which no column carries: type a column at
+  it, or cite the goal at a closed type." `goOther` has the column, so by the spec it loads; the
+  refusal and its repair contradict the program. The refusal is chosen in
+  `typing::rule_goal_routes::unheld_at_goal` (`UnheldGoal::SortParam`), where
+  `callers_own_domain` finds no `SortDomain` read of the caller at `A`: a column at the sort's
+  parameter installs none, and the goal is passed one only where it passes the column whole.
+  Pinned today only where no column names the parameter
+  (`wi_dapcn_s35d_refused_at_load_test`, `counted`).
+
+DECIDED (user, 2026-12-12, "Fix it before 6c"): fixed as a step of its own before 6c, "S3b.6b+"
+below.
+
+FOUND WHILE MEASURING IT, both builds alike (the first is the cause of the second, see S3b.6b+):
+- a column at `Marker[T = A]`, cited through the bracket, `Fwd[A = Int64].go(5, ?m, ?t)` (`d25`),
+  answers `tag` CONDITIONALLY, "the type of a typed column is open where its value `tag(n: 1)` is
+  checked: no citation passed it"; at `Option[T = A]` (`d26`), and at a rule's own parameter
+  (`rule go2[B](?b: B, ?m: Marker[T = B], ?t)`, `go2[B = Int64](5, ?m, ?t)`, `d28`), the answer is
+  definite.
+- a rule's own parameter cannot be written in a goal's bracket in its body: `rule goB[B](?b: B,
+  ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)` is refused, "unresolved name 'B'" (`d29`), where
+  §5.3 says the parameter "is rigid in the rule's body, as a sort's parameter is in a member".
 
 ## S3b.6b — the gate (2026-12-12)
 
@@ -3199,3 +3276,448 @@ its row is derived as any sort's, and step 6b changed nothing here):
 > An arrow is the `Function` application it is (kernel-language §4.4), so its `TypeValue`
 > provider is `Function`'s row, derived here as any sort's. The effect row at its `E` has its
 > own, built from its effects' by the resolver (`typing::synth`'s `row_type_value_instance`).
+
+## S3b.6b+ — a rule of a sort at its sort's parameter, measured (2026-12-12)
+
+Decided with the user (2026-12-12, "Fix it before 6c"): the refusal of a goal at a sort's parameter
+where a column of the clause is at it, found in 6b (`c110`), is fixed as a step of its own before
+6c. Probes `rustland/target/s3b6/probes/d/d20`–`d40`; the 6a build and the 6b build answer alike
+throughout.
+
+**The cause.** `typing::rule_goal_routes::caller_slot_at` tells which frame slot a type the goal is
+at stands for by meeting each typed head column's bound with the type the clause's typing stamped
+on the column's variable — on its FIRST LEAF IN THE BODY (`clause_var_stamps`). A column whose
+variable the body never uses has no stamp, and its parameter no slot. So `callers_own_domain` finds
+no `SortDomain` read at `A`, though the column's own read is there, and `unheld_at_goal` refuses
+with `UnheldGoal::SortParam`. MEASURED (`d36`): with `?a <=> ?a` or `Wrap[T = A].el(?a)` put in the
+body, `goOther`'s program loads, and `Fwd[A = Int64]` answers `"i"` alone, `Fwd[A = String]` `"s"`
+alone. A sort's parameter is its canonical variable wherever the typing names it, and the frame
+holds that variable at the parameter's slot (`sort_param_slots`), so the slot can be read off the
+frame without a stamp. `caller_slot_at` is called at nine sites, and through `caller_param_at` (a
+rule's own parameters) at six more: the goal routes, the guard routes, the sort's requirements
+handed on, `rule_requirements`' composed dictionaries.
+
+**A goal at a whole-type test over the caller's variable** (`Wrap[T = Marker[T = A]].el(?m)`) is
+routed nothing, and that is silent: `domain_dictionary_over` builds no dictionary at a whole-type
+test with a variable (6b: its dictionary reads the variable's `TypeValue`, a column's reads are
+`SortDomain`s), `stamped_type_route` answers `NoGuard`, and `unheld_at_goal` refuses only a
+variable the caller holds no `SortDomain` at. MEASURED:
+
+- `d37` (c110's program with `?a <=> ?a` in the body, `Fwd` requiring `TypeValue[T = A]`) loads,
+  and `Fwd[A = Int64].go(5, ?t)` answers `"i"` and `"s"`, each CONDITIONAL, "apply_check: the type
+  of a typed column is open where its value `tag(n: 1)` is checked: no citation passed it" — `el`'s
+  check, at a type nobody passed.
+- `d25`/`d39` (a column `?m: Marker[T = A]` beside the goal, with or without `requires TypeValue[T =
+  A]`) answer `tag` at `Int64` and `stag` at `String`, conditional, for the same reason: `go`'s own
+  column passes the guard, `el`'s check waits. Without the goal (`d40`) both answers are definite.
+  So the second finding above is this one.
+- at `Option[T = A]` (`d38`, the column used in the body) the goal is routed, and the answers are
+  definite: `Option`'s domain is built from `A`'s `SortDomain`, which the column holds.
+
+Fixing the slot alone turns c110's refusal into `d37`'s conditional answers.
+
+**What the spec says** (kernel-language §5.3, the paragraph from "a rule-body call or goal needs is
+supplied as an operation call's is"): at an instance that names a type a head column reaches, a
+requirement is supplied "by the requirements the clause declares, directly or through a
+conditional provision; the clause is refused where none supplies it", and "A rule of a sort holds
+the requirements its sort states … at the sort's own parameters, and at an instance built of them".
+6b's derived provision `Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]` is such a
+conditional provision. So with `requires TypeValue[T = A]` on `Fwd`, `go` holds `TypeValue[T = A]`
+and the goal at `Marker[T = A]` is supplied through the provision; without it, the goal is refused
+at load, naming the requirement. The machinery that composes a requirement from the sort's
+requirements through provisions is `rule_requirements::composed_from_sort_requirements`, used today
+for a call's requirement in a rule body.
+
+**Still open, not this step's:** a rule's own type parameter written in a goal's bracket in its body
+is refused, "unresolved name" (`d29`: `rule goB[B](?b: B, ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)`).
+
+DECIDED (user, 2026-12-12, "Include it"): the goal at a whole-type test over the caller's variable
+is this step's too. With `requires TypeValue[T = A]` on the sort, `go` holds `TypeValue[T = A]` and
+the goal at `Marker[T = A]` is supplied through 6b's derived provision; without it, the goal is
+refused at load, naming the requirement.
+
+## S3b.6b+ — built, measured (2026-12-12)
+
+Built (uncommitted):
+
+- `rule_goal_routes::caller_slot_at` reads a parameter of the clause's sort off the frame
+  (`sort_param_slots`), not off a body stamp.
+- A goal at a whole-type test over a type of the clause's is routed: `domain_dictionary_over`
+  takes a third builder, for a whole-type test, and `stamped_type_route` gives it one that lays the
+  test's dictionary out (`relation::whole_type_test_dictionary_term`, the layout 6b's citation route
+  writes, now shared) from each argument's `TypeValue`: a variable's the clause's read of it
+  (`callers_own_type_value`: its own guard, or the requirement its sort states, read for the goal by
+  `install_sort_requirement_reads` through `type_values_handed_on`), a closed argument's built at
+  load (`relation::ground_type_value_route`). The column builders give none, as before.
+- Where no `TypeValue` is held, the goal is refused at load: `UnheldGoal::SortParamTypeValue` at a
+  parameter of the sort ("whose domain reads its sort's parameter `A` as a type: it is built from
+  `A`'s `TypeValue`, and `Fwd` requires none … add `requires TypeValue[T = A]` to `Fwd`, or cite
+  `el` at a closed type"), `UnheldGoal::TypeTest` otherwise (a parameter the head introduces, or an
+  argument with a variable inside a type of its own, `Marker[T = Option[T = A]]`).
+
+MEASURED, the 6b build (`dbca89c51`) against this one, `Fwd[A = Int64]` / `Fwd[A = String]`:
+
+| probe | the program | 6b | now |
+|---|---|---|---|
+| `d34` | `go(?a: A, ?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`, `?a` unused | refused, SortParam | `"i"` / `"s"`, definite |
+| `d30` | `d34` with `requires SortDomain[T = A]` | refused, SortParam | `"i"` / `"s"`, definite |
+| `d31` | the goal at `Option[T = A]` | refused, SortParam | `"i"` / `"s"`, definite |
+| `d27` | `d31` without the requirement | refused, SortParam | `"i"`, definite |
+| `d20` | the goal at `Marker[T = A]`, `requires TypeValue[T = A]` | refused, SortParam | `tag`, definite |
+| `d32` | `d20` over `markers`, both types | refused, SortParam | `"i"` / `"s"`, definite |
+| `d37` | `d32` with `?a <=> ?a` in the body | conditional, "open" warning | `"i"` / `"s"`, definite |
+| `d39` | a column `?m: Marker[T = A]` too | conditional, "open" warning | `tag` / `stag`, definite |
+| `d21` | `d20` without `requires TypeValue` | refused, SortParam | refused, names `requires TypeValue[T = A]` |
+| `d23`, `d25` | `d21` with a column `?m: Marker[T = A]` | conditional, "open" warning | refused, names `requires TypeValue[T = A]` |
+| `d33` | `requires SortDomain[T = Marker[T = A]]` on `Fwd` | refused, SortParam | refused, names `requires TypeValue[T = A]` |
+| `d24`, `d26`, `d28`, `d36`, `d38`, `d40` | (the controls) | as now | unchanged |
+
+The warning `value assigned to t is never read` at `kb/load.rs:19727` is the committed tree's too
+(the 6b build prints it).
+
+**FOUND WHILE MEASURING: a sort's own `SortDomain` requirement supplies no goal of its rule.**
+`d42`: `sort Fwd` with `A` and `requires SortDomain[T = A]`, `rule go(?t) :- vals(?t, ?x), Wrap[T =
+A].el(?x)` — no column at `A`. Both builds refuse it: "`go` cites `el` at its sort's parameter `A`,
+which no column of `go` carries, so no citation of `go` passes a `SortDomain` there … type a column
+of `go` at `A`, or cite `el` at a closed type". `d43` (no requirement) is refused alike. So is `d33`,
+whose sort states the very dictionary the goal needs. The spec reads both ways: §5.3's "A rule of a
+sort holds the requirements its sort states, as the sort's operations do" says the rule holds it
+(an operation of the sort does: "The same holds at the operation's sort's parameter"); the later
+"A rule holds the `SortDomain` of each type variable its typed columns name … At the rule's sort
+parameter, which no column carries: type a column at it, or cite the goal at a closed type" names
+no requirement of the sort. `TypeValue` is now held from the sort; `SortDomain` is not.
+
+**Asked by the user (2026-12-12): "Why we need column of type A?", "Where you see contradiction in
+spec", and "requires SortDomain[A] not needed -- all A have sort-domains".** Measured for the answer
+(probes `d44`–`d47`, both builds):
+
+- WHY A COLUMN: a citation fills the clause's frame, and a provider rides a frame slot. A parameter
+  of the clause's sort has a slot only where a typed head column names it, or a `check` reads it
+  (`rule_goal_routes::sort_param_slots`: "A parameter neither names has none"). The language does
+  not need it — `Fwd[A = Int64].go(?t)` fixes `A` in its bracket. What a column adds: the caller may
+  leave `A` unwritten, `Fwd.go(5, ?t)` answers `"i"` (`d44`, this build; 6b refused it).
+- `d45`: `requires TypeValue[T = A]` on `Fwd` and NO column at `A` — refused on both builds with the
+  SortParam text (which names `SortDomain`). So the `TypeValue` route built above needs a column at
+  `A` too.
+- `d46`: an OPERATION of `Fwd`, `countEl() = Wrap[T = A].el.takeN(5).length()`, with `requires
+  SortDomain[T = A]` on the sort, loads; `d47`, the same without the line, is refused: "write
+  `requires SortDomain[T = A]` on `countEl`". An operation of the sort needs no argument at `A`.
+- THE SPEC, re-read: §5.3 line 2957 ("at an instance that names a type a head column reaches, by
+  the requirements the clause declares") and line 3542 ("A rule holds the `SortDomain` of each type
+  variable its typed columns name … At the rule's sort parameter, which no column carries: type a
+  column at it, or cite the goal at a closed type") both need a column; line 2966 ("A rule of a sort
+  holds the requirements its sort states, as the sort's operations do … at the sort's own
+  parameters") names none, and an operation of the sort needs none. That is the whole tension —
+  not two sentences that say opposite things (the earlier note overstated it). §8's "One principle,
+  two engines" (line 6844) marks this very piece unfinished: "What is still open is the instance of
+  the sort's parameter itself — its domain — which will travel the same way
+  (`docs/design/060-implementation.md` §7.3)".
+- The user's rule contradicts the spec's text for OPERATIONS: line 3503 ("Without the requirement,
+  the citation is refused at load (WI-20260911-5G28A)") and line 3538 ("Its repair is `requires
+  SortDomain[T = X]`"). Every closed type has something to pass (line 3528, "If that type has no
+  domain, the citation passes the type itself"), but inside `countAt[X]` `X` is a name: the provider
+  still travels from the call that knows the type. Dropping the line means the typer adds that slot
+  where a body needs it and each caller fills it — from its bracket, or from a slot of its own.
+
+**Asked by the user: why does a sort's parameter get a slot only from a column?** No rule of the
+language says so; it is how the frame was built. WI-20260911-5G28A's S1 opened the enclosing
+sort's parameters for one citation to TYPE its columns (`relation::open_citation_params`: "every
+parameter a column type mentions gets a fresh variable"; the defect it fixed was `Wrap[T =
+Colour].dom` typed against the sort's shared `T`). A parameter no column mentions had nothing to
+type. The providers were later hung on the slots that existed. The one alternative measured — a
+trailing head argument per sort parameter — was rejected for its ARITY (060-implementation.md §7.3,
+2026-09-12: 13 tests red, the stdlib clauses under `Set.eq`, `Set.subset`, `Set.contains`,
+`Lattice.less` and the spec-op dispatch bridge build goals at the written arity); the provider
+channel rides beside the goal and changes no arity. And 077 S3b step 2 already takes the
+parameter into the frame with no column, for a `check` at it in a rule body
+(`block_members::lower_parameter_check_goal`: `Wrap[T = Bool].isT(true)` over `rule isT(?x) :-
+SortDomain[T = T].check(?x)`). A goal at the parameter (`Wrap[T = A].el(?x)`) was not given the same.
+
+**The user's rule (2026-12-12): "We have search for requirements from a complete place."** Read
+as: a provider is searched where the type it is for is complete — every variable in it fixed —
+and passed down from there; code generic over the variable in between declares nothing. In the
+probes the complete place is the citation `Fwd[A = Int64].go(?t)`: `el`'s `Marker[T = A]` is
+`Marker[T = Int64]` there, `SortDomain[T = Marker[T = Int64]]` is searched there, and `go` passes it
+on, with no column at `A` and no `requires` line — one path for `A`, `Option[T = A]` and
+`Marker[T = A]`, in place of the `TypeValue` composition built above. A place where the type is
+never complete (`Fwd.go(?t)`, nothing fixing `A`) is refused, as today. Not yet confirmed by the
+user as so read.
+
+**The user (2026-12-12): "Why A should be differ from Pair[A,B] or from Int64", and "In all cases,
+we perform search and find dictionary or from requirements or as global."** One search for every
+type: the requirements the code holds, else the global provisions, a provision's conditions
+searched the same way. `Int64`, `A` and `Pair[A, B]` differ only in where the search succeeds. Open
+for the user: what a search inside generic code that finds nothing does — hand the search to the
+caller with no line written (for `SortDomain`, which every complete type answers: its domain, or the
+type itself, kernel-language line 3528), or stay a load error naming the line (for a spec only some
+types have, `WeakOrd`, `TypeValue`).
+
+DECIDED (user, 2026-12-12): "We can make exception for SortDomain and say, that rule implicitly
+require SortDomain. When operation use rule, it should require SortDomain." So:
+
+- A RULE needs no line for a `SortDomain`: where a goal of it needs the `SortDomain` of a type the
+  rule does not hold one at, the rule takes it implicitly, and each citation passes it at the type
+  the citation fixes — built from the provisions at a complete type, passed on from a rule citing at
+  its own type, from an operation's requirements at an operation's type variable.
+- An OPERATION writes it: one that cites a rule at its own type variable holds `requires
+  SortDomain[T = …]` there, or is refused at load naming the line, as now (`d47`).
+- The `TypeValue` composition built above (a `requires TypeValue[T = A]` the sort states, the
+  refusal naming it) is replaced: `go` over `Marker[T = A]` takes `SortDomain[T = Marker[T = A]]`
+  whole, and `Fwd[A = Int64].go(?t)` passes `Marker[T = Int64]`'s.
+
+## S3b.6b+ — the implicit `SortDomain`, built (2026-12-13)
+
+The `TypeValue` composition built above is backed out (its diff kept in
+`rustland/target/s3b6/abandoned/typevalue-route.diff`), and the user's rule is built in its place.
+The user (2026-12-12): "we can think about requirements as a columns which should be filled". So a
+rule's implicit `SortDomain` is a hidden column of the clause, and each citation fills it as it
+fills a typed column.
+
+- **The read.** `install_sort_requirement_reads` (`rule_goal_routes`) asks, for each goal of a
+  clause and each read of the goal's callee, at what type the goal needs the callee's `SortDomain`
+  (`implicit_domain_need`). That is the type the goal puts a callee's parameter read at
+  (`stamped_param_at`), or the type of a callee's own implicit read at the goal
+  (`domain_type_at_goal`). Where nothing the clause holds builds it (`stamped_type_route` answers
+  `NoGuard`), and a citation of the clause fixes each variable in it, the clause takes a read:
+  `find_dictionary(SortDomain[T = τ], SortDomain, out: ?#d, domain_type: true)`, τ in the
+  clause's frame (`add_domain_type_read`). A variable a citation fixes is a parameter of a sort
+  that encloses the clause, or one a column of the clause reaches (`citation_fixes`). A parameter
+  of the clause's sort that no column carries is taken into the frame first, as step 2 takes it
+  for a `check` at it. To a fixed point, as a read the sort states is handed on.
+- **One read per variable, where a type's domain is built from its variables'.** At
+  `Option[T = A]`, a tuple over `A`, or a sort with constructors at `A`, the clause reads at `A`,
+  and the goal's dictionary is built from that read as a typed column's is
+  (`implicit_domain_needs`, `missing_domain_vars`). A whole-type test (`Marker[T = A]`) is built
+  from no variable's `SortDomain`, so the clause reads it whole.
+- **What fills it.** A citation fills the read at the type it fixes. At a complete type, the
+  dictionary is built at load from the provisions: `relation::domain_type_citation_route` for an
+  operation body or a bracketed goal, `stamped_type_route` for a rule goal. A goal of a rule at its
+  own type passes its own read on (`callers_domain_type_read`, and `callers_own_domain` for a read
+  at a variable). At an operation's type variable, the operation's requirement fills it, or the
+  operation is refused naming the line, as before (`d47`).
+- **At run time** the read runs as no goal (`resolve::is_routing_only_read`):
+  `bind_citation_reads` binds its `out` from the citation's slot, as for a parameter read.
+- **A citation that fixes nothing is refused at load.** `rule bare(?t) :- Fwd.go(?t)`, outside the
+  sort, with nothing fixing `A`: "`go` takes the `SortDomain` of a type that names `Fwd`'s `A`, and
+  nothing at the goal fixes it: write it in the goal's bracket, `Fwd[A = …].go(…)`" (`d53`).
+- **A recursion at a larger type** (`rule poly(?t) :- Fwd[A = Option[T = A]].poly(?t)`) cites
+  its own relation at another substitution of `A`. Its reads are not the clause's own, so it is routed as any
+  goal (`keeps_its_instance`): it fills `poly`'s read at `Option[T = A]`, built from the clause's
+  read at `A` (`d55`). Over a whole-type test (`Wrap[T = Marker[T = A]].el(…)` in the base clause,
+  `d56`) each citation needs the `SortDomain` of a deeper type, with no end. A need deeper than
+  `MAX_IMPLICIT_DOMAIN_DEPTH` (32) is taken by no read, and the goal is refused at load,
+  `UnheldGoal::Grows`: "a type that grows with each citation of a recursion at a larger type".
+- **An equation takes no implicit read.** The pre-pass skips it, as before: an equation holds a
+  `SortDomain` only by its condition's `require` (decided with the user 2026-12-08). Its refusal
+  is unchanged.
+
+**Found while building, fixed in this step:**
+
+- A goal with no bracket on a relation of the clause's own sort (`rule counted(1) :- dom(?w)` in
+  `sort Pair[T]`). The clause's typing opens the callee's parameters fresh at each goal, so the
+  goal's stamp put `dom`'s `T` at a variable no citation fixes, and `counted` took no read and was
+  refused as before. Such a goal stands at the clause's own parameters (`sibling_param_at`, through
+  `param_at_goal`): the callee's parameter is the clause's own. Not where the variable is the type
+  of a head column the clause leaves open (`open_column_of`): such a column is refused as left
+  open, as decided in S3.5d (`againOr`, `inner`, row (g)'s `again`), and stays so.
+- The check of a citation's cited clause (`relation::refuse_goals_left_free`, S2) read a parameter
+  of the cited sort that no column names as free: `Fwd[A = Int64].go` from an operation was
+  refused, "type parameter 'T' of `Wrap` is not determined at this citation of `go`", the goal
+  `Wrap[T = A].el(?x)` read with `A` open. It reads what the citation writes for it now
+  (`subst_with_unopened`). The same check reads a bracket-less goal on the cited clause's own sort
+  at the clause's own parameters, where no head column reaches the parameter, as the routing does.
+- An operation's citation at a whole-type test over its own type variable (`Fwd[A = X].goM`,
+  `goM`'s read at `Marker[T = X]`) routed nothing, and failed at run time: "the type of a typed
+  column is open where its value `tag(n: 1)` is checked". `relation::domain_route_at` routes it
+  now: the operation's `requires SortDomain[T = Marker[T = X]]`, else the provisions from what it
+  holds (`Marker`'s, from `TypeValue[T = X]`), else a refusal at load naming the line.
+- A recursion at a larger type with no column at the parameter was taken for the clause's own
+  (`keeps_its_column_types` reads columns alone), and handed the clause's reads on at the wrong
+  type: `keeps_its_instance`.
+
+MEASURED, the 6b build (`dbca89c51`) against this one, on the probes of this step (`d1`–`d56`,
+126 queries; `rustland/target/s3b6/`): every answer of `d1`–`d48` that differed is in the tables
+above. Of `d49`–`d56`:
+
+| probe | the program | 6b | now |
+|---|---|---|---|
+| `d49` | `go`, `goO`, `goM` at `A`, `Option[T = A]`, `Marker[T = A]`, no column, cited through a rule of the sort and from outside | refused, SortParam | `"i"` / `"s"`, definite |
+| `d50`, `d51` | `Fwd[A = B].goM` in `sort Outer` (`B` its parameter), without and with columns | refused | `"i"` / `"s"`, definite |
+| `d52` | a bracket at the caller's parameter on a callee that needs no `SortDomain` | `"i"` / `"s"` | unchanged |
+| `d53` | `rule bare(?t) :- Fwd.go(?t)`, outside the sort | refused, SortParam | refused, "nothing at the goal fixes it: write it in the goal's bracket" |
+| `d54` | a rule's own type parameter in a goal's bracket | "unresolved name 'X'" | unchanged (still open, see `d29`) |
+| `d55` | a recursion at `Option[T = A]` | refused, SortParam | `"i"`, the search truncated (the recursion has no end) |
+| `d56` | the same over `Marker[T = A]` | refused, SortParam | refused, "a larger type than its own" (reworded 2026-12-13, below) |
+
+Operations (`probes/o`): `cnt[X] requires SortDomain[T = X]` citing `Fwd[A = X].go` answers 1;
+without the line it is refused naming it. `cntM[X] requires SortDomain[T = Marker[T = X]]` citing
+`goM` answers 1; without the line, or with `SortDomain[T = X]` alone, it is refused naming
+`SortDomain[T = Marker[T = X]]`. A closed citation from an operation answers.
+
+## S3b.6b+ — back-outs (MEASURED 2026-12-13)
+
+One build, one switch per part (`S3B6P_BACKOUT`), removed after. The testset: `wi_dapcn_s35d`,
+`wi_atvc1`, `wi_dapcn_s2_`, `wi_d5wfq`, `wi_v69ps` (175 tests, all passing with no switch).
+
+| switch | what it backs out | fails |
+|---|---|---|
+| [I] | no implicit read taken | the five rows of `wi_v69ps_s3b6p`; s35d's, atvc1's and s2's rows that now answer |
+| [S] | a bracket-less goal of the clause's own sort read at its stamp | s3b6p's bracket-less row; s35d's `counted`; atvc1's `counted`; s2's `bare` |
+| [G] | the same goal, in the check of a cited clause | s3b6p's bracket-less row (its operation); s35d's and atvc1's `counted` (cited from an operation) |
+| [K] | a recursion at a larger type taken for the clause's own | s3b6p's growing recursion (it loads) |
+| [W] | a type built from its variables' domains read whole | s3b6p's recursion at `Option[T = A]` (refused, it grows) |
+| [U] | a parameter no column names left free in the check of a cited clause | s3b6p's operation row |
+| [O] | an operation's whole-type test not routed | s3b6p's operation row |
+| [D] | no bound on an implicit read's type | by hand: `anthill load d56` does not end (killed at 20 s) |
+
+## S3b.6b+ — the review (2026-12-13)
+
+`/code-review high` over the change found seven things. What was done with each:
+
+1. **A citation's written parameters leaked into a nested citation of the same sort.** The
+   check of a cited clause bound the sort's canonical parameter variable, which every clause
+   of the sort shares, and only where nothing had bound it. So a nested citation of the sort
+   was checked at the outer citation's type. Fixed: each citation's written types are bound
+   in a layer of their own, which shadows the outer layers, and are read through the outer
+   layer first (`subst_with_unopened`). No row shows it: what a rule body can write there is a
+   closed type or the clause's own parameter, and the check's verdict ("left free" or not) is
+   the same at either type.
+   While fixing it: a written type that names the parameter itself (`Fwd[A = Option[T = A]]`),
+   where the outer citation fixes nothing for `A`, bound `A` to a type that names `A`. The load
+   overflowed its stack, in the code before the review too ([L] below). Such a parameter is
+   left free now ([Y]), and the citation is refused as not determined.
+2. **A whole-type test a rule took no read of was left to fail at run time.** Fixed: it is
+   refused at load, for every clause (`UnheldGoal::Whole`). No program known reaches it: the
+   pre-pass takes the read wherever each variable is one a citation fixes, and there it can
+   place it. While fixing it: a CLOSED type, one `stamped_type_route` builds no dictionary at,
+   reached this refusal too. It is not this refusal's, as before the step ([C]).
+3. **A clause's frame was extended before its read could be abandoned.** Skipped: after 2, a
+   clause whose read is not placed is refused at load, so the extra frame variable is in no KB
+   that loads.
+4. **The hand-on path ran for a clause with no sort parameter.** The guard is restored on that
+   branch ([H]).
+5. **A variable of the clause's own left open in an implicit read's route.** No change: the only
+   such variable is a type parameter the rule's head introduces. A goal's bracket cannot name
+   one yet ("unresolved name", `d29`, `d54`), and a citation that leaves one open is refused as
+   left open (MEASURED, probe `f8`). `cited_param_values` is now read once.
+6. **The whole-type route dropped what its search said.** Fixed: where neither the operation's
+   `requires` nor the provisions answer, and either says why (two providers), that is the
+   refusal, in place of the line to write. No probe reaches it: a second `SortDomain` at a
+   sort with a whole-type test cannot be written.
+7. **The depth bound blamed a recursion for any deep type.** Fixed: a goal that cites the
+   clause's own relation at a bracket names the recursion; any other goal is told its type is
+   deeper than 32 levels.
+
+**Found while fixing, and fixed ([N]).** `Fwd.go` cited from an operation with no bracket, `go`
+holding no column at `A`, was refused twice. Once for `A`, by the route of `go`'s implicit read.
+And once for `Wrap`'s `T` in `go`'s goal, which stands at that `A` (met with `?x`'s type). The
+second says nothing more, and is no longer said: a goal's parameter that walks to a parameter of
+the cited sort the citation fixes nothing for, where the citation is refused for that
+parameter, is not refused again.
+
+Back-outs, MEASURED (one build, a switch per fix, removed after; the testset above with
+`wi_dapcn` added, 275 tests):
+
+| switch | what it backs out | fails |
+|---|---|---|
+| [N] | the second refusal said | s3b6p's refused-once row (two refusals) |
+| [Y] | a written type that names its parameter bound to it | s3b6p's refused-once row: the test binary overflows its stack |
+| [L] | the binding as before the review: no layer, bound only where unbound, not read through the outer layer | the same |
+| [C] | a closed type refused as one the clause holds no `SortDomain` of | nothing: `anthill-core` whole, optimized, with [C] and [H] backed out, 12 458 passed, 0 failed |
+| [H] | the hand-on branch run for a clause with no sort parameter | the same run |
+
+[C] and [H] are kept with no row: no program of the suite reaches either. Each restores, for its
+case, what the code did before this step.
+
+## S3b.6b+ — the gate (2026-12-13)
+
+On the tree with every temporary switch removed:
+
+- `scripts/test.sh`: 13 553 passed, 0 failed, 26 ignored, 36 binaries.
+- `scripts/families.sh`: all pass; no verdict line moved.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 12 458 passed,
+  0 failed, 9 ignored; the recipe observed is TWO-STEP.
+
+## S3b.6b+ — after the gate (2026-12-13)
+
+**The refusal's wording.** The growing recursion's refusal said "an instance larger than its own"
+and "cite the recursion at the clause's own instance". The user's vocabulary (2026-11-22) never
+calls a substituted sort an instance. It now says "a larger type than its own" and "cite the
+recursion at the clause's own parameters". Two s3b6p rows are renamed with it:
+`a_goal_with_no_bracket_on_its_own_sort_stands_at_the_clauses_own_parameters` and
+`a_recursion_at_a_larger_type_passes_the_larger_types_domain`. The text changes, and no verdict:
+MEASURED on the testset of the back-outs (`wi_dapcn`, `wi_atvc1`, `wi_d5wfq`, `wi_v69ps`), 275
+passed, 0 failed.
+
+**Why `Marker`'s provider is built from `TypeValue` (asked by the user, 2026-12-13).** A
+`SortDomain` provider is chosen by its type. Its members, `check` and `fill`, take a value, and
+none returns the type. A value of `Marker[T = Int64]` need not hold an `Int64`: `named(s: "x")`,
+whose sort requires `Marker[T = Int64]`. And one that holds an `Int64` can be a
+`Marker[T = String]`: `count(n: 1)`. MEASURED: `SortDomain[T = Marker[T = Int64]].check` keeps
+`named(s: "x")` alone, and `SortDomain[T = Marker[T = String]].check` keeps `count(n: 1)` alone.
+So the test compares the type the value's sort declares with `T`, and the provider holds `T`
+itself, `TypeValue[T = T]`. At a closed type it is built at load, `TypeValue` included; the
+program writes none of it.
+
+**A recursion at a larger type over a whole-type test: "Keep the refusal" (decided with the
+user, 2026-12-13).** A rule takes no `TypeValue` implicitly. Scala 3.8.4, the version scaland
+builds with, stops the same chain at the same link. MEASURED: `def goM[A](d: Int)(using
+SortDomain[Marker[A]])` calling `goM[Option[A]]` does not compile, "I found:
+`markerSD[Option[A]](optTV[A](/* missing */summon[TypeValue[A]]))` But no implicit values were
+found that match type TypeValue[A]". It compiles with `using TypeValue[A]`. `Option`'s
+`go[A](d: Int)(using SortDomain[A])` compiles as it stands.
+
+**Found, for the next step: S3b.6b++, before 6c** (decided with the user, 2026-12-13, "Next step,
+before 6c").
+
+1. *A recursion at a larger type over `Marker[T = A]` is refused, even where the sort states
+   `requires TypeValue[T = A]`.* `sort Fwd[A]` with `requires TypeValue[T = A]` and `rule
+   goM(?t, ?d) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].goM(?t, ?n)` is refused, "a
+   larger type than its own" (probe `spec/declared2`). By §5.3 it loads: "A declared
+   requirement can answer it directly, or through a conditional `provides`". One turn down,
+   the goal needs `SortDomain[T = Marker[T = Option[T = A]]]`: a `Marker`, whose parameter is
+   `Option[T = A]`. Today its provider is `Marker`'s as 6b derived it, from `TypeValue[T =
+   Option[T = A]]`, so from the sort's `TypeValue[T = A]`. Not a regression:
+   the 6b build refuses it too, and its base case alone (`spec/declared3`); this step loads the
+   base case, `d0` answers `"tag"`. The cause: `implicit_domain_need` takes a hidden column
+   where `stamped_type_route` has no route, and no route searches from a held `TypeValue`
+   through `Marker`'s provider. So the recursion's columns grow to `MAX_IMPLICIT_DOMAIN_DEPTH`.
+   **Decided with the user (2026-12-13):** "Marker provider should require its dependencies",
+   "we can provide SortDomain[Marker[A]] :- SortDomain[A]", "WE CAN CHAIN IMPLICITS WITHOUT
+   TYPEVALUE"; and, asked whether the next step does exactly that with no `TypeValue`, "Yes".
+   The next step derives `Marker provides SortDomain[T = Marker[T = A]] :- SortDomain[T = A]`,
+   where 6b derived it from `TypeValue[T = A]`. Its test compares the `SortDomain` it is given
+   with the one at the type the value's sort declares, built at load where the sort declares
+   it: for `tag(n: 1)`, whose sort declares `Marker[T = Int64]`, `SortDomain[T = Int64]`'s.
+   Same provider, same type. That holds where every provider requires the `SortDomain` of each
+   of its parameters ("requires its dependencies"). A derived provider today requires only the
+   parameters a field fills (`reflect.anthill`); that step checks it. `Function`'s provider,
+   which 6b also derived from `TypeValue`, is that step's to raise with the user. Then one turn
+   down, `SortDomain[T = Marker[T = Option[T = A]]]` is built from
+   `SortDomain[T = Option[T = A]]`, so from the rule's `SortDomain[T = A]`, and `goM`'s
+   recursion loads as `go`'s does. An operation that cites `goM` at `X` writes `requires
+   SortDomain[T = X]`, where today it writes `TypeValue[T = X]` (probe `spec/tv`) or the whole
+   `SortDomain[T = Marker[T = X]]`. Whether the refusal of a growing recursion, and the
+   whole-type read, keep a case to refuse is that step's to measure. The search of a sort's
+   `requires TypeValue[T = A]`, the fix first proposed for this, is not needed for it.
+2. *A body goal `TypeValue[T = A]` at the sort's parameter never answers.* Older than this
+   step: the 6b build answers the same (probe `spec/tvdecl`). `Fwd[A = Int64].tv(Nat.zero)`,
+   whose clause is `tv(?d) :- TypeValue[T = A], ?d <=> Nat.zero`, answers nothing, and `rule
+   bare(?d) :- Fwd.tv(?d)` loads. A silent failure: refuse it, or read it as a declaration. To
+   decide in that step.
+
+**The spec text of this step.** Changes 1 to 3 to §5.3 are applied, each "Apply as shown"
+(2026-12-13): the long sentence on a rule's requirements split; the `SortDomain` a rule takes
+with no line written; an equation takes none. The sentences on a recursion at a larger type are
+left out: the next step changes that rule.
+
+**Still open, to ask the user one at a time:**
+
+- `d29`, `d54`: a rule's own type parameter cannot be written in a goal's bracket ("unresolved
+  name").
+- An untyped head column handed to a sibling goal with no bracket is refused as left open.
+- A relation with one fact types its column, and a rule of a sort that reads that column at the
+  sort's parameter takes the fact's type for the parameter, whatever the citation fixes. Over
+  `fact opts("o", some(value: 1))`, `sort Fwd[A]` with `rule go(?t) :- opts(?t, ?x), Wrap[T =
+  A].el(?x)`: both `Fwd[A = Int64].go(?t)` and `Fwd[A = String].go(?t)` answer `"o"` (probe
+  `spec/one`). Older than this step: the 6b build answers the same.

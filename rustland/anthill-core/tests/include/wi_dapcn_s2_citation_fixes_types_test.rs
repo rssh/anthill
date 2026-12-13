@@ -471,12 +471,14 @@ fn a_drained_citation_is_not_refused_again() {
 /// bound the variable to a type holding itself — the load overflowed the stack.
 ///
 /// 077 S3.5d — `held`'s column is typed at `Self`, so each goal passes `held` the `SortDomain` at
-/// the type it puts the sort's parameter at. A clause holds one at its sort's parameter through a
-/// column of its own that carries it. `bare(?n)`, `own(?n)`, `nested(?n)` and `other(?n)` carry
-/// none, and each is refused at load, naming the parameter its goal stands at: the clause's own,
-/// `T` in `Box` and `U` in `Outer`. Until S3.5d each loaded, and its goal read the type off each
-/// value. With a column at the parameter, the repair the refusal names, each loads and answers at
-/// a citation that fixes it (`viaBare`, …).
+/// the type it puts the sort's parameter at. From S3.5d until 077 S3b.6b+, a clause held one at
+/// its sort's parameter only through a column of its own that carried it: `bare(?n)`, `own(?n)`,
+/// `nested(?n)` and `other(?n)` carry none, and each was refused at load, naming the parameter its
+/// goal stands at, the clause's own: `T` in `Box` and `U` in `Outer`. Since S3b.6b+ a rule takes
+/// the `SortDomain` there implicitly (decided with the user 2026-12-12): each loads as written,
+/// and answers the one box at a citation that fixes the parameter (`viaBare`, …), as with a
+/// column at the parameter. FAILS under S3b.6b+'s [I] (`wi_v69ps_s3b6p_implicit_domain_test`):
+/// the four are refused again; under its [S], `bare` alone, whose goal has no bracket.
 #[test]
 fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
     let ns = "dapcn.s2.own";
@@ -489,14 +491,14 @@ fn a_goal_on_the_clauses_own_sort_stands_at_its_instance() {
          sort Outer[U]\n    entity outer(u: U)\n    rule other(?n) :- Box[T = U].held(?b), ?n <=> 1\n  end\n  \
          entity stock(b: Box)\n  fact stock(b: Box.box(v: 1))\n",
     );
-    let errs = load_errors_of(&written);
-    assert_eq!(errs.len(), 4, "one refusal a clause: {errs:?}");
-    for (clause, param) in [("bare", "T"), ("own", "T"), ("nested", "T"), ("other", "U")] {
-        assert_refused_naming(
-            &errs,
-            &[&format!("`{clause}` cites `{ns}.Box.held` at its sort's parameter `{param}`, which no column of `{clause}` carries")],
-            clause,
-        );
+    let written = written.replace(
+        "  entity stock(b: Box)\n",
+        "  entity stock(b: Box)\n  fact stock(b: Box.box(v: \"a\"))\n  fact stock(b: Box.box(v: [1]))\n  \
+         rule viaBare(?n) :- Box[T = Int64].bare(?n)\n  rule viaOwn(?n) :- Box[T = Int64].own(?n)\n  \
+         rule viaNested(?n) :- Box[T = Int64].nested(?n)\n  rule viaOther(?n) :- Outer[U = String].other(?n)\n",
+    );
+    for rule in ["viaBare", "viaOwn", "viaNested", "viaOther"] {
+        assert_eq!(ints(&written, &format!("{ns}.{rule}")), [1], "{rule}, as written: the one box at its instance");
     }
     let src = program(
         ns,

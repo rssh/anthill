@@ -394,14 +394,19 @@ fn free_op(name: &str, expr: &str) -> String {
 /// for its branch alone (`againOr`, its column named); a goal over facts at an untyped column
 /// (`bare`, which answered 3 before, as each value's type was read off the value); a column
 /// inside a construction (`dom(wrap(?v))`, its column named). With `?y`'s type written,
-/// `againOr(?y: Self)`, cited at `Colour` each branch answers its three values. So is a goal on a relation of the clause's
-/// own sort, which stands at the clause's instance, as an operation's sibling call does: `rule
-/// counted(1) :- dom(?w)` reads `dom` at `counted`'s own `T`, and loaded before S3.5d (DAPCN's
-/// review of S2: no spelling of a sibling goal then loaded). The refusal names the sort's `T`:
-/// the goal stands at the clause's instance. With a column at it, `counted(1, ?w: Self)`, the
-/// clause loads, and cited at `Colour` it answers its three values. FAILS with S3.5d's
-/// rule-body refusal backed out: the four clauses load, and their citations are refused as row
-/// (g)'s were.
+/// `againOr(?y: Self)`, cited at `Colour` each branch answers its three values. FAILS with
+/// S3.5d's rule-body refusal backed out: the three clauses load, and their citations are refused
+/// as row (g)'s were.
+///
+/// A goal on a relation of the clause's own sort stands at the clause's instance, as an
+/// operation's sibling call does: `rule counted(1) :- dom(?w)` reads `dom` at `counted`'s own `T`.
+/// From S3.5d until 077 S3b.6b+ it was refused at the clause, naming the sort's `T`, which no
+/// column of `counted` carried. Since S3b.6b+ a rule takes the `SortDomain` there implicitly
+/// (decided with the user 2026-12-12), and each citation fills it: `Wrap[T = Colour].counted`
+/// answers `Colour`'s three, and `countedOr`, whose two branches each read `dom`, six. With a
+/// column at `T`, `counted(1, ?w: Self)`, it answers the same. FAILS under S3b.6b+'s [I] and [S]
+/// (`wi_v69ps_s3b6p_implicit_domain_test`): the two clauses are refused again, and under its [G]
+/// the citations are refused, "is given a variable of its body that nothing types".
 #[test]
 fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
     let at_the_column = [
@@ -448,16 +453,6 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
             in_wrap("rule inner(?v) :- dom(wrap(?v))", &free_op("inner", "Wrap[T = Colour].inner.takeN(5).length()")),
             "`inner` cites `atvc1.free.Wrap.dom` at the type of its column `?v`, which it leaves open",
         ),
-        (
-            in_wrap("rule counted(1) :- dom(?w)", ""),
-            in_wrap("rule counted(1) :- dom(?w)", &free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()")),
-            "`counted` cites `atvc1.free.Wrap.dom` at its sort's parameter `T`, which no column of `counted` carries",
-        ),
-        (
-            in_wrap("rule countedOr(1) :- dom(?w) | dom(?w)", ""),
-            in_wrap("rule countedOr(1) :- dom(?w) | dom(?w)", &free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(5).length()")),
-            "`countedOr` cites `atvc1.free.Wrap.dom` at its sort's parameter `T`, which no column of `countedOr` carries",
-        ),
     ];
     for (uncited, cited, words) in at_the_clause {
         for src in [uncited, cited] {
@@ -466,12 +461,17 @@ fn a_citation_through_a_goal_that_leaves_a_parameter_free_is_refused() {
             crate::common::assert_refused_naming(&errs, &[words], words);
         }
     }
-    let counted = in_wrap(
-        "rule counted(1, ?w: Self) :- dom(?w)",
-        &free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()"),
+    for clause in ["rule counted(1, ?w: Self) :- dom(?w)", "rule counted(1) :- dom(?w)"] {
+        let counted = in_wrap(clause, &free_op("countedCited", "Wrap[T = Colour].counted.takeN(5).length()"));
+        let mut interp = crate::common::interp_for(&counted);
+        assert_eq!(int(&mut interp, "atvc1.free.Program", "countedCited"), 3, "{clause}: `Colour`'s three");
+    }
+    let counted_or = in_wrap(
+        "rule countedOr(1) :- dom(?w) | dom(?w)",
+        &free_op("countedOr", "Wrap[T = Colour].countedOr.takeN(9).length()"),
     );
-    let mut interp = crate::common::interp_for(&counted);
-    assert_eq!(int(&mut interp, "atvc1.free.Program", "countedCited"), 3, "with a column at `T`, `Colour`'s three");
+    let mut interp = crate::common::interp_for(&counted_or);
+    assert_eq!(int(&mut interp, "atvc1.free.Program", "countedOr"), 6, "`Colour`'s three in each branch");
     let again_or = in_wrap(
         "rule againOr(?y: Self) :- dom(?y) | dom(?y)",
         &free_op("orGoal", "Wrap[T = Colour].againOr.takeN(10).length()"),
