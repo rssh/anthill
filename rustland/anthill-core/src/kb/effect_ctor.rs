@@ -111,7 +111,10 @@ impl KnowledgeBase {
     /// them). MEASURED: refusing a face here fails three `wi_n2yek` rows, whose `merge` row
     /// is then read as an undeclared effect. That a row's atom reaches a reader on its face
     /// at all is the producer's defect — a row atom is no type — and not this one's to
-    /// paper over or to change.
+    /// paper over or to change: `typing::type_ctor::reduce_type_ctor` rebuilds a row bound
+    /// in a bracket (`Box[EB = {Error[String]}]`) through `make_sort_ref`, which re-heads
+    /// its `merge` and `present` on their faces (measured; WI-20261214-GHR23, which takes
+    /// this paragraph away).
     pub fn effect_ctor(&self, sym: Symbol) -> Option<EffectCtor> {
         EffectCtor::of_qualified_name(self.qualified_name_of(sym))
     }
