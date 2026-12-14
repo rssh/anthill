@@ -3,9 +3,9 @@
 - id: WI-20261214-GHR23-a-row-bound-in-a-type-bracket
 - created: 2026-12-14T04:45:18Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-14T04:45:18Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-14T04:47:52Z
 
 - acceptance: cargo-test
 
