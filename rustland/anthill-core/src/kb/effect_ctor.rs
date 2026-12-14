@@ -104,18 +104,17 @@ impl EffectCtor {
 impl KnowledgeBase {
     /// The constructor `sym` is, or `None`.
     ///
-    /// A TYPE FACE CLASSIFIES AS ITS CONSTRUCTOR, as every reader read one when each matched
-    /// the name: a row rebuilt through a type-context builder comes back with its head on
-    /// the face ([`KnowledgeBase::type_context_face`] — `make_sort_ref` and the type-context
-    /// lowerings put it on any declaration with a data reading, a row's constructors among
-    /// them). MEASURED: refusing a face here fails three `wi_n2yek` rows, whose `merge` row
-    /// is then read as an undeclared effect. That a row's atom reaches a reader on its face
-    /// at all is the producer's defect — a row atom is no type — and not this one's to
-    /// paper over or to change: `typing::type_ctor::reduce_type_ctor` rebuilds a row bound
-    /// in a bracket (`Box[EB = {Error[String]}]`) through `make_sort_ref`, which re-heads
-    /// its `merge` and `present` on their faces (measured; WI-20261214-GHR23, which takes
-    /// this paragraph away).
+    /// A TYPE FACE IS NO CONSTRUCTOR (WI-20261214-GHR23): `merge†` is the variant type of
+    /// `merge` (kernel-language.md §4.4, WI-20260902-JB6RS) — what a pattern `case merge(…)`
+    /// over a row is typed at — and not an atom of a row. A row reaches its readers on its
+    /// constructors' own symbols; a reader handed a face is handed a type, and says so. It
+    /// was face-agnostic until a producer stopped re-heading a row on its faces
+    /// (`typing::type_ctor::reduce_type_ctor`, a `FieldOf` reduction over a type binding a
+    /// row): refusing a face then failed three `wi_n2yek` rows (MEASURED).
     pub fn effect_ctor(&self, sym: Symbol) -> Option<EffectCtor> {
+        if sym.is_type_face() {
+            return None;
+        }
         EffectCtor::of_qualified_name(self.qualified_name_of(sym))
     }
 

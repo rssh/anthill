@@ -596,6 +596,17 @@ fn ctor_operand(kb: &KnowledgeBase, bindings: &[(Symbol, Value)], name: &str) ->
 /// effect row) remains a LOUD error — never a silent pass-through. A carrier that mentions
 /// no `cfg` ctor returns unchanged.
 ///
+/// WHAT NOTHING REDUCED UNDER IS RETURNED AS READ (WI-20261214-GHR23). The walk rebuilt every
+/// parameterized type it passed, through `make_sort_ref`, which heads a constructor on its
+/// TYPE FACE — right for a type application, whose head the loader faced already, and a
+/// change of identity for data. A row is data that [`extract_type`] reads as an application
+/// (`merge(left: …, right: …)`), so `b.g` — a `FieldOf` reduction — at `b = box(g: lambda
+/// (z) -> put(q, 5))`, whose type the typer binds as `Box[EB = {Modify[q]}]`, came back with
+/// that row as `merge†(left: present†(…), …)`, which no row reader classifies (MEASURED: three
+/// `wi_n2yek` rows, once `KnowledgeBase::effect_ctor` refused a face). Now a level is rebuilt
+/// only where something under it reduced, and a row is a carrier the walk does not enter, as
+/// the arm for the others says.
+///
 /// AN UNRESOLVABLE CTOR SORT returns the type unchanged. Sound for the same reason across
 /// the family, predicate included: the qualified name is the one a SIGNATURE writes, and a
 /// signature naming a sort that does not resolve is itself a load error — so there is no
@@ -609,18 +620,38 @@ pub(super) fn reduce_type_ctor(
     site: &CtorReduceSite,
     cfg: &TypeCtor,
 ) -> Result<Value, TypeError> {
-    let (sp, span) = (site.sp, site.span);
-    let ctor_sym = match kb.try_resolve_symbol(cfg.qn) {
-        Some(s) => s,
-        None => return Ok(ty.clone()),
+    let Some(ctor_sym) = kb.try_resolve_symbol(cfg.qn) else {
+        return Ok(ty.clone());
     };
+    Ok(reduce_type_ctor_under(kb, ty, ctx, site, cfg, ctor_sym)?.unwrap_or_else(|| ty.clone()))
+}
+
+/// [`reduce_type_ctor`]'s walk: the type with `ctor_sym` reduced under it, or `None` where
+/// nothing under `ty` changed — and the caller then keeps `ty` as it read it.
+fn reduce_type_ctor_under(
+    kb: &mut KnowledgeBase,
+    ty: &Value,
+    ctx: &TypeErrorContext,
+    site: &CtorReduceSite,
+    cfg: &TypeCtor,
+    ctor_sym: Symbol,
+) -> Result<Option<Value>, TypeError> {
+    let (sp, span) = (site.sp, site.span);
     match extract_type(kb, ty) {
-        TypeExtractor::Parameterized { base, bindings } => {
+        // A row's constructor is data, not a type application: it takes the last arm.
+        TypeExtractor::Parameterized { base, bindings } if kb.effect_ctor(base).is_none() => {
             // Reduce each binding first — the schema-producing ctor is nested (the `T`
             // binding of `Relation[T = Ctor[..]]`), so descend before evaluating.
             let mut reduced: Vec<(Symbol, Value)> = Vec::with_capacity(bindings.len());
+            let mut changed = false;
             for (p, v) in bindings {
-                reduced.push((p, reduce_type_ctor(kb, &v, ctx, site, cfg)?));
+                match reduce_type_ctor_under(kb, &v, ctx, site, cfg, ctor_sym)? {
+                    Some(r) => {
+                        changed = true;
+                        reduced.push((p, r));
+                    }
+                    None => reduced.push((p, v)),
+                }
             }
             if base == ctor_sym {
                 // `Ctor[op0 = .., ..]` — read the operands by param name and reduce. Any
@@ -659,8 +690,11 @@ pub(super) fn reduce_type_ctor(
                     .iter()
                     .any(|o| operand_not_yet_known(kb, o, &family))
                 {
+                    if !changed {
+                        return Ok(None);
+                    }
                     let base_id = kb.make_sort_ref(base);
-                    return Ok(parameterized_value(kb, base_id, &reduced, sp, None));
+                    return Ok(Some(parameterized_value(kb, base_id, &reduced, sp, None)));
                 }
                 // `operands` was collected FROM `operand_names()`, and [`CtorReduction`]
                 // pairs those names with the reducer that consumes them — so its length is
@@ -671,10 +705,13 @@ pub(super) fn reduce_type_ctor(
                         reduce(kb, &operands[0], &operands[1], site)
                     }
                 }
+                .map(Some)
                 .map_err(|msg| projection_type_error(ctx, span, &msg))
-            } else {
+            } else if changed {
                 let base_id = kb.make_sort_ref(base);
-                Ok(parameterized_value(kb, base_id, &reduced, sp, None))
+                Ok(Some(parameterized_value(kb, base_id, &reduced, sp, None)))
+            } else {
+                Ok(None)
             }
         }
         // A ctor nested in a NON-parameterized-argument carrier is out of the first
@@ -693,7 +730,7 @@ pub(super) fn reduce_type_ctor(
                     ),
                 ))
             } else {
-                Ok(ty.clone())
+                Ok(None)
             }
         }
     }

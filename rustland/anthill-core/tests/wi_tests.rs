@@ -2817,3 +2817,5 @@ mod wi_dapcn_s35c_law_matched_one_way_test;
 mod wi_dapcn_s35c_query_typed_as_clause_test;
 #[path = "include/wi_k5kq9_effect_ctor_test.rs"]
 mod wi_k5kq9_effect_ctor_test;
+#[path = "include/wi_ghr23_row_in_type_binding_test.rs"]
+mod wi_ghr23_row_in_type_binding_test;

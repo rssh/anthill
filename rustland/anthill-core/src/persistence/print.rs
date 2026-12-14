@@ -1296,9 +1296,12 @@ impl<'a, V: PrintView + ?Sized> TermPrinter<'a, V> {
     }
 
     /// The `EffectExpression` constructor `f` is ([`EffectCtor`], the one classification —
-    /// WI-20260930-K5KQ9), read off the view's name for it. A type face classifies as its
-    /// constructor, as [`KnowledgeBase::effect_ctor`] says why.
+    /// WI-20260930-K5KQ9), read off the view's name for it. A type face is none, as
+    /// [`KnowledgeBase::effect_ctor`] says why: `empty_row†` prints as the type it is.
     fn effect_ctor(&self, f: Symbol) -> Option<EffectCtor> {
+        if f.is_type_face() {
+            return None;
+        }
         EffectCtor::of_qualified_name(self.view.qualified_name(f))
     }
 
