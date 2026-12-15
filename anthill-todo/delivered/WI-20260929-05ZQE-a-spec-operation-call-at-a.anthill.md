@@ -3,9 +3,9 @@
 - id: WI-20260929-05ZQE-a-spec-operation-call-at-a
 - created: 2026-09-29T16:04:11Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-09-29T16:04:11Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-15T17:50:29Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -52,4 +52,8 @@ RE-MEASURED 2026-11-13 under WI-20261105-P0QGF (590f4272 before, P0QGF part 1 an
 ### 2026-11-13T22:35:22Z — feedback — claude
 
 THE SAME CLASS WITH NO PROVISION AT ALL (measured 2026-11-13 on 53a0d453, found while answering a review of proposal 074 §2): with nothing providing Additive at Bool, operation go() -> Bool = Additive.add(true, false), and the same body written true + false, load and die at run time: "operation has no body: anthill.prelude.Additive.add — nothing this runtime can run is registered for it". A call whose argument does not reach the carrier is refused at load as it should be: operation go() -> String = Additive.zero[T = String]() is refused, "String provides no Additive — declare provides Additive[T = String] …". So a spec-operation call with an argument at a concrete type no provision covers is not checked at load, as this ticket's Store.peek(buf(v: "x")) is not. ACCEPTANCE ROWS to add: both Bool programs refused at load, naming Bool and the provision to declare; the zero[T = String] refusal unchanged.
+
+### 2026-12-15T17:50:24Z — feedback — user
+
+DELIVERED (e5eb6276e). Decided with the user 2026-12-15, replacing the 2026-10-01 decision: a provision holds at every choice of its provider's type-vars (kernel-language §8.7 rewritten). The 2026-11-13 item 'C = Car[V = Int64, W = V] must cover only Car[V=Int64, W=Int64]' is REVERSED: the binding is every Car whose V is Int64, and the program is fixed at the member — peek(c: Car[V = Int64, W = Int64]) is refused at its declaration (both calls). The member rule reads a carrier-param binding as written (meet_receiver_binding and the 'admits no instance' refusal gone; Box[B = List[T = B]] covers every box of a list), a projection off an argument declared at such a binding at the choice; the call side reads a member at the argument only through own-slotted type-vars; a bare provider beside its own type-var (Storage[C = Wrap, Val = T]) is any Wrap, its get(s: Self) -> T refused — 31 fixtures rewritten to C = Self. Part 2: Additive.add(true, false) / true + false refused at load in operation bodies, rule bodies, queries and constraints, and a + b over a sort providing the spec only at other arguments. LEFT, agreed with the user: WI-20261215-AEZR4 (three readers still at the receiver's slots — over-strict, sound; a member written k: c.Val is refused until its body's reader moves with it) and WI-20261215-7G384 (a call at a rigid or open goal no provision answers loads and fails at run time, pre-existing). Gate: scripts/test.sh 13 578 / 0 (36 binaries); families green; scaland testFull 871 / 0; back-outs measured per part.
 
