@@ -2342,6 +2342,8 @@ mod wi_0rp29_call_binding_test;
 mod wi_mhrn1_mixed_call_readers_test;
 #[path = "include/wi_0rp29_member_rule_test.rs"]
 mod wi_0rp29_member_rule_test;
+#[path = "include/wi_05zqe_uncovered_spec_call_test.rs"]
+mod wi_05zqe_uncovered_spec_call_test;
 #[path = "include/wi_80zv8_self_test.rs"]
 mod wi_80zv8_self_test;
 #[path = "include/wi_80zv8_written_carrier_test.rs"]

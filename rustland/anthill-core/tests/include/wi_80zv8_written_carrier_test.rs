@@ -156,15 +156,22 @@ fn self_in_a_specs_own_provision_is_the_written_form() {
     assert_eq!(run_src(&src, "wi80zv8c.w2.go"), Ok(8));
 }
 
-/// THE BARE SPELLING, WHICH WAS THIS FILE'S CONTROL — it ran before the change and after it,
-/// and was what the two rows above had to equal. For one day (stage (d) as first delivered)
-/// it was a load error; since the user's 2026-10-04 decision a sort's bare name inside its
-/// own definition is the sort at `?`, so `C = Strm` provides `Iter` at EVERY `Strm`, and the
-/// program runs as the written rows do.
+/// THE BARE SPELLING, WHICH WAS THIS FILE'S CONTROL. Since the user's 2026-10-04 decision a
+/// sort's bare name inside its own definition is the sort at `?`, so `C = Strm` is EVERY `Strm`;
+/// and a provision holds at every choice of its provider's type-vars (user decision 2026-12-15,
+/// WI-20260929-05ZQE), so beside it `Element = T` is a `T` of its own — any type, whatever the
+/// stream holds. `first(s: Self) -> s.T` returns the stream's own element, which is less than that,
+/// and is refused at the provision; `Self` (the row above) is the spelling that ties the two.
+/// Until then it ran, as the written rows do: the provision's bare `?` was met with the receiver,
+/// whose own `T` it then was (the tie proposal 070 removed everywhere else).
 #[test]
-fn a_bare_carrier_binding_provides_at_every_instance() {
+fn a_bare_carrier_binding_is_any_stream_beside_its_own_element() {
     let src = provision_program("wi80zv8c.w3", "Strm", PARAMETRIC_CARRIER);
-    assert_eq!(run_src(&src, "wi80zv8c.w3.go"), Ok(8));
+    let err = run_src(&src, "wi80zv8c.w3.go").expect_err("the bare spelling's member is refused");
+    assert!(
+        err.contains("'wi80zv8c.w3.Strm' provides 'wi80zv8c.w3.Iter' but its own member 'first' does not fit"),
+        "the refusal names the member that cannot keep the provision: {err}"
+    );
 }
 
 /// …AND FOR A CARRIER WITH NO PARAMETER: `Uno` is a `Strm[T = Int64, E = {}]` too, and a

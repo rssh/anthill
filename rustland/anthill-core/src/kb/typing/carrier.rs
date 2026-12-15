@@ -3700,7 +3700,16 @@ pub(super) fn own_provision_member_at(
         let (_, said) = spec_view_bindings_value(kb, view)
             .into_iter()
             .find(|(k, _)| kb.local_name_of(*k) == member)?;
-        let said = binding_at_receiver_arguments(kb, &said, carrier, recv)?;
+        // The receiver's argument for a parameter of the carrier is that parameter's value only
+        // where the carrier binding writes the parameter at its own slot (`C = Self`, or `V` in
+        // `C = Car[V = V, W = Int64]`): a provision holds at every choice of its provider's
+        // type-vars (kernel-language §8.7), so under `C = Wrap` — any `Wrap` — `Val = T` is no
+        // one type at a `Wrap[T = Int64]`, and under `C = Car[V = Int64, W = V]` the receiver's
+        // `W` is `V`, not its `V` slot. Read at the receiver's slots, `P.Val` was the receiver's
+        // `T` there (the tie proposal 070 removed, WI-20260929-05ZQE). The provisions that answer
+        // the instance read such a member instead.
+        let own_slotted = own_slotted_params(kb, &at, carrier);
+        let said = binding_at_receiver_arguments(kb, &said, carrier, recv, &own_slotted)?;
         match &read {
             None => read = Some(said),
             Some(first) if views_structurally_equal(kb, first, &said) => {}
@@ -3709,6 +3718,24 @@ pub(super) fn own_provision_member_at(
     }
     let read = read?;
     witnesses_covering(kb, recv, carrier, spec).is_empty().then_some(read)
+}
+
+/// `carrier`'s own parameters the carrier binding `at` writes at their own slot — `T = T`, as
+/// `Self` writes every one, or a row's `R = {R}` — the only ones whose value at a receiver is the
+/// receiver's argument for them ([`binding_at_receiver_arguments`]).
+fn own_slotted_params(kb: &mut KnowledgeBase, at: &Value, carrier: Symbol) -> Vec<VarId> {
+    let written = sort_application_parts(kb, at).map(|(_, w)| w).unwrap_or_default();
+    own_params_of(kb, carrier)
+        .into_iter()
+        .filter(|&(q, vid)| {
+            written.iter().any(|(k, v)| {
+                short_name_of(kb.local_name_of(*k)) == short_name_of(kb.local_name_of(q))
+                    && (declared_type_param_vid(kb, v) == Some(vid)
+                        || braced_row_var(kb, v) == Some(vid))
+            })
+        })
+        .map(|(_, vid)| vid)
+        .collect()
 }
 
 /// WI-20261104-G36KK — a provision's binding of one of its spec's parameters, read at the type
@@ -3746,6 +3773,7 @@ pub(super) fn binding_at_receiver_arguments(
     binding: &Value,
     carrier_sym: Symbol,
     recv_ty: &Value,
+    own_slotted: &[VarId],
 ) -> Option<Value> {
     let own = own_params_of(kb, carrier_sym);
     let recv_bindings = parameterized_vid_bindings(kb, recv_ty, carrier_sym);
@@ -3764,8 +3792,15 @@ pub(super) fn binding_at_receiver_arguments(
                 pos_arity,
                 named_arity,
             } if pos_arity + named_arity > 0 && is_sort_param_symbol(kb, functor) => {
-                let applied =
-                    higher_kinded_at_receiver(kb, leaf, functor, pos_arity, carrier_sym, recv_ty);
+                let applied = higher_kinded_at_receiver(
+                    kb,
+                    leaf,
+                    functor,
+                    pos_arity,
+                    carrier_sym,
+                    recv_ty,
+                    own_slotted,
+                );
                 if applied.is_none() {
                     unread.set(true);
                 }
@@ -3782,6 +3817,15 @@ pub(super) fn binding_at_receiver_arguments(
                 }
             },
         };
+        // The receiver's argument is the parameter's value only where the provision writes it at
+        // its own slot (kernel-language §8.7: a provision holds at every choice of its provider's
+        // type-vars): under `C = Wrap`, any `Wrap`, `Val = T` is no one type at a `Wrap[T =
+        // Int64]`, and under `C = Car[V = Int64, W = V]` the receiver's `W`, not its `V` slot, is
+        // `V` (WI-20260929-05ZQE; read at the slot, it was the tie proposal 070 removed).
+        if !own_slotted.contains(&vid) {
+            unread.set(true);
+            return None;
+        }
         let arg = recv_bindings
             .iter()
             .find(|(v, _)| *v == vid)
@@ -3807,19 +3851,26 @@ fn higher_kinded_at_receiver(
     pos_arity: usize,
     carrier_sym: Symbol,
     recv_ty: &Value,
+    own_slotted: &[VarId],
 ) -> Option<Value> {
     if pos_arity > 0 {
         return None;
     }
     let head_ref = kb.alloc(Term::Ref(head));
     let vid = typaram_ref_vid(kb, &TermIdView(head_ref), carrier_sym)?;
+    if !own_slotted.contains(&vid) {
+        return None;
+    }
     let (_, arg) = parameterized_vid_bindings(kb, recv_ty, carrier_sym)
         .into_iter()
         .find(|(v, _)| *v == vid)?;
     let ctor = constructor_of(kb, &arg)?;
     let mut args: Vec<(Symbol, Value)> = Vec::new();
     for (k, child) in view_named_children(kb, app) {
-        args.push((k, binding_at_receiver_arguments(kb, &child, carrier_sym, recv_ty)?));
+        args.push((
+            k,
+            binding_at_receiver_arguments(kb, &child, carrier_sym, recv_ty, own_slotted)?,
+        ));
     }
     apply_constructor(kb, &ctor, head, &args, crate::kb::node_occurrence::empty_span(), None)
 }

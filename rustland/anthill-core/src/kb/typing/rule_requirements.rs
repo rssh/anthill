@@ -3143,6 +3143,38 @@ pub(super) fn check_occ_spec_op_requirements(
     }
 }
 
+/// WI-20260929-05ZQE — the calls in `occ` of a resolver builtin on a spec operation, each at
+/// the carriers it fixes ([`CarrierApplication::at_a_builtin`]), for a goal no other pass
+/// asks: a query's or a constraint's goal that calls no operation owing a dictionary, which
+/// the query route types for nothing else (`?x <=> true + false` answered a residual goal, where
+/// a clause's is refused — MEASURED).
+pub(super) fn builtin_calls_at_fixed_carriers(
+    kb: &KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+) -> Vec<CarrierApplication> {
+    let mut out = Vec::new();
+    let mut stack: Vec<Rc<NodeOccurrence>> = vec![Rc::clone(occ)];
+    while let Some(o) = stack.pop() {
+        let Some(expr) = o.as_expr() else { continue };
+        if let Some((functor, pos_args, named_args)) = expr_call_parts(expr) {
+            let spec_sort =
+                lookup_spec_op_dispatch(kb, functor).or_else(|| defaulted_spec_op_parent(kb, functor));
+            if let Some(spec_sort) = spec_sort.filter(|_| {
+                host_implements(kb, functor) && !host_implements_at_any_carrier(kb, functor)
+            }) {
+                if let Some(check) = aligned_call_args(kb, functor, pos_args, named_args)
+                    .as_deref()
+                    .and_then(|args| CarrierApplication::at_a_builtin(kb, &o, functor, args, spec_sort))
+                {
+                    out.push(check);
+                }
+            }
+        }
+        for_each_child(expr, |c| stack.push(Rc::clone(c)));
+    }
+    out
+}
+
 /// Decide one rule-body spec-op call (see [`check_rule_body_requirements`]),
 /// pushing `MissingRequiresForSpecOp` iff its requirement is statically missing.
 pub(super) fn check_one_spec_op_requirement(
@@ -3176,7 +3208,11 @@ pub(super) fn check_one_spec_op_requirement(
     //     entry or `@[host_implemented]` claim on the operation itself serves every
     //     carrier, as the operation-body refusal already reads it. Two predicates for one
     //     question made a call's verdict depend on which body it was written in.
-    if host_implements(kb, functor) {
+    //   * WI-20260929-05ZQE — A BUILTIN only where the call leaves its carrier open, which it
+    //     answers from the values: at a carrier the call fixes it computes the spec's host
+    //     carriers alone, and is asked below as an operation body asks it
+    //     ([`CarrierApplication::at_a_builtin`]).
+    if host_implements_at_any_carrier(kb, functor) {
         return;
     }
     // Only a spec op with a CARRIER parameter grounds its instance from its
@@ -3221,6 +3257,14 @@ pub(super) fn check_one_spec_op_requirement(
         return;
     }
     let aligned = aligned_call_args(kb, functor, pos_args, named_args);
+    if host_implements(kb, functor) {
+        if let Some(check) =
+            aligned.as_deref().and_then(|args| CarrierApplication::at_a_builtin(kb, occ, functor, args, spec_sort))
+        {
+            applications.push(check);
+        }
+        return;
+    }
     let (outcome, refusal) = aligned_carrier_outcome(kb, functor, aligned.as_deref(), spec_sort);
     // `Suspend` (under-determined) is never an error — only a known carrier that provides
     // no instance is statically missing.
@@ -3436,6 +3480,8 @@ fn aligned_call_args(
 /// decision already asked it. A self-representing spec's carrier is the receiver, no type
 /// parameter, and is not asked here.
 pub(super) struct CarrierApplication {
+    /// What the provision search's "no row" means for the call.
+    asks: CarrierAsks,
     span: Span,
     /// The file the call is written in, which its refusal renders at.
     source: crate::span::SourceId,
@@ -3450,6 +3496,17 @@ pub(super) struct CarrierApplication {
     also_at: SmallVec<[(Symbol, Value); 1]>,
 }
 
+/// What a [`CarrierApplication`]'s goal is asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CarrierAsks {
+    /// A provision answering at the call's types: the call fixes its carriers at applications
+    /// of a sort, which the carrier decision admitted on their sorts ([`CarrierApplication::of_call`]).
+    ARowAtTheTypes,
+    /// WI-20260929-05ZQE — an instance of the spec at a carrier a RESOLVER BUILTIN's call fixes
+    /// ([`CarrierApplication::at_a_builtin`]).
+    AnInstanceAtTheCarrier,
+}
+
 impl CarrierApplication {
     /// The application a call of `functor` with arguments `aligned` (in parameter order) fixes,
     /// or `None` where it fixes no application or leaves a parameter of `spec_sort` unfixed.
@@ -3459,6 +3516,37 @@ impl CarrierApplication {
         functor: Symbol,
         aligned: &[Rc<NodeOccurrence>],
         spec_sort: Symbol,
+    ) -> Option<Self> {
+        Self::at_the_call(kb, occ, functor, aligned, spec_sort, CarrierAsks::ARowAtTheTypes)
+    }
+
+    /// WI-20260929-05ZQE — the goal a call of the resolver builtin `functor` fixes at every
+    /// parameter of `spec_sort`, asked once the walk is done as an operation body's call is
+    /// asked where it is typed: refused where no provider answers and the carrier is a tuple or
+    /// an arrow, or a sort that provides the spec by no route ([`Self::refusal`]). The builtin
+    /// computes the spec's host carriers, each an instance, so at such a carrier nothing
+    /// answers it: `?x = true + false` and `?x <=> (1, 2) + (3, 4)` answered a residual goal,
+    /// where the operation body's call is refused (MEASURED). A witness the resolution finds
+    /// answers it — one at every type, `provides Additive[T = E]`, whose own `requires` the
+    /// resolution holds it to. `None` where the call leaves a parameter open, which the builtin
+    /// answers from the values when the goal runs.
+    pub(super) fn at_a_builtin(
+        kb: &KnowledgeBase,
+        occ: &NodeOccurrence,
+        functor: Symbol,
+        aligned: &[Rc<NodeOccurrence>],
+        spec_sort: Symbol,
+    ) -> Option<Self> {
+        Self::at_the_call(kb, occ, functor, aligned, spec_sort, CarrierAsks::AnInstanceAtTheCarrier)
+    }
+
+    fn at_the_call(
+        kb: &KnowledgeBase,
+        occ: &NodeOccurrence,
+        functor: Symbol,
+        aligned: &[Rc<NodeOccurrence>],
+        spec_sort: Symbol,
+        asks: CarrierAsks,
     ) -> Option<Self> {
         let rec = crate::kb::op_info::lookup_operation_info(kb, functor)?;
         if spec_self_represented_by(kb, &rec.params, spec_sort) {
@@ -3496,17 +3584,21 @@ impl CarrierApplication {
         if bindings.len() != type_params.len() {
             return None;
         }
-        let applied = applied?;
         let goal = SortGoal {
             spec_sort,
             bindings,
             carrier: None,
             left_open: SmallVec::new(),
         };
-        let carrier = goal_carrier_binding(kb, &goal)
-            .and_then(|v| sort_functor_of_view(kb, v))
-            .unwrap_or(applied);
+        let carrier = goal_carrier_binding(kb, &goal).and_then(|v| sort_functor_of_view(kb, v));
+        // A row at the types is asked where the call fixes an application; an instance, at a
+        // sort — or at a tuple or an arrow, which names none ([`Self::refusal`]).
+        let carrier = match asks {
+            CarrierAsks::ARowAtTheTypes => carrier.unwrap_or(applied?),
+            CarrierAsks::AnInstanceAtTheCarrier => carrier.unwrap_or(spec_sort),
+        };
         Some(CarrierApplication {
+            asks,
             span: occ.span.span,
             source: occ.span.source,
             functor,
@@ -3547,11 +3639,31 @@ impl CarrierApplication {
             pin: None,
             sub_goal_requires: &[],
         };
-        matches!(
-            resolve(kb, &self.goal, &scope),
+        let found = resolve(kb, &self.goal, &scope);
+        if !matches!(
+            found,
             ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. }
-        )
-            .then(|| unprovided_spec_at(kb, &self.goal, self.carrier, self.functor, Some(self.span)))
+        ) {
+            return None;
+        }
+        match self.asks {
+            CarrierAsks::ARowAtTheTypes => {
+                Some(unprovided_spec_at(kb, &self.goal, self.carrier, self.functor, Some(self.span)))
+            }
+            // The operation body's verdict on a builtin's call ([`unprovided_spec_at_carrier`]):
+            // a tuple or an arrow no provision answers, a sort that is no instance of the spec by
+            // any route, or one that is at other bindings where the search definitely finds no row
+            // at these — the builtin computes host carriers only. A goal it cannot decide is left.
+            CarrierAsks::AnInstanceAtTheCarrier => {
+                let definitely_none = matches!(found, ResolutionResult::NoMatch { .. });
+                unprovided_spec_at_former(kb, &self.goal, self.functor, Some(self.span)).or_else(|| {
+                    (!same_sort_canonical(kb, self.carrier, self.goal.spec_sort)
+                        && (definitely_none
+                            || !carrier_is_an_instance(kb, self.carrier, self.goal.spec_sort)))
+                    .then(|| unprovided_spec_at(kb, &self.goal, self.carrier, self.functor, Some(self.span)))
+                })
+            }
+        }
     }
 }
 

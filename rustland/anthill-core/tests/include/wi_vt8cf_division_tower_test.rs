@@ -261,24 +261,19 @@ fn the_tower_is_wired_as_two_branches_over_one_base() {
     );
 }
 
-/// `%` OVER FLOATS IS UNAVAILABLE, and WHEN you find out is a DIVERGENCE THIS TICKET
-/// MOVED — recorded here rather than left to be rediscovered.
+/// `%` OVER FLOATS IS UNAVAILABLE, and you find out at LOAD.
 ///
 /// `Float` provides `Divisible`, not `EuclideanDomain`, so `mod` is not part of its surface
-/// and `7.5 % 2.0` has no implementation to reach. It used to be a LOAD error
-/// (`type mismatch in mod.a (op-arg): expected Int64, got Float`, because the tier
-/// pointed at `Int64.mod`); it is now a RUN-TIME raise naming the missing operation.
+/// and `7.5 % 2.0` has no implementation to reach. It was a LOAD error before this ticket
+/// (`type mismatch in mod.a (op-arg): expected Int64, got Float`, because the tier pointed at
+/// `Int64.mod`), then a RUN-TIME raise naming the missing operation — the spec-op call at a
+/// concrete carrier no provision covers passed through, `EuclideanDomain.mod`'s resolver
+/// builtin read as a host implementation at every carrier. Since WI-20260929-05ZQE a builtin
+/// answers no carrier that provides its spec by no route, and the call is refused at load
+/// naming `Float` and the provision it lacks, as `neg` at a non-`Additive` carrier always was.
 ///
-/// THE CAUSE IS NOT IN THIS TICKET'S CODE. A spec-op call whose carrier binds CONCRETELY
-/// and finds no provider is a deliberate pass-through — WI-325's `NoCandidates` arm,
-/// "legitimate pass-through — host builtin / spec-derived rule may resolve at runtime" —
-/// and it is what `Numeric` does too: a carrier providing `Numeric` without declaring
-/// `mul` also loads clean and dies at run time. Narrowing that arm is a change to a
-/// general typer mechanism with its own census to run, so this row PINS the behaviour
-/// instead of hiding it, and the message it asserts is the loud one.
-///
-/// FAILS IF `mod` IS EVER MOVED DOWN TO `Divisible`, which would make this dispatch to a
-/// member `Float` has no implementation for — the same death, one level less explicably.
+/// FAILS IF `mod` IS EVER MOVED DOWN TO `Divisible`, which `Float` provides: the call would
+/// then load and dispatch to a member `Float` has no implementation for.
 #[test]
 fn float_has_no_minted_modulo_but_does_have_fmod() {
     let bad = r#"
@@ -287,20 +282,10 @@ namespace test.vt8cf.fmodgap
   operation drive() -> Float effects Error[DivisionByZero] = 7.5 % 2.0
 end
 "#;
-    assert!(
-        crate::common::try_load_kb_with(bad).is_ok(),
-        "RECORDING THE DIVERGENCE: this LOADS today (WI-325 concrete pass-through), where \
-         before this ticket it was a load error naming Int64"
-    );
-    let mut interp = interp_for(bad);
-    let err = interp
-        .call("test.vt8cf.fmodgap.drive", &anthill_core::eval::HostValue::all(&[])).map(|h| h.value)
-        .expect_err("…and it must RAISE rather than answer a number");
-    let text = format!("{err:?}");
-    assert!(
-        text.contains("EuclideanDomain.mod"),
-        "…naming the operation nothing implements for this carrier, so the author can \
-         see that `Float` is not a Euclidean domain; got {text}"
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(bad),
+        &["`anthill.prelude.Float` provides no `anthill.prelude.EuclideanDomain`"],
+        "`7.5 % 2.0`: Float is no Euclidean domain",
     );
 
     let good = r#"

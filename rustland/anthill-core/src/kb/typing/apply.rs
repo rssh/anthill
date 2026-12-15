@@ -5736,7 +5736,7 @@ fn check_apply_call(
                         // the carrier at the spec's single carrier parameter, `Sp.get(foo)` with
                         // no provision at `A = Foo` was refused "`Foo` provides no `Sp`" with `A`
                         // declared first and "no provision binds `A = Foo`" with `B` first.
-                        if !host_implements(kb, fn_sym) {
+                        if !host_implements_at_any_carrier(kb, fn_sym) {
                             match carriers_no_provision_binds(kb, fn_sym, spec_sort, &arg_carriers) {
                                 Some(GuardRefusal::NoProvision(bindings)) => {
                                     return Err(TypeError::NoProvisionAtCarriers {
@@ -5762,7 +5762,7 @@ fn check_apply_call(
                         if let Some(refusal) = unprovided_spec_at_former(kb, &goal, fn_sym, span) {
                             return Err(refusal);
                         }
-                        if !host_implements(kb, fn_sym) {
+                        if !host_implements_at_any_carrier(kb, fn_sym) {
                             // WI-20261122-CXR5B (e7 of `docs/design/spec-carrier-set.md`) — A
                             // SELF-REPRESENTING spec's call with no `Self` value names no carrier
                             // (the provider), and the reads above ask one at the spec's single

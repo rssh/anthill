@@ -2494,41 +2494,11 @@ end
 
 // ── what a refusal of the declaration rule says ─────────────────────────────────────────────
 
-/// A REFUSAL SAYS "THE TWO TYPES PRINT ALIKE" ONLY WHERE TWO TYPES WERE COMPARED. A receiver whose
-/// binding writes `Box`'s own parameter inside its own slot is refused for that, and no two types
-/// were compared — the sentence the ninth pass appended was false there (MEASURED on the tree the
-/// ninth review saw). Nothing runs: the provision is refused.
-/// FAILS under ledger part 116.
-#[test]
-fn a_circular_binding_refusal_does_not_say_two_types_print_alike() {
-    let src = r#"
-namespace wi0rp29r9.says_circular
-  import anthill.prelude.{Int64, List}
-  sort Holder
-    sort C = ?
-    operation peek(c: C) -> Int64
-  end
-  sort Box
-    sort B = ?
-    entity box(inner: B)
-    provides Holder[C = Box[B = List[T = B]]]
-    operation peek(c: Box[B = List[T = B]]) -> Int64 = 1
-  end
-end
-"#;
-    let errs = load_errors(src);
-    assert_refused_naming(
-        &errs,
-        &["writes one of `Box`'s own parameters inside its own slot"],
-        "a binding writing the carrier's parameter in its own slot",
-    );
-    assert!(
-        !errs.join(" | ").contains("print alike"),
-        "no two types were compared, so none print alike: {errs:#?}"
-    );
-}
+// (A row here held the "circular binding" refusal to not saying "the two types print alike".
+// That refusal is gone since WI-20260929-05ZQE: `C = Box[B = List[T = B]]` is every box of a list,
+// and it runs — `wi_0rp29_member_rule_test::a_binding_naming_a_parameter_in_its_own_slot_covers_each_choice`.)
 
-/// … AND ADVISES WRITING AN UNWRITTEN RETURN SLOT ONLY WHERE THAT IS THE DIFFERENCE. `-> Pair[A =
+/// A REFUSAL ADVISES WRITING AN UNWRITTEN RETURN SLOT ONLY WHERE THAT IS THE DIFFERENCE. `-> Pair[A =
 /// String, B = List]` against the spec's `Pair[A = Int64, B = List]` differs in `A`; writing
 /// `List`'s slot repairs nothing, and the advice was given (MEASURED on the tree the ninth review
 /// saw). Nothing runs: the member is refused.

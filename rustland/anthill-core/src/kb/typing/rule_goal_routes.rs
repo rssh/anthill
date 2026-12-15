@@ -692,6 +692,15 @@ fn checked_spec_op_calls(
     for s in sites {
         if owes_a_dictionary_at(kb, s) {
             calls.push(Rc::clone(s));
+        } else {
+            // WI-20260929-05ZQE — a resolver builtin's call at a carrier the goal fixes, which
+            // owes no dictionary and is typed for nothing else, is asked as a clause's is: at a
+            // carrier that is no instance of its spec nothing answers it.
+            for check in builtin_calls_at_fixed_carriers(kb, s) {
+                if let Some(refusal) = check.refusal(kb) {
+                    refused.push((refusal, Some(s.span.source)));
+                }
+            }
         }
     }
     if calls.is_empty() {

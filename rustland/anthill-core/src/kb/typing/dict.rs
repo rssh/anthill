@@ -4888,6 +4888,14 @@ pub(super) fn goal_carrier_binding<'g>(kb: &KnowledgeBase, goal: &'g SortGoal) -
 /// those loads and answers. WI-1102's "`C` does provide `S`, but no row answers here" is
 /// the right sentence for a DECLARED requirement; for the implicit one it was a false
 /// refusal every time it fired, so it is not asked.
+///
+/// A RESOLVER BUILTIN (`Additive.add`, [`host_implements`] but not at every carrier) computes
+/// the host carriers only, so at a sort that is an instance at OTHER bindings the call's own
+/// types must find a row: where the search says definitely none ([`builtin_finds_no_row`]),
+/// the call is refused as at a sort that is none — `a + b` over `Box[T = Bool]` beside
+/// `provides Additive[T = Box[T = Int64]]` loaded and died "operation has no body", where
+/// `Additive.neg(a)` was refused (WI-20260929-05ZQE, found by /code-review). A goal the search
+/// cannot decide (a slot the call leaves open) keeps the leniency above.
 pub(super) fn unprovided_spec_at_carrier(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
@@ -4895,10 +4903,50 @@ pub(super) fn unprovided_spec_at_carrier(
     callee_op: Symbol,
     span: Option<Span>,
 ) -> Option<TypeError> {
-    if host_implements(kb, callee_op) || carrier_is_an_instance(kb, carrier, goal.spec_sort) {
+    if host_implements_at_any_carrier(kb, callee_op) {
+        return None;
+    }
+    if carrier_is_an_instance(kb, carrier, goal.spec_sort)
+        && !(host_implements(kb, callee_op) && builtin_finds_no_row(kb, goal))
+    {
         return None;
     }
     Some(unprovided_spec_at(kb, goal, carrier, callee_op, span))
+}
+
+/// Does the provider search find, DEFINITELY, no row answering `goal` — not a goal it cannot
+/// decide? The question a resolver builtin's call at a non-host carrier owes
+/// ([`unprovided_spec_at_carrier`], `CarrierApplication::refusal`).
+pub(super) fn builtin_finds_no_row(kb: &mut KnowledgeBase, goal: &SortGoal) -> bool {
+    let scope = ResolutionScope {
+        available_requires: &[],
+        sigma: None,
+        pin: None,
+        sub_goal_requires: &[],
+    };
+    matches!(resolve(kb, goal, &scope), ResolutionResult::NoMatch { .. })
+}
+
+/// WI-20260929-05ZQE — does the host implement `op` at ANY carrier, an instance of its spec or
+/// not: an `operation_map` entry on the operation itself or its `@[host_implemented]` claim?
+/// [`host_implements`] without its resolver-builtin leg, for every refusal of a carrier, fixed
+/// where the call is typed, that provides the spec by no route ([`unprovided_spec_at_carrier`],
+/// [`unprovided_spec_at_former`], [`unfixed_slot_at_call`], the no-provision readers beside
+/// them, and the rule-body pass's exemption). A resolver builtin on a SPEC
+/// operation (`Additive.add`, `Multiplicative.mul`, `Divisible.div`, `EuclideanDomain.mod`)
+/// computes the host carriers, each of which provides the spec — its tag mirrors their own
+/// members' (WI-879) — so at such a carrier it answers nothing, in the resolver as in eval,
+/// which has had no builtin on a spec operation since WI-880. Counted, `Additive.add(true,
+/// false)` and `true + false` loaded clean with nothing providing `Additive` at `Bool` and died
+/// "operation has no body: Additive.add", and `(1, 2) + (3, 4)` did too — where
+/// `Additive.neg(true)` was refused (MEASURED). At a carrier the call leaves open the builtin
+/// still answers what the values turn out to be, and [`host_implements`] is still the question
+/// there. A rule body, a query and a constraint ask the same of a builtin's call at the
+/// carriers it fixes, once the clause is walked (`CarrierApplication::at_a_builtin`).
+pub(super) fn host_implements_at_any_carrier(kb: &KnowledgeBase, op: Symbol) -> bool {
+    host_owes(kb, op)
+        && (kb.is_host_mapped_op(kb.canonical_sym(op))
+            || crate::kb::op_info::declares_host_implemented(kb, op))
 }
 
 /// The refusal of a call of `callee_op` whose goal no provision answers at `carrier` — also
@@ -4951,7 +4999,7 @@ pub(super) fn unfixed_slot_at_call(
     callee_op: Symbol,
     span: Option<Span>,
 ) -> Option<TypeError> {
-    if host_implements(kb, callee_op) {
+    if host_implements_at_any_carrier(kb, callee_op) {
         return None;
     }
     let unfixed = UnfixedAtInstances::of(kb, goal, Some(sigma))?;
@@ -5010,7 +5058,7 @@ pub(super) fn unprovided_spec_at_former(
     callee_op: Symbol,
     span: Option<Span>,
 ) -> Option<TypeError> {
-    if host_implements(kb, callee_op) {
+    if host_implements_at_any_carrier(kb, callee_op) {
         return None;
     }
     let former = goal_carrier_binding(kb, goal).filter(|v| is_structural_former(kb, *v))?;
@@ -5132,12 +5180,13 @@ pub(super) fn carrier_is_an_instance(kb: &KnowledgeBase, carrier: Symbol, spec: 
 /// hand it, and inside a member of a sort it answered that sort, through the dictionary its
 /// own frame was entered with (MEASURED).
 pub(super) fn host_implements(kb: &KnowledgeBase, op: Symbol) -> bool {
-    if answered_by_its_dictionary(kb, op) || is_semantic_equality(kb, op) {
-        return false;
-    }
-    kb.is_builtin(op)
-        || kb.is_host_mapped_op(kb.canonical_sym(op))
-        || crate::kb::op_info::declares_host_implemented(kb, op)
+    host_implements_at_any_carrier(kb, op) || (host_owes(kb, op) && kb.is_builtin(op))
+}
+
+/// Is `op` one the host may implement at all — not an operation whose answer is its instance's
+/// dictionary, nor the semantic `eq` a carrier's equality dispatches to?
+fn host_owes(kb: &KnowledgeBase, op: Symbol) -> bool {
+    !answered_by_its_dictionary(kb, op) && !is_semantic_equality(kb, op)
 }
 
 /// WI-883 — the carrier a spec-op call names through its GOAL when nothing classified one:

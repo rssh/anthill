@@ -121,20 +121,20 @@ namespace {ns}
     sort T = ?
     entity nil
     entity cons(h: T, t: Stk[T = T])
-    provides Store[C = Stk, Val = T]
+    provides Store[C = Self, Val = T]
     operation put(s: Self, v: T) -> Int64 = 7
   end
   sort Wrap
     sort T = ?
     entity wrap(v: T)
-    provides Store[C = Wrap, Val = T]
+    provides Store[C = Self, Val = T]
     operation put(s: Self, v: T) -> Int64 = 9
   end
   sort Box
     sort E = ?
     sort F = ?
     entity box(v: E)
-    provides Store[C = Box, Val = F]
+    provides Store[C = Self, Val = F]
     operation put(s: Self, v: F) -> Int64 = 11
   end
   operation mkn() -> Stk = nil
@@ -414,7 +414,7 @@ fn nothing_opens_beside_a_callable_or_an_inferred_variable() {
     assert_refused_once(&format!("{ns}.value"), value, &["app2.f (op-arg)", "Store[C = Stk].Val"]);
     let inferred = "  sort Get\n    sort C = ?\n    sort Val = ?\n    operation get(s: C, d: Val) -> Val\n  end\n  \
                     sort GStk\n    sort T = ?\n    entity gnil\n    entity gcons(h: T, t: GStk[T = T])\n    \
-                    provides Get[C = GStk, Val = T]\n    operation get(s: Self, d: T) -> T =\n      match s\n        \
+                    provides Get[C = Self, Val = T]\n    operation get(s: Self, d: T) -> T =\n      match s\n        \
                     case gcons(h, t) -> h\n        case gnil -> d\n  end\n  \
                     operation firstOf[P](a: P, b: P, d: P.Val) -> P.Val requires Get[C = P] = Get.get(b, d)\n  \
                     operation main() -> Int64 =\n    let g = lambda (x) -> firstOf(gnil, x, 5)\n    \
@@ -483,7 +483,7 @@ fn a_higher_kinded_slot_keeps_its_constructor() {
   end
   sort Wrap2[G[T], U]
     entity wrap2(v: G[T = Int64])
-    provides Slot[C = Wrap2, Val = {val}]
+    provides Slot[C = Self, Val = {val}]
   end
   operation h[P](x: P, s: P.Val) -> Int64 requires Slot[C = P] = 13
 {main}"
@@ -509,8 +509,8 @@ fn a_higher_kinded_slot_keeps_its_constructor() {
     // `h(w5(u: 1), 5)`, `w5(u: 1)` being a `W5[G = ?_, U = Int64]`. Each is refused as the parent
     // refused it.
     for (tag, sort, arg) in [
-        ("unwritten", "sort Hk3[G[T]]\n    entity hk3\n    provides Slot[C = Hk3, Val = G]", "hk3"),
-        ("placeholder", "sort W5[G[T], U]\n    entity w5(u: U)\n    provides Slot[C = W5, Val = G]", "w5(u: 1)"),
+        ("unwritten", "sort Hk3[G[T]]\n    entity hk3\n    provides Slot[C = Self, Val = G]", "hk3"),
+        ("placeholder", "sort W5[G[T], U]\n    entity w5(u: U)\n    provides Slot[C = Self, Val = G]", "w5(u: 1)"),
     ] {
         let ns = format!("wi_pndtk.higher_kinded.{tag}");
         let decls = format!(
@@ -544,7 +544,7 @@ namespace {ns}
     sort T = ?
     effects R = ?
     entity wrap(v: Int64)
-    provides Strm[C = Wrap, E = R]
+    provides Strm[C = Self, E = R]
     operation step(s: Self) -> Int64 effects {{R}} = s.v
   end
   operation g[P](x: P) -> Int64 effects {{P.E}} requires Strm[C = P] = Strm.step(x)
@@ -658,7 +658,7 @@ fn a_member_the_call_leaves_unfixed_does_not_read() {
               operation other(c: P, e: P.Val) -> P.Val = tri(nil, [])\n  end";
     assert_refused_once(&format!("{ns}.own"), sq, &["tri.return", "`P.Val` does not read at this call"]);
     let kv = "  sort Kv\n    sort C = ?\n    sort Val = ?\n    sort Key = ?\n  end\n  \
-              sort Two\n    sort A = ?\n    sort B = ?\n    entity two0\n    provides Kv[C = Two, Val = A, Key = B]\n  end\n  \
+              sort Two\n    sort A = ?\n    sort B = ?\n    entity two0\n    provides Kv[C = Self, Val = A, Key = B]\n  end\n  \
               operation kk2[P](c: P, v: P.Val) -> Option[T = P.Key] requires Kv[C = P] = none";
     let refused = format!("{kv}\n  operation main() -> Int64 = List.length([kk2(two0, 5)])");
     assert_refused_once(
@@ -727,7 +727,7 @@ fn a_spec_operation_reads_its_carrier_as_typed() {
                 operation addAll(c: C, e: Elem, rest: List[T = c.Elem]) -> C\n    \
                 operation first(c: C) -> Elem\n  end\n  \
                 sort Stk9\n    sort T = ?\n    entity nil9\n    entity cons9(h: T, t: Stk9[T = T])\n    \
-                provides Coll7[C = Stk9, Elem = T]\n    \
+                provides Coll7[C = Self, Elem = T]\n    \
                 operation addAll(c: Self, e: T, rest: List[T = T]) -> Self = cons9(h: e, t: c)\n    \
                 operation first(c: Self) -> T =\n      match c\n        case cons9(h, t) -> h\n  end";
     assert_runs(ns, coll, "Coll7.first(Coll7.addAll(nil9, 5, [])) + 1", 6);

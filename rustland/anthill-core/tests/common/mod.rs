@@ -1193,16 +1193,31 @@ pub fn parses_clean(src: &str) {
 /// the `PartialEq[T = BigInt]` it provides. And since WI-20260926-QCJ0B a library body calls
 /// a host operation the layer realizes (`HashSet.empty`'s `Map.empty()`): without the layer
 /// nothing runs it, which is a refusal of the same cause where `errs`, the load's whole list,
-/// holds the unsupplied claim of that very operation.
+/// holds the unsupplied claim of that very operation. And since WI-20260929-05ZQE the
+/// arithmetic operators are asked as a comparison is: a resolver builtin answers no carrier
+/// that provides the spec by no route, so the library's `add(1, length(xs))` at `Int64` and
+/// geometry's `a.x + b.x` at `Float` read the `Additive` the layer provides.
 #[allow(dead_code)]
 pub fn a_binding_less_stdlib_refusal(e: &str, errs: &[String]) -> bool {
-    let at_a_host_carrier =
-        ["anthill.prelude.Int64", "anthill.prelude.String", "anthill.prelude.BigInt", "anthill.prelude.Bool"]
-            .iter()
-            .any(|carrier| e.contains(&format!("[T = {carrier}]`")) || e.contains(&format!("carrier `{carrier}`")));
-    let of_a_comparison = ["anthill.prelude.PartialOrd.", "anthill.prelude.PartialEq."]
-        .iter()
-        .any(|spec| e.contains(&format!("cannot be supplied for call to `{spec}")) || e.contains(&format!("type mismatch in {spec}")));
+    let at_a_host_carrier = [
+        "anthill.prelude.Int64",
+        "anthill.prelude.String",
+        "anthill.prelude.BigInt",
+        "anthill.prelude.Bool",
+        "anthill.prelude.Float",
+    ]
+    .iter()
+    .any(|carrier| e.contains(&format!("[T = {carrier}]`")) || e.contains(&format!("carrier `{carrier}`")));
+    let of_a_comparison = [
+        "anthill.prelude.PartialOrd.",
+        "anthill.prelude.PartialEq.",
+        "anthill.prelude.Additive.",
+        "anthill.prelude.Multiplicative.",
+        "anthill.prelude.Divisible.",
+        "anthill.prelude.EuclideanDomain.",
+    ]
+    .iter()
+    .any(|spec| e.contains(&format!("cannot be supplied for call to `{spec}")) || e.contains(&format!("type mismatch in {spec}")));
     let a_call_of_an_unsupplied_claim = e
         .split_once("got a call of `")
         .and_then(|(_, rest)| rest.split_once("` that nothing can run"))

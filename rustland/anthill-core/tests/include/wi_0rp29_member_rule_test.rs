@@ -1695,13 +1695,15 @@ end
     assert_eq!(run_int64(&src, "wi0rp29mr6.extrow.go"), Ok(1));
 }
 
-/// … AND A DATA SLOT NAMING ITS OWN PARAMETER ADMITS NO INSTANCE: `C = Box[B = List[T = B]]`
-/// writes `Box`'s own `B` inside `B`'s slot, and no `Box` is that type — refused at the
-/// provision's member, with the repair. It PANICKED the debug loader (MEASURED); the release
-/// build refused it printing two identical signatures.
+/// … AND A DATA SLOT NAMING ITS OWN PARAMETER IS THAT TYPE AT EVERY CHOICE OF IT: `C = Box[B =
+/// List[T = B]]` is every box of a list (a provision holds at every choice of its provider's
+/// type-vars, kernel-language §8.7), and its member, written as the binding, answers
+/// `Holder.peek(box(inner: [1]))`: 1. Read as the receiver's own slot, as until
+/// WI-20260929-05ZQE, it asked for a `B` that is a list of itself and was refused, "no `Box` is
+/// that type"; before that it PANICKED the debug loader (MEASURED).
 #[test]
-fn a_receiver_binding_naming_its_own_data_parameter_is_refused() {
-    let src = r#"
+fn a_binding_naming_a_parameter_in_its_own_slot_covers_each_choice() {
+    let src = with_app(r#"
 namespace wi0rp29mr6.occurs
   import anthill.prelude.{Int64, String, List}
   sort Holder
@@ -1714,27 +1716,23 @@ namespace wi0rp29mr6.occurs
     provides Holder[C = Box[B = List[T = B]]]
     operation peek(c: Box[B = List[T = B]]) -> Int64 = 1
   end
+  operation go() -> Int64 =
+    let b: Box[B = List[T = Int64]] = box(inner: [1])
+    Holder.peek(b)
 end
-"#;
-    assert_refused_naming(
-        &load_errors(src),
-        &[
-            "the provision binds its type to `Box[B = List[T = B]]`",
-            "inside its own slot — no `Box` is that type",
-            "write that slot as `?`",
-        ],
-        "a receiver binding circular in its own data slot",
-    );
+"#);
+    assert_eq!(run_int64(&src, "wi0rp29mr6.occurs.go"), Ok(1));
 }
 
-/// … THE MEETING READS A PARAMETER NAMED IN ANOTHER SLOT AS THE RECEIVER'S: `C = Car[V = Int64,
-/// W = V]` receives a `Car` whose `W` is its `V` (WI-593's reading), so `peek(c: Car[V = Int64,
-/// W = Int64])` takes every one. FAILS under ledger part 29 — the meeting reading `V` as a
-/// pattern variable of its own (any `W`), which refuses this member — and under no other: it
-/// is the row that holds the meeting to WI-593's reading, a control only in being the member
-/// the rule must admit.
+/// … AND A PARAMETER NAMED IN ANOTHER SLOT IS ANY TYPE THERE: `C = Car[V = Int64, W = V]` is
+/// every `Car` whose `V` is `Int64` — at `V = String`, `Car[V = Int64, W = String]` — so
+/// `peek(c: Car[V = Int64, W = Int64])` takes less, and is refused (user decision 2026-12-15,
+/// WI-20260929-05ZQE). Until then the binding was met with the receiver and `V` read off its own
+/// `V` slot (WI-593's reading, decided 2026-10-01): this member was admitted, ran to 7 here, and
+/// a call at `Car[V = Int64, W = String]` reached it with a `String`. FAILS with the meeting
+/// restored.
 #[test]
-fn a_receiver_binding_naming_its_own_data_parameter_is_refused_control() {
+fn a_parameter_named_in_another_slot_is_any_type_there() {
     let src = with_app(
         r#"
 namespace wi0rp29mr6.noncirc
@@ -1756,7 +1754,11 @@ namespace wi0rp29mr6.noncirc
 end
 "#,
     );
-    assert_eq!(run_int64(&src, "wi0rp29mr6.noncirc.go"), Ok(7));
+    assert_refused_naming(
+        &load_errors(&src),
+        &["its own member 'peek' does not fit", "parameter 1 (`c: Car[V = Int64, W = Int64]`) takes less than the spec's"],
+        "a member fixing a type-var the provision leaves free",
+    );
 }
 
 /// A SELF-RECEIVER WRITTEN WITH THE OPERATION'S OWN TYPE PARAMETER BINDS IT FROM THE PROVISION:
@@ -2975,17 +2977,17 @@ fn a_receiver_bindings_unwritten_slot_is_any_type_control() {
     );
 }
 
-/// A RECEIVER BINDING CIRCULAR AROUND ANOTHER PARAMETER ADMITS NO INSTANCE, AND SAYS SO: `C =
-/// Graph[N = List[T = E], E = Pair[A = N, B = N]]` asks for an `N` that is a list of pairs of
-/// itself. Unification's occurs check reads each binding as written, so the second passed it,
-/// and the next deep resolve did not return: the LOADER overflowed its stack (MEASURED, on the
-/// sixth review's tree too; only the direct `B = List[T = B]` was refused). FAILS under ledger
-/// part 55 — measured with the CLI, since the overflow aborts the whole test binary.
+/// A BINDING NAMING PARAMETERS ACROSS EACH OTHER'S SLOTS IS THAT TYPE AT EVERY CHOICE OF THEM:
+/// `C = Graph[N = List[T = E], E = Pair[A = N, B = N]]` is, at `N = n` and `E = e`, a graph of
+/// lists of `e` with pairs of `n` — no cycle — and `Holder.size` over one runs to 0 (kernel-language
+/// §8.7, WI-20260929-05ZQE). Met with the receiver, as until then, it asked for an `N` that is a list
+/// of pairs of itself: the LOADER overflowed its stack (MEASURED), and from WI-0RP29's ledger part
+/// 55 the binding was refused as admitting no instance.
 #[test]
-fn a_receiver_binding_circular_around_another_parameter_is_refused() {
-    let src = r#"
-namespace wi0rp29mr7.graph
-  import anthill.prelude.{Int64, String, List, Pair}
+fn a_binding_across_parameters_covers_each_choice() {
+    let src = with_app(r#"
+namespace wi0rp29mr7.graphs
+  import anthill.prelude.{Int64, String, List, Pair, Bool}
   sort Holder
     sort C = ?
     operation size(c: C) -> Int64
@@ -2997,16 +2999,12 @@ namespace wi0rp29mr7.graph
     provides Holder[C = Graph[N = List[T = E], E = Pair[A = N, B = N]]]
     operation size(c: Self) -> Int64 = 0
   end
+  operation go() -> Int64 =
+    let g: Graph[N = List[T = Int64], E = Pair[A = Bool, B = Bool]] = graph(nodes: [], edges: [])
+    Holder.size(g)
 end
-"#;
-    assert_refused_naming(
-        &load_errors(src),
-        &[
-            "parameter 1 (`c: Graph[N = N, E = E]`) is the receiver",
-            "which writes one of `Graph`'s own parameters inside its own slot",
-        ],
-        "a binding circular around another parameter",
-    );
+"#);
+    assert_eq!(run_int64(&src, "wi0rp29mr7.graphs.go"), Ok(0));
 }
 
 /// … AND A WRITTEN RECEIVER ARGUMENT THAT ADMITS NO RECEIVER IS NOT REACHED: `s: Sp[T = List[T

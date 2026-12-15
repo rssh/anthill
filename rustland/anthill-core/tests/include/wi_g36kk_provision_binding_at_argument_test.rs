@@ -172,7 +172,7 @@ namespace {ns}
     sort T = ?
     effects R = ?
     entity wrap(v: Int64)
-    provides Strm[C = Wrap, E = R]
+    provides Strm[C = Self, E = R]
     operation step(s: Self) -> Int64 effects {{R}} = s.v
   end
   operation mke() -> Wrap[T = Int64, R = {{Error}}] = wrap(v: 7)
@@ -224,7 +224,7 @@ fn assert_refused_once(src: &str, expected: &[&str], why: &str) {
 /// "type mismatch in main.return (op-return): expected Int64, got P.Val".
 #[test]
 fn a_member_bound_to_the_providers_parameter_is_the_arguments_type_argument() {
-    for (spelling, provides) in [("any", AT_ANY_WRAP), ("self", AT_SELF)] {
+    for (spelling, provides) in [("self", AT_SELF)] {
         for ret in ["P.Val", "x.Val"] {
             let tag = if ret == "P.Val" { "p" } else { "x" };
             let ns = format!("wi_g36kk.reads.{spelling}.{tag}");
@@ -248,13 +248,13 @@ fn the_member_is_read_at_each_argument() {
     {
         let refused = format!("  operation main() -> Int64 = {call}(mks())");
         assert_refused_once(
-            &storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{refused}")),
+            &storage_program(&ns, AT_SELF, &format!("{decl}\n{refused}")),
             &["main.return", "expected Int64, got String"],
             &ns,
         );
         let annotated =
             format!("  operation main() -> Int64 =\n    let s: String = {call}(mks())\n    7");
-        let src = storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{annotated}"));
+        let src = storage_program(&ns, AT_SELF, &format!("{decl}\n{annotated}"));
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(7), "{ns}: a String");
     }
 }
@@ -268,11 +268,11 @@ fn a_parameter_typed_by_the_member_takes_the_arguments_type() {
         both_clause_kinds("wi_g36kk.param", "Storage", "x: P, s: P.Val", "-> P.Val", "s")
     {
         let main = format!("  operation main() -> Int64 = {call}(mkw(), 41)");
-        let src = storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{main}"));
+        let src = storage_program(&ns, AT_SELF, &format!("{decl}\n{main}"));
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(41), "{ns}");
         let refused = format!("  operation main() -> Int64 = {call}(mkw(), \"a\")");
         assert_refused_once(
-            &storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{refused}")),
+            &storage_program(&ns, AT_SELF, &format!("{decl}\n{refused}")),
             &["g.s (op-arg)", "expected Int64, got String"],
             &ns,
         );
@@ -292,7 +292,7 @@ fn a_caller_passing_its_own_parameter_reads_it() {
             "{decl}\n  operation h[Q](w: Wrap[T = Q]) -> Q = {call}(w)\n  \
              operation main() -> Int64 = h(mkw())"
         );
-        let src = storage_program(&ns, AT_ANY_WRAP, &decls);
+        let src = storage_program(&ns, AT_SELF, &decls);
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(1), "{ns}");
     }
 }
@@ -312,14 +312,14 @@ fn a_projection_off_the_callers_parameter_is_read_as_the_argument_writes_it() {
             "{decl}\n  operation h[Q](x: Q, y: Q.Val) -> Int64 requires Storage[C = Q] = \
              {call}(wrap(v: y), y)\n  operation main() -> Int64 = h(mkw(), 6)"
         );
-        let src = storage_program(&ns, AT_ANY_WRAP, &decls);
+        let src = storage_program(&ns, AT_SELF, &decls);
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(3), "{ns}");
     }
     let ns = "wi_g36kk.projarg.recursion";
     let decls = "  operation g2[P](n: Int64, x: P, y: P.Val) -> Int64 requires Storage[C = P] =
     if n > 2 then n else g2(n + 1, wrap(v: y), y)
   operation main() -> Int64 = g2(0, mkw(), 5)";
-    let src = storage_program(ns, AT_ANY_WRAP, decls);
+    let src = storage_program(ns, AT_SELF, decls);
     assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(3), "{ns}");
 }
 
@@ -340,7 +340,7 @@ fn a_function_value_reads_the_member_at_the_argument() {
              operation h[Q](x: Q, y: Q.Val) -> Q.Val requires Storage[C = Q] = \
              app({call}, wrap(v: y))\n  operation mainProj() -> Int64 = h(mkw(), 6)"
         );
-        let src = storage_program(&ns, AT_ANY_WRAP, &decls);
+        let src = storage_program(&ns, AT_SELF, &decls);
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(1), "{ns}");
         assert_eq!(run_int64(&src, &format!("{ns}.mainProj")), Ok(6), "{ns}: at Q.Val");
     }
@@ -361,13 +361,13 @@ fn an_argument_leaving_the_parameter_open_reads_as_the_unknown_it_opened() {
         for (what, callee) in [("the projection", call), ("the direct call", "Storage.get")] {
             let refused = format!("  operation main() -> Int64 = {callee}(mkb())");
             assert_refused_once(
-                &storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{refused}")),
+                &storage_program(&ns, AT_SELF, &format!("{decl}\n{refused}")),
                 &["main.return", "expected Int64, got ?T"],
                 &format!("{ns}: {what}"),
             );
         }
         let unused = format!("  operation main() -> Int64 =\n    let y = {call}(mkb())\n    0");
-        let src = storage_program(&ns, AT_ANY_WRAP, &format!("{decl}\n{unused}"));
+        let src = storage_program(&ns, AT_SELF, &format!("{decl}\n{unused}"));
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(0), "{ns}: unused");
     }
 }
@@ -481,7 +481,7 @@ fn a_witness_beside_the_own_provision_leaves_the_member_unread() {
             }
             let main = format!("{w2}\n{decl}\n  operation main() -> Int64 = {call}{args}");
             assert_refused_once(
-                &storage_program(&ns, AT_ANY_WRAP, &main),
+                &storage_program(&ns, AT_SELF, &main),
                 &["`P.Val` does not read at this call"],
                 &format!("{ns}: {tag}"),
             );
@@ -513,7 +513,7 @@ fn what_an_argument_leaves_unfixed_is_one_type_of_the_call() {
     sort E = ?
     sort F = ?
     entity box(v: E)
-    provides Store[C = Box, Val = F]
+    provides Store[C = Self, Val = F]
   end
   operation kr[P](x: P, s: P.Val) -> P.Val requires Store[C = P] = s
   operation main() -> Int64 =
@@ -530,7 +530,7 @@ fn what_an_argument_leaves_unfixed_is_one_type_of_the_call() {
     sort T = ?
     entity nil
     entity cons(h: T, t: Stk[T = T])
-    provides Store[C = Stk, Val = T]
+    provides Store[C = Self, Val = T]
     operation put(s: Self, v: T) -> Int64 = 7
   end
   operation push[P](c: P, v: P.Val) -> Int64 requires Store[C = P] = Store.put(c, v)";
@@ -629,7 +629,7 @@ fn a_higher_kinded_parameter_is_the_arguments_constructor() {
   operation h[P](x: P, s: P.Val) -> P.Val requires Storage[C = P] = s
   sort Wrap[G[T]]
     entity wrap(v: G[T = Int64])
-    provides Storage[C = Wrap, Val = G[T = Int64]]
+    provides Storage[C = Self, Val = G[T = Int64]]
     operation inside(s: Self) -> Int64 = k(mkw(), some(1))
   end
   operation mkw() -> Wrap[G = Option] = wrap(v: some(1))
@@ -804,7 +804,7 @@ fn a_carrier_with_no_parameter_and_the_direct_call_read_as_before() {
              operation main() -> Int64 = {call}(mem)\n  \
              operation direct() -> Int64 = Storage.get(mkw())"
         );
-        let src = storage_program(&ns, AT_ANY_WRAP, &decls);
+        let src = storage_program(&ns, AT_SELF, &decls);
         assert_eq!(run_int64(&src, &format!("{ns}.main")), Ok(7), "{ns}: at Mem");
         assert_eq!(run_int64(&src, &format!("{ns}.direct")), Ok(1), "{ns}: the direct call");
     }
