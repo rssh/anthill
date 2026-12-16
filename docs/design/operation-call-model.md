@@ -124,6 +124,14 @@ the sub-dictionaries §2.3's layout gives it (§4.2). Where the implementation i
 symbol is the spec operation's own, and its default body runs, entered so. Outside the dictionary,
 `Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
+*Two lookups, one of them at creation.* **Which** implementation a member holds — the choice among
+own member, binding, witness member and default, at the application — is made once, where the
+dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol: one map read,
+the dereference every call of a named operation makes (`foo(x)` holds `foo`'s symbol too), and no
+selection. The body is not copied into the dictionary: a dictionary stays a ground term that compares
+as data; the body is not final when the dictionary is built (dictionaries are built while typing, and
+the insertion pass rewrites bodies after it, §6.1); and a host implementation has no body to copy.
+
 The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
 reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
 that declaration. `at` and `labels` are written only where the instance needs them, and take part in
