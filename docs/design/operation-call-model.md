@@ -528,13 +528,12 @@ signature inference) is not done: `requires` stays written, and the walk validat
 
 ### 6.4 Why a separate channel, not leading arguments
 
-Requirements are not folded into `args` (Scala/Lean/GHC style) because a separate channel lets
-re-derivation and debugging operate on requirements without repartitioning arguments, lets each
-codegen target render it in its own idiom, and keeps "this is a requirement" visible to reflection.
-Bodies read requirements by `var_ref`, so generic bodies still hash-cons across instantiations;
-concrete call sites differ by the dictionary they carry, as any IR with embedded constants does. A
-side table keyed by `TermId` was rejected: hash-consing merges identical calls in different
-requirement scopes.
+A call's requirements are not folded into its `args`, as Scala, Lean and GHC fold them. A separate
+channel:
+
+- lets re-derivation and debugging work on the requirements without repartitioning the arguments;
+- lets each codegen target render the requirements in its own idiom;
+- keeps "this is a requirement" visible to reflection.
 
 ---
 
@@ -973,7 +972,8 @@ follows:
 | "Operation type arguments (proposal 042)" | §4.4; §17 |
 | "Construction site", "Requirement values carry their own requirements", "Why no substitution field" | §2.1, §2.3; §17 |
 | "Eval handling … apply_within dispatch" / "Dispatch rule", "Putting it together", "Sort symbols carry their own operations table" | §4.2, §5; the table, §5.4 |
-| "Why separate slots", "A note on hash-consing", "Side-table alternative (rejected)" | §6.4 |
+| "Why separate slots" | §6.4 |
+| "A note on hash-consing", "Side-table alternative (rejected)" | removed: how terms are stored is not this document's subject, and an operation body is no longer a hash-consed term (WI-242) |
 | "Compile-time representation", "Body walking is necessary", "Op.requirements computation", "Defer-to-requirement detection", "Sort-level requirements", "Impls have their own requires" | §6.2, §6.3 |
 | "No-cycles policy" | §2.2 |
 | "Two different things to distinguish", "Resolution", "Coherence", "Termination", "Error reporting" | §7; §17 |
