@@ -12,10 +12,10 @@ note. Re-read against the code on 2026-12-16.
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| a dictionary contains the implementations of its spec's operations, resolved where it is built; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| a dictionary contains the implementations of its spec's operations, resolved where it is built, and a default body's provision-owned requirements are resolved there too; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers, and a default body's provision-owned requirements are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
-| no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §3, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
+| no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
 replaced it, in §17.
@@ -131,14 +131,27 @@ constructs from a resolved tree (§2.1). None of them chooses anything.
 Nothing in this step looks at an argument's value.
 
 **3. Give the callee its requirements.** The callee's frame binds its requirement parameters by name
-(§4.1):
+(§4.1). They come from three sources, and the typer decides each on its own (§6.2):
 
-- `__req_self` is bound to the dispatching dictionary `d`. Each name in the chain of the callee's
-  sort is bound to the sub-dictionary of `d` that §2.3's layout gives the operation being entered.
-- The parameters of the operation's own `requires` are bound to the dictionaries the call built for
-  them (the call's `op_dicts` stamp).
-- A closure gets the requirements it captured where it was made, plus its own context (§10.1).
-- An `apply` passes none.
+- **The frame of the callee's sort.** Where the call enters through a dictionary `d`, `__req_self` is
+  bound to `d`, and each name in the chain of the callee's sort to the sub-dictionary of `d` that
+  §2.3's layout gives the operation being entered. A call into the caller's own sort, at the
+  instance the caller runs at, takes the caller's requirements instead (`CalleeFrame::Inherited`).
+  A plain `apply` passes no frame: its callee's sort has no `requires`, and the callee is no default
+  body (a default body reads the dictionary it is entered with, to dispatch its siblings).
+- **The operation's own `requires`.** Their parameters are bound to the dictionaries the call built
+  for them, which ride on the call's `op_dicts` stamp. That holds for every call of an operation with
+  a `requires` of its own, whatever its frame.
+- **A default body's provision-owned `requires`.** A default body can declare a `requires` that its
+  provision owes, not its caller. `PartialOrd.gt` is declared `requires WeakOrd[T]`. A provider that
+  takes that body owes `WeakOrd` at its own types, and a caller holding only `PartialOrd` owes
+  nothing (`bigger[A](a: A, b: A) requires PartialOrd[T = A] = PartialOrd.gt(a, b)`). These
+  dictionaries cannot be sub-dictionaries of `d`: `WeakOrd` requires `PartialOrd`, so the
+  dictionary would hold itself (§2.2). They are resolved where `d` is built, as its implementations
+  are, as a construction over `d`'s own slots, and built from that construction when the body is
+  entered. Building them selects nothing. Where the construction is held is §15, item 3.
+
+A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
 **4. Run what the operation's record holds.** The interpreter reads the operation's record by its
 symbol (`op_records`, §2.1). The record holds one of three things:
@@ -152,9 +165,12 @@ symbol (`op_records`, §2.1). The record holds one of three things:
 - **Clauses.** Only a carrier's `eq` may be written as clauses (WI-20261011-CR6GD). The resolver
   proves them over the argument values, through the eval→SLD crossing (§9).
 
-An equality call needs none of these when its two operands are identical and its `eq` is lawful: it
-answers `true` without entering the member (kernel-language §8.3, `eq_refl`). An operation whose
-record holds no body, host function or clauses has no implementation. The load refuses the calls
+An equality call on two identical operands answers `true` without entering its member where the law
+`eq_refl` applies at that call (kernel-language §8.3). That is decided per call, not per member
+(§5.4): from the member's law classification, and for a derived member from the dictionary it is
+entered with.
+
+An operation whose record holds no body, host function or clauses has no implementation. The load refuses the calls
 that would reach one: a provision that leaves a spec operation without an implementation (§5.4), a
 call of an operation defined by clauses (WI-20261011-CR6GD), and an operation declared
 host-implemented whose host function is missing (WI-20260922-BRT4Y). If a call reaches one anyway,
@@ -172,7 +188,10 @@ typed as a body's call is, and it runs with the dictionaries the typer built for
 
 > **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
 > provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
-> §5.2).
+> §5.2). In step 3, a default body's provision-owned `requires` are resolved when the body is entered:
+> `Interpreter::push_spec_body_slots` asks `typing::spec_body_supply`, which resolves them at the
+> provider's types on every entry. The tree's leaves are read out of `d`, so nothing is read off the
+> arguments; the resolution is still made at run time.
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
@@ -394,7 +413,10 @@ Requirement parameters are **named variables**, like value parameters. The typer
 2. one name per slot of the operation's sort's `requires` chain, bound to the matching
    sub-dictionary of the dispatching dictionary;
 3. one name per slot of the **operation's own** `requires` (`operation f[A](…) requires Desc[T = A]`),
-   built at the call site (`build_op_scoped_dicts`) and carried on the call's `op_dicts` stamp.
+   built at the call site (`build_op_scoped_dicts`) and carried on the call's `op_dicts` stamp —
+   except where the operation is a default body whose `requires` its provision owes (`PartialOrd.gt`'s
+   `requires WeakOrd[T]`): those are built when the body is entered through a dictionary, from a
+   construction resolved where that dictionary was built (§1.2, step 3).
 
 A name, unlike a positional slot, is captured by a closure like any free variable — the reason
 names were chosen over slots (§17).
@@ -531,11 +553,22 @@ spec operation has itself. Where the spec has no default either, the provision i
 short name: two specs that each declare `find` declare two operations.
 
 **Equality is kept in an index of its own.** A carrier's `eq` is the implementation of
-`PartialEq.eq` at the carrier. Whether the law `eq_refl` lets a call on identical operands skip that
-implementation is a property of the implementation (kernel-language §8.3). The load keeps both facts
-in an equality index: each carrier's `eq` (`carrier_eq_member`), each `eq` member's law
-(`eq_law_of_member`), and the carriers that provide `Eq`. "Is this operation some carrier's `eq`?" is
-asked of that index. No value's head is mapped to an `eq`: a typed comparison carries its
+`PartialEq.eq` at the carrier. The law `eq_refl` lets an equality call on identical operands answer
+`true` without entering that implementation (kernel-language §8.3). Whether it may is decided **per
+call**, not per implementation. Each `eq` member has a law classification (`EqLaw`):
+
+- **always**;
+- **only at an equality call at one of its carriers**: a member with type parameters of its own,
+  which is called at other types too, where `Eq` says nothing;
+- **by its fields**: a derived member, lawful where the dictionary it is entered with is
+  (`dictionary_is_lawful`);
+- **never**.
+
+The call's class and the dictionary it is entered with decide the rest (`eq_call_law`,
+`Interpreter::equal_by_the_law_at`). Neither the implementation's symbol nor an operand's value
+decides it alone. The load keeps the per-carrier and per-member facts in an equality index: each
+carrier's `eq` (`carrier_eq_member`), each member's classification (`eq_law_of_member`), and the
+carriers that provide `Eq`. "Is this operation some carrier's `eq`?" is asked of that index. No value's head is mapped to an `eq`: a typed comparison carries its
 implementation, and a comparison no type reached is an error (WI-20261105-CBRD2).
 
 > **Not built** (WI-20261216-70TBJ): one struct, `SortOpsTable`, holds all of this today.
@@ -592,11 +625,25 @@ classifications directly (`node_occurrence::visit_classifications`).
 
 ### 6.2 The classes
 
+Classifying a call makes three decisions, each on its own:
+
+1. **The target**: the operation the call runs. It is pinned at load (an implementation, or an
+   operation called by name), or dispatched through a dictionary.
+2. **The frame of the callee's sort** (`CalleeFrame`). It is the caller's own frame
+   (`Inherited`: a call into the caller's sort at the instance the caller runs at), a dictionary the
+   typer built (`Dict`), or none. The callee needs one where its sort has `requires`, where it reads
+   the instance it is entered at (a default body dispatching its siblings through `__req_self`), or
+   where it is a tuple's member (which reads its components' dictionaries off the tuple's).
+3. **The operation's own requirements**: the `op_dicts` stamp, on every call of an operation with a
+   `requires` of its own (§4.1, item 3).
+
+The classes are combinations of these:
+
 | `CallClass` | the call | what insertion emits |
 |---|---|---|
-| `PinNow` | a spec operation pinned to an implementation whose sort has no `requires` | a plain `apply` of the implementation |
-| `ConcreteApplyWithin` | pinned to an implementation whose sort has `requires`, or a direct call of such an operation | `apply_within(implementation, args, [the dictionary built from the resolved tree])` |
-| `DeferToRequirement` | the substituted sort is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; eval resolves the implementation (§5) |
+| `PinNow` | pinned to an implementation that needs no frame and has no `requires` of its own | a plain `apply` of the implementation |
+| `ConcreteApplyWithin` | pinned to an implementation that needs a frame or has `requires` of its own, or a direct call of such an operation | `apply_within(implementation, args, [the frame])`: the dictionary the typer built, or the caller's requirements forwarded where the frame is the caller's; the `op_dicts` ride on the call |
+| `DeferToRequirement` | the substituted sort is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; the call runs the implementation that slot's dictionary holds (§5) |
 | `DeferToDictionary` | a call dispatched through a dictionary expression evaluated where it runs: a spec default body's call of a sibling (`var_ref(__req_self)`, the dictionary the default was entered with), or a call in a lambda body at the type of its unannotated parameter (`__ctx_…`, §10.1) | `apply_within(spec op, args, [that expression])` |
 | `OnInstance` | a call on a value of an abstract type (proposal 073 §2) | the implementation the value's own dictionary names (`dispatch_on_instance`) |
 | `EtaOpRef` | a bare operation reference used as a function value | an `OpRef` minted with its dictionary (§10.2) |
@@ -605,6 +652,12 @@ classifications directly (`node_occurrence::visit_classifications`).
 A spec-op call's dispatching dictionary is `requirements[0]`; an operation's own `requires`
 (§4.1, item 3) ride beside it on the `op_dicts` stamp. In a rule body the same classes are decided
 once per call (§8.5), and a call a declared requirement covers is woven (§8.2).
+
+> **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): a third frame, `CalleeFrame::Absent`.
+> It is a pinned call that hands its callee neither a dictionary the typer built nor the caller's
+> frame. Where the callee's sort has `requires`, a slot of it that the callee reads is resolved from
+> the argument values where a value can direct it, and raises otherwise. In the design, such a call
+> has a `Dict` built at load, or it is refused there.
 
 ### 6.3 Coverage
 
@@ -981,6 +1034,14 @@ chooses its surface.
    or `Stream` stays an opaque leaf inside an otherwise observable closure; the minted symbol gives
    structural equality up to renaming of the body's bound variables. Lifting must keep a closure's
    lexical requirements (§10.1) and `spread_labels`.
+3. **Where a default body's provision-owned construction is held** (§1.2, step 3; external review,
+   2026-12-16). Both answers resolve it once, where the dictionary is built, and build it on entry
+   with no selection. (a) In the dictionary: the `ops` entry holds the construction beside the
+   implementation's symbol, `PartialOrd.gt: (PartialOrd.gt, WeakOrd ↦ <tree over d's slots>)`. Then
+   an implementation's symbol and its dictionary hold everything needed to enter it. The entry is a
+   recipe, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
+   provider, substituted sort and operation, read on entry as `op_records` is. Then the dictionary
+   keeps one symbol per operation. Undecided; WI-20261216-P0R3N builds whichever is chosen.
 
 ---
 
@@ -998,8 +1059,13 @@ short-name table (§5.4), the supplier walk, and `OpRef` / `Closure` (§10). A d
 **defunctionalized closure** — `impl` the label, the sub-dictionaries the captured environment, the
 method table defunctionalization's `apply` — and its implementations are ground operation symbols, so nothing
 forces them out of the value: in it, the `apply` leaves run time, and printing a dictionary shows what
-will run. The cost: every dictionary value carries its spec's table; dictionaries of one substituted sort are
-equal, and a run-time fetch builds its table once per fetch. The work: WI-20261216-P0R3N.
+will run. The cost: every dictionary value carries its spec's table, and a run-time fetch builds its table
+once per fetch. Identity is unchanged (§2.2): two dictionaries are equal exactly when their whole
+contents are — provider, sub-dictionaries, `at`, `labels` and operations. One substituted sort can
+have several dictionaries: `WeakOrd[T = Int64]` selected as `Ascending` and as `Descending` are two
+(058 §3.3), and one provider can carry different sub-dictionaries. The operations follow from the
+provider and `at`, so adding them makes no two dictionaries equal that were not before, and makes
+none unequal. Interning or caching dictionaries must keep that identity. The work: WI-20261216-P0R3N.
 
 ### 16.2 Rejected: the methods as a relation beside the dictionary
 
