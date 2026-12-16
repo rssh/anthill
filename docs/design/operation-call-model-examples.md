@@ -97,7 +97,7 @@ operation diff() -> Bool = Eqv.neqv(1, 2)                         -- true
 | `Eqv.neqv(1, 2)` in `diff` | `ConcreteApplyWithin` → `Eqv.neqv` (the default; `IntEqv` supplies none) | dispatch `Dictionary(impl: IntEqv)` |
 | `Eqv.eqv(a, b)` in `Eqv.neqv` | `DeferToDictionary` | `var_ref(__req_self)` |
 
-The default is entered **with** the instance's dictionary (design §5.2, `defaulted_call_target`), and
+The default is entered **with** the dictionary of `Eqv[T = Int64]` (design §5.2, `defaulted_call_target`), and
 its sibling call dispatches through the dictionary it was entered with: `IntEqv.eqv`.
 
 ## Example 3 — A diamond
@@ -290,10 +290,10 @@ operation main() -> Bool = Pair2.before(pr(a: 1, b: rank(n: 3)), pr(a: 1, b: ran
 | `Less.less(p.b, q.b)` | `DeferToRequirement`, slot 1 | — |
 | `Pair2.before(…)` in `main` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntLess), Dictionary(impl: RankLess), impl: Pair2)` |
 
-Two requirements of one spec at two instances are two slots; each call is attributed to the slot whose
-instance its argument is at.
+Two requirements of one spec at two substituted sorts are two slots; each call is attributed to the slot
+whose substituted sort its argument is at.
 
-## Example 9 — A provider supplying apart at two applications
+## Example 9 — A provider supplying apart at two substituted sorts
 
 ```anthill
 sort Tag
@@ -321,9 +321,10 @@ operation go() -> Int64 = viaReq(foo) + 10 * viaReq(bar)            -- 21
 | `viaReq(foo)` | `Dictionary(impl: WT, at: SortView(Tag, T: Foo))` |
 | `viaReq(bar)` | `Dictionary(impl: WT, at: SortView(Tag, T: Bar))` |
 
-`WT` provides `Tag` at two applications and binds `tag` apart at them, so its dictionaries carry the
-application under `at` (WI-20261122-CXR5B), and `Tag.tag(x)` in `viaReq` runs `tagFoo` or `tagBar` by
-it (design §5.2). A provider at one application writes no `at`.
+`WT` provides `Tag` at two substituted sorts, `Tag[T = Foo]` and `Tag[T = Bar]`, and binds `tag` apart
+at them, so its dictionaries carry the substituted sort under `at` (WI-20261122-CXR5B), and `Tag.tag(x)`
+in `viaReq` runs `tagFoo` or `tagBar` by it (design §5.2). A provider at one substituted sort writes no
+`at`.
 
 ## Example 10 — Requirements in rule bodies
 
@@ -352,7 +353,7 @@ guard, `rule outer(?a, ?b, ?c) :- cmp(?a, ?b, ?c)` is refused at load: it declar
 ## What the examples have in common
 
 - **A dictionary is a value**, `Dictionary(sub… , impl: P)` with `at` where the provider supplies
-  apart; its children follow the layout (design §2.3), and equal instances give equal values.
+  apart; its children follow the layout (design §2.3), and one substituted sort gives equal values.
 - **The typer decides each call's class at load**, and where the dictionary is built: a parent
   bundle for a call into a sort that `requires`, a dispatch dictionary for a pinned spec operation, an
   `op_dicts` entry for an operation's own requirement, a frame slot read for a call through a
@@ -360,5 +361,5 @@ guard, `rule outer(?a, ?b, ?c) :- cmp(?a, ?b, ?c)` is refused at load: it declar
 - **A body is typed once**; its calls read requirement parameters by name, and only the dictionaries
   its callers pass differ.
 - **Which implementation a dispatch runs is resolved when it runs** (design §5.2), from the dictionary's
-  provider and application — the per-call query that the decided direction (design §16.2) moves into
+  provider and substituted sort — the per-call query that the decided direction (design §16.2) moves into
   the dictionary, where a dispatch will read it.

@@ -26,7 +26,7 @@ WI-1045 removed that difference, and the split outlived it. Older documents and 
 
 **Owns:** the dictionary's representation (§2); the staging invariant (§3); how a body reads its
 requirements (§4); which implementation a dispatch runs (§5); how the typer classifies a call and the
-insertion pass rewrites it (§6); instance resolution's interface (§7); requirements in rule bodies
+insertion pass rewrites it (§6); resolution's interface — which provider answers a substituted sort (§7); requirements in rule bodies
 (§8); the eval↔SLD crossings (§9); closures and functional values (§10).
 
 **Does not own:** which provider a call gets, and which implementation of the provider answers.
@@ -53,16 +53,21 @@ Used in this document as `docs/kernel-language.md` uses them.
 - **Provider** — a sort that provides a spec, by a **provision**: `sort Leaf { provides Desc[T = Leaf]
   … }`. The provider is the carrier itself (`Leaf`) or a **witness** sort providing the spec for
   another one.
-- **Application** — a spec with its type parameters given values (a type application): `Tag[T =
-  Foo]`, "`Tag` applied to `T = Foo`". Each provision states one — `provides Tag[T = Foo]` provides
-  `Tag` for `Foo` — and one provider may write several provisions of one spec, one per application:
+- **Substituted sort** — a spec with its parameters substituted: `Tag[T = Foo]`. A provision provides
+  one — `provides Tag[T = Foo]` provides `Tag` for `Foo` — and one provider may write several
+  provisions of one spec, one per substituted sort:
 
   ```anthill
   sort WT
-    provides Tag[T = Foo, tag = WT.tagFoo]    -- the application Tag[T = Foo]
-    provides Tag[T = Bar, tag = WT.tagBar]    -- the application Tag[T = Bar]
+    provides Tag[T = Foo, tag = WT.tagFoo]    -- the substituted sort Tag[T = Foo]
+    provides Tag[T = Bar, tag = WT.tagBar]    -- the substituted sort Tag[T = Bar]
   end
   ```
+
+  (The user's term, 2026-11-22, with **sort carrier** — the type-vars that say where a provision is
+  — and **operation carrier** — the type-vars an operation's signature mentions; `spec-carrier-set.md`.
+  Not "application", which is applying an operation to arguments, nor "instance", which reads as a
+  value of a sort.)
 - **Member** — of a sort: an operation the sort declares in its own body (`Leaf.describe` is a member
   of `Leaf`, `Desc.describe` a member of `Desc`). Of a dictionary: an entry of its `ops`, one for each
   member of its spec, holding that operation's implementation (§2.1) — the dictionary is a record of
@@ -103,23 +108,23 @@ and each citation passes them; in its body they are logic variables (§8).
 Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}, at: …, labels: …)
 ```
 
-- `impl: P` — the provider the instance resolved to.
+- `impl: P` — the provider the substituted sort resolved to.
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
 - `ops` — the dictionary's **members**: one per member of the spec, keyed by the spec operation's
   symbol, each holding the `Symbol` of the operation's implementation at `P` (§5, and below). Held as
   a `Symbol`, not as an `OpRef`: the dictionary is the
   environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
   dictionary would be a cycle. The keys say which spec the dictionary is for.
-- `at` — which of its provider's applications the dictionary is for, written only where the provider
-  provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
+- `at` — which of its provider's substituted sorts the dictionary is for, written only where the
+  provider provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
   dictionaries have `impl: WT`; `at` tells them apart — `Dictionary(impl: WT, at: SortView(Tag, T:
   Foo))` is `WT`'s `Tag` for `Foo` — so `Tag.tag` runs `tagFoo` through the one and `tagBar` through
   the other (WI-20261122-CXR5B, `typing::dictionary_application_view`; written only where the
-  application's types are ground). For a value's one-value provider (proposal 077 S3b.6b++), `at`
+  substituted sort is ground). For a value's one-value provider (proposal 077 S3b.6b++), `at`
   holds that value, a `Denoted` type (`relation::one_value_provider_term`). The implementations are
-  resolved at the application `at` names.
+  resolved at the substituted sort `at` names.
 - `labels` — only in a dictionary of a **tuple type**. A named tuple has no sort declaring its
-  components, so its instance (`TypeValue`, `Fillable` or `PartialEq`) is built over the provider
+  components, so its dictionary of `TypeValue`, `Fillable` or `PartialEq` is built over the provider
   `NamedTuple` from one sub-dictionary per component, and `labels` names the component of each, in
   order (WI-20261116-411A7): `(a: Int64, b: String)`'s `PartialEq` is
   `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
@@ -137,7 +142,7 @@ symbol is the spec operation's own, and its default body runs, entered so. Outsi
 `Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
 *Two lookups, one of them at creation.* **Which** implementation a member holds — the choice among
-own member, binding, witness member and default, at the application — is made once, where the
+own member, binding, witness member and default, at the substituted sort — is made once, where the
 dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol, as for any call by
 name: no selection, so a call through a dictionary costs what a direct call costs. (Making every call
 skip even the map read — operations indexed densely, or a call node caching its callee — is an
@@ -147,7 +152,7 @@ the insertion pass rewrites bodies after it, §6.1); and a host implementation h
 
 The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
 reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
-that declaration. `at` and `labels` are written only where the instance needs them, and take part in
+that declaration. `at` and `labels` are written only where needed, and take part in
 equality.
 
 A dictionary is an ordinary term: no closure and no host handle is inside one. So a dictionary
@@ -230,8 +235,8 @@ becomes a marker slot.
 |---|---|
 | `Dictionary.impl(d)` | the provider (a marker included) |
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
-| `Dictionary.labels(d)` | a tuple instance's component labels, `none` for any other |
-| `Dictionary.at(d)` | the application, `none` where `d` carries none |
+| `Dictionary.labels(d)` | a tuple dictionary's component labels, `none` for any other |
+| `Dictionary.at(d)` | the substituted sort, `none` where `d` carries none |
 | `Dictionary.resolveOp(d, Spec.op)` | the implementation `d`'s member for `Spec.op` holds (§5), as an `OpRef` over `d` |
 | `Dictionary.ops(d)` | `d`'s members — one per member of its spec — each implementation as an `OpRef` over `d` |
 
@@ -245,7 +250,7 @@ becomes a marker slot.
 ## 3. Run time performs no typing
 
 **After the typing pass, run time performs no typing operations** — no inference, no type
-unification, no instance selection — **and reads no type off a value**. Selection happens in the
+unification, no selection of a provider — **and reads no type off a value**. Selection happens in the
 typing pass, and load routes every requirement to where it is read (§6, §8): every dictionary is
 passed by a caller, or built at load. The run-time kernel is a few operations over already-resolved
 dictionaries:
@@ -345,14 +350,14 @@ implementations at one provider are a tie. This is `docs/kernel-language.md` §8
 ### 5.2 Resolved once, where the dictionary is built
 
 The suppliers are found by the **spec operation's symbol**, never its short name, and at the
-application the instance is for: a provider that provides one spec at two applications may supply an
-operation apart at them (`W provides Tag[T = Foo, tag = tagFoo]` beside `Tag[T = Bar]`).
+substituted sort the dictionary is for: a provider that provides one spec at two substituted sorts may
+supply an operation apart at them (`W provides Tag[T = Foo, tag = tagFoo]` beside `Tag[T = Bar]`).
 
 `typing::resolve_op_target_at(kb, provider, spec_op, application)` is the one resolution. It runs
 **where a dictionary is built** — in each of §2.1's builders — once for each operation of the spec, and its answers are the dictionary's `ops`. **Every dispatch reads the implementation
 there**: eval's dispatch, the SLD crossing (`dictionary_dispatch_target`), the resolver's bridge for a
 call the typer classified with a dictionary (`classified_entry`), the typer where it pins a call
-through an instance, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
+through a dictionary, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
 resolves an implementation at run time (§3).
 
 **The implementations are resolved after what they depend on.** What a provider supplies depends on
@@ -361,7 +366,7 @@ implementations
 are resolved once those are set.
 
 > **Not built** (WI-20261216-P0R3N): the resolution runs at **every dispatch**, and four readers ask
-> it, each at the application the dictionary carries (`at`, WI-20261025-MS797):
+> it, each at the substituted sort the dictionary carries (`at`, WI-20261025-MS797):
 >
 > | reader | asks through |
 > |---|---|
@@ -377,7 +382,7 @@ are resolved once those are set.
 
 ### 5.3 Where a refusal is raised
 
-- **Where the dictionary is built.** A provider in the instance that supplies an operation twice is
+- **Where the dictionary is built.** A provider in the dictionary's tree that supplies an operation twice is
   refused at the call that builds the dictionary — an operation's call (WI-20261025-7K84M,
   `instance_supplier_tie` through `build_dep_projection`) and a rule goal's clause dictionary
   (WI-20261025-MS797, `rule_goal_routes::fetch_at_goal`). It is refused whichever operation the
@@ -397,7 +402,7 @@ are resolved once those are set.
 
 `SortOpsTable.by_impl` maps a provider to `short name → operation`. It is **not a dispatch
 structure**: one short name holds one row, so a provider of two specs that both have `name` has room
-for one, and the implementation depends on the spec operation and the application, not on the name (§17: it
+for one, and the implementation depends on the spec operation and the substituted sort, not on the name (§17: it
 was designed as the dispatch rule). It is still widely read
 (`sort_ops_lookup`, `sort_ops_for_impl`): by the supplier walk itself (the provider's own member is
 looked up by short name, `carrier_own_op`), the typer's dispatch match, `instance_supplier_tie`,
@@ -431,7 +436,7 @@ classifications directly (`node_occurrence::visit_classifications`).
 |---|---|---|
 | `PinNow` | a spec operation pinned to an implementation whose sort has no `requires` | a plain `apply` of the implementation |
 | `ConcreteApplyWithin` | pinned to an implementation whose sort has `requires`, or a direct call of such an operation | `apply_within(implementation, args, [the dictionary built from the resolved tree])` |
-| `DeferToRequirement` | the instance is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; eval resolves the implementation (§5) |
+| `DeferToRequirement` | the substituted sort is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; eval resolves the implementation (§5) |
 | `DeferToDictionary` | a call dispatched through a dictionary expression evaluated where it runs: a spec default body's call of a sibling (`var_ref(__req_self)`, the dictionary the default was entered with), or a call in a lambda body at the type of its unannotated parameter (`__ctx_…`, §10.1) | `apply_within(spec op, args, [that expression])` |
 | `OnInstance` | a call on a value of an abstract type (proposal 073 §2) | the implementation the value's own dictionary names (`dispatch_on_instance`) |
 | `EtaOpRef` | a bare operation reference used as a function value | an `OpRef` minted with its dictionary (§10.2) |
@@ -446,7 +451,7 @@ once per call (§8.5), and a call a declared requirement covers is woven (§8.2)
 Bodies can call operations of other sorts that have requirements of their own, so a body's needs are
 found by walking it. Every requirement a body's calls need must be covered — by the enclosing sort's
 or operation's `requires`, by a requirement the clause declares, or by construction at a concrete
-instance — or the call is refused at load (§14). Inference of `requires` from bodies (GHC's
+substituted sort — or the call is refused at load (§14). Inference of `requires` from bodies (GHC's
 signature inference) is not done: `requires` stays written, and the walk validates it.
 
 ### 6.4 Why a separate channel, not leading arguments
@@ -518,14 +523,14 @@ rule cmp3[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b,
 
 The keyword form is the same guard; the named form is called through (`up.compare`) and bound by a
 citation's bracket (`cmp3[up = Descending](1, 5, ?c)`). Several requirements at one parameter read
-as an operation's `requires` lines: unnamed ones of one instance beside a named one are that one, two
+as an operation's `requires` lines: unnamed ones of one substituted sort beside a named one are that one, two
 names are two dictionaries. A declared requirement holds its spec's `requires` chain, as an
 operation's does. A rule of a sort holds the requirements its sort states, at the sort's own
 parameters.
 
 **Nothing is inferred.** A requirement a body call or goal needs is found **at load by one search**,
 as for an operation call: in the requirements the clause declares (directly, or through a conditional
-`provides` built from them) and in the program's provisions. At a concrete instance it is built from
+`provides` built from them) and in the program's provisions. At a concrete substituted sort it is built from
 the provisions and nothing is declared for it (`rule ints(?c) :- cmp(1, 2, ?c)` answers through
 `Int64`'s `WeakOrd`). Where the search finds nothing, the clause is refused at load, naming the
 introducer and guard to write. `SortDomain` is the one exception: a rule takes it with no line
@@ -544,9 +549,9 @@ A declared requirement is a column the clause takes: the typer installs a read o
 - **A rule-body goal** passes its callee's requirements through the citation marker
   `__within_requirements(goal, callee, ?f)` (WI-20261102-ATVC1, `route_rule_goal_requirements`), one
   slot per position of the callee's layout: the requirement the clause declares at the goal's
-  instance, or one its sort states; on a goal of the clause's own relation at its own column types,
+  substituted sort, or one its sort states; on a goal of the clause's own relation at its own column types,
   what the clause took, handed on down the recursion; or a dictionary built at load where the goal's
-  bracket or arguments fix the instance (`Wrap[T = Int64].el(?x)`, `cmp(1, 2, ?c)`). Nothing else:
+  bracket or arguments fix the substituted sort (`Wrap[T = Int64].el(?x)`, `cmp(1, 2, ?c)`). Nothing else:
   the callee never sees its caller's dictionaries implicitly ("replace, not inherit").
 - **An operation body's citation** of a rule passes its own `requires`, or a dictionary built at load.
 - **A citation fixes the clause's declared type parameters** at the citing call's instantiation, as an
@@ -554,7 +559,7 @@ A declared requirement is a column the clause takes: the typer installs a read o
   passes is the requirement's, whatever the value's own type.
 - **A requirement no caller passes, or at a type no head column reaches, is refused at load** (proposal
   073 §6.2): a query `keep(?x, ?r)` over `rule keep[A](?x: A, ?r) :- …` is refused, `keep(1, ?r)`
-  passes `Int64`'s instance. A query is typed where it is read, as a rule body's goal is, and its
+  passes the dictionary of `Int64`'s provision. A query is typed where it is read, as a rule body's goal is, and its
   bracket binds what the relation declares.
 
 A body call covered by a declared requirement carries its dictionary variable in its requirements
@@ -566,7 +571,7 @@ dictionary it built (`ConcreteApplyWithin`), and no read is installed for it.
 ### 8.3 At run time — determined, never chosen
 
 Load decides where each requirement comes from; run time reads it (060.1 §4). The read is a
-**function, never a generator** (058 §3.10): the instance was selected at typing by **one-way match**
+**function, never a generator** (058 §3.10): the provider was selected at typing by **one-way match**
 — only provider variables may bind; a match that would instantiate a query variable is no match.
 
 **Check (WI-860): two derivations of one relation must agree.** A dictionary a citation passes is
@@ -574,7 +579,7 @@ checked against the clause's local row where that row is unique; disagreement is
 passed dictionary decides only where the local derivation cannot (`Unresolvable` / `Ambiguous`,
 WI-855 — a provider named in a bracket upstream).
 
-Each element a guard writes selects the instance (`Sp[C = A, P = Int64]` reads the provision at
+Each element a guard writes selects the provision (`Sp[C = A, P = Int64]` reads the provision at
 `P = Int64`); an element left unwritten or written as a variable does not discriminate. A guard at a
 spec with a carrier at two parameters names both, and its read waits until each is known.
 
@@ -601,13 +606,13 @@ and the weave, wherever the call is written (decided with the user on WI-2026101
 
 | class | when | what happens |
 |---|---|---|
-| pinned | every element of the instance is concrete | selected at load and stamped (`op_dicts`); not woven; no provider is a load error |
+| pinned | every element of the substituted sort is concrete | selected at load and stamped (`op_dicts`); not woven; no provider is a load error |
 | supplied | an element is a type parameter of the clause, and a requirement the clause declares (or its sort states) answers it | woven; each citation fills it (§8.2) |
 | refused | an element is open and nothing declared answers it | load error, naming the introducer and guard to write |
 | value-directed | the callee is unknown at load (a dot on a receiver no position types, WI-282) | no read; dispatched by the value |
 
-**The instance a call does not fix is held to the provisions with its open parameters rigid**
-(decided 2026-10-31): a provision answers only where the requested instance conforms to it for every
+**The substituted sort a call does not fix is held to the provisions with its open parameters rigid**
+(decided 2026-10-31): a provision answers only where the requested substituted sort conforms to it for every
 type an open parameter could be. One provider does not pin a parameter the call leaves open: it is no
 evidence, and a provider a later load adds would turn the call into a refusal.
 
@@ -790,12 +795,12 @@ chooses its surface.
 
 1. **No silent dispatch.** Every spec-operation call is pinned, dispatched through a requirement in
    scope, dispatched on an instance, or refused at load with a diagnostic.
-2. **Selection is static.** Every instance, and every implementation a dispatch runs, is selected before
+2. **Selection is static.** Every provider, and every implementation a dispatch runs, is selected before
    run time; run time reads, binds, projects and checks (§3).
 3. **One answer to which implementation runs**: the dictionary's own entry, read by every dispatch (§5.2).
 4. **Two suppliers are refused where the dictionary is built** (§5.3), not resolved by a default.
 5. **Coverage.** A body's requirements are covered by its sort's or operation's `requires`, the
-   clause's requirements, or construction at a concrete instance (§6.3).
+   clause's requirements, or construction at a concrete substituted sort (§6.3).
 6. **Requirements resolve by global symbol**, not by namespace: `requires X` is a constraint, not a
    name reference, and needs no import.
 7. **A closure runs in its creation scope** (§10.1), plus the dictionaries of its own inferred ∀
@@ -834,7 +839,7 @@ short-name table (§5.4), the supplier walk, and `OpRef` / `Closure` (§10). A d
 **defunctionalized closure** — `impl` the label, the sub-dictionaries the captured environment, the
 method table defunctionalization's `apply` — and its implementations are ground operation symbols, so nothing
 forces them out of the value: in it, the `apply` leaves run time, and printing a dictionary shows what
-will run. The cost: every dictionary value carries its spec's table; dictionaries of one instance are
+will run. The cost: every dictionary value carries its spec's table; dictionaries of one substituted sort are
 equal, and a run-time fetch builds its table once per fetch. The work: WI-20261216-P0R3N.
 
 ### 16.2 Rejected: the methods as a relation beside the dictionary
@@ -858,7 +863,7 @@ it: with its implementations in it, which provision built a dictionary is not re
 | a dictionary is `Value::Requirement(RequirementHandle)`, a refcounted `RequirementSlot { functor, requirements }` in a per-interpreter `RequirementArena`, identity `(arena, raw)`; built by `construct_requirement(impl, [subs])` | WI-1045: the ordinary value `Dictionary(subs…, impl: S)` (§2.1); the construction node is the dictionary's constructor |
 | the conceptual `ResolvedSortNode` = `RequiresNode` (typer) = `RequirementSlot` (runtime) | the resolved tree `ResolvedRequiresNode` (§7.1) and the dictionary value built from it (§2.1) |
 | `const_requirement(symbol)`, a load-time-constant dictionary | never built |
-| **"the dispatch rule"**: `impl = sort_ops_table[dict.sort][fn.op_short]` | the supplier walk by spec-operation symbol at the dictionary's application, one resolution for every reader (§5.2; WI-20261025-ZAWX9, -7K84M, WI-20261122-CXR5B, WI-20261025-MS797) |
+| **"the dispatch rule"**: `impl = sort_ops_table[dict.sort][fn.op_short]` | the supplier walk by spec-operation symbol at the dictionary's substituted sort, one resolution for every reader (§5.2; WI-20261025-ZAWX9, -7K84M, WI-20261122-CXR5B, WI-20261025-MS797) |
 | a call's requirements channel has exactly one entry; per-operation `requires` are future | an operation's own `requires` exist (§4.1 item 3, the `op_dicts` stamp); rule-body woven calls carry their slots (§8.4) |
 | proposal 042's operation type arguments are entries of `frame.requirements` after the sort's | `frame.requirements` holds dictionaries only; type arguments are the typer's (§4.4) |
 | conditional instances exist only as a witness sort carrying the condition on its `requires`; a rule-bodied provision is not supported | provisions with conditions, `provides X[…] :- goals` (§7.1) |
