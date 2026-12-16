@@ -68,18 +68,18 @@ Used in this document as `docs/kernel-language.md` uses them.
   — and **operation carrier** — the type-vars an operation's signature mentions; `spec-carrier-set.md`.
   Not "application", which is applying an operation to arguments, nor "instance", which reads as a
   value of a sort.)
-- **Member** — of a sort: an operation the sort declares in its own body (`Leaf.describe` is a member
-  of `Leaf`, `Desc.describe` a member of `Desc`). Of a dictionary: an entry of its `ops`, one for each
-  member of its spec, holding that operation's implementation (§2.1) — the dictionary is a record of
-  its spec's members.
+- **Member** — anything a sort declares in its own body: an operation, an entity, a nested sort. The
+  members that matter here are operations: `Leaf.describe` is a member of `Leaf`.
 - **Implementation** of a spec operation at a provider — the operation that runs a call of the spec
   operation there (kernel-language §8.7). It is one of: the provider's own member of that name
   (`Leaf.describe`); an operation a provision binds to it (`provides Desc[T = Leaf, describe =
   other]` → `other`); a witness sort's member; or, where none is written, the spec operation itself,
   its **default** body. Two of them at one provider are a tie.
 - **Dictionary** — the value a call carries to say which provider answers a requirement (§2).
+- **A dictionary's operations** — the entries of its `ops` (§2.1): each operation of its spec, with
+  the operation's implementation at the dictionary's provider.
 - **Dispatch** — a call of a spec operation through a dictionary: it runs the implementation the
-  dictionary's member for that operation holds (§5).
+  dictionary holds for that operation (§5).
 
 ---
 
@@ -101,8 +101,8 @@ and each citation passes them; in its body they are logic variables (§8).
 
 ### 2.1 What a dictionary is
 
-> **A dictionary is a provider, its sub-dictionaries and its members — one per member of its spec,
-> holding the implementation — an ordinary first-order value.**
+> **A dictionary is a provider, its sub-dictionaries and its operations — each operation of its spec
+> with its implementation — an ordinary first-order value.**
 
 ```
 Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}, at: …, labels: …)
@@ -110,11 +110,11 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
 
 - `impl: P` — the provider the substituted sort resolved to.
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
-- `ops` — the dictionary's **members**: one per member of the spec, keyed by the spec operation's
-  symbol, each holding the `Symbol` of the operation's implementation at `P` (§5, and below). Held as
-  a `Symbol`, not as an `OpRef`: the dictionary is the
-  environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
-  dictionary would be a cycle. The keys say which spec the dictionary is for.
+- `ops` — the dictionary's **operations**: one entry per operation of the spec, keyed by the spec
+  operation's symbol, holding the `Symbol` of its implementation at `P` (§5, and below). Held as a
+  `Symbol`, not as an `OpRef`: the dictionary is the environment its implementations run in
+  (`__req_self` when one runs), and an `OpRef` over the dictionary would be a cycle. The keys say which
+  spec the dictionary is for.
 - `at` — which of its provider's substituted sorts the dictionary is for, written only where the
   provider provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
   dictionaries have `impl: WT`; `at` tells them apart — `Dictionary(impl: WT, at: SortView(Tag, T:
@@ -130,10 +130,10 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
   `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
   Without `labels`, `(a: Int64, b: String)` and `(b: Int64, a: String)` would have one dictionary.
 
-**A member holds a `Symbol`, and calling a member is a call of that operation by name.** The
-implementation is an operation; the member holds the symbol it is named by, as `impl` holds the
-provider's. A `Symbol` is an interned name (the `SymbolTable` maps names to symbols and holds nothing
-else). Calling a member does what every call of a named operation does — `foo(x)` holds `foo`'s symbol
+**An entry of `ops` holds a `Symbol`, and a dispatch through it is a call of that implementation by
+name.** The implementation is an operation; the entry holds the symbol it is named by, as `impl` holds
+the provider's. A `Symbol` is an interned name (the `SymbolTable` maps names to symbols and holds
+nothing else). The dispatch does what every call of a named operation does — `foo(x)` holds `foo`'s symbol
 too: it reads the operation's record under the symbol (`op_records`, one hash-map read, no search) —
 its body (`KnowledgeBase::op_body_node`), or the host function registered for it (`host_fns`) — and
 enters it with the dictionary as its environment: `__req_self` bound to the dictionary, and its requirements to
@@ -141,7 +141,7 @@ the sub-dictionaries §2.3's layout gives it (§4.2). Where the implementation i
 symbol is the spec operation's own, and its default body runs, entered so. Outside the dictionary,
 `Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
-*Two lookups, one of them at creation.* **Which** implementation a member holds — the choice among
+*Two lookups, one of them at creation.* **Which** implementation an entry holds — the choice among
 own member, binding, witness member and default, at the substituted sort — is made once, where the
 dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol, as for any call by
 name: no selection, so a call through a dictionary costs what a direct call costs. (Making every call
@@ -237,13 +237,13 @@ becomes a marker slot.
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
 | `Dictionary.labels(d)` | a tuple dictionary's component labels, `none` for any other |
 | `Dictionary.at(d)` | the substituted sort, `none` where `d` carries none |
-| `Dictionary.resolveOp(d, Spec.op)` | the implementation `d`'s member for `Spec.op` holds (§5), as an `OpRef` over `d` |
-| `Dictionary.ops(d)` | `d`'s members — one per member of its spec — each implementation as an `OpRef` over `d` |
+| `Dictionary.ops(d)` | `d`'s operations as data: the key `ops` read, `List[T = (op: Symbol, implementation: Symbol)]`, one per operation of its spec |
+| `Dictionary.resolveOp(d, Spec.op)` | the callable: the implementation `d` holds for `Spec.op` (§5), as an `OpRef` over `d` |
 
 > **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the implementation as a dispatch does today
-> (`resolve_dictionary_op`), and `ops` lists every row of the **provider's** short-name table (§5.4)
-> — the provider's members for another spec and operations of no spec included — each resolved so,
-> since the value does not record its spec.
+> (`resolve_dictionary_op`), and `ops` returns `OpRef`s, not data: one per row of the **provider's**
+> short-name table (§5.4) — the provider's operations for another spec and operations of no spec
+> included — each resolved so, since the value does not record its spec.
 
 ---
 
