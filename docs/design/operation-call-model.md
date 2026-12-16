@@ -26,7 +26,7 @@ representation difference: eval held a dictionary as an arena handle and the res
 WI-1045 removed that difference, and the split outlived it. Older documents and code comments cite
 `requirement-channel.md §N`; the stub resolves them.
 
-**Owns:** the dictionary's representation (§2); the staging invariant (§3); how a body reads its
+**Owns:** how a call is performed, step by step (§1.2); the dictionary's representation (§2); the staging invariant (§3); how a body reads its
 requirements (§4); which implementation a dispatch runs (§5); how the typer classifies a call and the
 insertion pass rewrites it (§6); resolution's interface — which provider answers a substituted sort (§7); requirements in rule bodies
 (§8); the eval↔SLD crossings (§9); closures and functional values (§10).
@@ -85,7 +85,9 @@ Used in this document as `docs/kernel-language.md` uses them.
 
 ---
 
-## 1. The model in one paragraph
+## 1. The model
+
+### 1.1 In one paragraph
 
 An operation declared in a sort with `requires X`, or with a `requires` of its own, is a function
 over the dictionaries of those requirements. They are materialized by **parameter insertion**
@@ -96,6 +98,92 @@ conditions, and naming the implementation of each operation of its spec, resolve
 dictionary is built (§2). A call to a spec operation through a dictionary runs that implementation (§5). Selection happens while typing;
 run time reads what the typer chose (§3). A rule declares its requirements as an operation does,
 and each citation passes them; in its body they are logic variables (§8).
+
+### 1.2 How a call is performed
+
+This section follows one call from an operation body to its value. By the time it runs, the call has
+been typed and classified (§6.2), and the insertion pass has written what the call needs (§6.1). So
+the call is in one of four forms:
+
+| form | what it calls | example |
+|---|---|---|
+| `apply(f, args)` | an operation `f` that needs no dictionary | `inc(x)` |
+| `apply_within(f, args, [d])` | `f` with the dictionary `d`. Either `f` is the implementation itself (the typer pinned it), or `f` is a spec operation to be dispatched through `d` | `Desc.describe(x)` in a body that `requires Desc[T = A]` |
+| a call on an instance | a spec operation, on a value of an abstract type (proposal 073 §2) | `s.headOption()` for `s: Stream[T = Int64]` |
+| a call of a function value | a local that holds a closure or an `OpRef` (§10) | `f(x)` for `f: (Int64) -> Int64` |
+
+The interpreter performs the call in five steps.
+
+**1. Evaluate the dictionary, then the arguments.** The dictionary expression is evaluated first,
+then the arguments from left to right. A dictionary expression is one of three things: a requirement
+parameter (`var_ref(__req_…)`), a projection of one (§4.3), or a dictionary the insertion pass
+constructs from a resolved tree (§2.1). None of them chooses anything.
+
+**2. Find the operation to run.** Each form names it:
+
+- `apply(f, …)`, and `apply_within(f, …)` where `f` is an implementation: the operation is `f`.
+- `apply_within(Spec.op, …, [d])`: the implementation that `d` holds for `Spec.op`, read from `d`'s
+  `ops` (§5).
+- A call on an instance: the implementation held by the instance's own dictionary.
+- A call of a function value: for a closure, its lambda (§10.1). For an `OpRef`, the operation it
+  names, read through the dictionary it captured (§10.2).
+
+Nothing in this step looks at an argument's value.
+
+**3. Give the callee its requirements.** The callee's frame binds its requirement parameters by name
+(§4.1):
+
+- `__req_self` is bound to the dispatching dictionary `d`. Each name in the chain of the callee's
+  sort is bound to the sub-dictionary of `d` that §2.3's layout gives the operation being entered.
+- The parameters of the operation's own `requires` are bound to the dictionaries the call built for
+  them (the call's `op_dicts` stamp).
+- A closure gets the requirements it captured where it was made, plus its own context (§10.1).
+- An `apply` passes none.
+
+**4. Run what the operation's record holds.** The interpreter reads the operation's record by its
+symbol (`op_records`, §2.1). The record holds one of three things:
+
+- **A body.** The call's frame becomes the callee's frame, with the parameters bound to the argument
+  values and the requirements from step 3. The body's value is the call's value. Because the frame
+  is replaced rather than stacked, a call in tail position uses no extra stack.
+- **A host function.** This is a builtin, or the function an `operation_map` binds to the operation.
+  It is called with the argument values. A builtin that dispatches further reads the dictionary it
+  was entered with.
+- **Clauses.** Only a carrier's `eq` may be written as clauses (WI-20261011-CR6GD). The resolver
+  proves them over the argument values, through the eval→SLD crossing (§9).
+
+An equality call needs none of these when its two operands are identical and its `eq` is lawful: it
+answers `true` without entering the member (kernel-language §8.3, `eq_refl`). An operation whose
+record holds no body, host function or clauses has no implementation. The load refuses the calls
+that would reach one: a provision that leaves a spec operation without an implementation (§5.4), a
+call of an operation defined by clauses (WI-20261011-CR6GD), and an operation declared
+host-implemented whose host function is missing (WI-20260922-BRT4Y). If a call reaches one anyway,
+the interpreter raises `OperationBodyMissing` (`unrunnable_target_error`).
+
+**5. Deliver the value.** The value goes to the frame waiting for it, at the argument or expression
+where the call was written. An effect's operations — a raise, `Error.reify`'s boundary — are not
+entered this way: they go to their handlers. That routing belongs to the effect system (proposals
+047 and 027.4), not to this document.
+
+**From a rule body, and from the host.** A rule body calls an operation through the SLD→eval
+crossing (§9). The resolver hands over the operation, the argument values from σ, and the
+dictionaries σ holds for the call; steps 2 to 5 then run as for a body's call. A host call (§12) is
+typed as a body's call is, and it runs with the dictionaries the typer built for it.
+
+> **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
+> provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
+> §5.2).
+>
+> **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
+> one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
+> compound expression, or a lambda written in a rule (`Frame::untyped`, `Interpreter::untyped_caller`).
+> For such a call, the implementation is still found from the argument values
+> (`resolve_carrier_override_by_value`, `resolve_spec_op_target_by_value`). A receiver-less sibling
+> is resolved through whatever dictionary the frame holds (`spec_instance_for_sibling_call`,
+> `dictionary_resolved_sibling`, WI-20260921-R10KC).
+>
+> **Not built** (WI-20261216-P0R3N, §5.3's note): a dispatch can still meet a refusal at run time,
+> raised by eval as `UndeterminedDictionaryDispatch` or `AmbiguousSpecOpDispatch`.
 
 ---
 
@@ -964,7 +1052,7 @@ follows:
 | former title | now |
 |---|---|
 | "Two models" / "Names model" / "Legacy: the positional model" / "Implementation roadmap" | §4.1; the positional model and its roadmap, §17 |
-| "Decision in one paragraph" | §1 |
+| "Decision in one paragraph" | §1.1 |
 | "One concept: `ResolvedSortNode`", "Glossary" | §7.1, §2.1; §17 |
 | "The IR", "Call rewrite cases", "Dispatch site", "Channel cardinality (v0)" | §6.2 |
 | "How bodies refer to requirements" | §4.1 |
