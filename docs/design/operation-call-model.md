@@ -360,10 +360,23 @@ call the typer classified with a dictionary (`classified_entry`), the typer wher
 through a dictionary, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
 resolves an implementation at run time (§3).
 
-**The implementations are resolved after what they depend on.** What a provider supplies depends on
-bodies and host mappings a load is still setting while its typer builds dictionaries; a dictionary's
-implementations
-are resolved once those are set.
+**The typer builds the dictionary, and resolves its implementations then.** A dictionary is made
+when the typer types a call: resolving the call's requirement gives the provider, the substituted
+sort (`at`) and the sub-dictionaries, and the dictionary is stamped on the call; the insertion pass
+writes it into the call's requirement slot (§6). What the choice of an implementation reads is
+declarations, and the load computes all of them before the typer runs (`load_phase_inner`): the
+provisions with their bindings, the derived ones (`derive_forwarded_provisions`, the derived `eq`
+members), the sort-operations table, which of a provider's own members supply nothing
+(`record_members_that_supply_nothing`) and the host mappings (`build_host_op_mappings`). No typed body
+is read, so the order bodies are typed in does not matter. A later load may not change who answers
+at an earlier load's types (kernel-language §8.3), so a sealed load's dictionaries stay right.
+
+> **Not checked** (WI-20261216-P0R3N): one pass asserts provisions after the typer, `eq_derive::run`
+> (the derived `NonEq` of a composite reaching a `Float`). Whether it can change an implementation a
+> dictionary built while typing holds is checked in that ticket. The code comment at
+> `typing::resolve_op_target` — "answered per call and not held at load: what the provider supplies
+> depends on bodies and host mappings a load is still setting while its typer asks this" (2026-10-25)
+> — does not hold for today's load order: both are set before the typer.
 
 > **Not built** (WI-20261216-P0R3N): the resolution runs at **every dispatch**, and four readers ask
 > it, each at the substituted sort the dictionary carries (`at`, WI-20261025-MS797):
