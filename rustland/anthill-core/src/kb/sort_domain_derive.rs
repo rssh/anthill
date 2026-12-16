@@ -14,10 +14,14 @@
 //! row — and `Dictionary.ops` listed the relation as a callable operation.
 //!
 //! The rows follow the layout `kb::fill_derive` recorded for the sort: ONE CONDITION PER
-//! PARAMETER A FIELD FILLS, in declaration order — the order of the dictionary's subs, so a
-//! dictionary the typer constructs from these rows is read by the derived `fill` clause
-//! exactly as one the resolver builds from a type. `SortedSet`'s `O`, which no field fills,
-//! is no condition.
+//! PARAMETER, in declaration order — the order of the dictionary's subs, so a dictionary the
+//! typer constructs from these rows is read by the derived `fill` clause exactly as one the
+//! resolver builds from a type. A parameter no field fills is a condition too (077 S3b.6b++,
+//! "every parameter is a condition"): the whole-type test reads the type off the providers a
+//! dictionary holds, and `Ph[P = Int64]` and `Ph[P = String]` are two types. The one exception
+//! is a parameter a named requirement introduces (`SortedSet`'s `O`, by `requires O:
+//! WeakOrd[T]`), whose provider the requirement's own slot holds (decided with the user
+//! 2026-12-13, "Hold O's provider").
 //!
 //! `Fillable`'s row is asserted beside `SortDomain`'s because `SortDomain provides Fillable`
 //! is a conversion every carrier owes, and the pass that materializes conversions has run
@@ -79,29 +83,15 @@ pub(crate) fn run(kb: &mut KnowledgeBase) -> Vec<super::load::LoadError> {
         // Each condition is the parameter the sort DECLARES for it — not the `j`-th of its
         // type parameters, which counts a WI-452 marked structured one too.
         //
-        // 077 S3b step 6b — a WHOLE-TYPE TEST reads each argument as a TYPE, so its conditions
-        // are `TypeValue`'s: `Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]`,
-        // and `Function`'s over `A`, `B` and `E`.
-        let cond_spec = match entry.kind {
-            super::fill_derive::SortDomainKind::TypeTest => {
-                let Some(type_value) = super::typing::type_value_spec_sym(kb) else {
-                    errors.push(super::load::LoadError::Other {
-                        message: format!(
-                            "077 S3b: `{}`'s domain is the whole-type test, whose conditions are \
-                             `anthill.reflect.TypeValue`, which this KB never loaded",
-                            kb.qualified_name_of(s),
-                        ),
-                    });
-                    continue;
-                };
-                type_value
-            }
-            _ => spec,
-        };
+        // 077 S3b.6b++ — a WHOLE-TYPE TEST's conditions are `SortDomain`'s too: `Function`'s over
+        // `A`, `B` and `E` (decided with the user 2026-12-13: "WE CAN CHAIN IMPLICITS WITHOUT
+        // TYPEVALUE"). The test tells two types apart by the providers its dictionary holds. A
+        // sort checked only at load has none (`fill_derive::SortDomainKind::TyperOnly`):
+        // `Marker provides SortDomain[T = Marker[T = T]]`, decided with the user 2026-12-14.
         let conds: Vec<(Symbol, Symbol)> = entry
             .conditions
             .iter()
-            .map(|&j| (cond_spec, entry.params[j].decl))
+            .map(|&j| (spec, entry.params[j].decl))
             .collect();
         super::eq_derive::assert_derived_provision(kb, s, spec, &conds);
         if let Some(fillable) = fillable {

@@ -1160,12 +1160,26 @@ fn unwritten_parameter_of_a_type(
     let [(_, t)] = goal.bindings.as_slice() else {
         return None;
     };
+    // 077 S3b.6b++ — `SortDomain` at a parameter a type leaves unwritten is answered so too,
+    // beneath a goal of its own spec or of `Fillable`, the conversion its provisions are filed
+    // under (`sort_domain_derive`): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
+    // its `T` unwritten, and the type read off it is `Option` (decided with the user 2026-12-13,
+    // "Hold F's provider").
     let type_value = type_value_spec_sym(kb)?;
-    if !same_sort_canonical(kb, goal.spec_sort, type_value) {
+    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC);
+    let fillable = kb.try_resolve_symbol(FILLABLE_SPEC);
+    let is = |kb: &KnowledgeBase, s: Symbol, spec: Option<Symbol>| spec.is_some_and(|x| same_sort_canonical(kb, s, x));
+    let parents: &[Option<Symbol>] = if same_sort_canonical(kb, goal.spec_sort, type_value) {
+        &[Some(type_value)]
+    } else if is(kb, goal.spec_sort, sort_domain) {
+        &[sort_domain, fillable]
+    } else {
         return None;
-    }
+    };
     // The sort whose derived instance asks: the goal beneath which this one is its condition.
-    let parent = stack.last().filter(|g| same_sort_canonical(kb, g.spec_sort, type_value))?;
+    let parent = stack
+        .last()
+        .filter(|g| parents.iter().any(|&p| is(kb, g.spec_sort, p)))?;
     let [(_, of)] = parent.bindings.as_slice() else {
         return None;
     };
@@ -1196,6 +1210,26 @@ fn unwritten_parameter_of_a_type(
         impl_sort: kb.type_value_unwritten(),
         spec_sort: goal.spec_sort,
         bindings: SmallVec::new(),
+    }))
+}
+
+/// Proposal 077 S3b.6b++ — `SortDomain` AT A VALUE written in a type's bracket (`SortDomain[T = 3]`,
+/// beneath `Vec[T = Int64, N = 3]`'s; the value rides as a type, `Denoted`) is answered, not
+/// searched for: by the value's one-value provider (decided with the user 2026-12-13, "One-value
+/// provider"; [`KnowledgeBase::one_value_provider`]), whose `at` is that type
+/// (`call_class::dictionary_application_view`). No provision row stands for a value.
+fn one_value_instance(kb: &mut KnowledgeBase, goal: &SortGoal) -> Option<ResolutionResult> {
+    let [(_, t)] = goal.bindings.as_slice() else {
+        return None;
+    };
+    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    if !same_sort_canonical(kb, goal.spec_sort, sort_domain) || !is_denoted_type(kb, t) {
+        return None;
+    }
+    Some(ResolutionResult::Resolved(ResolvedRequiresNode::Leaf {
+        impl_sort: kb.one_value_provider(),
+        spec_sort: goal.spec_sort,
+        bindings: goal.bindings.clone(),
     }))
 }
 
@@ -1541,8 +1575,12 @@ fn row_type_value_instance(
     stack: &mut Vec<SortGoal>,
     rung: DefaultRung,
 ) -> Option<ResolutionResult> {
+    // 077 S3b.6b++ — and `SortDomain`, a closed row's provider holding one provider per label
+    // (`relation::sort_domain_route`), which `Function`'s holds at its `E`.
     let type_value = kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
-    if kb.canonical_sort_sym(goal.spec_sort) != kb.canonical_sort_sym(type_value) {
+    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC);
+    let spec = kb.canonical_sort_sym(goal.spec_sort);
+    if spec != kb.canonical_sort_sym(type_value) && sort_domain.is_none_or(|sd| spec != kb.canonical_sort_sym(sd)) {
         return None;
     }
     let [(_, ty)] = goal.bindings.as_slice() else {
@@ -1563,11 +1601,12 @@ fn row_type_value_instance(
         return Some(refused(kb, "the effect row is not one the typer reads"));
     };
     if !tails.is_empty() || !absent.is_empty() {
-        return Some(refused(
-            kb,
+        let why = format!(
             "an effect row with an open tail or a lacks label names no one type, so it has no \
-             `TypeValue`",
-        ));
+             `{}`",
+            kb.local_name_of(goal.spec_sort),
+        );
+        return Some(refused(kb, &why));
     }
     let mut sub_resolutions = Vec::with_capacity(present.len());
     for label in &present {
@@ -1785,6 +1824,9 @@ pub(super) fn resolve_inner<'a>(
     }
     if let Some(unwritten) = unwritten_parameter_of_a_type(kb, goal, stack) {
         return unwritten;
+    }
+    if let Some(one_value) = one_value_instance(kb, goal) {
+        return one_value;
     }
     if let Some(opened) = pattern_goal_opened(kb, goal) {
         return resolve_inner(kb, &opened, scope, stack, local_provider, slot_pin, rung, report);

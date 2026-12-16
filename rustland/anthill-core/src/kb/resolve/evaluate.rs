@@ -507,7 +507,8 @@ impl KnowledgeBase {
     /// application WITH arguments is a call — as `reduce_op_value` reads it.
     ///
     /// A compound expression that computes ([`evaluated_form`]) is one too: it denotes its
-    /// value, as the same text does in an operation body (kernel-language §5.9).
+    /// value, as the same text does in an operation body (kernel-language §5.9). So is an
+    /// operation's name the typer made its function value (§5.4), evaluated to that value.
     pub(super) fn is_written_call(&self, v: &Value) -> bool {
         if self.is_qualified_name(v) {
             return false;
@@ -1258,11 +1259,22 @@ enum Implementation {
 const REFLECT_EXPR_PREFIX: &str = "anthill.reflect.Expr.";
 
 
-/// The keyword of a compound expression a rule body writes that is evaluated where it is
-/// written — an `if`, a `let`, a `match` (kernel-language §5.9), built from its syntax
-/// ([`NodeOccurrence::is_compound_syntax`]). A lambda is not among them: its value is the
-/// function, run where it is applied. An in-body proof never stands in a rule body (§5.10).
+/// The keyword of a form a rule body writes that is evaluated where it is written — an `if`, a
+/// `let`, a `match` (kernel-language §5.9), built from its syntax
+/// ([`NodeOccurrence::is_compound_syntax`]), and an operation's name the typer made its function
+/// value (§5.4; `crate::kb::occurrence::function_value_operation`). A lambda is not among them:
+/// its value is the function, run where it is applied. An in-body proof never stands in a rule
+/// body (§5.10).
 pub(super) fn evaluated_form(kb: &KnowledgeBase, o: &NodeOccurrence) -> Option<&'static str> {
+    // An operation's name the typer read as its function value at a function type
+    // (kernel-language §5.4; 077 S3b.6b++, decided with the user 2026-12-16, "Pass the
+    // function"): the reference an operation body makes of it, evaluated where it stands, as the
+    // operation body evaluates it, to the function value
+    // (`crate::kb::occurrence::function_value_operation`). Left as written, a nullary name is the
+    // call.
+    if crate::kb::occurrence::function_value_operation(o).is_some() {
+        return Some("function value");
+    }
     // The reflect constructor written as a call builds the same node, and is data.
     if !o.is_compound_syntax() {
         return None;

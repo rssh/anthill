@@ -28,11 +28,14 @@
 //!    for and round 3's cut row. Its WAIT on an unbound `?x` (standing aside instead, as round
 //!    2 did) — 1, `a_value_bound_after_the_body_opened_is_type_tested_first`; its pass for a
 //!    GROUND value the closed reading cannot type (waiting instead) — 2,
-//!    `conditions_are_per_field` and `a_condition_is_the_parameter_the_sort_declares_for_it`.
+//!    `conditions_are_per_field` (now `every_parameter_is_a_condition`) and
+//!    `a_condition_is_the_parameter_the_sort_declares_for_it`.
 //!  * [L] the SHARED LAYOUT (`SortDomainEntry::sub_offset` forced to 0, the row pass's
 //!    layout check off) — exactly `a_dictionary_the_typer_builds_is_read_at_its_layout`.
 //!  * [C] PER-FIELD conditions (every parameter a condition) — exactly
-//!    `conditions_are_per_field`.
+//!    `conditions_are_per_field`. 077 S3b.6b++ made every parameter a condition (decided with
+//!    the user 2026-12-13, "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"); the row moved with it,
+//!    as `every_parameter_is_a_condition`.
 //!  * [F] the bound's FILLABILITY test in the sweep (a bound filled whenever its head has a
 //!    domain) — 3, all `wi_pw9a0`'s introducer rows: a spec-recorded bound, filled, errors.
 //!  * [S] the STRUCTURAL route of a `SortDomain` read at a citation (the general search) — 3:
@@ -255,7 +258,7 @@ namespace shed7f
 
   sort Opaque = ?
 
-  -- `O` is a parameter no field fills, so it is NO CONDITION of `Tagged`'s `SortDomain`
+  -- `O` is a parameter no field fills; since 077 S3b.6b++ it is a condition all the same
   sort Tagged[T, O]
     entity tag(v: T)
   end
@@ -269,19 +272,27 @@ namespace shed7f
   end
 
   rule tagged(?x: Tagged[T = Colour, O = Opaque]) :- true
+  rule taggedInt(?x: Tagged[T = Colour, O = Int64]) :- true
   rule held(?x: Holder) :- true
 end
 "#;
 
-/// CONDITIONS ARE PER FIELD, NOT PER PARAMETER (060 §2.3). `Tagged[T = Colour, O = Opaque]`
-/// is fillable although `Opaque` has no domain, because no field of `Tagged` is an `O`.
+/// EVERY PARAMETER IS A CONDITION, one no field fills too (077 S3b.6b++, decided with the user
+/// 2026-12-13: a provider is built from its parameters' providers, so the type read off it names
+/// each). `Tagged[T = Colour, O = Opaque]` has no domain, since `Opaque` has none: the bound keeps
+/// only its conformance check, and mode (out) flounders, one row and not definite. At `O = Int64`
+/// the column enumerates, one `tag` per colour. Before 6b++ the row was `conditions_are_per_field`
+/// (060 §2.3): `O`, which no field of `Tagged` is, took no condition, and `O = Opaque` gave the
+/// three rows.
 ///
-/// [C] reddens it: with every parameter a condition, `O = Opaque` is unfillable and the bound
-/// keeps only the conformance check — mode (out) flounders.
+/// FAILS under 6b++'s [C] (`wi_v69ps_s3b6pp_provider_chains_test`): `tagged` gives the three rows.
 #[test]
-fn conditions_are_per_field() {
+fn every_parameter_is_a_condition() {
     let mut kb = crate::common::load_kb_with(FIELDS);
     let answers = crate::common::shown_rows(&mut kb, "shed7f.tagged");
+    assert_eq!(answers.len(), 1, "one row: {answers:?}");
+    assert!(answers.iter().all(|(_, d)| !*d), "not definite: {answers:?}");
+    let answers = crate::common::shown_rows(&mut kb, "shed7f.taggedInt");
     assert_eq!(answers.len(), 3, "one `tag` per colour: {answers:?}");
     assert!(answers.iter().all(|(_, d)| *d), "every row definite: {answers:?}");
 }

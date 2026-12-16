@@ -2157,6 +2157,9 @@ pub struct KnowledgeBase {
     /// Proposal 074 stage 8 (H5) — the `impl` of the `TypeValue` evidence at a parameter a
     /// type leaves UNWRITTEN ([`Self::type_value_unwritten`]), minted at the first ask.
     type_value_unwritten: Option<Symbol>,
+    /// Proposal 077 S3b.6b++ — the `impl` of a value's ONE-VALUE `SortDomain` provider
+    /// ([`Self::one_value_provider`]), minted at the first ask.
+    one_value_provider: Option<Symbol>,
     /// Proposal 074 stage 8 (G1) — the members of higher-kinded parameters an operation's
     /// signature or an entity's field writes a ROW at (`M[E = {}, T = A]`,
     /// [`Self::record_hk_row_member`]); read with the
@@ -2191,6 +2194,29 @@ pub struct KnowledgeBase {
     /// caller), and the provision rows `kb::sort_domain_derive` asserts carry its conditions
     /// in its order — so a dictionary built by any of the three is read the same way.
     pub(crate) sort_domains: HashMap<Decl, fill_derive::SortDomainEntry>,
+
+    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — for a
+    /// clause of a sort that narrows a value of some type only with a test at its sort's
+    /// parameters (`rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` in `sort Fwd[A]`), those
+    /// parameters. Written by the clause's typing (`typing::rule_constraints`), and taken out
+    /// when a typing finds none. A citation that fixes one at a type with a part checked only at
+    /// load is refused: the test holds of any value there ([`Self::typer_only_reliance_routed`]).
+    pub(crate) typer_only_reliance: HashMap<RuleId, Vec<(Symbol, crate::kb::typing::TestDepth)>>,
+
+    /// Proposal 077 S3b.6b++ — [`Self::typer_only_reliance`] carried to the clauses that pass a
+    /// parameter of their own sort on to such a clause (`rule go2(?t) :- go(?t)` in `sort Fwd`),
+    /// as the routing of each load finds them (`typing::rule_goal_routes`). What a citation is
+    /// held to, a query's included.
+    pub(crate) typer_only_reliance_routed: HashMap<RuleId, Vec<(Symbol, crate::kb::typing::TestDepth)>>,
+
+    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the call") — for an
+    /// operation whose body hands a parameter of its own, or of its sort, to a clause that relies
+    /// on it ([`Self::typer_only_reliance_routed`]), or to an operation that does, those
+    /// parameters, by their variables: its own as its signature holds them, its sort's the
+    /// canonical ones. Written where a typer run has typed every body
+    /// (`typing::settle_typer_only_calls`). A call that fixes one at a type with a part checked
+    /// only at load is refused: the test the clause narrows with holds of any value there.
+    pub(crate) typer_only_op_reliance: HashMap<Symbol, Vec<(VarId, crate::kb::typing::TestDepth)>>,
 
     /// WI-20260925-SHED7 — each `fill` relation the table above names, and each derived value
     /// face over one (WI-20261115-YR3N7), mapped back to its (canonical) sort. The typed-head
@@ -3032,6 +3058,11 @@ pub struct KnowledgeBase {
     /// WI-20261117-8J8NG — the bodies the typer run in progress types, while it types them
     /// ([`typing::body_readiness`]). `None` outside a run.
     pub(crate) bodies_in_run: Option<typing::BodiesInRun>,
+    /// Proposal 077 S3b.6b++ — what the bodies of the typer run in progress say of the
+    /// parameters an operation relies on, judged once every body is typed
+    /// ([`typing::settle_typer_only_calls`]). `None` outside a run: a call typed there is judged
+    /// where it is.
+    pub(crate) typer_only_run: Option<typing::TyperOnlyRun>,
 
     // WI-226 Cache A — memoized FLATTENED direct `requires` chain per sort.
     // WI-657(12) revived this (WI-230 → WI-657 it was dormant): it now caches the
@@ -3689,10 +3720,14 @@ impl KnowledgeBase {
             rule_open_name: None,
             pattern_slot_name: None,
             type_value_unwritten: None,
+            one_value_provider: None,
             hk_row_members: HashSet::new(),
             run_time_pattern_slot: None,
             domain_params: HashMap::new(),
             sort_domains: HashMap::new(),
+            typer_only_reliance: HashMap::new(),
+            typer_only_reliance_routed: HashMap::new(),
+            typer_only_op_reliance: HashMap::new(),
             fill_relations: HashMap::new(),
             written_check_copies: HashMap::new(),
             domain_jobs: Vec::new(),
@@ -3771,6 +3806,7 @@ impl KnowledgeBase {
             pending_citation_routes: Vec::new(),
             rules_elaborated: true,
             bodies_in_run: None,
+            typer_only_run: None,
             dispatch_rewrites: HashMap::new(),
             requires_chain_cache: RefCell::new(HashMap::new()),
             requires_tree_cache: RefCell::new(HashMap::new()),
@@ -4531,6 +4567,27 @@ impl KnowledgeBase {
                 name
             }
         }
+    }
+
+    /// Proposal 077 S3b.6b++ — the `impl` of the ONE-VALUE `SortDomain` provider a value written
+    /// in a type's bracket has (`3` in `Vec[T = Int64, N = 3]`; decided with the user 2026-12-13,
+    /// "One-value provider"): `Dictionary(impl: <this>, at: 3)`, the value its `at`. Its `check`
+    /// is that value alone, by structure (`===`), and its `fill` gives it (decided 2026-12-13, "By
+    /// structure"). A name of its own, minted at the first ask; no sort is declared for it.
+    pub(crate) fn one_value_provider(&mut self) -> Symbol {
+        match self.one_value_provider {
+            Some(name) => name,
+            None => {
+                let name = self.symbols.intern_unique("OneValue");
+                self.one_value_provider = Some(name);
+                name
+            }
+        }
+    }
+
+    /// Is `impl_sort` the `impl` of a value's one-value provider ([`Self::one_value_provider`])?
+    pub(crate) fn is_one_value_provider(&self, impl_sort: Symbol) -> bool {
+        self.one_value_provider == Some(impl_sort)
     }
 
     /// Proposal 074 stage 8 (G1) — `member`, a parameter of a higher-kinded parameter, is
@@ -15359,6 +15416,9 @@ impl KnowledgeBase {
             crate::kb::typing::APPLY_CHECK_GOAL,
             BuiltinTag::ApplyCheck,
         );
+        // Proposal 077 S3b.6b++ — does a dictionary name a domain. Minted by the typer, never by
+        // the converter. See [`BuiltinTag::HasDomain`].
+        self.register_builtin_tag(crate::kb::typing::HAS_DOMAIN_GOAL, BuiltinTag::HasDomain);
         // Proposal 077 S2c — a spec's rule member, reached through a dictionary. Minted by the
         // typer, never by the converter. See [`BuiltinTag::ApplyMember`].
         self.register_builtin_tag(

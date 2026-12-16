@@ -1271,10 +1271,14 @@ impl KnowledgeBase {
             rule_open_name: plain(&self.rule_open_name),
             pattern_slot_name: plain(&self.pattern_slot_name),
             type_value_unwritten: plain(&self.type_value_unwritten),
+            one_value_provider: plain(&self.one_value_provider),
             hk_row_members: plain(&self.hk_row_members),
             run_time_pattern_slot: plain(&self.run_time_pattern_slot),
             domain_params: plain(&self.domain_params),
             sort_domains: plain(&self.sort_domains),
+            typer_only_reliance: plain(&self.typer_only_reliance),
+            typer_only_reliance_routed: plain(&self.typer_only_reliance_routed),
+            typer_only_op_reliance: plain(&self.typer_only_op_reliance),
             fill_relations: plain(&self.fill_relations),
             written_check_copies: plain(&self.written_check_copies),
             domain_jobs: plain(&self.domain_jobs),
@@ -1358,6 +1362,7 @@ impl KnowledgeBase {
             pending_citation_routes: Vec::new(),
             rules_elaborated: self.rules_elaborated,
             bodies_in_run: None,
+            typer_only_run: None,
             // ── memo caches whose rows hold an `Rc` START EMPTY — see the module docs.
             requires_chain_cache: RefCell::new(HashMap::new()),
             requires_tree_cache: RefCell::new(HashMap::new()),
@@ -1434,6 +1439,7 @@ impl KnowledgeBase {
             ("citation_refusals", !self.citation_refusals.is_empty()),
             ("pending_citation_routes", !self.pending_citation_routes.is_empty()),
             ("bodies_in_run", self.bodies_in_run.is_some()),
+            ("typer_only_run", self.typer_only_run.is_some()),
         ];
         let in_flight = in_flight
             .into_iter()

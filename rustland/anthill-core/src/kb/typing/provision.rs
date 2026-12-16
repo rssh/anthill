@@ -504,6 +504,33 @@ pub(super) fn chain_declares_an_operation(kb: &KnowledgeBase, sort: Symbol) -> b
     has_ops(sort) || transitive_required_sorts(kb, sort).into_iter().any(has_ops)
 }
 
+/// 077 S3b.6b++ (decided with the user 2026-12-15, "Yes, count rules") — does `sort`, or a sort
+/// it requires, declare a RULE, an operation that returns a `Relation` (§8: "a rule is an
+/// operation")? A relation its scope holds, declared (`rule pick(?x)`) or with clauses (`rule
+/// pick(?x) :- true`, a `fact`). The scope holds the names of the sort's body and of a block that
+/// adds to it (`namespace Base … end`); the kernel's own relations (`<Sort>.__fill`) are held by
+/// no scope. A rule of a provision's `where` block (`provides SortDomain[T = Shape] where rule
+/// fill(circle(r: 1)) :- true end`, held as `fill#SortDomain`) is the provision's, not the sort's
+/// own ([`KnowledgeBase::is_block_rule`]). MEASURED, with it counted: `Shape`'s written domain
+/// was declined, and `wi_v69ps_s3b3_trust_widened_test`'s two rows at it answered `circle(r: 2)`,
+/// which the domain leaves out.
+///
+/// Read where a sort with no constructors is given its domain
+/// (`fill_derive::why_no_outer_type_test`), not by [`sort_class`], which reads `operation`s alone.
+pub(crate) fn chain_declares_a_rule(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let declares = |s: Symbol| -> bool {
+        let canon = kb.canonical_sort_sym(s);
+        let Some(scope) = kb.symbols.scope(kb.symbols.scope_id(canon)) else {
+            return false;
+        };
+        scope.locals.values().any(|&sym| {
+            (!kb.predicate_declarations_of(sym).is_empty() || !kb.rules_by_functor(sym).is_empty())
+                && !kb.is_block_rule(sym)
+        })
+    };
+    declares(sort) || transitive_required_sorts(kb, sort).into_iter().any(declares)
+}
+
 /// Has `sort` constructors of its own? Read off the sort → constructors index, which is
 /// complete when the typer runs — `KnowledgeBase::sort_has_constructors` answers the same
 /// during the load by a scan of the whole symbol table, which no per-call reader can

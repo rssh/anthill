@@ -1,0 +1,364 @@
+diff --git a/rustland/anthill-core/src/kb/typing/requires.rs b/rustland/anthill-core/src/kb/typing/requires.rs
+index e49871557..66d834b23 100644
+--- a/rustland/anthill-core/src/kb/typing/requires.rs
++++ b/rustland/anthill-core/src/kb/typing/requires.rs
+@@ -507,11 +507,21 @@ pub fn direct_requires_chain(kb: &mut KnowledgeBase, sort_sym: Symbol) -> Vec<Re
+ /// path and is deliberately left whole. (`sort Narrow requires Boom` over a data sort `Boom`,
+ /// the case measured above, is refused at load since proposal 074 stage 5; the fixture's
+ /// boundary refines a constructor-less sort now.)
++///
++/// 077 S3b.6b++ — ONE SEARCH (decided with the user 2026-12-15, "Yes, one search"): every
++/// `requires` of a sort with no constructors searches for a provider, a sort with no type
++/// parameter and no operation (`requires Base`, `requires anthill.cli.Main`) as well. The
++/// exception above, which answered such a requirement with the sort itself and no search, is
++/// gone: the reason it was written for, a data sort no provider can supply, is refused at load.
+ pub(crate) fn clause_is_dispatchable(kb: &KnowledgeBase, required: Symbol) -> bool {
+     let canon = kb.canonical_sort_sym(required);
++    // TEMP back-out (077 S3b.6b++ one search, 2026-12-15): restores the exception.
++    if std::env::var_os("ANTHILL_BACKOUT_ONE_SEARCH").is_some() {
++        return !sort_is_data(kb, canon)
++            && (!kb.type_params_of_sort(required).is_empty()
++                || is_parameterless_dictionary_sort(kb, canon));
++    }
+     !sort_is_data(kb, canon)
+-        && (!kb.type_params_of_sort(required).is_empty()
+-            || is_parameterless_dictionary_sort(kb, canon))
+ }
+ 
+ pub fn direct_requires_chain_rc(
+diff --git a/rustland/anthill-core/tests/include/error_row_admits_what_a_boundary_catches_test.rs b/rustland/anthill-core/tests/include/error_row_admits_what_a_boundary_catches_test.rs
+index a073f10ab..279555593 100644
+--- a/rustland/anthill-core/tests/include/error_row_admits_what_a_boundary_catches_test.rs
++++ b/rustland/anthill-core/tests/include/error_row_admits_what_a_boundary_catches_test.rs
+@@ -36,6 +36,10 @@ namespace test.rowcatch
+   import anthill.prelude.Result.{ok, err}
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Broad
+     requires Wide
+     entity broad(n: Int64)
+diff --git a/rustland/anthill-core/tests/include/typing_test.rs b/rustland/anthill-core/tests/include/typing_test.rs
+index 45ca8dd47..b3856a492 100644
+--- a/rustland/anthill-core/tests/include/typing_test.rs
++++ b/rustland/anthill-core/tests/include/typing_test.rs
+@@ -3129,6 +3129,10 @@ namespace test.labelvar
+ 
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Broad
+     requires Wide
+     entity wide(why: String)
+@@ -3204,6 +3208,10 @@ namespace test.resvar
+ 
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Broad
+     requires Wide
+     entity wide(why: String)
+diff --git a/rustland/anthill-core/tests/include/wi_0bd56_third_sort_member_dictionary_test.rs b/rustland/anthill-core/tests/include/wi_0bd56_third_sort_member_dictionary_test.rs
+index a18643f89..f0aea7d55 100644
+--- a/rustland/anthill-core/tests/include/wi_0bd56_third_sort_member_dictionary_test.rs
++++ b/rustland/anthill-core/tests/include/wi_0bd56_third_sort_member_dictionary_test.rs
+@@ -257,6 +257,10 @@ namespace test.bd56.zawx9
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort Cat
+     requires Animal
+     entity cat(n: Int64)
+diff --git a/rustland/anthill-core/tests/include/wi_0k8wd_selection_per_requirement_test.rs b/rustland/anthill-core/tests/include/wi_0k8wd_selection_per_requirement_test.rs
+index 0b05a031b..b6f76e69a 100644
+--- a/rustland/anthill-core/tests/include/wi_0k8wd_selection_per_requirement_test.rs
++++ b/rustland/anthill-core/tests/include/wi_0k8wd_selection_per_requirement_test.rs
+@@ -837,6 +837,10 @@ fn a_named_requirement_written_before_a_parameterless_one_is_found() {
+     let decl = "
+   sort Marker
+   end
++  -- A provider of `Marker`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort MarkerProvider
++    provides Marker
++  end
+   sort Box2
+     sort T = ?
+     requires O: WeakOrd[T]
+diff --git a/rustland/anthill-core/tests/include/wi_3r78f_selection_dictionary_test.rs b/rustland/anthill-core/tests/include/wi_3r78f_selection_dictionary_test.rs
+index 7a1510835..ee7cd7274 100644
+--- a/rustland/anthill-core/tests/include/wi_3r78f_selection_dictionary_test.rs
++++ b/rustland/anthill-core/tests/include/wi_3r78f_selection_dictionary_test.rs
+@@ -75,6 +75,10 @@ namespace pu
+   end
+   sort Marker
+   end
++  -- A provider of `Marker`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort MarkerProvider
++    provides Marker
++  end
+ 
+   -- A provider of `Keeps`, and one only of a provider of it.
+   sort Mid
+diff --git a/rustland/anthill-core/tests/include/wi_80zv8_self_test.rs b/rustland/anthill-core/tests/include/wi_80zv8_self_test.rs
+index cceb9ac18..2e82a3dad 100644
+--- a/rustland/anthill-core/tests/include/wi_80zv8_self_test.rs
++++ b/rustland/anthill-core/tests/include/wi_80zv8_self_test.rs
+@@ -796,6 +796,10 @@ namespace {ns}
+     rule p(?x)
+     rule p(0) :- true
+   end
++  -- A provider of `Spec`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort SpecProvider
++    provides Spec
++  end
+   sort A
+     entity a1
+     requires {ns}.Spec
+@@ -831,6 +835,10 @@ namespace wi80zv8.guard3
+     rule p(?x)
+     rule p(0) :- true
+   end
++  -- A provider of `Spec`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort SpecProvider
++    provides Spec
++  end
+   sort A
+     entity a1
+     requires wi80zv8.guard3.Spec
+diff --git a/rustland/anthill-core/tests/include/wi_9wvt7_error_reify_test.rs b/rustland/anthill-core/tests/include/wi_9wvt7_error_reify_test.rs
+index 5af28ea09..a10cdf1e2 100644
+--- a/rustland/anthill-core/tests/include/wi_9wvt7_error_reify_test.rs
++++ b/rustland/anthill-core/tests/include/wi_9wvt7_error_reify_test.rs
+@@ -294,6 +294,10 @@ namespace test.reify
+   -- WI-20261113-DY84V), so the refined payload is a marker, as an error family's root is.
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Narrow
+     requires Wide
+     entity narrow(n: Int64)
+diff --git a/rustland/anthill-core/tests/include/wi_9wvt7_review5_test.rs b/rustland/anthill-core/tests/include/wi_9wvt7_review5_test.rs
+index fe67083a6..9dcd36819 100644
+--- a/rustland/anthill-core/tests/include/wi_9wvt7_review5_test.rs
++++ b/rustland/anthill-core/tests/include/wi_9wvt7_review5_test.rs
+@@ -95,6 +95,10 @@ namespace test.r5.refine
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort AnimalDesc
+     provides Desc[T = Animal] :- Desc[T = Dog]
+     operation describe(x: Animal) -> Int64 = 1
+diff --git a/rustland/anthill-core/tests/include/wi_9wvt7_review6_test.rs b/rustland/anthill-core/tests/include/wi_9wvt7_review6_test.rs
+index 9f44d51f7..107ba8fad 100644
+--- a/rustland/anthill-core/tests/include/wi_9wvt7_review6_test.rs
++++ b/rustland/anthill-core/tests/include/wi_9wvt7_review6_test.rs
+@@ -377,8 +377,11 @@ const DESC_AT: &str = "  sort Desc\n    sort T = ?\n    operation describe(x: T)
+ fn incomparable_heads_tie_and_a_chain_is_ranked() {
+     // `Being` and `Animal` have no constructors: a `requires` naming a sort with constructors is
+     // refused (proposal 074 stage 5), and only `dog` is built here.
+-    let animals = "  sort Being\n  end\n  sort Animal\n    requires Being\n  end\n  sort Dog\n    \
+-                   requires Animal\n    entity dog\n  end\n";
++    // A provider of `Being` and of `Animal`: a `requires` searches for one (077 S3b.6b++, one
++    // search).
++    let animals = "  sort Being\n  end\n  sort BeingProvider\n    provides Being\n  end\n  \
++                   sort Animal\n    requires Being\n  end\n  sort AnimalProvider\n    provides Animal\n  \
++                   end\n  sort Dog\n    requires Animal\n    entity dog\n  end\n";
+     let tri = format!(
+         "namespace test.r6.three\n  import anthill.prelude.{{Int64}}\n{DESC_AT}{animals}  sort Tri\n    \
+          sort A = ?\n    sort B = ?\n    sort C = ?\n    entity tri(a: A, b: B, c: C)\n  end\n  \
+@@ -556,7 +559,8 @@ fn an_arrow_parameter_is_met_as_itself() {
+     let program = |param: &str, arg: &str, callback: &str| {
+         format!(
+             "namespace test.r6.arrow\n  import anthill.prelude.{{Int64, String, List, Nothing}}\n  sort Runner\n    \
+-             sort F = ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort Cat\n    \
++             sort F = ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  \
++             sort AnimalProvider\n    provides Animal\n  end\n  sort Cat\n    \
+              requires Animal\n    entity cat\n  end\n  sort Dog\n    requires Animal\n    entity dog\n  \
+              end\n  sort AnimalRunner\n    \
+              provides Runner[F = ({param}) -> Int64]\n    operation run(f: ({param}) -> Int64) -> \
+diff --git a/rustland/anthill-core/tests/include/wi_9wvt7_review7_test.rs b/rustland/anthill-core/tests/include/wi_9wvt7_review7_test.rs
+index f820f3d17..acfc01fc2 100644
+--- a/rustland/anthill-core/tests/include/wi_9wvt7_review7_test.rs
++++ b/rustland/anthill-core/tests/include/wi_9wvt7_review7_test.rs
+@@ -242,6 +242,10 @@ namespace test.r7.bundle
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort Dog
+     requires Animal
+     entity dog(n: Int64)
+@@ -288,6 +292,10 @@ namespace test.r7.nd
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort Cat
+     requires Animal
+     entity cat(n: Int64)
+@@ -326,7 +334,8 @@ fn a_requirement_in_scope_covers_an_arrow_only_at_its_own_binding() {
+     let program = |provider: &str, param: &str, required: &str, callback: &str| {
+         format!(
+             "namespace test.r7.cover\n  import anthill.prelude.{{Int64}}\n  sort Runner\n    sort F = ?\n    \
+-             operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort Cat\n    requires \
++             operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  \
++             sort AnimalProvider\n    provides Animal\n  end\n  sort Cat\n    requires \
+              Animal\n    entity cat(n: Int64)\n  end\n  sort Dog\n    requires Animal\n    entity \
+              dog(n: Int64)\n  end\n{provider}  operation useR(f: {param}) \
+              -> Int64 requires Runner[F = {required}] = Runner.run(f)\n  operation go() -> Int64 = \
+diff --git a/rustland/anthill-core/tests/include/wi_atvc1_rule_goal_implicit_arguments_test.rs b/rustland/anthill-core/tests/include/wi_atvc1_rule_goal_implicit_arguments_test.rs
+index 5d18b5887..1b44dcea3 100644
+--- a/rustland/anthill-core/tests/include/wi_atvc1_rule_goal_implicit_arguments_test.rs
++++ b/rustland/anthill-core/tests/include/wi_atvc1_rule_goal_implicit_arguments_test.rs
+@@ -600,6 +600,10 @@ namespace atvc1.pat
+   -- `Base` declares no constructor: a `requires` naming one is refused (proposal 074 stage 5).
+   sort Base
+   end
++  -- A provider of `Base`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort BaseProvider
++    provides Base
++  end
+   sort Boom
+     requires Base
+     entity boom(why: String)
+diff --git a/rustland/anthill-core/tests/include/wi_bdvyw_boundary_pattern_test.rs b/rustland/anthill-core/tests/include/wi_bdvyw_boundary_pattern_test.rs
+index 7c902d493..6dc892fc9 100644
+--- a/rustland/anthill-core/tests/include/wi_bdvyw_boundary_pattern_test.rs
++++ b/rustland/anthill-core/tests/include/wi_bdvyw_boundary_pattern_test.rs
+@@ -66,6 +66,10 @@ namespace test.bdvyw
+   -- its raise is a `Broad`, typed at `Wide` by `wideOf`.
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Broad
+     requires Wide
+     entity broad(n: Int64)
+@@ -337,6 +341,10 @@ namespace test.bdvyw.sib
+   import anthill.prelude.{Int64, Error, Result}
+   sort Wide
+   end
++  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort WideProvider
++    provides Wide
++  end
+   sort Left
+     requires Wide
+     entity left(n: Int64)
+diff --git a/rustland/anthill-core/tests/include/wi_dapcn_s35d_sort_with_no_constructors_test.rs b/rustland/anthill-core/tests/include/wi_dapcn_s35d_sort_with_no_constructors_test.rs
+index ce86dc7c4..76c3bcfb3 100644
+--- a/rustland/anthill-core/tests/include/wi_dapcn_s35d_sort_with_no_constructors_test.rs
++++ b/rustland/anthill-core/tests/include/wi_dapcn_s35d_sort_with_no_constructors_test.rs
+@@ -48,6 +48,10 @@ namespace q9
+   import anthill.reflect.{SortDomain}
+   sort Base
+   end
++  -- A provider of `Base`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort BaseProvider
++    provides Base
++  end
+   sort Boom
+     requires Base
+     entity boom(why: String)
+diff --git a/rustland/anthill-core/tests/include/wi_hhhcd_conditions_before_ranking_test.rs b/rustland/anthill-core/tests/include/wi_hhhcd_conditions_before_ranking_test.rs
+index e3eb36af2..bc3de88f5 100644
+--- a/rustland/anthill-core/tests/include/wi_hhhcd_conditions_before_ranking_test.rs
++++ b/rustland/anthill-core/tests/include/wi_hhhcd_conditions_before_ranking_test.rs
+@@ -239,6 +239,10 @@ namespace hhhcd.animal
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort AnimalDesc
+     provides Desc[T = Animal] :- Desc[T = Dog]
+     operation describe(x: Animal) -> Int64 = 1
+diff --git a/rustland/anthill-core/tests/include/wi_rdns4_shared_row_tail_test.rs b/rustland/anthill-core/tests/include/wi_rdns4_shared_row_tail_test.rs
+index e2162e1e7..2580f0dcf 100644
+--- a/rustland/anthill-core/tests/include/wi_rdns4_shared_row_tail_test.rs
++++ b/rustland/anthill-core/tests/include/wi_rdns4_shared_row_tail_test.rs
+@@ -175,6 +175,10 @@ namespace {ns}
+ 
+   sort Shape
+   end
++  -- A provider of `Shape`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort ShapeProvider
++    provides Shape
++  end
+   sort Circle
+     requires Shape
+     entity circle
+diff --git a/rustland/anthill-core/tests/include/wi_zawx9_defaulted_dictionary_dispatch_test.rs b/rustland/anthill-core/tests/include/wi_zawx9_defaulted_dictionary_dispatch_test.rs
+index e62ccb2b4..f783dc813 100644
+--- a/rustland/anthill-core/tests/include/wi_zawx9_defaulted_dictionary_dispatch_test.rs
++++ b/rustland/anthill-core/tests/include/wi_zawx9_defaulted_dictionary_dispatch_test.rs
+@@ -387,6 +387,10 @@ namespace {ns}
+   end
+   sort Animal
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   sort Dog
+     requires Animal
+     entity dog(n: Int64)
+@@ -461,6 +465,10 @@ fn a_tie_at_a_provider_reached_through_the_subtype_relation_is_refused_at_load()
+     provides TOrd[T = Animal]
+     operation cmp(a: Animal, b: Animal) -> Int64 = 40
+   end
++  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
++  sort AnimalProvider
++    provides Animal
++  end
+   operation animalCmp(a: Animal, b: Animal) -> Int64 = 30
+   namespace Animal
+     provides TOrd[T = Animal, cmp = animalCmp]
+diff --git a/stdlib/anthill/cli/main.anthill b/stdlib/anthill/cli/main.anthill
+index 155921983..a89f70eed 100644
+--- a/stdlib/anthill/cli/main.anthill
++++ b/stdlib/anthill/cli/main.anthill
+@@ -1,2 +1,13 @@
++-- `anthill.cli.Main`: a program's entry point. An app writes `sort Program requires
++-- anthill.cli.Main` beside its `operation main(args: List[T = String]) -> Int64`, and
++-- `anthill run` finds the app by that `requires` (anthill-cli, `find_main_providers`).
+ sort anthill.cli.Main
+ end
++
++-- Its provider. A `requires` searches for a provider of the sort it names, a sort with no
++-- type parameter and no operation as well (proposal 077 S3b.6b++, "one search"), so an app's
++-- `requires anthill.cli.Main` finds this one. `Main` declares no operation, so there is
++-- nothing for it to supply: the search finding it is the whole of what it does.
++sort anthill.cli.MainProvider
++  provides anthill.cli.Main
++end

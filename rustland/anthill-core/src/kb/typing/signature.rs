@@ -6202,6 +6202,39 @@ fn registered_effect_kinds(
     out
 }
 
+/// Proposal 077 S3b.6b++ — is `sort` an EFFECT KIND, one a `provides Effect[T = …]` registers
+/// (`Error` by `provides Effect[T = Error[?]]`; `ConsoleOutput` by a provision another sort
+/// writes)? Read as [`registered_effect_kinds`] reads a registration, through the keyed reader. Such
+/// a sort with no constructors has the effect's `SortDomain` provider
+/// (`fill_derive::SortDomainKind::Effect`), which a function type's provider holds at its row.
+/// `false` in a KB whose `Effect` declares no type parameter: [`check_effect_registration`]
+/// refuses that load.
+pub(crate) fn is_registered_effect_kind(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    let Some(effect_sym) = kb.try_resolve_symbol("anthill.prelude.Effect") else {
+        return false;
+    };
+    let Some(param) = kb
+        .type_params_of_sort(effect_sym)
+        .first()
+        .and_then(|n| kb.lookup_symbol(n))
+    else {
+        return false;
+    };
+    let sort = kb.canonical_sort_sym(sort);
+    provides_rows_of_spec(kb, effect_sym).any(|row| {
+        let Some((_, bindings)) = unwrap_spec_view_value(kb, &row.spec_view) else {
+            return false;
+        };
+        let Some(binding) = binding_for_param(kb, &bindings, param, BindingKeyMatch::Label) else {
+            return false;
+        };
+        matches!(
+            type_head(kb, binding),
+            TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } if kb.canonical_sort_sym(s) == sort
+        )
+    })
+}
+
 /// What stands in a `Modify`'s target slot. See [`classify_modify_target`].
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ModifyTarget {

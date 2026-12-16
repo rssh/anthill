@@ -107,8 +107,8 @@ namespace s3b3
   operation hbCount() -> Int64 effects {Error} = hueCount(hb)
 
   -- A variable the clause checked at a sort that refines one whose domain is written: `Shape`'s
-  -- lists `circle(r: 1)`, and `circle(r: 2)` is a `Circle`. `Figure`'s domain is the outer-type
-  -- test, which holds every `Figure`.
+  -- lists `circle(r: 1)`, and `circle(r: 2)` is a `Circle`. `Figure` has no constructors and no
+  -- operation: it is checked only at load (077 S3b.6b++), and a column there runs no test.
   sort Shape
     provides SortDomain[T = Shape] where
       rule fill(circle(r: 1)) :- true
@@ -229,11 +229,18 @@ fn a_value_at_a_type_a_written_domain_checks_is_not_trusted() {
 /// VALUE OF ITS TYPE. `Circle` refines `Shape`, whose written domain lists `circle(r: 1)`.
 /// `viaCircle(?c: Circle) :- isShape(?c)` checks `?c` at `Circle`, which admits `circle(r: 2)`,
 /// and `Shape`'s check refutes it: the query `isShape(circle(r: 2))` answers nothing, and so does
-/// `viaCircle(circle(r: 2))`. `circle(r: 1)` holds, checked. The control: `Figure`'s domain is
-/// the outer-type test, which holds every `Figure`, and `viaSquare`'s `?q`, a `Square`, is
-/// trusted there.
+/// `viaCircle(circle(r: 2))`. `circle(r: 1)` holds, checked. The control: `viaSquare`'s `?q`, a
+/// `Square`, at `Figure`, which has no constructors and no operation. Until 077 S3b.6b++ `Figure`'s
+/// domain was the outer-type test, which holds every `Figure`, and `?q` was trusted there, one
+/// column. Since that step `Figure` is checked only at load: `isFigure`'s column has no goal, so
+/// nothing is opened to trust, and `viaSquare(square(s: 2))` holds. No sort is left at which a
+/// domain holds every value of a narrower type: such a domain was the outer-type test of a sort
+/// with no constructors.
 /// FAILS under NA and DV, where `viaCircle(circle(r: 2))` holds, trusted. It held so before this
-/// row, since WI-20261124-YFD7F (found applying the spec text, 2026-12-11).
+/// row, since WI-20261124-YFD7F (found applying the spec text, 2026-12-11). The control FAILS
+/// under 6b++'s [TO] (the derivation and the run time put back: one column, trusted). FAILS under
+/// 6b++'s [BR] too (the rule of `Shape`'s provision block counted as `Shape`'s own: its written
+/// domain declined, and `viaCircle(circle(r: 2))` holds).
 #[test]
 fn a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value() {
     let mut kb = kb();
@@ -242,18 +249,22 @@ fn a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value()
     assert_eq!(run(&mut kb, "s3b3.viaCircle(s3b3.Circle.circle(r: 1))"), ((1, 1), 0), "in the domain, checked");
     assert_eq!(
         run(&mut kb, "s3b3.viaSquare(s3b3.Square.square(s: 2))"),
-        ((1, 1), 1),
-        "the control: `Figure`'s domain holds every value",
+        ((1, 1), 0),
+        "the control: `Figure`'s column runs nothing, and nothing is trusted",
     );
 }
 
 /// THE SAME THROUGH A BOUNDED QUANTIFIER'S BINDER. `viaCircles(?l: List[T = Circle])` runs
 /// `forall ?x in ?l: isShape(?x)`: `?x` is at `Circle`, the element type of the list its own
 /// column checked, and `Shape`'s check refutes `circle(r: 2)`; `circle(r: 1)` holds, checked. The
-/// control: `viaSquares`'s `?x`, a `Square`, is trusted at `Figure`, one column per element.
+/// control: `viaSquares`'s `?x`, a `Square`, at `Figure`, which is checked only at load since 077
+/// S3b.6b++: its column runs nothing, so nothing is trusted. Until then `?x` was trusted there, one
+/// column per element; a binder's trust is `a_goal_under_a_bounded_quantifier_is_trusted`'s too.
 /// FAILS under NA and DV, where `viaCircles([circle(r: 2)])` holds, trusted; it held so since step
-/// 3 put a quantifier's binder on the path. FAILS under QU and BT too, at the control, whose
-/// binder is then not established, and so not trusted.
+/// 3 put a quantifier's binder on the path. FAILS under QU and BT too, at the control as it was,
+/// whose binder was then not established, and so not trusted. The control FAILS under 6b++'s [TO]
+/// (two columns, trusted). FAILS under 6b++'s [BR] too (`Shape`'s written domain declined, as in
+/// [`a_variable_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value`]).
 #[test]
 fn a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_every_value() {
     let mut kb = kb();
@@ -269,7 +280,7 @@ fn a_quantifier_binder_at_a_narrower_sort_is_trusted_where_the_domain_holds_ever
     );
     assert_eq!(
         run(&mut kb, "s3b3.viaSquares([s3b3.Square.square(s: 1), s3b3.Square.square(s: 2)])"),
-        ((1, 1), 2),
+        ((1, 1), 0),
         "the control: `forall ?x in ?l: isFigure(?x)`, `?l` a `List[T = Square]`",
     );
 }

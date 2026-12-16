@@ -1,6 +1,7 @@
 //! Collecting type constraints on rule variables from declared types.
 
 use super::*;
+use crate::kb::occurrence::function_value_operation;
 
 /// WI-9C2PZ — ONE APPLICATION's instantiation of the type parameters its callee's
 /// signature binds: canonical parameter variable (`VarId::raw()`) → the fresh variable
@@ -55,6 +56,14 @@ pub(super) struct ClauseConstraints {
     pub(super) demand_only: HashMap<u32, Demand>,
     pub(super) some_args: Vec<SomeTypeArg>,
     pub(super) some_typed: HashMap<u32, (Symbol, Symbol)>,
+    /// 077 S3b.6b++ — where the clause reads a variable's value at a type ([`ValueRead`]): the
+    /// tests that narrow it, and the positions at a type checked only at load, which do not.
+    /// Read on a variable of some type ([`judge_some_type_value`]).
+    pub(super) value_reads: Vec<(u32, ValueRead)>,
+    /// 077 S3b.6b++ — the parameters of the clause's sort a value of some type is narrowed at
+    /// alone, each with the depth the test reads it at ([`SomeTypeVerdict::ReliesOn`]), which the
+    /// clause's typing writes on the KB ([`KnowledgeBase::typer_only_reliance`]).
+    pub(super) relies_on: Vec<(Symbol, TestDepth)>,
     /// Where a term the walk reads was written, for a term that carries no place of its own
     /// (a head's, a fact's).
     pub(super) at: Option<crate::span::SourceSpan>,
@@ -105,6 +114,21 @@ pub(super) struct ClauseConstraints {
     /// so a lambda written there is met with its parameter as the call's check leaves it
     /// ([`LambdaAt::OperationParameter`]).
     lambda_at_operation: bool,
+    /// 077 S3b.6b++ — each nullary operation's name the walk read as its function value
+    /// ([`nullary_function_value_at`]), for the clause's body to hold that value.
+    pub(super) lifted: Vec<LiftedName>,
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — a nullary operation's
+/// name, written without parentheses, that the clause's typing read as its function value
+/// ([`nullary_function_value_at`]): the name's occurrence, the operation, and the type of the
+/// position it stands at, which the value's dictionary is built at
+/// ([`goals_with_function_values`]).
+#[derive(Clone)]
+pub(super) struct LiftedName {
+    pub(super) occ: Rc<NodeOccurrence>,
+    pub(super) op: Symbol,
+    pub(super) position: Value,
 }
 
 /// 077 S3.5c (060.1 §8.24 (i)) — THE GOALS A CLAUSE DOES NOT COMMIT TO, as its walk met them: a
@@ -122,6 +146,10 @@ pub(super) struct ScopedGoals {
     /// Each goal over an entity's facts in a scope, at a fresh instance of its sort
     /// ([`entity_fact_goal_position`]), with the scope's index.
     fact_goals: Vec<(usize, EntityFactGoal)>,
+    /// 077 S3b.6b++ — each `SortDomain[T = X].check(v)` or `.fill(v)` in a scope at a type `X`
+    /// checked only at load: the scope's index, `v`, `X`, and the demand `v` is held to
+    /// ([`constrain_check_test`], read in [`settle_scoped_goals`]).
+    typer_only_tests: Vec<(usize, Rc<NodeOccurrence>, Value, Demand)>,
 }
 
 impl ClauseConstraints {
@@ -138,6 +166,8 @@ impl ClauseConstraints {
             demand_only: HashMap::new(),
             some_args: Vec::new(),
             some_typed: HashMap::new(),
+            value_reads: Vec::new(),
+            relies_on: Vec::new(),
             at: None,
             placeholder_clashes: Vec::new(),
             uncommitted: false,
@@ -150,6 +180,7 @@ impl ClauseConstraints {
             scope: None,
             scoped: ScopedGoals::default(),
             lambda_at_operation: false,
+            lifted: Vec::new(),
         }
     }
 
@@ -170,6 +201,8 @@ impl ClauseConstraints {
             demand_only: self.demand_only.clone(),
             some_args: self.some_args.clone(),
             some_typed: self.some_typed.clone(),
+            value_reads: self.value_reads.clone(),
+            relies_on: self.relies_on.clone(),
             at: self.at,
             checks_constructions: self.checks_constructions,
             placeholder_clashes: self.placeholder_clashes.clone(),
@@ -184,6 +217,7 @@ impl ClauseConstraints {
             scope: self.scope,
             scoped: ScopedGoals::default(),
             lambda_at_operation: self.lambda_at_operation,
+            lifted: Vec::new(),
         }
     }
 
@@ -204,15 +238,31 @@ impl ClauseConstraints {
         self.demand_only = trial.demand_only;
         self.some_args = trial.some_args;
         self.some_typed = trial.some_typed;
+        self.value_reads = trial.value_reads;
+        self.relies_on = trial.relies_on;
         self.placeholder_clashes = trial.placeholder_clashes;
         self.uncommitted_vars = trial.uncommitted_vars;
         self.every_instance = trial.every_instance;
         self.fact_goals.extend(trial.fact_goals);
-        let ScopedGoals { scopes, goals, fact_goals } = trial.scoped;
+        self.lifted.extend(trial.lifted);
+        let ScopedGoals { scopes, goals, fact_goals, typer_only_tests } = trial.scoped;
         assert!(
-            scopes.is_empty() && goals.is_empty() && fact_goals.is_empty(),
+            scopes.is_empty() && goals.is_empty() && fact_goals.is_empty() && typer_only_tests.is_empty(),
             "a trial reads values, which hold no goal of a scope"
         );
+    }
+
+    /// 077 S3b.6b++ — the nullary names this copy of a clause's typing read as their function
+    /// values ([`LiftedName`]), each position at the type the copy reads, for the clause's own
+    /// typing to hold: a copy reads a goal the clause holds as written.
+    fn lifted_read(&mut self, kb: &mut KnowledgeBase) -> Vec<LiftedName> {
+        std::mem::take(&mut self.lifted)
+            .into_iter()
+            .map(|mut lifted| {
+                lifted.position = walk_type_deep_value(kb, &self.subst, &lifted.position);
+                lifted
+            })
+            .collect()
     }
 
     /// 077 S3.5c — open a scope inside the one the walk is in ([`ScopedGoals`]); its index.
@@ -540,14 +590,32 @@ impl ClauseDisagreement {
                     Some(ty) => type_display_name_value(kb, ty),
                     None => "a receiver of a known type".to_string(),
                 },
-                actual: format!(
-                    "a value of some type: `{}.{}` has no type its clauses share; a test \
-                     narrows `{}` first — `SortDomain[T = X].check`, `<=>` against a \
-                     construction or a literal, a head's bound",
-                    kb.local_name_of(*relation),
-                    kb.local_name_of(*label),
-                    kb.local_name_of(*var),
-                ),
+                // 077 S3b.6b++ — at a type with a part checked only at load, a test at that type
+                // narrows nothing there: the test that narrows is at a type with no such part.
+                actual: if let Some((part, depth)) =
+                    expected.as_ref().and_then(|ty| typer_only_part_found(kb, ty, TestDepth::Value))
+                {
+                    format!(
+                        "a value of some type: `{}.{}` has no type its clauses share, and `{}` is \
+                         checked only at load: {}; a test at a type with no such part narrows `{}` \
+                         first — a head's bound, `SortDomain[T = X].check`, `<=>` against a \
+                         construction",
+                        kb.local_name_of(*relation),
+                        kb.local_name_of(*label),
+                        type_display_name_value(kb, &part),
+                        typer_only_part_words(depth),
+                        kb.local_name_of(*var),
+                    )
+                } else {
+                    format!(
+                        "a value of some type: `{}.{}` has no type its clauses share; a test \
+                         narrows `{}` first — `SortDomain[T = X].check`, `<=>` against a \
+                         construction or a literal, a head's bound",
+                        kb.local_name_of(*relation),
+                        kb.local_name_of(*label),
+                        kb.local_name_of(*var),
+                    )
+                },
                 site: TypeError::here(),
             },
             Misfit::SortGoal { error } => error.clone(),
@@ -606,6 +674,21 @@ pub(super) struct SomeTypeArg {
     column: (Symbol, Symbol),
 }
 
+/// 077 S3b.6b++ — a position that reads a variable's value at a type
+/// ([`ClauseConstraints::value_reads`]).
+#[derive(Clone)]
+pub(super) enum ValueRead {
+    /// A test the run time makes at the position's type: a relation's column at a type, a
+    /// head's bound, `SortDomain[T = X].check`.
+    Test(Demand),
+    /// `<=>` or `===` against a side that is no variable — a construction, a literal, a call —:
+    /// a test at that side's type, read once the clause is typed.
+    Side(Rc<NodeOccurrence>),
+    /// A position at a type checked only at load ([`constrain_var_demanded`]): nothing reads
+    /// the value there at run time. Kept to say where the clause put the value at the type.
+    TyperOnly(Demand),
+}
+
 /// One clause's typing: each variable's type by De Bruijn index, whether the walk found
 /// two declared positions of one variable that disagree, and the late positions that did
 /// not fit.
@@ -628,6 +711,10 @@ pub(super) struct ClauseTyping {
     /// at, in the terms `var_types` is in ([`settle_goal_column_types`]), for the rule typing pass
     /// to write on the goal ([`stamp_goal_column_types`]).
     pub(super) column_types: Vec<GoalColumnTypes>,
+    /// 077 S3b.6b++ — each nullary operation's name the clause reads as its function value, its
+    /// position in the terms `var_types` is in, for the body to hold that value
+    /// ([`goals_with_function_values`]).
+    pub(super) lifted: Vec<LiftedName>,
 }
 
 /// WI-9C2PZ — the canonical type-parameter VARIABLE a declared-type node denotes, if it
@@ -1190,6 +1277,25 @@ fn walk_occurrence_type_constraints(
         return;
     }
     let goal = matches!(pos, BodyPos::Goal(_) | BodyPos::GoalTuple(_));
+    // 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — AN OPERATION WITH
+    // PARAMETERS NAMED WITHOUT PARENTHESES IS ITS FUNCTION VALUE (§5.4), as the run time reads it:
+    // at a construction's field or a collection's element it is typed as an operation body types
+    // the reference, and met with the position as a lambda is ([`LatePosition::LambdaArg`]) — at
+    // a position no type fixed yet too, an element of a list whose type a later goal gives (`?l
+    // <=> [fs], colL(?l)`). A nullary one is its function value at a function type its result
+    // does not fit, as the clause has typed the position so far (decided with the user
+    // 2026-12-16, "Pass the function"): `h0(f: seven)` at `f: () -> Int64`. MEASURED before:
+    // refused at load, "expected () -> Int64, got Int64" ([`nullary_function_value_at`]).
+    if let Some(position) = position.filter(|_| committed && !goal) {
+        if names_a_function_value(kb, occ) || lift_nullary_name(kb, st, occ, position) {
+            st.late.push(LatePosition::LambdaArg {
+                lambda: Rc::clone(occ),
+                position: position.clone(),
+                at: if at_operation { LambdaAt::OperationParameter } else { LambdaAt::Value },
+            });
+            return;
+        }
+    }
     // A dotted name of an OPERATION is read as its one-segment name is (WI-20261030-4BXDW,
     // [`dotted_citation_operation`]): a nullary one is its call, `S.seven` as `seven()`, and any
     // other is no call — its segments spell a name, and are no `field_access` application's
@@ -1248,6 +1354,18 @@ fn walk_occurrence_type_constraints(
                         a: Rc::clone(a),
                         b: Rc::clone(b),
                     });
+                }
+                // 077 S3b.6b++ — `<=>` and `===` against a side that is no variable test the
+                // variable side at that side's type; `!==` tests nothing.
+                if matches!(
+                    kb.builtin_of(functor),
+                    Some(crate::kb::resolve::BuiltinTag::Unify | crate::kb::resolve::BuiltinTag::StructEq)
+                ) {
+                    for (side, other) in [(a, b), (b, a)] {
+                        if let (Some(d), None) = (side.var_key(kb), other.var_key(kb)) {
+                            st.value_reads.push((d, ValueRead::Side(Rc::clone(other))));
+                        }
+                    }
                 }
             }
             if let [binder, collection, ..] = pos_args {
@@ -1319,8 +1437,13 @@ fn walk_occurrence_type_constraints(
             // clause types what the lambda's body reads. A data walk reads no lambda's type. A
             // call's side is typed by its result ([`LatePosition::CallResult`]).
             if let ([a, b], true) = (pos_args, committed && kb.is_equality_connective_functor(functor)) {
+                // So does a side that names an operation's function value (`?g <=> fs`, `?l <=>
+                // [fs]`), typed as an operation body types the reference (077 S3b.6b++, decided
+                // with the user 2026-12-15, "Check at load").
                 for (lambda, other) in [(a, b), (b, a)] {
-                    if !is_operation_call(kb, lambda) && holds_a_lambda(lambda) {
+                    if (!is_operation_call(kb, lambda) || names_a_function_value(kb, lambda))
+                        && holds_a_function_value(kb, lambda)
+                    {
                         st.late.push(LatePosition::LambdaValue {
                             lambda: Rc::clone(lambda),
                             other: Rc::clone(other),
@@ -1336,13 +1459,14 @@ fn walk_occurrence_type_constraints(
                     }
                 }
                 for (call, other) in [(a, b), (b, a)] {
-                    if let (Some(var), true) = (other.var_key(kb), is_operation_call(kb, call)) {
+                    let is_call = is_operation_call(kb, call) && !names_a_function_value(kb, call);
+                    if let (Some(var), true) = (other.var_key(kb), is_call) {
                         st.late.push(LatePosition::CalledValue {
                             call: Rc::clone(call),
                             var,
                         });
                     }
-                    if is_operation_call(kb, call) && constructs_a_value(kb, other) {
+                    if is_call && constructs_a_value(kb, other) {
                         st.late.push(LatePosition::CalledPattern {
                             call: Rc::clone(call),
                             pattern: Rc::clone(other),
@@ -1546,6 +1670,18 @@ fn operation_name_as_function(
     arg: &Rc<NodeOccurrence>,
     position: &Value,
 ) -> bool {
+    let Some(op) = operation_named_without_parentheses(kb, arg) else {
+        return false;
+    };
+    let position = walk_type_deep_value(kb, subst, position);
+    operation_name_is_function_value(kb, op, &position)
+}
+
+/// The operation `arg` names without parentheses — alone or as a member, an argument-less
+/// application marked so, or a rule body's dotted chain ([`dotted_operation_through`]) — and
+/// the function value an earlier typing of the clause made of a nullary one
+/// ([`function_value_operation`]).
+fn operation_named_without_parentheses(kb: &KnowledgeBase, arg: &Rc<NodeOccurrence>) -> Option<Symbol> {
     let op = match arg.as_expr() {
         Some(Expr::Apply {
             functor,
@@ -1553,17 +1689,152 @@ fn operation_name_as_function(
             named_args,
             ..
         }) if arg.is_paren_less() && pos_args.is_empty() && named_args.is_empty() => *functor,
-        _ if arg.is_dot_chain() => match dotted_operation_through(kb, arg) {
-            Some((op, _)) => op,
-            None => return false,
-        },
-        _ => return false,
+        Some(Expr::Ref(name)) => *name,
+        Some(Expr::VarRef { .. }) => function_value_operation(arg)?,
+        _ if arg.is_dot_chain() => dotted_operation_through(kb, arg)?.0,
+        _ => return None,
     };
-    if !kb.has_kind(op, crate::intern::SymbolKind::Operation) {
-        return false;
+    kb.has_kind(op, crate::intern::SymbolKind::Operation).then_some(op)
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — the nullary operation
+/// `value` names without parentheses where it stands at `position` as its function value (§5.4): a
+/// function type its result does not fit, as the clause has typed `position` so far. `None` where
+/// `value` is that operation's call — at any other position, at one no type fixes yet among them,
+/// as in an operation body — and for anything else. So `col0(seven)` passes `seven`'s function
+/// value at `col0`'s `() -> Int64`, and `col3(seven)` its value at `Int64`. MEASURED before: the
+/// first refused at load, "expected Int64, got () -> Int64", where §5.4 lifts the name.
+fn nullary_function_value_at(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    value: &Rc<NodeOccurrence>,
+    position: &Value,
+) -> Option<Symbol> {
+    // A NAME THAT IS NO CALL IS NOT LIFTED: a `Ref` is the name already — the query converter's
+    // function value at an operation's function parameter (`load::query_function_value_arguments`,
+    // WI-20261023-6Q43W), which the call applies, typed as the operation's function type — and a
+    // reference marked as one is this typing's own. MEASURED (077 S3b.6b++, the gate): the query
+    // `applyThunk(seven, ?r)` lifted its `Ref` again, and typing it gave the `Ref` back, so the
+    // query was refused, "a typer fault"; `wi_6q43w_nullary_operation_name_test` and
+    // `wi_4bxdw_dotted_operation_name_test` failed.
+    if matches!(value.as_expr(), Some(Expr::Ref(_))) || function_value_operation(value).is_some() {
+        return None;
+    }
+    let op = operation_named_without_parentheses(kb, value)?;
+    // An operation with no body to run is no function value, as in an operation body
+    // ([`operation_as_function_value`]): its name is its call, refused at the function type.
+    if !operation_is_nullary(kb, op) || !op_has_runnable_body(kb, op) {
+        return None;
     }
     let position = walk_type_deep_value(kb, subst, position);
-    operation_name_is_function_value(kb, op, &position)
+    nullary_name_is_function_value(kb, op, &position).then_some(op)
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — `goals` with each
+/// nullary operation's name their typing read as its function value (`lifted`,
+/// [`nullary_function_value_at`]) replaced by that value: the name typed at its position's type as
+/// an operation body types it there ([`type_check_node`] in `env`, [`member_as_function`]), the
+/// reference marked as an operation's function value with what it needs at that type — its
+/// dictionary, the labels of the position's parameters, its type. The loader builds the name as
+/// its call; the resolver evaluates the reference where it stands, to the function value
+/// (`evaluated_form`), as the operation body's evaluator does, so `seven` passed at `() -> Int64`
+/// is the value `getThunk() = seven` returns. With what was refused: what that typing refused,
+/// and a name it did not make a function value of, or the goals do not hold, which is the
+/// typer's fault and is not dropped.
+pub(super) fn goals_with_function_values(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    goals: &[Rc<NodeOccurrence>],
+    lifted: &[LiftedName],
+) -> (Vec<Rc<NodeOccurrence>>, Vec<(TypeError, Option<crate::span::SourceId>)>) {
+    let mut errors = Vec::new();
+    let fault = |op: Symbol, at: &Rc<NodeOccurrence>, expected: &str, actual: String| {
+        let error = TypeError::Other {
+            site: TypeError::here(),
+            span: Some(at.span.span),
+            context: TypeErrorContext::OperationAsFunctionValue { op_name: op },
+            expected: expected.to_string(),
+            actual,
+        };
+        (error, Some(at.span.source))
+    };
+    // One value for each name, which a copy of the typing may read twice.
+    let mut values: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
+    for LiftedName { occ, op, position } in lifted {
+        if values.iter().any(|(from, _)| Rc::ptr_eq(from, occ)) {
+            continue;
+        }
+        let typed = match type_check_node(kb, env, occ, Some(position.clone())) {
+            Ok(typed) => typed,
+            Err(e) => {
+                errors.push((e, Some(occ.span.source)));
+                continue;
+            }
+        };
+        if function_value_operation(&typed.node) != Some(*op) {
+            let printed = crate::persistence::print::TermPrinter::new(kb).print_value(&Value::Node(Rc::clone(&typed.node)));
+            errors.push(fault(
+                *op,
+                occ,
+                "the name typed at its position as the function value the clause's typing read it as",
+                format!("`{printed}` (a typer fault)"),
+            ));
+            continue;
+        }
+        values.push((Rc::clone(occ), typed.node));
+    }
+    fn replaced(
+        node: &Rc<NodeOccurrence>,
+        values: &[(Rc<NodeOccurrence>, Rc<NodeOccurrence>)],
+        found: &mut Vec<bool>,
+    ) -> Rc<NodeOccurrence> {
+        if let Some(i) = values.iter().position(|(from, _)| Rc::ptr_eq(from, node)) {
+            found[i] = true;
+            return Rc::clone(&values[i].1);
+        }
+        let Some(expr) = node.as_expr() else {
+            return Rc::clone(node);
+        };
+        let mut children: Vec<Rc<NodeOccurrence>> = Vec::new();
+        for_each_child(expr, |c| children.push(Rc::clone(c)));
+        let rebuilt: Vec<Rc<NodeOccurrence>> = children.iter().map(|c| replaced(c, values, found)).collect();
+        if rebuilt.iter().zip(&children).all(|(a, b)| Rc::ptr_eq(a, b)) {
+            return Rc::clone(node);
+        }
+        crate::kb::simp_rewrite::reassemble(node, &rebuilt)
+    }
+    let mut found = vec![false; values.len()];
+    let goals = goals.iter().map(|g| replaced(g, &values, &mut found)).collect();
+    for ((from, value), _) in values.iter().zip(&found).filter(|(_, found)| !**found) {
+        let op = function_value_operation(value).expect("a value is pushed only once it is an operation's function value");
+        errors.push(fault(
+            op,
+            from,
+            "a name the clause's goals hold, which its typing read as its function value",
+            "a name the typing read where the goals hold none (a typer fault)".to_string(),
+        ));
+    }
+    (goals, errors)
+}
+
+/// 077 S3b.6b++ — where a nullary operation's name stands at `position` as its function value
+/// ([`nullary_function_value_at`]), record it for the clause's body to hold that value
+/// ([`goals_with_function_values`]); whether it does.
+fn lift_nullary_name(
+    kb: &mut KnowledgeBase,
+    st: &mut ClauseConstraints,
+    value: &Rc<NodeOccurrence>,
+    position: &Value,
+) -> bool {
+    let Some(op) = nullary_function_value_at(kb, &st.subst, value, position) else {
+        return false;
+    };
+    st.lifted.push(LiftedName {
+        occ: Rc::clone(value),
+        op,
+        position: position.clone(),
+    });
+    true
 }
 
 /// Whether `value` is a construction: a constructor's application, or a constructor that
@@ -1580,6 +1851,80 @@ fn constructs_a_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> bool {
 fn is_operation_call(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> bool {
     matches!(value.as_expr(), Some(Expr::Apply { functor, .. })
         if kb.op_record(*functor).is_some() && !kb.is_entity_constructor(*functor))
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — the type of a fact's argument
+/// `arg` of clause `rid` that names an operation with parameters without parentheses: its function
+/// value (§5.4), read off the signature as in a rule body ([`operation_reference_type`]). `None`
+/// for any other argument, and for an operation that is no function value.
+pub(super) fn fact_function_value_type(kb: &mut KnowledgeBase, rid: RuleId, arg: TermId) -> Option<Value> {
+    let op = match kb.get_term(arg) {
+        Term::Ref(s) | Term::Ident(s) => *s,
+        _ => return None,
+    };
+    if !kb.has_kind(op, crate::intern::SymbolKind::Operation) || operation_is_nullary(kb, op) {
+        return None;
+    }
+    let span = kb.rule_head_span(rid)?;
+    let occ = NodeOccurrence::new_expr(Expr::Ref(op), span, None);
+    operation_reference_type(kb, op, &occ, None)
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — the type of the operation
+/// `op`, named without parentheses at `occ`, as its function value (§5.4), as an operation body
+/// types the reference ([`check_bare_ref`]): the operation's arrow over its own tuple
+/// ([`operation_as_function_value`]), its ∀ instantiated, its declaring sort's parameters opened,
+/// and, at a `position` that declares an arrow, re-expressed at it ([`callable_at_slot`], rule 6
+/// of proposal 002). Read off the signature: the occurrence is not classified here, which the
+/// dispatch walk does. `None` where the operation is no function value (no runnable body), or
+/// its ∀ owes a constraint, which the dispatch walk reports.
+fn operation_reference_type(
+    kb: &mut KnowledgeBase,
+    op: Symbol,
+    occ: &Rc<NodeOccurrence>,
+    position: Option<&Value>,
+) -> Option<Value> {
+    let fn_ty = operation_as_function_value(kb, op, occ)?;
+    let fn_ty = match instantiate_poly_type(kb, &fn_ty) {
+        Some(inst) if inst.obligations.is_empty() => inst.ty,
+        Some(_) => return None,
+        None => fn_ty,
+    };
+    let fn_ty = open_declaring_sort_params(kb, op, &fn_ty, None, position).ok()?;
+    let Some(slot) = position.filter(|p| arrow_parts(kb, *p).is_some()) else {
+        return Some(fn_ty);
+    };
+    let mut at = Substitution::new();
+    Some(match callable_at_slot(kb, &mut at, &fn_ty, CallableParams::of_operation(kb, op), slot) {
+        CallableAtSlot::AtSlot { ty, .. } => walk_type_deep_value(kb, &at, &ty),
+        CallableAtSlot::Waits | CallableAtSlot::Refused => fn_ty,
+    })
+}
+
+/// Is `value` an operation named without parentheses that is no call — one with parameters,
+/// whose name alone is its function value (§5.4), or the function value an earlier typing of the
+/// clause made of a nullary one ([`function_value_operation`])? A nullary name is its call except
+/// at a function type ([`nullary_function_value_at`]).
+fn names_a_function_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> bool {
+    function_value_operation(value).is_some()
+        || operation_named_without_parentheses(kb, value).is_some_and(|op| !operation_is_nullary(kb, op))
+}
+
+/// Is there a function value in `value` — a lambda, or an operation's name that is no call
+/// ([`names_a_function_value`]) — outside any lambda's body?
+fn holds_a_function_value(kb: &KnowledgeBase, value: &Rc<NodeOccurrence>) -> bool {
+    let mut stack = vec![Rc::clone(value)];
+    while let Some(o) = stack.pop() {
+        if names_a_function_value(kb, &o) {
+            return true;
+        }
+        match o.as_expr() {
+            Some(Expr::Lambda { .. }) => return true,
+            Some(expr) => for_each_child(expr, |c| stack.push(Rc::clone(c))),
+            None => {}
+        }
+    }
+    false
 }
 
 /// Is there a lambda in `value`, outside any other lambda's body?
@@ -1854,7 +2199,46 @@ pub(super) fn constrain_application<A: ConstrainedArg>(
                         });
                     }
                 }
-                if !constrain_arg(kb, arg, &field_type, instantiated, None, st) {
+                // 077 S3b.6b++ (decided with the user 2026-12-14) — a field at a type checked only
+                // at load is a demand, as a column at one is ([`constrain_typer_only_at`]): no
+                // goal tests the value there at run time, the sort's `check` holding of any value
+                // at the field. At the type the position puts it at, whether the field writes it
+                // (`box(m: Marker[T = Int64])`) or its sort's parameter (`boxT(m: Marker[T = T])`
+                // at `BoxT[T = Int64]`, `box2(v: T)` at `Box2[T = Marker[T = Int64]]`). MEASURED
+                // before, with the written field alone: the other two took a value of some type.
+                let walked_field = walk_type_deep_value(kb, &st.subst, &field_type);
+                let demand = typer_only_type(kb, &walked_field).then(|| Demand {
+                    context: TypeErrorContext::EntityField {
+                        entity: functor,
+                        field: *field_sym,
+                    },
+                    expected: field_type.clone(),
+                    span: arg.span().or(st.at),
+                });
+                // A variable there is held as at a column at the type ([`constrain_var_demanded`]),
+                // and refused where its type meets no such field: `?x <=> stag(s: "a"), ?y <=>
+                // box(v: ?x)` at `box(v: Marker[T = Int64])`, as `box(v: stag(s: "a"))` is
+                // (`argument_fits_field` reads no variable). MEASURED before: it loaded.
+                let handled = match (demand, arg.var_key(kb)) {
+                    (Some(demand), Some(d)) => {
+                        let mut trial = st.trial();
+                        let (context, span) = (demand.context.clone(), demand.span);
+                        if constrain_var_demanded(kb, &mut trial, d, &field_type, demand) {
+                            st.commit(trial);
+                        } else {
+                            let actual = st.var_types.get(&d).cloned().unwrap_or_else(|| field_type.clone());
+                            let actual = walk_type_deep_value(kb, &st.subst, &actual);
+                            st.found.push(ClauseDisagreement {
+                                span,
+                                context,
+                                misfit: Misfit::types(kb, &st.subst, &walked_field, &actual),
+                            });
+                        }
+                        true
+                    }
+                    (demand, _) => constrain_arg(kb, arg, &field_type, instantiated, demand, st),
+                };
+                if !handled {
                     nested.push((pos_args.len() + named, field_type));
                 }
             }
@@ -2222,15 +2606,16 @@ fn written_test_type(kb: &mut KnowledgeBase, ty: &Rc<NodeOccurrence>) -> Result<
 /// a citation then types the argument at the `T` it fixes (`Wrap[T = Bool].isT(5)` is refused at
 /// the argument), and the goal reads the dictionary the citation passes there
 /// (`block_members::lower_parameter_check_goal`).
+///
+/// 077 S3b.6b++ — at a type checked only at load, `check` and `fill` alike hold the argument as
+/// a column at the type holds it: `SortDomain[T = Marker[T = Int64]].fill(stag(s: "a"))` is
+/// refused where `STag` requires `Marker[T = String]`.
 fn constrain_check_test(
     kb: &mut KnowledgeBase,
     expr: &Expr,
     committed: bool,
     st: &mut ClauseConstraints,
 ) {
-    if !committed {
-        return;
-    }
     let Expr::Apply {
         recv_type: Some(recv),
         functor,
@@ -2251,7 +2636,12 @@ fn constrain_check_test(
     ) else {
         return;
     };
-    if kb.canonical_sym(*functor) != kb.canonical_sym(check)
+    // `SortDomain`'s `fill` is `Fillable`'s, which `SortDomain` provides.
+    let fill = kb.try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"));
+    let member = kb.canonical_sym(*functor);
+    let is_check = member == kb.canonical_sym(check);
+    let is_fill = fill.is_some_and(|f| member == kb.canonical_sym(f));
+    if !(is_check || is_fill)
         || recv.head(kb).functor_sym().map(|s| kb.canonical_sort_sym(s))
             != Some(kb.canonical_sort_sym(sort_domain))
     {
@@ -2267,8 +2657,72 @@ fn constrain_check_test(
     if !at_parameter && !super::rule_goal_routes::instance_is_concrete(kb, &ty) {
         return;
     }
+    // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load, the
+    // `check` and the `fill` hold of any value (`fill_derive::SortDomainKind::TyperOnly`): they
+    // narrow nothing, and the argument is held as a column's at the type
+    // ([`constrain_typer_only_at`]). A `fill` at any other type is typed as its call is.
+    if !at_parameter && typer_only_type(kb, &ty) {
+        let column = kb.intern(&crate::intern::positional_label(0));
+        let context = TypeErrorContext::RuleColumn { relation: *functor, column };
+        let demand = Demand {
+            context: context.clone(),
+            expected: ty.clone(),
+            span: Some(value.span),
+        };
+        // In a scope too ("Refuse in scopes too"): read with the scope's typing.
+        if !committed {
+            let scope = st.goal_scope();
+            st.scoped.typer_only_tests.push((scope, Rc::clone(value), ty, demand));
+            return;
+        }
+        let mut trial = st.trial();
+        if constrain_typer_only_at(kb, &mut trial, value, &ty, demand) {
+            st.commit(trial);
+        } else {
+            let actual = argument_type(kb, st, value);
+            let actual = walk_type_deep_value(kb, &st.subst, &actual);
+            st.found.push(ClauseDisagreement {
+                span: Some(value.span),
+                context,
+                misfit: Misfit::types(kb, &st.subst, &ty, &actual),
+            });
+        }
+        return;
+    }
+    // 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — an operation with
+    // parameters named without parentheses there is its function value, met with the type as at a
+    // column ([`LatePosition::LambdaArg`]): `SortDomain[T = (Int64) -> Int64].check(fs)`, `fs` a
+    // `(String) -> Int64`, is refused at load. So is a nullary one at a function type its result
+    // does not fit (decided with the user 2026-12-16, "Pass the function"):
+    // `SortDomain[T = () -> Int64].check(seven)` holds. MEASURED before: it loaded and answered
+    // nothing, the run time testing `seven`'s value ([`nullary_function_value_at`]).
+    if committed && (names_a_function_value(kb, value) || lift_nullary_name(kb, st, value, &ty)) {
+        st.late.push(LatePosition::LambdaArg {
+            lambda: Rc::clone(value),
+            position: ty,
+            at: LambdaAt::Column {
+                relation: *functor,
+                column: kb.intern(&crate::intern::positional_label(0)),
+            },
+        });
+        return;
+    }
+    if !is_check || !committed {
+        return;
+    }
     let Some(d) = value.var_key(kb) else { return };
     constrain_vid(kb, d, &ty, false, None, st);
+    st.value_reads.push((
+        d,
+        ValueRead::Test(Demand {
+            context: TypeErrorContext::RuleColumn {
+                relation: *functor,
+                column: kb.intern(&crate::intern::positional_label(0)),
+            },
+            expected: ty,
+            span: Some(value.span),
+        }),
+    ));
 }
 
 /// `found` with each place's disagreement of one kind once: a late position reads an
@@ -2946,15 +3400,24 @@ pub(super) fn settle_late_positions(
             break;
         }
     }
-    demands_on_some_type(kb, site, st);
+    demands_on_some_type(kb, site, st, &rigids);
     settle_equality_sides(kb, st, equality_sides, disagreements);
     match site {
         ClauseSite::Rule { .. } => {
             // 077 S3.5e — a carrier the clause fixed after its goal was read.
             disagreements.extend(meet_guard_elements(kb, st, &cited));
             refuse_unfixed_relation_goals(kb, site, st, &cited, disagreements);
-            let cycle_column_types =
-                refuse_unfixed_cycle_goals(kb, site, st, cycle_goals, &frame, &rigids, disagreements);
+            let mut lifted = Vec::new();
+            let cycle_column_types = refuse_unfixed_cycle_goals(
+                kb,
+                site,
+                st,
+                cycle_goals,
+                &frame,
+                &rigids,
+                disagreements,
+                &mut lifted,
+            );
             // 077 S3.4 — and its goals over facts, at the types the clause fixes.
             settle_fact_goals(kb, site, st, &cited, &frame, &rigids, true, disagreements);
             // 077 S3.5b — and the types each goal it commits to puts its columns at.
@@ -2964,10 +3427,34 @@ pub(super) fn settle_late_positions(
             mark_refused_goals(&mut column_types, disagreements, &st.found);
             // 077 S3.5c — and the goals it does not commit to, each in its scope.
             let scoped = std::mem::take(&mut st.scoped);
-            let (keys, scoped_columns) = settle_scoped_goals(kb, site, st, scoped, &frame, &rigids);
+            let mut relied_on = Vec::new();
+            let (keys, scoped_columns) = settle_scoped_goals(
+                kb,
+                site,
+                st,
+                scoped,
+                &frame,
+                &rigids,
+                disagreements,
+                &mut relied_on,
+                &mut lifted,
+            );
+            relies_on(&mut st.relies_on, relied_on);
             st.fact_keys.extend(keys);
             column_types.extend(scoped_columns);
             st.column_types = column_types;
+            st.lifted.extend(lifted);
+            // 077 S3b.6b++ — what a citation of the clause is held to ([`SomeTypeVerdict::ReliesOn`]).
+            if let ClauseSite::Rule { rid, .. } = site {
+                match st.relies_on.is_empty() {
+                    true => {
+                        kb.typer_only_reliance.remove(&rid);
+                    }
+                    false => {
+                        kb.typer_only_reliance.insert(rid, st.relies_on.clone());
+                    }
+                }
+            }
         }
         // The typed variables' check: the query's own typing read the columns.
         ClauseSite::Query { refuse: false, .. } => {}
@@ -3021,6 +3508,11 @@ pub(super) fn settle_late_positions(
             }
             let misfits = settle_copied_positions(kb, site, &mut copy, &rigids);
             disagreements.extend(misfits);
+            // 077 S3b.6b++ — a value of some type at a part checked only at load, as a rule
+            // body's is refused ([`demands_on_some_type`]): the query's goals are read here, past
+            // that reading.
+            // A query has no sort, so no parameter of one to rely on.
+            disagreements.extend(typer_only_at_some_type(kb, site, &copy, &rigids).0.into_iter().map(|(_, misfit)| misfit));
             // 077 S3.5e — at what each callee's guards say there.
             disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
             refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
@@ -3044,9 +3536,21 @@ pub(super) fn settle_late_positions(
             // 077 S3.5c — and the goals it does not commit to, each in its scope, around the
             // copy its own goals were read on.
             let scoped = std::mem::take(&mut st.scoped);
-            let (keys, scoped_columns) = settle_scoped_goals(kb, site, &copy, scoped, &frame, &rigids);
+            let mut lifted = copy.lifted_read(kb);
+            let (keys, scoped_columns) = settle_scoped_goals(
+                kb,
+                site,
+                &copy,
+                scoped,
+                &frame,
+                &rigids,
+                disagreements,
+                &mut Vec::new(),
+                &mut lifted,
+            );
             st.fact_keys.extend(keys);
             st.column_types.extend(scoped_columns);
+            st.lifted.extend(lifted);
         }
     }
     rigids
@@ -3065,6 +3569,15 @@ pub(super) fn settle_late_positions(
 /// nothing. An argument that does not fit its column fixes nothing there: the goal is read at the
 /// columns the rest of it leaves.
 ///
+/// EXCEPT AT A TYPE CHECKED ONLY AT LOAD (077 S3b.6b++, decided with the user 2026-12-14,
+/// "Refuse in scopes too"): a column there is tested by nothing when the goal runs
+/// ([`typer_only_type`]), so the goal does not fail on a value of another type, and the reason
+/// to load it is gone. Its misfit is refused, as outside a scope: `not(col(stag(s: "a")))` at
+/// `Marker[T = Int64]`. So is a variable a column of some type gives a value that only such a
+/// column types, or that reaches such a type where no test narrows it ([`typer_only_at_some_type`]):
+/// `vals(?t, ?x), not(col(?x))`. MEASURED before:
+/// both loaded, and the `not` held of nothing.
+///
 /// Not while the clause's own relation's columns are being read: that reading writes nothing on
 /// the goals ([`refuse_unfixed_cycle_goals`]). A goal on the clause's own cycle is read at its
 /// relation's columns, as there.
@@ -3075,6 +3588,11 @@ fn settle_scoped_goals(
     scoped: ScopedGoals,
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
+    disagreements: &mut Vec<ClauseDisagreement>,
+    relied_on: &mut Vec<(Symbol, TestDepth)>,
+    // 077 S3b.6b++ — where each scope's nullary names read as their function values go
+    // ([`ClauseConstraints::lifted_read`]).
+    lifted: &mut Vec<LiftedName>,
 ) -> (Vec<FactGoalKey>, Vec<GoalColumnTypes>) {
     let own = site.own(kb);
     if scoped.scopes.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
@@ -3084,6 +3602,7 @@ fn settle_scoped_goals(
         scopes,
         goals,
         fact_goals,
+        typer_only_tests,
     } = scoped;
     let mut keys: Vec<FactGoalKey> = Vec::new();
     let mut column_types: Vec<GoalColumnTypes> = Vec::new();
@@ -3094,6 +3613,9 @@ fn settle_scoped_goals(
             None => typing.trial(),
         };
         let mut cited: Vec<CitedGoal> = Vec::new();
+        // What the scope refuses, as against what the typing around it refused.
+        let refused_around: HashSet<u32> =
+            typer_only_at_some_type(kb, site, &scope, rigids).0.into_iter().map(|(d, _)| d).collect();
         for (_, functor, goal) in goals.iter().filter(|(s, ..)| *s == n) {
             let Some(GoalColumns {
                 columns,
@@ -3115,8 +3637,24 @@ fn settle_scoped_goals(
                 Err(_) => {
                     for one in &columns {
                         let mut trial = scope.trial();
-                        if constrain_goal_at_columns(kb, &mut trial, *functor, goal, std::slice::from_ref(one)).is_ok() {
-                            scope.commit(trial);
+                        match constrain_goal_at_columns(kb, &mut trial, *functor, goal, std::slice::from_ref(one)) {
+                            Ok(()) => scope.commit(trial),
+                            // 077 S3b.6b++ — but at a type checked only at load, refused (above).
+                            Err((label, arg, column)) => {
+                                let walked = walk_type_deep_value(kb, &trial.subst, &column);
+                                if typer_only_type(kb, &walked) {
+                                    let actual = argument_type(kb, &scope, &arg);
+                                    let actual = walk_type_deep_value(kb, &scope.subst, &actual);
+                                    disagreements.push(ClauseDisagreement {
+                                        span: Some(arg.span),
+                                        context: TypeErrorContext::RuleColumn {
+                                            relation: *functor,
+                                            column: label,
+                                        },
+                                        misfit: Misfit::types(kb, &trial.subst, &column, &actual),
+                                    });
+                                }
+                            }
                         }
                     }
                 }
@@ -3138,6 +3676,25 @@ fn settle_scoped_goals(
         // item 3): a scope's goal is read on a copy of the typing around it. Refusing its misfit
         // here would refuse what S3.5c loads.
         drop(settle_copied_positions(kb, site, &mut scope, rigids));
+        // 077 S3b.6b++ — the scope's `check` and `fill` at a type checked only at load, held as
+        // a column at the type is ([`constrain_typer_only_at`]).
+        for (_, value, ty, demand) in typer_only_tests.iter().filter(|(s, ..)| *s == n) {
+            let mut trial = scope.trial();
+            if constrain_typer_only_at(kb, &mut trial, value, ty, demand.clone()) {
+                scope.commit(trial);
+            } else {
+                let actual = argument_type(kb, &scope, value);
+                let actual = walk_type_deep_value(kb, &scope.subst, &actual);
+                disagreements.push(ClauseDisagreement {
+                    span: Some(value.span),
+                    context: demand.context.clone(),
+                    misfit: Misfit::types(kb, &scope.subst, ty, &actual),
+                });
+            }
+        }
+        let (found, at_params) = typer_only_at_some_type(kb, site, &scope, rigids);
+        disagreements.extend(found.into_iter().filter(|(d, _)| !refused_around.contains(d)).map(|(_, misfit)| misfit));
+        relied_on.extend(at_params);
         // 077 S3.5e — at what each callee's guards say there; what does not meet is dropped, as
         // above.
         drop(meet_guard_elements(kb, &mut scope, &cited));
@@ -3159,6 +3716,7 @@ fn settle_scoped_goals(
             }
             column_types.push(written);
         }
+        lifted.extend(scope.lifted_read(kb));
         read.push(scope);
     }
     (keys, column_types)
@@ -3480,6 +4038,9 @@ fn refuse_unfixed_cycle_goals(
     frame: &[VarId],
     rigids: &[(VarId, VarId)],
     disagreements: &mut Vec<ClauseDisagreement>,
+    // 077 S3b.6b++ — where the copy's nullary names read as their function values go
+    // ([`ClauseConstraints::lifted_read`]).
+    lifted: &mut Vec<LiftedName>,
 ) -> Vec<GoalColumnTypes> {
     let own = site.own(kb);
     if cycle_goals.is_empty() || own.is_some_and(|f| kb.rule_goal_columns_in_flight.borrow().contains(&f)) {
@@ -3553,6 +4114,7 @@ fn refuse_unfixed_cycle_goals(
     // 077 S3.5e — at what each callee's guards say there.
     disagreements.extend(meet_guard_elements(kb, &mut copy, &cited));
     refuse_unfixed_relation_goals(kb, site, &copy, &cited, disagreements);
+    lifted.extend(copy.lifted_read(kb));
     settle_goal_column_types(kb, site, &copy, &cited, rigids)
 }
 
@@ -3765,18 +4327,35 @@ fn settle_typed_position(
             (SlotOf::Arg(arg), ty, context, arg.span)
         }
         LatePosition::LambdaArg { lambda, position, at } => {
-            let Some(ty) = dot_value_type(kb, site.domain(kb), st, lambda) else {
+            // An operation named without parentheses is typed off its signature at the
+            // position ([`operation_reference_type`]).
+            let ty = match operation_named_without_parentheses(kb, lambda) {
+                Some(op) => {
+                    let position = walk_type_deep_value(kb, &st.subst, position);
+                    operation_reference_type(kb, op, lambda, Some(&position))
+                }
+                None => dot_value_type(kb, site.domain(kb), st, lambda),
+            };
+            let Some(ty) = ty else {
                 return false;
             };
             // A lambda whose type holds an unknown of the operation typer's own says nothing here
             // ([`opened_for_the_clause`]).
             if let Some(ty) = opened_for_the_clause(kb, &ty, rigids) {
-                settle_lambda_arg(kb, st, lambda, position, &ty, *at, disagreements);
+                let name = site.name(kb);
+                settle_lambda_arg(kb, st, lambda, position, &ty, *at, name, disagreements);
             }
             return true;
         }
         LatePosition::LambdaValue { lambda, other } => {
-            let Some(ty) = dot_value_type(kb, site.domain(kb), st, lambda) else {
+            // A side that is an operation's name is typed off its signature
+            // ([`operation_reference_type`]); one that holds one, by the operation typer, which
+            // lifts it at the position it fills there.
+            let got = match operation_named_without_parentheses(kb, lambda) {
+                Some(op) => operation_reference_type(kb, op, lambda, None),
+                None => dot_value_type(kb, site.domain(kb), st, lambda),
+            };
+            let Some(ty) = got else {
                 return false;
             };
             let context = TypeErrorContext::Rule {
@@ -3953,6 +4532,8 @@ fn settle_lambda_arg(
     position: &Value,
     ty: &Value,
     at: LambdaAt,
+    // The clause's name, for a misfit at a field or an element.
+    name: Symbol,
     disagreements: &mut Vec<ClauseDisagreement>,
 ) {
     let position = walk_type_deep_value(kb, &st.subst, position);
@@ -3964,38 +4545,52 @@ fn settle_lambda_arg(
         }
         return;
     }
-    let Some(((position_params, position_result, position_row), (params, result, row))) =
-        function_parts_at_one_binders(kb, &position, ty)
-    else {
-        // A position that is no function type is the walk's to read, which reads none here.
-        return;
-    };
-    let returns = !matches!(type_head(kb, &result), TypeHead::Nothing);
     let mut parts = st.trial();
-    let mut fits = match (&position_params, &params) {
-        (Some(p), Some(q)) => unify_arrow_params(kb, &mut parts.subst, p, q),
-        _ => true,
+    let fits = match function_parts_at_one_binders(kb, &position, ty) {
+        Some(((position_params, position_result, position_row), (params, result, row))) => {
+            let returns = !matches!(type_head(kb, &result), TypeHead::Nothing);
+            let mut fits = match (&position_params, &params) {
+                (Some(p), Some(q)) => unify_arrow_params(kb, &mut parts.subst, p, q),
+                _ => true,
+            };
+            if fits && returns {
+                let mut exact = parts.subst.clone();
+                fits = if unify_types(kb, &mut exact, &position_result, &result) {
+                    parts.subst = exact;
+                    true
+                } else {
+                    types_compatible(kb, &mut parts.subst, &result, &position_result)
+                };
+            }
+            if let (false, Some(p), Some(q)) = (matches!(at, LambdaAt::OperationParameter), position_row, row) {
+                let p = callable_row(kb, &position, p);
+                let q = callable_row(kb, ty, q);
+                fits = fits && subtype_effect_rows(kb, &mut parts.subst, &q, &p);
+            }
+            fits
+        }
+        // A function value at a position that is no function type is met with it as any value of
+        // its type is (077 S3b.6b++, decided with the user 2026-12-15, "Check at load"):
+        // `col3(fi)` and `col3(lambda (x: Int64) -> x)` at `Int64` are refused, where the run time
+        // answers nothing. MEASURED before: each loaded, at 6b+ too (the lambda's found by the
+        // step's review).
+        None => types_compatible(kb, &mut parts.subst, ty, &position),
     };
-    if fits && returns {
-        let mut exact = parts.subst.clone();
-        fits = if unify_types(kb, &mut exact, &position_result, &result) {
-            parts.subst = exact;
-            true
-        } else {
-            types_compatible(kb, &mut parts.subst, &result, &position_result)
-        };
-    }
-    if let (false, Some(p), Some(q)) = (matches!(at, LambdaAt::OperationParameter), position_row, row) {
-        let p = callable_row(kb, &position, p);
-        let q = callable_row(kb, ty, q);
-        fits = fits && subtype_effect_rows(kb, &mut parts.subst, &q, &p);
-    }
     if fits {
         st.commit(parts);
     } else if let LambdaAt::Column { relation, column } = at {
         disagreements.push(ClauseDisagreement {
             span: Some(lambda.span),
             context: TypeErrorContext::RuleColumn { relation, column },
+            misfit: Misfit::types(kb, &st.subst, &position, ty),
+        });
+    } else if let LambdaAt::Value = at {
+        // A lambda too (`colL([lambda (x: String) -> 2])` at `List[T = (Int64) -> Int64]`): found
+        // by 077 S3b.6b++'s measurements (2026-12-15), where the misfit of a lambda at a field or
+        // an element was dropped and the clause loaded, at 6b+ too.
+        disagreements.push(ClauseDisagreement {
+            span: Some(lambda.span),
+            context: TypeErrorContext::Rule { name, field: RuleField::Body },
             misfit: Misfit::types(kb, &st.subst, &position, ty),
         });
     }
@@ -4538,7 +5133,36 @@ fn settle_head_bounds(
         }
         let rigid_bound = walk_type_deep_value(kb, &rigidify, &opened);
         let mut trial = st.trial();
-        if constrain_var_at(kb, &mut trial, d, &rigid_bound) {
+        // 077 S3b.6b++ (decided with the user 2026-12-14) — a bound at a type checked only at
+        // load is a demand on what the body gives its variable: no goal tests the value at run
+        // time (`install_typed_head_domain_goals`), so `rule q(?t, ?x: Marker[T = Int64]) :-
+        // vals(?t, ?x)` is refused where `vals` gives `?x` no type ([`constrain_var_demanded`]).
+        let fits = if typer_only_type(kb, &rigid_bound) {
+            let demand = Demand {
+                context: TypeErrorContext::RuleBound {
+                    rule: reported_owner(kb, rid, own).unwrap_or_else(|| kb.rule_domain(rid)),
+                    var: clause_var_name(kb, rid, d),
+                },
+                expected: rigid_bound.clone(),
+                span,
+            };
+            constrain_var_demanded(kb, &mut trial, d, &rigid_bound, demand)
+        } else {
+            let fits = constrain_var_at(kb, &mut trial, d, &rigid_bound);
+            trial.value_reads.push((
+                d,
+                ValueRead::Test(Demand {
+                    context: TypeErrorContext::RuleBound {
+                        rule: reported_owner(kb, rid, own).unwrap_or_else(|| kb.rule_domain(rid)),
+                        var: clause_var_name(kb, rid, d),
+                    },
+                    expected: rigid_bound.clone(),
+                    span,
+                }),
+            ));
+            fits
+        };
+        if fits {
             st.commit(trial);
             continue;
         }
@@ -4804,7 +5428,16 @@ fn constrain_goal_at_columns(
         }
         // A lambda is typed by its body once the clause types what the body reads
         // ([`LatePosition::LambdaArg`]), and refused at the column where it does not fit.
-        if matches!(arg.as_expr(), Some(Expr::Lambda { .. })) {
+        // So is an operation with parameters named without parentheses, its function value
+        // (§5.4), typed as an operation body types the reference (077 S3b.6b++, decided with the
+        // user 2026-12-15, "Check at load"). So is a nullary one at a function type its result
+        // does not fit (decided with the user 2026-12-16, "Pass the function"): at `() -> Int64`,
+        // `col0(seven)` passes the function, where it was refused at load
+        // ([`nullary_function_value_at`]).
+        if matches!(arg.as_expr(), Some(Expr::Lambda { .. }))
+            || names_a_function_value(kb, arg)
+            || lift_nullary_name(kb, st, arg, ty)
+        {
             st.late.push(LatePosition::LambdaArg {
                 lambda: Rc::clone(arg),
                 position: ty.clone(),
@@ -4815,11 +5448,155 @@ fn constrain_goal_at_columns(
             });
             continue;
         }
+        // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load,
+        // the column is a demand ([`constrain_typer_only_at`]).
+        let walked = walk_type_deep_value(kb, &st.subst, ty);
+        if typer_only_type(kb, &walked) {
+            let demand = Demand {
+                context: TypeErrorContext::RuleColumn { relation, column: label },
+                expected: ty.clone(),
+                span: Some(arg.span),
+            };
+            if !constrain_typer_only_at(kb, st, arg, ty, demand) {
+                return Err((label, Rc::clone(arg), ty.clone()));
+            }
+            continue;
+        }
         if !constrain_occurrence_at(kb, st, arg, ty) {
             return Err((label, Rc::clone(arg), ty.clone()));
         }
+        // 077 S3b.6b++ — a column at a type tests the value there, a parameter of the clause's
+        // sort among them (`Wrap[T = A].el(?x)`), at what a citation fixes; one at a variable
+        // nothing fixed yet (`rule anyRel(?x) :- true`) or at `Term` reads nothing of it.
+        if let Some(d) = arg.var_key(kb) {
+            if !is_open_type_variable(kb, &walked) && !says_nothing_of_a_value(kb, &walked) {
+                st.value_reads.push((
+                    d,
+                    ValueRead::Test(Demand {
+                        context: TypeErrorContext::RuleColumn { relation, column: label },
+                        expected: ty.clone(),
+                        span: Some(arg.span),
+                    }),
+                ));
+            }
+        }
     }
     Ok(())
+}
+
+/// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only", "Refuse at load")
+/// — ONLY THE LOAD CHECKS A VALUE AT A SORT WITH NO CONSTRUCTORS ON WHICH NO OPERATION IS
+/// DECLARED ([`typer_only_type`]: `Base`, `Marker[T = Int64]`). Nothing tests the value at run
+/// time, so the position is held as a call's parameter of a stated type is:
+///
+/// - a value whose sort does not require the type, at its parameters, or provide it, is refused:
+///   `col(stag("a"))` at `Marker[T = Int64]`, where `STag requires Marker[T = String]`. A
+///   construction met any position before and was left to the run-time test
+///   ([`constrain_constructed`] answers nothing where the sorts differ).
+/// - a variable is a DEMAND ([`constrain_var_demanded`]): one only a column of some type gives a
+///   value (`vals(?t, ?x), col(?x)` over facts that hold a `Tag`, an `STag` and an `Int64`) is
+///   refused ([`demands_on_some_type`]); one a test types, before or after, is the test's.
+/// - a literal and a call are held so too. One whose sort provides the type (`1` at `Marker[T =
+///   Int64]` under `Int64 provides Marker[T = Int64]`, WI-20261113-2KSAA) keeps its own type, as a
+///   construction keeps its sort: typed at the position's, the literal was refused, "expected
+///   Marker[T = Int64], got Int64", and the call's result was asked to be a `Marker` (MEASURED).
+fn constrain_typer_only_at(
+    kb: &mut KnowledgeBase,
+    st: &mut ClauseConstraints,
+    arg: &Rc<NodeOccurrence>,
+    ty: &Value,
+    demand: Demand,
+) -> bool {
+    if let Some(d) = arg.var_key(kb) {
+        return constrain_var_demanded(kb, st, d, ty, demand);
+    }
+    let actual = argument_type(kb, st, arg);
+    if !meets_typer_only(kb, &mut st.subst.clone(), &actual, ty) {
+        return false;
+    }
+    let mut same = st.subst.clone();
+    let at = if unify_types(kb, &mut same, &actual, ty) && !same.is_contradiction() {
+        ty.clone()
+    } else {
+        actual
+    };
+    constrain_occurrence_at(kb, st, arg, &at)
+}
+
+/// 077 S3b.6b++ — the variable `?d` at `ty`, a type checked only at load, as a DEMAND: nothing
+/// tests its value at run time, so a variable no test types is held to what gives it a value
+/// ([`demands_on_some_type`]); a test after takes it ([`constrain_var_at`]).
+///
+/// A variable a position typed already keeps its type: the position asks that the type meets `ty`
+/// and NARROWS NOTHING, so `?x <=> boom(why: "b"), SortDomain[T = Base].fill(?x)` keeps `?x` a
+/// `Boom`. Only the type variables the meet fixes are kept. MEASURED before: the `fill` made `?x`
+/// a `Base`, as a stated position takes over from the placeholder `<=>` typed it at, and a later
+/// load refused the clause against the column step 5 had inferred at `Boom` ("expected Boom, got
+/// Base", `wi_dapcn_s35d`'s later provision).
+///
+/// A variable whose sort provides the type meets it ([`meets_typer_only`]): `?x <=> 1` under
+/// `Int64 provides Marker[T = Int64]`. MEASURED before: the head bound `?x: Marker[T = Int64]` and
+/// the column there refused it, "expected Marker[T = Int64], got Int64".
+fn constrain_var_demanded(kb: &mut KnowledgeBase, st: &mut ClauseConstraints, d: u32, ty: &Value, demand: Demand) -> bool {
+    st.value_reads.push((d, ValueRead::TyperOnly(demand.clone())));
+    // Typed only at a type variable nothing fixed — the placeholder `box2(v: T)`'s field gave it
+    // before its position fixed `T` — it is as untyped: nothing says what its value is.
+    let known = st.var_types.get(&d).cloned().and_then(|t| {
+        let t = walk_type_deep_value(kb, &st.subst, &t);
+        (!matches!(t.head(kb), ViewHead::Var(_))).then_some(t)
+    });
+    if let Some(own) = known {
+        let mut trial = st.trial();
+        if constrain_var_at(kb, &mut trial, d, ty) {
+            st.subst = trial.subst;
+            return true;
+        }
+        let mut through = st.subst.clone();
+        if !meets_typer_only(kb, &mut through, &own, ty) {
+            return false;
+        }
+        st.subst = through;
+        return true;
+    }
+    if !constrain_var_at(kb, st, d, ty) {
+        return false;
+    }
+    st.demand_only.insert(d, demand);
+    true
+}
+
+/// 077 S3b.6b++ — does a value of type `actual` fit `ty`, a type checked only at load: its sort
+/// requires it at its parameters (`Tag requires Marker[T = Int64]`), or provides it
+/// ([`type_as_provided_spec`]), as a construction meets its position ([`constrain_constructed`])?
+/// On `subst`, kept where it fits.
+///
+/// A sort checked only at load has its providers' values too, as a sort with abstract values has
+/// (WI-20261113-2KSAA, decided with the user 2026-11-14): under `Int64 provides Marker[T = Int64]`,
+/// `1` is a `Marker[T = Int64]`. MEASURED before: the provision was read at a sort with abstract
+/// values alone, which `Marker`, declaring no operation, is not, and `1` was refused there.
+fn meets_typer_only(kb: &mut KnowledgeBase, subst: &mut Substitution, actual: &Value, ty: &Value) -> bool {
+    let mut trial = subst.clone();
+    if unify_types(kb, &mut trial, actual, ty) && !trial.is_contradiction() {
+        *subst = trial;
+        return true;
+    }
+    let walked = walk_type_deep_value(kb, subst, ty);
+    let typer_only_sort = typer_only_type(kb, &walked)
+        .then(|| sort_functor_of_view(kb, &walked))
+        .flatten()
+        .map(|head| kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head)));
+    let Some(spec) = typer_only_sort.or_else(|| abstract_carrier_of(kb, &walked)) else {
+        return false;
+    };
+    let Some(provided) = type_as_provided_spec(kb, actual, spec) else {
+        return false;
+    };
+    let mut through = subst.clone();
+    if unify_types(kb, &mut through, ty, &provided) && !through.is_contradiction() {
+        *subst = through;
+        return true;
+    }
+    false
 }
 
 /// 077 S3.5e (060.1 §9; question 9 (a) of the design doc, decided 2026-12-09) — A GOAL'S COLUMNS
@@ -4982,22 +5759,41 @@ fn meet_some_type(st: &mut ClauseConstraints, arg: &Rc<NodeOccurrence>, column: 
 /// The demands on a value a column of some type gives: a variable there that only a demand
 /// types is refused at the demand ([`Misfit::SomeType`]), and one nothing types is the
 /// column's — a dot on it is refused too. A variable a test or any other position types is
-/// read at that type.
-fn demands_on_some_type(kb: &KnowledgeBase, site: ClauseSite<'_>, st: &mut ClauseConstraints) {
-    for SomeTypeArg { arg, column } in std::mem::take(&mut st.some_args) {
+/// read at that type, unless the type has a part checked only at load that no test narrowed
+/// it to ([`judge_some_type_value`]).
+///
+/// The arguments stay on the typing: a scope reads them again on its own
+/// ([`typer_only_at_some_type`]).
+fn demands_on_some_type(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &mut ClauseConstraints,
+    rigids: &[(VarId, VarId)],
+) {
+    let mut read: HashSet<u32> = HashSet::new();
+    for SomeTypeArg { arg, column } in st.some_args.clone() {
         let Some(d) = arg.var_key(kb) else { continue };
-        if let Some(demand) = st.demand_only.get(&d) {
+        if let Some(demand) = st.demand_only.get(&d).cloned() {
+            // The demanded type as the clause leaves it: a field's, at what its position fixed
+            // (`box2(v: T)` at `Box2[T = Marker[T = Int64]]`).
+            let expected = walk_type_deep_value(kb, &st.subst, &demand.expected);
             st.found.push(ClauseDisagreement {
                 span: demand.span.or(Some(arg.span)),
                 context: demand.context.clone(),
                 misfit: Misfit::SomeType {
-                    expected: Some(demand.expected.clone()),
+                    expected: Some(expected),
                     var: occurrence_var_name(kb, site, &arg),
                     column,
                 },
             });
         } else if !st.var_types.contains_key(&d) {
             st.some_typed.insert(d, column);
+        } else if read.insert(d) {
+            match judge_some_type_value(kb, site, st, rigids, d, &arg, column) {
+                SomeTypeVerdict::Narrowed => {}
+                SomeTypeVerdict::Refused(misfit) => st.found.push(misfit),
+                SomeTypeVerdict::ReliesOn(params) => relies_on(&mut st.relies_on, params),
+            }
         }
     }
     if st.some_typed.is_empty() {
@@ -5027,6 +5823,288 @@ fn demands_on_some_type(kb: &KnowledgeBase, site: ClauseSite<'_>, st: &mut Claus
     for node in site.body(kb) {
         walk(kb, site, &node, st);
     }
+}
+
+/// What [`judge_some_type_value`] finds of a variable of some type.
+pub(super) enum SomeTypeVerdict {
+    /// A test reads its value at a type with no part checked only at load, or nothing needs it
+    /// read.
+    Narrowed,
+    /// Refused here.
+    Refused(ClauseDisagreement),
+    /// Narrowed by a test at these parameters of the clause's sort alone, each read at its depth:
+    /// refused where a citation fixes one at a type with a part checked only at load, read at
+    /// that depth ([`KnowledgeBase::typer_only_reliance`]).
+    ReliesOn(Vec<(Symbol, TestDepth)>),
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, in 6b++") — A VALUE OF SOME TYPE AT A
+/// PART CHECKED ONLY AT LOAD NEEDS A TEST THAT READS IT. `?d` is a variable a column of some
+/// type gives a value (`arg`, at `column`). The clause leaves it at a type with a part at a sort
+/// checked only at load ([`typer_only_part`]), and no test at a type with no such part narrowed
+/// it ([`ValueRead`]). So nothing, at load or at run time, says what its value is there. Refused
+/// at the first test that read it short of the part, else at the first position at such a type,
+/// else at the column.
+///
+/// Such a value reaches the part where no demand sees it:
+/// - through a position that only passes it on — `?y <=> ?x, col(?y)`, a column at a variable
+///   (`rule anyRel(?x) :- true`), a generic operation's parameter (`?y <=> idM(?x)`) —, which
+///   takes a demand off as a test does ([`constrain_vid`]);
+/// - at a test at a type whose argument is such a sort: `colL(?x)` at `List[T = Marker[T =
+///   Int64]]` reads that the value is a list, and each element with `Marker`'s `check`.
+///
+/// MEASURED before, over `vals` holding a `Tag`, an `STag` and an `Int64`: each loaded and
+/// answered all three (for the second, over a relation holding a list of `STag` and an `Int64`,
+/// the list). At 6b+ the run time's whole-type test answered the `Tag` alone (nothing, for the
+/// second).
+///
+/// AT A PARAMETER OF THE CLAUSE'S SORT (decided with the user 2026-12-14, "Yes, at the
+/// citation"): a test there reads the value with the `SortDomain` a citation passes, at the type
+/// it fixes, so the value is narrowed where that type has no part checked only at load. Where
+/// no test at another type narrows it — `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` in
+/// `sort Fwd[A]` —, the clause RELIES ON the parameter, and a citation that fixes it at such a
+/// type is refused (`Fwd[A = Marker[T = Int64]].go(?t)`, `rule_goal_routes`). So does a value the
+/// clause leaves at a type that names the parameter with no test on it (`?y <=> ?x`, then a test
+/// on `?y`). MEASURED before: `Fwd[A = Marker[T = Int64]].go(?t)` answered all three, where 6b+'s
+/// whole-type test answered the `Tag` alone.
+fn judge_some_type_value(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &ClauseConstraints,
+    rigids: &[(VarId, VarId)],
+    d: u32,
+    arg: &Rc<NodeOccurrence>,
+    column: (Symbol, Symbol),
+) -> SomeTypeVerdict {
+    let Some(ty) = st.var_types.get(&d) else {
+        return SomeTypeVerdict::Narrowed;
+    };
+    let ty = walk_type_deep_value(kb, &st.subst, ty);
+    let domain = site.domain(kb);
+    let mut short: Option<&Demand> = None;
+    let mut typer_only: Option<&Demand> = None;
+    let mut at_params: Vec<(Symbol, TestDepth)> = Vec::new();
+    for (_, read) in st.value_reads.iter().filter(|(v, _)| *v == d) {
+        let (tested, at) = match read {
+            ValueRead::Test(demand) => (walk_type_deep_value(kb, &st.subst, &demand.expected), Some(demand)),
+            ValueRead::Side(other) => {
+                let t = argument_type(kb, st, other);
+                (walk_type_deep_value(kb, &st.subst, &t), None)
+            }
+            ValueRead::TyperOnly(demand) => {
+                typer_only.get_or_insert(demand);
+                continue;
+            }
+        };
+        if typer_only_part(kb, &tested).is_some() {
+            short = short.or(at);
+            continue;
+        }
+        let params = own_sort_params_in(kb, domain, rigids, &tested);
+        if params.is_empty() {
+            return SomeTypeVerdict::Narrowed;
+        }
+        relies_on(&mut at_params, params);
+    }
+    if typer_only_part(kb, &ty).is_none() {
+        if at_params.is_empty() {
+            at_params = own_sort_params_in(kb, domain, rigids, &ty);
+        }
+        return match at_params.is_empty() {
+            true => SomeTypeVerdict::Narrowed,
+            false => SomeTypeVerdict::ReliesOn(at_params),
+        };
+    }
+    let (span, context, expected) = match short.or(typer_only) {
+        Some(demand) => (
+            demand.span.or(Some(arg.span)),
+            demand.context.clone(),
+            walk_type_deep_value(kb, &st.subst, &demand.expected),
+        ),
+        None => (
+            Some(arg.span),
+            TypeErrorContext::RuleColumn {
+                relation: column.0,
+                column: column.1,
+            },
+            ty,
+        ),
+    };
+    SomeTypeVerdict::Refused(ClauseDisagreement {
+        span,
+        context,
+        misfit: Misfit::SomeType {
+            expected: Some(expected),
+            var: occurrence_var_name(kb, site, arg),
+            column,
+        },
+    })
+}
+
+/// `params` added to `into`, each once, at the stricter of the depths it is read at
+/// ([`TestDepth::stricter`]).
+pub(super) fn relies_on(into: &mut Vec<(Symbol, TestDepth)>, params: Vec<(Symbol, TestDepth)>) {
+    for (p, depth) in params {
+        match into.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, at)) => *at = at.stricter(depth),
+            None => into.push((p, depth)),
+        }
+    }
+}
+
+/// 077 S3b.6b++ — the parameters of `domain`'s sort (or a sort around it) that `ty` names, by
+/// their variable or by the rigid a head's bound read them at (`rigids`, rigid and variable), each
+/// with the depth a test at `ty` reads it at, as [`typer_only_part_at`] walks a type: inside a type
+/// whose test compares a value's whole type, at [`TestDepth::WholeType`] (`A` of `(A) -> Int64`).
+pub(super) fn own_sort_params_in(
+    kb: &KnowledgeBase,
+    domain: Symbol,
+    rigids: &[(VarId, VarId)],
+    ty: &Value,
+) -> Vec<(Symbol, TestDepth)> {
+    let mut out = Vec::new();
+    params_in_type(kb, ty, TestDepth::Value, &mut |kb, var, depth| {
+        let v = match var {
+            Var::Global(g) => Some(g),
+            Var::Rigid(r) => rigids.iter().find(|(x, _)| x.raw() == r.raw()).map(|(_, v)| *v),
+            _ => None,
+        };
+        if let Some(param) = v.and_then(|v| kb.type_param_of_canonical_var(v)) {
+            if super::rule_goal_routes::sort_encloses(kb, domain, param) {
+                relies_on(&mut out, vec![(param, depth)]);
+            }
+        }
+    });
+    out
+}
+
+/// 077 S3b.6b++ — each variable `ty` holds where a test at `ty`, read at `depth`, reads a value's
+/// part, with the depth it reads it at: through a type argument, a tuple's field, a function
+/// type's part and an effect's, as [`typer_only_part_at`] walks a type.
+pub(super) fn params_in_type(
+    kb: &KnowledgeBase,
+    ty: &Value,
+    depth: TestDepth,
+    found: &mut dyn FnMut(&KnowledgeBase, Var, TestDepth),
+) {
+    if let ViewHead::Var(var) = ty.head(kb) {
+        found(kb, var, depth);
+        return;
+    }
+    match extract_type(kb, ty) {
+        TypeExtractor::Parameterized { base, bindings } => {
+            let depth = depth.inside(kb, base);
+            for (_, v) in &bindings {
+                params_in_type(kb, v, depth, found);
+            }
+        }
+        TypeExtractor::NamedTuple(fields) => {
+            for (_, v) in &fields {
+                params_in_type(kb, v, depth, found);
+            }
+        }
+        TypeExtractor::Arrow { param, result, effects, .. } => {
+            for v in [param, result, effects] {
+                params_in_type(kb, &v, TestDepth::WholeType, found);
+            }
+        }
+        TypeExtractor::EffectsRows(row) => params_in_type(kb, &row, depth, found),
+        _ => {}
+    }
+}
+
+/// A variable no position has fixed, at which a column reads nothing of its value: not a
+/// parameter of a sort, which a citation fixes, nor the rigid a head's bound reads one at.
+fn is_open_type_variable(kb: &KnowledgeBase, ty: &Value) -> bool {
+    match ty.head(kb) {
+        ViewHead::Var(Var::Global(g)) => kb.type_param_of_canonical_var(g).is_none(),
+        ViewHead::Var(Var::Rigid(_)) => false,
+        ViewHead::Var(_) => true,
+        _ => false,
+    }
+}
+
+/// 077 S3b.6b++ (decided with the user 2026-12-14, "Refuse in scopes too", "Yes, in 6b++") — what
+/// [`demands_on_some_type`] refuses at a part checked only at load, read on a typing it does not
+/// read: a scope's ([`settle_scoped_goals`]) and a query's copy. Each variable a column of some
+/// type gives a value — the typing's own goals over facts (`some_args`), or the clause's, which
+/// nothing typed (`some_typed`) —, with its refusal: one only a demand types, at a demand at such a
+/// type; one other positions type, where no test narrows it short of the part
+/// ([`judge_some_type_value`]). Every other demand in a scope says nothing (S3.5c). And the
+/// parameters of the clause's sort such a value relies on ([`SomeTypeVerdict::ReliesOn`]).
+fn typer_only_at_some_type(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &ClauseConstraints,
+    rigids: &[(VarId, VarId)],
+) -> (Vec<(u32, ClauseDisagreement)>, Vec<(Symbol, TestDepth)>) {
+    let mut found: Vec<(u32, ClauseDisagreement)> = Vec::new();
+    let mut at_params: Vec<(Symbol, TestDepth)> = Vec::new();
+    let mut read: HashSet<u32> = HashSet::new();
+    let mut some: Vec<(u32, Rc<NodeOccurrence>, (Symbol, Symbol))> = Vec::new();
+    for SomeTypeArg { arg, column } in &st.some_args {
+        if let Some(d) = arg.var_key(kb) {
+            some.push((d, Rc::clone(arg), *column));
+        }
+    }
+    let mut typed: Vec<(u32, (Symbol, Symbol))> = st.some_typed.iter().map(|(d, c)| (*d, *c)).collect();
+    typed.sort_by_key(|(d, _)| *d);
+    for (d, column) in typed {
+        if some.iter().any(|(v, ..)| *v == d) {
+            continue;
+        }
+        let arg = site
+            .body(kb)
+            .iter()
+            .find_map(|node| var_occurrence_in(kb, node, d))
+            .expect("a variable of some type is one the clause writes");
+        some.push((d, arg, column));
+    }
+    for (d, arg, column) in some {
+        if !read.insert(d) {
+            continue;
+        }
+        if let Some(demand) = st.demand_only.get(&d) {
+            let expected = walk_type_deep_value(kb, &st.subst, &demand.expected);
+            if !typer_only_type(kb, &expected) && typer_only_part(kb, &expected).is_none() {
+                continue;
+            }
+            found.push((
+                d,
+                ClauseDisagreement {
+                    span: demand.span.or(Some(arg.span)),
+                    context: demand.context.clone(),
+                    misfit: Misfit::SomeType {
+                        expected: Some(expected),
+                        var: occurrence_var_name(kb, site, &arg),
+                        column,
+                    },
+                },
+            ));
+        } else {
+            match judge_some_type_value(kb, site, st, rigids, d, &arg, column) {
+                SomeTypeVerdict::Narrowed => {}
+                SomeTypeVerdict::Refused(misfit) => found.push((d, misfit)),
+                SomeTypeVerdict::ReliesOn(params) => relies_on(&mut at_params, params),
+            }
+        }
+    }
+    (found, at_params)
+}
+
+/// The first occurrence in `occ` of the variable `d` ([`ConstrainedArg::var_key`]).
+fn var_occurrence_in(kb: &KnowledgeBase, occ: &Rc<NodeOccurrence>, d: u32) -> Option<Rc<NodeOccurrence>> {
+    if occ.var_key(kb) == Some(d) {
+        return Some(Rc::clone(occ));
+    }
+    let expr = occ.as_expr()?;
+    let mut hit = None;
+    for_each_child(expr, |c| {
+        if hit.is_none() {
+            hit = var_occurrence_in(kb, c, d);
+        }
+    });
+    hit
 }
 
 /// The columns the goal `goal` on `functor` reads from a clause of `own`: nothing for a goal on

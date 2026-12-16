@@ -17,6 +17,7 @@ fn rule_held_specs(
     rid: RuleId,
     var_types: &HashMap<u32, Value>,
 ) -> (Vec<Value>, Vec<VarId>) {
+
     let requirements = kb.rule_provider_requirements(rid).to_vec();
     if requirements.is_empty() {
         return (Vec::new(), Vec::new());
@@ -45,6 +46,33 @@ fn rule_held_specs(
         .map(|r| Value::term(kb.term_from_debruijn(r.instance, &frame)))
         .collect();
     (held, type_vars)
+}
+
+/// The environment a body of rule `rid` is typed in by the dispatch walk, and its function values
+/// are made in ([`goals_with_function_values`]): its variables at `var_types`, the scope it was
+/// written in, the requirements it holds.
+fn rule_body_env(kb: &mut KnowledgeBase, rid: RuleId, var_types: &Rc<HashMap<u32, Value>>) -> TypingEnv {
+    let mut env = TypingEnv::empty();
+    env.set_debruijn_types(var_types.clone());
+    // WI-977: the scope this rule was WRITTEN in, for the `internal`
+    // visibility check a dot projection runs and for the scope its refusal
+    // names. Deliberately NOT `set_enclosing_sort` — that installs a
+    // requirement frame this body must not acquire (see above); this field
+    // is read by `referencing_scope` alone.
+    env.set_rule_scope(kb.rule_domain(rid));
+    let (held, type_vars) = rule_held_specs(kb, rid, var_types);
+    env.set_rule_held_specs(held, type_vars);
+    env.set_rule_reads_woven(!kb.is_directional_equation(rid));
+    // WI-557 / WI-602: mark this as rule-body context so `check_apply_iter`
+    // treats the WI-539 value-precondition `requires`-check as refutation-
+    // aware — a rule body is SLD/relational with no call-site Γ, so a
+    // precondition over a SYMBOLIC rule-body var legitimately FLOATS and is
+    // skipped (it would otherwise raise a spurious, swallowed
+    // `UnsatisfiedPrecondition` that also leaves the dot undispatched); a
+    // GROUND-REFUTED one is still a definite violation and surfaces (the
+    // `UnsatisfiedPrecondition` arm of `dispatch_calls_in_occ`).
+    env.mark_rule_body_dispatch();
+    env
 }
 
 /// Validate that rules conform to the hereditary Harrop pattern fragment.
@@ -488,6 +516,21 @@ pub(super) fn type_rule_bodies(
             continue;
         }
         let var_types = Rc::new(var_types);
+        // 077 S3b.6b++ (decided with the user 2026-12-16, "Pass the function") — a nullary
+        // operation's name the typing read as its function value (§5.4) is that value in the
+        // stored body, built before the dispatch walk, which reads the body as it runs.
+        let body_nodes = if typing.lifted.is_empty() {
+            body_nodes
+        } else {
+            let env = rule_body_env(kb, rid, &var_types);
+            let (lifted, refused) = goals_with_function_values(kb, &env, &body_nodes, &typing.lifted);
+            for (e, source) in refused {
+                errors.push(e);
+                sources.push(source);
+            }
+            kb.set_rule_body_nodes(rid, lifted.clone());
+            lifted
+        };
 
         // WI-282: dispatch dots — only a body that contains one pays the walk.
         // (The KB-global `has_dot_applies` flag is NOT a valid gate — it is set only
@@ -508,26 +551,7 @@ pub(super) fn type_rule_bodies(
             // carries no enclosing sort / lexical params; any let/lambda/match inside
             // a dot subtree introduces its own (named `Global`) bindings, threaded by
             // the typer's normal env handling.
-            let mut env = TypingEnv::empty();
-            env.set_debruijn_types(var_types.clone());
-            // WI-977: the scope this rule was WRITTEN in, for the `internal`
-            // visibility check a dot projection runs and for the scope its refusal
-            // names. Deliberately NOT `set_enclosing_sort` — that installs a
-            // requirement frame this body must not acquire (see above); this field
-            // is read by `referencing_scope` alone.
-            env.set_rule_scope(kb.rule_domain(rid));
-            let (held, type_vars) = rule_held_specs(kb, rid, &var_types);
-            env.set_rule_held_specs(held, type_vars);
-            env.set_rule_reads_woven(!kb.is_directional_equation(rid));
-            // WI-557 / WI-602: mark this as rule-body context so `check_apply_iter`
-            // treats the WI-539 value-precondition `requires`-check as refutation-
-            // aware — a rule body is SLD/relational with no call-site Γ, so a
-            // precondition over a SYMBOLIC rule-body var legitimately FLOATS and is
-            // skipped (it would otherwise raise a spurious, swallowed
-            // `UnsatisfiedPrecondition` that also leaves the dot undispatched); a
-            // GROUND-REFUTED one is still a definite violation and surfaces (the
-            // `UnsatisfiedPrecondition` arm of `dispatch_calls_in_occ`).
-            env.mark_rule_body_dispatch();
+            let env = rule_body_env(kb, rid, &var_types);
             let mut changed = false;
             let new_body: Vec<Rc<NodeOccurrence>> = body_nodes
                 .iter()
@@ -895,6 +919,20 @@ pub(crate) const APPLY_CHECK_GOAL: &str = "anthill.kernel.apply_check";
 /// `anthill/reflect/reflect.anthill` beside the `fill` it provides through `Fillable`.
 pub(crate) const SORT_DOMAIN_CHECK: &str = "anthill.reflect.SortDomain.check";
 
+/// Proposal 077 S3b.6b++ — `__has_domain(?d)`: does the evidence `?d` name a domain? What a spec
+/// goal `SortDomain[T = T]` at the clause's own sort's parameter becomes
+/// (`rule_goal_routes::lower_own_parameter_spec_goals`), `?d` the domain the rule takes with no
+/// line written, which each citation fills at the type it fixes: a provider there holds, and a
+/// type with no domain, passed for the conformance test, fails, as `SortDomain[T = Opaque]`
+/// written at that type does. See [`crate::kb::resolve::BuiltinTag::HasDomain`].
+pub(crate) const HAS_DOMAIN_GOAL: &str = "anthill.kernel.__has_domain";
+
+/// Is `t` a type with a `SortDomain` ([`bound_is_fillable`]), for the run time's `__has_domain`
+/// ([`HAS_DOMAIN_GOAL`]): the load's answer, asked of a type a citation passed.
+pub(crate) fn type_has_sort_domain(kb: &mut KnowledgeBase, t: TermId) -> bool {
+    bound_is_fillable(kb, t)
+}
+
 /// Proposal 077 S2c (WI-20261127-V69PS) — the metacall a spec's RULE MEMBER is reached through:
 /// `apply_member(?d, Spec, member, args…)` runs the relation that answers `Spec`'s `member` at
 /// the provider the dictionary `?d` names. See [`crate::kb::resolve::BuiltinTag::ApplyMember`].
@@ -1126,6 +1164,12 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         let mut params: Vec<(u32, u32)> = Vec::new();
         let mut param_reads: Vec<Rc<NodeOccurrence>> = Vec::new();
         for (db_index, bound) in bounds {
+            // 077 S3b.6b++ (decided with the user 2026-12-14) — a column at a type checked only
+            // at load gets no goal: no guard, no `check`, no `fill`. The typer refused at
+            // load what is not of the type (`typer_only_type`).
+            if typer_only_type(kb, &bound) {
+                continue;
+            }
             // 077 S3b step 5 — a column the clause's typing typed at a type with no variable:
             // the `check` in front, and no guard and no fill.
             let check_only = kb.is_check_only_bound(rid, db_index);
@@ -1358,10 +1402,28 @@ pub(super) fn domain_dictionary_over(
         )?;
         return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
     }
-    // 077 S3b step 6b — a whole-type test over a type with a variable reads the variable as a TYPE
-    // (`TypeValue`), and a column's reads are its variables' `SortDomain`s: none is built.
-    if type_test_type(kb, &Value::term(ty)).is_some() {
-        return None;
+    // 077 S3b.6b++ — an arrow's provider is `Function`'s at the application it is, and a closed
+    // effect row's holds one provider per label ([`sort_domain_route`]).
+    if let Some(applied) = arrow_as_function_term(kb, ty) {
+        return domain_dictionary_over(kb, syms, spec, applied, at_var, at_ground);
+    }
+    match effect_row_of(kb, &ty) {
+        Some(EffectRow::Closed(labels)) => {
+            if labels.iter().any(|label| effect_leaves_a_parameter_open(kb, label)) {
+                return None;
+            }
+            let rows = effects_rows_sym(kb)?;
+            let mut subs: Vec<TermId> = Vec::with_capacity(labels.len());
+            for label in &labels {
+                let label = crate::kb::node_occurrence::value_to_term(kb, label).ok()?;
+                subs.push(domain_dictionary_over(kb, syms, spec, label, at_var, at_ground)?);
+            }
+            return Some(build_dictionary_term(kb, syms, rows, &subs));
+        }
+        // A row that is one row variable is that variable.
+        Some(EffectRow::Tail(var)) => return domain_dictionary_over(kb, syms, spec, var, at_var, at_ground),
+        Some(EffectRow::Open) => return None,
+        None => {}
     }
     let head = type_term_head_sym(kb, ty)?;
     let Some(entry) = kb.sort_domain(head).cloned() else {
@@ -1379,8 +1441,43 @@ pub(super) fn domain_dictionary_over(
     let mut subs: Vec<TermId> = (0..entry.sub_offset)
         .map(|_| build_dictionary_term(kb, syms, head, &[]))
         .collect();
+    // 077 S3b.6b++ — a named requirement's slot holds the provider its binder names
+    // ([`named_requirement_route`]), pinned with nothing held: this type has a variable, and one
+    // with none is built at `at_ground`'s chain. Where the binder's argument has a variable, the
+    // provider it names is not known here, and the slot holds the unwritten mark, as the type
+    // read off it leaves `O` unwritten.
+    for (key, slot, requirement) in sort_domain_binder_slots(kb, head) {
+        let at = Value::term(ty);
+        let open = at
+            .named_field(kb, kb.local_name_of(key))
+            .map(|a| a.as_term_id().expect("a field of a type term is a term"))
+            .is_some_and(|a| term_mentions_var(kb, a));
+        subs[slot] = if open {
+            let unwritten = kb.type_value_unwritten();
+            build_dictionary_term(kb, syms, unwritten, &[])
+        } else {
+            let mut misfits = Vec::new();
+            named_requirement_route(
+                kb,
+                &DictChain::empty(),
+                &[],
+                &Substitution::new(),
+                head,
+                &at,
+                &requirement,
+                key,
+                syms,
+                &mut misfits,
+            )?
+        };
+    }
     for &j in &entry.conditions {
-        let arg = crate::kb::fill_derive::condition_arg_term(kb, ty, &entry.params[j])?;
+        // 077 S3b.6b++ — an unwritten parameter holds the unwritten mark ([`sort_domain_route`]).
+        let Some(arg) = crate::kb::fill_derive::condition_arg_term(kb, ty, &entry.params[j]) else {
+            let unwritten = kb.type_value_unwritten();
+            subs.push(build_dictionary_term(kb, syms, unwritten, &[]));
+            continue;
+        };
         subs.push(domain_dictionary_over(kb, syms, spec, arg, at_var, at_ground)?);
     }
     Some(build_dictionary_term(kb, syms, head, &subs))
@@ -1730,16 +1827,30 @@ fn with_written_binding_keys(kb: &mut KnowledgeBase, t: TermId) -> TermId {
 /// under a guard or not (077 S3.5). A function type, and a sort with no constructors that has no
 /// domain (a spec, `fill_derive::derive_no_constructors`), keep only the conformance check.
 pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
-    // 077 S3b step 6b — a whole-type test is fillable where its dictionary is built at load:
-    // the type names no variable, and each argument has a `TypeValue` (`Marker[T = Term]` has
-    // none, `Term` having none). Asked of the builder itself, so the two cannot disagree.
-    if type_test_type(kb, &Value::term(t)).is_some() {
-        return !term_mentions_var(kb, t) && matches!(ground_domain_route(kb, t), Some(Ok(_)));
+    // 077 S3b.6b++ — an arrow is `Function` applied, whose provider is built from its arguments'
+    // as any sort's; a closed effect row's from its labels'. An open row has none.
+    if let Some(applied) = arrow_as_function_term(kb, t) {
+        return bound_is_fillable(kb, applied);
+    }
+    match effect_row_of(kb, &t) {
+        Some(EffectRow::Closed(labels)) => {
+            return labels.iter().all(|label| {
+                !effect_leaves_a_parameter_open(kb, label)
+                    && crate::kb::node_occurrence::value_to_term(kb, label).is_ok_and(|l| bound_is_fillable(kb, l))
+            })
+        }
+        Some(EffectRow::Tail(var)) => return bound_is_fillable(kb, var),
+        Some(EffectRow::Open) => return false,
+        None => {}
     }
     if let Some(fields) = schema_fields(kb, &Value::term(t)) {
         return fields
             .iter()
             .all(|(_, c)| matches!(c, Value::Term { id, .. } if bound_is_fillable(kb, *id)));
+    }
+    // 077 S3b.6b++ — a value in a type's bracket (a `Denoted` type) has its one-value provider.
+    if is_denoted_type(kb, &t) {
+        return true;
     }
     match kb.get_term(t).clone() {
         Term::Var(_) => true,
@@ -1757,6 +1868,18 @@ pub(super) fn bound_is_fillable(kb: &mut KnowledgeBase, t: TermId) -> bool {
     }
 }
 
+/// Proposal 077 S3b.6b++ — the ARROW `ty` as the `Function` application it is (kernel-language
+/// §4.4: `(Int64) -> Int64` is `Function[A = Int64, B = Int64, E = {}]`), as a term: its
+/// `SortDomain` provider is `Function`'s, built at the application as any sort's is. `None` for
+/// any other type.
+pub(crate) fn arrow_as_function_term(kb: &mut KnowledgeBase, ty: TermId) -> Option<TermId> {
+    let applied = arrow_as_function(kb, &ty)?;
+    Some(
+        crate::kb::node_occurrence::value_to_term(kb, &applied)
+            .unwrap_or_else(|e| panic!("an arrow's `Function` application is a type term: {e:?}")),
+    )
+}
+
 /// Proposal 077 S3b step 6b — the sort whose WHOLE-TYPE TEST checks the type `ty`, and `ty` as the
 /// test reads it, where its domain is one (`fill_derive::SortDomainKind::TypeTest`): a marker or
 /// `Function` applied, or an ARROW, read as the `Function` application it is (kernel-language
@@ -1772,6 +1895,120 @@ pub(crate) fn type_test_type(kb: &KnowledgeBase, ty: &Value) -> Option<(Symbol, 
     let head = kb.canonical_sort_sym(head);
     let kind = kb.sort_domain(head)?.kind;
     (kind == crate::kb::fill_derive::SortDomainKind::TypeTest).then_some((head, ty))
+}
+
+/// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — is `ty` a type
+/// checked only at load: a sort with no constructors on which no operation is declared, bare
+/// or applied (`Base`, `Marker[T = Int64]`; `fill_derive::SortDomainKind::TyperOnly`)? A column
+/// at one gets no goal, and the typer refuses at load a value whose sort does not require it and
+/// one whose type it does not know there.
+pub(crate) fn typer_only_type(kb: &KnowledgeBase, ty: &Value) -> bool {
+    let head = match ty.head(kb) {
+        ViewHead::Functor { functor, .. } => functor,
+        ViewHead::Ident(s) => s,
+        _ => return false,
+    };
+    crate::kb::fill_derive::is_typer_only_sort(kb, head)
+}
+
+/// 077 S3b.6b++ — how the run-time test of a type reads a part of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum TestDepth {
+    /// By the part's own test: a value's `check` reads each field of it, each element, with the
+    /// `check` of the field's type. At a sort checked only at load, that `check` holds of any
+    /// value.
+    Value,
+    /// As a type, inside a type whose test compares a value's whole type: a function type's, an
+    /// effect's ([`fill_derive::tests_the_whole_type`]). A sort checked only at load is told
+    /// apart there by its name, and not by its parameters (decided with the user 2026-12-15,
+    /// "Check at load"; `resolve::provider_type`): `(Marker[T = Int64]) -> Int64` holds of a
+    /// function of `(Marker[T = String]) -> Int64`, and `(Base) -> Int64` does not hold of one of
+    /// `(Other) -> Int64`.
+    WholeType,
+}
+
+impl TestDepth {
+    /// The depth of a part read inside a type read at `self` whose head is `base`.
+    pub(crate) fn inside(self, kb: &KnowledgeBase, base: Symbol) -> TestDepth {
+        match crate::kb::fill_derive::tests_the_whole_type(kb, base) {
+            true => TestDepth::WholeType,
+            false => self,
+        }
+    }
+
+    /// The stricter of two depths: a part read at both is held to the reading at [`Self::Value`],
+    /// which refuses what [`Self::WholeType`] does, and more.
+    pub(crate) fn stricter(self, other: TestDepth) -> TestDepth {
+        match (self, other) {
+            (TestDepth::WholeType, TestDepth::WholeType) => TestDepth::WholeType,
+            _ => TestDepth::Value,
+        }
+    }
+
+    /// The depth a part is read at where a type read at `self` holds it at `within`: inside a
+    /// whole-type test, if either is.
+    pub(crate) fn then(self, within: TestDepth) -> TestDepth {
+        match (self, within) {
+            (TestDepth::Value, TestDepth::Value) => TestDepth::Value,
+            _ => TestDepth::WholeType,
+        }
+    }
+}
+
+/// 077 S3b.6b++ — the first part of `ty` whose run-time test, at a sort checked only at load
+/// ([`typer_only_type`]), tells no value apart: `ty` itself, or a type argument, a tuple's field,
+/// a function type's part or an effect's at any depth ([`typer_only_part_at`]).
+pub(crate) fn typer_only_part(kb: &KnowledgeBase, ty: &Value) -> Option<Value> {
+    typer_only_part_at(kb, ty, TestDepth::Value)
+}
+
+/// [`typer_only_part`] of `ty` read at `depth`. At [`TestDepth::Value`], a part at a sort
+/// checked only at load: `Marker[T = Int64]` of `List[T = Marker[T = Int64]]`, `Base` of
+/// `List[T = Base]`. At [`TestDepth::WholeType`], one at such a sort with type parameters, whose
+/// parameters the test does not read: `Marker[T = Int64]` of `(Marker[T = Int64]) -> Int64`, and
+/// not `Base` of `(Base) -> Int64`.
+pub(crate) fn typer_only_part_at(kb: &KnowledgeBase, ty: &Value, depth: TestDepth) -> Option<Value> {
+    typer_only_part_found(kb, ty, depth).map(|(part, _)| part)
+}
+
+/// [`typer_only_part_at`], and the depth the part was found at: what a refusal says the test at
+/// run time does there.
+pub(crate) fn typer_only_part_found(kb: &KnowledgeBase, ty: &Value, depth: TestDepth) -> Option<(Value, TestDepth)> {
+    if typer_only_type(kb, ty) {
+        let told_apart = match depth {
+            TestDepth::Value => false,
+            TestDepth::WholeType => match ty.head(kb) {
+                ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => {
+                    kb.type_param_syms_of(kb.canonical_sort_sym(functor)).is_empty()
+                }
+                _ => false,
+            },
+        };
+        return (!told_apart).then(|| (ty.clone(), depth));
+    }
+    match extract_type(kb, ty) {
+        TypeExtractor::Parameterized { base, bindings } => {
+            let depth = depth.inside(kb, base);
+            bindings.iter().find_map(|(_, v)| typer_only_part_found(kb, v, depth))
+        }
+        TypeExtractor::NamedTuple(fields) => fields.iter().find_map(|(_, v)| typer_only_part_found(kb, v, depth)),
+        TypeExtractor::Arrow { param, result, effects, .. } => [param, result, effects]
+            .iter()
+            .find_map(|v| typer_only_part_found(kb, v, TestDepth::WholeType)),
+        TypeExtractor::EffectsRows(row) => typer_only_part_found(kb, &row, depth),
+        _ => None,
+    }
+}
+
+/// 077 S3b.6b++ — what the test at run time does at a part checked only at load, found at `depth`
+/// ([`typer_only_part_found`]): the words a refusal ends with.
+pub(crate) fn typer_only_part_words(depth: TestDepth) -> &'static str {
+    match depth {
+        TestDepth::Value => "when the program runs, no test reads a value there",
+        TestDepth::WholeType => {
+            "when the program runs, the test of a function type reads its name there, and not its parameters"
+        }
+    }
 }
 
 /// Does the stored type term mention a variable — a rule-scoped one, or the enclosing sort's

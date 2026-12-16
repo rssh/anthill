@@ -27,11 +27,20 @@
 //! written type that names the parameter itself bound to it; [L] the parameters a citation writes
 //! bound only where an outer citation of the sort left them unbound, as read before the review;
 //! [C] a closed type refused as one the clause holds no `SortDomain` of.
+//!
+//! Since 077 S3b step 6b++ a read at a type built of the parameter (`(A) -> A`) is built from
+//! `A`'s, and the test reads the type off the provider; two rows here fail under that step's [P]
+//! (the provider's sort read alone): `a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter` and
+//! `an_operation_writes_the_domain_it_passes_a_rule` (`wi_v69ps_s3b6pp_provider_chains_test`).
+//! Those two rows read at `Marker[T = A]` until the same step made a marker checked only at load
+//! ("No, typer only", 2026-12-14): its provider holds nothing from `A`, and a value of some type
+//! there is refused at load. They read at `(A) -> A` since, a function value's type being read at
+//! run time (step 6a), over `inc` and `shout`.
 
 use crate::common::{load_errors_of, run_int64, shown_rows, assert_refused_naming, load_kb_with};
 
-/// The values the rows read, a marker with two sorts that require it at two types, and a rule
-/// written once for every type, `el`. Each row loads this base with its own part ([`program`]).
+/// The values the rows read, two function values at two types, and a rule written once for every
+/// type, `el`. Each row loads this base with its own part ([`program`]).
 const BASE: &str = r#"
 namespace s3b6p
   import anthill.prelude.{Int64, String, Option, List, Error, EmptyStream}
@@ -41,19 +50,10 @@ namespace s3b6p
   fact vals("s", "a")
   fact opts("o", some(value: 1))
   fact opts("so", some(value: "a"))
-  sort Marker
-    sort T = ?
-  end
-  sort Tag
-    entity tag(n: Int64)
-    requires Marker[T = Int64]
-  end
-  sort STag
-    entity stag(s: String)
-    requires Marker[T = String]
-  end
-  fact markers("tag", tag(n: 1))
-  fact markers("stag", stag(s: "a"))
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation shout(x: String) -> String = x
+  fact named("inc", inc)
+  fact named("shout", shout)
   sort Wrap
     sort T = ?
     entity w
@@ -82,15 +82,17 @@ fn answers(src: &str, name: &str) -> Vec<String> {
 
 /// A RULE OF A SORT TAKES THE `SortDomain` AT ITS SORT'S PARAMETER, with no column at it and no
 /// line written: `go`'s goal at `A`, `goO`'s at `Option[T = A]` (built from `A`'s, one read at
-/// `A`), `goM`'s at the whole-type test `Marker[T = A]` (taken whole). A goal of a rule of the
-/// sort with no bracket stands at the rule's own parameters and passes its own read on (`viaGo`,
-/// `viaGoM`). Each citation fills it at its type: `Fwd[A = Int64]` answers the `Int64` value
-/// alone, `Fwd[A = String]` the `String` one. Before, `go`, `goO` and `goM` were refused at load.
+/// `A`), `goF`'s at the function type `(A) -> A` (built from `A`'s since 077 S3b.6b++; the row read
+/// at the whole-type test `Marker[T = A]` until that step's typer-only rule). A goal of a rule of
+/// the sort with no bracket stands at the rule's own parameters and passes its own read on
+/// (`viaGo`, `viaGoF`). Each citation fills it at its type: `Fwd[A = Int64]` answers the `Int64`
+/// value alone, `inc` at the arrow, `Fwd[A = String]` the `String` one, `shout`. Before, `go`,
+/// `goO` and the marker's `goM` were refused at load.
 ///
 /// FAILS under [I]: the three are refused at load, "which no column of `go` carries". Passes [S]
 /// by design (a hidden read's goal reads the clause's parameter on its own), and [W] (the read
 /// at `Option[T = A]` taken whole answers alike), [K], [G], [U], [O] and [D] (nothing here
-/// recurses at a larger type, cites from an operation, or grows).
+/// recurses at a larger type, cites from an operation, or grows). Measured at the marker.
 #[test]
 fn a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter() {
     let src = program(
@@ -100,16 +102,16 @@ fn a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter() {
     entity fw
     rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
     rule goO(?t) :- opts(?t, ?x), Wrap[T = Option[T = A]].el(?x)
-    rule goM(?t) :- markers(?t, ?m), Wrap[T = Marker[T = A]].el(?m)
+    rule goF(?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
     rule viaGo(?t) :- go(?t)
-    rule viaGoM(?t) :- goM(?t)
+    rule viaGoF(?t) :- goF(?t)
   end
   rule goInt(?t) :- Fwd[A = Int64].viaGo(?t)
   rule goStr(?t) :- Fwd[A = String].viaGo(?t)
   rule optInt(?t) :- Fwd[A = Int64].goO(?t)
   rule optStr(?t) :- Fwd[A = String].goO(?t)
-  rule markInt(?t) :- Fwd[A = Int64].viaGoM(?t)
-  rule markStr(?t) :- Fwd[A = String].viaGoM(?t)
+  rule fnInt(?t) :- Fwd[A = Int64].viaGoF(?t)
+  rule fnStr(?t) :- Fwd[A = String].viaGoF(?t)
 "#,
     );
     for (name, want) in [
@@ -117,8 +119,8 @@ fn a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter() {
         ("goStr", "\"s\""),
         ("optInt", "\"o\""),
         ("optStr", "\"so\""),
-        ("markInt", "\"tag\""),
-        ("markStr", "\"stag\""),
+        ("fnInt", "\"inc\""),
+        ("fnStr", "\"shout\""),
     ] {
         assert_eq!(answers(&src, name), [want], "{name}: the value at its citation's type alone");
     }
@@ -215,26 +217,29 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
     assert_eq!(answers(&src, "depth2"), Vec::<String>::new(), "at `Option[T = Option[T = Int64]]`");
 }
 
-/// A RECURSION AT A LARGER INSTANCE OVER A WHOLE-TYPE TEST IS REFUSED AT LOAD: `polyM` takes the
-/// `SortDomain` of `Marker[T = A]` whole, and its recursion at `Option[T = A]` needs one at
-/// `Marker[T = Option[T = A]]`, the next level one deeper again, with no end. A rule takes no
-/// implicit read at a type deeper than any a program writes, and the goal is refused, naming the
-/// bracket.
+/// A RECURSION AT A LARGER INSTANCE OVER A TYPE TAKEN WHOLE IS REFUSED AT LOAD: `polyH` takes the
+/// `SortDomain` of `HashSet[T = A]` whole, `HashSet` having no domain to build from `A`'s, and its
+/// recursion at `Option[T = A]` needs one at `HashSet[T = Option[T = A]]`, the next level one
+/// deeper again, with no end. A rule takes no implicit read at a type deeper than any a program
+/// writes, and the goal is refused, naming the bracket. Until 077 S3b.6b++ the row was over
+/// `Marker[T = A]`, then taken whole too; a recursion over a type built from `A`'s loads now
+/// (`wi_v69ps_s3b6pp_provider_chains_test`, at `(A) -> Int64`).
 ///
-/// FAILS under [D]: the load does not end (MEASURED by hand, `anthill load` killed at 20 s; not
-/// run here). FAILS under [K]: the recursion is taken for the clause's own and passes the
-/// clause's own read at `Marker[T = A]`, and the program loads. FAILS under [I]: refused for
-/// another reason, "which no column of `polyM` carries". Passes [S], [G], [W], [U] and [O] by
-/// design.
+/// Measured at `Marker[T = A]`, before 6b++ moved the row: FAILS under [D], the load does not end
+/// (MEASURED by hand, `anthill load` killed at 20 s; not run here); under [K], the recursion is
+/// taken for the clause's own and passes the clause's own read, and the program loads; under [I],
+/// refused for another reason, "which no column of `polyM` carries". Passes [S], [G], [W], [U] and
+/// [O] by design. Passes every 6b++ back-out by design: none touches a type with no domain.
 #[test]
-fn a_recursion_over_a_whole_type_test_that_grows_is_refused() {
+fn a_recursion_over_a_type_taken_whole_that_grows_is_refused() {
     let src = program(
         r#"
+  import anthill.prelude.{HashSet}
   sort Fwd
     sort A = ?
     entity fw
-    rule polyM(?t) :- markers(?t, ?m), Wrap[T = Marker[T = A]].el(?m)
-    rule polyM(?t) :- Fwd[A = Option[T = A]].polyM(?t)
+    rule polyH(?t) :- vals(?t, ?), Wrap[T = HashSet[T = A]].el(?y)
+    rule polyH(?t) :- Fwd[A = Option[T = A]].polyH(?t)
   end
 "#,
     );
@@ -243,8 +248,8 @@ fn a_recursion_over_a_whole_type_test_that_grows_is_refused() {
     assert_refused_naming(
         &errs,
         &[
-            "`polyM` cites `s3b6p.Fwd.polyM` at `Fwd[A = Option[T = A]]`, a larger type than its \
-             own: the `SortDomain` `polyM` takes implicitly grows with each citation of the \
+            "`polyH` cites `s3b6p.Fwd.polyH` at `Fwd[A = Option[T = A]]`, a larger type than its \
+             own: the `SortDomain` `polyH` takes implicitly grows with each citation of the \
              recursion, with no end",
             "cite the recursion at the clause's own parameters, or at a closed type",
         ],
@@ -296,17 +301,18 @@ fn a_citation_that_fixes_nothing_for_the_parameter_is_refused_once() {
 }
 
 /// AN OPERATION WRITES THE `SortDomain` IT PASSES A RULE: `cnt[X]` cites `go` at its own `X`
-/// and holds `requires SortDomain[T = X]`; `cntM[X]` cites `goM`, whose read is the whole-type
-/// test `Marker[T = X]`, and holds `requires SortDomain[T = Marker[T = X]]`. Each answers the one
-/// value at `Int64`. A citation at a closed type builds both from the provisions (`closed`: `"s"`
-/// and `stag` at `String`). Without the line, each is refused at load, naming it; with
-/// `SortDomain[T = X]` alone, `cntM` is refused naming the whole type, whose test `X`'s domain
-/// does not give.
+/// and holds `requires SortDomain[T = X]`; so does `cntF[X]`, which cites `goF`, whose read is
+/// at `X` too: `(X) -> X`'s provider is built from `X`'s (077 S3b.6b++). Each answers the
+/// one value at `Int64`. A citation at a closed type builds both from the provisions (`closed`:
+/// `"s"` and `shout` at `String`). Without the line, each is refused at load, naming it; with
+/// `SortDomain[T = (X) -> X]` in its place, `cntF` is refused naming `X`'s, which the whole type's
+/// does not give. Until 6b++'s typer-only rule the second read was at `Marker[T = X]`, and 6b+
+/// wrote `SortDomain[T = Marker[T = X]]` there.
 ///
 /// FAILS under [U]: every citation is refused, "type parameter 'T' of `s3b6p.Wrap` is not
-/// determined at this citation", the goal's `A` read as free. FAILS under [O]: `atIntM` fails at
-/// run time (the check at `Marker[T = X]` open), and `cntM` without its line loads. FAILS under
-/// [I]: `go` and `goM` are refused at load. Passes [S], [G], [K], [W] and [D] by design.
+/// determined at this citation", the goal's `A` read as free. FAILS under [I]: `go` and `goM` are
+/// refused at load. Passes [S], [G], [K] and [D] by design. Measured before 6b++, at the marker
+/// ([O] and [W] were measured at the read 6b+ took whole, `Marker[T = X]`).
 #[test]
 fn an_operation_writes_the_domain_it_passes_a_rule() {
     let part = r#"
@@ -314,25 +320,25 @@ fn an_operation_writes_the_domain_it_passes_a_rule() {
     sort A = ?
     entity fw
     rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
-    rule goM(?t) :- markers(?t, ?m), Wrap[T = Marker[T = A]].el(?m)
+    rule goF(?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
   end
   sort Driver
     operation cnt[X]() -> Int64 effects {Error, Error[EmptyStream]} REQ1= Fwd[A = X].go.takeN(5).length()
-    operation cntM[X]() -> Int64 effects {Error, Error[EmptyStream]} REQ2= Fwd[A = X].goM.takeN(5).length()
+    operation cntF[X]() -> Int64 effects {Error, Error[EmptyStream]} REQ2= Fwd[A = X].goF.takeN(5).length()
     operation atInt() -> Int64 effects {Error, Error[EmptyStream]} = cnt[X = Int64]()
-    operation atIntM() -> Int64 effects {Error, Error[EmptyStream]} = cntM[X = Int64]()
+    operation atIntF() -> Int64 effects {Error, Error[EmptyStream]} = cntF[X = Int64]()
     operation closed() -> Int64 effects {Error, Error[EmptyStream]} =
-      Fwd[A = String].go.takeN(5).length() * 10 + Fwd[A = String].goM.takeN(5).length()
+      Fwd[A = String].go.takeN(5).length() * 10 + Fwd[A = String].goF.takeN(5).length()
   end
 "#;
     let with = |req1: &str, req2: &str| program(&part.replace("REQ1", req1).replace("REQ2", req2));
-    let held = with("requires SortDomain[T = X] ", "requires SortDomain[T = Marker[T = X]] ");
+    let held = with("requires SortDomain[T = X] ", "requires SortDomain[T = X] ");
     assert_eq!(run_int64(&held, "s3b6p.Driver.atInt"), Ok(1), "`go` at `Int64`: `\"v\"`");
-    assert_eq!(run_int64(&held, "s3b6p.Driver.atIntM"), Ok(1), "`goM` at `Int64`: `tag`");
+    assert_eq!(run_int64(&held, "s3b6p.Driver.atIntF"), Ok(1), "`goF` at `Int64`: `inc`");
     assert_eq!(run_int64(&held, "s3b6p.Driver.closed"), Ok(11), "both at `String`");
     for (src, words, label) in [
         (
-            with("", "requires SortDomain[T = Marker[T = X]] "),
+            with("", "requires SortDomain[T = X] "),
             "`cnt` cites `s3b6p.Fwd.go` at its type parameter `X`, and holds no `SortDomain` there. \
              A relation reads no type off a value (proposal 060.1 §9): write `requires SortDomain[T \
              = X]` on `cnt`",
@@ -340,15 +346,15 @@ fn an_operation_writes_the_domain_it_passes_a_rule() {
         ),
         (
             with("requires SortDomain[T = X] ", ""),
-            "`cntM` cites `s3b6p.Fwd.goM` at its type `Marker[T = X]`, and holds no `SortDomain` \
-             there. A relation reads no type off a value (proposal 060.1 §9): write `requires \
-             SortDomain[T = Marker[T = X]]` on `cntM`",
-            "`cntM` without its line",
+            "`cntF` cites `s3b6p.Fwd.goF` at its type parameter `X`, and holds no `SortDomain` there. \
+             A relation reads no type off a value (proposal 060.1 §9): write `requires SortDomain[T \
+             = X]` on `cntF`",
+            "`cntF` without its line",
         ),
         (
-            with("requires SortDomain[T = X] ", "requires SortDomain[T = X] "),
-            "add `SortDomain[T = Marker[T = X]]` to the `requires` of `cntM`",
-            "`cntM` with `X`'s domain alone",
+            with("requires SortDomain[T = X] ", "requires SortDomain[T = (X) -> X] "),
+            "add `SortDomain[T = X]` to the `requires` of `cntF`",
+            "`cntF` with the whole type's domain alone",
         ),
     ] {
         let errs = load_errors_of(&src);

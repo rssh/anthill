@@ -1472,6 +1472,14 @@ pub(crate) fn dictionary_application_view(kb: &mut KnowledgeBase, tree: &Resolve
     else {
         return None;
     };
+    // 077 S3b.6b++ — a value's one-value provider is for the value: its `at`
+    // (`relation::one_value_provider_term`).
+    if kb.is_one_value_provider(*impl_sort) {
+        let [(_, value)] = bindings.as_slice() else {
+            return None;
+        };
+        return crate::kb::node_occurrence::value_to_term(kb, value).ok();
+    }
     if !provides_spec_at_several_applications(kb, *impl_sort, *spec_sort) {
         return None;
     }

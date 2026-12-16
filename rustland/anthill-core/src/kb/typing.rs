@@ -31,7 +31,9 @@
 //!    (an override's contract clauses up to a renaming of their variables), `elaborate`,
 //!    `op_bodies`.
 //!  * Rules — `rules`, `rule_requirements`, `call_shape`, `rule_dispatch`, `rule_constraints`,
-//!    `goal_column_types` (the types a goal puts its relation's columns at, which its routing reads).
+//!    `goal_column_types` (the types a goal puts its relation's columns at, which its routing reads),
+//!    `typer_only_calls` (an operation that hands a parameter to a clause that relies on it, and
+//!    the calls that fix it).
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
@@ -148,6 +150,7 @@ mod subtype;
 mod synth;
 mod tuples;
 mod trusted_columns;
+mod typer_only_calls;
 mod type_ctor;
 mod type_pattern;
 mod type_receiver;
@@ -211,6 +214,8 @@ pub(crate) use rule_constraints::is_structural_type_form;
 use rule_dispatch::*;
 use rule_goal_routes::*;
 use trusted_columns::*;
+use typer_only_calls::*;
+pub(crate) use typer_only_calls::TyperOnlyRun;
 pub(crate) use rule_goal_routes::body_without_goal_markers;
 pub(crate) use rule_goal_routes::instance_dictionary_at_read_type;
 pub(crate) use rule_goal_routes::route_query_goals;

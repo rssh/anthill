@@ -108,22 +108,38 @@ pub(crate) enum SortDomainKind {
     /// conditions, which its clauses read where a derived clause does ([`WrittenDomain`]).
     Written,
     /// `fill` is the OUTER-TYPE TEST, `anthill.kernel.domain(?x, T)`: it waits on an unbound
-    /// value and generates nothing ([`derive_outer_type_test`]). An INFINITE literal sort's,
-    /// and a sort's with no constructors that declares no operation (`sort Base end`, proposal
-    /// 077 question 9).
+    /// value and generates nothing ([`derive_outer_type_test`]). An INFINITE literal sort's.
     OuterTypeTest,
-    /// Proposal 077 S3b step 6b — the WHOLE-TYPE TEST of a sort with no constructors and type
-    /// parameters ([`derive_type_test`]): a MARKER (its chain declares no operation, `sort Marker
-    /// sort T = ? end`) and `Function`. Its values are those of the sorts that require it (`Tag
-    /// requires Marker[T = Int64]`), or function values, so only the whole type tells them apart:
-    /// `Marker[T = Int64]` holds `tag(n: 1)` and not `stag(s: "a")`, whose sort requires
-    /// `Marker[T = String]`. Its dictionary holds each argument's `TypeValue`, its provision
-    /// being `Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]`
-    /// (`sort_domain_derive`), and `apply_domain` and `apply_check` rebuild the type from them and
-    /// test a bound value against it, waiting on an unbound one (`resolve`'s
-    /// `lower_apply_domain`). No relation runs it: `fill` and `check` name `<Sort>.__fill`, which
-    /// has no clause.
+    /// Proposal 077 S3b step 6b — the WHOLE-TYPE TEST of `Function` ([`derive_type_test`]): its
+    /// values are function values, whose type the test reads (step 6a). Its dictionary holds the
+    /// `SortDomain` provider of each of `A`, `B` and `E` (`Function provides SortDomain[T =
+    /// Function[A = A, B = B, E = E]] :- SortDomain[T = A], …`, `sort_domain_derive`; S3b.6b++,
+    /// decided with the user 2026-12-13: "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), and
+    /// `apply_domain` and `apply_check` read the type off them and test a bound value against it,
+    /// waiting on an unbound one (`resolve`'s `lower_apply_domain`). No relation runs it: `fill`
+    /// and `check` name `<Sort>.__fill`, which has no clause.
     TypeTest,
+    /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only", "Refuse at
+    /// load", "Into 6b++") — a sort with no constructors on which no operation is declared, with
+    /// or without type parameters (`sort Base end`, `sort Marker[T] end`): IT IS CHECKED ONLY AT
+    /// LOAD ([`derive_typer_only`]). Its values are those of the sorts that require it, and
+    /// it cannot list them; a run-time test could tell `Marker[T = Int64]` from `Marker[T =
+    /// String]` only by reading a value's sort, which nothing at run time does. So the typer
+    /// refuses at load a value whose sort does not require the type, and one whose type it does
+    /// not know there (`typing::typer_only_type`), and nothing tests the value at run time: its
+    /// provider has no condition, and its `check` and `fill` hold of any value, bound or not
+    /// (`resolve`'s `lower_apply_domain`; the user: "I'm not sure, that check should wait"). A
+    /// column typed at one gets no goal (`typing::install_typed_head_domain_goals`). `fill` and
+    /// `check` name `<Sort>.__fill`, which has no clause.
+    TyperOnly,
+    /// Proposal 077 S3b.6b++ — the provider of an EFFECT KIND with no constructors
+    /// (`typing::is_registered_effect_kind`: `Error`, `Modify`): a function type's provider holds
+    /// one at each effect of its row, built from the effect's parameters' (`Error`'s from `T`'s),
+    /// and the whole-type test reads the row off them. No value has an effect's type, so its
+    /// `check` holds for no value and its `fill` waits (`resolve`'s `lower_apply_domain`); the
+    /// test reads the provider and never runs it. `fill` and `check` name `<Sort>.__fill`, which
+    /// has no clause.
+    Effect,
 }
 
 /// The primitives whose values are FINITELY MANY literals, each with its literals in generation
@@ -219,7 +235,8 @@ pub(crate) struct SortDomainEntry {
     pub(crate) params: Vec<DomainParam>,
     /// The CONDITIONS, as indices into `params`, in the order the dictionary holds them: the
     /// dictionary's sub `sub_offset + k` is the evidence for `params[conditions[k]]`. A derived
-    /// entry's are the parameters some field fills, in declaration order; a `SortDomain`
+    /// entry's, and a whole-type test's, are every parameter but one a named requirement
+    /// introduces (077 S3b.6b++, [`condition_params`]), in declaration order; a `SortDomain`
     /// block's are its provision's, in the order written — the typer's layout
     /// ([`WrittenDomain`]), which declaration order would not be (`Pair[A, B] … :-
     /// SortDomain[T = B], SortDomain[T = A]`).
@@ -249,7 +266,10 @@ impl SortDomainEntry {
         match self.kind {
             SortDomainKind::Derived => self.fielded,
             SortDomainKind::Written => true,
-            SortDomainKind::OuterTypeTest | SortDomainKind::TypeTest => false,
+            SortDomainKind::OuterTypeTest
+            | SortDomainKind::TypeTest
+            | SortDomainKind::Effect
+            | SortDomainKind::TyperOnly => false,
         }
     }
 }
@@ -278,7 +298,7 @@ struct Candidate {
 }
 
 /// Derive the `SortDomain` of every sort in `pending` — a sort with constructors, each with
-/// its written `domain` when it has one, and a sort with no constructors and no type parameter
+/// its written `domain` when it has one, and a sort with no constructors
 /// ([`derive_no_constructors`]) — and of every primitive.
 ///
 /// Runs at the drain, after every file's sorts are loaded: a field type naming a
@@ -293,7 +313,7 @@ pub(crate) fn run(
     let mut candidates: Vec<Candidate> = Vec::new();
     for (job, written) in pending {
         if written.is_none() && job.ctors.is_empty() {
-            derive_no_constructors(kb, &job, &mut errors);
+            derive_no_constructors(kb, &job);
             continue;
         }
         if let Some(WrittenDomain { fill, check, conditions }) = written {
@@ -391,7 +411,15 @@ pub(crate) fn run(
     if candidates.is_empty() {
         return errors;
     }
-    let conditions = condition_fixpoint(kb, &candidates);
+    // 077 S3b.6b++ — EVERY PARAMETER IS A CONDITION, one no field fills (a phantom, `Ph[T]`'s)
+    // too: a provider is built from its parameters' providers (decided with the user
+    // 2026-12-13, "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), so the type read off it names each
+    // of them, and the whole-type test tells `Ph[T = Int64]` from `Ph[T = String]`. Before, the
+    // conditions were the parameters some field fills, a least fixpoint over the batch.
+    let conditions: HashMap<Symbol, BTreeSet<usize>> = candidates
+        .iter()
+        .map(|c| (kb.canonical_sort_sym(c.job.sort), condition_params(kb, c.job.sort, &c.job.params)))
+        .collect();
     let Some(syms) = ClauseSyms::resolve(kb) else {
         errors.push(LoadError::Other {
             message: "WI-20260925-SHED7: `apply_domain`, the resolver primitive the derived \
@@ -527,8 +555,8 @@ fn value_face_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Option<Symbol> {
 
 /// The internal relation `<sort>.__fill`, which only `sort`'s `SortDomain` entry names: a
 /// DERIVED `fill`'s cases, one clause per constructor, a primitive's waiting check where its
-/// `.domain` names something else ([`value_face_symbol`]), and the outer-type test of a sort
-/// with no constructors ([`derive_no_constructors`]).
+/// `.domain` names something else ([`value_face_symbol`]), and the relation of a sort with no
+/// constructors, which has no clause ([`derive_no_constructors`]).
 fn internal_fill_symbol(kb: &mut KnowledgeBase, sort: Symbol) -> Symbol {
     internal_symbol(kb, sort, "__fill", "__fill")
 }
@@ -595,37 +623,36 @@ fn derive_primitives(kb: &mut KnowledgeBase, errors: &mut Vec<LoadError>) {
     }
 }
 
-/// Proposal 077 question 9 (decided 2026-11-27; for `sort Base end`, user 2026-12-08) — the
-/// `SortDomain` of a sort with no constructors and no type parameter, the only such sort the
-/// loader queues (`load::exit_sort_with_body`), and only one that takes the outer-type test
-/// ([`why_no_outer_type_test`]): `load::derive_sort_domains` declined every other
-/// ([`declined_with_no_constructors`]). It has no constructor to walk, so its `fill` is the
-/// outer-type test, which accepts a value of a sort that requires it (`domain(boom("b"), Base)`
-/// holds where `Boom requires Base`), refutes another, and waits on an unbound one. Its relation
-/// is the internal `<Sort>.__fill`: it gets no `.domain` to cite, as `Bool` gets none
-/// ([`derive_literal_cases`]).
-fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut Vec<LoadError>) {
+/// Proposal 077 question 9 (decided 2026-11-27) — the `SortDomain` of a sort with no
+/// constructors that has one ([`why_no_outer_type_test`]): `load::derive_sort_domains` declined
+/// every other ([`declined_with_no_constructors`]). It has no constructor to walk. An effect kind
+/// takes the effect's provider, `Function` the whole-type test, and every other such sort, one
+/// on which no operation is declared, is checked only at load ([`SortDomainKind::TyperOnly`];
+/// S3b.6b++, decided with the user 2026-12-14). Its relation is the internal `<Sort>.__fill`: it
+/// gets no `.domain` to cite, as `Bool` gets none ([`derive_literal_cases`]).
+fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob) {
     debug_assert!(
         why_no_outer_type_test(kb, job.sort).is_none(),
-        "a sort with no constructors that takes no outer-type test is declined before it is derived",
+        "a sort with no constructors that has no domain is declined before it is derived",
     );
     let fill = internal_fill_symbol(kb, job.sort);
-    if !job.params.is_empty() {
-        derive_type_test(kb, job, fill);
+    if crate::kb::typing::is_registered_effect_kind(kb, job.sort) {
+        derive_type_test(kb, job, fill, SortDomainKind::Effect);
         return;
     }
-    derive_outer_type_test(kb, job.sort, job.domain, fill, errors);
+    if kb.qualified_name_of(kb.canonical_sort_sym(job.sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME {
+        derive_type_test(kb, job, fill, SortDomainKind::TypeTest);
+        return;
+    }
+    derive_typer_only(kb, job, fill);
 }
 
-/// Proposal 077 S3b step 6b — the `SortDomain` of a sort with no constructors and type parameters
-/// that takes the outer-type test ([`why_no_outer_type_test`]), a MARKER, or of `Function`: the
-/// WHOLE-TYPE TEST ([`SortDomainKind::TypeTest`]). Its conditions are every parameter, in
-/// declaration order, each read as a TYPE: the provision is conditioned on the argument's
-/// `TypeValue`, not on its `SortDomain` (`sort_domain_derive`), because the test compares the
-/// argument, as a type, with what the value's sort declares, and a `tag` holds no `T` value.
-/// The layout is the typer's (`typing::sort_domain_sub_offset`), as for every `SortDomain`
-/// dictionary. No clause is emitted: `fill` names `<Sort>.__fill`, which nothing calls.
-fn derive_type_test(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) {
+/// Proposal 077 S3b.6b++ (decided with the user 2026-12-14) — the `SortDomain` of a sort with no
+/// constructors on which no operation is declared ([`SortDomainKind::TyperOnly`]): a provider
+/// with NO CONDITION, whatever parameters the sort has. Nothing at run time reads the type it is
+/// for, so it holds no provider of a parameter: `Marker provides SortDomain[T = Marker[T = T]]`,
+/// with no `:- SortDomain[T = T]` (the user: "Why SortDomain[Marker[T]].check should ask T ?").
+fn derive_typer_only(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) {
     let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, job.sort);
     kb.record_sort_domain(
         job.sort,
@@ -635,32 +662,81 @@ fn derive_type_test(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) {
             check_reads: 0,
             check_cases: None,
             params: job.params.clone(),
-            conditions: (0..job.params.len()).collect(),
+            conditions: Vec::new(),
             sub_offset,
-            kind: SortDomainKind::TypeTest,
+            kind: SortDomainKind::TyperOnly,
             reads: 0,
             fielded: false,
         },
     );
 }
 
-/// Proposal 077 question 9 — why `sort`, a sort with no constructors, takes NO outer-type test as
-/// its `fill` (or, where it has type parameters, no whole-type test, [`derive_type_test`]); `None`
-/// where it takes one. `Function` takes one (077 S3b step 6b). It takes one where its values are
-/// those of the sorts that require it: its chain declares no operation (`SortClass::OperationFree`),
-/// or its values of its own come from a provision at itself alone
-/// (`typing::own_values_by_a_provision_alone`: `Handle provides PartialEq[T = Handle]`, which makes
-/// no value; user, 2026-12-08). A spec (`SortClass::Dictionary`) is checked by its value's
-/// provider, a deep test (077 question 9, refined 2026-12-05) not built; a sort an operation of
-/// its own returns or receives values of (`SortClass::OwnValues`) holds values the outer-type
-/// test has not been measured on. ONE RULE for the derivation ([`declined_with_no_constructors`])
-/// and for a later load ([`refuse_outer_type_tests_given_an_operation`]), so a program has the
-/// test in one load exactly where it has it in two.
+/// Is `sort` checked only at load ([`SortDomainKind::TyperOnly`])?
+pub(crate) fn is_typer_only_sort(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    kb.sort_domain(kb.canonical_sort_sym(sort))
+        .is_some_and(|entry| entry.kind == SortDomainKind::TyperOnly)
+}
+
+/// 077 S3b.6b++ — does the `SortDomain` of `sort` compare a value's whole type with the type
+/// tested ([`SortDomainKind::TypeTest`], [`SortDomainKind::Effect`]): `Function`'s, which reads a
+/// function value's type, its parts included.
+pub(crate) fn tests_the_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    kb.sort_domain(kb.canonical_sort_sym(sort))
+        .is_some_and(|entry| matches!(entry.kind, SortDomainKind::TypeTest | SortDomainKind::Effect))
+}
+
+/// Proposal 077 S3b step 6b — the `SortDomain` of `Function`: the WHOLE-TYPE TEST
+/// ([`SortDomainKind::TypeTest`]); and (S3b.6b++) of an effect kind with no constructors
+/// ([`SortDomainKind::Effect`]). Its conditions are every parameter, in declaration
+/// order, each its argument's `SortDomain` provider (`sort_domain_derive`): the test reads the
+/// argument, as a type, off the provider held there, and compares it with what the value's sort
+/// declares — a `tag` holds no `T` value. The layout is the typer's
+/// (`typing::sort_domain_sub_offset`), as for every `SortDomain` dictionary. No clause is
+/// emitted: `fill` names `<Sort>.__fill`, which nothing calls.
+fn derive_type_test(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol, kind: SortDomainKind) {
+    let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, job.sort);
+    let conditions = condition_params(kb, job.sort, &job.params).into_iter().collect();
+    kb.record_sort_domain(
+        job.sort,
+        SortDomainEntry {
+            fill,
+            check: fill,
+            check_reads: 0,
+            check_cases: None,
+            params: job.params.clone(),
+            conditions,
+            sub_offset,
+            kind,
+            reads: 0,
+            fielded: false,
+        },
+    );
+}
+
+/// Proposal 077 question 9 — why `sort`, a sort with no constructors, has NO domain
+/// ([`derive_no_constructors`]); `None` where it has one. `Function` has one (077 S3b step 6b),
+/// and an effect kind (S3b.6b++). Every other has one where its values are those of the sorts that
+/// require it, which is checked only at load (S3b.6b++, [`SortDomainKind::TyperOnly`]): its chain
+/// declares no operation (`SortClass::OperationFree`), or its values of its own come from a
+/// provision at itself alone (`typing::own_values_by_a_provision_alone`: `Handle provides
+/// PartialEq[T = Handle]`, which makes no value; user, 2026-12-08). A spec (`SortClass::Dictionary`)
+/// is checked by its value's provider, a deep test (077 question 9, refined 2026-12-05) not built;
+/// a sort an operation of its own returns or receives values of (`SortClass::OwnValues`) holds
+/// values of its own, which the typer's test does not cover. ONE RULE for the derivation
+/// ([`declined_with_no_constructors`]) and for a later load
+/// ([`refuse_outer_type_tests_given_an_operation`]), so a program has the domain in one load
+/// exactly where it has it in two.
 fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static str> {
     use crate::kb::typing::SortClass;
     // 077 S3b step 6b — `Function`'s values are function values, whose type the type test reads
     // (step 6a): it takes the whole-type test, though it declares `apply`.
     if kb.qualified_name_of(kb.canonical_sort_sym(sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME {
+        return None;
+    }
+    // 077 S3b.6b++ — an effect kind takes the effect's provider ([`SortDomainKind::Effect`]),
+    // which a function type's provider holds at its row: no value has its type, whatever
+    // operations it declares.
+    if crate::kb::typing::is_registered_effect_kind(kb, sort) {
         return None;
     }
     // 077 S3b step 6b — a type constructor (`Concat`, `Without`, …) is no marker: a type written
@@ -673,16 +749,18 @@ fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static s
              values are the ones it holds, and the whole-type test reads no reduction",
         );
     }
-    // 077 S3b step 6b — a spec with type parameters that declares RULE members (`SortDomain`'s
-    // `fill` and `check`, `rule pick(?x)`) declares no operation, and is a spec all the same: its
-    // members are run through its provider's dictionary. One with no type parameter keeps the
-    // outer-type test it had before the step: `sort Pickable rule pick(?x) end` holds `tag(n: 1)`
-    // where `Tag requires Pickable` (MEASURED, a field at it checked before and after).
-    if !kb.type_param_syms_of(sort).is_empty() && !crate::kb::load::spec_rule_members(kb, sort).is_empty() {
+    // 077 S3b.6b++ (decided with the user 2026-12-15, "Yes, count rules") — A RULE IS AN
+    // OPERATION, one that returns a `Relation`: a sort that declares one — in its body, in a block
+    // that adds to it, or in a sort it requires —, with or without type parameters, is a spec, its
+    // members run through its provider's dictionary (`SortDomain`'s `fill` and `check`,
+    // `Classical`'s `excluded_middle`). Until then a sort's class read its `operation`s alone, and
+    // 6b kept a sort with rules and no type parameter at the test it had before
+    // (`sort Pickable rule pick(?x) end`), which 6b++ made the test at load alone.
+    if crate::kb::typing::chain_declares_a_rule(kb, sort) {
         return Some(
-            "it declares rule members, which run through its provider's dictionary: a value typed \
-             at it is its provider, which checks it — a test not built yet (proposal 077 question \
-             9, refined 2026-12-05)",
+            "it declares a rule, an operation that returns a `Relation`, which runs through its \
+             provider's dictionary: a value typed at it is its provider, which checks it — a test \
+             not built yet (proposal 077 question 9, refined 2026-12-05)",
         );
     }
     match crate::kb::typing::sort_class(kb, sort) {
@@ -705,11 +783,11 @@ fn why_no_outer_type_test(kb: &KnowledgeBase, sort: Symbol) -> Option<&'static s
     }
 }
 
-/// Proposal 077 question 9 — does `sort`, a sort with no constructors and no type parameter, have
-/// NO domain ([`why_no_outer_type_test`])? Then the reason is recorded and `true` is answered,
-/// before its own `domain` relation or a `SortDomain` block of it is read as its domain
+/// Proposal 077 question 9 — does `sort`, a sort with no constructors, have NO domain
+/// ([`why_no_outer_type_test`])? Then the reason is recorded and `true` is answered, before its
+/// own `domain` relation or a `SortDomain` block of it is read as its domain
 /// (`load::derive_sort_domains`' first pass): a domain written there would stand beside a value
-/// no outer-type test was measured on. A citation at such a sort is refused at load, as before
+/// no test was measured on. A citation at such a sort is refused at load, as before
 /// (proposal 077 S3.5d).
 pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol) -> bool {
     let Some(why) = why_no_outer_type_test(kb, sort) else {
@@ -719,8 +797,9 @@ pub(crate) fn declined_with_no_constructors(kb: &mut KnowledgeBase, sort: Symbol
     true
 }
 
-/// Proposal 077 question 9 — A SORT WHOSE DOMAIN IS THE OUTER-TYPE TEST IS GIVEN NO OPERATION
-/// LATER. The test was derived where the sort took it ([`why_no_outer_type_test`]: its chain
+/// Proposal 077 question 9 — A SORT WITH NO CONSTRUCTORS WHOSE DOMAIN WAS DERIVED IS GIVEN NO
+/// OPERATION LATER. Its test — the outer-type test, the whole-type test, or since S3b.6b++ the
+/// check made only at load — was derived where the sort took it ([`why_no_outer_type_test`]: its chain
 /// declared no operation), and a domain once derived is not derived again
 /// (`load::derive_sort_domains`). A later load that declares one — a secondary entry's operation
 /// (`namespace q9.Base operation tick() -> Int64 = 1 end`), or one on a sort it requires — makes
@@ -741,7 +820,8 @@ pub(crate) fn refuse_outer_type_tests_given_an_operation(kb: &mut KnowledgeBase)
         .filter_map(|(s, e)| match e.kind {
             SortDomainKind::OuterTypeTest => Some((s.sym(), "outer-type test")),
             SortDomainKind::TypeTest => Some((s.sym(), "whole-type test")),
-            SortDomainKind::Derived | SortDomainKind::Written => None,
+            SortDomainKind::TyperOnly => Some((s.sym(), "check made only at load")),
+            SortDomainKind::Derived | SortDomainKind::Written | SortDomainKind::Effect => None,
         })
         .filter(|&(s, _)| !crate::kb::load::is_prelude_sort_qn(kb.qualified_name_of(s)))
         .collect();
@@ -891,81 +971,16 @@ fn derive_literal_cases(
     emit_check_wait_with(kb, &wait, None, &entry, domain, None, 0);
 }
 
-/// The CONDITIONS of every candidate — the parameters some field fills — as a LEAST
-/// fixpoint: a field of type `H[args]` fills the arguments at `H`'s own conditions, and `H`
-/// may be a candidate of this batch whose conditions are still growing.
-fn condition_fixpoint(
-    kb: &KnowledgeBase,
-    candidates: &[Candidate],
-) -> HashMap<Symbol, BTreeSet<usize>> {
-    let mut conds: HashMap<Symbol, BTreeSet<usize>> = candidates
-        .iter()
-        .map(|c| (kb.canonical_sort_sym(c.job.sort), BTreeSet::new()))
+/// Proposal 077 S3b.6b++ — a provider's CONDITIONS: every parameter of `sort`, in declaration
+/// order, but one a named requirement introduces (`SortedSet`'s `O`, by `requires O: WeakOrd[T]`),
+/// whose provider the layout holds in that requirement's slot (`typing::sort_domain_binder_slots`;
+/// decided with the user 2026-12-13, "Hold O's provider"): `SortDomain[T = ByLength]` is not asked.
+fn condition_params(kb: &mut KnowledgeBase, sort: Symbol, params: &[DomainParam]) -> BTreeSet<usize> {
+    let binders: HashSet<Symbol> = crate::kb::typing::sort_domain_binder_slots(kb, sort)
+        .into_iter()
+        .map(|(key, _, _)| key)
         .collect();
-    let params_of: HashMap<Symbol, &[DomainParam]> = candidates
-        .iter()
-        .map(|c| (kb.canonical_sort_sym(c.job.sort), c.job.params.as_slice()))
-        .collect();
-    loop {
-        let mut changed = false;
-        for c in candidates {
-            let canon = kb.canonical_sort_sym(c.job.sort);
-            let mut found: BTreeSet<usize> = BTreeSet::new();
-            for fs in &c.fields {
-                for &(_, t) in fs {
-                    collect_conditions(kb, t, c, &conds, &params_of, &mut found);
-                }
-            }
-            let entry = conds.get_mut(&canon).expect("every candidate is seeded");
-            for i in found {
-                changed |= entry.insert(i);
-            }
-        }
-        if !changed {
-            return conds;
-        }
-    }
-}
-
-/// The parameters of `c` a field of type `t` fills — see [`condition_fixpoint`].
-fn collect_conditions(
-    kb: &KnowledgeBase,
-    t: TermId,
-    c: &Candidate,
-    conds: &HashMap<Symbol, BTreeSet<usize>>,
-    params_of: &HashMap<Symbol, &[DomainParam]>,
-    out: &mut BTreeSet<usize>,
-) {
-    if t == c.self_type {
-        return;
-    }
-    if let Some(i) = param_index(kb, t, &c.job.params) {
-        out.insert(i);
-        return;
-    }
-    // A tuple fills each of its components.
-    if let Some(components) = tuple_components(kb, t) {
-        for (_, component) in components {
-            collect_conditions(kb, component, c, conds, params_of, out);
-        }
-        return;
-    }
-    let Some(head) = type_head(kb, t) else {
-        return;
-    };
-    let hc = kb.canonical_sort_sym(head);
-    let (params, filled): (&[DomainParam], Vec<usize>) = match (conds.get(&hc), params_of.get(&hc)) {
-        (Some(set), Some(ps)) => (ps, set.iter().copied().collect()),
-        _ => match kb.sort_domain(hc) {
-            Some(e) => (e.params.as_slice(), e.conditions.clone()),
-            None => return,
-        },
-    };
-    for j in filled {
-        if let Some(arg) = condition_arg_term(kb, t, &params[j]) {
-            collect_conditions(kb, arg, c, conds, params_of, out);
-        }
-    }
+    (0..params.len()).filter(|&j| !binders.contains(&params[j].key)).collect()
 }
 
 /// The candidates that CAN be filled, as a GREATEST fixpoint: a sort drops out when some
@@ -999,27 +1014,10 @@ fn fillable_fixpoint(
                     if !field_fillable(kb, t, c, &alive, conds, &params_of) {
                         let field = kb.qualified_name_of(f);
                         let ctor = kb.qualified_name_of(c.job.ctors[ci].ctor);
-                        // 077 S3b step 6b — the whole-type test over a parameter of the sort.
-                        let named = c.job.params.iter().find(|p| {
-                            matches!(kb.get_term(p.var), Term::Var(Var::Global(v)) if kb.collect_vars(&t).contains(v))
-                        });
-                        let why = if let (true, Some(p)) = (
-                            crate::kb::typing::type_test_type(kb, &crate::eval::value::Value::term(t)).is_some(),
-                            named,
-                        ) {
-                            let (sort, param) = (kb.qualified_name_of(c.job.sort), kb.local_name_of(p.key));
-                            format!(
-                                "field `{field}` of constructor `{ctor}` names `{sort}`'s type \
-                                 parameter `{param}` inside a type whose domain tests the whole \
-                                 type. That test reads `{param}` as a type, which `{sort}`'s own \
-                                 domain does not hold, so the field cannot be filled",
-                            )
-                        } else {
-                            format!(
-                                "field `{field}` of constructor `{ctor}` has a type with no \
-                                 `SortDomain`, so the field cannot be filled",
-                            )
-                        };
+                        let why = format!(
+                            "field `{field}` of constructor `{ctor}` has a type with no \
+                             `SortDomain`, so the field cannot be filled",
+                        );
                         dropped.push((c.job.sort, why));
                         break 'fields;
                     }
@@ -1038,22 +1036,38 @@ fn fillable_fixpoint(
 
 /// Can a field of type `t` of candidate `c` be filled, given the sorts still `alive`?
 fn field_fillable(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     t: TermId,
     c: &Candidate,
     alive: &HashSet<Symbol>,
     conds: &HashMap<Symbol, BTreeSet<usize>>,
     params_of: &HashMap<Symbol, Vec<DomainParam>>,
 ) -> bool {
-    if t == c.self_type || param_index(kb, t, &c.job.params).is_some() {
+    // 077 S3b.6b++ — a value in a type's bracket (`3` in `Vec[T = T, N = 3]`, a `Denoted` type)
+    // has its one-value provider.
+    if t == c.self_type
+        || param_index(kb, t, &c.job.params).is_some()
+        || crate::kb::typing::is_denoted_type(kb, &t)
+    {
         return true;
     }
-    // 077 S3b step 6b — a field at a whole-type test (a marker or `Function` applied, an arrow) is
-    // filled through its type, where the type names none of the sort's parameters
-    // ([`evidence`]). One that names one is not: the test reads the parameter as a TYPE, and the
-    // sort's dictionary holds its parameters' domains (`SortDomain`), not their types.
-    if crate::kb::typing::type_test_type(kb, &crate::eval::value::Value::term(t)).is_some() {
-        return !term_mentions_params(kb, t, &c.job.params);
+    // 077 S3b.6b++ — an arrow is `Function` applied, and is filled as any sort's application is:
+    // through its provider, built from its arguments' (a marker's the same way). A closed effect
+    // row can be where each of its effects can; an open one cannot.
+    if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
+        return field_fillable(kb, applied, c, alive, conds, params_of);
+    }
+    match crate::kb::typing::effect_row_of(kb, &t) {
+        Some(crate::kb::typing::EffectRow::Closed(labels)) => {
+            return labels.iter().all(|label| {
+                !crate::kb::typing::effect_leaves_a_parameter_open(kb, label)
+                    && crate::kb::node_occurrence::value_to_term(kb, label)
+                        .is_ok_and(|l| field_fillable(kb, l, c, alive, conds, params_of))
+            })
+        }
+        Some(crate::kb::typing::EffectRow::Tail(var)) => return field_fillable(kb, var, c, alive, conds, params_of),
+        Some(crate::kb::typing::EffectRow::Open) => return false,
+        None => {}
     }
     // A tuple can be filled where each of its components can.
     if let Some(components) = tuple_components(kb, t) {
@@ -1444,10 +1458,31 @@ fn evidence(kb: &mut KnowledgeBase, t: TermId, c: &Candidate, entry: &SortDomain
             .unzip();
         return Evidence::Tuple(labels, subs);
     }
-    // 077 S3b step 6b — a whole-type test at a type with no parameter of the sort's
-    // ([`field_fillable`]), filled through its type as every such field is.
-    if crate::kb::typing::type_test_type(kb, &crate::eval::value::Value::term(t)).is_some() {
+    if !term_mentions_params(kb, t, &c.job.params) {
         return Evidence::Type(t);
+    }
+    // 077 S3b.6b++ — an arrow over the sort's parameters is filled through `Function`'s provider
+    // at the application it is, built from the arguments' ([`field_fillable`]); a closed effect
+    // row's holds one provider per effect, under the row's head.
+    if let Some(applied) = crate::kb::typing::arrow_as_function_term(kb, t) {
+        return evidence(kb, applied, c, entry);
+    }
+    match crate::kb::typing::effect_row_of(kb, &t) {
+        Some(crate::kb::typing::EffectRow::Closed(labels)) => {
+            let rows = crate::kb::typing::effects_rows_sym(kb).expect("an effect row names its head");
+            let subs = labels
+                .iter()
+                .map(|label| {
+                    let label = crate::kb::node_occurrence::value_to_term(kb, label)
+                        .unwrap_or_else(|e| panic!("an effect row's label is a type term: {e:?}"));
+                    evidence(kb, label, c, entry)
+                })
+                .collect();
+            return Evidence::Dict(rows, subs);
+        }
+        // A row that is one row variable is that variable: a parameter's evidence.
+        Some(crate::kb::typing::EffectRow::Tail(var)) => return evidence(kb, var, c, entry),
+        Some(crate::kb::typing::EffectRow::Open) | None => {}
     }
     let head = type_head(kb, t).expect("a fillable field type has a nominal head");
     let target = kb
@@ -1455,8 +1490,8 @@ fn evidence(kb: &mut KnowledgeBase, t: TermId, c: &Candidate, entry: &SortDomain
         .cloned()
         .expect("a fillable field type's sort has a SortDomain");
     // A sort whose `fill` reads no dictionary is filled through its type, whatever its
-    // arguments; so is a type that names none of the sort's parameters.
-    if target.conditions.is_empty() || !term_mentions_params(kb, t, &c.job.params) {
+    // arguments; so is a type that names none of the sort's parameters (above).
+    if target.conditions.is_empty() {
         return Evidence::Type(t);
     }
     // THE TYPER'S LAYOUT: the prefix `sub_offset` slots are never read by a `fill`, and a

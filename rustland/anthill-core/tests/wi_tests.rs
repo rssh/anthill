@@ -2815,6 +2815,12 @@ mod wi_v69ps_s3b6a_function_values_test;
 mod wi_v69ps_s3b6b_whole_type_test_test;
 #[path = "include/wi_v69ps_s3b6p_implicit_domain_test.rs"]
 mod wi_v69ps_s3b6p_implicit_domain_test;
+#[path = "include/wi_v69ps_s3b6pp_check_at_load_test.rs"]
+mod wi_v69ps_s3b6pp_check_at_load_test;
+#[path = "include/wi_v69ps_s3b6pp_provider_chains_test.rs"]
+mod wi_v69ps_s3b6pp_provider_chains_test;
+#[path = "include/wi_v69ps_s3b6pp_typer_only_test.rs"]
+mod wi_v69ps_s3b6pp_typer_only_test;
 #[path = "include/wi_dapcn_s35c_law_matched_one_way_test.rs"]
 mod wi_dapcn_s35c_law_matched_one_way_test;
 #[path = "include/wi_dapcn_s35c_query_typed_as_clause_test.rs"]

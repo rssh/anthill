@@ -302,7 +302,10 @@ fn a_scopes_goal_passes_what_a_committed_goal_would() {
 /// frame held no slot of `b`'s, and the citation was refused, "a requirement the caller writes
 /// answers it". FAILS with the screen's spec test backed out, by that refusal. A requirement OF
 /// THE SLOT'S SPEC still answers it (0rrqp's
-/// `a_collision_with_the_callers_requirement_or_a_second_slot_is_refused`).
+/// `a_collision_with_the_callers_requirement_or_a_second_slot_is_refused`). FAILS under 077
+/// S3b.6b++'s [O] too (`wi_v69ps_s3b6pp_provider_chains_test`; measured 2026-12-15), where a
+/// parameter a named requirement introduces is asked for its `SortDomain`: `cite` is refused,
+/// holding no `SortDomain` at `b.O`.
 #[test]
 fn a_requirement_of_another_spec_leaves_a_parameters_slot_to_it() {
     let src = r#"

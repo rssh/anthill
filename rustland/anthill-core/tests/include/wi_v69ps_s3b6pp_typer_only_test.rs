@@ -1,0 +1,556 @@
+//! 077 S3b step 6b++ (proposal 077 §9; WI-20261127-V69PS) — A SORT CHECKED ONLY AT LOAD.
+//! Decided with the user (2026-12-14): "No, typer only", "Refuse at load", "Into 6b++", "Refuse
+//! in scopes too", "Yes, in 6b++", "Yes, at the citation", "Yes, at the call"; and "WE HAVE NO
+//! DOMAIN, IT SHOULD BE ELIMINATED !!!".
+//!
+//! A sort with no constructors on which no operation is declared — a marker, `sort Marker[T] end`,
+//! whose values are those of the sorts that require it at a type, or `sort Base end` — gets a
+//! `SortDomain` provider whose `check` and `fill` hold of any value, and a column at its type runs
+//! no test. The typer checks such a type at load instead. It refuses:
+//!  * a construction or a call whose sort neither requires nor provides the type, at each
+//!    position a value meets a type;
+//!  * a value of some type there (a column of a relation whose clauses share no type), and one
+//!    that reaches the type through another variable, a generic position or a type built of it;
+//!  * the same in a negation or a branch;
+//!  * a citation that fixes a sort's parameter at such a type, where a clause of the sort narrows
+//!    a value of some type only with a test at that parameter;
+//!  * a call that fixes an operation's parameter so, where its body passes it to such a clause.
+//!
+//! The same step made a membership test (`SortDomain`, `Fillable`) answered at its type's own sort:
+//! a sort whose requirement has no provider has no domain, where a marker's provider answered it
+//! through the requirement.
+//!
+//! BACK-OUTS, measured at these rows (2026-12-15; one build, a switch per part, removed after;
+//! `docs/design/077-s3b-check-member.md`, "S3b.6b++ — the rows rewritten", has the runs). Each row
+//! names the switches that fail it; it passes the others by design, and the earlier letters of the
+//! step (`wi_v69ps_s3b6pp_provider_chains_test`) fail none of them. [TO] the marker's whole-type
+//! test and `Base`'s outer-type test derived again, as at 6b+ (the typer's part keys on the
+//! provider, so it is off too); [TT] the typer's part alone off; [TF] the flow judge off; [CI] the
+//! citation check off; [CA] the call check off; [ME] a membership test answered at a wider type.
+
+use crate::common::{
+    assert_refused_naming, interp_for, load_errors_of, load_kb_with, pattern_answer_counts, pattern_last_ints,
+    query_pattern_refusals, shown_rows,
+};
+use anthill_core::kb::KnowledgeBase;
+
+/// The values the rows read: `vals` holds a `Tag` (which requires `Marker[Int64]`), an `STag`
+/// (which requires `Marker[String]`) and an `Int64`, so no type is shared by its second column.
+/// One column at each type. Each row loads this base with its own part ([`program`]).
+const BASE: &str = r#"
+namespace s3b6t
+  import anthill.prelude.{Int64, String, Error, EmptyStream, List}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain, Term}
+  sort Marker[T] end
+  sort Other[T] end
+  sort Base end
+  sort Tag
+    entity tag(n: Int64)
+    requires Marker[Int64]
+  end
+  sort STag
+    entity stag(s: String)
+    requires Marker[String]
+  end
+  sort Boom
+    entity boom(s: String)
+    requires Base
+  end
+  sort Box
+    entity box(v: Marker[Int64])
+  end
+  sort Wrap[T]
+    entity w
+    rule el(?x: T) :- true
+  end
+  fact vals("tag", tag(1))
+  fact vals("stag", stag("a"))
+  fact vals("one", 1)
+  rule col(?x: Marker[Int64]) :- true
+  rule colS(?x: Marker[String]) :- true
+  rule colO(?x: Other[Int64]) :- true
+  rule colB(?x: Base) :- true
+  rule colT(?x: Tag) :- true
+  rule colBox(?x: Box) :- true
+  rule tagVal(?t, ?x: Tag) :- vals(?t, ?x)
+PART
+end
+"#;
+
+/// Sorts whose clauses read a value of some type, `vals`'s, at their parameter, and operations
+/// that pass a parameter of their own to them: what a citation and a call fix.
+const FWD: &str = r#"
+  sort Fwd[A]
+    entity fwd
+    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?x)
+    rule goOn(?t) :- go(?t)
+    operation cntIn() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = go.takeN(5).length()
+    operation cntIn2() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = cntIn()
+  end
+  sort Fwd2[B]
+    entity fwd2
+    rule go2(?t) :- Fwd[B].go(?t)
+    operation viaB() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[B] = cnt[B]()
+  end
+  operation cnt[X]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] = Fwd[X].go.takeN(5).length()
+  operation cntOf[X](x: X) -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] = Fwd[X].go.takeN(5).length()
+  operation via[Y]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[Y] = cnt[Y]()
+  operation app[P](f: (P) -> Int64 @ {Error, Error[EmptyStream]}, p: P) -> Int64 effects {Error, Error[EmptyStream]} = f(p)
+"#;
+
+/// [`BASE`] with `part` inside its namespace.
+fn program(part: &str) -> String {
+    BASE.replace("PART\n", &format!("{part}\n"))
+}
+
+/// The answers of the unary relation `s3b6t.<name>`, each asserted definite, as printed.
+fn answers_in(kb: &mut KnowledgeBase, name: &str) -> Vec<String> {
+    let rows = shown_rows(kb, &format!("s3b6t.{name}"));
+    rows.iter()
+        .map(|(answer, definite)| {
+            assert!(*definite, "{name}: a definite answer, got {rows:?}");
+            answer.clone()
+        })
+        .collect()
+}
+
+/// `(definite answers, answers)` of the goal `s3b6t.<goal>`.
+fn counts(kb: &mut KnowledgeBase, goal: &str) -> (usize, usize) {
+    pattern_answer_counts(kb, &format!("s3b6t.{goal}"))
+}
+
+/// Each `(part, words)`: [`BASE`] with `part` is refused at load, naming every one of `words`.
+fn each_refused(cases: &[(&str, &[&str])]) {
+    for (part, words) in cases {
+        assert_refused_naming(&load_errors_of(&program(part)), words, part);
+    }
+}
+
+/// What a refusal of a value of some type at `Marker[Int64]` says, past the position it names.
+const SOME_TYPE: &[&str] = &[
+    "expected Marker[T = Int64], got a value of some type",
+    "`Marker[T = Int64]` is checked only at load: when the program runs, no test reads a value there",
+];
+
+/// A CONSTRUCTION OF ANOTHER SORT IS REFUSED AT LOAD, at each position a value meets the type: a
+/// rule's column, an entity's field (in a rule and in a fact), `SortDomain[T = …].check` and
+/// `.fill`, a generic column its bracket puts at the type, a rule with no type on its column that
+/// passes the value to one, an operation's parameter, and a query's goal. `stag(s: "a")` is an
+/// `STag`, which requires `Marker[String]` and not `Marker[Int64]`; `tag(n: 1)` is no
+/// `Marker[String]`, no `Other[Int64]` and no `Base`. Until 6b++ each loaded and the run time's
+/// test refused the value when it ran (6b's whole-type test, `Base`'s outer-type test). So is a
+/// variable that holds one at an entity's field (`?x <=> stag("a"), ?y <=> box(v: ?x)`), as the
+/// construction written there is: found by the step's review (2026-12-15), where it loaded.
+///
+/// FAILS under [TO] and [TT]: each loads. FAILS under [FV] too, the variable at the field alone
+/// (the field's refusal of a variable backed out).
+#[test]
+fn a_construction_of_another_sort_is_refused_where_it_meets_the_type() {
+    const STAG: &[&str] = &["expected Marker[T = Int64], got STag"];
+    each_refused(&[
+        ("  rule p() :- col(stag(\"a\"))", &["col._1 (rule-column): expected Marker[T = Int64], got STag"]),
+        ("  rule p() :- colS(tag(1))", &["colS._1 (rule-column): expected Marker[T = String], got Tag"]),
+        ("  rule p() :- colO(tag(1))", &["colO._1 (rule-column): expected Other[T = Int64], got Tag"]),
+        ("  rule p() :- colB(tag(1))", &["colB._1 (rule-column): expected Base, got Tag"]),
+        ("  rule p() :- colBox(box(v: stag(\"a\")))", &["box.v (entity-field): expected Marker[T = Int64], got STag"]),
+        ("  fact holdsB(box(v: stag(\"a\")))", STAG),
+        (
+            "  rule p(?y) :- ?x <=> stag(\"a\"), ?y <=> box(v: ?x)",
+            &["box.v (entity-field): expected Marker[T = Int64], got STag"],
+        ),
+        ("  rule p() :- SortDomain[Marker[Int64]].check(stag(\"a\"))", &["check._1 (rule-column)", STAG[0]]),
+        ("  rule p() :- SortDomain[Marker[Int64]].fill(stag(\"a\"))", &["fill._1 (rule-column)", STAG[0]]),
+        ("  rule p() :- Wrap[Marker[Int64]].el(stag(\"a\"))", &["el._1 (rule-column)", STAG[0]]),
+        ("  rule r(?x) :- col(?x)\n  rule p() :- r(stag(\"a\"))", STAG),
+        (
+            "  operation takeM(x: Marker[Int64]) -> Int64 = 1\n  rule p(?r) :- ?r <=> takeM(stag(\"a\"))",
+            &["takeM.x (op-arg): expected Marker[T = Int64], got STag"],
+        ),
+    ]);
+    let mut kb = load_kb_with(&program(""));
+    assert_refused_naming(&query_pattern_refusals(&mut kb, "s3b6t.col(s3b6t.STag.stag(\"a\"))"), STAG, "a query");
+}
+
+/// THE CONTROL: A CONSTRUCTION OF A SORT THAT REQUIRES THE TYPE LOADS, AND HOLDS, at the same
+/// positions: `tag(n: 1)` at `Marker[Int64]`, `stag(s: "a")` at `Marker[String]`, `boom(s: "b")` at
+/// `Base`; and a variable that holds `tag(n: 1)` at `box`'s field (`p8`). Passes under every switch
+/// by design.
+#[test]
+fn a_construction_of_a_sort_that_requires_the_type_holds() {
+    let mut kb = load_kb_with(&program(
+        "  rule p1() :- col(tag(1))
+  rule p2() :- colS(stag(\"a\"))
+  rule p3() :- colB(boom(\"b\"))
+  rule p4() :- colBox(box(v: tag(1)))
+  rule p5() :- Wrap[Marker[Int64]].el(tag(1))
+  rule p6() :- SortDomain[Marker[Int64]].check(tag(1))
+  operation takeM(x: Marker[Int64]) -> Int64 = 1
+  rule p7(?r) :- ?r <=> takeM(tag(1))
+  rule p8() :- ?x <=> tag(1), ?y <=> box(v: ?x), colBox(?y)",
+    ));
+    for p in ["p1()", "p2()", "p3()", "p4()", "p5()", "p6()", "p8()"] {
+        assert_eq!(counts(&mut kb, p), (1, 1), "{p}");
+    }
+    assert_eq!(pattern_last_ints(&mut kb, "s3b6t.p7(?r)"), [1]);
+}
+
+/// A COLUMN AT THE TYPE RUNS NO TEST: asked of an unbound value, `col`, `colB`, `el` at
+/// `Marker[Int64]` and `SortDomain[T = Marker[Int64]].fill` each answer once, the value unbound,
+/// with no goal left. Until 6b++ the test waited on the unbound value: one answer, conditional.
+///
+/// FAILS under [TO].
+#[test]
+fn a_column_at_the_type_runs_no_test() {
+    let mut kb = load_kb_with(&program(
+        "  rule wl(?x) :- Wrap[Marker[Int64]].el(?x)\n  rule fl(?x) :- SortDomain[Marker[Int64]].fill(?x)",
+    ));
+    for goal in ["col(?x)", "colB(?x)", "wl(?x)", "fl(?x)"] {
+        assert_eq!(counts(&mut kb, goal), (1, 1), "{goal}");
+    }
+}
+
+/// A VALUE OF SOME TYPE IS REFUSED AT LOAD where it meets the type: `vals`'s second column has no
+/// type its clauses share, and nothing at run time would tell its `Tag` from its `STag` or its
+/// `1`. The same positions as the constructions' row, a head's bound and a relation of rules
+/// (`src`) too, and a value read through a column at `Term`, which tests nothing. Until 6b++ the
+/// run time's test answered "tag" alone.
+///
+/// FAILS under [TO] and [TT]: each loads.
+#[test]
+fn a_value_of_some_type_is_refused_where_it_meets_the_type() {
+    let with = |position: &'static str| -> Vec<&'static str> {
+        let mut words = vec![position];
+        words.extend_from_slice(SOME_TYPE);
+        words
+    };
+    let cases: Vec<(&str, Vec<&str>)> = vec![
+        ("  rule q(?t) :- vals(?t, ?x), col(?x)", with("col._1 (rule-column)")),
+        ("  rule q(?t, ?x: Marker[Int64]) :- vals(?t, ?x)", with("q.x (rule-bound)")),
+        ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].check(?x)", with("check._1 (rule-column)")),
+        ("  rule q(?t) :- vals(?t, ?x), SortDomain[Marker[Int64]].fill(?x)", with("fill._1 (rule-column)")),
+        ("  rule q(?t) :- vals(?t, ?x), Wrap[Marker[Int64]].el(?x)", with("el._1 (rule-column)")),
+        ("  rule q(?t) :- vals(?t, ?x), colBox(box(v: ?x))", with("box.v (entity-field)")),
+        (
+            "  operation takeM(x: Marker[Int64]) -> Int64 = 1\n  rule q(?t, ?r) :- vals(?t, ?x), ?r <=> takeM(?x)",
+            with("takeM.x (op-arg)"),
+        ),
+        ("  rule tv(?t, ?x: Term) :- vals(?t, ?x)\n  rule q(?t) :- tv(?t, ?x), col(?x)", SOME_TYPE.to_vec()),
+        ("  rule src(?x) :- vals(?t, ?x)\n  rule q(?x) :- src(?x), col(?x)", with("`src._1` has no type its clauses share")),
+        (
+            "  rule q(?t) :- vals(?t, ?x), colB(?x)",
+            vec!["expected Base, got a value of some type", "`Base` is checked only at load"],
+        ),
+    ];
+    for (part, words) in &cases {
+        assert_refused_naming(&load_errors_of(&program(part)), words, part);
+    }
+}
+
+/// THE CONTROL: THE WAY OUT IS A TEST AT A TYPE THAT HAS ONE. A column at `Tag` (`tagVal`, or
+/// `colT` before or after), or `<=>` against a construction, narrows `vals`'s value first, and the
+/// clause answers "tag" alone. Passes under every switch by design.
+#[test]
+fn the_way_out_is_a_test_at_a_type_that_has_one() {
+    let mut kb = load_kb_with(&program(
+        "  rule q1(?t) :- tagVal(?t, ?x), col(?x)
+  rule q2(?t) :- tagVal(?t, ?x), colBox(box(v: ?x))
+  rule q3(?t) :- vals(?t, ?x), ?x <=> tag(?n), col(?x)
+  rule q4(?t) :- vals(?t, ?x), col(?x), colT(?x)
+  rule q5(?t) :- vals(?t, ?x), colT(?x), col(?x)",
+    ));
+    for q in ["q1", "q2", "q3", "q4", "q5"] {
+        assert_eq!(answers_in(&mut kb, q), ["\"tag\""], "{q}");
+    }
+}
+
+/// A MISFIT IN A SCOPE IS REFUSED TOO ("Refuse in scopes too"): in a negation, in a branch of
+/// `|`, and a value of some type there. At a type with a test such a goal fails when it runs
+/// (077 S3.5c), and nothing runs at this one: `not(col(stag("a")))` would hold of nothing it
+/// tested. THE CONTROL: `not(colI("a"))` at `Int64` loads and holds, as S3.5c decided; a value a
+/// test narrowed is taken in a scope (`tagVal`), and `not(col(tag(1)))` has no answer.
+///
+/// FAILS under [TO] and [TT]: each loads.
+#[test]
+fn a_misfit_in_a_scope_is_refused() {
+    const STAG: &[&str] = &["expected Marker[T = Int64], got STag"];
+    each_refused(&[
+        ("  rule p() :- not(col(stag(\"a\")))", STAG),
+        ("  rule p() :- not(col(1))", &["expected Marker[T = Int64], got Int64"]),
+        ("  rule p() :- col(stag(\"a\")) | true", STAG),
+        ("  rule p() :- not(Wrap[Marker[Int64]].el(stag(\"a\")))", STAG),
+        ("  rule p() :- not(SortDomain[Marker[Int64]].check(stag(\"a\")))", STAG),
+        ("  rule p() :- not(SortDomain[Marker[Int64]].fill(stag(\"a\")))", STAG),
+        ("  rule q(?t) :- vals(?t, ?x), not(col(?x))", SOME_TYPE),
+        ("  rule q(?t) :- vals(?t, ?x), (col(?x) | true)", SOME_TYPE),
+        ("  rule q(?t) :- not(vals(?t, ?x), col(?x))", SOME_TYPE),
+        ("  rule q(?t) :- vals(?t, ?x), not(SortDomain[Marker[Int64]].check(?x))", SOME_TYPE),
+        ("  rule q(?t) :- not(vals(?t, ?x), SortDomain[Marker[Int64]].check(?x))", SOME_TYPE),
+    ]);
+    let mut kb = load_kb_with(&program(
+        "  rule colI(?x: Int64) :- true
+  rule p1() :- not(colI(\"a\"))
+  rule p2() :- not(col(tag(1)))
+  rule q1(?t) :- tagVal(?t, ?x), not(col(?x))
+  rule q2(?t) :- tagVal(?t, ?x), not(SortDomain[Marker[Int64]].check(?x))",
+    ));
+    assert_eq!(counts(&mut kb, "p1()"), (1, 1), "`not(colI(\"a\"))` at `Int64`");
+    assert_eq!(counts(&mut kb, "p2()"), (0, 0), "`not(col(tag(1)))`");
+    assert!(answers_in(&mut kb, "q1").is_empty());
+    assert!(answers_in(&mut kb, "q2").is_empty());
+}
+
+/// A VALUE OF SOME TYPE THAT FLOWS TO THE TYPE IS REFUSED ("Yes, in 6b++"): through another
+/// variable (`?y <=> ?x`), through a generic position that takes any value (`anyRel`, `idM`), and
+/// at a type built of the marker, whose test holds at each part (`List[Marker[Int64]]`,
+/// `Box2[Marker[Int64]]`), in a scope too. A column at a type with a test narrows the value
+/// first, and the clause loads: over `vals`, `col` then `colT` answers "tag"; over a relation of
+/// `List[Tag]`, `colL` answers "t"; `not(colT(?x), col(?x))` answers "stag" and "one". Until 6b++
+/// the run time's whole-type test answered "tag" alone for the three flows and nothing for the
+/// three types built of the marker.
+///
+/// FAILS under [TF], [TT] and [TO]: each loads.
+#[test]
+fn a_value_of_some_type_that_flows_to_the_type_is_refused() {
+    const LIST: &str = "  fact lvals(\"l\", cons(head: stag(\"a\"), tail: nil()))
+  fact lvals(\"i\", 1)
+  rule colL(?l: List[Marker[Int64]]) :- true
+";
+    let list = |rule: &str| format!("{LIST}{rule}");
+    let parts = [
+        "  rule q(?t) :- vals(?t, ?x), ?y <=> ?x, col(?y)".to_string(),
+        "  rule anyRel(?x) :- true\n  rule q(?t) :- vals(?t, ?x), col(?x), anyRel(?x)".to_string(),
+        "  operation idM[A](x: A) -> A = x\n  rule q(?t, ?y) :- vals(?t, ?x), ?y <=> idM(?x), col(?y)".to_string(),
+        list("  rule q(?t) :- lvals(?t, ?x), colL(?x)"),
+        list("  rule q(?t) :- lvals(?t, ?x), SortDomain[List[Marker[Int64]]].check(?x)"),
+        list("  rule q(?t, ?x: List[Marker[Int64]]) :- lvals(?t, ?x)"),
+        "  sort Box2[T]
+    entity box2(v: T)
+  end
+  fact bvals(\"b\", box2(v: stag(\"a\")))
+  fact bvals(\"i\", 1)
+  rule colB2(?b: Box2[Marker[Int64]]) :- true
+  rule q(?t) :- bvals(?t, ?x), colB2(?x)"
+            .to_string(),
+        "  rule anyRel(?x) :- true\n  rule q(?t) :- vals(?t, ?x), anyRel(?x), not(col(?x))".to_string(),
+        "  rule q(?t) :- vals(?t, ?x), not(?y <=> ?x, col(?y))".to_string(),
+        list("  rule q() :- not(lvals(?t, ?x), colL(?x))"),
+        "  rule q(?t) :- vals(?t, ?x), (col(?x) | colT(?x))".to_string(),
+    ];
+    for part in &parts {
+        assert_refused_naming(
+            &load_errors_of(&program(part)),
+            &["got a value of some type", "is checked only at load"],
+            part,
+        );
+    }
+    let mut kb = load_kb_with(&program(
+        "  fact tl(\"t\", cons(head: tag(1), tail: nil()))
+  rule colL(?l: List[Marker[Int64]]) :- true
+  rule q1(?t) :- tl(?t, ?x), colL(?x)
+  rule q2(?t) :- vals(?t, ?x), not(colT(?x), col(?x))
+  rule q3(?t) :- vals(?t, ?x), colT(?x), not(col(?x))",
+    ));
+    assert_eq!(answers_in(&mut kb, "q1"), ["\"t\""]);
+    let mut q2 = answers_in(&mut kb, "q2");
+    q2.sort();
+    assert_eq!(q2, ["\"one\"", "\"stag\""]);
+    assert!(answers_in(&mut kb, "q3").is_empty());
+}
+
+/// A CITATION AT THE TYPE IS REFUSED WHERE THE CLAUSE RELIES ON IT ("Yes, at the citation"):
+/// `Fwd[A]`'s `go` narrows `vals`'s value only with `el` at `A`, and `Fwd[Marker[Int64]].go`
+/// would answer all three of `vals`. Refused in a rule body, as a query, at a type built of the
+/// marker, through a clause that cites `go` (`goOn`, and `Fwd2[B]`'s `go2` across sorts), at a
+/// head's bound (`Box3`), at `SortDomain[A].check` (`Fwd5`), through `?y <=> ?x` (`Fwd13`), in a
+/// negation (`Fwd14`), through a clause with a head's bound at its own parameter that cites `go`
+/// (`Fwd16`), and in an operation's body and a `const`'s. Until 6b++'s check each loaded
+/// and answered all three (an operation's count, 3). THE CONTROL: each at `Int64` answers "one";
+/// a clause whose test at a type with one narrows the value (`Fwd15`, `colT`) answers "tag"; a
+/// clause whose value the citation types (`Fwd6`, cited with `tag(1)`) holds.
+///
+/// `Fwd16`, found by the step's review (2026-12-15): `rule go(?t, ?y: B) :- Fwd[B].go(?t)`. At 6b+
+/// the clause was refused, "a type nothing in it fixes" (the head's bound puts `B` in the frame, and
+/// the goal's type reached the implicit `SortDomain` read as a slot of it, which the read did not
+/// place); fixed, it answers "one" at `Int64` ("FAILS under [FS]", that fix backed out, every case
+/// here, the base not loading). And the clause relies on `B` only where what its goal fixes is read
+/// through the slot: backed out ([FR]), `Fwd16[Marker[Int64]].go(?t, ?)` loads.
+///
+/// FAILS under [CI]: each loads. FAILS under [TF], [TT] and [TO] too: a clause relies on a
+/// parameter by the flow judge's verdict, and with the judge off none does.
+#[test]
+fn a_citation_at_the_type_is_refused_where_the_clause_relies_on_it() {
+    const MORE: &str = "  sort Box3[T]
+    entity b3
+    rule pr(?t, ?x: T) :- vals(?t, ?x)
+  end
+  sort Fwd5[A]
+    entity fwd5
+    rule go(?t) :- vals(?t, ?x), SortDomain[A].check(?x)
+  end
+  sort Fwd13[A]
+    entity fwd13
+    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?y), ?y <=> ?x
+  end
+  sort Fwd14[A]
+    entity fwd14
+    rule go(?t) :- vals(?t, ?x), not(Wrap[A].el(?x))
+  end
+  sort Fwd15[A]
+    entity fwd15
+    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?x), colT(?x)
+  end
+  sort Fwd6[A]
+    entity fwd6
+    rule go(?x: A) :- Wrap[A].el(?x)
+  end
+  sort Fwd16[B]
+    entity fwd16
+    rule go(?t, ?y: B) :- Fwd[B].go(?t)
+  end
+";
+    let with = |line: &str| program(&format!("{FWD}{MORE}{line}"));
+    let names = |sort: &str, param: &str, rule: &str| -> Vec<String> {
+        vec![
+            format!("expected a type for `{sort}`'s `{param}` that a test can check when the program runs"),
+            format!("where `{rule}` reads a value of some type at `{param}` alone"),
+        ]
+    };
+    let cases: Vec<(&str, Vec<String>)> = vec![
+        ("  rule q(?t) :- Fwd[Marker[Int64]].go(?t)", names("Fwd", "A", "go")),
+        ("  rule q(?t) :- Fwd[List[Marker[Int64]]].go(?t)", names("Fwd", "A", "go")),
+        ("  rule q(?t) :- Fwd[Marker[Int64]].goOn(?t)", names("Fwd", "A", "goOn")),
+        ("  rule q(?t) :- Fwd2[Marker[Int64]].go2(?t)", names("Fwd2", "B", "go2")),
+        ("  rule q(?t) :- Box3[Marker[Int64]].pr(?t, ?x)", names("Box3", "T", "pr")),
+        ("  rule q(?t) :- Fwd5[Marker[Int64]].go(?t)", names("Fwd5", "A", "go")),
+        ("  rule q(?t) :- Fwd13[Marker[Int64]].go(?t)", names("Fwd13", "A", "go")),
+        ("  rule q(?t) :- Fwd14[Marker[Int64]].go(?t)", names("Fwd14", "A", "go")),
+        ("  rule q(?t) :- Fwd16[Marker[Int64]].go(?t, ?)", names("Fwd16", "B", "go")),
+        (
+            "  operation cntM() -> Int64 effects {Error, Error[EmptyStream]} = Fwd[Marker[Int64]].go.takeN(5).length()",
+            names("Fwd", "A", "go"),
+        ),
+        ("  const cM: Int64 = Fwd[Marker[Int64]].go.takeN(5).length()", names("Fwd", "A", "go")),
+    ];
+    for (line, words) in &cases {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_refused_naming(&load_errors_of(&with(line)), &words, line);
+    }
+    let mut kb = load_kb_with(&with(
+        "  rule q1(?t) :- Fwd[Int64].go(?t)
+  rule q2(?t) :- Fwd[Int64].goOn(?t)
+  rule q3(?t) :- Fwd2[Int64].go2(?t)
+  rule q4(?t) :- Fwd15[Marker[Int64]].go(?t)
+  rule p5() :- Fwd6[Marker[Int64]].go(tag(1))
+  rule q6(?t) :- Fwd16[Int64].go(?t, 5)",
+    ));
+    for q in ["q1", "q2", "q3", "q6"] {
+        assert_eq!(answers_in(&mut kb, q), ["\"one\""], "{q}");
+    }
+    assert_eq!(answers_in(&mut kb, "q4"), ["\"tag\""]);
+    assert_eq!(counts(&mut kb, "p5()"), (1, 1));
+    assert_refused_naming(
+        &query_pattern_refusals(&mut kb, "s3b6t.Fwd[s3b6t.Marker[anthill.prelude.Int64]].go(?t)"),
+        &["the query's goal of `s3b6t.Fwd.go` needs a type for `Fwd`'s `A` that a test can check when the program runs"],
+        "the citation as a query",
+    );
+}
+
+/// A CALL AT THE TYPE IS REFUSED WHERE THE OPERATION RELIES ON IT ("Yes, at the call"): `cnt[X]`
+/// cites `go` at its own `X`, and the `SortDomain[T = Marker[Int64]]` a call builds for its
+/// `requires` holds of any value, so `cnt[Marker[Int64]]()` would count all three of `vals`.
+/// Refused: the generic call, a member called at its sort's parameter (`cntIn`), a call that
+/// passes its own parameter on (`via`, `cntIn2`, across sorts `viaB`), a call in a rule body, at a
+/// type built of the marker, a parameter the call infers from an argument (`cntOf(m)`), and the
+/// operation as a function value (`app(cntOf, m)`). Until 6b++'s check each loaded and counted 3.
+/// THE CONTROL: each at `Int64` runs, and counts the one `Int64`.
+///
+/// FAILS under [CA]: each loads. FAILS under [TF], [TT] and [TO] too: an operation relies on what
+/// the clauses it cites rely on, the flow judge's verdict, and with the judge off none does.
+#[test]
+fn a_call_at_the_type_is_refused_where_the_operation_relies_on_it() {
+    const EFF: &str = "-> Int64 effects {Error, Error[EmptyStream]}";
+    let names = |op: &str, param: &str, passer: &str| -> Vec<String> {
+        vec![
+            format!("expected a type for `{op}`'s `{param}` that a test can check when the program runs"),
+            format!("where `{passer}` passes `{param}` to a clause that reads a value of some type at it alone"),
+        ]
+    };
+    let cases: Vec<(String, Vec<String>)> = vec![
+        (format!("  operation atM() {EFF} = cnt[Marker[Int64]]()"), names("cnt", "X", "cnt")),
+        (format!("  operation atM() {EFF} = Fwd[Marker[Int64]].cntIn()"), names("Fwd", "A", "cntIn")),
+        (format!("  operation atM() {EFF} = via[Marker[Int64]]()"), names("via", "Y", "via")),
+        (format!("  operation atM() {EFF} = Fwd[Marker[Int64]].cntIn2()"), names("Fwd", "A", "cntIn2")),
+        (format!("  operation atM() {EFF} = Fwd2[Marker[Int64]].viaB()"), names("Fwd2", "B", "viaB")),
+        ("  rule q(?n) :- ?n <=> Fwd[Marker[Int64]].cntIn()".to_string(), names("Fwd", "A", "cntIn")),
+        (format!("  operation atM() {EFF} = cnt[List[Marker[Int64]]]()"), names("cnt", "X", "cnt")),
+        (format!("  operation atO(m: Marker[Int64]) {EFF} = cntOf(m)"), names("cntOf", "X", "cntOf")),
+        (format!("  operation atF(m: Marker[Int64]) {EFF} = app(cntOf, m)"), names("cntOf", "X", "cntOf")),
+    ];
+    for (line, words) in &cases {
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        assert_refused_naming(&load_errors_of(&program(&format!("{FWD}{line}"))), &words, line);
+    }
+    let src = program(&format!(
+        "{FWD}  operation atI() {EFF} = cnt[Int64]()
+  operation atI2() {EFF} = Fwd[Int64].cntIn()
+  operation atV() {EFF} = via[Int64]()
+  operation atS() {EFF} = Fwd[Int64].cntIn2()
+  operation atB() {EFF} = Fwd2[Int64].viaB()
+  rule q(?n) :- ?n <=> Fwd[Int64].cntIn()"
+    ));
+    let mut interp = interp_for(&src);
+    for entry in ["atI", "atI2", "atV", "atS", "atB"] {
+        let got = interp
+            .call(&format!("s3b6t.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value);
+        assert!(matches!(got, Ok(anthill_core::eval::Value::Int(1))), "{entry}: {got:?}");
+    }
+    let mut kb = load_kb_with(&src);
+    assert_eq!(pattern_last_ints(&mut kb, "s3b6t.q(?n)"), [1]);
+}
+
+/// A MEMBERSHIP TEST IS ANSWERED AT ITS TYPE'S OWN SORT. `Tag` requires `Marker[Int64]`, and no
+/// provider of `Marker[Int64]` is written, so `Tag`'s own `SortDomain` provider does not hold:
+/// `SortDomain[T = Tag]` is refused at load, as `eq` at `Tag` is, and so is a call that needs it
+/// (`cnt[Tag]()`). Before, the marker's provider, which holds of any value since 6b++, answered it
+/// through `Tag <: Marker[Int64]`: `SortDomain[Tag].check(1)` held, and `cnt[Tag]()` counted 3.
+/// With `sort MP` providing `Marker[Int64]`, `Tag` has its domain: `check(1)` has no answer,
+/// `check(tag(1))` holds, and `cnt[Tag]()` counts the one `Tag`. THE CONTROL: a clause at `Tag`
+/// with no `SortDomain` goal (`Fwd[Tag].go`) answers "tag" with no provider written.
+///
+/// FAILS under [ME]: the refusals load, and `SortDomain[Tag].check(1)` holds.
+#[test]
+fn a_membership_test_is_answered_at_the_types_own_sort() {
+    let unmet = ["no provider answers `s3b6t.Marker[T = anthill.prelude.Int64]`"];
+    each_refused(&[
+        ("  rule p() :- SortDomain[Tag].check(1)", &unmet),
+        ("  rule p() :- SortDomain[Tag].check(tag(1))", &unmet),
+        ("  rule p(?x) :- SortDomain[Tag].fill(?x)", &unmet),
+    ]);
+    assert_refused_naming(
+        &load_errors_of(&program(&format!(
+            "{FWD}  operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[Tag]()"
+        ))),
+        &["requirement `anthill.reflect.SortDomain[T = s3b6t.Tag]` cannot be supplied for call to `s3b6t.cnt`"],
+        "`cnt[Tag]()` with no provider of `Marker[Int64]`",
+    );
+    let mut kb = load_kb_with(&program(&format!("{FWD}  rule q(?t) :- Fwd[Tag].go(?t)")));
+    assert_eq!(answers_in(&mut kb, "q"), ["\"tag\""], "`Fwd[Tag].go` needs no provider");
+
+    let src = program(&format!(
+        "{FWD}  sort MP
+    provides Marker[Int64]
+  end
+  rule p1() :- SortDomain[Tag].check(1)
+  rule p2() :- SortDomain[Tag].check(tag(1))
+  operation atT() -> Int64 effects {{Error, Error[EmptyStream]}} = cnt[Tag]()"
+    ));
+    let mut kb = load_kb_with(&src);
+    assert_eq!(counts(&mut kb, "p1()"), (0, 0), "`check(1)` at `Tag`");
+    assert_eq!(counts(&mut kb, "p2()"), (1, 1), "`check(tag(1))` at `Tag`");
+    let got = interp_for(&src)
+        .call("s3b6t.atT", &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value);
+    assert!(matches!(got, Ok(anthill_core::eval::Value::Int(1))), "`cnt[Tag]()`: {got:?}");
+}

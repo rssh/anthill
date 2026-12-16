@@ -6617,14 +6617,23 @@ pub fn value_to_term(
 /// nothing here.
 pub fn value_as_occurrence(kb: &mut KnowledgeBase, v: &Value) -> Rc<NodeOccurrence> {
     use crate::kb::term_view::{TermView, ViewHead};
-    // TWO CARRIERS OWN A MATERIALIZER, and that is the whole of the carrier match: a
-    // `Node` IS an occurrence, and a `Term` has `materialize_from_handle` — the
-    // iterative walker that also decodes `visit_fn`'s keyed reflect forms. Everything
-    // else is read through the VIEW below rather than enumerated, so a carrier added
-    // later needs no arm here.
+    // THREE CARRIERS OWN A MATERIALIZER, and that is the whole of the carrier match: a
+    // `Node` IS an occurrence, a `Term` has `materialize_from_handle` — the iterative
+    // walker that also decodes `visit_fn`'s keyed reflect forms — and an `OpRef` is
+    // spliced whole (its arm says why). Everything else is read through the VIEW below
+    // rather than enumerated, so a carrier added later needs no arm here.
     match v {
         Value::Node(o) => return Rc::clone(o),
         Value::Term { id, .. } => return materialize_from_handle(kb, *id),
+        // A FUNCTION VALUE STAYS ONE, the third carrier with a materializer of its own: the view
+        // of an `OpRef` is data that names its operation, `OpRef(op: seven)`, and nothing turns
+        // that back into a value the evaluator applies. MEASURED (077 S3b.6b++): a list of
+        // function values passed through a rule's column, `keepL(getL(), ?l)`, reached
+        // `runFirst(?l)` as that data, and `h()` there failed, "unknown operation: h"; and
+        // `seven` passed as its function value (decided with the user 2026-12-16, "Pass the
+        // function") reached `runThunk` so. Read through the view, the spliced value is the same
+        // shape to every reader of the goal.
+        Value::OpRef { .. } => return NodeOccurrence::new_expr(Expr::Spliced(v.clone()), empty_span(), None),
         _ => {}
     }
     let ViewHead::Functor {

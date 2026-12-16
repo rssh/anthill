@@ -23479,8 +23479,18 @@ pub(crate) struct DomainJob {
     /// The namespace/sort the derived clause is asserted into — the same one the sort's
     /// induction rule takes.
     pub(crate) domain: Symbol,
-    /// The sort's declared type parameters in declaration order.
+    /// The sort's declared type parameters in declaration order, a constructor parameter (`F` of
+    /// `sort Tag[F[T]]`) included: its provider holds one at each (077 S3b.6b++).
     pub(crate) params: Vec<crate::kb::fill_derive::DomainParam>,
+    /// The parameters [`KnowledgeBase::record_domain_params`] records for the sort: the table
+    /// that fills a written type's unwritten parameters with fresh variables
+    /// (`expand_unwritten_type_params`), at which a bare field declines its sort
+    /// (`bare_parameterised_sort_in`). A sort with constructors records its plain parameters (`sort
+    /// T = ?`), as before it held a provider at a constructor parameter; a whole-type test (a
+    /// marker's, `Function`'s) records none (`None`): neither was done to these sorts before they
+    /// had a domain, and the test needs neither — `Function[A = Int64, B = Int64]`'s row is its
+    /// default, `{}`, and a field at a bare `Function` is tested at any function type.
+    pub(crate) recorded_params: Option<Vec<crate::kb::fill_derive::DomainParam>>,
     /// One entry per constructor, in DECLARATION order. EMPTY for a sort with no constructors
     /// and no type parameter (`sort Base end`; proposal 077 question 9), whose `fill` is the
     /// outer-type test ([`crate::kb::fill_derive::run`]).
@@ -23762,14 +23772,9 @@ pub fn derive_sort_domains(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 conditions: Vec::new(),
             })
         });
-        // 077 S3b step 6b — a whole-type test's parameters (a marker's, `Function`'s) are not
-        // recorded: the table is what fills a written type's unwritten parameters with fresh
-        // variables (`expand_unwritten_type_params`), and a bare field at one declines its sort
-        // (`bare_parameterised_sort_in`). Neither was done to these sorts before they had a domain,
-        // and the test needs neither: `Function[A = Int64, B = Int64]`'s row is its default, `{}`,
-        // and a field at a bare `Function` is tested at any function type.
-        if !(job.ctors.is_empty() && !job.params.is_empty()) {
-            kb.record_domain_params(job.sort, job.params.clone());
+        // What the sort records is the job's to say (`DomainJob::recorded_params`).
+        if let Some(recorded) = &job.recorded_params {
+            kb.record_domain_params(job.sort, recorded.clone());
         }
         pending.push((job, written));
     }
@@ -50159,8 +50164,9 @@ impl<'a> Loader<'a> {
         let mut domain_params: Vec<crate::kb::fill_derive::DomainParam> = Vec::new();
         // 077 S3b step 6b — EVERY type parameter, a marked structured one too (`effects E = ?
         // default {}`, WI-452), in declaration order: what a whole-type test reads, which tests
-        // `Function[A, B, E]`'s row as it tests `A` and `B`. A derived domain reads
-        // `domain_params`, which the constructors' fields can be at.
+        // `Function[A, B, E]`'s row as it tests `A` and `B`, and (S3b.6b++) where every provider
+        // holds one. `domain_params`, the plain ones, is what a sort with constructors records
+        // (`DomainJob::recorded_params`).
         let mut type_test_params: Vec<crate::kb::fill_derive::DomainParam> = Vec::new();
 
         for item in &s.items {
@@ -50191,8 +50197,14 @@ impl<'a> Loader<'a> {
                             decl: sym,
                             var,
                         };
-                        type_test_params.push(param);
-                        domain_params.push(param);
+                        // A header parameter written again in the body (`sort Box[T]` beside
+                        // `sort T = ? @[…]`) reaches here twice: one parameter, one entry.
+                        // MEASURED before (077 S3b.6b++): with every parameter a condition, the
+                        // twin made the derived `fill` read one sub more than the typer lays out.
+                        if !type_test_params.iter().any(|p| p.key == key) {
+                            type_test_params.push(param);
+                            domain_params.push(param);
+                        }
                     }
                 }
                 Item::SortWithBody(inner) if inner.is_type_param => {
@@ -50201,11 +50213,13 @@ impl<'a> Loader<'a> {
                     let short = self.parsed.symbols.local_name(inner.name.last()).to_owned();
                     let key = self.kb.intern(&short);
                     let var = self.type_param_var(sym, &short);
-                    type_test_params.push(crate::kb::fill_derive::DomainParam {
-                        key,
-                        decl: sym,
-                        var,
-                    });
+                    if !type_test_params.iter().any(|p| p.key == key) {
+                        type_test_params.push(crate::kb::fill_derive::DomainParam {
+                            key,
+                            decl: sym,
+                            var,
+                        });
+                    }
                 }
                 Item::RequiresDecl(r) => {
                     // WI-366: `SortInfo.requires` is a reflection convenience (the
@@ -50281,7 +50295,13 @@ impl<'a> Loader<'a> {
             // and that is correct: induction needs closedness only (a recursive sort
             // has an induction principle and an infinite domain), while a derived
             // domain also needs every field's type to be one this can name.
-            self.collect_domain_job(&entities, sort_functor, domain_params, s.span);
+            // 077 S3b.6b++ — the provider holds one at EVERY parameter, a constructor parameter
+            // (`F` of `sort Tag[F[T]]`) too: `Tag[F = List]` and `Tag[F = Option]` are two types,
+            // and the whole-type test reads which off the provider. MEASURED before: a
+            // `Marker[T = Tag[F = List]]` column passed a value at `Marker[T = Tag[F = Option]]`,
+            // the type read off its provider `Marker[T = Tag]`. The table of the parameters a
+            // bare name leaves unwritten keeps the plain ones (`DomainJob::recorded_params`).
+            self.collect_domain_job(&entities, sort_functor, type_test_params, Some(domain_params), s.span);
         } else if !s.is_type_param && !is_prelude_sort_qn(self.kb.qualified_name_of(sort_functor)) {
             // Proposal 077 question 9 (user, 2026-11-27; for `sort Base end`, 2026-12-08) —
             // A SORT WITH NO CONSTRUCTORS HAS A DOMAIN TOO. It has none to walk, so its job
@@ -50290,7 +50310,9 @@ impl<'a> Loader<'a> {
             // with a type parameter, a marker or `Function`, gets the whole-type test (077 S3b
             // step 6b, the deep test of 077 question 9, refined 2026-12-05). A primitive is
             // `fill_derive`'s own.
-            self.collect_domain_job(&[], sort_functor, type_test_params, s.span);
+            // A sort with no parameter records its empty list; a whole-type test, none.
+            let recorded = type_test_params.is_empty().then(Vec::new);
+            self.collect_domain_job(&[], sort_functor, type_test_params, recorded, s.span);
         }
     }
 
@@ -50315,6 +50337,7 @@ impl<'a> Loader<'a> {
         entities: &[(&Entity, Symbol)],
         sort_functor: Symbol,
         params: Vec<crate::kb::fill_derive::DomainParam>,
+        recorded_params: Option<Vec<crate::kb::fill_derive::DomainParam>>,
         decl_span: Span,
     ) {
         let domain = self.current_domain();
@@ -50361,6 +50384,7 @@ impl<'a> Loader<'a> {
             sort: sort_functor,
             domain,
             params,
+            recorded_params,
             ctors,
             span,
         });
@@ -50918,7 +50942,7 @@ impl<'a> Loader<'a> {
             // WI-743 — and its existential twin. A free-standing `entity E` is
             // `sort E { entity E }` (§6.3), so its domain is the one-branch
             // disjunction; it has no type parameters to bind.
-            self.collect_domain_job(&[(e, functor)], functor, Vec::new(), e.span);
+            self.collect_domain_job(&[(e, functor)], functor, Vec::new(), Some(Vec::new()), e.span);
         }
     }
 

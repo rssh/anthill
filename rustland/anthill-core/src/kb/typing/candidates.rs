@@ -793,6 +793,40 @@ fn written_slots(
     (written, names)
 }
 
+/// 077 S3b.6b++ — is `spec` a MEMBERSHIP TEST of its type: `SortDomain`, whose `check` asks
+/// whether a value is of the type and whose `fill` makes one, or `Fillable`, which makes one?
+fn is_membership_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
+    [SORT_DOMAIN_SPEC, FILLABLE_SPEC]
+        .iter()
+        .any(|q| kb.try_resolve_symbol(q).is_some_and(|s| same_sort_canonical(kb, spec, s)))
+}
+
+/// 077 S3b.6b++ — A MEMBERSHIP TEST IS ITS TYPE'S OWN. A provision answers `SortDomain[T = Tag]`
+/// (or `Fillable[T = Tag]`) only where it is written at `Tag`'s sort: one written at a sort
+/// `Tag` requires or provides tests the wider type, which holds of values that are no `Tag`.
+/// A constructor names its sort (`some[T = Int64]` is an `Option`). A type that names no sort
+/// — a type parameter, an arrow, a tuple, the bottom type — is matched as before, by its own
+/// arms of [`match_candidate_against_goal`].
+///
+/// MEASURED before: over `sort Marker[T] end` and `sort Tag { entity tag(n: Int64) requires
+/// Marker[Int64] }`, `Tag`'s own provision failed its requirement, which nothing provides, and
+/// the one of a sort checked only at load, `Marker provides SortDomain[T = Marker[T = T]]`,
+/// answered through `Tag <: Marker[T = Int64]`: `SortDomain[Tag].check(1)` held,
+/// `SortDomain[Tag].fill(?x)` left `?x` unbound, and an operation that counts the values of its
+/// `X` with `requires SortDomain[T = X]` counted three at `X = Tag`, where one is a `Tag`. Now
+/// each is refused at load, as `eq` at `Tag` is ("no provider answers `Marker[T = Int64]`"),
+/// and a provision of `Marker[T = Int64]` makes them answer, `check(1)` with no solution.
+fn written_at_the_asked_sort(kb: &mut KnowledgeBase, written: &Value, asked: &Value) -> bool {
+    let named = |kb: &mut KnowledgeBase, ty: &Value| match type_head(kb, ty) {
+        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => kb.type_arg_owner(s),
+        _ => None,
+    };
+    match (named(kb, written), named(kb, asked)) {
+        (Some(w), Some(a)) => same_sort_canonical(kb, w, a),
+        _ => true,
+    }
+}
+
 /// [`collect_provides_candidates`], each spec parameter named in `open` discriminating no
 /// provider ([`open_slots_said`]).
 fn candidates_at(
@@ -827,6 +861,8 @@ fn candidates_at(
 
     // The column whose instance grounds a provider's own parameters ([`MatchAt::of_column`]).
     let carrier_column = spec_carrier_param_or_sole(kb, goal.spec_sort);
+    // A membership test is answered at its type's own sort ([`written_at_the_asked_sort`]).
+    let membership = is_membership_spec(kb, goal.spec_sort);
 
     let mut out: Vec<Candidate> = Vec::new();
     for row in candidates {
@@ -1020,6 +1056,10 @@ fn candidates_at(
                 &mut notes,
                 sigma,
             ) {
+                all_match = false;
+                break;
+            }
+            if membership && !written_at_the_asked_sort(kb, candidate_value, &per_call_value) {
                 all_match = false;
                 break;
             }

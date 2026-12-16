@@ -16,8 +16,11 @@
 //! as one written with parentheses. The call node is marked written without them, so the
 //! typer reads it as it reads `Box.zero` (`paren_less_member_as_function`); the clause typing
 //! holds no call result there; and the reference the typer stores is applied as the
-//! operation at run time (`applied_operation_name`). A relation's column is read with the
-//! call, as before: the dispatch walk types a goal on a relation without its column types.
+//! operation at run time (`applied_operation_name`). A relation's column was read with the
+//! call: the dispatch walk types a goal on a relation without its column types. Since 077
+//! S3b.6b++ ("Pass the function", decided with the user 2026-12-16) the clause's typing reads
+//! it at the column's function type, and passes the function value there too
+//! (`a_relation_column_passes_the_function`).
 //!
 //! In a quote the name is the term, in a rule body as in a query: the rule
 //! body's `q(t: seven)` met no `fact q(t: seven)`.
@@ -38,8 +41,9 @@
 //! | the quoted name (`body_resolved_name_expr`) | `a_nullary_name_in_a_quote_is_the_term` |
 //! | a bracket binding's call read as its name (`query_type_context_binding`) | `a_nullary_name_in_a_bracket_binding_is_the_name` (measured on the tree before that arm, by the CLI) |
 //!
-//! CONTROLS, green under every back-out: `a_nullary_name_elsewhere_is_its_call`,
-//! `a_relation_column_reads_the_call`.
+//! CONTROL, green under every back-out: `a_nullary_name_elsewhere_is_its_call`. The second
+//! control, `a_relation_column_reads_the_call`, pinned the refusal 077 S3b.6b++ removed; it is
+//! `a_relation_column_passes_the_function` now.
 
 use crate::common::{
     assert_refused_naming, load_errors_of, load_kb_with, query_pattern_term, query_unary,
@@ -275,17 +279,23 @@ fn a_call_written_with_parentheses_is_no_function() {
     );
 }
 
-/// CONTROL, refused either way by design: a relation's column is read with the call, which
-/// does not fit the column's function type. The dispatch walk types a goal on a relation
-/// without its columns' types, so no function value is made there.
+/// A relation's column at a function type passes the function value too, in a rule body and in
+/// a query: `relHolds(?f, ?r) :- applyThunk(?f, ?r)` types its column `?f` at `() -> Int64`, and
+/// `relHolds(seven, ?r)` answers 7. This was a control, refused either way: the column read the
+/// call, "seven.return (op-return): expected Int64, got () -> Int64", the rule at load and the
+/// query where it was read. 077 S3b.6b++ changed it ("Pass the function", decided with the user
+/// 2026-12-16): the clause's typing reads the name at the column's type
+/// (`typing::rule_constraints::nullary_function_value_at`).
+///
+/// FAILS under 077 S3b.6b++'s [PT] (`wi_v69ps_s3b6pp_check_at_load_test`'s header, measured
+/// 2026-12-16): the clause is refused at load again, "seven.return (op-return): expected Int64,
+/// got () -> Int64". The query was refused so too at 6b+ (measured by the CLI).
 #[test]
-fn a_relation_column_reads_the_call() {
-    let clause = "rule viaRelation(?r) :- relHolds(seven, ?r)";
-    assert_refused_naming(
-        &load_errors_of(&with(clause)),
-        &["seven.return (op-return): expected Int64, got () -> Int64"],
-        clause,
-    );
+fn a_relation_column_passes_the_function() {
+    let mut kb = load_kb_with(&with("rule viaRelation(?r) :- relHolds(seven, ?r)"));
+    assert_eq!(rows(&mut kb, "viaRelation"), one("7"), "the clause");
+    supply_invocation_imports(&mut kb, &["test.nq.*"]);
+    assert_holds(&mut kb, "relHolds(seven, ?r) & (?r = 7)");
 }
 
 /// In a QUOTE the name is the term it spells, in a rule body as in a query, and meets the fact

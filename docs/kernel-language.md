@@ -3178,44 +3178,53 @@ the same shape, a clause per literal, the literal in the head
 (`Int64`, `BigInt`, `Float`, `String`) is infinite, and its `fill` is the
 conformance check, waiting while its value is unbound.
 
-A sort with no constructors and no type parameter has the same `fill`,
-if no operation is declared on it. That means none in its body,
-none in a secondary entry, and none in a sort it requires.
-Its values are those of the sorts that require it.
+A sort with no constructors and no operations is checked only at load.
+The sort may have type parameters (`sort Marker[T] end`), or none (`sort Base end`).
+Its values are those of the sorts that require it or provide it.
 A provision at the sort itself does not change that.
 `provides PartialEq[T = Base]` lets the spec's operations receive a `Base`.
 It makes no `Base`.
-With `sort Base end` and `sort Boom requires Base`,
-`rule p(?x: Base) :- true` accepts `boom("b")`.
-It refuses a value of another sort, and waits on an unbound one.
 
-A sort with no constructors and one or more type parameters tests the whole type, if no operation is declared on it.
-Its name alone is not enough: `Marker[T = Int64]` and `Marker[T = String]` are two types with one name.
-So the test reads each parameter too.
-With `sort Marker sort T = ? end`, `sort Tag requires Marker[T = Int64]` and `sort STag requires Marker[T = String]`,
+When the program runs, nothing checks a value of such a sort.
+The kernel derives `Marker provides SortDomain[T = Marker[T = T]]`, with no condition.
+Its `check` and `fill` hold of any value, and bind nothing.
+So a column at `Marker[T = Int64]` runs no test.
+When the program is loaded, the typer refuses a value that is not of the type.
+With `sort Tag requires Marker[T = Int64]` and `sort STag requires Marker[T = String]`,
 `rule p(?x: Marker[T = Int64]) :- true` accepts `tag(n: 1)`.
-It refuses `stag(s: "a")`, and waits on an unbound value.
-The kernel derives `Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]`.
-So the dictionary holds the type of each parameter.
-`check` and `fill` build the whole type from it, and test the value at that type.
-A function type is tested the same way, though `Function` declares `apply`.
+`p(stag(s: "a"))` is refused at load.
+So is `p(1)`, unless `Int64 provides Marker[T = Int64]`.
+`p(?x)` answers once, and leaves `?x` unbound.
+
+A function type is tested when the program runs, though `Function` declares `apply`.
 Its values are function values, and the test reads their type.
 The kernel derives `Function`'s provider over `A`, `B` and `E`.
 `SortDomain[T = (Int64) -> Int64].check(?f)` holds at `inc`.
 It does not hold at `shout`, a `(String) -> String`, or at `boom`, which raises `Error`.
 A type whose parameter has no `TypeValue` builds no dictionary.
-So a column at `Marker[T = Term]` keeps its conformance guard alone.
+So a column at `(Term) -> Int64` keeps its conformance guard alone.
+
+Inside a function type, the test reads a marker's name, and not its parameters.
+So when the program runs, `(Marker[T = Int64]) -> Int64` holds of `ms`, a `(Marker[T = String]) -> Int64`.
+The load tells the two apart.
+`rule colM(?f: (Marker[T = Int64]) -> Int64) :- true` accepts `mi`, a `(Marker[T = Int64]) -> Int64`.
+`colM(ms)` is refused at load.
+A value of some type there is refused at load too.
+With `fact named("mi", mi)` and `fact named("ms", ms)`, `rule q(?t) :- named(?t, ?f), colM(?f)` is refused.
+A sort with no type parameters is told apart by its name.
+With `fact named("fb", fb)` too, and `colB` at `(Base) -> Int64`, `rule q(?t) :- named(?t, ?f), colB(?f)` answers `"fb"` alone.
 
 Other sorts with no constructors have no domain yet.
 They are a spec, a sort whose own operation returns or receives its value, and an opaque sort.
-A sort with type parameters and a rule member is a spec too.
+A sort with a rule is a spec too, with or without type parameters.
+A rule is an operation, one that returns a `Relation`.
 Its members run through its provider's dictionary.
 A type constructor such as `Concat` has none either.
 A type written with it reduces to another type, which the test does not compute.
 A requirement of their domain cannot be supplied,
 so a citation at one is refused at load.
 
-A later load that declares an operation on a sort with either test is refused.
+A later load that declares an operation on a sort checked only at load is refused.
 Declare the operation in the load that declares the sort.
 
 **`SortDomain` has a second rule member, `check`** (proposal 077 §9).
@@ -3239,7 +3248,7 @@ At `List[T = Bool]`, `check([true, false])` holds.
 If nothing binds `?l`, its answer is conditional.
 `Bool`'s cases are its two literals.
 An infinite primitive's `check` is the conformance check its `fill` is.
-So is the `check` of a sort with no constructors.
+The `check` of a sort with no constructors and no operations holds of any value.
 A tuple's `check` is its components' `check`.
 
 **The conformance check reads a function value's type** (proposal 077 §9).
@@ -3305,7 +3314,7 @@ At any other type with no variable the column has no test: an inferred `Bool`, `
 
 **A program does not write the kernel's type test** (proposal 077 §9).
 The kernel's tests are `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`.
-The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of a sort with no constructors.
+The kernel builds them: a typed column's guard, a query's typed variable's, and the `fill` of an infinite primitive.
 A program writes `SortDomain[T = X].check(?x)` instead.
 A goal of a kernel test in a rule body, a constraint or a query is refused where it is typed.
 If a `check` loads in its place, the refusal names it.
@@ -3532,7 +3541,7 @@ passes that type's domain: `rule viaColour(?x: List[T = Colour]) :- pick(?x)` pa
 If that type has no domain, the citation passes the type itself.
 The fill then only checks that a value conforms.
 A sort whose domain is declined has none.
-A type whose parameter has no `TypeValue` has none either: `Marker[T = Term]`, `(Term) -> Int64`.
+A type whose parameter has no `TypeValue` has none either: `(Term) -> Int64`.
 If the citation fixes the variable at a type variable of the caller, it passes the
 caller's own. An operation passes what its `requires SortDomain[T = X]` holds.
 
@@ -3544,7 +3553,7 @@ The same holds at the operation's sort's parameter, and at a projection of its
 argument (`x.T`).
 
 A rule holds the `SortDomain` of each type variable its typed columns name.
-It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Marker[T = A]`).
+It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Option[T = A]`).
 This is a hidden column of the rule: each citation fills it at the type it fixes there.
 Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`.
 `Fwd[A = Int64].go(?t)` answers `"v"`, and `Fwd[A = String].go(?t)` answers `"s"`.
@@ -4472,7 +4481,18 @@ same set is what the **body** is checked under, skolemized (§"Expansion during 
 WI-1FKR2): a variable this list quantifies is the caller's to instantiate, so the body may use it
 and never constrain it.
 
-**The two readings of a bare operation name, and what partitions them** (WI-20260828-2TMB5). A name written without parentheses has two candidate readings: the **eta** one above, and the **zero-arg call** — `operation main() -> Int64 = total`, where `total` denotes its *result*. In both a reference to an operation of a parametric sort fixes the sort's parameters as a call does: each reference has its own, taken from where it stands, so over `sort Box[V]` with `operation empty() -> Box[V]` and `operation wrap(x: V) -> V`, `let b: Box[V = Int64] = empty` and `let f: (x: Int64) -> Int64 = wrap` hold, and `wrap` is a function at `Int64` in one place and at `String` in another. **The same partition governs a RULE-BODY slot** (WI-20260902-CZJ2N): `rule c(?v) :- ?v <=> seven` binds 7, exactly as `?v <=> seven()` does — and so does a **dotted** name of one, `?v <=> Box.zero` binding what `?v <=> Box.zero()` binds (the call is made where the chain is reduced as an operand, so its *term* is still the chain and `fact f(Box.zero)` is still matched by the goal `f(Box.zero)`; §6.7, *A dotted paren-less name in a LOGICAL position*) — and `rule r(1) :- flag` runs the operation's relational view where it used to fail silently — with `not(flag)` then *succeeding*, negation-as-failure reading a goal that could not run as a proof. Which reading a rule body takes is **type-directed** in exactly the same way: an arrow-typed slot lifts, everything else calls. Only a **nullary** operation has the second; for every other operation a zero-arg call is an arity error (§"A call must fill the parameter list exactly"). So a **non-nullary** bare name has exactly one reading, and it needs an **arrow to lift against**: written where the slot's declared type is not a function type — an `Int64` field or parameter, a type parameter the call site has not pinned to an arrow — it denotes **nothing**, and that is a load error naming the operation. The same error covers an operation with no function-value form at all (a body-less builtin or spec declaration, which cannot eta-lift because the typer's accepted set must stay a subset of the evaluator's), reported at the reference rather than wherever its return type first fails to conform. **The refusal is not a narrowing**: every position that could lift still lifts, through the function-typed-slot rule above, which is the only one that ever had an arrow to lift against. Lifting *without* one is what this rule forbids, and it is forbidden because such a value cannot be **minted**: the expected arrow is what pins both the requirement dictionary and the argument-spread labels (§"Applying a lambda", WI-1087), so an operation lifted against nothing yields a function value that dispatches on an empty dictionary and spreads its arguments by source order — a silently wrong answer, measured. Until WI-20260828-2TMB5 the zero-arg reading was ungated, so a non-nullary bare name silently denoted its **return type** in any slot the eta rule declined: `entity plain(v: Int64)` fed `plain(inc)`, with `inc(x: Int64) -> Int64`, loaded clean because `Int64` *is* the declared field type, while the applied spelling `plain(inc())` was an arity error. That fall-through was the same one WI-1063 found laundering an existential return and WI-1083 a ∀; both repaired the *eta* rule so fewer references reached it, and this one repairs the reading itself.
+**The two readings of a bare operation name, and what partitions them** (WI-20260828-2TMB5). A name written without parentheses has two candidate readings: the **eta** one above, and the **zero-arg call** — `operation main() -> Int64 = total`, where `total` denotes its *result*. In both a reference to an operation of a parametric sort fixes the sort's parameters as a call does: each reference has its own, taken from where it stands, so over `sort Box[V]` with `operation empty() -> Box[V]` and `operation wrap(x: V) -> V`, `let b: Box[V = Int64] = empty` and `let f: (x: Int64) -> Int64 = wrap` hold, and `wrap` is a function at `Int64` in one place and at `String` in another. **The same partition governs a RULE-BODY slot** (WI-20260902-CZJ2N): `rule c(?v) :- ?v <=> seven` binds 7, exactly as `?v <=> seven()` does — and so does a **dotted** name of one, `?v <=> Box.zero` binding what `?v <=> Box.zero()` binds (the call is made where the chain is reduced as an operand, so its *term* is still the chain and `fact f(Box.zero)` is still matched by the goal `f(Box.zero)`; §6.7, *A dotted paren-less name in a LOGICAL position*) — and `rule r(1) :- flag` runs the operation's relational view where it used to fail silently — with `not(flag)` then *succeeding*, negation-as-failure reading a goal that could not run as a proof. Which reading a rule body takes is **type-directed** in exactly the same way: an arrow-typed slot lifts, everything else calls. A slot is also a rule's column, an entity's field or a list's element. If the slot's type is a function type, and the operation's result does not fit it, then the name is the function:
+
+```anthill
+operation seven() -> Int64 = 7
+operation runThunk(f: () -> Int64) -> Int64 = f()
+rule keep0(?f: () -> Int64, ?f) :- true
+
+rule passed(?r) :- keep0(seven, ?f), ?r <=> runThunk(?f)   -- ?r = 7; ?f is the function seven
+rule called(?x) :- ?x <=> seven                            -- ?x = 7; seven is called
+```
+
+A query follows the same rule: the query `keep0(seven, ?f)` binds `?f` to the function `seven`. The slot's type is the one the clause has given it where the name is written. A later goal does not change it. So with `rule colL0(?l: List[() -> Int64]) :- true`, the clause `?l <=> [seven], colL0(?l)` is refused: `[seven]` is typed first, as a `List[T = Int64]`. Only a **nullary** operation has the second; for every other operation a zero-arg call is an arity error (§"A call must fill the parameter list exactly"). So a **non-nullary** bare name has exactly one reading, and it needs an **arrow to lift against**: written where the slot's declared type is not a function type — an `Int64` field or parameter, a type parameter the call site has not pinned to an arrow — it denotes **nothing**, and that is a load error naming the operation. The same error covers an operation with no function-value form at all (a body-less builtin or spec declaration, which cannot eta-lift because the typer's accepted set must stay a subset of the evaluator's), reported at the reference rather than wherever its return type first fails to conform. **The refusal is not a narrowing**: every position that could lift still lifts, through the function-typed-slot rule above, which is the only one that ever had an arrow to lift against. Lifting *without* one is what this rule forbids, and it is forbidden because such a value cannot be **minted**: the expected arrow is what pins both the requirement dictionary and the argument-spread labels (§"Applying a lambda", WI-1087), so an operation lifted against nothing yields a function value that dispatches on an empty dictionary and spreads its arguments by source order — a silently wrong answer, measured. Until WI-20260828-2TMB5 the zero-arg reading was ungated, so a non-nullary bare name silently denoted its **return type** in any slot the eta rule declined: `entity plain(v: Int64)` fed `plain(inc)`, with `inc(x: Int64) -> Int64`, loaded clean because `Int64` *is* the declared field type, while the applied spelling `plain(inc())` was an arity error. That fall-through was the same one WI-1063 found laundering an existential return and WI-1083 a ∀; both repaired the *eta* rule so fewer references reached it, and this one repairs the reading itself.
 
 **A declared type parameter may carry a DEFAULT** (proposal 069 §1.3; WI-850 refused the form until then). `operation decode[T = String](bytes: Bytes) -> T` declares the type a call takes for `T` where nothing else binds it; its value is written as a type argument's, so a row parameter's default is a written row (`[E = {}]`), and `[T = ?]` is the bare `T`, which declares none. At a call a parameter is settled in this order: (1) a binding the call writes (`decode[T = Json](b)`); (2) inference — the arguments, the requirements, the receiver and the expected result; (3) its declared default; (4) the unconstrained-parameter refusal. Each argument is checked at what its parameter is settled to, one the arguments left open included: under `sort Both` with `requires Wide[W = Int64]` and `requires Wide[W = String]`, `optOf[Y](x: Wide[W = Y]) -> Option[T = Y]` applied to a `Both` is at `Int64` where an `Option[T = Int64]` is expected, and is refused where an `Option[T = Bool]` is. A default fills silence and never overrides evidence: over `which[T = String](o: Option[T])`, `which(some(42))` is at `Int64` and `which(none())` at `String`. It is installed once, in declaration order, where the call's own inference is done, and every check after it reads the parameter through it; a default naming an earlier parameter (`[T, U = List[T = T]]`) is read at what the call has there. A call written as an argument meets its slot's type first — `wantI(pick())` is at `wantI`'s — and a `let` with no evidence is the boundary: `let o = pick()` is at the default, and a later use at another type is refused. In a rule body too, a type default being context-free; but the clause types a variable from all of its goals before its calls, so a later goal of the clause is evidence (`?o <=> pick(), wantI(?o, ?n)` is at `Int64`), and the default reaches only a call nothing in the clause fixes. A rule-body call's own `requires` that the default fixes is decided at load, as one its arguments fix (§5.3). A default may name the bracket's earlier parameters and the enclosing sort's. It is refused at the declaration, and not recorded, where it names its own parameter or a later one; where its kind is not the parameter's — a type for a parameter the signature uses as an effect row, or a row for one it uses as a type, an operation's parameter declaring no kind but its use (an element of a row — the operation's `effects`, an arrow's, a written one — or the value of a sort's effect-row slot, `Stream[T = Int64, E = E]`, is a row use); where it holds a value; and where it holds a variable that is no parameter (`[T = List[T = ?x]]`) or leaves a slot out (`[T = List]`, which `[T = List[T = ?]]` is), a slot it would leave open. *Not yet:* a bare zero-arg call (`let o = pick`) does not take it — that reading settles none of the callee's type parameters, the unconstrained-parameter refusal included (WI-20261024-97QN7). A refusal quotes the default as the type it lowered to, never its source text. A declared default is reflected as `anthill.reflect.OperationTypeParamDefault(op, param, default)`. Code generation emits the parameter without its default: a Rust function and a Scala method admit none, and a generator from the parsed file emits no call a default could fill.
 

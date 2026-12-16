@@ -52,6 +52,9 @@ pub(super) fn relation_reference_type(
     if !refused_bracket && expected_read != ExpectedRead::Refused {
         refuse_unfixed_citation(kb, sym, span, &column_types, &[], &[], &params, &subst)?;
     }
+    if !refused_bracket {
+        typer_only_cited_params(kb, site.env, sym, span, occ.span.source, &subst, &opened_params, &unopened)?;
+    }
     let ty = close_unfixed_clause_vars(kb, &column_types, &[], &subst, ty);
     // S2 — the bare citation's implicit arguments: no column is bound, so each read is
     // routed over the columns' own types at this citation — see [`PendingCitationRoutes`].
@@ -462,7 +465,10 @@ enum ExpectedRead {
 /// so. The name is minted in pass 1, before the derivation can decline
 /// (`load::mint_domain_value_face_name`) — without it there is nothing to attach a reason
 /// to, and the author gets "no such member `domain`": true, and useless.
-fn domain_value_face_refusal(
+///
+/// A goal on such a name gets the same reason (077 S3b.6b++, `subgoal_shape_error`), so the
+/// context names the relation in both places.
+pub(super) fn domain_value_face_refusal(
     kb: &KnowledgeBase,
     sym: Symbol,
     span: Option<Span>,
@@ -1189,6 +1195,7 @@ pub(super) fn relation_reference_type_applied(
             .collect();
         refuse_unfixed_citation(kb, sym, span, &column_types, &bound, &arg_types, &params, &subst)?;
     }
+    typer_only_cited_params(kb, site.env, sym, span, occ.span.source, &subst, &opened_params, &unopened)?;
     let ty = close_unfixed_clause_vars(kb, &column_types, &bound, &subst, ty);
     citation_routes(
         kb,
@@ -2725,37 +2732,6 @@ fn domain_route_at(
         },
     );
     let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
-    // 077 S3b.6b+ — a whole-type test over a type of the operation's (`Marker[T = X]`) is built
-    // from no part's `SortDomain`, so `domain_dictionary_over` builds none. Its `SortDomain`
-    // there is the operation's requirement at the whole type, or the provisions' from what the
-    // operation holds (`Marker`'s, from `TypeValue[T = X]`: [`sort_domain_route`]). Where neither
-    // answers, the operation is refused naming the line, as at a type variable.
-    if built.is_none()
-        && in_operation
-        && at_rigid.is_empty()
-        && at_ground.is_empty()
-        && unheld.borrow().is_none()
-        && type_test_type(kb, &Value::term(at)).is_some()
-        && kb.mentions_var(&Value::term(at), &|v| matches!(v, Var::Rigid(_)))
-    {
-        // What either route says where it answers nothing (two providers, say) is the fault, and
-        // is said in place of the line to write.
-        let mut tried = Vec::new();
-        if let Some(goal) = anchor_sort_goal(kb, spec, &[Value::term(at)], &[]) {
-            if let Some(route) = resolve_route(kb, chain, param_rigids, subst, &goal.goal, None, false, &mut tried) {
-                return Some(route);
-            }
-        }
-        if let Some(route) = sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(at), &syms, &mut tried) {
-            return Some(route);
-        }
-        if tried.is_empty() {
-            let shown = rigids_by_name(kb, pending, at);
-            unheld.borrow_mut().get_or_insert(UnheldAt::Rigid(shown));
-        } else {
-            misfits.extend(tried);
-        }
-    }
     // 077 S3.5b — at a WHOLE closed type with no domain to build (a sort no `SortDomain`
     // provision covers, a function type), the type itself, as a rule goal passes it: eval passes
     // it as it is ([`passed_type_of_route`]), and the clause binds its variable to it when it
@@ -2777,21 +2753,6 @@ fn domain_route_at(
         }
     }
     built
-}
-
-/// `at` as a requirement names it, each rigid of the operation's typing by its name
-/// ([`unheld_rigid`]): `Marker[T = X]`, not `Marker[T = ?X]`.
-fn rigids_by_name(kb: &mut KnowledgeBase, pending: &PendingCitationRoutes, at: TermId) -> String {
-    let named = rewrite_type_leaves(kb, &Value::term(at), &|kb, leaf| match leaf.head(kb) {
-        ViewHead::Var(v @ Var::Rigid(_)) => {
-            let name = unheld_rigid(kb, pending, v).said().1.to_string();
-            let name = kb.intern(&name);
-            Some(Value::term(kb.make_name_term_from_sym(name)))
-        }
-        _ => None,
-    })
-    .unwrap_or_else(|| Value::term(at));
-    type_display_name_value(kb, &named)
 }
 
 /// 077 S3.5d — what rigid `v` of an operation body's typing is to the operation, as a
@@ -3807,9 +3768,20 @@ pub(super) fn cited_param_values(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,
 ) -> Vec<CitedParam> {
-    let mut params = pending.unopened.clone();
-    for p in &pending.opened {
-        let at = walk_type_deep_value(kb, &pending.subst, &Value::Var(Var::Global(p.var)));
+    cited_params_at(kb, &pending.subst, &pending.opened, &pending.unopened)
+}
+
+/// [`cited_param_values`] of a citation not yet queued: its σ, the parameters it opened, and
+/// the ones no column mentions.
+fn cited_params_at(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    opened: &[CitationParam],
+    unopened: &[CitedParam],
+) -> Vec<CitedParam> {
+    let mut params = unopened.to_vec();
+    for p in opened {
+        let at = walk_type_deep_value(kb, subst, &Value::Var(Var::Global(p.var)));
         params.push(CitedParam {
             param: p.param,
             canonical: p.canonical,
@@ -3817,6 +3789,33 @@ pub(super) fn cited_param_values(
         });
     }
     params
+}
+
+/// 077 S3b.6b++ — a citation in functional code held to what a rule body's goal is
+/// ([`typer_only_functional_citation`]), at what it fixes each parameter of the cited sort to
+/// ([`cited_params_at`]); in an operation's body, what the operation relies on where it fixes such
+/// a parameter at one of its own. Inside a typer run both are the run's to judge once every body
+/// is typed ([`note_typer_only_citation`]); outside one the citation is judged here.
+#[allow(clippy::too_many_arguments)]
+fn typer_only_cited_params(
+    kb: &mut KnowledgeBase,
+    env: &TypingEnv,
+    sym: Symbol,
+    span: Option<Span>,
+    source: crate::span::SourceId,
+    subst: &Substitution,
+    opened: &[CitationParam],
+    unopened: &[CitedParam],
+) -> Result<(), TypeError> {
+    let at: Vec<(VarId, Value)> = cited_params_at(kb, subst, opened, unopened)
+        .into_iter()
+        .filter_map(|p| Some((p.canonical, p.written?)))
+        .collect();
+    if kb.typer_only_run.is_some() {
+        note_typer_only_citation(kb, env, sym, span, source, at);
+        return Ok(());
+    }
+    typer_only_functional_citation(kb, sym, span, &at)
 }
 
 /// What `params`, a citation's ([`cited_param_values`]), fixes the cited sort's parameter
@@ -4195,22 +4194,35 @@ pub(super) fn sort_domain_route(
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
     let ty = walk_type_deep_value(kb, subst, ty);
-    // 077 S3b step 6b — A WHOLE-TYPE TEST's dictionary holds each argument's `TypeValue`, the
-    // route of `TypeValue` at it, after the layout's prefix: its provision is `Marker provides
-    // SortDomain[T = Marker[T = T]] :- TypeValue[T = T]` (`sort_domain_derive`). An arrow is the
-    // `Function` application it is.
-    if let Some((head, ty)) = type_test_type(kb, &ty) {
-        let entry = kb.sort_domain(head).cloned().expect("a whole-type test has its entry");
-        let type_value = type_value_spec_sym(kb)?;
-        let mut subs: Vec<TermId> = (0..entry.sub_offset)
-            .map(|_| build_dictionary_term(kb, syms, head, &[]))
-            .collect();
-        for &j in &entry.conditions {
-            let arg = crate::kb::fill_derive::condition_arg(kb, &ty, &entry.params[j])?.to_value();
-            let built = anchor_sort_goal(kb, type_value, &[arg], &[])?;
-            subs.push(resolve_route(kb, chain, param_rigids, subst, &built.goal, None, false, misfits)?);
+    // 077 S3b.6b++ — a VALUE written in a type's bracket (`3` in `Vec[T = Int64, N = 3]`, a
+    // `Denoted` type) has its one-value provider ([`one_value_provider_term`]).
+    if is_denoted_type(kb, &ty) {
+        return one_value_provider_term(kb, syms, &ty);
+    }
+    // 077 S3b.6b++ — an ARROW's provider is `Function`'s at the application it is: one provider
+    // per argument, as every sort's (`Function provides SortDomain[T = Function[A = A, B = B, E =
+    // E]] :- SortDomain[T = A], SortDomain[T = B], SortDomain[T = E]`, `sort_domain_derive`).
+    let ty = arrow_as_function(kb, &ty).unwrap_or(ty);
+    // 077 S3b.6b++ — a CLOSED EFFECT ROW's provider holds one provider per label, under the row's
+    // head; an open one names no one type, and has none.
+    match effect_row_of(kb, &ty) {
+        Some(EffectRow::Closed(labels)) => {
+            if labels.iter().any(|label| effect_leaves_a_parameter_open(kb, label)) {
+                return None;
+            }
+            let rows = effects_rows_sym(kb)?;
+            let mut subs: Vec<TermId> = Vec::with_capacity(labels.len());
+            for label in &labels {
+                subs.push(sort_domain_route(kb, chain, param_rigids, subst, spec, label, syms, misfits)?);
+            }
+            return Some(build_dictionary_term(kb, syms, rows, &subs));
         }
-        return Some(build_dictionary_term(kb, syms, head, &subs));
+        // A row that is one row variable is that variable.
+        Some(EffectRow::Tail(var)) => {
+            return sort_domain_route(kb, chain, param_rigids, subst, spec, &Value::term(var), syms, misfits)
+        }
+        Some(EffectRow::Open) => return None,
+        None => {}
     }
     if let Some(fields) = schema_fields(kb, &ty) {
         let named_tuple = kb.named_tuple_sort()?;
@@ -4269,8 +4281,30 @@ pub(super) fn sort_domain_route(
         let mut subs: Vec<TermId> = (0..entry.sub_offset)
             .map(|_| build_dictionary_term(kb, syms, head, &[]))
             .collect();
+        for (key, slot, requirement) in sort_domain_binder_slots(kb, head) {
+            subs[slot] = named_requirement_route(
+                kb,
+                chain,
+                param_rigids,
+                subst,
+                head,
+                &ty,
+                &requirement,
+                key,
+                syms,
+                misfits,
+            )?;
+        }
         for &j in &entry.conditions {
-            let arg = crate::kb::fill_derive::condition_arg(kb, &ty, &entry.params[j])?.to_value();
+            // 077 S3b.6b++ — a parameter the type leaves UNWRITTEN (`Error` in a row is `Error[T =
+            // ?]`, `Option` at a constructor parameter) holds the unwritten mark, which the type
+            // read off the provider leaves unwritten, as `TypeValue`'s does (proposal 074 H5).
+            let Some(arg) = crate::kb::fill_derive::condition_arg(kb, &ty, &entry.params[j]) else {
+                let unwritten = kb.type_value_unwritten();
+                subs.push(build_dictionary_term(kb, syms, unwritten, &[]));
+                continue;
+            };
+            let arg = arg.to_value();
             subs.push(sort_domain_route(
                 kb,
                 chain,
@@ -4289,6 +4323,95 @@ pub(super) fn sort_domain_route(
     resolve_route(kb, chain, param_rigids, subst, &built.goal, None, false, misfits)
 }
 
+
+/// Proposal 077 S3b.6b++ — the ONE-VALUE provider of `denoted`, a value written in a type's bracket
+/// (`3` in `Vec[T = Int64, N = 3]`, which rides as the type `Denoted(value: 3)`; decided with the
+/// user 2026-12-13, "One-value provider"): `Dictionary(impl: OneValue, at: Denoted(value: 3))`
+/// ([`KnowledgeBase::one_value_provider`]), that type its `at`. The type read off it is that
+/// type. `None` in a KB that declares no `Dictionary.at`.
+pub(super) fn one_value_provider_term(kb: &mut KnowledgeBase, syms: &ProjectionSyms, denoted: &Value) -> Option<TermId> {
+    let at = crate::kb::node_occurrence::value_to_term(kb, denoted).ok()?;
+    let mark = kb.one_value_provider();
+    dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), mark, &[], None, Some(at))
+}
+
+/// Proposal 077 S3b.6b++ — the slots of a `SortDomain` provider of `head` that hold a NAMED
+/// requirement's provider (`SortedSet`'s `requires O: WeakOrd[T]`), in the layout's sort-level half
+/// (`sort_domain_sub_offset`): each binder's short name, as a type writes it (`O = ByLength`), its
+/// slot, and the requirement. Decided with the user 2026-12-13, "Hold O's provider": the provider
+/// holds, at `O`, the provider `O` names, and the type read off it names `O` by it.
+pub(crate) fn sort_domain_binder_slots(kb: &mut KnowledgeBase, head: Symbol) -> Vec<(Symbol, usize, RequiresEntry)> {
+    let chain = provider_dict_entries(kb, head, None);
+    let entries: Vec<RequiresEntry> = chain.entries().to_vec();
+    let spec_half = sort_domain_sub_offset(kb, head) - entries.len();
+    entries
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, e)| {
+            let short = short_name_of(kb.local_name_of(e.binder?)).to_string();
+            Some((kb.intern(&short), spec_half + i, e))
+        })
+        .collect()
+}
+
+/// Proposal 077 S3b.6b++ — the provider a `SortDomain` provider of `head` at the type `ty` holds in
+/// a named requirement's slot ([`sort_domain_binder_slots`]): the provider the type's argument at
+/// `binder` names, pinned to it as a call's named slot is — `ByLength`'s `WeakOrd[T = String]` in
+/// `SortedSet[T = String, O = ByLength]`. At a variable, the requirement the caller holds answers.
+/// Where `ty` leaves the binder unwritten, the unwritten mark (proposal 074 H5). `None` where
+/// nothing answers.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn named_requirement_route(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    param_rigids: &[(VarId, TermId)],
+    subst: &Substitution,
+    head: Symbol,
+    ty: &Value,
+    requirement: &RequiresEntry,
+    binder: Symbol,
+    syms: &ProjectionSyms,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Option<TermId> {
+    let Some(at) = ty.named_field(kb, kb.local_name_of(binder)).map(|a| a.to_value()) else {
+        let unwritten = kb.type_value_unwritten();
+        return Some(build_dictionary_term(kb, syms, unwritten, &[]));
+    };
+    let (spec, view) = unwrap_spec_view_value(kb, &requirement.spec)?;
+    let args = receiver_type_args(kb, ty);
+    let (bindings, _) = provider_view_at_instance(kb, subst, head, &args, view);
+    let goal = SortGoal {
+        spec_sort: spec,
+        bindings,
+        carrier: None,
+        left_open: SmallVec::new(),
+    };
+    let at = walk_type_deep_value(kb, subst, &at);
+    let named = match at.head(kb) {
+        ViewHead::Ident(p) | ViewHead::Functor { functor: p, .. } if kb.has_kind(p, crate::intern::SymbolKind::Sort) => Some(p),
+        _ => None,
+    };
+    let Some(provider) = named else {
+        return resolve_route(kb, chain, param_rigids, subst, &goal, None, false, misfits);
+    };
+    let pin = InstanceSelection {
+        spec_sort: spec,
+        slot: SelectedSlot::Unnamed,
+        provider: SelectedProvider::Witness(provider),
+        slots: Vec::new(),
+        args: Vec::new(),
+    };
+    match resolve_at_caller(kb, chain, param_rigids, subst, &goal, Some(&pin)) {
+        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree),
+        // At a type the goal leaves open the provider is named and not yet built: what the
+        // whole-type test reads is its name (`resolve::named_provider_type`), and whether it
+        // answers there is the sort's requirement's to say where the type is fixed. MEASURED
+        // before: `cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c)` lost its provider, and its
+        // check faulted at the open type.
+        _ if !goal_is_concrete(kb, &goal) => Some(build_dictionary_term(kb, syms, provider, &[])),
+        _ => None,
+    }
+}
 
 /// WI-714 — the free-variable columns of a relation, merged across its clauses:
 /// compound-var heads rejected loudly, each column's type the **lub** of that SLOT
@@ -6669,6 +6792,16 @@ fn clause_goal_columns(kb: &mut KnowledgeBase, rid: RuleId) -> Option<Vec<GoalCo
     let mut term_slots: Vec<(SlotKey, Value)> = Vec::new();
     for &(slot, arg) in &slots {
         if arg.var_key(kb).is_some() {
+            continue;
+        }
+        // 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — an operation named
+        // without parentheses is its function value (§5.4), typed as an operation body types the
+        // reference ([`super::rule_constraints::fact_function_value_type`]). MEASURED before: no
+        // type at all, so the column was open, `fact one("a", fi)` beside `rule r(?f) :-
+        // one(?, ?f), ?f <=> 5` loaded, and over `named("mi", mi)` and `named("ms", ms)` no
+        // test at a function type with a marker part was refused.
+        if let Some(ty) = super::rule_constraints::fact_function_value_type(kb, rid, arg) {
+            term_slots.push((slot, ty));
             continue;
         }
         let ty = match kb.get_term(arg) {

@@ -3142,6 +3142,9 @@ fn check_apply_call(
         if sorts_declare_goals(kb) {
             check_call_sort_goals(kb, &subst, &op, span)?;
         }
+        // Proposal 077 S3b.6b++ — and what it binds them to held to the parameters the callee
+        // relies on, once every body is typed ([`note_typer_only_call`]).
+        note_typer_only_call(kb, env, &subst, fn_sym, span, occ.span.source)?;
 
         // WI-272's per-call-site type-argument STAMP (`set_resolved_type_args`) was
         // written here, and WI-20260921-28TAT removed it with the channel it fed. What

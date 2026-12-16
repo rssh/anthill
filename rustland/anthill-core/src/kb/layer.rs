@@ -186,6 +186,12 @@ kb_scoped_fields!(
     type_var_provider_requirements,
     domain_params,
     sort_domains,
+    // Proposal 077 S3b.6b++ — written by a layer's typing and its routing, of its clauses and
+    // of the clauses its routing reads again: back with the clauses.
+    typer_only_reliance,
+    typer_only_reliance_routed,
+    // …and written where a layer's typer run has typed its bodies, of its operations.
+    typer_only_op_reliance,
     fill_relations,
     written_check_copies,
     domain_jobs,
@@ -402,6 +408,8 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // Proposal 074 stage 8 (H5) — the unwritten parameter's `TypeValue` impl: a symbol
         // minted for it alone, as the pattern slot's name above is.
         type_value_unwritten: _,
+        // 077 S3b.6b++ — the one-value provider's impl, likewise.
+        one_value_provider: _,
         // …and the one open slot the run reads, a term of the KB's, which no discard truncates.
         run_time_pattern_slot: _,
         // `SourceId` is an index into this registry and rides inside every `SourceSpan`.
@@ -505,6 +513,9 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         type_var_provider_requirements: _,
         domain_params: _,
         sort_domains: _,
+        typer_only_reliance: _,
+        typer_only_reliance_routed: _,
+        typer_only_op_reliance: _,
         fill_relations: _,
         written_check_copies: _,
         domain_jobs: _,
@@ -654,6 +665,9 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         // outside one (`typing::body_readiness`, `typing::route_citation`).
         bodies_in_run: _,
         rules_elaborated: _,
+        // Proposal 077 S3b.6b++ — the same class: the typer run in progress, `None` outside one
+        // (`typing::settle_typer_only_calls`).
+        typer_only_run: _,
     } = kb;
 }
 

@@ -838,7 +838,7 @@ pub(crate) fn sort_domain_dictionary_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
 ) -> TermId {
-    dictionary_named_type(kb, dict, false, &mut fact_key_any)
+    dictionary_named_type(kb, dict, DictionaryReading::FactKey, &mut fact_key_any)
 }
 
 /// 077 S3.5 (060.1 §9 item 5) — THE TYPE A CLAUSE'S TYPE VARIABLE IS AT, read off the `SortDomain`
@@ -853,7 +853,7 @@ pub(crate) fn sort_domain_dictionary_carrier_type(
     dict: &crate::eval::dictionary::Dictionary,
 ) -> (TermId, u32) {
     let mut open = 0u32;
-    let ty = dictionary_named_type(kb, dict, true, &mut |kb| {
+    let ty = dictionary_named_type(kb, dict, DictionaryReading::Carrier, &mut |kb| {
         let v = kb.alloc(Term::Var(Var::DeBruijn(open)));
         open += 1;
         v
@@ -861,39 +861,63 @@ pub(crate) fn sort_domain_dictionary_carrier_type(
     (ty, open)
 }
 
+/// What [`dictionary_named_type`] reads a dictionary as.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DictionaryReading {
+    /// A goal's type key ([`sort_domain_dictionary_type`]). A tuple's dictionary names no type.
+    FactKey,
+    /// The type a clause's type variable is at ([`sort_domain_dictionary_carrier_type`]). A
+    /// tuple's dictionary names its components: the tuple's `SortDomain` dictionary bundles its
+    /// components' under their labels (`typing::rules::domain_dictionary_over`).
+    Carrier,
+}
+
 /// The walk of [`sort_domain_dictionary_type`] and [`sort_domain_dictionary_carrier_type`]: each
-/// part the dictionary names no type for is `unnamed`'s. A tuple's dictionary names its
-/// components where `components` holds (the tuple's `SortDomain` dictionary bundles its
-/// components' under their labels, `typing::rules::domain_dictionary_over`), and is unnamed
-/// otherwise.
+/// part the dictionary names no type for is `unnamed`'s.
 fn dictionary_named_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
-    components: bool,
+    reading: DictionaryReading,
     unnamed: &mut dyn FnMut(&mut KnowledgeBase) -> TermId,
 ) -> TermId {
     let carrier = dict.impl_sort();
-    if components && kb.named_tuple_sort().map(|t| kb.canonical_sort_sym(t)) == Some(kb.canonical_sort_sym(carrier)) {
+    if reading == DictionaryReading::Carrier
+        && kb.named_tuple_sort().map(|t| kb.canonical_sort_sym(t)) == Some(kb.canonical_sort_sym(carrier))
+    {
         if let Some(parts) = tuple_component_dictionaries(dict) {
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(parts.len());
             for (label, sub) in parts {
-                fields.push((label, dictionary_named_type(kb, &sub, components, unnamed)));
+                fields.push((label, dictionary_named_type(kb, &sub, reading, unnamed)));
             }
             return kb.make_named_tuple_type(&fields);
         }
+    }
+    // 077 S3b.6b++ — a closed effect row's provider holds one provider per effect, under the
+    // row's head (`typing::relation::sort_domain_route`).
+    if effects_rows_sym(kb) == Some(carrier) {
+        let mut labels: Vec<TermId> = Vec::with_capacity(dict.arity());
+        for k in 0..dict.arity() {
+            let sub = dict.sub(k).expect("a sub below the arity");
+            labels.push(dictionary_named_type(kb, &sub, reading, unnamed));
+        }
+        return kb.build_canonical_effects_rows(&labels);
     }
     let Some(entry) = kb.sort_domain(carrier).cloned() else {
         return unnamed(kb);
     };
     let base = kb.make_sort_ref(carrier);
-    if entry.params.is_empty() {
+    // 077 S3b.6b++ (decided with the user 2026-12-15, "Check at load") — a sort checked only at
+    // load holds no provider at its parameters (`fill_derive::SortDomainKind::TyperOnly`). A
+    // clause's type variable reads it as the bare sort, as the whole-type test reads it
+    // (`resolve::provider_type`): at run time a part of that sort holds whatever its parameters,
+    // in every test. MEASURED before: read as `Marker[T = ?t]`, the column's conformance refused
+    // `mi` at `Wrap[T = (Marker[T = Int64]) -> Int64].el(mi)`, since the subtype relation binds
+    // no variable at an invariant parameter, while `check` at the same type held. A fact key
+    // keeps the wildcard there, which selects every parameter too.
+    if reading == DictionaryReading::Carrier && entry.kind == crate::kb::fill_derive::SortDomainKind::TyperOnly {
         return base;
     }
-    // 077 S3b step 6b — a whole-type test's conditions are `TypeValue` dictionaries.
-    if entry.kind == crate::kb::fill_derive::SortDomainKind::TypeTest {
-        return read_whole_type_test_dictionary(kb, dict, &mut |kb, _| Ok(unnamed(kb)))
-            .expect("an unread part is unnamed, never refused");
-    }
+    let binders = sort_domain_binder_slots(kb, carrier);
     let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.params.len());
     for (j, param) in entry.params.iter().enumerate() {
         let sub = entry
@@ -902,67 +926,40 @@ fn dictionary_named_type(
             .position(|&c| c == j)
             .and_then(|k| dict.sub(entry.sub_offset + k));
         let ty = match sub {
-            Some(sub) => dictionary_named_type(kb, &sub, components, unnamed),
+            // 077 S3b.6b++ — a parameter the type leaves unwritten stays unwritten; a value's
+            // one-value provider names the value.
+            Some(sub) if kb.is_type_value_unwritten(sub.impl_sort()) => continue,
+            Some(sub) if kb.is_one_value_provider(sub.impl_sort()) => match sub.at() {
+                Some(value) => value,
+                None => unnamed(kb),
+            },
+            Some(sub) => dictionary_named_type(kb, &sub, reading, unnamed),
+            // A named requirement's parameter is read off its slot, below.
+            None if binders.iter().any(|(key, _, _)| *key == param.key) => continue,
             None => unnamed(kb),
         };
         bindings.push((param.key, ty));
     }
-    kb.make_parameterized_type(base, &bindings)
-}
-
-/// 077 S3b step 6b — the type a WHOLE-TYPE TEST's dictionary names
-/// (`fill_derive::SortDomainKind::TypeTest`): its sort at the type each condition's `TypeValue`
-/// dictionary names, as `TypeValue.type_value` reads one ([`type_of_type_value_dictionary`]).
-/// `Marker`'s `Dictionary(Dictionary(impl: Int64), impl: Marker)` names `Marker[T = Int64]`. The
-/// run-time test reads it (`resolve`'s `lower_apply_domain`), and so do a parameter read and a fact
-/// key ([`dictionary_named_type`]): one reader of the layout. `Err` names the parameter whose
-/// sub-dictionary is missing or names no type.
-pub(crate) fn whole_type_test_dictionary_type(
-    kb: &mut KnowledgeBase,
-    dict: &crate::eval::dictionary::Dictionary,
-) -> Result<TermId, String> {
-    read_whole_type_test_dictionary(kb, dict, &mut |_, why| Err(why))
-}
-
-/// [`whole_type_test_dictionary_type`], with `unread` answering for a parameter whose
-/// sub-dictionary is missing or names no type: the run-time test refuses it, and
-/// [`dictionary_named_type`] unnames that parameter alone (`Marker[T = ?t]`), as it unnames each
-/// part it reads no type for.
-fn read_whole_type_test_dictionary(
-    kb: &mut KnowledgeBase,
-    dict: &crate::eval::dictionary::Dictionary,
-    unread: &mut dyn FnMut(&mut KnowledgeBase, String) -> Result<TermId, String>,
-) -> Result<TermId, String> {
-    let carrier = dict.impl_sort();
-    let entry = kb
-        .sort_domain(carrier)
-        .cloned()
-        .expect("a whole-type test's dictionary names a sort with its entry");
-    let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.conditions.len());
-    for (k, &j) in entry.conditions.iter().enumerate() {
-        let key = entry.params[j].key;
-        let read = match dict.sub(entry.sub_offset + k) {
-            Some(sub) => type_of_type_value_dictionary(kb, &sub, None),
-            None => Err(format!(
-                "`{}`'s dictionary has no sub-dictionary for its parameter `{}`",
-                kb.qualified_name_of(carrier),
-                kb.local_name_of(key),
-            )),
-        };
-        let ty = match read {
-            Ok(ty) => ty,
-            Err(why) => unread(kb, why)?,
+    // 077 S3b.6b++ — a named requirement's slot holds the provider its binder names: `SortedSet`'s
+    // `O` is the sort whose provider it is (`relation::named_requirement_route`).
+    for (key, slot, _) in binders {
+        let ty = match dict.sub(slot) {
+            Some(sub) if kb.is_type_value_unwritten(sub.impl_sort()) => continue,
+            Some(sub) if kb.type_param_syms_of(sub.impl_sort()).is_empty() => kb.make_sort_ref(sub.impl_sort()),
+            _ => unnamed(kb),
         };
         bindings.push((key, ty));
     }
-    let base = kb.make_sort_ref(carrier);
-    Ok(kb.make_parameterized_type(base, &bindings))
+    if bindings.is_empty() {
+        return base;
+    }
+    kb.make_parameterized_type(base, &bindings)
 }
 
 /// A tuple's `SortDomain` dictionary's components, each with its label: the labelled dictionary
 /// it bundles (its one sub), or itself where it is labelled. `None` where the labels and the
 /// sub-dictionaries do not pair up.
-fn tuple_component_dictionaries(
+pub(crate) fn tuple_component_dictionaries(
     dict: &crate::eval::dictionary::Dictionary,
 ) -> Option<Vec<(Symbol, crate::eval::dictionary::Dictionary)>> {
     let holder = if dict.labels().is_some() { dict.clone() } else { dict.sub(0)? };

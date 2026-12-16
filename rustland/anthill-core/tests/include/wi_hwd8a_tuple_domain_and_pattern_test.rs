@@ -323,7 +323,9 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
 /// no `SortDomain` and the refusal names the arrow; and under its [T], where it names
 /// `SortDomain[T = Term]`. An arrow whose parts have a `TypeValue` has
 /// a `SortDomain` since step 6b, the whole-type test: `wi_v69ps_s3b6b_whole_type_test_test` drives
-/// a requirement at a tuple holding one.
+/// a requirement at a tuple holding one. Since step 6b++ the arrow's provider is built from
+/// `SortDomain` at its parts, so the `SortDomain` refusal names `SortDomain[T = Term]` beneath it
+/// (`wi_v69ps_s3b6pp_provider_chains_test`); the pattern's still names `TypeValue[T = Term]`.
 #[test]
 fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
     let ns = "test.hwd8a.arrow";
@@ -339,7 +341,7 @@ fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
             "  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(9).length()\n  \
              operation g() -> Int64 effects {Error} = countAt[X = (Int64, (Term) -> Int64)]()\n",
             &[
-                "a provision answers it, but `anthill.reflect.TypeValue[T = anthill.reflect.Term]` beneath it \
+                "a provision answers it, but `anthill.reflect.SortDomain[T = anthill.reflect.Term]` beneath it \
                  does not hold",
             ][..],
         ),

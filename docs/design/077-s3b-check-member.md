@@ -253,6 +253,20 @@ deep `check` stands in front (step 4).
      to `Option[T = ?T]` and refuses the clause's goal at load ("P failed nothing" under
      S3b.6b's back-outs has the measure and the site).
    - 6e. The columns a clause writes no type on, at the types that now have a domain.
+   - 6f. ADDED (user, 2026-12-14, "We should remove it"): the kernel's type test is removed,
+     `anthill.kernel.domain(?x, T)` and `anthill.kernel.__domain_guard(?x, T)`. "Is this value a
+     `T`?" is one question, and `SortDomain[T = T].check(?x)` is its one answer. Proposal 060
+     retired `domain` into `SortDomain` for a program, and 077 §9 refuses it in one, but the
+     kernel still builds it in three places, each with what its removal needs, to be measured
+     in the step:
+     - the guard in front of a typed column's body, and a query's typed variable's, where the
+       argument is unbound (step 4's "S"): the `check` in its place, which cost `cl` 931 steps
+       where the guard cost 344;
+     - the test of a column at a type with no domain (`HashSet`, `Map`, `Term`): a domain at
+       every type a column can be at, which 6c to 6e build, or a refusal where none is;
+     - the base case, where nothing is walked: a literal, a function value, a value of a sort
+       with no constructors. There the test is the type's own `check`, not a builtin every
+       type shares; a primitive's block no longer writes `fill(?x) :- domain(?x, Int64)`.
 
 **Questions for the user.**
 - A clause holding a cut (C1: 3 sites). A cut is the body goal `!`: once the search reaches it, it
@@ -3721,3 +3735,1746 @@ left out: the next step changes that rule.
   `fact opts("o", some(value: 1))`, `sort Fwd[A]` with `rule go(?t) :- opts(?t, ?x), Wrap[T =
   A].el(?x)`: both `Fwd[A = Int64].go(?t)` and `Fwd[A = String].go(?t)` answer `"o"` (probe
   `spec/one`). Older than this step: the 6b build answers the same.
+
+## S3b.6b++ — measured (2026-12-13)
+
+The step, as decided ("S3b.6b+ — after the gate", item 1): the kernel derives `Marker provides
+SortDomain[T = Marker[T = A]] :- SortDomain[T = A]`, with no `TypeValue`. Its test compares the
+`SortDomain` it is given with the one at the type the value's sort declares, built at load. That
+holds where every provider requires the `SortDomain` of each of its parameters. MEASURED on
+`ff221671e` (probes `target/s3b6/probes/pp/`, and `spec/` from S3b.6b+):
+
+| probe | program | today |
+|---|---|---|
+| `spec/inplace` | `goM` over `Marker[T = A]`, its recursion at `Fwd[A = Option[T = A]]` | refused, "a larger type than its own"; without the recursion `Fwd[A = Int64].goM` answers `"tag"`, at `String` `"stag"` |
+| `spec/tv` | `cntM[X]` citing `goM` at `X` | loads with `requires TypeValue[T = X]`; refused with `requires SortDomain[T = X]` |
+| `pp/phantom` | `sort Ph[T]` with `entity ph`; `PI` requires `Marker[T = Ph[T = Int64]]`, `PS` `Marker[T = Ph[T = String]]`; `atInt(?x) :- m(?x), SortDomain[T = Marker[T = Ph[T = Int64]]].check(?x)` | `pi` alone |
+| `pp/phantom` | `SortDomain[T = Ph[T = Term]]`; `SortDomain[T = Box[T = Term]]`, `Box` with `entity box(v: T)` | the first loads: `Ph`'s provider takes no condition at `T`; the second is refused |
+| `pp/hs` | `HI` requires `Marker[T = HashSet[T = Int64]]`, `HSTR` `Marker[T = HashSet[T = String]]`; `atInt` at `Marker[T = HashSet[T = Int64]]` | `hi` alone |
+| `pp/hs2`, `pp/map` | `SortDomain[T = HashSet[T = Int64]]`; `SortDomain[T = Map[K = Int64, V = Unit]]` | both refused, "no provider answers" |
+
+The library, surveyed (`SortInfo` against `ProvidesConditionInfo`): 11 sorts with constructors
+and type parameters, 7 with a parameter no condition covers. One of the 7 has a `SortDomain`:
+`SortedSet[T, O]`, with a condition at `T` and none at `O`, its named requirement `requires O:
+WeakOrd[T]`. Six have none: `HashSet` (its field is a `Map`, which has none), `Delay`,
+`FilteredStream`, `MappedStream`, `MutableStack`, `StoredRef`.
+
+What the decided design does to each, before anything else changes:
+
+- `pp/phantom`'s `atInt` answers `pi` and `ps`: `Ph[T = Int64]` and `Ph[T = String]` share one
+  provider. With a condition at every parameter it answers `pi` alone, and `SortDomain[T =
+  Ph[T = Term]]` is refused, as `Box`'s is.
+- `pp/hs`'s `atInt` is refused at load: there is no provider at `HashSet[T = Int64]` to build
+  `Marker`'s from. A typed column at that type keeps its conformance guard, as one at
+  `Marker[T = Term]` does today.
+- `spec/tv`'s `cntM` loads with `requires SortDomain[T = X]`, and with `requires TypeValue[T =
+  X]` alone it is refused.
+- `spec/inplace` loads, and its recursion answers as `go`'s does.
+
+**Why the six have no `SortDomain`, in the kernel's words** (user, 2026-12-13: "What are those
+types? Why they have no SortDomain? … we lose it forever or on some stage SortDomain will be
+built? On what?"). Printed by a throwaway program that reads `sort_domain_decline_reason` after
+the product's load, deleted after the run:
+
+| sort | what it is | its constructor | the recorded reason |
+|---|---|---|---|
+| `Delay[T, E]` | a suspended computation | `delayed(thunk: () -> T @ E)` | `thunk` names `T` inside a type whose domain tests the whole type; that test reads `T` as a type, which `Delay`'s own domain does not hold |
+| `MappedStream[Source, SourceElement, T, …]` | a lazy `map` over a stream | `mapped(source: Source, fn: (SourceElement) -> T @ {TransformEffects})` | the same, at `SourceElement` |
+| `FilteredStream[Source, T, …]` | a lazy `filter` over a stream | `filtered(source: Source, pred: (T) -> Bool @ {PredicateEffects})` | the same, at `T` |
+| `HashSet[T]` | a set kept in a host map | `hashSet(m: Map[K = T, V = Unit])` | `m`'s type has no `SortDomain`. `Map`'s: "a sort with no constructors has no domain when its values are its own (an operation of its own returns or receives one), and no check of them is built yet (proposal 077 question 9)" |
+| `MutableStack[T]` | a stack kept in a host cell | `internal mutableStack(rep: Cell[V = List[T]])` | `rep`'s type has no `SortDomain`; `Cell`'s reason is `Map`'s |
+| `StoredRef[T]` (`anthill.reflect`) | a value with a handle to the fact that stores it | `stored_ref(value: T, reference: FactRef)` | `reference`'s type has no `SortDomain`. `FactRef` is an opaque sort (`sort FactRef = ?`); it never reaches the derivation, so no reason is recorded. `Term` is the same |
+
+When each gets one, by the plan above:
+
+- `Delay`, `MappedStream`, `FilteredStream`: in this step, if `Function`'s provider is chained as
+  `Marker`'s is, `Function provides SortDomain[T = Function[A = A, B = B, E = E]] :- SortDomain[T
+  = A], SortDomain[T = B], SortDomain[T = E]`. Their reason is 6b's `TypeValue` chain itself. Then
+  `Delay`'s provider is derived as `Option`'s is, from `SortDomain[T = T]` and the one at `E`. The
+  open part, `Function`'s question: `E` is an effect row, and no effect row has a `SortDomain`.
+- `HashSet`, `MutableStack`: in 6c, which reads a value the host makes at its sort and at the types
+  its contents show. `Map`'s provider is then built from `SortDomain[T = K]` and `SortDomain[T =
+  V]`, `Cell`'s from `SortDomain[T = V]`, and `HashSet`'s and `MutableStack`'s are derived from them
+  with no further change: a sort gets one when every field's type has one.
+- `StoredRef`: in 6d, which gives an opaque sort a domain. `FactRef` has no parameter; `StoredRef`'s
+  provider is then built from `SortDomain[T = T]`. `Term` gets one there too.
+
+So a `Marker` over `HashSet` or `MutableStack` keeps its conformance guard alone from this step
+until 6c, and one over `StoredRef` until 6d. No test, library file or example writes a `Marker`
+over any of these types (grep).
+
+**Found on the way, older than this step, not asked yet.** A rule-body goal that cites the domain of
+a sort with none loads with no refusal, and answers nothing: `rule r(?x) :- Hs.domain(?x)` over
+`sort Hs[T] entity hs(m: Map[K = T, V = Unit]) end` loads clean, and so does
+`anthill.prelude.HashSet.domain(?x)`, whose query `r(?x)` gives "no solutions" (probes
+`pp/why/nd`, `pp/why/domHashSet`). `relation.rs`'s `domain_value_face_refusal` says such a citation
+is refused, naming the reason; the goal `Map.domain(?x)`, whose name was never minted, is refused,
+"names nothing … can NEVER match".
+
+**Decided with the user (2026-12-13), "Yes, until 6c/6d".** A `Marker` over a type with no
+`SortDomain` keeps its conformance guard alone until the step that builds that type's `SortDomain`:
+6c for `HashSet` and `MutableStack` (through `Map` and `Cell`), 6d for `StoredRef` (through
+`FactRef`). This step does not build `Map`'s, `Cell`'s or an opaque sort's `SortDomain`.
+
+**`Function`'s provider, measured (2026-12-13; probes `pp/fx/`).** 6b derived it `:- TypeValue` at
+`A`, `B` and `E`. `TypeValue` is derived for every sort, a parametric one over all its parameters
+(`reflect.anthill`, `TypeValue`'s note), so an effect has one: `Error[T = String]`'s from
+`String`'s. A row has one where each of its effects has one (`row_type_value_instance`).
+`SortDomain` is derived only where the kernel can also test and enumerate the values, and an
+effect has no values: no effect and no row has one.
+
+| program | today |
+|---|---|
+| `SortDomain[T = (Int64) -> Int64].check(?x)` | loads |
+| `SortDomain[T = (Int64) -> Int64 @ {Error[T = String]}].check(?x)` | loads |
+| `SortDomain[T = (Int64) -> Int64 @ {Error}].check(?x)` | refused: no `TypeValue` at `Error` with its payload open |
+| `SortDomain[T = {}]`, `SortDomain[T = {Error}]`, `SortDomain[T = Error[T = String]]` | refused, no provider |
+| `inc`, `boom` (`{Error}`), `boomS` (`{Error[T = String]}`), `boomI` (`{Error[T = Int64]}`), named in facts; a column at `(Int64) -> Int64 @ {Error[T = String]}` | `inc`, `boom`, `boomS`; `boomI` refused |
+| the same at `@ {Error[T = Int64]}` | `inc`, `boom`, `boomI` |
+| the same at `@ {Error}` (no provider: the guard alone) | all four |
+| a column at `(Int64) -> Int64 @ {ConsoleOutput}` | refused at load, "a rule body performs no effect"; the same on 6b, a rule of its own |
+
+The function test is not "the same type": `inc`, which raises nothing, passes where `{Error[T =
+String]}` is allowed. So the provider tells the test which type the column is at, and the test
+checks that the function's own type fits it, as today.
+
+**What a `SortDomain` is for an interface object, from the proposals** (user, 2026-12-13: "I think
+we still have no understanding, what should be in SortDomain for things, which are interface
+objects, like Set and Function"; "can you sumarize - what we want to do in this case? (and is it
+described in some proposals?)").
+
+- Every type has one (user, 2026-09-25; `reflect.anthill`, `SortDomain`'s note).
+- Proposal 077, open question 9, DECIDED (user, 2026-11-27): a type with no constructors gets a
+  provision; its `check` is the outer-type test and its `fill` waits. A function type gets one
+  provision per shape, as a tuple does, its members the outer-type test.
+- REFINED (user, 2026-12-05), a spec its providers implement (`Set`): `check` is deep. It is
+  dispatched on the value, as `Set.contains(s, x)` is: the value's own sort checks it with its own
+  domain, at `HashSet[T = X]`, built from the passed `SortDomain[T = X]`, so the elements are
+  checked too. `fill` waits. Step 6c builds it.
+- 060.1 §9 item 5: a value is checked against the type its citation fixed, and never asked its
+  type to decide one. Proposal 073: a value of an abstract type is an instance of its sort, its
+  dictionary deduced at load and kept in the requirement channel.
+
+MEASURED today (probe `pp/set/st`): `Set` has no `SortDomain`, and a column `?x: Set[T = Int64]`
+answers nothing for a set of `Int64` and for a set of `String` (`atInts(?t)`: no solutions).
+
+What no proposal decides. At `Set`, `SortDomain[T = X]` has a job: it checks each element. At a
+function type the check reads the function's type alone, so the providers at `A`, `B` and `E` have
+no job but to tell the types apart. 6b did that with `TypeValue`. With `SortDomain` in its place,
+an effect needs a provider too, though it has no values. No proposal says what a function type's
+provider is built from, or what an effect's domain is.
+
+**Asked by the user (2026-12-13): "So, function will have the same provider - which check asks and
+fill wait ?"** Yes: one provider, `Function`'s, for every function type, as `Option`'s serves every
+`Option[T = …]`. Its `check` asks whether the function's own type fits the column's, and waits on an
+unbound value; its `fill` waits and makes no function. That is what 6a and 6b built; this step
+changes only what the provider is built from, the providers at `A`, `B` and `E` in place of
+`TypeValue`. They are what tell `check` the type when it comes through a sort's parameter
+(`Delay`'s `thunk: () -> T @ E`). So `E` needs one: an effect is a sort with no constructors too,
+and the same kind of provider fits it, its `check` holding for no value. Today the rule gives it
+none, because an effect declares operations (`raise`, `reify`), as `Function` declares `apply` and
+was let in by name in 6b.
+
+**Asked by the user (2026-12-13): "How is possible to check instance of function ?"** By the type the
+typer gave it, which the value keeps (step 6a, `value_type.rs`): an operation's reference is at its
+signature, a closure at the type stamped on its lambda, effects included. The test asks whether
+that type fits the column's with the typer's own comparison (`types_compatible`), and waits where
+the value's type is not one fixed type (a generic operation's reference, a closure made in a
+generic operation, a value the host makes). It does not run the function: what the function
+returns is the typer's guarantee, checked when its body was typed. Measured on the current build:
+`pp/fx/fx` and `pp/fx/fx2`.
+
+**Asked by the user (2026-12-13): "what meanse 'effect get the same provider'. ? provider of
+SortDomain[Function[E]]. or provider of Effect class ?"** Neither: a provider of `SortDomain` at the
+effect's own type. `Function`'s provider changes from `:- TypeValue[T = A], TypeValue[T = B],
+TypeValue[T = E]` to `:- SortDomain[T = A], SortDomain[T = B], SortDomain[T = E]`, so at `(Int64) ->
+Int64 @ {Error[T = String]}` it needs `SortDomain[T = {Error[T = String]}]`, the row's, built from
+`SortDomain[T = Error[T = String]]`, the effect's; neither exists. The question is whether the kernel
+derives `Error provides SortDomain[T = Error[T = T]] :- SortDomain[T = T]`, as `Marker`'s, and one at
+each row. `Error provides Effect[T = Error[?]]`, the effect's registration, is not touched.
+
+**Asked by the user (2026-12-13): "How SortDomain[E] used for check ?"** It is read, not run. The
+run-time test rebuilds the column's type from the provider it is given
+(`whole_type_test_dictionary_type`, `fact_goals.rs`): `Function`'s provider at its sort, each
+parameter at the type its sub-provider says it is at; a row's sub-provider holds one per effect, read
+back as the row (`type_of_type_value_dictionary`). The test then asks whether the function's own type
+fits that type. The effect's and the row's own `check` and `fill` are never called; they exist
+because every `SortDomain` provider has them. The same holds for `Marker`'s provider at `A` in the
+decided design.
+
+**Decided with the user (2026-12-13), "Yes, derive them".** The kernel derives a `SortDomain`
+provider at each effect, built from its parameters' (`Error provides SortDomain[T = Error[T = T]]
+:- SortDomain[T = T]`; `ConsoleOutput provides SortDomain[T = ConsoleOutput]`), let in by being an
+effect though it declares operations, as `Function` is let in by name; and one at each closed
+effect row, built from its effects' (`{}`'s from nothing). `Function`'s provider is built from
+`SortDomain` at `A`, `B` and `E`. An effect's `check` holds for no value and its `fill` waits; the
+function test reads them, and never runs them. A row whose effect leaves its payload open (`{Error}`)
+has none, as it has no `TypeValue` today: a column there keeps its guard alone, as today.
+
+**Asked by the user (2026-12-13): "But if it is never called, why we need in ?"** For what it carries,
+not for its members. A sort's derived check is one clause for every value of its parameters: `Delay`'s
+check of `thunk` is one clause whether `E` is `{}` or `{Error[T = String]}`. The citation fixes `E`
+at load; the clause runs at run time and must learn it there. The provider is how the citation hands
+it over: `Delay`'s, built at load from `SortDomain[T = Int64]` and `SortDomain[T = {Error[T =
+String]}]`, and the check reads `E` off the second. `Marker`'s provider at `A` is used the same way
+in the decided design. Without a provider at an effect, nothing carries the row to run time: a
+function type whose row names an effect has no provider, and its column keeps the guard alone
+(`boomI` passes at `@ {Error[T = String]}`, where it is refused today).
+
+Paused, not reported yet: a probe of `SortedSet`'s ordering parameter `O` under a `Marker`
+(`pp/so/so`); its first form is refused at load at `SortedSet[T = String]` written with no `O`.
+
+**Confirmed with the user (2026-12-13), "Keep it"**, after the question above: the kernel derives
+the `SortDomain` providers at effects and effect rows.
+
+**`SortedSet`'s ordering parameter, measured (2026-12-13; probes `pp/so/`).** `SortedSet[T, O]` writes
+`requires O: WeakOrd[T]`, a named requirement, so `O` is a parameter of the type whose value is a
+provider of `WeakOrd[T]` (`String`'s own, or a program's `ByLength`). It is the library's only such
+parameter. Its derived `SortDomain` takes a condition at `T` and none at `O`.
+
+| program | today |
+|---|---|
+| `BL` requires `Marker[T = SortedSet[T = String, O = ByLength]]`, `DF` `Marker[T = SortedSet[T = String, O = String]]`; `atBL(?x) :- m(?x), SortDomain[T = Marker[T = SortedSet[T = String, O = ByLength]]].check(?x)`, `atDF` at `O = String` | `atBL`: `bl` alone; `atDF`: `df` alone (`TypeValue` reads `O`) |
+| `SortDomain[T = SortedSet[T = String, O = ByLength]].check(?x)` | loads |
+| `SortDomain[T = ByLength].check(?x)` | refused, no provider: `ByLength` has no values |
+
+So "a condition at every parameter" cannot be `SortDomain` at `O`: it would take `SortedSet`'s provider
+away at `O = ByLength`. With nothing at `O`, the two types share one provider and a `Marker` over them
+cannot tell them apart. What `O` depends on is the provider it names, which `SortedSet` already
+requires.
+
+**Decided with the user (2026-12-13), "Hold O's provider".** At `O`, `SortedSet`'s `SortDomain`
+provider holds the `WeakOrd[T]` provider that `O` names: `ByLength`'s, or `String`'s own.
+`SortedSet` already requires it (`requires O: WeakOrd[T]`). So the provider is built from
+`SortDomain[T = T]` and the provider at `O`, with no `TypeValue`. A parameter a named requirement
+introduces is held this way in every sort, not in `SortedSet`'s alone. The test reads the type at
+`O` off that provider. A `Marker` over the two types tells them apart, as today: `atBL` answers
+`bl` alone and `atDF` `df` alone. `SortDomain[T = ByLength]` is not needed and is not built.
+
+**A spec goal at a sort's parameter, measured (2026-12-13; probes `pp/tvg/`).** This is item 2 of
+"S3b.6b+ — after the gate": a body goal `TypeValue[T = A]` that never answers. It is not
+`TypeValue`'s alone. Every spec goal at the sort's own parameter fails, whatever the spec:
+
+```anthill
+namespace g
+  import anthill.prelude.{Int64, WeakOrd}
+  import anthill.reflect.{SortDomain, TypeValue}
+  rule own[B](?x: B, ?d) :- WeakOrd[T = B], ?d <=> 1
+  sort States[T]
+    requires WeakOrd[T = T]
+    rule has(?d) :- WeakOrd[T = T], ?d <=> 1
+  end
+  sort Silent[T]
+    rule has(?d) :- WeakOrd[T = T], ?d <=> 1
+    rule tv(?d) :- TypeValue[T = T], ?d <=> 1
+    rule dom(?d) :- SortDomain[T = T], ?d <=> 1
+  end
+end
+```
+
+| query | today |
+|---|---|
+| `own(5, ?d)` | `?d = 1`: the guard at the rule's own type parameter is its declaration |
+| `States[T = Int64].has(?d)` | no solutions, though the sort states `requires WeakOrd[T = T]` |
+| `Silent[T = Int64].has(?d)`, `.tv(?d)` | no solutions; the program loads clean |
+| `Silent[T = Int64].dom(?d)` | no solutions, though a rule takes `SortDomain` with no line written |
+| `require WeakOrd[T = T]` in place of the guard (`askreq`) | refused at load: "states a requirement of a type parameter the rule's head introduces, and this one names none" |
+| in `sort B1[T]` with `requires PartialEq[T = T]`: `same(?x: T, ?y: T) :- PartialEq[T = T], ?x = ?y` and `same2` without the guard (`k1`) | `B1[T = Int64].same(1, 1)` has no solutions; `same2(1, 1)` holds |
+| an operation of `sort B0[T]` with `requires PartialEq[T = T]` of its own (`o0`) | loads; `B0[T = Int64].same(1, 1)` is `true` |
+
+What §5.3 says. "A sort's type application written as a goal … holds where type checking finds the
+instance." "A rule of a sort holds the requirements its sort states." "A rule declares a requirement
+as an operation does: a type parameter on the head's introducer and a guard naming the spec at it."
+So at `States[T = Int64]` the guard holds, and at `Silent[T = Int64]` the `SortDomain` guard holds.
+Both are bugs against the text. Where the sort states nothing (`Silent.has`, `Silent.tv`), the
+search finds nothing at load, and §5.3 says the clause is then refused. The explicit `require` there
+is refused already. The other reading would let the guard declare the rule's own requirement at the
+sort's parameter, as an operation's `requires` does; that changes §5.3.
+
+**Decided with the user (2026-12-13), "Refuse it".** A spec goal at a sort's own parameter, in a
+rule of the sort, follows §5.3 as written:
+
+- Where the sort states the requirement, the goal holds by it: `States[T = Int64].has(?d)` gives 1.
+- `SortDomain[T = T]` holds by the domain the rule takes with no line written:
+  `Silent[T = Int64].dom(?d)` gives 1.
+- Where the sort states nothing, the clause is refused at load, as `require WeakOrd[T = T]` there
+  is today. The error names the two ways to write it: `requires WeakOrd[T = T]` on the sort, or a
+  type parameter of the rule's own (`rule has[B](?x: B, ?d) :- WeakOrd[T = B], …`).
+  `Silent.has` and `Silent.tv` are refused.
+
+§5.3 is not changed. This step fixes the three.
+
+**A `.domain` goal of a sort with no domain: fixed in this step.** Re-measured on `ff221671e`:
+`Hs.domain(?x)`, `HashSet.domain(?x)`, `Delay.domain(?x)`, `MutableStack.domain(?x)` and
+`StoredRef.domain(?x)`, written as rule-body goals, load clean and answer nothing. The kernel
+mints `<Sort>.domain` even where no clause follows, so that a citation can say why
+(`exit_scope`'s note, `load.rs`). `domain_value_face_refusal` (`relation.rs`) gives that reason,
+but only where `.domain` is cited as a relation value (`relation_columns_and_params`). A body goal
+never reaches it. The fix raises the same refusal at a body goal and a query goal. It is small,
+so it goes in this step, with no ticket (CLAUDE.md: fix inline).
+
+**Two kinds of parameter that are not a type, measured (2026-12-13; probes `pp/kinds/`).** "A
+provider holds its parameters' providers" needs a provider at each parameter. Two kinds of
+parameter have none today.
+
+*A parameter that takes a type constructor* (`sort HK[F[T]]`, §5.2 "A higher-kinded parameter
+takes a constructor"). `Option` at `F` is not a type, so there is no `SortDomain[T = Option]`.
+
+```anthill
+namespace hk
+  import anthill.prelude.{Int64, List, Option}
+  import anthill.reflect.SortDomain
+  sort HK[F[T]]
+  end
+  sort OptTag
+    entity otag(n: Int64)
+    requires HK[F = Option]
+  end
+  sort ListTag
+    entity ltag(n: Int64)
+    requires HK[F = List]
+  end
+  sort Tag[F[T]]
+    entity tag(n: Int64)
+  end
+  fact hs(otag(n: 1))
+  fact hs(ltag(n: 2))
+  rule chkO(?x) :- hs(?x), SortDomain[T = HK[F = Option]].check(?x)
+  rule tagL(?x) :- ?x <=> tag(n: 1), SortDomain[T = Tag[F = List]].check(?x)
+end
+```
+
+| query | today |
+|---|---|
+| `chkO(?x)` | `otag(n: 1)` alone: 6b reads `F` through `TypeValue` (the 6b row `a_marker_over_a_higher_kinded_parameter_tests_it_too`) |
+| `tagL(?x)` | `tag(n: 1)`: `Tag`'s provider holds nothing at `F` |
+| `atList` / `atOpt`, a `Marker` over `Tag[F = List]` / `Tag[F = Option]` (`hk`) | `tl` alone / `to` alone, through `TypeValue` |
+
+No library sort with values has a constructor parameter. Tests declare about 30 such sorts. Most
+are specs with operations, which take no whole-type test.
+
+*A parameter bound to a value* (`Vec[T = Int64, N = 3]`). It is declared as any parameter
+(`sort N = ?`), and is a value by use.
+
+| program (`vp`, `vp1`) | today |
+|---|---|
+| `sort Vec[T, N]` with `entity vec(items: List[T = T])`; `SortDomain[T = Vec[T = Int64, N = 3]].check(vec(items: [1]))`; a column `?x: Vec[T = Int64, N = 3]` | both hold: `Vec`'s provider holds nothing at `N` |
+| a `Marker` over `Vec[T = Int64, N = 3]` and `N = 4` | refused at load: "no provider answers `TypeValue[T = 3]`" |
+
+If `Vec`'s provider requires `SortDomain` at `N`, then at `N = 3` it needs `SortDomain[T = 3]`,
+which nothing provides. So `Vec[T = Int64, N = 3]` would lose the provider it has today.
+
+**Decided with the user (2026-12-13), "Hold F's provider".** At a parameter that takes a type
+constructor, the provider holds the constructor's own `SortDomain` provider, not applied to any
+element. At `F = Option` it holds `Option`'s. A constructor written with some of its parameters
+(`F = Pair[A = Int64]`) is held with the providers at those: `Pair`'s, with `Int64`'s at `A`. The
+test reads the constructor off it. So `chkO` answers `otag(n: 1)` alone and `tagL` holds, as
+today, with no `TypeValue`. A constructor whose types have no `SortDomain` (`Map`, until 6c)
+gives no provider; a type built with it keeps its guard alone. 6d's columns at `F[T = A]` apply
+this provider to the one at `A`. This step builds it, and does not apply it.
+
+**Decided with the user (2026-12-13), "One-value provider".** A value written in a type's bracket
+has a `SortDomain` provider of its own, whose only value is that value. Its `check` holds for
+that value alone, and its `fill` gives it. It is kernel-built, as the effect providers are. At a
+parameter bound to a value, a provider holds it: `Vec`'s holds `3`'s at `N = 3`. The test reads
+the value off it. So `dom` holds, as today, and `at3` loads and gives `v3` alone, where it is
+refused today.
+
+So a derived provider holds, at each parameter: `SortDomain` at a type; at an effect row, the
+row's; at a named requirement's parameter, the provider it names (`O`); at a constructor
+parameter, the constructor's provider (`F`); at a value, the value's one-value provider.
+
+**Asked by the user (2026-12-13): "Here - looks like any value can be own SortDomain. <=> (or Eq
+?). for check, value for fill."** Yes: a value written in a type's bracket is its own domain, and
+its `fill` gives the value. For `check`, measured on `ff221671e` (probes `pp/onev/`):
+
+- A type's bracket holds a literal: an `Int64`, a `Float`, a `String`, a `Bool`, or a const's
+  value (`Float.nan`, read as `nan`). An entity value there is a syntax error (`pt`).
+- Types are told apart by the literal itself. `Vec[T = Int64, N = 3]` where `Vec[T = Int64, N =
+  4]` is expected is refused, "expected …, got …" (`ok`); so is `"b"` where `"a"` is (`fl3`).
+  `-0.0` is read as `0.0` (`fl`, `fl2`).
+- A type at `nan` is the same type as itself: `Vec[T = Int64, N = Float.nan]` passes where the
+  same type is expected (`nan2`).
+
+So the check compares by structure, `===`: what `<=>` does with a bound value. Like every check,
+it waits on an unbound one and binds nothing; `fill` binds. Not by `Eq`: `Eq` is a dispatched
+member, and at `nan` it says `nan = nan` is false, so the domain of `Vec[T = Int64, N =
+Float.nan]` would refuse the type's own value.
+
+**Decided with the user (2026-12-13), "By structure".** The one-value provider's `check` compares
+by structure, `===`. It waits on an unbound value and binds nothing. Its `fill` binds the value
+(`?x <=> 3`).
+
+**The older findings of "S3b.6b+ — after the gate", re-measured (2026-12-13; probes `pp/older/`).**
+
+*A rule's own type parameter in a goal's bracket* (`d29`, `d54`). §5.3 says the parameter "is rigid
+in the rule's body, as a sort's parameter is in a member".
+
+```anthill
+namespace own
+  import anthill.prelude.{Int64, String}
+  fact vals("i", 1)
+  fact vals("s", "a")
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  rule goB[B](?b: B, ?t) :- vals(?t, ?x), Wrap[T = B].el(?x)
+  rule atInt(?t) :- goB[B = Int64](5, ?t)
+end
+```
+
+Refused at load: "unresolved name 'B' in scope 'own'". It should load, and `atInt` give `"i"`.
+
+*A relation with one fact fixes a sort's parameter.*
+
+```anthill
+namespace one
+  import anthill.prelude.{Int64, String, Option}
+  import anthill.prelude.Option.{some}
+  fact opts("o", some(value: 1))
+  fact vals("v", 1)
+  fact vals("s", "a")
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  sort Fwd[A]
+    rule go(?t) :- opts(?t, ?x), Wrap[T = A].el(?x)
+    rule go2(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
+  end
+  rule atInt(?t) :- Fwd[A = Int64].go(?t)
+  rule atStr(?t) :- Fwd[A = String].go(?t)
+  rule atOpt(?t) :- Fwd[A = Option[T = Int64]].go(?t)
+  rule twoInt(?t) :- Fwd[A = Int64].go2(?t)
+  rule twoStr(?t) :- Fwd[A = String].go2(?t)
+end
+```
+
+| query | today | right |
+|---|---|---|
+| `atInt(?t)`, `atStr(?t)` | `"o"` each | no solutions: `some(value: 1)` is neither an `Int64` nor a `String` |
+| `atOpt(?t)` | `"o"` | `"o"` |
+| `twoInt(?t)`, `twoStr(?t)` | `"v"`, `"s"` | the same |
+
+With one fact, the typing of `go` takes the fact's type, `Option[T = Int64]`, for `A`, and every
+citation answers by it. With two facts, the column's type is wider, and each citation's `A` is
+checked at run time.
+
+*An untyped head column handed to a sibling goal with no bracket* is refused as left open. That
+is the S3.5d decision (row (g), `againOr`), kept by S3b.6b+. It stays, and is not asked again.
+
+**Decided with the user (2026-12-13), "Own step, before 6c".** The two older bugs above (a rule's
+own type parameter in a goal's bracket; a relation with one fact fixing a sort's parameter) are
+fixed in a small step of their own, right after this one and before 6c. This step does not touch
+them.
+
+## S3b.6b++ — the plan (2026-12-13)
+
+Every question above is decided. What this step builds:
+
+1. `Marker`'s provider and `Function`'s are built from `SortDomain` at their parameters, in place
+   of `TypeValue` (`sort_domain_derive.rs`, the `TypeTest` kind).
+2. Every derived `SortDomain` provider holds a provider at each parameter, phantom ones included:
+   `SortDomain` at a type; the row's at an effect row; the provider it names at a named
+   requirement's parameter (`O`); the constructor's own provider, unapplied, at a constructor
+   parameter (`F`); the one-value provider at a value (`N = 3`).
+3. Kernel-built providers: one at each effect, from its parameters' (`Error`'s from `T`'s); one at
+   each closed effect row, from its effects' (`{}`'s from nothing); one at each value written in a
+   type's bracket (its `check` is `===`, its `fill` binds the value). An effect's and a row's
+   `check` holds for no value and their `fill` waits; the test reads them and never runs them.
+4. The run-time whole-type test reads the column's type off the `SortDomain` provider it is given,
+   each parameter off the provider held there, in place of `type_of_type_value_dictionary`.
+5. A function field over a sort's parameters is fillable, so `Delay`, `MappedStream` and
+   `FilteredStream` get a `SortDomain`.
+6. A spec goal at a sort's own parameter holds by the requirement the sort states; `SortDomain`
+   there holds by the domain the rule takes with no line written; where the sort states nothing,
+   the clause is refused at load.
+7. A `.domain` goal of a sort with no domain is refused at load, in a rule body and in a query,
+   with `domain_value_face_refusal`'s reason.
+
+Measured after the build: whether the refusal of a recursion at a growing type
+(`UnheldGoal::Grows`) and the whole-type read still have a case to refuse.
+
+## S3b.6b++ — built (2026-12-13)
+
+**RESUME HERE** if the session stops: plan items 1–7 are built, uncommitted, with their test rows
+(`wi_v69ps_s3b6pp_provider_chains_test`, 10) and the back-outs below; the review, the gate and the
+spec text are not done. Probes are under
+`rustland/target/s3b6/probes/pp/` (gitignored); `../bin/cmp_probes.py <files>` runs every rule of a
+probe under the current CLI and the 6b one (`target/s3b6/head6b-target/debug/anthill`) and marks
+the answers that differ.
+
+What each plan item became, where it differs from the plan's words:
+
+1. `Marker`'s and `Function`'s providers are `:- SortDomain[T = …]` at each parameter
+   (`sort_domain_derive.rs`).
+2. Every parameter is a condition but a named requirement's (`fill_derive::condition_params`).
+   Two cases the plan did not name, found by the probes:
+   - An effect row that is one row variable (`@ E` over a sort's parameter `E`) is that variable
+     (`EffectRow::Tail`). Without it `Delay`'s `thunk: () -> T @ E` stayed unfillable, and
+     `SortDomain[T = Delay[T = Int64, E = {}]]` was refused, "no provider answers", as at 6b.
+   - A sort with constructors holds a provider at a constructor parameter too (`F` of `sort
+     Tag[F[T]]`). The loader listed only its plain parameters for its domain. MEASURED before the
+     fix: `Marker[T = Tag[F = List]]` was read as `Marker[T = Tag]`, so a column at it passed a
+     value at `Marker[T = Tag[F = Option]]` (probe `pp/kinds/hk`, `atList` gave `tl` and `to`; 6b
+     gave `tl` alone). The table that fills a bare name's unwritten parameters keeps the plain ones
+     (`DomainJob::recorded_params`), so a bare `Tag` in a field or a typed column reads as before.
+3. The kernel-built providers: an effect's (`SortDomainKind::Effect`), a closed row's (under the
+   row's head), a value's (`KnowledgeBase::one_value_provider`). A value's provider is found by the
+   resolver (`synth::one_value_instance`) beneath a type's provider; a program cannot write
+   `SortDomain[T = 3]` itself (refused, "not decided by the goal's types"), so its `check` and
+   `fill` are read, never run, as an effect's and a row's are.
+4. The run-time reader is `resolve::provider_type`.
+5. As item 2's first case.
+6. `rule_goal_routes::lower_own_parameter_spec_goals`. A spec goal at the sort's own parameter
+   becomes a read of the requirement the sort states, and the goal `true`; `SortDomain` there
+   becomes `__has_domain(?d)` over the domain the rule takes with no line written. A
+   `__has_domain` at a type whose provider is built one level deep asks each part
+   (`typing::type_has_sort_domain`).
+7. In `rule_dispatch::subgoal_shape_error`, the check every goal at a committed position gets: a
+   goal on a sort's `.domain` that no clause holds is refused with `domain_value_face_refusal`'s
+   reason. In a bare `or` branch it is not refused, as a goal that names nothing is not.
+
+A case the build got wrong, found by the probes after it (`pp/fx/fx`, `fx2`): a row whose effect
+leaves its payload open, `{Error}`, got a provider, its payload `Unwritten`, where the decision says
+it has none ("Yes, derive them"). A column at `(Int64) -> Int64 @ {Error}` then took a
+dictionary, where at 6b it kept its guard alone. Fixed: such an effect makes its row's provider
+fail to build (`typing::effect_leaves_a_parameter_open`, asked by each builder of a row's
+provider), so the column keeps its guard alone, as at 6b, and `SortDomain[T = EH]` over a sort
+whose field is at that type is refused, "no provider answers".
+
+## S3b.6b++ — back-outs (MEASURED 2026-12-13)
+
+One build, one switch per part (`S3B6PP_BO`), removed after; the switches are
+`docs/measurements/077-s3b/s3b6pp-backouts.py`, run by `s3b6pp-backouts.sh`. The testset: this
+ticket's rows, `wi_v69ps` (100, all passing with no switch).
+
+| switch | what it backs out | fails |
+|---|---|---|
+| [C] | conditions only at the parameters some field fills | 6b++'s parameter no field fills, constructor parameter, value in a bracket |
+| [K] | a constructor parameter left out of a sort with constructors | 6b++'s constructor parameter |
+| [O] | a named requirement's parameter (`O`) a condition too | 6b++'s named requirement's parameter |
+| [1] | no one-value provider | 6b++'s value in a bracket |
+| [E] | no effect provider | 6b++'s effect row; 6b's `a_calls_requirement_of_the_domain_is_supplied`, `a_field_at_a_marker_or_a_function_type_is_checked_at_the_whole_type`, `the_written_test_runs_at_a_marker_and_at_a_function_type` |
+| [R] | a row that is one row variable read as open | 6b++'s function field over a sort's parameters (`Delay`) |
+| [X] | an effect with its payload open gets a provider | 6b++'s effect row |
+| [G] | a spec goal at a sort's own parameter not lowered | 6b++'s two spec-goal rows |
+| [H] | `__has_domain` holds whatever the evidence | 6b++'s spec goal held by the sort's requirement (`SortDomain` at a type with no domain) |
+| [D] | a `.domain` goal of a sort with no domain not refused | 6b++'s `.domain` row: the rule body, the `not` and the query each (the query answers nothing, silently); its bare `or` branch passes by design |
+| [P] | the whole-type test reads the provider's sort alone | 17: every 6b++ row that reads a type off a provider, 6a's three closure and reference rows, 6b's six marker and function rows, 6b+'s two |
+| [W] | a read at `Marker[T = A]` taken whole | 6b++'s recursion at a larger type over a marker (refused, it grows) |
+
+Every other row of `wi_v69ps` passes every switch: the earlier steps' rows reach none of these
+parts, but for [P] and [E], which the table names.
+
+## S3b.6b++ — the wider run and the review (2026-12-13)
+
+`ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core`, the switches out: 10 782 passed, 6 failed
+in `wi_tests`, every other binary green. `/code-review high` over the uncommitted tree found the
+causes, with four smaller faults. Fixed:
+
+- A header parameter written again in the body (`sort Box[T]` beside `sort T = ? @[…]`) entered
+  the domain job twice; with every parameter a condition, the derived `fill` read one sub more
+  than the typer lays out, and the load was refused (`wi_dv7dp`). One entry per key now.
+- A named requirement's slot at a type still open (`Pair2[T = ?v, U = ?v, O = Down]`) was
+  resolved, failed, and took the whole provider with it; the column's check faulted at the open
+  type (`wi_cbrd2`'s query). At an open goal the slot holds the named provider unresolved, which
+  is all the type read needs; a concrete goal is resolved and refused as before.
+- The unwritten mark (`x: Box`, its `E` unwritten) was read as a type with no variable, so a
+  bound value's check waited for ever (`wi_rydnv`'s `q`, `wi_s4d63`'s query). It is a fresh type,
+  and a bound value holds there at some type (S3.5e, "Any type there").
+- Moved by the decision, rewritten: `wi_shed7`'s `conditions_are_per_field` (060 §2.3) is now
+  `every_parameter_is_a_condition`: `Tagged[T = Colour, O = Opaque]` has no domain, since
+  `Opaque` has none, and its column flounders; at `O = Int64` it enumerates. `wi_hwd8a`'s refusal
+  names `SortDomain[T = Term]` beneath the arrow, where it named `TypeValue[T = Term]`.
+- Smaller: a refusal's text carried runs of spaces; two silent fallbacks (a relation named `r`
+  in a repair, a node-carried binder read through the whole type) are now loud; the one-value
+  `check` waits on a partly bound value, where it refuted it (no program reaches that `check`:
+  a value's provider is read, never run).
+
+After the fixes: `wi_shed7`, `wi_cbrd2`, `wi_dv7dp`, `wi_hwd8a`, `wi_rydnv`, `wi_s4d63` and
+`wi_v69ps`, 402, all pass. The probes again, against the 6b build: a column at `(Int64) -> Int64 @
+{Error}` answers as at 6b, its guard alone (`fx/fx`'s `raising`, `fx2`'s `anyErr`); `rig/cb`'s
+`viaV` gives 1 and `rig/ry`'s `q` gives 7, as at 6b; the other function-type probes differ only in
+how an unbound check's provider prints. Every difference of the earlier batches is one the plan
+names: `.domain` of a sort with no domain refused with the reason (`why/`), `Delay` and the stream
+sorts with a domain, the spec goals at a sort's own parameter (`tvg/`, `tvg2/`), and
+`hs.anthill`'s `atInt`, refused until 6c/6d.
+
+Left:
+
+- **Open, to ask the user:** a whole-type test over a type whose WRITTEN `SortDomain` block takes
+  no condition at a parameter. Its provider holds nothing there, so the type read off it is
+  incomplete, and the test faults at run time (probe `pp/rig/wd`: `Box[T]` with `provides
+  SortDomain[T = Box[T = T]] where rule fill(?x) :- ?x <=> box end`, a marker at `Box[T =
+  Int64]`: "apply_check: the provider holds no provider at `wd.Box`'s parameter `T`"; 6b
+  answered `"t"`). MEASURED again (2026-12-14, probes `target/s3b6/probes/explain/ex3`, `ex6`,
+  `ex7`): a typed column at `Marker[T = WBox[T = Int64]]` and the rule of a sort cited at
+  `Fwd[A = WBox[T = Int64]]` fault the same way, every answer conditional; with the block's
+  condition written (`provides SortDomain[T = WBox[T = T]] :- SortDomain[T = T] where …`) the
+  check answers `"wi"` alone. A derived inner domain (`DBox`, `List`) answers exactly, as at 6b.
+  The user asked (2026-12-14) whether two types with one value set should be allowed. MEASURED
+  (probes `target/s3b6/probes/explain/pos/`): the typer at load keeps them apart (`ids1`: an
+  `Id[Order]` passed for an `Id[User]`, "expected Id[Of = User], got Id[Of = Order]"); a value
+  check cannot (`ids2`: `id(1)` passes both); a marker over them can (`um` alone at
+  `Marker[Id[User]]`, `om` alone at `Marker[Id[Order]]`). With the block's condition written,
+  every whole-type test over `WBox` answers as at 6b (`whyc`, `px3c`, `px7c`: the column and the
+  generic citation `"wi"` alone, `passW` nothing); `WBox`'s own `fill` and `check` answer `wbox`
+  at `Int64` and `String` with or without it (`own`, `own0`); and `WBox` has no domain at a `T`
+  with none (`cost1` against `cost3`: at `WBox[HashSet[Int64]]` the check is refused at load and
+  the typed column only waits). A third answer, put to the user: the kernel adds the condition to
+  every written block, at each parameter its head leaves open, as it does for a derived provider.
+  On the VALUE side the test reads what the value determines (probe `explain/pos/vt`, 2026-12-14):
+  its sort from its constructor, a parameter from a field at it (`gtag(1)` is a `GTag[Int64]`,
+  held at `Marker[Int64]`; `gtag("s")` refused), and a parameter no field holds as any type —
+  `ptag` of `sort PTag[A] requires Marker[A]` is a `PTag` at every `A`, and holds at
+  `Marker[Int64]`, a definite answer.
+- **Decided with the user (2026-12-14): a marker's `SortDomain` check stays the base case** — it
+  reads the value's sort off its constructor and compares the sort's `requires` line with the type
+  its provider names — and is not the union of the domains of the sorts that require it: "We don't
+  know all instances of T". Any load can add a sort that requires the marker; only the value's own
+  sort is always at hand. Asked after the user's "Why we have two things for one questions ?!!": the
+  older conformance guard (proposal 060 §2) is still a typed column's test at a type with no domain
+  and at an unbound argument (step 4's "S"), and is `SortDomain`'s base case where nothing is
+  walked — a literal, a function value, a marker's value.
+- **Decided with the user (2026-12-14): the kernel's type test is removed** ("We should remove
+  it"), as step 6f, after 6e (the step list above). Asked after "We still have domain in
+  proposal 060 ?!!" and "It will be eliminated or not ?".
+- **Found 2026-12-14, asked with the user's "Can we write honest signatures ?": a written `fill`
+  is not typed.** `fill` and `check` are declared untyped (`reflect.anthill`: "typed, it would be
+  a typed head whose generated goal runs `fill` itself"; the user, the same day: "using typed
+  rules will give us dependency of mechanism from themself"). So a block's written `fill` may bind
+  `?x` to a value of another type. Over `sort Hue` (`hr`, `hg`) with `provides SortDomain[Hue]
+  where rule fill(?x) :- ?x <=> "junk" end`, the file loads clean, `SortDomain[Hue].fill(?t)`
+  answers `"junk"`, `rule anyHue(?h: Hue) :- true` answers nothing, and
+  `SortDomain[Hue].check(hr)` fails, the block's `check` being derived from its `fill`. At a
+  call the typer reads `check`'s argument at `T`: the query `chk("junk")`, over `rule chk(?t)
+  :- SortDomain[Hue].check(?t)`, is refused, "expected Hue, got String". Declaring `fill(?x: T)`
+  was put to the user and withdrawn: "we transform typed rules into untyped and [check] and fill
+  participate in it" — the head's transformation would add `fill` to `fill`'s own body, and
+  exempting `SortDomain`'s members would give `?x: T` a second meaning. A typed head does two
+  things, though, and the typer's half runs no `check` and no `fill`: `rule bad(?x: Hue) :- ?x <=>
+  "junk"` is refused at load, "type mismatch in bad.x (rule-bound): expected Hue, got String". So
+  the typer can check a written block's `fill` body with `?x` at the block's type, as it checks
+  `bad`, adding nothing to the body, `fill` declared untyped as now (not built; asked of the user
+  2026-12-14). The typer types a written `fill` body today: `rule fill(?x) :- ?x <=> hr, 1 <=>
+  "a"` in `Hue`'s block is refused, "expected Int64, got String". It infers `?x` from the body,
+  and the pass that adds a goal at an inferred type skips a sort's own `fill`
+  (`install_inferred_column_bounds`, step 5: "a hand-written domain's clause is its own
+  generator"), so `rule fill(?x) :- ?x <=> hr` runs with nothing added: `SortDomain[Hue].fill(?t)`
+  answers `hr`. The change is then the typer's alone: `?x` starts at the block's type, not an
+  unknown one. Probes: `rustland/target/s3b6/probes/explain/pos/hon.anthill`, `hon2`, `hon3`, `hon4`.
+- **Asked by the user (2026-12-14): a provider's work written in a form that can be read** ("the
+  question is not in check, but in - what providers should do. And this should be expresses in
+  form, which allows reading"). Today a marker's provider has no clause: `Marker.__fill` prints 0
+  results, where `Tag`'s prints `__fill(tag(n: ?#0)) :- apply_domain(Int64, ?#0)` and `check(?#0)
+  :- nonvar(?#0), checkCase(?#0)`. A call stores the provider as a hidden first argument:
+  `rule chk(?x) :- SortDomain[Marker[Int64]].check(?x)` is `chk(?#0) :- apply_check(D, ?#0)`,
+  `D = Dictionary(Fillable[Marker[Int64]], SortDomain[Int64], impl: Marker)` printed in full as
+  `Dictionary(Dictionary(Dictionary(Dictionary(impl: Int64), impl: Int64), impl: Marker),
+  Dictionary(Dictionary(impl: Int64), impl: Int64), impl: Marker)`, its second part the provider
+  at `T`; the resolver's whole-type arm does the rest. Two forms were put to the user, both
+  rejected the same day:
+  - (A) `check(?x) :- nonvar(?x), sort_of(?x, ?S), requires(?S, Marker[T]),
+    SortDomain[?S].check(?x)`. A bracket at a variable is refused at load ("a sort's type bracket
+    on `anthill.reflect.SortDomain.check` in a rule body is not read … a parameter's `SortDomain`
+    is read … through a condition of the provision … or … through a requirement the clause
+    states"): a provider found at run time from a type in a variable is the second channel 6b.1
+    removed. No `sort_of` exists: `anthill.reflect.typing.entity_of(tag(1), ?S)` answers nothing,
+    reading an entity's name off `EntityInfo`. And the marker's question does not need the value's
+    own sort's `check`.
+  - (B) a clause per `requires` line, `rule Marker.member[T = Int64](?x) :-
+    SortDomain[Tag].check(?x)`: "again - we can't unroll T, so (B) is impossible".
+  Probes: `rustland/target/s3b6/probes/explain/rep/rep.anthill`, `var.anthill`.
+- **Raised by the user (2026-12-14), open: "I think we started all this domains, to avoid getting
+  sort from value in runtime. And here it incarnated again."** The form left after (A) and (B),
+  `check(?x) :- nonvar(?x), __sort_of(?x, ?S), refines(?S, Marker[T])`, reads the value's sort; so
+  does today's whole-type arm (`value_type_term`, then `type_bound_verdict_view`, the comparison
+  the kernel's `domain` makes, `domain_holds_by_the_operands_type`). A domain answers from the
+  type's side where the type lists its own values: a sort with constructors, `Bool`. Three kinds
+  are read from the value's side today: a literal (`Int64`'s `fill` is `domain(?x, Int64)`), a
+  function value (its stamped type, 6a), a marker's value (its sort's `requires`, 6b). A marker's
+  own list of values is the sorts that require it, the unrolling of `T` the user ruled out. So a
+  marker's value is checked from the value's side, or not at run time. Put to the user: keep the
+  one read, named and used only where a type cannot list its values; or test a marker type at
+  load only, `SortDomain[Marker[…]].check` refused at load as at a type with no domain, 6b's
+  marker rows refused.
+- **Decided with the user (2026-12-14): a marker type is checked by the typer only** ("No, typer
+  only"), after "Why ypu want __sort_of(?x,?s). ?!": the run time never reads a value's sort to
+  test one.
+  - What I first drew from it, a marker with no `SortDomain`, so that `SortDomain[Marker[…]]` is
+    refused at load, the user refused: "Why you want SortDomain[Marker[_]]. refise at load ?".
+  - Nor is the rule of a sort with no constructors the answer ("but we have rule for sorts
+    without constructors. Why you not use it?"). That rule is the kernel's test,
+    `Base.__fill(?x) :- domain(?x, Base)`. As a probe at the marker (reverted) it was one clause
+    at the bare name, `Marker.__fill(?x) :- domain(?x, Marker)`: `col(stag("a"))` held at
+    `Marker[Int64]`, and `goInt` answered "tag" and "stag". The user: "WE HAVE NO DOMAIN, IT
+    SHOULD BE ELIMINATED !!!". So `sort Base end` loses that rule too, with `domain`.
+  - Proposed: a sort with no constructors (`Base`, a marker) has a `SortDomain` that tests
+    nothing at run time. Its `check` and `fill` wait for a bound value and hold of it. The typer
+    checks the type at load.
+  - Measured, the typer alone at `rule col(?x: Marker[Int64]) :- true` (probes `typer/`, the
+    6b++ build): `col(tag(1))` loads; `col(stag("a"))` LOADS, which the typer misses and the
+    run-time test caught; `col(1)` is refused, "expected Marker[T = Int64], got Int64";
+    `vals(?t, ?x), col(?x)`, over an untyped `vals` holding `tag(1)`, `stag("a")` and `1`, loads
+    and answers "tag", by the run-time test.
+  - Asked next: what the typer does where it cannot show the type.
+  - The user, before answering it: "But we should have new rule for sorts without constructors",
+    and "I'm not sure, that check should wait." A `check` that tests nothing once the value is
+    bound has nothing to wait for; so has a `fill` that lists nothing.
+  - Measured, the typer at a column typed at a sort with no constructors (probes `typer/`, the
+    6b++ build): it refuses a literal, `colB(1)` at `Base`, "expected Base, got Int64"; it
+    accepts every constructed value, whatever its sort requires: `col(stag("a"))` at
+    `Marker[Int64]`, `colS(tag(1))` at `Marker[String]`, `colO(tag(1))` at `Other[Int64]` and
+    `colB(tag(1))` at `Base`, none of which `Tag` or `STag` requires, all load. Only the
+    run-time test refused them. So the typer's part of the new rule is new.
+  - Draft of the new rule, put to the user (2026-12-14):
+    - A sort with no constructors on which no operation is declared, with or without type
+      parameters, is checked by the typer alone.
+    - Its values are those of the sorts that require it. The typer reads that at load, from the
+      value's sort and its parameters: `col(tag(1))` loads; `col(stag("a"))` and `col(1)` are
+      refused.
+    - A value whose type the typer does not know there, as one from `vals`, a relation with no
+      types, is refused. **Decided with the user (2026-12-14): "Refuse at load"**, after the
+      expressions were shown: `col(stag("a"))` refused as "expected Marker[T = Int64], got STag"
+      (the user: "typer during typecheck will find that stag[A] is not Marker[Int64] and will
+      refuse"), and the `?x` of `q(?t) :- vals(?t, ?x), col(?x)` refused as a value whose type
+      `vals` does not declare. Measured: over facts alone the typer types a column where every
+      fact agrees (`vals(?t, ?x), colI(?t)` is refused, "expected Int64, got String"), and gives
+      none where they differ (`colI(?x)`, `colT(?x)` and `col(?x)` all load). The way out, measured
+      to load and answer "tag" today: `rule tagVal(?t, ?x: Tag) :- vals(?t, ?x)` and
+      `rule q(?t) :- tagVal(?t, ?x), col(?x)`; `Tag`'s test matches the constructor `tag(…)`.
+  - The plan for the rule (2026-12-14). **Decided with the user (2026-12-14): "Into 6b++"**: the
+    rule is built into 6b++ before its commit, so 6b++'s marker provider and marker rows are never
+    committed; its review and back-outs are redone for the new parts.
+    1. Derivation. A sort with no constructors and no operation, `Function` and an effect kind
+       aside, gets a provider with no condition whose `check` and `fill` hold. `Base`'s
+       `__fill(?x) :- domain(?x, Base)` goes, and so do the markers' whole-type test and its
+       condition `:- SortDomain[T]` (6b++).
+    2. Columns. A column typed at such a sort gets no run-time goal: no `__domain_guard`, no
+       `check`, no `fill`. Step 5's inferred check-only column the same.
+    3. The typer, case 1. At a position typed at such a sort (a rule column, a query, an entity
+       field, an operation argument, a `SortDomain[X].check` or `.fill` citation), a value whose
+       sort does not require it, at its parameters, is refused.
+    4. The typer, case 2. A value whose type the typer does not know there is refused.
+    5. Rows. 6b's, 6b+'s and 6b++'s marker rows and question 9's `Base` rows are rewritten.
+    6. Spec. The paragraphs on `sort Base end` and on a marker are replaced by the rule.
+  - Measured, the standard library's sorts the derivation reaches with no constructors (a probe
+    print in `derive_no_constructors`, removed): the rule covers nine. With no parameter:
+    `anthill.cli.Main`, `anthill.logic.Classical.Classical`, `…Constructive.Constructive`,
+    `…Minimal.Minimal` and `anthill.prelude.Nothing`. Markers: `anthill.prelude.Effect`,
+    `EffectsRuntime`, `Modifiable` and `anthill.realization.runtime.Instance`. Outside it:
+    `Function`, and ten effect kinds (`Error`, `Modify`, `Permission`, `Suspension`, `Branch`,
+    `External`, `Time.Clock`, `ConsoleInput`, `ConsoleOutput`, `ConsoleError`). No sort requires
+    `Nothing`, so the typer refuses every value at it.
+    - Nothing tests the value at run time. A column at such a sort has no guard and no test:
+      `col(?x) :- true`, where it is now `__domain_guard`, `apply_check` and `apply_domain`.
+    - The kernel derives its `SortDomain` with no condition. Its `check` and `fill` hold of any
+      value, bound or not: `Marker provides SortDomain[Marker[T]]` with `rule check(?x) :- true`
+      and `rule fill(?x) :- true`. `sort Base end` has the same.
+  - `Function` (6a's stamped type) and a literal (`Int64`'s `fill`) still read from the value's
+    side, each its own question.
+- Found before this step and left: a citation of a sort's rule at a type that lacks the sort's
+  requirement is refused twice, by the citation check and by the goal's routing (`tvg2/bad8` at
+  6b gives both). 6b++ makes more programs reach it (`tvg2/bad1`, which loaded at 6b and answered
+  nothing).
+- Found 2026-12-14, at 6b too: in a rule of a sort, a check at a type BUILT of the sort's
+  parameter, `SortDomain[T = Marker[T = A]].check(?x)` or `SortDomain[T = Option[T = A]].check(?x)`,
+  is refused, "a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not
+  read", its message asking for the relation "written without the bracket". At the parameter
+  itself, `SortDomain[T = A].check(?x)` loads (`lower_parameter_check_goal`), and the same test
+  through a typed column, `Wrap[T = Marker[T = A]].el(?x)`, answers. §5.3's 6b+ sentence — a rule
+  takes "the `SortDomain` its goals need at its sort's parameters, or at a type built of them" —
+  covers the direct goal (probe `target/s3b6/probes/explain/ex2`, its first spelling).
+- `spec/one`, `d29`/`d54`: the step before 6c, as decided.
+- `UnheldGoal::Grows` still has cases: a type with no domain is taken whole (`HashSet[T = A]`,
+  `Spec1[T = A]`), and its recursion at a larger type is refused, "a larger type than its own"
+  (probes `grow/g2`, `g3`; the 6b+ row now at `HashSet`). Kept. `Marker[T = A]`'s recursion loads
+  (`polym`). A goal at a type with no domain and no recursion loads, its answer conditional
+  (`grow/g4`).
+
+## S3b.6b++ — the typer-only rule, built (2026-12-14)
+
+The rule decided above ("No, typer only", "Refuse at load", "Into 6b++"), built over the 6b++
+tree. The probe matrix is `rustland/target/s3b6/probes/typer-only/run.sh` (gitignored); its
+runs are `before.txt` (6b++ as it stood), `step1.txt` (the run time alone) and `step3.txt`.
+
+- **Derivation** (`fill_derive`): `SortDomainKind::TyperOnly`, `derive_typer_only`. A sort with no
+  constructors on which no operation is declared gets a provider with no condition. Its `check`
+  and `fill` are one symbol and hold of any value. `Function` and the effect kinds keep their
+  test. A later load that gives such a sort an operation is refused, as for the other two tests.
+- **Run time**: `lower_apply_domain` holds at once for a typer-only provider. A column written at
+  such a type gets no goal (`install_typed_head_domain_goals`). The guard of a column at a type
+  parameter, cited at such a type, holds at once (`builtin_type_domain`); so does a query's typed
+  variable. So does that column's `check` and `fill`, before their conform reads the value's type
+  (`lower_apply_domain`). MEASURED with the typer's part off: the conform refused `1` at
+  `Wrap[Marker[Int64]].el` and passed `stag(s: "a")`; now all three of `vals` pass there.
+  `provider_type` reads the bare sort.
+- **Typer** (`rule_constraints`): at a position typed at such a type —
+  - a construction or a call whose type neither unifies with the type nor provides it is refused
+    (`constrain_typer_only_at`, `meets_typer_only`);
+  - a variable is a demand (`constrain_var_demanded`), so one that only a column of some type
+    gives a value is refused (`demands_on_some_type`). Its message says no test at run time reads
+    a value there.
+  - Positions covered: a rule goal's column, a query's goal, a generic column a bracket puts at
+    such a type, a head bound, an entity field, an operation's argument (a demand there already),
+    and `SortDomain[X].check` and `.fill`.
+- **Measured** (`step3.txt` and the rows added after it):
+  - Refused at load, "expected Marker[T = Int64], got STag" and the like: `col(stag("a"))`,
+    `colS(tag(1))`, `colB(tag(1))` (at `Base`), `colO(tag(1))`, `SortDomain[Marker[Int64]].check(
+    stag("a"))` and `.fill(…)`, `Wrap[Marker[Int64]].el(stag("a"))`, `r(stag("a"))` over `rule
+    r(?x) :- col(?x)`, `takeM(stag("a"))` at an operation's parameter, and the query
+    `col(stag("a"))`.
+  - Refused at load as a value of some type: `vals(?t, ?x)` and then `col(?x)`, a head bound
+    `?x: Marker[Int64]`, `check(?x)`, `fill(?x)`, `Wrap[Marker[Int64]].el(?x)`,
+    `Fwd[Int64].go(?t)`'s body, `box(v: ?x)` and `takeM(?x)`; and a value through a column at
+    `Term` (`rule tv(?t, ?x: Term) :- vals(?t, ?x)`).
+  - Load and answer: `col(tag(1))`, `colB(boom("b"))`, `box(v: tag(1))`, `Wrap[Marker[Int64]]
+    .el(tag(1))`, `takeM(tag(1))` (1); the way out, `tagVal(?t, ?x), col(?x)` ("tag"), and
+    `tagVal(?t, ?x), colBox(box(v: ?x))` ("tag").
+  - `col(?x)` and `Wrap[Marker[Int64]].el(?x)` as queries answer once, `?x` unbound: no goal.
+- **Back-out switches** (temporary, REMOVED before the commit): `ANTHILL_BACKOUT_TYPER_ONLY`
+  derives the 6b++ marker test and `Base`'s outer-type rule again; with it, the matrix's first 32
+  lines are `before.txt`'s exactly. `ANTHILL_BACKOUT_TYPER_ONLY_TYPER` turns the typer's part
+  off.
+- **Found, there before this rule** (each the same with both switches on):
+  - An operation body cannot build a value of a sort that requires a marker.
+    `operation mk() -> Tag = tag(1)` is refused, "requirement `ty.Marker[T = Int64]` of `ty.Tag`
+    cannot be supplied for the construction". A rule body can (`col(tag(1))`).
+  - A head bound at `Term` answers nothing. `rule tv(?t, ?x: Term) :- vals(?t, ?x)` is stored as
+    `tv(?#1, ?#0) :- domain(?#0, Term), vals(?#1, ?#0)`, and `tv(?t, ?x)` has no solutions where
+    `vals` holds three rows. The typer reads a bound at `Term` as saying nothing
+    (`says_nothing_of_a_value`). The goal is `install_typed_head_domain_goals`' branch for a
+    type with no `SortDomain`, which keeps the kernel `domain`. No row covers a bound at `Term`.
+  - In the unoptimized build, `wi_yfd7f_trusted_columns_test::a_list_column_the_clause_does_not_
+    type_is_linear` overflows its stack; the optimized build passes it.
+- **The wide run** (`ANTHILL_TEST_OPT=2 scripts/test.sh -p anthill-core`, before the conform fix):
+  24 rows fail, all in `wi_tests`, every other binary green. 6b's whole-type rows (11), 6b+'s (2),
+  6b++'s (5), S3b.3's two trust rows, `wi_8dxvk`'s `query_domain_answers_an_operation_free_sort_
+  by_provision`, and S3.5d's three `Base` rows (question 9). Each is to be rewritten (plan item 5).
+- **Open, put to the user (2026-12-14): a misfit at such a type inside a scope.** S3.5c decided
+  that nothing is refused in a scope (a negation, a `|` branch): such a goal "fails when it runs"
+  (`not(Wrap[T = Int64].el("a"))` holds). At a typer-only type nothing runs. Measured:
+  `rule p() :- not(col(stag("a")))` loads and `p()` has no solutions, where 6b++'s run-time test
+  made it true; `not(col(1))` the same; `vals(?t, ?x), not(col(?x))` loads and answers nothing,
+  where 6b++ answered "stag" and "one". `not(colI("a"))` at `Int64` loads and holds, as S3.5c
+  decided. `col(stag("a")) | true` loads and holds, before and now.
+  **Decided with the user (2026-12-14): "Refuse in scopes too".** At a type the typer alone
+  checks, a misfit in a negation or a branch is refused at load, as outside one. S3.5c's rule
+  stays for every other type, where a test runs.
+  - Built: `settle_scoped_goals` refuses a goal's misfit at a column of such a type, and judges
+    the demands the scope found at one (`typer_only_demands_in_scope`) against the clause's
+    variables of some type and the scope's own goals over facts. A `check` or `fill` in a scope
+    is carried to the scope's reading (`ScopedGoals::typer_only_tests`), since its stored goal is
+    the lowered `apply_check`, no rule goal.
+  - Measured (probes `sc_*`): refused, `not(col(stag("a")))`, `not(col(1))`, `vals(?t, ?x),
+    not(col(?x))`, `col(stag("a")) | true`, `vals(?t, ?x), (col(?x) | true)`,
+    `not(vals(?t, ?x), col(?x))`, `not(Wrap[Marker[Int64]].el(stag("a")))`,
+    `not(SortDomain[Marker[Int64]].check(stag("a")))` and `.fill(…)`, `vals(?t, ?x),
+    not(SortDomain[Marker[Int64]].check(?x))`, `not(vals(?t, ?x), SortDomain[…].check(?x))`; and,
+    already by the walk, `not(colBox(box(v: stag("a"))))`, `vals(?t, ?x), not(colBox(box(v:
+    ?x)))` and `not(takeM(stag("a")) = 1)`. Load: `tagVal(?t, ?x), not(col(?x))` and
+    `tagVal(?t, ?x), not(SortDomain[Marker[Int64]].check(?x))` (no answer: the test holds of a
+    `Tag`), `not(col(tag(1)))`. Unchanged: `not(colI("a"))` at `Int64` loads and holds.
+- **A typer-only position narrows nothing** (found by `wi_dapcn_s35d`'s later-provision row):
+  `?x <=> boom(why: "b"), SortDomain[T = Base].fill(?x)` made `?x` a `Base`, as a stated position
+  takes over from the placeholder `<=>` typed it at. A later load typed the clause again against
+  the column step 5 inferred at `Boom`, and refused it, "expected Boom, got Base". Now a variable
+  a position typed keeps its type there, and only the type variables the meet fixes are kept
+  (`constrain_var_demanded`).
+- **A field at such a type is a demand at the type its position fixes**, also where the field
+  writes the sort's parameter: `boxT(m: Marker[T = T])` at `BoxT[T = Int64]` and `box2(v: T)` at
+  `Box2[T = Marker[T = Int64]]`. Measured before: `vals(?t, ?x), anyBoxT(boxT(m: ?x))` and the
+  `box2` twin loaded and answered all three (probes `f2_*`). A variable typed only at a type
+  variable nothing fixed is as untyped there. A refusal prints the demanded type as the clause
+  leaves it ("expected Marker[T = Int64]", where it printed "expected ?_").
+- **Not caught, the same at an operation's argument before this step** (probes `d*`, `e*`):
+  a value of some type that reaches the position through another variable or a generic position.
+  - `vals(?t, ?x), ?y <=> ?x, col(?y)`, `vals(?t, ?x), col(?x), anyRel(?x)` over an untyped
+    `rule anyRel(?x) :- true`, and `vals(?t, ?x), ?y <=> idM(?x), col(?y)` over `operation
+    idM[A](x: A) -> A = x` load, and answer all three.
+  - At `operation takeI(x: Int64) -> Int64 = x + 1`, the direct `vals(?t, ?x), ?r <=> takeI(?x)`
+    is refused ("a value of some type"), and the three same flows load. At run time `takeI` is
+    handed the `Tag`: "`ty.takeI` could not be evaluated by the resolver: type mismatch: expected
+    Int64, got Node and Int64".
+  - The demand is cleared by any position that types the variable, a generic one included, and
+    is read only on the variable the column of some type wrote.
+  - At a type with constructors whose argument is a sort the typer alone checks (probes `g*`):
+    over `fact lvals("l", cons(head: stag("a"), tail: nil()))` and `fact lvals("i", 1)`,
+    `lvals(?t, ?x), colL(?x)` with `rule colL(?l: List[Marker[Int64]]) :- true` loads and
+    answers "l"; so does `SortDomain[List[Marker[Int64]]].check(?x)` there, and a column at
+    `Box2[Marker[Int64]]` over `box2(v: stag("a"))`. `List`'s test reads that the value is a
+    list, and at each element `Marker`'s `check` holds of any value. The construction is refused
+    (`colL(cons(head: stag("a"), tail: nil()))`, "expected Marker[T = Int64], got STag"), and so
+    is a relation typed `List[STag]` there.
+  - At 6b+ (the switch `ANTHILL_BACKOUT_TYPER_ONLY=1`) the run time's whole-type test answered
+    each of these right: "tag" alone for the three flows, nothing for the three `g` programs.
+  - Caught: a rule relation of some type (`rule src(?x) :- vals(?t, ?x)`, then `src(?x),
+    col(?x)`), refused at load; `vals(?t, ?x), ?x <=> tag(?n), col(?x)` loads and answers "tag".
+  - **Decided with the user (2026-12-14): "Yes, in 6b++".** Refused at load: a value of some
+    type whose type, as the clause leaves it, has a part at a sort the typer alone checks, where
+    no test at a type with no such part narrowed it.
+- **Built: the flow judge** (`unnarrowed_typer_only_part`). The clause records where it reads a
+  variable's value at a type (`ClauseConstraints::value_reads`): a test the run time makes (a
+  relation's column at a type, a head's bound, `SortDomain[T = X].check`, `<=>` or `===` against
+  a side that is no variable), and a position at a typer-only type, which is no test. A column at
+  a variable nothing fixed yet, or at `Term`, is no test. A type's typer-only part is the type
+  itself or a type argument or tuple field at any depth, not inside a function type
+  (`typer_only_part`). The judge runs for the clause (`demands_on_some_type`), for each scope
+  against the typing around it, and for a query's copy (`typer_only_at_some_type`). Refused at
+  the first test short of the part, else at the first typer-only position, else at the column of
+  some type. A message names the part: "no test at run time reads a value at
+  `Marker[T = Int64]`, a sort the typer alone checks; a test at a type that names no such sort
+  narrows `x` first".
+  - Measured (probes `d*`, `g*`, `k*`): refused, the three flows (`d1` and `d6` at `vals._2`,
+    `d2` at `col._1`), the three nested programs (`g1` at `colL._1`, `g6` at `check._1`, `g2` at
+    `colB2._1`), a head's bound at `List[Marker[Int64]]` over `lvals` (`g5`), and in scopes:
+    `vals(?t, ?x), anyRel(?x), not(col(?x))`, `not(lvals(?t, ?x), colL(?x))`,
+    `vals(?t, ?x), ?y <=> ?x, not(col(?y))`, `vals(?t, ?x), (col(?x) | colT(?x))`.
+  - Load, as before: `vals(?t, ?x), col(?x), colT(?x)` and the reverse ("tag"),
+    `vals(?t, ?x), ?x <=> tag(?n), col(?x)` ("tag"), `tl(?t, ?x), colL(?x)` over a relation of
+    `List[Tag]` ("t"), `vals(?t, ?x), not(colT(?x), col(?x))` ("stag", "one"),
+    `vals(?t, ?x), colT(?x), not(col(?x))` (nothing).
+  - At `Int64` nothing changed: `vals(?t, ?x), ?y <=> ?x, ?r <=> takeI(?y)` and the other two
+    flows still load and fail when run (older than this step).
+  - The full probe matrix before this judge (`step6.txt`) has the same verdicts in `step7.txt`.
+  - Not measured yet: a query of two goals (`vals(?t, ?x), col(?x)` through `kb.resolve`). The
+    CLI takes one goal.
+- **Found, not caught: a sort's parameter fixed at a typer-only type** (probes `m*`). Over `sort
+  Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[A].el(?x)` (6b+'s own example), the citation
+  `Fwd[Marker[Int64]].go(?t)` loads and answers all three, in a rule body and as a query. So do a
+  head's bound at the parameter (`sort Box3[T]`, `rule pr(?t, ?x: T) :- vals(?t, ?x)`, cited as
+  `Box3[Marker[Int64]].pr(?t, ?x)`) and `SortDomain[A].check(?x)` in such a rule. At 6b+ each
+  answered "tag" alone. The clause's test at `A` reads the value with the `SortDomain` the
+  citation passes, and at `Marker[Int64]` that `check` holds of any value. `Fwd[Int64].go(?t)`
+  answers "one", and a rule whose value the citation types (`rule go(?x: A) :- Wrap[A].el(?x)`,
+  cited with `tag(1)`) holds, as at 6b+.
+  - **Decided with the user (2026-12-14): "Yes, at the citation".** Refused at load: a citation
+    that fixes a parameter of a sort at a type with a part the typer alone checks, where a clause
+    it cites narrows a value of some type only with a test at that parameter.
+- **Built: the reliance.** A clause RELIES ON a parameter of its sort when a value of some type
+  is narrowed only by tests at types that name the parameter, or when the clause leaves the value
+  at such a type with no test (`SomeTypeVerdict::ReliesOn`). A column at a parameter of the
+  clause's sort now counts as a test; a column at a variable nothing fixed is still none. The
+  clause's typing writes the parameters on the KB (`KnowledgeBase::typer_only_reliance`), scopes
+  included. Before any goal is routed, the routing carries them, to a fixed point, to a clause
+  that cites such a clause at a type naming its own parameter: a goal with no bracket in the same
+  sort, or a bracket over the clause's own parameter in another sort
+  (`route_typer_only_reliance`, `KnowledgeBase::typer_only_reliance_routed`). A citation that
+  fixes a relied-on parameter at a type with a typer-only part is refused:
+  - a goal of a rule body or of a query, where it is routed (`typer_only_citation_refusal`);
+  - a citation in an operation's body or a `const`'s, where it is typed
+    (`typer_only_functional_citation`); the rule sweep runs before the bodies.
+
+  The message: "expected a type for `Fwd`'s `A` that names no sort the typer alone checks, where
+  `go` reads a value of some type at `A` alone, got `Marker[T = Int64]`, and no test at run time
+  reads a value at `Marker[T = Int64]`, a sort the typer alone checks: the test there holds of
+  any value".
+  - Measured (probes `m*`, `step8.txt`). Refused: `Fwd[Marker[Int64]].go(?t)` in a rule (`m1`)
+    and as a query (`m7`); the head's bound (`m4`); `SortDomain[A].check(?x)` (`m5`); a nested
+    type, `Fwd[List[Marker[Int64]]]` (`m9`); a carried clause, `rule go2(?t) :- go(?t)` cited as
+    `Fwd[Marker[Int64]].go2(?t)` (`m8`); across sorts, `sort Fwd2[B]` with `rule go2(?t) :-
+    Fwd[B].go(?t)` cited as `Fwd2[Marker[Int64]].go2(?t)` (`m12`); a test on `?y` after `?y <=>
+    ?x` (`m13`); a test inside `not` (`m14`); `Fwd[Marker[Int64]].go.takeN(5).length()` in an
+    operation's body (`m10`, which answered 3) and in a `const` (`m18`).
+  - Load, as before: each at `Int64` ("one"; `m10b` answers 1); `Fwd6[Marker[Int64]].go(tag(1))`
+    with `rule go(?x: A)` (`m6`, true); `vals(?t, ?x), Wrap[A].el(?x), colT(?x)`, where `colT`
+    at `Tag` narrows the value (`m15`, "tag").
+  - The rest of the matrix has the verdicts of `step7.txt`. The selected rows: the same 23 fail.
+  - No clause of the standard library relies on a parameter, so the carrying pass walks nothing
+    there (measured with a temporary print, removed).
+- **Found, not caught: an operation that passes a relied-on parameter.** A generic operation
+  `operation cnt[X]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] =
+  Fwd[X].go.takeN(5).length()` cites `go` at its own `X`, and `cnt[Marker[Int64]]()` loads and
+  answers 3 (`m11`; `cnt[Int64]()` answers 1). So does a member operation of `Fwd`,
+  `operation cntIn() -> … requires SortDomain[A] = go.takeN(5).length()`, called as
+  `Fwd[Marker[Int64]].cntIn()` (`m16`). The call builds `SortDomain[Marker[Int64]]` for the
+  operation's `requires`, and its `check` holds of any value. At 6b+ (the switch
+  `ANTHILL_BACKOUT_TYPER_ONLY=1`) both answered 1, the `tag` row alone, as `m10` did: the gap is
+  this step's. A rule body cannot write the call (`cnt[…](…)` there is refused, older).
+  - **Decided with the user (2026-12-14): "Yes, at the call".** An operation relies on a
+    parameter, its own or its sort's, where its body cites a clause that relies on a parameter
+    at a type that names it, or calls an operation that relies on one there. A call that fixes
+    such a parameter at a type with a part the typer alone checks is refused at load.
+- **Built: the call check** (`typing/typer_only_calls.rs`). A typer run keeps a record
+  (`KnowledgeBase::typer_only_run`). As each body is typed, the record takes:
+  - a citation of a relation in an operation's body or a `const`'s that fixes a parameter of the
+    relation's sort at a type that names a parameter of the writer's, or that has a typer-only
+    part (`note_typer_only_citation`);
+  - a call of an operation, or a reference to one as a function value, that fixes a parameter
+    of the callee's own or of its sort's the same way (`note_typer_only_call`, from `apply.rs`
+    and `eta.rs`).
+
+  At the end of the run (`settle_typer_only_calls`, after `type_constraint_goals`), an operation
+  relies on what the clauses its body cites rely on. Then it relies on what the operations it
+  calls rely on, to a fixed point (`KnowledgeBase::typer_only_op_reliance`). Then each recorded
+  citation and call is judged. The citation check of functional code
+  (`typer_only_functional_citation`) moved there too: a body can be typed before the rules'
+  reliance is routed (a call in a rule body, a body typed on demand). A pass that types a body
+  again, or types a sealed load's body aside, takes back what it recorded
+  (`truncate_typer_only_run`): a sealed load judged its own calls. Outside a run, a call is
+  judged where it is typed. The message: "expected a type for `cnt`'s `X` that names no sort
+  the typer alone checks, where `cnt` passes `X` to a clause that reads a value of some type at
+  it alone, got `Marker[T = Int64]`, and no test at run time reads a value at
+  `Marker[T = Int64]`, a sort the typer alone checks: the test there holds of any value".
+  - Measured (probes `m*` and `n*`; `step9-before.txt`, `step9.txt`). Over `$FWD`, which adds to
+    `Fwd[A]` the members `cntIn() requires SortDomain[A] = go.takeN(5).length()` and
+    `cntIn2() requires SortDomain[A] = cntIn()`, and beside it `cnt[X]()` and `cntOf[X](x: X)`,
+    each `requires SortDomain[X] = Fwd[X].go.takeN(5).length()`. Refused at load, where each
+    answered 3:
+    - `cnt[Marker[Int64]]()` (`m11`) and `Fwd[Marker[Int64]].cntIn()` (`m16`);
+    - a call that passes its parameter on, `via[Y]() requires SortDomain[Y] = cnt[Y]()` called
+      as `via[Marker[Int64]]()` (`n1`);
+    - a sibling member, `Fwd[Marker[Int64]].cntIn2()` (`n2`, "`Fwd`'s `A`");
+    - across sorts, `sort Fwd2[B]` with `viaB() requires SortDomain[B] = cnt[B]()`, called as
+      `Fwd2[Marker[Int64]].viaB()` (`n3`, "`Fwd2`'s `B`");
+    - a caller written above its callee (`n4`);
+    - a call in a rule body, `?n <=> Fwd[Marker[Int64]].cntIn()` (`n8`);
+    - a nested type, `cnt[List[Marker[Int64]]]()` (`n11`, which answered 0);
+    - a parameter the call infers from an argument, `cntOf(m)` with `m: Marker[Int64]` (`n10c`);
+    - a function value, `app(cntOf, m)` with `m: Marker[Int64]` (`n6c`).
+
+    A `const` with `cnt[Marker[Int64]]()` (`n5`) is refused by this check first, and then, as
+    before, for calling an operation with effects. Each call at `Int64` answers 1 (`m10b`,
+    `m11b`, `m16b`, `n1b`, `n2b`, `n3b`, `n8b`). `m10` and `m18` keep their message.
+  - The whole matrix with the call check and the fix below (`step10-release.txt`, the release
+    CLI): every case of `step8.txt` has its verdict and answer there, but `m11`, now refused.
+  - The selected rows (`v69ps shed7 hwd8a yfd7f dapcn 8dxvk`): the same 23 fail. The whole of
+    `anthill-core` with the call check and the fix below (`ANTHILL_TEST_OPT=2 scripts/test.sh -p
+    anthill-core`): 10765 pass and those 23 fail, in `wi_tests`; every other binary is green.
+  - A stdlib load records every call it types and judges none: no clause of the standard library
+    relies on a parameter. MEASURED (the release CLI, three rounds of eight loads, interleaved):
+    0.570 s a load with the record, 0.571 s with it turned off.
+- **Found and fixed: a membership test answered at a wider type.** Over `sort Marker[T] end` and
+  `sort Tag { entity tag(n: Int64) requires Marker[Int64] }`, `Tag`'s own `SortDomain` provider
+  fails: its `requires Marker[Int64]` asks for a provider of `Marker[T = Int64]`, and none is
+  written. `Marker`'s provider, which has no condition since this step, then answered
+  `SortDomain[T = Tag]` through `Tag <: Marker[T = Int64]`.
+  - Measured: the dictionary built for `SortDomain[T = Tag]` was
+    `Dictionary(Dictionary(impl: Marker), impl: Marker)`. `SortDomain[Tag].check(1)` and
+    `.check(stag("a"))` held. `SortDomain[Tag].fill(?x)` answered `?x` unbound. `cnt[Tag]()`,
+    `cntOf[Tag](m)`, `cntOf(m)` with `m: Tag`, `app(cntOf, m)` and `Fwd[Tag].cntIn()` answered
+    3, where one value of `vals` is a `Tag`. At 6b+ each was refused at load.
+  - Fixed: a provision answers `SortDomain[T = τ]` or `Fillable[T = τ]` only where it is
+    written at `τ`'s sort (`written_at_the_asked_sort`, read in `candidates_at`). A constructor
+    names its sort. A type that names no sort (a type parameter, an arrow, a tuple, `Nothing`)
+    is matched as before.
+  - Measured after: each is refused at load, as at 6b+, and as `eq` at `Tag` is: "no provider
+    answers `ty.Marker[T = Int64]` (no impl provides ty.Marker; declare `provides ty.Marker[…]`
+    on the carrier or on a witness sort)". With `sort MP { provides Marker[T = Int64] }`
+    written, all of it loads: `SortDomain[Tag].check(1)` has no solution, `check(tag(1))`
+    holds, `eq` at `Tag` answers, and an operation builds `tag(1)`. Unchanged: `Fwd[Tag].go(?t)`
+    and a generic rule at `Tag` answer "tag"; `TypeValue[T = Tag]` is refused, as before.
+  - The same unmet requirement is why an operation body cannot build `tag(1)` and why `eq` at
+    `Tag` is refused (found above, there before this rule). A sort that requires `Base`, which
+    has no parameter, asks for no provider, and all three load.
+- **Found, there before: a rule body that calls an operation at its sort's parameter** (`n7`).
+  `sort S[B] { rule r(?n) :- ?n <=> Fwd[B].cntIn() }`, cited as `S[Int64].r(?n)`, loads and
+  fails when it runs: "`ty.Fwd.cntIn` could not be evaluated … apply_check(Var, tag(n: 1), Var,
+  Var)". At 6b+ the same. The rule takes no `SortDomain[B]` for the call. The call check does
+  not carry the operation's reliance to the rule, so `S[Marker[Int64]].r(?n)` loads too, and
+  fails when it runs as `S[Int64]` does.
+
+## S3b.6b++ — one search for every `requires`, measured (2026-12-15)
+
+Decided with the user (2026-12-15), after "How Marker[Int64] differ from any other sort ?",
+"Why only subtyping ?" and "we have one search of providers. WHY YOU HAVE DIFFERENT CASES ?!":
+"Yes, one search". Every `requires` of a sort with no constructors searches for a provider.
+
+- **The exception removed.** `clause_is_dispatchable` (`typing/requires.rs`) skipped the search
+  where the required sort has no type parameter and no operation (`requires Base`, `requires
+  anthill.cli.Main`), and answered with the sort itself (`typing/synth.rs`, the leaf). It came
+  from WI-20260921-28TAT, written for `sort Narrow requires Boom` over a data sort, which no
+  provider can supply. A `requires` of a data sort is refused at load since proposal 074 stage
+  5. The spec reads `requires` one way (§8.2). Built: the predicate is `!sort_is_data`, with a
+  TEMP back-out switch `ANTHILL_BACKOUT_ONE_SEARCH`.
+- **Measured before it was built** (a temporary switch, the same program at each required sort;
+  `Tag` with `entity tag(n: Int64)`, `rule isBase(?x: Base) :- true`, `operation mk() -> Tag =
+  tag(1)`):
+
+  | `Tag` requires | before | one search |
+  |---|---|---|
+  | `Base`, nothing provides it | loads; `isBase(tag(1))` true, `mk()` = `tag(n: 1)` | refused: "no impl provides ty.Base" |
+  | `Base`, with `sort BP { provides Base }` | loads | loads, the same answers |
+  | `Marker[Int64]`, nothing provides it | refused: "no impl provides ty.Marker" | refused |
+  | `examples/classic-mini/ancestor` | runs: `12 3 1` | fails at run: "no impl provides anthill.cli.Main" |
+  | `examples/classic-mini/map-colouring` | runs: `6 3` | the same |
+
+  `Chan[T] requires Sendable[T]` with `sort SendInt { provides Sendable[T = Int64] }`: `chan(1)`
+  loads and `chan("a")` is refused ("`anthill.prelude.String` provides no `ty.Sendable`"), before
+  and under one search. A rule that searches only where the sort declares an operation or a rule
+  member loads `chan("a")`: the search is what refuses `Chan[String]`. The stdlib loads under one
+  search.
+- **The whole workspace under one search** (`scripts/test.sh`, `one-search-full.log` beside the
+  probes). The 23 known failures fail as before. New failures:
+  - `anthill-core`: 72 (`parse_tests` 2, `wi_tests` 70). 68 are a fixture's `sort Narrow requires
+    Wide` meaning "a Narrow is a Wide", `Wide` a sort with no parameter and no operation (`Wide`,
+    `Shape`, `Animal`, `Base`, `Spec`, a parameterless `Marker`), now "no impl provides Wide".
+    Three (`wi_sqzpq_type_pattern_test`, `Cat requires Animal`) answer `true` where `false` was
+    pinned for a type pattern read through a requirement slot. One (`wi_m32c2`, an operation's
+    `requires Sp`) is "ambiguous among providers: Car, Van", where `Sp` was not searched.
+  - `anthill-cli`: 10, every one an app that writes `requires anthill.cli.Main`.
+  - `anthill-todo`: 240, its app writes `requires anthill.cli.Main`.
+  - 65 `.anthill` files in the repo write `requires anthill.cli.Main` (45 of them design probes
+    under `docs/design/spec-carrier-set/`). The CLI finds an app by that line (`anthill-cli/src/run.rs`,
+    `find_main_providers`). Proposal 028 wrote it `provides anthill.cli.Main`: "`MyApp provides
+    Main` means `MyApp` is a subtype of `Main`".
+- **`provides` in place of `requires`, measured.** `sort Tag … provides Base` makes `isBase(tag(1))`
+  true. `sort Tag … provides Marker[T = Int64]` does not: "expected Marker[T = Int64], got Tag".
+  And `wi_rdns4_shared_row_tail_test`'s control, which passes before and under one search, pins
+  that with `Circle provides Shape` a handler of `Error[Shape]` does not catch `Error[Circle]`: "a
+  provider is no subtype".
+- **Decided with the user (2026-12-15): "Add a provider".** A program that means "a Narrow is a
+  Wide" keeps `requires Wide` and writes a provider of `Wide` (`sort WideProvider { provides
+  Wide }`). Built: the stdlib writes `sort anthill.cli.MainProvider { provides anthill.cli.Main }`
+  (`stdlib/anthill/cli/main.anthill`), and the four `classic-mini` apps run again (`12 3 1`, `6 3`,
+  `2`, `27 12`). The 17 fixture files whose programs refine such a sort got a provider of it.
+- **Measured after the providers** (the failed files rerun): 72 → 39 in `wi_tests`, 2 → 1 in
+  `parse_tests`. What is left:
+  - **A provided sort loses its `TypeValue`.** `TypeValue` is derived "for a sort that is no spec",
+    and a sort something provides is a spec. So with `WideProvider` written, `Error.reify` at `Wide`
+    is refused: "`TypePattern[T = test.reify.Wide]` cannot be supplied … its one row is
+    `TypeValuePattern`'s, which answers wherever the type has a `TypeValue`". 33 rows (the error
+    boundaries and type patterns at a refined sort: `wi_9wvt7_error_reify` 20, `wi_bdvyw` 7,
+    `error_row_admits` 2, `wi_atvc1` 2, the variance row of `typing_test`, …). The same before one
+    search: `TypeValuePattern.admits[T = Animal](Cat)` with `sort AnimalProvider { provides Animal }`
+    is refused with the exception in place too.
+  - **A silent wrong answer where nothing provides the refined sort.** `sort Animal end`, `sort Cat {
+    requires Animal; entity cat }`: `TypeValuePattern.admits[T = Cat](Animal)` answers `true` under
+    one search, `false` with the exception (both through a slot, `admitsAt[P = Cat](Animal)`, and
+    called directly). The load does not refuse it, though nothing provides `Animal`. The three
+    `wi_sqzpq` rows. WI-20260921-28TAT's comment names this hazard: "an unresolved op-scoped dep is a
+    SILENTLY absent slot".
+  - `wi_m32c2`: `operation req[A](a: A, xs: List[T = Sp]) -> Int64 requires Sp[A]`, `Sp` a sort with
+    values of its own and two providers (`Car`, `Van`): "constructing `Sp` is ambiguous among
+    providers". The bracket `[A]` picks none.
+  - With the stdlib's provider: `anthill-cli`'s `cli_tests` 335 pass, 0 fail (10 failed under one
+    search before it); `anthill-todo`'s `cmd_tests` 306 pass, 0 fail (240 failed). No app file
+    changed. One `review7` program had been missed; it got its provider after this rerun.
+- **`TypeValue` is not a provision** (the user, 2026-12-15: "For each type we can generate
+  TypeValue. That's all. Why you think, that it should correlate with provider … that List
+  provides TypeValue[List[T]] ?!!! I don't think so"). Today the loader stores a `provides
+  TypeValue` fact per sort (`type_value_derive.rs`; spec §5.4, "Every `TypeValue` instance is
+  derived", proposal 065 §2), and a call finds it by the provider search. Measured, with
+  `sort Animal end` and `sort Cat { requires Animal; entity cat }`:
+  - `SortProvidesInfo(sort_ref: Animal, spec: ?p)` answers `TypeValue[T = Animal]`, `SortDomain`,
+    `Fillable`. With `sort AnimalProvider { provides Animal }` added, `TypeValue` is gone: the loader
+    stores none for a sort a `provides` names.
+  - `type_value[T = Cat]()` answers `Animal` under one search, `Cat` with the exception. Cat's own
+    stored fact carries Cat's `requires`, which nothing provides, so the search answers with
+    `Animal`'s fact, a `Cat` being an `Animal`. The three `wi_sqzpq` rows are this.
+  - Built from the type, as a tuple's and an effect row's already are (`synth.rs`
+    `tuple_instance`, `row_type_value_instance`), none of the three can happen. Not measured yet:
+    what reads the stored facts (the `TypeValue` builtin reads the dictionary by position after
+    the carrier's own `requires`; `SortDomain`'s and `TypePattern`'s conditions;
+    `derived_type_value_carriers`).
+- **Decided with the user (2026-12-15): "Next step, with search".** 6b++ is finished without one
+  search. The step after it makes `TypeValue` from the type the call names, with no stored
+  `provides TypeValue` fact, and turns one search on, which needs it.
+  - **Set aside, to resume there:** `docs/measurements/077-s3b/one-search.patch` (18 files: the
+    predicate in `typing/requires.rs` with its back-out switch `ANTHILL_BACKOUT_ONE_SEARCH`, the
+    stdlib's `anthill.cli.MainProvider`, and a provider in each of the 16 fixture files listed
+    above; `git apply` it on the tree 6b++ commits). The working tree is back to the exception:
+    the four `classic-mini` apps run, `type_value[T = Cat]()` is `Cat`, `requires Base` loads.
+  - **What the step owes, from the measurements above:** `TypeValue` made from the type, so a sort
+    a `provides` names keeps it and `Cat`'s is never `Animal`'s (the 35 error-boundary and
+    type-pattern rows, the three `wi_sqzpq` rows); `wi_m32c2`'s `requires Sp[A]` over a sort with
+    values of its own and two providers; the spec text of §5.4 ("Every `TypeValue` instance is
+    derived") and §8.2 (a requirement of a sort with no operation); and a whole-workspace run.
+  - **What derivation is** (the user, 2026-12-15, for the step above): "What mean derivation in
+    programming languages -- we have code which do something based on Type and we write this code
+    in program. (In scala - it is usually companion object). Then compiler call this code, when
+    deriving is needed. Usually, deriving initiated at call site, when it needed, not when type is
+    written." So the step makes `TypeValue[T = τ]` where a call needs it, from `τ`, by code written
+    once for every type, and stores nothing when a sort is declared. The loader's `SortDomain`
+    providers are also written per sort when the sort loads (`sort_domain_derive`, `fill_derive`):
+    the same question, to bring to the user when the step reaches it.
+
+## S3b.6b++ — the rows rewritten (2026-12-15)
+
+The typer-only rule moved 23 rows of `wi_tests` (the wide run above). Each is rewritten so it
+drives what the step does now, and says at its site what it asserted before.
+
+- **A sort's values that provide a marker** (found rewriting `wi_8dxvk`'s row, WI-20261113-2KSAA:
+  an operation-free sort has its providers' values). Over `sort Marker[T] end` and
+  `namespace anthill.prelude.Int64 … provides Marker[Int64]`, the typer refused `1` at
+  `Marker[Int64]`: "expected Marker[T = Int64], got Int64". It read a provision only at a sort
+  with abstract values (`abstract_carrier_of`), which needs an operation of the sort's own, and a
+  marker has none. Measured (the debug CLI, three modes: as built, the typer's part off, the run
+  time's and the typer's part off):
+  - refused in all three: a head bound with `?x <=> 1` (`v6`), `colMI(1)` (`v8`);
+  - refused as built, loaded with the typer's part off: `SortDomain[Marker[Int64]].check(1)`
+    (`v7`), a regression of this step;
+  - loaded in all three: an operation's body field and argument (`v10`, `v11`).
+- **Fixed** (`meets_typer_only`): at a sort the typer alone checks, the provisions of the sort are
+  read too, so a value of a sort that provides it meets it. A literal goes through the same test
+  (`constrain_typer_only_at`), and keeps its own type. A variable whose trial at the type fails
+  takes the provision the same way (`constrain_var_demanded`). Measured after: `v6`, `v7`, `v8`
+  load (`viaLit` 1, `chkMI` 1, `oneMI` 1); `true` there is refused, "got Bool"; `1` at
+  `Marker[Bool]` is refused, "expected Marker[T = Bool], got Int64"; with no provision, `1` is
+  refused, "got Int64". The other probes have their verdicts (`after-fix.txt`).
+- **Found, there before: a call's result at the marker.** `colMI(one())` with
+  `operation one() -> Int64 = 1` is refused, "type mismatch in one.return (op-return): expected
+  Int64, got Marker[T = Int64]", in all three modes. The call's result is typed at the column's
+  type before the provision is read. Not fixed here.
+- **The rows, file by file** (all 84 of the selection pass, `rewrite-run1.txt`):
+  - `wi_v69ps_s3b6b_whole_type_test_test` (17 rows, 11 had failed). A row at a function type keeps
+    its run-time test. A row at a marker asserts what the typer does there now: a value of a sort
+    that requires the type loads, another sort's is refused naming it ("expected Marker[T =
+    String], got …"), a value of some type is refused ("no test at run time reads a value at …,
+    a sort the typer alone checks"), and a column there answers once, the value unbound. The later
+    load's message is "`s3b6b.Marker`'s domain is the typer's test alone". The provided marker
+    (`Int64 provides Marker[Int64]`) has its own row.
+  - `wi_v69ps_s3b6pp_provider_chains_test` (5 rows): each tells two types apart through a function
+    type in place of a marker: `operation fI(x: Ph[T = Int64]) -> Int64` tested at
+    `(Ph[T = Int64]) -> Int64`, and the same for `Tag[F = List]`, `SortedSet[…, O = ByLength]` and
+    `Vec[…, N = 3]`. The recursion row is at `(A) -> Int64`, renamed
+    `a_recursion_at_a_larger_type_over_a_function_type_loads`. Each answer is the one probed.
+  - `wi_v69ps_s3b6p_implicit_domain_test` (2 rows): `goF` reads at `(A) -> A` over `inc` and
+    `shout`, in place of `goM` at `Marker[A]`; `cntF` in place of `cntM`, with the same two
+    refusals.
+  - `wi_v69ps_s3b3_trust_widened_test` (2 controls): `Figure` is typer-only, so its column runs no
+    test and nothing is trusted (0, where 1 and 2 were). No sort is left at which a domain holds
+    every value of a narrower type. A binder's trust keeps its own row (`allColours`).
+  - `wi_dapcn_s35d_sort_with_no_constructors_test` (2 rows, 1 renamed): `Base`'s `fill` answers
+    once, unbound, with no goal left; the count at `Base` is 1, where it raised the flounder; the
+    `Int64` twin keeps the flounder, the control. `?x <=> 1` before `SortDomain[T = Base].fill(?x)`
+    is refused at load, "expected Base, got Int64".
+  - `wi_8dxvk_rule_requirements_test` (1 row): `viaM(?x: Marker) :- ?x <=> 1` answers 1 by
+    `Int64`'s provision; `true` there, and a value read from `src`, are refused; without the
+    provision `1` is refused. The kernel `domain` query stays refused.
+  - New, `wi_v69ps_s3b6pp_typer_only_test` (10 rows, from the probe matrix): constructions at each
+    position, refused and (the control) held; a column that runs no test; a value of some type at
+    each position; the way out; scopes; the flow judge; the citation check; the call check (each
+    call at `Int64` runs and counts 1); the membership test, with and without `sort MP` providing
+    `Marker[Int64]`.
+- **The spec text the step owes** (`docs/kernel-language.md`, to put to the user one change at a
+  time after the gate). Each sentence below is 6b's and is no longer true:
+  - §5.3, "A sort with no constructors and no type parameter has the same `fill`" … "It refuses a
+    value of another sort, and waits on an unbound one": `Base` is the typer's alone now.
+  - §5.3, "A sort with no constructors and one or more type parameters tests the whole type" …
+    "`Marker provides SortDomain[T = Marker[T = T]] :- TypeValue[T = T]`" … "keeps its
+    conformance guard alone": a marker is the typer's alone; `Function`'s provider is built from
+    the `SortDomain` of `A`, `B` and `E`, not their `TypeValue`.
+  - §5.3, "Other sorts with no constructors have no domain yet … A sort with type parameters and
+    a rule member is a spec too": a sort with rule members and no type parameter is the typer's
+    alone too.
+  - §5.3, "So is the `check` of a sort with no constructors": it holds of any value.
+  - §5.3, "A type whose parameter has no `TypeValue` has none either: `Marker[T = Term]`,
+    `(Term) -> Int64`": a parameter with no `SortDomain`.
+  - §5.3, a rule's implicit `SortDomain` "or at a type built of them (`Marker[T = A]`)": the
+    example becomes `(A) -> A`.
+  - New: every provider is built from its parameters' providers (a constructor parameter, a
+    value in a bracket, a named requirement's parameter, an effect row); what the typer refuses at
+    a sort it alone checks (a construction, a value of some type, a flow, in a scope, a citation,
+    a call); a sort's provision read there; a membership test answered at its type's own sort.
+- **Back-outs (MEASURED 2026-12-15).** One build; `docs/measurements/077-s3b/
+  s3b6pp-typer-only-backouts.sh` runs the selection (`wi_v69ps`, `wi_dapcn_s35d`,
+  `wi_8dxvk_rule_requirements`: 133 rows, all passing with no switch) once per switch: the
+  typer-only rule's own, read from the environment, and `s3b6pp-backouts.py`'s letters, put in and
+  taken out again. Each row's site names what fails it.
+
+  | switch | what it backs out | fails |
+  |---|---|---|
+  | [TO] | the marker's whole-type test and `Base`'s outer-type test derived again, as at 6b+ (the typer's part keys on the provider, so it is off too) | 23: every marker row of 6b's file (10); the typer-only file's but its two controls and the membership row (7); `dapcn`'s three `Base` rows; `s3b3`'s two trust controls; `8dxvk`'s row |
+  | [TT] | the typer's part alone | 17: the same, but the later-load row of each file, `dapcn`'s `its_fill_generates_nothing_and_tests_nothing`, `s3b3`'s controls and the typer-only file's column row, which test the run time |
+  | [TF] | the flow judge | 3: the typer-only file's flow, citation and call rows (a clause relies on a parameter by the judge's verdict) |
+  | [CI] | the citation check | the typer-only file's citation row |
+  | [CA] | the call check | the typer-only file's call row |
+  | [ME] | a membership test answered at its type's own sort | the typer-only file's membership row |
+  | [TP] | a typer-only sort's provisions read | 6b's provided-marker row; `8dxvk`'s bare `Marker` passes (the provision is taken there without this branch) |
+  | [C] [K] [O] [1] [E] [R] [X] [G] [H] [D] | as in "S3b.6b++ — back-outs" | as there; the function-type rows fail what their marker rows failed; [O] also fails `wi_dapcn_s35d_refused_at_load_test`'s slot row (that file was not in the earlier selection) |
+  | [P] | as there | 14: the five chain rows at the arrow, the function field, 6a's three, 6b's three function rows, 6b+'s two |
+  | [W] | as there | none: the recursion row reads at `(A) -> Int64` now, which the switch does not reach |
+
+  The runner's first version reverted the letters from the wrong folder (its trap ran in
+  `rustland/`); they were reverted by hand and the trap fixed. No source change was left behind:
+  `S3B6PP_BO` is read nowhere.
+
+## S3b.6b++ — the review (2026-12-15)
+
+`/code-review high` over the step's working tree: six findings, five fixed, each fix measured
+on the debug CLI and, for a fault, pinned at a row with its back-out.
+
+1. **A variable at a field the typer alone checks was not refused** (`constrain_application`).
+   `?x <=> stag("a"), ?y <=> box(v: ?x)` with `box(v: Marker[Int64])` LOADED, while the same
+   construction written at the field was refused: the variable's branch dropped the failed trial
+   and relied on `argument_fits_field`, which reads no variable. Now refused, "box.v
+   (entity-field): expected Marker[T = Int64], got STag"; `?x <=> tag(1)` there loads and holds.
+   Row: `a_construction_of_another_sort_is_refused_where_it_meets_the_type` (back-out [FV] fails
+   it alone); control `a_construction_of_a_sort_that_requires_the_type_holds` (`p8`).
+2. **A head's bound at the sort's parameter broke 6b+'s implicit `SortDomain` read** (a fault of
+   the committed 6b+, `ff221671e`, found while checking finding 3). In `sort Fwd16[B]`,
+   `rule go(?t, ?y: B) :- Fwd[B].go(?t)` was refused, "cites `s3b6t.Fwd.go` at a type nothing in
+   it fixes", at the last commit and in the tree: the bound puts `B` in the clause's frame, the
+   goal's type reached the read as a frame slot (`DeBruijn(0)`), and neither `citation_fixes`
+   nor `type_in_clause_frame` read a slot. Each now reads it as the variable the frame holds;
+   the clause loads, and `Fwd16[Int64].go(?t, 5)` answers "one", `Fwd16[Tag].go(?t, tag(1))`
+   "tag". Back-out [FS]: `a_citation_at_the_type_is_refused_where_the_clause_relies_on_it`
+   fails, its base not loading.
+3. **Reliance was not carried through such a slot** (`route_typer_only_reliance`). Once
+   finding 2 loaded the clause, `Fwd16[Marker[Int64]].go(?t, ?)` loaded and would answer every
+   row of `vals`: what the goal fixes came back as a slot, which `own_sort_params_in` reads as
+   naming nothing. The routing opens the caller's frame first (`frame_slots_opened`); refused
+   now. Back-out [FR]: the same row fails, at that case alone.
+4. `candidates_at`'s doc had moved onto `is_membership_spec`: moved back.
+5. `note_typer_only_call` returned `Ok` where the callee had no signature; both callers typed
+   the call against it, so it is a panic now (the root CLAUDE.md, "a loud error over a silent
+   skip").
+6. `call_refusal` named the callee as a sort parameter's owner where it found no parent sort; it
+   names the sort that declares the parameter (`declaring_scope_symbol`), with no fallback.
+
+Not changed: the `expect` in `typer_only_at_some_type` (a variable of some type the clause does
+not write). No program was found that reaches it, and a panic is the loud form.
+
+## S3b.6b++ — the gate (2026-12-15)
+
+After the review's fixes, with no switch in the source:
+
+- `scripts/test.sh`, the whole workspace (optimized, shared base): 13 576 passed, 0 failed.
+- `scripts/families.sh`: every family passed, no verdict moved.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 12 481
+  passed, 0 failed (`load recipe OBSERVED … TWO-STEP`).
+
+## S3b.6b++ — the spec text (2026-12-15)
+
+Put to the user one change at a time, in the order of "The spec text the step owes" above.
+
+- Change 1 (§5.3, the sort with no constructors and no operation). The user could not read
+  "checked by the typer alone" ("What mean 'the typer checks on its own'?!!!"), nor "That means
+  none in its body, none in a secondary entry, and none in a sort it requires" (a sentence 6b's
+  text already had). Decided: "Say only at load": such a sort is "checked only at load", and
+  "when the program runs, nothing checks a value of it". The second sentence is put again in
+  plain words: where an operation counts — the sort's body, a block that adds to the sort
+  (`namespace Base … end`), a sort it requires — each measured to make `Base` a spec, where
+  `rule b(?x: Base) :- true` is refused at load ("a sort with a dictionary and no parameter").
+- Change 1 applied (user: "Yes, drop it"): the sentence on where an operation is written was
+  dropped — the user: "you say sort without operations, and then say when this operations
+  (which absent) can't be" —, and the paragraph opens "A sort with no constructors and no
+  operations is checked only at load". An operation of a block that adds to the sort, or of a
+  sort it requires, is the sort's operation, so "no operations" says it.
+
+## S3b.6b++ — a rule counts as an operation (2026-12-15)
+
+Raised by the user on change 1's line "It may declare rule members, if it has no type parameter":
+"Why it may declare rule members, if it has no type parameters?! All rules are operations, which
+returns Relation". Why the code did so: a sort's class (`typing::sort_class`) reads its
+`operation`s alone, so a rule passed as no operation; 6b declined the whole-type test to a sort
+with type parameters and a rule member, to keep `SortDomain[T]` (whose `fill` and `check` are
+rules) from being taken for a marker, and left a sort with rules and no type parameter at the test
+it had. Decided: "Yes, count rules"; "if we have some rules, what means having operations/rules
+it should not depend from type parameters".
+
+- Built: `typing::chain_declares_a_rule` (beside `chain_declares_an_operation`), read in
+  `fill_derive::why_no_outer_type_test` in place of 6b's condition. A sort with no constructors
+  that declares a rule — declared (`rule pick(?x)`) or with clauses, in its body or a block that
+  adds to it, or in a sort it requires — has no domain, with or without type parameters. A later
+  load that adds a rule to a sort checked only at load is refused by the same rule
+  (`refuse_outer_type_tests_given_an_operation`). The sort's class is not changed: it still reads
+  `operation`s alone.
+- MEASURED, the first version counted every relation of the sort's scope: a provision block's
+  rule too (`provides SortDomain[T = Shape] where rule fill(circle(r: 1)) :- true end`, held as
+  `fill#SortDomain`), so `Shape`'s written domain was declined and
+  `wi_v69ps_s3b3_trust_widened_test`'s two rows at it answered `circle(r: 2)`. A block's rule is
+  the provision's (`KnowledgeBase::is_block_rule`), and is not counted.
+- The library: `anthill.logic.Classical` and `anthill.logic.Constructive` (no constructors, no
+  type parameters, rules only) had the test at load alone; they have no domain now. Nothing in the
+  suite cites one. The stdlib loads; `Marker`, `Base` keep theirs (probes on the debug CLI).
+- `anthill-core` (optimized), with the first version: 3 failed — the two `Shape` rows and 6b's
+  `a_spec_with_rule_members_and_no_type_parameter_is_checked_by_the_typer`, which pinned the old
+  rule. That row is replaced by `a_sort_with_a_rule_is_a_spec_whatever_its_parameters` (a rule
+  declared, with clauses, added by a block, of a required sort; the control `Base2`, `Base3`; a
+  later rule refused).
+- Back-outs (selection `wi_v69ps wi_dapcn_s35d wi_8dxvk_rule_requirements`, 133 rows, all passing
+  with no switch): [RU] a rule not counted fails the new row and `a_spec_with_rule_members_is_no_marker`
+  (the type-parameter case is the same count now); [BR] a block's rule counted fails the two
+  `Shape` rows.
+- Spec text for the rule count, applied (user: "Apply as shown"): change 1's line "It may declare
+  rule members, if it has no type parameter" deleted; "A sort with type parameters and a rule
+  member is a spec too" replaced by "A sort with a rule is a spec too, with or without type
+  parameters. A rule is an operation, one that returns a `Relation`."
+- Gate after the rule count: `scripts/test.sh` 13 576 passed, 0 failed; `scripts/families.sh`
+  passed, no verdict moved; `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p
+  anthill-core` 12 481 passed, 0 failed (recipe TWO-STEP observed).
+
+## S3b.6b++ — a marker part inside a function type, measured (2026-12-15)
+
+Found measuring change 2 of the spec text (the function-type paragraph). A marker's provider has
+no condition since the typer-only rule, so the type the whole-type test reads off a function
+type's provider holds the marker part as the bare sort (`resolve::provider_type`, "a whole-type
+test around it tests nothing there"). The readers disagree on what the bare sort means, and the
+typer does not make up for it at load. Program (`ask.anthill`, scratchpad `spec2/`):
+
+```anthill
+sort Marker[T] end
+sort Wrap
+  sort T = ?
+  entity w
+  rule el(?x: T) :- true
+end
+operation mi(m: Marker[T = Int64]) -> Int64 = 1
+operation ms(m: Marker[T = String]) -> Int64 = 2
+rule col(?f: (Marker[T = Int64]) -> Int64) :- true
+rule direct() :- col(ms)
+rule chkMs() :- SortDomain[T = (Marker[T = Int64]) -> Int64].check(ms)
+rule elMi() :- Wrap[T = (Marker[T = Int64]) -> Int64].el(mi)
+```
+
+| query | 6b+ (ff221671e) | 6b++ (working tree) |
+|---|---|---|
+| `direct()` | no solutions | holds (wrong) |
+| `chkMs()` | no solutions | holds (wrong) |
+| `elMi()` | holds | no solutions (wrong) |
+
+Both versions load the program. Over `fact named("mi", mi)`, `fact named("ms", ms)`:
+`SortDomain[…].check(?f)` answers `mi` at 6b+ and `mi`, `ms` now; `Wrap[…].el(?f)` answers `mi`
+at 6b+ and nothing now; a column `colM(?t, ?f: (Marker[T = Int64]) -> Int64) :- named(?t, ?f)`
+answers `mi` in both (its argument unbound: the guard and the `fill`). No test pins any of it: the
+provider-chain tests were moved off markers in this step.
+
+The typer at load, the same in both versions: a rule clause does not compare an operation's
+reference with a column's function type. `rule col2(?f: (Int64) -> Int64) :- true` with
+`col2(fs)`, `fs: (String) -> Int64`, loads and fails when run; so do a field (`h(f: fs)` at
+`(Int64) -> Int64`) and `?g <=> fs, col2(?g)`. An operation body compares: `useF(fs)` is refused,
+"expected Int64 -> Int64, got String -> Int64", and `useM(ms)` "expected Marker[T = Int64] ->
+Int64, got Marker[T = String] -> Int64". The flow judge does not look inside a function type
+(`typer_only_part`), on the reading that the whole-type test compares the whole type there, which
+the bare sort makes untrue.
+
+Also found, the same in both versions: `SortDomain[T = Tag].check(tag(n: 1))`, with `Tag`
+requiring a marker, is refused at load, "no provider answers `Marker[T = Int64]`"; a column at
+`Tag` loads and answers.
+
+## S3b.6b++ — check at load, built (2026-12-15)
+
+Decided with the user (2026-12-15), "Check at load", on the program above:
+
+- A rule clause compares an operation's reference with its position, as an operation body
+  already does. `direct()` (`col(ms)`) and `col2(fs)` are refused at load.
+- A function value of some type, at a function type with a marker part, is refused at load.
+- When the program runs, a marker part accepts any parameter in every test, so `elMi()` answers.
+
+### What was built
+
+- **The run time (part A).** A clause's type variable whose provider is a marker's now reads the
+  bare sort, as the whole-type test does (`fact_goals::DictionaryReading::Carrier`). It read
+  `Marker[T = ?t]` before, and the conform refused `mi` against `Function[A = Marker[T = ?t], …]`:
+  the heads differ, and the fall-back binds no variable at an invariant parameter. A fact's key
+  keeps the wildcard.
+- **The rule typer meets a reference with its position (part B).** An operation with parameters,
+  named without parentheses, is its function value in a rule clause, typed as an operation body
+  types the reference (`rule_constraints::operation_reference_type`). It is met with its position
+  as a lambda is (`LatePosition::LambdaArg`): at a column, a construction's field, a list's
+  element, an equality's side, `SortDomain[T = …].check` and `.fill`. At a position that is no
+  function type it is met as any value of its type is (`col3(fi)` at `Int64`).
+- **A nullary name is its call in a rule body**, as the run time reads it: `?x <=> seven` answers
+  7. So part B takes only an operation with parameters (`names_a_function_value`).
+- **A fact's operation is typed (part B).** `fact one("a", fi)` gives `one`'s second column
+  `(Int64) -> Int64` (`relation::clause_goal_columns`, `fact_function_value_type`). Before, the
+  column had no type, and no flow to a marker part was ever "of some type" over a fact.
+- **A marker part inside a function type (part C).** The test of a function type reads a marker's
+  name and not its parameters there. So `typer_only_part_at` reads a type at a depth
+  (`TestDepth`): at a value's type every part checked only at load counts; inside a function type,
+  only one with type parameters does. `Base` in `(Base) -> Int64` is told apart by its name. The
+  reliance of a clause and of an operation on a parameter carries the depth it was read at, so a
+  citation and a call are judged at it.
+- **A lambda's misfit at a field or an element is refused.** Found by these measurements:
+  `colL([lambda (x: String) -> 2])` at `List[T = (Int64) -> Int64]` loaded, at 6b+ too, its
+  misfit dropped (`settle_lambda_arg`).
+- **The refusals say "checked only at load"** ("Say only at load", 2026-12-15), and say what the
+  test does at the part: "when the program runs, no test reads a value there", or, inside a
+  function type, "the test of a function type reads its name there, and not its parameters".
+
+### Measured, 6b+ (ff221671e) against the working tree, debug CLI
+
+Part B, over `col2(?f: (Int64) -> Int64)`, `col2e(?f: (Int64) -> Int64 @ {Error})`, `col3(?x:
+Int64)`, `colL(?l: List[T = (Int64) -> Int64])`, `fs: (String) -> Int64`, `fi: (Int64) ->
+Int64`, `boom` raising `Error`:
+
+| clause | 6b+ | now |
+|---|---|---|
+| `?g <=> ms, col(?g)` | no solutions | refused |
+| `?g <=> fs, col2(?g)` | no solutions | refused |
+| `?l <=> [fs], colL(?l)` | no solutions | refused |
+| `colL([fs])` | no solutions | refused |
+| `?x <=> h(f: fs)` | no solutions | refused |
+| `col2(boom)` | no solutions | refused, "expected Int64 -> Int64 @ {}, got Int64 -> Int64 @ {Error}" |
+| `col2(S.inS)` | no solutions | refused |
+| `SortDomain[T = (Int64) -> Int64].check(fs)`, `Wrap[…].el(fs)`, `.fill(ms)` at a marker | no solutions | refused |
+| `col3(fi)`, `SortDomain[T = Int64].check(fi)` | no solutions | refused, "expected Int64, got Int64 -> Int64" |
+| `colL([lambda (x: String) -> 2])` | no solutions | refused |
+| `col3(lambda (x: Int64) -> x)` | no solutions | refused, "expected Int64, got Int64 -> Int64" (found by the review) |
+| `col2e(fi)`, `col2e(boom)`, `col2(fi)`, `check(fi)`, `el(fi)` | holds | holds |
+| `col0(seven)` | refused | refused (the same message) |
+| `col3(seven)`, `?f <=> seven` | holds, 7 | holds, 7 |
+| `fact one("a", fi)` with `?f <=> 5` | no solutions | refused, "expected Int64 -> Int64, got Int64" |
+| `not(col2(fs))`, `(col2(fs) \| true)` | holds | holds: nothing is refused in a scope (S3.5c) |
+
+Part C, over `named("mi", mi)`, `named("ms", ms)`, `named("fb", fb)` and `Fwd[A]`'s `go(?t) :-
+named(?t, ?f), Wrap[T = (A) -> Int64].el(?f)` (`Fwd2[B]` cites `Fwd[A = List[T = B]]`, `Fwd3[C]`
+reads at `C`):
+
+| clause | 6b+ | now |
+|---|---|---|
+| `named(?t, ?f)`, then `check(?f)`, a bound, or `el(?f)` at `(Marker[T = Int64]) -> Int64` | "mi" | refused |
+| the same at `(Base) -> Int64` | "fb" | "fb" |
+| `Fwd[A = Marker[T = Int64]].go` | "mi" | refused |
+| `Fwd[A = Base].go` | "fb" | "fb" |
+| `Fwd2[B = Marker[T = Int64]].go2` | no solutions | refused |
+| `Fwd3[C = (Marker[T = Int64]) -> Int64].go3` | "mi" | refused |
+| `Fwd3[C = (Base) -> Int64].go3` | "fb" | "fb" |
+| `Fwd3[C = Base].go3` | no solutions | refused (the earlier rule of 6b++) |
+| `cnt[X = Marker[T = Int64]]()`, `cntC[X = (Marker[T = Int64]) -> Int64]()` | refused (no provider chain at 6b+) | refused |
+| `cnt[X = Base]()`, `cntC[X = (Base) -> Int64]()` | refused (no provider chain at 6b+) | 1 |
+| `Wrap[T = (Marker[T = Int64]) -> Int64].el(mi)`, `check(mi)` | holds | holds |
+
+At 6b+ the marker's whole-type test told `mi` from `ms` at run time; since 6b++ nothing does, and
+the load refuses a value of some type there.
+
+### The suite
+
+An optimized `anthill-core` run before the rows moved one test:
+`wi_7exey_sort_operation_face_test::the_type_as_data_is_the_face_and_prints_with_the_bracket`.
+Its `rule byBare(1) :- held(Positive)` puts the operation `Positive`, `Int64 -> Bool`, at a
+column of `Type`. It loaded and found nothing; it is refused now, "expected Type, got Int64 ->
+Bool". The row asserts the refusal, its other back-out ("bare is the type") unchanged.
+
+### Back-outs (MEASURED 2026-12-15)
+
+The rows are `wi_v69ps_s3b6pp_check_at_load_test`. One build, a switch per part, removed after.
+Each row reports every case that does not hold, so a switch shows each case it moves.
+
+| switch | what it backs out | fails |
+|---|---|---|
+| [RB] | a reference read as before, untyped (`names_a_function_value` false, a bare `Ref` no reference) | 11 of 12 cases of the misfit row (all but the lambda), the two no-function references |
+| [RN] | a function value at a position that is no function type not met | all three no-function cases (the lambda's measured after the review) |
+| [RL] | a lambda's misfit at a field or an element dropped | the lambda case |
+| [R0] | a nullary name read as its function value | all three nullary cases: `?x <=> seven` answers `seven`, `col3(seven)` refused, `col0(seven)` loads |
+| [RF] | a fact's operation untyped | both refused fact clauses, all ten marker-part cases, `Fwd3[Base].go3` (they load) |
+| [RA] | the carrier reading of a marker's provider as `Marker[T = ?t]` | `Wrap[…].el(mi)` answers nothing; `check(mi)` and `colM(mi)` answer |
+| [RC] | no part read inside a function type | all ten marker-part cases load |
+| [RD] | a function type's parts read as a value's | the six `Base` cases refused; the ten marker-part cases refused in a value's words |
+
+The control row (a reference of its type holds) passes under every switch.
+
+### Open points
+
+- `col0(seven)` is refused with "seven.return (op-return): expected Int64, got () -> Int64": the
+  words of the call's return, not of the column. The same at 6b+.
+- A fact that holds an operation with no body keeps an open column
+  (`fact_function_value_type` gives `None`; the typer makes no reference of such an operation).
+- A generic operation's reference at a column, `col2(idp)`, answers with a residual
+  `apply_check(…)`, at 6b+ too.
+- A dotted reference at a goal's argument: the typer reads `S.inS0` as the operation's function
+  value (WI-20261030-4BXDW), but the run time passes the term `field_access(S, inS0)`. So
+  `col2(S.inS0)` loads and answers nothing, at 6b+ too; `?f <=> S.inS0, col2(?f)` answers. Not
+  in the rows' controls.
+- `SortDomain[T = Tag].check(tag(n: 1))`, with `Tag` requiring a marker, is refused at load (above).
+
+### The review (/code-review high, 2026-12-15)
+
+Six findings. Fixed: a lambda at a position that is no function type loaded
+(`col3(lambda (x: Int64) -> x)`), where the reference is now refused; `settle_lambda_arg` meets
+both alike. Its row case and back-out are above. Not fixed, each recorded:
+
+- The words at `TestDepth::WholeType` name a function type. The depth is also entered inside an
+  effect's parameters outside any function type, where the words do not fit. No row reaches it.
+- A fact holding a body-less operation keeps an open column (open points, above).
+- Pre-existing, at 6b+ too: the dotted reference at a goal's argument, `col0(seven)`'s words, and
+  `col2(idp)`'s residual (open points, above).
+
+The `anthill-core` suite, optimized, passed before the review's fix.
+
+### The gate (2026-12-15)
+
+After the review's fix: the full `scripts/test.sh` passed, 13 584 tests in 36 binaries, none
+failed; `scripts/families.sh` passed, no verdict moved; `ANTHILL_TEST_OPT=2
+ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core` passed, 10 817 tests.
+
+### The spec text, change 2 (applied 2026-12-15, "Apply as shown")
+
+kernel-language §5.3, the paragraph on a function type's test. "Tested the same way" was 6b's
+words, when a marker's test read its type; it now says the test runs when the program runs. The
+example of a type whose parameter has no `TypeValue` moved from `Marker[T = Term]`, which no
+longer has a test, to `(Term) -> Int64` (measured: `c(?f)` at it leaves `domain(?_, (Term) ->
+Int64)`). A new paragraph says what "Check at load" decided: inside a function type the test reads
+a marker's name; the load tells `mi` from `ms`; a value of some type there is refused at load; a
+sort with no type parameters is told apart by its name. Each sentence measured on the CLI
+(`colM(mi)` holds, `colM(ms)` and `named(?t, ?f), colM(?f)` are refused, `named(?t, ?f),
+colB(?f)` answers `"fb"` alone).
+
+### The spec text, change 3 (applied 2026-12-15, "Apply as shown")
+
+Five sentences that still described a run-time test for a sort checked only at load:
+
+1. The `check` of a sort with no constructors was "the conformance check its `fill` is"; it holds
+   of any value now.
+2. The kernel's `domain` test is built into the `fill` of an infinite primitive alone
+   (`derive_outer_type_test` is called only from the primitives' loop), no longer a sort's with
+   no constructors.
+3. The later-load refusal is of a sort checked only at load, not "a sort with either test".
+4. `Marker[T = Term]` has a domain now, with no condition (measured: `anyTM(?m)` answers once,
+   unconditional; `SortDomain[T = Marker[T = Term]].check(?m)` holds); `(Term) -> Int64` stays the
+   example of a type with none.
+5. The `SortDomain` a rule takes with no line written: the example is `Option[T = A]`, whose
+   provider is built from `A`'s; a marker's provider needs nothing from `A`.
+
+## S3b.6b++ — a nullary name passes its function value (2026-12-16)
+
+Decided with the user (2026-12-16), "Pass the function", to the question: should `col0(seven)`,
+at a `() -> Int64` rule column, pass the function, as §5.4 says? A nullary operation's name is its
+call, except where it stands at a function type its result does not fit. There it is the function
+value: "an arrow-typed slot lifts, everything else calls". An operation body read it so already;
+a rule body and a query now read it so too.
+
+### What was built
+
+- **The clause's typing decides (`rule_constraints::nullary_function_value_at`).** At a column, a
+  construction's field, a collection's element and `SortDomain[T = …].check`, a nullary name is
+  its function value where the position's type, as the clause has typed it so far, is a function
+  type its result does not fit. The operation must have a body to run, as in an operation body.
+  The typing records the name (`LiftedName`), and a copy of the typing (a scope, a cycle goal, a
+  query) passes its names out to the clause.
+- **The stored goals hold the value (`goals_with_function_values`).** Each recorded name is typed
+  at its position as an operation body types it there (`type_check_node`, `member_as_function`):
+  a reference marked `CallClass::EtaOpRef`, with its dictionary, the labels of the position's
+  parameters and its type. It replaces the name in the rule's stored body, before the dispatch
+  walk, and in a query's goals.
+- **The resolver evaluates the reference where it stands (`evaluated_form`).** A reference marked
+  as a function value is evaluated to the value, as the operation body's evaluator does. So
+  `keep0(seven, ?f)` binds `?f` to `OpRef[op = seven, spreadLabels = TupleLiteral]`, the value
+  `getThunk() = seven` returns.
+- **A function value stays one when written back into a goal (`value_as_occurrence`).** The view
+  of an `OpRef` is data that names its operation, and nothing turned it back into a value the
+  evaluator applies. It is spliced whole now. This also fixes two failures that predate the step
+  (table below).
+
+### Measured, 6b+ (ff221671e) against the working tree, debug CLI
+
+Over `col0(?f: () -> Int64)`, `keep0(?f: () -> Int64, ?f)`, `colS0(?f: () -> String)`,
+`colL0(?l: List[() -> Int64])`, `keepL`, `h0(f: () -> Int64)`, `runThunk(f) = f()`, `runH`,
+`runFirst` (applies a list's head), `getThunk() = seven`, `S.inS0() = 5`:
+
+| clause | 6b+ | now |
+|---|---|---|
+| `col0(seven)` | refused, "seven.return (op-return): expected Int64, got () -> Int64" | holds |
+| `keep0(seven, ?f), ?r <=> runThunk(?f)` | refused | 7 |
+| `?h <=> h0(f: seven), ?r <=> runH(?h)` | refused | 7 |
+| `colL0([seven])` | refused | holds |
+| `keepL([seven], ?l), ?r <=> runFirst(?l)` | refused | 7 |
+| `SortDomain[T = () -> Int64].check(seven)` | no solutions | holds |
+| `col0(S.inS0)`, `keep0(S.inS0, ?f), ?r <=> runThunk(?f)` | refused | holds, 5 |
+| `keep0(seven, ?f), ?f <=> getThunk()` | refused | holds |
+| `not(not(col0(seven)))`, a disjunction of `keep0(seven, ?f)`, a cycle goal `cyc2(seven, 0, ?r)` | no solutions, no solutions (a scope is refused nothing), refused (measured under [PT]) | holds, 7, 7 |
+| query `col0(seven)`, `keep0(seven, ?f)` | refused | holds |
+| `colS0(seven)` at `() -> String` | refused, "seven.return (op-return): expected Int64, got () -> String" | refused, "colS0._1 (rule-column): expected () -> String, got () -> Int64" |
+| `SortDomain[T = (Int64) -> Int64].check(seven)` | no solutions | refused, "check._1 (rule-column): expected Int64 -> Int64, got () -> Int64" |
+| `?x <=> seven`, `col3(seven)`, `?r <=> runThunk(seven)` | 7, holds, 7 | 7, holds, 7 |
+| `col0(Zeroable.zero)`, a spec member with no body | refused | refused (the same) |
+| `?l <=> [seven], colL0(?l)` | refused | refused (the same): the element's type is fixed by a later goal |
+| `colO(nothing)`, `nothing[T]() -> Option[T]` at `() -> Option[T = Int64]` | refused | conditional: the column's `check` waits on a generic operation's reference (6a) |
+
+Two failures from before the step, fixed by the spliced `OpRef`:
+
+| clause | 6b+ | now |
+|---|---|---|
+| `keepL(getL(), ?l), ?r <=> runFirst(?l)`, `getL() = [seven]` | residual, "unknown operation: h" | 7 |
+| `colR(getThunk(), ?r)`, `colR(?f, ?r) :- ?r <=> runThunk(?f)` | residual, "unknown operation: runThunk.f" | 7 |
+
+### Back-outs (MEASURED 2026-12-16)
+
+The rows are in `wi_v69ps_s3b6pp_check_at_load_test`: the function value at a function type (nine
+cases), in a scope and a cycle (three), in a query and after a later load (three), a function value
+of another function type (two), and the control, the name as its call (five). One build, a switch
+per part, removed after.
+
+| switch | what it backs out | fails |
+|---|---|---|
+| [PT] | the typer reads the name as its call at a function type too | every function-value case is refused, `check(seven)` answers nothing; both cases of another function type move back to 6b+ |
+| [PW] | the clause keeps the name as written | the field is refused; every other function-value case answers nothing |
+| [PE] | the resolver does not evaluate the reference | `?f <=> getThunk()` answers nothing: `?f` holds the reference as written |
+| [PS] | a function value written back into a goal as its view | seven function-value cases, the three query and later-load cases, and `runThunk(seven)` in the control |
+| [PL] | the names a scope's or a cycle goal's copy reads not passed out | `not(not(…))` and the disjunction answer nothing |
+| [R0] | (6b++'s earlier switch) a nullary name read as its function value everywhere | every function-value case; in the control `?x <=> seven` answers the function value, `col3(seven)` is refused, `col0(Zeroable.zero)` loads |
+
+A stamp of the value's type, written by hand at first, was measured unneeded (`type_check_node`
+stamps it) and removed. A rule that the argument evaluation not descend into an `OpRef` was
+measured unneeded once the `OpRef` is spliced, and removed.
+
+### Open points
+
+- The order: the name is read at the type its position has where the clause reaches it. `?l <=>
+  [seven], colL0(?l)` is refused, the element's type fixed only by the later goal.
+- A generic nullary operation's function value answers conditionally (above).
+- A spec member named on a type bracket, `Zeroed[T = Int64].zero`, is read without the receiver's
+  instance, and stays its call at `() -> Int64`: refused, at an operation's parameter too, at 6b+
+  too. The operation body reads it at the receiver (`nullary_member_is_function_value`).
+- A name with parameters (`fi`) passes as the bare name: it applies, and is not equal to the
+  `OpRef` an operation returns (`keep1(fi, ?f), ?f <=> getFi()` answers nothing). A dotted one
+  (`S.inS1`) answers nothing at a column. Both at 6b+ too.
+- At a column the clause infers, `cyc3(?f, …) :- …, ?r <=> runThunk(?f)`, a citer does not read a
+  function type, and `cyc3(seven, 0, ?r)` passes 7, with a residual. At 6b+ too.
+- A dotted name in a query answers nothing, as every qualified name in a query does (at 6b+ too).
+
+### The review (/code-review high, 2026-12-16)
+
+Eight findings. Fixed: the typer-fault errors named a rule "function value", now the operation
+(`OperationAsFunctionValue`); two doc comments in `evaluate.rs`; no row drove the scope and cycle
+plumbing, now the row above with [PL]. Not fixed, each recorded:
+
+- `evaluated_form` evaluates every reference marked as a function value, also one the dispatch
+  walk made inside a call's argument. A reference reading an enclosing requirement could find no
+  frame. Probed: a spec member as a function value in a rule body is refused at load, at 6b+ too,
+  before the run time. The gate runs every other.
+- The spliced `OpRef` reaches every caller of `value_as_occurrence`, the typer's too. Left to the
+  gate.
+- The generic operation's conditional answer, the receiver-bracketed member, and a dotted name in
+  a query: open points, above.
+
+### The gate, first run (2026-12-16)
+
+Three tests failed, the same three on the full run and on the two-step load:
+
+- `wi_6q43w_nullary_operation_name_test::a_nullary_name_at_a_query_function_parameter_is_the_function`
+  and `wi_4bxdw_dotted_operation_name_test::a_dotted_operation_name_in_a_query_is_the_function`: the
+  query `applyThunk(seven, ?r)` was refused, "a typer fault". The query converter makes a name at
+  an operation's function parameter the name itself, an `Expr::Ref` the call applies
+  (`load::query_function_value_arguments`, WI-20261023-6Q43W). The lift read that `Ref` as a call
+  and recorded it, and typing it gave the `Ref` back. Fixed: a `Ref` and a reference already
+  marked are not lifted (`nullary_function_value_at`). Both tests pass, and the query answers 7,
+  as at 6b+.
+- `wi_6q43w_nullary_operation_name_test::a_relation_column_reads_the_call`: a control pinning the
+  refusal this step removes. Over `relHolds(?f, ?r) :- applyThunk(?f, ?r)`, whose column the clause
+  types at `() -> Int64`, `relHolds(seven, ?r)` was refused, "seven.return (op-return): expected
+  Int64, got () -> Int64", in a rule body and in a query. Now both answer 7. The test is
+  `a_relation_column_passes_the_function` now, and drives both. It fails under [PT], the clause
+  refused at load again.
+
+### The gate, second run (2026-12-16)
+
+After the fix: the full `scripts/test.sh` passed, 13 588 tests in 36 binaries, none failed;
+`scripts/families.sh` passed, no verdict moved; `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1
+scripts/test.sh -p anthill-core` passed, 12 493 tests in 13 binaries, none failed. The build's one
+warning, an unread assignment in `load.rs`'s `mark!` timing macro, is in code this step does not
+touch and is there at 6b+ too.
+
+### The gate, after the rebase (2026-12-16)
+
+The push was refused: `origin/main` had 15 commits from another session (WI-20261215-7G384,
+WI-20261215-AEZR4, WI-20260929-05ZQE, WI-20261214-GHR23, WI-20260930-K5KQ9), changing 13 of the
+files this step changes. 6b+ and 6b++ were rebased onto `1c565dd38` with no conflict, and the gate
+ran again on the combined code: `scripts/test.sh` 13 639 passed, 0 failed, 26 ignored, in 36
+binaries; `scripts/families.sh` passed, no verdict moved; the two-step load 12 544 passed, 0
+failed, 9 ignored, in 13 binaries.
+
+### The spec text (2026-12-16)
+
+kernel-language §5.4, after "an arrow-typed slot lifts, everything else calls": a slot is also a
+rule's column, an entity's field or a list's element; at a function type the operation's result
+does not fit, the name is the function, with `seven`, `runThunk` and `keep0` declared in the
+example; a query follows the same rule; and the slot's type is the one the clause has given it
+where the name is written, so `?l <=> [seven], colL0(?l)` is refused. Decided with the user
+(2026-12-16): "Apply as shown", after the questions on what `seven` is ("Show me the full
+program") and on the first wording, "A query reads a name so too" ("How can query read a
+name?"), which the text no longer uses. The program shown, measured on this tree and on 6b+, is
+the before/after table above (`atColumn`, `passed`, `inField`, `inList`, `called`, the queries
+`keep0(seven, ?f)` and `col0(seven)`, and `later`, refused).

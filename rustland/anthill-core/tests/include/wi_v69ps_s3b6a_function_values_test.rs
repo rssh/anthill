@@ -18,6 +18,12 @@
 //! read with a sort's layout): `an_operations_reference_is_at_its_signature`,
 //! `a_closure_is_at_its_lambdas_type`, `a_type_that_names_a_variable_waits` and
 //! `a_closure_converted_where_it_is_used_waits` (`wi_v69ps_s3b6b_whole_type_test_test`).
+//!
+//! Since 077 S3b step 6b++ the test reads the type off the provider it is given
+//! (`resolve::provider_type`), and three rows here fail under that step's [P] (the provider's
+//! sort read alone): `an_operations_reference_is_at_its_signature`,
+//! `a_closure_is_at_its_lambdas_type` and `a_closure_converted_where_it_is_used_waits`
+//! (`wi_v69ps_s3b6pp_provider_chains_test`).
 
 use crate::common::{load_kb_with, shown_rows};
 use anthill_core::kb::KnowledgeBase;

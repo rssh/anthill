@@ -1,0 +1,177 @@
+--- a/rustland/anthill-core/src/kb/typing/candidates.rs
++++ b/rustland/anthill-core/src/kb/typing/candidates.rs
+@@ -862,7 +862,8 @@
+     // The column whose instance grounds a provider's own parameters ([`MatchAt::of_column`]).
+     let carrier_column = spec_carrier_param_or_sole(kb, goal.spec_sort);
+     // A membership test is answered at its type's own sort ([`written_at_the_asked_sort`]).
+-    let membership = is_membership_spec(kb, goal.spec_sort);
++    let membership = std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_MEMBER").is_none()
++        && is_membership_spec(kb, goal.spec_sort);
+ 
+     let mut out: Vec<Candidate> = Vec::new();
+     for row in candidates {
+--- a/rustland/anthill-core/src/kb/typing/rule_constraints.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_constraints.rs
+@@ -1922,7 +1922,7 @@
+                 // at `BoxT[T = Int64]`, `box2(v: T)` at `Box2[T = Marker[T = Int64]]`). MEASURED
+                 // before, with the written field alone: the other two took a value of some type.
+                 let walked_field = walk_type_deep_value(kb, &st.subst, &field_type);
+-                let demand = typer_only_type(kb, &walked_field).then(|| Demand {
++                let demand = typer_checks_typer_only(kb, &walked_field).then(|| Demand {
+                     context: TypeErrorContext::EntityField {
+                         entity: functor,
+                         field: *field_sym,
+@@ -2365,7 +2365,7 @@
+     // `check` and the `fill` hold of any value (`fill_derive::SortDomainKind::TyperOnly`): they
+     // narrow nothing, and the argument is held as a column's at the type
+     // ([`constrain_typer_only_at`]). A `fill` at any other type is typed as its call is.
+-    if !at_parameter && typer_only_type(kb, &ty) {
++    if !at_parameter && typer_checks_typer_only(kb, &ty) {
+         let column = kb.intern(&crate::intern::positional_label(0));
+         let context = TypeErrorContext::RuleColumn { relation: *functor, column };
+         let demand = Demand {
+@@ -3295,7 +3295,7 @@
+                             // 077 S3b.6b++ — but at a type the typer alone checks, refused (above).
+                             Err((label, arg, column)) => {
+                                 let walked = walk_type_deep_value(kb, &trial.subst, &column);
+-                                if typer_only_type(kb, &walked) {
++                                if typer_checks_typer_only(kb, &walked) {
+                                     let actual = argument_type(kb, &scope, &arg);
+                                     let actual = walk_type_deep_value(kb, &scope.subst, &actual);
+                                     disagreements.push(ClauseDisagreement {
+@@ -4752,7 +4752,7 @@
+         // checks is a demand on what the body gives its variable: no goal tests the value at run
+         // time (`install_typed_head_domain_goals`), so `rule q(?t, ?x: Marker[T = Int64]) :-
+         // vals(?t, ?x)` is refused where `vals` gives `?x` no type ([`constrain_var_demanded`]).
+-        let fits = if typer_only_type(kb, &rigid_bound) {
++        let fits = if typer_checks_typer_only(kb, &rigid_bound) {
+             let demand = Demand {
+                 context: TypeErrorContext::RuleBound {
+                     rule: reported_owner(kb, rid, own).unwrap_or_else(|| kb.rule_domain(rid)),
+@@ -5057,7 +5057,7 @@
+         // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type the typer alone checks,
+         // the column is a demand ([`constrain_typer_only_at`]).
+         let walked = walk_type_deep_value(kb, &st.subst, ty);
+-        if typer_only_type(kb, &walked) {
++        if typer_checks_typer_only(kb, &walked) {
+             let demand = Demand {
+                 context: TypeErrorContext::RuleColumn { relation, column: label },
+                 expected: ty.clone(),
+@@ -5129,6 +5129,12 @@
+     constrain_occurrence_at(kb, st, arg, &at)
+ }
+ 
++/// BACK-OUT SWITCH (S3b.6b++ typer-only measurement; REMOVE before the commit): the typer's part
++/// alone off, the run time's kept.
++fn typer_checks_typer_only(kb: &KnowledgeBase, ty: &Value) -> bool {
++    std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_TYPER").is_none() && typer_only_type(kb, ty)
++}
++
+ /// 077 S3b.6b++ — the variable `?d` at `ty`, a type the typer alone checks, as a DEMAND: nothing
+ /// tests its value at run time, so a variable no test types is held to what gives it a value
+ /// ([`demands_on_some_type`]); a test after takes it ([`constrain_var_at`]).
+@@ -5187,7 +5193,9 @@
+         return true;
+     }
+     let walked = walk_type_deep_value(kb, subst, ty);
+-    let typer_only_sort = typer_only_type(kb, &walked)
++    // TEMP back-out (077 S3b.6b++ provided marker, 2026-12-15; REMOVE before the commit).
++    let provided_switch = std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_PROVIDED").is_none();
++    let typer_only_sort = (provided_switch && typer_only_type(kb, &walked))
+         .then(|| sort_functor_of_view(kb, &walked))
+         .flatten()
+         .map(|head| kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head)));
+@@ -5482,6 +5490,9 @@
+     arg: &Rc<NodeOccurrence>,
+     column: (Symbol, Symbol),
+ ) -> SomeTypeVerdict {
++    if !typer_judges_flows() {
++        return SomeTypeVerdict::Narrowed;
++    }
+     let Some(ty) = st.var_types.get(&d) else {
+         return SomeTypeVerdict::Narrowed;
+     };
+@@ -5611,6 +5622,13 @@
+     }
+ }
+ 
++/// BACK-OUT SWITCH (S3b.6b++ measurement; REMOVE before the commit): the judge of a value of some
++/// type that reaches a part the typer alone checks with no demand on it off.
++fn typer_judges_flows() -> bool {
++    std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_TYPER").is_none()
++        && std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_FLOW").is_none()
++}
++
+ /// 077 S3b.6b++ (decided with the user 2026-12-14, "Refuse in scopes too", "Yes, in 6b++") — what
+ /// [`demands_on_some_type`] refuses at a part the typer alone checks, read on a typing it does not
+ /// read: a scope's ([`settle_scoped_goals`]) and a query's copy. Each variable a column of some
+@@ -5653,7 +5671,7 @@
+         }
+         if let Some(demand) = st.demand_only.get(&d) {
+             let expected = walk_type_deep_value(kb, &st.subst, &demand.expected);
+-            if !typer_only_type(kb, &expected) && typer_only_part(kb, &expected).is_none() {
++            if !typer_checks_typer_only(kb, &expected) && (!typer_judges_flows() || typer_only_part(kb, &expected).is_none()) {
+                 continue;
+             }
+             found.push((
+--- a/rustland/anthill-core/src/kb/fill_derive.rs
++++ b/rustland/anthill-core/src/kb/fill_derive.rs
+@@ -313,7 +313,7 @@
+     let mut candidates: Vec<Candidate> = Vec::new();
+     for (job, written) in pending {
+         if written.is_none() && job.ctors.is_empty() {
+-            derive_no_constructors(kb, &job);
++            derive_no_constructors(kb, &job, &mut errors);
+             continue;
+         }
+         if let Some(WrittenDomain { fill, check, conditions }) = written {
+@@ -630,7 +630,7 @@
+ /// on which no operation is declared, is checked by the typer alone ([`SortDomainKind::TyperOnly`];
+ /// S3b.6b++, decided with the user 2026-12-14). Its relation is the internal `<Sort>.__fill`: it
+ /// gets no `.domain` to cite, as `Bool` gets none ([`derive_literal_cases`]).
+-fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob) {
++fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob, errors: &mut Vec<LoadError>) {
+     debug_assert!(
+         why_no_outer_type_test(kb, job.sort).is_none(),
+         "a sort with no constructors that has no domain is declined before it is derived",
+@@ -640,6 +640,15 @@
+         derive_type_test(kb, job, fill, SortDomainKind::Effect);
+         return;
+     }
++    // BACK-OUT SWITCH (S3b.6b++ typer-only measurement; REMOVE before the commit).
++    if std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY").is_some() {
++        if !job.params.is_empty() {
++            derive_type_test(kb, job, fill, SortDomainKind::TypeTest);
++        } else {
++            derive_outer_type_test(kb, job.sort, job.domain, fill, errors);
++        }
++        return;
++    }
+     if kb.qualified_name_of(kb.canonical_sort_sym(job.sort)) == crate::kb::typing::FUNCTION_SPEC_QNAME {
+         derive_type_test(kb, job, fill, SortDomainKind::TypeTest);
+         return;
+--- a/rustland/anthill-core/src/kb/typing/typer_only_calls.rs
++++ b/rustland/anthill-core/src/kb/typing/typer_only_calls.rs
+@@ -134,6 +134,9 @@
+     span: Option<Span>,
+     source: crate::span::SourceId,
+ ) -> Result<(), TypeError> {
++    if std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_CALL").is_some() {
++        return Ok(());
++    }
+     // Outside a run, where no clause relies on a parameter no operation can, and nothing is
+     // judged. Inside one the routing that finds the clauses that do has not run yet where the
+     // rule bodies are typed.
+--- a/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
++++ b/rustland/anthill-core/src/kb/typing/rule_goal_routes.rs
+@@ -4693,7 +4693,9 @@
+     callee: Symbol,
+     mut at: impl FnMut(&mut KnowledgeBase, RuleId, Symbol) -> Option<Value>,
+ ) -> Option<RelianceMisfit> {
+-    if kb.typer_only_reliance_routed.is_empty() {
++    if kb.typer_only_reliance_routed.is_empty()
++        || std::env::var_os("ANTHILL_BACKOUT_TYPER_ONLY_CITE").is_some()
++    {
+         return None;
+     }
+     let callee_clauses: Vec<RuleId> = kb.rules_by_functor_iter(callee).collect();

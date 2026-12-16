@@ -546,6 +546,13 @@ pub enum BuiltinTag {
     /// Reached here only when `D` is still a variable: the goal DELAYS, and rotation re-asks it.
     ApplyMember,
 
+    /// Proposal 077 S3b.6b++ — `__has_domain(D)`: holds where the evidence `D` names a domain —
+    /// a dictionary, or a type with a `SortDomain` — and fails at a type with none, which a
+    /// citation passes for the conformance test. Waits while `D` is a variable. Minted by the
+    /// typer for a spec goal `SortDomain[T = T]` at the clause's own sort's parameter
+    /// (`typing::HAS_DOMAIN_GOAL`).
+    HasDomain,
+
     /// WI-20260925-SHED7 — `__domain_sub(?self, k)`: "the `k`-th sub-dictionary of `?self`",
     /// the one spelling a derived `fill` clause writes for a parameter's condition
     /// (`kb::fill_derive`). NEVER A GOAL: `apply_domain` evaluates it where it stands, as its
@@ -9026,6 +9033,7 @@ impl KnowledgeBase {
             BuiltinTag::ApplyCheck => BuiltinResult::delay(),
             // `apply_member` likewise: reached only while its dictionary is still a variable.
             BuiltinTag::ApplyMember => BuiltinResult::delay(),
+            BuiltinTag::HasDomain => self.builtin_has_domain(goal, answer_subst),
             BuiltinTag::DomainSub => BuiltinResult::Error(ResolveError::new(
                 "`__domain_sub` is `apply_domain`'s dictionary operand, not a goal".to_string(),
             )),
@@ -9736,6 +9744,14 @@ impl KnowledgeBase {
                 )));
             }
         }
+        // 077 S3b.6b++ (decided with the user 2026-12-14) — the guard of a column at a type
+        // checked only at load holds at once: nothing at run time reads a value's sort. A column
+        // written at one gets no guard (`typing::install_typed_head_domain_goals`); one at a type
+        // parameter (`rule el(?x: T)`) does, and reaches here where its citation puts the
+        // parameter at one (`Wrap[T = Marker[T = Int64]].el(…)`), as does a query's typed variable.
+        if guard && super::typing::typer_only_type(self, bound.carried()) {
+            return BuiltinResult::Success;
+        }
         if self.value_is_unbound_var(&value) {
             return BuiltinResult::delay();
         }
@@ -10088,6 +10104,16 @@ impl KnowledgeBase {
                 );
             };
             let bound = bound.carried().clone();
+            // 077 S3b.6b++ (decided with the user 2026-12-14) — at a type checked only at load,
+            // the column holds at once: no conform, which reads the value's type, and no
+            // dictionary. A column written at one has neither goal
+            // (`typing::install_typed_head_domain_goals`); one at a type parameter has both, and
+            // reaches here where its citation puts the parameter at one
+            // (`Wrap[T = Marker[T = Int64]].el(…)`). MEASURED before (the typer's part switched
+            // off): the conform refused `1` there and passed `stag(s: "a")`.
+            if super::typing::typer_only_type(self, &bound) {
+                return ApplyDomainLowering::Holds { pin: None };
+            }
             // 077 S3.5e — THE CONFORM IS A VERDICT: the value is of the bound at some instance of
             // its variables, or the goal fails, and none of them is bound to the type read off
             // the value — the domain builtin's rule (taken by default 10). Only a join of the
@@ -10210,15 +10236,63 @@ impl KnowledgeBase {
                     TupleFill::Error(why) => ApplyDomainLowering::Error(format!("apply_domain: {why}")),
                 }
             }
-            // 077 S3b step 6b — A WHOLE-TYPE TEST's dictionary holds each argument's `TypeValue`:
-            // the type is rebuilt from them, as `TypeValue.type_value` rebuilds one, and a bound
-            // value is tested against it. An unbound one waits: nothing enumerates the values of
-            // a marker or of a function type. `fill` and `check` alike.
-            DomainEvidence::Dict { impl_sort, value }
-                if self
-                    .sort_domain(impl_sort)
-                    .is_some_and(|e| e.kind == super::fill_derive::SortDomainKind::TypeTest) =>
-            {
+            // 077 S3b step 6b, S3b.6b++ — A WHOLE-TYPE TEST's dictionary holds each argument's
+            // `SortDomain` provider: the type is read off them ([`Self::provider_type`]), and a
+            // bound value is tested against it. An unbound one waits: nothing enumerates the
+            // values of a marker or of a function type. `fill` and `check` alike. An EFFECT's
+            // provider and a ROW's hold no value: a bound one fails, an unbound one waits — the
+            // test reads them, and runs neither (`fill_derive::SortDomainKind::Effect`).
+            // 077 S3b.6b++ (decided with the user 2026-12-14: "No, typer only") — A SORT CHECKED
+            // ONLY AT LOAD (`fill_derive::SortDomainKind::TyperOnly`): `check` and `fill` hold of
+            // any value, bound or not, and bind nothing. The typer refused at load what is not of
+            // the type; nothing here reads a value's sort, and nothing waits, since nothing would
+            // be tested once the value is bound (the user: "I'm not sure, that check should
+            // wait").
+            DomainEvidence::Dict { impl_sort, .. } if super::fill_derive::is_typer_only_sort(self, impl_sort) => {
+                ApplyDomainLowering::Holds { pin }
+            }
+            // 077 S3b.6b++ — A VALUE'S ONE-VALUE PROVIDER (decided with the user 2026-12-13, "By
+            // structure"): `check` holds for that value alone, by structure (`===`), and waits on
+            // an unbound one, binding nothing; `fill` gives it, binding an unbound one to it.
+            DomainEvidence::Dict { impl_sort, value } if self.is_one_value_provider(impl_sort) => {
+                let at = crate::kb::term_view::dictionary_at_key(self)
+                    .and_then(|key| value.named_arg(self, key))
+                    .map(|a| a.to_value());
+                let at = match at.map(|t| super::typing::extract_type(self, &t)) {
+                    Some(super::typing::TypeExtractor::Denoted(v)) => v,
+                    _ => {
+                        return ApplyDomainLowering::Error(format!(
+                            "{}: a one-value provider holds no value",
+                            member.goal_name()
+                        ))
+                    }
+                };
+                let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
+                    return ApplyDomainLowering::Error(
+                        "apply_domain: the goal carries no value operand".to_string(),
+                    );
+                };
+                if let Some(vid) = self.value_global_var(&x_now).filter(|_| self.value_is_unbound_var(&x_now)) {
+                    if member == super::fill_derive::DomainMember::Check {
+                        return ApplyDomainLowering::NotYet;
+                    }
+                    let mut pin = pin.unwrap_or_else(Substitution::new);
+                    pin.bind_value(self, vid, at);
+                    return ApplyDomainLowering::Holds { pin: Some(pin) };
+                }
+                // By structure (`===`), through σ; a value with an unbound part waits, as an
+                // unbound one does, and binds nothing (`check`) — `fill` waits there too, since
+                // binding a part is generating it.
+                let x_now = self.reify_value_transient(&x_now, scratch);
+                if self.values_equal(&x_now, &at) {
+                    ApplyDomainLowering::Holds { pin }
+                } else if !self.value_deep_ground(&x_now, scratch) {
+                    ApplyDomainLowering::NotYet
+                } else {
+                    ApplyDomainLowering::Fail
+                }
+            }
+            DomainEvidence::Dict { impl_sort, value } if self.reads_whole_type(impl_sort).is_some() => {
                 let Some(x_now) = self.walk_arg(goal.pos_arg(self, 1), scratch) else {
                     return ApplyDomainLowering::Error(
                         "apply_domain: the goal carries no value operand".to_string(),
@@ -10227,16 +10301,19 @@ impl KnowledgeBase {
                 if self.value_is_unbound_var(&x_now) {
                     return ApplyDomainLowering::NotYet;
                 }
-                // A whole-type test's dictionary is built in full where it is built: a type with a
-                // variable builds none (`typing::rules::domain_dictionary_over`).
-                let read = crate::eval::dictionary::Dictionary::from_view(self, &value)
-                    .ok_or_else(|| {
-                        format!("`{}`'s dictionary is not built in full", self.qualified_name_of(impl_sort))
-                    })
-                    .and_then(|dict| super::typing::whole_type_test_dictionary_type(self, &dict));
-                let ty = match read {
-                    Ok(ty) => ty,
-                    Err(why) => {
+                if self.reads_whole_type(impl_sort) == Some(false) {
+                    return ApplyDomainLowering::Fail;
+                }
+                let ty = match self.provider_type(value, scratch) {
+                    ProviderType::Type(ty) => ty,
+                    ProviderType::NotYet => return ApplyDomainLowering::NotYet,
+                    ProviderType::Unwritten => {
+                        return ApplyDomainLowering::Error(format!(
+                            "{}: the unwritten mark stands where a whole type's provider goes",
+                            member.goal_name(),
+                        ))
+                    }
+                    ProviderType::Fault(why) => {
                         return ApplyDomainLowering::Error(format!("{}: {why}", member.goal_name()))
                     }
                 };
@@ -10417,6 +10494,15 @@ impl KnowledgeBase {
                     Ok(s) => self.canonical_sort_sym(s),
                     Err(no_domain) => return no_domain,
                 };
+                // 077 S3b.6b++ — the UNWRITTEN mark a provider built at load holds at a parameter
+                // the type leaves unwritten is read as the dictionary built here holds one: a
+                // fresh type, pending until pinned (`domain_evidence_of_type`), so a bound value
+                // holds there at some type (077 S3.5e, "Any type there"). MEASURED before, read as
+                // no variable: `x: Box`'s check of `box(v: red)` waited for ever.
+                if self.is_type_value_unwritten(impl_sort) {
+                    let name = self.intern("T");
+                    return DomainEvidence::NotYet(Some(self.fresh_var(name)));
+                }
                 // A dictionary a read has already BUILT — every sub evaluated — is handed on as
                 // it stands: a routed dictionary crosses every `fill` step this way, and
                 // rebuilding it copied it each time. Only a CONSTRUCTION is evaluated.
@@ -10455,6 +10541,229 @@ impl KnowledgeBase {
             }
         }
         self.domain_evidence_of_type(v, subst)
+    }
+
+    /// Proposal 077 S3b.6b++ — is `impl_sort`'s provider one the run-time test reads rather than
+    /// runs: `Some(true)` for a whole-type test's (`fill_derive::SortDomainKind::TypeTest`),
+    /// `Some(false)` for an effect's or a closed row's, which hold no value; `None` for every
+    /// other provider, whose `fill` and `check` run.
+    fn reads_whole_type(&self, impl_sort: Symbol) -> Option<bool> {
+        use super::fill_derive::SortDomainKind;
+        if super::typing::effects_rows_sym(self).is_some_and(|r| self.canonical_sort_sym(r) == impl_sort) {
+            return Some(false);
+        }
+        match self.sort_domain(impl_sort)?.kind {
+            SortDomainKind::TypeTest => Some(true),
+            SortDomainKind::Effect => Some(false),
+            SortDomainKind::Derived
+            | SortDomainKind::Written
+            | SortDomainKind::OuterTypeTest
+            | SortDomainKind::TyperOnly => None,
+        }
+    }
+
+    /// Proposal 077 S3b.6b++ — THE TYPE A `SortDomain` PROVIDER IS FOR, as the whole-type test
+    /// reads it: its head's sort at the type read off each provider it holds, in the layout every
+    /// `SortDomain` dictionary has (`typing::sort_domain_sub_offset`). A part is a dictionary,
+    /// read so in turn; or a TYPE, which a dictionary built one level deep holds
+    /// ([`Self::domain_evidence`]), read as itself; or still a variable, and the test waits. A
+    /// tuple's provider names the tuple of its components', a closed row's the row of its
+    /// effects' (`typing::relation::sort_domain_route`). The fact keys and a parameter's opening
+    /// read a built dictionary the same way (`typing::fact_goals::dictionary_named_type`).
+    fn provider_type(&mut self, v: Value, subst: &Substitution) -> ProviderType {
+        let v = match self.bound_evidence(v, subst) {
+            Ok(v) => self.normalize_domain_sub(v, subst),
+            Err(_) => return ProviderType::NotYet,
+        };
+        let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
+            return ProviderType::Fault("this KB never loaded the runtime `Dictionary`".to_string());
+        };
+        if !matches!(v.head(self), ViewHead::Functor { functor, .. } if functor == ctor) {
+            return match crate::kb::node_occurrence::value_to_term(self, &v) {
+                Ok(ty) => ProviderType::Type(ty),
+                Err(e) => ProviderType::Fault(format!("a provider holds a part that is no type ({e:?})")),
+            };
+        }
+        let impl_sort = match self.dictionary_impl(&v, impl_key) {
+            Ok(s) => self.canonical_sort_sym(s),
+            Err(DomainEvidence::NoDomain(why)) => return ProviderType::Fault(why),
+            Err(_) => return ProviderType::Fault("a dictionary with no `impl`".to_string()),
+        };
+        if self.is_type_value_unwritten(impl_sort) {
+            return ProviderType::Unwritten;
+        }
+        // A value's one-value provider names the value, its `at`, as the type it is written as.
+        if self.is_one_value_provider(impl_sort) {
+            let at = crate::kb::term_view::dictionary_at_key(self).and_then(|key| v.named_arg(self, key));
+            return match at.and_then(|a| a.as_term_id()) {
+                Some(value) => ProviderType::Type(value),
+                None => ProviderType::Fault("a one-value provider holds no value".to_string()),
+            };
+        }
+        let mut parts: Vec<TermId> = Vec::new();
+        // A tuple's: `Dictionary(‹its Fillable›, impl: NamedTuple)`, whose one sub holds a
+        // provider per component and their labels.
+        if self.is_named_tuple_sort(impl_sort) {
+            let Some(labels_key) = crate::kb::term_view::dictionary_labels_key(self) else {
+                return ProviderType::Fault("this KB never loaded the runtime `Dictionary`'s `labels`".to_string());
+            };
+            let holder = match v.named_arg(self, labels_key) {
+                Some(_) => v.clone(),
+                None => match self.walk_arg(v.pos_arg(self, 0), subst) {
+                    Some(h) => self.normalize_domain_sub(h, subst),
+                    None => return ProviderType::Fault("a tuple's provider holds no component's".to_string()),
+                },
+            };
+            let Some(labels) = holder
+                .named_arg(self, labels_key)
+                .and_then(|l| crate::kb::term_view::labels_of_view(self, &l))
+            else {
+                return ProviderType::Fault("a tuple's provider names no labels".to_string());
+            };
+            let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(labels.len());
+            for (i, label) in labels.into_iter().enumerate() {
+                match self.provider_part(&holder, i, subst, || format!("the tuple's component {i}")) {
+                    Ok(ty) => fields.push((label, ty)),
+                    Err(e) => return e.unwritten_is_a_fault(),
+                }
+            }
+            return ProviderType::Type(self.make_named_tuple_type(&fields));
+        }
+        if super::typing::effects_rows_sym(self).is_some_and(|r| self.canonical_sort_sym(r) == impl_sort) {
+            let ViewHead::Functor { pos_arity, .. } = v.head(self) else {
+                unreachable!("a dictionary is an application")
+            };
+            for i in 0..pos_arity {
+                match self.provider_part(&v, i, subst, || format!("the row's effect {i}")) {
+                    Ok(ty) => parts.push(ty),
+                    Err(e) => return e.unwritten_is_a_fault(),
+                }
+            }
+            return ProviderType::Type(self.build_canonical_effects_rows(&parts));
+        }
+        let Some(entry) = self.sort_domain(impl_sort).cloned() else {
+            return ProviderType::Fault(format!(
+                "a provider names `{}`, which has no `SortDomain`",
+                self.qualified_name_of(impl_sort),
+            ));
+        };
+        // 077 S3b.6b++ — a sort checked only at load holds no provider at its parameters
+        // (`fill_derive::SortDomainKind::TyperOnly`): the type read off it is the bare sort, every
+        // parameter open, so a whole-type test around it (`(Marker[T = Int64]) -> Int64`) tests
+        // nothing there, as nothing at run time tests a value of it.
+        if entry.kind == super::fill_derive::SortDomainKind::TyperOnly {
+            return ProviderType::Type(self.make_sort_ref(impl_sort));
+        }
+        let binders = super::typing::sort_domain_binder_slots(self, impl_sort);
+        let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(entry.params.len());
+        for (j, param) in entry.params.iter().enumerate() {
+            let what = format!("`{}`'s parameter `{}`", self.qualified_name_of(impl_sort), self.local_name_of(param.key));
+            let Some(k) = entry.conditions.iter().position(|&c| c == j) else {
+                // A named requirement's parameter is read off its slot, below.
+                if binders.iter().any(|(key, _, _)| *key == param.key) {
+                    continue;
+                }
+                return ProviderType::Fault(format!("the provider holds no provider at {what}"));
+            };
+            match self.provider_part(&v, entry.sub_offset + k, subst, || what) {
+                Ok(ty) => bindings.push((param.key, ty)),
+                // A parameter the type leaves unwritten stays unwritten.
+                Err(ProviderType::Unwritten) => {}
+                Err(e) => return e,
+            }
+        }
+        // A named requirement's slot holds the provider its binder names, or, built here, the
+        // type it names (`domain_evidence_of_type`): `SortedSet`'s `O` is read off it.
+        for (key, slot, _) in binders {
+            let what = format!("`{}`'s `{}`", self.qualified_name_of(impl_sort), self.local_name_of(key));
+            let Some(sub) = self.walk_arg(v.pos_arg(self, slot), subst) else {
+                return ProviderType::Fault(format!("the provider holds nothing for {what}"));
+            };
+            match self.named_provider_type(sub, subst, &what) {
+                ProviderType::Type(ty) => bindings.push((key, ty)),
+                ProviderType::Unwritten => {}
+                other => return other,
+            }
+        }
+        let base = self.make_sort_ref(impl_sort);
+        if bindings.is_empty() {
+            return ProviderType::Type(base);
+        }
+        ProviderType::Type(self.make_parameterized_type(base, &bindings))
+    }
+
+    /// The type a named requirement's slot names ([`Self::provider_type`]): the sort whose
+    /// provider it holds (`ByLength`), or the type itself where a dictionary built here holds the
+    /// type; the unwritten mark where the type leaves the binder unwritten. A provider with type
+    /// parameters of its own is not read yet: refused, naming the slot (`what`).
+    fn named_provider_type(&mut self, sub: Value, subst: &Substitution, what: &str) -> ProviderType {
+        let sub = match self.bound_evidence(sub, subst) {
+            Ok(v) => v,
+            Err(_) => return ProviderType::NotYet,
+        };
+        let Some((ctor, impl_key)) = crate::kb::term_view::dictionary_view_syms(self) else {
+            return ProviderType::Fault("this KB never loaded the runtime `Dictionary`".to_string());
+        };
+        if !matches!(sub.head(self), ViewHead::Functor { functor, .. } if functor == ctor) {
+            if matches!(sub, Value::Unit) {
+                return ProviderType::Fault(format!("the provider holds no provider at {what}"));
+            }
+            return match crate::kb::node_occurrence::value_to_term(self, &sub) {
+                Ok(ty) => ProviderType::Type(ty),
+                Err(e) => ProviderType::Fault(format!("{what} holds no type ({e:?})")),
+            };
+        }
+        let provider = match self.dictionary_impl(&sub, impl_key) {
+            Ok(p) => self.canonical_sort_sym(p),
+            Err(DomainEvidence::NoDomain(why)) => return ProviderType::Fault(why),
+            Err(_) => return ProviderType::Fault(format!("{what} holds a dictionary with no `impl`")),
+        };
+        if self.is_type_value_unwritten(provider) {
+            return ProviderType::Unwritten;
+        }
+        if !self.type_param_syms_of(provider).is_empty() {
+            return ProviderType::Fault(format!(
+                "{what} holds `{}`'s provider, which has type parameters of its own: the type it \
+                 names is not read yet",
+                self.qualified_name_of(provider),
+            ));
+        }
+        ProviderType::Type(self.make_sort_ref(provider))
+    }
+
+    /// The type [`Self::provider_type`] reads off sub `i` of the provider `of`; `what` names the
+    /// part where there is none.
+    fn provider_part(
+        &mut self,
+        of: &Value,
+        i: usize,
+        subst: &Substitution,
+        what: impl FnOnce() -> String,
+    ) -> Result<TermId, ProviderType> {
+        let Some(sub) = self.walk_arg(of.pos_arg(self, i), subst) else {
+            return Err(ProviderType::Fault(format!("the provider holds nothing for {}", what())));
+        };
+        match self.provider_type(sub, subst) {
+            ProviderType::Type(ty) => Ok(ty),
+            other => Err(other),
+        }
+    }
+
+    /// Proposal 077 S3b.6b++ — the one-value provider of `denoted`, a value written in a type's
+    /// bracket, as evidence: `Dictionary(impl: OneValue, at: denoted)`
+    /// (`typing::relation::one_value_provider_term`).
+    fn one_value_evidence(&mut self, denoted: &Value) -> DomainEvidence {
+        let Ok(at) = crate::kb::node_occurrence::value_to_term(self, denoted) else {
+            return DomainEvidence::NoDomain("a value in a type's bracket is no term".to_string());
+        };
+        let mark = self.one_value_provider();
+        match crate::eval::dictionary::Dictionary::build_at(self, mark, Vec::new(), None, Some(at)) {
+            Some(dict) => DomainEvidence::Dict {
+                impl_sort: mark,
+                value: dict.into_value(),
+            },
+            None => DomainEvidence::NoDomain("this KB declares no `Dictionary.at`".to_string()),
+        }
     }
 
     /// The evidence `v` resolved through σ, or — while it is still a variable —
@@ -10802,6 +11111,12 @@ impl KnowledgeBase {
 
     /// The `SortDomain` dictionary for the TYPE `ty`, one level deep.
     fn domain_evidence_of_type(&mut self, ty: Value, subst: &Substitution) -> DomainEvidence {
+        // 077 S3b.6b++ — a VALUE written in a type's bracket (`3` in `Vec[T = Int64, N = 3]`, the
+        // type `Denoted(value: 3)`), which a dictionary built one level deep holds where the type
+        // holds it, is read as its one-value provider, as one built at load holds it.
+        if super::typing::is_denoted_type(self, &ty) {
+            return self.one_value_evidence(&ty);
+        }
         let head = match ty.head(self) {
             ViewHead::Functor {
                 functor: f, ..
@@ -10827,8 +11142,9 @@ impl KnowledgeBase {
         };
         // 077 S3b step 6b — a TYPE handed where a whole-type test's dictionary goes — a derived
         // field's evidence (`fill_derive`'s `Evidence::Type`), a citation that passed the type
-        // (077 S3.3) — is tested at itself, which holds every argument as a type. A dictionary built
-        // from it here would hold the arguments where their `TypeValue`s go.
+        // (077 S3.3) — is tested at itself, as the type read off a dictionary is
+        // (`provider_type`). A dictionary built here one level deep would hold its arguments
+        // unasked, where `__has_domain` asks whether each has a domain (`builtin_has_domain`).
         if entry.kind == super::fill_derive::SortDomainKind::TypeTest {
             return DomainEvidence::NoDomainType(ty);
         }
@@ -10839,8 +11155,24 @@ impl KnowledgeBase {
         };
         // THE TYPER'S LAYOUT (`typing::sort_domain_sub_offset`): the slots before the
         // conditions — `SortDomain`'s own chain, the sort's sort-level `requires` — are never
-        // read by a `fill`, so a dictionary built here holds a placeholder there.
+        // read by a `fill`, so a dictionary built here holds a placeholder there; a named
+        // requirement's holds the type its binder names, or the unwritten mark where the type
+        // leaves it unwritten (077 S3b.6b++, read by `provider_type`).
         let mut subs: Vec<Value> = vec![Value::Unit; entry.sub_offset];
+        for (key, slot, _) in super::typing::sort_domain_binder_slots(self, head) {
+            let named = ty.named_field(self, self.local_name_of(key));
+            subs[slot] = match self.walk_arg(named, subst) {
+                Some(at) => at,
+                None => {
+                    let unwritten = self.type_value_unwritten();
+                    Value::Entity {
+                        functor: ctor,
+                        pos: Vec::new().into(),
+                        named: vec![(impl_key, Value::SymbolRef(unwritten))].into(),
+                    }
+                }
+            };
+        }
         for &j in &entry.conditions {
             let item = super::fill_derive::condition_arg(self, &ty, &entry.params[j]);
             let sub = match self.walk_arg(item, subst) {
@@ -12733,6 +13065,25 @@ impl KnowledgeBase {
                 in_form,
             ),
             None => unreachable!("`named_keys` listed `out` but `named_arg` has no child for it"),
+        }
+    }
+
+    /// `__has_domain(D)` ([`BuiltinTag::HasDomain`]): does the evidence `D` name a domain?
+    fn builtin_has_domain(&mut self, goal: &Value, subst: &Substitution) -> BuiltinResult {
+        let Some(d) = self.walk_arg(goal.pos_arg(self, 0), subst) else {
+            return BuiltinResult::Error(ResolveError::new("`__has_domain` has no evidence operand".to_string()));
+        };
+        match self.domain_evidence(d, subst) {
+            DomainEvidence::Dict { .. } => BuiltinResult::Success,
+            DomainEvidence::NotYet(_) => BuiltinResult::delay(),
+            DomainEvidence::NoDomainType(ty) => match crate::kb::node_occurrence::value_to_term(self, &ty) {
+                Ok(t) if super::typing::type_has_sort_domain(self, t) => BuiltinResult::Success,
+                Ok(_) => BuiltinResult::Failure,
+                Err(_) => BuiltinResult::Error(ResolveError::new(format!(
+                    "`__has_domain`: the type its evidence names has no term ({ty:?})"
+                ))),
+            },
+            DomainEvidence::NoDomain(why) => BuiltinResult::Error(ResolveError::new(format!("`__has_domain`: {why}"))),
         }
     }
 
@@ -19697,6 +20048,33 @@ enum TupleFill {
     NotYet,
     /// The dictionary is malformed.
     Error(String),
+}
+
+/// Proposal 077 S3b.6b++ — what the whole-type test reads off a `SortDomain` provider
+/// ([`KnowledgeBase::provider_type`]).
+enum ProviderType {
+    /// The type the provider is for.
+    Type(TermId),
+    /// A part is still a variable: the test waits.
+    NotYet,
+    /// The unwritten mark, a parameter's where the type leaves it unwritten (`Error` in a row is
+    /// `Error[T = ?]`): the type read leaves the parameter unwritten. Never a whole provider's.
+    Unwritten,
+    /// The provider is not one the layout reads.
+    Fault(String),
+}
+
+impl ProviderType {
+    /// The unwritten mark where a whole type is read — a tuple's component, a row's effect —
+    /// which only a parameter's provider is.
+    fn unwritten_is_a_fault(self) -> ProviderType {
+        match self {
+            ProviderType::Unwritten => {
+                ProviderType::Fault("the unwritten mark stands where a whole type's provider goes".to_string())
+            }
+            other => other,
+        }
+    }
 }
 
 /// WI-20260925-SHED7 — a `SortDomain` evidence value, read ([`KnowledgeBase::domain_evidence`]).

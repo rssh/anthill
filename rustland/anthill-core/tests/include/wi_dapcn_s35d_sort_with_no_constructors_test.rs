@@ -1,11 +1,17 @@
 //! WI-20261127-DAPCN with WI-20261127-V69PS — A SORT WITH NO CONSTRUCTORS HAS A DOMAIN (proposal
 //! 077 question 9, decided 2026-11-27; for `sort Base end`, user 2026-12-08: "Waiting type
 //! check"). `sort Base end`, whose values are those of the sorts that require it, has a
-//! `SortDomain`, and its `fill` is the outer-type test, `anthill.kernel.domain(?x, Base)`, as an
-//! infinite primitive's is (`fill_derive::derive_no_constructors`): it holds for a value of a sort
-//! that requires `Base`, waits on an unbound value, and generates nothing. So a requirement
+//! `SortDomain`, and its `fill` was the outer-type test, `anthill.kernel.domain(?x, Base)`, as an
+//! infinite primitive's is (`fill_derive::derive_no_constructors`): it held for a value of a sort
+//! that requires `Base`, waited on an unbound value, and generated nothing. So a requirement
 //! `SortDomain[T = Base]` is supplied, and a generic operation holding `requires SortDomain[T =
 //! X]` is callable at `X = Base`.
+//!
+//! SINCE 077 S3b.6b++ `Base` IS CHECKED ONLY AT LOAD (decided with the user 2026-12-14: "No, typer
+//! only", "WE HAVE NO DOMAIN, IT SHOULD BE ELIMINATED !!!"). Its `fill` and `check` hold of any
+//! value, bound or not, and a column at `Base` runs no test: the typer refuses at load a value
+//! whose sort does not require `Base` (`?x <=> 1` before `SortDomain[T = Base].fill(?x)`, "expected
+//! Base, got Int64"). The rows below say where their assertions moved with it.
 //!
 //! Until then `Base` had none, and a citation at it was refused at load (S3.5d): `wi_atvc1`'s two
 //! `PATTERN` rows, `viaEither[P = Base](boom("b"), 7)`, did not load.
@@ -140,10 +146,13 @@ fn a_generic_operation_is_callable_at_a_sort_with_no_constructors() {
     assert_eq!(crate::common::run_int64(&src, "q9.Driver.otherAtBase"), Ok(1));
 }
 
-/// ITS `fill` CHECKS A BOUND VALUE, AND WAITS ON AN UNBOUND ONE UNTIL A LATER GOAL BINDS IT: each
-/// answer is definite. FAILS under [N]: the program is refused at load.
+/// ITS `fill` HOLDS OF A VALUE THE TYPER TOOK, BOUND BEFORE IT OR AFTER: each answer is definite.
+/// Since 077 S3b.6b++ the typer checks the value, and refuses at load one whose sort does not
+/// require `Base`: `?x <=> 1` there. Until then the `fill` was the outer-type test, which checked
+/// the bound value and waited on the unbound one. FAILS under [N]: the program is refused at load.
+/// The refusal FAILS under 6b++'s [TT] and [TO] (the program loads).
 #[test]
-fn its_fill_checks_a_bound_value_and_waits_on_an_unbound_one() {
+fn its_fill_holds_of_a_value_the_typer_took() {
     let mut kb = crate::common::load_kb_with(&program(
         "  rule checked(?x) :- ?x <=> boom(\"b\"), SortDomain[T = Base].fill(?x)\n  \
          rule waits(?x) :- SortDomain[T = Base].fill(?x), ?x <=> other(1)\n",
@@ -151,15 +160,22 @@ fn its_fill_checks_a_bound_value_and_waits_on_an_unbound_one() {
     ));
     assert_eq!(answers(&mut kb, "q9.checked"), vec![("boom(why: \"b\")".to_string(), vec![])]);
     assert_eq!(answers(&mut kb, "q9.waits"), vec![("other(n: 1)".to_string(), vec![])]);
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program("  rule lit(?x) :- ?x <=> 1, SortDomain[T = Base].fill(?x)\n", "")),
+        &["expected Base, got Int64"],
+        "an `Int64` at `Base`",
+    );
 }
 
-/// ITS `fill` GENERATES NOTHING, AS AN INFINITE PRIMITIVE'S DOES: asked of an unbound value, it
-/// is one answer conditional on the outer-type test, and a citation that would count its values
-/// comes out as the `Int64` twin's does. FAILS under [N]: the program is refused at load. And
-/// under 077 S3b.4's S, where the count's unbound argument runs the column's `check`, `Base`'s
-/// outer-type test, in place of the guard: the flounder holds `domain(?_, Base)` twice.
+/// ITS `fill` GENERATES NOTHING AND TESTS NOTHING (077 S3b.6b++): asked of an unbound value, it is
+/// one answer, the value left unbound, with no goal left; and a citation that counts the values of
+/// a column at `Base` counts that one answer. THE CONTROL: `Int64`'s `fill` waits on an unbound
+/// value, one answer conditional on its test, and its count raises the flounder. Until 6b++ the
+/// `Base` twin was the same as the `Int64` one: `domain(?, Base)` left, and the count's flounder
+/// held `__domain_guard(?_, Base)` and `domain(?_, Base)`. FAILS under [N]: the program is refused
+/// at load; and under 6b++'s [TO], where `Base` takes the outer-type test again.
 #[test]
-fn its_fill_generates_nothing_as_an_infinite_primitives_does() {
+fn its_fill_generates_nothing_and_tests_nothing() {
     let src = program(
         "  rule generated(?x) :- SortDomain[T = Base].fill(?x)\n  \
          rule generatedInt(?x) :- SortDomain[T = Int64].fill(?x)\n",
@@ -167,11 +183,8 @@ fn its_fill_generates_nothing_as_an_infinite_primitives_does() {
          operation generatedAtInt() -> Int64 effects {Error} = countAt[X = Int64]()\n",
     );
     let mut kb = crate::common::load_kb_with(&src);
-    assert_eq!(
-        answers(&mut kb, "q9.generated"),
-        vec![("?".to_string(), vec!["domain(?, Base)".to_string()])]
-    );
-    // THE CONTROL: `Int64`'s waiting check, the same answer at its own type.
+    assert_eq!(answers(&mut kb, "q9.generated"), vec![("?".to_string(), vec![])]);
+    // THE CONTROL: `Int64`'s waiting check.
     assert_eq!(
         answers(&mut kb, "q9.generatedInt"),
         vec![("?".to_string(), vec!["domain(?, Int64)".to_string()])]
@@ -186,9 +199,11 @@ fn its_fill_generates_nothing_as_an_infinite_primitives_does() {
             other => panic!("`{entry}` raises, got {other:?}"),
         }
     };
-    let at_base = raised("q9.Driver.generatedAtBase");
-    assert_eq!(at_base, "relation_floundered(goals: [__domain_guard(?_, Base), domain(?_, Base)])");
-    assert_eq!(raised("q9.Driver.generatedAtInt").replace("Int64", "Base"), at_base);
+    assert_eq!(crate::common::run_int64(&src, "q9.Driver.generatedAtBase"), Ok(1), "one answer, unbound");
+    assert_eq!(
+        raised("q9.Driver.generatedAtInt"),
+        "relation_floundered(goals: [__domain_guard(?_, Int64), domain(?_, Int64)])"
+    );
 }
 
 /// A SORT WITH NO CONSTRUCTORS THAT DECLARES AN OPERATION HAS NO DOMAIN, and a citation at it is
@@ -217,13 +232,15 @@ fn a_sort_with_an_operation_has_none() {
     }
 }
 
-/// A LATER LOAD THAT GIVES THE SORT AN OPERATION IS REFUSED: `Base`'s domain is the outer-type
-/// test, derived where it declared none, and a domain once derived is not derived again; with an
+/// A LATER LOAD THAT GIVES THE SORT AN OPERATION IS REFUSED: `Base`'s domain is the typer's test
+/// alone (the outer-type test until 077 S3b.6b++), derived where it declared none, and a domain
+/// once derived is not derived again; with an
 /// operation `Base`'s values are no longer only those of the sorts that require it
 /// (`fill_derive::refuse_outer_type_tests_given_an_operation`, `/code-review`). THE CONTROL: the
 /// same operation declared in the load that declares `Base` loads, and `Base` has no domain then.
 /// FAILS under [L] and [C] (the later load loads), under [N] (`Base` has no domain, so there is
-/// no test to keep), and under [K] (its refusal names another reason).
+/// no test to keep), and under [K] (its refusal names another reason). FAILS under 077 S3b.6b++'s
+/// [TO] (`wi_v69ps_s3b6pp_typer_only_test`), where the refusal names the outer-type test.
 #[test]
 fn a_later_load_that_gives_it_an_operation_is_refused() {
     let mut kb = crate::common::load_kb_with(&program("", ""));
@@ -237,7 +254,7 @@ fn a_later_load_that_gives_it_an_operation_is_refused() {
     crate::common::assert_refused_naming(
         &errs,
         &[
-            "`q9.Base`'s domain is the outer-type test, derived when its chain declared no operation",
+            "`q9.Base`'s domain is the check made only at load, derived when its chain declared no operation",
             // The reason the rule gives now: `tick` made `Base` a spec.
             "A later load changes that: a value typed at it is its provider",
         ],
@@ -257,7 +274,8 @@ fn a_later_load_that_gives_it_an_operation_is_refused() {
 /// A SORT THAT PROVIDES A SPEC AT ITSELF HAS THE CHECK TOO, IN ONE LOAD (the user, 2026-12-08).
 /// `Base provides PartialEq[T = Base]` makes `Base` a sort with values of its own: an operation of
 /// the spec receives one. It makes none, so `Base`'s values are still `Boom`'s and `Other`'s, and
-/// `Base` takes the outer-type test (`typing::own_values_by_a_provision_alone`). The same program
+/// `Base` takes the typer's test, the outer-type test until 077 S3b.6b++
+/// (`typing::own_values_by_a_provision_alone`). The same program
 /// in two loads has it too (the later provision's row): one rule decides both
 /// (`fill_derive::why_no_outer_type_test`). FAILS under [P] (a sort with values of its own by a
 /// provision declined again): the program is refused, "requirement
@@ -283,8 +301,8 @@ fn a_sort_that_provides_a_spec_at_itself_has_the_check_in_one_load() {
 
 /// A LATER PROVISION AT THE SORT IS NOT REFUSED, AND ITS FILL STILL CHECKS: `wi_szkv7` gives an
 /// abstract sort an equality in a later load, and so does this row, at `Base`. The provision makes
-/// `Base` a sort with values of its own and adds no value, so `Base` keeps the outer-type test
-/// (`fill_derive::refuse_outer_type_tests_given_an_operation`'s doc). FAILS when the refusal asks
+/// `Base` a sort with values of its own and adds no value, so `Base` keeps its test, the typer's
+/// since 077 S3b.6b++ (`fill_derive::refuse_outer_type_tests_given_an_operation`'s doc). FAILS when the refusal asks
 /// whether the sort's class changed (its first form, [K]): the later load is refused, as two of
 /// `wi_szkv7`'s rows were; and under [P], which refuses it for the same reason. FAILS under [N]
 /// too: `Base` has no domain to cite. PASSES under [L], BY DESIGN.

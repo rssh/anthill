@@ -596,6 +596,9 @@ pub(super) fn attach_eta_dispatch_dict(
     // is a property of this call site, not of which dispatch branch it takes.
     let (subst, selected) =
         eta_op_scoped_dicts(kb, env, sym, fn_ty, expected, Some(occ.span.span), occ)?;
+    // Proposal 077 S3b.6b++ — a function value fixes the operation's parameters as a call does,
+    // and is held to the ones it relies on as a call is ([`note_typer_only_call`]).
+    note_typer_only_call(kb, env, &subst, sym, Some(occ.span.span), occ.span.source)?;
     let Some(parent) = impl_parent_of_op(kb, sym) else {
         // Namespace-level op — no enclosing sort `requires`. WI-700: still MARK the
         // eta (dict None) so a nullary eta mints an `OpRef` at eval (a namespace op

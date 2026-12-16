@@ -390,7 +390,7 @@ end
 | the whole check of a typed column with no fill | that type's `check`: a function type, a spec, an abstract sort and a tuple each get a `SortDomain` provision whose `check` is the outer-type test and whose `fill` waits (open questions 4 and 9, decided) |
 | a typed query variable `?x: T` | as a typed column |
 | an infinite primitive's `fill` | the same clause, through the provision written in stdlib source (§1); `check` is the same clause |
-| the guard `__domain_guard` in front of a body | the deep `check` at a call that is not trusted, nothing at a trusted one (open question 8, decided); the guard stays at an unbound argument (amended 2026-12-11) |
+| the guard `__domain_guard` in front of a body | the deep `check` at a call that is not trusted, nothing at a trusted one (open question 8, decided); the guard stays at an unbound argument (amended 2026-12-11); the guard and `domain` itself are removed after S3b's step 6e, and the `check` is the one type test (amended 2026-12-14) |
 | the residual `domain(?_, Int64)` | the waiting clause's body (`nonvar(?_), checkCase(?_)`, as measured above), or a primitive's outer-type test |
 
 **A goal at a rigid is a requirement.** A rigid `X` has no value at run time; what knows its domain

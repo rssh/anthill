@@ -341,10 +341,13 @@ fn type_operation_bodies_aside(
     region_sorts: &HashSet<Symbol>,
 ) -> (Vec<TypeError>, usize) {
     let parked_before = kb.unsuppliable_requirements.len();
+    let noted = typer_only_run_mark(kb);
     let (mut errors, mut sources) = (Vec::new(), Vec::new());
     check_operation_bodies(kb, OpBodyPass::Full, ops, &mut errors, &mut sources, region_sorts);
     let parked = kb.unsuppliable_requirements.len() - parked_before;
     kb.unsuppliable_requirements.truncate(parked_before);
+    // Proposal 077 S3b.6b++ — a sealed load's calls were judged by that load.
+    truncate_typer_only_run(kb, noted);
     (errors, parked)
 }
 
@@ -354,8 +357,11 @@ fn type_constant_values_aside(
     kb: &mut KnowledgeBase,
     constants: &[ConstantValue],
 ) -> Vec<TypeError> {
+    let noted = typer_only_run_mark(kb);
     let (mut errors, mut sources) = (Vec::new(), Vec::new());
     check_constant_bodies(kb, constants, &mut errors, &mut sources);
+    // Proposal 077 S3b.6b++ — a sealed load's calls were judged by that load.
+    truncate_typer_only_run(kb, noted);
     errors
 }
 
@@ -370,8 +376,11 @@ pub(super) fn oracle_type_sealed_rules(kb: &mut KnowledgeBase) {
     };
     let before: Vec<(RuleId, Vec<String>)> =
         sealed.iter().map(|&rid| (rid, stamps(kb, rid))).collect();
+    let noted = typer_only_run_mark(kb);
     let (mut errors, mut sources) = (Vec::new(), Vec::new());
     type_rule_bodies(kb, RuleBodies::SealedOnly, &mut errors, &mut sources);
+    // Proposal 077 S3b.6b++ — a sealed load's calls were judged by that load.
+    truncate_typer_only_run(kb, noted);
     for e in &errors {
         oracle_hit(format!(
             "typing a sealed rule body again reported: {}",

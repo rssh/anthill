@@ -103,6 +103,66 @@ pub(super) struct RowAtoms {
 /// reject to signature altitude and that caller reverted to the filtered wrapper.)
 /// The filtering [`decompose_effect_row`] wrapper preserves prior behavior for its
 /// ~10 subtype/unify/merge callers.
+/// Proposal 077 S3b.6b++ — an effect row as its `SortDomain` provider reads it
+/// ([`effect_row_of`]).
+pub(crate) enum EffectRow {
+    /// A CLOSED row's labels, each a type, in the row's canonical order. Its provider holds one
+    /// provider per label under the row's head ([`effects_rows_sym`]) — `{}`'s none — as its
+    /// `TypeValue` holds one per label (`synth`'s `row_type_value_instance`).
+    Closed(Vec<Value>),
+    /// A row that is ONE ROW VARIABLE and nothing else — `@ E` over a sort's effect-row
+    /// parameter `E` (`Delay`'s `thunk: () -> T @ E`): it is that variable, whose provider is
+    /// the parameter's, as any parameter's is.
+    Tail(TermId),
+    /// Any other row with a tail or a lacks label (`{Error | E}`): it names no one type, and has
+    /// no provider.
+    Open,
+}
+
+/// [`EffectRow`] for the type `ty`; `None` where it is no effect row.
+pub(crate) fn effect_row_of(kb: &mut KnowledgeBase, ty: &impl TermView) -> Option<EffectRow> {
+    if !matches!(type_head(kb, ty), TypeHead::EffectsRows) {
+        return None;
+    }
+    Some(match decompose_effect_row_raw(kb, &Substitution::new(), ty) {
+        Some((present, tails, absent)) if tails.is_empty() && absent.is_empty() => EffectRow::Closed(present),
+        Some((present, tails, absent)) if present.is_empty() && absent.is_empty() && tails.len() == 1 => {
+            EffectRow::Tail(tails[0])
+        }
+        _ => EffectRow::Open,
+    })
+}
+
+/// Proposal 077 S3b.6b++ — does the effect `label`, written in a closed row, leave a parameter of
+/// its own unwritten — `Error` in `{Error}`, its payload open? Such a row has no `SortDomain`
+/// provider, as it had no `TypeValue`, and a column there keeps its guard alone (decided with the
+/// user 2026-12-13, "Yes, derive them": "A row whose effect leaves its payload open (`{Error}`)
+/// has none"). Every builder of a row's provider asks it (`sort_domain_route`,
+/// `domain_dictionary_over`, `bound_is_fillable`, `fill_derive::field_fillable`), as the provider
+/// search does by finding none at the bare `Error`.
+pub(crate) fn effect_leaves_a_parameter_open(kb: &KnowledgeBase, label: &Value) -> bool {
+    let head = match label.head(kb) {
+        ViewHead::Functor { functor, .. } => functor,
+        ViewHead::Ident(s) => s,
+        _ => return false,
+    };
+    let Some(entry) = kb.sort_domain(head) else {
+        return false;
+    };
+    entry.kind == crate::kb::fill_derive::SortDomainKind::Effect
+        && entry
+            .conditions
+            .iter()
+            .any(|&j| crate::kb::fill_derive::condition_arg(kb, label, &entry.params[j]).is_none())
+}
+
+/// The head an effect row's `SortDomain` provider names, `TypeExtractor.EffectsRows`, the
+/// structural form's own: a row is no sort, and has no provider entry
+/// (`KnowledgeBase::sort_domain`). `None` in a KB that never loaded the prelude.
+pub(crate) fn effects_rows_sym(kb: &KnowledgeBase) -> Option<Symbol> {
+    kb.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")
+}
+
 pub(super) fn decompose_effect_row_raw(
     kb: &mut KnowledgeBase,
     subst: &Substitution,

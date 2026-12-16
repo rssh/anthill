@@ -332,20 +332,42 @@ fn invalid_guard_bindings_are_load_errors() {
 /// WI-20261113-2KSAA (proposal 074 §2, decided with the user 2026-11-14) — an operation-free
 /// abstract sort has values of its own, its providers': a typed column at `Marker` holds `1` by
 /// `Int64`'s provision, and a `Bool` is no `Marker`. It was asked with the kernel's `domain(1,
-/// Marker)`, which a query no longer writes (077 S3b step 2); the column's conformance check is
-/// the same kernel test, built by the typer. FAILS with an operation-free sort read as a spec
-/// over its parameter, where the column is refused at load as the spec's is above. Without the
-/// provision nothing is a `Marker` (the control). Since 077 S3b step 6b `Marker` has a whole-type
-/// test, and the bare `Marker` builds no dictionary for it (its `T` is unwritten). FAILS under that
-/// step's [B] (a dictionary taken to exist: the load panics) and [R] (`Marker`'s `T` filled with a
-/// fresh variable, which leaves the query's column open: refused).
+/// Marker)`, which a query no longer writes (077 S3b step 2). Since 077 S3b step 6b++ `Marker`
+/// is checked only at load, a sort with no constructors on which no operation is declared: the
+/// column runs no test, and the typer takes `1` there by `Int64`'s provision and refuses `true`. A
+/// value read from `src`, which holds `1` and `true`, is refused at load: no test at run time
+/// would tell them apart, where the column's run-time test answered `1` alone until 6b++. Without
+/// the provision nothing is a `Marker` (the control): `1` is refused there.
+///
+/// FAILS under 6b++'s [TT] and [TO] (`wi_v69ps_s3b6pp_typer_only_test`; `true` loads, and the
+/// value read from `src`). Passes its [TP] and [TF] (measured 2026-12-15): at the bare `Marker`,
+/// its `T` unwritten, `1` is taken by the provision without the branch [TP] backs out (that
+/// branch is `wi_v69ps_s3b6b`'s provided-marker row's, at a written bracket); and the value from
+/// `src` meets the head's bound directly, which no flow judge reads. Under 6b's [B] and [R] (the
+/// bare `Marker` building a dictionary) the row failed as it stood then.
 #[test]
 fn query_domain_answers_an_operation_free_sort_by_provision() {
-    let rule = "rule viaM(?x: Marker) :- src(?x)";
-    let mut kb = load_kb_with(&source(true, rule));
+    let mut kb = load_kb_with(&source(true, "rule viaM(?x: Marker) :- ?x <=> 1"));
     assert_eq!(pattern_last_ints(&mut kb, "test.dxvk.viaM(?x)"), [1]);
-    let mut kb = load_kb_with(&source(false, rule));
-    assert_eq!(pattern_last_ints(&mut kb, "test.dxvk.viaM(?x)"), Vec::<i64>::new());
+    for (provision, rule, words) in [
+        (true, "rule viaB(?x: Marker) :- ?x <=> true", vec!["expected Marker, got Bool"]),
+        (
+            true,
+            "rule viaM(?x: Marker) :- src(?x)",
+            vec![
+                "expected Marker, got a value of some type",
+                "`Marker` is checked only at load: when the program runs, no test reads a value there",
+            ],
+        ),
+        (false, "rule viaM(?x: Marker) :- ?x <=> 1", vec!["expected Marker, got Int64"]),
+    ] {
+        crate::common::assert_refused_naming(
+            &crate::common::load_errors_of(&source(provision, rule)),
+            &words,
+            &format!("{rule} (provision: {provision})"),
+        );
+    }
+    let mut kb = load_kb_with(&source(false, ""));
     crate::common::assert_refused_naming(
         &crate::common::query_pattern_refusals(&mut kb, "anthill.kernel.domain(1, test.dxvk.Marker)"),
         &["`anthill.kernel.domain`", "leaves its parameter `T` unwritten"],
