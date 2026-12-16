@@ -53,8 +53,16 @@ Used in this document as `docs/kernel-language.md` uses them.
 - **Provider** — a sort that provides a spec, by a **provision**: `sort Leaf { provides Desc[T = Leaf]
   … }`. The provider is the carrier itself (`Leaf`) or a **witness** sort providing the spec for
   another one.
-- **Application** — the spec at a provision's bindings, `Desc[T = Leaf]`. One provider may provide one
-  spec at several applications.
+- **Application** — a spec with its type parameters given values (a type application): `Tag[T =
+  Foo]`, "`Tag` applied to `T = Foo`". Each provision states one — `provides Tag[T = Foo]` provides
+  `Tag` for `Foo` — and one provider may write several provisions of one spec, one per application:
+
+  ```anthill
+  sort WT
+    provides Tag[T = Foo, tag = WT.tagFoo]    -- the application Tag[T = Foo]
+    provides Tag[T = Bar, tag = WT.tagBar]    -- the application Tag[T = Bar]
+  end
+  ```
 - **Member** — of a sort: an operation the sort declares in its own body (`Leaf.describe` is a member
   of `Leaf`, `Desc.describe` a member of `Desc`). Of a dictionary: an entry of its `ops`, one for each
   member of its spec, holding that operation's implementation (§2.1) — the dictionary is a record of
@@ -102,11 +110,14 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
   a `Symbol`, not as an `OpRef`: the dictionary is the
   environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
   dictionary would be a cycle. The keys say which spec the dictionary is for.
-- `at` — the application the dictionary is for (`typing::dictionary_application_view`): the spec
-  view of its ground bindings, `SortView(Spec, K: V, …)`, where `P` provides the spec at more than
-  one application (WI-20261122-CXR5B), and only where those bindings are ground; and for a value's
-  one-value provider, the value itself, a `Denoted` type (proposal 077 S3b.6b++,
-  `relation::one_value_provider_term`). The implementations are resolved at this application.
+- `at` — which of its provider's applications the dictionary is for, written only where the provider
+  provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
+  dictionaries have `impl: WT`; `at` tells them apart — `Dictionary(impl: WT, at: SortView(Tag, T:
+  Foo))` is `WT`'s `Tag` for `Foo` — so `Tag.tag` runs `tagFoo` through the one and `tagBar` through
+  the other (WI-20261122-CXR5B, `typing::dictionary_application_view`; written only where the
+  application's types are ground). For a value's one-value provider (proposal 077 S3b.6b++), `at`
+  holds that value, a `Denoted` type (`relation::one_value_provider_term`). The implementations are
+  resolved at the application `at` names.
 - `labels` — only in a dictionary of a **tuple type**. A named tuple has no sort declaring its
   components, so its instance (`TypeValue`, `Fillable` or `PartialEq`) is built over the provider
   `NamedTuple` from one sub-dictionary per component, and `labels` names the component of each, in
