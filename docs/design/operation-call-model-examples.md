@@ -6,7 +6,7 @@ Companion to [`operation-call-model.md`](./operation-call-model.md) (the design)
 2026-12-16 against the running code**: every program below loads, runs, and answers what is shown;
 each call's class and the dictionaries it carries were read off the typer's stamps on the loaded body
 (`node_occurrence::visit_classifications`, and the occurrence accessors `parent_bundle_dict`,
-`classified_dispatch`, `op_dicts`), and are printed as the term carrier prints them. Nothing here is
+`classified_dispatch`, `op_dicts`), and are printed as terms. Nothing here is
 sugared by hand.
 
 The previous version described the retired arena representation (`construct_requirement`,
@@ -129,8 +129,7 @@ operation main() -> Int64 = B.useB(1) + C.useC(1)                  -- 22
 | `C.useC(1)` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntA), impl: C)` |
 
 Both sides reach `A` at `Int64` through the one provider the search answers (kernel-language §8.7);
-the two `Dictionary(impl: IntA)` children are equal values (design §2.2), and hash-consed where they
-ride the term carrier.
+the two `Dictionary(impl: IntA)` children are equal values (design §2.2).
 
 ## Example 4 — Two requirements of different specs
 

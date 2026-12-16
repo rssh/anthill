@@ -52,7 +52,7 @@ and each citation passes them; in its body they are logic variables (§8).
 
 ## 2. The dictionary
 
-### 2.1 One value, three carriers
+### 2.1 What a dictionary is
 
 > **A dictionary is an impl symbol and its sub-dictionaries — an ordinary first-order value.**
 
@@ -72,35 +72,18 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, at: SortView(Spec, K: V, …), labe
 
 `at` and `labels` are declared accessors of the sort (`anthill.realization.runtime.Dictionary`),
 set only where the instance needs them, and part of the identity. There is no closure, host handle
-or second store in it.
+or second store in it: it is a term like any other, so it unifies, indexes and binds a logic variable
+as any term does, and needs no conversion between the resolver and eval (§9). σ,
+`eval::Frame::requirements`, `Closure::requirements` and `Value::OpRef`'s `dict` hold it.
 
 **Today a dictionary holds no operations.** Which member a call through it runs is resolved at
 every dispatch, from `impl` and `at` (§5) — a query during the evaluation of each method. The decided
 direction is that it holds them, keyed by spec operation, resolved once where it is built (§16.2).
 
-The one shape rides three carriers: a term (`TermId`, hash-consed in the KB), a value
-(`Value::Entity`, in eval) and an occurrence (`Expr::Dictionary`, in the IR). All three present one
-functor, one key set and one child list through `TermView`, and every reader goes through the view
-or through `eval::dictionary::Dictionary::from_view`. The IR construction node *is* the
-dictionary's constructor. σ, `eval::Frame::requirements`, `Closure::requirements`, `Value::OpRef`'s
-`dict` and the reflect `Dictionary` face all hold the same value
-(`eval::dictionary::Dictionary`, a validated wrapper whose `as_value` is the identity).
-
-Three consequences, and they are the reason for the shape:
-
-- **Matchable is not a property to add.** It unifies, fingerprints and indexes in the
-  discrimination tree because a symbol tree is all it is.
-- **No new carrier.** σ binds variables to values, so a logic variable can be bound to a
-  dictionary.
-- **No conversion at a crossing** (§9). Three walks build it from a resolved tree, each on its
-  carrier — the typer's value walk (`typing::dictionary_of_tree`, `Dictionary::build_at`), eval's
-  (`dictionary_of_tree_in`, which also forwards a `FromScope` node from the frame) and the term
-  emission (`emit_tree_as_projection`) — and a change to the shape lands in all three.
-
-**Storage is a separate decision.** "One representation" is about shape and identity — one
-functor, one key set, one comparison — not about which store holds it. A dictionary is built fresh
-and not interned: a conditional provision composes over type arguments, so the distinct
-dictionaries follow the types that occur.
+Three functions build a dictionary from a resolved tree — the typer's (`typing::dictionary_of_tree`,
+`Dictionary::build_at`), eval's (`dictionary_of_tree_in`, which also forwards a `FromScope` node from
+the frame) and the term emission (`emit_tree_as_projection`) — so a change to its shape lands in all
+three.
 
 ### 2.2 Identity, immutability, no partial dictionary
 
@@ -563,7 +546,7 @@ branch's σ has its own dictionaries for free, with no undo registration.
 
 ## 10. Closures and functional values
 
-A functional value — a value of an arrow type `(A) -> R` / `Function[A, R]` — has two carriers. The
+A functional value — a value of an arrow type `(A) -> R` / `Function[A, R]` — has two representations. The
 language treats them as interchangeable at an arrow type (WI-784): `List.map(xs, inc)` and
 `List.map(xs, lambda x -> x + 1)`.
 
