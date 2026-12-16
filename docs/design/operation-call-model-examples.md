@@ -18,7 +18,7 @@ which every example below shows for its plain calls. The old text is in git hist
 
 ## Conventions
 
-- **Classes** are `CallClass` variants (design §6.2). `PinNow` is a plain call of a member whose sort
+- **Classes** are `CallClass` variants (design §6.2). `PinNow` is a plain call of an implementation whose sort
   has no `requires`; `ConcreteApplyWithin` a call of a known operation carrying a dictionary;
   `DeferToRequirement` a spec operation dispatched through a requirement slot of the enclosing
   frame; `DeferToDictionary` one dispatched through a dictionary expression evaluated where it runs.
@@ -28,6 +28,7 @@ which every example below shows for its plain calls. The old text is in git hist
   ride its **`op_dicts`** stamp, one per requirement.
 - **Requirement parameters** are named: `__req_self` is the dictionary a body was entered with; an
   operation's own requirement is `__req_<spec>` (`__req_monad`). A body reads them by `var_ref`.
+- **Member**, **implementation** and the other terms are the design's (design, Terms).
 - Each program sits in a `namespace ex.eN` with `import anthill.prelude.{Int64, Bool, …}`; the
   wrappers are omitted below.
 
@@ -73,7 +74,7 @@ What the typer chose:
 | `B.bar(blue)` in `useBlue` | `ConcreteApplyWithin` → `B.bar` | parent bundle `Dictionary(Dictionary(impl: C2), impl: B)` |
 
 Entering `B.bar` binds `__req_self` to the bundle and the `A` slot to its `sub(0)`; `A.foo(x)` then
-runs the member `C1` (or `C2`) supplies for it (design §5). One body serves every caller; only the
+runs the implementation `C1` (or `C2`) supplies for it (design §5): its member `C1.foo` (or `C2.foo`). One body serves every caller; only the
 dictionary differs.
 
 ## Example 2 — A default body that calls a sibling
@@ -225,7 +226,7 @@ end
 operation one() -> Int64 = Desc.describe(box(v: 5))                -- 105
 ```
 
-The member is written in the provision's `where` block: a provision's conditions are in scope only for
+The implementation, `BoxDesc`'s member `describe`, is written in the provision's `where` block: a provision's conditions are in scope only for
 the operations written there (proposal 066); written beside the provision, `BoxDesc.describe` is refused
 at load ("whose `Desc` evidence is a condition of `provides Desc[…] :- … where … end`").
 
@@ -358,6 +359,6 @@ guard, `rule outer(?a, ?b, ?c) :- cmp(?a, ?b, ?c)` is refused at load: it declar
   requirement in scope.
 - **A body is typed once**; its calls read requirement parameters by name, and only the dictionaries
   its callers pass differ.
-- **Which member a dispatch runs is resolved when it runs** (design §5.2), from the dictionary's
+- **Which implementation a dispatch runs is resolved when it runs** (design §5.2), from the dictionary's
   provider and application — the per-call query that the decided direction (design §16.2) moves into
   the dictionary, where a dispatch will read it.

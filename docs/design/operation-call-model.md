@@ -12,7 +12,7 @@ note. Re-read against the code on 2026-12-16.
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| a dictionary contains its operations, resolved where it is built; a dispatch reads its member | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| a dictionary contains the implementations of its spec's operations, resolved where it is built; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §3, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
@@ -25,7 +25,7 @@ WI-1045 removed that difference, and the split outlived it. Older documents and 
 `requirement-channel.md §N`; the stub resolves them.
 
 **Owns:** the dictionary's representation (§2); the staging invariant (§3); how a body reads its
-requirements (§4); which member a dispatch runs (§5); how the typer classifies a call and the
+requirements (§4); which implementation a dispatch runs (§5); how the typer classifies a call and the
 insertion pass rewrites it (§6); instance resolution's interface (§7); requirements in rule bodies
 (§8); the eval↔SLD crossings (§9); closures and functional values (§10).
 
@@ -44,6 +44,29 @@ built), `operation-call-model-brainstorm.md` (the original exploration).
 
 ---
 
+## Terms
+
+Used in this document as `docs/kernel-language.md` uses them.
+
+- **Spec** — a sort that declares operations for others to supply: `sort Desc { sort T = ?; operation
+  describe(x: T) -> Int64 }`. A **spec operation** is one of them, `Desc.describe`.
+- **Provider** — a sort that provides a spec, by a **provision**: `sort Leaf { provides Desc[T = Leaf]
+  … }`. The provider is the carrier itself (`Leaf`) or a **witness** sort providing the spec for
+  another one.
+- **Application** — the spec at a provision's bindings, `Desc[T = Leaf]`. One provider may provide one
+  spec at several applications.
+- **Member** — an operation a sort declares in its own body: `Leaf.describe` is a member of `Leaf`.
+- **Implementation** of a spec operation at a provider — the operation that runs a call of the spec
+  operation there (kernel-language §8.7). It is one of: the provider's own member of that name
+  (`Leaf.describe`); an operation a provision binds to it (`provides Desc[T = Leaf, describe =
+  other]` → `other`); a witness sort's member; or, where none is written, the spec operation itself,
+  its **default** body. Two of them at one provider are a tie.
+- **Dictionary** — the value a call carries to say which provider answers a requirement (§2).
+- **Dispatch** — a call of a spec operation through a dictionary: it runs the implementation the
+  dictionary names for that operation (§5).
+
+---
+
 ## 1. The model in one paragraph
 
 An operation declared in a sort with `requires X`, or with a `requires` of its own, is a function
@@ -51,8 +74,8 @@ over the dictionaries of those requirements. They are materialized by **paramete
 (Scala `using`, GHC dictionary passing): the typer gives each operation named requirement
 parameters, and every call supplies them through a requirements channel. A dictionary is an
 ordinary first-order value naming its provider, holding the dictionaries of that provider's own
-conditions, and naming for each operation of its spec the member that runs it, resolved where the
-dictionary is built (§2). A call to a spec operation through a dictionary runs that member (§5). Selection happens while typing;
+conditions, and naming the implementation of each operation of its spec, resolved where the
+dictionary is built (§2). A call to a spec operation through a dictionary runs that implementation (§5). Selection happens while typing;
 run time reads what the typer chose (§3). A rule declares its requirements as an operation does,
 and each citation passes them; in its body they are logic variables (§8).
 
@@ -62,24 +85,24 @@ and each citation passes them; in its body they are logic variables (§8).
 
 ### 2.1 What a dictionary is
 
-> **A dictionary is a provider, its sub-dictionaries and its members — an ordinary first-order
-> value.**
+> **A dictionary is a provider, its sub-dictionaries and the implementations of its spec's operations
+> — an ordinary first-order value.**
 
 ```
-Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Member, …}, at: …, labels: …)
+Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}, at: …, labels: …)
 ```
 
 - `impl: P` — the provider the instance resolved to.
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
-- `ops` — for each operation of the spec, the member that runs it (§5): an operation symbol, keyed
-  by the spec operation's symbol. A member is not an `OpRef`: the dictionary is its members' common
-  environment (`__req_self` when one runs), and an `OpRef` over the dictionary would be a cycle. The keys say
-  which spec the dictionary is for.
+- `ops` — the implementation of each operation of the spec (§5), keyed by the spec operation's
+  symbol. An implementation is held as its operation symbol, not as an `OpRef`: the dictionary is the
+  environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
+  dictionary would be a cycle. The keys say which spec the dictionary is for.
 - `at` — the application the dictionary is for (`typing::dictionary_application_view`): the spec
   view of its ground bindings, `SortView(Spec, K: V, …)`, where `P` provides the spec at more than
   one application (WI-20261122-CXR5B), and only where those bindings are ground; and for a value's
   one-value provider, the value itself, a `Denoted` type (proposal 077 S3b.6b++,
-  `relation::one_value_provider_term`). The members are resolved at this application.
+  `relation::one_value_provider_term`). The implementations are resolved at this application.
 - `labels` — only in a dictionary of a **tuple type**. A named tuple has no sort declaring its
   components, so its instance (`TypeValue`, `Fillable` or `PartialEq`) is built over the provider
   `NamedTuple` from one sub-dictionary per component, and `labels` names the component of each, in
@@ -97,9 +120,9 @@ unifies, indexes and binds a logic variable as any term does, and passes between
 unchanged (§9). A dictionary is held in σ, in `eval::Frame::requirements`, in `Closure::requirements`
 and in `Value::OpRef`'s `dict`.
 
-> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which member a call through a
-> dictionary runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether `at`
-> stays a key once the members are in the dictionary — `at` is read at construction, and by
+> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which implementation a call
+> through a dictionary runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether
+> `at` stays a key once the implementations are in the dictionary — `at` is read at construction, and by
 > `Dictionary.at` — is decided in that ticket.
 
 Three functions build a dictionary from a resolved tree — the typer's (`typing::dictionary_of_tree`,
@@ -113,8 +136,8 @@ A dictionary has one identity, its content. A dictionary stays valid in σ after
 built it is dropped, and two dictionaries compare by their keys and ordered children wherever they
 were built. A dictionary is immutable.
 
-**A dictionary is acyclic, and that is a policy, not luck.** No dictionary holds itself. A member recursing
-on its own operation calls the member directly, forwarding its frame's requirements
+**A dictionary is acyclic, and that is a policy, not luck.** No dictionary holds itself. An
+implementation recursing on its own operation calls itself directly, forwarding its frame's requirements
 (`apply_within(EqList.eq, …, [var_ref(__req_…)])`); a default body that dispatches a sibling reads
 the dictionary it was entered with as `__req_self` and passes it on. So each sub-dictionary points
 only at dictionaries built before it, and mutual recursion between defaults passes a dictionary
@@ -174,13 +197,13 @@ becomes a marker slot.
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
 | `Dictionary.labels(d)` | a tuple instance's component labels, `none` for any other |
 | `Dictionary.at(d)` | the application, `none` where `d` carries none |
-| `Dictionary.resolveOp(d, Spec.op)` | the member `d` names for `Spec.op` (§5), as an `OpRef` over `d` |
-| `Dictionary.ops(d)` | every member `d` names — the operations of its spec, each as an `OpRef` over `d` |
+| `Dictionary.resolveOp(d, Spec.op)` | the implementation `d` names for `Spec.op` (§5), as an `OpRef` over `d` |
+| `Dictionary.ops(d)` | every implementation `d` names — one per operation of its spec, each as an `OpRef` over `d` |
 
-> **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the member as a dispatch does today
+> **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the implementation as a dispatch does today
 > (`resolve_dictionary_op`), and `ops` lists every row of the **provider's** short-name table (§5.4)
-> — another spec's members and operations of no spec included — each resolved so, since the value
-> does not record its spec.
+> — the provider's members for another spec and operations of no spec included — each resolved so,
+> since the value does not record its spec.
 
 ---
 
@@ -194,13 +217,13 @@ dictionaries:
 
 | op | what it does |
 |---|---|
-| **read** | the member a dispatch runs, from the dictionary's `ops` (§5) |
+| **read** | the implementation a dispatch runs, from the dictionary's `ops` (§5) |
 | **bind** | put a dictionary a citation passes in σ (§8.2) |
 | **copy** | the crossings (§9): install a σ value into `frame.requirements`, or hand an operation's dictionaries to the rule it cites |
 | **project** | `sub(d, i)` |
 | **check** | unify a passed dictionary against the clause's local row (§8.3) |
 
-> **Not built** (WI-20261216-P0R3N): a dispatch selects its member at run time, walking the
+> **Not built** (WI-20261216-P0R3N): a dispatch selects its implementation at run time, walking the
 > provider's suppliers (§5.2's note).
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4, "nothing read off a value"): a
@@ -251,7 +274,7 @@ struct Frame {
 ```
 
 An `apply_within` evaluates its requirements, then its arguments (the interpreter's await states
-for an application hold both), resolves the member where the operation is a spec's (§5), and enters
+for an application hold both), resolves the implementation where the operation is a spec's (§5), and enters
 it. At frame entry the dispatching dictionary is expanded into the callee's names
 (`Interpreter::expand_dispatching_dict`): `__req_self` bound to it, and each chain name bound to the
 sub-dictionary §2.3's layout gives the entered operation. A plain `apply` installs an empty
@@ -274,14 +297,14 @@ determine. `frame.requirements` holds dictionaries only; no type argument is an 
 
 ---
 
-## 5. Which member a dispatch runs
+## 5. Which implementation a dispatch runs
 
 ### 5.1 The question is §8.7's
 
-A spec operation called through a dictionary over provider `P` runs **what `P` supplies for it**:
-`P`'s own member, a provision's operation binding (`provides Desc[T = Leaf, describe = other]`), a
-witness sort's member, or — where none is written — the spec's default body. Two suppliers are a
-tie. This is `docs/kernel-language.md` §8.7's answer, the same one a call by name gets;
+A spec operation called through a dictionary over provider `P` runs **its implementation at `P`**
+(Terms): `P`'s own member, a provision's operation binding (`provides Desc[T = Leaf, describe =
+other]`), a witness sort's member, or — where none is written — the spec's default body. Two
+implementations at one provider are a tie. This is `docs/kernel-language.md` §8.7's answer, the same one a call by name gets;
 `supplier-question-map.md` is the matrix of 112 programs that holds the two routes to it.
 
 ### 5.2 Resolved once, where the dictionary is built
@@ -291,14 +314,15 @@ application the instance is for: a provider that provides one spec at two applic
 operation apart at them (`W provides Tag[T = Foo, tag = tagFoo]` beside `Tag[T = Bar]`).
 
 `typing::resolve_op_target_at(kb, provider, spec_op, application)` is the one resolution. It runs
-**where a dictionary is built** — in each of §2.1's builders — once for each operation of the spec, and its answers are the dictionary's `ops`. **Every dispatch reads the member
+**where a dictionary is built** — in each of §2.1's builders — once for each operation of the spec, and its answers are the dictionary's `ops`. **Every dispatch reads the implementation
 there**: eval's dispatch, the SLD crossing (`dictionary_dispatch_target`), the resolver's bridge for a
 call the typer classified with a dictionary (`classified_entry`), the typer where it pins a call
 through an instance, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
-resolves a member at run time (§3).
+resolves an implementation at run time (§3).
 
-**The members are resolved after what they depend on.** What a provider supplies depends on bodies
-and host mappings a load is still setting while its typer builds dictionaries; a dictionary's members
+**The implementations are resolved after what they depend on.** What a provider supplies depends on
+bodies and host mappings a load is still setting while its typer builds dictionaries; a dictionary's
+implementations
 are resolved once those are set.
 
 > **Not built** (WI-20261216-P0R3N): the resolution runs at **every dispatch**, and four readers ask
@@ -331,14 +355,14 @@ are resolved once those are set.
 > carries no `at` where the provider supplies apart (a binding that is no ground type), or one fetched
 > when a clause runs. Eval raises (`EvalError::UndeterminedDictionaryDispatch`,
 > `AmbiguousSpecOpDispatch`); the SLD crossing has no error channel and leaves the call unreduced, so
-> the clause reaches no definite answer. With the members resolved where the dictionary is built,
+> the clause reaches no definite answer. With the implementations resolved where the dictionary is built,
 > there is nothing left to refuse at a dispatch.
 
 ### 5.4 The short-name table, and what is left of it
 
 `SortOpsTable.by_impl` maps a provider to `short name → operation`. It is **not a dispatch
 structure**: one short name holds one row, so a provider of two specs that both have `name` has room
-for one, and the member depends on the spec operation and the application, not on the name (§17: it
+for one, and the implementation depends on the spec operation and the application, not on the name (§17: it
 was designed as the dispatch rule). It is still widely read
 (`sort_ops_lookup`, `sort_ops_for_impl`): by the supplier walk itself (the provider's own member is
 looked up by short name, `carrier_own_op`), the typer's dispatch match, `instance_supplier_tie`,
@@ -370,11 +394,11 @@ classifications directly (`node_occurrence::visit_classifications`).
 
 | `CallClass` | the call | what insertion emits |
 |---|---|---|
-| `PinNow` | a spec operation pinned to a member whose sort has no `requires` | a plain `apply` of the member |
-| `ConcreteApplyWithin` | pinned to a member whose sort has `requires`, or a direct call of such an operation | `apply_within(member, args, [the dictionary built from the resolved tree])` |
-| `DeferToRequirement` | the instance is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; eval resolves the member (§5) |
+| `PinNow` | a spec operation pinned to an implementation whose sort has no `requires` | a plain `apply` of the implementation |
+| `ConcreteApplyWithin` | pinned to an implementation whose sort has `requires`, or a direct call of such an operation | `apply_within(implementation, args, [the dictionary built from the resolved tree])` |
+| `DeferToRequirement` | the instance is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; eval resolves the implementation (§5) |
 | `DeferToDictionary` | a call dispatched through a dictionary expression evaluated where it runs: a spec default body's call of a sibling (`var_ref(__req_self)`, the dictionary the default was entered with), or a call in a lambda body at the type of its unannotated parameter (`__ctx_…`, §10.1) | `apply_within(spec op, args, [that expression])` |
-| `OnInstance` | a call on a value of an abstract type (proposal 073 §2) | the member the value's own dictionary names (`dispatch_on_instance`) |
+| `OnInstance` | a call on a value of an abstract type (proposal 073 §2) | the implementation the value's own dictionary names (`dispatch_on_instance`) |
 | `EtaOpRef` | a bare operation reference used as a function value | an `OpRef` minted with its dictionary (§10.2) |
 | `UnresolvedSpecOp` | no candidate, a spec parameter left abstract | the refusal `MissingRequiresForSpecOp` |
 
@@ -570,8 +594,8 @@ evidence, and a provider a later load adds would turn the call into a refusal.
   the callee's requirement, its σ value is installed into the callee's `frame.requirements`; a call
   the typer classified enters with the dictionary on its stamp (`classified_entry`); otherwise the
   bridge derives the chain at the argument types (`resolve_bridge_requirements`, the §3 exception).
-  A dictionary dispatched through at the crossing selects its member as eval would (§5.2), and the
-  member's own chain is the dictionary's subtree, carried one hop further (`WovenDispatch`,
+  A dictionary dispatched through at the crossing selects its implementation as eval would (§5.2),
+  and the implementation's own chain is the dictionary's subtree, carried one hop further (`WovenDispatch`,
   WI-20260909-NAR1X).
 - **eval→SLD**: an operation body's citation of a rule passes the dictionaries load routed to it —
   its own `requires`, or ones built at load — through the citation marker at the citation's root
@@ -622,7 +646,7 @@ does not unify or index structurally, and its identity is its slot.
 `Value::OpRef { op, dict, named, spread_labels, op_reqs }`: a top-level operation named in value
 position (WI-275), with the dictionary it needs captured **at mint**, in the eta site's frame
 (WI-420) — an eta'd reference escapes to a foreign frame, so it cannot inherit. `named` is the
-operation the call named where `op` is the member it resolved to (`Dictionary.resolveOp` sets it, so
+operation the call named where `op` is the implementation it resolved to (`Dictionary.resolveOp` sets it, so
 the layout is read against the right spec, WI-857). `spread_labels` are the labels of the tuple slot
 it was lifted into (WI-1087; rule 6 of proposal 002). `OpRef` is **structural**: `TermView` gives it a
 head and declared keys (`opref_shape`), and it unifies, indexes and dedups as a fact.
@@ -631,11 +655,11 @@ head and declared keys (`opref_shape`), and it unifies, indexes and dedups as a 
 
 ## 11. Effects and requirements
 
-1. **Spec / member compatibility**: a member's effects are within the spec operation's row,
-   checked where the member is declared.
+1. **Spec / implementation compatibility**: an implementation's effects are within the spec
+   operation's row, checked where the implementation is declared.
 2. **A call dispatched through a requirement** (`DeferToRequirement`) contributes the spec
-   operation's row: the typer does not know which member runs, so it takes the upper bound.
-3. **A pinned call** contributes the member's own effects (`effects_of_pinned_call`, WI-365) — a pure
+   operation's row: the typer does not know which implementation runs, so it takes the upper bound.
+3. **A pinned call** contributes the implementation's own effects (`effects_of_pinned_call`, WI-365) — a pure
    consumer of an effectful override is refused — including a binding reached through the subtype
    relation (WI-20261025-ZAWX9).
 4. **A default body** is typed once against the spec's row for the spec operations it calls; a
@@ -731,9 +755,9 @@ chooses its surface.
 
 1. **No silent dispatch.** Every spec-operation call is pinned, dispatched through a requirement in
    scope, dispatched on an instance, or refused at load with a diagnostic.
-2. **Selection is static.** Every instance, and every member a dispatch runs, is selected before
+2. **Selection is static.** Every instance, and every implementation a dispatch runs, is selected before
    run time; run time reads, binds, projects and checks (§3).
-3. **One answer to which member runs**: the dictionary's own entry, read by every dispatch (§5.2).
+3. **One answer to which implementation runs**: the dictionary's own entry, read by every dispatch (§5.2).
 4. **Two suppliers are refused where the dictionary is built** (§5.3), not resolved by a default.
 5. **Coverage.** A body's requirements are covered by its sort's or operation's `requires`, the
    clause's requirements, or construction at a concrete instance (§6.3).
@@ -773,14 +797,14 @@ a selection at run time against §3, and four readers asked it — the drift WI-
 "Which code runs, with which environment" was answered by four structures: the dictionary value, the
 short-name table (§5.4), the supplier walk, and `OpRef` / `Closure` (§10). A dictionary is a
 **defunctionalized closure** — `impl` the label, the sub-dictionaries the captured environment, the
-method table defunctionalization's `apply` — and its members are ground operation symbols, so nothing
+method table defunctionalization's `apply` — and its implementations are ground operation symbols, so nothing
 forces them out of the value: in it, the `apply` leaves run time, and printing a dictionary shows what
 will run. The cost: every dictionary value carries its spec's table; dictionaries of one instance are
 equal, and a run-time fetch builds its table once per fetch. The work: WI-20261216-P0R3N.
 
 ### 16.2 Rejected: the methods as a relation beside the dictionary
 
-`supplies(P, Spec.op, Member)` facts in the KB, with the dictionary naming its provision row.
+`supplies(P, Spec.op, Implementation)` facts in the KB, with the dictionary naming its provision row.
 Observable through `anthill query`, and small values. Rejected (the user, 2026-12-16): it keeps a
 lookup at every method call — an indexed one, but a query during the evaluation of each method.
 
@@ -788,7 +812,7 @@ lookup at every method call — an indexed one, but a query during the evaluatio
 
 `Dictionary(subs…, provision: P)` in place of `impl` + `at`, since what a dictionary runs is a
 function of the provision row it was built from. Proposed the same day, before 16.1, and subsumed by
-it: with its members in it, which provision built a dictionary is not read at a dispatch.
+it: with its implementations in it, which provision built a dictionary is not read at a dispatch.
 
 ---
 
