@@ -55,7 +55,10 @@ Used in this document as `docs/kernel-language.md` uses them.
   another one.
 - **Application** — the spec at a provision's bindings, `Desc[T = Leaf]`. One provider may provide one
   spec at several applications.
-- **Member** — an operation a sort declares in its own body: `Leaf.describe` is a member of `Leaf`.
+- **Member** — of a sort: an operation the sort declares in its own body (`Leaf.describe` is a member
+  of `Leaf`, `Desc.describe` a member of `Desc`). Of a dictionary: an entry of its `ops`, one for each
+  member of its spec, holding that operation's implementation (§2.1) — the dictionary is a record of
+  its spec's members.
 - **Implementation** of a spec operation at a provider — the operation that runs a call of the spec
   operation there (kernel-language §8.7). It is one of: the provider's own member of that name
   (`Leaf.describe`); an operation a provision binds to it (`provides Desc[T = Leaf, describe =
@@ -63,7 +66,7 @@ Used in this document as `docs/kernel-language.md` uses them.
   its **default** body. Two of them at one provider are a tie.
 - **Dictionary** — the value a call carries to say which provider answers a requirement (§2).
 - **Dispatch** — a call of a spec operation through a dictionary: it runs the implementation the
-  dictionary names for that operation (§5).
+  dictionary's member for that operation holds (§5).
 
 ---
 
@@ -85,8 +88,8 @@ and each citation passes them; in its body they are logic variables (§8).
 
 ### 2.1 What a dictionary is
 
-> **A dictionary is a provider, its sub-dictionaries and the implementations of its spec's operations
-> — an ordinary first-order value.**
+> **A dictionary is a provider, its sub-dictionaries and its members — one per member of its spec,
+> holding the implementation — an ordinary first-order value.**
 
 ```
 Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}, at: …, labels: …)
@@ -94,8 +97,9 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
 
 - `impl: P` — the provider the instance resolved to.
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
-- `ops` — the implementation of each operation of the spec (§5), keyed by the spec operation's
-  symbol. An implementation is held as its operation symbol, not as an `OpRef`: the dictionary is the
+- `ops` — the dictionary's **members**: one per member of the spec, keyed by the spec operation's
+  symbol, each holding the operation's implementation at `P` (§5). An implementation is held as its
+  operation symbol, not as an `OpRef`: the dictionary is the
   environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
   dictionary would be a cycle. The keys say which spec the dictionary is for.
 - `at` — the application the dictionary is for (`typing::dictionary_application_view`): the spec
@@ -197,8 +201,8 @@ becomes a marker slot.
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
 | `Dictionary.labels(d)` | a tuple instance's component labels, `none` for any other |
 | `Dictionary.at(d)` | the application, `none` where `d` carries none |
-| `Dictionary.resolveOp(d, Spec.op)` | the implementation `d` names for `Spec.op` (§5), as an `OpRef` over `d` |
-| `Dictionary.ops(d)` | every implementation `d` names — one per operation of its spec, each as an `OpRef` over `d` |
+| `Dictionary.resolveOp(d, Spec.op)` | the implementation `d`'s member for `Spec.op` holds (§5), as an `OpRef` over `d` |
+| `Dictionary.ops(d)` | `d`'s members — one per member of its spec — each implementation as an `OpRef` over `d` |
 
 > **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the implementation as a dispatch does today
 > (`resolve_dictionary_op`), and `ops` lists every row of the **provider's** short-name table (§5.4)
