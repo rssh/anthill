@@ -5889,10 +5889,42 @@ fn check_apply_call(
                             // A goal no sort heads, all of it values (`Sized[N = 4]`), is
                             // refused naming the goal itself, where it fixes every parameter;
                             // one that leaves a parameter open is the missing `requires` below.
+                            //
+                            // A RIGID INSIDE A BINDING IS DETERMINED, as a projection is
+                            // (WI-20261215-7G384): a type parameter of the caller's, a slot its
+                            // signature leaves unwritten (`b.W`), an existential result opened at
+                            // the call (`mk() -> Car`, §8.1) — each is one type the call cannot
+                            // choose, and a row answers there or does not. Read as open, `g[X](b:
+                            // Car[V = Int64, W = X]) = Holder.peek(b)` beside a provision at
+                            // `Car[V = Int64, W = Int64]` alone loaded, and so did
+                            // `Holder.peek(mk())` beside one at `Car[V = Int64, W = V]`; both
+                            // died "operation has no body" (MEASURED). A caller's unknown is
+                            // named with the `requires` that would answer it, as through a
+                            // callee's clause. A binding that IS a rigid is the abstract
+                            // parameter of the WI-325 reading below, whose accounts are sharper
+                            // — a `requires` in scope that leaves the slot (`Spec2[B = P]` at a
+                            // call fixing `A`), a sibling at another instance — and it is left
+                            // to them.
                             DispatchOutcome::NoCandidates | DispatchOutcome::NoMatch { .. }
-                                if goal.bindings.iter().all(|(_, v)| type_is_ground(kb, v))
-                                    && (carrier.is_some() || goal_pins_every_param(kb, &goal)) =>
+                                if goal.bindings.iter().all(|(_, v)| {
+                                    type_is_ground(kb, v)
+                                        || (type_is_determined(kb, v) && !is_type_param_view(kb, v))
+                                }) && (carrier.is_some() || goal_pins_every_param(kb, &goal)) =>
                             {
+                                let caller_unknown = env.enclosing_op().and_then(|caller| {
+                                    caller_unknown_at_spec_call(
+                                        kb,
+                                        &goal,
+                                        &sigma,
+                                        caller,
+                                        env.enclosing_frame_chain(),
+                                        fn_sym,
+                                        span,
+                                    )
+                                });
+                                if let Some(refusal) = caller_unknown {
+                                    return Err(refusal);
+                                }
                                 return Err(match carrier {
                                     Some(c) => unprovided_spec_at(kb, &goal, c, fn_sym, span),
                                     None => TypeError::DispatchNoMatch {

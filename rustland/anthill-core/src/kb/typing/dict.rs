@@ -3234,128 +3234,17 @@ pub(super) fn build_op_scoped_dicts(
                         let rigid = partly_pinned.or_else(|| {
                             (!former_cause).then_some(())?;
                             site.enclosing_op.and_then(|enclosing_op| {
+                                let goal = goal_from_requires_entry(kb, &dep)?;
                                 caller_rigid_carrier(
                                     kb,
-                                    &dep,
+                                    &goal,
                                     former.is_some(),
                                     &disambig,
                                     enclosing_op,
                                     caller_requires,
                                 )
                                 .map(|c| {
-                                    let (requirement, construction) = match c {
-                                        // A part no evidence of the caller's would answer at:
-                                        // said by the goal its instance failed at, where that is
-                                        // another spec's (`Keyed[K = Float]` needs `Desc[T =
-                                        // Float]`), which no row of the library's spec repairs.
-                                        CallerRigidCarrier::NoInstance {
-                                            carrier,
-                                            requirement,
-                                            part: NoInstance { part, failure },
-                                            library,
-                                        } => {
-                                            let why = match failure.as_ref().filter(|f| {
-                                                library_instances(kb, failed_spec(f, dep.required_sort))
-                                                    .is_none()
-                                            }) {
-                                                Some(f) => describe_resolution_failure(kb, f),
-                                                None => library.unprovided_repair().to_string(),
-                                            };
-                                            let construction = if part == carrier {
-                                                format!("its carrier is `{carrier}`, and {why}")
-                                            } else {
-                                                format!("its carrier `{carrier}` holds `{part}`, and {why}")
-                                            };
-                                            (requirement, construction)
-                                        }
-                                        CallerRigidCarrier::LacksEvidence {
-                                            first,
-                                            requirement,
-                                            repair,
-                                        } => {
-                                            let caller = kb.qualified_name_of(enclosing_op).to_owned();
-                                            let carrier = &first.spelling;
-                                            let at = match &first.within {
-                                                Some(within) => {
-                                                    format!("its carrier `{within}` holds `{carrier}`")
-                                                }
-                                                None => format!("its carrier is `{carrier}`"),
-                                            };
-                                            // What the carrier is to the caller: a type
-                                            // parameter of its, a slot its signature leaves
-                                            // unwritten in a parameter's type, which §5.4
-                                            // quantifies alike, or an unknown it leaves with
-                                            // no name a clause could write.
-                                            let what = match &first.kind {
-                                                MetKind::Param { .. } => format!(
-                                                    "a type parameter of the CALLING operation `{caller}`, \
-                                                     which declares no `requires` that covers it"
-                                                ),
-                                                MetKind::SlotOf { param } => format!(
-                                                    "a slot the signature of the CALLING operation \
-                                                     `{caller}` leaves unwritten in the type of its \
-                                                     parameter `{param}`, and `{caller}` declares no \
-                                                     `requires` that covers it"
-                                                ),
-                                                MetKind::Unnamed => format!(
-                                                    "an unknown the signature of the CALLING operation \
-                                                     `{caller}` leaves without a name (a slot written \
-                                                     `?` or left out inside a parameter's type, or one a \
-                                                     type alias leaves open), so no clause can name it"
-                                                ),
-                                            };
-                                            let repair = match repair {
-                                                ForwardRepair::Declare {
-                                                    clauses,
-                                                    declare_on,
-                                                } => declare_on.repair(kb, &clauses),
-                                                ForwardRepair::NameTheSlot => {
-                                                    match backed_spec_op(kb, enclosing_op) {
-                                                        Some(spec_op) => format!(
-                                                            "Write a variable in that slot of the \
-                                                             signature, on `{}` and `{caller}` alike, \
-                                                             and declare the requirement over it on \
-                                                             both",
-                                                            kb.qualified_name_of(spec_op),
-                                                        ),
-                                                        None => format!(
-                                                            "Write a variable in that slot of the \
-                                                             signature and declare the requirement \
-                                                             over it on `{caller}`"
-                                                        ),
-                                                    }
-                                                }
-                                            };
-                                            let construction = format!(
-                                                "{at}, {what} — the caller's frame is the only thing \
-                                                 that could ever fill this slot, and it holds nothing \
-                                                 for `{carrier}`. {repair}, or call `{}` with a type \
-                                                 whose provision is known here",
-                                                kb.qualified_name_of(callee_op),
-                                            );
-                                            (requirement, construction)
-                                        }
-                                    };
-                                    RequirementRefusal {
-                                        account_names_every_repair: false,
-                                        // RENDERED IN THE CALLER'S SPELLING, not `dep`'s. The entry
-                                        // still names the CALLEE's formal (`tyOf.B`), and an author
-                                        // told to declare `requires TT[T = tyOf.B]` would be copying
-                                        // a parameter of a declaration that is not theirs. Same rule,
-                                        // and the same reason, as the projection arm above.
-                                        no_scope_route: false,
-                                        // The account names the repair; "pin the element at the
-                                        // call site" is advice for an element left open, and this
-                                        // one is a parameter the caller already pinned.
-                                        construction_carries_repair: true,
-                                        dep_text: requirement,
-                                        unconstrained: Vec::new(),
-                                        refused_covers: Vec::new(),
-                                        construction,
-                                        pinned: None,
-                                        unprovided: None,
-                                        untied: None,
-                                    }
+                                    caller_rigid_refusal(kb, c, dep.required_sort, enclosing_op, callee_op)
                                 })
                             })
                         });
@@ -3437,11 +3326,37 @@ pub(super) fn build_op_scoped_dicts(
                                     && !read_where_applied(kb, usage, callee_op, &dep, &disambig)
                                     && dep_fixed_whole(kb, &dep) =>
                             {
-                                Some(RequirementRefusal::carrying_its_repair(
-                                    kb,
-                                    &dep,
-                                    describe_resolution_failure(kb, nomatch),
-                                ))
+                                // One the call fixes at a rigid no clause of the caller's names
+                                // (`h(mk())` over `mk() -> Car`), at a carrier sort: what a call
+                                // of the spec's own operation at it is told
+                                // ([`unprovided_spec_at`]) — the resolver's account says "no impl
+                                // provides" the spec, which the carrier's rows make false.
+                                let at_rigid = (!type_is_ground(kb, &dep.spec))
+                                    .then(|| goal_from_requires_entry(kb, &dep))
+                                    .flatten()
+                                    .and_then(|goal| {
+                                        let carrier = goal_carrier_sort(kb, &goal)?;
+                                        Some(unprovided_at_carrier(kb, &goal, carrier))
+                                    });
+                                Some(match at_rigid {
+                                    Some(unprovided) => RequirementRefusal {
+                                        account_names_every_repair: false,
+                                        no_scope_route: false,
+                                        construction_carries_repair: false,
+                                        dep_text: render_requires_entry(kb, &dep),
+                                        unconstrained: Vec::new(),
+                                        refused_covers: Vec::new(),
+                                        construction: String::new(),
+                                        pinned: None,
+                                        unprovided: Some(unprovided),
+                                        untied: None,
+                                    },
+                                    None => RequirementRefusal::carrying_its_repair(
+                                        kb,
+                                        &dep,
+                                        describe_resolution_failure(kb, nomatch),
+                                    ),
+                                })
                             }
                             (None, _) => former.map(|former| former_refusal(kb, &dep, &former)),
                         }
@@ -3520,11 +3435,15 @@ fn return_is_own_sort(kb: &KnowledgeBase, ty: &Value, sort: Symbol) -> bool {
     sort_functor_of_view(kb, ty).is_some_and(|s| same_sort_canonical(kb, s, sort))
 }
 
-/// Does `dep` fix its spec whole — write every type parameter of it, at a ground type? A
+/// Does `dep` fix its spec whole — write every type parameter of it, at a determined type? A
 /// parameter it leaves unwritten (or writes `?`) is any binding (kernel-language §8.1), which a
-/// provision answering the rest supplies, so such a requirement is not one the call fixed.
+/// provision answering the rest supplies, so such a requirement is not one the call fixed. A
+/// RIGID is determined (WI-20261215-7G384): an existential result opened at the call (`h(mk())`
+/// over `mk() -> Car`, §8.1) is one type no later call chooses, and read as open the slot stayed
+/// empty and the callee died "requirement param not bound in caller frame" (MEASURED). A rigid of
+/// the caller's own is named by the forward above this arm ([`caller_rigid_carrier`]).
 fn dep_fixed_whole(kb: &KnowledgeBase, dep: &RequiresEntry) -> bool {
-    if !type_is_ground(kb, &dep.spec) {
+    if !type_is_determined(kb, &dep.spec) {
         return false;
     }
     unwritten_requires_slots(kb, dep.required_sort, &spec_view_bindings_value(kb, &dep.spec))
@@ -4896,6 +4815,13 @@ pub(super) fn goal_carrier_binding<'g>(kb: &KnowledgeBase, goal: &'g SortGoal) -
 /// `provides Additive[T = Box[T = Int64]]` loaded and died "operation has no body", where
 /// `Additive.neg(a)` was refused (WI-20260929-05ZQE, found by /code-review). A goal the search
 /// cannot decide (a slot the call leaves open) keeps the leniency above.
+///
+/// A RIGID IS NO SLOT THE CALL LEAVES OPEN — a type parameter of the caller's, an existential
+/// result opened at the call — and a goal fixed whole but for rigids is not passed on by the
+/// leniency: the provider search answers it where the call is typed, and where it finds no row
+/// the call is refused there (`check_apply_call`'s open-goal decision, proposal 073 §1;
+/// WI-20261215-7G384), a caller's own unknown with the `requires` that would answer it
+/// ([`caller_unknown_at_spec_call`]).
 pub(super) fn unprovided_spec_at_carrier(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
@@ -4958,8 +4884,7 @@ pub(super) fn unprovided_spec_at(
     callee_op: Symbol,
     span: Option<Span>,
 ) -> TypeError {
-    let in_full = goal_pins_every_param(kb, goal);
-    let contract_unheld = if in_full { library_contract_unheld(kb, goal) } else { None };
+    let unprovided = unprovided_at_carrier(kb, goal, carrier);
     TypeError::UnsatisfiableRequirement {
         span,
         op: callee_op,
@@ -4974,18 +4899,55 @@ pub(super) fn unprovided_spec_at(
             refused_covers: Vec::new(),
             construction: String::new(),
             pinned: None,
-            unprovided: Some(UnprovidedProvision {
-                carrier,
-                spec: goal.spec_sort,
-                providers_at: providers_at_carrier(kb, carrier, goal.spec_sort),
-                provision_in_full: in_full.then(|| format_goal(kb, goal)),
-                contract_unheld,
-                failed_at: goal.spec_sort,
-                unfixed_named: false,
-            }),
+            unprovided: Some(unprovided),
             untied: None,
         }),
     }
+}
+
+/// What a goal no provision answers says of `carrier`, the sort it names: the rows of the spec
+/// there, and the provision in full where the goal pins every parameter of the spec.
+fn unprovided_at_carrier(kb: &mut KnowledgeBase, goal: &SortGoal, carrier: Symbol) -> UnprovidedProvision {
+    let in_full = goal_pins_every_param(kb, goal);
+    let contract_unheld = if in_full { library_contract_unheld(kb, goal) } else { None };
+    UnprovidedProvision {
+        carrier,
+        spec: goal.spec_sort,
+        providers_at: providers_at_carrier(kb, carrier, goal.spec_sort),
+        provision_in_full: in_full.then(|| format_goal(kb, goal)),
+        contract_unheld,
+        failed_at: goal.spec_sort,
+        unfixed_named: false,
+    }
+}
+
+/// WI-20261215-7G384 — the refusal of a call of `callee_op`, an operation of `goal.spec_sort`,
+/// in the body of `caller_op`, whose goal no provision answers and holds an unknown of the
+/// caller's: a type parameter of its own or of its sort, or a slot its signature leaves
+/// unwritten in a parameter's type. The caller fixes it and nothing at the call can, so the
+/// caller's evidence is the only thing that could answer, and the refusal names the
+/// `requires` to declare — as the same requirement gets where it reaches the call through a
+/// callee's `requires` ([`caller_rigid_carrier`]). `None` where the goal holds no unknown of
+/// the caller's that a clause could name.
+pub(super) fn caller_unknown_at_spec_call(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    sigma: &SigmaCtx,
+    caller_op: Symbol,
+    caller_requires: &DictChain,
+    callee_op: Symbol,
+    span: Option<Span>,
+) -> Option<TypeError> {
+    let has_former = goal.bindings.iter().any(|(_, v)| is_structural_former(kb, v));
+    let carrier = caller_rigid_carrier(kb, goal, has_former, sigma, caller_op, caller_requires)?;
+    let refusal = caller_rigid_refusal(kb, carrier, goal.spec_sort, caller_op, callee_op);
+    Some(TypeError::UnsatisfiableRequirement {
+        span,
+        op: callee_op,
+        callee_sort: callee_op,
+        usage: RequirementUse::Call,
+        refusal: Box::new(refusal),
+    })
 }
 
 /// The refusal for calling an operation of spec `goal.spec_sort` where the call leaves a
@@ -5912,6 +5874,127 @@ fn backed_spec_op(kb: &KnowledgeBase, op: Symbol) -> Option<Symbol> {
     })
 }
 
+/// The refusal [`caller_rigid_carrier`]'s verdict gives: a requirement of `spec`, at a call of
+/// `callee_op` in the body of `caller_op`, that only the caller's own evidence could answer —
+/// for an unknown of the caller's it names — and the caller holds none. One rendering for the
+/// two routes that reach it: a callee's declared `requires`, discharged at its call
+/// ([`build_op_scoped_dicts`]), and the spec's own requirement at a call of one of its
+/// operations ([`caller_unknown_at_spec_call`]).
+fn caller_rigid_refusal(
+    kb: &mut KnowledgeBase,
+    c: CallerRigidCarrier,
+    spec: Symbol,
+    caller_op: Symbol,
+    callee_op: Symbol,
+) -> RequirementRefusal {
+    let (requirement, construction) = match c {
+        // A part no evidence of the caller's would answer at: said by the goal its instance
+        // failed at, where that is another spec's (`Keyed[K = Float]` needs `Desc[T = Float]`),
+        // which no row of the library's spec repairs.
+        CallerRigidCarrier::NoInstance {
+            carrier,
+            requirement,
+            part: NoInstance { part, failure },
+            library,
+        } => {
+            let why = match failure
+                .as_ref()
+                .filter(|f| library_instances(kb, failed_spec(f, spec)).is_none())
+            {
+                Some(f) => describe_resolution_failure(kb, f),
+                None => library.unprovided_repair().to_string(),
+            };
+            let construction = if part == carrier {
+                format!("its carrier is `{carrier}`, and {why}")
+            } else {
+                format!("its carrier `{carrier}` holds `{part}`, and {why}")
+            };
+            (requirement, construction)
+        }
+        CallerRigidCarrier::LacksEvidence {
+            first,
+            requirement,
+            repair,
+        } => {
+            let caller = kb.qualified_name_of(caller_op).to_owned();
+            let carrier = &first.spelling;
+            let at = match &first.within {
+                Some(within) => format!("its carrier `{within}` holds `{carrier}`"),
+                None => format!("its carrier is `{carrier}`"),
+            };
+            // What the carrier is to the caller: a type parameter of its, a slot its signature
+            // leaves unwritten in a parameter's type, which §5.4 quantifies alike, or an unknown
+            // it leaves with no name a clause could write.
+            let what = match &first.kind {
+                MetKind::Param { .. } => format!(
+                    "a type parameter of the CALLING operation `{caller}`, \
+                     which declares no `requires` that covers it"
+                ),
+                MetKind::SlotOf { param } => format!(
+                    "a slot the signature of the CALLING operation \
+                     `{caller}` leaves unwritten in the type of its \
+                     parameter `{param}`, and `{caller}` declares no \
+                     `requires` that covers it"
+                ),
+                MetKind::Unnamed => format!(
+                    "an unknown the signature of the CALLING operation \
+                     `{caller}` leaves without a name (a slot written \
+                     `?` or left out inside a parameter's type, or one a \
+                     type alias leaves open), so no clause can name it"
+                ),
+            };
+            let repair = match repair {
+                ForwardRepair::Declare {
+                    clauses,
+                    declare_on,
+                } => declare_on.repair(kb, &clauses),
+                ForwardRepair::NameTheSlot => {
+                    match backed_spec_op(kb, caller_op) {
+                        Some(spec_op) => format!(
+                            "Write a variable in that slot of the \
+                             signature, on `{}` and `{caller}` alike, \
+                             and declare the requirement over it on \
+                             both",
+                            kb.qualified_name_of(spec_op),
+                        ),
+                        None => format!(
+                            "Write a variable in that slot of the \
+                             signature and declare the requirement \
+                             over it on `{caller}`"
+                        ),
+                    }
+                }
+            };
+            let construction = format!(
+                "{at}, {what} — the caller's frame is the only thing \
+                 that could ever fill this slot, and it holds nothing \
+                 for `{carrier}`. {repair}, or call `{}` with a type \
+                 whose provision is known here",
+                kb.qualified_name_of(callee_op),
+            );
+            (requirement, construction)
+        }
+    };
+    RequirementRefusal {
+        account_names_every_repair: false,
+        // RENDERED IN THE CALLER'S SPELLING, not the callee's. A requirement entry still names
+        // the CALLEE's formal (`tyOf.B`), and an author told to declare `requires TT[T =
+        // tyOf.B]` would be copying a parameter of a declaration that is not theirs. Same rule,
+        // and the same reason, as [`build_op_scoped_dicts`]' projection arm.
+        no_scope_route: false,
+        // The account names the repair; "pin the element at the call site" is advice for an
+        // element left open, and this one is a parameter the caller already pinned.
+        construction_carries_repair: true,
+        dep_text: requirement,
+        unconstrained: Vec::new(),
+        refused_covers: Vec::new(),
+        construction,
+        pinned: None,
+        unprovided: None,
+        untied: None,
+    }
+}
+
 /// WI-20260920-XSVCS — is this unfilled op slot's carrier a type parameter of the
 /// CALLER, which the caller declared nothing about?
 ///
@@ -5967,21 +6050,20 @@ fn backed_spec_op(kb: &KnowledgeBase, op: Symbol) -> Option<Symbol> {
 /// classes have and not a decision this ticket makes about them.
 fn caller_rigid_carrier(
     kb: &mut KnowledgeBase,
-    dep: &RequiresEntry,
+    goal: &SortGoal,
     has_former: bool,
     ctx: &SigmaCtx,
     caller_op: Symbol,
     caller_requires: &DictChain,
 ) -> Option<CallerRigidCarrier> {
-    let goal = goal_from_requires_entry(kb, dep)?;
-    let library = library_instances(kb, dep.required_sort);
+    let library = library_instances(kb, goal.spec_sort);
     let cx = CallerScope {
         ctx,
         params: caller_param_rigids(kb, caller_op, ctx.param_rigids),
         value_params: caller_value_params(kb, caller_op),
         // `TypeValue`, where the spec is one of the library's, whose instances it derives.
         library_type_value: library.and_then(|_| type_value_spec_sym(kb)),
-        through_tuples: reads_through_tuples(kb, dep.required_sort),
+        through_tuples: reads_through_tuples(kb, goal.spec_sort),
     };
     // Each unknown of the caller's a binding names, in binding order, with the application
     // it stands in where it stands in one.

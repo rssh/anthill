@@ -2823,3 +2823,5 @@ mod wi_k5kq9_effect_ctor_test;
 mod wi_ghr23_row_in_type_binding_test;
 #[path = "include/wi_aezr4_choice_at_receiver_test.rs"]
 mod wi_aezr4_choice_at_receiver_test;
+#[path = "include/wi_7g384_rigid_goal_test.rs"]
+mod wi_7g384_rigid_goal_test;
