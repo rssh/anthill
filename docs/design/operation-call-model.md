@@ -13,6 +13,7 @@ note. Re-read against the code on 2026-12-16.
 | the design | the code today | where | ticket |
 |---|---|---|---|
 | a dictionary contains the implementations of its spec's operations, resolved where it is built; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §3, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
@@ -215,25 +216,31 @@ provision before any global search. Two coexisting `PartialOrd` + `Ord` bundles 
 on `PartialOrd[C]`. The rule keys on the selected provider, never on caller scope, so it does not
 make a program's meaning depend on its imports.
 
-### 2.5 Absence: the marker
+### 2.5 No absent dictionary
 
-A dictionary can stand for an absence: no sub-dictionaries, over a marker functor minted for that
-absence (`absence_marker_sym`), the reason kept in a KB side table keyed by the marker
-(`KnowledgeBase::absence_records`, WI-865) rather than on the value — extra keys would break §2.1.
-Every dispatching read refuses a marker (`marker_refusal`), naming why; `Dictionary.impl` returns the
-marker, as an inspection.
+A dictionary always names a provider that provides its substituted sort. Where none can be built,
+the program is refused there, naming the requirement and why: at load where the typer types the
+call or the citation (a requirement that does not resolve at load already is, WI-20260925-4ZZKZ),
+and at run time where a dictionary is built from values, before the body is entered. No dictionary
+stands for an absence, so no read of one has an absence to refuse, and `Dictionary.impl` always
+returns a provider (the user, 2026-12-16).
 
-Markers are made only where an absence is a run-time fact: a slot a value-only route recorded
-absent (`BridgeSlot::Absent`, `dictionary_of_absence`), a host entry stand-in (`AbsenceRecord::StandIn`),
-and a typed column's parameter at every instance (`every_instance_absence`, proposal 077 S3.3). A
-requirement that does not resolve **at load** is refused at load (WI-20260925-4ZZKZ); it no longer
-becomes a marker slot.
+> **Not built** (WI-20261216-N0XG2): three places make an **absence marker** — a dictionary with no
+> sub-dictionaries over a functor minted for the absence (`absence_marker_sym`), its reason in a KB
+> side table (`KnowledgeBase::absence_records`, WI-865), refused where a dispatch reads it
+> (`marker_refusal`) and returned by `Dictionary.impl`:
+>
+> | producer | today | after |
+> |---|---|---|
+> | the SLD→eval bridge's slot its argument values leave undetermined (`BridgeSlot::Absent`, `dictionary_of_absence`) | the call goes ahead; a body reading the slot fails | the call is refused where the bridge builds the dictionary; the route itself goes with WI-20261127-DAPCN S4 |
+> | the stand-in `__req_self` of a bridged or woven call's frame (`stand_in_requirement`, `AbsenceRecord::StandIn`) | its sub-dictionaries are markers; a cross-sort `requires` dispatches value-directed | built from the frame's own requirement dictionaries where the layouts agree, refused where none can be built |
+> | 077 S3.3's dictionary for a typed column's parameter the argument is at every type of (`every_instance_absence`) | refused where a fill reads it | the citation is refused at load — a language change |
 
 ### 2.6 The reflect faces
 
 | face | reads |
 |---|---|
-| `Dictionary.impl(d)` | the provider (a marker included) |
+| `Dictionary.impl(d)` | the provider |
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
 | `Dictionary.labels(d)` | a tuple dictionary's component labels, `none` for any other |
 | `Dictionary.at(d)` | the substituted sort, `none` where `d` carries none |
@@ -881,7 +888,7 @@ it: with its implementations in it, which provision built a dictionary is not re
 | proposal 042's operation type arguments are entries of `frame.requirements` after the sort's | `frame.requirements` holds dictionaries only; type arguments are the typer's (§4.4) |
 | conditional instances exist only as a witness sort carrying the condition on its `requires`; a rule-bodied provision is not supported | provisions with conditions, `provides X[…] :- goals` (§7.1) |
 | coherence: priority annotations (future), then specificity, then ambiguity | kernel-language §8.7: conditions before ranking, the default rung, preferred providers (§7.2) |
-| a slot with no provider is recorded as a marker and refused at its read | at load such a requirement is refused (WI-20260925-4ZZKZ); a marker is a run-time absence only (§2.5) |
+| a slot with no provider is recorded as a marker and refused at its read | no dictionary stands for an absence: at load such a requirement is refused (WI-20260925-4ZZKZ), and the run-time markers left are refused where they are made (§2.5, WI-20261216-N0XG2) |
 | `dyn Spec` is out of scope | proposals 073/074: a value of an abstract type is an instance, `Instance(dict, value)`, dispatched by `OnInstance` (§6.2) |
 | explicit instantiation syntax is out of scope | a bracket naming a provider, `f[Spec = W](…)` (058 §3.3) |
 | invariant: a closure call's requirements slot must be empty | the application hands the lambda its own requirement (§10.1, `closure_dicts`) |
