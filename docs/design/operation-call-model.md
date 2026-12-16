@@ -98,8 +98,8 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
 - `impl: P` — the provider the instance resolved to.
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
 - `ops` — the dictionary's **members**: one per member of the spec, keyed by the spec operation's
-  symbol, each holding the operation's implementation at `P` (§5). An implementation is held as its
-  operation symbol, not as an `OpRef`: the dictionary is the
+  symbol, each holding the `Symbol` of the operation's implementation at `P` (§5, and below). Held as
+  a `Symbol`, not as an `OpRef`: the dictionary is the
   environment its implementations run in (`__req_self` when one runs), and an `OpRef` over the
   dictionary would be a cycle. The keys say which spec the dictionary is for.
 - `at` — the application the dictionary is for (`typing::dictionary_application_view`): the spec
@@ -113,6 +113,16 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
   order (WI-20261116-411A7): `(a: Int64, b: String)`'s `PartialEq` is
   `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
   Without `labels`, `(a: Int64, b: String)` and `(b: Int64, a: String)` would have one dictionary.
+
+**A member holds a `Symbol`, and calling it looks the implementation up by that symbol.** The
+implementation is an operation; the member holds the symbol it is named by, as `impl` holds the
+provider's. A `Symbol` is an interned name (the `SymbolTable` maps names to symbols and holds nothing
+else). Calling a member looks the operation up in the knowledge base by its symbol — its body
+(`KnowledgeBase::op_body_node`), or the host function registered for it (`host_fns`) — and enters it
+with the dictionary as its environment: `__req_self` bound to the dictionary, and its requirements to
+the sub-dictionaries §2.3's layout gives it (§4.2). Where the implementation is the default, the
+symbol is the spec operation's own, and its default body runs, entered so. Outside the dictionary,
+`Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
 The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
 reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
