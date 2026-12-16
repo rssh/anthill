@@ -3,9 +3,9 @@
 - id: WI-20261215-7G384-a-spec-operation-call-whose
 - created: 2026-12-15T09:44:29Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-15T09:44:29Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-16T09:46:58Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
