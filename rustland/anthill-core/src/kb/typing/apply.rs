@@ -6567,14 +6567,20 @@ fn check_apply_call(
                                 None,
                                 &op.params,
                             ));
-                    // A body-less operation: `resolve_op_target` refuses only a DEFAULTED one,
-                    // so nothing is refused here.
+                    // Asked as eval will ask it, and as the defaulted arm asks it: at the
+                    // application the dictionary carries ([`resolve_op_through_tree`]). At the
+                    // provider alone, one supplying the operation apart at its applications was
+                    // refused, and the call was handed no dictionary (WI-20261025-MS797; no
+                    // program was found that reaches this arm so — a static operation with a
+                    // body has no supplier at any application, WI-20261105-CBRD2 — and the
+                    // question is the defaulted arm's, so the two cannot disagree).
                     let through_spec_op = impl_op_sym == fn_sym
                         && reads_the_instance
                         && !kb.is_reify_operation(kb.canonical_sym(fn_sym))
-                        && resolved_tree.as_ref().and_then(|tree| tree.impl_sort()).is_some_and(
-                            |provider| resolve_op_target(kb, provider, fn_sym).is_ok_and(|t| t == fn_sym),
-                        );
+                        && resolved_tree
+                            .as_ref()
+                            .and_then(|tree| resolve_op_through_tree(kb, tree, fn_sym))
+                            .is_some_and(|r| r.is_ok_and(|t| t == fn_sym));
                     // A pin is what eval enters, so it is asked of the implementation THIS runtime
                     // has ([`op_is_interpretable`]): a member only a cpp `operation_map` or a
                     // resolver builtin implements stays the spec operation. Pinned through
@@ -8093,33 +8099,6 @@ fn requirement_of_spec_in_scope(kb: &KnowledgeBase, env: &TypingEnv, spec: Symbo
         })
 }
 
-/// What a call of a defaulted spec operation runs at the instance `tree`, and whether the
-/// instance's dictionary is handed to it (the `bool`): the default body (`fn_sym` itself)
-/// where the instance's provider supplies nothing for it, and what it supplies where it does —
-/// its own member, or its provision's binding. The SAME answer eval's dispatch through that
-/// dictionary reaches, because it is the same [`resolve_op_target`], told here which
-/// application the instance is for ([`tree_application`]); what the provider supplies twice is
-/// refused here, as the call by name refuses it.
-///
-/// THE DEFAULT IS ENTERED WITHOUT THE DICTIONARY where the dictionary alone cannot answer:
-/// a provider supplying the operation differently at the applications it provides the spec
-/// at, whose instance here supplies nothing. Handed the dictionary, eval dispatches the
-/// operation through it again with no application to read, and refuses; the call by name
-/// at that application loaded and answered the default before WI-20261025-ZAWX9, and still
-/// does (found by /code-review). A default body that reads the instance then raises at the
-/// read, naming the frame.
-///
-/// A BINDING THE DICTIONARY DOES NOT COVER is refused: an operation of another sort whose
-/// `requires` the instance carries no slot for. Eval's dispatch through the same dictionary
-/// cannot fill its frame and raises (`expand_dispatching_dict`); left `None` here, the call
-/// fell through and ran the default in silence. NO PROGRAM REACHES THE REFUSAL, measured over
-/// the workspace: a provision's dictionary carries the requirements of the member it binds
-/// (`bound_member_requirements_of_row`), and a provider binding one spec's operations at two
-/// applications is refused as an ambiguous instance. It is the loud form of the silent
-/// default, kept for a binding a later change leaves uncovered. The provider's OWN member
-/// uncovered keeps that `None`, the answer WI-1091 gave a member whose frame the instance
-/// does not lay out.
-/// `None` is also the answer for a tree that names no provider.
 /// WI-20260926-Y6ZCD — the carrier each of a call's arguments stands at, by parameter index
 /// ([`known_call_carrier`] of its type under `subst`), `None` where the call supplies none or
 /// load does not know it: what a rule body's call reads off its stamped argument types.
@@ -8149,6 +8128,37 @@ fn call_arg_carriers(
         .collect()
 }
 
+/// What a call of a defaulted spec operation runs at the instance `tree`, and whether the
+/// instance's dictionary is handed to it (the `bool`): the default body (`fn_sym` itself)
+/// where the instance's provider supplies nothing for it, and what it supplies where it does —
+/// its own member, or its provision's binding. The SAME answer eval's dispatch through that
+/// dictionary reaches, because it is the same [`resolve_op_target`], told here which
+/// application the instance is for ([`tree_application`]); what the provider supplies twice is
+/// refused here, as the call by name refuses it.
+///
+/// THE DEFAULT IS ENTERED WITH THE DICTIONARY WHEREVER EVAL, DISPATCHING THROUGH IT, ANSWERS
+/// IT: the question is the one eval asks, at the application the dictionary built from `tree`
+/// carries ([`resolve_op_through_tree`]). A provider supplying
+/// the operation differently at the applications it provides the spec at is one whose
+/// dictionary carries its application (WI-20261122-CXR5B), so its default is entered with the
+/// instance, and a default body that reads it — `tag(x: T) = Tag.base(x) + 100` — reads it.
+/// Asked with no application, as it was, the dispatch refused, the default was entered with
+/// none, and that body loaded and died at the read (WI-20261025-MS797). Where the dictionary
+/// carries no application — a binding that is no ground type — eval's dispatch refuses, and
+/// the default is still entered without it.
+///
+/// A BINDING THE DICTIONARY DOES NOT COVER is refused: an operation of another sort whose
+/// `requires` the instance carries no slot for. Eval's dispatch through the same dictionary
+/// cannot fill its frame and raises (`expand_dispatching_dict`); left `None` here, the call
+/// fell through and ran the default in silence. NO PROGRAM REACHES THE REFUSAL, measured over
+/// the workspace: a provision's dictionary carries the requirements of the member it binds
+/// (`bound_member_requirements_of_row`), and a provider binding one spec's operations at two
+/// applications was refused as an ambiguous instance (measured before WI-20261122-CXR5B, which
+/// admits one). It is the loud form of the silent
+/// default, kept for a binding a later change leaves uncovered. The provider's OWN member
+/// uncovered keeps that `None`, the answer WI-1091 gave a member whose frame the instance
+/// does not lay out.
+/// `None` is also the answer for a tree that names no provider.
 fn defaulted_call_target(
     kb: &mut KnowledgeBase,
     spec_sort: Symbol,
@@ -8163,7 +8173,7 @@ fn defaulted_call_target(
     let target = resolve_op_target_at(kb, provider, fn_sym, application.as_ref())
         .map_err(|refusal| refusal.type_error(kb, fn_sym, span))?;
     if target == fn_sym {
-        let dictionary_answers = resolve_op_target(kb, provider, fn_sym).is_ok();
+        let dictionary_answers = resolve_op_through_tree(kb, tree, fn_sym).is_some_and(|r| r.is_ok());
         return Ok(Some((fn_sym, dictionary_answers)));
     }
     if dictionary_covers_target(kb, spec_sort, provider, target) {

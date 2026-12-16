@@ -2833,3 +2833,5 @@ mod wi_ghr23_row_in_type_binding_test;
 mod wi_aezr4_choice_at_receiver_test;
 #[path = "include/wi_7g384_rigid_goal_test.rs"]
 mod wi_7g384_rigid_goal_test;
+#[path = "include/wi_ms797_dictionary_application_readers_test.rs"]
+mod wi_ms797_dictionary_application_readers_test;

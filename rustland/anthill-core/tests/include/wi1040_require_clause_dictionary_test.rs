@@ -54,7 +54,7 @@
 //! |---|---|---|---|
 //! | `a_covered_call_dispatches_through_the_clause_dictionary` | FAILS (load) | FAILS (`[]`) | ~~FAILS (`1`)~~ — see below |
 //! | `the_same_clause_without_a_requirement_is_refused` (was `…_dispatches_by_value`) | ok | ok | ok |
-//! | `a_two_supplier_carrier_has_no_reading_through_the_dictionary_either` | — | — | ok — see below |
+//! | `a_two_supplier_carrier_has_no_reading_through_the_dictionary_either` | — | — | refused at load — see below |
 //! | `a_carrier_less_defaulted_call_answers_through_the_clause_dictionary` | — | — | **FAILS (`1`)** — the CONTROL |
 //! | `every_covered_call_in_the_clause_is_woven` | FAILS (load) | FAILS | **FAILS (`[]`)** |
 //! | `the_named_spelling_binds_the_dictionary_by_hand` | FAILS (load) | **FAILS (`[]`)** | ok |
@@ -135,7 +135,8 @@
 //!    (WI-1012/WI-1026/WI-1035's refusal). The pinned path refuses that at load, and the
 //!    dictionary path resolved it silently to the carrier's own member, reading a single
 //!    sort-ops entry. It reads the provider's suppliers now and refuses the second, so
-//!    the woven clause, like its un-woven twin, reaches no answer.
+//!    the woven clause, like its un-woven twin, reached no answer; since WI-20261025-MS797
+//!    the goal that builds the dictionary is refused at load, as an operation's call is.
 
 use anthill_core::eval::Value;
 
@@ -579,10 +580,15 @@ fn a_nested_require_is_refused_at_parse() {
 /// **WI-20261025-ZAWX9 CLOSED IT.** The dictionary reads the suppliers its provider
 /// writes, and two of them are refused at the dispatch (`DispatchRefusal::Tie`), which on
 /// this path, as for value direction's refusal, leaves the call unreduced: the clause
-/// reaches no answer, woven or not. FAILS with the provider's set backed out — the woven
+/// reached no answer, woven or not. FAILS with the provider's set backed out — the woven
 /// clause answers `7` again. It was the file's live control for the weave (WI-1044) and
 /// no longer discriminates it; that is
 /// [`a_carrier_less_defaulted_call_answers_through_the_clause_dictionary`].
+///
+/// **AND WI-20261025-MS797 REFUSES IT AT LOAD**, where `answer`'s goal builds the
+/// dictionary of `Desc[T = Leaf]` (`fetch_at_goal`), in the words an operation's call
+/// building one is refused in (WI-20261025-7K84M): the program loaded, and `answer`
+/// answered a non-definite residual. FAILS with `fetch_at_goal`'s tie check backed out.
 #[test]
 fn a_two_supplier_carrier_has_no_reading_through_the_dictionary_either() {
     let ns = "test.wi1040.tie";
@@ -631,14 +637,17 @@ end
         "the un-woven twin",
     );
     let src = tie_program(ns, "[A](?x: A, ?r) :- Desc[T = A], ");
-    let with = answers(ns, &src);
-    assert!(
-        !with
-            .iter()
-            .any(|(v, definite)| *definite && matches!(v, Value::Int(_))),
-        "the dictionary's provider supplies `describe` twice — its own `7` and the \
-         binding's `9` — and a dictionary refuses the second as value direction does \
-         (WI-20261025-ZAWX9); it answered the carrier's own `7`, silently. Got {with:?}",
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src),
+        &[
+            "answer.body",
+            &format!("ambiguous dispatch of `{ns}.Desc.describe` on carrier `{ns}.Leaf`"),
+            "in the dictionary this call builds for `Desc[T = Leaf]`",
+            &format!("the carrier's own member '{ns}.Leaf.describe'"),
+            &format!("an instance fact binding `describe = {ns}.otherDescribe`"),
+        ],
+        "the dictionary's provider supplies `describe` twice — its own `7` and the binding's \
+         `9` — and the goal that builds it is refused, as an operation's call building it is",
     );
 }
 

@@ -2918,9 +2918,25 @@ fn dictionary_at_goal(
 /// The dictionary of the ground `spec` at its carrier's type `at`, built from the provisions as
 /// a read at those types fetches it; `Err` with what the fetch says where it fetches none — no
 /// provision there, or two that answer — said of the goal at load.
+///
+/// AND WHERE A PROVIDER IN IT SUPPLIES AN OPERATION TWICE ([`instance_supplier_tie`]), as an
+/// operation's call building a dictionary is refused for it (WI-20261025-7K84M): the provider is
+/// chosen here, and no default chooses between two texts of one. Through a clause, the dispatch
+/// of the tied operation was left unreduced when the clause ran, and the goal answered nothing
+/// definite (WI-20261025-MS797).
 pub(super) fn fetch_at_goal(kb: &mut KnowledgeBase, spec: &Value, at: &Value) -> Result<Value, String> {
     let none = Substitution::new();
-    match fetch_dictionary_from_type(kb, &none, spec, at, DefaultRung::Consult, None) {
+    let fetched = match fetch_tree_from_type(kb, &none, spec, at, DefaultRung::Consult, None) {
+        Ok(tree) => {
+            if let Some((op, tie)) = instance_supplier_tie(kb, &tree) {
+                let dep = type_display_name_value(kb, spec);
+                return Err(tie.type_error(op, None, Some(dep)).format(kb));
+            }
+            fetched_dictionary_of_tree(kb, &tree)
+        }
+        Err(miss) => miss,
+    };
+    match fetched {
         FindDictFetch::Fetched(dict) => Ok(dict),
         FindDictFetch::Guard(FindDictOutcome::DontFire) => {
             Err(format!("nothing provides `{}` there", type_display_name_value(kb, spec)))

@@ -2250,6 +2250,22 @@ pub(crate) fn fetch_dictionary_from_type(
     rung: DefaultRung,
     provider: Option<Symbol>,
 ) -> FindDictFetch {
+    fetch_tree_from_type(kb, subst, instance, carrier_type, rung, provider)
+        .map_or_else(|miss| miss, |tree| fetched_dictionary_of_tree(kb, &tree))
+}
+
+/// [`fetch_dictionary_from_type`] stopped at the instance it resolved, before the dictionary is
+/// built from it: `Err` with the fetch's verdict where it resolves none. For a reader at LOAD
+/// that asks of the instance what its dictionary cannot say ([`super::rule_goal_routes::
+/// fetch_at_goal`]: which provider in it supplies an operation twice).
+pub(super) fn fetch_tree_from_type(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    instance: &Value,
+    carrier_type: &Value,
+    rung: DefaultRung,
+    provider: Option<Symbol>,
+) -> Result<ResolvedRequiresNode, FindDictFetch> {
     let goal = match provider_requirement_goal_with_provider(
         kb,
         subst,
@@ -2258,13 +2274,13 @@ pub(crate) fn fetch_dictionary_from_type(
         provider,
     ) {
         Ok(goal) => goal,
-        Err(TypeBoundVerdict::Refuted) => return FindDictFetch::Guard(FindDictOutcome::DontFire),
-        Err(TypeBoundVerdict::Blocked) => return FindDictFetch::Guard(FindDictOutcome::Blocked),
+        Err(TypeBoundVerdict::Refuted) => return Err(FindDictFetch::Guard(FindDictOutcome::DontFire)),
+        Err(TypeBoundVerdict::Blocked) => return Err(FindDictFetch::Guard(FindDictOutcome::Blocked)),
         Err(TypeBoundVerdict::Holds) => {
             unreachable!("building a requirement returns its goal on success")
         }
     };
-    fetch_built_dictionary(kb, goal, false, rung)
+    fetch_built_tree(kb, goal, false, rung)
 }
 
 pub(super) fn fetch_built_dictionary(
@@ -2273,18 +2289,35 @@ pub(super) fn fetch_built_dictionary(
     from_carried_types: bool,
     rung: DefaultRung,
 ) -> FindDictFetch {
-    match resolve_in_empty_scope(kb, &goal, rung) {
-        ResolutionResult::Resolved(tree) => match dictionary_of_tree(kb, &tree) {
-            Some(d) => FindDictFetch::Fetched(d.into_value()),
-            None => FindDictFetch::Undecided {
-                detail: "cannot build a dictionary value here: either the resolved tree \
-                         names a caller slot (a rule clause has none, and this \
-                         resolution ran with an empty scope, so `FromScope` should be \
-                         unreachable), or this KB never loaded \
-                         `anthill.realization.runtime.Dictionary`"
-                    .into(),
-            },
+    fetch_built_tree(kb, goal, from_carried_types, rung)
+        .map_or_else(|miss| miss, |tree| fetched_dictionary_of_tree(kb, &tree))
+}
+
+/// The dictionary of a resolved instance, as a fetch answers it.
+pub(super) fn fetched_dictionary_of_tree(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> FindDictFetch {
+    match dictionary_of_tree(kb, tree) {
+        Some(d) => FindDictFetch::Fetched(d.into_value()),
+        None => FindDictFetch::Undecided {
+            detail: "cannot build a dictionary value here: either the resolved tree \
+                     names a caller slot (a rule clause has none, and this \
+                     resolution ran with an empty scope, so `FromScope` should be \
+                     unreachable), or this KB never loaded \
+                     `anthill.realization.runtime.Dictionary`"
+                .into(),
         },
+    }
+}
+
+/// [`fetch_built_dictionary`]'s resolution: the instance `goal` resolves to, or the fetch's
+/// verdict where it resolves none.
+fn fetch_built_tree(
+    kb: &mut KnowledgeBase,
+    goal: SortGoal,
+    from_carried_types: bool,
+    rung: DefaultRung,
+) -> Result<ResolvedRequiresNode, FindDictFetch> {
+    Err(match resolve_in_empty_scope(kb, &goal, rung) {
+        ResolutionResult::Resolved(tree) => return Ok(tree),
         ResolutionResult::Ambiguous { goal_text, tie, .. } => {
             let detail = format!(
                 "two providers answer `{goal_text}` at run time: {}",
@@ -2343,7 +2376,7 @@ pub(super) fn fetch_built_dictionary(
                 path.join(" → ")
             ),
         },
-    }
+    })
 }
 
 /// WI-1040 — the [`SortGoal`] a witness call's carried types denote: which of the

@@ -15892,9 +15892,29 @@ impl KnowledgeBase {
             DictionaryOwed::Nothing => false,
         };
         (covered
-            && super::typing::resolve_op_target_checked(self, provider, op)
+            && self
+                .member_through(crate::eval::value::Dictionary::from_view(self, &dict).as_ref(), provider, op)
                 .is_ok_and(|entered| entered == op))
         .then_some((spec_op, dict))
+    }
+
+    /// WI-20261025-MS797 — the member eval enters for `spec_op` through `dict`, whose provider is
+    /// `provider`: resolved at the application the dictionary carries, as eval's dispatch
+    /// resolves it ([`super::typing::resolve_dictionary_op`]), so a provider supplying `spec_op`
+    /// apart at the applications it provides the spec at answers at the one this dictionary is
+    /// for. Read at `provider` alone, such a call through a clause's dictionary, and a call the
+    /// typer classified with one, were refused and left unreduced. A dictionary the view does not
+    /// read is resolved at `provider`, the `impl` it names, which is all that is read of it.
+    fn member_through(
+        &self,
+        dict: Option<&crate::eval::value::Dictionary>,
+        provider: Symbol,
+        spec_op: Symbol,
+    ) -> Result<Symbol, super::typing::DispatchRefusal> {
+        match dict {
+            Some(dict) => super::typing::resolve_dictionary_op(self, dict, spec_op),
+            None => super::typing::resolve_op_target_checked(self, provider, spec_op),
+        }
     }
 
     /// WI-20260925-P7VP4 — the dictionary a woven call's requirement variable is BOUND to in
@@ -15929,12 +15949,16 @@ impl KnowledgeBase {
     /// `None` — the caller leaves the call un-reduced — when the variable is still
     /// unbound, when the channel is not a single dictionary, or when the table has
     /// no member. Never a fallback to the spec op itself: that is the wrong answer.
-    /// And when the dictionary's provider gives the operation no single implementation (two
-    /// suppliers, or a different one at each sort it provides the spec at — WI-20261025-ZAWX9
-    /// for a defaulted operation, WI-20261025-7K84M for a body-less one): the call is
-    /// unreduced as value direction leaves one it
-    /// refuses (`UnstampedDispatch::Refused`), this function having no error channel to
-    /// raise it on, and the clause reaches no definite answer.
+    /// And when the dictionary's provider gives the operation no single implementation: the
+    /// call is unreduced as value direction leaves one it refuses
+    /// (`UnstampedDispatch::Refused`), this function having no error channel to raise it on,
+    /// and the clause reaches no definite answer. WI-20261025-MS797 took the two refusals a
+    /// program met here to where they are decided. A provider supplying the operation apart
+    /// at the applications it provides the spec at is resolved at the one the dictionary
+    /// carries (`at`, WI-20261122-CXR5B), as eval resolves it; and two suppliers in a clause's
+    /// dictionary are refused at load where the goal builds it (`fetch_at_goal`), as at an
+    /// operation's call (WI-20261025-7K84M). What is left is a dictionary carrying no `at`, or
+    /// one fetched when the clause runs.
     ///
     /// **THE PAIR'S SECOND HALF IS ITS OWN `Option`, and the nesting is the point**
     /// (WI-20260909-NAR1X). The MEMBER is what this function has always answered, off
@@ -15975,7 +15999,8 @@ impl KnowledgeBase {
             } => s,
             _ => return None,
         };
-        let target = super::typing::resolve_op_target_checked(self, impl_sym, spec_op).ok()?;
+        let handle = self.dictionary_of_binding(&dict);
+        let target = self.member_through(handle.as_ref(), impl_sym, spec_op).ok()?;
         // WI-20260909-NAR1X — THE DICTIONARY COMES BACK BESIDE THE MEMBER IT SELECTED,
         // read CARRIER-NEUTRALLY, and it is an `Option` of its own.
         //
@@ -16002,7 +16027,6 @@ impl KnowledgeBase {
         // WHY THE SUBTREE AND NOT THE IMPL SYMBOL: `060-typedomains-implementation.md`
         // §4.1 — "the components' types live in the subtree, so the subtree is what must
         // cross". The symbol FINDS the member; running it is what needs the tree.
-        let handle = self.dictionary_of_binding(&dict);
         Some((target, handle))
     }
 

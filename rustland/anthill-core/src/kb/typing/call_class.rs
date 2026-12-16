@@ -1554,6 +1554,22 @@ pub(crate) fn application_of_view_for_op(kb: &KnowledgeBase, view: TermId, spec_
         .then(|| SpecApplication::of_view(kb, spec, &Value::term(view)))
 }
 
+/// WI-20261025-MS797 — what eval's dispatch of `spec_op` through the dictionary built from `tree`
+/// resolves to ([`resolve_dictionary_op`]): at the provider the tree names, told the application
+/// that dictionary carries ([`dictionary_application_view`]). The typer asks it of a call it hands
+/// the dictionary to, and must ask it as eval will: asked at the provider alone, a provider that
+/// supplies `spec_op` apart at its applications was refused, and the call was handed none.
+/// `None` for a tree that names no provider.
+pub(crate) fn resolve_op_through_tree(
+    kb: &mut KnowledgeBase,
+    tree: &ResolvedRequiresNode,
+    spec_op: Symbol,
+) -> Option<Result<Symbol, ProviderSupplyRefusal>> {
+    let provider = tree.impl_sort()?;
+    let carried = dictionary_application_view(kb, tree).and_then(|view| application_of_view_for_op(kb, view, spec_op));
+    Some(resolve_op_target_at(kb, provider, spec_op, carried.as_ref()))
+}
+
 /// WI-20261122-CXR5B — [`resolve_op_target_checked`] for a dispatch through `dict`, told the
 /// application the dictionary is for where it carries one ([`dictionary_application_view`]):
 /// the interpreter's dispatch and the reflect `Dictionary.resolveOp` / `ops` faces, which must
