@@ -14,6 +14,7 @@ note. Re-read against the code on 2026-12-16.
 |---|---|---|---|
 | a dictionary contains the implementations of its spec's operations, resolved where it is built; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
+| no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §3, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
@@ -418,21 +419,72 @@ at an earlier load's types (kernel-language §8.3), so a sealed load's dictionar
 > the clause reaches no definite answer. With the implementations resolved where the dictionary is built,
 > there is nothing left to refuse at a dispatch.
 
-### 5.4 The short-name table, and what is left of it
+### 5.4 No short-name table
 
-`SortOpsTable.by_impl` maps a provider to `short name → operation`. It is **not a dispatch
-structure**: one short name holds one row, so a provider of two specs that both have `name` has room
-for one, and the implementation depends on the spec operation and the substituted sort, not on the name (§17: it
-was designed as the dispatch rule). It is still widely read
-(`sort_ops_lookup`, `sort_ops_for_impl`): by the supplier walk itself (the provider's own member is
-looked up by short name, `carrier_own_op`), the typer's dispatch match, `instance_supplier_tie`,
-`spec_op_backed_by`, `Dictionary.ops`' enumeration, and several load checks.
+**Nothing maps a short name to an operation.** An operation's *short name* is the last segment of
+its qualified name: `describe` is the short name of `Desc.describe`. The implementation of a spec
+operation at a provider is found by the spec operation's symbol, at the substituted sort (§5.2), and
+the dictionary holds it in `ops` (§2.1). Only one step of §8.7's rule goes by the short name: the
+provider's own member of a spec operation is the operation the provider declares under the spec
+operation's short name. The symbol table already holds that name in the provider's scope, as it
+holds every name a sort declares, so the supplier walk reads it there. No second map copies it.
 
-The same struct holds a second map, `eq_dispatch` (value-head functor → the carrier's `eq`), built at
-load (`load::build_eq_dispatch_index`). Its run-time readers by a value's head went with
-WI-20261105-CBRD2 part 5r; it is still read as the predicate `is_eq_dispatch_target` ("is this
-operation some carrier's `eq`?"), by the typer's and load's checks and by the resolver
-(`body_less_bool_relation`).
+**An own member that is another operation is passed over.** A provider can declare an operation
+under a spec operation's short name that does not fit the spec operation at that provider:
+`P.eq(a: Int64, b: Int64)`, where `P` provides `PartialEq[T = Foo]`. That member is a different
+operation that happens to have the same name. The load records each such member before the typer runs
+(`record_members_that_supply_nothing`), per provider and per witness provision, and the walk passes
+it over. These records are an input of the walk and are kept with it.
+
+**A provider inherits nothing by name.** Where a provider writes no implementation of a spec
+operation, the spec's default answers (§5.1): a default body, or the builtin or host function the
+spec operation has itself. Where the spec has no default either, the provision is refused at load
+(`check_provider_operations`). An operation of another spec the provider provides is never the answer, even under the same
+short name: two specs that each declare `find` declare two operations.
+
+**Equality is kept in an index of its own.** A carrier's `eq` is the implementation of
+`PartialEq.eq` at the carrier. Whether the law `eq_refl` lets a call on identical operands skip that
+implementation is a property of the implementation (kernel-language §8.3). The load keeps both facts
+in an equality index: each carrier's `eq` (`carrier_eq_member`), each `eq` member's law
+(`eq_law_of_member`), and the carriers that provide `Eq`. "Is this operation some carrier's `eq`?" is
+asked of that index. No value's head is mapped to an `eq`: a typed comparison carries its
+implementation, and a comparison no type reached is an error (WI-20261105-CBRD2).
+
+> **Not built** (WI-20261216-70TBJ): one struct, `SortOpsTable`, holds all of this today.
+>
+> Its first map, `by_impl`, is `provider → short name → operation`. `load::build_sort_ops_table`
+> builds it in two passes:
+>
+> 1. each sort's own operations, read from the sort's `SortInfo` fact;
+> 2. for each provision, every operation of the spec that the provider does not declare itself.
+>
+> One short name holds one row, so a provider of two specs that both declare `find` keeps one of the
+> two (WI-20260825-EBMG8). Pass 2 also copies a `where`-block member, which is an operation of the
+> sort that writes the block, onto every provider of that sort (WI-20261020-85BMG). The map was
+> designed as the dispatch rule (§17). Its readers, and what each reads in the design:
+>
+> | reader | reads in the map | in the design, reads |
+> |---|---|---|
+> | the walk's own member (`member_declared_under`, under `carrier_own_op` and `witness_own_op`); `record_members_that_supply_nothing` | the provider's own row (pass 1) | the provider's scope |
+> | a spec's operation named by a short name: a provision binding's key (`instance_supplier_tie`), `spec_op_backed_by`, the typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`), the interpreter's `PartialEq.eq` | the spec's own row (pass 1) | the spec's scope |
+> | the walk where it finds no supplier (`inherited` in `resolve_op_target_at`) | the provider's row, which can be another spec's operation (pass 2) | the spec's default, or the refusal |
+> | the typer's dispatch arm: a provider with no row for the short name is no match (`resolve_at_goal`) | pass 2: the row exists when the provider provides a spec that declares the name, a derived provision included (the delta rebuild in `load_phase_inner`) | the walk: no implementation, a refusal |
+> | the provision check's candidates (`provision::op_backed`) | the provider's row | the walk |
+> | `Dictionary.ops` | every row of the provider, other specs' included | the dictionary's `ops` (WI-20261216-P0R3N) |
+>
+> The rest of the struct:
+>
+> - `eq_dispatch` maps a value-head functor to the carrier's `eq` (`load::build_eq_dispatch_index`).
+>   It has had no run-time reader since WI-20261105-CBRD2 part 5r. It is still read through its
+>   values as `is_eq_dispatch_target`, by the typer's and the load's checks and by the resolver
+>   (`body_less_bool_relation`). Read that way, it misses a carrier with no constructor (`Function`)
+>   and a host-mapped `eq`, both of which `carrier_eq_member` has.
+> - `eq_members`, `carrier_eq_member` and `eq_carriers` are the equality index above.
+> - `supplies_nothing` and `witness_supplies_nothing` are the walk's records above.
+>
+> Where the map's row differs from the design's answer, moving a reader changes what it answers:
+> another spec's operation where the walk falls back, a pass-2 row for a provider the walk refuses,
+> and `is_eq_dispatch_target` answering for the carriers it misses. The ticket measures each.
 
 ---
 
