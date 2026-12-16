@@ -2270,7 +2270,7 @@ pub(super) fn dispatch_to_the_clause(
 ///
 /// External codegen targets (Rust monomorphization, reflection
 /// tooling, alternative elaborations) can read these classifications
-/// directly (via `kb.occurrence_store().classifications_iter()`) and
+/// directly (via `node_occurrence::visit_classifications`) and
 /// choose to emit their own elaboration rather than invoking the
 /// standard pass.
 ///
@@ -2535,7 +2535,25 @@ impl CallClass {
         else {
             unreachable!("a spec body's provider is read off a `ConcreteApplyWithin`");
         };
-        let Ok(member) = resolve_op_target_checked(kb, provider, sibling) else {
+        // WI-20261025-MS797 — ASKED OF THE DICTIONARY THE BODY IS ENTERED WITH, as eval asks it
+        // ([`resolve_dictionary_op`]): at the application it carries (`at`), so a provider
+        // supplying `sibling` apart at the applications it provides the spec at answers here as
+        // the body would. Asked of the provider alone, this was `Refused` there, and the
+        // resolver kept the body as a function, which reads a proof's eigenvariable as a value:
+        // `ensures PartialEq.neq(x, x)` over such a provider's `eq` was discharged.
+        //
+        // The dictionary is the typer's own, so it reads as one; a frame that does not is a broken
+        // invariant, and asking the provider alone in its place would be the unsound route back.
+        let CalleeFrame::Dict(dict) = frame else {
+            unreachable!("a spec body's provider is entered through a dictionary (`spec_body_provider`)");
+        };
+        let dict = crate::eval::value::Dictionary::from_view(kb, dict).unwrap_or_else(|| {
+            unreachable!(
+                "the dictionary `{}` enters its spec's body through is the typer's, and reads as a dictionary",
+                kb.qualified_name_of(provider)
+            )
+        });
+        let Ok(member) = resolve_dictionary_op(kb, &dict, sibling) else {
             return Some(SiblingCall::Refused);
         };
         if kb.canonical_sym(member) == kb.canonical_sym(sibling) {

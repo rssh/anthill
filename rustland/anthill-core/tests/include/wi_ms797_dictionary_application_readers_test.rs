@@ -26,6 +26,8 @@
 //!    row: no program was found that reaches that arm at a provider supplying apart (a static
 //!    operation with a body has no supplier at any application, WI-20261105-CBRD2). It asks the
 //!    defaulted arm's question so that the two cannot disagree.
+//!  * B6 — `CallClass::sibling_through_dictionary` asking the provider alone (the fourth reader,
+//!    found by an independent review of `docs/design/operation-call-model.md` after delivery).
 //!
 //! | row | fails under |
 //! |---|---|
@@ -35,6 +37,7 @@
 //! | `a_clause_dictionary_whose_provider_supplies_twice_is_refused_where_the_goal_builds_it` | B3 |
 //! | `a_clause_dictionary_is_refused_whichever_operation_the_clause_dispatches` | B3 |
 //! | `wi1040…::a_two_supplier_carrier_has_no_reading_through_the_dictionary_either` | B3 |
+//! | `a_contract_reads_neq_through_the_application_its_dictionary_is_for` | B6 |
 //! | `a_provider_at_one_application_answers_through_a_clause` | — (control) |
 //!
 //! PASS EITHER WAY BY DESIGN: the control, and the calls through an operation's `requires`
@@ -281,4 +284,66 @@ fn a_clause_dictionary_is_refused_whichever_operation_the_clause_dispatches() {
         ],
         "a clause's dictionary whose provider supplies another of its operations twice",
     );
+}
+
+/// `Foo` and `Bar` with a function-typed field derive no `PartialEq` of their own, and `W` provides
+/// it at both, binding `eq` apart: every `Foo` equal, no `Bar` equal. `wrap` states `ensures`
+/// over its parameter.
+fn neq_contract_program(ns: &str, both: bool, ensures: &str) -> String {
+    let foo = if both { "    provides PartialEq[T = Foo, eq = W.eqFoo]\n" } else { "" };
+    format!(
+        r#"namespace {ns}
+  import anthill.prelude.{{Int64, Bool, PartialEq}}
+  sort Foo
+    entity foo(n: Int64, f: (Int64) -> Int64)
+  end
+  sort Bar
+    entity bar(n: Int64, f: (Int64) -> Int64)
+  end
+  sort W
+{foo}    provides PartialEq[T = Bar, eq = W.eqBar]
+    operation eqFoo(a: Foo, b: Foo) -> Bool = true
+    operation eqBar(a: Bar, b: Bar) -> Bool = false
+  end
+  sort Box2
+    entity box2(value: Bar)
+    operation wrap(x: Bar) -> Box2
+      ensures {ensures}
+      = box2(value: x)
+    proof wrap.ensures by derivation end
+  end
+end
+"#
+    )
+}
+
+/// THE RESOLVER READS `neq` AS `not(eq)` — its `eq` the member of the dictionary the `neq` was
+/// entered with (`CallClass::sibling_through_dictionary`) — so a contract over a parameter is held
+/// to `eq`'s verdicts: `ensures PartialEq.neq(x, x)` rests on the parameter, which the proof holds
+/// opaque, and is undecided. At a provider supplying `eq` apart at two applications the reader asked
+/// the provider alone, was `Refused`, and the resolver ran `neq`'s body as a function over the
+/// eigenvariable: `W.eqBar` answered `false`, and the contract was DISCHARGED — proved for every
+/// input on the strength of a member run on an opaque value. FAILS under B6. The provider at one
+/// application is the control: undecided either way, by design. Ground goals of `neq` at the same
+/// provider answer alike on both routes (the body run as a function reads the dictionary's `at`),
+/// which is why only a proof shows it.
+#[test]
+fn a_contract_reads_neq_through_the_application_its_dictionary_is_for() {
+    use anthill_core::kb::proof_verify::{verify_proofs, ProofVerdict};
+    let verdict = |ns: &str, both: bool| {
+        let mut kb = crate::common::load_kb_with(&neq_contract_program(ns, both, "PartialEq.neq(x, x)"));
+        verify_proofs(&mut kb)
+            .into_iter()
+            .find(|r| r.rule_qn.ends_with("wrap.ensures"))
+            .expect("the proof is reported")
+            .verdict
+    };
+    for (ns, both) in [("test.wims797.contract.apart", true), ("test.wims797.contract.one", false)] {
+        let v = verdict(ns, both);
+        assert!(
+            matches!(&v, ProofVerdict::Failed { reason } if reason.contains("could not be DECIDED")),
+            "`neq(x, x)` rests on the parameter, at a provider at {} application(s): {v:?}",
+            if both { "two" } else { "one" },
+        );
+    }
 }

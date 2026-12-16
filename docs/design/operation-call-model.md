@@ -13,7 +13,6 @@ note. Re-read against the code on 2026-12-16.
 | the design | the code today | where | ticket |
 |---|---|---|---|
 | a dictionary contains its operations, resolved where it is built; a dispatch reads its member | a dictionary holds none; every dispatch walks the provider's suppliers | §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
-| every reader of a dispatch's member asks at the dictionary's application | `CallClass::sibling_through_dictionary` asks the provider alone | §5.2 | none — a fix in place, pending |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §3, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
@@ -74,26 +73,34 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Member, …}, at: �
 - `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
 - `ops` — for each operation of the spec, the member that runs it (§5): an operation symbol, keyed
   by the spec operation's symbol. A member is not an `OpRef`: the dictionary is its members' common
-  environment (`__req_self` when one runs), and an `OpRef` over it would be a cycle. The keys say
+  environment (`__req_self` when one runs), and an `OpRef` over the dictionary would be a cycle. The keys say
   which spec the dictionary is for.
 - `at` — the application the dictionary is for (`typing::dictionary_application_view`): the spec
   view of its ground bindings, `SortView(Spec, K: V, …)`, where `P` provides the spec at more than
   one application (WI-20261122-CXR5B), and only where those bindings are ground; and for a value's
   one-value provider, the value itself, a `Denoted` type (proposal 077 S3b.6b++,
-  `relation::one_value_provider_term`). The members are resolved at it.
-- `labels` — a tuple's `TypeValue`, `Fillable` or `PartialEq` dictionary holds its components'
-  labels (WI-20261116-411A7).
+  `relation::one_value_provider_term`). The members are resolved at this application.
+- `labels` — only in a dictionary of a **tuple type**. A named tuple has no sort declaring its
+  components, so its instance (`TypeValue`, `Fillable` or `PartialEq`) is built over the provider
+  `NamedTuple` from one sub-dictionary per component, and `labels` names the component of each, in
+  order (WI-20261116-411A7): `(a: Int64, b: String)`'s `PartialEq` is
+  `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
+  Without `labels`, `(a: Int64, b: String)` and `(b: Int64, a: String)` would have one dictionary.
 
-`at` and `labels` are declared accessors of the sort (`anthill.realization.runtime.Dictionary`),
-set only where the instance needs them, and part of the identity. There is no closure, host handle
-or second store in it: it is a term like any other, so it unifies, indexes and binds a logic variable
-as any term does, and needs no conversion between the resolver and eval (§9). σ,
-`eval::Frame::requirements`, `Closure::requirements` and `Value::OpRef`'s `dict` hold it.
+The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
+reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
+that declaration. `at` and `labels` are written only where the instance needs them, and take part in
+equality.
 
-> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which member a call through it
-> runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether `at` stays a key
-> once the members are in the dictionary — it is read at construction, and by `Dictionary.at` — is
-> decided in that ticket.
+A dictionary is an ordinary term: no closure and no host handle is inside one. So a dictionary
+unifies, indexes and binds a logic variable as any term does, and passes between the resolver and eval
+unchanged (§9). A dictionary is held in σ, in `eval::Frame::requirements`, in `Closure::requirements`
+and in `Value::OpRef`'s `dict`.
+
+> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which member a call through a
+> dictionary runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether `at`
+> stays a key once the members are in the dictionary — `at` is read at construction, and by
+> `Dictionary.at` — is decided in that ticket.
 
 Three functions build a dictionary from a resolved tree — the typer's (`typing::dictionary_of_tree`,
 `Dictionary::build_at`), eval's (`dictionary_of_tree_in`, which also forwards a `FromScope` node from
@@ -102,11 +109,11 @@ three.
 
 ### 2.2 Identity, immutability, no partial dictionary
 
-A dictionary has one identity, its content. It stays valid in σ after the interpreter that built it
-is dropped, and two dictionaries compare by their keys and ordered children wherever they were
-built. It is immutable.
+A dictionary has one identity, its content. A dictionary stays valid in σ after the interpreter that
+built it is dropped, and two dictionaries compare by their keys and ordered children wherever they
+were built. A dictionary is immutable.
 
-**It is acyclic, and that is a policy, not luck.** No dictionary holds itself. A member recursing
+**A dictionary is acyclic, and that is a policy, not luck.** No dictionary holds itself. A member recursing
 on its own operation calls the member directly, forwarding its frame's requirements
 (`apply_within(EqList.eq, …, [var_ref(__req_…)])`); a default body that dispatches a sibling reads
 the dictionary it was entered with as `__req_self` and passes it on. So each sub-dictionary points
@@ -150,8 +157,8 @@ make a program's meaning depend on its imports.
 A dictionary can stand for an absence: no sub-dictionaries, over a marker functor minted for that
 absence (`absence_marker_sym`), the reason kept in a KB side table keyed by the marker
 (`KnowledgeBase::absence_records`, WI-865) rather than on the value — extra keys would break §2.1.
-Every dispatching read refuses a marker (`marker_refusal`), naming why; `Dictionary.impl` returns it,
-as an inspection.
+Every dispatching read refuses a marker (`marker_refusal`), naming why; `Dictionary.impl` returns the
+marker, as an inspection.
 
 Markers are made only where an absence is a run-time fact: a slot a value-only route recorded
 absent (`BridgeSlot::Absent`, `dictionary_of_absence`), a host entry stand-in (`AbsenceRecord::StandIn`),
@@ -165,7 +172,8 @@ becomes a marker slot.
 |---|---|
 | `Dictionary.impl(d)` | the provider (a marker included) |
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
-| `Dictionary.at(d)` | the application, `none` where it carries none |
+| `Dictionary.labels(d)` | a tuple instance's component labels, `none` for any other |
+| `Dictionary.at(d)` | the application, `none` where `d` carries none |
 | `Dictionary.resolveOp(d, Spec.op)` | the member `d` names for `Spec.op` (§5), as an `OpRef` over `d` |
 | `Dictionary.ops(d)` | every member `d` names — the operations of its spec, each as an `OpRef` over `d` |
 
@@ -301,12 +309,10 @@ are resolved once those are set.
 > | eval's dispatch (`Interpreter::dispatch_via_sort_ops_table`) and the reflect `resolveOp` / `ops` | `typing::resolve_dictionary_op(kb, dict, op)` |
 > | the SLD crossing and the resolver's bridge (`classified_entry`) | `KnowledgeBase::member_through`, which reads the dictionary and asks `resolve_dictionary_op` |
 > | the typer, which has the resolved tree and not yet the value (`defaulted_call_target`, the dispatch arm's `through_spec_op`) | `typing::resolve_op_through_tree`, at the `at` the built dictionary will carry |
-> | the resolver's `neq` as `not(eq)` (`neq_as_not_eq`) | `CallClass::sibling_through_dictionary` |
+> | the resolver's `neq` as `not(eq)` (`neq_as_not_eq`) | `CallClass::sibling_through_dictionary`, which asks `resolve_dictionary_op` of the dictionary the `neq` call enters with |
 >
-> The last asks the provider alone (`resolve_op_target_checked(provider, eq)`), not at the
-> application, so a provider supplying `eq` apart at two applications is `Refused` there where eval
-> answers — the second row of the Not-built table, a fix in place. A dictionary a reader cannot read
-> as one (a deferred fact-term path) is resolved at its `impl` alone. The walk's cost, measured
+> A dictionary a reader cannot read as one (a deferred fact-term path) is resolved at its `impl`
+> alone. The walk's cost, measured
 > (`resolve_op_target`'s cost note): about 1.3 µs more per defaulted dispatch, 0.85 µs per body-less
 > one.
 
