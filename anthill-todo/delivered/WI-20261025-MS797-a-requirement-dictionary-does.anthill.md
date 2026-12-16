@@ -3,9 +3,9 @@
 - id: WI-20261025-MS797-a-requirement-dictionary-does
 - created: 2026-10-25T10:51:24Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-12-16T11:00:34Z
+- status_at: 2026-12-16T13:30:54Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
@@ -20,4 +20,8 @@ TWO READERS STILL ASK A DICTIONARY'S PROVIDER WITHOUT THE APPLICATION THE DICTIO
 ### 2026-10-25T19:49:34Z — feedback — claude
 
 Measured with WI-20261025-7K84M (56059e50), which gave a BODY-LESS operation the same provider walk: this ticket's shape stays defaulted-only. A body-less operation supplied differently at two applications needs a binding at each, and two op-binding provisions of one provider are refused at load (`ambiguous instance: 2 distinct instance facts`, receiving shape and receiver-less alike); one binding beside a bare provision is refused 'backs no operation', and an own member beside it is a tie. The SLD crossing's silent residual this ticket names (dictionary_dispatch_target's .ok()?) now covers a body-less supplier TIE through a rule-head dictionary too, where it used to run the own member.
+
+### 2026-12-16T13:30:43Z — feedback — user
+
+Delivered (35588b46b). The three readers that asked the provider alone now resolve at the application the dictionary carries, as eval does: the typer's default pin and its dispatch arm through `resolve_op_through_tree`, the resolver's bridge (`classified_entry`, found by /code-review) and the SLD crossing (`dictionary_dispatch_target`) through `member_through`. `Tag.tag(bar)` answers 103 by name, in a rule body (`Tag.tag(bar, ?v)`) and through `requires`; `via(foo(), ?r)` / `via(bar(), ?r)` answer 7 / 1 and 7 / 8. A clause's dictionary whose provider supplies an operation twice is refused at load where the goal builds it (`fetch_at_goal`), whichever operation the clause dispatches, as at an operation's call (WI-20261025-7K84M); wi1040's tie row asserts it. Rows: wi_ms797_dictionary_application_readers_test (6), back-outs B1-B5 measured each alone (B5, the dispatch arm, fails no row; said at its site). /code-review (high): 3 findings, 2 fixed with code, 1 intended (a row says so). Gate on the rebase onto 1ae906acf: scripts/test.sh 13 645 / 0 (36 binaries); families green; scaland testFull 1 + 51 + 819 / 0. Before the rebase one gate run aborted wi_tests once (malloc: pointer being freed was not allocated); that binary rerun alone passed 10 828 / 0, and the rebased gate did not abort. Left open: `Dictionary.ops` lists the provider's whole table.
 
