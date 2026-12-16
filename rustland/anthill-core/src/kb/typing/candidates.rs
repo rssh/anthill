@@ -1012,7 +1012,7 @@ fn candidates_at(
             if !match_candidate_against_goal(
                 kb,
                 impl_sort,
-                at, // a top-level binding: at the carrier column arm (2.5) may self-capture
+                at, // a top-level binding: at its column, arm (2a) views the goal's carrier
                 candidate_value,
                 &per_call_value,
                 &impl_param_set,
@@ -1195,14 +1195,12 @@ pub(super) fn same_bindings(
 /// names mint different symbols for one parameter, which is why
 /// [`direct_requires`] compares local names and why `resolve_requires_bindings` re-keys.)
 ///
-/// THE SAME RULE ALREADY EXISTS ONE ROUTE OVER, and is spelled the same way on purpose:
-/// [`match_candidate_against_goal`]'s arm (2.5) threads a per-call instance's type
-/// arguments into `impl_subst` "keyed by the impl sort's OWN type-params so the
-/// requires-chain resolves at the concrete element", for a self-representing carrier
-/// whose spec-view binding is a bare `Ref(impl_sort)` (`Set provides PartialEq[T = Set]`
-/// against a `Set[T = Int64]`). That arm reaches the receiver through a BINDING; this one
-/// reaches it through [`SortGoal::carrier`], which is where a self-receiver spec's
-/// carrier lives instead (WI-350). Two routes to one receiver, one rule.
+/// THE RECEIVER IS THE PROVIDER ITSELF here — [`SortGoal::carrier`] is where a
+/// self-receiver spec's carrier lives (WI-350) — so its arguments are the provider's
+/// type-vars. Through a BINDING it is not: a bare reference to the provider's sort there is
+/// any instance of it, and the matcher's arm that aligned one with the goal's slots (`Set
+/// provides PartialEq[T = Set]` against a `Set[T = Int64]`) is gone (WI-20261215-AEZR4); a
+/// binding written at the provider's own parameters (`Self`) binds them by matching.
 pub(super) fn carrier_arg_impl_subst(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
@@ -1540,11 +1538,10 @@ pub(super) fn impl_param_symbols(kb: &KnowledgeBase, impl_sort: Symbol) -> Small
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum MatchAt {
     /// The binding itself, at the spec's carrier column ([`spec_carrier_param_or_sole`]),
-    /// the one its operations receive on: arms (2a) and (2.5) read it.
+    /// the one its operations receive on: arm (2a) reads it.
     Top,
     /// The binding itself, at another column of the spec: arm (2a) reads it as it reads the
-    /// carrier's, and arm (2.5) does not — the provider's own parameters are the receiver's
-    /// slots, so only the carrier column's instance grounds them.
+    /// carrier's.
     Column,
     /// A part of the binding.
     Part,
@@ -1827,15 +1824,34 @@ pub(super) fn match_candidate_against_goal(
         // STILL MATCHING, NOT UNIFICATION (WI-824, below): the goal's value is rewritten
         // by a fact about its own sort and then matched as it stands. A bare type
         // parameter has no provision to be read through and is refused exactly as before.
-        // TOP LEVEL ONLY, as arm (2.5) is and for its reason: this is the provision's
-        // carrier slot, not a type nested in one.
+        // TOP LEVEL ONLY: this is the provision's carrier slot, not a type nested in one.
         //
         // GATED ON THE CANDIDATE'S SORT HAVING A PROVIDER AT ALL, which is an index read
         // and is false for nearly every candidate head (`List[A]`, `Pair[A, B]` — data
         // sorts nothing provides), so the provision walk below runs only where it can
         // answer.
-        if matches!(at, MatchAt::Top | MatchAt::Column) && spec_has_any_providers(kb, c_base) {
-            if let Some(viewed) = carrier_viewed_at(kb, per_call_value, c_base) {
+        //
+        // AND ONLY WHERE A PROVIDER'S VALUE IS ONE OF THE CANDIDATE'S SORT: a `List` is a
+        // `Stream` (`List provides Stream[T = T, E = {}]`), and a sort its provision puts at
+        // one of the spec's own parameters — `Shape provides SortDomain[T = Shape]`, a `B`
+        // providing `Tagger[C = B]` — is no value of the spec but that parameter's
+        // ([`provider_conforms_to`] reads the first half off the spec, [`stands_at_a_column`]
+        // the second off the provision as written: a `List[T = List[T = Int64]]` is a
+        // `Stream` whose `T` is a list, `List provides Stream[T = T]` naming no `List`). A spec
+        // receiving on itself is not asked the second: its provider's value is one of its own
+        // values even where the provision puts the provider at its element too (`Tree provides
+        // Coll[T = Tree]`, a collection of trees; found by /code-review, MEASURED). Viewed as one, `Shape` met `SortDomain`'s own derived
+        // `TypeValue[T = SortDomain[T = T]] :- TypeValue[T = T]` at `T = Shape`, and
+        // `TypeValue[T = Shape]` asked itself — "construction is cyclic" (MEASURED,
+        // WI-20261215-AEZR4, once the derived rows were written at their own parameters).
+        if matches!(at, MatchAt::Top | MatchAt::Column)
+            && spec_has_any_providers(kb, c_base)
+            && provider_conforms_to(kb, c_base)
+        {
+            if let Some(viewed) = carrier_viewed_at(kb, per_call_value, c_base).filter(|_| {
+                spec_is_self_representing(kb, c_base)
+                    || !stands_at_a_column(kb, per_call_value, c_base)
+            }) {
                 // The view is keyed by `c_base`'s own parameters, as the candidate's
                 // bindings are: one sort on both sides, so the key rule is the same-base
                 // arm's ([`BindingKeyMatch::for_bases`] is its owner).
@@ -1923,7 +1939,7 @@ pub(super) fn match_candidate_against_goal(
         // one place that owns it (a caller must not pick a mode by hand).
         //
         // This also WIDENS the old raw `c_base != p_base`: the same sort interned under
-        // two copies is one base, as arm (2.5) just below already reads it
+        // two copies is one base, as the arm that stood below then already read it
         // (`canonical_sort_sym`), so raw `!=` had the two arms disagreeing about sort
         // identity inside one function. MEASURED INERT on the corpus — of 265 arm-(2)
         // calls, 235 differ in base and EVERY one is `same_sort_canonical == false`
@@ -1952,9 +1968,10 @@ pub(super) fn match_candidate_against_goal(
                 // chosen. So nothing is recorded for it here and the match goes on.
                 //
                 // Refusing made the two spellings of one provision disagree. `provides
-                // Rel[T = Keyed]` reaches arm (2.5), which aligns what the goal writes and
-                // leaves the slot to that classifier — "its provider `Keyed` cannot answer
-                // it here", with the slot named. `provides Rel[T = Self]` came here and
+                // Rel[T = Keyed]` reached an arm (since removed, WI-20261215-AEZR4) that
+                // aligned what the goal writes and left the slot to that classifier — "its
+                // provider `Keyed` cannot answer it here", with the slot named. `provides
+                // Rel[T = Self]` came here and
                 // lost the provider at the head, so the refusal read "nothing provides
                 // `Rel[T = Keyed[…]]`" about a sort that does (MEASURED:
                 // `wi_4zzkz_spec_half_refusal_test`, the one row the fixture migration
@@ -1979,7 +1996,7 @@ pub(super) fn match_candidate_against_goal(
             if !match_candidate_against_goal(
                 kb,
                 impl_sort,
-                at.part(), // nested sub-binding — arm (2.5) applies only at top level
+                at.part(), // a nested sub-binding
                 c_val,
                 &p_val,
                 impl_params,
@@ -1992,89 +2009,23 @@ pub(super) fn match_candidate_against_goal(
         }
         return true;
     }
-    // (2.5) Candidate is a BARE ref to the impl sort ITSELF, matched against a
-    // concrete parametric instance of it — the self-representing carrier's
-    // `provides Spec[T = Self]` shape (`Set`/`Map`: `provides PartialEq[T = Set]`
-    // writes `Set` with no element binding). Step (3)'s shallow `dispatch_values_
-    // match` would accept `Set` vs `Set[T = Int64]` but bind NOTHING, so the impl's
-    // own conditional requires-chain (`Set requires Eq[T]`) then resolves at the
-    // abstract `Set.T` instead of `Int64` and dispatch spuriously fails — the
-    // typed op-body `eq(a: Set[Int64], b)` LOAD path (WI-625 / WI-300 Tier B load
-    // side). Thread the instance's type-args into `impl_subst` keyed by the impl
-    // sort's OWN type-params so the requires-chain resolves at the concrete element
-    // (`Eq[Int64]` resolves; `Eq[Float]` — Float has no lawful Eq — correctly does
-    // not). SOUND because the capture is gated on the candidate ref being the impl
-    // sort AND on `MatchAt::Top`: the self-provides binding is the COMPARED-TYPE
-    // itself (a direct spec-view binding), never a nested sub-binding, so its
-    // per-call params are exactly the params the requires-chain substitutes. The
-    // `MatchAt::Top` gate blocks a bare `Ref(impl_sort)` reached through step (2)'s
-    // recursion — a provider whose compared-type is a DIFFERENT parameterized sort
-    // that merely embeds `impl_sort` (`Set provides Eq[T = Pair[A = Set, …]]`) —
-    // from capturing a NESTED instance's element into the outer impl's params
-    // (code-review). A provider whose compared-type is a different parameterized
-    // sort at top level (`EqList provides Eq[T = List[A]]`) is parametric, handled
-    // by step (2), and never reaches here.
-    //
-    // AT THE CARRIER COLUMN ONLY (proposal 070; kernel-language §8.7, the member rule): the
-    // provider's own parameters are the receiver's slots, and a bare reference to the
-    // provider's sort at another column is any instance of it, matched by step (3). Grounded
-    // at every column, `Car provides Rel[A = Car, B = Car]` took `V` from `A`'s `Car[V =
-    // Int64]` and then refused `B`'s `Car[V = String]`: `Rel.mix(x, y)` found no candidate
-    // at load and was dispatched by value when it ran (MEASURED, WI-20261105-C6GK8), and so
-    // was `Rel[A = Self, B = MyCar]`, whose `MyCar` is the sort's alias.
-    if at == MatchAt::Top
-        && extract_sort_ref_sym(kb, candidate_value)
-            .is_some_and(|s| kb.canonical_sort_sym(s) == kb.canonical_sort_sym(impl_sort))
-    {
-        if let Some((p_base, p_bindings)) = parametric_view_parts(kb, per_call_value) {
-            if kb.canonical_sort_sym(p_base) == kb.canonical_sort_sym(impl_sort) {
-                let mut aligned = false;
-                for (p_key, p_val) in &p_bindings {
-                    let p_short = short_name_of(kb.local_name_of(*p_key));
-                    let Some(ip) = impl_params
-                        .iter()
-                        .find(|ip| short_name_of(kb.local_name_of(**ip)) == p_short)
-                    else {
-                        continue;
-                    };
-                    aligned = true;
-                    // WI-827 (defect d): under σ, give this self-provides
-                    // alignment the same slot discipline arm (1) uses — an
-                    // incoming concrete threaded into a slot arm (1) filled with
-                    // a rigid must YIELD (order symmetry), not be rejected by a
-                    // raw `values_structurally_equal(rigid, concrete)`. The
-                    // σ-less path keeps today's bare structural check (verified
-                    // no divergence there — it is NARROWER than arm (1)'s coarse
-                    // rule, so it is not routed through `match_impl_param`).
-                    if sigma.is_some() {
-                        if !match_impl_param(kb, sigma, *ip, p_val, impl_subst) {
-                            return false;
-                        }
-                    } else if let Some((_, prev)) = impl_subst.iter().find(|(k, _)| k == ip) {
-                        if !values_structurally_equal(kb, prev, p_val) {
-                            return false;
-                        }
-                    } else {
-                        impl_subst.push((*ip, p_val.clone()));
-                    }
-                }
-                // Only claim the (scored) match when we actually aligned an element
-                // to an impl param; a zero-alignment instance (param-name drift)
-                // falls through to step (3)'s shallow match — the pre-fix behavior —
-                // rather than masking an abstract sub-goal as a full match (review).
-                if aligned {
-                    return true;
-                }
-            }
-        }
-    }
+    // (2.5) is gone (WI-20261215-AEZR4). It aligned a BARE reference to the provider's own sort
+    // at the spec's carrier column with the goal's slots — `provides PartialEq[T = Set]` matched
+    // against `Set[T = Int64]` bound the provider's `T` to `Int64` — reading the bare name as the
+    // carrier at its own parameters. A bare name is any instance (proposal 070 §1.3; a provision
+    // holds at every choice of its provider's type-vars, kernel-language §8.7), so `Wrap[T]
+    // provides Storage[C = Wrap, Val = T]` answered a `Wrap[T = Int64]` only at `Val = Int64`, and
+    // `Storage.get(wrap(v: 1), "s")` was refused (MEASURED). The rows that read it — the derived
+    // `PartialEq`/`Eq`/`Hash`/`NonEq`, whose conditions name the provider's type-vars — are
+    // written at the carrier's own parameters now (`eq_derive::carrier_at_own_params`), which arm
+    // (2) and (2a) match as they match a written `Self`. A bare head reaches step (3) below, any
+    // instance of its sort.
     // (3) Concrete sort ref/identifier — use the existing shallow check.
     if dispatch_values_match(kb, per_call_value, candidate_value) {
         // THE BOTTOM TYPE MEETS A BARE HEAD OF THE PROVIDER'S OWN SORT as it meets the
-        // application (arm 2): `Box` written bare is `Box` at its own parameters, and
-        // `Nothing` fixes none of them — so `Desc[T = Box]` and `Desc[T = Box[V = V]]`, one
-        // provision in two spellings, are alike no candidate where a condition asks about
-        // `V`. The derived rows of `PartialEq` and `Eq` are written with the bare head.
+        // application (arm 2): `Nothing` fixes none of the provider's parameters — so `Desc[T
+        // = Box]` and `Desc[T = Box[V = V]]` are alike no candidate where a condition asks
+        // about `V`.
         if matches!(type_head(kb, per_call_value), TypeHead::Nothing)
             && extract_sort_ref_sym(kb, candidate_value)
                 .is_some_and(|s| same_sort_canonical(kb, s, impl_sort))
@@ -2361,6 +2312,21 @@ fn forwards_own_named_slot(
         let binder = kb.local_name_of(slot.binder);
         binder == forwarded && binder == short_name_of(kb.local_name_of(key))
     })
+}
+
+/// WI-20261215-AEZR4 — does the provision of `base` by `value`'s sort, as written (direct, or
+/// composed through the sorts it provides), put that sort itself at one of `base`'s parameters —
+/// `Shape provides SortDomain[T = Shape]`? Such a provider is that parameter's value, not the
+/// spec's. Asked of the provision and not of the view at `value`: `List provides Stream[T = T]`
+/// names no `List`, and a `List[T = List[T = Int64]]`, viewed, has a `List` at `T` all the same
+/// (found by /code-review: read off the view, `Iterable.find` over a list of lists was refused).
+fn stands_at_a_column(kb: &KnowledgeBase, value: &Value, base: Symbol) -> bool {
+    let Some(sort) = sort_functor_of_view(kb, value) else {
+        return false;
+    };
+    let mut visited: SmallVec<[Symbol; 8]> = SmallVec::new();
+    transitive_provider_spec_view_bindings(kb, sort, base, &mut visited)
+        .is_some_and(|view| view.iter().any(|(_, b)| composed_self_reference(kb, sort, b)))
 }
 
 /// WI-20261001-80ZV8 — `value` READ AT `base`, a sort its own sort provides: the

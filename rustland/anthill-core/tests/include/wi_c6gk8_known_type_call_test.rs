@@ -247,14 +247,18 @@ end
     }
 }
 
-/// The provider's own parameter is the receiver's slot, so a condition on it reads the receiver's
-/// instance: behind `Car provides Rel[A = Car, B = Car] :- Tag[T = V]` with only `Tag[T = Int64]`
-/// provided, `Rel.mix(x, y)` at an `Int64` receiver is `Car.mix`, 7, decided at load, and at a
-/// `String` receiver it is refused, "unresolved: `Tag[T = String]`"; providing `Tag[T = String]`
-/// is the repair (7). FAILS with the provider's parameters grounded at every column (at `Int64`
-/// the stamp is `None`); on the tree before, the `String` receiver loaded and answered 7 by
-/// value, its condition never asked. CONTROL, passing either way by design: a more specific
-/// witness, `Wit provides Rel[A = Car[V = Int64], B = Car[V = String]]`, still answers (500).
+/// A condition on the provider's own type-var reads the instance its carrier binding writes at it:
+/// behind `Car provides Rel[A = Self, B = Car] :- Tag[T = V]` with only `Tag[T = Int64]` provided,
+/// `Rel.mix(x, y)` at an `Int64` receiver is `Car.mix`, 7, decided at load, and at a `String`
+/// receiver it is refused, "unresolved: `Tag[T = String]`"; providing `Tag[T = String]` is the
+/// repair (7). (Written `A = Car`, any `Car` (proposal 070 §1.3), the head fixes no `V` and the
+/// condition is about none: refused at either receiver since WI-20261215-AEZR4, which removed the
+/// matcher's reading of the bare head at the receiver's slots, unless the call's bracket names the
+/// provider at `V` — `wi_aezr4_choice_at_receiver_test`.) FAILS with the provider's parameters grounded at every
+/// column (at `Int64` the stamp is `None`); on the tree before, the `String` receiver loaded and
+/// answered 7 by value, its condition never asked. CONTROL, passing either way by design: a more
+/// specific witness, `Wit provides Rel[A = Car[V = Int64], B = Car[V = String]]`, still answers
+/// (500).
 #[test]
 fn a_condition_on_the_providers_parameter_reads_the_receivers_instance() {
     const PROGRAM: &str = r#"
@@ -278,7 +282,7 @@ namespace @NS@
     import @NS@.{Rel, Tag}
     sort V = ?
     entity car(v: V, n: Int64)
-    provides Rel[A = Car, B = Car] :- Tag[T = V]
+    provides Rel[A = Self, B = Car] :- Tag[T = V]
     operation mix[W](a: Self, b: Car[V = W]) -> Int64 = b.n + 1
   end
   @EXTRA@

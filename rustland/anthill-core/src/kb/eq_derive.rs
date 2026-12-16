@@ -1153,7 +1153,7 @@ fn field_conditions(
 /// clause itself recorded for `provides_clause_count`. An unconditional row files its clause,
 /// with no conditions, and no condition facts — as a written unconditional provision does.
 fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symbol, conds: &[Condition]) {
-    let carrier_ref = kb.make_sort_ref(carrier);
+    let carrier_ref = carrier_at_own_params(kb, carrier);
     let provided = spec_view(kb, spec, carrier_ref);
     let mut lowered: Vec<crate::kb::ProvisionCondition> = Vec::with_capacity(conds.len());
     if !conds.is_empty() {
@@ -1195,6 +1195,29 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
         }
     }
     kb.record_provides_clause(carrier, spec, Value::term(provided), lowered, None);
+}
+
+/// WI-20261215-AEZR4 — the type a derived row is about: `carrier` at its own parameters, what
+/// `Self` lowers to (`Box[T = T]`), its conditions naming those parameters (`Eq[T = Box[T = T]]
+/// :- Eq[T = T]`); the bare sort for a carrier that declares none. Written bare, as it was, the
+/// head is any `Box` (proposal 070 §1.3) and its conditions about no `T` in particular: the
+/// provider matcher read it at the receiver's own slots to make up for that, the one place a
+/// bare head was read as the carrier at its own parameters, and a hand-written bare head at a
+/// spec's carrier column was read so too — `Wrap[T] provides Storage[C = Wrap, Val = T]`
+/// answered a `Wrap[T = Int64]` only at `Val = Int64` (MEASURED).
+///
+/// A TYPE PARAMETER declared as a sort (`Spec[F[E]]`'s `F`) stays bare: applied at its own
+/// parameters it is `F[E = E]`, an application of a variable, which meets any type of the
+/// kind — a sealed `List`'s conditional rows among them (MEASURED).
+fn carrier_at_own_params(kb: &mut KnowledgeBase, carrier: Symbol) -> crate::kb::term::TermId {
+    let base = kb.make_sort_ref(carrier);
+    let params = kb.type_param_syms_of(carrier).to_vec();
+    if params.is_empty() || kb.canonical_type_param_var(carrier).is_some() {
+        return base;
+    }
+    let bindings: Vec<(Symbol, crate::kb::term::TermId)> =
+        params.iter().map(|p| (*p, kb.make_sort_ref(*p))).collect();
+    kb.make_parameterized_type(base, &bindings)
 }
 
 /// `SortView(spec, <spec's carrier param> = binding)` — the view shape of a provision's
@@ -1998,9 +2021,11 @@ fn push_type_sorts<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Symbol
 }
 
 /// Assert a derived `SortProvidesInfo(sort_ref = carrier, spec = SortView(spec, <T>
-/// = carrier))` fact — byte-identical in shape to `Float`'s `fact NonEq[T = Float]`
-/// (the loader's `maybe_emit_fact_provides_info`, load.rs), so every provides-fact
-/// reader (`check_eq_noneq_exclusive`, `sort_provides`, …) reads it unchanged.
+/// = carrier))` fact, the carrier at its own parameters ([`carrier_at_own_params`]) — for a
+/// carrier with none byte-identical in shape to `Float`'s `fact NonEq[T = Float]` (the
+/// loader's `maybe_emit_fact_provides_info`, load.rs), and for one with them the shape a
+/// written `provides Eq[T = Self]` takes — so every provides-fact reader
+/// (`check_eq_noneq_exclusive`, `sort_provides`, …) reads it unchanged.
 ///
 /// WI-1103 — returns the row's `RuleId` so [`run`] can MARK it (the shape stays
 /// byte-identical; the mark is KB-side, not a field). Deliberately not marked here:
@@ -2027,7 +2052,7 @@ pub(crate) fn assert_provides(kb: &mut KnowledgeBase, carrier: Symbol, spec: Sym
     // (WI-361), which the WI-391/449 extractability check reads as a Nominal — a
     // bare `Fn{carrier}` name term would extract as `Error`.
     let spec_name = kb.make_name_term_from_sym(spec);
-    let carrier_binding = kb.make_sort_ref(carrier);
+    let carrier_binding = carrier_at_own_params(kb, carrier);
     let spec_view = kb.alloc(Term::Fn {
         functor: sort_view_sym,
         pos_args: SmallVec::from_elem(spec_name, 1),

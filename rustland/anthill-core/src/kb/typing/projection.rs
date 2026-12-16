@@ -2736,8 +2736,10 @@ fn project_off_receiver(
         return read.map(Some);
     }
     let member_str = kb.local_name_of(member).to_owned();
-    let owner = projection_owner_spec(kb, value, &member_str)
-        .or_else(|| field_path_owner_spec(kb, value, &member_str, cx.arg_types, cx.ctx, cx.span));
+    let owner = projection_owner(kb, value, &member_str).or_else(|| {
+        field_path_owner_spec(kb, value, &member_str, cx.arg_types, cx.ctx, cx.span)
+            .map(|spec| ProjectionOwner { spec, column: None })
+    });
     Ok(
         match project_type_member(
             kb,
@@ -3054,7 +3056,7 @@ pub(super) fn project_type_member(
     arg_ty: &Value,
     member: &str,
     recv_decl_sort: Option<Symbol>,
-    owner: Option<Symbol>,
+    owner: Option<ProjectionOwner>,
     selections: &[InstanceSelection],
     rows: RowReading,
     ctx: &TypeErrorContext,
@@ -3313,7 +3315,7 @@ fn project_via_provided_spec(
     recv_ty: &Value,
     recv_sort: Symbol,
     member: &str,
-    owner: Option<Symbol>,
+    owner: Option<ProjectionOwner>,
     selections: &[InstanceSelection],
     rows: RowReading,
     ctx: &TypeErrorContext,
@@ -3338,7 +3340,7 @@ fn project_via_provided_spec(
             return Some(Err(projection_type_error(ctx, span, &msg)));
         }
     }
-    if let Some(spec) = owner {
+    if let Some(ProjectionOwner { spec, column }) = owner {
         // WI-20261001-80ZV8: DIRECT, ELSE COMPOSED THROUGH THE PROVISION CHAIN. A carrier
         // that reaches the owner only through an intermediate — `MappedStream provides
         // Stream`, `Stream provides Iterable[…, Element = T, E = E]` — has no provision of
@@ -3367,7 +3369,23 @@ fn project_via_provided_spec(
                 }
                 None => return None,
             };
-            return provision_lends_binding(kb, recv_ty, recv_sort, &written, rows).map(Ok);
+            // The receiver is the choice of the carrier's type-vars the binding of the column it
+            // is declared at says (WI-20261215-AEZR4): `c: C` under `C = Car[V = Int64, W = V]`
+            // reads `c.Val = V` at a `Car[V = Int64, W = String]` as `String`. One declared at
+            // the spec itself (`s: Self`) is the provider at its own parameters: its slots.
+            let carrier_binding = column
+                .and_then(|pvid| carrier_binding_of_own(kb, spec, pvid, recv_sort, &bindings));
+            let choice = match carrier_binding {
+                Some(binding) => ProviderChoice::matched(kb, recv_sort, &binding, recv_ty),
+                None => Some(ProviderChoice::at_slots(recv_ty)),
+            };
+            // A receiver no instance of the sort's own provision is not lent the member by it;
+            // a witness covering it may lend it, below (found by /code-review, MEASURED: `c.Val`
+            // off a `Car` only `W2 provides Storage[C = Car[V = String, W = Int64], Val = Bool]`
+            // covers was "no member").
+            if let Some(choice) = choice {
+                return provision_lends_binding(kb, recv_sort, &written, &choice, rows).map(Ok);
+            }
         }
         match witnesses_lend_member(
             kb, recv_ty, recv_sort, spec, member, selections, rows, ctx, span,
@@ -3378,8 +3396,13 @@ fn project_via_provided_spec(
         }
     }
     let mut lent: Option<(Symbol, ProjResult)> = None;
-    for (spec, written) in unowned_member_bindings(kb, recv_sort, member) {
-        let Some(this) = provision_lends_binding(kb, recv_ty, recv_sort, &written, rows) else {
+    for lender in unowned_member_bindings(kb, recv_sort, member) {
+        let Some(choice) = lender.choice_at(kb, recv_sort, recv_ty) else {
+            continue;
+        };
+        let spec = lender.spec;
+        let Some(this) = provision_lends_binding(kb, recv_sort, &lender.written, &choice, rows)
+        else {
             continue;
         };
         let agree = match &lent {
@@ -3448,7 +3471,7 @@ pub(super) fn unowned_member_bindings(
     kb: &mut KnowledgeBase,
     recv_sort: Symbol,
     member: &str,
-) -> Vec<(Symbol, Value)> {
+) -> Vec<UnownedLender> {
     // `directly_provided_specs` dedups CANONICALLY — and drops nothing this loop could reach:
     // every step below reads `spec` canonically, so a second, raw-different copy of a spec
     // already tried answers exactly as the first did.
@@ -3482,10 +3505,62 @@ pub(super) fn unowned_member_bindings(
         };
         let is_the_provider = names_carrier && composed_self_reference(kb, recv_sort, &written);
         if !is_the_provider {
-            out.push((spec, written));
+            let carrier_binding = own_carrier_binding(kb, spec, recv_sort, &bindings);
+            out.push(UnownedLender {
+                spec,
+                written,
+                carrier_binding,
+            });
         }
     }
     out
+}
+
+/// A provision of the receiver's own sort lending a member ([`unowned_member_bindings`]): its
+/// spec, its binding of the member, and its carrier binding where it writes the sort itself.
+pub(super) struct UnownedLender {
+    pub(super) spec: Symbol,
+    pub(super) written: Value,
+    carrier_binding: Option<Value>,
+}
+
+impl UnownedLender {
+    /// The choice of the sort's type-vars a receiver of type `recv_ty` is under this provision
+    /// ([`ProviderChoice`]): its carrier binding matched against the receiver, or the receiver's
+    /// slots where the provision writes the sort at no column. `None` where the receiver is no
+    /// instance of the carrier binding: the provision lends it nothing.
+    pub(super) fn choice_at(
+        &self,
+        kb: &mut KnowledgeBase,
+        recv_sort: Symbol,
+        recv_ty: &Value,
+    ) -> Option<ProviderChoice> {
+        match &self.carrier_binding {
+            Some(binding) => ProviderChoice::matched(kb, recv_sort, binding, recv_ty),
+            None => Some(ProviderChoice::at_slots(recv_ty)),
+        }
+    }
+}
+
+/// WI-20261215-AEZR4 — the carrier binding of `carrier`'s provision view `view` of `spec`, for a
+/// receiver declared at the carrier sort itself (`c: Car`): the provision's binding of the spec's
+/// carrier column ([`clause_carrier_param`]) where that is an application of the carrier
+/// ([`carrier_binding_of_own`]). `None` for a spec receiving on itself
+/// ([`spec_is_self_representing`]), whose provider IS such a receiver, at its own parameters —
+/// another column binding the carrier (`Sp[T = Car[V = ?]]` beside `pick(x: T, s: Self)`) is an
+/// instance apart — and for a provision writing the carrier at no column.
+pub(super) fn own_carrier_binding(
+    kb: &mut KnowledgeBase,
+    spec: Symbol,
+    carrier: Symbol,
+    view: &[(Symbol, Value)],
+) -> Option<Value> {
+    if spec_is_self_representing(kb, spec) {
+        return None;
+    }
+    let param = clause_carrier_param(kb, spec)?;
+    let pvid = type_param_vid_in_sort(kb, spec, param)?;
+    carrier_binding_of_own(kb, spec, pvid, carrier, view)
 }
 
 /// WI-20261122-CXR5B — `member` off a `recv_sort`, where the sort's OWN provisions of a spec
@@ -3592,19 +3667,21 @@ fn sole_row_tail(kb: &mut KnowledgeBase, row: &Value) -> Option<Value> {
 }
 
 /// What ONE provision of the receiver's own sort lends through its binding `written` of a
-/// member — written in that sort's parameters — at the receiver, or `None` when it lends
-/// nothing there ([`lent_member`]).
+/// member — written in that sort's parameters — at the choice of them a receiver is, or `None`
+/// when it lends nothing there ([`lent_member`]).
 fn provision_lends_binding(
     kb: &mut KnowledgeBase,
-    recv_ty: &Value,
     recv_sort: Symbol,
     written: &Value,
+    choice: &ProviderChoice,
     rows: RowReading,
 ) -> Option<ProjResult> {
-    // Ground the carrier-side type (`List`'s `T`) against the receiver's type-args, so
-    // a concrete `List[T = Int64]` grounds `Element` to `Int64`; a bare `List` leaves
-    // it an unbound `T` ⟹ neutral.
-    let grounded = match build_pattern_subst(kb, recv_ty, recv_sort) {
+    // Ground the carrier-side type (`List`'s `T`) at the choice of the carrier's type-vars the
+    // receiver is (WI-20261215-AEZR4), so a concrete `List[T = Int64]` grounds `Element` to
+    // `Int64`; a bare `List` leaves it an unbound `T` ⟹ neutral. Under `C = Car[V = Int64, W =
+    // V], Val = V` a `Car[V = Int64, W = String]` lends `Val` as its `W`'s `String`: read at its
+    // `V` slot by name, `f(c: Car[V = Int64, W = String], k: c.Val)` took an `Int64` (MEASURED).
+    let grounded = match choice.pattern_subst(kb, recv_sort) {
         Some(s) => walk_pattern_field_type_deep(kb, &s, written),
         None => written.clone(),
     };
@@ -3928,6 +4005,27 @@ pub(super) fn projection_owner_spec(
     receiver: &Value,
     member: &str,
 ) -> Option<Symbol> {
+    projection_owner(kb, receiver, member).map(|owner| owner.spec)
+}
+
+/// The spec a projection's receiver is declared by ([`projection_owner_spec`]), with the column
+/// it is declared at.
+#[derive(Clone, Copy)]
+pub(super) struct ProjectionOwner {
+    pub(super) spec: Symbol,
+    /// WI-20261215-AEZR4 — the spec's own parameter the receiver is declared at (`c: C`), whose
+    /// binding a provision's receiver is matched against for the choice of its provider's
+    /// type-vars it is ([`ProviderChoice`]). `None` for a receiver declared at the spec itself
+    /// (`s: Sp`, `s: Self`), which is the provider at its own parameters, and for a field path.
+    pub(super) column: Option<VarId>,
+}
+
+/// [`projection_owner_spec`], with the column the receiver is declared at.
+pub(super) fn projection_owner(
+    kb: &KnowledgeBase,
+    receiver: &Value,
+    member: &str,
+) -> Option<ProjectionOwner> {
     let param = extract_sort_ref_sym(kb, receiver)?;
     let op = impl_parent_of_op(kb, param)?;
     let info = crate::kb::op_info::lookup_operation_info(kb, op)?;
@@ -3943,10 +4041,16 @@ pub(super) fn projection_owner_spec(
         let own = sort_type_params_as_pairs(kb, parent)
             .iter()
             .any(|(_, t)| matches!(kb.get_term(*t), Term::Var(Var::Global(v)) if *v == vid));
-        return (own && declares(kb, parent)).then_some(parent);
+        return (own && declares(kb, parent)).then_some(ProjectionOwner {
+            spec: parent,
+            column: Some(vid),
+        });
     }
     let sort = sort_functor_of_view(kb, declared)?;
-    declares(kb, sort).then_some(sort)
+    declares(kb, sort).then_some(ProjectionOwner {
+        spec: sort,
+        column: None,
+    })
 }
 
 /// WI-383: the `requires`-clause specs of an OPERATION, decoded to `RequiresEntry`s —

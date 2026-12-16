@@ -1837,12 +1837,13 @@ pub(super) fn referenced_param_vars<V: TermView>(
     }
 }
 
-/// A binding of `carrier`'s OWN provision, at a receiver of type `recv_ty`, where the binding
-/// holds the carrier WRITTEN AT ITS OWN PARAMETERS, at any depth — `T = Self` (which is `Car[V
-/// = V]`), `T = List[T = Self]`, `T = Car[V = V, W = Int64]`: the binding with the carrier's
-/// parameters replaced by the receiver's arguments, which is what a call holds the arguments
-/// typed by that spec parameter to. `None` for any other binding (what a call owes those is
-/// WI-20260929-05ZQE's), and where the receiver's type leaves a parameter unwritten. ONE reading
+/// A binding of `carrier`'s OWN provision, at the choice of its type-vars a receiver is
+/// ([`ProviderChoice`]), where the binding holds the carrier WRITTEN AT ITS OWN PARAMETERS, at
+/// any depth — `T = Self` (which is `Car[V = V]`), `T = List[T = Self]`, `T = Car[V = V, W =
+/// Int64]`: the binding with the carrier's parameters replaced by the choice, which is what a
+/// call holds the arguments typed by that spec parameter to. `None` for any other binding (what
+/// a call owes those is WI-20260929-05ZQE's), and where the choice leaves a parameter the
+/// binding names unfixed. ONE reading
 /// for the rule and the two call binders: held to a top-level own-parameter binding only, the
 /// call passed a second instance to the member the rule had admitted as tied (MEASURED: `T =
 /// List[T = Car[V = V]]`, and `B = Car[V = V]` under a receiver whose argument is a type
@@ -1855,19 +1856,19 @@ pub(super) fn this_instance_binding_at(
     kb: &mut KnowledgeBase,
     carrier: Symbol,
     binding: &Value,
-    recv_ty: &Value,
+    choice: &ProviderChoice,
 ) -> Option<Value> {
     let carrier = kb.canonical_sort_sym(carrier);
     if !holds_carrier(kb, binding, carrier) {
         return None;
     }
     if is_this_instance(kb, binding, carrier) {
-        return Some(recv_ty.clone());
+        return choice.this_instance(kb, carrier, binding);
     }
     if !holds_own_instance(kb, binding, carrier) {
         return None;
     }
-    binding_at_receiver(kb, carrier, recv_ty, binding)
+    choice.read(kb, carrier, binding)
 }
 
 /// Does `ty` hold an application of `carrier` with a slot WRITTEN at the carrier's own
@@ -1919,6 +1920,159 @@ pub(super) fn binding_at_receiver(
     }
     let v = resolve_type_deep_value(kb, &apart, b);
     Some(resolve_type_deep_value(kb, &at, &v))
+}
+
+/// WI-20261215-AEZR4 — THE CHOICE OF A PROVIDER'S TYPE-VARS A RECEIVER IS. A provision holds at
+/// every choice of its provider's type-vars (kernel-language §8.7), and its CARRIER BINDING — the
+/// binding of the spec parameter the receiver is typed by — says which choice a receiver is: the
+/// binding matched against the receiver's type. Under `To = Pair[A = B, B = A]` a `Pair[A =
+/// String, B = Int64]` is the choice `A = Int64, B = String`, and under `C = Car[V = Int64, W =
+/// V]` a `Car[V = Int64, W = String]` is `V = String`. Read at the receiver's slots by name, as
+/// the call binder, the projection reader and the member's own reading did, the first was `A =
+/// String` and the second `V = Int64` — the choice only where the binding writes each type-var
+/// at its own slot (`Self`), the one binding still read so ([`ProviderChoice::at_slots`]).
+///
+/// What the choice does not fix — a type-var a bare carrier leaves out (`C = Wrap` is any
+/// `Wrap`, proposal 070 §1.3), or one the receiver leaves open — a binding naming it does not
+/// read at ([`ProviderChoice::read`]).
+pub(super) struct ProviderChoice(ChoiceReading);
+
+enum ChoiceReading {
+    /// The receiver is the provider at its own parameters — a `Self` carrier binding, or a
+    /// receiver typed by the provider itself: its slots ([`binding_at_receiver`]), and THIS
+    /// instance is its type as it stands.
+    Slots(Value),
+    /// The carrier binding matched against the receiver: each type-var it fixes, by its
+    /// canonical variable.
+    Matched(Vec<(VarId, Value)>),
+}
+
+impl ProviderChoice {
+    /// The choice a receiver typed by the provider at its own parameters is: its slots.
+    pub(super) fn at_slots(recv_ty: &Value) -> Self {
+        ProviderChoice(ChoiceReading::Slots(recv_ty.clone()))
+    }
+
+    /// The choice a receiver of type `recv_ty` is under the carrier binding `binding` of one of
+    /// `carrier`'s own provisions, written in `carrier`'s parameters: the binding matched against
+    /// the receiver, the type-vars renamed apart first (a receiver inside the carrier holds the
+    /// same ones). A binding that writes the carrier at its own parameters is its slots. `None`
+    /// where the receiver is no instance of the binding: the provision does not answer it.
+    pub(super) fn matched(
+        kb: &mut KnowledgeBase,
+        carrier: Symbol,
+        binding: &Value,
+        recv_ty: &Value,
+    ) -> Option<Self> {
+        if is_this_instance(kb, binding, kb.canonical_sort_sym(carrier)) {
+            return Some(Self::at_slots(recv_ty));
+        }
+        // The carrier's bare name is any instance of it: it fixes none of its type-vars.
+        if sort_application_parts(kb, binding).is_some_and(|(_, written)| written.is_empty()) {
+            return Some(ProviderChoice(ChoiceReading::Matched(Vec::new())));
+        }
+        let mut apart = Substitution::new();
+        let mut copies: SmallVec<[(VarId, VarId); 4]> = SmallVec::new();
+        for (_, vid) in own_params_of(kb, carrier) {
+            let copy = kb.fresh_var(vid.name());
+            let copy_t = kb.alloc(Term::Var(Var::Global(copy)));
+            apart.bind_term(kb, vid, copy_t);
+            copies.push((vid, copy));
+        }
+        let pattern = resolve_type_deep_value(kb, &apart, binding);
+        let mut met = Substitution::new();
+        if !unify_types(kb, &mut met, &pattern, recv_ty) {
+            return None;
+        }
+        // The receiver's own type: a parameter of a sort in it (`Self`'s, inside the carrier) is
+        // one type the match may not choose — bound here, `Car[V = V, W = W]` met `Car[V = Int64,
+        // W = V]` by taking its `V` for `Int64`, a receiver the provision does not cover.
+        if met.iter().any(|(w, _)| kb.is_canonical_type_param_var(*w)) {
+            return None;
+        }
+        let mut fixed = Vec::with_capacity(copies.len());
+        for &(vid, copy) in &copies {
+            let copy_t = Value::term(kb.alloc(Term::Var(Var::Global(copy))));
+            let v = resolve_type_deep_value(kb, &met, &copy_t);
+            if !kb.collect_vars(&v).iter().any(|w| copies.iter().any(|(_, c)| c == w)) {
+                fixed.push((vid, v));
+            }
+        }
+        Some(ProviderChoice(ChoiceReading::Matched(fixed)))
+    }
+
+    /// Is the choice the receiver's slots — its type-vars its own arguments by name?
+    pub(super) fn reads_slots(&self) -> bool {
+        matches!(self.0, ChoiceReading::Slots(_))
+    }
+
+    /// Each type-var the choice fixes, keyed by its canonical variable — what
+    /// [`substitute_carrier_params`] puts in for the carrier's parameters.
+    pub(super) fn bindings(&self, kb: &KnowledgeBase, carrier: Symbol) -> Vec<(VarId, Value)> {
+        match &self.0 {
+            ChoiceReading::Slots(recv_ty) => parameterized_vid_bindings(kb, recv_ty, carrier),
+            ChoiceReading::Matched(fixed) => fixed.clone(),
+        }
+    }
+
+    /// The choice as a pattern substitution over `carrier`'s parameters, for a walk of a type
+    /// written in them ([`walk_pattern_field_type_deep`]): at the slots, the receiver's arguments
+    /// as a constructor pattern reads them ([`build_pattern_subst`]). `None` where it fixes none.
+    pub(super) fn pattern_subst(
+        &self,
+        kb: &mut KnowledgeBase,
+        carrier: Symbol,
+    ) -> Option<PatternSubst> {
+        let fixed = match &self.0 {
+            ChoiceReading::Slots(recv_ty) => return build_pattern_subst(kb, recv_ty, carrier),
+            ChoiceReading::Matched(fixed) => fixed,
+        };
+        let mut at = Substitution::new();
+        for (vid, v) in fixed {
+            at.bind_value(kb, *vid, v.clone());
+        }
+        (!fixed.is_empty()).then(|| PatternSubst::of(kb, at))
+    }
+
+    /// `b`, written in `carrier`'s own parameters, at this choice — `None` where it names one the
+    /// choice does not fix. At the slots, [`binding_at_receiver`]'s reading.
+    pub(super) fn read(&self, kb: &mut KnowledgeBase, carrier: Symbol, b: &Value) -> Option<Value> {
+        let fixed = match &self.0 {
+            ChoiceReading::Slots(recv_ty) => return binding_at_receiver(kb, carrier, recv_ty, b),
+            ChoiceReading::Matched(fixed) => fixed,
+        };
+        let mut apart = Substitution::new();
+        let mut at = Substitution::new();
+        let mut unfixed: SmallVec<[VarId; 4]> = SmallVec::new();
+        for (_, vid) in own_params_of(kb, carrier) {
+            let copy = kb.fresh_var(vid.name());
+            let copy_t = kb.alloc(Term::Var(Var::Global(copy)));
+            apart.bind_term(kb, vid, copy_t);
+            match fixed.iter().find(|(w, _)| *w == vid) {
+                Some((_, v)) => at.bind_value(kb, copy, v.clone()),
+                None => unfixed.push(copy),
+            }
+        }
+        let v = resolve_type_deep_value(kb, &apart, b);
+        if kb.collect_vars(&v).iter().any(|w| unfixed.contains(w)) {
+            return None;
+        }
+        Some(resolve_type_deep_value(kb, &at, &v))
+    }
+
+    /// THIS instance — the carrier at its own parameters — at this choice: the receiver's type
+    /// where the choice is its slots.
+    fn this_instance(
+        &self,
+        kb: &mut KnowledgeBase,
+        carrier: Symbol,
+        self_ty: &Value,
+    ) -> Option<Value> {
+        match &self.0 {
+            ChoiceReading::Slots(recv_ty) => Some(recv_ty.clone()),
+            ChoiceReading::Matched(_) => self.read(kb, carrier, self_ty),
+        }
+    }
 }
 
 /// A projection position's order among the others: once the positions its projections read,
@@ -2139,8 +2293,9 @@ impl ProjectionReader {
     }
 
     /// A binding the receiving sort's own provision writes, at the CHOICE of the provider's
-    /// type-vars a receiver of type `recv_ty` is: the carrier binding `view` matched against it,
-    /// the provider's type-vars renamed apart first (the member's side holds the same ones). A
+    /// type-vars a receiver of type `recv_ty` is ([`ProviderChoice::matched`]): the carrier
+    /// binding `view` matched against it, the provider's type-vars renamed apart first (the
+    /// member's side holds the same ones). A
     /// provision holds at every choice of them (kernel-language §8.7), so at `C = Car[V = Int64, W
     /// = V], Val = V` the receiver `Car[V = Int64, W = String]` reads `Val` as `String`, its `W`;
     /// read at its `V` slot, as [`Self::at_receiver`] does, the rule took `Int64` where the call
@@ -2156,26 +2311,8 @@ impl ProjectionReader {
         prep: &Substitution,
         instance: Option<SlotVar>,
     ) -> Option<Value> {
-        let mut apart = Substitution::new();
-        let mut copies: SmallVec<[VarId; 4]> = SmallVec::new();
-        for (_, vid) in own_params_of(kb, self.recv_sort) {
-            let copy = kb.fresh_var(vid.name());
-            let copy_t = kb.alloc(Term::Var(Var::Global(copy)));
-            apart.bind_term(kb, vid, copy_t);
-            copies.push(copy);
-        }
-        let view = resolve_type_deep_value(kb, &apart, view);
-        let at_b = resolve_type_deep_value(kb, &apart, b);
-        let mut at = Substitution::new();
-        if !unify_types(kb, &mut at, &view, recv_ty) {
-            return None;
-        }
-        let v = resolve_type_deep_value(kb, &at, &at_b);
-        if kb.collect_vars(&v).iter().any(|w| copies.contains(w)) {
-            return None;
-        }
-        let v = Self::instance_of(kb, b, v, instance);
-        Some(resolve_type_deep_value(kb, prep, &v))
+        let choice = ProviderChoice::matched(kb, self.recv_sort, view, recv_ty)?;
+        self.read_at(kb, &choice, b, prep, instance)
     }
 
     /// A binding the receiving sort's own provision writes — in that sort's parameters — at
@@ -2189,7 +2326,20 @@ impl ProjectionReader {
         prep: &Substitution,
         instance: Option<SlotVar>,
     ) -> Option<Value> {
-        let v = binding_at_receiver(kb, self.recv_sort, recv_ty, b)?;
+        self.read_at(kb, &ProviderChoice::at_slots(recv_ty), b, prep, instance)
+    }
+
+    /// A binding the receiving sort's own provision writes — in that sort's parameters — at a
+    /// choice of them ([`ProviderChoice::read`]), as the instance asked for, then at `prep`.
+    fn read_at(
+        &self,
+        kb: &mut KnowledgeBase,
+        choice: &ProviderChoice,
+        b: &Value,
+        prep: &Substitution,
+        instance: Option<SlotVar>,
+    ) -> Option<Value> {
+        let v = choice.read(kb, self.recv_sort, b)?;
         let v = Self::instance_of(kb, b, v, instance);
         Some(resolve_type_deep_value(kb, prep, &v))
     }
@@ -2253,8 +2403,8 @@ impl ProjectionReader {
 
     /// `r.member` where the receiver's declaration names no spec: what the receiving sort's
     /// own provisions lend, by AGREEMENT ([`unowned_member_bindings`], the call's selection),
-    /// at this receiver's slots — `None` (the call's reading, which says why) where none lends
-    /// it or two disagree.
+    /// each at the choice of its type-vars this receiver is ([`ProviderChoice`]) — `None` (the
+    /// call's reading, which says why) where none lends it or two disagree.
     fn read_unowned(
         &self,
         kb: &mut KnowledgeBase,
@@ -2263,29 +2413,35 @@ impl ProjectionReader {
         prep: &Substitution,
         instance: Option<SlotVar>,
     ) -> Option<Value> {
-        // AT THE RECEIVER'S SLOTS, not at the choice [`Self::at_choice`] reads: a member's own
-        // `c.Val` (`c: Car[…]`) is read here as its BODY reads it, by the same agreement
-        // ([`unowned_member_bindings`], projection.rs) — and that reader still takes the slot by
-        // name. Read at the choice here alone, a member taking `k: c.Val` would be admitted while
-        // its body typed `k` at the `V` slot, and a call at the choice passed it the `W` slot's type
-        // (WI-20260929-05ZQE). Both move together: WI-20261215-AEZR4.
+        // AT THE CHOICE, as its BODY reads it, by the same agreement ([`unowned_member_bindings`],
+        // projection.rs): the two move together. Read at the receiver's slots, a member's own `k:
+        // c.Val` under `C = Car[V = Int64, W = V], Val = V` was the `V` slot's `Int64`, where the
+        // spec's reads the choice (`String` at a `Car[V = Int64, W = String]`,
+        // [`Self::at_choice`]), and a member written as the spec was refused as narrower than
+        // itself (WI-20261215-AEZR4, MEASURED). Read at the choice here alone, a member taking `k:
+        // c.Val` would be admitted while its body typed `k` at the slot (WI-20260929-05ZQE).
+        //
+        // A provision whose carrier binding the receiver is no instance of lends nothing.
         //
         // AGREEMENT IS ASKED OF THE BINDINGS AS THE RULE HOLDS THEM — an instance of each
         // would never agree with an instance of the next — and the one they agree on is then
         // read as the instance asked for.
-        let mut read: Option<(Value, Value)> = None;
-        for (_, written) in unowned_member_bindings(kb, self.recv_sort, name) {
-            let this = self.at_receiver(kb, recv_ty, &written, prep, None)?;
+        let mut read: Option<(Value, ProviderChoice, Value)> = None;
+        for lent in unowned_member_bindings(kb, self.recv_sort, name) {
+            let Some(choice) = lent.choice_at(kb, self.recv_sort, recv_ty) else {
+                continue;
+            };
+            let this = self.read_at(kb, &choice, &lent.written, prep, None)?;
             match &read {
-                None => read = Some((written, this)),
-                Some((_, prior)) if types_agree(kb, prior, &this) => {}
+                None => read = Some((lent.written, choice, this)),
+                Some((_, _, prior)) if types_agree(kb, prior, &this) => {}
                 Some(_) => return None,
             }
         }
-        let (written, agreed) = read?;
+        let (written, choice, agreed) = read?;
         match instance {
             None => Some(agreed),
-            Some(_) => self.at_receiver(kb, recv_ty, &written, prep, instance),
+            Some(_) => self.read_at(kb, &choice, &written, prep, instance),
         }
     }
 

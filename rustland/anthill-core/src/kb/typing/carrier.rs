@@ -298,10 +298,9 @@ pub(super) fn concrete_receiver_carrier(
 /// sort, each on the carrier it rides, as a [`GoalCarrier`] carries them.
 ///
 /// [`parametric_view_parts`] AND NOT [`extract_type`], for the reason
-/// [`carrier_arg_impl_subst`] gives about the rule itself: that is the reader
-/// [`match_candidate_against_goal`]'s arm (2.5) already asks this same question through,
-/// so "what are this instance's type arguments" has one owner across both routes to a
-/// receiver.
+/// [`carrier_arg_impl_subst`] gives about the rule itself: that is the reader the provider
+/// matcher asks this same question through ([`parametric_view_parts`]), so "what are this
+/// instance's type arguments" has one owner across the routes to a receiver.
 ///
 /// AND IT IS NOT A HOT PATH, which a review raised as a cost and a measurement settled
 /// the other way: **4 calls per full stdlib load** (counted, plus a source making one
@@ -1583,7 +1582,8 @@ pub(super) fn bind_this_instance_params(
             }
             // At any depth and part-written too ([`this_instance_binding_at`]), as the rule
             // reads it: `T = List[T = Car]` holds `o` to a list of the RECEIVER's instance.
-            let Some(instance) = this_instance_binding_at(kb, carrier_sym, &carrier_value, recv_ty)
+            let choice = ProviderChoice::at_slots(recv_ty);
+            let Some(instance) = this_instance_binding_at(kb, carrier_sym, &carrier_value, &choice)
             else {
                 continue;
             };
@@ -3295,6 +3295,30 @@ pub(super) fn bind_spec_params_from_carrier_param(
         &view_bindings,
         &recv_bindings,
     );
+    // WI-20261215-AEZR4 — THE PROVIDER'S TYPE-VARS AT THIS CALL ARE THE CHOICE THE RECEIVER IS
+    // ([`ProviderChoice`]): the carrier binding matched against the receiver's type. Read at the
+    // receiver's slots by name, `Swap.unswap(q)` behind `To = Pair[A = B, B = A]` took `From` as
+    // `q`'s own type, where at the choice `q` is it is `q`'s two arguments swapped, and was
+    // refused, "requirement … cannot be supplied" (MEASURED); and `Rel.op(car(v: 1, w: "s"),
+    // "t")` behind `C = Car[V = Int64, W = V], D = V` held `d` to the `V` slot's `Int64`. A
+    // carrier binding that writes the carrier at its own parameters is the slots as before, and
+    // so is a witness's, instantiated at them above. One that is no application of the carrier —
+    // a composed self-reference by an intermediate's name (`C = Stream`, read from `List`) — is
+    // the carrier at its own parameters too ([`composed_self_reference`]).
+    let own_binding =
+        carrier_binding_of_own(kb, spec_sort, carrier_pvid, carrier_sym, &view_bindings);
+    let choice = match (&instantiation, own_binding.as_ref()) {
+        (None, Some(carrier_binding)) => {
+            match ProviderChoice::matched(kb, carrier_sym, carrier_binding, recv_ty) {
+                Some(choice) => choice,
+                // The receiver is no instance of the carrier binding: the provision does not
+                // answer it, and binds nothing for it — the provider matcher refuses the goal.
+                None => return false,
+            }
+        }
+        _ => ProviderChoice::at_slots(recv_ty),
+    };
+    let recv_bindings = choice.bindings(kb, carrier_sym);
     let mut any = false;
     // Whether the view is the carrier's OWN provision — written inside the carrier — or a
     // witness's (computed on demand).
@@ -3391,7 +3415,7 @@ pub(super) fn bind_spec_params_from_carrier_param(
             } else if let Some(this) = (*own_provision.get_or_insert_with(|| {
                 carriers_own_provision_qualifies(kb, spec_sort, carrier_pvid, carrier_sym)
             }))
-            .then(|| this_instance_binding_at(kb, carrier_sym, &binding, recv_ty))
+            .then(|| this_instance_binding_at(kb, carrier_sym, &binding, &choice))
             .flatten()
             {
                 Some(once_per_call(kb, &this))
@@ -3438,8 +3462,19 @@ pub(super) fn bind_spec_params_from_carrier_param(
                     // `Iterable.E` threads as `s.E` and matches a declared `effects s.E`.
                     // A non-var receiver (`recv_arg_sym` None) or a non-effect param stays
                     // unbound and surfaces the usual loud `undeclared`/`unconstrained`.
+                    //
+                    // The receiver's own `s.E` is the parameter's value only where the carrier
+                    // binding writes the parameter at its own slot (`ES = {ES}`, as `Self` writes
+                    // every one): elsewhere the projection by the parameter's name would read
+                    // another slot's row (WI-20261215-AEZR4; gated on the choice being the
+                    // receiver's slots alone, an own-slotted row of a binding matched otherwise
+                    // lost it — found by /code-review).
                     .or_else(|| {
-                        let arg_sym = recv_arg_sym?;
+                        let own_slot = choice.reads_slots()
+                            || own_binding
+                                .as_ref()
+                                .is_some_and(|b| writes_at_own_slot(kb, b, carrier_sym, vid));
+                        let arg_sym = recv_arg_sym.filter(|_| own_slot)?;
                         let param_sym = typaram_occurrence_sym(kb, &binding)?;
                         let member_name = short_name_of(kb.local_name_of(param_sym)).to_owned();
                         // Positively verify the row is UNWRITTEN on the receiver, by the
@@ -3557,6 +3592,43 @@ pub(super) fn bind_spec_params_from_carrier_param(
         }
     }
     any
+}
+
+/// WI-20261215-AEZR4 — does the carrier binding `binding`, an application of `carrier`, write the
+/// carrier's parameter `vid` at its own slot — `T = T`, a row's `R = {R}`, as `Self` writes every
+/// one — so that a receiver's argument there is the parameter's value?
+fn writes_at_own_slot(kb: &mut KnowledgeBase, binding: &Value, carrier: Symbol, vid: VarId) -> bool {
+    let Some((_, written)) = sort_application_parts(kb, binding) else {
+        return false;
+    };
+    own_params_of(kb, carrier).into_iter().any(|(q, own)| {
+        own == vid
+            && written.iter().any(|(k, v)| {
+                short_name_of(kb.local_name_of(*k)) == short_name_of(kb.local_name_of(q))
+                    && (declared_type_param_vid(kb, v) == Some(vid) || braced_row_var(kb, v) == Some(vid))
+            })
+    })
+}
+
+/// WI-20261215-AEZR4 — the CARRIER BINDING of a provision view `view` of `spec_sort` at
+/// `carrier_sym`: its binding of the spec parameter the receiver is typed by (`carrier_pvid`),
+/// where that is an application of the carrier itself by its own name, bare or written — the
+/// binding a receiver is matched against for the choice of the carrier's type-vars it is
+/// ([`ProviderChoice`]). `None` for any other binding: a self-reference by an intermediate's
+/// name, an alias of the carrier — read at the receiver's slots, as the member rule's reader
+/// ([`composed_self_reference`], `ProjectionReader::declared_view`) reads it: the two must name
+/// the same bindings, or the rule admits a member against a reading the call does not make.
+pub(super) fn carrier_binding_of_own(
+    kb: &KnowledgeBase,
+    spec_sort: Symbol,
+    carrier_pvid: VarId,
+    carrier_sym: Symbol,
+    view: &[(Symbol, Value)],
+) -> Option<Value> {
+    let (_, binding) = view
+        .iter()
+        .find(|(p, _)| type_param_vid_in_sort(kb, spec_sort, *p) == Some(carrier_pvid))?;
+    composed_self_reference(kb, carrier_sym, binding).then(|| binding.clone())
 }
 
 /// WI-20261024-XGRKZ — is `ctor` a constructor of the kind of `spec_sort`'s parameter `slot`:
@@ -3692,24 +3764,24 @@ pub(super) fn own_provision_member_at(
         // sort's values is not about the receiver, and one at an application the receiver is not
         // does not answer it.
         let at = provision_binding_value_at_param(kb, carrier_param, view)?;
-        if sort_functor_of_view(kb, &at).map(|s| kb.canonical_sort_sym(s)) != Some(carrier_canon)
-            || !unify_types(kb, &mut Substitution::new(), &at, recv)
-        {
+        if sort_functor_of_view(kb, &at).map(|s| kb.canonical_sort_sym(s)) != Some(carrier_canon) {
             continue;
         }
+        // A parameter of the carrier is what the choice the receiver is fixes it to: a provision
+        // holds at every choice of its provider's type-vars (kernel-language §8.7), and the
+        // carrier binding matched against the receiver says which ([`ProviderChoice`],
+        // WI-20261215-AEZR4) — under `C = Car[V = Int64, W = V]` the receiver's `W` is `V`, and
+        // under `C = Wrap`, any `Wrap`, `Val = T` is no one type at a `Wrap[T = Int64]`. Read at
+        // the receiver's slots, `P.Val` was the receiver's `T` there (the tie proposal 070
+        // removed, WI-20260929-05ZQE). A receiver no instance of the binding is not answered.
+        let Some(choice) = ProviderChoice::matched(kb, carrier, &at, recv) else {
+            continue;
+        };
         let (_, said) = spec_view_bindings_value(kb, view)
             .into_iter()
             .find(|(k, _)| kb.local_name_of(*k) == member)?;
-        // The receiver's argument for a parameter of the carrier is that parameter's value only
-        // where the carrier binding writes the parameter at its own slot (`C = Self`, or `V` in
-        // `C = Car[V = V, W = Int64]`): a provision holds at every choice of its provider's
-        // type-vars (kernel-language §8.7), so under `C = Wrap` — any `Wrap` — `Val = T` is no
-        // one type at a `Wrap[T = Int64]`, and under `C = Car[V = Int64, W = V]` the receiver's
-        // `W` is `V`, not its `V` slot. Read at the receiver's slots, `P.Val` was the receiver's
-        // `T` there (the tie proposal 070 removed, WI-20260929-05ZQE). The provisions that answer
-        // the instance read such a member instead.
-        let own_slotted = own_slotted_params(kb, &at, carrier);
-        let said = binding_at_receiver_arguments(kb, &said, carrier, recv, &own_slotted)?;
+        let fixed = choice.bindings(kb, carrier);
+        let said = binding_at_receiver_arguments(kb, &said, carrier, &fixed)?;
         match &read {
             None => read = Some(said),
             Some(first) if views_structurally_equal(kb, first, &said) => {}
@@ -3720,36 +3792,19 @@ pub(super) fn own_provision_member_at(
     witnesses_covering(kb, recv, carrier, spec).is_empty().then_some(read)
 }
 
-/// `carrier`'s own parameters the carrier binding `at` writes at their own slot — `T = T`, as
-/// `Self` writes every one, or a row's `R = {R}` — the only ones whose value at a receiver is the
-/// receiver's argument for them ([`binding_at_receiver_arguments`]).
-fn own_slotted_params(kb: &mut KnowledgeBase, at: &Value, carrier: Symbol) -> Vec<VarId> {
-    let written = sort_application_parts(kb, at).map(|(_, w)| w).unwrap_or_default();
-    own_params_of(kb, carrier)
-        .into_iter()
-        .filter(|&(q, vid)| {
-            written.iter().any(|(k, v)| {
-                short_name_of(kb.local_name_of(*k)) == short_name_of(kb.local_name_of(q))
-                    && (declared_type_param_vid(kb, v) == Some(vid)
-                        || braced_row_var(kb, v) == Some(vid))
-            })
-        })
-        .map(|(_, vid)| vid)
-        .collect()
-}
-
-/// WI-20261104-G36KK — a provision's binding of one of its spec's parameters, read at the type
-/// `recv_ty` a call fills the provision's carrier with, as a call of the spec's own operation on
-/// that receiver reads it (WI-593, [`substitute_carrier_params`]): each parameter of
-/// `carrier_sym`'s own that the binding names is the receiver's argument for it, as the receiver
-/// writes it — a type, the caller's own parameter or a projection off one (`Wrap[T = Q.Val]`), the
-/// unknown a value's type opened for it (a bare `Wrap` is `Wrap[T = ?T]`), or a variable the call
-/// fixes later (`nil` of a `Stk[T = ?]`). `Wrap provides Storage[C = Wrap, Val = T]` read at
-/// `Wrap[T = Int64]` says `Val = Int64`, and the row `E = R` of `provides Strm[C = Wrap, E = R]`
-/// at `Wrap[R = {Error}]` says `{Error}`.
+/// WI-20261104-G36KK — a provision's binding of one of its spec's parameters, read at the choice of
+/// `carrier_sym`'s type-vars a call's receiver is (`fixed`, [`ProviderChoice::bindings`]), as a
+/// call of the spec's own operation on that receiver reads it (WI-593,
+/// [`substitute_carrier_params`]): each parameter of `carrier_sym`'s own that the binding names is
+/// what the choice fixes it to, as the receiver writes it — a type, the caller's own parameter or a
+/// projection off one (`Wrap[T = Q.Val]`), the unknown a value's type opened for it (a bare `Wrap`
+/// is `Wrap[T = ?T]`), or a variable the call fixes later (`nil` of a `Stk[T = ?]`). `Wrap provides
+/// Storage[C = Self, Val = T]` read at `Wrap[T = Int64]` says `Val = Int64`, and the row `E = R` of
+/// `provides Strm[C = Self, E = R]` at `Wrap[R = {Error}]` says `{Error}`.
 ///
 /// `None` where the binding says no one type at this call: it names a parameter of the carrier
-/// the receiver writes no argument for, or writes as a placeholder, which fixes nothing
+/// the choice does not fix — a bare carrier binding fixes none (`C = Wrap` is any `Wrap`) — or
+/// one the receiver writes as a placeholder, which fixes nothing
 /// (`box(v: "a")`'s unwritten `F`, a type compatible with anything); it holds a variable of its
 /// own (`Val = ?e`, a `?T` named like a parameter) or another declaration's parameter, one for
 /// every call. A higher-kinded parameter of the carrier applied (`Val = G[T = Int64]`) is the
@@ -3772,11 +3827,9 @@ pub(super) fn binding_at_receiver_arguments(
     kb: &mut KnowledgeBase,
     binding: &Value,
     carrier_sym: Symbol,
-    recv_ty: &Value,
-    own_slotted: &[VarId],
+    fixed: &[(VarId, Value)],
 ) -> Option<Value> {
     let own = own_params_of(kb, carrier_sym);
-    let recv_bindings = parameterized_vid_bindings(kb, recv_ty, carrier_sym);
     let unread = std::cell::Cell::new(false);
     let at = rewrite_binding_leaves(kb, binding, &|kb, leaf| {
         let vid = match leaf.head(kb) {
@@ -3792,15 +3845,8 @@ pub(super) fn binding_at_receiver_arguments(
                 pos_arity,
                 named_arity,
             } if pos_arity + named_arity > 0 && is_sort_param_symbol(kb, functor) => {
-                let applied = higher_kinded_at_receiver(
-                    kb,
-                    leaf,
-                    functor,
-                    pos_arity,
-                    carrier_sym,
-                    recv_ty,
-                    own_slotted,
-                );
+                let applied =
+                    higher_kinded_at_receiver(kb, leaf, functor, pos_arity, carrier_sym, fixed);
                 if applied.is_none() {
                     unread.set(true);
                 }
@@ -3817,16 +3863,7 @@ pub(super) fn binding_at_receiver_arguments(
                 }
             },
         };
-        // The receiver's argument is the parameter's value only where the provision writes it at
-        // its own slot (kernel-language §8.7: a provision holds at every choice of its provider's
-        // type-vars): under `C = Wrap`, any `Wrap`, `Val = T` is no one type at a `Wrap[T =
-        // Int64]`, and under `C = Car[V = Int64, W = V]` the receiver's `W`, not its `V` slot, is
-        // `V` (WI-20260929-05ZQE; read at the slot, it was the tie proposal 070 removed).
-        if !own_slotted.contains(&vid) {
-            unread.set(true);
-            return None;
-        }
-        let arg = recv_bindings
+        let arg = fixed
             .iter()
             .find(|(v, _)| *v == vid)
             .map(|(_, arg)| arg.clone())
@@ -3840,37 +3877,28 @@ pub(super) fn binding_at_receiver_arguments(
 }
 
 /// [`binding_at_receiver_arguments`] of an application `app` headed by a higher-kinded parameter
-/// `head`: the receiver's constructor for `head` applied at `app`'s arguments, each read at the
-/// receiver too, as the grounding walk fills a marked carrier ([`walk_type_deep_g`], WI-453,
-/// [`apply_constructor`]). `None` where `head` is no parameter of the carrier, the receiver
-/// writes no constructor for it, or an argument is no type at this call.
+/// `head`: the constructor the choice `fixed` fixes `head` to, applied at `app`'s arguments, each
+/// read at the choice too, as the grounding walk fills a marked carrier ([`walk_type_deep_g`],
+/// WI-453, [`apply_constructor`]). `None` where `head` is no parameter of the carrier, the choice
+/// fixes no constructor for it, or an argument is no type at this call.
 fn higher_kinded_at_receiver(
     kb: &mut KnowledgeBase,
     app: &Value,
     head: Symbol,
     pos_arity: usize,
     carrier_sym: Symbol,
-    recv_ty: &Value,
-    own_slotted: &[VarId],
+    fixed: &[(VarId, Value)],
 ) -> Option<Value> {
     if pos_arity > 0 {
         return None;
     }
     let head_ref = kb.alloc(Term::Ref(head));
     let vid = typaram_ref_vid(kb, &TermIdView(head_ref), carrier_sym)?;
-    if !own_slotted.contains(&vid) {
-        return None;
-    }
-    let (_, arg) = parameterized_vid_bindings(kb, recv_ty, carrier_sym)
-        .into_iter()
-        .find(|(v, _)| *v == vid)?;
-    let ctor = constructor_of(kb, &arg)?;
+    let (_, arg) = fixed.iter().find(|(v, _)| *v == vid)?;
+    let ctor = constructor_of(kb, arg)?;
     let mut args: Vec<(Symbol, Value)> = Vec::new();
     for (k, child) in view_named_children(kb, app) {
-        args.push((
-            k,
-            binding_at_receiver_arguments(kb, &child, carrier_sym, recv_ty, own_slotted)?,
-        ));
+        args.push((k, binding_at_receiver_arguments(kb, &child, carrier_sym, fixed)?));
     }
     apply_constructor(kb, &ctor, head, &args, crate::kb::node_occurrence::empty_span(), None)
 }

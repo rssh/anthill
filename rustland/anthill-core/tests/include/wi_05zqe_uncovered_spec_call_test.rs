@@ -20,10 +20,10 @@
 //!     (one); the two projection rows (a type-var at another slot, a higher-kinded head there) fail
 //!     with the own-slot guard backed out, and nothing else does; the two spec-projection rows fail
 //!     with the rule's reading at the choice (`ProjectionReader::declared_view`) backed out; the
-//!     twins pass either way. Two readers still take a binding at the receiver's slots — the call
-//!     binder (WI-593's `substitute_carrier_params`) and the provider matcher's bare carrier at the
-//!     carrier column — each refusing calls the provision covers and admitting none it does not:
-//!     WI-20261215-AEZR4, agreed with the user 2026-12-15.
+//!     twins pass either way. The readers that still took a binding at the receiver's slots — the
+//!     call binder (WI-593's `substitute_carrier_params`), the provider matcher's bare carrier at
+//!     the carrier column, a projection off a concrete carrier — read it at the choice since
+//!     WI-20261215-AEZR4 (`wi_aezr4_choice_at_receiver_test`).
 //!  2. A SPEC OPERATION WITH A RESOLVER BUILTIN (`Additive.add`, `Multiplicative.mul`,
 //!     `Divisible.div`, `EuclideanDomain.mod`, and `Additive.sub` beside its default body) at a
 //!     carrier that provides its spec by no route: the builtin was read as a host implementation
@@ -257,14 +257,16 @@ fn a_member_read_at_the_argument_is_the_type_var_at_that_choice() {
 
 /// … AND A HIGHER-KINDED TYPE-VAR WRITTEN AT ANOTHER SLOT is not the receiver's argument for it
 /// either: under `C = Wrap2[G = Option, H = G]`, at a `Wrap2[G = Option, H = List]` the choice is
-/// `G = List`, so `Val = G[T = Int64]` is no `Option[T = Int64]` — `k(mkw(), some(5))` is refused.
-/// (`[5]` is refused too, "`P.Val` does not read at this call": the provisions answering the
-/// instance read no higher-kinded binding at another slot — refused, not admitted.) FAILS with the
-/// reader's own-slot guard backed out, which read `G` off the receiver's `G` slot and ran it to 3
-/// (MEASURED; found by /code-review: the first guard saw no higher-kinded head).
+/// `G = List`, so `Val = G[T = Int64]` is `List[T = Int64]` — `k(mkw(), [5])` runs, and `k(mkw(),
+/// some(5))` is refused for it. FAILS with the reader's own-slot guard backed out, which read `G`
+/// off the receiver's `G` slot and ran `some(5)` to 3 (MEASURED; found by /code-review: the first
+/// guard saw no higher-kinded head). (Until WI-20261215-AEZR4 read the provider's type-vars at the
+/// choice the carrier binding matched against the receiver says, the guard left `P.Val` unread
+/// here, and `[5]` was refused too, "`P.Val` does not read at this call".)
 #[test]
 fn a_higher_kinded_type_var_read_at_the_argument_is_not_its_slot() {
-    let src = r#"
+    let src = |arg: &str| {
+        r#"
 namespace wi05zqe.hk
   import anthill.prelude.{Int64, String, List, Option}
   import anthill.prelude.Option.{some}
@@ -278,14 +280,17 @@ namespace wi05zqe.hk
   end
   operation k[P](x: P, s: P.Val) -> Int64 requires Storage[C = P] = 3
   operation mkw() -> Wrap2[G = Option, H = List] = wrap2(v: some(1), w: [2])
-  operation go() -> Int64 = k(mkw(), some(5))
+  operation go() -> Int64 = k(mkw(), ARG)
 end
-"#;
+"#
+        .replace("ARG", arg)
+    };
     assert_refused_naming(
-        &load_errors_of(src),
-        &["`P.Val` does not read at this call"],
+        &load_errors_of(&src("some(5)")),
+        &["k.s (op-arg)", "expected List[T = Int64], got Option[T = Int64]"],
         "a higher-kinded type-var written at another slot",
     );
+    assert_eq!(run_int64(&src("[5]"), "wi05zqe.hk.go"), Ok(3));
 }
 
 /// `Storage { C, Val; get(c: C, k: c.Val) }` at `Car provides Storage[C = Car[V = Int64, W = V],
@@ -321,8 +326,8 @@ end
 /// `String` — with 1. The refusal FAILS with the rule's own-provision reading at the choice
 /// (`ProjectionReader::declared_view`, typing/signature.rs) backed out: read at the receiver's `V`
 /// slot on the spec's side too, the `Int64` member was admitted and the call handed it the `"t"`
-/// (found by /code-review, MEASURED). (A member written `k: c.Val` itself is refused as well, the
-/// member's own projection still read at the slot by the body's reader — WI-20261215-AEZR4.)
+/// (found by /code-review, MEASURED). (A member written `k: c.Val` itself is admitted since
+/// WI-20261215-AEZR4, its own projection read at the choice as its body reads it.)
 #[test]
 fn a_spec_projection_is_read_at_the_choice() {
     assert_refused_naming(
@@ -338,11 +343,16 @@ fn a_spec_projection_is_read_at_the_choice() {
 /// refused and the one taking `k: V` loads, as at a carrier-param receiver. Keyed on the
 /// operation's receiver, the rule read `c.Val` at the slot here and gave the two the opposite
 /// verdicts (found by /code-review, MEASURED). FAILS with the receiver's declaration no view
-/// (`ProjectionReader::declared_view`) backed out. (A call `Storage.op(s, car(v: 1, w: "s"),
-/// "t")` is refused at the call, which still reads `c.Val` at the slot — WI-20261215-AEZR4.)
+/// (`ProjectionReader::declared_view`) backed out. The call reads it so too since
+/// WI-20261215-AEZR4 (`ProjectionOwner::column`): `Storage.op(s, car(v: 1, w: "s"), "t")` answers
+/// 4 and `5` is refused there. FAILS with that column backed out: `c.Val` read at the slot, "op.k
+/// (op-arg): expected Int64, got String" for the `"t"` (MEASURED).
+/// (`s`, the provider itself, is the choice its own slots say: at `car(v: "a", w: 3)` it is `V =
+/// String`, so `C` is `Car[V = Int64, W = String]`; a `car(v: 2, w: 3)` would hold `c` to `W =
+/// Int64`.)
 #[test]
 fn a_spec_projection_beside_a_self_receiver_is_read_at_the_choice() {
-    let program = |k: &str| {
+    let program = |k: &str, arg: &str| {
         format!(
             r#"
 namespace wi05zqe.selfproj
@@ -359,17 +369,22 @@ namespace wi05zqe.selfproj
     provides Storage[C = Car[V = Int64, W = V], Val = V]
     operation op(s: Self, c: Car[V = Int64, W = V], k: {k}) -> Int64 = 4
   end
-  operation go() -> Int64 = 0
+  operation go() -> Int64 = Storage.op(car(v: "a", w: 3), car(v: 1, w: "s"), {arg})
 end
 "#
         )
     };
     assert_refused_naming(
-        &load_errors_of(&program("Int64")),
+        &load_errors_of(&program("Int64", r#""t""#)),
         &["its own member 'op' does not fit", "parameter 3 (`k: Int64`) takes less than the spec's"],
         "beside a self-receiver",
     );
-    assert_eq!(run_int64(&program("V"), "wi05zqe.selfproj.go"), Ok(0));
+    assert_eq!(run_int64(&program("V", r#""t""#), "wi05zqe.selfproj.go"), Ok(4));
+    assert_refused_naming(
+        &load_errors_of(&program("V", "5")),
+        &["op.k (op-arg)", "expected String, got Int64"],
+        "the spec call at the choice",
+    );
 }
 
 // Two own provisions at two applications of the carrier (`Show[T = Box[E = Int64]]` beside

@@ -2821,3 +2821,5 @@ mod wi_dapcn_s35c_query_typed_as_clause_test;
 mod wi_k5kq9_effect_ctor_test;
 #[path = "include/wi_ghr23_row_in_type_binding_test.rs"]
 mod wi_ghr23_row_in_type_binding_test;
+#[path = "include/wi_aezr4_choice_at_receiver_test.rs"]
+mod wi_aezr4_choice_at_receiver_test;

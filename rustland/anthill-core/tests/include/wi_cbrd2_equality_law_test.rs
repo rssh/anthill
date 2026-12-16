@@ -140,6 +140,8 @@ fn an_operation_body_equality_reads_its_law_off_the_class() {
 
 /// A generic operation of a sort that requires a dictionary, bound as the sort's `eq`, is entered
 /// through the dictionary the typer built: the equality call keeps the law there too (`atY`).
+/// Provided at `Self`: the sort's `requires Tag[T = T]` is about the instance the provision is at,
+/// which a bare `PartialEq[T = Y]` — any `Y` — leaves open (WI-20261215-AEZR4).
 #[test]
 fn an_equality_call_through_a_dictionary_keeps_its_law() {
     let program = r#"namespace test.cbrd2.law.dict
@@ -157,8 +159,8 @@ fn an_equality_call_through_a_dictionary_keeps_its_law() {
     requires Tag[T = T]
     entity yy(v: T)
     operation sameY[A](a: Y, b: Y) -> Bool = false
-    provides PartialEq[T = Y, eq = sameY]
-    provides Eq[T = Y]
+    provides PartialEq[T = Self, eq = sameY]
+    provides Eq[T = Self]
   end
   operation atY() -> Int64 = if PartialEq.eq(yy(v: 1), yy(v: 1)) then 1 else 0
   operation apartY() -> Int64 = if PartialEq.eq(yy(v: 1), yy(v: 2)) then 1 else 0

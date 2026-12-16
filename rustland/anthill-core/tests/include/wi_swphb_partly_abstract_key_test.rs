@@ -74,12 +74,14 @@ end
     )
 }
 
-/// `Box`, whose `Eq` holds where its element's `Ord` does.
+/// `Box`, whose `Eq` holds where its element's `Ord` does — provided at `Self`, the instance the
+/// condition's `T` is (a bare `Eq[T = Box]` is any `Box`, and its condition about no `T`:
+/// WI-20261215-AEZR4).
 const BOX: &str = "sort Box
     sort T = ?
     entity box(v: T)
-    provides PartialEq[T = Box] :- PartialEq[T = T]
-    provides Eq[T = Box] :- Ord[T = T]
+    provides PartialEq[T = Self] :- PartialEq[T = T]
+    provides Eq[T = Self] :- Ord[T = T]
   end";
 
 /// The refusals of `src` that judge a key.

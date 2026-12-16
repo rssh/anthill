@@ -2214,10 +2214,18 @@ pub(super) fn resolve_inner<'a>(
         let named: Vec<String> = passed_over
             .iter()
             .map(|(p, open)| {
+                // A provider with values of its own may mean the value it is provided for: its
+                // own type-vars are the value's only where the provision is written at `Self`.
+                let at_self = if matches!(sort_class(kb, *p), SortClass::Data | SortClass::OwnValues) {
+                    " — or, where the value it is provided for is meant, written at `Self` in its \
+                     `provides`"
+                } else {
+                    ""
+                };
                 format!(
-                    "`{}` provides it but leaves {} open, which its `requires` read and its \
-                     `provides` does not bind, so it is chosen only where a bracket names it: \
-                     `{spec_short} = {}[{}]`",
+                    "`{}` provides it but leaves {} open, which its `requires` or its conditions \
+                     read and its `provides` does not bind, so it is chosen only where a bracket \
+                     names it: `{spec_short} = {}[{}]`{at_self}",
                     kb.qualified_name_of(*p),
                     open.iter().map(|x| format!("`{x}`")).collect::<Vec<_>>().join(", "),
                     kb.local_name_of(*p),
@@ -4692,15 +4700,28 @@ fn open_part_advice(kb: &KnowledgeBase, spec: Symbol, lead: &str) -> String {
 /// gives. `ProjAdditive`'s `X`, under `provides Additive[T = Y]` and `requires Additive[T = X]`.
 ///
 /// Empty for a provider with values of its own — constructors, or an operation receiving on or
-/// returning it — whose value's type fixes its parameters (`Mid`, whose `splitFirst(m: Self)`
-/// receives on it, takes `Src` from the value); for a parameter nothing reads, which leaves no
-/// construction open (`sort P { sort A = ?  sort B = ?  provides Apply[F = (A) -> A] }`); and
-/// for a named requirement slot, which a sub-goal or a bracket's value position answers
-/// (058 §3.4). Narrowed so with the user 2026-11-24, after a census of the full gate: the
-/// stdlib and the examples meet none, and only `ProjAdditive`'s fixtures and `wi822`'s
-/// `Ghost` (a refusal row) did among the fixtures.
+/// returning it — of a spec receiving on itself ([`spec_is_self_representing`]): the receiver is
+/// such a value, whose type fixes the provider's parameters (`Mid`, whose `splitFirst(m: Self)`
+/// receives on it, takes `Src` from the value); for a parameter nothing
+/// reads, which leaves no construction open (`sort P { sort A = ?  sort B = ?  provides
+/// Apply[F = (A) -> A] }`); and for a named requirement slot, which a sub-goal or a bracket's
+/// value position answers (058 §3.4). Narrowed so with the user 2026-11-24, after a census of
+/// the full gate: the stdlib and the examples meet none, and only `ProjAdditive`'s fixtures and
+/// `wi822`'s `Ghost` (a refusal row) did among the fixtures.
+///
+/// A PROVIDER WITH VALUES OF ITS OWN OF ANY OTHER SPEC IS ASKED TOO since WI-20261215-AEZR4 (the
+/// user, 2026-12-16). It was exempt as a sort "whose value's type fixes its parameters", which
+/// held while the provider matcher read a bare head at the receiver's own slots. A provision holds at
+/// every choice of its provider's type-vars, and a value fixes only those its head's bindings
+/// contain (kernel-language §8.7): `Car provides Rel[A = Car, B = Car] :- Tag[T = V]` holds at
+/// every `V` — a bare `Car` is any `Car` — and was refused at every call, "unresolved: `Tag[T =
+/// Car.V]` … declare `provides Tag[…]`", about a provision that is there. A bracket naming the
+/// provider at the type-var fixes it (`Rel.mix[Rel = Car[V = String]](x, y)`), as it fixes
+/// `ProjAdditive`'s `X`.
 pub(super) fn open_parameters_read(kb: &mut KnowledgeBase, c: &Candidate, spec: Symbol) -> Vec<String> {
-    if matches!(sort_class(kb, c.impl_sort), SortClass::Data | SortClass::OwnValues) {
+    if spec_is_self_representing(kb, spec)
+        && matches!(sort_class(kb, c.impl_sort), SortClass::Data | SortClass::OwnValues)
+    {
         return Vec::new();
     }
     let shorts = kb.type_params_of_sort(c.impl_sort);
