@@ -1,836 +1,364 @@
 # Operation-call model: worked examples
 
-## Status: Concrete walk-through of example translations under the chosen IR (revised model — see `operation-call-model.md` §"Revision note")
+## Status
 
-## Companion to: `operation-call-model.md` (decision), `operation-call-model-brainstorm.md` (exploration)
+Companion to [`operation-call-model.md`](./operation-call-model.md) (the design). **Rewritten
+2026-12-16 against the running code**: every program below loads, runs, and answers what is shown;
+each call's class and the dictionaries it carries were read off the typer's stamps on the loaded body
+(`node_occurrence::visit_classifications`, and the occurrence accessors `parent_bundle_dict`,
+`classified_dispatch`, `op_dicts`), and are printed as the term carrier prints them. Nothing here is
+sugared by hand.
 
-This doc takes representative examples from the brainstorm and shows how each translates from source to elaborated IR — the `_within` apply / lambda forms with a single-entry `requirements` channel and tree expansion at frame push (Model 1).
+The previous version described the retired arena representation (`construct_requirement`,
+`RequirementSlot`), a `sort_ops_table` dispatch rule and a pre-`provides` surface (`fact Eq[…]` as a
+provision, `?A` type parameters, `\x ->` lambdas); `operation-call-model.md` §17 records what
+replaced each. Its phantom-type example is dropped — a sort with no `requires` takes no dictionary,
+which every example below shows for its plain calls. The old text is in git history:
+`git show 9e3dd64d0:docs/design/operation-call-model-examples.md`.
 
-Conventions used below:
+## Conventions
 
-- The elaborator inserts requirement params into each op's signature with synthesized symbol names (`__req_self_<spec>`, plus one named param per the impl's `requires`-chain entry). The body reads them via ordinary `var_ref(<name>)` — same mechanism as regular value-level params.
-- **`apply_within(fn, args, requirements = [<single dict expr>])`** — every call's `requirements` channel has exactly one entry under v0: the dispatching `ResolvedSortNode` (dictionary). The callee's frame is populated by expanding the dict's sub-tree at push time.
-- **`requirement_at_sort(dict_expr, k)`** projects the k-th positional sub-instance out of a dictionary. Used at call sites when sourcing the dispatching dict from a wrapping dictionary's sub-tree, or inside `construct_requirement`. NOT used inside bodies in the common case (sub-instances are already bound by name at frame push).
-- **`construct_requirement(impl, [sub_dicts])`** builds a dictionary value with `functor = impl` and positional sub-instances `[sub_dicts]`. Used for Pin-now sub-tree literals.
-- **Sub-instance indices below assume the SPECS AS WRITTEN HERE**, whose own `requires` chains are empty (`Eq`, `Monad`). Under the layout rule (`operation-call-model.md` §"Dispatch rule", WI-857) a dictionary bundles the **spec's** own chain first and the **provider's** second, so a provider-half index is offset by the spec chain's length. Mapping these examples onto today's stdlib therefore shifts them: `Eq requires PartialEq[T]` since WI-644, so an `EqList` dictionary's inner `Eq[X]` sits at `sub_requires[1]`, not `[0]`. The examples are left in their own model — the shapes are what they illustrate — but do not read an index off this page as a claim about the stdlib.
-- **Defer dispatch**: `fn` is the qualified spec-op symbol; the interpreter reads `requirements[0]`'s `sort` at runtime and looks up `sort_ops_table[sort][op_short]` for the impl op (sort symbols carry their ops table; the lookup is direct, not name-resolution).
-- **Pin-now / Direct**: `fn` is an impl-op qualified symbol; same single-entry channel shape, just no runtime dispatch.
-- **"Self bound"** = a body that calls a same-sort spec op (e.g., `Eq.neq` calling `eq`). The dispatching dictionary serves both as the body's Self and as the dispatching target for the inner spec-op call.
-- IR is rendered in a slightly informal sugared form for readability; actual `Term::Fn { functor: apply_within, named_args: [...] }` shapes are larger but mechanical.
-- Each example shows: source, the per-op requirements-tree derived by body walk, the elaborated body, and the call-site translations from a hypothetical caller.
+- **Classes** are `CallClass` variants (design §6.2). `PinNow` is a plain call of a member whose sort
+  has no `requires`; `ConcreteApplyWithin` a call of a known operation carrying a dictionary;
+  `DeferToRequirement` a spec operation dispatched through a requirement slot of the enclosing
+  frame; `DeferToDictionary` one dispatched through a dictionary expression evaluated where it runs.
+- **Where a call's dictionary rides**: a call into a sort that `requires` carries the sort's
+  **parent bundle**, `Dictionary(<the sort's requirements>…, impl: <the sort>)`; a spec operation the
+  typer pinned carries its **dispatch** dictionary over the provider; an operation's own `requires`
+  ride its **`op_dicts`** stamp, one per requirement.
+- **Requirement parameters** are named: `__req_self` is the dictionary a body was entered with; an
+  operation's own requirement is `__req_<spec>` (`__req_monad`). A body reads them by `var_ref`.
+- Each program sits in a `namespace ex.eN` with `import anthill.prelude.{Int64, Bool, …}`; the
+  wrappers are omitted below.
 
-**Self-recursion handling**:
+---
 
-- **Impl-side self-recursion** (an impl's body calling its own op recursively) → emit a **direct call by impl op name**: `apply_within(fn = EqList.eq, args, requirements = [var_ref(__req_self_eqlist)])`. The recursive frame's Self is forwarded; no cycle.
-- **Spec default body needing the dispatching impl** (e.g., `Eq.neq`'s default calling `eq`) → body emits `apply_within(fn = Eq.eq, ..., requirements = [var_ref(__req_self_eq)])`, dispatching through its own Self dictionary.
-
-Dictionary values are arena-allocated with refcount and never form cycles.
-
-## Example 1 — Basic case (B with `requires A`, two A impls)
-
-### Source
+## Example 1 — A sort that `requires` a spec, two providers
 
 ```anthill
 sort A
   sort T = ?
-  operation foo(x: T) -> String   -- spec op (no body)
+  operation foo(x: T) -> Int64                 -- a spec operation, no body
 end
-
 sort B
   sort T = ?
-  requires A
-  operation bar(x: T) -> String =
-    String.concat("B", foo(x))
+  requires A[T = T]
+  operation bar(x: T) -> Int64 = A.foo(x) + 100
 end
-
+sort Red
+  entity red
+end
+sort Blue
+  entity blue
+end
 sort C1
-  sort T = ?
-  fact A[T = T]
-  operation foo(x: T) -> String = "c1"
+  provides A[T = Red]
+  operation foo(x: Red) -> Int64 = 1
 end
-
 sort C2
-  fact A[T = String]
-  operation foo(x: String) -> String = String.concat("c2", x)
+  provides A[T = Blue]
+  operation foo(x: Blue) -> Int64 = 2
 end
+operation useRed() -> Int64 = B.bar(red)        -- 101
+operation useBlue() -> Int64 = B.bar(blue)      -- 102
 ```
 
-### Per-op requirements-tree
+What the typer chose:
 
-For each op-of-B body, the elaborator computes a single `RequiresNode` tree rooted at B's spec sort, with sub-nodes for B's declared `requires`:
+| call | class | dictionary |
+|---|---|---|
+| `A.foo(x)` in `B.bar` | `DeferToRequirement`, slot 0 | the frame's slot for `A[T = T]` |
+| `+ 100` in `B.bar` | `PinNow` → `Int64.add` | — |
+| `B.bar(red)` in `useRed` | `ConcreteApplyWithin` → `B.bar` | parent bundle `Dictionary(Dictionary(impl: C1), impl: B)` |
+| `B.bar(blue)` in `useBlue` | `ConcreteApplyWithin` → `B.bar` | parent bundle `Dictionary(Dictionary(impl: C2), impl: B)` |
 
-```
-B-tree = RequiresNode(B, [
-  RequiresNode(A, [])
-])
-```
+Entering `B.bar` binds `__req_self` to the bundle and the `A` slot to its `sub(0)`; `A.foo(x)` then
+runs the member `C1` (or `C2`) supplies for it (design §5). One body serves every caller; only the
+dictionary differs.
 
-`B.bar`'s inserted requirement params: `__req_self_b` (the B-dict), `__req_a` (B's A sub-instance).
-
-### Elaborated body of `B.bar`
-
-```
-params:       [x]
-requirements: [__req_self_b : B, __req_a : A]
-body: apply_within(
-  fn = String.concat,
-  args = [
-    string_lit("B"),
-    apply_within(fn = A.foo, args = [x], requirements = [var_ref(__req_a)])
-  ],
-  requirements = []     -- String.concat has no requires
-)
-```
-
-The body reads `__req_a` via ordinary `var_ref`. No projection — the binding is already on the frame, expanded from `__req_self_b.sub_requires[0]` at frame push.
-
-### Call-site translations
-
-A caller D that satisfies B at T=String and resolves A[T=String] via C2:
+## Example 2 — A default body that calls a sibling
 
 ```anthill
-sort D
-  fact B[T = String]
-  fact A[T = String]    -- via C2
-  operation use_bar(s: String) -> String = bar(s)
-end
-```
-
-`D.use_bar`'s body call `bar(s)`. The dispatching dictionary is statically resolved (Pin-now) — a B-impl dictionary with C2 bundled inside:
-
-```
-apply_within(
-  fn = B.bar,
-  args = [s],
-  requirements = [construct_requirement(BImpl_String, [
-    construct_requirement(C2, [])    -- the A sub-instance, here C2
-  ])]
-)
-```
-
-A different D2 that uses C1 (any T):
-
-```anthill
-sort D2
-  fact B[T = Int64]      -- via C1 with T = Int64
-end
-```
-
-```
-apply_within(
-  fn = B.bar,
-  args = [42],
-  requirements = [construct_requirement(BImpl_Int, [
-    construct_requirement(C1, [])
-  ])]
-)
-```
-
-When the interpreter enters `B.bar`'s frame:
-- `__req_self_b` is bound to the BImpl_* dict
-- `__req_a` is bound to the C2 (or C1) dict — sourced from `__req_self_b.sub_requires[0]`
-- Body's `apply_within(fn = A.foo, …, requirements = [var_ref(__req_a)])` dispatches via the A-dict's functor → resolves to C2.foo or C1.foo
-
-### Notes
-
-- `B.bar`'s body has ONE call to a spec op (`foo`), and B has ONE `requires` (A). The frame has TWO requirement bindings (`__req_self_b` + `__req_a`).
-- The `apply_within` channel at the call site has ONE entry — the dispatching B-dict.
-- Different callers fill that one entry with different dicts (BImpl_String, BImpl_Int) carrying different sub-impls (C1, C2).
-- The body itself never changes; only the caller's dispatching dict varies.
-
-## Example 2 — Default method override (Eq with derived `neq`)
-
-### Source
-
-```anthill
-sort Eq
+sort Eqv
   sort T = ?
-  operation eq(a: T, b: T) -> Bool                       -- spec op (no body)
-  operation neq(a: T, b: T) -> Bool = not(eq(a, b))      -- default body
+  operation eqv(a: T, b: T) -> Bool
+  operation neqv(a: T, b: T) -> Bool = Bool.not(Eqv.eqv(a, b))   -- a default
 end
-
-sort IntEq
-  fact Eq[T = Int64]
-  operation eq(a: Int64, b: Int64) -> Bool = ...
+sort IntEqv
+  provides Eqv[T = Int64]
+  operation eqv(a: Int64, b: Int64) -> Bool = PartialEq.eq(a, b)
 end
+operation diff() -> Bool = Eqv.neqv(1, 2)                         -- true
 ```
 
-### Per-op requirements-tree
+| call | class | dictionary |
+|---|---|---|
+| `Eqv.neqv(1, 2)` in `diff` | `ConcreteApplyWithin` → `Eqv.neqv` (the default; `IntEqv` supplies none) | dispatch `Dictionary(impl: IntEqv)` |
+| `Eqv.eqv(a, b)` in `Eqv.neqv` | `DeferToDictionary` | `var_ref(__req_self)` |
 
-Eq has no `requires` of its own. Eq.neq's body calls `eq` (a same-sort spec op):
+The default is entered **with** the instance's dictionary (design §5.2, `defaulted_call_target`), and
+its sibling call dispatches through the dictionary it was entered with: `IntEqv.eqv`.
 
-```
-Eq-tree = RequiresNode(Eq, [])     -- Eq has no requires
-```
-
-`Eq.neq`'s inserted requirement params: just `__req_self_eq` (the dispatching Eq dict, also serves the body's `eq` call).
-
-### Elaborated body of `Eq.neq`
-
-```
-params:       [a, b]
-requirements: [__req_self_eq : Eq]
-body: apply_within(
-  fn = not,
-  args = [apply_within(fn = Eq.eq, args = [a, b], requirements = [var_ref(__req_self_eq)])],
-  requirements = []
-)
-```
-
-The same `__req_self_eq` serves as both Self and as the dispatching dict for the inner `Eq.eq` call (Self-bound pattern).
-
-### Call-site translation
-
-Caller calling `neq(x, y)` for `x, y : Int64` (IntEq satisfies Eq[T=Int64]):
-
-```
-apply_within(
-  fn = Eq.neq,        -- spec-op (Defer), dispatched to inherited default body
-  args = [x, y],
-  requirements = [construct_requirement(IntEq, [])]   -- Pin-now IntEq dict
-)
-```
-
-Inside `Eq.neq`'s body, `var_ref(__req_self_eq)` evaluates to the IntEq dict. The inner `apply_within(fn = Eq.eq, …, requirements = [var_ref(__req_self_eq)])` resolves at runtime: `<IntEq dict>.functor = IntEq` → `IntEq.eq`.
-
-### Notes
-
-- Self-bound: a single requirement param serves two roles — Self for the body, and dispatching dict for the inner same-spec call.
-- Common pattern in stdlib: `Eq`, `Ord`, `Numeric` all have default ops calling primitive ones of the same spec.
-
-## Example 3 — Diamond dependency
-
-### Source
+## Example 3 — A diamond
 
 ```anthill
 sort A
   sort T = ?
-  operation foo(x: T) -> String
+  operation foo(x: T) -> Int64
 end
-
 sort B
   sort T = ?
-  requires A
-  operation use_a_in_b(x: T) -> String = foo(x)
+  requires A[T = T]
+  operation useB(x: T) -> Int64 = A.foo(x)
 end
-
 sort C
   sort T = ?
-  requires A
-  operation use_a_in_c(x: T) -> String = String.concat("c-", foo(x))
+  requires A[T = T]
+  operation useC(x: T) -> Int64 = A.foo(x) * 10
 end
-
-sort D
-  fact B[T = Int64]
-  fact C[T = Int64]
-  fact A[T = Int64]      -- D supplies ONE consistent A; coherence-checked
-  operation main(x: Int64) -> String =
-    String.concat(use_a_in_b(x), use_a_in_c(x))
+sort IntA
+  provides A[T = Int64]
+  operation foo(x: Int64) -> Int64 = x + 1
 end
+operation main() -> Int64 = B.useB(1) + C.useC(1)                  -- 22
 ```
 
-### Per-op requirements-trees
+| call in `main` | class | dictionary |
+|---|---|---|
+| `B.useB(1)` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntA), impl: B)` |
+| `C.useC(1)` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntA), impl: C)` |
 
-- `B.use_a_in_b`: tree `RequiresNode(B, [RequiresNode(A, [])])`. Params: `__req_self_b`, `__req_a`.
-- `C.use_a_in_c`: tree `RequiresNode(C, [RequiresNode(A, [])])`. Params: `__req_self_c`, `__req_a`.
-- `D.main`: tree `RequiresNode(D, [])` (D's body uses no spec ops). Params: `__req_self_d` only.
+Both sides reach `A` at `Int64` through the one provider the search answers (kernel-language §8.7);
+the two `Dictionary(impl: IntA)` children are equal values (design §2.2), and hash-consed where they
+ride the term carrier.
 
-### Coherence resolution at D's load time
-
-D claims `fact B[T = Int64]` and `fact C[T = Int64]`. Both require A. D's `fact A[T = Int64]` resolves to some impl (call it IntA). The same IntA is used inside both the B-impl and C-impl that D supplies — coherence at the diamond's join point.
-
-### Elaborated body of `D.main`
-
-```
-params:       [x]
-requirements: [__req_self_d : D]
-body: apply_within(
-  fn = String.concat,
-  args = [
-    apply_within(
-      fn = B.use_a_in_b,
-      args = [x],
-      requirements = [construct_requirement(BImpl_Int, [
-        construct_requirement(IntA, [])
-      ])]
-    ),
-    apply_within(
-      fn = C.use_a_in_c,
-      args = [x],
-      requirements = [construct_requirement(CImpl_Int, [
-        construct_requirement(IntA, [])
-      ])]
-    )
-  ],
-  requirements = []
-)
-```
-
-Both nested calls construct fresh dictionaries (Pin-now), each bundling the same IntA. After hash-consing, the inner `construct_requirement(IntA, [])` resolves to a single canonical IntA value — used twice.
-
-### Notes
-
-- Coherence is enforced at D's load: ambiguous A would reject; missing A would reject.
-- At runtime, both inner calls receive a dict whose A sub-instance is the same IntA.
-- The IntA value is constructed once and refcount-shared between BImpl_Int's and CImpl_Int's sub-trees.
-
-## Example 4 — Cross-bound (B requires both Eq and Ord)
-
-### Source
+## Example 4 — Two requirements of different specs
 
 ```anthill
-sort B
+sort Same
   sort T = ?
-  requires Eq[T = T]
-  requires Ord[T = T]
-  operation sort_pair(a: T, b: T) -> Pair[A = T, B = T] =
-    if eq(a, b) then pair(a, b)
-    else if lt(a, b) then pair(a, b)
-    else pair(b, a)
+  operation same(a: T, b: T) -> Bool
 end
-```
-
-### Per-op requirements-tree
-
-B's requires-chain: [Eq, Ord] (declaration order). Tree:
-
-```
-B-tree = RequiresNode(B, [
-  RequiresNode(Eq, []),
-  RequiresNode(Ord, [])
-])
-```
-
-`B.sort_pair`'s inserted requirement params: `__req_self_b`, `__req_eq`, `__req_ord`.
-
-### Elaborated body of `B.sort_pair`
-
-```
-params:       [a, b]
-requirements: [__req_self_b : B, __req_eq : Eq, __req_ord : Ord]
-body: if_expr(
-  cond = apply_within(fn = Eq.eq, args = [a, b], requirements = [var_ref(__req_eq)]),
-  then = apply_within(fn = pair, args = [a, b], requirements = []),
-  else = if_expr(
-    cond = apply_within(fn = Ord.lt, args = [a, b], requirements = [var_ref(__req_ord)]),
-    then = apply_within(fn = pair, args = [a, b], requirements = []),
-    else = apply_within(fn = pair, args = [b, a], requirements = [])
-  )
-)
-```
-
-Two distinct named bindings: `__req_eq` for the Eq dictionary, `__req_ord` for the Ord dictionary. Both populated from `__req_self_b`'s sub-tree at frame push.
-
-### Call-site translation
-
-Caller D with `fact B[T = Int64]` resolving Eq[Int64] (IntEq), Ord[Int64] (IntOrd):
-
-```
-apply_within(
-  fn = B.sort_pair,
-  args = [x, y],
-  requirements = [construct_requirement(BImpl_Int, [
-    construct_requirement(IntEq, []),
-    construct_requirement(IntOrd, [])
-  ])]
-)
-```
-
-At frame push, the runtime expands the B-dict:
-- `__req_self_b` = BImpl_Int dict
-- `__req_eq` = IntEq dict (from sub_requires[0])
-- `__req_ord` = IntOrd dict (from sub_requires[1])
-
-### Notes
-
-- Multi-bound: the requires-chain has length 2 → 3 named bindings on the frame (Self + 2 sub-instances).
-- The body's `var_ref(__req_eq)` and `var_ref(__req_ord)` are direct local lookups — no projection.
-- The `apply_within` channel always has one entry (the dispatching B-dict). The 2-vs-3 question (sub-instance count) is hidden inside the dictionary tree.
-
-## Example 5 — Monad transformer chain (instance chains + lambda requirement capture)
-
-### Source
-
-```anthill
-sort Monad
-  sort M = ?
-  operation pure(x: ?A) -> M[T = ?A]                          -- spec op
-  operation bind(m: M[T = ?A], f: ?A -> M[T = ?B]) -> M[T = ?B]   -- spec op
-
-  operation mapM(f: ?A -> M[T = ?B], xs: List[T = ?A]) -> M[T = List[T = ?B]] =
-    match xs
-      case nil() -> pure(nil())
-      case cons(x, rest) ->
-        bind(f(x), \y ->
-          bind(mapM(f, rest), \ys ->
-            pure(cons(y, ys))))
-end
-
-fact Monad[M = Option]                                              -- concrete instance
-
-fact Monad[M = StateT[S = ?S, M = ?M]] :- Monad[M = ?M]            -- conditional chain
-```
-
-### Per-op requirements-tree (Monad.mapM)
-
-Monad has no `requires` of its own. mapM's body uses same-sort spec ops (pure, bind, mapM):
-
-```
-Monad-tree = RequiresNode(Monad, [])
-```
-
-`Monad.mapM`'s inserted requirement param: `__req_self_monad` (Self-bound).
-
-### Elaborated body of `Monad.mapM`
-
-```
-params:       [f, xs]
-requirements: [__req_self_monad : Monad]
-body: match_expr(
-  scrutinee = xs,
-  arms = [
-    arm(pattern = nil_pat,
-        body = apply_within(
-          fn = Monad.pure,
-          args = [nil()],
-          requirements = [var_ref(__req_self_monad)]
-        )),
-    arm(pattern = cons_pat(x, rest),
-        body = apply_within(
-          fn = Monad.bind,
-          args = [
-            apply_within(fn = f, args = [x], requirements = []),
-            lambda_within(
-              params = [y],
-              body = apply_within(
-                fn = Monad.bind,
-                args = [
-                  apply_within(
-                    fn = Monad.mapM,             -- recursive call
-                    args = [f, rest],
-                    requirements = [var_ref(__req_self_monad)]
-                  ),
-                  lambda_within(
-                    params = [ys],
-                    body = apply_within(
-                      fn = Monad.pure,
-                      args = [cons(y, ys)],
-                      requirements = [var_ref(__req_self_monad)]
-                    ),
-                    requirements = [var_ref(__req_self_monad)]
-                  )
-                ],
-                requirements = [var_ref(__req_self_monad)]
-              ),
-              requirements = [var_ref(__req_self_monad)]
-            )
-          ],
-          requirements = [var_ref(__req_self_monad)]
-        ))
-  ]
-)
-```
-
-Three things this example showcases:
-
-1. **Same-requirement multi-call**: five same-spec calls all read `var_ref(__req_self_monad)`. Hash-consing deduplicates the var_ref TermIds; no separate hoist pass needed.
-2. **Recursive call passes Self forward**: `mapM(f, rest)` recursively calls itself; the recursive frame's `__req_self_monad` is bound to the same dictionary.
-3. **Lambda requirement capture**: each `\y -> …` and `\ys -> …` captures `__req_self_monad` via `lambda_within(..., requirements = [var_ref(__req_self_monad)])`. The expression evaluates to the dict at construction time; stored in `closure.requirements`. When the lambda is invoked (via `bind`), the new frame's `__req_self_monad` is populated from the closure's snapshot.
-
-### Conditional instance: StateT chain
-
-```anthill
-fact Monad[M = StateT[S = ?S, M = ?M]] :- Monad[M = ?M]
-
-operation pure(x) = ...    -- StateT's pure body
-operation bind(m, f) = ... -- StateT's bind body, uses inner M's bind/pure
-```
-
-`StateTMonad.bind`'s body uses inner M's bind. So StateTMonad has its own `requires`: `[Monad[M = ?M]]`. Its requirements-tree:
-
-```
-StateTMonad-tree = RequiresNode(StateTMonad, [
-  RequiresNode(Monad, [])    -- the inner monad
-])
-```
-
-Inserted requirement params: `__req_self_statet`, `__req_inner_monad`.
-
-`StateTMonad.bind`'s body uses `var_ref(__req_inner_monad)` to dispatch inner M's `bind`/`pure`.
-
-### Resolution chain at use site
-
-Some caller has a value of type `StateT[Int64, Option, X]` and calls `bind` on it.
-
-- SLD synthesis: want `Monad[StateT[Int64, Option]]`. Match conditional `Monad[StateT[?S, ?M]] :- Monad[?M]` with `?S = Int64, ?M = Option`. Subgoal: `Monad[Option]`. Find: `fact Monad[M = Option]` → OptionMonad.
-- Pin-now construction:
-  ```
-  construct_requirement(StateTMonad, [
-    construct_requirement(OptionMonad, [])
-  ])
-  ```
-  StateTMonad wraps OptionMonad as its one bundled sub-instance.
-- At the caller's `bind` call site:
-  ```
-  apply_within(
-    fn = Monad.bind,
-    args = [m, f],
-    requirements = [construct_requirement(StateTMonad, [
-      construct_requirement(OptionMonad, [])
-    ])]
-  )
-  ```
-- When StateTMonad's `bind` body is entered, the frame has:
-  - `__req_self_statet` = the StateTMonad dict
-  - `__req_inner_monad` = the OptionMonad dict (from StateTMonad.sub_requires[0])
-
-Inside, calls to inner M's bind look like `apply_within(fn = Monad.bind, …, requirements = [var_ref(__req_inner_monad)])` — dispatching through OptionMonad.
-
-### Notes
-
-- The monad-transformer pattern works because each level's dictionary bundles exactly its direct sub-requires; deeper resolutions live in deeper frames.
-- `lambda_within(..., requirements = [var_ref(__req_self_monad)])` is essential: monadic continuations would lose their Monad scope without capture.
-- The recursive `mapM(f, rest)` call forwards `var_ref(__req_self_monad)` — same dictionary, same frame requirements at the recursive level.
-
-## Example 6 — Phantom-only type-param
-
-### Source
-
-```anthill
-sort Tagged
-  sort Tag = ?       -- never used in op bodies
+sort Less
   sort T = ?
-  entity tagged(v: T)
-  operation unwrap(x: Self) -> T = match x case tagged(v) -> v
+  operation less(a: T, b: T) -> Bool
 end
-
-sort UserId
-  fact Tagged[Tag = User, T = Int64]
+sort Pick
+  sort T = ?
+  requires Same[T = T]
+  requires Less[T = T]
+  operation smaller(a: T, b: T) -> T =
+    if Same.same(a, b) then a else if Less.less(a, b) then a else b
 end
-
-sort PostId
-  fact Tagged[Tag = Post, T = Int64]
+sort IntSame
+  provides Same[T = Int64]
+  operation same(a: Int64, b: Int64) -> Bool = PartialEq.eq(a, b)
 end
+sort IntLess
+  provides Less[T = Int64]
+  operation less(a: Int64, b: Int64) -> Bool = a < b
+end
+operation main() -> Int64 = Pick.smaller(5, 3)                    -- 3
 ```
 
-### Per-op requirements-tree
+| call | class | dictionary |
+|---|---|---|
+| `Same.same(a, b)` in `smaller` | `DeferToRequirement`, slot 0 | — |
+| `Less.less(a, b)` in `smaller` | `DeferToRequirement`, slot 1 | — |
+| `Pick.smaller(5, 3)` in `main` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntSame), Dictionary(impl: IntLess), impl: Pick)` |
 
-`Tagged.unwrap` doesn't call any spec ops. Tagged has no `requires`. Tree:
+The sub-dictionaries follow `Pick`'s `requires` in declaration order (design §2.3), and the body's two
+calls read slots 0 and 1 by the names the frame expansion gave them.
 
-```
-Tagged-tree = RequiresNode(Tagged, [])
-```
+## Example 5 — An operation's own requirement, recursion, lambdas (the stdlib `Monad`)
 
-Inserted requirement param: `__req_self_tagged` (could also be omitted if the body doesn't use Self — see Notes).
-
-### Elaborated body
-
-```
-params:       [x]
-requirements: [__req_self_tagged : Tagged]    -- present by convention; body doesn't use it
-body: match_expr(
-  scrutinee = x,
-  arms = [arm(pattern = tagged_pat(v), body = var_ref(v))]
-)
-```
-
-### Notes
-
-- Phantom params (Tag here) don't appear in the requirements-tree because they don't drive any spec-op dispatch.
-- If `Tagged.unwrap`'s body genuinely doesn't reference Self, the elaborator could elide `__req_self_tagged` and pass `requirements = []`. Implementations that always include Self for uniformity are also valid.
-- Both UserId.unwrap and PostId.unwrap could share the same `unwrap` body (they DO, since it's inherited from Tagged).
-
-## Example 7 — Conditional default (`Eq[List[T]] :- Eq[T]`)
-
-### Source
+`anthill.prelude.Monad[M[T]]` declares `pure`, `flatMap` and `map`; `Option` provides it.
 
 ```anthill
-sort EqList
-  fact Eq[T = List[T = ?A]] :- Eq[T = ?A]
-
-  operation eq(xs: List[T = ?A], ys: List[T = ?A]) -> Bool =
-    match (xs, ys)
-      case (nil(), nil()) -> true
-      case (cons(x, rest_x), cons(y, rest_y)) ->
-        and(eq(x, y), eq(rest_x, rest_y))   -- inner eq: Eq[T = ?A]; outer recursion: Eq[T = List[?A]]
-      case _ -> false
-end
+operation mapM[F[T], A, B](f: (A) -> F[B], xs: List[A]) -> F[List[B]] requires Monad[M = F] =
+  match xs
+    case nil -> Monad.pure(nil)
+    case cons(h, t) ->
+      Monad.flatMap(f(h), lambda y -> Monad.flatMap(mapM(f, t), lambda ys -> Monad.pure(cons(y, ys))))
+operation pos(x: Int64) -> Option[Int64] = if x > 0 then some(x) else none
+operation allPos() -> Option[List[Int64]] = mapM(pos, [1, 2, 3])      -- some([1, 2, 3])
+operation notAllPos() -> Option[List[Int64]] = mapM(pos, [1, -2, 3])  -- none
 ```
 
-### Per-op requirements-tree
+| call | class | dictionary |
+|---|---|---|
+| every `Monad.pure` / `Monad.flatMap` in `mapM`, inside the lambdas too | `DeferToRequirement`, slot 0 | — |
+| `mapM(f, t)` (the recursion) | `ConcreteApplyWithin` → `mapM` | `op_dicts[0] = var_ref(__req_monad)` — the caller's own, forwarded |
+| `mapM(pos, [1, 2, 3])` in `allPos` | `ConcreteApplyWithin` → `mapM` | `op_dicts[0] = Dictionary(impl: Option)` |
+| `pos` passed as `f` | `EtaOpRef` (no dictionary: `pos` requires nothing) | — |
 
-EqList's `requires` chain: `[Eq[T = ?A]]` (from the conditional clause's subgoal). Tree:
+Three things this shows:
 
-```
-EqList-tree = RequiresNode(EqList, [
-  RequiresNode(Eq, [])    -- the inner element's Eq
-])
-```
+- **An operation's own `requires`** rides the call's `op_dicts` stamp, not a parent bundle: `mapM`
+  belongs to no sort that `requires` anything.
+- **Recursion forwards** the frame's requirement (`var_ref(__req_monad)`); no dictionary contains
+  itself (design §2.2).
+- **A lambda runs in its creation scope** (design §10.1): the calls inside `lambda y -> …` and
+  `lambda ys -> …` read `mapM`'s `Monad` slot, which the closure captured where it was made, though
+  `Option.flatMap` applies it.
 
-Inserted requirement params for `EqList.eq`: `__req_self_eqlist`, `__req_inner_eq`.
-
-The body has TWO eq calls:
-1. `eq(x, y)` on `?A` — dispatches through `__req_inner_eq`.
-2. `eq(rest_x, rest_y)` on `List[?A]` — self-recursion, direct call to `EqList.eq`, forwarding `__req_self_eqlist`.
-
-### Elaborated body
-
-```
-params:       [xs, ys]
-requirements: [__req_self_eqlist : Eq[List], __req_inner_eq : Eq]
-body: match_expr(
-  ...
-  arms with cons-cons branch:
-    apply_within(
-      fn = and,
-      args = [
-        -- inner element call: Defer dispatch via the element's Eq
-        apply_within(fn = Eq.eq, args = [x, y], requirements = [var_ref(__req_inner_eq)]),
-        -- self-recursion: Direct call by impl name, forward Self
-        apply_within(fn = EqList.eq, args = [rest_x, rest_y], requirements = [var_ref(__req_self_eqlist)])
-      ],
-      requirements = []
-    )
-  ...
-)
-```
-
-### Call-site translation
-
-Caller calling `eq(xs, ys)` for `xs, ys : List[T = Int64]`:
-
-- SLD synthesis: want `Eq[T = List[T = Int64]]`. Match conditional with `?A = Int64`. Subgoal: `Eq[T = Int64]` → IntEq.
-- Pin-now construction at the call site:
-  ```
-  apply_within(
-    fn = Eq.eq,                                          -- Defer through the spec
-    args = [xs, ys],
-    requirements = [construct_requirement(EqList, [
-      construct_requirement(IntEq, [])
-    ])]
-  )
-  ```
-
-At frame push for `EqList.eq`:
-- `__req_self_eqlist` = the EqList dict
-- `__req_inner_eq` = the IntEq dict (from `__req_self_eqlist.sub_requires[0]`)
-
-The body then:
-- `apply_within(fn = Eq.eq, args = [x, y], requirements = [var_ref(__req_inner_eq)])` → dispatches IntEq.eq.
-- `apply_within(fn = EqList.eq, args = [rest_x, rest_y], requirements = [var_ref(__req_self_eqlist)])` → recurses with the same EqList dict.
-
-### Notes
-
-- The body's two requirement bindings (`__req_self_eqlist`, `__req_inner_eq`) come from the dispatching dictionary's sub-tree expansion at frame push. Body uses them by name.
-- The single-entry channel carries the full tree; the runtime does the expansion.
-- Self-recursion forwards Self via `var_ref(__req_self_eqlist)` — no cycle in the dictionary tree.
-
-## Example 8 — Recursive instance chain (`Eq[List[List[X]]]`)
-
-This example extends Example 7 by one nesting level — the SAME body and the SAME impl, applied recursively at construction time.
-
-### Setup
-
-(Same `EqList` sort as Example 7, plus a base impl `EqX` for some sort `X`.)
-
-Concrete query: caller has `xss, yss : List[T = List[T = X]]` and an `EqX` impl in scope; calls `eq(xss, yss)`.
-
-### SLD synthesis chain
-
-Caller resolving `Eq[T = List[T = List[T = X]]]`:
-
-| Step | Goal | Match | Resolved as |
-|---|---|---|---|
-| 1 | `Eq[List[List[X]]]` | conditional with `?A = List[X]` → subgoal `Eq[List[X]]` | (descend) |
-| 2 | `Eq[List[X]]` | conditional with `?A = X` → subgoal `Eq[X]` | (descend) |
-| 3 | `Eq[X]` | base fact → `EqX` | leaf |
-
-### Pin-now construction
-
-```
-construct_requirement(EqList, [
-  construct_requirement(EqList, [
-    construct_requirement(EqX, [])
-  ])
-])
-```
-
-This nested literal evaluates at runtime to a tree of arena handles:
-
-```
-env_X    : { functor: EqX,    sub_requires: [] }
-env_LX   : { functor: EqList, sub_requires: [env_X] }
-env_LLX  : { functor: EqList, sub_requires: [env_LX] }
-```
-
-No cycles: each dictionary's `sub_requires` references only earlier-constructed dicts.
-
-### Call-site IR
-
-```
-apply_within(
-  fn = Eq.eq,
-  args = [xss, yss],
-  requirements = [construct_requirement(EqList, [
-    construct_requirement(EqList, [
-      construct_requirement(EqX, [])
-    ])
-  ])]
-)
-```
-
-### Runtime trace (one cons-cons step at the outer level)
-
-The body of EqList.eq executes for outer `xss = cons(xs, rest_xss)`, `yss = cons(ys, rest_yss)`. Each element xs / ys is itself `List[X]`.
-
-1. **Frame for outer call**: `__req_self_eqlist = env_LLX`, `__req_inner_eq = env_LX` (expanded from env_LLX.sub_requires).
-
-2. **Inner-element call** `eq(xs, ys)` where `xs, ys : List[X]`:
-   ```
-   apply_within(
-     fn = Eq.eq,
-     args = [xs, ys],
-     requirements = [var_ref(__req_inner_eq)]    -- env_LX
-   )
-   ```
-   At runtime: dispatching dict = env_LX; functor = EqList → resolves EqList.eq. New frame: `__req_self_eqlist = env_LX`, `__req_inner_eq = env_X` (from env_LX.sub_requires[0]).
-
-3. **One more level down**: this body's inner-element call `eq(x, y)` where `x, y : X`:
-   ```
-   apply_within(fn = Eq.eq, args = [x, y],
-                requirements = [var_ref(__req_inner_eq)])     -- env_X
-   ```
-   At runtime: dispatching dict = env_X; functor = EqX → resolves EqX.eq. EqX.eq's body runs on Xs.
-
-4. **Self-recursion paths** (at each level):
-   - Outer-level recursion on `rest_xss, rest_yss`:
-     ```
-     apply_within(fn = EqList.eq, args = [rest_xss, rest_yss],
-                  requirements = [var_ref(__req_self_eqlist)])    -- forward env_LLX
-     ```
-   - Inner-level recursion on `rest_xs, rest_ys`:
-     ```
-     apply_within(fn = EqList.eq, args = [rest_xs, rest_ys],
-                  requirements = [var_ref(__req_self_eqlist)])    -- forward env_LX (the inner frame's Self)
-     ```
-
-The body code is identical in every frame; only the dictionary values bound to `__req_self_eqlist` / `__req_inner_eq` differ.
-
-### Why this works without cycles
-
-- Each `construct_requirement` builds a dictionary pointing only to **already-constructed** sub-instances. Arena handles flow upward, never inward.
-- Self-recursion uses the impl-op name (`EqList.eq`), forwarding the current Self; no Self-reference inside any dictionary.
-
-### Notes
-
-- The chain depth equals the type's nesting depth. Each level adds one outer `construct_requirement` wrapping the inner.
-- The single body of EqList.eq is reused at every level; per-frame `__req_self_eqlist` / `__req_inner_eq` differ.
-
-## Example 9 — Same sort at two type-args (`requires Ord[A]` and `requires Ord[B]`)
-
-When a sort has two `requires` clauses naming the **same sort but at different type-args**, they're treated as two distinct entries in the requires-chain.
-
-### Source
+## Example 6 — A conditional provision, one level
 
 ```anthill
-sort Pair
+sort Desc
+  sort T = ?
+  operation describe(x: T) -> Int64
+end
+sort IntDesc
+  provides Desc[T = Int64]
+  operation describe(x: Int64) -> Int64 = x
+end
+sort Box
+  sort T = ?
+  entity box(v: T)
+end
+sort BoxDesc
+  sort E = ?
+  provides Desc[T = Box[T = E]] :- Desc[T = E] where
+    operation describe(x: Box[T = E]) -> Int64 = Desc.describe(x.v) + 100
+  end
+end
+operation one() -> Int64 = Desc.describe(box(v: 5))                -- 105
+```
+
+The member is written in the provision's `where` block: a provision's conditions are in scope only for
+the operations written there (proposal 066); written beside the provision, `BoxDesc.describe` is refused
+at load ("whose `Desc` evidence is a condition of `provides Desc[…] :- … where … end`").
+
+| call | class | dictionary |
+|---|---|---|
+| `Desc.describe(box(v: 5))` in `one` | `ConcreteApplyWithin` `Desc.describe` → `BoxDesc.describe`, resolved tree `BoxDesc[IntDesc]` | dispatch `Dictionary(Dictionary(impl: IntDesc), impl: BoxDesc)` |
+| `Desc.describe(x.v)` in `BoxDesc.describe` | `DeferToRequirement`, slot 0 | the condition `Desc[T = E]` — the provider half (design §2.3) |
+
+## Example 7 — A conditional provision, nested
+
+The same program:
+
+```anthill
+operation two() -> Int64 = Desc.describe(box(v: box(v: 5)))        -- 205
+operation viaReq[X](x: X) -> Int64 requires Desc[T = X] = Desc.describe(x)
+operation three() -> Int64 = viaReq(box(v: box(v: 5)))             -- 205
+```
+
+| call | class | dictionary |
+|---|---|---|
+| `Desc.describe(box(v: box(v: 5)))` in `two` | `ConcreteApplyWithin` → `BoxDesc.describe`, tree `BoxDesc[BoxDesc[IntDesc]]` | `Dictionary(Dictionary(Dictionary(impl: IntDesc), impl: BoxDesc), impl: BoxDesc)` |
+| `Desc.describe(x)` in `viaReq` | `DeferToRequirement`, slot 0 | — |
+| `viaReq(box(v: box(v: 5)))` in `three` | `ConcreteApplyWithin` → `viaReq` | `op_dicts[0]` = the same three-level dictionary |
+
+The chain's depth is the type's nesting depth; one body of `BoxDesc.describe` runs at every level,
+each time with the level's dictionary as `__req_self` and its child as the condition's slot.
+
+## Example 8 — One spec at two types
+
+```anthill
+sort Less
+  sort T = ?
+  operation less(a: T, b: T) -> Bool
+end
+sort IntLess
+  provides Less[T = Int64]
+  operation less(a: Int64, b: Int64) -> Bool = a < b
+end
+sort Rank
+  entity rank(n: Int64)
+end
+sort RankLess
+  provides Less[T = Rank]
+  operation less(a: Rank, b: Rank) -> Bool = a.n > b.n
+end
+sort Pair2
   sort A = ?
   sort B = ?
-  requires Ord[T = A]
-  requires Ord[T = B]
-
-  entity pair(a: A, b: B)
-
-  operation cmp(p1: Pair[A=A, B=B], p2: Pair[A=A, B=B]) -> Int64 =
-    let ca = compare(p1.a, p2.a)         -- A-typed comparison
-    in if ca != 0
-       then ca
-       else compare(p1.b, p2.b)          -- B-typed comparison
+  requires Less[T = A]
+  requires Less[T = B]
+  entity pr(a: A, b: B)
+  operation before(p: Self, q: Self) -> Bool =
+    if Less.less(p.a, q.a) then true else Less.less(p.b, q.b)
 end
+operation main() -> Bool = Pair2.before(pr(a: 1, b: rank(n: 3)), pr(a: 1, b: rank(n: 2)))   -- true
 ```
 
-### Per-op requirements-tree
+| call | class | dictionary |
+|---|---|---|
+| `Less.less(p.a, q.a)` | `DeferToRequirement`, slot 0 | — |
+| `Less.less(p.b, q.b)` | `DeferToRequirement`, slot 1 | — |
+| `Pair2.before(…)` in `main` | `ConcreteApplyWithin` | `Dictionary(Dictionary(impl: IntLess), Dictionary(impl: RankLess), impl: Pair2)` |
 
-```
-Pair-tree = RequiresNode(Pair, [
-  RequiresNode(Ord, []),    -- for A
-  RequiresNode(Ord, [])     -- for B
-])
-```
+Two requirements of one spec at two instances are two slots; each call is attributed to the slot whose
+instance its argument is at.
 
-Inserted requirement params: `__req_self_pair`, `__req_ord_a`, `__req_ord_b`.
+## Example 9 — A provider supplying apart at two applications
 
-### Elaborated body
-
-```
-params:       [p1, p2]
-requirements: [__req_self_pair : Pair, __req_ord_a : Ord[A], __req_ord_b : Ord[B]]
-body: let_expr(
-  binding = ca,
-  rhs = apply_within(
-    fn = Ord.compare,
-    args = [p1.a, p2.a],
-    requirements = [var_ref(__req_ord_a)]
-  ),
-  body = if_expr(
-    cond = apply_within(fn = ne, args = [ca, 0], requirements = []),
-    then = ca,
-    else = apply_within(
-      fn = Ord.compare,
-      args = [p1.b, p2.b],
-      requirements = [var_ref(__req_ord_b)]
-    )
-  )
-)
+```anthill
+sort Tag
+  sort T = ?
+  operation tag(x: T) -> Int64
+end
+sort Foo
+  entity foo
+end
+sort Bar
+  entity bar
+end
+sort WT
+  provides Tag[T = Foo, tag = WT.tagFoo]
+  provides Tag[T = Bar, tag = WT.tagBar]
+  operation tagFoo(x: Foo) -> Int64 = 1
+  operation tagBar(x: Bar) -> Int64 = 2
+end
+operation viaReq[X](x: X) -> Int64 requires Tag[T = X] = Tag.tag(x)
+operation go() -> Int64 = viaReq(foo) + 10 * viaReq(bar)            -- 21
 ```
 
-Two distinct named bindings (`__req_ord_a` and `__req_ord_b`). They share a sort name (Ord) but at different type-args.
+| call in `go` | dictionary (`op_dicts[0]`) |
+|---|---|
+| `viaReq(foo)` | `Dictionary(impl: WT, at: SortView(Tag, T: Foo))` |
+| `viaReq(bar)` | `Dictionary(impl: WT, at: SortView(Tag, T: Bar))` |
 
-### Call-site translation
+`WT` provides `Tag` at two applications and binds `tag` apart at them, so its dictionaries carry the
+application under `at` (WI-20261122-CXR5B), and `Tag.tag(x)` in `viaReq` runs `tagFoo` or `tagBar` by
+it (design §5.2). A provider at one application writes no `at`.
 
-Caller D using `Pair[A=Int64, B=String]`:
+## Example 10 — Requirements in rule bodies
 
+```anthill
+sort Less
+  sort T = ?
+  operation less(a: T, b: T) -> Bool
+end
+sort IntLess
+  provides Less[T = Int64]
+  operation less(a: Int64, b: Int64) -> Bool = a < b
+end
+rule cmp[A](?a: A, ?b: A, ?c) :- Less[T = A], Less.less(?a, ?b, ?c)
+rule ints(?c) :- cmp(1, 2, ?c)                                       -- ?c = true
+rule outer[A](?a: A, ?b: A, ?c) :- Less[T = A], cmp(?a, ?b, ?c)
+rule viaOuter(?c) :- outer(3, 2, ?c)                                 -- ?c = false
 ```
-apply_within(
-  fn = Pair.cmp,
-  args = [p1, p2],
-  requirements = [construct_requirement(PairImpl_Int_String, [
-    construct_requirement(IntOrd, []),
-    construct_requirement(StringOrd, [])
-  ])]
-)
-```
 
-At frame push:
-- `__req_self_pair` = the PairImpl_Int_String dict
-- `__req_ord_a` = IntOrd (from sub_requires[0])
-- `__req_ord_b` = StringOrd (from sub_requires[1])
+`cmp` declares its requirement — the introducer `[A]` and the guard `Less[T = A]` (design §8.1). The
+goal `cmp(1, 2, ?c)` is at `Int64`, so it passes a dictionary built at load from `IntLess`'s provision;
+`outer` declares the same requirement and passes its own on to `cmp` (design §8.2). Without the
+guard, `rule outer(?a, ?b, ?c) :- cmp(?a, ?b, ?c)` is refused at load: it declares no `Less`.
 
-The body then dispatches Ord.compare twice — first through IntOrd, then through StringOrd.
+---
 
-### Notes
+## What the examples have in common
 
-- Same-sort-name bounds aren't unusual — any sort parametric in multiple types (Pair, Map, BiFunctor, …) will frequently have multiple instances of the same constraint sort.
-- Each named binding is independent: caller can pass impls for entirely unrelated types (Int64 + String).
-- Compare with Example 4: that had **different sort names** (Eq + Ord) at the same T. This example has the **same sort name** (Ord) at different type-args. Both produce length-2 requires-chains; the difference is in the dictionary's sub-instance functors.
-
-## Summary observations
-
-Across all nine examples, the pattern is consistent:
-
-- **Every `apply_within` has exactly one entry in its `requirements` channel** — the dispatching `ResolvedSortNode`. Sub-instances are bundled inside.
-- **Spec-op calls** become either:
-  - `apply_within(fn = ImplOp, args, requirements = [<dict>])` — Pin-now / Direct, `fn` is the resolved impl-op.
-  - `apply_within(fn = SpecOp, args, requirements = [<dict>])` — Defer, `fn` is the spec-op; the interpreter resolves via the dictionary's functor at runtime.
-- **Self-recursion in conditional impls** uses Direct dispatch with the impl's own qualified op name, forwarding Self via `var_ref`.
-- **Multi-bound ops** have requires-trees with multiple sub-nodes; the elaborator synthesizes one named binding per sub-node, all populated from the dispatching dict's sub-tree at frame push.
-- **Conditional instances** materialize as chained `construct_requirement` literals at Pin-now sites; the runtime arena holds one slot per constructed level.
-- **Lambdas** capture the current Self (and any sub-instances they reference) at construction time; closures replay the captured scope on invocation.
-- **Recursive calls** forward the current frame's Self via `var_ref(__req_self_<sort>)` — the recursive frame runs in the same dictionary scope.
-
-The IR translation is mechanical given:
-1. Per-op requirements-tree (computed by body walk + fixed-point for mutual recursion) and the elaborator's name synthesis per node.
-2. The canonical ordering of sub-requires (**declaration order in source**).
-3. SLD synthesis at each call site to resolve dictionaries from the caller's `fact …` declarations and construct them via `construct_requirement`.
-
-The runtime is uniform: `requirements[0]` of any `apply_within` evaluates to one dictionary; the callee's frame is populated by Self + sub-tree expansion. The body reads requirement params via `var_ref(<synthesized_name>)` — same as ordinary locals. No `requirement_at_current` primitive, no fn-position requirement form. `requirement_at_sort` and `construct_requirement` appear at call sites (and inside `construct_requirement` nesting) — not inside bodies.
+- **A dictionary is a value**, `Dictionary(sub… , impl: P)` with `at` where the provider supplies
+  apart; its children follow the layout (design §2.3), and equal instances give equal values.
+- **The typer decides each call's class at load**, and where the dictionary is built: a parent
+  bundle for a call into a sort that `requires`, a dispatch dictionary for a pinned spec operation, an
+  `op_dicts` entry for an operation's own requirement, a frame slot read for a call through a
+  requirement in scope.
+- **A body is typed once**; its calls read requirement parameters by name, and only the dictionaries
+  its callers pass differ.
+- **Which member a dispatch runs is resolved when it runs** (design §5.2), from the dictionary's
+  provider and application — the per-call query that the decided direction (design §16.2) moves into
+  the dictionary, where a dispatch will read it.
