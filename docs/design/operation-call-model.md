@@ -114,21 +114,23 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
   `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
   Without `labels`, `(a: Int64, b: String)` and `(b: Int64, a: String)` would have one dictionary.
 
-**A member holds a `Symbol`, and calling it looks the implementation up by that symbol.** The
+**A member holds a `Symbol`, and calling a member is a call of that operation by name.** The
 implementation is an operation; the member holds the symbol it is named by, as `impl` holds the
 provider's. A `Symbol` is an interned name (the `SymbolTable` maps names to symbols and holds nothing
-else). Calling a member looks the operation up in the knowledge base by its symbol — its body
-(`KnowledgeBase::op_body_node`), or the host function registered for it (`host_fns`) — and enters it
-with the dictionary as its environment: `__req_self` bound to the dictionary, and its requirements to
+else). Calling a member does what every call of a named operation does — `foo(x)` holds `foo`'s symbol
+too: it reads the operation's record under the symbol (`op_records`, one hash-map read, no search) —
+its body (`KnowledgeBase::op_body_node`), or the host function registered for it (`host_fns`) — and
+enters it with the dictionary as its environment: `__req_self` bound to the dictionary, and its requirements to
 the sub-dictionaries §2.3's layout gives it (§4.2). Where the implementation is the default, the
 symbol is the spec operation's own, and its default body runs, entered so. Outside the dictionary,
 `Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
 *Two lookups, one of them at creation.* **Which** implementation a member holds — the choice among
 own member, binding, witness member and default, at the application — is made once, where the
-dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol: one map read,
-the dereference every call of a named operation makes (`foo(x)` holds `foo`'s symbol too), and no
-selection. The body is not copied into the dictionary: a dictionary stays a ground term that compares
+dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol, as for any call by
+name: no selection, so a call through a dictionary costs what a direct call costs. (Making every call
+skip even the map read — operations indexed densely, or a call node caching its callee — is an
+optimization of all calls, not of dictionaries; generated C++ and Rust call the function directly.) The body is not copied into the dictionary: a dictionary stays a ground term that compares
 as data; the body is not final when the dictionary is built (dictionaries are built while typing, and
 the insertion pass rewrites bodies after it, §6.1); and a host implementation has no body to copy.
 
