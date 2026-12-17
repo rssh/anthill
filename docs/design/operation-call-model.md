@@ -140,7 +140,11 @@ constructs from a resolved tree (§2.1). None of them chooses anything.
 Nothing in this step looks at an argument's value.
 
 **3. Give the callee its requirements.** The callee's frame binds its requirement parameters by name
-(§4.1). They come from three sources, and the typer decides each on its own (§6.2):
+(§4.1). One rule fills them (kernel-language §8.7): **an operation's `requires` are filled where the
+operation is chosen to run.** A direct call chooses the operation it names, so the call fills them. A
+call through a dictionary runs what the dictionary holds, chosen where the dictionary was built, so
+the chosen implementation's `requires` were filled there and travel in the dictionary. The typer
+fills them from three sources, each decided on its own (§6.2):
 
 - **The frame of the callee's sort.** Where the call enters through a dictionary `d`, `__req_self` is
   bound to `d`, and each name in the chain of the callee's sort to the sub-dictionary of `d` that
@@ -148,20 +152,21 @@ Nothing in this step looks at an argument's value.
   instance the caller runs at, takes the caller's requirements instead (`CalleeFrame::Inherited`).
   A plain `apply` passes no frame: its callee's sort has no `requires`, and the callee is no default
   body (a default body reads the dictionary it is entered with, to dispatch its siblings).
-- **The operation's own `requires`.** Their parameters are bound to the dictionaries the call built
-  for them, which ride on the call's `op_dicts` stamp. That holds for every call of an operation with
-  a `requires` of its own, whatever its frame.
-- **A default body's own `requires`.** A default body can declare a `requires` over the spec's
-  parameters: `PartialOrd.gt` is declared `requires WeakOrd[T]`. That slot is resolved at the call
-  where the dictionary is built, at the types known there, because that is where the default is
-  chosen as the implementation (§16.4). In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
-  `PartialOrd[T = Point]`. `Point` writes no `gt`, so `gt`'s implementation is the default, and the
-  typer resolves the default's slot there: `WeakOrd[T = Point]`. The resolved dictionary is laid into
-  `d`'s provider half (§2.3), as the `requires` of a member a provision binds are, and the default's
-  frame reads it from there. The call inside `bigger`, at the unknown `A`, fills nothing for it:
-  `bigger` holds only `PartialOrd[T = A]` (kernel-language §8.7). A dictionary is acyclic (§2.2), so
-  such a slot is refused at load where its dictionary would contain the dictionary being built: a
-  default of `Show` declared `requires Pretty[T]`, where `Pretty requires Show[T]`.
+- **The `requires` of the operation the call names.** Their parameters are bound to the
+  dictionaries the call built for them, which ride on the call's `op_dicts` stamp. That holds for
+  every call of an operation with a `requires` of its own, whatever its frame, except a `requires`
+  written on a spec operation that has a body: that one is its default's (next item).
+- **The implementation's own `requires`, for a call through a dictionary.** They are in the
+  dictionary's provider half (§2.3), filled where the dictionary was built. A member another sort's
+  provision binds brings that sort's `requires`. The spec's default brings the `requires` written on
+  the spec operation over the spec's parameters: such a `requires` is the default's, not a condition
+  on every call of the operation. In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
+  `PartialOrd[T = Point]`; `Point` writes no `gt`, so `gt`'s implementation is the default, and its
+  `requires WeakOrd[T]` is filled there with `WeakOrd[T = Point]` (§16.4). The call inside `bigger`,
+  at the unknown `A`, fills nothing for it: the dictionary it passes on already carries it. A
+  dictionary is acyclic (§2.2), so such a requirement is refused at load where its dictionary would
+  contain the one being built: a default of `Show` declared `requires Pretty[T]`, where `Pretty
+  requires Show[T]`.
 
 A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
@@ -1095,7 +1100,9 @@ it: with its implementations in it, which provision built a dictionary is not re
 ### 16.4 A default body's slot is resolved where the dictionary is built (the user, 2026-12-17)
 
 A default body's `requires` over the spec's parameters (`PartialOrd.gt`'s `requires WeakOrd[T]`) is a
-requirement slot like any operation's own, resolved when a call is loaded at known types. The call
+requirement slot like any operation's own, resolved when a call is loaded at known types: the general
+rule, that an operation's `requires` are filled where the operation is chosen to run (kernel-language
+§8.7), applied to the default. The call
 that chooses the default as an implementation is the one that builds the dictionary, so the slot is
 resolved there, at the provision's types, and travels in the dictionary's provider half (§1.2,
 step 3; §2.3). A call at an unknown type that holds the spec's dictionary fills nothing for it.
