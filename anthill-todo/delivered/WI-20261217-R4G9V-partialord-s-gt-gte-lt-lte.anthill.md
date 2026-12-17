@@ -3,9 +3,9 @@
 - id: WI-20261217-R4G9V-partialord-s-gt-gte-lt-lte
 - created: 2026-12-17T03:04:14Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-17T03:04:14Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-17T11:58:01Z
 
 - acceptance: cargo-test
 
@@ -33,3 +33,10 @@ MEASURED FOR (A), 2026-12-17, with the stdlib edited (not committed):
 ALSO: kernel-language.md's ordering-tower examples and §8.7's `PartialOrd.gt` example (the default-body rule then has no stdlib instance, and its example becomes a user program's), library proposal 007, `ordered.anthill`'s header comments. operation-call-model.md §1.2's note, §16.4 and WI-20261216-P0R3N item (5) point here for the tower change. scaland loads the same stdlib, so its suite runs too.
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh): the chosen option; `Float`, `Int64`, `Pair`, a compare-only `WeakOrd` carrier and an `Ord`-only carrier each answer gt/gte/lt/lte/max/min, driven through generic callers holding `PartialOrd`, `WeakOrd` and `Ord`; the layout row's back-out measured (the arity error returns); the migrated fixtures listed; full gate green, `scripts/families.sh` green, scaland `sbt testFull` green.
+
+## Changes
+
+### 2026-12-17T11:57:54Z — feedback — user
+
+Delivered e056f5fe8. Option (B), decided with the user 2026-12-17: PartialOrd declares partialCompare(a, b) -> Option[Int64] and writes gt/gte/lt/lte from it; WeakOrd provides PartialOrd[T = T, partialCompare = WeakOrd.partialCompareByCompare] in place of requires PartialOrd[T], so a carrier writing compare (or providing only Ord) has the comparisons; Float writes an IEEE partialCompare; Int64/String/BigInt keep their host gt and bind partialCompare to WeakOrd's. Making WeakOrd's provision run took a language rule (kernel-language §5.1, approved by the user): S provides X gives X at the types where S holds, and only there — a spec provision that binds an operation is conditioned on its provider, its dictionary carries the carrier's own S. A type writing its own version of an operation it reaches through such a provision is refused at load until WI-20261216-P0R3N (its item 6). Tests: wi_r4g9v_provides_holds_where_its_provider_does_test, back-outs in its header.
+
