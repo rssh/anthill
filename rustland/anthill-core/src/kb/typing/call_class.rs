@@ -1326,15 +1326,12 @@ fn provides_spec_itself(kb: &KnowledgeBase, provider: Symbol, spec_op: Symbol) -
     let Some(spec) = impl_parent_sort_of_op(kb, spec_op) else {
         return true;
     };
-    // A row forwarded from the carrier's provision of a sort with abstract values
-    // (`Rewrap provides FiniteCollection`, derived from `Rewrap provides FiniteStream`) is that
-    // sort's provision read at the carrier, not one of the carrier's own.
+    // A row derived from a provision a sort with abstract values makes for its carriers
+    // (`Rewrap provides Stream`, derived from `Rewrap provides FiniteStream`) is that sort's
+    // provision read at the carrier, not one of the carrier's own ([`read_at_the_carrier`]).
     same_sort_canonical(kb, provider, spec)
         || provides_rows_of_provider(kb, provider).any(|row| {
-            same_sort_canonical(kb, row.spec_base, spec)
-                && !kb
-                    .derived_provision_origin_of(row.rid)
-                    .is_some_and(|origin| is_abstract_carrier_sort(kb, origin))
+            same_sort_canonical(kb, row.spec_base, spec) && !read_at_the_carrier(kb, &row)
         })
 }
 

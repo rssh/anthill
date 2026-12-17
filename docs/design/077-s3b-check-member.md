@@ -6559,3 +6559,52 @@ green, no verdict moved. The provision oracle last ran before review 2's two fix
 passed, 0 failed, two-step); not rerun. A stdlib file changed (`stdlib/anthill/cli/main.anthill`,
 `MainProvider`), so scaland ran: `sbt testFull`, 1 + 51 + 819 passed, 0 failed (2 skipped), as at
 the last run.
+
+**The WI-866 crash, fixed** (2026-12-17, its own commit after a1e24b93c; decided with the user, "Own
+commit, next"). Two places read a sort with abstract values as answering for its carriers wherever
+it provides a spec. Both now ask one question, `provides_for_its_carriers` (`typing/instances.rs`):
+the spec receives on itself (`FiniteStream provides Stream[T = T, E = E]`), or the provision binds
+the spec's carrier to the sort (`Mid provides Top[C = Self]`). `Mid provides Sp2[T = T]` is neither.
+
+- The prediction (`spec_reached_through_abstract_provision`, and the member's reader
+  `provides_spec_itself`, which asked the same) counts a derived row as the carrier's own unless it
+  comes from a provision for its carriers (`read_at_the_carrier`). `V provides Sp2[T = Int64]`,
+  derived from `V provides Mid[T = Int64]`, is `V`'s.
+- The resolver (`carrier_own_instance_goal`) takes the own-instance route only for a provision for
+  its carriers. Without this, `Sp2[T = V]` was answered by `V`'s `Mid[T = Int64]` (traced at the
+  typing of `Sp2.name(v)`), and a dictionary built there was laid out as `Mid`'s where the
+  prediction now says `Sp2`'s.
+
+Measured with the CLI (`docs/measurements/077-s3b/wi866/`), at a1e24b93c and with the fix:
+
+| program | a1e24b93c | fixed |
+|---|---|---|
+| `opaque/wi866-crash` (`V` backs no `name`) | panics at load | refused, "'rp.V' provides 'rp.Sp2' but backs no operation 'rp.Sp2.name'", as its twin without `other` is |
+| `opaque/wi866-crash-body` (a default `name`) | panics at load | loads |
+| `answers`: `direct()`, `throughMid()`, `otherOf()` | panics at load | 6, 108, 0 |
+| `witness` (`Mid` writes `name`, requires `Tag`): `atInt()`, `atV()` | panics at load | 1050, 1050 |
+| `witness-by-slot`: `atInt()`, `atV()` | panics at load | 60, 70 |
+| `witness-dict`: `viaDictAtV()` | panics at load | 70 |
+| `witness-dict`: `viaDictAtInt()` | panics at load | fails at run time (below) |
+| `route-self` (`C = Self`): `probe()` | 70 | 70 |
+
+With the resolver's check alone backed out, `viaDictAtV()` fails at run time: "dispatching dict for
+`w866d.Mid.name` has arity 1 but its requires chain wants 0 slot(s)". With the member's reader alone
+backed out, every value is the same.
+
+**Older, not fixed here:** `viaDictAtInt()` builds `Dictionary.instance[Sp2[T = Int64]]()` from `V`'s
+derived row, laid out as `Sp2`'s, and its `name` is `Mid.name`, which reads `Mid`'s `requires Sz[T]`:
+"dispatch of `w866d.Sp2.name` landed on `w866d.Mid.name`, whose parent `w866d.Mid` is neither the
+spec nor the provider of the dictionary … so its 1 requirement slot(s) cannot be filled". The same at
+a1e24b93c with `Mid` an ordinary sort (`witness-dict-plain`, no `other`): 60, 70, 70 and this
+failure. So with the fix a sort with abstract values that provides a spec at its own parameter
+behaves as an ordinary sort does. A row derived through a provision whose sort writes the spec's
+members does not carry that sort's requirements (WI-1109's derivation), an older question.
+
+Tests: `wi_p0qgf_provision_at_a_parameter_test` (6). Back-outs: the whole fix, and the prediction's
+reading alone, fail 4 at load with the WI-866 panic; the resolver's check alone fails
+`a_dictionary_at_the_carriers_type_is_the_sorts_own`; the member's reader alone fails none. The two
+controls pass in each. The neighbouring tests (wi1109–1111, wi210, wi224, wi325, wi411, wi474, wi614,
+wi714, wi841, wi866, the p0qgf, c6gk8, 2ksaa, n3w68, zpetz, v69ps files): 527 passed, 0 failed.
+Reviewed (`/code-review high`): five findings, four fixed (two doc sentences, the twin asserted,
+a stray patch file), the older failure above left.

@@ -117,13 +117,24 @@ fn host_represents(kb: &KnowledgeBase, sort: Symbol) -> bool {
 /// at it, and the carrier's own member answers where it writes one. `None` for any other
 /// candidate, and at a carrier that is itself abstract (`Iterable[C = Stream]`), whose values
 /// are instances already.
+///
+/// `None` too where `provider` provides `spec` at one of its own parameters, and not for its
+/// carriers ([`provides_for_its_carriers`]). `Mid provides Sp2[T = T]`, where `Mid` writes
+/// `name(x: T)`, answers `Sp2[T = V]` with `Mid`'s dictionary at `T = V`, as any provision does
+/// (where `Mid` writes no member of `Sp2`, the provision is a conversion, and no candidate).
+/// The instance of `Mid` at `V` is `V`'s `Mid[T = Int64]`, and it was the answer: a dictionary
+/// of `Sp2` from
+/// `V` laid out as `Mid`'s, where one that `V`'s own `Sp2[T = Int64]` answers is laid out as
+/// `Sp2`'s. Each such pair is laid out one way ([`dict_layout`]), so the two could not both be.
 pub(super) fn carrier_own_instance_goal(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
     provider: Symbol,
     impl_subst: &[(Symbol, Value)],
 ) -> Option<SortGoal> {
-    if same_sort_canonical(kb, provider, goal.spec_sort) || !is_abstract_carrier_sort(kb, provider)
+    if same_sort_canonical(kb, provider, goal.spec_sort)
+        || !is_abstract_carrier_sort(kb, provider)
+        || !provides_for_its_carriers(kb, provider, goal.spec_sort)
     {
         return None;
     }
@@ -180,6 +191,17 @@ pub(super) fn carrier_own_instance_goal(
 /// The sort with abstract values through whose provision for its carriers `provider` reaches
 /// `spec` (`Mid` for `Box` at `Top`, over `Box provides Mid` and `Mid provides Top[C = Self]`),
 /// where `provider` provides `spec` by no provision of its own. `None` otherwise.
+///
+/// A provision the loader derived for `provider` is its own unless it is a sort's provision for
+/// its carriers read at it ([`read_at_the_carrier`]), and so is the one the resolver answers
+/// with: `V provides Sp2[T = Int64]`, derived from `V provides Mid[T = Int64]` and `Mid provides
+/// Sp2[T = T]`. Counted as `Mid`'s, a dictionary of `Sp2` from `V` was predicted laid out as
+/// `Mid`'s, one slot, where the resolver built `Sp2`'s, none, and the load panicked at the WI-866
+/// check (since 3999aab91; `docs/measurements/077-s3b/wi866/`).
+///
+/// The sort found on the way is asked only whether it reaches `spec`, not whether it provides
+/// it for its carriers. That is enough while `provider` has no provision of `spec`: the
+/// resolver then builds no dictionary of `spec` from `provider` but through such a sort.
 pub(super) fn spec_reached_through_abstract_provision(
     kb: &KnowledgeBase,
     spec: Symbol,
@@ -187,10 +209,7 @@ pub(super) fn spec_reached_through_abstract_provision(
 ) -> Option<Symbol> {
     if same_sort_canonical(kb, spec, provider)
         || provides_rows_of_provider(kb, provider).any(|row| {
-            same_sort_canonical(kb, row.spec_base, spec)
-                && !kb
-                    .derived_provision_origin_of(row.rid)
-                    .is_some_and(|origin| is_abstract_carrier_sort(kb, origin))
+            same_sort_canonical(kb, row.spec_base, spec) && !read_at_the_carrier(kb, &row)
         })
     {
         return None;
@@ -202,6 +221,43 @@ pub(super) fn spec_reached_through_abstract_provision(
                 && is_abstract_carrier_sort(kb, a)
                 && sort_provides(kb, a, spec)
         })
+}
+
+/// Proposal 073 §2 — does the sort with abstract values `sort` provide `spec` FOR ITS CARRIERS:
+/// is a carrier's instance of `spec` the carrier's own instance of `sort`? It is where `spec`
+/// receives on itself (`FiniteStream provides Stream[T = T, E = E]`: a `FiniteStream` is a
+/// `Stream`), or where the provision binds `spec`'s carrier to `sort` (`Mid provides Top[C =
+/// Self]`). A provision at one of `sort`'s own parameters is not one (`Mid provides Sp2[T = T]`,
+/// with `Sp2.name(x: T)`). It says what `Sp2` is at `Mid`'s `T`. A carrier of `Mid` has its own
+/// provision of `Sp2`, at its own `T`: `V provides Sp2[T = Int64]`, which the loader derives
+/// from `V provides Mid[T = Int64]`. And `Mid`'s instance at `V` is no answer to `Sp2[T = V]`.
+pub(super) fn provides_for_its_carriers(kb: &KnowledgeBase, sort: Symbol, spec: Symbol) -> bool {
+    let spec = kb.canonical_sort_sym(spec);
+    if spec_is_self_representing(kb, spec) {
+        return true;
+    }
+    let Some(carrier) = spec_carrier_param_or_sole(kb, spec) else {
+        return false;
+    };
+    let carrier = kb.local_name_of(carrier);
+    provides_rows_of_provider(kb, sort).any(|row| {
+        same_sort_canonical(kb, row.spec_base, spec)
+            && row.bindings(kb).iter().any(|(param, bound)| {
+                kb.local_name_of(*param) == carrier && composed_self_reference(kb, sort, bound)
+            })
+    })
+}
+
+/// Is `row`, a provision of a carrier, one the loader derived from a provision a sort with
+/// abstract values makes for its carriers ([`provides_for_its_carriers`])? Then it is that
+/// sort's provision read at the carrier, and none of the carrier's own: `Rewrap provides
+/// Stream`, derived from `Rewrap provides FiniteStream`, is answered by `Rewrap`'s instance of
+/// `FiniteStream`. A row derived through any other provision is the carrier's own, and the
+/// resolver answers with it as with a written one (`V provides Sp2[T = Int64]`).
+pub(super) fn read_at_the_carrier(kb: &KnowledgeBase, row: &ProvidesRow) -> bool {
+    kb.derived_provision_origin_of(row.rid).is_some_and(|origin| {
+        is_abstract_carrier_sort(kb, origin) && provides_for_its_carriers(kb, origin, row.spec_base)
+    })
 }
 
 /// How one field of a constructor is converted inside [`InstanceConversion::Fields`].
