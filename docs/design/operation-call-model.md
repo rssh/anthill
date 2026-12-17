@@ -14,6 +14,7 @@ note. Re-read against the code on 2026-12-16.
 |---|---|---|---|
 | a dictionary contains the implementations of its spec's operations, resolved where it is built, and a default body's slot is resolved there and laid into its provider half; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers, and a default body's slot is resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
+| a default in `PartialOrd` is written only from `PartialOrd`'s own operations, and the ordering tower has no cycle | `PartialOrd`'s `gt`/`gte`/`lt`/`lte` defaults call `WeakOrd.compare` and require `WeakOrd[T]`, and `WeakOrd requires PartialOrd[T]` | §1.2 | WI-20261217-R4G9V |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
@@ -210,13 +211,11 @@ typed as a body's call is, and it runs with the dictionaries the typer built for
 > §5.2). In step 3, a default body's slot is not in the dictionary: it is resolved each time the body
 > is entered (`Interpreter::push_spec_body_slots` asks `typing::spec_body_supply`), at the provider's
 > types, so nothing is read off the arguments, but the resolution is made at run time. Laid into the
-> dictionary, it would make the standard library's ordering tower cyclic, because `WeakOrd requires
-> PartialOrd[T]`. The tower's fix is `WeakOrd provides PartialOrd[T = T]`, as `Ord provides
-> WeakOrd[T = T]` already is. Measured 2026-12-17 with only that line changed: the `anthill-core`
-> suite gave 12 541 passed and 5 failed, and all five pin the old declaration — `wi_bvg8m` (one) and
-> `wi_zvpxs` (three) read `WeakOrd`'s `requires` clauses, and
-> `wi1110::an_ord_carrier_still_owes_eq`'s carrier, which writes only `provides Ord`, now loads with
-> `PartialOrd` derived.
+> dictionary, it would make the standard library's ordering tower cyclic: `WeakOrd requires
+> PartialOrd[T]`, and `PartialOrd`'s `gt`/`gte`/`lt`/`lte` defaults are written from `WeakOrd.compare`
+> and require `WeakOrd[T]`. WI-20261217-R4G9V moves those defaults off `WeakOrd` — a default in
+> `PartialOrd` is written only from `PartialOrd`'s own operations (decided with the user 2026-12-17)
+> — and P0R3N waits on it.
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
@@ -1112,8 +1111,9 @@ step 3; §2.3). A call at an unknown type that holds the spec's dictionary fills
 Considered and dropped, in an external review's wake (2026-12-16): a construction beside the
 implementation's symbol in `ops` — an entry of `ops` stays two symbols, and a dictionary declares no
 data records — and a load-time record keyed by provider, substituted sort and operation, a second
-thing to read on entry. Both answered a cycle the ordering tower has only because `WeakOrd requires
-PartialOrd`; the tower's own fix, `WeakOrd provides PartialOrd` (§1.2's note), removes it.
+thing to read on entry. Both answered a cycle the ordering tower has only because `PartialOrd`'s
+defaults are written from `WeakOrd.compare` while `WeakOrd requires PartialOrd`; WI-20261217-R4G9V
+removes it (§1.2's note).
 
 ## 17. Superseded — what this document said, and what replaced it
 
