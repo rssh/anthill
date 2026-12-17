@@ -3,9 +3,9 @@
 - id: WI-20261216-P0R3N-a-dictionary-contains-its
 - created: 2026-12-16T17:40:20Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-16T17:40:20Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-17T20:19:05Z
 
 - acceptance: cargo-test, scaland-sbt-test
 
