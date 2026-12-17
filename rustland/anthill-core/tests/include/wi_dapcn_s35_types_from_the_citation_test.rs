@@ -4,8 +4,10 @@
 //!
 //! Each type variable of a typed column's bound has a `SortDomain` parameter read in its clause
 //! (S3.3), and each citation passes it. When the clause opens, the variable is bound to the type
-//! that dictionary names: a part it names no type for stays a fresh variable, a type passed itself
-//! (one with no domain) is bound as itself, and an absence binds nothing. The guard in front of the
+//! that dictionary names: a part it names no type for stays a fresh variable, and a type passed
+//! itself (one with no domain) is bound as itself. (A citation whose argument is at every instance
+//! of a variable is refused at load, WI-20261216-N0XG2: it passed an absence, which bound
+//! nothing.) The guard in front of the
 //! body, the check and the fill then find the variable bound, and check the value against it:
 //! none reads the type off the value.
 //!
@@ -98,7 +100,7 @@ namespace s35a
   sort Bag
     entity bag(items: List)
   end
-  rule n4(?r: Result[T = ?t, E = ?e]) :- true
+  rule n4(?r: Result[T = ?t, E = String]) :- true
   rule viaBag(1) :- n4(ok(value: bag(items: [1])))
 end
 
@@ -173,8 +175,8 @@ fn a_tuples_dictionary_names_its_components() {
 
 /// A TYPE WITH NO DOMAIN IS PASSED, AND BOUND, AS ITSELF. `n4(ok(value: bag(items: [1])))` puts
 /// `n4`'s `?t` at `Bag`, whose domain is declined, and passes the type itself (077 S3.3). `?t` is
-/// bound to `Bag` when the clause opens. `?e` is passed an absence (`ok(…)` is at every `E`), and
-/// stays open. Fails under [B]: the guard pinned `?t` off the value.
+/// bound to `Bag` when the clause opens; `n4`'s head writes `E` (it was open, and passed an absence,
+/// until WI-20261216-N0XG2). Fails under [B]: the guard pinned `?t` off the value.
 #[test]
 fn a_type_passed_itself_is_bound_as_itself() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
@@ -241,9 +243,9 @@ namespace s35b
     rule el(?x: T) :- true
   end
 
-  -- A compound that leaves a part open, written in the goal.
-  rule elNil(1) :- Wrap.el([])
-  rule elNone(1) :- Wrap.el(none())
+  -- A compound that leaves a part open, written in the goal, and the part written in the bracket.
+  rule elNil(1) :- Wrap[T = List[T = Colour]].el([])
+  rule elNone(1) :- Wrap[T = Option[T = Colour]].el(none())
 
   -- A tuple written in the goal.
   rule anyP[P](?p: P) :- true
@@ -253,11 +255,9 @@ namespace s35b
   rule pickL[E](?x: List[T = E]) :- Wrap.el(?x)
   rule viaPickL(1) :- pickL([red])
 
-  -- A variable bound to a value at every instance.
+  -- Relations a variable bound to a value at every instance is cited at (refused at load).
   rule lst(?l: List[T = ?e]) :- true
   rule n2(?r: Result[T = String, E = ?e]) :- true
-  rule viaEmpty(1) :- ?l <=> [], lst(?l)
-  rule viaOk(1) :- ?o <=> ok(value: "s"), n2(?o)
 
   -- An entity's facts at two instances of `Holder`, for a typed query variable.
   sort Holder[E]
@@ -277,14 +277,27 @@ fn each_answers_one_reading_nothing(qns: &[&str]) {
     }
 }
 
-/// AN OPEN COMPOUND IS PASSED OVER THE ABSENCE. `Wrap.el([])` and `Wrap.el(none())` put `el`'s `T`
-/// at `List[T = ?]` and at `Option[T = ?]`: each value is a value at every element type (060.1
-/// §8.20). The goal passes `List`'s and `Option`'s `SortDomain` over WI-857's absence, and `T` is
-/// bound to the open type when `el` opens. Before S3.5b the goal passed nothing: the type is
-/// neither concrete nor at every instance as a whole, so the guard pinned `T` off the value and the
-/// fill read it. Fails under [S].
+/// AN OPEN COMPOUND IS REFUSED AT LOAD (WI-20261216-N0XG2), AND ITS PART WRITTEN IN THE BRACKET
+/// ANSWERS. `Wrap.el([])` and `Wrap.el(none())` put `el`'s `T` at `List[T = ?]` and at `Option[T =
+/// ?]`: each value is a value at every element type (060.1 §8.20), whose `SortDomain` no citation
+/// can pass. Each goal is refused, naming the open part. Written in the bracket —
+/// `Wrap[T = List[T = Colour]].el([])` — the part is fixed, and each answers `1`. Until N0XG2 the
+/// goal passed `List`'s and `Option`'s `SortDomain` over WI-857's absence, and `T` was bound to
+/// the open type when `el` opened (then failing under [S]; before S3.5b the goal passed nothing,
+/// and the guard pinned `T` off the value). FAILS with N0XG2's rule-goal refusal backed out: the
+/// bare goals load.
 #[test]
-fn an_open_compound_is_passed_over_the_absence() {
+fn an_open_compound_is_refused_at_load() {
+    let bare = ROUTES
+        .replace("Wrap[T = List[T = Colour]].el([])", "Wrap.el([])")
+        .replace("Wrap[T = Option[T = Colour]].el(none())", "Wrap.el(none())");
+    let errs = crate::common::load_errors_of(&bare);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["a part of `List[T = ?]`, which `el` reads", "a part of `Option[T = ?]`, which `el` reads"],
+        "the two bare goals",
+    );
     each_answers_one_reading_nothing(&["elNil", "elNone"]);
 }
 
@@ -307,14 +320,27 @@ fn a_compound_at_the_callers_variable_is_built_from_its_dictionary() {
     each_answers_one_reading_nothing(&["viaPickL"]);
 }
 
-/// A VARIABLE BOUND TO A VALUE AT EVERY INSTANCE PASSES THE ABSENCE. `?l <=> [], lst(?l)` puts
-/// `lst`'s `?e` at every element type, as `lst([])` would, and `?o <=> ok(value: "s"), n2(?o)` puts
-/// `n2`'s `?e` at every error type. Before S3.5b the route read `?l`'s and `?o`'s types off the
-/// typer's stamps on their leaves, where the open slot is a variable of the clause, and passed
-/// nothing. Fails under [S].
+/// A VARIABLE BOUND TO A VALUE AT EVERY INSTANCE IS REFUSED AS THE VALUE IS (WI-20261216-N0XG2).
+/// `?l <=> [], lst(?l)` puts `lst`'s `?e` at every element type, as `lst([])` would, and `?o <=>
+/// ok(value: "s"), n2(?o)` puts `n2`'s `?e` at every error type: each goal is refused at load,
+/// naming its `?e`. Until N0XG2 each passed WI-857's absence (then failing under [S]; before
+/// S3.5b the route read `?l`'s and `?o`'s types off the typer's stamps on their leaves, where the
+/// open slot is a variable of the clause, and passed nothing). FAILS with N0XG2's rule-goal
+/// refusal backed out: the two load.
 #[test]
-fn a_variable_bound_to_a_value_at_every_instance_passes_the_absence() {
-    each_answers_one_reading_nothing(&["viaEmpty", "viaOk"]);
+fn a_variable_bound_to_a_value_at_every_instance_is_refused_at_load() {
+    let errs = crate::common::load_errors_of(&ROUTES.replace(
+        "  rule n2(?r: Result[T = String, E = ?e]) :- true\n",
+        "  rule n2(?r: Result[T = String, E = ?e]) :- true\n  \
+         rule viaEmpty(1) :- ?l <=> [], lst(?l)\n  \
+         rule viaOk(1) :- ?o <=> ok(value: \"s\"), n2(?o)\n",
+    ));
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["at every instance of `lst`'s `?e`", "at every instance of `n2`'s `?e`"],
+        "the two goals",
+    );
 }
 
 /// A TYPED QUERY VARIABLE'S GOAL OVER FACTS SELECTS THEM AT ITS TYPE. `holder(?w: Wrap[T =

@@ -315,7 +315,13 @@ fn an_operation_body_citation_that_leaves_a_column_open_is_refused() {
 
 /// A CONSTRUCTION AT EVERY INSTANCE OF A SLOT FIXES IT (060.1 §8.20): `ok(value: "s")` holds no
 /// `E`, `[]` and `nil` no element, so each is a value at every instance there, as `lenOf([])`
-/// fixes its call's `T`. `err(error: ?x)` writes a variable at `E` and fixes nothing.
+/// fixes its call's `T`. `err(error: ?x)` writes a variable at `E` and fixes nothing: refused as
+/// leaving the column open.
+///
+/// Fixed at every instance, the slot is one no value stands at, and a typed column reads its
+/// `SortDomain` (077 S3.3): each goal is refused at load for THAT (WI-20261216-N0XG2), naming the
+/// slot at every instance, never as leaving the column open — and so is the written query. Until
+/// N0XG2 each passed WI-857's absence and answered `1`.
 #[test]
 fn a_construction_at_every_instance_of_a_slot_fixes_it() {
     let ns = "dapcn.s2.every";
@@ -326,23 +332,19 @@ fn a_construction_at_every_instance_of_a_slot_fixes_it() {
         &["`n2`'s column `_1`", "its `E`"],
         "a variable written at the slot",
     );
-    let src = program(
-        ns,
-        &format!(
-            "{base}  rule viaOk(?n) :- n2(ok(value: \"s\")), ?n <=> 1\n  \
-             rule viaEmpty(?n) :- lst([]), ?n <=> 1\n  \
-             rule viaNil(?n) :- lst(nil), ?n <=> 1\n"
-        ),
-    );
-    for rule in ["viaOk", "viaEmpty", "viaNil"] {
-        assert_eq!(ints(&src, &format!("{ns}.{rule}")), [1], "{rule}");
+    for (rule, goal, relation) in [
+        ("viaOk", "n2(ok(value: \"s\"))", "n2"),
+        ("viaEmpty", "lst([])", "lst"),
+        ("viaNil", "lst(nil)", "lst"),
+    ] {
+        let errs = load_errors_of(&program(ns, &format!("{base}  rule {rule}(?n) :- {goal}, ?n <=> 1\n")));
+        assert_eq!(errs.len(), 1, "{rule}: {errs:?}");
+        assert_refused_naming(&errs, &[&format!("at every instance of `{relation}`'s `?e`")], rule);
+        assert!(!errs[0].contains("left open"), "{rule}: the slot is fixed, not left open: {errs:?}");
     }
-    let mut kb = load_kb_with(&src);
-    assert_eq!(
-        pattern_answer_counts(&mut kb, &format!("{ns}.n2(anthill.prelude.Result.ok(value: \"s\"))")),
-        (1, 1),
-        "a written query"
-    );
+    let mut kb = load_kb_with(&program(ns, base));
+    let refusals = query_pattern_refusals(&mut kb, &format!("{ns}.n2(anthill.prelude.Result.ok(value: \"s\"))"));
+    assert_refused_naming(&refusals, &["at every instance of `n2`'s `?e`"], "a written query");
 }
 
 /// A CONSTRUCTION AT A SORT WITH ABSTRACT VALUES IS READ THROUGH ITS SORT'S PROVISION, as an
@@ -566,25 +568,26 @@ fn a_relation_with_guarded_parameters_is_its_routings() {
 /// A VALUE AT EVERY INSTANCE A `<=>` MAKES A VARIABLE OF FIXES THE SLOT AS WRITTEN AT THE GOAL DOES
 /// (060.1 §8.20): `?l <=> [], lst(?l)` is `lst([])`, `?o <=> ok(value: "s"), n2(?o)` is
 /// `n2(ok(value: "s"))`, as `let l = []` then `lenOf(l)` is in an operation. The first cut read the
-/// variable that holds the construction as holding a value at its slot, and refused each. A
+/// variable that holds the construction as holding a value at its slot, and refused each as
+/// leaving it open. Each is refused as `lst([])` is, for the slot at every instance whose
+/// `SortDomain` the typed column reads (WI-20261216-N0XG2; until then each answered `1`). A
 /// variable whose value is the relation's answer still holds one: `twoLists(?y, [])` with `?y` the
-/// clause's own, and `cons(head: ?h, tail: nil)`'s `?h`, are refused.
+/// clause's own, and `cons(head: ?h, tail: nil)`'s `?h`, are refused as leaving the column open.
 #[test]
 fn a_value_at_every_instance_bound_to_a_variable_fixes_the_slot() {
     let ns = "dapcn.s2.bound";
     let base = "  rule n2(?r: Result[T = String, E = ?e]) :- true\n  \
                 rule lst(?l: List[T = ?e]) :- true\n  \
                 rule twoLists(?a: List[T = ?e], ?b: List[T = ?e]) :- true\n";
-    let src = program(
-        ns,
-        &format!(
-            "{base}  rule viaEmpty(?n) :- ?l <=> [], lst(?l), ?n <=> 1\n  \
-             rule viaOk(?n) :- ?o <=> ok(value: \"s\"), n2(?o), ?n <=> 1\n  \
-             rule viaAlias(?n) :- ?l <=> [], ?m <=> ?l, lst(?m), ?n <=> 1\n"
-        ),
-    );
-    for rule in ["viaEmpty", "viaOk", "viaAlias"] {
-        assert_eq!(ints(&src, &format!("{ns}.{rule}")), [1], "{rule}");
+    for (rule, body, relation) in [
+        ("viaEmpty", "?l <=> [], lst(?l)", "lst"),
+        ("viaOk", "?o <=> ok(value: \"s\"), n2(?o)", "n2"),
+        ("viaAlias", "?l <=> [], ?m <=> ?l, lst(?m)", "lst"),
+    ] {
+        let errs = load_errors_of(&program(ns, &format!("{base}  rule {rule}(?n) :- {body}, ?n <=> 1\n")));
+        assert_eq!(errs.len(), 1, "{rule}: {errs:?}");
+        assert_refused_naming(&errs, &[&format!("at every instance of `{relation}`'s `?e`")], rule);
+        assert!(!errs[0].contains("left open"), "{rule}: the slot is fixed, not left open: {errs:?}");
     }
     assert_refused_naming(
         &load_errors_of(&program(ns, &format!("{base}  rule viaFree(?n) :- twoLists(?y, []), ?n <=> 1\n"))),

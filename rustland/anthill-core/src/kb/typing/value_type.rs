@@ -2805,7 +2805,8 @@ pub(super) struct WitnessGoal {
 /// Built in WI-1019's shape: the sub-dictionaries are POSITIONAL children (slot `k`
 /// is the k-th entry of the WI-857 dictionary layout, so the order is the identity)
 /// and the impl carrier is the one named child. A resolved tree holds no absence
-/// (WI-20260925-4ZZKZ); a value-only route's recorded one is [`dictionary_of_absence`].
+/// (WI-20260925-4ZZKZ), and a value-only route refuses the call it cannot build one for
+/// (`BridgeRequirements::Refused`, WI-20261216-N0XG2).
 ///
 /// `None` when the tree names a caller slot — `FromScope` cannot arise from the
 /// empty-scope resolution this is called on, and answering `None` rather than
@@ -2841,19 +2842,6 @@ pub(crate) fn dictionary_of_tree(
         Dictionary::build_at(kb, impl_sort, subs, labels, at)
     }
     build(kb, tree)
-}
-
-/// WI-857's marker dictionary for a slot a value-only route recorded ABSENT
-/// ([`BridgeSlot::Absent`]): no sub-dictionaries, over the marker minted for THIS absence
-/// (WI-865), so every read of it is refused naming why. `None` when the KB has no
-/// `anthill.realization.runtime.Dictionary` to name.
-pub(crate) fn dictionary_of_absence(
-    kb: &mut KnowledgeBase,
-    spec: Symbol,
-    why: UnavailableWhy,
-) -> Option<Dictionary> {
-    let marker = absence_marker_sym(kb, AbsenceRecord::Slot { spec, why });
-    Dictionary::build(kb, marker, Vec::new())
 }
 
 /// How [`typed_pattern_bounds_hold`] reads a bound whose variable the match left UNFILLED: a

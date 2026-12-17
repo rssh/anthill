@@ -74,7 +74,7 @@ pub(super) fn install_rule_provider_dictionaries(
                 matches!(t.head(kb), ViewHead::Var(Var::DeBruijn(i)) if i == requirement.carrier)
                     .then(|| NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(*v)), anchor.span, anchor.owner))).collect();
             let spec_canon = kb.canonical_sort_sym(spec);
-            let mut covered: Vec<(Rc<NodeOccurrence>, Weave)> = collect_covered_calls(kb, &body, spec_canon, &at)
+            let mut covered: Vec<(Rc<NodeOccurrence>, Weave)> = collect_covered_calls(kb, &body, spec_canon, &at, instance)
                 .into_iter()
                 .map(|call| (call, Weave::Within(None)))
                 .collect();
@@ -4110,11 +4110,61 @@ fn aligned_carrier_args(
 ///   answers `4`; over `Int64` it answered `4` only because `Int64.compare`, a host member,
 ///   was not pinned. The woven call's dictionary target replaces the pin where the resolver
 ///   reduces it (`reduce_op_value`'s `ApplyWithin` arm), so the two do not disagree.
+/// WI-20261216-N0XG2 — does a body-less `functor` of the spec perform nothing at `instance`,
+/// the requirement covering its call? Its declared row is read as an operation body under the
+/// same `requires` types the call: each member is one of the spec's own effect parameters
+/// ([`KnowledgeBase::body_less_relation_arity`] admits no other), at the binding `instance`
+/// writes for it, and the call's row is empty where every such binding is `{}`. So
+/// `MapReadable.size(?x, ?n)` — `effects E` — under the condition `MapReadable[M = M, K =
+/// String, V = Int64, E = {}]` is woven as a call with no row is, and dispatches through the
+/// condition's dictionary.
+///
+/// Unwoven, the SLD bridge ran it on the spec operation with nothing supplied and built its
+/// frame from the argument values: `size(m: M)` fixes no `K`, so `MapReadable`'s `Eq[T = K]`
+/// was an ABSENCE (the census in N0XG2), and the call reached `Map.size` by the value's sort.
+///
+/// Where a written condition covers the call, and only there: an inferred demand
+/// ([`inferred_demand`]) is a dictionary the clause is handed for a value at the abstract sort,
+/// which an operation body never infers — a parameter at `Stream` dispatches through the
+/// instance its value is (proposal 073 §2), and woven onto the clause's dictionary
+/// `wi_cbrd2_stream_pairing_test::a_receiver_at_the_abstract_sort_keeps_its_instance` answered
+/// nothing (H6323, [`KnowledgeBase::body_less_weavable_arity`]). A row member that is no
+/// parameter of the spec, or that `instance` binds to anything but `{}`, keeps the call
+/// unwoven.
+fn row_is_empty_at_requirement(kb: &KnowledgeBase, functor: Symbol, instance: TermId) -> bool {
+    if kb.body_less_relation_arity(functor).is_none() {
+        return false;
+    }
+    let Some(sig) = kb.op_record(functor).and_then(|r| r.signature.as_ref()) else {
+        return false;
+    };
+    let instance = Value::term(instance);
+    let Some(base) = sort_functor_of_view(kb, &instance) else {
+        return false;
+    };
+    let base_qn = kb.qualified_name_of(base);
+    sig.effects.iter().all(|member| {
+        let Some(param) = ref_or_nullary_name_view(kb, member) else {
+            return false;
+        };
+        let Some(short) = kb.qualified_name_of(param).strip_prefix(base_qn).and_then(|rest| rest.strip_prefix('.')) else {
+            return false;
+        };
+        instance.named_keys(kb).into_iter().any(|key| {
+            kb.local_name_of(key) == short
+                && named_child_value(kb, &instance, key).is_some_and(|value| is_empty_row(kb, &value))
+        })
+    })
+}
+
 pub(super) fn collect_covered_calls(
     kb: &KnowledgeBase,
     body_nodes: &[Rc<NodeOccurrence>],
     spec_canon: Symbol,
     at: &[Rc<NodeOccurrence>],
+    // The requirement's instance, in the clause's frame: what the call's row is read at
+    // ([`row_is_empty_at_requirement`]).
+    instance: TermId,
 ) -> Vec<Rc<NodeOccurrence>> {
     let mut out: Vec<Rc<NodeOccurrence>> = Vec::new();
     let mut stack: Vec<Rc<NodeOccurrence>> = body_nodes.iter().cloned().collect();
@@ -4154,7 +4204,10 @@ pub(super) fn collect_covered_calls(
         // population did not, and weaving a host op is unmeasured.
         let bodied =
             kb.op_body_node(*functor).is_some() && kb.functional_relation_arity(*functor).is_some();
-        if !bodied && kb.body_less_weavable_arity(*functor).is_none() {
+        if !bodied
+            && kb.body_less_weavable_arity(*functor).is_none()
+            && !row_is_empty_at_requirement(kb, *functor, instance)
+        {
             continue;
         }
         // …and a CARRIER-BEARING call only AT THE DICTIONARY'S CARRIER — one of its

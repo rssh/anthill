@@ -5026,7 +5026,7 @@ fn carriers_member_result(
         return None;
     }
     let carrier = kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head));
-    let member = resolve_op_target_checked(kb, carrier, result.op).ok()?;
+    let member = resolve_op_target(kb, carrier, result.op).ok()?;
     if member == result.op
         || impl_parent_sort_of_op(kb, member).is_some_and(|s| is_abstract_carrier_sort(kb, s))
     {

@@ -77,8 +77,8 @@ namespace shed7
   rule elInt(1)     :- Wrap.el(7)
   rule elColours(1) :- Wrap.el([red()])
   rule elInts(1)    :- Wrap.el([1, 2])
-  rule elNone(1)    :- Wrap.el(Option.none())
-  rule elNil(1)     :- Wrap.el([])
+  rule elNone(1)    :- Wrap[T = Option[T = Colour]].el(Option.none())
+  rule elNil(1)     :- Wrap[T = List[T = Colour]].el([])
   rule q(?h)        :- Wrap.same([?h], [red()])
 
   rule ints(?w: List[T = Int64]) :- true
@@ -104,12 +104,13 @@ fn drive(entry: &str) -> Result<i64, String> {
 /// one definite row each. Proposal 060 §2's table holds a bound value that conforms and is a
 /// member of its type's domain, and every type has one (user, 2026-09-25): `7` is filled by
 /// `Int64`'s waiting check, `[red()]` by `List`'s `fill` through its element's, and `[]` and
-/// `none()` take the case that reads no element — `[]` is a `List[?]` whose condition is
-/// resolved only when `fill` reads it, and its `nil` case never does.
+/// `none()` take the case that reads no element.
 ///
-/// Passes under [P] BY MEASUREMENT: the closed pin reads `[]`'s `List[T = <placeholder>]` as
-/// determined — `value_type_term`'s placeholder is no variable to it — and the `nil` case
-/// never reads the element.
+/// `[]` and `none()` are values at every element type, so cited bare (`Wrap.el([])`) they are
+/// refused at load: no `SortDomain` can be passed for the element (WI-20261216-N0XG2). They are
+/// cited with the element in the bracket, `Wrap[T = List[T = Colour]].el([])`. Until N0XG2 the
+/// bare goal loaded, and the closed pin read `[]`'s `List[T = <placeholder>]` as determined, so
+/// the row passed under [P] BY MEASUREMENT; that was measured on the bare goals.
 #[test]
 fn a_type_variable_bound_decides_every_value_it_is_handed() {
     let mut kb = crate::common::load_kb_with(PROGRAM);
@@ -120,6 +121,16 @@ fn a_type_variable_bound_decides_every_value_it_is_handed() {
             "`{r}`: one definite row",
         );
     }
+    let bare = PROGRAM
+        .replace("Wrap[T = Option[T = Colour]].el(Option.none())", "Wrap.el(Option.none())")
+        .replace("Wrap[T = List[T = Colour]].el([])", "Wrap.el([])");
+    let errs = crate::common::load_errors_of(&bare);
+    assert_eq!(errs.len(), 2, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["a part of `Option[T = ?]`, which `el` reads", "a part of `List[T = ?]`, which `el` reads"],
+        "the two bare goals",
+    );
 }
 
 /// THE TIE — one bound on two columns. `?a = [?h]` reads `T` as `List[T = ?e]`, the element
@@ -971,7 +982,9 @@ end
 ///
 /// FAILS WHEN BACKED OUT (the splice opened by `term_from_debruijn` again), MEASURED: `typed`
 /// 4 terms a query against its twin's 2, `elRed` / `elNil` / `elInts` 3 against 2, `tieq` 4
-/// against 2 — and over the whole `anthill-core` crate this row alone. `typed`'s count was
+/// against 2 — and over the whole `anthill-core` crate this row alone. `elNil` was measured on the
+/// bare `Wrap.el([])`, refused at load since WI-20261216-N0XG2; it and its twin write the element
+/// in the bracket now, and are not measured again under this back-out. `typed`'s count was
 /// measured on the bare `typed(?r)`. Since 077 S3.5c its query writes the element's type, and is
 /// not measured again under this back-out; the other shapes are asked as they were measured.
 /// (`tie`'s body was `?x <=> [1], ?r <=> [2]` until 060.1 §9 item 3 quantified the tie's `?t`,
@@ -1001,8 +1014,8 @@ namespace shed7growth
   rule typedU(?w) :- ?w <=> []
   rule elRed(1)   :- Wrap.el(red())
   rule elRedU(1)  :- Wrap.elU(red())
-  rule elNil(1)   :- Wrap.el([])
-  rule elNilU(1)  :- Wrap.elU([])
+  rule elNil(1)   :- Wrap[T = List[T = Int64]].el([])
+  rule elNilU(1)  :- Wrap[T = List[T = Int64]].elU([])
   rule elInts(1)  :- Wrap.el([1, 2])
   rule elIntsU(1) :- Wrap.elU([1, 2])
   rule tie(?x: List[T = ?t], ?r: List[T = ?t]) :- true

@@ -2997,7 +2997,7 @@ impl DictLayout {
     /// WI-866 — the layout a PRODUCER actually built, from the lengths of the two
     /// half-lists it emitted. [`dict_layout`] is the same shape PREDICTED from the
     /// two sorts alone, for the consumers that hold no goal (`expand_dispatching_dict`
-    /// at the frame push, `stand_in_requirement`); this is the one derived from the
+    /// at the frame push, `own_sort_dictionary`); this is the one derived from the
     /// list itself, so the NUMBER has the same single source the ORDER does.
     ///
     /// FOLDS THE SELF CASE, exactly as [`dict_layout`] does, so a produced and a

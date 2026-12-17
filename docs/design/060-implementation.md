@@ -774,7 +774,7 @@ the member open point 1 describes.
 that builds the string `"<Sort>.domain"` and resolves it — so the resolver knows the word `domain`
 and a naming convention. That is the shape WI-240 retired for OPERATIONS: a dictionary finds an
 operation member through `SortOpsTable` (`load::build_sort_ops_table`, from the `SortProvidesInfo`
-rows; read by `eval`'s `dispatch_via_sort_ops_table` → `typing::resolve_op_target_checked`),
+rows; read by `eval`'s `dispatch_via_sort_ops_table` → `typing::resolve_op_target`),
 replacing the `format!("{impl_qn}.{op}")` fallback. The table holds operations only, and a spec's
 RULE member — `SortDomain`'s `rule domain(?x)` — has no row, which is why S3a fell back to a name.
 So the table gets rows for rule members: `Colour provides SortDomain[T = Colour]` records that

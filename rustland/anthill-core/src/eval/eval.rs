@@ -1768,25 +1768,14 @@ impl Interpreter {
     // handles).
 
     /// WI-857 — project sub-requirement `k` out of `parent`, as an `EvalError` rather
-    /// than the arena's `panic!`. ONE owner for the two things that make a projection
-    /// impossible: the parent pins no provider (a `NoProvider` marker bundles nothing,
-    /// and a marker is reachable in a frame slot two ways — a value-only route's
-    /// recorded absence, and a host-entry stand-in's sub-slots), and a plain
-    /// out-of-range index. `start_apply_deferred`'s `proj_path` loop already stated
-    /// this intent ("a clean `EvalError` rather than the arena's `project` panic") and
-    /// was the only consumer that had it.
+    /// than the arena's `panic!`: an out-of-range index. A dictionary always names a
+    /// provider (WI-20261216-N0XG2), so no parent bundles nothing for want of one.
     fn project_requirement(
         &self,
         parent: &super::value::Dictionary,
         k: usize,
         what: &str,
     ) -> Result<super::value::Dictionary, EvalError> {
-        if let Err(msg) = crate::kb::typing::marker_refusal(&self.kb, parent.impl_sort()) {
-            return Err(EvalError::UnpinnedRequirement {
-                detail: format!("cannot read sub-requirement {k} of {what}: {msg}"),
-                marker: parent.impl_sort(),
-            });
-        }
         parent.sub(k).ok_or_else(|| {
             EvalError::Internal(format!(
                 "requirement_at_sort: index {k} out of range for {what} \
@@ -2010,7 +1999,7 @@ impl Interpreter {
     /// the reflect `Dictionary.resolveOp` / `ops` faces so they cannot drift.
     ///
     /// WI-857 — the `NoProvider` refusal rides in
-    /// [`crate::kb::typing::resolve_op_target_checked`], which is where the resolution
+    /// [`crate::kb::typing::resolve_op_target`], which is where the resolution
     /// it guards lives and therefore the only place the interpreter and the reflect
     /// `Dictionary` faces cannot drift apart. Dispatching through the marker would
     /// silently fall through to `fn_sym` — the spec's own builtin/default — i.e. take
@@ -2023,7 +2012,7 @@ impl Interpreter {
         // WI-20261122-CXR5B: at the application the dictionary is for, where it carries one
         // (`typing::dictionary_application_view`).
         crate::kb::typing::resolve_dictionary_op(&self.kb, dispatching_dict, fn_sym).map_err(|refusal| {
-            EvalError::dispatch_refused(&self.kb, fn_sym, dispatching_dict.impl_sort(), refusal)
+            EvalError::dispatch_refused(&self.kb, fn_sym, refusal)
         })
     }
 
@@ -2280,12 +2269,18 @@ impl Interpreter {
             )));
         }
         let mut requirements: SmallVec<[(Symbol, super::value::Dictionary); 2]> = SmallVec::new();
-        if let Some(parent) = crate::kb::typing::impl_parent_of_op(&self.kb, functor) {
-            let stand_in = self.stand_in_requirement(parent, parent, None)?;
-            requirements.push((self.fields.req_self, stand_in));
-        }
         for (name, slot) in names.iter().zip(slots) {
             requirements.push((*name, self.eval_requirement_chain_node(slot)?));
+        }
+        // WI-20261216-N0XG2 — the frame's own sort's dictionary over the slots it was handed, laid
+        // out for the provision the operation is a member of, as its chain is.
+        if let Some(parent) = crate::kb::typing::impl_parent_of_op(&self.kb, functor) {
+            let own: Vec<super::value::Dictionary> = requirements.iter().map(|(_, d)| d.clone()).collect();
+            let provision = crate::kb::typing::op_owner_provision(&self.kb, functor);
+            let self_slot = self.own_sort_dictionary(parent, provision, &own).map_err(|detail| {
+                EvalError::Internal(format!("a woven call of `{}`: {detail}", self.kb.qualified_name_of(functor)))
+            })?;
+            requirements.insert(0, (self.fields.req_self, self_slot));
         }
         self.dispatch_apply_with_requirements(functor, requirements, args, named_args)
     }
@@ -2883,8 +2878,8 @@ impl Interpreter {
         mut args: Vec<Value>,
         filled: SmallVec<[(Symbol, super::value::Dictionary); 2]>,
     ) -> Result<StepOutcome, EvalError> {
-        let at_abstract = crate::kb::typing::resolve_op_target_checked(&self.kb, abstract_sort, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(&self.kb, spec_op, abstract_sort, refusal))?;
+        let at_abstract = crate::kb::typing::resolve_op_target(&self.kb, abstract_sort, spec_op)
+            .map_err(|refusal| EvalError::dispatch_refused(&self.kb, spec_op, refusal))?;
         // The receiver: the member's parameter at the abstract sort, or — where the sort
         // writes no member of a spec over a carrier parameter and the spec's own body answers
         // (`FiniteCollection.size`) — the operation's parameter at that carrier.
@@ -4241,7 +4236,7 @@ impl Interpreter {
     /// R10KC's own shape passes it: there the provider is the CARRIER (`MySet`) and the
     /// target's parent is the SPEC (`Searchable`), which the carrier provides.
     ///
-    /// `resolve_op_target_checked` additionally refuses a marker functor, so an
+    /// `resolve_op_target` additionally refuses a marker functor, so an
     /// absence-carrying dictionary still raises rather than dispatching.
     /// Are `args` two identical operands of a call of `member`, an `eq` whose carrier provides
     /// `Eq`, so that the law `eq_refl` answers `true` without entering it (kernel-language.md
@@ -4516,14 +4511,15 @@ impl Interpreter {
                 .cloned()
                 .collect();
             // A `__req_self` whose provider is `built_for`'s own sort is no instance of it but
-            // a stand-in for that sort's frame (an entry's placeholder, `seed_entry_requirements`;
-            // a same-sort inherit of one): it says nothing about a member of another sort, and
+            // that sort's frame's own dictionary (`Interpreter::own_sort_dictionary`; an entry's,
+            // `seed_entry_requirements`; a same-sort inherit of one): it says nothing about a
+            // member of another sort, and
             // the channel it heads was laid out for the spec's frame. So the member's frame is
             // built from the values, as for an empty channel. Passed through, the member read
             // the placeholder's names and found none of its own: a host call of
             // `Desc.describe(wrap(leaf()))` reaching `WrapDesc.describe` died `__req_desc not
             // bound` where the same call in an operation body answers 12.
-            let stand_in = covered.is_none()
+            let own_sort = covered.is_none()
                 && find_requirement(&incoming, self.fields.req_self).is_some_and(|dict| {
                     crate::kb::typing::impl_parent_sort_of_op(&self.kb, built_for).is_some_and(
                         |sort| crate::kb::typing::same_sort_canonical(&self.kb, dict.impl_sort(), sort),
@@ -4531,7 +4527,7 @@ impl Interpreter {
                 });
             let mut out = match covered {
                 Some(dict) => self.expand_dispatching_dict(built_for, impl_target, &dict)?,
-                None if stand_in => self.requirements_at_the_values(impl_target, arg_values)?,
+                None if own_sort => self.requirements_at_the_values(impl_target, arg_values)?,
                 None => {
                     let mut rest = incoming;
                     rest.retain(|(n, _)| !own.contains(n));
@@ -4560,7 +4556,7 @@ impl Interpreter {
             arg_values,
             // WI-456 — this route enters the frame and runs the body; a named-slot tie is
             // an absence the body may never read. See `NamedSlotTies`.
-            crate::kb::typing::NamedSlotTies::RecordAbsent,
+            crate::kb::typing::NamedSlotTies::Refuse,
         ) {
             // No chain to supply: the pre-WI-822 behaviour for every leaf impl,
             // which is the overwhelming majority of value-directed dispatches.
@@ -4588,11 +4584,19 @@ impl Interpreter {
                 requirement,
                 candidates,
             }),
+            // WI-20261216-N0XG2 — refused before the frame is entered, naming the requirement.
+            BridgeRequirements::Refused { spec_sort, why } => Err(EvalError::UnpinnedRequirement {
+                detail: crate::kb::typing::refused_requirement_detail(&self.kb, impl_target, spec_sort, &why),
+                unprovided: matches!(why, crate::kb::typing::UnavailableWhy::NoProvider { .. }),
+            }),
             BridgeRequirements::Resolved(parent, trees) => {
                 let p = crate::kb::typing::op_owner_provision(&self.kb, impl_target);
                 self.frame_requirements_from_trees(parent, p, &trees)
                     .map_err(|f| {
                         EvalError::Internal(match f {
+                            super::FrameReqFailure::OwnSort(detail) => {
+                                format!("value-directed dispatch to `{}`: {detail}", self.kb.qualified_name_of(impl_target))
+                            }
                             // `resolve_bridge_requirements` resolves with an EMPTY
                             // scope, so `FromScope` cannot arise.
                             super::FrameReqFailure::CallerScopeSlot(name) => format!(
@@ -5407,35 +5411,28 @@ impl Interpreter {
         // thunk runs: asked only at the first raise, the refusal would come after the thunk
         // had done its work.
         //
-        // An ABSENCE MARKER first, with the account its mint filed, as every marker is
-        // refused. Then the `impl`: the one row's provider, `TypeValuePattern`, for no other
-        // row of `TypePattern` may be written (071 §1.2). MEASURED, two things that are not:
-        // a host entry into an operation of a sort that declares `requires TypePattern[T =
-        // P]` hands the stand-in it seeds for the sort's chain (`seed_entry_requirements`),
-        // and the raise died `OperationBodyMissing: anthill.reflect.TypePattern.admits` past
+        // The `impl` is asked: the one row's provider, `TypeValuePattern`, for no other row of
+        // `TypePattern` may be written (071 §1.2). (A dictionary always names a provider,
+        // WI-20261216-N0XG2: no marker is asked about first.) MEASURED, two things that are
+        // not: a host entry into an operation of a sort that declares `requires TypePattern[T =
+        // P]` handed the sort's own dictionary for the sort's chain (then a stand-in), and the
+        // raise died `OperationBodyMissing: anthill.reflect.TypePattern.admits` past
         // a thunk that had run; and where that sort also writes `provides
         // TypeValuePattern[T = P]`, so that it provides `TypePattern` through it, its own
         // `admits` was dispatched to and decided every catch (found by /code-review). The
         // member the row's dictionary dispatches `admits` to is the layer's, resolved once.
         //
         // WHAT IS NOT ASKED HERE is the evidence beneath the `impl` — the `TypeValue` of `T`
-        // the row's member reads. It is read when a raise asks, and a stand-in or a marker
-        // there fails at that raise.
+        // the row's member reads. It is read when a raise asks.
         let provider = pattern.impl_sort();
-        if let Err(detail) = crate::kb::typing::marker_refusal(&self.kb, provider) {
-            return Err(EvalError::UnpinnedRequirement {
-                detail,
-                marker: provider,
-            });
-        }
         if self.kb.canonical_sort_sym(provider) != self.kb.canonical_sort_sym(pattern_provider) {
             return Err(EvalError::ReifyPayloadUnread {
                 detail: format!(
                     "`anthill.prelude.Error.reify` was handed `{}`'s dictionary as its \
                      `TypePattern` evidence, which is no instance of `TypePattern`, so it is no \
-                     pattern to catch by — a stand-in a host entry seeds for a sort-level \
-                     `requires`. Call it from an operation, which hands the evidence its \
-                     caller built",
+                     pattern to catch by — the sort's own dictionary a host entry hands for a \
+                     sort-level `requires`. Call it from an operation, which hands the evidence \
+                     its caller built",
                     self.kb.qualified_name_of(provider),
                 ),
             });

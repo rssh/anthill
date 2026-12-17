@@ -195,28 +195,22 @@ pub enum EvalError {
         requirement: String,
         candidates: Vec<String>,
     },
-    /// WI-857: a dictionary slot that pins NO provider was used — dispatched
-    /// through, projected into, or enumerated. The slot carries an empty bundle over
-    /// the `NoProvider` marker because its goal did not resolve when the dictionary
-    /// was built, because the strictness rule declined to search it, or because it is
-    /// a sub-slot of a frame's own-sort stand-in, which carries none.
+    /// WI-20261216-N0XG2: a call entered with argument VALUES only — by the SLD bridge or
+    /// by value-directed dispatch — whose chain holds a requirement the values build no
+    /// dictionary for (`kb::typing::BridgeRequirements::Refused`), refused before its frame
+    /// is entered. It was an absence marker in the slot, refused only where the body read
+    /// it (WI-857/WI-865), so a body that never read it answered at a call no dictionary
+    /// could be built for.
     ///
-    /// The THIRD member of the family above, and a variant for the same reason: this
-    /// is a PROGRAM (or host-entry) error, not an evaluator-invariant one, so the
-    /// resolver bridge's `debug_assert` on [`Self::Internal`] must not fire on it —
-    /// a bridged rule DELAYS instead. It was `Internal` when first written, which
-    /// would have aborted any test whose rule body dispatched through such a slot.
-    ///
-    /// `detail` is pre-rendered by `kb::typing::marker_refusal`, the one owner of the
-    /// sentence. WI-865 stopped it hedging: the marker now names the
-    /// `kb::typing::AbsenceRecord` its mint filed, so each cause above gets its own
-    /// wording — a two-provider TIE names the providers that tied instead of reading
-    /// as "no provider".
+    /// A PROGRAM error, not an evaluator-invariant one, so the resolver bridge's
+    /// `debug_assert` on [`Self::Internal`] must not fire on it. `detail` is rendered by
+    /// `kb::typing::refused_requirement_detail`, the one owner of the sentence.
     UnpinnedRequirement {
         detail: String,
-        /// The marker the read met — the functor of the dictionary that pins no provider —
-        /// whose filed record says why ([`crate::kb::typing::absence_is_unprovided`]).
-        marker: crate::intern::Symbol,
+        /// The requirement is known not to be available: the argument types pinned its goal
+        /// and no provider answers it (`UnavailableWhy::NoProvider`). At the SLD bridge the
+        /// call then has no value — it fails — where any other cause is a fault.
+        unprovided: bool,
     },
     /// WI-842 (proposal 058 §4.9): value-directed dispatch found TWO OR MORE
     /// suppliers of one spec op for the runtime receiver's carrier — the carrier's
@@ -580,34 +574,22 @@ impl EvalError {
         }
     }
 
-    /// What a dispatch through a dictionary whose provider is `impl_sort` raises where
-    /// [`crate::kb::typing::resolve_op_target_checked`] refuses it: the dictionary names
-    /// no provider, or its provider supplies `spec_op` twice (WI-20261025-ZAWX9).
+    /// What a dispatch through a dictionary raises where
+    /// [`crate::kb::typing::resolve_op_target`] refuses it: its provider supplies
+    /// `spec_op` twice, or apart at its applications (WI-20261025-ZAWX9).
     pub(crate) fn dispatch_refused(
         kb: &crate::kb::KnowledgeBase,
         spec_op: crate::intern::Symbol,
-        impl_sort: crate::intern::Symbol,
-        refusal: crate::kb::typing::DispatchRefusal,
+        refusal: crate::kb::typing::ProviderSupplyRefusal,
     ) -> EvalError {
         match refusal {
-            crate::kb::typing::DispatchRefusal::Unpinned(detail) => {
-                EvalError::UnpinnedRequirement {
-                    detail,
-                    marker: impl_sort,
-                }
+            crate::kb::typing::ProviderSupplyRefusal::Tie { carrier, candidates } => {
+                Self::ambiguous_spec_op_dispatch(kb, spec_op, carrier, &candidates)
             }
-            crate::kb::typing::DispatchRefusal::Supply(
-                crate::kb::typing::ProviderSupplyRefusal::Tie {
-                    carrier,
-                    candidates,
-                },
-            ) => Self::ambiguous_spec_op_dispatch(kb, spec_op, carrier, &candidates),
-            crate::kb::typing::DispatchRefusal::Supply(
-                crate::kb::typing::ProviderSupplyRefusal::PerApplication {
-                    provider,
-                    applications,
-                },
-            ) => EvalError::UndeterminedDictionaryDispatch {
+            crate::kb::typing::ProviderSupplyRefusal::PerApplication {
+                provider,
+                applications,
+            } => EvalError::UndeterminedDictionaryDispatch {
                 detail: crate::kb::typing::per_application_supply(
                     kb,
                     spec_op,
@@ -670,11 +652,7 @@ impl EvalError {
             //
             // A slot the argument types pinned and no provider answers: the call has no
             // value at these arguments, and no binding can give it one.
-            EvalError::UnpinnedRequirement { marker, .. }
-                if crate::kb::typing::absence_is_unprovided(kb, *marker) =>
-            {
-                BridgeDisposition::NoProvider
-            }
+            EvalError::UnpinnedRequirement { unprovided: true, .. } => BridgeDisposition::NoProvider,
             // AN EFFECT A RULE BODY REACHED is declined there — the scratch interpreter's
             // registry is empty, so the operation asking a handler stops — and REPORTED:
             // scheduled, it left a bare residual, and a drain of the relation died

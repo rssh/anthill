@@ -437,6 +437,21 @@ skipped), its code unchanged.
 
 ## S3.3 — built (2026-12-04)
 
+> **Superseded in part** (WI-20261216-N0XG2, 2026-12-17): a citation whose argument is at every
+> instance of a column's type variable no longer passes an absence — it is REFUSED AT LOAD,
+> naming the variable and the repair: the bracket for a declared type parameter
+> (`pairU[A = Int64]([])`), else a type for the argument — a variable the clause's head types, a
+> `let` in an operation's body (kernel-language §5.3; an operation's call that fixes a parameter
+> by nothing is refused where it owes a requirement there, §5.4, and the citation is held to the
+> same). Items 3's third case, 4's "the absence" and 6 below describe what was built on
+> 2026-12-04. The rows that pinned them assert the refusal now, renamed:
+> `an_argument_at_every_instance_is_refused_at_load`,
+> `a_value_at_every_instance_of_a_written_domain_is_refused_at_load` (was
+> `a_fill_that_reads_an_absence_is_refused_naming_why`),
+> `an_operations_citation_at_every_instance_is_refused_at_load` and
+> `an_operations_citation_beside_a_routed_column_is_refused_for_the_open_one`; `n4`'s head writes
+> its `E`, and `okRed`'s row is `an_operation_passes_its_own_dictionary_at_its_parameter`.
+
 Rows: `wi_dapcn_s33_column_domain_test`, unless named.
 
 **What landed.**

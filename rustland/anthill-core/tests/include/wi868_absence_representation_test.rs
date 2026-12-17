@@ -2,7 +2,7 @@
 //! and this file is the measurement the decision rests on.
 //!
 //! WI-857 left two: (a) `ResolvedRequiresNode::Unavailable` → an empty bundle over an
-//! `anthill.reflect.NoProvider` marker, which `resolve_op_target_checked` refuses to
+//! `anthill.reflect.NoProvider` marker, which `resolve_op_target` refuses to
 //! dispatch through; (b) `Interpreter::stand_in_requirement`, the host-entry stand-in,
 //! whose sub-slots are markers but whose OWN functor is the parent sort. The ticket
 //! proposed that moving the refusal to AFTER the WI-350/WI-822 value-directed rescue
@@ -20,6 +20,11 @@
 //! only thing between a builtin and the host default for the markers that remain — the
 //! RUN-time producers, of which the host-entry stand-in is the one a program reaches
 //! without a rule body (`a_builtin_read_through_a_host_entry_marker_is_refused`).
+//!
+//! WI-20261216-N0XG2 TOOK THE MARKER AWAY: each place that made one refuses where it would
+//! build the dictionary (`wi_n0xg2_no_absent_dictionary_test`), and `marker_refusal` and the
+//! stand-in went with it. The account above is the measurement the earlier decision rested on;
+//! the rows assert the refusals that stand where the markers were.
 
 use anthill_core::eval::Value;
 
@@ -124,12 +129,13 @@ end
 
 /// THE MEASUREMENT THE TICKET ASKED FOR. A builtin-backed spec op read through a
 /// marker slot is REFUSED, naming the op and the entry — and it has to be refused HERE,
-/// at `resolve_op_target_checked`, because there is nothing downstream to refuse it: the
+/// at `resolve_op_target`, because there is nothing downstream to refuse it: the
 /// value-directed rescue is what runs next, and for a builtin the fall-through IS the
 /// host default.
 ///
-/// CONTROL (MEASURED, WI-20260925-4ZZKZ): make `marker_refusal` accept every marker and
-/// this row fails on its first pair — `Holder.via(5, 5)` answers `Bool(true)`, the host's
+/// CONTROL (MEASURED, WI-20260925-4ZZKZ; `marker_refusal` went with the marker,
+/// WI-20261216-N0XG2): make `marker_refusal` accept every marker and this row failed on its
+/// first pair — `Holder.via(5, 5)` answers `Bool(true)`, the host's
 /// structural verdict for a `PartialEq` nothing supplied. (WI-868 measured the same
 /// silence on the load-time marker this file used to reach, both polarities.) BOTH
 /// POLARITIES are driven, deliberately: `eq(x, x)` alone proves little, because

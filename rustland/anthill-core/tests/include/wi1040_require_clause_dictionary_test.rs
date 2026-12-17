@@ -574,7 +574,7 @@ fn a_nested_require_is_refused_at_parse() {
 /// is decided at typing/load. TRUE for a `provides` overlap and FALSE for two SUPPLIERS
 /// of one op at one carrier, which this row pinned: the same program with a GROUND
 /// receiver is refused at load (WI-1026/WI-1035), and through the dictionary it
-/// answered the carrier's own member silently, because `resolve_op_target_checked`
+/// answered the carrier's own member silently, because `resolve_op_target`
 /// read one sort-ops entry.
 ///
 /// **WI-20261025-ZAWX9 CLOSED IT.** The dictionary reads the suppliers its provider

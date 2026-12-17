@@ -13,7 +13,6 @@ note. Re-read against the code on 2026-12-16.
 | the design | the code today | where | ticket |
 |---|---|---|---|
 | a dictionary contains the implementations of its spec's operations, resolved where it is built, a dispatch reads the implementation; a default's `requires` are met by its call | a dictionary holds none; every dispatch walks the provider's suppliers, and a default's `requires` are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
-| a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
@@ -364,17 +363,6 @@ call or the citation (a requirement that does not resolve at load already is, WI
 and at run time where a dictionary is built from values, before the body is entered. No dictionary
 stands for an absence, so no read of one has an absence to refuse, and `Dictionary.impl` always
 returns a provider (the user, 2026-12-16).
-
-> **Not built** (WI-20261216-N0XG2): three places make an **absence marker** — a dictionary with no
-> sub-dictionaries over a functor minted for the absence (`absence_marker_sym`), its reason in a KB
-> side table (`KnowledgeBase::absence_records`, WI-865), refused where a dispatch reads it
-> (`marker_refusal`) and returned by `Dictionary.impl`:
->
-> | producer | today | after |
-> |---|---|---|
-> | the SLD→eval bridge's slot its argument values leave undetermined (`BridgeSlot::Absent`, `dictionary_of_absence`) | the call goes ahead; a body reading the slot fails | the call is refused where the bridge builds the dictionary; the route itself goes with WI-20261127-DAPCN S4 |
-> | the stand-in `__req_self` of a bridged or woven call's frame (`stand_in_requirement`, `AbsenceRecord::StandIn`) | its sub-dictionaries are markers; a cross-sort `requires` dispatches value-directed | built from the frame's own requirement dictionaries where the layouts agree, refused where none can be built |
-> | 077 S3.3's dictionary for a typed column's parameter the argument is at every type of (`every_instance_absence`) | refused where a fill reads it | the citation is refused at load — a language change |
 
 ### 2.6 The reflect faces
 
@@ -1131,7 +1119,7 @@ record keyed by provider, substituted sort and operation.
 | proposal 042's operation type arguments are entries of `frame.requirements` after the sort's | `frame.requirements` holds dictionaries only; type arguments are the typer's (§4.4) |
 | conditional instances exist only as a witness sort carrying the condition on its `requires`; a rule-bodied provision is not supported | provisions with conditions, `provides X[…] :- goals` (§7.1) |
 | coherence: priority annotations (future), then specificity, then ambiguity | kernel-language §8.7: conditions before ranking, the default rung, preferred providers (§7.2) |
-| a slot with no provider is recorded as a marker and refused at its read | no dictionary stands for an absence: at load such a requirement is refused (WI-20260925-4ZZKZ), and the run-time markers left are refused where they are made (§2.5, WI-20261216-N0XG2) |
+| a slot with no provider is recorded as a marker and refused at its read | no dictionary stands for an absence: at load such a requirement is refused (WI-20260925-4ZZKZ), and at run time a call its argument values build no dictionary for is refused before its frame is entered (§2.5, WI-20261216-N0XG2) |
 | `dyn Spec` is out of scope | proposals 073/074: a value of an abstract type is an instance, `Instance(dict, value)`, dispatched by `OnInstance` (§6.2) |
 | explicit instantiation syntax is out of scope | a bracket naming a provider, `f[Spec = W](…)` (058 §3.3) |
 | invariant: a closure call's requirements slot must be empty | the application hands the lambda its own requirement (§10.1, `closure_dicts`) |

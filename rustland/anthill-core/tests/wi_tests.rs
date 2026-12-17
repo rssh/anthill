@@ -550,6 +550,8 @@ mod wi_c77f3_sorted_set_provides_set_test;
 mod wi_dya44_set_literal_at_provider_test;
 #[path = "include/wi_h6323_map_readable_test.rs"]
 mod wi_h6323_map_readable_test;
+#[path = "include/wi_n0xg2_no_absent_dictionary_test.rs"]
+mod wi_n0xg2_no_absent_dictionary_test;
 #[path = "include/wi_hhhcd_conditions_before_ranking_test.rs"]
 mod wi_hhhcd_conditions_before_ranking_test;
 #[path = "include/wi_41gh9_preferred_providers_test.rs"]

@@ -1,5 +1,5 @@
 //! Delivering a requirement at runtime: `build_dep_projection`, σ-classes of type
-//! parameters, and the absence records a missing provider leaves.
+//! parameters, and why a value-only route builds no dictionary for a slot.
 
 use super::*;
 
@@ -1419,24 +1419,12 @@ pub fn type_param_global_var(kb: &KnowledgeBase, sym: Symbol) -> Option<VarId> {
     }
 }
 
-/// WI-865 — WHY a frame slot a value-only route entered holds no dictionary.
-///
-/// Rides on [`BridgeSlot::Absent`] and, through [`absence_marker_sym`], all the way to
-/// the runtime refusal, which renders it. WI-857 built the channel for the RESOLVER's
-/// failures — `NoMatch`, `Ambiguous` and `Cyclic` at a spec-half slot, recorded rather
-/// than refused — and WI-865 carried their kind so the refusal at the read could say
-/// which. WI-20260925-4ZZKZ retired that producer: a resolution that cannot fill a
-/// slot now FAILS, and the load reports the failure kind itself
-/// (`LoadError::UnsatisfiedProviderRequires::failure`). What is left are the three
-/// absences only a route entered with argument VALUES can record, each at its own slot
-/// and each for a reason a type-directed route does not have.
-///
-/// Every field is a SYMBOL, never a rendering: the record keys the marker name, and a
-/// string differing per call would mint an unbounded symbol family on the per-call
-/// dispatch path. The family is therefore a function of the PROGRAM.
-///
-/// `Hash` because [`AbsenceRecord`] keys the mint side of the marker table — see
-/// [`absence_marker_sym`] for why re-minting has to be cheap.
+/// WHY a route entered with argument VALUES builds no dictionary for a slot of the callee's chain:
+/// the call is refused there, naming it (`BridgeRequirements::Refused`, WI-20261216-N0XG2), and
+/// [`refused_requirement_detail`] renders it. WI-865 carried the kind on an absence marker, refused
+/// where a body read the slot; WI-20260925-4ZZKZ retired the resolver's producer (a resolution that
+/// cannot fill a slot fails, and the load reports its kind), and N0XG2 the marker: what is left are
+/// the slots only a value-only route leaves without a dictionary, each refused at its own slot.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum UnavailableWhy {
     /// WI-20260830-NX4FD — the ARGUMENT TYPES left a spec type-parameter of `goal`
@@ -1451,7 +1439,7 @@ pub enum UnavailableWhy {
     /// FIELDLESS, and that is a claim rather than an omission (the first cut carried a
     /// `goal: Symbol` and /code-review was right that it was decorative): the bridge
     /// asks per slot and nothing under it was searched, so the failing goal IS the
-    /// slot's own spec, which [`AbsenceRecord::Slot::spec`] already carries.
+    /// slot's own spec, which the refusal carries beside it.
     UnderDetermined,
     /// WI-456 — a NAMED requirement slot of the carrier, reached by a dispatch that had
     /// only the argument VALUES. A named slot is a type parameter and a value carries
@@ -1475,15 +1463,10 @@ pub enum UnavailableWhy {
     ///    WI-1063). The skolem names no provider, so no dictionary can be built at the
     ///    call site either. THIS is the live population, and the one whose refusal this
     ///    variant carries.
-    ///  * THE HOST ENTRY does NOT reach here: `seed_entry_requirements` installs a
-    ///    self-rooted STAND-IN rather than a marker (WI-868's decision, with three
-    ///    measurements at [`crate::eval::Interpreter::stand_in_requirement`]), and the
-    ///    read then falls to value-direction, which answers from the ARGUMENTS. Measured
-    ///    as a silently WRONG answer for a named slot, and PINNED as such by
-    ///    `the_host_entry_route_answers_by_value_direction`.
+    ///  * THE HOST ENTRY does NOT reach here: a host call is typed as a body's call is
+    ///    (proposal 074 §1.4, WI-20261113-S4D63).
     ///  * THE SLD BRIDGE does not reach here either, by construction:
-    ///    [`NamedSlotTies::Raise`] keeps the tie a verdict, and the bridge residualizes
-    ///    rather than entering on a recorded absence.
+    ///    [`NamedSlotTies::Raise`] keeps the tie a verdict, and the bridge residualizes.
     NamedSlotNotCarried,
     /// WI-20260922-ATFGH — an OP-HALF slot whose witness is written in a PARAMETER's
     /// argument type ([`SupplySource::witness_in_argument_type`], today EE0EP's
@@ -1509,141 +1492,11 @@ pub enum UnavailableWhy {
     /// provider where the failure came from beneath it. KCNA0's `pick(x: Box) requires
     /// Desc[T = x.E]` reached from a rule body at `box(v: blue())`: `x.E` is `Blue` at this
     /// call and `Blue` provides no `Desc`. The requirement is known not to be available, so
-    /// a call whose body reads the slot has no value at these arguments — the read's error
-    /// carries that to the SLD bridge ([`absence_is_unprovided`]), and whatever reads the call
-    /// fails; a body that never reads it runs.
+    /// the call has no value at these arguments: refused, its error carries that to the SLD
+    /// bridge (`EvalError::UnpinnedRequirement::unprovided`), and whatever reads the call fails.
     NoProvider { goal: String, why: String },
-    /// Proposal 077 S3.3 (060.1 §8.20) — a typed column's type parameter that the citation's
-    /// argument is at EVERY instance of: `[]` is a list of every element type, `ok(value: "s")`
-    /// a `Result` of every error type. The argument fixes the parameter, as an operation call's
-    /// does, and holds nothing of its type, so the citation passes this absence for its
-    /// `SortDomain` and the column's `fill` never reads it. Read anyway, it is refused, naming
-    /// this. Fieldless: the slot's spec is `SortDomain`, which the record carries.
-    EveryInstance,
 }
 
-/// Does the absence `marker` names mean that no provider answers a requirement the call's
-/// arguments pinned — so the call has no value there — rather than a dictionary the route
-/// could not carry? `false` for any other record, and for a symbol that names none.
-pub(crate) fn absence_is_unprovided(kb: &KnowledgeBase, marker: Symbol) -> bool {
-    matches!(
-        kb.absence_record(marker),
-        Some(AbsenceRecord::Slot {
-            why: UnavailableWhy::NoProvider { .. },
-            ..
-        })
-    )
-}
-
-/// WI-865 — the absence a `NoProvider` marker symbol records. Filed on the KB by
-/// [`absence_marker_sym`] and read back by [`marker_refusal`]; see
-/// `KnowledgeBase::absence_records` for why it is a side table and not a payload on
-/// the dictionary value.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub enum AbsenceRecord {
-    /// A frame slot a value-only route recorded absent ([`BridgeSlot::Absent`]).
-    ///
-    /// `spec` is the SLOT's — where the absence sits. WI-865 paired it with a `below`
-    /// bit for a resolver failure forwarded from beneath the slot; every absence left
-    /// is recorded at its own slot (WI-20260925-4ZZKZ), so there is no deeper level to
-    /// point at and the bit went with the resolver's producer.
-    Slot { spec: Symbol, why: UnavailableWhy },
-    /// The sub-slots of eval's STAND-IN for a frame's own sort (`Interpreter::
-    /// stand_in_requirement`, a bridged or woven call's `__req_self`). Nothing resolved
-    /// and nothing failed: the call that entered the frame supplied no dictionary for its
-    /// own sort, and nothing in the program is at fault. It names no spec —
-    /// one stand-in marker is SHARED across every sub-slot of the chain (they are
-    /// empty and interchangeable, and a dictionary's children are `Rc`-backed), so
-    /// there is no one slot for it to name.
-    StandIn,
-}
-
-/// WI-857/WI-865 — the functor a dictionary slot carries when it holds no dictionary
-/// ([`BridgeSlot::Absent`], and the host-entry stand-in's sub-slots), and the one place a
-/// marker is minted.
-///
-/// Not a sort: it is INTERNED, never DEFINED, and `SymbolTable` keeps those two maps
-/// disjoint — that, not the choice of name, is what keeps `sort_ops_lookup` from ever
-/// answering for it, and it is why the marker cannot be promoted to a declared
-/// `anthill.realization.runtime` sort however much tidier that would read: a DEFINED
-/// functor is one `resolve_op_target` falls through on, which is the silent
-/// host-default dispatch the marker exists to refuse. It is NOT reserved, so a
-/// program (or a future stdlib file) declaring `namespace anthill.reflect … sort
-/// NoProvider` would produce a real sort whose qualified name matches, and every
-/// dictionary rooted at it would then be refused; `intern_unique` cannot be used
-/// instead because producer and consumer must agree on the symbol.
-///
-/// WI-865 made it a FAMILY: the name is rendered from `rec`, so distinct absences get
-/// distinct symbols and the record filed under each is recoverable at the read. The
-/// name is a pure function of the record and interning is idempotent, so re-minting
-/// the same absence yields the same symbol and re-files the same row — which is what
-/// lets both dictionary producers mint independently and still agree. It stays
-/// SELF-DESCRIBING (`Dictionary.impl` is an inspection face, and the marker is a
-/// truthful answer to it), while the typed record — not the name — is what
-/// [`marker_refusal`] renders from; nothing parses this string back.
-///
-/// Every use is refused through [`marker_refusal`], which is what turns a carried
-/// absence into a loud error exactly where the absence matters.
-///
-/// THE REPEAT MINT IS THE COMMON ONE, and it must not allocate: `dictionary_of_absence`
-/// runs per CALL on the value-directed / bridge dispatch path. Rendering the name each
-/// time would be three `String`s per marker per call where WI-857's single hoisted
-/// symbol was one hash of a `&'static str`, so the record keys the table in BOTH
-/// directions and a re-mint is one probe.
-pub(crate) fn absence_marker_sym(kb: &mut KnowledgeBase, rec: AbsenceRecord) -> Symbol {
-    if let Some(sym) = kb.absence_marker_for(&rec) {
-        return sym;
-    }
-    let name = match &rec {
-        // The bare prefix, so eval's stand-in keeps the exact symbol WI-857 minted.
-        AbsenceRecord::StandIn => NO_PROVIDER_NAME.to_string(),
-        AbsenceRecord::Slot { spec, why } => {
-            let spec_qn = kb.qualified_name_of(*spec).to_string();
-            let detail = match why {
-                // The name already leads with `spec_qn`, which IS this absence's goal.
-                UnavailableWhy::UnderDetermined => " unpinned".to_string(),
-                UnavailableWhy::NamedSlotNotCarried => " named slot not carried".to_string(),
-                // Qualified, so two parameters of one short name on different
-                // operations mint distinct markers.
-                UnavailableWhy::ParamSlotNotCarried { param, binder } => format!(
-                    " param slot not carried {} {}",
-                    kb.qualified_name_of(*param),
-                    kb.qualified_name_of(*binder),
-                ),
-                UnavailableWhy::NoProvider { goal, .. } => format!(" no provider {goal}"),
-                UnavailableWhy::EveryInstance => " at every instance".to_string(),
-            };
-            format!("{NO_PROVIDER_NAME}[{spec_qn}{detail}]")
-        }
-    };
-    let sym = kb.intern(&name);
-    kb.record_absence(sym, rec);
-    sym
-}
-
-/// True iff `sym` is one of [`absence_marker_sym`]'s markers. By NAME, because this
-/// reader holds only a shared `kb` and cannot intern — and it IS on the per-dispatch
-/// path (via [`marker_refusal`] ← `resolve_op_target_checked` ← every dict-threaded
-/// dispatch). The cost is one `local_name_of` plus a 26-byte prefix compare that
-/// short-circuits on length for nearly every call; making it a `Symbol` compare needs
-/// the marker cached where a `&KnowledgeBase` reader can see it (a KB well-known
-/// slot), which the interpreter's `fields.no_provider` does only for eval — and since
-/// WI-865 there is no single symbol to cache.
-///
-/// A PREFIX, and the reason it is safe is the bracket: every non-bare marker name is
-/// `anthill.reflect.NoProvider[…]`, so the only names this admits beyond the family
-/// are ones a program would have to spell with that exact 26-byte head — the same
-/// (unreserved, documented) collision [`absence_marker_sym`] already names.
-///
-/// IDENTITY, NOT REASON. The reason lives in `KnowledgeBase::absence_record` and may
-/// be absent (a hand-built marker in a test); this must not, or a marker would stop
-/// being refused the moment its record went missing — the silent fall-through the
-/// whole mechanism exists to prevent.
-pub(crate) fn is_absence_marker(kb: &KnowledgeBase, sym: Symbol) -> bool {
-    kb.local_name_of(sym).starts_with(NO_PROVIDER_NAME)
-}
-
-const NO_PROVIDER_NAME: &str = "anthill.reflect.NoProvider";
 
 /// WI-227: translate a `ResolvedRequiresNode` into a projection IR term.
 /// `FromScope` becomes `var_ref(name = __req_<caller chain slot>)`;

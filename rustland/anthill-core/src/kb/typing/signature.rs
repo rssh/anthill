@@ -554,7 +554,7 @@ fn check_member_result_at_instance(
     op_short: &str,
     errors: &mut Vec<crate::kb::load::LoadError>,
 ) {
-    if resolve_op_target_checked(kb, carrier, spec_op).ok() != Some(impl_op) {
+    if resolve_op_target(kb, carrier, spec_op).ok() != Some(impl_op) {
         return;
     }
     if let Err(why) = member_result_conversion(kb, spec_op, impl_op) {

@@ -53,8 +53,7 @@
 //! | `a_sigma_dictionary_dispatches_an_operation_frame` | does not COMPILE (the frame took a `RequirementHandle`), and semantically: the σ value had to be converted, so the answer came from whatever the conversion produced. Driven through a clause's call since WI-20261113-S4D63, and held to a derivation count of 0: a dictionary the bridge derived from the value instead of the guard's would count (not backed out for this program) |
 //! | `the_value_the_resolver_bound_is_the_value_the_frame_reads` | FAILS — the frame delivered `Value::Requirement(handle)`, a different carrier that compared equal only THROUGH the view, never as the same value |
 //! | `a_conditional_provisions_sub_dictionary_projects_by_index_on_both_sides` | the σ half passes either way (WI-1040 shipped it); the EVAL half is what moved |
-//! | `the_marker_is_refused_at_every_dispatch_read` | passes either way BY DESIGN — WI-857's refusal is what must SURVIVE the carrier change, so it is a regression guard, not a new claim |
-//! | `the_ir_construction_node_and_the_value_share_one_constructor` | FAILS — the node was `Expr.construct_requirement(impl_functor =, requirements = <list>)`: a different functor, different key names, and a cons spine where the value has positional children |
+//! //! | `the_ir_construction_node_and_the_value_share_one_constructor` | FAILS — the node was `Expr.construct_requirement(impl_functor =, requirements = <list>)`: a different functor, different key names, and a cons spine where the value has positional children |
 
 use anthill_core::eval::value::Dictionary;
 use anthill_core::eval::{Interpreter, Value};
@@ -327,57 +326,13 @@ fn a_conditional_provisions_sub_dictionary_projects_by_index_on_both_sides() {
     );
 }
 
-// ── (d) the marker survives the carrier change ──────────────────────────────
+// ── (d) the marker — gone ────────────────────────────────────────────────────
 
-/// ACCEPTANCE (d) — WI-857's `NoProvider` marker is still refused at every
-/// dispatch read.
-///
-/// A marker dictionary pins no provider, so dispatching through it would silently
-/// fall through to the spec's own default — taking the host answer where a
-/// provider's was wanted. Both reflect dispatch faces must refuse it, and the
-/// in-body projection refusal is
-/// `wi857_dictionary_layout_test::reading_an_unprovided_spec_half_slot_is_loud`.
-///
-/// PASSES EITHER WAY BY DESIGN: this is a regression guard on WI-857, not a new
-/// claim. The carrier under it changed; the refusal must not have.
-///
-/// WI-865 NOTE: the bare name below is now one member of a FAMILY — a marker's name
-/// carries the record it was minted from, and the bare spelling is the host-entry
-/// stand-in's. So the sentence this asserts on is the host-entry arm's, which is why
-/// the needle is the family's shared head ("no provider") and not one arm's tail.
-/// Recognition is by PREFIX (`kb::typing::is_absence_marker`), so this hand-interned
-/// symbol is still refused; the reason-bearing members are driven in
-/// `wi865_absence_reason_test`.
-#[test]
-fn the_marker_is_refused_at_every_dispatch_read() {
-    let mut interp = crate::common::interp_for(SRC);
-    let marker_sym = interp.kb_mut().intern("anthill.reflect.NoProvider");
-    let marker = crate::common::dict(&interp, marker_sym, []).into_value();
-    let eq_op = interp
-        .kb()
-        .try_resolve_symbol("anthill.prelude.PartialEq.eq")
-        .expect("PartialEq.eq is in the stdlib");
-
-    let err = interp
-        .call(
-            "anthill.realization.runtime.Dictionary.resolveOp",
-            &anthill_core::eval::HostValue::all(&[marker.clone(), Value::SymbolRef(eq_op)]),
-        ).map(|h| h.value)
-        .expect_err("resolveOp MINTS A CALLABLE, so a marker must not resolve one");
-    assert!(
-        format!("{err}").contains("no provider"),
-        "and the refusal must name the marker, got {err}",
-    );
-
-    let err = interp
-        .call("anthill.realization.runtime.Dictionary.ops", &anthill_core::eval::HostValue::all(&[marker])).map(|h| h.value)
-        .expect_err("the BULK face must refuse the marker up front, not answer `nil`");
-    assert!(
-        format!("{err}").contains("no provider"),
-        "…with the same reason — an empty list would be the quieter wrong answer, \
-         got {err}",
-    );
-}
+// ACCEPTANCE (d) held that WI-857's `NoProvider` marker was refused at both reflect dispatch
+// faces, over a marker the row interned by hand. WI-20261216-N0XG2 took the marker away: each
+// place that made one refuses where it would build the dictionary
+// (`wi_n0xg2_no_absent_dictionary_test`), so a dictionary names a provider, and there is no
+// absence left for a dispatch read to refuse.
 
 // ── one spelling ────────────────────────────────────────────────────────────
 

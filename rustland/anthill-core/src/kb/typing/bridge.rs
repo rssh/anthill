@@ -4,17 +4,16 @@
 use super::*;
 
 /// WI-20260925-4ZZKZ — one slot of a frame a VALUE-ONLY route enters: a resolved
-/// dictionary, or an ABSENCE the route recorded because the argument values could not
-/// decide it (`UnderDetermined`, `NamedSlotNotCarried`, `ParamSlotNotCarried` — each
-/// documented at its producer below, with the decision to keep it).
+/// dictionary, or one the caller supplied. A slot the argument values cannot decide is no
+/// slot at all: the whole call is [`BridgeRequirements::Refused`] (WI-20261216-N0XG2).
 ///
 /// ITS OWN TYPE, NOT A VARIANT OF [`ResolvedRequiresNode`]. The resolver used to answer a
 /// spec-half sub-goal it could not fill with an `Unavailable` node inside the tree, and
 /// that is what let an absence cross from the LOAD into run time. It fails the resolution
 /// instead now, and the tree type has no node for an absence at all — so "a load-time
-/// dictionary with a hole" is unrepresentable rather than merely not produced. What
-/// remains is a slot-level fact about a frame this route enters, and only these routes
-/// hold one.
+/// dictionary with a hole" is unrepresentable rather than merely not produced. Since
+/// WI-20261216-N0XG2 this type has none either: a frame with a hole is unrepresentable on
+/// this route too.
 ///
 /// A slot the CALLER already holds a dictionary for is [`Self::Supplied`]: a woven rule-body
 /// call carrying its clause's conditions (WI-20260925-P7VP4). It stands in for what the
@@ -23,10 +22,6 @@ use super::*;
 /// `__req_self` stand-in first, whichever slots were supplied.
 pub(crate) enum BridgeSlot {
     Resolved(ResolvedRequiresNode),
-    Absent {
-        spec_sort: Symbol,
-        why: UnavailableWhy,
-    },
     Supplied(crate::eval::value::Dictionary),
 }
 
@@ -104,18 +99,66 @@ pub(crate) enum BridgeRequirements {
         requirement: String,
         candidates: Vec<String>,
     },
+    /// WI-20261216-N0XG2 — a slot of the chain the argument values leave without a
+    /// dictionary, `why` says how: the call is REFUSED where its frame is built, naming the
+    /// requirement (docs/design/operation-call-model.md §2.5). It used to enter the frame with
+    /// an absence marker in the slot, refused only where the body read it — so a body that
+    /// never read it answered, at a call no dictionary could be built for. Each consumer
+    /// raises it ([`refused_requirement_detail`] is the sentence); none enters the frame.
+    Refused { spec_sort: Symbol, why: UnavailableWhy },
+}
+
+/// WI-20261216-N0XG2 — the sentence a [`BridgeRequirements::Refused`] call is refused with:
+/// the requirement `spec_sort` of `op`, and why the arguments build it no dictionary.
+pub(crate) fn refused_requirement_detail(kb: &KnowledgeBase, op: Symbol, spec_sort: Symbol, why: &UnavailableWhy) -> String {
+    // No closing period: a reader puts the refusal inside its own sentence.
+    let op_qn = kb.qualified_name_of(op);
+    let slot_qn = kb.qualified_name_of(spec_sort);
+    let detail = match why {
+        // WI-20260830-NX4FD — at its own slot: the bridge pins per slot.
+        UnavailableWhy::UnderDetermined => format!(
+            "the argument types did not pin every type-parameter of `{slot_qn}`, and its \
+             providers left no single completion for the rest. Give the operation a parameter \
+             that determines the element, or a provision that decides it at this carrier"
+        ),
+        // WI-456 — only value-directed dispatch reaches it (`NamedSlotTies::Refuse`).
+        UnavailableWhy::NamedSlotNotCarried => format!(
+            "`{slot_qn}` fills a NAMED requirement slot of the carrier, and this operation was \
+             reached by dispatching on a VALUE, which carries its sort but none of its type \
+             parameters — so the provider the value's construction chose for the slot cannot \
+             be recovered here, and more than one could have been. Reach the operation through \
+             a typed call whose carrier type writes the slot, where the typer pins it"
+        ),
+        // WI-20260922-ATFGH — every value-only route reaches it, so the sentence names all.
+        UnavailableWhy::ParamSlotNotCarried { param, binder } => {
+            let (p, b) = (kb.local_name_of(*param), kb.local_name_of(*binder));
+            format!(
+                "this is the `{slot_qn}` slot `{p}.{b}`: parameter `{p}`'s type leaves `{b}` \
+                 unwritten, so its dictionary is the ARGUMENT's own. This operation was entered \
+                 with argument VALUES only (a rule body or a value-directed dispatch), and a \
+                 value carries its sort but none of its type arguments — so the provider the \
+                 argument's construction chose for `{b}` cannot be read here, and the arguments \
+                 fix no single provider of its goal. Reach the operation through a typed call"
+            )
+        }
+        UnavailableWhy::NoProvider { goal, why } => format!(
+            "the argument types pin `{goal}`, and no provider answers it ({why}), so this call \
+             has no value at these arguments. Call the operation at a carrier that provides \
+             `{slot_qn}`"
+        ),
+    };
+    format!("`{op_qn}` is refused: no dictionary of its requirement `{slot_qn}` can be built at these arguments — {detail}")
 }
 
 /// WI-456 — what [`resolve_bridge_requirements`] does with a tie at one of the sort's
 /// NAMED slots, which the argument values can never pin (see the arm that reads it).
-/// Chosen by the consumer, because only one of the three enters a frame whose body may
-/// never read the slot.
+/// Chosen by the consumer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NamedSlotTies {
-    /// Value-directed dispatch: record the slot absent and enter; a read is refused.
-    RecordAbsent,
-    /// The SLD bridge: report the tie as before (WI-855) — the bridge delays on it,
-    /// which a marker's read would turn into a fault.
+    /// Value-directed dispatch: the call is refused, naming the slot no value carries
+    /// ([`UnavailableWhy::NamedSlotNotCarried`], WI-20261216-N0XG2).
+    Refuse,
+    /// The SLD bridge: report the tie as before (WI-855) — the bridge delays on it.
     Raise,
 }
 
@@ -195,6 +238,7 @@ pub(crate) fn resolve_bridge_requirements_bracketed(
 ) -> BridgeRequirements {
     derive_bridge_requirements(kb, op, args, NamedSlotTies::Raise, &[], bracket)
 }
+
 
 /// WI-20261129-ZY2BQ — does `op` run on its own: a body, or the host's implementation
 /// (`Map.empty`)? Not a spec's body-less operation, which its providers implement
@@ -380,20 +424,37 @@ fn derive_bridge_requirements(
     let names = chain.names(kb);
     // WI-822 LEG 1 — where the OP half starts. A failure in the SORT half aborts the
     // whole supply: those slots are what the callee's sort-keyed dictionary layout is
-    // measured against, and half of them is not a dictionary. WI-20260830-NX4FD carved
-    // ONE case out of that — a slot the argument types leave UNDER-DETERMINED keeps its
-    // place as a recorded absence instead of aborting, which serves the same layout
-    // rule by a different means (see the `all_pinned` gate below); every other sort-half
-    // failure still aborts. A
+    // measured against, and half of them is not a dictionary. A slot the argument types
+    // leave UNDER-DETERMINED refuses the call (`BridgeRequirements::Refused`,
+    // WI-20261216-N0XG2; NX4FD had kept it as a recorded absence); every other sort-half
+    // failure aborts it. A
     // failure in the OP half SKIPS THAT SLOT and keeps the rest, because widening this
     // chain must not be able to take away a sort-half supply that used to work. Without
     // the split, an operation whose own `requires` ranges over a parameter the arguments
     // do not pin (a bracket parameter, a return-only element) would make the entire
     // bridged call `Unresolvable` — where before the widening its sort chain resolved,
-    // or was empty and answered `NoneNeeded`. The skipped slot is the same
-    // "enter unsupplied, loud at the read" this channel takes everywhere else.
+    // or was empty and answered `NoneNeeded`. A skipped slot leaves the frame without
+    // it, and a body that reads it dies `not bound` — not a marker, and not this
+    // ticket's: the value-only route goes with WI-20261127-DAPCN S4.
     let sort_len = chain.sort_len();
     let mut trees: Vec<(Symbol, BridgeSlot)> = Vec::with_capacity(chain.len());
+    // WI-20261216-N0XG2 — a slot the values build no dictionary for refuses the call, but the
+    // scan goes on: a later slot's tie or unresolvable verdict is the call's own, and stands
+    // before it, as it did when the slot was recorded absent. Among refused slots the first is
+    // named, unless a later one is one no provider answers — a claim about the program, which
+    // a load refuses (`rule_dispatch`'s bracket check) where it refuses no under-pinned slot.
+    let mut refused: Option<(Symbol, UnavailableWhy)> = None;
+    let mut refuse = |spec_sort: Symbol, why: UnavailableWhy| {
+        let replaces = match &refused {
+            None => true,
+            Some((_, first)) => {
+                matches!(why, UnavailableWhy::NoProvider { .. }) && !matches!(first, UnavailableWhy::NoProvider { .. })
+            }
+        };
+        if replaces {
+            refused = Some((spec_sort, why));
+        }
+    };
     for (i, (entry, name)) in chain.iter().zip(names.iter()).enumerate() {
         if let Some(Some(d)) = supplied.get(i) {
             trees.push((*name, BridgeSlot::Supplied(d.clone())));
@@ -502,12 +563,8 @@ fn derive_bridge_requirements(
         // assert the doubled vector), not diagnostics.
         //
         // WI-20260830-NX4FD — THE SORT HALF TAKES THE COMPLETION TOO, and where no
-        // completion is unique it KEEPS ITS SLOT as a recorded absence instead of
-        // aborting the whole call. WI-1091 left it alone saying "its slots are what the
-        // callee's dictionary LAYOUT is measured against … widening it is a different
-        // question from the one this ticket measured"; that question is settled below,
-        // at the arm that places the node, and the LAYOUT argument is what decides HOW:
-        // the slot is kept, not skipped.
+        // completion is unique the call is REFUSED, naming the slot (WI-20261216-N0XG2;
+        // NX4FD kept the slot as a recorded absence, loud only at a read).
         //
         // `unpinnable_impl_requirement_is_refused_before_it_can_run` still pins the
         // outer refusal and is UNMOVED — it asserts a LOAD-time verdict (the WI-325
@@ -523,13 +580,9 @@ fn derive_bridge_requirements(
         // the other (raised by /code-review, which read the marker's argument as though
         // it were asserted over both):
         //
-        //  * THE MARKER ARM resolves NOTHING, so no dictionary is built at all and
-        //    `marker_refusal` refuses any read — the bridge then residualizes exactly
-        //    as the whole-call `Unresolvable` used to. Rows: `an_under_determined_slot_
-        //    with_no_completion_answers_nothing` (the read happens, the goal answers
-        //    nothing) and `spec_op_arity_plus_one_goal_binds_its_result` (the read never
-        //    happens — `size(c) = List.length(collect(c))` is same-sort `collect` plus a
-        //    concrete `List.length` — so the call that used to be refused now answers).
+        //  * THE REFUSAL ARM resolves NOTHING, so no dictionary is built at all and the
+        //    call is refused, naming the slot (`BridgeRequirements::Refused`,
+        //    WI-20261216-N0XG2; it was a marker refused only at a read until then).
         // COST, MEASURED, because the cheap bail this replaced was on the path
         // `resolve_bridge_requirements`' own doc calls per-dispatch: across the whole
         // `wi_tests` binary (3924 tests) this function is entered past the empty-chain
@@ -609,89 +662,33 @@ fn derive_bridge_requirements(
                 if named { DefaultRung::Withhold } else { DefaultRung::Consult },
             ) {
                 Some(completed) => completed,
-                // WI-20260830-NX4FD — THE SORT HALF KEEPS ITS SLOT, AS A RECORDED
-                // ABSENCE, where it used to abort the whole call. The soundness
-                // argument above is untouched: nothing resolves an under-pinned goal,
-                // so no WRONG dictionary is built. What changes is only what an
-                // unbuildable slot COSTS — a marker that is loud at the read (WI-857)
-                // instead of a residualized call that could not run at all.
+                // WI-20261216-N0XG2 — THE CALL IS REFUSED, naming the slot. Nothing resolves an
+                // under-pinned goal, so no WRONG dictionary is built (the soundness argument
+                // above), and no frame is entered without one either. WI-20260830-NX4FD kept the
+                // slot as a recorded absence, a marker refused only where a body read it, and
+                // WI-20260925-4ZZKZ kept that: this route holds argument VALUES, and a value
+                // carries no type arguments, so an element the operation's parameters do not
+                // mention is not recoverable HERE. MEASURED before the change (the ticket's
+                // census, full workspace): one program reached it, `wi_h6323`'s generic reader
+                // `genSize`, and its call is now woven onto the clause's dictionary (the typer's
+                // `row_is_empty_at_requirement`), so nothing derives it from values. 4ZZKZ had
+                // counted 73 slots in 25 tests, 71 on value-directed dispatch into the stdlib's
+                // lazy combinators; WI-20261005-2KV4Y removed those slots.
                 //
-                // WI-20260925-4ZZKZ — DECISION: KEPT, a run-time absence loud at the
-                // read, and NOT moved to the entry. This used to be argued from the
-                // compile-time producer, which placed the same marker in the same slot
-                // (WI-857) — that producer is gone: a load-time resolution that cannot fill
-                // a slot now fails. The argument that remains is this route's own. It holds
-                // argument VALUES, and a value carries no type arguments, so an element the
-                // operation's parameters do not mention is not recoverable HERE even where
-                // the program determines it — and the typed call sites of the same
-                // operations build the same slot with σ, where it is checked (3G1YT's
-                // obligation is owed and discharged at LOAD). MEASURED (full workspace,
-                // log-only probe): 73 slots in 25 tests, 71 on value-directed dispatch into
-                // the stdlib's lazy combinators — `MappedStream`/`FilteredStream.
-                // splitFirst`, `Mapped`/`FilteredStreamFinite.collect`, whose sort-level
-                // `requires Iterable[C = Source, …]` names a parameter no value carries —
-                // and 2 on the SLD bridge (`size` below). None is read: their bodies'
-                // inner calls dispatch by value. Refusing at the entry would refuse every
-                // `map`/`filter` pipeline evaluated by value, and a slot that IS read is
-                // refused naming it. (COUNTED BEFORE WI-20261005-2KV4Y deleted the
-                // sort-level clause from `MappedStream` and `FilteredStream`: their
-                // `splitFirst` slots are gone, the two `…Finite.collect` witnesses keep
-                // theirs, and the census has not been re-taken.)
-                //
-                // MEASURED, and it is the ticket's acceptance row: `rule spec_len(?n)
-                // :- Box(items: ?ls), size(?ls, ?n)` answered `[]` beside a
-                // `length(?ls, ?n)` that answered `Int(2)`, because
-                // `FiniteCollection.size(c: C)` pins `C` from its argument and mentions
-                // neither `Element` nor `E`. `size`'s body is `List.length(collect(c))`
-                // — `collect` is a SAME-SORT call and `List.length` is concrete, so the
-                // `Iterable` slot is never read and the marker costs nothing.
-                //
-                // ONE CONSEQUENCE IS NOT DRIVEN, and it is written down rather than
-                // credited (raised by /code-review). This resolution's OTHER consumer,
-                // `requirements_for_value_directed_impl`, treated a sort-half
-                // `Unresolvable` as "enter unsupplied" — it reaches this function only
-                // with an EMPTY incoming channel, so nothing that was working is taken
-                // away — and now takes the `Resolved` branch instead, which leads the
-                // frame with a `__req_self` STAND-IN it previously had no channel for.
-                // That is not a marker and does not refuse: a stand-in is
-                // `stand_in_requirement`'s "the receiver VALUE may still say which
-                // impl", the invitation to the value-directed rescue that makes
-                // `interp.call` work on a `requires`-bearing sort at all. It is the
-                // right reading for this route — the bridge is an entry with no caller
-                // dictionary, exactly like a host entry — but NO ROW HERE DRIVES IT:
-                // every fixture in `wi_nx4fd_functional_relation_row_param_test` reaches
-                // this through the SLD bridge, and the corpus's 79 sort-half attempts
-                // (counted, of 272 calls that reach a non-empty chain in the whole
-                // `wi_tests` binary) moved nothing. Driving it needs a value-directed
-                // dispatch whose sort half is entirely under-determined; the host entry
-                // is not it, typed as a body's call (proposal 074 §1.4) and reaching no
-                // derivation.
-                //
-                // NOT THE `other =>` ARM ONE MATCH DOWN, deliberately: that one says
-                // "these types do not pin a dictionary HERE" about a goal that was
-                // FULLY pinned and still found no provider, which is a claim about the
-                // program. This arm is about a goal no provider was ever searched for.
-                // Widening that one is a separate question with a separate population.
+                // NOT THE `other =>` ARM ONE MATCH DOWN, deliberately: that one says "these
+                // types do not pin a dictionary HERE" about a goal that was FULLY pinned and
+                // still found no provider, which is a claim about the program. This arm is
+                // about a goal no provider was ever searched for.
                 None if !op_half => {
-                    trees.push((
-                        *name,
-                        BridgeSlot::Absent {
-                            spec_sort: goal.spec_sort,
-                            why: UnavailableWhy::UnderDetermined,
-                        },
-                    ));
+                    refuse(goal.spec_sort, UnavailableWhy::UnderDetermined);
                     continue;
                 }
-                // WI-20260922-ATFGH — a type-carried slot the arguments leave
-                // under-determined keeps the slot as its own absence, on every route —
-                // the sort half's NX4FD answer one arm up, with the sentence that names
-                // `s.O`. A skip would leave the read to die `not bound`, naming nothing.
-                // The SLD bridge included, exactly as for NX4FD's sort-half marker: a
-                // body that reads it faults, named, where the skip it replaces faulted
-                // unnamed — and a body that never reads it answers, as it did.
+                // WI-20260922-ATFGH — a type-carried slot the arguments leave under-determined
+                // refuses the call, naming `s.O`, on every route (WI-20261216-N0XG2). A slot
+                // with no type to carry it is skipped, as the op half's slots are.
                 None => {
                     if let Some((param, binder)) = type_carried {
-                        trees.push((*name, param_slot_marker(goal.spec_sort, param, binder)));
+                        refuse(goal.spec_sort, UnavailableWhy::ParamSlotNotCarried { param, binder });
                     }
                     continue;
                 }
@@ -701,22 +698,19 @@ fn derive_bridge_requirements(
         // WI-20260922-ATFGH — A TIE AT A TYPE-CARRIED SLOT IS WI-456'S CASE, NOT WI-855'S:
         // several providers answer the goal, and the value carries no type argument to
         // say which one its construction chose, so the tie says only that the arguments
-        // did not pin it. Recorded as the absence that names `s.O`, for every route that
-        // ENTERS a frame whose body may never read the slot — value-directed dispatch,
-        // the eval gate, and the host entry, whose repair is
-        // passing the argument with its type (`Interpreter::call`).
+        // did not pin it. On value-directed dispatch the call is refused, naming `s.O`
+        // (WI-20261216-N0XG2; it was an absence refused only at a read).
         //
         // THE SLD BRIDGE KEEPS THE TIE (`NamedSlotTies::Raise`) and reaches the ordinary
-        // tie arm below: it delays on it, where a marker's read would be a `Fault`
-        // (`EvalError::bridge_disposition`) — WI-456 keeps the sort half's named ties for
+        // tie arm below: it delays on it — WI-456 keeps the sort half's named ties for
         // the bridge for the same reason, and before this ticket the bridge got the
         // default's WRONG dictionary here. A FORWARDED tie is a coherence verdict about
         // the chosen provider's own condition, and stays WI-855's.
         if let (ResolutionResult::Ambiguous { forwarded: false, .. }, Some((param, binder))) =
             (&result, type_carried)
         {
-            if named_slot_ties == NamedSlotTies::RecordAbsent {
-                trees.push((*name, param_slot_marker(goal.spec_sort, param, binder)));
+            if named_slot_ties == NamedSlotTies::Refuse {
+                refuse(goal.spec_sort, UnavailableWhy::ParamSlotNotCarried { param, binder });
                 continue;
             }
         }
@@ -729,45 +723,27 @@ fn derive_bridge_requirements(
             // sort and says nothing of its `O` — so the goal this resolves (`WeakOrd[T =
             // String]`) is not the question the slot asks ("which `O` did this value's
             // construction choose"), and a tie among its answers says only that the
-            // arguments did not pin it. Recorded as that absence: nothing is built, so no
-            // WRONG ordering can be, and a body that reads the slot is refused at the read
-            // (WI-857).
+            // arguments did not pin it. The call is refused, naming the slot no value
+            // carries (WI-20261216-N0XG2): nothing is built, so no WRONG ordering can be.
+            // WI-456 recorded it as an absence a body that never read the slot ran past
+            // (`FiniteCollection.size`'s default body over a `SortedSet` by value, with two
+            // `WeakOrd[String]` in scope); 4ZZKZ's census found one slot left, R10KC's
+            // existential return, and N0XG2's none.
             //
-            // MEASURED as the shape that needs it: `FiniteCollection.size`'s default body
-            // is `List.length(collect(c))`, and `collect` on a `SortedSet` arrives here by
-            // value with two `WeakOrd[String]` in scope — `AmbiguousRequirement` for a
-            // body (`toList(s)`) that never reads `O`. The typer-dispatched
-            // `FiniteCollection.collect(s)` answered on the same program.
-            //
-            // NARROW THREE WAYS. (1) `named_slot_ties` — only value-directed dispatch enters
-            // a frame to run a body that may never read the slot; the SLD bridge and the
-            // host entry keep the tie, which the bridge turns into a delay rather than a
+            // NARROW THREE WAYS. (1) `named_slot_ties` — only value-directed dispatch refuses
+            // it; the SLD bridge keeps the tie, which it turns into a delay rather than a
             // fault. (2) The slot at THIS chain index is a named one — by index, not by
             // spec, so an anonymous `requires WeakOrd[K]` beside `O` keeps WI-855's verdict.
             // (3) The tie is the slot's OWN, not `forwarded` from a condition of the
             // provider that answered it, which is a coherence verdict about that condition.
-            // The SORT half only, where the layout keeps the slot: an op-scoped tie stays
-            // WI-1091's loud verdict.
-            //
-            // WI-20260925-4ZZKZ — DECISION: KEPT, loud at the read. MEASURED (full
-            // workspace, log-only probe): ONE slot left in the suite, R10KC's existential
-            // return (`r10kc.exists.MySet.contains`), whose rigid skolem names no provider
-            // anywhere — no route could have built a dictionary for it, the call site's
-            // included. The value was CONSTRUCTED with one; moving the refusal to the entry
-            // would refuse `toList(s)`-style bodies that never ask which.
+            // The SORT half only: an op-scoped tie stays WI-1091's loud verdict.
             ResolutionResult::Ambiguous {
                 forwarded: false, ..
-            } if named_slot_ties == NamedSlotTies::RecordAbsent
+            } if named_slot_ties == NamedSlotTies::Refuse
                 && !op_half
                 && named_slot_at(kb, parent, i).is_some() =>
             {
-                trees.push((
-                    *name,
-                    BridgeSlot::Absent {
-                        spec_sort: goal.spec_sort,
-                        why: UnavailableWhy::NamedSlotNotCarried,
-                    },
-                ));
+                refuse(goal.spec_sort, UnavailableWhy::NamedSlotNotCarried);
             }
             // WI-855: a TIE is a coherence verdict, kept apart from the causes that
             // merely say "not pinnable at these types" — see `BridgeRequirements`.
@@ -814,24 +790,21 @@ fn derive_bridge_requirements(
             // a body that reads the slot died `DeferToRequirement: … not bound in caller
             // frame` — an evaluator-invariant error, so a debug build aborted on a program
             // that loaded clean (KCNA0: `pick(x: Box) requires Desc[T = x.E]` reached from
-            // a rule body at `box(v: blue())`). Recorded as the absence it is: a body that
-            // never reads the slot runs as it did, and one that reads it is refused there,
-            // naming the goal — at the SLD bridge the call then has no value, and fails.
+            // a rule body at `box(v: blue())`). The call is refused, naming the goal — at the
+            // SLD bridge it then has no value, and fails (WI-20261216-N0XG2; KCNA0 recorded an
+            // absence a body that never read the slot ran past).
             //
             // The goal is the SLOT's, rendered here: a `NoMatch` forwarded from beneath a
             // chosen provider names that provider's own condition in its text and hint, and
-            // the hint is what says which — so the absence carries both.
+            // the hint is what says which — so the refusal carries both.
             ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. } if op_half => {
-                trees.push((
-                    *name,
-                    BridgeSlot::Absent {
-                        spec_sort: goal.spec_sort,
-                        why: UnavailableWhy::NoProvider {
-                            goal: format_goal(kb, &goal),
-                            why: hint,
-                        },
+                refuse(
+                    goal.spec_sort,
+                    UnavailableWhy::NoProvider {
+                        goal: format_goal(kb, &goal),
+                        why: hint,
                     },
-                ));
+                );
             }
             // "no unique provider" was the umbrella wording BECAUSE it also covered
             // the tie; with that split off, what is left is a goal that resolves to
@@ -849,6 +822,9 @@ fn derive_bridge_requirements(
                 };
             }
         }
+    }
+    if let Some((spec_sort, why)) = refused {
+        return BridgeRequirements::Refused { spec_sort, why };
     }
     if trees.is_empty() && sort_len == 0 {
         // Every slot was an op-scoped one and none resolved: the answer this call had
@@ -990,23 +966,6 @@ pub(super) fn ground_entry_spec(
         ));
     }
     Ok(concrete_spec)
-}
-
-/// WI-20260922-ATFGH — the recorded absence for a type-carried slot `param.binder`
-/// ([`UnavailableWhy::ParamSlotNotCarried`]), at its own level. One spelling for its
-/// producers.
-///
-/// WI-20260925-4ZZKZ — DECISION: KEPT, loud at the read. MEASURED (full workspace,
-/// log-only probe): 4 slots, all HOST ENTRIES (the EE0EP rows), where the host holds a
-/// repair the refusal names — the argument passed with its type, `Interpreter::call` —
-/// and a body that never
-/// reads the slot answers. The route has argument values only; the witness is in the
-/// argument's TYPE, which the typed call site reads and a value does not carry.
-fn param_slot_marker(spec_sort: Symbol, param: Symbol, binder: Symbol) -> BridgeSlot {
-    BridgeSlot::Absent {
-        spec_sort,
-        why: UnavailableWhy::ParamSlotNotCarried { param, binder },
-    }
 }
 
 /// Every one of `goal`'s spec type-parameters bound to a fully GROUND type — the gate
@@ -1203,8 +1162,8 @@ pub(super) fn row_binding_could_answer(
 /// WI-20260830-NX4FD — asked of BOTH halves of the chain now, not only the op half.
 /// The two differ in what a `None` MEANS, and that difference stays with the caller:
 /// an op-scoped slot is skipped (a body that never reads it must keep running), a
-/// sort-level one keeps its slot as a recorded absence (the callee's layout is
-/// measured against those slots). Nothing here changes with the half — a completion is
+/// sort-level one refuses the call (the callee's layout is measured against those slots;
+/// WI-20261216-N0XG2). Nothing here changes with the half — a completion is
 /// exact or it does not exist.
 ///
 /// THE SHAPE THIS EXISTS FOR, measured: `operation twice[V, F](a: V) -> V requires

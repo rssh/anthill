@@ -781,12 +781,6 @@ impl Interpreter {
         else {
             return Err(unread(unpinned_detail));
         };
-        if let Err(detail) = crate::kb::typing::marker_refusal(&self.kb, evidence.impl_sort()) {
-            return Err(EvalError::UnpinnedRequirement {
-                detail,
-                marker: evidence.impl_sort(),
-            });
-        }
         Ok(Some(RaisedType::Evidence(evidence)))
     }
 
