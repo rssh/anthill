@@ -1045,8 +1045,9 @@ chooses its surface.
    lexical requirements (§10.1) and `spread_labels`.
 3. **Where a default body's provision-owned construction is held** (§1.2, step 3; external review,
    2026-12-16). Both answers resolve it once, where the dictionary is built, and build it on entry
-   with no selection. (a) In the dictionary: the `ops` entry holds the construction beside the
-   implementation's symbol, `PartialOrd.gt: (PartialOrd.gt, WeakOrd ↦ <tree over d's slots>)`. Then
+   with no selection. (a) In the dictionary, as data and not as sub-dictionaries: the `ops` entry
+   holds the construction beside the implementation's symbol, `PartialOrd.gt: (PartialOrd.gt,
+   WeakOrd ↦ <tree over d's slots>)`, and the dictionaries it describes are built only on entry. Then
    an implementation's symbol and its dictionary hold everything needed to enter it. The entry is a
    construction, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
    provider, substituted sort and operation, read on entry as `op_records` is. Then the dictionary
