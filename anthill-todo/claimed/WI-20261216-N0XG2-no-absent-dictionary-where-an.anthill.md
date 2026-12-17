@@ -3,9 +3,9 @@
 - id: WI-20261216-N0XG2-no-absent-dictionary-where-an
 - created: 2026-12-16T20:13:31Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-16T20:13:31Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-17T14:18:57Z
 
 - acceptance: cargo-test
 

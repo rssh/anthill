@@ -9,7 +9,7 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261217-R4G9V-partialord-s-gt-gte-lt-lte
+- depends_on: WI-20261217-R4G9V-partialord-s-gt-gte-lt-lte, WI-20261216-N0XG2-no-absent-dictionary-where-an
 
 - tags: typing
 
