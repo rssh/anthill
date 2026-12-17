@@ -290,7 +290,8 @@ end
 
 -- The ordering tower is THREE floors (library proposal 007, WI-1109), because
 -- "total" and "antisymmetric" are two questions and `Ord` used to answer both:
---   PartialOrd  gt/lt/gte/lte; NO totality (a NaN operand answers false). Float.
+--   PartialOrd  `partialCompare -> Option[Int64]` (`none`: unordered), and
+--               gt/lt/gte/lte from it; NO totality (a NaN operand answers false). Float.
 --   WeakOrd     `compare`; TOTAL, and CONGRUENT w.r.t. Eq (eq(a,b) => compare=0).
 --               Its kernel may be strictly COARSER than Eq, so it partitions the
 --               carrier into classes — a comparator chosen by a key lives here.
@@ -300,9 +301,12 @@ end
 -- `Ord provides WeakOrd[T = T]` and that ONE clause is its whole content (WI-1110):
 -- a carrier writes one provision, the lower floor is DERIVED, and the same clause
 -- puts a WeakOrd dictionary inside an Ord one so an `Ord`-constrained body can reach
--- `compare`. `WeakOrd`'s own `requires Eq[T]` / `requires PartialOrd[T]` reach the
--- carrier through it, which is why `Ord` restates neither. See §5.1's
--- "`requires` and `provides` are both chain entries".
+-- `compare`. `WeakOrd`'s own `requires Eq[T]` reaches the carrier through it, which is
+-- why `Ord` does not restate it. See §5.1's "`requires` and `provides` are both chain
+-- entries". `WeakOrd` provides `PartialOrd` in its turn, binding `partialCompare` to
+-- `some(compare(a, b))` (WI-20261217-R4G9V): every total order is a partial one, so a
+-- carrier writes `compare` and gets the comparisons, and `PartialOrd`'s defaults read
+-- `PartialOrd`'s own `partialCompare` and nothing of `WeakOrd`.
 -- (ILLUSTRATIVE — the snippet keeps `gt`/`lt`/`gte`/`lte` inline for brevity. The
 -- shipped `WeakOrd` declares `compare` and INHERITS those four from `PartialOrd`,
 -- which is load-bearing rather than tidy: declaring them on both specs would give a
@@ -311,7 +315,7 @@ end
 sort anthill.prelude.WeakOrd
   sort T = ?
   requires Eq[T]
-  requires PartialOrd[T]
+  provides PartialOrd[T = T, partialCompare = WeakOrd.partialCompareByCompare]
 
   operation {
     gt(a: T, b: T) -> Bool          -- >
@@ -1485,25 +1489,52 @@ instantiating those at the receiver's arguments carries them across the hop — 
 once per hop, first path winning where several reach the same provider. At zero hops that
 composition is the identity, so one rule covers both.
 
-**A CARRIER's `provides` and a SPEC's are two clauses with one keyword.** A carrier's is
-a fact about the world (`Int64 provides Ord[T = Int64]`, `Set provides Eq[T = Set]`,
-`Stream provides Iterable[C = Self, …]`) and belongs in the searchable provider
-relation. A spec's is a **conversion** and belongs only in the chain: nothing has type
-`Ord`, so offering `Ord` as a candidate answer to a `WeakOrd` goal can never resolve —
-it merely adds a candidate that the cycle detector must reject, on every ordering goal in
-every program, and closes a cycle if the same edge is also written `requires`. The two
-are told apart by the row: a provision is a conversion when it is a **parameter
-forwarding** — every binding sends a target parameter to one of the subject's own type
-parameters — **and** the target is a constraint on something rather than a thing in its
-own right **and** the subject supplies none of the target's operations. All three are
-needed. A **parametric witness** (`sort AnyM { sort E = ?; provides Monoid[T = E];
-operation combine(a: E, b: E) … }`) is a forwarding by shape and *is* a dictionary,
-because it carries the operations. A **self-representing** target is a thing rather than
-a constraint, so `LogicalStream provides Stream[T = T, E = E]` is the membership claim "a
-LogicalStream is a Stream" and a call of `Stream.splitFirst` on a `Relation` is answered
-through it. And a target with a parameter a call dispatches on (the next paragraph
-settles which) must have it among the forwarded ones — a row forwarding only the
-element parameters says nothing about the carrier and converts nothing.
+**`S provides X` gives `X` at the types where `S` holds, and only there** (decided with the
+user 2026-12-17, WI-20261217-R4G9V). `sort S … provides X[T = P]` means: wherever `S` holds
+at `P`, `X` holds at `P`, and an operation the provision binds is `X`'s operation there.
+Where a sort holds:
+
+* **A carrier holds at its own type.** `Int64 provides Ord[T = Int64]` is a fact about
+  `Int64`.
+* **A spec holds at a type that provides it.** `Ord provides WeakOrd[T = T]`: `Int64`
+  provides `Ord`, so `WeakOrd` holds at `Int64`. `Cmp provides Rel[T = T, rel =
+  Cmp.above]`, where `Cmp.cmp` has no body and `Cmp.above` calls it: `Pt` provides `Cmp`,
+  so `Rel` holds at `Pt`, and `rel` there is the call `Cmp.above(a, b)` at `Pt`. That call
+  uses `Pt`'s `cmp`, and `Pt`'s own `above` if `Pt` writes one. `Float` does not provide
+  `Cmp`, so `Rel` does not hold at `Float`, and `Rel.rel(2.5, 1.5)` is a load error.
+* **A sort that declares operations and gives every one a body holds at every type.** It
+  is its own implementation. `sort AnyM { sort E = ?  provides Monoid[T = E]  operation
+  combine(a: E, b: E) … }` gives `Monoid` at every `E`, with `AnyM`'s `combine`.
+
+Whether the provider writes some of the target's operations does not change what the
+provision means. Until WI-20261217-R4G9V it did: a spec that wrote one of them was read as a
+dictionary of the target at every type, so `Rel.rel(2.5, 1.5)` loaded and failed when it
+ran.
+
+How each is built. A carrier's provision is a row of the searchable provider relation. A
+spec's provision that sends the target's parameters to its own and binds nothing else
+(`Ord provides WeakOrd[T = T]`) gives each carrier of the spec a derived row (below); where
+the spec also supplies none of the target's operations, by a member of the same name, it is
+a **conversion**: it puts a slot in the spec's chain, and is no candidate answer to a
+`WeakOrd` goal itself. Nothing has type `Ord`, so offering `Ord` there can never resolve;
+it would add a candidate the cycle detector must reject on every ordering goal, and close a
+cycle where the same edge is also written `requires`. A spec's provision that binds an
+operation, by a spec with an operation that has no body, holds as if it were written
+`provides Rel[T = T, rel = Cmp.above] :- Cmp[T]`: its dictionary at `Pt` carries `Pt`'s
+`Cmp` dictionary, and an operation of `Cmp` it binds runs with that one. (Not yet so in the
+implementation: where `Pt` writes its own version of such an operation — its own `above`, or a
+`gt` of its own beside `PartialOrd` it has only through `WeakOrd` — the program is refused at
+load, and the error asks for `provides Rel[…]` written on `Pt`, binding what is to run, as
+`Int64` writes `provides PartialOrd[T = Int64, partialCompare = …]` beside its host `gt`.
+WI-20261216-P0R3N chooses the member where the dictionary is built, and lifts it.) A provision is
+a conversion only where every binding sends a target parameter to one of the subject's own
+type parameters and the target is a constraint on something rather than a thing in its own
+right. A **self-representing** target is a thing, so `LogicalStream provides Stream[T = T,
+E = E]` is the membership claim "a LogicalStream is a Stream", and a call of
+`Stream.splitFirst` on a `Relation` is answered through it. And a target with a parameter a
+call dispatches on (the next paragraph settles which) must have it among the forwarded ones
+— a row forwarding only the element parameters says nothing about the carrier and converts
+nothing.
 
 **The forwarding need not be name-for-name** (WI-1111). `provides Sp[X = A]` renames and
 `provides Sp[X = B, Y = A]` permutes; both say exactly what `provides Sp[X = X]` says,
@@ -8288,7 +8319,7 @@ A provider's own member that overrides a spec operation runs in the provision's 
 
 A provision that binds an operation to a member of another sort brings that sort's `requires` with it: they are resolved at the types the provision gives the member's parameters, as the call `lambda (x: Leaf) -> LeafDesc.describeLeaf(x)` written at the provision would resolve them, and the provision's dictionary carries them. `namespace Leaf provides Desc[T = Leaf, describe = LeafDesc.describeLeaf] end`, with `LeafDesc requires Tag[G = L]`, resolves `Tag[G = Leaf]`. These requirements follow the conditions in the provision's chain, alternatives included, and a provision one of them does not hold for is refused at load.
 
-(Not yet so in the implementation: a default's `requires` over the spec's parameters is exempted from the calls that reach it through a dictionary and resolved when the default is entered, and the standard library relies on it — `PartialOrd.gt(a: T, b: T) -> Bool requires WeakOrd[T]`, called by `bigger[A](a: A, b: A) -> Bool requires PartialOrd[T = A]`. WI-20261217-R4G9V takes that `requires` off `PartialOrd.gt`, and WI-20261216-P0R3N then removes the exemption.)
+(Not yet so in the implementation: a default's `requires` over the spec's parameters is exempted from the calls that reach it through a dictionary and resolved when the default is entered. WI-20261216-P0R3N removes the exemption. The standard library no longer relies on it: `PartialOrd`'s defaults read only `PartialOrd.partialCompare` since WI-20261217-R4G9V.)
 
 A condition **admits, it never ranks**: it shrinks where a provision applies, and provisions still applicable after their conditions resolve are settled by the ordinary dispatch ladder. A provider's conditions do not discharge the *spec's* own `requires`.
 

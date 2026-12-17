@@ -1021,7 +1021,9 @@ class ParserIntegrationTest extends munit.FunSuite:
     // `Field` can run an equation), so it keeps its rule.
     // WI-20261109-5BP39: + `eq`, IEEE `==` — the member a typed `PartialEq.eq` at `Float`
     // runs, which the spec used to answer by the value for every carrier.
-    assertEquals(opCount, 41, "Float should expose 41 operations")
+    // WI-20261217-R4G9V: + `partialCompare`, `PartialOrd`'s one comparison — `none` for a NaN
+    // operand, the IEEE order otherwise.
+    assertEquals(opCount, 42, "Float should expose 42 operations")
     assertEquals(countItems(ns.items) { case Item.RuleItem(_) => }, 4,
       "Float should declare 4 algebraic rules (neg, abs, recip, tau)")
     // WI-882: WAS 6 — `recip_nonzero`, `div_float_nonzero`, `sqrt_nonneg`,
@@ -1125,6 +1127,27 @@ class ParserIntegrationTest extends munit.FunSuite:
         "anthill.geometry.Vec3",
         "anthill.realization.witness.ProofWitness")
     do assert(kb.hasQualifiedName(qn), s"$qn should be registered after stdlib load")
+  }
+
+  test("WI-20261217-R4G9V: WeakOrd's provision of PartialOrd lends PartialOrd's names, through Ord too") {
+    // `WeakOrd provides PartialOrd[T = T, partialCompare = WeakOrd.partialCompareByCompare]`
+    // binds an operation, and the binding is not what the provision is about: it lends
+    // `PartialOrd`'s names to `WeakOrd`, and `Ord`'s conversion to `WeakOrd` carries them on,
+    // as `WeakOrd requires PartialOrd[T]` did. Read over every binding it lent none, so
+    // `WeakOrd`'s laws `gt(?a, ?b) <=> …` named a fresh `WeakOrd.gt` and these imports — the
+    // shape `examples/webots-modelling` and anthill-todo write — named nothing.
+    val src =
+      """namespace r4g9v.lend
+        |  import anthill.prelude.Ord.{gt, lte}
+        |  import anthill.prelude.WeakOrd.{gte}
+        |end""".stripMargin
+    val userPf = Parser.parse(src, "<r4g9v-lend>") match
+      case Right(p) => p
+      case Left(errs) => fail(s"parse failed: ${errs.map(_.message).mkString("; ")}")
+    val kb = kbWithStdlibAndUser(userPf)
+    for op <- Seq("gt", "gte", "lt", "lte") do
+      assert(!kb.hasQualifiedName(s"anthill.prelude.WeakOrd.$op"),
+        s"`WeakOrd`'s law head `$op` must name `PartialOrd.$op`, not a fresh `WeakOrd.$op`")
   }
 
   // ── WI-155 / WI-161 helpers shared by witness + ProofRecord tests ─

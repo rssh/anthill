@@ -82,7 +82,7 @@ fn set_empty_at_an_ord_only_sort_is_a_sorted_set() {
     entity rank(n: Int64)
     provides PartialEq[T = Self]
     provides Eq[T = Self]
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = anthill.prelude.WeakOrd.partialCompareByCompare]
     provides Ord[T = Self]
     operation eq(a: Self, b: Self) -> Bool = PartialEq.eq(a.n, b.n)
     operation compare(a: Self, b: Self) -> Int64 = sub(a.n, b.n)
@@ -213,7 +213,7 @@ fn a_left_out_slot_is_filled_against_all_its_requirements() {
     entity key(a: Int64, b: Int64)
     provides PartialEq[T = Self]
     provides Eq[T = Self]
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Self]
     operation eq(x: Self, y: Self) -> Bool =
       if PartialEq.eq(x.a, y.a) then PartialEq.eq(x.b, y.b) else false
@@ -790,9 +790,9 @@ fn tree_hash_program(ns: &str, both_hash: bool, call: &str) -> String {
          enum Name\n    import anthill.prelude.{{Int64, String, Bool, Eq, PartialEq}}\n    \
          entity name(s: String)\n    provides PartialEq[T = Self]\n    provides Eq[T = Self]\n    \
          operation eq(a: Self, b: Self) -> Bool = PartialEq.eq(a.s, b.s)\n  end\n  \
-         sort CaseInsensitive\n    provides PartialOrd[T = Name]\n    provides WeakOrd[T = Name]\n    provides Hash[T = Name]\n    \
+         sort CaseInsensitive\n    provides PartialOrd[T = Name, partialCompare = WeakOrd.partialCompareByCompare]\n    provides WeakOrd[T = Name]\n    provides Hash[T = Name]\n    \
          operation compare(a: Name, b: Name) -> Int64 = 0\n    operation hash(a: Name) -> Int64 = 1\n  end\n  \
-         sort ByLength\n    provides PartialOrd[T = Name]\n    provides WeakOrd[T = Name]\n{}    \
+         sort ByLength\n    provides PartialOrd[T = Name, partialCompare = WeakOrd.partialCompareByCompare]\n    provides WeakOrd[T = Name]\n{}    \
          operation compare(a: Name, b: Name) -> Int64 = 0\n    operation hash(a: Name) -> Int64 = 2\n  end\n  \
          enum TreeHashSet\n    import anthill.prelude.{{Set, List, Bool, Eq, PartialEq, WeakOrd, Hash}}\n    \
          import anthill.prelude.List.{{nil, cons}}\n    sort T = ?\n    requires O: WeakOrd[T]\n    \

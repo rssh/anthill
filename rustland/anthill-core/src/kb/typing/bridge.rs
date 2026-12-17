@@ -1126,9 +1126,13 @@ pub(crate) fn dictionary_covers_target(
         Some(slots) => slots.len() >= names.len(),
         // A member of a third sort the provision binds: the provision's dictionary carries
         // its frame ([`bound_member_requirements_of_row`]).
-        None => layout
-            .bound_member_slots(kb, target)
-            .is_some_and(|slots| slots.len() == names.len()),
+        // An operation of a third spec runs on that spec's instance, which the dictionary
+        // carries, and reads its frame from there.
+        None => match layout.bound_member_slots(kb, target) {
+            Some(BoundMemberFrame::Chain(slots)) => slots.len() == names.len(),
+            Some(BoundMemberFrame::Instance(_)) => true,
+            None => false,
+        },
     }
 }
 

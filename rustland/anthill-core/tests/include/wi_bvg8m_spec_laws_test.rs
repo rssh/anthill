@@ -273,17 +273,16 @@ fn the_clauses_of_a_scope_are_read_off_its_declaration() {
         .collect();
     assert_eq!(
         of_weak_ord,
-        [
-            (weak_ord.to_owned(), "anthill.prelude.Eq".to_owned()),
-            (weak_ord.to_owned(), "anthill.prelude.PartialOrd".to_owned()),
-        ]
+        // WI-20261217-R4G9V: `WeakOrd` requires `Eq` alone; it PROVIDES `PartialOrd` now.
+        [(weak_ord.to_owned(), "anthill.prelude.Eq".to_owned())]
     );
     let both: BTreeSet<_> = clauses(&kb, &[scope, "test.bvg8m.laws.Bare", weak_ord])
         .into_iter()
         .map(|(scope, _, _)| scope)
         .collect();
     assert_eq!(both, BTreeSet::from([scope.to_owned(), weak_ord.to_owned()]));
-    assert_eq!(clauses(&kb, &[scope, "test.bvg8m.laws.Bare", weak_ord]).len(), 4);
+    // The scope's two, and `WeakOrd`'s one (two until WI-20261217-R4G9V).
+    assert_eq!(clauses(&kb, &[scope, "test.bvg8m.laws.Bare", weak_ord]).len(), 3);
 }
 
 /// THE RECORDS AND THE CLAUSES ARE ONE SET: every record the loader writes for a

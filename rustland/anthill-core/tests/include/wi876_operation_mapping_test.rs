@@ -45,7 +45,7 @@ namespace wi876.lex
 
     provides PartialEq[Point]
     provides Eq[Point]
-    provides PartialOrd[Point]
+    provides PartialOrd[T = Point, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Point]
 
     operation eq(a: Point, b: Point) -> Bool =

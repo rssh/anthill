@@ -69,7 +69,8 @@
 -- but it is this file that makes it reachable from the standard library. WI-871, and
 -- pinned in `wi858_pair_orderings_test` so it is not discovered twice.
 enum anthill.prelude.Pair
-  import anthill.prelude.{Bool, Int64, PartialEq, Eq, PartialOrd, WeakOrd, Ord}
+  import anthill.prelude.{Bool, Int64, PartialEq, Eq, PartialOrd, WeakOrd, Ord, Option}
+  import anthill.prelude.Option.{some, none}
 
   sort A = ?
   sort B = ?
@@ -112,9 +113,23 @@ enum anthill.prelude.Pair
       match p
         case pair(l, r) -> anthill.kernel.hash_mix(anthill.prelude.Hash.hash(l), anthill.prelude.Hash.hash(r))
   end
-  -- Conditioned on `WeakOrd`, not `PartialOrd`: the provision takes `PartialOrd`'s bodies,
-  -- which derive the order from `compare` and require `WeakOrd` at the pair.
-  provides PartialOrd[Self] :- WeakOrd[A], WeakOrd[B]
+  -- A pair is PARTIALLY ordered where both components are, lexicographically: unordered
+  -- where its first components are, or where they tie and its second are
+  -- (WI-20261217-R4G9V). So `Pair[Float, Int64]` has an order, and `pair(nan, 1)` is
+  -- unordered against anything. A pair whose components are totally ordered has this
+  -- order too, from its `WeakOrd` below, and this clause is the one it writes; the two
+  -- agree, `compare` reading the components' `compare` as this reads their
+  -- `partialCompare`.
+  provides PartialOrd[Self] :- PartialOrd[A], PartialOrd[B] where
+    operation partialCompare(a: Self, b: Self) -> Option[T = Int64] =
+      match a
+        case pair(al, ar) ->
+          match b
+            case pair(bl, br) ->
+              match PartialOrd.partialCompare(al, bl)
+                case some(c) -> if PartialEq.eq(c, 0) then PartialOrd.partialCompare(ar, br) else some(c)
+                case none() -> none
+  end
   -- WI-1109: TWO conditional provisions, not one. A lexicographic `Pair` is a WEAK
   -- order iff both components are, and a STRONG one iff both are strong — strictly
   -- different conditions, which is exactly why 058 §3.8 puts a `:- goals` tail on the

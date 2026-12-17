@@ -7363,7 +7363,9 @@ fn wi031_stdlib_load_then_typecheck_then_verify_typing_facts() {
     // requires — they appear at depth 0 of the chain.
     let pairs = [
         ("anthill.prelude.Ord", "anthill.prelude.Eq"),
-        ("anthill.prelude.Ord", "anthill.prelude.PartialOrd"),
+        // WI-20261217-R4G9V: `Ord` no longer reaches `PartialOrd` in its chain. `WeakOrd`
+        // provides it by a provision that binds `partialCompare`, which holds where `WeakOrd`
+        // does and puts no slot in `WeakOrd`'s chain; it was `WeakOrd requires PartialOrd[T]`.
         ("anthill.prelude.Eq", "anthill.prelude.PartialEq"),
         // WI-644: Numeric requires the PARTIAL order (IEEE Float is Numeric but not
         // totally Ord).

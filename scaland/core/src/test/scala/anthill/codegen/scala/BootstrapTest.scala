@@ -573,7 +573,8 @@ class BootstrapTest extends munit.FunSuite:
       s"pair.anthill's own `Pair` must not be rewritten to the host type:\n$src")
     assert(src.contains("def fst(p: Pair[A, B]): A"),
       s"expected `def fst(p: Pair[A, B]): A` in:\n$src")
-    ScalaCompile.assertCompiles("pair.anthill's emission", files)
+    // WI-20261217-R4G9V: `Pair`'s `partialCompare` returns an `Option`, whose file is in the set.
+    ScalaCompile.assertCompiles("pair.anthill's emission", files ++ preludeClosure("option"))
   }
 
   // ── WI-20261001-80ZV8 (proposal 070): `Self` ───────────────────────────────
@@ -1819,9 +1820,11 @@ class BootstrapTest extends munit.FunSuite:
       s"the carrier must be read past the witness slot:\n$src")
     assert(src.contains("def pick(a: T, b: T)(using O): T"),
       s"the witness is the only dictionary here — `Eq[T]` is inherited:\n$src")
+    // WI-20261217-R4G9V: `PartialOrd.partialCompare` returns an `Option`, so the ordering's
+    // emission names `Option`, and its file is in the set.
     ScalaCompile.assertCompiles("a witness slot written first",
       IndexedSeq(GeneratedFile("src/main/scala/anthill/wi1022/Weighted.scala", src)) ++
-        preludeClosure("ordered", "eq"))
+        preludeClosure("ordered", "eq", "option"))
   }
 
   test("WI-1022: with NO operation to carry it, the note says so instead of promising a clause") {
@@ -2812,7 +2815,9 @@ class BootstrapTest extends munit.FunSuite:
     // hyphen" while checking much less. Instead: strip the `//` comment TAIL only, then
     // remove the two legitimate multi-character tokens (`->` and `-` in a numeric
     // literal's exponent/sign is not emitted here), and look for what is left.
-    val files = preludeClosure("arithmetic", "numeric", "ordered", "eq")
+    // WI-20261217-R4G9V: `PartialOrd.partialCompare` returns an `Option`, so the ordering's
+    // emission names `Option`, and its file is in the set.
+    val files = preludeClosure("arithmetic", "numeric", "ordered", "eq", "option")
     val hyphenated = files.filter(f => f.contents.linesIterator.exists { l =>
       val code = l.indexOf("//") match
         case -1 => l
@@ -4918,8 +4923,9 @@ class BootstrapTest extends munit.FunSuite:
       s"without the sibling the prelude must remain the fallback:\n$fallbackUser")
     val preludePair = genWith(
       parseStdlib("anthill/prelude/pair.anthill"), fallbackTypes)
+    // WI-20261217-R4G9V: `Pair`'s `partialCompare` returns an `Option`, whose file is in the set.
     ScalaCompile.assertCompiles("prelude Pair fallback plus its consumer",
-      preludePair ++ fallback)
+      preludePair ++ fallback ++ preludeClosure("option"))
   }
 
   test("WI-1067: a repeated fully-qualified dotted declaration does not double its package") {

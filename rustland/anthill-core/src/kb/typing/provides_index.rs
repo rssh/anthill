@@ -1881,6 +1881,318 @@ pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
     );
 }
 
+/// WI-20261217-R4G9V — `S provides X` gives `X` at the types where `S` holds, and only there
+/// (kernel-language.md §5.1, decided with the user 2026-12-17). For a carrier, and for a sort
+/// whose every operation has a body, that is every type the provision names, and nothing is
+/// added here. For a spec with an operation that has no body — one a carrier writes — it is
+/// where a carrier provides the spec: `Cmp provides Rel[T = T, rel = Cmp.above]`, with
+/// `Cmp.cmp` body-less and `Cmp.above` calling it, holds at `Pt` because `Pt` provides `Cmp`,
+/// and not at `Float`.
+///
+/// A provision that sends the target's parameters to its own and binds nothing else
+/// (`Ord provides WeakOrd[T = T]`, `Mid provides Base[T = T]`) already holds so: each carrier
+/// of the spec gets a derived row ([`derive_forwarded_provisions`]). One that also BINDS an
+/// operation is no such forwarding, gets no derived rows, and answers goals itself, as a
+/// dictionary of the target; this pass writes the condition that keeps it to where it holds:
+/// every clause of it gains `:- Cmp[T]`, the spec at its own parameters, as if it were
+/// written — a condition fact and the clause record, as the loader files a written one. Its
+/// dictionary at `Pt` then carries `Pt`'s own `Cmp` dictionary, and the spec's operations it
+/// binds run with that one (`DictLayout::provider_instance_slot`). MEASURED: conditioning a
+/// forwarding as well stopped its derivation (a conditioned forwarder forwards nothing), and
+/// `Top.far` on a `Cell` providing `Top provides Mid provides Base` lost `Base`
+/// (`wi_x9rrn_…::the_provision_chain_is_transitive_and_the_nearest_level_wins`).
+///
+/// A provision that supplies an operation by a member of the same name, with a body, is no
+/// forwarding either, and is conditioned too ([`writes_a_target_operation`]).
+///
+/// ONLY WHERE THE TARGET'S CARRIER PARAMETER IS ONE OF THE PROVIDER'S OWN TYPE PARAMETERS.
+/// `Set provides PartialEq[T = Self, eq = sameElements]` is about `Set`'s values, a carrier
+/// of its own, and is left as it is written.
+///
+/// Before, such a spec was read as a dictionary of the target at every type (the "parametric
+/// witness" reading, which fits `AnyM`, whose every operation has a body): `Rel.rel(2.5, 1.5)`
+/// loaded and died when it ran, and `Rel.rel(pt(2), pt(1))` ran `Cmp.above` with `Rel`'s
+/// dictionary in place of `Pt`'s `Cmp` — a frame-push arity error where the two chains differ
+/// in length, a right answer by accident where they do not.
+pub(crate) fn condition_spec_provisions_on_their_provider(kb: &mut KnowledgeBase) {
+    let rows: Vec<DecodedProvision> = decoded_provision_rows(kb)
+        .into_iter()
+        .filter(|row| holds_only_where_its_provider_does(kb, row))
+        .collect();
+    if rows.is_empty() {
+        return;
+    }
+    // The condition facts are per ROW (each is joined to its row's view), the clause record per
+    // (provider, spec): two clauses or two rows of one provision share one record entry per
+    // conditions, so the record is widened once for the pair, after its rows.
+    let mut pairs: Vec<(Symbol, Symbol, ProvisionCondition)> = Vec::new();
+    for row in rows {
+        let condition = ProvisionCondition::Spec(provider_at_own_params(kb, &row));
+        let groups = clause_groups_at_row(kb, &row);
+        for (clause, conditions) in &groups {
+            if !conditions.iter().any(|c| is_condition_on(kb, c, row.carrier)) {
+                assert_provision_condition(kb, &row, *clause, &condition);
+            }
+        }
+        // The clause that holds outright, where there is one: the one an unconditioned search
+        // reads the provision through. Its condition is filed under a clause of its own.
+        if groups.is_empty() || kb.provides_unconditioned_clause(row.carrier, row.base) {
+            let clause = kb.next_provides_clause_index(kb.symbols.scope_id(row.carrier)) as i64;
+            assert_provision_condition(kb, &row, clause, &condition);
+        }
+        if !pairs.iter().any(|(c, b, _)| *c == row.carrier && *b == row.base) {
+            pairs.push((row.carrier, row.base, condition));
+        }
+    }
+    for (carrier, base, condition) in pairs {
+        kb.condition_provides_clauses(carrier, base, condition);
+    }
+    kb.invalidate_requires_chain_cache();
+}
+
+/// WI-20261217-R4G9V — a member a type writes that a spec's provision passes over, refused at
+/// load until WI-20261216-P0R3N (decided with the user 2026-12-17). Kernel-language §5.1: an
+/// operation a provision binds is the call of it at the provision's types, which runs the
+/// type's OWN member where the type writes one. Which member a dispatch runs is chosen when
+/// the dictionary is read, by more than one reader, and not every reader takes the type's own
+/// there; P0R3N chooses it once, where a dictionary is built. Until then each of these is a
+/// load error, not a member silently passed over:
+///
+///   * a type `C` providing a spec `S` whose provision of `X` is conditioned on `S` (written,
+///     or by [`condition_spec_provisions_on_their_provider`]), with no provision of `X` of its
+///     own, that writes a member of `S` the provision binds (`rel = Cmp.above`, `C` writing
+///     `above`) or a member named as an operation of `X` (`C` writing `gt` and having
+///     `PartialOrd` only through `WeakOrd`);
+///   * a type `C` providing `X` with an operation bound to a member of a third spec `S`
+///     (`rel = Cmp.above`) that `C` writes itself.
+///
+/// The repair either way is a provision of `X` written on `C`, binding what is to run (as
+/// `Int64` writes `provides PartialOrd[T = Int64, partialCompare = …]` beside its host `gt`),
+/// or dropping the member.
+pub(crate) fn check_members_a_spec_provision_passes_over(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let mut errors: Vec<LoadError> = Vec::new();
+    let rows: Vec<ProvidesRow> = provides_rows(kb).collect();
+    let mut said: Vec<(Symbol, Symbol)> = Vec::new();
+    let mut refuse = |kb: &KnowledgeBase, carrier: Symbol, member: Symbol, message: String| {
+        let key = (kb.canonical_sort_sym(carrier), kb.canonical_sym(member));
+        if !said.contains(&key) {
+            said.push(key);
+            errors.push(LoadError::Other { message });
+        }
+    };
+    for row in &rows {
+        let bindings = row.bindings(kb);
+        let bound: Vec<Symbol> = bindings
+            .iter()
+            .filter_map(|(_, value)| binding_op_symbol(kb, value))
+            .collect();
+        let provider = kb.canonical_sort_sym(row.provider);
+        let target = kb.canonical_sort_sym(row.spec_base);
+        if provider == target {
+            continue;
+        }
+        let conditioned_on_itself = provision_conditions(kb, provider).iter().any(|g| {
+            kb.canonical_sort_sym(g.provided) == target
+                && g.conditions.iter().any(|c| is_condition_on(kb, c, provider))
+        });
+        if conditioned_on_itself {
+            let target_ops = crate::kb::op_requirements::operations_of_sort(kb, target);
+            let carriers: Vec<Symbol> = provides_rows_of_spec(kb, provider)
+                .map(|r| kb.canonical_sort_sym(r.provider))
+                .filter(|c| *c != provider)
+                .collect();
+            for carrier in carriers {
+                if provides_rows_of_provider(kb, carrier)
+                    .any(|r| kb.canonical_sort_sym(r.spec_base) == target)
+                {
+                    continue;
+                }
+                for &m in bound.iter().chain(target_ops.iter()) {
+                    let name = short_op_name(kb, m).to_owned();
+                    let short = kb.intern(&name);
+                    if let Some(own) = carrier_own_op(kb, carrier, m, short) {
+                        let message = format!(
+                            "'{c}' writes its own `{own_short}`, and has '{x}' only through \
+                             `{s} provides {x}`, which runs `{m}` there and not '{c}''s own: not \
+                             yet so (WI-20261216-P0R3N). Write `provides {x}[…]` on '{c}', \
+                             binding what is to run, or drop its `{own_short}`",
+                            c = kb.qualified_name_of(carrier),
+                            own_short = short_op_name(kb, own),
+                            x = kb.qualified_name_of(target),
+                            s = kb.qualified_name_of(provider),
+                            m = kb.qualified_name_of(m),
+                        );
+                        refuse(kb, carrier, own, message);
+                    }
+                }
+            }
+        }
+        // A third spec's member bound at the provider, which the provider writes itself.
+        for &m in &bound {
+            let Some(owner) = impl_parent_of_op(kb, m) else {
+                continue;
+            };
+            let owner = kb.canonical_sort_sym(owner);
+            if owner == provider || owner == target || !defaulted_call_owes_an_instance(kb, m, owner) {
+                continue;
+            }
+            let name = short_op_name(kb, m).to_owned();
+            let short = kb.intern(&name);
+            if let Some(own) = carrier_own_op(kb, provider, m, short) {
+                let message = format!(
+                    "'{c}' provides '{x}' binding `{m}`, and writes its own `{own_short}`, which \
+                     that binding does not run yet (WI-20261216-P0R3N). Bind `{own}` instead, \
+                     or drop the member",
+                    c = kb.qualified_name_of(provider),
+                    x = kb.qualified_name_of(target),
+                    m = kb.qualified_name_of(m),
+                    own_short = short_op_name(kb, own),
+                    own = kb.qualified_name_of(own),
+                );
+                refuse(kb, provider, own, message);
+            }
+        }
+    }
+    errors
+}
+
+/// Does `row` hold only where its provider does, by a condition
+/// [`condition_spec_provisions_on_their_provider`] writes? See there.
+fn holds_only_where_its_provider_does(kb: &KnowledgeBase, row: &DecodedProvision) -> bool {
+    let provider = row.carrier;
+    if same_sort_canonical(kb, provider, row.base)
+        || !kb.has_kind(provider, crate::intern::SymbolKind::Sort)
+    {
+        return false;
+    }
+    let ops = crate::kb::op_requirements::operations_of_sort(kb, provider);
+    if !ops.iter().any(|&op| !op_has_runnable_body(kb, op)) {
+        return false;
+    }
+    let Some(carrier_param) = spec_carrier_param_or_sole(kb, row.base) else {
+        return false;
+    };
+    let own_params = kb.type_param_syms_of(provider);
+    let at_own_param = row.bindings.iter().any(|(key, value)| {
+        kb.local_name_of(*key) == kb.local_name_of(carrier_param)
+            && view_ref_symbol(kb, value)
+                .is_some_and(|p| own_params.iter().any(|q| kb.canonical_sym(*q) == kb.canonical_sym(p)))
+    });
+    at_own_param
+        && (row.bindings.iter().any(|(_, value)| binding_op_symbol(kb, value).is_some())
+            || writes_a_target_operation(kb, provider, row.base))
+}
+
+/// Does `provider` write one of `target`'s operations under its name, with a body — supply it
+/// as a member, where a binding would name it (`sort Cmp { provides Rel[T = T] … operation
+/// rel(a: T, b: T) -> Bool = … }`)? A member with NO body is a redeclaration, a shadow of the
+/// operation it names (kernel-language §8.7), and supplies nothing: `Mid provides Base[T = T]`
+/// beside `operation zug(x: T) -> T` stays a forwarding, its carriers' derived rows answering
+/// (`wi_x9rrn_…::the_provision_chain_is_transitive_and_the_nearest_level_wins`).
+fn writes_a_target_operation(kb: &KnowledgeBase, provider: Symbol, target: Symbol) -> bool {
+    let target_ops: Vec<&str> = crate::kb::op_requirements::operations_of_sort(kb, target)
+        .iter()
+        .map(|&op| short_op_name(kb, op))
+        .collect();
+    crate::kb::op_requirements::operations_of_sort(kb, provider)
+        .iter()
+        .any(|&op| op_has_runnable_body(kb, op) && target_ops.contains(&short_op_name(kb, op)))
+}
+
+/// The provider of `row` at its own type parameters, `Cmp[T = T]`, each parameter written as
+/// the provision's head writes it where the head does.
+fn provider_at_own_params(kb: &mut KnowledgeBase, row: &DecodedProvision) -> Value {
+    let params: Vec<Symbol> = kb.type_param_syms_of(row.carrier).to_vec();
+    let bindings: Vec<(Symbol, Value)> = params
+        .into_iter()
+        .map(|p| {
+            let written = row.bindings.iter().find_map(|(_, value)| {
+                view_ref_symbol(kb, value)
+                    .filter(|q| kb.canonical_sym(*q) == kb.canonical_sym(p))
+                    .map(|_| value.clone())
+            });
+            let value = written.unwrap_or_else(|| Value::term(kb.alloc(Term::Ref(p))));
+            (p, value)
+        })
+        .collect();
+    sort_view_value(kb, row.carrier, bindings)
+        .expect("`anthill.reflect.SortView` resolves wherever a provision was loaded")
+}
+
+/// Is `condition` one on `sort` itself?
+fn is_condition_on(kb: &KnowledgeBase, condition: &ProvisionCondition, sort: Symbol) -> bool {
+    spec_base_functor(kb, condition.spec()).is_some_and(|b| same_sort_canonical(kb, b, sort))
+}
+
+/// The conditioned clauses of `row`, each with its clause index: [`clauses_at_row`], keeping
+/// the index a new condition of the clause is filed under.
+fn clause_groups_at_row(kb: &KnowledgeBase, row: &DecodedProvision) -> Vec<(i64, Vec<ProvisionCondition>)> {
+    let mut out: Vec<(i64, Vec<ProvisionCondition>)> = Vec::new();
+    for rid in condition_rids_by_carrier(kb, row.carrier) {
+        let Some((owner, base, condition)) = decoded_condition_row(kb, rid) else {
+            continue;
+        };
+        if kb.canonical_sort_sym(owner) != row.carrier || kb.canonical_sort_sym(base) != row.base {
+            continue;
+        }
+        let head = kb.rule_head_value(rid);
+        let at_row = crate::kb::op_info::head_field_value(kb, head, "provided").is_some_and(|provided| {
+            crate::kb::term_view::views_structurally_equal(kb, &provided, &row.spec_view)
+        });
+        if !at_row {
+            continue;
+        }
+        let clause = crate::kb::op_info::head_field_term(kb, head, "clause")
+            .and_then(|t| match kb.get_term(t) {
+                Term::Const(Literal::Int(n)) => Some(*n),
+                _ => None,
+            })
+            .unwrap_or(-1);
+        match out.iter_mut().find(|(c, _)| *c == clause) {
+            Some((_, conditions)) => conditions.push(condition),
+            None => out.push((clause, vec![condition])),
+        }
+    }
+    out
+}
+
+/// File `condition` on clause `clause` of `row`'s provision, as the loader files a written one.
+fn assert_provision_condition(
+    kb: &mut KnowledgeBase,
+    row: &DecodedProvision,
+    clause: i64,
+    condition: &ProvisionCondition,
+) {
+    let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
+    let sort_ref_sym = kb.intern("sort_ref");
+    let provided_sym = kb.intern("provided");
+    let condition_sym = kb.intern("condition");
+    let clause_sym = kb.intern("clause");
+    let slot_sym = kb.intern("slot");
+    kb.register_entity_fields(
+        cond_sym,
+        vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
+    );
+    let carrier_term = kb.make_name_term_from_sym(row.carrier);
+    let clause_term = kb.alloc(Term::Const(Literal::Int(clause)));
+    let slot_term = crate::kb::load::condition_slot_term(kb, condition);
+    kb.assert_fact_carrier(
+        cond_sym,
+        Vec::new(),
+        vec![
+            (sort_ref_sym, Value::term(carrier_term)),
+            (provided_sym, row.spec_view.clone()),
+            (condition_sym, condition.spec().clone()),
+            (clause_sym, Value::term(clause_term)),
+            (slot_sym, Value::term(slot_term)),
+        ],
+        crate::kb::ClauseKind::Requirement,
+        row.carrier,
+        None,
+        crate::kb::ClauseLabel::Content(row.carrier),
+    );
+}
+
 /// WI-20261126-DHB0C — does `spec`, or a spec it provides (its floors, at any depth), declare an
 /// operation named `name`? What an operation binding of a provision may name, and the floor a
 /// forwarded row carries one to. Read off the declarations and the provision relation, not the

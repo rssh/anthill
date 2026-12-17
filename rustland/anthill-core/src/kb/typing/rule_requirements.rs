@@ -604,7 +604,9 @@ pub(super) fn infer_rule_body_requirements(
                     }
                 }
             }
-            if clause_sort_supplies(kb, rid, demand.spec) {
+            // Asked of every spec, not only of one the sort's chain holds (WI-20261217-R4G9V): a
+            // provision conditioned on what the sort requires builds the rest.
+            {
                 if let Some(at) = demand.carriers.first().and_then(|c| c.inferred_type()) {
                     let mut reads = Vec::new();
                     let mut placed = Vec::new();
@@ -1495,11 +1497,30 @@ fn composed_from_guards(
                 .collect(),
             ..goal
         };
-        let (scope_index, projection) = scope_chain_cover(kb, &scope, &goal)?;
-        ResolvedRequiresNode::FromScope {
-            scope_index,
-            spec_sort: spec,
-            projection,
+        match scope_chain_cover(kb, &scope, &goal) {
+            Some((scope_index, projection)) => ResolvedRequiresNode::FromScope {
+                scope_index,
+                spec_sort: spec,
+                projection,
+            },
+            // WI-20261217-R4G9V — and where no guard's chain holds it, a provision whose
+            // conditions the guards answer builds it, as at an instance over the parameter
+            // below and as an operation body's call does: `gt(?a, ?b)` under `WeakOrd[T = A]`
+            // takes `WeakOrd provides PartialOrd[…] :- WeakOrd[T]` (kernel-language §5.1) at
+            // the guard. `WeakOrd`'s chain held `PartialOrd` until then (`requires
+            // PartialOrd[T]`), and the call was answered off it.
+            None => {
+                let scope = ResolutionScope {
+                    available_requires: &[],
+                    sigma: Some(&sigma),
+                    pin: None,
+                    sub_goal_requires: &entries,
+                };
+                let ResolutionResult::Resolved(tree) = resolve(kb, &goal, &scope) else {
+                    return None;
+                };
+                tree
+            }
         }
     } else {
         let scope = ResolutionScope {
@@ -1550,8 +1571,18 @@ fn composed_from_sort_requirements(
     reads: &mut Vec<Rc<NodeOccurrence>>,
     placed: &mut Vec<Rc<NodeOccurrence>>,
 ) -> Option<Rc<NodeOccurrence>> {
+    // At the sort's own parameter too (WI-20261217-R4G9V), for a spec its chain does not hold:
+    // a provision whose conditions the requirements answer builds it (`composed_from_guards`)
+    // — `gt` at `T` under `requires Ord[T = T]`, through `WeakOrd provides PartialOrd[…] :-
+    // WeakOrd[T]`.
     let slots = sort_param_slots(kb, rid);
-    if slots.is_empty() || instance_is_concrete(kb, at) || caller_slot_at(kb, rid, at, &slots).is_some() {
+    if slots.is_empty()
+        || instance_is_concrete(kb, at)
+        || (caller_slot_at(kb, rid, at, &slots).is_some() && clause_sort_supplies(kb, rid, spec))
+    {
+        // At the parameter, a spec the sort's chain holds is the shared read's below, as it
+        // was: only one the chain does not hold is built here (MEASURED: built here too, the
+        // clause took two variables more, `wi_fheek_…::an_own_variable_of_a_declared_sort_…`).
         return None;
     }
     let mut vars: Vec<VarId> = Vec::new();

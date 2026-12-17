@@ -51,7 +51,10 @@ namespace anthill.prelude
     provides PartialEq[T = Int64]
     provides Eq[T = Int64]
     provides Hash[T = Int64]
-    provides PartialOrd[T = Int64]
+    -- Written beside `Ord` so that `>` at Int64 is the host `gt` above, one call
+    -- (WI-876); its `partialCompare` is `WeakOrd`'s, `some(compare(a, b))` on this
+    -- carrier's `compare` (WI-20261217-R4G9V).
+    provides PartialOrd[T = Int64, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Int64]
     provides Numeric[T = Int64]
     -- WI-20260824-VT8CF — `Int64` is where division-with-remainder lives, so `/` and

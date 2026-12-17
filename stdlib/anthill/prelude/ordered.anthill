@@ -5,9 +5,11 @@
 -- questions at once — "is every pair comparable?" and "is the order's kernel `Eq`?" —
 -- which are independent, and a witness that separates them ships in this repo.
 --
---   PartialOrd  gt/lt/gte/lte. NO totality: a `NaN` operand answers `false` (IEEE
---               unordered). `Float` provides this and nothing above it.
---   WeakOrd     `compare -> Int64`. TOTAL — every pair is comparable — and CONGRUENT
+--   PartialOrd  `partialCompare -> Option[Int64]` (`none`: unordered), and gt/lt/gte/lte
+--               from it. NO totality: a `NaN` operand answers `false` (IEEE unordered).
+--               `Float` provides this and nothing above it.
+--   WeakOrd     `compare -> Int64`, and provides `PartialOrd` with `partialCompare =
+--               some(compare)`. TOTAL — every pair is comparable — and CONGRUENT
 --               with respect to `Eq`: `eq(a, b)` implies `compare(a, b) = 0`. Its
 --               kernel may be strictly COARSER than `Eq`, so it partitions the carrier
 --               into equivalence CLASSES. A comparator chosen by a key ("by length",
@@ -35,7 +37,8 @@
 -- nor `Ord`; `TotalFloat` provides `Eq` but still not an order (a functional total
 -- float order needs host support — see totalfloat.anthill).
 sort anthill.prelude.PartialOrd
-  import anthill.prelude.{Int64, WeakOrd}
+  import anthill.prelude.{Int64, Option}
+  import anthill.prelude.Option.{some, none}
   -- WI-20260825-KD9SW: a WRITTEN bare `eq`/`neq` (an effect guard, a law) names the
   -- operation by import now; a minted `=`/`!=` carries its own address and needs nothing.
   import anthill.prelude.PartialEq.{eq}
@@ -43,54 +46,41 @@ sort anthill.prelude.PartialOrd
   sort T = ?
   requires PartialEq[T]
 
-  -- WI-876: these four carry the DERIVATION from `compare` as real default BODIES,
-  -- not only as the laws below. Until WI-876 they could not: an eval builtin
-  -- registered on these very spec ops shadowed every carrier, so the derivation was
-  -- unreachable and each ordered carrier had to restate four one-liners. With the
-  -- host implementations keyed per carrier (`operation_map`, proposal 038 binding
-  -- blocks), a carrier that supplies `compare` alone inherits the whole surface.
+  -- THE ONE COMPARISON OF THIS FLOOR (library proposal 004; WI-20261217-R4G9V).
+  -- `some(c)`: the two are ordered, `c` negative, zero or positive as `compare`'s is;
+  -- `none`: they are UNORDERED — `Float`'s NaN against anything. A carrier writes this,
+  -- or takes it from a floor above: a `WeakOrd` gives `some(compare(a, b))`.
+  operation partialCompare(a: T, b: T) -> Option[T = Int64]
+
+  -- The four comparisons, written from `partialCompare` and from nothing else: a default
+  -- in this spec reads only this spec's operations. Unordered answers `false` to all four,
+  -- as IEEE does. A carrier with a cheaper comparison writes its own (`Int64`'s and
+  -- `Float`'s are host functions).
   --
-  -- WHY THEY LIVE HERE AND NOT ON `WeakOrd`, where the laws are: `gt`/`gte`/`lt`/`lte`
-  -- are DECLARED here, and a spec op's default body must sit with its declaration.
-  -- Declaring them a second time above would give a carrier that provides BOTH specs
-  -- two `sort_ops` entries for one short name, and which one wins is HashMap-iteration
-  -- order (`build_sort_ops_table` pass 2) — a coin flip, not a rule.
+  -- WI-20261217-R4G9V: until then these four were written from `WeakOrd.compare` and each
+  -- carried `requires WeakOrd[T]` — a default of this spec reaching into the spec above it,
+  -- which made the tower cyclic (`WeakOrd` required `PartialOrd`) and is what library
+  -- proposal 004's `partialCompare` was designed to avoid.
   --
-  -- THE COST THIS NOTE RECORDED IS PAID (WI-20260909-SM910). The op-scoped
-  -- `requires WeakOrd[T]` is the condition of these bodies: a provision that takes one —
-  -- provides `PartialOrd` and writes no member of that name — owes it at its own types,
-  -- and is refused at load where it does not hold (kernel-language §8.7). A call through a
-  -- dictionary of `PartialOrd` its caller holds owes it nothing, so a `PartialOrd`-only
-  -- caller (`bigger[A](a: A, b: A) requires PartialOrd[T = A] = PartialOrd.gt(a, b)`)
-  -- loads. `PartialOrd.gt` is no resolver builtin any more: its primitive runs the member
-  -- a carrier binds to it (`Int64.gt`), behind dispatch, so a carrier that writes its own
-  -- `gt` answers in every position. A comparison at a type a clause leaves open and declares
-  -- no `PartialOrd` for is refused at load (kernel-language §5.3).
-  --
-  -- STILL OWED: what hands that requirement to a body a provision takes, when the body
-  -- runs. The evaluator builds it from the arguments on entry; WI-20261105-89J6K removes
-  -- that fill, and owns it.
-  --
-  -- (The SECOND cost this note used to carry is GONE with WI-1109. It read: the
-  -- derivation reads a `compare` that `PartialOrd` does not require, so a carrier
-  -- providing `PartialOrd` ALONE inherits a body that cannot run for it, and the load
-  -- check calls it "backed". The op-scoped `requires WeakOrd[T]` above is now exactly
-  -- the per-provision condition 058 §3.8 named as the proper statement of it.)
-  --
-  -- The inner comparison is `Int64.gt` EXPLICITLY, not the unqualified `gt` the laws
-  -- write: unqualified inside this very operation is `PartialOrd.gt` itself, i.e. this
-  -- body calling itself on `compare`'s `Int64` result. Naming `Int64` bottoms the
-  -- recursion out at that carrier's own host implementation in one hop, and hard-wires
-  -- nothing that `compare`'s declared `-> Int64` return does not already fix.
+  -- The inner comparison is `Int64.gt` EXPLICITLY: unqualified inside this operation, `gt`
+  -- is `PartialOrd.gt` itself.
   operation {
-    gt(a: T, b: T) -> Bool requires WeakOrd[T]          -- >
-      = Int64.gt(WeakOrd.compare(a, b), 0)
-    gte(a: T, b: T) -> Bool requires WeakOrd[T]         -- >=
-      = Int64.gte(WeakOrd.compare(a, b), 0)
-    lt(a: T, b: T) -> Bool requires WeakOrd[T]          -- <
-      = Int64.lt(WeakOrd.compare(a, b), 0)
-    lte(a: T, b: T) -> Bool requires WeakOrd[T]         -- <=
-      = Int64.lte(WeakOrd.compare(a, b), 0)
+    gt(a: T, b: T) -> Bool =                      -- >
+      match partialCompare(a, b)
+        case some(c) -> Int64.gt(c, 0)
+        case none() -> false
+    gte(a: T, b: T) -> Bool =                     -- >=
+      match partialCompare(a, b)
+        case some(c) -> Int64.gte(c, 0)
+        case none() -> false
+    lt(a: T, b: T) -> Bool =                      -- <
+      match partialCompare(a, b)
+        case some(c) -> Int64.lt(c, 0)
+        case none() -> false
+    lte(a: T, b: T) -> Bool =                     -- <=
+      match partialCompare(a, b)
+        case some(c) -> Int64.lte(c, 0)
+        case none() -> false
   }
 end
 
@@ -98,6 +88,8 @@ end
 -- that sorting actually needs, and the one a chosen comparator provides.
 sort anthill.prelude.WeakOrd
   import anthill.prelude.Int64.{neg}
+  import anthill.prelude.{Int64, Option}
+  import anthill.prelude.Option.{some}
   -- WI-894: `ite` is a RULE-INTRODUCED functor on `Bool`, and a rule does not
   -- travel to the global namespace from its place — so the `max`/`min` laws
   -- below reach `bool.anthill`'s `@[simp]` rules by THIS import, not by the name
@@ -117,10 +109,22 @@ sort anthill.prelude.WeakOrd
   -- PROOF IS NOT A SUPPLIER — a law adds no `sort_ops` entry and no dispatch
   -- candidate, so relating an order to `Eq` never mints a rival.)
   requires Eq[T]
-  requires PartialOrd[T]
+
+  -- A TOTAL ORDER IS A PARTIAL ONE IN WHICH EVERY PAIR IS ORDERED (WI-20261217-R4G9V): a
+  -- carrier providing `WeakOrd` provides `PartialOrd`, its `partialCompare` being
+  -- `some(compare(a, b))`, and writes nothing more for it. The provision holds at a type
+  -- where `WeakOrd` does (kernel-language §5.1), and its `partialCompare` runs on that type's
+  -- own `WeakOrd` — its `compare`. It was `requires PartialOrd[T]`, so every carrier wrote
+  -- `provides PartialOrd` beside its `provides WeakOrd`, and `PartialOrd`'s defaults
+  -- required `WeakOrd` back.
+  provides PartialOrd[T = T, partialCompare = WeakOrd.partialCompareByCompare]
 
   -- Primary operation: compare returns -1, 0, or 1
   operation compare(a: T, b: T) -> Int64
+
+  -- `PartialOrd.partialCompare` for a total order. Named apart from it: a sort that provides
+  -- both specs would otherwise hold two operations of one short name.
+  operation partialCompareByCompare(a: T, b: T) -> Option[T = Int64] = some(compare(a, b))
 
   -- Derived operations. WI-876: real default BODIES, so a carrier supplying
   -- `compare` inherits them. They were the load check's sharpest inconsistency —
@@ -130,7 +134,9 @@ sort anthill.prelude.WeakOrd
   -- treated oppositely; both are now backed by the same derivation.
   --
   -- Written as `if`/`then`/`else` rather than the `ite` of the law below: `ite` is not
-  -- an operation (WI-887), and `if` is the operation-body conditional.
+  -- an operation (WI-887), and `if` is the operation-body conditional. And from `compare`
+  -- rather than through `gte`/`lte`: this spec's defaults read this spec's operations.
+  -- `compare(a, b) >= 0` is `gte(a, b)` by the laws below.
   --
   -- NOTE for a coarse kernel: `max`/`min` return ONE of two operands that may compare
   -- equal without being equal, and THE FIRST OPERAND WINS BOTH — `gte`/`lte` each hold
@@ -138,8 +144,8 @@ sort anthill.prelude.WeakOrd
   -- comes back is therefore observable under `WeakOrd` and not under `Ord`, the same way
   -- `SortedSet.merge` is left-biased. Stated so it is contract rather than discovery.
   operation {
-    max(a: T, b: T) -> T = if gte(a, b) then a else b
-    min(a: T, b: T) -> T = if lte(a, b) then a else b
+    max(a: T, b: T) -> T = if Int64.gte(compare(a, b), 0) then a else b
+    min(a: T, b: T) -> T = if Int64.lte(compare(a, b), 0) then a else b
   }
 
   -- gt/lt/gte/lte are inherited from PartialOrd; for a total order they relate to
@@ -215,9 +221,9 @@ sort anthill.prelude.Ord
   -- `Ord[T]` and you can obtain a `WeakOrd[T]`", which is what `Ord <: WeakOrd` means
   -- operationally. So this one clause does everything the four it replaces did —
   -- a body written against `requires Ord[T]` reaches `WeakOrd.compare` through the
-  -- slot this puts in the chain, and `WeakOrd`'s own `requires Eq[T]` and
-  -- `requires PartialOrd[T]` travel to the carrier through it, which is why they are no
-  -- longer restated here.
+  -- slot this puts in the chain, `WeakOrd`'s own `requires Eq[T]` travels to the carrier
+  -- through it, which is why it is not restated here, and so does `WeakOrd`'s provision
+  -- of `PartialOrd`.
   --
   -- WI-1109 SHIPPED THIS AS `requires WeakOrd[T]` + `provides WeakOrd[T = T]` with a
   -- note insisting the two were "not redundant and not circular". They were one edge

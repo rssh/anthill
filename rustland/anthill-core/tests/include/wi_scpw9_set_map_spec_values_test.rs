@@ -55,7 +55,7 @@ namespace test.sc
   -- A `SortedSet` ordered by a coarse `WeakOrd`, which is no `Set` (WI-20261130-C77F3).
   sort Word
     entity word(s: String)
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare]
   end
   sort ByWordLength
     provides WeakOrd[T = Word]
@@ -75,7 +75,7 @@ namespace test.sc
     entity rank(k: Int64)
     provides PartialEq[T = Rank]
     provides Eq[T = Rank]
-    provides PartialOrd[T = Rank]
+    provides PartialOrd[T = Rank, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Rank]
     operation eq(a: Rank, b: Rank) -> Bool = a.k = b.k
     operation compare(a: Rank, b: Rank) -> Int64 = a.k - b.k

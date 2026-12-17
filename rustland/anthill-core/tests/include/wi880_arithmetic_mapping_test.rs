@@ -52,12 +52,18 @@ namespace wi880.money
   import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq}
 
   sort Money
-    import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq}
+    import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq, Option}
     entity cents(v: Int64)
 
     provides PartialEq[Money]
     provides PartialOrd[Money]
     provides Numeric[Money]
+
+    -- WI-20261217-R4G9V: `PartialOrd`'s one comparison, its field's.
+    operation partialCompare(a: Money, b: Money) -> Option[T = Int64] =
+      match a
+        case cents(x) -> match b
+          case cents(y) -> PartialOrd.partialCompare(x, y)
 
     operation eq(a: Money, b: Money) -> Bool =
       match a
@@ -237,12 +243,18 @@ namespace wi880.saturating
   import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq}
 
   sort Tally
-    import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq}
+    import anthill.prelude.{Int64, Bool, Numeric, Additive, Multiplicative, PartialOrd, PartialEq, Option}
     entity tally(v: Int64)
 
     provides PartialEq[Tally]
     provides PartialOrd[Tally]
     provides Numeric[Tally]
+
+    -- WI-20261217-R4G9V: `PartialOrd`'s one comparison, its field's.
+    operation partialCompare(a: Tally, b: Tally) -> Option[T = Int64] =
+      match a
+        case tally(x) -> match b
+          case tally(y) -> PartialOrd.partialCompare(x, y)
 
     operation eq(a: Tally, b: Tally) -> Bool =
       match a
@@ -542,7 +554,7 @@ namespace wi880.widget
 
     provides PartialEq[Widget]
     provides Eq[Widget]
-    provides PartialOrd[Widget]
+    provides PartialOrd[T = Widget, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Widget]
 
     operation eq(a: Widget, b: Widget) -> Bool =

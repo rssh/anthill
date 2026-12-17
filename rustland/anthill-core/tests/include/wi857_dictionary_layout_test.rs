@@ -236,7 +236,7 @@ namespace wi857.parametric
     sort B = ?
     requires Ord[T = A]
     requires Ord[T = B]
-    provides PartialOrd[T = Duo[A = A, B = B]]
+    provides PartialOrd[T = Duo[A = A, B = B], partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Duo[A = A, B = B]]
     operation compare(a: Duo[A = A, B = B], b: Duo[A = A, B = B]) -> Int64 =
       match a
@@ -332,7 +332,7 @@ namespace wi857.locality
     sort B = ?
     requires Ord[T = A]
     requires Ord[T = B]
-    provides PartialOrd[T = Duet[A = A, B = B]]
+    provides PartialOrd[T = Duet[A = A, B = B], partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Duet[A = A, B = B]]
     operation compare(a: Duet[A = A, B = B], b: Duet[A = A, B = B]) -> Int64 =
       match a
@@ -346,7 +346,7 @@ namespace wi857.locality
     sort B = ?
     requires Ord[T = A]
     requires Ord[T = B]
-    provides PartialOrd[T = Duet[A = A, B = B]]
+    provides PartialOrd[T = Duet[A = A, B = B], partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Duet[A = A, B = B]]
     operation compare(a: Duet[A = A, B = B], b: Duet[A = A, B = B]) -> Int64 =
       match a

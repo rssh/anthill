@@ -1363,6 +1363,8 @@ mod wi1012_static_supplier_tie_test;
 mod wi_zawx9_defaulted_dictionary_dispatch_test;
 #[path = "include/wi_0bd56_third_sort_member_dictionary_test.rs"]
 mod wi_0bd56_third_sort_member_dictionary_test;
+#[path = "include/wi_r4g9v_provides_holds_where_its_provider_does_test.rs"]
+mod wi_r4g9v_provides_holds_where_its_provider_does_test;
 #[path = "include/wi_7k84m_one_supplier_answer_test.rs"]
 mod wi_7k84m_one_supplier_answer_test;
 #[path = "include/wi_tsys6_own_eq_decides_test.rs"]

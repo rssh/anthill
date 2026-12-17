@@ -924,7 +924,7 @@ namespace wi1111.q5
   enum Rev
     entity rev(v: Int64)
     provides Eq[T = Rev]
-    provides PartialOrd[T = Rev]
+    provides PartialOrd[T = Rev, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Rev]
     operation eq(a: Rev, b: Rev) -> Bool =
       match a

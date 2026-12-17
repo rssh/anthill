@@ -294,10 +294,15 @@ end
 fn a_carrier_with_no_compare_is_told_nothing_provides_weakord() {
     let src = r#"
 namespace wi1110.nocmp
-  import anthill.prelude.{WeakOrd, PartialOrd, Int64}
+  import anthill.prelude.{WeakOrd, PartialOrd, Int64, Option}
   enum Half
     entity half(v: Int64)
     provides PartialOrd[T = Half]
+    operation partialCompare(a: Half, b: Half) -> Option[T = Int64] =
+      match a
+        case half(x) ->
+          match b
+            case half(y) -> PartialOrd.partialCompare(x, y)
   end
   sort Holder
     sort T = ?
@@ -382,49 +387,37 @@ end
 
 /// `Ord` no longer writes `requires Eq[T]` / `requires PartialOrd[T]` — WI-1110 deleted
 /// both, on the argument that `WeakOrd`'s own requirements reach the carrier THROUGH the
-/// conversion. THIS IS THAT ARGUMENT, DRIVEN: a carrier that provides `Ord` and nothing
-/// else is still refused for what it owes two floors down.
+/// conversion. This row drove that argument on `PartialOrd`: a carrier providing `Ord` and
+/// nothing else was refused for the `PartialOrd` `WeakOrd` required.
 ///
-/// IT NAMES `PartialOrd`, NOT `Eq`, AND THAT WAS MEASURED RATHER THAN CHOSEN. `Half` is
-/// a TOTAL COMPOSITE — one entity over `Int64` — so `eq_derive` has already asserted
-/// `provides PartialEq` and `provides Eq` for it (WI-664). Its `Eq` obligation is
-/// therefore already paid, and `PartialOrd` is the first unpaid one. Do not "repair"
-/// this to `Eq`: there is no composite carrier with no equality, and a probe built on
-/// one measures nothing (the same trap WI-1110's own investigation fell into).
+/// WI-20261217-R4G9V INVERTED IT. `WeakOrd` provides `PartialOrd` now, binding
+/// `partialCompare` to `some(compare(a, b))`, so the same carrier owes nothing for it and its
+/// comparisons answer from its `compare`. `Half` is a TOTAL COMPOSITE (`eq_derive` paid its
+/// `Eq`), so nothing is owed at all. The `Eq` half of the relocation is the next row's, on a
+/// parametric composite, which is unchanged.
 #[test]
-fn an_ord_carrier_still_owes_eq() {
+fn an_ord_carrier_gets_partial_ord_from_weak_ord() {
     let src = r#"
 namespace wi1110.owes
-  import anthill.prelude.{Ord, WeakOrd, Int64, Bool}
+  import anthill.prelude.{Ord, WeakOrd, PartialOrd, Int64, Bool}
   enum Half
     entity half(v: Int64)
     provides Ord[T = Half]
-    operation compare(a: Half, b: Half) -> Int64 = 0
+    operation compare(a: Half, b: Half) -> Int64 =
+      match a
+        case half(x) ->
+          match b
+            case half(y) -> WeakOrd.compare(x, y)
+  end
+  sort D
+    operation go(n: Int64) -> Bool = PartialOrd.gt(Half.half(9), Half.half(4))
   end
 end
 "#;
-    let errs = load_errs(src);
     assert!(
-        errs.iter().any(|e| {
-            e.contains("provides 'anthill.prelude.WeakOrd'")
-                && e.contains("requires 'anthill.prelude.PartialOrd'")
-        }),
-        "the obligation travels from `WeakOrd` to the carrier through the conversion, so \
-         a carrier providing only `Ord` must be told about it — and the message must \
-         name `WeakOrd` as the requirer, since that is where the requirement is now \
-         written; got {errs:?}"
-    );
-    // AND IT MUST SAY WHERE THE ROW CAME FROM. `Half` wrote `provides Ord[T = Half]` and
-    // nothing else; the `WeakOrd` row the refusal is about was DERIVED from it. Without
-    // the provenance the message attributes to the author a clause that is not in the
-    // source — the exact wording WI-1109 fixed one check over, which WI-1110 would
-    // otherwise have made the primary channel.
-    assert!(
-        errs.iter().any(|e| {
-            e.contains("is not written on this carrier")
-                && e.contains("`provides anthill.prelude.Ord`")
-        }),
-        "the refusal must name the clause the author DID write; got {errs:?}"
+        eval_bool(src, "wi1110.owes.D.go"),
+        "a carrier providing only `Ord` has `PartialOrd` through `WeakOrd`'s provision of it, \
+         and 9 > 4"
     );
 }
 
@@ -513,7 +506,7 @@ namespace wi1110.pays
   enum Half
     entity half(v: Int64)
     provides Eq[T = Half]
-    provides PartialOrd[T = Half]
+    provides PartialOrd[T = Half, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Half]
     operation eq(a: Half, b: Half) -> Bool =
       match a

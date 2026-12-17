@@ -14,7 +14,6 @@ note. Re-read against the code on 2026-12-16.
 |---|---|---|---|
 | a dictionary contains the implementations of its spec's operations, resolved where it is built, a dispatch reads the implementation; a default's `requires` are met by its call | a dictionary holds none; every dispatch walks the provider's suppliers, and a default's `requires` are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
-| a default in `PartialOrd` is written only from `PartialOrd`'s own operations, and the ordering tower has no cycle | `PartialOrd`'s `gt`/`gte`/`lt`/`lte` defaults call `WeakOrd.compare` and require `WeakOrd[T]`, and `WeakOrd requires PartialOrd[T]` | §1.2 | WI-20261217-R4G9V |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
@@ -160,6 +159,17 @@ The typer fills the requirements from three sources, each decided on its own (§
   adds none.
 - **What a provision brings.** A member of another sort that a provision binds brings that sort's
   `requires`, resolved at the provision's types; they are in the dictionary's provider half (§2.3).
+  Where that sort is a spec with an operation that has no body, the member is an operation of the
+  spec, and what it brings is the spec itself at those types: `Leaf provides Rel[T = Leaf, rel =
+  Cmp.above]` carries `Cmp[T = Leaf]`, and `Cmp.above` is entered through it. Where the provider
+  itself is such a spec (`Cmp provides Rel[T = T, rel = Cmp.above]`), the provision holds only where
+  the spec does (kernel-language §5.1): it carries the condition `Cmp[T]`, its dictionary at `Pt`
+  holds `Pt`'s `Cmp`, and `Cmp.above` runs on that one — `Pt`'s own `above` where `Pt` writes one
+  (WI-20261217-R4G9V). A caller that holds `Cmp[A]` holds `Rel[A]` so: its call of a `Rel`
+  operation builds `Rel`'s dictionary from that provision, its condition answered by the
+  caller's `Cmp[A]` — in an operation body and in a rule body alike. `WeakOrd provides
+  PartialOrd` is the standard library's one: a caller holding `WeakOrd[A]` or `Ord[A]` calls
+  `PartialOrd.gt` so.
 
 A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
@@ -201,10 +211,14 @@ typed as a body's call is, and it runs with the dictionaries the typer built for
 > §5.2). In step 3, a call that reaches a default through a dictionary fills nothing for the default's
 > `requires` over the spec's parameters — the exemption kernel-language §8.7's note describes — and
 > the interpreter resolves them each time the default is entered (`Interpreter::push_spec_body_slots`
-> asks `typing::spec_body_supply`), at run time. The standard library relies on it:
-> `PartialOrd.gt requires WeakOrd[T]`, called by `bigger[A] requires PartialOrd[T = A]`.
-> WI-20261217-R4G9V takes that `requires` off `PartialOrd.gt`, and P0R3N, which waits on it, removes
-> the exemption.
+> asks `typing::spec_body_supply`), at run time. P0R3N removes the exemption. The standard library
+> no longer relies on it: since WI-20261217-R4G9V, `PartialOrd`'s defaults read only
+> `PartialOrd.partialCompare`.
+> And a type that writes its own version of an operation it reaches through a spec's provision —
+> `Pt`'s own `above` under `Cmp provides Rel[T = T, rel = Cmp.above]`, or its own `gt` beside the
+> `PartialOrd` it has only through `WeakOrd` — is refused at load
+> (`typing::check_members_a_spec_provision_passes_over`): which member runs is chosen where a
+> dictionary is read, by several readers, and P0R3N chooses it once where it is built.
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
@@ -320,7 +334,12 @@ The **spec half** is `S`'s contract: what `requirement_at_sort(d, k)` indexes, a
 owned by `S` reads when a dispatch lands on the spec's own operation (its default). The **provider
 half** is `P`'s evidence under the provision (`provider_dispatch_chain`): its own `requires`, the
 provision's conditions, and then the `requires` of the members of a third sort the provision
-binds, each at the slots `provider_dispatch_layout` records for it. `P == S` contributes one list, not
+binds, each at the slots `provider_dispatch_layout` records for it — for a member that is an
+operation of a spec, the one slot holding that spec at the provision's types
+(`BoundMemberFrame::Instance`). Where the provider is a spec whose provision is conditioned on
+itself (kernel-language §5.1), the condition's slot holds the carrier's own instance of it, and the
+provider's operations are entered through it (`DictLayout::provider_instance_slot`,
+`Interpreter::through_provider_instance`). `P == S` contributes one list, not
 two — the shape of a parent-bundle dictionary (`build_concrete_dispatch_dict`), whose functor is the
 callee's parent sort. A frame gets exactly the half owned by the operation it enters
 (`impl_parent_of_op(target)`). `kb::typing::dict_layout` is the one owner.

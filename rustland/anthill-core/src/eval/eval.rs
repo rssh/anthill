@@ -3089,6 +3089,54 @@ impl Interpreter {
         }
     }
 
+    /// WI-20261217-R4G9V — kernel-language §5.1: `Cmp provides Rel[T = T, rel = Cmp.above]`
+    /// holds at `Pt` because `Pt` provides `Cmp`, and `rel` there is the call `Cmp.above(a, b)`
+    /// at `Pt`. So a dispatch through `Rel`'s dictionary at `Pt` that lands on `Cmp.above`, an
+    /// operation of the provider, runs on `Pt`'s `Cmp`, which the dictionary carries
+    /// (`DictLayout::provider_instance_slot`): that instance. `None` for every other dispatch.
+    ///
+    /// `Cmp.above` itself, and not a member of `Pt`'s that the instance would choose: a `Pt`
+    /// writing its own `above` is refused at load until WI-20261216-P0R3N chooses it where the
+    /// dictionary is built (`typing::check_members_a_spec_provision_passes_over`).
+    fn through_provider_instance(
+        &mut self,
+        dispatched_from: Symbol,
+        target: Symbol,
+        dict: &super::value::Dictionary,
+    ) -> Result<Option<super::value::Dictionary>, EvalError> {
+        let provider = dict.impl_sort();
+        let Some(owner) = crate::kb::typing::impl_parent_of_op(&self.kb, target) else {
+            return Ok(None);
+        };
+        if self.kb.canonical_sort_sym(owner) != self.kb.canonical_sort_sym(provider) {
+            return Ok(None);
+        }
+        // An operation of the spec itself, not a member of one of its provisions' `where`
+        // blocks: such a member runs in its provision's own frame, which holds the provision's
+        // conditions — `Mark.tag` of `Mark provides Tag[T = T] :- Mark[T = T] where …` reads
+        // `Mark[T]` there (`wi_dnx0e_…::a_condition_naming_its_own_sort_at_its_own_parameter_
+        // is_that_sort_there`, MEASURED: entered through the instance it read a frame it does
+        // not have).
+        if crate::kb::typing::op_owner_provision(&self.kb, target).is_some() {
+            return Ok(None);
+        }
+        let spec =
+            crate::kb::typing::dispatch_spec_of_op(&self.kb, dispatched_from).or_provider(provider);
+        let layout = crate::kb::typing::dict_layout(&mut self.kb, spec, provider, None);
+        let Some(i) = layout.provider_instance_slot(&mut self.kb) else {
+            return Ok(None);
+        };
+        let instance = dict.sub(i).ok_or_else(|| {
+            EvalError::Internal(format!(
+                "deferred dispatch frame-push: the dictionary ({}) has no slot {i} for the \
+                 instance `{}` runs on",
+                layout.describe(&self.kb),
+                self.kb.qualified_name_of(target),
+            ))
+        })?;
+        Ok(Some(instance))
+    }
+
     /// Build the callee's `frame.requirements` from a resolved dispatching
     /// dict: `__req_self` plus the slice of sub-instances the TARGET's own parent
     /// sort reads, keyed by that sort's synthesized `__req_<spec>` chain names.
@@ -3169,6 +3217,35 @@ impl Interpreter {
             // than of the op the call named.
             return Ok(reqs);
         };
+        // WI-20261217-R4G9V — a member of the PROVIDER, where the provider is a spec whose
+        // provision holds only where it does (`Cmp provides Rel[T = T, rel = Cmp.above]`, held
+        // at `Pt` under `Cmp[T = Pt]`, kernel-language §5.1): it runs on the carrier's own
+        // instance of that spec, which the dictionary carries — `__req_self` is `Pt`'s `Cmp`, so
+        // `Cmp.above`'s call of `Cmp.cmp` reaches `Pt.cmp`. It was entered with `Rel`'s.
+        if let Some(instance) = self.through_provider_instance(dispatched_from, target, dict)? {
+            return self.expand_dispatching_dict(target, target, &instance);
+        }
+        // WI-20261217-R4G9V — an operation of a THIRD SPEC the provision binds runs on that
+        // spec's instance at the provision's types, which the dictionary carries
+        // (`BoundMemberKind::SpecOperation`): `Pt`'s `Rel` dictionary, from `Cmp provides
+        // Rel[T = T, rel = Cmp.above]`, holds `Cmp[T = Pt]`'s. Its frame is then that of a
+        // dispatch of the member through that dictionary — `__req_self` is `Cmp`'s, so the
+        // member's call of `Cmp.cmp` reaches `Pt.cmp`. It was entered with `Rel`'s.
+        if layout.slots_for(&self.kb, owner).is_none() {
+            if let Some(crate::kb::typing::BoundMemberFrame::Instance(i)) =
+                layout.bound_member_slots(&mut self.kb, target)
+            {
+                let instance = dict.sub(i).ok_or_else(|| {
+                    EvalError::Internal(format!(
+                        "deferred dispatch frame-push: the dictionary ({}) has no slot {i} for \
+                         the instance `{}` runs on",
+                        layout.describe(&self.kb),
+                        self.kb.qualified_name_of(target),
+                    ))
+                })?;
+                return self.expand_dispatching_dict(target, target, &instance);
+            }
+        }
         // Proposal 066 §7: the target's OWN frame — its sort's chain under its provision.
         let names =
             crate::kb::typing::op_owner_dict_entries(&mut self.kb, target).names(&mut self.kb);
@@ -3206,12 +3283,9 @@ impl Interpreter {
             // internal error when it does, rather than a frame silently short of
             // the slots its body reads.
             None if names.is_empty() => return Ok(reqs),
-            None => match layout
-                .bound_member_slots(&mut self.kb, target)
-                .filter(|at| at.len() == names.len())
-            {
-                Some(at) => at,
-                None => {
+            None => match layout.bound_member_slots(&mut self.kb, target) {
+                Some(crate::kb::typing::BoundMemberFrame::Chain(at)) if at.len() == names.len() => at,
+                _ => {
                     return Err(EvalError::Internal(format!(
                         "deferred dispatch frame-push: dispatch of `{}` landed on `{}`, whose \
                          parent `{}` is neither the spec nor the provider of the dictionary \

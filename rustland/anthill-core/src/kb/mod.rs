@@ -10351,6 +10351,41 @@ impl KnowledgeBase {
         }
     }
 
+    /// WI-20261217-R4G9V — add `condition` to every recorded clause of `carrier provides spec`
+    /// that does not have it, for a condition a load pass writes on a provision
+    /// (`typing::condition_spec_provisions_on_their_provider`). Two clauses it makes one (the
+    /// same conditions) are one entry, as `record_provides_clause` keeps one entry per
+    /// conditions. Asked again it changes nothing.
+    pub(crate) fn condition_provides_clauses(
+        &mut self,
+        carrier: Symbol,
+        spec: Symbol,
+        condition: ProvisionCondition,
+    ) {
+        let key = (
+            self.canonical_sort_sym(carrier),
+            self.canonical_sort_sym(spec),
+        );
+        let Some(clauses) = self.provides_clause_counts.get(&key) else {
+            return;
+        };
+        let mut widened: Vec<ProvisionClause> = Vec::with_capacity(clauses.len());
+        for clause in clauses {
+            let mut c = clause.clone();
+            if !c.conditions.iter().any(|x| x.same_as(self, &condition)) {
+                c.conditions.push(condition.clone());
+            }
+            let known = widened.iter().any(|w| {
+                w.conditions.len() == c.conditions.len()
+                    && w.conditions.iter().zip(&c.conditions).all(|(a, b)| a.same_as(self, b))
+            });
+            if !known {
+                widened.push(c);
+            }
+        }
+        self.provides_clause_counts.insert(key, widened);
+    }
+
     /// Every recorded `provides` clause with its (carrier, spec) key, canonical, and its
     /// place among that key's clauses: the keys in symbol order, each key's clauses as
     /// recorded — an order a refusal that names them can be reported in

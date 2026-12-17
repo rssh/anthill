@@ -552,12 +552,22 @@ fn unsatisfied_member_requires_message(
     spec: &str,
     op: &str,
     member: &str,
-    spec_body: bool,
+    kind: crate::kb::typing::BoundMemberKind,
     required: &str,
     clause: Option<&ProvisionClause>,
     failure: &RequirementFailure,
 ) -> String {
-    if spec_body {
+    use crate::kb::typing::BoundMemberKind;
+    if kind == BoundMemberKind::SpecOperation {
+        return format!(
+            "'{carrier}' provides '{spec}' with `{op} = {member}`, an operation of \
+             '{required}', which runs on '{required}' at the provision's types, {}{}{}",
+            requirement_failure_clause(carrier, required, failure),
+            requirement_failure_repair(required, failure),
+            provision_clause_note(spec, clause),
+        );
+    }
+    if kind == BoundMemberKind::SpecBody {
         return format!(
             "'{carrier}' provides '{spec}' and writes no `{op}` of its own, so `{member}` runs \
              the body written in '{spec}', which requires '{required}', {}{}, or write `{op}` \
@@ -1098,6 +1108,10 @@ pub enum LoadError {
     /// LeafDesc.describeLeaf]` with `LeafDesc requires Tag[G = L]` owes `Tag[G = Leaf]`,
     /// which the provision's dictionary carries for the member's frame.
     ///
+    /// Or the bound member is an operation of a spec the carrier does not provide at the
+    /// provision's types (`kind` [`crate::kb::typing::BoundMemberKind::SpecOperation`]):
+    /// `Leaf provides Rel[T = Leaf, rel = Cmp.above]` with no `Cmp[T = Leaf]`.
+    ///
     /// Or the provider writes no member for a spec operation that has a body in the spec,
     /// whose `requires` does not hold at the provision's bindings (`spec_body`): `Pt provides
     /// PartialOrd[T = Pt]` writing no `gt` takes `PartialOrd.gt`'s body, which requires
@@ -1109,8 +1123,10 @@ pub enum LoadError {
         op: String,
         /// The bound member, or the spec operation whose body the provision takes.
         member: String,
-        /// The provider writes no member, and `member` runs the body written in the spec.
-        spec_body: bool,
+        /// What `member` is, and so what `required` is to it: its sort's requirement, the
+        /// spec's own body's (the provider writes no member), or the spec `member` is an
+        /// operation of.
+        kind: crate::kb::typing::BoundMemberKind,
         required: String,
         /// As on `UnsatisfiedProviderRequires`.
         clause: Option<ProvisionClause>,
@@ -4063,7 +4079,7 @@ impl LoadError {
                 spec,
                 op,
                 member,
-                spec_body,
+                kind,
                 required,
                 clause,
                 failure,
@@ -4072,7 +4088,7 @@ impl LoadError {
                 spec,
                 op,
                 member,
-                *spec_body,
+                *kind,
                 required,
                 clause.as_ref(),
                 failure,
@@ -6079,7 +6095,7 @@ impl std::fmt::Display for LoadError {
                 spec,
                 op,
                 member,
-                spec_body,
+                kind,
                 required,
                 clause,
                 failure,
@@ -6088,7 +6104,7 @@ impl std::fmt::Display for LoadError {
                 spec,
                 op,
                 member,
-                *spec_body,
+                *kind,
                 required,
                 clause.as_ref(),
                 failure,
@@ -14147,17 +14163,35 @@ impl ScopePass for ImportPass<'_> {
 /// reads them rather than guessing; a positional binding is read the same way as a named
 /// one, since `provides Stream[T, E]` and `provides Stream[T = T, E = E]` are the same
 /// clause.
+///
+/// WI-20261217-R4G9V — read over the bindings of the TARGET's type parameters, where the
+/// target is known (`target`): an OPERATION binding (`WeakOrd provides PartialOrd[T = T,
+/// partialCompare = WeakOrd.partialCompareByCompare]`) says how one of the target's operations
+/// is implemented, not what the provision is about, and the provision lends the target's names
+/// as `requires PartialOrd[T]` did (kernel-language §5.1). Read over every binding, it lent
+/// none, and `WeakOrd`'s laws `gt(?a, ?b) <=> …` defined `WeakOrd.gt` afresh (MEASURED: the
+/// stdlib's own `import anthill.prelude.Ord.{gt}` sites stopped resolving).
 fn provides_speaks_only_of_own_params(
     kb: &KnowledgeBase,
     parse_sym: &crate::intern::SymbolTable,
     spec: &TypeExpr,
     scope: ScopeId,
+    target: Option<ScopeId>,
 ) -> bool {
     let TypeExpr::Parameterized { bindings, .. } = spec else {
         return false;
     };
-    !bindings.is_empty()
-        && bindings.iter().all(|b| match &b.bound {
+    let about: Vec<&crate::parse::ir::SortBinding> = bindings
+        .iter()
+        .filter(|b| match (&b.param, target) {
+            (Some(param), Some(target)) => {
+                kb.symbols.is_type_param(target, &join_segments(parse_sym, &param.segments))
+            }
+            _ => true,
+        })
+        .collect();
+    !about.is_empty()
+        && about.iter().all(|b| match &b.bound {
             TypeExpr::Simple(n) => {
                 let name = join_segments(parse_sym, &n.segments);
                 kb.symbols.is_type_param(scope, &name)
@@ -14193,13 +14227,19 @@ fn wire_provides_scope_parent(
     if spec_name == "anthill.prelude.EffectsRuntime" {
         return;
     }
-    let lends_names = provides_speaks_only_of_own_params(kb, parse_sym, spec, scope);
     let resolved = kb.symbols.resolve_in_scope(&spec_name, scope).or_else(|| {
         match kb.try_resolve_symbol(&spec_name) {
             Some(sym) => ResolveResult::Found(sym),
             None => ResolveResult::NotFound,
         }
     });
+    let target = match resolved {
+        ResolveResult::Found(sym) if !kb.is_scan_alias(sym) => {
+            parent_scope_of(kb, sym, REQUIRES_PARENT_ADMITS)
+        }
+        _ => None,
+    };
+    let lends_names = provides_speaks_only_of_own_params(kb, parse_sym, spec, scope, target);
     if let ResolveResult::Found(sym) = resolved {
         // WI-20260924-SNJPR — a conversion spelled through an alias lends the alias
         // target's names, once its head is known.
@@ -19911,6 +19951,10 @@ fn load_phase_inner(
     // `PartialEq` of `C` to derive its own through (`wi_dbr8v_witnessed_field_test`). The pass
     // runs again below the derivation, for the rows it adds; it fills silence only, so what
     // this one wrote it leaves.
+    // WI-20261217-R4G9V — a spec's provision that supplies operations holds only where the
+    // spec does (kernel-language §5.1): its condition, before anything reads the relation.
+    super::typing::condition_spec_provisions_on_their_provider(kb);
+    mark!("condition_spec_provisions_on_their_provider");
     kb.invalidate_requires_chain_cache();
     super::typing::derive_forwarded_provisions(kb);
     kb.invalidate_requires_chain_cache();
@@ -20344,6 +20388,8 @@ fn load_phase_inner(
     // the satisfaction fact unsound (calls resolve to nothing at runtime).
     // Load-blocking.
     all_errors.extend(super::typing::check_provider_operations(kb));
+    // WI-20261217-R4G9V — a member a spec's provision passes over, refused until P0R3N.
+    all_errors.extend(super::typing::check_members_a_spec_provision_passes_over(kb));
     mark!("check_provider_operations");
     // WI-20260913-KXNEX: a written `provides` clause must NAME A CARRIER — bind the
     // spec's carrier parameter (§5.1). The clause that does not loaded clean and died

@@ -4525,6 +4525,78 @@ fn check_apply_call(
                                     kb, fn_sym, spec_sort, &elsewhere, span,
                                 ));
                             }
+                            // WI-20261217-R4G9V — THE INSTANCE BUILT FROM WHAT THE CALLER
+                            // HOLDS, as a body-less operation's dispatch builds it: a provision
+                            // whose conditions the caller's requirements answer. `wGt[A](a: A,
+                            // b: A) requires WeakOrd[T = A] = PartialOrd.gt(a, b)` holds no
+                            // `PartialOrd[A]`, and `WeakOrd provides PartialOrd[…] :-
+                            // WeakOrd[T]` (kernel-language §5.1) is one at `A` from the
+                            // `WeakOrd[A]` it does hold. Before, the call was refused "missing
+                            // `requires PartialOrd`" where its body-less twin loaded and ran.
+                            let dispatch_sigma = SigmaCtx {
+                                subst: &subst,
+                                param_rigids: env.param_rigids(),
+                            };
+                            let goal = sort_goal_from_subst(kb, &subst, spec_sort, None);
+                            let scope = ResolutionScope {
+                                available_requires: env.enclosing_requires(),
+                                sigma: Some(&dispatch_sigma),
+                                pin: pinned_selection_for(kb, &selections, spec_sort),
+                                sub_goal_requires: env.sub_goal_requires(),
+                            };
+                            let built = match resolve(kb, &goal, &scope) {
+                                ResolutionResult::Resolved(
+                                    tree @ (ResolvedRequiresNode::Conditional { .. }
+                                    | ResolvedRequiresNode::Leaf { .. }),
+                                ) => Some(tree),
+                                _ => None,
+                            };
+                            if let Some(tree) = built {
+                                if let Some((target, with_instance)) =
+                                    defaulted_call_target(kb, spec_sort, fn_sym, &tree, span)?
+                                {
+                                    if target != fn_sym {
+                                        effects = effects_of_pinned_call(
+                                            kb,
+                                            flow,
+                                            target,
+                                            None,
+                                            &op,
+                                            &call_view,
+                                            &subst,
+                                            span,
+                                            RowAtPin {
+                                                arg_effects: &arg_effects,
+                                                spec_row: &mut *spec_row,
+                                                before: effects,
+                                            },
+                                        )?;
+                                    }
+                                    classify_pin_or_apply_within(
+                                        kb,
+                                        occ,
+                                        fn_sym,
+                                        target,
+                                        env.enclosing_sort(),
+                                        with_instance.then_some(tree),
+                                        Some(&OpSupplyCtx {
+                                            subst: &subst,
+                                            caller_requires: env.enclosing_frame_chain(),
+                                            param_rigids: env.param_rigids(),
+                                            selected: &selections,
+                                            enclosing_op: env.enclosing_op(),
+                                            param_arg_types: &projection_receivers,
+                                            held: &held_views,
+                                        }),
+                                    )?;
+                                    return Ok(TypeResult {
+                                        ty: resolved_ret,
+                                        env: env.clone(),
+                                        effects,
+                                        node: Rc::clone(occ),
+                                    });
+                                }
+                            }
                             occ.set_classification(CallClass::UnresolvedSpecOp {
                                 spec_op_sym: fn_sym,
                                 spec_sort_sym: spec_sort,
@@ -6660,6 +6732,47 @@ fn check_apply_call(
                     // licence here must RETURN the spec-op result, exactly as the op-scoped
                     // branch does. A call the sort-level licence alone admits is refused
                     // where an operation body runs, as in that arm.
+                    //
+                    // Proposal 073 §3, as in the `NoCandidates` arm and first, as there: in the
+                    // spec's own default body, a call at the body's own carrier takes the
+                    // instance the body runs at, whatever else the search found. A provision
+                    // the search matched and whose condition failed at the open carrier is no
+                    // answer to it (WI-20261217-R4G9V: `PartialOrd.gt`'s call of
+                    // `partialCompare(a, b)` found `WeakOrd provides PartialOrd[…] :-
+                    // WeakOrd[T]`, whose `Eq[T]` nothing gives at an open `T`, and was refused).
+                    if env.in_evaluated_body() {
+                        if let Some(class) = call_at_own_instance(
+                            kb,
+                            env,
+                            &subst,
+                            &op,
+                            fn_sym,
+                            spec_sort,
+                            &pos_call_params,
+                            named_args,
+                            pos_results,
+                            named_results,
+                        ) {
+                            occ.set_classification(class);
+                            stamp_spec_op_supply(
+                                kb,
+                                env,
+                                occ,
+                                fn_sym,
+                                &subst,
+                                &selections,
+                                &projection_receivers,
+                                &held_views,
+                                span,
+                            )?;
+                            return Ok(TypeResult {
+                                ty: resolved_ret.clone(),
+                                env: env.clone(),
+                                effects,
+                                node: Rc::clone(occ),
+                            });
+                        }
+                    }
                     if op_requires_covers_call(kb, env, &subst, spec_sort)
                         || enclosing_requires_clause.is_some()
                     {

@@ -237,15 +237,15 @@ fn the_warning_counts_the_laws_left_out_and_names_them() {
         warning.contains(
             ", and 10 of the 10 laws it gives a proof are not lowered to SMT — a `by z3` proof \
              under it runs without: \
-             anthill.prelude.WeakOrd.gt-PMMH12JG at anthill/prelude/ordered.anthill:156:5, \
-             anthill.prelude.WeakOrd.lt-PGQEWY8K at anthill/prelude/ordered.anthill:157:5, \
-             anthill.prelude.WeakOrd.gte-PWXV3VWS at anthill/prelude/ordered.anthill:158:5, \
-             anthill.prelude.WeakOrd.lte-164GK66F at anthill/prelude/ordered.anthill:159:5, \
-             anthill.prelude.WeakOrd.max-RM08DFTZ at anthill/prelude/ordered.anthill:160:5, \
-             anthill.prelude.WeakOrd.min-NCX312X9 at anthill/prelude/ordered.anthill:161:5, \
-             anthill.prelude.WeakOrd.compare_antisym at anthill/prelude/ordered.anthill:167:22, \
-             anthill.prelude.WeakOrd.compare_refl at anthill/prelude/ordered.anthill:169:19, \
-             anthill.prelude.WeakOrd.compare_congruent at anthill/prelude/ordered.anthill:200:3, \
+             anthill.prelude.WeakOrd.gt-PMMH12JG at anthill/prelude/ordered.anthill:162:5, \
+             anthill.prelude.WeakOrd.lt-PGQEWY8K at anthill/prelude/ordered.anthill:163:5, \
+             anthill.prelude.WeakOrd.gte-PWXV3VWS at anthill/prelude/ordered.anthill:164:5, \
+             anthill.prelude.WeakOrd.lte-164GK66F at anthill/prelude/ordered.anthill:165:5, \
+             anthill.prelude.WeakOrd.max-RM08DFTZ at anthill/prelude/ordered.anthill:166:5, \
+             anthill.prelude.WeakOrd.min-NCX312X9 at anthill/prelude/ordered.anthill:167:5, \
+             anthill.prelude.WeakOrd.compare_antisym at anthill/prelude/ordered.anthill:173:22, \
+             anthill.prelude.WeakOrd.compare_refl at anthill/prelude/ordered.anthill:175:19, \
+             anthill.prelude.WeakOrd.compare_congruent at anthill/prelude/ordered.anthill:206:3, \
              anthill.prelude.Eq.eq_refl at anthill/prelude/eq.anthill:81:17 ("
         ),
         "ten laws, all left out, all named: {warning}"
