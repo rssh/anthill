@@ -575,6 +575,12 @@ pub(super) fn infer_rule_body_requirements(
                             }
                             continue;
                         }
+                        SortCallRequirement::Named(first, second) => {
+                            if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
+                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand, first, second));
+                            }
+                            continue;
+                        }
                         SortCallRequirement::Picked(stated) => {
                             let held = picked_reads
                                 .iter()
@@ -610,7 +616,7 @@ pub(super) fn infer_rule_body_requirements(
                 if let Some(at) = demand.carriers.first().and_then(|c| c.inferred_type()) {
                     let mut reads = Vec::new();
                     let mut placed = Vec::new();
-                    if let Some(dict) = composed_from_sort_requirements(
+                    match composed_from_sort_requirements(
                         kb,
                         rid,
                         fd_sym,
@@ -622,10 +628,19 @@ pub(super) fn infer_rule_body_requirements(
                         &mut reads,
                         &mut placed,
                     ) {
-                        sort_reads.extend(placed);
-                        reads_before[gi].extend(reads);
-                        guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
-                        continue;
+                        Ok(Some(dict)) => {
+                            sort_reads.extend(placed);
+                            reads_before[gi].extend(reads);
+                            guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
+                            continue;
+                        }
+                        Err((first, second)) => {
+                            if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
+                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand, first, second));
+                            }
+                            continue;
+                        }
+                        Ok(None) => {}
                     }
                 }
             }
@@ -1058,6 +1073,43 @@ fn two_sort_requirements_fit(
              dictionaries — and nothing the call writes tells them apart: write the one meant in \
              the call's bracket, `{spec_name}[…].{member}(…)`, or name the two requirements and \
              call through the name"
+        ),
+    )
+}
+
+/// The refusal of `demand`'s call at the sort's parameter where the sort states its spec at that
+/// instance under two names, `first` and `second` (`requires Plus: Mon[T = T]`, `requires Times:
+/// Mon[T = T]`): two dictionaries, and the call names neither — as an operation body's call is
+/// refused (WI-20261013-50ZMN). Until this the clause took ONE dictionary of the spec from its
+/// caller and the names said nothing (the user, 2026-12-17: "yes, refuse"). A rule body has no
+/// spelling yet that names one of the sort's: `Plus.combine(…)` and the bracket `[Mon = Plus]`
+/// are read in an operation body only. What it can write is a requirement of its own, at a type
+/// parameter of its own, which whoever cites the rule gives — the repair the message names. The
+/// two may be the sort's own, held beneath them (`A: Ord[T]`, `B: Ord[T]`, a call of `WeakOrd`'s),
+/// or stated by a sort it requires (`Ring requires Semi[T]`): the message says the sort's
+/// requirements hold them, and names no spelling through them.
+fn two_named_sort_requirements_fit(
+    kb: &KnowledgeBase,
+    rid: RuleId,
+    demand: &SpecDemand,
+    first: Symbol,
+    second: Symbol,
+) -> (TypeError, Option<crate::span::SourceId>) {
+    let spec_name = short_name_of(kb.qualified_name_of(demand.spec)).to_owned();
+    let member = short_name_of(kb.qualified_name_of(demand.call.functor)).to_owned();
+    let (first, second) = (kb.local_name_of(first).to_owned(), kb.local_name_of(second).to_owned());
+    call_requirement_refusal(
+        kb,
+        rid,
+        &demand.call,
+        demand.spec,
+        format!("one requirement of `{spec_name}` the clause's sort states, at the type the call of `{member}` is at"),
+        format!(
+            "the sort's requirements hold two under two names the call needs, `{first}` and \
+             `{second}` — two dictionaries — and the call names neither. A rule body reads no \
+             requirement of its sort by name: give the rule a type parameter and a requirement \
+             of its own, which whoever cites it gives — `rule r[A](?x: A, …) :- require m: \
+             {spec_name}[…], m.{member}(…)`"
         ),
     )
 }
@@ -1558,6 +1610,12 @@ fn clause_param_slot_at(kb: &mut KnowledgeBase, rid: RuleId, at: &Value) -> Opti
 /// before the body where the clause held none (taken out of it once placed). A call at the
 /// parameter itself is the sort's requirement already ([`call_read_is_the_sorts_requirement`]),
 /// and is left to it. `None` where `at` is no such instance, or the provisions build none.
+///
+/// `Err` with the two names where the provisions build none from what the sort states once, and
+/// one would be built from a requirement the sort states under two names at a slot of `at`
+/// (`requires Plus: Mon[T]`, `requires Times: Mon[T]`, a call at `Box[E = T]` under `Box
+/// provides Mon[…] :- Mon[T = E]`): which of the two is not said, and the call is refused, as an
+/// operation body's is (the user, 2026-12-17). It took one from its caller before.
 #[allow(clippy::too_many_arguments)]
 fn composed_from_sort_requirements(
     kb: &mut KnowledgeBase,
@@ -1570,7 +1628,7 @@ fn composed_from_sort_requirements(
     anchor: &Rc<NodeOccurrence>,
     reads: &mut Vec<Rc<NodeOccurrence>>,
     placed: &mut Vec<Rc<NodeOccurrence>>,
-) -> Option<Rc<NodeOccurrence>> {
+) -> Result<Option<Rc<NodeOccurrence>>, (Symbol, Symbol)> {
     // At the sort's own parameter too (WI-20261217-R4G9V), for a spec its chain does not hold:
     // a provision whose conditions the requirements answer builds it (`composed_from_guards`)
     // — `gt` at `T` under `requires Ord[T = T]`, through `WeakOrd provides PartialOrd[…] :-
@@ -1583,13 +1641,16 @@ fn composed_from_sort_requirements(
         // At the parameter, a spec the sort's chain holds is the shared read's below, as it
         // was: only one the chain does not hold is built here (MEASURED: built here too, the
         // clause took two variables more, `wi_fheek_…::an_own_variable_of_a_declared_sort_…`).
-        return None;
+        return Ok(None);
     }
     let mut vars: Vec<VarId> = Vec::new();
     type_global_vars(kb, at, &mut vars);
     let mut at_slots: Vec<u32> = Vec::new();
     for v in vars {
-        at_slots.push(caller_slot_at(kb, rid, &Value::Var(Var::Global(v)), &slots)?);
+        let Some(slot) = caller_slot_at(kb, rid, &Value::Var(Var::Global(v)), &slots) else {
+            return Ok(None);
+        };
+        at_slots.push(slot);
     }
     for &slot in &at_slots {
         if held.iter().any(|(g, _)| g.carrier == slot) {
@@ -1609,13 +1670,42 @@ fn composed_from_sort_requirements(
             instance: g.instance.clone(),
         })
         .collect();
-    let dict = composed_from_guards(kb, rid, &guards, spec, at, site, reads)?;
+    let Some(dict) = composed_from_guards(kb, rid, &guards, spec, at, site, reads) else {
+        // What the sort states under two names is no guard here (`sort_requirements_at_slot`):
+        // built with one of such a pair, the dictionary is the one that pair does not say.
+        for &slot in &at_slots {
+            for (named_spec, instance, first, second) in sort_requirements_named_twice_at_slot(kb, rid, slot) {
+                let mut trial: Vec<ClauseGuard> = guards
+                    .iter()
+                    .map(|g| ClauseGuard {
+                        spec: g.spec,
+                        carrier: g.carrier,
+                        out: Rc::clone(&g.out),
+                        instance: g.instance.clone(),
+                    })
+                    .collect();
+                // The read is never placed: the trial's dictionary is thrown away, so the guard's
+                // variable is a stand-in.
+                trial.push(ClauseGuard {
+                    spec: named_spec,
+                    carrier: slot,
+                    out: Rc::clone(anchor),
+                    instance,
+                });
+                let mut scratch = Vec::new();
+                if composed_from_guards(kb, rid, &trial, spec, at, site, &mut scratch).is_some() {
+                    return Err((first, second));
+                }
+            }
+        }
+        return Ok(None);
+    };
     for (g, read) in held.iter_mut() {
         if at_slots.contains(&g.carrier) {
             placed.extend(read.take());
         }
     }
-    Some(dict)
+    Ok(Some(dict))
 }
 
 /// The dictionary node of resolution `tree` for [`composed_from_guards`]: a provision's

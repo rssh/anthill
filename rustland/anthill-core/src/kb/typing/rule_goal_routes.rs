@@ -4581,7 +4581,7 @@ fn own_parameter_requirement_read(
         }
         SortStates::No => Err(none()),
         SortStates::Twice(first, second) => Err(format!(
-            "`{sort}` states two, `{}` and `{}`, and the goal names neither",
+            "`{sort}`'s requirements hold two under two names, `{}` and `{}`, and the goal names neither",
             kb.local_name_of(first),
             kb.local_name_of(second),
         )),
@@ -5373,9 +5373,8 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
             .collect();
         return SortStates::Once(instance_term(kb, spec, named));
     }
-    let mut stated: Vec<RequiresEntry> = Vec::new();
-    for entry in requires_chain(kb, domain) {
-        let at_instance = same_sort_canonical(kb, entry.required_sort, spec)
+    let at_instance = |kb: &KnowledgeBase, entry: &RequiresEntry| {
+        same_sort_canonical(kb, entry.required_sort, spec)
             && written.iter().all(|(name, value)| {
                 let Some(stated) = spec_binding_value(kb, &entry.spec, name) else {
                     return false;
@@ -5384,7 +5383,11 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
                     ViewHead::Var(Var::DeBruijn(at)) => slot_of(kb, &stated) == Some(at),
                     _ => views_structurally_equal(kb, value, &stated),
                 }
-            });
+            })
+    };
+    let mut stated: Vec<RequiresEntry> = Vec::new();
+    for entry in requires_chain(kb, domain) {
+        let at_instance = at_instance(kb, &entry);
         let again = stated.iter().any(|e| {
             e.binder == entry.binder && (e.binder.is_some() || same_type_bindings(kb, spec, &e.spec, &entry.spec))
         });
@@ -5395,6 +5398,28 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
     let mut names = stated.iter().filter_map(|e| e.binder);
     if let (Some(first), Some(second)) = (names.next(), names.next()) {
         return SortStates::Twice(first, second);
+    }
+    // Two the sort states under two names that each HOLD the instance beneath them — `requires
+    // A: Ord[T]` and `requires B: Ord[T]` both hold a `WeakOrd[T]` — are two dictionaries as well
+    // (§5.2: "each covers it, or holds a dictionary that does"). The entries beneath them carry no
+    // name, so the walk above took them for one (found by /code-review, 2026-12-17).
+    let roots = requires_tree(kb, domain);
+    let holders: Vec<&RequiresEntry> = roots
+        .iter()
+        .filter(|root| {
+            root.entry.binder.is_some()
+                && flatten_requires_tree(std::slice::from_ref(*root))
+                    .iter()
+                    .any(|e| at_instance(kb, e))
+        })
+        .map(|root| &root.entry)
+        .collect();
+    for (i, a) in holders.iter().enumerate() {
+        for b in &holders[i + 1..] {
+            if let (true, Some(first), Some(second)) = (named_apart_at_one_goal(kb, a, b), a.binder, b.binder) {
+                return SortStates::Twice(first, second);
+            }
+        }
     }
     // One named beside unnamed ones is that one; the named one states it. Two unnamed at two
     // instances the goal's both fit are two requirements, and the goal says neither.
@@ -5965,6 +5990,10 @@ pub(super) enum SortCallRequirement {
     Picked(TermId),
     /// Two with no name the call fits, rendered: refused, nothing at the call saying which.
     Two(String, String),
+    /// One instance stated under two names (`requires Plus: Mon[T = T]`, `requires Times:
+    /// Mon[T = T]`): two dictionaries, refused as an operation body's call naming neither is
+    /// (WI-20261013-50ZMN; the user, 2026-12-17: "yes, refuse").
+    Named(Symbol, Symbol),
 }
 
 /// [`SortCallRequirement`] of a call of `spec` at the sort parameter at frame slot `slot` of
@@ -6002,6 +6031,7 @@ pub(super) fn sort_requirement_for_call(
     let asked = instance_term(kb, spec, named);
     match sort_states_requirement(kb, rid, spec, &Value::term(asked)) {
         SortStates::TwoInstances(first, second) => SortCallRequirement::Two(first, second),
+        SortStates::Twice(first, second) => SortCallRequirement::Named(first, second),
         SortStates::Once(stated) if written => SortCallRequirement::Picked(stated),
         _ => SortCallRequirement::Unpicked,
     }
@@ -6034,6 +6064,50 @@ pub(super) fn sort_requirement_read_of(
     let pass = kb.register_pass(SORT_REQUIREMENT_READ_PASS);
     let (read, var) = sort_requirement_read_node(kb, rid, fd, pass, &handed, anchor);
     (var, Some(read))
+}
+
+/// The specs clause `rid`'s sort states at its parameter at frame slot `slot` under two names —
+/// [`sort_states_requirement`]'s `Twice` — each with its instance at the slot and the two names:
+/// what [`sort_requirements_at_slot`] returns none of, for a caller that must know whether a
+/// dictionary it builds would be built from one of them (`composed_from_sort_requirements`).
+pub(super) fn sort_requirements_named_twice_at_slot(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    slot: u32,
+) -> Vec<(Symbol, Value, Symbol, Symbol)> {
+    let domain = kb.rule_domain(rid);
+    let globals = kb.rule_globals(rid).to_vec();
+    let mut specs: Vec<Symbol> = Vec::new();
+    for entry in requires_chain(kb, domain) {
+        if entry.binder.is_none() || specs.iter().any(|s| same_sort_canonical(kb, *s, entry.required_sort)) {
+            continue;
+        }
+        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(entry.required_sort)) else {
+            continue;
+        };
+        let at_slot = spec_binding_value(kb, &entry.spec, kb.local_name_of(key)).is_some_and(|binding| {
+            let var = match binding.head(kb) {
+                ViewHead::Var(Var::Global(v)) => Some(v),
+                _ => ref_or_nullary_name_view(kb, &binding).and_then(|s| type_param_global_var(kb, s)),
+            };
+            var.and_then(|v| frame_slot_of(&globals, v)) == Some(slot)
+        });
+        if at_slot {
+            specs.push(entry.required_sort);
+        }
+    }
+    let mut out = Vec::new();
+    for spec in specs {
+        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
+            continue;
+        };
+        let at = kb.alloc(Term::Var(Var::DeBruijn(slot)));
+        let asked = instance_term(kb, spec, vec![(key, at)]);
+        if let SortStates::Twice(first, second) = sort_states_requirement(kb, rid, spec, &Value::term(asked)) {
+            out.push((spec, Value::term(asked), first, second));
+        }
+    }
+    out
 }
 
 /// Kernel-language §5.3, 060.1 §8.2 — THE REQUIREMENTS CLAUSE `rid`'S SORT STATES AT ITS
