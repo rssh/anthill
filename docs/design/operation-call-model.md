@@ -12,7 +12,7 @@ note. Re-read against the code on 2026-12-16.
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| a dictionary contains the implementations of its spec's operations, resolved where it is built, and a default body's provision-owned requirements are resolved there too; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers, and a default body's provision-owned requirements are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| a dictionary contains the implementations of its spec's operations, resolved where it is built, and a default body's slot is resolved there and laid into its provider half; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers, and a default body's slot is resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
@@ -151,14 +151,17 @@ Nothing in this step looks at an argument's value.
 - **The operation's own `requires`.** Their parameters are bound to the dictionaries the call built
   for them, which ride on the call's `op_dicts` stamp. That holds for every call of an operation with
   a `requires` of its own, whatever its frame.
-- **A default body's provision-owned `requires`.** A default body can declare a `requires` that its
-  provision owes, not its caller. `PartialOrd.gt` is declared `requires WeakOrd[T]`. A provider that
-  takes that body owes `WeakOrd` at its own types, and a caller holding only `PartialOrd` owes
-  nothing (`bigger[A](a: A, b: A) requires PartialOrd[T = A] = PartialOrd.gt(a, b)`). These
-  dictionaries cannot be sub-dictionaries of `d`: `WeakOrd` requires `PartialOrd`, so the
-  dictionary would hold itself (§2.2). They are resolved where `d` is built, as its implementations
-  are, as a construction over `d`'s own slots, and built from that construction when the body is
-  entered. Building them selects nothing. Where the construction is held is §15, item 3.
+- **A default body's own `requires`.** A default body can declare a `requires` over the spec's
+  parameters: `PartialOrd.gt` is declared `requires WeakOrd[T]`. That slot is resolved at the call
+  where the dictionary is built, at the types known there, because that is where the default is
+  chosen as the implementation (§16.4). In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
+  `PartialOrd[T = Point]`. `Point` writes no `gt`, so `gt`'s implementation is the default, and the
+  typer resolves the default's slot there: `WeakOrd[T = Point]`. The resolved dictionary is laid into
+  `d`'s provider half (§2.3), as the `requires` of a member a provision binds are, and the default's
+  frame reads it from there. The call inside `bigger`, at the unknown `A`, fills nothing for it:
+  `bigger` holds only `PartialOrd[T = A]` (kernel-language §8.7). A dictionary is acyclic (§2.2), so
+  such a slot is refused at load where its dictionary would contain the dictionary being built: a
+  default of `Show` declared `requires Pretty[T]`, where `Pretty requires Show[T]`.
 
 A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
@@ -197,10 +200,16 @@ typed as a body's call is, and it runs with the dictionaries the typer built for
 
 > **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
 > provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
-> §5.2). In step 3, a default body's provision-owned `requires` are resolved when the body is entered:
-> `Interpreter::push_spec_body_slots` asks `typing::spec_body_supply`, which resolves them at the
-> provider's types on every entry. The tree's leaves are read out of `d`, so nothing is read off the
-> arguments; the resolution is still made at run time.
+> §5.2). In step 3, a default body's slot is not in the dictionary: it is resolved each time the body
+> is entered (`Interpreter::push_spec_body_slots` asks `typing::spec_body_supply`), at the provider's
+> types, so nothing is read off the arguments, but the resolution is made at run time. Laid into the
+> dictionary, it would make the standard library's ordering tower cyclic, because `WeakOrd requires
+> PartialOrd[T]`. The tower's fix is `WeakOrd provides PartialOrd[T = T]`, as `Ord provides
+> WeakOrd[T = T]` already is. Measured 2026-12-17 with only that line changed: the `anthill-core`
+> suite gave 12 541 passed and 5 failed, and all five pin the old declaration — `wi_bvg8m` (one) and
+> `wi_zvpxs` (three) read `WeakOrd`'s `requires` clauses, and
+> `wi1110::an_ord_carrier_still_owes_eq`'s carrier, which writes only `provides Ord`, now loads with
+> `PartialOrd` derived.
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
@@ -315,8 +324,9 @@ subs = [ S's own direct `requires` … ] ++ [ P's chain under the provision … 
 The **spec half** is `S`'s contract: what `requirement_at_sort(d, k)` indexes, and what a body
 owned by `S` reads when a dispatch lands on the spec's own operation (its default). The **provider
 half** is `P`'s evidence under the provision (`provider_dispatch_chain`): its own `requires`, the
-provision's conditions, and then the `requires` of the members of a third sort the provision binds,
-each at the slots `provider_dispatch_layout` records for it. `P == S` contributes one list, not
+provision's conditions, then the `requires` of the members of a third sort the provision binds,
+and then the slots of the spec's default bodies the provision takes (§1.2, step 3; not built,
+WI-20261216-P0R3N), each at the slots `provider_dispatch_layout` records for it. `P == S` contributes one list, not
 two — the shape of a parent-bundle dictionary (`build_concrete_dispatch_dict`), whose functor is the
 callee's parent sort. A frame gets exactly the half owned by the operation it enters
 (`impl_parent_of_op(target)`). `kb::typing::dict_layout` is the one owner.
@@ -423,9 +433,9 @@ Requirement parameters are **named variables**, like value parameters. The typer
    sub-dictionary of the dispatching dictionary;
 3. one name per slot of the **operation's own** `requires` (`operation f[A](…) requires Desc[T = A]`),
    built at the call site (`build_op_scoped_dicts`) and carried on the call's `op_dicts` stamp —
-   except where the operation is a default body whose `requires` its provision owes (`PartialOrd.gt`'s
-   `requires WeakOrd[T]`): those are built when the body is entered through a dictionary, from a
-   construction resolved where that dictionary was built (§1.2, step 3).
+   except a default body's `requires` over the spec's parameters (`PartialOrd.gt`'s `requires
+   WeakOrd[T]`): that slot is read from the provider half of the dictionary the body is entered
+   through, resolved where that dictionary was built (§1.2, step 3).
 
 A name, unlike a positional slot, is captured by a closure like any free variable — the reason
 names were chosen over slots (§17).
@@ -1043,18 +1053,6 @@ chooses its surface.
    or `Stream` stays an opaque leaf inside an otherwise observable closure; the minted symbol gives
    structural equality up to renaming of the body's bound variables. Lifting must keep a closure's
    lexical requirements (§10.1) and `spread_labels`.
-3. **Where a default body's provision-owned construction is held** (§1.2, step 3; external review,
-   2026-12-16). Both answers resolve it once, where the dictionary is built, and build it on entry
-   with no selection. (a) In the dictionary, as data and not as sub-dictionaries: the `ops` entry
-   holds the construction beside the implementation's symbol, `PartialOrd.gt: (PartialOrd.gt,
-   WeakOrd ↦ <tree over d's slots>)`, and the dictionaries it describes are built only on entry.
-   Its cost: an entry of `ops` stops being a pair of symbols, and constructions need a declared
-   type in `anthill.realization.runtime`, which declares none today — a dictionary holds symbols,
-   `at`'s term and its sub-dictionaries, and nothing else. Then
-   an implementation's symbol and its dictionary hold everything needed to enter it. The entry is a
-   construction, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
-   provider, substituted sort and operation, read on entry as `op_records` is. Then the dictionary
-   keeps one symbol per operation. Undecided; WI-20261216-P0R3N builds whichever is chosen.
 
 ---
 
@@ -1093,6 +1091,20 @@ function of the provision row it was built from. Proposed the same day, before 1
 it: with its implementations in it, which provision built a dictionary is not read at a dispatch.
 
 ---
+
+### 16.4 A default body's slot is resolved where the dictionary is built (the user, 2026-12-17)
+
+A default body's `requires` over the spec's parameters (`PartialOrd.gt`'s `requires WeakOrd[T]`) is a
+requirement slot like any operation's own, resolved when a call is loaded at known types. The call
+that chooses the default as an implementation is the one that builds the dictionary, so the slot is
+resolved there, at the provision's types, and travels in the dictionary's provider half (§1.2,
+step 3; §2.3). A call at an unknown type that holds the spec's dictionary fills nothing for it.
+
+Considered and dropped, in an external review's wake (2026-12-16): a construction beside the
+implementation's symbol in `ops` — an entry of `ops` stays two symbols, and a dictionary declares no
+data records — and a load-time record keyed by provider, substituted sort and operation, a second
+thing to read on entry. Both answered a cycle the ordering tower has only because `WeakOrd requires
+PartialOrd`; the tower's own fix, `WeakOrd provides PartialOrd` (§1.2's note), removes it.
 
 ## 17. Superseded — what this document said, and what replaced it
 
