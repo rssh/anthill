@@ -78,6 +78,15 @@ Used in this document as `docs/kernel-language.md` uses them.
   other]` → `other`); a witness sort's member; or, where none is written, the spec operation itself,
   its **default** body. Two of them at one provider are a tie.
 - **Dictionary** — the value a call carries to say which provider answers a requirement (§2).
+- **Construction** — a description of how to build a dictionary. It is made where a requirement is
+  resolved, and followed later, and following it chooses nothing. Its nodes are of two kinds:
+  - *a provider with its children*: "a dictionary over `P`, whose sub-dictionaries are built by
+    these constructions";
+  - *a slot of the dictionary at hand*: "sub-dictionary `k` of `d`, then down this projection".
+
+  In the code a construction is a resolved tree (`ResolvedRequiresNode`: `Leaf` and `Conditional`
+  are the first kind, `FromScope` the second). The insertion pass writes one into a body as an
+  expression, with `var_ref`s for the second kind (§6.1).
 - **A dictionary's operations** — the entries of its `ops` (§2.1): each operation of its spec, with
   the operation's implementation at the dictionary's provider.
 - **Dispatch** — a call of a spec operation through a dictionary: it runs the implementation the
@@ -1039,7 +1048,7 @@ chooses its surface.
    with no selection. (a) In the dictionary: the `ops` entry holds the construction beside the
    implementation's symbol, `PartialOrd.gt: (PartialOrd.gt, WeakOrd ↦ <tree over d's slots>)`. Then
    an implementation's symbol and its dictionary hold everything needed to enter it. The entry is a
-   recipe, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
+   construction, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
    provider, substituted sort and operation, read on entry as `op_records` is. Then the dictionary
    keeps one symbol per operation. Undecided; WI-20261216-P0R3N builds whichever is chosen.
 
