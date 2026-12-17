@@ -12,7 +12,7 @@ note. Re-read against the code on 2026-12-16.
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| a dictionary contains the implementations of its spec's operations, resolved where it is built, and a default body's slot is resolved there and laid into its provider half; a dispatch reads the implementation | a dictionary holds none; every dispatch walks the provider's suppliers, and a default body's slot is resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| a dictionary contains the implementations of its spec's operations, resolved where it is built, a dispatch reads the implementation; a default's `requires` are met by its call | a dictionary holds none; every dispatch walks the provider's suppliers, and a default's `requires` are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | a dictionary always names a provider; where none can be built the program is refused | three producers make an absence marker | §2.5 | WI-20261216-N0XG2 |
 | a default in `PartialOrd` is written only from `PartialOrd`'s own operations, and the ordering tower has no cycle | `PartialOrd`'s `gt`/`gte`/`lt`/`lte` defaults call `WeakOrd.compare` and require `WeakOrd[T]`, and `WeakOrd requires PartialOrd[T]` | §1.2 | WI-20261217-R4G9V |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
@@ -141,11 +141,9 @@ constructs from a resolved tree (§2.1). None of them chooses anything.
 Nothing in this step looks at an argument's value.
 
 **3. Give the callee its requirements.** The callee's frame binds its requirement parameters by name
-(§4.1). One rule fills them (kernel-language §8.7): **an operation's `requires` are filled where the
-operation is chosen to run.** A direct call chooses the operation it names, so the call fills them. A
-call through a dictionary runs what the dictionary holds, chosen where the dictionary was built, so
-the chosen implementation's `requires` were filled there and travel in the dictionary. The typer
-fills them from three sources, each decided on its own (§6.2):
+(§4.1). **A `requires` on an operation is a condition of that operation, and every call of it meets
+it** (kernel-language §8.7), whether the call names the operation or reaches it through a dictionary.
+The typer fills the requirements from three sources, each decided on its own (§6.2):
 
 - **The frame of the callee's sort.** Where the call enters through a dictionary `d`, `__req_self` is
   bound to `d`, and each name in the chain of the callee's sort to the sub-dictionary of `d` that
@@ -153,23 +151,15 @@ fills them from three sources, each decided on its own (§6.2):
   instance the caller runs at, takes the caller's requirements instead (`CalleeFrame::Inherited`).
   A plain `apply` passes no frame: its callee's sort has no `requires`, and the callee is no default
   body (a default body reads the dictionary it is entered with, to dispatch its siblings).
-- **The `requires` of the operation the call runs.** A call pinned at load runs the operation the
-  typer chose, and fills that operation's `requires` with dictionaries that ride on the call's
-  `op_dicts` stamp. What is filled is the `requires` of the operation that runs, not of the one the
-  call names: `gt(1.5, 2.5)` runs `Float`'s own `gt`, which declares no `requires`, so nothing is
-  filled for `PartialOrd.gt`'s `requires WeakOrd[T]`; `gt(pt(2, 1), pt(1, 9))` runs the default, and
-  its `requires WeakOrd[T]` is filled at the call with `WeakOrd[T = Point]`. A call through a
-  dictionary chooses nothing, so this item fills nothing for it; the next item does.
-- **The implementation's own `requires`, for a call through a dictionary.** They are in the
-  dictionary's provider half (§2.3), filled where the dictionary was built. A member another sort's
-  provision binds brings that sort's `requires`. The spec's default brings the `requires` written on
-  the spec operation, since the default is that operation run as an implementation. In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
-  `PartialOrd[T = Point]`; `Point` writes no `gt`, so `gt`'s implementation is the default, and its
-  `requires WeakOrd[T]` is filled there with `WeakOrd[T = Point]` (§16.4). The call inside `bigger`,
-  at the unknown `A`, fills nothing for it: the dictionary it passes on already carries it. A
-  dictionary is acyclic (§2.2), so such a requirement is refused at load where its dictionary would
-  contain the one being built: a default of `Show` declared `requires Pretty[T]`, where `Pretty
-  requires Show[T]`.
+- **The operation's own `requires`.** The call fills them, at its types or from the caller's own
+  `requires`, and they ride on its `op_dicts` stamp. A spec operation's default body is that
+  operation's body, so its `requires` are the operation's, and a call that reaches it through a
+  dictionary fills them too: `viaShow[A](a: A) requires Show[T = A] = Show.show(a)`, over
+  `show(x: T) -> String requires Pretty[T] = Pretty.pretty(x)`, must also declare `requires
+  Pretty[T = A]`, and is a load error until it does. An override has its parent's `requires` and
+  adds none.
+- **What a provision brings.** A member of another sort that a provision binds brings that sort's
+  `requires`, resolved at the provision's types; they are in the dictionary's provider half (§2.3).
 
 A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
@@ -208,14 +198,13 @@ typed as a body's call is, and it runs with the dictionaries the typer built for
 
 > **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
 > provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
-> §5.2). In step 3, a default body's slot is not in the dictionary: it is resolved each time the body
-> is entered (`Interpreter::push_spec_body_slots` asks `typing::spec_body_supply`), at the provider's
-> types, so nothing is read off the arguments, but the resolution is made at run time. Laid into the
-> dictionary, it would make the standard library's ordering tower cyclic: `WeakOrd requires
-> PartialOrd[T]`, and `PartialOrd`'s `gt`/`gte`/`lt`/`lte` defaults are written from `WeakOrd.compare`
-> and require `WeakOrd[T]`. WI-20261217-R4G9V moves those defaults off `WeakOrd` — a default in
-> `PartialOrd` is written only from `PartialOrd`'s own operations (decided with the user 2026-12-17)
-> — and P0R3N waits on it.
+> §5.2). In step 3, a call that reaches a default through a dictionary fills nothing for the default's
+> `requires` over the spec's parameters — the exemption kernel-language §8.7's note describes — and
+> the interpreter resolves them each time the default is entered (`Interpreter::push_spec_body_slots`
+> asks `typing::spec_body_supply`), at run time. The standard library relies on it:
+> `PartialOrd.gt requires WeakOrd[T]`, called by `bigger[A] requires PartialOrd[T = A]`.
+> WI-20261217-R4G9V takes that `requires` off `PartialOrd.gt`, and P0R3N, which waits on it, removes
+> the exemption.
 >
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
@@ -330,9 +319,8 @@ subs = [ S's own direct `requires` … ] ++ [ P's chain under the provision … 
 The **spec half** is `S`'s contract: what `requirement_at_sort(d, k)` indexes, and what a body
 owned by `S` reads when a dispatch lands on the spec's own operation (its default). The **provider
 half** is `P`'s evidence under the provision (`provider_dispatch_chain`): its own `requires`, the
-provision's conditions, then the `requires` of the members of a third sort the provision binds,
-and then the slots of the spec's default bodies the provision takes (§1.2, step 3; not built,
-WI-20261216-P0R3N), each at the slots `provider_dispatch_layout` records for it. `P == S` contributes one list, not
+provision's conditions, and then the `requires` of the members of a third sort the provision
+binds, each at the slots `provider_dispatch_layout` records for it. `P == S` contributes one list, not
 two — the shape of a parent-bundle dictionary (`build_concrete_dispatch_dict`), whose functor is the
 callee's parent sort. A frame gets exactly the half owned by the operation it enters
 (`impl_parent_of_op(target)`). `kb::typing::dict_layout` is the one owner.
@@ -438,9 +426,8 @@ Requirement parameters are **named variables**, like value parameters. The typer
 2. one name per slot of the operation's sort's `requires` chain, bound to the matching
    sub-dictionary of the dispatching dictionary;
 3. one name per slot of the **operation's own** `requires` (`operation f[A](…) requires Desc[T = A]`),
-   filled where the operation is chosen to run (§1.2, step 3): for an operation a call names, at the
-   call (`build_op_scoped_dicts`, carried on the call's `op_dicts` stamp); for the implementation a
-   dictionary holds, where that dictionary was built, read from its provider half.
+   filled by every call of the operation (`build_op_scoped_dicts`, carried on the call's `op_dicts`
+   stamp), a call that reaches it through a dictionary included (§1.2, step 3).
 
 A name, unlike a positional slot, is captured by a closure like any free variable — the reason
 names were chosen over slots (§17).
@@ -1097,22 +1084,21 @@ it: with its implementations in it, which provision built a dictionary is not re
 
 ---
 
-### 16.4 A default body's slot is resolved where the dictionary is built (the user, 2026-12-17)
+### 16.4 A `requires` on an operation is a condition every call meets (the user, 2026-12-17)
 
-A default body's `requires` over the spec's parameters (`PartialOrd.gt`'s `requires WeakOrd[T]`) is a
-requirement slot like any operation's own, resolved when a call is loaded at known types: the general
-rule, that an operation's `requires` are filled where the operation is chosen to run (kernel-language
-§8.7), applied to the default. The call
-that chooses the default as an implementation is the one that builds the dictionary, so the slot is
-resolved there, at the provision's types, and travels in the dictionary's provider half (§1.2,
-step 3; §2.3). A call at an unknown type that holds the spec's dictionary fills nothing for it.
+A spec operation's default body is that operation's body, and its `requires` are the operation's: a
+call that reaches it through a dictionary meets them as a direct call does, from its own types or its
+caller's `requires`, and is a load error where it cannot. `viaShow[A] requires Show[T = A]` calling
+`Show.show`, declared `requires Pretty[T]`, must declare `requires Pretty[T = A]`. An override has
+its parent's `requires` and adds none. This removes WI-20260909-SM910's exemption, under which such a
+call filled nothing and the default's `requires` were resolved elsewhere — and with it the question
+where they travel: they travel with the call, as any operation's own `requires` do.
 
-Considered and dropped, in an external review's wake (2026-12-16): a construction beside the
-implementation's symbol in `ops` — an entry of `ops` stays two symbols, and a dictionary declares no
-data records — and a load-time record keyed by provider, substituted sort and operation, a second
-thing to read on entry. Both answered a cycle the ordering tower has only because `PartialOrd`'s
-defaults are written from `WeakOrd.compare` while `WeakOrd requires PartialOrd`; WI-20261217-R4G9V
-removes it (§1.2's note).
+Considered and dropped on the way (2026-12-16/17): resolving a default's `requires` where the
+dictionary is built and carrying them in it (a dictionary would contain itself where two specs
+require each other, `Show` and `Pretty`), a construction beside the implementation's symbol in
+`ops` (an entry of `ops` stays two symbols; a dictionary declares no data records), and a load-time
+record keyed by provider, substituted sort and operation.
 
 ## 17. Superseded — what this document said, and what replaced it
 
