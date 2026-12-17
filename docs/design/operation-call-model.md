@@ -154,8 +154,11 @@ fills them from three sources, each decided on its own (§6.2):
   body (a default body reads the dictionary it is entered with, to dispatch its siblings).
 - **The `requires` of the operation the call names.** Their parameters are bound to the
   dictionaries the call built for them, which ride on the call's `op_dicts` stamp. That holds for
-  every call of an operation with a `requires` of its own, whatever its frame, except a `requires`
-  written on a spec operation that has a body: that one is its default's (next item).
+  every call of an operation with a `requires` of its own, whatever its frame. A spec operation
+  written with a body is two things on one line — the operation every caller calls, and a default
+  body for providers that write none: `gt(a: T, b: T) -> Bool requires WeakOrd[T] = Int64.gt(…)`.
+  Its `requires` is attached to the body, which is the one that uses it, so a call of `gt` fills
+  nothing for it; the body's `requires` are the next item.
 - **The implementation's own `requires`, for a call through a dictionary.** They are in the
   dictionary's provider half (§2.3), filled where the dictionary was built. A member another sort's
   provision binds brings that sort's `requires`. The spec's default brings the `requires` written on
