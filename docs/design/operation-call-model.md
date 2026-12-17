@@ -438,10 +438,9 @@ Requirement parameters are **named variables**, like value parameters. The typer
 2. one name per slot of the operation's sort's `requires` chain, bound to the matching
    sub-dictionary of the dispatching dictionary;
 3. one name per slot of the **operation's own** `requires` (`operation f[A](…) requires Desc[T = A]`),
-   built at the call site (`build_op_scoped_dicts`) and carried on the call's `op_dicts` stamp —
-   except a default body's `requires` over the spec's parameters (`PartialOrd.gt`'s `requires
-   WeakOrd[T]`): that slot is read from the provider half of the dictionary the body is entered
-   through, resolved where that dictionary was built (§1.2, step 3).
+   filled where the operation is chosen to run (§1.2, step 3): for an operation a call names, at the
+   call (`build_op_scoped_dicts`, carried on the call's `op_dicts` stamp); for the implementation a
+   dictionary holds, where that dictionary was built, read from its provider half.
 
 A name, unlike a positional slot, is captured by a closure like any free variable — the reason
 names were chosen over slots (§17).
