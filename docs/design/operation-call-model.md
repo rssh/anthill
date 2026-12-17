@@ -1047,7 +1047,10 @@ chooses its surface.
    2026-12-16). Both answers resolve it once, where the dictionary is built, and build it on entry
    with no selection. (a) In the dictionary, as data and not as sub-dictionaries: the `ops` entry
    holds the construction beside the implementation's symbol, `PartialOrd.gt: (PartialOrd.gt,
-   WeakOrd ↦ <tree over d's slots>)`, and the dictionaries it describes are built only on entry. Then
+   WeakOrd ↦ <tree over d's slots>)`, and the dictionaries it describes are built only on entry.
+   Its cost: an entry of `ops` stops being a pair of symbols, and constructions need a declared
+   type in `anthill.realization.runtime`, which declares none today — a dictionary holds symbols,
+   `at`'s term and its sub-dictionaries, and nothing else. Then
    an implementation's symbol and its dictionary hold everything needed to enter it. The entry is a
    construction, not the dictionary it builds, so there is no cycle. (b) In a load-time record keyed by
    provider, substituted sort and operation, read on entry as `op_records` is. Then the dictionary
