@@ -1,0 +1,19 @@
+namespace test.n31xx.contract
+  import anthill.prelude.{Int64, Option, Type}
+  import anthill.reflect.{TypeValue, Term}
+
+  sort Desc
+    import anthill.prelude.Type
+    import anthill.reflect.{TypeValue}
+    sort T = ?
+    requires TypeValue[T = T]
+    operation d() -> Type
+  end
+
+  sort W
+    import anthill.prelude.{Int64, Option, Type}
+    import anthill.reflect.{TypeValue, Term}
+    provides Desc[T = Option[T = (Term) -> Int64]]
+    operation d() -> Type = TypeValue.type_value()
+  end
+end

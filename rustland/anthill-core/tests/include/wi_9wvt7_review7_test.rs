@@ -242,6 +242,10 @@ namespace test.r7.bundle
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort Dog
     requires Animal
     entity dog(n: Int64)
@@ -288,6 +292,10 @@ namespace test.r7.nd
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort Cat
     requires Animal
     entity cat(n: Int64)
@@ -326,7 +334,8 @@ fn a_requirement_in_scope_covers_an_arrow_only_at_its_own_binding() {
     let program = |provider: &str, param: &str, required: &str, callback: &str| {
         format!(
             "namespace test.r7.cover\n  import anthill.prelude.{{Int64}}\n  sort Runner\n    sort F = ?\n    \
-             operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort Cat\n    requires \
+             operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  \
+             sort AnimalProvider\n    provides Animal\n  end\n  sort Cat\n    requires \
              Animal\n    entity cat(n: Int64)\n  end\n  sort Dog\n    requires Animal\n    entity \
              dog(n: Int64)\n  end\n{provider}  operation useR(f: {param}) \
              -> Int64 requires Runner[F = {required}] = Runner.run(f)\n  operation go() -> Int64 = \
@@ -360,8 +369,11 @@ fn a_requirement_in_scope_covers_an_arrow_only_at_its_own_binding() {
                       (Dog) -> Int64) -> Int64 = f(dog(n: 7))\n  end\n";
     let own_binding = program(dog_runner, "(Dog) -> Int64", "(Dog) -> Int64", "lambda (d: Dog) -> d.n");
     assert_eq!(run_int64(&own_binding, "test.r7.cover.go"), Ok(7));
+    // `Animal` has a provider, as each program above does ("Add a provider", decided with the
+    // user 2026-12-15): with one search a construction asks `Dog`'s `requires Animal`.
     let provided_below = "namespace test.r7.below\n  import anthill.prelude.{Int64}\n  sort Runner\n    sort F = \
-                          ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort Dog\n    requires \
+                          ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort \
+                          AnimalProvider\n    provides Animal\n  end\n  sort Dog\n    requires \
                           Animal\n    entity dog(n: Int64)\n  end\n  sort AnimalMaker\n    provides Runner[F = \
                           (Int64) -> Animal]\n    operation run(f: (Int64) -> Animal) -> Int64 = match f(4) case \
                           dog(n) -> n case _ -> 0\n  end\n  operation go() -> Int64 = Runner.run(lambda (k: Int64) -> dog(n: k))\nend\n";

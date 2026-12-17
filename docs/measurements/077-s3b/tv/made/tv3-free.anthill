@@ -1,0 +1,8 @@
+namespace tv3f
+  import anthill.prelude.{Int64, String, Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tva[B](x: B) -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  operation byArgument() -> Type = tva(5)
+  operation byArgumentS() -> Type = tva("s")
+end

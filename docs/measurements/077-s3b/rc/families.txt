@@ -1,0 +1,447 @@
+log:  rustland/target/test-run-20261216-184137.log  (-> rustland/target/test-run-latest.log)
+tail: tail -f rustland/target/test-run-latest.log
+threads: 24 (compute) / 12 (spawning) on 24 CPUs
+build:   anthill-core at opt-level 2 (ANTHILL_TEST_OPT=2)
+load:    SHARED BASE in anthill-core's tests/common helpers, the library and then the program everywhere else (ANTHILL_TEST_FRESH_LOAD=0 ANTHILL_TEST_TWO_STEP_LOAD=0)
+carrier: terms, a node where a type alias is written (ANTHILL_TEST_NODE_CARRIER=0)
+---
+[   0s] [1m[92m   Compiling[0m anthill-core v0.1.0 (/home/rssh/packages/rssh/anthill/rustland/anthill-core)
+[   2s] [1m[33mwarning[0m[1m: value assigned to `t` is never read[0m
+[   2s]      [1m[94m--> [0manthill-core/src/kb/load.rs:19783:17
+[   2s]       [1m[94m|[0m
+[   2s] [1m[94m19778[0m [1m[94m|[0m     macro_rules! mark {
+[   2s] [1m[94m...[0m
+[   2s] [1m[94m19783[0m [1m[94m|[0m                 t = now;
+[   2s]       [1m[94m|[0m                 [1m[33m^^^^^^^[0m
+[   2s] [1m[94m...[0m
+[   2s] [1m[94m20686[0m [1m[94m|[0m     mark!("eq_derive::record_equality_signatures");
+[   2s]       [1m[94m|[0m     [1m[94m----------------------------------------------[0m [1m[94min this macro invocation[0m
+[   2s]       [1m[94m|[0m
+[   2s]       [1m[94m= [0m[1mhelp[0m: maybe it is overwritten before being read?
+[   2s]       [1m[94m= [0m[1mnote[0m: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+[   2s] 
+[  35s] [1m[33mwarning[0m: `anthill-core` (lib) generated 1 warning
+[  37s] [1m[33mwarning[0m[1m: unused import: `interp_for`[0m
+[  37s]   [1m[94m--> [0manthill-core/tests/include/wi_rm247_data_sort_equation_test.rs:83:28
+[  37s]    [1m[94m|[0m
+[  37s] [1m[94m83[0m [1m[94m|[0m     assert_refused_naming, interp_for, load_errors_of, load_kb_with, query_unary, run_int64,
+[  37s]    [1m[94m|[0m                            [1m[33m^^^^^^^^^^[0m
+[  37s]    [1m[94m|[0m
+[  37s]    [1m[94m= [0m[1mnote[0m: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+[  37s] 
+[  37s] [1m[33mwarning[0m[1m: unused import: `anthill_core::eval::Value`[0m
+[  37s]    [1m[94m--> [0manthill-core/tests/include/wi_rs2g4_receiver_bracket_binds_sort_params_test.rs:104:5
+[  38s]     [1m[94m|[0m
+[  38s] [1m[94m104[0m [1m[94m|[0m use anthill_core::eval::Value;
+[  38s]     [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `Value`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/wi_r541x_body_read_of_type_param_test.rs:67:37
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m67[0m [1m[94m|[0m use anthill_core::eval::{EvalError, Value};
+[  38s]    [1m[94m|[0m                                     [1m[33m^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `Value`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/wi625_sld_eval_bridge_test.rs:20:62
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m20[0m [1m[94m|[0m use anthill_core::eval::{EvalConfig, EvalError, Interpreter, Value};
+[  38s]    [1m[94m|[0m                                                              [1m[33m^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `ordered_float::OrderedFloat`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/wi625_sld_eval_bridge_test.rs:25:5
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m25[0m [1m[94m|[0m use ordered_float::OrderedFloat;
+[  38s]    [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused imports: `Literal` and `TermId`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/kernel_mint_address_test.rs:77:30
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m77[0m [1m[94m|[0m use anthill_core::kb::term::{Literal, Term, TermId};
+[  38s]    [1m[94m|[0m                              [1m[33m^^^^^^^[0m        [1m[33m^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `smallvec::SmallVec`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/kernel_mint_address_test.rs:82:5
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m82[0m [1m[94m|[0m use smallvec::SmallVec;
+[  38s]    [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `spec_op_parent_sort`[0m
+[  38s]    [1m[94m--> [0manthill-core/tests/include/wi1043_bodyless_rule_body_test.rs:167:77
+[  38s]     [1m[94m|[0m
+[  38s] [1m[94m167[0m [1m[94m|[0m     defaulted_spec_op_parent, lookup_spec_op_dispatch, spec_op_call_parent, spec_op_parent_sort,
+[  38s]     [1m[94m|[0m                                                                             [1m[33m^^^^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `try_load_kb_with`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/wi_r1w5a_call_typed_as_an_operation_body_test.rs:60:82
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m60[0m [1m[94m|[0m     assert_refused_naming, load_errors_of, load_kb_with, query_unary, run_int64, try_load_kb_with,
+[  38s]    [1m[94m|[0m                                                                                  [1m[33m^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  38s] [1m[33mwarning[0m[1m: unused import: `anthill_core::kb::KnowledgeBase`[0m
+[  38s]   [1m[94m--> [0manthill-core/tests/include/wi_szkv7_clause_frontier_test.rs:42:5
+[  38s]    [1m[94m|[0m
+[  38s] [1m[94m42[0m [1m[94m|[0m use anthill_core::kb::KnowledgeBase;
+[  38s]    [1m[94m|[0m     [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[  38s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_s4d63_host_boundary_test.rs:251:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m251[0m [1m[94m|[0m     let mut has_aa = |interp: &mut Interpreter, empty: &str| {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s]     [1m[94m|[0m
+[  39s]     [1m[94m= [0m[1mnote[0m: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_qv5w5_sort_parameter_defaults_test.rs:209:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m209[0m [1m[94m|[0m     let mut ints = |kb: &mut anthill_core::kb::KnowledgeBase, qn: &str| {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_qv5w5_sort_parameter_defaults_test.rs:222:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m222[0m [1m[94m|[0m     let mut holds = |kb: &mut anthill_core::kb::KnowledgeBase, q: &str| {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_jb6rs_type_face_test.rs:633:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m633[0m [1m[94m|[0m     let mut kb = load_kb_with(&format!(
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_jb6rs_type_face_test.rs:679:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m679[0m [1m[94m|[0m     let mut bound = load_kb_with(&format!(
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: unused variable: `sort`[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi500_runtime_positional_ctor_test.rs:133:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m133[0m [1m[94m|[0m     let sort = interp.kb_mut().intern("Fact");
+[  39s]     [1m[94m|[0m         [1m[33m^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_sort`[0m
+[  39s]     [1m[94m|[0m
+[  39s]     [1m[94m= [0m[1mnote[0m: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: unused variable: `kb`[0m
+[  39s]   [1m[94m--> [0manthill-core/tests/include/wi837_witness_eq_dispatch_test.rs:81:15
+[  39s]    [1m[94m|[0m
+[  39s] [1m[94m81[0m [1m[94m|[0m     let mk = |kb: &mut KnowledgeBase, base: i64| {
+[  39s]    [1m[94m|[0m               [1m[33m^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_kb`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi843_coexisting_instances_test.rs:417:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m417[0m [1m[94m|[0m     let mut definite_for = |kb: &mut anthill_core::kb::KnowledgeBase, answer: i64| {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi928_entity_load_record_test.rs:126:13
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m126[0m [1m[94m|[0m         let mut kb = try_load_kb_with(&src).expect("declaration alone loads");
+[  39s]     [1m[94m|[0m             [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m             [1m[94m|[0m
+[  39s]     [1m[94m|[0m             [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi928_entity_load_record_test.rs:159:17
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m159[0m [1m[94m|[0m             let mut kb = try_load_kb_with(&src).expect("declaration alone loads");
+[  39s]     [1m[94m|[0m                 [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m                 [1m[94m|[0m
+[  39s]     [1m[94m|[0m                 [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi928_entity_load_record_test.rs:192:13
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m192[0m [1m[94m|[0m         let mut kb = try_load_kb_with(&src).expect("declaration alone loads");
+[  39s]     [1m[94m|[0m             [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m             [1m[94m|[0m
+[  39s]     [1m[94m|[0m             [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi928_entity_load_record_test.rs:239:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m239[0m [1m[94m|[0m     let mut kb = try_load_kb_with(src).expect("loads");
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_drgcp_precondition_goal_spelling_test.rs:258:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m258[0m [1m[94m|[0m     let mut fact = |kb: &mut KnowledgeBase, name: &str| {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: unused variable: `other`[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi1032_provision_dedup_test.rs:220:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m220[0m [1m[94m|[0m     let other = "test.wi1032.xns.other";
+[  39s]     [1m[94m|[0m         [1m[33m^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_other`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi977_scope_display_name_test.rs:393:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m393[0m [1m[94m|[0m     let mut kb = anthill_core::kb::KnowledgeBase::new();
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi1037_requires_impl_rule_body_test.rs:309:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m309[0m [1m[94m|[0m     let mut kb = crate::common::load_kb_with(&program(ns, " = 1", RULE));
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]   [1m[94m--> [0manthill-core/tests/include/wi987_global_scope_sentinel_test.rs:34:9
+[  39s]    [1m[94m|[0m
+[  39s] [1m[94m34[0m [1m[94m|[0m     let mut kb = crate::common::load_kb_with(
+[  39s]    [1m[94m|[0m         [1m[94m----[0m[1m[33m^^[0m
+[  39s]    [1m[94m|[0m         [1m[94m|[0m
+[  39s]    [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi731_rename_test.rs:240:9
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m240[0m [1m[94m|[0m     let mut vals = |v: &Value| -> Vec<Vec<String>> {
+[  39s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^[0m
+[  39s]     [1m[94m|[0m         [1m[94m|[0m
+[  39s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: unused variable: `label`[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_gnpg7_transitive_provider_view_test.rs:334:10
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m334[0m [1m[94m|[0m     for (label, provides) in [("MidA first", a_first), ("MidB first", b_first)] {
+[  39s]     [1m[94m|[0m          [1m[33m^^^^^[0m [1m[33mhelp: if this is intentional, prefix it with an underscore: `_label`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_719fj_dotted_paren_less_citation_test.rs:857:13
+[  39s]     [1m[94m|[0m
+[  39s] [1m[94m857[0m [1m[94m|[0m         let mut kb = crate::common::load_kb_with(&src);
+[  39s]     [1m[94m|[0m             [1m[94m----[0m[1m[33m^^[0m
+[  39s]     [1m[94m|[0m             [1m[94m|[0m
+[  39s]     [1m[94m|[0m             [1m[94mhelp: remove this `mut`[0m
+[  39s] 
+[  39s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  39s]    [1m[94m--> [0manthill-core/tests/include/wi_7ypgm_goal_walk_flatness_test.rs:501:9
+[  39s]     [1m[94m|[0m
+[  40s] [1m[94m501[0m [1m[94m|[0m     let mut cons = |kb: &mut KnowledgeBase, h: TermId, t: TermId| -> TermId {
+[  40s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^[0m
+[  40s]     [1m[94m|[0m         [1m[94m|[0m
+[  40s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  40s]     [1m[94m--> [0manthill-core/tests/include/wi_shed7_fillable_test.rs:1017:9
+[  40s]      [1m[94m|[0m
+[  40s] [1m[94m1017[0m [1m[94m|[0m     let mut per_query = |kb: &mut anthill_core::kb::KnowledgeBase, rule: &str| {
+[  40s]      [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^[0m
+[  40s]      [1m[94m|[0m         [1m[94m|[0m
+[  40s]      [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  40s]     [1m[94m--> [0manthill-core/tests/include/wi_shed7_fillable_test.rs:1030:9
+[  40s]      [1m[94m|[0m
+[  40s] [1m[94m1030[0m [1m[94m|[0m     let mut per_pattern = |kb: &mut anthill_core::kb::KnowledgeBase, rule: &str| {
+[  40s]      [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^^^^^^[0m
+[  40s]      [1m[94m|[0m         [1m[94m|[0m
+[  40s]      [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: variable does not need to be mutable[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_szkv7_later_equality_test.rs:896:9
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m896[0m [1m[94m|[0m     let mut loaded = |interp: &mut Interpreter, source: &str| {
+[  40s]     [1m[94m|[0m         [1m[94m----[0m[1m[33m^^^^^^[0m
+[  40s]     [1m[94m|[0m         [1m[94m|[0m
+[  40s]     [1m[94m|[0m         [1m[94mhelp: remove this `mut`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `unbound_param` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_r541x_body_read_of_type_param_test.rs:194:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m194[0m [1m[94m|[0m fn unbound_param(op: &str) -> String {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^[0m
+[  40s]     [1m[94m|[0m
+[  40s]     [1m[94m= [0m[1mnote[0m: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `fn_term` is never used[0m
+[  40s]   [1m[94m--> [0manthill-core/tests/include/wi625_eval_semantic_eq_test.rs:51:4
+[  40s]    [1m[94m|[0m
+[  40s] [1m[94m51[0m [1m[94m|[0m fn fn_term(i: &mut Interpreter, qualified: &str, args: &[TermId]) -> TermId {
+[  40s]    [1m[94m|[0m    [1m[33m^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `map_val` is never used[0m
+[  40s]   [1m[94m--> [0manthill-core/tests/include/wi625_eval_semantic_eq_test.rs:73:4
+[  40s]    [1m[94m|[0m
+[  40s] [1m[94m73[0m [1m[94m|[0m fn map_val(i: &mut Interpreter, entries: &[(i64, i64)]) -> Value {
+[  40s]    [1m[94m|[0m    [1m[33m^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `rule_answers` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi842_bracketless_readers_test.rs:343:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m343[0m [1m[94m|[0m fn rule_answers(
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: constant `AT_ANY_WRAP` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_g36kk_provision_binding_at_argument_test.rs:154:7
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m154[0m [1m[94m|[0m const AT_ANY_WRAP: &str = "provides Storage[C = Wrap, Val = T]";
+[  40s]     [1m[94m|[0m       [1m[33m^^^^^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `assert_refused_and_mints_nothing` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_ne0e4_multi_head_introduction_test.rs:637:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m637[0m [1m[94m|[0m fn assert_refused_and_mints_nothing(ns: &str, rule: &str, why: &str) {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `rows` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_s8cbv_projection_requirement_test.rs:452:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m452[0m [1m[94m|[0m fn rows(ns: &str, decl: &str, query: &str) -> Vec<(Value, bool)> {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `loads` is never used[0m
+[  40s]   [1m[94m--> [0manthill-core/tests/include/wi_3g1yt_scope_contract_discharge_test.rs:31:4
+[  40s]    [1m[94m|[0m
+[  40s] [1m[94m31[0m [1m[94m|[0m fn loads(src: &str) -> bool {
+[  40s]    [1m[94m|[0m    [1m[33m^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `refused_per_clause` is never used[0m
+[  40s]     [1m[94m--> [0manthill-core/tests/include/wi_p7vp4_rule_body_requirements_test.rs:1366:4
+[  40s]      [1m[94m|[0m
+[  40s] [1m[94m1366[0m [1m[94m|[0m fn refused_per_clause(ns: &str, decls: &str, clauses: &[&str], callee: &str) -> Vec<String> {
+[  40s]      [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `assert_refuted` is never used[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_gfs6a_woven_call_waits_on_its_dictionary_test.rs:192:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m192[0m [1m[94m|[0m fn assert_refuted(kb: &mut KnowledgeBase, qn: &str) {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `wi714_bare_rule_reference_drains_via_takeN` should have a snake case name[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi714_relation_reference_test.rs:161:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m161[0m [1m[94m|[0m fn wi714_bare_rule_reference_drains_via_takeN() {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `wi714_bare_rule_reference_drains_via_take_n`[0m
+[  40s]     [1m[94m|[0m
+[  40s]     [1m[94m= [0m[1mnote[0m: `#[warn(non_snake_case)]` (part of `#[warn(nonstandard_style)]`) on by default
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `assert_nonEq_key_error` should have a snake case name[0m
+[  40s]   [1m[94m--> [0manthill-core/tests/include/wi644_use_site_requires_test.rs:11:4
+[  40s]    [1m[94m|[0m
+[  40s] [1m[94m11[0m [1m[94m|[0m fn assert_nonEq_key_error(errs: &[String], container: &str, carrier: &str) {
+[  40s]    [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `assert_non_eq_key_error`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `the_control_the_same_shape_at_ONE_parameter_answers` should have a snake case name[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_qmfc5_typed_head_anchor_test.rs:742:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m742[0m [1m[94m|[0m fn the_control_the_same_shape_at_ONE_parameter_answers() {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `the_control_the_same_shape_at_one_parameter_answers`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `two_typed_head_parameters_bounded_by_DIFFERENT_specs_thread_both_dictionaries` should have a snake case name[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_96ztm_two_dictionaries_test.rs:348:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m348[0m [1m[94m|[0m fn two_typed_head_parameters_bounded_by_DIFFERENT_specs_thread_both_dictionaries() {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `two_typed_head_parameters_bounded_by_different_specs_thread_both_dictionaries`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `a_member_the_roots_bound_cannot_declare_is_a_LOAD_ERROR` should have a snake case name[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_s8cbv_projection_requirement_test.rs:463:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m463[0m [1m[94m|[0m fn a_member_the_roots_bound_cannot_declare_is_a_LOAD_ERROR() {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `a_member_the_roots_bound_cannot_declare_is_a_load_error`[0m
+[  40s] 
+[  40s] [1m[33mwarning[0m[1m: function `the_bound_on_a_reclassified_lhs_is_ENFORCED` should have a snake case name[0m
+[  40s]    [1m[94m--> [0manthill-core/tests/include/wi_7nbzx_head_parameter_reach_test.rs:328:4
+[  40s]     [1m[94m|[0m
+[  40s] [1m[94m328[0m [1m[94m|[0m fn the_bound_on_a_reclassified_lhs_is_ENFORCED() {
+[  40s]     [1m[94m|[0m    [1m[33m^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^[0m [1m[33mhelp: convert the identifier to snake case: `the_bound_on_a_reclassified_lhs_is_enforced`[0m
+[  40s] 
+[  48s] [1m[33mwarning[0m: `anthill-core` (test "wi_tests") generated 50 warnings (run `cargo fix --test "wi_tests" -p anthill-core` to apply 34 suggestions)
+[  48s] [1m[92m    Finished[0m `test` profile [unoptimized + debuginfo] target(s) in 48.11s
+[  48s] [1m[92m     Running[0m tests/wi_tests.rs (target/debug/build/anthill-core/1608526c99f45285/out/wi_tests-1608526c99f45285)
+[  48s] 
+[  48s] running 1 test
+[  91s] 
+[  91s] ── a-declaration-rule — 6160 programs, 43.1 s, 97 child processes, 24 at a time ──
+[  91s]      380  refused IncompatibleMemberSignature/narrower@2+ProvisionNamesNoCarrier
+[  91s]      362  refused IncompatibleMemberSignature/narrower@2+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]     1178  refused IncompatibleMemberSignature/narrower@3+ProvisionNamesNoCarrier
+[  91s]      118  refused IncompatibleMemberSignature/narrower@3+ProvisionNamesNoCarrier+TypeMismatch
+[  91s]      176  refused IncompatibleMemberSignature/narrower@3+ProvisionNamesNoCarrier+TypeMismatch+TypeMismatch/op-arg
+[  91s]     1054  refused IncompatibleMemberSignature/narrower@3+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]      578  refused IncompatibleMemberSignature/narrower@4+ProvisionNamesNoCarrier
+[  91s]       10  refused IncompatibleMemberSignature/narrower@4+ProvisionNamesNoCarrier+TypeMismatch
+[  91s]      156  refused IncompatibleMemberSignature/narrower@4+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]      552  refused IncompatibleMemberSignature/tied@1+ProvisionNamesNoCarrier
+[  91s]      372  refused IncompatibleMemberSignature/tied@1+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]      132  refused IncompatibleMemberSignature/tied@2+ProvisionNamesNoCarrier
+[  91s]       78  refused IncompatibleMemberSignature/tied@2+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]      312  refused IncompatibleMemberSignature/tied@3+ProvisionNamesNoCarrier
+[  91s]      248  refused IncompatibleMemberSignature/tied@3+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]       92  refused IncompatibleMemberSignature/unreadable@3+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[  91s]       32  refused IncompatibleMemberSignature/unreadable@4+ProvisionNamesNoCarrier+TypeMismatch+TypeMismatch/op-arg
+[  91s]      330  refused IncompatibleMemberSignature/unreadable@4+ProvisionNamesNoCarrier+TypeMismatch/op-arg
+[ 101s] 
+[ 101s] ── b-projected-call — 800 programs, 9.8 s, 89 child processes, 24 at a time ──
+[ 101s]      140  refused TypeMismatch/op-arg
+[ 101s]      160  refused TypeMismatch/op-arg+TypeMismatch/op-return
+[ 101s]       80  refused TypeMismatch/op-return
+[ 101s]       60  refused UnselectedInstance
+[ 101s]      288  runs 1
+[ 101s]       72  runs 41
+[ 108s] test families::run has been running for over 60 seconds
+[ 111s] 
+[ 111s] ── c-callback-row — 864 programs, 10.0 s, 96 child processes, 24 at a time ──
+[ 111s]       24  refused TypeMismatch/let-binding
+[ 111s]      324  refused TypeMismatch/op-arg
+[ 111s]      336  runs 4112
+[ 111s]       80  runs 512
+[ 111s]       72  runs 515
+[ 111s]       28  runs 552
+[ 112s] 
+[ 112s] ── d-mutual-callbacks — 8 programs, 0.9 s, 8 child processes, 24 at a time ──
+[ 112s]        2  refused TypeMismatch
+[ 112s]        6  refused TypeMismatch/op-arg
+[ 119s] 
+[ 119s] ── e-applied-arrow — 408 programs, 7.3 s, 82 child processes, 24 at a time ──
+[ 119s]        8  refused TypeMismatch/entity-field
+[ 119s]        8  refused TypeMismatch/let-binding
+[ 119s]        7  refused TypeMismatch/op-arg
+[ 119s]        1  refused TypeMismatch/op-arg+TypeMismatch/op-effects
+[ 119s]      156  refused TypeMismatch/op-effects
+[ 119s]      133  runs 4112
+[ 119s]       24  runs 512
+[ 119s]       39  runs 515
+[ 119s]       32  runs 552
+[ 124s] 
+[ 124s] ── f-supplier-routes — 70 programs, 4.8 s, 70 child processes, 24 at a time ──
+[ 124s]        8  loads; drive refused AmbiguousSpecOpDispatch
+[ 124s]       12  refused Other
+[ 124s]        5  refused UnbackedProviderOperation
+[ 124s]        5  runs 1
+[ 124s]        8  runs 2
+[ 124s]       24  runs 3
+[ 124s]        8  runs 4
+[ 132s] 
+[ 132s] ── g-compatibility — 155 programs, 7.8 s, 78 child processes, 24 at a time ──
+[ 132s]       71  loads; drive refused NotAdmitted
+[ 132s]       84  runs 1
+[ 132s] test families::run ... ok
+[ 132s] 
+[ 132s] test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10878 filtered out; finished in 83.76s
+[ 132s] 

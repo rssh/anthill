@@ -5478,3 +5478,1084 @@ program") and on the first wording, "A query reads a name so too" ("How can quer
 name?"), which the text no longer uses. The program shown, measured on this tree and on 6b+, is
 the before/after table above (`atColumn`, `passed`, `inField`, `inList`, `called`, the queries
 `keep0(seven, ?f)` and `col0(seven)`, and `later`, refused).
+
+## The next step: `TypeValue` made from the type, with one search — measured (2026-12-16)
+
+Decided with the user (2026-12-15), "Next step, with search": `TypeValue` is made from the type
+where a call needs it, with no `provides TypeValue` fact stored per sort, and one search is
+turned on. Started 2026-12-16 ("Start the next step") on `1ae906acf`.
+
+- **The patch re-applied.** `docs/measurements/077-s3b/one-search.patch` applies to `1ae906acf`
+  (one hunk moved by 6 lines). Its predicate keeps the back-out switch `ANTHILL_BACKOUT_ONE_SEARCH`.
+- **The whole workspace with one search** (`scripts/test.sh`): 13 598 passed, 41 failed, 26
+  ignored. By cause:
+  - A sort that a `provides` names has no `TypeValue` (36): `wi_9wvt7_error_reify` 20,
+    `wi_bdvyw_boundary_pattern` 7, `wi_rdns4_shared_row_tail` 3 (rows the other session added
+    since the 2026-12-15 count, at `Shape` with `Circle provides Shape`),
+    `error_row_admits_what_a_boundary_catches` 2, `wi_atvc1` 2, `wi_9wvt7_review7` 1,
+    `typing_test` 1.
+  - `TypeValue` answers a required sort's (3): `wi_sqzpq_type_pattern` 3.
+  - `requires Sp[A]` over a sort with no type parameter (1): `wi_m32c2`.
+  - A `SortDomain` that needs a provider of what its sort requires (1): `wi_v69ps_s3b6b`'s
+    `a_sort_with_a_rule_is_a_spec_whatever_its_parameters`, a test written after the patch.
+- **Why `TypeValue` answers another sort's.** The stored fact of a sort carries the sort's own
+  `requires` before its parameters' evidence (`provider_dict_chain`; the reader skips them,
+  `type_of_type_value_dictionary`). Under one search a `requires` of a sort nothing provides
+  fails, the sort's fact with it, and the search answers with the required sort's fact. Measured,
+  the exception (`ANTHILL_BACKOUT_ONE_SEARCH=1`) against one search, then one search with
+  `sort Base2Provider { provides Base2 }` added:
+
+  | call | the exception | one search | one search, `Base2` provided |
+  |---|---|---|---|
+  | `type_value[T = Cat]()`, `Cat requires Animal` | `Cat` | `Animal` | — |
+  | `type_value[T = Base3]()`, `Base3 requires Base2` | `Base3` | `Base2` | `Base3` |
+  | `type_value[T = BT2]()`, `BT2 requires Base3` | `BT2` | `Base2` | `Base3` |
+  | `SortDomain[T = Base3].check(bt2(n: 1))` | holds | refused, "no impl provides b.Base2" | holds |
+
+  Each wrong answer is silent. Built from the type, as a tuple's (`synth::tuple_instance`) and an
+  effect row's (`row_type_value_instance`) are, none can happen: the instance names the type it
+  is built from and needs nothing its sort requires.
+- **`Sp[A]` names its carrier.** (Corrected the same day: this note first read the bracket as
+  binding nothing, and planned to refuse it.) On a spec with no type parameters, a positional in
+  a `requires` or `provides` clause is the provider's carrier, legal since WI-407
+  (`NonMonotonicStore[FileStore]`; `kb/mod.rs`'s `excess_positional`, `load.rs`'s
+  `name_goal_positionals`). So `requires Sp[A]` asks for `A`'s provider of `Sp`. In a type the
+  same bracket is refused, `x: Sp[Int64]`: "`m.Sp` is over-applied … it declares no type
+  parameters" (kernel-language §5.4). Measured over `sort Sp { operation size(s: Sp) -> Int64 }`
+  with `Car` and `Van` providing it: `wi_m32c2`'s `req[A](a: A, xs: List[T = Sp]) requires
+  Sp[A]`, called as `req(car(n: 1), [car(n: 1), van(n: 2)])`, is refused under one search,
+  "constructing `Sp` is ambiguous among providers: Car, Van": the search does not read the
+  carrier `A = Car`. With the exception it was never searched. Inside the body,
+  `req[A](a: A) requires Sp[A] = Sp.size(a)` is refused either way at `Sp.size(a)`, "expected
+  Sp, got ?A".
+- **The plan.**
+  1. A goal `TypeValue[T = τ]` whose type is a sort, bare or applied, is answered by an instance
+     built from `τ` (`synth`, beside `tuple_instance`): the sort, and one sub-instance per type
+     parameter in declaration order — at what `τ` binds there, or the unwritten parameter's
+     evidence (`unwritten_parameter_of_a_type`). Nothing the sort requires. A type parameter of
+     the caller is answered by its requirement, as now.
+  2. The loader stores no `provides TypeValue` fact: `type_value_derive::run` keeps its refusal of
+     a written one, and `derived_type_value_carriers` goes. `SortProvidesInfo` no longer lists
+     `TypeValue` ("TypeValue is not a provision", 2026-12-15).
+  3. The reader `type_of_type_value_dictionary` reads the parameters' evidence from the first sub.
+  4. One search, the patch's predicate, without its switch.
+  5. A requirement's carrier (`Sp[A]`) chooses the provider at the call: at `A = Car`, `Car`'s.
+  6. The fixtures: `wi_v69ps_s3b6b`'s `Base2` gets a provider ("Add a provider", 2026-12-15);
+     `wi_m32c2`'s `req` is answered by `Car`'s provider (item 5).
+  7. The spec text: §5.4 ("Every `TypeValue` instance is derived") and §8.2 (a requirement of a
+     sort whose chain declares no operation "passes nothing at run time").
+- **Open, to ask:** whether `SortDomain`'s providers, written per sort when the sort loads
+  (`sort_domain_derive`, `fill_derive`), are made at the call too, in this step.
+
+### `SortDomain` made at the call, a written one first — analysis (2026-12-16)
+
+Asked by the user (2026-12-16): "Analise, is this possible. We can make custom SortDomain be a
+first priority. In general, as with any search, we have back-search when nothing is found." The
+search for `SortDomain[T = τ]` would be: the caller's own `requires SortDomain[T = X]`, as now;
+then a domain written on the sort; then, when nothing written answers, a provider built from `τ`
+at the call, holding the providers at its parameters, each found the same way.
+
+- **A domain is written on its own sort only.** One written on another sort (a witness) is
+  refused at load (077 S3.1, question 5; `wi_je2mt_provision_at_its_carrier_test`). So "written
+  first" looks in one place, and a later load cannot give a library sort a domain.
+- **Two of the three readers already build from the type.** The typed column
+  (`typing::sort_domain_route`) and the run time (`KnowledgeBase::domain_evidence`) build the
+  provider from the sort's one entry in `kb.sort_domains`, with no stored provider, and leave the
+  slots of the sort's own `requires` empty. Only the provider search (`synth::resolve_inner`:
+  `requires SortDomain[T = X]` at a call, `SortDomain[T = Hue].check(…)`, a rule's guard and its
+  hidden column) reads the providers `sort_domain_derive::run` stores, which carry the sort's own
+  `requires`. Measured over `sort Base2 end`, `sort Hue requires Base2 { entity hr; entity hg }`,
+  nothing providing `Base2`:
+
+  | program | the exception | one search |
+  |---|---|---|
+  | `rule colH(?x: Hue) :- true`, `colH(hr)` | 1 | 1 |
+  | `SortDomain[T = Hue].check(hr)` | 1 | refused, "no provider answers h.Base2" |
+  | `Driver.countAt[X = Hue]()` | 1 | refused, "a provision answers it, but `h.Base2` beneath it does not hold" |
+
+  Built from the type, all three answer 1 with no provider of `Base2`.
+- **Found means chosen.** The same `Hue` with `provides SortDomain[T = Hue] where rule fill(hr)
+  :- true end` written on it: one search refuses `check` and `countAt` as above, the typed column
+  answers `hr`. If the search went on past a written domain that fails, the derived one (`hr`,
+  `hg`) would answer in its place, silently. Kept: a written domain that matches is the answer,
+  and what fails beneath it is an error, as today.
+- **A domain written for one type of a sort.** `sort Inside[T] { entity inside(v: T); provides
+  SortDomain[T = Inside[T = Colour]] where rule fill(inside(v: red)) :- true end }` loads
+  (`wi_hwd8a`'s control). The loader then derives nothing for `Inside`. Measured:
+
+  | program | answer |
+  |---|---|
+  | `countAt[X = Inside[T = Colour]]()` | 1, the written domain |
+  | `countAt[X = Inside[T = Bool]]()` | refused, "no impl provides SortDomain[T = i.Inside[T = Bool]]" |
+  | `SortDomain[T = Inside[T = Bool]].check(inside(v: true))` | refused, the same |
+  | `rule colIB(?x: Inside[T = Bool]) :- true`, `colIB(?x)` | no solutions |
+  | `colIB(inside(v: true))` | no solutions |
+  | the same over `sort Plain[T] { entity plain(v: T) }`: `colPB(?x)` | `plain(v: true)`, `plain(v: false)` |
+
+  The typed column runs the domain written for `Inside[T = Colour]` at every `Inside`, and
+  answers nothing at `Inside[T = Bool]`, silently, where the search refuses at load. A
+  pre-existing fault.
+- **A generic call at such a sort.** `operation viaGeneric[Y]() requires SortDomain[T = Y] =
+  Driver.countAt[X = Inside[T = Y]]()` is refused at load today ("its carrier `i.Inside[T = Y]`
+  holds `Y` … which declares no `requires` that covers it"). Over `Plain` the same pair answers 2
+  called directly at `Plain[T = Colour]` and 2 through the generic operation at `Y = Colour`. If
+  `Inside`'s other types took the derived domain, the search at `Inside[T = Y]` would find nothing
+  written (a written `Inside[T = Colour]` does not match an unknown `Y`) and build the derived
+  one: through the generic operation `Inside[T = Colour]` would count 2, called directly 1 — two
+  domains for one type (predicted, not measured: that design is not built). Keeping one domain
+  per type then needs the generic call refused wherever a written domain could match once `Y`
+  is known.
+- **What stays per sort.** `fill` and `check` are the sort's code, one clause per constructor,
+  made once when the sort loads; they are the same at every type of the sort. What the call builds
+  is the provider: which sort's code runs, holding the providers at its parameters.
+- **Cost.** The stored providers of `SortDomain` and `Fillable` go; they cost about 5% of the
+  stdlib's load (077 S1 (a)). Tests that list a sort's providers exactly list these two today.
+
+**Decided with the user (2026-12-16): "One domain per sort".** `SortDomain` is made at the call
+in the step after this one: the domain written on the sort first, and when the sort writes none, a
+provider built from the type. A written domain that matches is chosen, and a failure beneath it is
+an error. A sort writes its domain for its own type (`SortDomain[T = Inside[T = T]]`) or writes
+none; one written for one type of the sort only is refused at load. `wi_hwd8a`'s control, which
+loads `Inside[T = (Colour, Colour)]`, moves to refused then. This step keeps `TypeValue` alone.
+
+### The step, built — `TypeValue` made from the type, measured (2026-12-16)
+
+`synth::sort_type_value_instance` builds `TypeValue[T = τ]` where `τ` is a sort's type: the sort,
+holding one sub-instance per type parameter in declaration order. Nothing the sort requires is in
+it. Three gates read stored facts alone and refused a type with none. Each now reads the made
+instance too:
+
+- **The call's gate** (`dict::carrier_is_an_instance`): "is the carrier an instance of the spec
+  by any route". It answered no for `Cat`, and the call was refused at load, "no row of
+  `anthill.reflect.TypeValue` answers here". It now says yes for every sort but a type
+  parameter (`type_value_made_from_the_type`).
+- **The dispatch** (`carrier::resolve_at_goal`): a goal with no stored candidate was left to the
+  run time, except a tuple's. The exception now holds for every instance the resolver builds
+  (`synth::instance_built_by_the_resolver`: a tuple, a `TypeValue` at a sort or at an effect
+  row). Before, the call loaded and died, "TypeValue.type_value: no dispatching dictionary".
+- **The evaluator** (`Interpreter::expand_dispatching_dict`): it laid a dictionary out by the
+  sort's `requires`, and refused `Cat`'s, "arity 0 but its requires chain wants 1". A `TypeValue`
+  dictionary is now read as a tuple's: its member reads the subs off the dictionary itself.
+
+The run time's constant evidence (`account_type_value_evidence`, the payload of a failed `match`)
+is built the same way: a sort with no type parameter, whatever it requires. Two diagnostics that
+said a spec has no `TypeValue` are gone (`instance_once_slots_known`,
+`caller_writeable_application`); `NoInstance.failure` is no longer optional.
+
+Measured, the `anthill` CLI, `docs/measurements/077-s3b/tv/`; the same answer under one search
+and under the exception (`ANTHILL_BACKOUT_ONE_SEARCH=1`) unless shown:
+
+| call | answer |
+|---|---|
+| `type_value[T = Cat]()`, `Cat requires Animal`, nothing provides `Animal` | `Cat` (one search, before: `Animal`) |
+| `type_value[T = Base3]()`, `Base3 requires Base2` | `Base3` (before: `Base2`) |
+| `type_value[T = BT2]()`, `BT2 requires Base3` | `BT2` (before: `Base2`) |
+| `type_value[T = Shape]()`, `ShapeProvider provides Shape` | `Shape` |
+| `type_value[T = Pair[A = Int64, B = Shape]]()` | `Pair[A = Int64, B = Shape]` |
+| `type_value[T = Pair[A = Int64]]()` | `Pair[A = Int64]` |
+| `type_value[T = Option]()` | `Option` |
+| `type_value[T = Wrap[T = List[T = Option[T = Bool]]]]()` | the same type |
+| `type_value[T = (Int64) -> Bool]()` | `Function[A = Int64, B = Bool, E = {}]` |
+| `type_value[T = Nothing]()` | `Nothing` |
+| `type_value[T = (Int64, Shape)]()` | `(Int64, Shape)` |
+| `tvAt[P = Pair[A = Shape, B = Bool]]()`, `tvAt[P]() requires TypeValue[T = P]` over `Wrap[T = P]` | `Wrap[T = Pair[A = Shape, B = Bool]]` |
+
+### A provider's own `requires` is read as a condition — measured (2026-12-16)
+
+Asked by the user (2026-12-16): "So, it was require chain, but provider usually search nearest to
+require chain? (As with operations wich can be overrided)"; then "with SortDomain - we have exactly
+this require chain"; then "So, maybe fix bug in require chain".
+
+The search is nearest first, as an override is. But it asks each provision's conditions before it
+ranks them, and a provider's own `requires` is one of them (078 §2, WI-20261204-HHHCD). A
+condition no provider answers takes the provision out, and the next one answers. `Cat`'s stored
+`TypeValue` fact failed so, and `Animal`'s fact, which fits a goal at its sub-sort, answered. The
+same happens with any spec (`docs/measurements/077-s3b/rc/`):
+
+```anthill
+namespace rc
+  import anthill.prelude.{Int64}
+
+  sort Desc
+    sort T = ?
+    operation tag() -> Int64
+  end
+
+  sort Animal end
+
+  sort Cat
+    requires Animal
+    entity cat
+    provides Desc[T = Cat]
+    operation tag() -> Int64 = 2
+  end
+
+  sort AnimalDesc
+    provides Desc[T = Animal]
+    operation tag() -> Int64 = 1
+  end
+
+  operation go() -> Int64 = Desc[T = Cat].tag()
+  operation tagAt[X]() -> Int64 requires Desc[T = X] = Desc[T = X].tag()
+  operation goGeneric() -> Int64 = tagAt[X = Cat]()
+end
+```
+
+| program | `go()`, `goGeneric()`: one search | the exception |
+|---|---|---|
+| as shown | 1, 1 | 2, 2 |
+| `sort AnimalProvider provides Animal end` added | 2, 2 | 2, 2 |
+| `Animal` declares `operation legs() -> Int64`, nothing provides it | 1, 1 | 1, 1 |
+
+Each 1 is silent: `Cat`'s own provision is passed over for `AnimalDesc`'s. The last row is older
+than this step: one search only adds a sort like `Animal`, which declares nothing. A call that
+builds a `Cat` value is refused at load already: `Desc.describe(cat)` over `describe(x: T)` is
+"requirement `rc.Animal` of `rc.Cat` cannot be supplied for the construction `rc.Cat.cat`". The
+silent case is a call that builds none.
+
+A `:-` condition is written to say "only where this holds", and taking the provision out there is
+078 §2's rule. A provider's own `requires` that names none of its type parameters is the same at
+every goal: where nothing provides it, the provision can never be used. Proposed to the user: a
+sort with a constructor or a `provides` whose own such `requires` nothing provides is refused at
+load ("`Cat` requires `Animal`, which nothing provides"); a `requires` over the sort's type
+parameters stays a condition. Not yet decided.
+
+### The step, the rest — measured (2026-12-16)
+
+**Which sorts.** A `TypeValue` is made for a sort with a `SortInfo` fact
+(`synth::type_value_is_made_for`): every declared sort, a spec among them. A type parameter has
+none of its own (`T` of `Box[T]`, `B` of `tv[B]`); a requirement in scope supplies it. Nor has a
+sort declared abstract at namespace level, `sort Term = ?` in `anthill.reflect`, which had no
+stored fact either. A first cut asked "is it no type parameter"; it let `Term` in, and 13 tests
+failed.
+
+**Two readers asked the stored facts whether a spec is provided.** No `TypeValue` fact is stored,
+so each read `TypeValue` as provided by nothing. Each now asks `synth::provided_by_every_sort`
+first:
+
+- `provides_index::spec_has_any_providers`, which decides whether a call at a type parameter no
+  `requires` covers is refused. `operation tv[B](x: B) -> Type = TypeValue.type_value[T = B]()`
+  loaded and died at the run, "no dispatching dictionary". It is refused again, as at
+  `1ae906acf`: "expected `requires TypeValue[…]` covering abstract type parameter".
+- `call_class::receiver_less_call_names_no_instance`, the bracket advice. `type_value()` with no
+  bracket, under `requires TypeValue[T = A]` in a member of a sort, loaded. It is refused again:
+  "Write the instance in the call's bracket: `anthill.reflect.TypeValue.type_value[T = A]()`".
+
+**A failed part is named.** A `TypeValue` made from `Option[T = (Term) -> Int64]` fails at its
+part `Term`. The refusal said only "nothing provides
+`anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]`". The made instance
+now reports the part, as a stored fact's condition did (`TopFailure`): "its provider
+`anthill.prelude.Option` was chosen, but `anthill.reflect.TypeValue[T = anthill.reflect.Term]`
+beneath it does not hold: no impl provides anthill.reflect.TypeValue: its instances are made from
+the type, for every sort but an abstract one (`sort T = ?`), …". The library's two repairs say the
+same ("one made for every sort but an abstract one"), where they said "for a sort that is no spec".
+
+**`Sp[A]` chooses the provider.** At the call, the dictionary's construction
+(`dep_projection::written_requirement_carrier`) reads the positional of a requirement of a spec
+with no parameter through what the call binds there, and asks that sort's provision only, as a
+receiver does (WI-350). `req[A](a: A, xs: List[T = Sp]) -> Int64 requires Sp[A]`:
+`req(car(n: 1), [car(n: 1), van(n: 2)])` and `req(van(n: 1), …)` answer 42. Under one search
+they were refused, "constructing `Sp` is ambiguous among providers: Car, Van"
+(`docs/measurements/077-s3b/tv/sp/`).
+
+**Measured, the `anthill` CLI** (`docs/measurements/077-s3b/tv/review/`):
+
+| program | answer |
+|---|---|
+| `tyOf(s)` over `s: Shape`, a spec, `T` unwritten | refused: "holds `s.T`, a slot the signature of the CALLING operation `ask` leaves unwritten", as `tyOf(w)` over `w: Wrap` is ("holds `w.V`") |
+| `spec[C](s: Coll[T = C]) requires TypeValue[T = C] = tyOf(s)`, `spec(bag(x: 1))` | `Coll[T = Int64]` |
+| `Error.reify` of a thunk declaring `Error[Shape]`, `Shape` a spec, in an operation | 1 (`ok`) |
+| the same in a rule body, `specOk(?n)` | 1 |
+| `tyOf(x)`, `catchIt(x)` over `x: Keyed[K = Float]`, `Keyed requires Desc[T = K]`, no `Desc` at `Float` | loads |
+| `catchIt(keyed(1.5))`, the same | refused at the construction: "requirement `Desc[T = Float]` of `Keyed` cannot be supplied for the construction `Keyed.keyed`" |
+| `admitsAt[P = Shape](Square)`, `Square provides Shape` | `false` (§8.2: a provider is not a subtype) |
+| `admitsAt[P = Shape](Shape)` | `true` |
+| `tyOf(t)` over `t: Term`; `Error.reify` of a thunk declaring `Error[Term]` | refused: "no row of `anthill.reflect.TypeValue` answers here, and none may be written"; the same of `TypePattern` |
+| `Holder requires TypeValue[T = V]`, `Holder.vty(holder(v: 1))`, `vty` reading `V` | `Int64`; over `holder(v: "a")`, `String` |
+| `SortProvidesInfo(sort_ref: ?s, spec: TypeValue[T = ?t])` | no solutions |
+
+**The tests moved** (each followed a decision; none is newly refused):
+
+| test | asserted at `1ae906acf` | asserts now |
+|---|---|---|
+| `wi869 …a_conditional_provisions_goals_answer_a_reflect_query` | 18 conditions of `Pair` | 16: no `TypeValue` row |
+| `wi_hxgxf …a_sort_level_requires_opens_the_gate` | `Holder`'s stored row | `a_sort_level_requires_is_answered_at_the_construction`: `Int64`, `String` |
+| `wi_hxgxf …the_type_pattern_rows_condition_holds_the_derivation_gate_open` | every sort's row stored | `no_type_value_row_is_stored`, and `Box[V = Int64]` answers |
+| `wi_9wvt7_review5 …a_library_requirement_failing_at_another_spec_is_told_that_spec` | `tyOf(x)` at `Keyed[K = Float]` refused naming `Desc` | `a_sorts_requirement_is_asked_at_its_construction_not_at_its_type_value` |
+| `wi_9wvt7_review5 …a_part_with_no_instance_is_said_and_a_variant_is_its_sort` | a spec: "no row answers" | a spec as a data sort: the caller's `C`, `s.T`; `Coll[T = Int64]` with the `requires` |
+| `wi_9wvt7_review6 …a_parts_missing_instance_is_told_by_the_goal_it_failed_at` | the part refused naming `Desc` | `a_parts_type_value_holds_and_its_construction_is_asked_the_requirement` |
+| `wi_9wvt7_review7 …a_requirement_in_scope_covers_an_arrow_only_at_its_own_binding` | — | `AnimalProvider` added ("Add a provider") |
+| `wi_9wvt7_reify_rule_body …an_unfilled_pattern_slot_is_refused_where_it_is_written` | a spec payload refused | the row moves to `a_spec_as_the_payload_is_caught_in_a_rule_body`, 1 |
+| `wi_n31xx …a_library_spec_with_no_answering_row_is_refused_naming_a_value` | a spec | an abstract sort (`Term`); a raised spec answers 1 |
+| `wi_n31xx …a_provision_contract_at_no_type_value_names_no_row` | "for a sort that is no spec" | the part `TypeValue[T = Term]`, and "for every sort but an abstract one" |
+| `wi_sqzpq …a_refused_pattern_advises_no_row` | refused at `Shape` | refused at `Term`; at `Shape`, `false` and `true` |
+| `wi_m32c2 …the_slot_declares_at_every_placement_of_the_call` | — | `required` 42 (the carrier) |
+
+The selection of the families these touch (`wi869`, `wi_411a7`, `wi_5cdn5`, `wi_64272`, `wi_9wvt7`,
+`wi_hwd8a`, `wi_hxgxf`, `wi_m32c2`, `wi_n31xx`, `wi_sqzpq`, `wi_v69ps`): 466 passed, 0 failed.
+
+**This step's own tests**: `tests/include/wi_v69ps_s3b_type_value_made_from_the_type_test.rs`. A
+sort's `TypeValue` is its own whatever it requires (`Cat`, `Base3`, `BT2`); every type answers
+itself (the shapes of the table above); a requirement's written carrier chooses the provider
+(`Van`'s provider under `:- Gate[T = Van]`, which nothing provides: `req(car(n: 1))` answers 1,
+`req(van(n: 1))` is refused naming `Gate[T = Van]`).
+
+### Back-outs (MEASURED 2026-12-16)
+
+Each piece switched off alone (a temporary switch, removed since), `anthill-core`'s `wi_tests`
+binary, 10 864 tests (`docs/measurements/077-s3b/tv/backouts/`):
+
+| switched off | fails |
+|---|---|
+| nothing | 0 |
+| a spec's `TypeValue` (`type_value_is_made_for` false for a sort a `provides` names) | 38: the error boundaries and type patterns at a spec (`wi_9wvt7_error_reify` 20, `wi_bdvyw_boundary_pattern` 7, `wi_rdns4_shared_row_tail` 3, `error_row_admits` 2, `wi_atvc1` 2), and `a_spec_as_the_payload_is_caught_in_a_rule_body`, `review5 …a_part_with_no_instance_is_said_and_a_variant_is_its_sort`, `wi_n31xx …a_library_spec_with_no_answering_row_is_refused_naming_a_value`, `wi_sqzpq …a_refused_pattern_advises_no_row`; of the new file, `every_type_answers_itself` |
+| `sort_type_value_instance` | 10 580: the standard library does not load, `Error.raise` at `EmptyStream` needing a `TypeValue` |
+| the failed part's report | `wi_n31xx …a_provision_contract_at_no_type_value_names_no_row` |
+| `spec_has_any_providers`' answer for `TypeValue` | `wi_9wvt7_type_value_bracket …a_type_argument_nothing_supplies_is_refused_at_load` |
+| `receiver_less_call_names_no_instance`'s answer for `TypeValue` | `wi_64272 …h5_no_other_spec_answers_at_an_open_slot`, `wi_9wvt7_type_value_bracket …a_clause_in_scope_no_longer_answers_for_the_call` and `…a_type_value_call_names_its_type_argument_or_is_refused` |
+| the written carrier (`written_requirement_carrier`) | `wi_m32c2 …the_slot_declares_at_every_placement_of_the_call`; of the new file, `a_requirements_written_carrier_chooses_the_provider` (`req(van(n: 1))` loads, answered by `Car`'s provision) |
+
+The switch `ANTHILL_BACKOUT_ONE_SEARCH` is removed: `clause_is_dispatchable` is `!sort_is_data`.
+After the removal, the families above and the new file: 471 passed, 0 failed.
+
+### After the review (2026-12-16)
+
+`/code-review high`, four findings:
+- A requirement's written carrier at a variant (`req(circle(r: 1))` over `Shape provides Sp`):
+  no change needed, MEASURED answering 1 (`docs/measurements/077-s3b/tv/sp/sub-carrier.anthill`);
+  a constructor's value is typed at its sort.
+- `sort_type_value_instance` answered a goal it could not build at a type argument with the
+  tuple's refusal ("a tuple's … component"): it has its own now.
+- `account_type_value_evidence` built a constant for a sort with no `TypeValue` (an abstract
+  `sort T = ?`): it answers `None` there now, as the typer does.
+- The evaluator's disagreement for a payload with no constant `TypeValue` names all three
+  reasons.
+
+### The gate (MEASURED 2026-12-16)
+
+- `scripts/test.sh`: 36 binaries, 13 643 passed, 0 failed, 26 ignored (13 598 at `1ae906acf`).
+- `scripts/families.sh`: green, no verdict moved.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 13 binaries,
+  12 548 passed, 0 failed; recipe OBSERVED two-step.
+
+## A call is held to the `requires` of the types it names (2026-12-16)
+
+Asked of the user: refuse at load a sort whose own `requires` nothing provides ("`Cat` requires
+`Animal`, which nothing provides")? The user (2026-12-16): "How we know, this can be depends from
+the order. We should refuse when load call, for each we can't find provider".
+
+A refusal at the declaration depends on what is loaded with it: a later load may provide
+`Animal`. A call sees every provider it will ever see. So the refusal is at the call, at load.
+
+### Two readings, measured with a probe
+
+- **Broad**: every provider's own `requires` is an error where it fails, not a condition.
+  `wi_tests`: 10 860 passed, 7 failed — six in `wi_41gh9_preferred_providers_test`, and
+  `wi210_dispatch_test::dispatch_polymorphic_candidate_matches_any_per_call_value`. It undoes 078
+  §2's decided hand-off: `Set.empty[T = Rank]()`, a `Rank` with an `Ord` and no `Hash`, answered
+  10 and is refused, "unresolved: anthill.prelude.Hash[T = srank.Rank]" (`HashSet requires Hash[T
+  = T]` is a condition of `HashSet`'s provision). And `Cat` with no provision of its own still
+  answers 1: no provider of it is asked.
+- **Narrow**: a goal is held to the `requires` of each type its bindings name, as a construction
+  of that type is. Both `Cat` programs are refused; `Set.empty[T = Rank]()` answers 10. The probe
+  moved 10 tests: seven were its own faults (a rigid type parameter checked, four; a `TypeValue`
+  or `TypePattern` goal checked, three), three were real.
+
+Built: the narrow reading. A provider's own `requires` stays a condition of its provision (078
+§2).
+
+### The rule, built
+
+`synth::unmet_requirement_of_a_named_type`, asked in `resolve_inner` once a provision holds,
+before the ranking:
+- each binding written in full (`type_is_fixed`): a type parameter of a generic body is the
+  caller's, and a variable is not yet a type;
+- its sort's own `requires` (`direct_requires_chain_rc`) at the binding's arguments;
+- each resolved; one nothing answers (`NoMatch`) refuses the goal, "`Cat`, a type the goal names,
+  requires it: no impl provides rc.Animal; declare `provides rc.Animal[…]` …";
+- not asked of `TypeValue` and `TypePattern`, made from the type whatever it requires;
+- a requirement already on the stack, or with an open part, is not asked; one two providers
+  answer is not this refusal.
+
+A requirement in scope answers before any provision is asked, so it hands the type's `requires`
+to the caller: `viaScope() requires Desc[T = Cat] = Desc[T = Cat].tag()` loads, and its caller is
+refused.
+
+**The wording.** At a provision's contract the failure is `FailedAt::OfType` and renders "'rc.WrapCat'
+provides 'rc.Wrap', which requires 'rc.Desc', but `rc.Animal` does not hold: `rc.Cat`, a type the
+goal names, requires it: …". Read as a chosen provider's failure, it said "its provider `rc.Cat`
+was chosen", which no provider was. At a generic call the requirement's refusal ends with the
+check's account. It had added "`rc.Cat` does provide `rc.Desc`, but no row of it answers at these
+bindings", and with no provision on `Cat`, "declare `provides rc.Desc[T = rc.Cat]`": neither is
+the repair (`RequirementRefusal::render`, a `failed_at` that the carrier's sort refines).
+
+**The asking can grow.** A requirement is a goal, so the types it names are held to theirs.
+Under `sort Foo[T] requires Desc[T = Foo[T = Option[T = T]]]`, asking `Foo[T = Int64]`'s asks
+`Foo[T = Option[T = Int64]]`'s, and so on: a stack overflow, MEASURED. So the check keeps the path
+of types whose `requires` it is asking (`TYPES_UNDER_CHECK`, a thread-local, each entry taken out
+where its asking ends). A type met again at a larger type than one on the path is refused: the
+earlier type embeds in it (`type_embeds`, homeomorphic embedding). Every endless chain of types
+meets such a pair (Kruskal's tree theorem). A type met again as itself is being asked already.
+The test may refuse early: `requires Desc[T = Foo[T = Option[T = Int64]]]`, one larger type and no
+more, would end a turn later, and is refused all the same.
+
+An older overflow, not this step's: a provision whose condition asks its own spec at a larger
+type, `provides Desc[T = Foo[T = A]] :- Desc[T = Foo[T = Option[T = A]]]`, overflows the stack
+with no `requires` in the program (`rc/cond-growing.anthill`), so the new check does nothing there.
+
+### Measured, the `anthill` CLI (`docs/measurements/077-s3b/rc/`)
+
+"Before the check" is the tree with `unmet_requirement_of_a_named_type` answering nothing.
+
+| program | before the check | now |
+|---|---|---|
+| `rc-novalue`: `go()`, `goGeneric()` | 1, 1 | refused at both, naming `Cat` and `Animal` |
+| `rc-novalue-noown` (no provision on `Cat`) | 1, 1 | refused at both |
+| `rc-novalue-provided` (`AnimalProvider`) | 2, 2 | 2, 2 |
+| `rc-novalue-noown-provided` | 1 | 1 |
+| `rc-novalue-noreq` (`Cat` without `requires`) | 2, 2 | 2, 2 |
+| `rc-novalue-spec` (`Animal` declares `legs`) | 1, 1 | refused: "nothing provides `rc.Animal`, and its operation `rc.Animal.legs` has no body …" |
+| `rc-rule`: `viaRule(?r) :- Desc[T = Cat].tag(?r)` | 1 | refused; with `AnimalProvider`, 2 |
+| `rc-contract`: `WrapCat provides Wrap[T = Cat]`, `Wrap requires Desc[T = T]` | loads | refused: "… but `rc.Animal` does not hold" |
+| `rc-scope`: `viaScope`, its caller | loads; 1 | `viaScope` loads; the caller is refused |
+| `set-rank`: `Set.empty[T = Rank]()` | 10 | 10 |
+| `provider-condition`: `ViaRed requires Red`, nothing provides `Red`; `Plain` | 2 | 2; with `RedProvider`, ambiguous (both answer) |
+| `rc-growing`, `rc-mixed-growing` | 3, 3 | refused: "asking the `requires` of `grow.Foo[T = Int64]` asks again for those of `grow.Foo[T = Option[T = Int64]]`, a larger type that holds it, …"; with the check and no guard, a stack overflow |
+| `rc-grow-once` | 3 | refused, early |
+| `cond-growing` (no `requires`) | stack overflow | stack overflow |
+| `rc-same-type`: `requires Desc[T = Foo[T = T]]` (2026-12-17) | not measured | 3 |
+| `rc-same-type-show`: `requires Show[T = Foo[T = T]]`, `FooShow` (2026-12-17) | not measured | 3 |
+
+**The test moved**: `wi_qmfc5_typed_head_anchor_test::a_refining_carrier_answers_the_same_in_both_tiers`.
+Its `refining()` program has `sort Sub requires Leaf` and nothing providing `Leaf`; `checked(sub(),
+?r)` answered 7 through `Leaf`'s provision of `Desc`, and is refused now. The program gains `sort
+LeafProvider provides Leaf end` ("Add a provider") and answers 7; the test asserts too that without
+it the goal at a `Sub` is refused.
+
+**This step's tests** (in `wi_v69ps_s3b_type_value_made_from_the_type_test.rs`):
+`a_call_is_held_to_the_requires_of_the_types_it_names` (the body, the generic call, the rule, the
+contract; with `AnimalProvider`, 2 or 1),
+`the_refusal_names_a_provider_of_the_requirement_as_its_repair`,
+`a_requirement_in_scope_hands_the_types_requires_to_the_caller`,
+`a_providers_own_requires_stays_a_condition_of_its_provision`,
+`a_type_met_again_at_a_larger_type_is_refused`. The last gained its control on 2026-12-17: under
+`requires Desc[T = Foo[T = T]]` and `requires Show[T = Foo[T = T]]`, `go()` answers 3. Only the
+`Show` one meets `Foo[T = Int64]` again on the path; the `Desc` one's requirement is the goal being
+resolved, skipped before the path is read.
+
+### Back-outs (MEASURED 2026-12-16)
+
+Each piece switched off alone (a temporary switch, removed since). `wi_tests`, 10 879 tests, at
+opt-level 2, where the table says so; otherwise the tests named (`rc/backouts.txt`):
+
+| switched off | fails |
+|---|---|
+| nothing | 0 |
+| the check (`unmet_requirement_of_a_named_type` answering nothing), `wi_tests` | 5: `wi_qmfc5 …a_refining_carrier_answers_the_same_in_both_tiers`, and of the new tests all but `a_providers_own_requires_stays_a_condition_of_its_provision`, which pins what the check does not ask |
+| only written types (`type_is_fixed`), `wi_tests` | 4: `wi_fcmja_member_type_value_test`'s `off_a_lambdas_binder_an_open_member_is_refused`, `t10_over_num_the_clause_is_supplied_from_the_parameter`, `the_spec_program_answers_as_written`; `wi_wn9p8 …a_forward_through_a_requirement_runs_in_every_spelling` |
+| not asked of `TypePattern` (`library_instances`), `wi_tests` | 3: `wi_9wvt7_review5 …a_sorts_requirement_is_asked_at_its_construction_not_at_its_type_value`; `wi_sqzpq_type_pattern_test`'s `a_generic_caller_forwards_or_builds_the_pattern`, `admits_through_a_slot`. A `TypeValue` goal never reaches the check: `sort_type_value_instance` answers it first |
+| the path (`TYPES_UNDER_CHECK`), the growth test | the binary aborts, its stack overflowed |
+| a type met again as itself counted as grown, the growth test (2026-12-17, unoptimized) | its `Show` control: refused as grown from `Foo[T = Int64]` itself; the `Desc` one passes either way |
+| the advice set aside (`RequirementRefusal::render`), the new file | `the_refusal_names_a_provider_of_the_requirement_as_its_repair` |
+| `FailedAt::OfType`'s wording (read as `Below`), the new file | `the_refusal_names_a_provider_of_the_requirement_as_its_repair` |
+
+### The review (/code-review high, 2026-12-16)
+
+Seven findings:
+- Fixed: a verdict reached while a type's `requires` are being asked depends on the path, and
+  `resolve_in_empty_scope` kept every verdict by the goal alone. It keeps none while the path is
+  non-empty now.
+- Fixed: a requirement that resolved `Undecided` passed. It refuses the call as undecided now, as
+  a provision's undecided condition does (078 §2), and renders as `OfType`. `Cyclic` passes: it
+  leads back to a goal being resolved, decided where that goal is asked.
+- Neither fix has a test of its own: no program was found that reaches the cache or an undecided
+  requirement from inside a check.
+- No change: the advice is set aside also where the carrier's own `requires` failed as a
+  condition of its provision (078 §2). The account names that requirement the same way, and its
+  repair is the same: a provider of it.
+- No change: the growth refusal names the refused goal as the one that does not hold; the
+  account that follows says why.
+- Not done: `type_embeds` has no memo (the types and the path are short), and a type's
+  `requires` are asked again at every goal naming it; the gate's time is the measure.
+- Older, not this step's: a provision whose condition asks its own spec at a larger type
+  overflows the stack (`rc/cond-growing.anthill`). For the user.
+
+### The gate (MEASURED 2026-12-16)
+
+- `scripts/test.sh`: 36 binaries, 13 648 passed, 0 failed, 26 ignored (13 643 before the check,
+  and five new tests). 413 s, as before (425 s).
+- `scripts/families.sh`: green, no verdict moved.
+- `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p
+  anthill-core`: 13 binaries, 12 553 passed, 0 failed; recipe OBSERVED two-step, oracle OBSERVED
+  on. The check is asked inside every provision's contract check, which a seal narrows: a later
+  load only adds providers, and the check refuses only where none answers, so a held verdict
+  cannot flip. The oracle agrees.
+- The same on the shared base: 12 553 passed, 0 failed, oracle on.
+- The cost: `wi_tests` finished in 126.8 s with the check and 128.2 s with it switched off (the
+  back-out runs, opt-level 2). Two runs above took hours of wall time: the machine slept, and the
+  test harness's own clock, which a suspension stops, read 266 s for `wi_tests`.
+- `ANTHILL_TEST_NODE_CARRIER=1 scripts/test.sh`: 36 binaries, 13 619 passed, 29 failed — every
+  test of `wi_scpw9_set_map_spec_values_test` (15) and `wi_zy2bq_map_equality_test` (13), and
+  `wi839_call_bracket_channel_test::a_fact_head_and_a_constraint_bracket_are_refused_too`. The
+  same 29 fail at `1ae906acf` (MEASURED in a worktree, the three files): older than this step.
+  Each is refused "the bracket of `anthill.prelude.Map.empty` in a fact binds a type a stored term
+  cannot hold": the check in `load.rs` asks a fact's bracket for a `Value::Term`
+  (WI-20261129-ZY2BQ), and under the switch a written type rides an occurrence. A reader that
+  matches the carrier, for the user.
+
+### The spec text (2026-12-17)
+
+Agreed one change at a time:
+1. §5.2, after "A construction owes its sort's requirement…": "**A goal owes the requirements of
+   the types it binds, as a construction does**", the `Cat`/`Animal` program, the generic call,
+   the requirement in scope, and a provider's own `requires` as a condition (§8.7). "Apply as
+   shown"; then written with positional type arguments (below).
+2. §5.2, after change 1: "**A type asked again with parts added is refused**", the `Foo` program,
+   a provision's condition on the way, the one-turn `requires` refused too, and a type met again
+   as itself not asked twice. "Apply both as shown", positionally, with change 1's rewrite.
+
+The growth refusal's message said "each turn grows the type: the asking never ends", which
+`rc-grow-once` does not bear out: its asking would stop one turn later. It says change 2's words
+now (MEASURED, `rc/pos/growing.anthill`): "asking the `requires` of `growp.Foo[T =
+anthill.prelude.Int64]` asks those of `growp.Foo[T = anthill.prelude.Option[T =
+anthill.prelude.Int64]]`, which is `growp.Foo[T = anthill.prelude.Int64]` with parts added: a type
+asked again with parts added is refused, as such asking may never end".
+
+Still to agree: §5.4's "Every `TypeValue` instance is derived"; §8.2's "a requirement of it passes
+nothing at run time".
+
+**Positional type arguments** (asked by the user, 2026-12-17). The examples of changes 1 and 2
+written positionally (§2, "positional bindings"; `rc/pos/`) give the same verdicts as the named
+ones, the `anthill` CLI: `Desc[Cat].tag()` and `tagAt[Cat]()` refused, naming `Cat` and `Animal`;
+with `AnimalProvider`, 1 and 1; `requires Desc[Foo[Option[T]]]` and `Desc[Foo[Option[Int64]]]`
+refused with the growth message; `requires Desc[Foo[T]]`, 3; `Set.empty[Rank]()`, 10. The refusals
+print each type in the named form (`growp.Foo[T = anthill.prelude.Int64]`).
+
+**Change 3, measured** (the `anthill` CLI, `docs/measurements/077-s3b/tv/made/`, written
+positionally): `type_value[Cat]()` under `Cat requires Animal`, nothing providing `Animal`, is
+`Cat`; `type_value[Option[Int64]]()` is `Option[T = Int64]`; `type_value[Nothing]()` is `Nothing`;
+`type_value[List[Nothing]]()` is `List[T = Nothing]`; `TypePattern.admits[Cat](Cat)` is `true` and
+`…(Int64)` `false`; `type_value[Option[(Term) -> Int64]]()` is refused at `TypeValue[T = Term]`;
+`type_value[B]()` in `tv[B]()` with no `requires` is refused ("missing `requires TypeValue[T = …]`
+on `tv3p.tv`"); `provides TypeValue[Mine]` is refused. That last refusal's detail
+(`load.rs`, `LoadError::HandWrittenTypeValue`) says "DERIVED by the loader … the loader derives
+each sort's instance", which this step made false: nothing is stored, the instance is made at
+the call. It is to say change 3's words.
+
+**Which types have none** (asked by the user, 2026-12-17: "abstract type with unfilled
+type-parameters have no TypeValue"). Measured (`tv/made/tv3-open.anthill`,
+`tv3-abstract.anthill`): an abstract type has none of its own — a type parameter, which a
+`requires TypeValue[B]` supplies (`tvr[Int64]()` is `Int64`), and a sort a namespace declares `= ?`:
+`type_value[…]()` is refused at a program's `sort Money = ?` and at the library's `Symbol` and
+`FactRef`, as at `Term`. A sort whose type leaves a parameter unwritten is not abstract:
+`type_value[Option]()` is `Option`.
+
+**`TypePattern`** (the user, 2026-12-17: "TypePattern, which is extension of TypeValue which
+support unfilled type parameters"). Measured (`tv/made/tp3.anthill`, `tp3-abstract.anthill`):
+`TypePattern.admits[Option](Option[Int64])` and `…(Option[String])` are `true`;
+`TypePattern.admits[Option[Int64]](Option[String])` is `false`, `…(Option[Int64])` `true`;
+`TypePattern.admits[Money](Int64)` over `sort Money = ?` is refused at `TypeValue[T = tp3x.Money]`:
+the pattern stands on the type's `TypeValue`.
+
+**`TypePattern` beside `TypeValue`** (the user, 2026-12-17: "If TypeValue exists for Option[?],
+than why we need TypePattern?"; "In this case we should remove TypePattern and use TypeValue
+instead"). Measured (`tv/made/open-tv*.anthill`, `open-tp*.anthill`): `type_value[Option[?]]()`
+is `Option`, and `TypePattern.admits[Option[?]](Option[Int64])` and `…(Option[String])` are
+`true`; a wholly open type is refused by both, `type_value[?]()` and `TypePattern.admits[?](String)`.
+Its one provision is `TypeValuePattern provides TypePattern[T = T] :- TypeValue[T = T]` with
+`admits(t) = type_admits(T, t)`: `TypeValue` and the subtype test. One case differs: a boundary
+over a thunk whose only `Error` label is the bare one has the pattern `?`, its evidence built by
+the typer, the slot a wildcard (`wi_bdvyw_boundary_pattern_test`); `TypeValue` has none there.
+Removing it touches the stdlib (`TypePattern`, `TypeValuePattern`, `Error.reify`'s `requires`),
+the typer's pattern building (`slots::fix_boundary_patterns`, `synth::pattern_goal_opened`,
+`slots::open_pattern_slots`), the run's boundary, 14 test files and the spec's `TypePattern`
+passages.
+
+**`Term` has no `TypeValue`: no principle found.** The rule known from Haskell's `Typeable`, Scala's
+`ClassTag` and Rust's `TypeId`: a type known where it is used has one; a type variable has none of
+its own, and what fixes it passes it in (`requires TypeValue[B]`). §8.2 reads `sort Handle = ?` as
+an opaque sort with values of its own, a type known by its name. The exception is the old loader's,
+which stored a row only for a sort with a `SortInfo` fact.
+
+**A wildcard in `TypeValue`** (the user, 2026-12-17: "Why TypeValue can't represent wildcard?";
+"Maybe this is a problem with Term - we should add wildcard to TypeValue"). No reason is recorded
+beyond the rule (kernel-language §5.4: "The open slot answers only beneath a sort's instance. A
+type nothing fixes at all names nothing"). Beneath a sort a parameter left out is the `Unwritten`
+marker (`Dictionary(Dictionary(impl: Unwritten), impl: Option)`); at the top there is no sort to
+hold it, and the typer reads a top-level `?` as a type parameter owed a `requires` (MEASURED:
+`type_value[?]()`, "expected `requires TypeValue[…]` covering abstract type parameter"). What the
+rule guards against is a type someone knows and did not pass read as "any": before
+WI-20260921-28TAT a boundary whose `T1` nothing grounded caught every payload, silently. That is a
+rigid parameter's case, and beneath a sort the typer already tells it from a written `?`
+(`Option[?]` is `Option`; `Option[B]` needs `requires TypeValue[B]`). The `?` of `sort Term = ?` in
+a namespace is another `?`: an opaque type with values of its own (§8.2), whose `TypeValue` would be
+`Term`, not the wildcard.
+
+**"TypeValue should be for concrete types"** (the user, 2026-12-17, then "Maybe Term should be
+opaque type"). Found: 065 (2026-09-19), "a rigid type is a value only where a requirement says so",
+and a concrete sort's `TypeValue` is derived at no cost (`Cell[V = Int64]`); 071 (2026-10-16),
+"`TypeValue` alone is not the repair. It has no instance at an open slot, and that is correct, since
+`type_value()` must answer one type" — which is why `TypePattern`, a set of types, was added beside
+it. §8.2 already reads a namespace's `sort Handle = ?` as "declared opaque", with values of its own.
+So `Term` is one type, and under 065/071 has a `TypeValue` of its own; the wildcard is a pattern's,
+and `TypePattern` keeps it. 074 H5's `type_value[Option]()` is the constructor `Option`, one value.
+
+**Where the code drifted from 065/071** (the user, 2026-12-17: "But later, implementation drifted
+from this"; "or sort"). Two ways:
+1. Too little — an opaque sort has none. 065 §2: "Every sort gets its `TypeValue` instance from the
+   loader"; §8.2 reads `sort Handle = ?` as declared opaque. The loader never stored one for a
+   namespace's `sort X = ?` (no `SortInfo` fact), and this step kept that (`type_value_is_made_for`).
+   Declaring `Term` as `sort Term end` instead would move it to §8.2's class whose values are its
+   providers', which a term handle is not: the rule is what to change, not the declaration.
+2. Too much — a slot left open has one. 071: "It has no instance at an open slot, and that is
+   correct, since `type_value()` must answer one type", `tyOf(none())` measured refused. 074 stage 8
+   (H5) reads a parameter left out as the bare constructor: `tyOf(none)` is `Option` (§5.4), and
+   `type_value[Option[?]]()` is `Option` (MEASURED 2026-12-17). For `Monad[M = Option]` the
+   constructor is one value; for `none()`'s type, `Option[T = ?]`, a set of types is read as one.
+
+**The dilemma** (the user, 2026-12-17): "or TypeValue for concrete types (so it should not support
+bare Option), or we have no difference between TypeValue and TypePattern, because write admit on
+top of TypeValue is more easy."
+- Concrete only (071): `type_value[Boom]()`, `tyOf(none)` refused again. It undoes 074 H5 in value
+  position: §5.4's `viaTv() = tv[X = Option]()`, `viaNone() = tyOf(none)` and `viaDict() =
+  tOf(Dictionary.instance[Mon[M = Option]]())`, each `Option` now, would be refused — a spec over a
+  type constructor could no longer read its constructor as a value.
+- One spec: `TypeValue` holds a type with parts left out, as it does since H5, and `type_admits`
+  reads a part left out as any type (MEASURED: `TypePattern.admits[Boom](Boom[Int64])` is `true`,
+  the row being `admits(t) = type_admits(T, t)`). `TypePattern` and `TypeValuePattern` go;
+  `Error.reify` requires `TypeValue[T1]` and asks `type_admits`; a wholly open `?` gets a
+  `TypeValue` for the boundary over a bare `Error`. A type parameter still owes its `requires`.
+Either way `Term`, an opaque sort, gets its own `TypeValue`.
+
+### Decided: one spec, `TypeValue` (2026-12-17)
+
+The user: "We have very simple dillema -- or TypeValue for concrete types (so it should not support
+bare Option), or we have no difference between TypeValue and TypePattern, because write admit on
+top of TypeValue is more easy then creating parallel type"; then "Yes, remove TypePattern". The
+next step, after this one is committed:
+- `TypeValue` holds a type with parts left out, as it does since 074 H5; `type_admits` reads a part
+  left out as any type.
+- `TypePattern` and `TypeValuePattern` are removed. `Error.reify` requires `TypeValue[T1]` and asks
+  `type_admits`.
+- A wholly open `?` gets a `TypeValue`, for a boundary over a bare `Error`.
+- A type parameter still owes its `requires TypeValue[B]`: a type the caller knows and did not pass
+  is not read as any type.
+- `Term`, and every sort a namespace declares `= ?` (opaque, §8.2), gets its own `TypeValue`. The 13
+  tests that pin the refusal at `Term` move, and §5.4's examples of a type with none change.
+
+This step's §5.4 text describes today's behavior; the next step rewrites it.
+
+Step order now: this step's commit; one spec, `TypeValue`; the `SortDomain` step; d29/d54 and
+spec/one; 6c, 6d, 6e; 6f.
+
+**How the loader tells an opaque sort** (the user, 2026-12-17: "Also, we should change Term from ?
+to opaque sort"; "Why we can't use sort Term {}" / "sort X end"; "How loader determinate opaque
+sort?"). One place, the scan's pass 1 (`load.rs`, `Item::AbstractSort` with definition `?`): where
+a sort encloses `sort X = ?`, `X` is that sort's type parameter (`add_type_param`); where none does —
+a plain namespace — `X` is recorded opaque (`kb.opaque_sorts`, proposal 074 §2). One spelling, two
+meanings, told apart by the place; the declaration site is filed as a type parameter in both
+("a binder spelling"). Seven sorts are opaque so: `Term`, `FactRef`, `Symbol`, `SourceId`,
+`NodeOccurrence`, `ConstraintId` (`anthill.reflect`) and `Type` (`anthill.prelude`).
+`sort Term end` would have a `SortInfo` fact, so a `TypeValue`, and another class: no constructor
+and no operation of its own (`Term` has none) is `SortClass::OperationFree`, whose values are its
+providers' (`sort KVStore`, a `MemStore`), where opaque is `OwnValues`, the host's. `Symbol` and
+`Type` provide `Eq` at themselves, which is `OwnValues` either way. Not measured: whether the class
+change shows anywhere for `Term`.
+
+**Keeping `?`, an opaque sort can have a `TypeValue`** (the user, 2026-12-17: "If we will keep '?':
+TypeValue exists for opaque sort?"). MEASURED with a temporary probe (removed): `type_value_is_made_for`
+answering also for a sort in `kb.opaque_sorts`. Probe on: `type_value[Term]()` is `Term`, `[Money]`
+`Money`, `[Symbol]` `Symbol`, `[FactRef]` `FactRef`, `[Type]` `Type`, `[Option[(Term) -> Int64]]`
+`Option[T = Function[A = Term, B = Int64, E = {}]]`; probe off, all six refused at load
+(`tv/made/tv-opaque.anthill`). And `sort Money2 end` has one today: `type_value[Money2]()` is
+`Money2` (`tv/made/tv-end.anthill`). So the spelling does not decide it.
+
+**Where the opaque mark is read** (the user: "How opaque sort is differ from non-opaque? Where is
+used, that sort is opaque?"). `kb.opaque_sorts` is read in two functions, both `typing/provision.rs`:
+- `has_values_by_declaration`: opaque is `SortClass::OwnValues`, "an abstract sort with values of its
+  own". `sort Term end` — no constructor, no operation of its own, provides nothing — would be
+  `OperationFree`, "an abstract sort with no operation, whose values are its providers'".
+- `own_values_by_a_provision_alone`: `Symbol provides Eq[T = Symbol]` makes no value unless the sort
+  is opaque.
+The class is read at nine lines. For a sort like `Term` one decides anything: `fill_derive.rs`
+`why_no_outer_type_test` — opaque has no `SortDomain` ("its values are its own … no check of them is
+built yet"), `sort Term end` one checked only at load. Three read the sort as a provider
+(`synth.rs` `unsupplied_operation` and `open_parameters_read`, `call_class.rs`
+`parameterless_provider_call`); `Term` provides nothing. Four are wording (`instances.rs`,
+`sealed.rs` `class_phrase`, `synth.rs` the advice "written at `Self`"). Apart from the mark, `?` at
+namespace level has no `SortInfo` fact: no `TypeValue`, and no operations list (`Term` has none).
+
+**`SortInfo` should show all sorts** (the user, 2026-12-17: "the situation with SortInfo also bad --
+SortInfo should show all sorts"; "Where is used, that SortInfo is not found?"). The loader writes a
+`SortInfo` in two places only, `exit_sort_with_body` (kind "sort" or "enum") and `load_entity` (kind
+"entity"); an opaque sort and an alias get none, a type parameter none either (it is listed in its
+sort's `parameters`). The schema (`reflect.anthill`, `entity SortInfo`) still names a kind "abstract"
+with "definition: Var for abstract sorts", which nothing writes, in rustland or scaland. Readers that
+take a missing record as "not a sort":
+- `typing/synth.rs` `type_value_is_made_for`: no `TypeValue` (meant for a type parameter; it shuts
+  out an opaque sort too).
+- `typing/sorts.rs`, checking a load's clauses: a rule whose domain has none is read as written at
+  namespace level, and is not checked as a sort's rule.
+- `reflect/typing.anthill` `is_entity_of`: the `SortInfo` join tells a sort from a namespace.
+- `read_sort_infos` (`eval/reflect_builtins.rs`, `anthill-stl` `reflect/bridge.rs`): reflection
+  listing a namespace's sorts does not list an opaque sort.
+- `typing/sorts.rs`, the typer's per-sort loop: a sort with none is skipped (justified only for a KB
+  loaded without reflect).
+The other readers read the record's lists (constructors, operations, parameters, requires), which
+are empty for an opaque sort. Not checked: whether a caller of `sorts_and_own_ops` tells a sort with
+no entry from one with an empty list.
+
+**A provider that does not implement a member** (the user, 2026-12-17: "What means: a provider that
+leaves out a member of a spec"; "leaves out - not implement?"). `Ticker` declares `operation now()
+-> Int64` with no body and has no type parameter; `Ticker.now()` runs the provider's `now`.
+MEASURED (`docs/measurements/077-s3b/opaque/`):
+- `supplies`: `sort Clock provides Ticker` with `operation now() -> Int64 = 42`: `tick()` is 42.
+- `leaves-out`: `sort Clock provides Ticker end`, no `now`: `tick() = Ticker.now()` is refused at
+  load, "its provider `lo2.Clock` supplies no `now` that runs, and `lo2.Ticker.now` has no body: give
+  `lo2.Clock` a member `now`".
+- `leaves-out-opaque`: `sort Handle = ?` with `namespace Handle provides Ticker end`, no `now`: loads
+  clean, and `?x <=> tick()` answers no value (one conditional solution, `unify(?x, tick)`
+  undischarged). The check (`synth.rs` `unsupplied_operation`) skips a provider with values of its
+  own, for one whose value is a dictionary that holds the member (`Mid` beside `W provides Mid`); an
+  opaque sort's value is the host's and holds none. So here the opaque mark lets a missing member
+  through to run time.
+
+**No test depends on the opaque mark** (the user, 2026-12-17: "why we need opaque sorts at all.
+Where (not in iternal logic, but during decision) the opaque reader is called - directly or
+indirectly?"). MEASURED: a temporary switch (removed; `provision.rs` is as committed) made both
+readers of `kb.opaque_sorts` ignore it; the full `scripts/test.sh` ran with it on: 36 binaries,
+13 648 passed, 0 failed — the count of the last gate. The control that the switch took:
+`opaque/leaves-out-opaque` loads with it off and is refused at load with it on ("its provider
+`lo3.Handle` supplies no `now` that runs"), as `leaves-out` is. By the code: the mark sets the class
+(values of its own, not a marker) and feeds the domain decision; the domain is never asked for an
+opaque sort (a domain job comes only from a sort's body or an `entity`); `Term`, `Symbol` and `Type`
+have values of their own by their provision at themselves anyway; the left-out-member check and a
+member call inside the sort (`call_class.rs` `parameterless_provider_call`) act only for a spec with
+no type parameter; the rest is wording. The one decision found that the mark changes is the hole
+above, which the user's rule closes: "I think we should remove 2 at all"; "provider should
+implement operations directly or indirectly".
+
+### A provider implements each operation, directly or through its providers (built 2026-12-17)
+
+Decided with the user: "I think we should remove 2 at all"; "provider should implement operations
+directly or indirectly"; then "yes, agree", to build it in this step. `synth.rs`
+`unsupplied_operation` no longer passes over every provider with values of its own:
+`implements_operation` asks each body-less operation of the provider directly (its member, or one
+its provisions supply), and of a provider with values of its own through its providers too —
+where it has one and each implements it. The refusal names them: "give `lo5.Mid` a member `name`,
+or each of its providers (`lo5.W`) one". MEASURED (`docs/measurements/077-s3b/opaque/`; before =
+`ANTHILL_BACKOUT_INDIRECT`, a temporary switch that restores the skip):
+
+| program | before | after |
+|---|---|---|
+| `supplies` (`Clock` implements `now`) | 42 | 42 |
+| `leaves-out` (`Clock` does not) | refused | refused |
+| `leaves-out-opaque` (`sort Handle = ?`, no `now`) | loads, no value | refused |
+| `opaque-implements` (`Handle`'s secondary entry has `now() = 7`) | loads, no value | refused |
+| `via-providers` (`Mid.other(m: Self) = Sp.name()`, `W provides Mid`, `W` has `name`) | 42 | 42 |
+| `via-providers-missing` (`W` has no `name`) | loads, no value | refused, naming `W` |
+| `via-providers-top` (`drive() = Sp.name()` at top level, `W` has `name`) | loads, no value | loads, no value |
+
+`opaque-implements`: the operation table a member is found in (`load.rs` `build_sort_ops_table`) is
+built from `SortInfo` facts (`sorts_and_own_ops`), and an opaque sort has none, so `Handle.now` is
+seen neither by the typer nor at run time. The refusal's advice, "give `lo7.Handle` a member `now`",
+is wrong there. `SortInfo` for every sort fixes it. `via-providers-top`: the top-level call passes
+`Mid`'s own dictionary (`call_class.rs` `parameterless_provider_call`, `DeferToDictionary`), with no
+value to run `W`'s member at; the route through providers is right only inside `Mid`'s own
+operation that receives `Self`, which takes the dispatch path. Tests `wi_ck7pp`, `wi_q2c01`,
+`wi_2ksaa`, `wi_v69ps`, `wi_9bkz4`: 243 passed, 0 failed.
+
+**Only in a call that runs for an argument** (the user, 2026-12-17: "Yes, refuse B", after "what
+means 'at a value of provider'?!!" and "can we find other words?": what tells the call which `name`
+to run — in `Mid.other(m: Self) = Sp.name()` the argument `m` does, in `drive() = Sp.name()` nothing
+does). `implements_operation` takes the route through a provider's providers only where
+`CALLS_FOR_AN_ARGUMENT` names the call's provider and spec: `apply.rs` pushes it around the call's
+own dispatch where the call is written in a member of a provider with values of its own that runs
+for its argument (`entered_at_an_instance_of`, the test `call_class.rs` `parameterless_provider_call`
+makes). The dispatch memo and the empty-scope memo keep no verdict reached under it. The advice names
+the providers only there. MEASURED (CLI; before = the skip restored by a temporary switch, removed):
+
+| program | before | after |
+|---|---|---|
+| `supplies` | 42 | 42 |
+| `leaves-out` | refused | refused |
+| `leaves-out-opaque` | loads, no value | refused |
+| `opaque-implements` | loads, no value | refused (its `now` not seen) |
+| `via-providers` (`Mid.other(w())`) | 42 | 42 |
+| `via-providers-missing` (`W` has no `name`) | loads, no value | refused, "or each of its providers (`lo5.W`) one" |
+| `via-providers-top` (`drive() = Sp.name()`) | loads, no value | refused, naming no provider of `Mid` |
+| `via-requires` (`viaReq() requires Sp = Sp.name()`) | loads, no value | refused at `viaReq()`: "requirement `lo8.Sp` cannot be supplied" |
+| `via-two-providers` (`V provides Mid`, no `name`) | 42 | refused, "(`lo9.W`, `lo9.V`)" |
+| `via-spec-member` (`Sp.greet(s: Self) = Sp.name()`, `Sp.greet(w())`) | 42 | 42 |
+
+`via-two-providers` answered 42 for the `W` it was given; `other`'s body runs for any `Mid`, and a `V`
+has no `name`. Tests (`wi_v69ps_s3b_type_value_made_from_the_type_test`, the section "A provider
+implements each operation, directly or through its providers"): four; with the skip restored, the
+three refusals fail ("expected a refusal, got a clean load") and the control passes. `wi_ck7pp`,
+`wi_q2c01`, `wi_2ksaa`, `wi_v69ps`, `wi_9bkz4`: 243 passed, 0 failed. The spec's sentence on this is
+§5.4's "At the provision" bullet: a sub-interface "may leave the operations to them"; it says nothing
+of a call with no value.
+
+**`Self` or the sort in full** (the user, 2026-12-17, on the spec text: "receives Self or
+equivalent (i.e. full form, like List[T])"). MEASURED, the code reads them alike
+(`entered_at_an_instance_of` reads the enclosing sort, not how the parameter is written):
+`full-form` (`other(m: Mid)`) 42; `full-form-param` (`sort Mid` with `sort T = ?`, `other(m: Mid[T])`,
+`W provides Mid[Int64]`) 42; `full-form-param-self` (the same with `m: Self`) 42; `full-form-missing`
+(`m: Mid[T]`, `W` has no `name`) refused, "give `lo14.Mid` a member `name`, or each of its providers
+(`lo14.W`) one".
+
+**Spec text, change 5** (agreed 2026-12-17, "Apply as shown", after "receives Self or equivalent
+(i.e. full form, like List[T])"): kernel-language.md, the "At the provision" bullet under "A
+body-less operation must have something that can run it", after "it may leave the operations to
+them": "A sub-interface leaves an operation to its providers only for a value of it. A call written
+in one of its operations that receives a value of it — typed `Self`, or the sort in full (`Mid`,
+`List[T]`) — runs for that value. …"
+
+**Review of the provider rule (2026-12-17, `/code-review high`).** Six findings. Fixed:
+- a provider reached through a sort with a dictionary on the way (`W provides Mid2`, `Mid2 provides
+  Mid`, `Mid2` declaring nothing) was refused; the walk now goes on through any provider without
+  constructors (`sort_is_data`), and the advice names such providers too. MEASURED 42 after;
+  test `a_provider_reached_through_a_sort_on_the_way_implements_the_member`;
+- `resolve_in_empty_scope` read its memo under the mark; it now neither reads nor writes it there;
+- the comment above the refusal still said "where no operation of `Mid` receives `Self`".
+
+Open, for the user:
+- `Mid` with no provider yet is refused (a library that leaves the providers to a program cannot
+  load: `Sp`, `Mid provides Sp`, `other(m: Self) = Sp.name()` alone is refused, "give `rv3.Mid` a
+  member `name`"); and a provider added in a later load is not held to the call typed in an
+  earlier one;
+- a bracket naming the sub-interface, `Sp.name[Sp = Mid]()` in `Mid.other(m: Self)`, runs `m`'s
+  provider's `name` (MEASURED 42);
+- an opaque provider that writes the member is told to add it (the `SortInfo` gap).
+
+Related groups (`wi_ck7pp wi_q2c01 wi_2ksaa wi_v69ps wi_9bkz4`): 248 passed, 0 failed.
+
+### Each provider is held at its provision (built 2026-12-17)
+
+Decided with the user (2026-12-17, "1 - yes"): where `Mid` has no provider yet, the call in
+`Mid.other(m: Self)` is accepted, and each provider of `Mid` is held to `name` where it is declared
+— in this load or a later one.
+
+Built:
+- the call (`synth::implements_operation`): in a call that runs for an argument, a provider that
+  leaves its operations to its providers (`leaves_operations_to_its_providers`: no constructors, not
+  opaque) implements the operation; the walk of its providers at the call is gone, and so is the
+  advice "or each of its providers (…) one";
+- the provision (`coherence::check_operations_left_to_providers`, called from
+  `check_provider_operations`, which every load runs over every provision): a provider whose values
+  are its own (`provider_owes_operations`, or opaque) that reaches a spec with no parameter through
+  sorts without constructors (`W provides Mid`, `Mid provides Sp`; `W provides Mid2`, `Mid2 provides
+  Mid`) implements each body-less operation of it itself, or a sort on the way does
+  (`synth::implements_directly`, the call's test). Refused as `UnbackedProviderOperation`, with
+  `derived_from` the provision written on the provider: "'lo5.W' provides 'lo5.Sp' but backs no
+  operation 'lo5.Sp.name' (no default on 'lo5.Sp', no own 'name' on 'lo5.W') — note 'lo5.Sp' is not
+  written on this carrier: it is DERIVED from its `provides lo5.Mid`, because 'lo5.Mid' forwards to
+  'lo5.Sp'. Back the operation, or drop the `provides lo5.Mid`". A spec the provider provides itself
+  is the existing walk's.
+
+MEASURED (CLI):
+
+| program | first cut | now |
+|---|---|---|
+| `via-providers` | 42 | 42 |
+| `via-providers-missing` (`W` has no `name`) | refused at the call | refused at `W provides Mid` |
+| `via-two-providers` (`V` has no `name`) | refused at the call | refused at `V provides Mid` |
+| `full-form-missing` | refused at the call | refused at `W provides Mid` |
+| `via-providers-top`, `via-requires` | refused at the call | refused at the call |
+| `rv2` (`W provides Mid2`, `Mid2 provides Mid`) | 42 | 42 |
+| `Sp` and `Mid` alone (a library) | refused at the call | loads |
+
+A later load (test `a_provider_a_later_load_adds_is_held_to_the_member_left_to_it`): the library
+sealed, `W provides Mid` with `name` answers 42, and without it the later load is refused. Back-outs
+measured with a temporary switch restoring the first cut (removed): that test and
+`a_provider_of_the_provider_that_does_not_implement_the_member_is_refused` fail, the other four pass.
+Related groups (`wi_ck7pp wi_q2c01 wi_2ksaa wi_v69ps wi_9bkz4 wi_a3nnd wi_m8qwj wi880 wi931 wi1103
+wi1109`): 327 passed, 0 failed.
+
+The spec sentence agreed earlier says "There each provider of `Mid` must implement `name`, or the call
+is refused at load"; the refusal is now at the provider's provision.
+
+**Gate (2026-12-17), after the provision check:** `scripts/test.sh` 36 binaries, 13 654 passed, 0
+failed; `scripts/families.sh` green, no verdict moved. The provision oracle: running.
+
+**An older crash, found while checking a spec with a parameter** (not this step's):
+`docs/measurements/077-s3b/opaque/wi866-crash.anthill` — `Sp2[T]` with `name(x: T)`, `Mid[T]
+provides Sp2[T = T]`, `V provides Mid[T = Int64]` — panics in `check_provider_requires`
+(`requires.rs`, "WI-866: the resolver's sub-goal list for `rp.Sp2` supplied by `rp.V` — produced 0
+slot(s) … but `dict_layout` predicts 1 slot(s) — 1 for spec `rp.Mid`'s requires chain"). MEASURED the
+same at HEAD (`1ae906acf`), at `3ffbf72dc` (2026-12-11), at `7408bbe55` (2026-12-11) and at
+`de776da66` (2026-12-01).
+
+**Spec text, change 6** (agreed 2026-12-17, "Apply as shown"): in change 5's sentences, "There each
+provider of `Mid` must implement `name`, or the call is refused at load." is replaced by "Each
+provider of `Mid` must then implement `name` itself, or a sort between it and `Sp` must. If none
+does, the provider's `provides` is refused at load, in the same load or a later one. So `V provides
+Mid`, with no `name`, is refused. `Mid` with no provider yet loads."
+
+**Provision oracle (2026-12-17),** `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2
+ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`: 13 binaries, 12 559 passed, 0 failed;
+"provision oracle OBSERVED … ON", "load recipe OBSERVED … TWO-STEP". 3 h 38 min.
+
+**Review of the provision check (2026-12-17, `/code-review high`).** Five findings, none moving a
+measured verdict. Fixed:
+- a refusal could name a row the loader derived (`provides WeakOrd`, from a written `provides
+  Ord`): it names the written provision (`derived_provision_origin_of`). Test
+  `a_provider_reached_through_a_derived_row_is_refused_at_its_written_provision`
+  (`docs/measurements/077-s3b/opaque/via-derived-row.anthill`: HEAD loads it; refused now, "DERIVED
+  from its `provides fw.Ord3`"); the name it gives passes either way today, the written row being
+  walked first;
+- the walk ran again for every provider: it is memoized per provided sort.
+
+Left: an opaque provider that writes the member is refused (the `SortInfo` gap); the refusal at a
+provision has no source location (the variant has none); a sort reaching `Sp` only through a
+witness provision (`sort Hi { provides Mid[T = Int64] }`) has its call accepted while its providers
+are not walked (not measured). Related groups: 328 passed, 0 failed.
+
+**Change 3, the text** (discussed with the user 2026-12-17). The draft replaces §5.4's "Every
+`TypeValue` instance is derived". Asked on the way:
+- "I can't understand words: 'A type parameter have no instance of its own'", and "what mean, that
+  generic parameter is not yet a type?": the sentences say instead that a rigid type parameter has
+  none made for it in the body, each caller making it and handing it in through `requires
+  TypeValue[B]` (MEASURED, `tv/made/tv3-two-callers`: `tvr[Int64]()` is `Int64`, `tvr[String]()`
+  `String`). The user: "so - TypeValue can't be made from rigid type parameter (but can - from
+  free)". MEASURED: a free one fixed by an argument is made from what fixes it (`tv3-free`: `tva(5)`
+  is `Int64`, `tva("s")` `String`); one nothing fixes is refused at the call (`tv3-unfixed`: "expected
+  a type for 'B', got unconstrained"); a free part inside a type stays open (`open-tv`:
+  `type_value[Option[?]]()` is `Option`).
+- The user: "we should add, that typical technique if we need typevalue for complex types - require
+  TypeValues of parameters, which will be filled on call site". MEASURED (`tv3-complex`):
+  `optOf[X]() requires TypeValue[X] = TypeValue.type_value[Option[X]]()` at `optOf[Int64]()` is
+  `Option[T = Int64]`; `duoOf[X, Y]() requires TypeValue[X], TypeValue[Y]` with
+  `type_value[Duo[X, Option[Y]]]()` at `duoOf[Int64, String]()` is `Duo[A = Int64, B = Option[T =
+  String]]`; with no `requires`, refused (`tv3-complex-none`); `requires TypeValue[Option[X]]`, the
+  whole type, also answers (`tv3-complex-whole`), and is not the one the text names.
+- The user: "About 'No provision is stored' -- it is implementation detail which can be changed":
+  dropped, with "where a call needs one"; the text says what the instance is made of instead.
+- The user, on "A whole ? has none: type_value[?]() is refused at load": "Why ?!!". No language
+  reason: `?` leaves `T` unbound, and the call check reads an unbound spec parameter as abstract,
+  as it reads a rigid one (`apply.rs`, `spec_param_binding` → `None`), asking for a `requires`.
+  `Option[?]` binds `T` to a sort. An empty bracket, `type_value()`, is refused for naming no type
+  at all (`open-tv-empty`). "yes": the sentence is dropped, and the next step gives a whole `?` its
+  instance, as decided.
+
+**Spec text, change 3** (agreed 2026-12-17, "apply as shown"): §5.4's "**Every `TypeValue` instance is
+derived**" paragraph is replaced by "**Every `TypeValue` instance is made from its type**", the text
+above with the `?` sentence dropped. `LoadError::HandWrittenTypeValue` says the same, both faces:
+"every `TypeValue` instance is made from its type and none may be written … Delete the clause: every
+type already has its instance." `wi_hxgxf_type_value_derivation_test::a_hand_written_provision_is_refused`
+asserted "DERIVED"; it asserts the new words. The tests that read the refusal (`wi_sqzpq wi_hwd8a
+wi_vnqtr wi_je2mt wi_9wvt7_review5 wi_n31xx wi_v69ps wi_hxgxf`): 290 passed, 0 failed. Left as they
+are: the paragraph before it still says "a ground type, whose instance is derived" and three more
+"derived"; the refusals in `typing/dict.rs` say "every `TypeValue` instance is derived".
+
+Still to agree: §8.2's "a requirement of it passes nothing at run time" (change 4).
+
+**Change 3, reworded** (2026-12-17). The user, on the refusal "every `TypeValue` instance is made from
+its type and none may be written": "what means 'none may be written' ?!!", then "So, no TypeValue
+instance can be provided". The paragraph is reworded with "provide" and "a type's `TypeValue`", not
+"instance" (the vocabulary of 2026-11-22): its head is "**`TypeValue` cannot be provided: every type's
+`TypeValue` is made from the type**", and it ends "A program may not provide `TypeValue`: `provides
+TypeValue[…]` is a load error. A provider a program wrote could answer the wrong type. Then a reify
+boundary, a `facts_of` or an error tag would go to the wrong sort, silently." The user: "yes".
+`HandWrittenTypeValue`: "'tv3w.Mine' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue`
+cannot be provided: every type's `TypeValue` is made from the type" (MEASURED, CLI,
+`tv/made/tv3-written`); its long face adds "A provider a program wrote could answer the wrong type,
+and send a reify boundary, a `facts_of` or an error tag to the wrong sort, silently. Delete the
+clause." The three other `TypeValue` refusals that said "none may be written" (`typing/dict.rs`,
+`LibraryInstances::{unprovided_repair, former_repair_at_call, former_repair}`) say the same now: "no
+`anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided: every type's
+`TypeValue` is made from the type, …", "… each part of which has a `TypeValue`: every type's
+`TypeValue` is made from the type, …", "Pass a value whose type has a `TypeValue` at each of its
+parts: …". Seven assertions followed (`wi_hxgxf` 1, `wi_n31xx` 6), and `wi_vnqtr`'s negative one,
+`!contains("none may be written")`, which the new words would have passed vacuously, reads "`TypeValue`
+cannot be provided". Tests (`wi_sqzpq wi_hwd8a wi_vnqtr wi_je2mt wi_9wvt7 wi_n31xx wi_v69ps wi_hxgxf
+wi_ck7pp wi_m32c2`): 466 passed, 0 failed. Left as they are: the `TypePattern` arms (`TypePattern`
+goes in the next step); the `SortDomain` tuple refusal, "a tuple's `SortDomain` is derived from its
+components' and none may be written at a tuple type" (`load.rs`, the `SortDomain` step); and §5.4's
+paragraph before this one, which still says "a ground type, whose instance is derived".
+
+**Spec text, change 4** (agreed 2026-12-17, "Apply as shown"): §8.2, after "…and a requirement of it
+passes nothing at run time.": "A requirement of it is still met at load, as every requirement is: some
+sort must provide it. Over `sort Base end` and `sort Tag { requires Base; entity tag(n: Int64) }`,
+`tag(n: 1)` is refused at load where nothing provides `Base`. Beside `sort BP { provides Base }`, it
+is `tag(n: 1)`. So the library provides `anthill.cli.Main` with `anthill.cli.MainProvider`." MEASURED
+(`req-no-op/no-provider`, `req-no-op/with-provider`): at `1ae906acf` both load and `mk()` is `tag(n:
+1)`; now the first is refused, "no impl provides rq1.Base", and the second is `tag(n: 1)`. The four
+`classic-mini` apps run: `12 3 1`, `6 3`, `27 12`, `2`.
+
+**The §5.4 paragraph before change 3, measured** (2026-12-17; `docs/measurements/077-s3b/tv/claims/`).
+It still says "a ground type, whose instance is derived". Each of its claims on the current build:
+`answers.anthill` — `type_value[Int64]()` `Int64`; `type_value[Option]()` `Option`;
+`type_value[Option[?]]()` `Option`; `type_value[Pair[A = Int64]]()` `Pair[A = Int64]`; `tyOf(none)`
+`Option`; `tOf(Dictionary.instance[Mon[M = Option]]())` under `requires TypeValue[m.M]` `Option`;
+`builtOver[Int64]()`, `requires TypeValue[E]` and `type_value[Option[E]]()`, `Option[T = Int64]`;
+`eq(type_value[Option[Int64]](), Option[Int64])` `true`; `type_value[(Int64) -> Int64]()`
+`Function[A = Int64, B = Int64, E = {}]`; `type_value[(a: Int64, b: String)]()` `(a: Int64, b:
+String)`; `Dictionary.instance[TypeValue[T = Option]]()` `Dictionary(Dictionary(impl: Unwritten),
+impl: Option)`. `effect-row` `{ConsoleOutput}`; `empty-row` `{}`. Refused at load:
+`refused-member-no-clause` (`type_value[x.T]()` over `x: Num`, `Num requires TypeValue[T = T]`:
+"`x.T` is read as a VALUE and no clause of the signature requires `TypeValue[T = x.T]`"),
+`refused-member-off-binder` (a lambda's binder: "`y.T` is read as a VALUE off `y`, which is no
+parameter of the operation"), `refused-arrow-at-term` and `refused-tuple-at-term` ("unresolved:
+anthill.reflect.TypeValue[T = anthill.reflect.Term]"), `refused-eq-at-open-option` (`eqOf[X =
+Option]()`; `eq-at-option-int`, `eqOf[X = Option[Int64]]()`, answers 1). Its last sentence's
+"(above)" points nowhere above: the bracket rule it means is below ("A call of a member of a sort
+that may be provided, …").
+
+One more refusal said "none may be written", written in this step (`typing/synth.rs`, the arm for a
+`TypeValue` goal no sort answers): "no impl provides {0}: its instances are made from the type, …;
+none may be written". It says now "no `{0}` can be made here, and `TypeValue` cannot be provided:
+every type's `TypeValue` is made from the type, for every sort but an abstract one (`sort T = ?`),
+and for a parametric sort, a tuple or an arrow only where each type argument, component or part has
+one". Assertions followed in `wi_n31xx` (1), `wi_411a7` (2), `wi_9wvt7_type_value_bracket` (1),
+`wi_9wvt7_review5` (1, negative), `wi_5cdn5` (1); two comments that quote the old refusal as history
+keep it. Tests (`wi_hxgxf wi_rydnv wi_9wvt7 wi_vnqtr wi_v69ps wi_fdj0e wi_5cz9f wi_n31xx wi_sqzpq
+wi_hwd8a wi_je2mt wi_ck7pp wi_m32c2 wi_411a7 wi_64272 wi_fcmja wi_vqprp wi_5cdn5`): 598 passed, 0
+failed.
+
+**Spec text, change 7** (agreed 2026-12-17, "Apply as shown"): §5.4's paragraph before change 3 is
+replaced. It opens "`TypeValue.type_value[X]()` answers the type `X`. So `type_value[Int64]()` is
+`Int64`." and ends "A call with no type argument names no type, and is refused at load (below)." It
+says the claims measured above in short sentences, with positional type arguments, without
+"instance" or "derived", and with "(below)" where the old text said "(above)". Left for the next
+step, which rewrites this section when `TypePattern` goes: *A parameter a type leaves unwritten* ("is
+derived as at any sort"), the paragraph after its example ("beneath a sort's instance"), and the
+bracket rule ("names the instance it is at in its bracket").
+
+**Review 2's witness finding, measured** (2026-12-17; `docs/measurements/077-s3b/opaque/`). The finding:
+where the enclosing sort reaches `Sp` only through a witness provision, its call is accepted and its
+providers are never held to `name`. Its own program, `witness-finding` (`Hi provides Mid[T = Int64]`,
+`Mid[T]` provides `Sp`, `W provides Hi`, `Hi.other(m: Self) = Sp.name()`): the call is REFUSED at
+`1ae906acf` and now ("its provider `wf.Mid` supplies no `name` that runs"), and now `Hi`'s provision
+is refused too ("'wf.Hi' provides 'wf.Sp' but backs no operation 'wf.Sp.name' … DERIVED from its
+`provides wf.Mid`"). The same with `Mid provides Lo[T = Box[T = Mid]]` (`witness-way`). A witness
+provision makes `Hi` the provider of `Mid` at `Int64`. It does not make `Hi` a sub-interface of `Sp`,
+so the call does not run for `m`: it runs the dictionary the selection chooses, `Mid`'s, refused
+where it lacks `name`. The provision check holds `Hi` to `name` because a value at the witnessed type
+is an `Sp` value whose dictionary is `Hi`'s. Nothing that would die at run time loads: no change.
+Where `Mid` (`witness-way-written`) writes `name`, the call is still refused at both builds, naming
+`Lo`; `Sp.name[Sp = Mid]()` is refused at both ("`wr3.Mid` does not provide `wr3.Sp` — a selection
+… must name a sort that declares `provides wr3.Sp[…]`", `witness-way-bracket`, `witness-way-top`).
+Older, and loud.
+
+**The WI-866 crash, read** (2026-12-17; `opaque/wi866-crash*.anthill`). `V provides Mid[T = Int64]`,
+`Mid` (`sort T = ?`, `provides Sp2[T = T]`, `operation other(m: Self)`), `Sp2` with `name(x: T)`:
+the load panics in `check_provider_requires` ("WI-866: the resolver's sub-goal list for `rp.Sp2`
+supplied by `rp.V` — produced 0 slot(s) … but `dict_layout` predicts 1 slot(s) — 1 for spec
+`rp.Mid`'s requires chain"), with `name` given a body too (`wi866-crash-body`). Without `other`
+(`wi866-crash-no-op`) it is refused as it should be: "'rpa.V' provides 'rpa.Sp2' but backs no
+operation 'rpa.Sp2.name'". `other(m: Self)` gives `Mid` values of its own, and
+`spec_reached_through_abstract_provision` (`typing/instances.rs`, proposal 073 §2, its one caller
+`dict_layout`) then lays `V`'s dictionary of `Sp2` out as `Mid`'s. Its doc comment says the route is
+for a sort that provides the spec "for its carriers (`Mid provides Top[C = Self]`)"; its code checks
+only that `Mid` provides `Sp2`. The resolver's side, `carrier_own_instance_goal`, takes the route
+only where the goal's carrier is a sort that provides `Mid`: here the carrier is `Int64`, since `Mid`
+provides `Sp2` at its member `T`, not at `Self`. So the prediction is the wider of the two. Since
+`3999aab91` (2026-11-13, WI-20261105-P0QGF).
+
+**Gate after changes 3, 4 and 7 and the reworded refusals** (2026-12-17): `scripts/test.sh`, 36
+binaries, 13 655 passed, 0 failed (anthill-core at opt-level 2, shared base); `scripts/families.sh`
+green, no verdict moved. The provision oracle last ran before review 2's two fixes (13 binaries, 12 559
+passed, 0 failed, two-step); not rerun. A stdlib file changed (`stdlib/anthill/cli/main.anthill`,
+`MainProvider`), so scaland ran: `sbt testFull`, 1 + 51 + 819 passed, 0 failed (2 skipped), as at
+the last run.

@@ -592,35 +592,122 @@ pub fn resolve(
     resolve_with_rung(kb, goal, scope, DefaultRung::Consult)
 }
 
-/// [`resolve`] with 058 §3.2's rung 2a explicitly enabled or withheld — see
-/// [`DefaultRung`] for which goals may take a default and why the named-slot half may
-/// not.
 /// Proposal 074 stage 3 — the first body-less operation of `spec`, a sort with a dictionary and
-/// no parameter, that `provider` supplies no member for that runs; `None` where it supplies
-/// every one, for a provider with values of its own, and for any other sort (whose provision
-/// check holds its provider to its operations).
+/// no parameter, that `provider` does not implement ([`implements_operation`]); `None` where it
+/// implements every one, and for any other sort (whose provision check holds its provider to its
+/// operations).
 fn unsupplied_operation(kb: &mut KnowledgeBase, spec: Symbol, provider: Symbol) -> Option<Symbol> {
     let spec = kb.canonical_sort_sym(spec);
-    // A provider with values of its own (`Mid.other(m: Self)`, beside `W provides Mid`) runs a
-    // member at the instance its value holds, which supplies it where it runs.
-    if !is_parameterless_dictionary_sort(kb, spec) || sort_class(kb, provider) == SortClass::OwnValues {
+    if !is_parameterless_dictionary_sort(kb, spec) {
         return None;
     }
     let bodiless: Vec<Symbol> = crate::kb::op_requirements::operations_of_sort(kb, spec)
         .into_iter()
         .filter(|op| !op_is_executable(kb, *op))
         .collect();
+    let for_an_argument = runs_for_an_argument(kb, provider, spec);
     for op in bodiless {
         let short = short_name_of(kb.qualified_name_of(op)).to_string();
         let short = kb.intern(&short);
-        let runs = spec_op_suppliers_for_carrier(kb, spec, provider, op, short)
-            .iter()
-            .any(|supplier| op_is_executable(kb, supplier.target));
-        if !runs {
+        if !implements_operation(kb, spec, provider, op, short, for_an_argument) {
             return Some(op);
         }
     }
     None
+}
+
+/// Does `provider` implement `op`, a body-less operation of `spec` ([`unsupplied_operation`]),
+/// directly or indirectly (decided with the user 2026-12-17: "provider should implement
+/// operations directly or indirectly")? Directly: [`implements_directly`]. Indirectly, only in a
+/// call that runs for an argument (`for_an_argument`, [`CALLS_FOR_AN_ARGUMENT`]): there the call
+/// runs for the value its member was given (`Mid.other(m: Self) = Sp.name()`, beside `W provides
+/// Mid`), a value of one of the provider's providers, and a provider that leaves its operations
+/// to its providers ([`leaves_operations_to_its_providers`]) implements `op` through them. Each of
+/// them is held to `op` at its provision, in this load or a later one
+/// (`check_operations_left_to_providers`; the user, "1 - yes"), so the call is not held to the
+/// providers it sees: `Mid` with none yet loads. Anywhere else nothing says which provider's
+/// member to run (the user, "Yes, refuse B": `drive() = Sp.name()` over the same sorts loaded and
+/// answered nothing). Until then every provider with values of its own was passed over, and such
+/// a call loaded and answered nothing when it ran.
+fn implements_operation(
+    kb: &KnowledgeBase,
+    spec: Symbol,
+    provider: Symbol,
+    op: Symbol,
+    short: Symbol,
+    for_an_argument: bool,
+) -> bool {
+    implements_directly(kb, spec, provider, op, short)
+        || (for_an_argument && leaves_operations_to_its_providers(kb, provider))
+}
+
+/// Does `provider` implement `op`, a body-less operation of `spec`, itself: a member of its own,
+/// or one its provisions supply, that runs ([`spec_op_suppliers_for_carrier`])? Asked at the call
+/// ([`implements_operation`]) and of each sort on the way at a provision
+/// (`check_operations_left_to_providers`), so the two agree on what implements an operation.
+pub(super) fn implements_directly(
+    kb: &KnowledgeBase,
+    spec: Symbol,
+    provider: Symbol,
+    op: Symbol,
+    short: Symbol,
+) -> bool {
+    spec_op_suppliers_for_carrier(kb, spec, provider, op, short)
+        .iter()
+        .any(|supplier| op_is_executable(kb, supplier.target))
+}
+
+/// Are the values of `provider` its providers' values, so that it leaves an operation it does
+/// not implement to them? A sort without constructors (`Mid`, or `Mid2 provides Mid` on the way)
+/// does. A sort with constructors makes values of its own kind, and an opaque sort's
+/// (`sort Handle = ?`) are the host's: each implements an operation itself or not at all.
+pub(super) fn leaves_operations_to_its_providers(kb: &KnowledgeBase, provider: Symbol) -> bool {
+    let canon = kb.canonical_sort_sym(provider);
+    !sort_is_data(kb, canon) && !kb.opaque_sorts.contains(&canon)
+}
+
+thread_local! {
+    /// The calls being typed on this thread that run for an argument, each its provider and
+    /// spec: a call written in a member of a provider with values of its own, of a spec that
+    /// provider provides, which runs for the value the member was given (`Mid.other(m: Self) =
+    /// Sp.name()` runs for `m`; kernel-language §5.2). Pushed by [`call_for_an_argument`] around
+    /// that call's own dispatch, and read by [`unsupplied_operation`] at the goal whose spec and
+    /// chosen provider it names: there, and nowhere else, a provider implements an operation
+    /// through its providers ([`implements_operation`]).
+    static CALLS_FOR_AN_ARGUMENT: std::cell::RefCell<Vec<(Symbol, Symbol)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One entry of [`CALLS_FOR_AN_ARGUMENT`], taken out when it is dropped.
+pub(super) struct ForAnArgument;
+
+impl Drop for ForAnArgument {
+    fn drop(&mut self) {
+        CALLS_FOR_AN_ARGUMENT.with(|calls| {
+            calls.borrow_mut().pop();
+        });
+    }
+}
+
+/// Mark the call whose dispatch runs while the guard lives as one that runs for an argument of
+/// `provider`, at `spec` ([`CALLS_FOR_AN_ARGUMENT`]).
+pub(super) fn call_for_an_argument(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> ForAnArgument {
+    let entry = (kb.canonical_sort_sym(provider), kb.canonical_sort_sym(spec));
+    CALLS_FOR_AN_ARGUMENT.with(|calls| calls.borrow_mut().push(entry));
+    ForAnArgument
+}
+
+/// Is a call that runs for an argument being typed on this thread ([`CALLS_FOR_AN_ARGUMENT`])? A
+/// verdict reached under one may depend on it, and a cache keeps none.
+pub(super) fn typing_a_call_for_an_argument() -> bool {
+    CALLS_FOR_AN_ARGUMENT.with(|calls| !calls.borrow().is_empty())
+}
+
+/// Does the call being typed at `spec`, through `provider`, run for an argument
+/// ([`CALLS_FOR_AN_ARGUMENT`])?
+fn runs_for_an_argument(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> bool {
+    let entry = (kb.canonical_sort_sym(provider), kb.canonical_sort_sym(spec));
+    CALLS_FOR_AN_ARGUMENT.with(|calls| calls.borrow().contains(&entry))
 }
 
 /// Proposal 074 stage 3 — the provider of a goal at a sort with a dictionary that NOTHING
@@ -727,6 +814,9 @@ fn own_dictionary_of_unprovided_sort(
     }))
 }
 
+/// [`resolve`] with 058 §3.2's rung 2a explicitly enabled or withheld — see
+/// [`DefaultRung`] for which goals may take a default and why the named-slot half may
+/// not.
 pub fn resolve_with_rung(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
@@ -769,14 +859,26 @@ pub(crate) fn resolve_in_empty_scope(
     if !bindings().all(|v| type_is_ground(kb, v)) {
         return resolve_with_rung(kb, goal, &scope, rung);
     }
+    // While a call that runs for an argument is typed ([`CALLS_FOR_AN_ARGUMENT`]) a provider
+    // implements an operation through its providers too, so a verdict kept without the mark may
+    // refuse what the call accepts, and one reached under it may accept what another refuses:
+    // the memo is neither read nor written there.
+    if typing_a_call_for_an_argument() {
+        return resolve_with_rung(kb, goal, &scope, rung);
+    }
     let key = EmptyScopeKey::of(kb, goal, rung);
     if let Some(hit) = kb.empty_scope_resolve_cache.borrow().get(&key) {
         return hit.clone();
     }
     let result = resolve_with_rung(kb, goal, &scope, rung);
-    kb.empty_scope_resolve_cache
-        .borrow_mut()
-        .insert(key, result.clone());
+    // A verdict reached while a type's `requires` are being asked depends on that path
+    // ([`TYPES_UNDER_CHECK`]: a type met again is skipped or refused as growing), so it is not
+    // kept for an ask from another path. One kept from an empty path holds on any.
+    if TYPES_UNDER_CHECK.with(|path| path.borrow().is_empty()) {
+        kb.empty_scope_resolve_cache
+            .borrow_mut()
+            .insert(key, result.clone());
+    }
     result
 }
 
@@ -1033,7 +1135,8 @@ pub(super) fn resolve_within_provider(
 /// the one frame that knows which of the chosen provider's sub-goals failed; the failure
 /// itself is forwarded verbatim from wherever below it happened.
 pub(super) struct TopFailure {
-    /// The provider the resolver chose for the goal.
+    /// The provider the resolver chose for the goal; at [`FailedAt::OfType`], the sort whose
+    /// requirement failed.
     pub(super) provider: Symbol,
     pub(super) at: FailedAt,
 }
@@ -1054,6 +1157,10 @@ pub(super) enum FailedAt {
     /// ([`carrier_own_instance_goal`]), and that goal failed: a call's failure there is one of
     /// that sort's member's calls.
     AtCarrier,
+    /// A provision holds, and a type the goal names has a `requires` no provider answers
+    /// ([`unmet_requirement_of_a_named_type`]): `goal` is that requirement, at the type's
+    /// arguments, and the [`TopFailure`]'s `provider` is the type's sort.
+    OfType { goal: SortGoal },
 }
 
 /// WI-857's LOCALITY provider — the provider whose dictionary a sub-goal fills — AS THE
@@ -1627,6 +1734,389 @@ fn row_type_value_instance(
     }))
 }
 
+/// Proposal 077 S3b, the step after 6b++ (decided with the user 2026-12-15, "Next step, with
+/// search") — `TypeValue` AT A SORT'S TYPE IS MADE FROM THE TYPE, here, where a call needs it:
+/// the sort, holding one provider per type parameter in declaration order — `TypeValue` at what
+/// the type binds there, found as any goal is, or the unwritten parameter's evidence
+/// ([`KnowledgeBase::type_value_unwritten`]) where it binds nothing. An arrow is the `Function`
+/// application it is (kernel-language §4.4). Nothing the sort `requires` is part of it: "For each
+/// type we can generate TypeValue. That's all" (the user, 2026-12-15); `TypeValue` is no provision.
+/// So every sort has one, a spec too — `Shape` under `Circle provides Shape` — and none may be
+/// written (`type_value_derive`).
+///
+/// MEASURED before (the loader stored `S provides TypeValue[T = S] :- TypeValue[T = p]…` per sort,
+/// carrying `S`'s own `requires`, and skipped every sort a provision names as a spec): under one
+/// search `TypeValue.type_value[T = Cat]()` over `Cat requires Animal` answered `Animal`, the
+/// fact of `Cat` failing on its `requires` and `Animal`'s answering in its place, and `Shape`
+/// had none once `ShapeProvider provides Shape` was written. A type parameter, the caller's or a
+/// sort's own, is answered by a requirement in scope or beneath its sort's goal, not here.
+/// `None` for any other goal.
+fn sort_type_value_instance(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    rung: DefaultRung,
+    report: &mut Option<TopFailure>,
+) -> Option<ResolutionResult> {
+    let (sort, ty) = type_value_sort_of(kb, goal)?;
+    let at_call_goal = stack.is_empty();
+    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+        let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
+        path.push(format_goal(kb, goal));
+        return Some(ResolutionResult::Cyclic {
+            path,
+            spec: goal.spec_sort,
+            forwarded: false,
+        });
+    }
+    let params: Vec<Symbol> = kb.type_param_syms_of(sort).to_vec();
+    stack.push(goal.clone());
+    let mut sub_resolutions = Vec::with_capacity(params.len());
+    for p in params {
+        let arg = ty.named_field(kb, kb.local_name_of(p)).map(|a| a.to_value());
+        let node = match arg {
+            None => ResolvedRequiresNode::Leaf {
+                impl_sort: kb.type_value_unwritten(),
+                spec_sort: goal.spec_sort,
+                bindings: SmallVec::new(),
+            },
+            Some(arg) => {
+                // `spec_goal_at` builds none only where the spec names no parameter to bind,
+                // which a loaded `TypeValue` always does (`T`): a refusal that says so, not the
+                // tuple's, which speaks of components.
+                let Some(sub) = spec_goal_at(kb, goal.spec_sort, &arg) else {
+                    stack.pop();
+                    return Some(ResolutionResult::NoMatch {
+                        goal_text: format_goal(kb, goal),
+                        hint: format!(
+                            "a sort's `{0}` is made from its type arguments', and no goal of `{0}` \
+                             can be built at its argument `{1} = {2}`: `{0}` names no parameter",
+                            kb.qualified_name_of(goal.spec_sort),
+                            kb.local_name_of(p),
+                            format_value_for_goal(kb, &arg),
+                        ),
+                        spec: goal.spec_sort,
+                        forwarded: false,
+                    });
+                };
+                match resolve_inner(kb, &sub, scope, stack, None, None, rung, &mut None) {
+                    ResolutionResult::Resolved(node) => node,
+                    failure => {
+                        stack.pop();
+                        // The sort is the provider the goal chose, and the part's goal is where it
+                        // failed: a refusal names the part (`TypeValue[T = Term]` beneath
+                        // `Option[T = (Term) -> Int64]`), as the stored row's condition did. Told
+                        // nothing, it said only that nothing provides the whole type (MEASURED:
+                        // `wi_n31xx …a_provision_contract_at_no_type_value_names_no_row` fails).
+                        if at_call_goal {
+                            *report = Some(TopFailure {
+                                provider: sort,
+                                at: FailedAt::Slot { goal: sub, provider_half: true },
+                            });
+                        }
+                        return Some(failure);
+                    }
+                }
+            }
+        };
+        sub_resolutions.push(node);
+    }
+    stack.pop();
+    Some(ResolutionResult::Resolved(ResolvedRequiresNode::Conditional {
+        impl_sort: sort,
+        spec_sort: goal.spec_sort,
+        bindings: goal.bindings.clone(),
+        sub_resolutions,
+        labels: None,
+    }))
+}
+
+/// Is `spec` `TypeValue`, which every declared sort provides ([`type_value_is_made_for`]), made
+/// from its type where a call needs it and stored as no row? A reader that asks the stored rows
+/// whether the spec is provided, or by whom, asks this first: the rows hold none of it.
+pub(crate) fn provided_by_every_sort(kb: &KnowledgeBase, spec: Symbol) -> bool {
+    type_value_spec_sym(kb).is_some_and(|tv| same_sort_canonical(kb, tv, spec))
+}
+
+/// Is `sort` one whose `TypeValue` is made from its type ([`sort_type_value_instance`])? Every
+/// sort the loader declared — one with a `SortInfo` fact, a spec among them — and nothing else:
+/// not a type parameter, a sort's (`T` of `Box[T]`) or an operation's (`B` of `tv[B]`), whose
+/// instance a requirement in scope supplies, and not a sort declared abstract at namespace level
+/// (`sort Term = ?`), which had none before either. The set the loader's derivation stored a row
+/// for, and a spec, which it left out. MEASURED with a spec left out again: 38 tests of
+/// `wi_tests` fail, the error boundaries and type patterns at a spec (`wi_9wvt7_error_reify` 20,
+/// `wi_bdvyw_boundary_pattern` 7, `wi_rdns4_shared_row_tail` 3, …).
+pub(super) fn type_value_is_made_for(kb: &KnowledgeBase, sort: Symbol) -> bool {
+    !super::provides_index::sort_info_rids_by_sort(kb, sort).is_empty()
+}
+
+/// The sort whose `TypeValue` `goal` asks, with the type it asks it at, where
+/// [`sort_type_value_instance`] makes it: a goal of `TypeValue` at a sort's type, an arrow read
+/// as its `Function` application, `Nothing` as its sort. `None` for any other goal, a type
+/// parameter's among them ([`type_value_is_made_for`]).
+fn type_value_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)> {
+    let type_value = type_value_spec_sym(kb)?;
+    if !same_sort_canonical(kb, goal.spec_sort, type_value) {
+        return None;
+    }
+    let [(_, ty)] = goal.bindings.as_slice() else {
+        return None;
+    };
+    let ty = super::type_pattern::arrow_as_function(kb, ty).unwrap_or_else(|| ty.clone());
+    let sort = match extract_type(kb, &ty) {
+        TypeExtractor::SortRef(s) | TypeExtractor::Parameterized { base: s, .. } => s,
+        TypeExtractor::Nothing => kb.try_resolve_symbol("anthill.prelude.Nothing")?,
+        _ => return None,
+    };
+    type_value_is_made_for(kb, sort).then_some((sort, ty))
+}
+
+/// A requirement of a type `goal` names that no provider answers, with the refusal it makes
+/// and the [`TopFailure`] the goal's top frame records ([`FailedAt::OfType`]); `None` where
+/// every one is answered, or where there is none to ask.
+///
+/// A CALL IS HELD TO THE `requires` OF THE TYPES IT NAMES, as a construction of one is
+/// (`constructor::construction_meets_sort_requires`): a provision that holds at the type is no
+/// answer while the type itself is not. Decided with the user 2026-12-16, "We should refuse when
+/// load call, for each we can't find provider" — at the call and not at the declaration, which
+/// "can depend from the order": a later load may give the requirement its provider. MEASURED
+/// before it (`docs/measurements/077-s3b/rc/`): under `sort Cat requires Animal` and
+/// `AnimalDesc provides Desc[T = Animal]`, with nothing providing `Animal`, `Desc[T =
+/// Cat].tag()` answered `AnimalDesc`'s 1 — `Cat`'s own provision taken out on its `requires`
+/// (proposal 078 §2), and with none of its own, `AnimalDesc`'s answering at a `Cat` all the
+/// same.
+///
+/// The goal's TYPE, not a provider's: a provider's own `requires` stays a condition of its
+/// provision (078 §2), so `Set.empty[T = Rank]()` at a `Rank` with an `Ord` and no `Hash` is
+/// still a `SortedSet`, `HashSet requires Hash[T = T]` handing it on. MEASURED with every
+/// provider's own `requires` an error instead: seven tests moved, `Set.empty` among them, and
+/// `Cat` with no provision of its own still answered 1. Asked only where a provision holds, so
+/// a refusal that names a failing provision's condition is unchanged — `Keyed`'s at `Rel[T =
+/// Keyed[T = Float]]`, which is both the type and its provider.
+///
+/// Which types: each binding's own sort, written in full — a type parameter of a generic body
+/// is the caller's, which its values were built under, and a variable is not yet a type
+/// (MEASURED, asked at a rigid: `wi_fcmja_member_type_value_test`'s three at `Num[T = ?T]` and
+/// `wi_wn9p8_forward_soundness_test::a_forward_through_a_requirement_runs_in_every_spelling` are
+/// refused). Not asked of `TypePattern`, whose one row stands over the type's `TypeValue`
+/// (`TypeValuePattern`), and a `TypeValue` is made from the type whatever it requires (077 S3b;
+/// MEASURED, asked there, `wi_sqzpq_type_pattern_test`'s `a_generic_caller_forwards_or_builds_the_
+/// pattern` and `admits_through_a_slot`, and `wi_9wvt7_review5_test::a_sorts_requirement_is_asked_
+/// at_its_construction_not_at_its_type_value`, are refused). A `TypeValue` goal never reaches
+/// here: [`sort_type_value_instance`] answers it before any provision is asked. A requirement
+/// the goal is already resolving, or one with a part nothing fixes, is not asked; one more than
+/// one provider answers is the construction's to choose, where a value is built, and is not
+/// this refusal.
+///
+/// Without it (MEASURED, `wi_tests`): `wi_qmfc5_typed_head_anchor_test::a_refining_carrier_
+/// answers_the_same_in_both_tiers` and four of `wi_v69ps_s3b_type_value_made_from_the_type_test`'s
+/// fail — the call, the generic call, the rule and `viaScope`'s caller answer `AnimalDesc`'s 1,
+/// `WrapCat` loads, and the growing programs answer 3.
+///
+/// A requirement is a goal, so the types IT names are held to theirs, and the asking can grow:
+/// under `sort Foo[T] requires Desc[T = Foo[T = Option[T = T]]]`, asking `Foo[T = Int64]`'s
+/// asks `Foo[T = Option[T = Int64]]`'s, and so on — MEASURED a stack overflow, where the same
+/// program answered 3 before this check. So a type met again at a larger type than one whose
+/// `requires` are being asked on the path ([`TYPES_UNDER_CHECK`]) is refused: the earlier type
+/// embeds in it ([`type_embeds`]), and every endless chain of types meets such a pair (Kruskal's
+/// tree theorem; one sort suffices, finitely many sorts recurring). A type met again AS ITSELF
+/// is being asked already, and is not asked twice. The refusal is loud and may be early: a
+/// `requires` that names its own sort at one larger type, `Desc[T = Foo[T = Option[T =
+/// Int64]]]`, would have ended a turn later, and is refused all the same. With the path not read,
+/// `wi_v69ps_s3b_type_value_made_from_the_type_test::a_type_met_again_at_a_larger_type_is_refused`
+/// overflows the test binary's stack (MEASURED).
+fn unmet_requirement_of_a_named_type(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+) -> Option<(ResolutionResult, TopFailure)> {
+    if super::dict::library_instances(kb, goal.spec_sort).is_some() {
+        return None;
+    }
+    let types: Vec<Value> = goal.bindings.iter().map(|(_, v)| v.clone()).collect();
+    for ty in types {
+        if !type_is_fixed(kb, &ty) {
+            continue;
+        }
+        let sort = match extract_type(kb, &ty) {
+            TypeExtractor::SortRef(s) | TypeExtractor::Parameterized { base: s, .. } => s,
+            _ => continue,
+        };
+        if is_sort_param_symbol(kb, sort) || !kb.has_kind(sort, crate::kb::SymbolKind::Sort) {
+            continue;
+        }
+        let chain = direct_requires_chain_rc(kb, sort);
+        if chain.is_empty() {
+            continue;
+        }
+        let (in_progress, grown_from) = TYPES_UNDER_CHECK.with(|path| {
+            let path = path.borrow();
+            let earlier = path.iter().filter(|(s, _)| same_sort_canonical(kb, *s, sort));
+            let mut in_progress = false;
+            let mut grown_from = None;
+            for (_, t) in earlier {
+                if type_embeds(kb, t, &ty) {
+                    if type_embeds(kb, &ty, t) {
+                        in_progress = true;
+                    } else if grown_from.is_none() {
+                        grown_from = Some(t.clone());
+                    }
+                }
+            }
+            (in_progress, grown_from)
+        });
+        if in_progress {
+            continue;
+        }
+        if let Some(earlier) = grown_from {
+            // The words of kernel-language §5.2, "A type asked again with parts added is
+            // refused": the test is the types' shape, so the asking MAY never end — one that
+            // would stop a turn later is refused too.
+            let (was, now) = (format_value_for_goal(kb, &earlier), format_value_for_goal(kb, &ty));
+            let refusal = ResolutionResult::NoMatch {
+                goal_text: format_goal(kb, goal),
+                hint: format!(
+                    "asking the `requires` of `{was}` asks those of `{now}`, which is `{was}` \
+                     with parts added: a type asked again with parts added is refused, as such \
+                     asking may never end"
+                ),
+                spec: goal.spec_sort,
+                forwarded: false,
+            };
+            let top = TopFailure {
+                provider: sort,
+                at: FailedAt::OfType { goal: goal.clone() },
+            };
+            return Some((refusal, top));
+        }
+        let _under_check = UnderCheck::enter(sort, ty.clone());
+        let params: Vec<Symbol> = kb.type_param_syms_of(sort).to_vec();
+        let at: Vec<(Symbol, Value)> = params
+            .into_iter()
+            .filter_map(|p| ty.named_field(kb, kb.local_name_of(p)).map(|a| (p, a.to_value())))
+            .collect();
+        for required in super::candidates::instantiate_provider_entries(kb, &chain, &at) {
+            if stack.iter().any(|g| goals_equal(kb, g, &required))
+                || goal_holds_open_part(kb, &required)
+            {
+                continue;
+            }
+            let failure = resolve_inner(
+                kb,
+                &required,
+                scope,
+                stack,
+                None,
+                None,
+                DefaultRung::Consult,
+                &mut None,
+            );
+            // `NoMatch` refuses, and `Undecided` refuses as undecided, as a provision's
+            // undecided condition does (078 §2). `Cyclic` leads back to a goal being resolved,
+            // which is decided where it is asked; two providers are not this refusal (above).
+            let account = |hint: &str| {
+                format!("`{}`, a type the goal names, requires it: {hint}", format_value_for_goal(kb, &ty))
+            };
+            let refusal = match failure {
+                ResolutionResult::NoMatch { hint, .. } => ResolutionResult::NoMatch {
+                    goal_text: format_goal(kb, &required),
+                    hint: account(&hint),
+                    spec: required.spec_sort,
+                    forwarded: true,
+                },
+                ResolutionResult::Undecided { hint, .. } => ResolutionResult::Undecided {
+                    goal_text: format_goal(kb, &required),
+                    hint: account(&hint),
+                    spec: required.spec_sort,
+                    forwarded: true,
+                },
+                _ => continue,
+            };
+            let top = TopFailure {
+                provider: sort,
+                at: FailedAt::OfType { goal: required },
+            };
+            return Some((refusal, top));
+        }
+    }
+    None
+}
+
+thread_local! {
+    /// The types whose `requires` [`unmet_requirement_of_a_named_type`] is asking on this
+    /// thread, outermost first, each with its sort: the path a requirement's own check runs
+    /// below. A path and not a memo — [`UnderCheck`] takes each entry out where its asking ends,
+    /// so a later resolution starts from an empty path.
+    static TYPES_UNDER_CHECK: std::cell::RefCell<Vec<(Symbol, Value)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// One entry of [`TYPES_UNDER_CHECK`], taken out when it is dropped — on a refusal's early
+/// return as at the end of the asking.
+struct UnderCheck;
+
+impl UnderCheck {
+    fn enter(sort: Symbol, ty: Value) -> UnderCheck {
+        TYPES_UNDER_CHECK.with(|path| path.borrow_mut().push((sort, ty)));
+        UnderCheck
+    }
+}
+
+impl Drop for UnderCheck {
+    fn drop(&mut self) {
+        TYPES_UNDER_CHECK.with(|path| {
+            path.borrow_mut().pop();
+        });
+    }
+}
+
+/// Does `small` EMBED in `large` — is it `large` with some of its nodes taken out, a node
+/// kept with its own head and its children each embedding in one of the kept node's, in order
+/// (homeomorphic embedding)? `Foo[T = Int64]` embeds in `Foo[T = Option[T = Int64]]`; a type
+/// embeds in itself, and two types that embed each in the other are the same.
+fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &B) -> bool {
+    let same_head = match (small.head(kb), large.head(kb)) {
+        (
+            ViewHead::Functor {
+                functor: f,
+                pos_arity: p,
+                named_arity: n,
+            },
+            ViewHead::Functor {
+                functor: g,
+                pos_arity: q,
+                named_arity: m,
+            },
+        ) => p == q && n == m && kb.canonical_sym(f) == kb.canonical_sym(g),
+        (ViewHead::Ident(f), ViewHead::Ident(g)) => kb.canonical_sym(f) == kb.canonical_sym(g),
+        (ViewHead::Const(a), ViewHead::Const(b)) => a == b,
+        _ => false,
+    };
+    let below = kb.structural_child_views(large);
+    let couples = same_head && small.named_keys(kb) == large.named_keys(kb) && {
+        let mine = kb.structural_child_views(small);
+        mine.len() == below.len() && mine.iter().zip(&below).all(|(a, b)| type_embeds(kb, a, b))
+    };
+    couples || below.iter().any(|c| type_embeds(kb, small, c))
+}
+
+/// Is `goal`'s instance one the resolver builds and no provision row stands for: a tuple's
+/// ([`tuple_instance_goal`]), or a `TypeValue` made from the type, at a sort
+/// ([`sort_type_value_instance`]) or at an effect row ([`row_type_value_instance`])? A dispatch
+/// that finds no row asks the resolver for it, and does not leave the call to the run time.
+pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal) -> bool {
+    if tuple_instance_goal(kb, goal).is_some() || type_value_sort_of(kb, goal).is_some() {
+        return true;
+    }
+    let [(_, ty)] = goal.bindings.as_slice() else {
+        return false;
+    };
+    type_value_spec_sym(kb).is_some_and(|tv| same_sort_canonical(kb, goal.spec_sort, tv))
+        && matches!(type_head(kb, ty), TypeHead::EffectsRows)
+}
+
 /// The refusal of a tuple's instance of a spec laid out over one slot of its chain, `slot`
 /// (`Eq` over `PartialEq`, `SortDomain` over `Fillable`), where the spec's chain is another.
 fn tuple_chain_refusal(kb: &KnowledgeBase, goal: &SortGoal, slot: Symbol, chain_len: usize) -> ResolutionResult {
@@ -1993,6 +2483,11 @@ pub(super) fn resolve_inner<'a>(
     if let Some(answer) = row_type_value_instance(kb, goal, scope, stack, rung) {
         return answer;
     }
+    // A sort's type provides `TypeValue` where each of its type arguments does, made from the type
+    // too ([`sort_type_value_instance`]): no provision stands for it.
+    if let Some(answer) = sort_type_value_instance(kb, goal, scope, stack, rung, report) {
+        return answer;
+    }
 
     // A SPEC WHOSE CONTRACT ASKS FOR ITSELF AT A LARGER TYPE is answered by no provision:
     // each answer would ask again at a larger type, a goal no stack holds twice, so the walk
@@ -2302,15 +2797,13 @@ pub(super) fn resolve_inner<'a>(
             // advice only where the goal holds a parameter a caller could say: at a ground
             // type there is no caller to take it from, and such a clause holds nowhere —
             // for every spec, below as here.
-            None if type_value_spec_sym(kb).is_some_and(|tv| {
-                kb.canonical_sort_sym(tv) == kb.canonical_sort_sym(goal.spec_sort)
-            }) =>
-            {
+            None if provided_by_every_sort(kb, goal.spec_sort) => {
                 let ground = goal.bindings.iter().all(|(_, v)| type_is_ground(kb, v));
                 format!(
-                    "no impl provides {0}: its instances are derived, for a sort that is no \
-                     spec, and a parametric one's, a tuple's or an arrow's only where each type \
-                     argument, component or part has one; none may be written{1}",
+                    "no `{0}` can be made here, and `TypeValue` cannot be provided: every type's \
+                     `TypeValue` is made from the type, for every sort but an abstract one (`sort \
+                     T = ?`), and for a parametric sort, a tuple or an arrow only where each type \
+                     argument, component or part has one{1}",
                     kb.qualified_name_of(goal.spec_sort),
                     if ground {
                         String::new()
@@ -2422,6 +2915,19 @@ pub(super) fn resolve_inner<'a>(
         }
     };
 
+    // A PROVISION HOLDS, and the goal is still asked of the types it names (decided with the
+    // user 2026-12-16: "We should refuse when load call, for each we can't find provider"):
+    // `Desc[T = Cat]` under `Cat requires Animal`, where nothing provides `Animal`, is refused
+    // though `AnimalDesc`'s `Desc[T = Animal]` holds at a `Cat` ([`unmet_requirement_of_a_
+    // named_type`]).
+    if let Some((refusal, top)) = unmet_requirement_of_a_named_type(kb, goal, scope, stack) {
+        stack.pop();
+        if at_call_goal {
+            *report = Some(top);
+        }
+        return refusal;
+    }
+
     // 078 §3.2 STEPS 3–5 (WI-861, WI-20261204-41GH9): specificity FIRST, then the default
     // rung, then the preference relation, each only at the tie the step before leaves. The
     // order is the rule — "a strictly-more-specific candidate wins silently; a default is a
@@ -2489,9 +2995,12 @@ pub(super) fn resolve_inner<'a>(
     drop(admissions);
 
     // Proposal 074 stage 3 — the provider chosen for a sort with a dictionary and no parameter
-    // is the dictionary: it supplies a member that runs for each body-less operation of the
-    // sort, or a call through it would reach the sort's own where it ran (`Mid provides Sp`,
-    // supplying no `name`, beside `W provides Mid`).
+    // is the dictionary: it implements each body-less operation of the sort, directly or through
+    // its providers ([`implements_operation`]), or a call through it would reach the sort's own
+    // where it ran (`Mid provides Sp`, supplying no `name`, beside `W provides Mid`:
+    // `drive() = Sp.name()`; an opaque `Handle provides Ticker` with no `now`). Through its
+    // providers only in a call that runs for an argument (`Mid.other(m: Self)`'s), where an
+    // argument says which one runs; each of them is held to the operation at its provision.
     // UNDECIDED, not `NoMatch` (WI-20261204-HHHCD): a provider answers, and cannot serve —
     // read as absent, the provision whose condition this is would be taken out for a rival.
     if let Some(op) = unsupplied_operation(kb, goal.spec_sort, chosen_impl_sort) {

@@ -1,0 +1,14 @@
+namespace lo3
+  import anthill.prelude.{Int64}
+
+  sort Ticker
+    operation now() -> Int64
+  end
+
+  sort Handle = ?
+  namespace Handle
+    provides Ticker
+  end
+
+  operation tick() -> Int64 = Ticker.now()
+end

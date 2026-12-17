@@ -1,0 +1,7 @@
+namespace test.markerreqnone
+  import anthill.prelude.{Int64}
+  sort Base
+  end
+  operation f() -> Int64 requires Base = 1
+  operation g() -> Int64 = f()
+end

@@ -252,7 +252,10 @@ pub fn build_dep_projection(
     // `FromScope` lookup is gated the same way Strategies 1/2 are — without
     // it, the wildcard-tolerant scope cover would resurrect the exact
     // forward the gate above refused.
-    let goal = goal_from_requires_entry(kb, dep)?;
+    let mut goal = goal_from_requires_entry(kb, dep)?;
+    if let Some(carrier) = written_requirement_carrier(kb, dep, disambig) {
+        goal.carrier = Some(carrier);
+    }
     let scope = ResolutionScope {
         available_requires: caller_requires,
         sigma: disambig,
@@ -325,6 +328,48 @@ pub(super) enum NamedForward {
     /// `construction`: the requirement the call named does not answer the dep, or the
     /// call named none and the frame holds two that do.
     Refused(String),
+}
+
+/// WI-407 — the carrier a requirement of a spec that declares no parameter writes (`A` of
+/// `requires Sp[A]`), as the goal's carrier at the call: the sort the call binds there, with its
+/// arguments. Only that sort's provision answers, as at a receiver (WI-350). Read without it,
+/// the requirement asked every provider of `Sp`, and two made `req(car(n: 1), …)` over `req[A](a:
+/// A, …) requires Sp[A]` "ambiguous among providers: Car, Van" (MEASURED, 077 S3b, the step
+/// after 6b++, where one search first asked it). Without it these fail:
+/// `wi_m32c2 …the_slot_declares_at_every_placement_of_the_call`, and
+/// `wi_v69ps_s3b_type_value_made_from_the_type_test::a_requirements_written_carrier_chooses_the_provider`,
+/// where `req(van(n: 1))` took `Car`'s provision. `None` where the requirement writes no carrier, and where the call leaves it a
+/// type parameter, which a requirement in scope answers.
+fn written_requirement_carrier(
+    kb: &mut KnowledgeBase,
+    dep: &RequiresEntry,
+    ctx: Option<&SigmaCtx>,
+) -> Option<GoalCarrier> {
+    if !kb.type_params_of_sort(dep.required_sort).is_empty() {
+        return None;
+    }
+    let spec = match ctx {
+        Some(ctx) => substitute_spec_via_subst(kb, &dep.spec, ctx.subst),
+        None => dep.spec.clone(),
+    };
+    let ViewHead::Functor { functor, pos_arity, .. } = spec.head(kb) else {
+        return None;
+    };
+    let skip = usize::from(is_sort_view_functor(kb, functor));
+    if pos_arity != skip + 1 {
+        return None;
+    }
+    let written = view_pos_children(kb, &spec, pos_arity).into_iter().nth(skip)?;
+    if is_type_param_view(kb, &written) {
+        return None;
+    }
+    let head = sort_functor_of_view(kb, &written)?;
+    let head = kb.canonical_sort_sym(kb.type_arg_owner(head).unwrap_or(head));
+    Some(GoalCarrier {
+        sort: head,
+        args: receiver_type_args(kb, &written),
+        at_slot: false,
+    })
 }
 
 /// WI-20261013-50ZMN — [`NamedForward`] for one dep of a callee's chain.

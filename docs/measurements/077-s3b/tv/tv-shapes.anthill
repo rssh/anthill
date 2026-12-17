@@ -1,0 +1,26 @@
+namespace s
+  import anthill.prelude.{Int64, Bool, Type, Option, List, Nothing}
+  import anthill.reflect.{TypeValue}
+
+  sort Shape end
+  sort ShapeProvider
+    provides Shape
+  end
+  sort Pair[A, B]
+    entity pair(a: A, b: B)
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+
+  operation tvShape() -> Type = TypeValue.type_value[T = Shape]()
+  operation tvPair() -> Type = TypeValue.type_value[T = Pair[A = Int64, B = Shape]]()
+  operation tvPairHalf() -> Type = TypeValue.type_value[T = Pair[A = Int64]]()
+  operation tvOption() -> Type = TypeValue.type_value[T = Option]()
+  operation tvNested() -> Type = TypeValue.type_value[T = Wrap[T = List[T = Option[T = Bool]]]]()
+  operation tvArrow() -> Type = TypeValue.type_value[T = (Int64) -> Bool]()
+  operation tvNothing() -> Type = TypeValue.type_value[T = Nothing]()
+  operation tvTuple() -> Type = TypeValue.type_value[T = (Int64, Shape)]()
+  operation tvAt[P]() -> Type requires TypeValue[T = P] = TypeValue.type_value[T = Wrap[T = P]]()
+  operation tvGeneric() -> Type = tvAt[P = Pair[A = Shape, B = Bool]]()
+end

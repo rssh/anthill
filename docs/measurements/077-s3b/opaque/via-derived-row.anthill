@@ -1,0 +1,21 @@
+namespace fw
+  import anthill.prelude.{Int64}
+  sort Sp
+    operation name() -> Int64
+  end
+  sort Ord2
+    sort T = ?
+    provides Sp
+    operation cmp(a: T) -> Int64
+  end
+  sort Ord3
+    sort T = ?
+    provides Ord2[T = T]
+  end
+  sort W
+    entity w
+    provides Ord3[T = Int64]
+    operation cmp(a: Int64) -> Int64 = 0
+  end
+  operation drive() -> Int64 = 0
+end

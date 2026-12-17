@@ -1,0 +1,5 @@
+namespace tvr8
+  import anthill.prelude.{Type, ConsoleOutput}
+  import anthill.reflect.{TypeValue}
+  operation f() -> Type = TypeValue.type_value[{ConsoleOutput}]()
+end

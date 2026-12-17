@@ -95,6 +95,10 @@ namespace test.r5.refine
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort AnimalDesc
     provides Desc[T = Animal] :- Desc[T = Dog]
     operation describe(x: Animal) -> Int64 = 1
@@ -304,32 +308,36 @@ namespace test.r5.keyedreq
       case err(e) -> 2
 "#;
 
-/// A LIBRARY SPEC'S REQUIREMENT THAT FAILS AT ANOTHER SPEC'S GOAL IS REPAIRED AS THAT GOAL IS.
-/// `TypeValue[T = Keyed[K = Float]]` and `TypePattern[T = Keyed[K = Float]]` (`ErrorTag` until
-/// WI-20261016-YM8HD) fail because `Keyed`'s own `requires Desc[T = K]` holds nowhere at
-/// `Float`; the refusal names `Desc`, and a `Desc` row at `Float` makes both answer. They were
-/// told no row of the library's spec answers and to pass a value of a sort that is no spec,
-/// which `Keyed[K = Float]` is; the `ErrorTag` one also to write a row of `ErrorTag`, which
-/// broke the boundary.
+/// A SORT'S OWN `requires` IS ASKED AT ITS CONSTRUCTION, NOT AT ITS `TypeValue`. Since 077 S3b
+/// (the step after 6b++) a `TypeValue` is made from the type and holds nothing the sort requires
+/// ("TypeValue is not a provision", decided with the user 2026-12-15). So `tyOf(x)` and
+/// `catchIt(x)` over `x: Keyed[K = Float]` load, though `Keyed requires Desc[T = K]` holds nowhere
+/// at `Float`. The construction `keyed(1.5)` is what is refused, naming `Desc`, and a `Desc` row
+/// at `Float` makes it answer.
+///
+/// FAILS at `1ae906acf`, where the stored `TypeValue` row of `Keyed` carried `Keyed`'s `requires`:
+/// the two calls are refused naming `Desc`.
 #[test]
-fn a_library_requirement_failing_at_another_spec_is_told_that_spec() {
+fn a_sorts_requirement_is_asked_at_its_construction_not_at_its_type_value() {
     for (shape, call) in [
         ("TypeValue", "  operation ask(x: Keyed[K = Float]) -> Type = tyOf(x)\nend\n"),
         ("TypePattern", "  operation ask(x: Keyed[K = Float]) -> Int64 = catchIt(x)\nend\n"),
     ] {
         let errs = load_errors_of(&format!("{KEYED}{call}"));
-        assert_refused_naming(&errs, &["no impl provides test.r5.keyedreq.Desc"], shape);
-        for wrong in [
-            "no row of `anthill.reflect.TypeValue` answers here",
-            "no row of `anthill.reflect.TypePattern` answers here",
-            "provides anthill.reflect.TypePattern",
-        ] {
-            assert!(errs.iter().all(|e| !e.contains(wrong)), "{shape}: {errs:#?}");
-        }
+        assert!(errs.is_empty(), "{shape}: the call loads; got {errs:#?}");
     }
-    let repaired = format!(
-        "{KEYED}  sort FloatDesc\n    provides Desc[T = Float]\n    operation describe(x: Float) -> \
-         Int64 = 2\n  end\n  operation ask() -> Int64 = catchIt(keyed(1.5))\nend\n"
+    let construct =
+        |extra: &str| format!("{KEYED}{extra}  operation ask() -> Int64 = catchIt(keyed(1.5))\nend\n");
+    assert_refused_naming(
+        &load_errors_of(&construct("")),
+        &[
+            "cannot be supplied for the construction `test.r5.keyedreq.Keyed.keyed`",
+            "no impl provides test.r5.keyedreq.Desc",
+        ],
+        "the construction",
+    );
+    let repaired = construct(
+        "  sort FloatDesc\n    provides Desc[T = Float]\n    operation describe(x: Float) -> Int64 = 2\n  end\n",
     );
     assert_eq!(run_int64(&repaired, "test.r5.keyedreq.ask"), Ok(2));
 }
@@ -498,7 +506,7 @@ namespace test.r5.contract
             &[
                 "no row of `test.r5.contract.Desc` at these bindings can answer, its own contract \
                  asking `anthill.reflect.TypeValue[",
-                "no row of `anthill.reflect.TypeValue` answers here, and none may be written",
+                "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
             ],
             shape,
         );
@@ -599,12 +607,14 @@ end
     }
 }
 
-/// A SPEC, AND A SORT APPLIED TO NOTHING, HAVE NO `TypeValue` WHATEVER THE CALLER SUPPLIES, and
-/// the refusal says that and not a clause; a parametric variant is its sort. `tyOf(s)` over `s:
-/// Coll[T = C]`, `Coll` a spec, and `tyOf(pair(x, s))` with `s: Shape`, a spec, beside a `C` the
-/// caller covers; `tyOf(w)` over `w: Wrap.wrap[V = C]` is forwarded as `Wrap[V = C]`. The first
-/// and the variant loaded clean and a query panicked; the second was told to declare the clause
-/// it had.
+/// A SPEC IS A SORT LIKE ANOTHER AT ITS `TypeValue`, AND A PARAMETRIC VARIANT IS ITS SORT.
+/// `tyOf(s)` over `s: Coll[T = C]`, `Coll` a spec, holds the caller's `C`, and is refused naming
+/// the `requires` that answers it, as a data sort's is; with it declared the call answers
+/// `Coll[T = Int64]`. `tyOf(pair(x, s))` with `s: Shape`, a spec whose `T` the signature leaves
+/// unwritten, holds `s.T`. `tyOf(w)` over `w: Wrap.wrap[V = C]` is forwarded as `Wrap[V = C]`.
+///
+/// FAILS at `1ae906acf`, where a spec had no `TypeValue`: the spec base and the spec part were
+/// told "no row of `anthill.reflect.TypeValue` answers here".
 #[test]
 fn a_part_with_no_instance_is_said_and_a_variant_is_its_sort() {
     let errs = load_errors_of(
@@ -639,26 +649,61 @@ namespace test.r5.noinst
 end
 "#,
     );
-    let no_instance = "no row of `anthill.reflect.TypeValue` answers here, and none may be written";
-    for (shape, want) in [
-        ("a spec base", "its carrier is `test.r5.noinst.Coll[T = C]`, and "),
-        ("a spec part", "holds `test.r5.noinst.Shape[T = s.T]`, and "),
+    for (shape, wants) in [
+        (
+            "a spec base",
+            [
+                "its carrier `test.r5.noinst.Coll[T = C]` holds `C`",
+                "Declare `requires anthill.reflect.TypeValue[T = C]` on `test.r5.noinst.spec`",
+            ],
+        ),
+        (
+            "a spec part",
+            [
+                "holds `s.T`, a slot the signature of the CALLING operation `test.r5.noinst.part`",
+                "Declare `requires anthill.reflect.TypeValue[T = s.T]` on `test.r5.noinst.part`",
+            ],
+        ),
+        (
+            "a parametric variant",
+            [
+                "its carrier `test.r5.noinst.Wrap[V = C]` holds `C`",
+                "Declare `requires anthill.reflect.TypeValue[T = C]` on `test.r5.noinst.variant`",
+            ],
+        ),
     ] {
-        let err = errs
-            .iter()
-            .find(|e| e.contains(want))
-            .unwrap_or_else(|| panic!("{shape}: expected {want:?}; got {errs:#?}"));
-        assert!(err.contains(no_instance), "{shape}: {err}");
-        assert!(!err.contains("Declare `requires"), "{shape}: {err}");
+        assert_refused_naming(&errs, &wants, shape);
     }
-    assert_refused_naming(
-        &errs,
-        &[
-            "its carrier `test.r5.noinst.Wrap[V = C]` holds `C`",
-            "Declare `requires anthill.reflect.TypeValue[T = C]` on `test.r5.noinst.variant`",
-        ],
-        "a parametric variant",
+    assert!(
+        errs.iter().all(|e| !e.contains("no `anthill.reflect.TypeValue` can be made here")),
+        "a spec has a `TypeValue`: {errs:#?}"
     );
+    let mut interp = crate::common::interp_for(
+        r#"
+namespace test.r5.noinstok
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+  sort Coll
+    sort T = ?
+    operation size(s: Self) -> Int64
+  end
+  sort Bag
+    sort T = ?
+    provides Coll[T = T]
+    entity bag(x: T)
+    operation size(s: Bag[T = T]) -> Int64 = 3
+  end
+  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
+  operation spec[C](s: Coll[T = C]) -> Type requires TypeValue[T = C] = tyOf(s)
+  operation go() -> Type = spec(bag(x: 1))
+end
+"#,
+    );
+    let v = interp
+        .call("test.r5.noinstok.go", &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value)
+        .expect("the spec base answers with the requirement declared");
+    assert_eq!(crate::common::show_value(interp.kb(), &v), "Coll[T = Int64]");
 }
 
 /// A PART WITH NO INSTANCE BESIDE THE CALLER'S PARAMETER IS ITS OWN REFUSAL, with the clause
@@ -700,7 +745,7 @@ end
             &errs,
             &[
                 "its carrier `anthill.prelude.Pair[A = C, B = Term -> Int64]` holds `Term -> Int64`",
-                "no row of `anthill.reflect.TypeValue` answers here, and none may be written",
+                "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
             ],
             &format!("`{clause}`"),
         );

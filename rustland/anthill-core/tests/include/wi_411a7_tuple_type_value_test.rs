@@ -209,14 +209,14 @@ fn a_component_without_an_instance_is_named() {
             "  operation g() -> Type = TypeValue.type_value[T = (Int64, (Term) -> Int64)]()",
             vec![
                 "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
-                "a tuple's or an arrow's only where each type argument, component or part has one",
+                "a tuple or an arrow only where each type argument, component or part has one",
             ],
         ),
         (
             "  operation g() -> Type = tyOf([(1, lambda (x: Term) -> 1)])",
             vec![
                 "`anthill.reflect.TypeValue[T = anthill.prelude.List[T = (_1: Int64, _2: Term -> Int64)]]`",
-                "no row of `anthill.reflect.TypeValue` answers here",
+                "no `anthill.reflect.TypeValue` can be made here",
             ],
         ),
         (

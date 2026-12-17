@@ -1,0 +1,39 @@
+== HELD (whole wi_tests, opt 2)
+test result: FAILED. 10867 passed; 5 failed; 7 ignored; 0 measured; 0 filtered out; finished in 128.20s
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+wi_qmfc5_typed_head_anchor_test::a_refining_carrier_answers_the_same_in_both_tiers
+wi_v69ps_s3b_type_value_made_from_the_type_test::a_call_is_held_to_the_requires_of_the_types_it_names
+wi_v69ps_s3b_type_value_made_from_the_type_test::a_requirement_in_scope_hands_the_types_requires_to_the_caller
+wi_v69ps_s3b_type_value_made_from_the_type_test::a_type_met_again_at_a_larger_type_is_refused
+wi_v69ps_s3b_type_value_made_from_the_type_test::the_refusal_names_a_provider_of_the_requirement_as_its_repair
+`-p anthill-core --test wi_tests`
+== FIXED (whole wi_tests, opt 2)
+test result: FAILED. 10868 passed; 4 failed; 7 ignored; 0 measured; 0 filtered out; finished in 126.61s
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+wi_fcmja_member_type_value_test::off_a_lambdas_binder_an_open_member_is_refused
+wi_fcmja_member_type_value_test::t10_over_num_the_clause_is_supplied_from_the_parameter
+wi_fcmja_member_type_value_test::the_spec_program_answers_as_written
+wi_wn9p8_forward_soundness_test::a_forward_through_a_requirement_runs_in_every_spelling
+`-p anthill-core --test wi_tests`
+== LIBRARY (whole wi_tests, opt 2)
+test result: FAILED. 10869 passed; 3 failed; 7 ignored; 0 measured; 0 filtered out; finished in 128.55s
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+wi_9wvt7_review5_test::a_sorts_requirement_is_asked_at_its_construction_not_at_its_type_value
+wi_sqzpq_type_pattern_test::a_generic_caller_forwards_or_builds_the_pattern
+wi_sqzpq_type_pattern_test::admits_through_a_slot
+`-p anthill-core --test wi_tests`
+== GROWTH (the growth test)
+thread 'wi_v69ps_s3b_type_value_made_from_the_type_test::a_type_met_again_at_a_larger_type_is_refused' (545911) has overflowed its stack
+fatal runtime error: stack overflow, aborting
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+== ADVICE (the v69ps file)
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 10871 filtered out; finished in 12.09s
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+wi_v69ps_s3b_type_value_made_from_the_type_test::the_refusal_names_a_provider_of_the_requirement_as_its_repair
+`-p anthill-core --test wi_tests`
+== OFTYPE (the v69ps file)
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 10871 filtered out; finished in 12.24s
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+wi_v69ps_s3b_type_value_made_from_the_type_test::the_refusal_names_a_provider_of_the_requirement_as_its_repair
+`-p anthill-core --test wi_tests`
+DONE

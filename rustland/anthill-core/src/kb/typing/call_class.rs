@@ -599,11 +599,16 @@ pub(super) fn receiver_less_call_names_no_instance(
     // whose row forwards its own parameters (`Mid provides Base[T = T]`): its values are its
     // providers' values. Where only such rows provide the sort, nothing provides it, and the
     // sort's own operation runs (`Mid.f()`, reaching `Base.f` through the provision).
-    let rows: Vec<ProvidesRow> = provides_rows_of_spec(kb, spec).collect();
-    rows.iter().find(|row| {
-        sort_is_data(kb, row.provider)
-            || !is_param_forwarding(kb, row.provider, row.spec_base, &row.bindings(kb))
-    })?;
+    // `TypeValue` has no row: every declared sort provides it, made from its type. Read off the
+    // rows, `type_value()` under `requires TypeValue[T = A]` loaded (MEASURED: two tests of
+    // `wi_9wvt7_type_value_bracket_test` and `wi_64272 …h5_no_other_spec_answers_at_an_open_slot`).
+    if !provided_by_every_sort(kb, spec) {
+        let rows: Vec<ProvidesRow> = provides_rows_of_spec(kb, spec).collect();
+        rows.iter().find(|row| {
+            sort_is_data(kb, row.provider)
+                || !is_param_forwarding(kb, row.provider, row.spec_base, &row.bindings(kb))
+        })?;
+    }
     // The bracket to write: the bindings of the one clause over the sort in scope, where
     // there is one — the instance it holds evidence for — and the sort's parameters left for
     // the author to fill otherwise.

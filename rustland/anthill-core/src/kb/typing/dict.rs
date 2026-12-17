@@ -603,6 +603,23 @@ impl RequirementRefusal {
             msg.push_str(&u.render(kb));
             return msg;
         }
+        // A requirement of the carrier's own sort that nothing answers (`Cat requires Animal`
+        // at `Desc[T = Cat]`, 077 S3b; `synth::unmet_requirement_of_a_named_type`): the account
+        // names it and its repair, a provider of it, and no row of the spec is one. So too where
+        // that requirement failed as a condition of the carrier's own provision (078 §2), which
+        // the account names the same way. MEASURED
+        // with the tail below: "`rc.Cat` does provide `rc.Desc`, but no row of it answers at
+        // these bindings", and with no provision on `Cat`, "declare `provides rc.Desc[T =
+        // rc.Cat]`" — neither of which `provides rc.Animal` needs. Without it, `wi_v69ps_s3b_
+        // type_value_made_from_the_type_test::the_refusal_names_a_provider_of_the_requirement_
+        // as_its_repair` fails (MEASURED).
+        if let Some(u) = &self.unprovided {
+            if !same_sort_canonical(kb, u.failed_at, u.spec)
+                && sort_refines(kb, u.carrier, u.failed_at)
+            {
+                return msg;
+            }
+        }
         // WI-1102 — the carrier clause and its OWN advice, which replaces the generic
         // one below: "pin the element at the call site" is exactly the thing this
         // author already did, and repeating it would send them looking for a second
@@ -4698,8 +4715,8 @@ pub(super) fn goal_pins_every_param(kb: &mut KnowledgeBase, goal: &SortGoal) -> 
 /// slot where the type otherwise has one is the CALLER's unknown, which the forward reads
 /// ([`caller_rigid_carrier`]): taken for pinned, `tyOf(xs)` was refused as a call at a type
 /// no row of `TypeValue` may be written for, while `requires TypeValue[T = xs.T]` on the
-/// caller repairs it (WI-20260911-VNQTR, MEASURED). A type that has no instance whatever its
-/// slots stand for — a spec, `Shape[T = s.T]` — is pinned, and its own refusal says so.
+/// caller repairs it (WI-20260911-VNQTR, MEASURED). A spec's type is one too: every sort has a
+/// `TypeValue`, made from the type (077 S3b, the step after 6b++).
 fn binding_is_pinned(kb: &mut KnowledgeBase, spec: Symbol, v: &Value) -> bool {
     // A type pattern's open slot is a type the call states (proposal 071 §1.6).
     if !type_is_ground(kb, v) && !stated_but_pattern_slots(kb, v) {
@@ -4717,20 +4734,10 @@ fn binding_is_pinned(kb: &mut KnowledgeBase, spec: Symbol, v: &Value) -> bool {
 /// has none whatever its slots stand for is the type's own refusal, which no clause over a
 /// slot repairs.
 ///
-/// A SPEC IS SUCH A TYPE: a sort with no constructors that declares an operation of its own
-/// with no body has no values, a provider's being no value of it (§8.2), so a clause over its
-/// slot could never be read, and the refusal says the spec has no `TypeValue` rather than
-/// advise one (`wi_9wvt7_review5_test`; the derivation leaves out a spec only where a
-/// provision names it).
+/// A spec is no such type: every sort has a `TypeValue`, made from its type where each of
+/// its type arguments has one (`synth::sort_type_value_instance`; 077 S3b, the step after
+/// 6b++), so a clause over a spec's slot is read as over any other sort's.
 fn instance_once_slots_known(kb: &mut KnowledgeBase, type_value: Symbol, ty: &Value) -> bool {
-    let base = match extract_type(kb, ty) {
-        TypeExtractor::Parameterized { base, .. } => Some(base),
-        TypeExtractor::SortRef(base) => Some(base),
-        _ => None,
-    };
-    if base.is_some_and(|base| !kb.sort_has_constructors(base) && spec_has_an_abstract_member(kb, base)) {
-        return false;
-    }
     let known = Value::term(kb.make_sort_ref_by_name("anthill.prelude.Int64"));
     let at_known = rewrite_type_leaves(kb, ty, &|kb, leaf| {
         matches!(extract_type(kb, leaf), TypeExtractor::ExprCarried { .. }).then(|| known.clone())
@@ -5103,6 +5110,8 @@ pub(super) fn unprovided_spec_at_former(
 }
 
 /// WI-883 — is `carrier` an instance of `spec` by ANY route, at any bindings? The union of
+/// the stored rows' readers and the one instance made from the type and stored nowhere,
+/// `TypeValue`'s at every sort ([`type_value_made_from_the_type`]). The union of
 /// the readers that each see part: [`carrier_has_provision_row`] sees a WITNESS row (filed
 /// under the witness, dispatching here) and misses a TRANSITIVE one; `sort_provides` sees
 /// the transitive chain (`List provides Stream`, `Stream provides Iterable`) and misses a
@@ -5118,6 +5127,16 @@ pub(super) fn unprovided_spec_at_former(
 pub(super) fn carrier_is_an_instance(kb: &KnowledgeBase, carrier: Symbol, spec: Symbol) -> bool {
     carrier_has_provision_row(kb, carrier, spec)
         || sort_provides(kb, carrier, spec)
+        || type_value_made_from_the_type(kb, carrier, spec)
+}
+
+/// Is `carrier` a sort whose `TypeValue` is made from its type and stored nowhere
+/// ([`type_value_is_made_for`])? `Cat`'s is `Cat`'s whatever `Cat` requires, and at any
+/// bindings it answers where each type argument has one. A type parameter's comes from the
+/// scope's `requires`.
+fn type_value_made_from_the_type(kb: &KnowledgeBase, carrier: Symbol, spec: Symbol) -> bool {
+    type_value_spec_sym(kb).is_some_and(|tv| same_sort_canonical(kb, tv, spec))
+        && type_value_is_made_for(kb, carrier)
 }
 
 /// WI-883 — does the HOST owe `op`'s implementation, for every carrier? A resolver builtin
@@ -5640,19 +5659,19 @@ impl LibraryInstances {
     fn unprovided_repair(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
-                "no row of `anthill.reflect.TypeValue` answers here, and none may be written: \
-                 every instance is derived, one for a sort that is no spec, for a parametric \
-                 sort, a tuple or an arrow only where each of its type arguments, components or \
-                 parts has one. Pass a value whose type is such a type, every type argument of it \
-                 written"
+                "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be \
+                 provided: every type's `TypeValue` is made from the type, for every sort but an \
+                 abstract one (`sort T = ?`), and for a parametric sort, a tuple or an arrow only \
+                 where each of its type arguments, components or parts has one. Pass a value \
+                 whose type is such a type, every type argument of it written"
             }
             LibraryInstances::TypePattern => {
                 "no row of `anthill.reflect.TypePattern` answers here, and none may be \
                  written: its one row is `TypeValuePattern`'s, which answers wherever the type has \
-                 a `TypeValue`, one derived for a sort that is no spec, for a parametric sort, a \
-                 tuple or an arrow only where each of its type arguments, components or parts has \
-                 one. Name such a type, every type argument of it written — for an `Error.reify`, \
-                 raise a value of one in the thunk"
+                 a `TypeValue`, one made for every sort but an abstract one (`sort T = ?`), for a \
+                 parametric sort, a tuple or an arrow only where each of its type arguments, \
+                 components or parts has one. Name such a type, every type argument of it \
+                 written — for an `Error.reify`, raise a value of one in the thunk"
             }
         }
     }
@@ -5665,9 +5684,9 @@ impl LibraryInstances {
     fn former_repair_at_call(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
-                "Name a type in the call's bracket each part of which has an instance: every \
-                 `TypeValue` instance is derived, one for a sort, a tuple or an arrow, and none \
-                 may be written"
+                "Name a type in the call's bracket each part of which has a `TypeValue`: every \
+                 type's `TypeValue` is made from the type, for a sort, a tuple or an arrow, and \
+                 `TypeValue` cannot be provided"
             }
             LibraryInstances::TypePattern => self.former_repair(),
         }
@@ -5677,8 +5696,8 @@ impl LibraryInstances {
     fn former_repair(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
-                "Pass a value whose type has an instance at each of its parts: every \
-                 `TypeValue` instance is derived, and none may be written"
+                "Pass a value whose type has a `TypeValue` at each of its parts: every type's \
+                 `TypeValue` is made from the type, and `TypeValue` cannot be provided"
             }
             LibraryInstances::TypePattern => {
                 "Name a type that has a `TypeValue` at each of its parts — for an \
@@ -5768,7 +5787,7 @@ enum CallerRigidCarrier {
         repair: ForwardRepair,
     },
     /// For the library's specs, a part of the requirement no instance answers at
-    /// whatever the caller supplies (a spec, a type with no `TypeValue`): no clause is the
+    /// whatever the caller supplies (a type with no `TypeValue`): no clause is the
     /// repair, and the refusal says why the part has none. `carrier` is the application the
     /// part stands in.
     NoInstance {
@@ -5897,12 +5916,10 @@ fn caller_rigid_refusal(
             part: NoInstance { part, failure },
             library,
         } => {
-            let why = match failure
-                .as_ref()
-                .filter(|f| library_instances(kb, failed_spec(f, spec)).is_none())
-            {
-                Some(f) => describe_resolution_failure(kb, f),
-                None => library.unprovided_repair().to_string(),
+            let why = if library_instances(kb, failed_spec(&failure, spec)).is_none() {
+                describe_resolution_failure(kb, &failure)
+            } else {
+                library.unprovided_repair().to_string()
             };
             let construction = if part == carrier {
                 format!("its carrier is `{carrier}`, and {why}")
@@ -6270,8 +6287,8 @@ fn caller_part(
         Some((_, false)) => None,
         // Concrete: no σ-class, no slot of the caller's inside, and it renders as the type it
         // names.
-        // A slot inside a type that has no instance whatever it stands for (a spec) is no
-        // unknown the caller could supply: the type is the part no instance answers at.
+        // A slot inside a type that has no instance whatever it stands for is no unknown the
+        // caller could supply: the type is the part no instance answers at.
         None if type_is_ground(kb, a)
             && (!value_contains_expr_carried(kb, a)
                 || cx
@@ -6283,7 +6300,7 @@ fn caller_part(
                 if let Some(failure) = type_value_failure_at(kb, tv, a) {
                     *no_instance = Some(NoInstance {
                         part: rendered.clone(),
-                        failure: Some(failure),
+                        failure,
                     });
                 }
             }
@@ -6405,8 +6422,8 @@ fn caller_holds_type_value(
 /// in the caller's spelling — each part read by [`caller_part`]. For the library's specs
 /// (`library_type_value` is `TypeValue`, which derives their instances) a parametric
 /// variant is read at its sort, and a part no instance answers at whatever the caller
-/// supplies — a spec, a ground type with no `TypeValue` — is recorded in `no_instance`, the
-/// first one met. `None` for anything else, a binding nothing here may name.
+/// supplies — a ground type with no `TypeValue` — is recorded in `no_instance`, the first
+/// one met. `None` for anything else, a binding nothing here may name.
 fn caller_writeable_application(
     kb: &mut KnowledgeBase,
     cx: &CallerScope,
@@ -6494,25 +6511,14 @@ fn caller_writeable_application(
         let (rendered, _) = caller_part(kb, cx, a, met, no_instance)?;
         parts.push(format!("{} = {rendered}", kb.local_name_of(*k)));
     }
-    let rendered = format!("{}[{}]", kb.qualified_name_of(base), parts.join(", "));
-    // A spec is no sort a `TypeValue` is derived for, whatever its arguments.
-    if let (Some(tv), None) = (cx.library_type_value, no_instance.as_ref()) {
-        if !carrier_has_provision_row(kb, base, tv) {
-            *no_instance = Some(NoInstance {
-                part: rendered.clone(),
-                failure: None,
-            });
-        }
-    }
-    Some(rendered)
+    Some(format!("{}[{}]", kb.qualified_name_of(base), parts.join(", ")))
 }
 
 /// A part of a library requirement that no instance answers at ([`CallerRigidCarrier`]):
-/// the part, rendered, and the resolution that failed for it, where one was asked — a spec
-/// base has no row of `TypeValue` at all, and none is.
+/// the part, rendered, and the resolution that failed for it.
 pub(super) struct NoInstance {
     pub(super) part: String,
-    pub(super) failure: Option<ResolutionResult>,
+    pub(super) failure: ResolutionResult,
 }
 
 /// The resolution of `TypeValue[T = ty]`, `ty` ground, where it does not resolve: why the part

@@ -1,0 +1,61 @@
+== full scripts/test.sh (test-run-20261216-183444.log)
+36 binaries, 13648 passed, 0 failed, 26 ignored
+load recipe OBSERVED by wi_tests::wi_szkv7_two_step_load_test: SHARED BASE
+node carrier OBSERVED by wi_tests::alias_written_name_test: terms, a node where an alias is written
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: off (0 reads of one load made both ways)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: off (0 narrowed runs of the check compared with a full one in one later load)
+== families.sh exit 0
+[ 132s]       84  runs 1
+[ 132s] test families::run ... ok
+[ 132s] 
+[ 132s] test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 10878 filtered out; finished in 83.76s
+[ 132s] 
+== two-step anthill-core, provision oracle (test-run-20261216-184349.log)
+13 binaries, 12553 passed, 0 failed, 9 ignored
+load recipe OBSERVED by wi_tests::wi_szkv7_two_step_load_test: TWO-STEP
+node carrier OBSERVED by wi_tests::alias_written_name_test: terms, a node where an alias is written
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: off (0 reads of one load made both ways)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: ON (1 narrowed runs of the check compared with a full one in one later load)
+== shared-base anthill-core, provision oracle (test-run-20261216-190123.log)
+13 binaries, 12553 passed, 0 failed, 9 ignored
+load recipe OBSERVED by wi_tests::wi_szkv7_two_step_load_test: SHARED BASE
+node carrier OBSERVED by wi_tests::alias_written_name_test: terms, a node where an alias is written
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: off (0 reads of one load made both ways)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: ON (1 narrowed runs of the check compared with a full one in one later load)
+== full scripts/test.sh, node carrier (test-run-20261216-204204.log)
+36 binaries, 13619 passed, 29 failed, 26 ignored
+error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+load recipe OBSERVED by wi_tests::wi_szkv7_two_step_load_test: SHARED BASE
+node carrier OBSERVED by wi_tests::alias_written_name_test: A NODE for every sort
+provider index agreement OBSERVED by wi_tests::wi_ank4x_provider_index_takes_rows_test: off (0 reads of one load made both ways)
+provision oracle OBSERVED by wi_tests::wi_a3nnd_checked_provisions_test: off (0 narrowed runs of the check compared with a full one in one later load)
+wi839_call_bracket_channel_test::a_fact_head_and_a_constraint_bracket_are_refused_too
+wi_scpw9_set_map_spec_values_test::a_data_file_holds_sets_and_maps_as_they_were_built
+wi_scpw9_set_map_spec_values_test::a_data_file_reads_a_spec_value_as_a_source_fact_holds_it
+wi_scpw9_set_map_spec_values_test::a_map_is_the_array_of_its_entries
+wi_scpw9_set_map_spec_values_test::a_running_map_keyed_by_entities
+wi_scpw9_set_map_spec_values_test::a_running_set_is_written_from_its_provider
+wi_scpw9_set_map_spec_values_test::a_set_is_the_array_of_its_elements
+wi_scpw9_set_map_spec_values_test::a_set_of_an_ordered_element_without_a_hash_is_a_sorted_set
+wi_scpw9_set_map_spec_values_test::a_set_of_entities
+wi_scpw9_set_map_spec_values_test::a_spec_value_in_a_generic_place_is_read_at_its_bindings
+wi_scpw9_set_map_spec_values_test::a_spec_value_is_its_providers_value_paired_with_its_dictionary
+wi_scpw9_set_map_spec_values_test::as_instance_pairs_a_set_with_its_providers_dictionary
+wi_scpw9_set_map_spec_values_test::the_writer_holds_a_set_chain_to_its_place
+wi_scpw9_set_map_spec_values_test::what_a_map_refuses
+wi_scpw9_set_map_spec_values_test::what_a_set_refuses
+wi_scpw9_set_map_spec_values_test::what_a_spec_value_refuses
+wi_zy2bq_map_equality_test::a_bracket_whose_key_has_no_hash_is_refused
+wi_zy2bq_map_equality_test::a_facts_map_and_a_decoded_one_are_one_term
+wi_zy2bq_map_equality_test::a_facts_map_is_equal_to_itself
+wi_zy2bq_map_equality_test::a_facts_map_names_its_type
+wi_zy2bq_map_equality_test::a_running_map_equals_a_chain_of_its_entries
+wi_zy2bq_map_equality_test::a_written_query_compares_two_maps
+wi_zy2bq_map_equality_test::an_entity_with_a_map_field_derives_equality
+wi_zy2bq_map_equality_test::an_operation_meets_a_facts_map_as_its_entries
+wi_zy2bq_map_equality_test::decoded_entities_with_a_map_field_compare_by_their_maps
+wi_zy2bq_map_equality_test::decoded_maps_compare_by_their_entries
+wi_zy2bq_map_equality_test::facts_maps_are_equal_by_their_entries
+wi_zy2bq_map_equality_test::two_running_maps_are_equal_by_their_entries
+wi_zy2bq_map_equality_test::what_is_no_stored_map_is_not_held_to_the_bracket
+DONE

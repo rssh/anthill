@@ -1,0 +1,30 @@
+namespace wr3
+  import anthill.prelude.{Int64}
+
+  sort Box[T]
+    entity box(v: T)
+  end
+
+  sort Sp
+    operation name() -> Int64
+  end
+
+  sort Lo[T]
+    provides Sp
+    operation lo(x: T) -> Int64
+  end
+
+  sort Mid
+    provides Lo[T = Box[T = Mid]]
+    operation lo(x: Box[T = Mid]) -> Int64 = 1
+    operation name() -> Int64 = 42
+    operation other(m: Self) -> Int64 = Sp.name[Sp = Mid]()
+  end
+
+  sort W
+    entity w
+    provides Mid
+  end
+
+  operation go() -> Int64 = Mid.other(w())
+end

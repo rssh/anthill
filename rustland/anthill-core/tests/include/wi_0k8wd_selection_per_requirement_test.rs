@@ -837,6 +837,10 @@ fn a_named_requirement_written_before_a_parameterless_one_is_found() {
     let decl = "
   sort Marker
   end
+  -- A provider of `Marker`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort MarkerProvider
+    provides Marker
+  end
   sort Box2
     sort T = ?
     requires O: WeakOrd[T]

@@ -1,0 +1,16 @@
+namespace test.n31xx.libterm
+  import anthill.prelude.{Error, Int64, Type}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{TypeValue, Term}
+
+  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
+
+  operation ask(t: Term) -> Type = tyOf(t)
+
+  operation declaresTerm() -> Int64 effects {Error[Term]} = 1
+
+  operation caught() -> Int64 =
+    match Error.reify(lambda () -> declaresTerm())
+      case ok(n) -> n
+      case err(_) -> 0
+end

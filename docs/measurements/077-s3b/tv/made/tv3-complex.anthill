@@ -1,0 +1,15 @@
+namespace tv3x
+  import anthill.prelude.{Int64, String, Type, Option}
+  import anthill.reflect.{TypeValue}
+
+  sort Duo
+    sort A = ?
+    sort B = ?
+    entity duo(a: A, b: B)
+  end
+
+  operation optOf[X]() -> Type requires TypeValue[X] = TypeValue.type_value[Option[X]]()
+  operation duoOf[X, Y]() -> Type requires TypeValue[X], TypeValue[Y] = TypeValue.type_value[Duo[X, Option[Y]]]()
+  operation callOpt() -> Type = optOf[Int64]()
+  operation callDuo() -> Type = duoOf[Int64, String]()
+end

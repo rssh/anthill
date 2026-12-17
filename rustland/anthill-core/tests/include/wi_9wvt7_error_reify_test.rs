@@ -294,6 +294,10 @@ namespace test.reify
   -- WI-20261113-DY84V), so the refined payload is a marker, as an error family's root is.
   sort Wide
   end
+  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort WideProvider
+    provides Wide
+  end
   sort Narrow
     requires Wide
     entity narrow(n: Int64)

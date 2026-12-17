@@ -1,0 +1,16 @@
+namespace boomex
+  import anthill.prelude.{Int64, String, Bool, Type}
+  import anthill.reflect.{TypeValue, TypePattern}
+
+  sort Boom
+    sort Reason = ?
+    entity boom(reason: Reason)
+  end
+
+  operation v1() -> Type = TypeValue.type_value[Boom[String]]()
+  operation v2() -> Type = TypeValue.type_value[Boom]()
+  operation p1() -> Bool = TypePattern.admits[Boom](Boom[String])
+  operation p2() -> Bool = TypePattern.admits[Boom](Boom[Int64])
+  operation p3() -> Bool = TypePattern.admits[Boom[String]](Boom[String])
+  operation p4() -> Bool = TypePattern.admits[Boom[String]](Boom[Int64])
+end

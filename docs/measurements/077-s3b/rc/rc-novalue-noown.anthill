@@ -1,0 +1,24 @@
+namespace rc
+  import anthill.prelude.{Int64}
+
+  sort Desc
+    sort T = ?
+    operation tag() -> Int64
+  end
+
+  sort Animal end
+
+  sort Cat
+    requires Animal
+    entity cat
+  end
+
+  sort AnimalDesc
+    provides Desc[T = Animal]
+    operation tag() -> Int64 = 1
+  end
+
+  operation go() -> Int64 = Desc[T = Cat].tag()
+  operation tagAt[X]() -> Int64 requires Desc[T = X] = Desc[T = X].tag()
+  operation goGeneric() -> Int64 = tagAt[X = Cat]()
+end

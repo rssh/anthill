@@ -1,0 +1,44 @@
+namespace growm
+  import anthill.prelude.{Int64, Option}
+
+  sort Desc
+    sort T = ?
+    operation tag() -> Int64
+  end
+
+  sort Show
+    sort T = ?
+    operation show() -> Int64
+  end
+
+  sort Foo
+    sort T = ?
+    requires Desc[T = Bar[T = T]]
+    entity foo(x: T)
+  end
+
+  sort Bar
+    sort T = ?
+    entity bar(x: T)
+  end
+
+  sort FooDesc
+    sort A = ?
+    provides Desc[T = Foo[T = A]]
+    operation tag() -> Int64 = 3
+  end
+
+  sort BarDesc
+    sort A = ?
+    provides Desc[T = Bar[T = A]] :- Show[T = Foo[T = Option[T = A]]]
+    operation tag() -> Int64 = 4
+  end
+
+  sort FooShow
+    sort A = ?
+    provides Show[T = Foo[T = A]]
+    operation show() -> Int64 = 5
+  end
+
+  operation go() -> Int64 = Desc[T = Foo[T = Int64]].tag()
+end

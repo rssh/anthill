@@ -1,0 +1,15 @@
+namespace tvr1
+  import anthill.prelude.{Int64, Float, String, Type, Option}
+  import anthill.reflect.{TypeValue, Term}
+  import anthill.prelude.PartialEq
+  sort Num
+    sort T = ?
+    requires TypeValue[T = T]
+    operation add(a: T, b: T) -> T
+  end
+  sort NumInt
+    provides Num[T = Int64]
+    operation add(a: Int64, b: Int64) -> Int64 = a + b
+  end
+  operation tOf(x: Num) -> Type = TypeValue.type_value[x.T]()
+end

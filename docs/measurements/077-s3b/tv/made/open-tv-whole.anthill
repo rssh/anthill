@@ -1,0 +1,6 @@
+namespace opentvw
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tvOpen() -> Type = TypeValue.type_value[?]()
+end

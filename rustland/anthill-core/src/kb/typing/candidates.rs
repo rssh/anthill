@@ -3511,7 +3511,7 @@ pub(super) fn alternative_condition_goals(
 
 /// A provider chain's entries as the sub-goals a dispatch resolves, at `impl_subst` —
 /// shared by the laid-out half and the alternatives, so one decoding serves both.
-fn instantiate_provider_entries(
+pub(super) fn instantiate_provider_entries(
     kb: &mut KnowledgeBase,
     chain: &[RequiresEntry],
     impl_subst: &[(Symbol, Value)],

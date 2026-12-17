@@ -2798,23 +2798,6 @@ pub struct KnowledgeBase {
     /// none of them; a declaration capturing one, or one capturing a name, is no capture: the
     /// loader wrote it, and no text reads it by its bare name.
     pub(crate) derived_members: std::collections::HashSet<Symbol>,
-    /// WI-20260919-HXGXF — canonical carriers whose `anthill.reflect.TypeValue` provision
-    /// THIS LOADER DERIVED, so the derived-only refusal can tell its own rows from an
-    /// author's.
-    ///
-    /// The refusal cannot read provenance off the relation: a derived provision fact is
-    /// deliberately indistinguishable from a written one (the whole point of deriving is
-    /// that the two are the same claim). Reading "everything present before I derive" is
-    /// right in the FIRST load phase and wrong in every later one, because the rows
-    /// persist — the WI-1103 hazard. MEASURED: without this set a second
-    /// `load_phase_inner` over the stdlib reported `HandWrittenTypeValue` for all ~200
-    /// carriers the first phase had just derived, failing 126 tests.
-    ///
-    /// A SET RATHER THAN `mark_derived_provision`, deliberately: that mark is read by
-    /// `self_supplied_entries` to decide a derived row adds NO dictionary slot, and these
-    /// rows' conditions must become slots — they are what carries the type arguments to
-    /// `type_value()`. Reusing it would empty the dictionary this feature exists to read.
-    pub(crate) derived_type_value_carriers: std::collections::HashSet<Symbol>,
 
     // WI-348 (value-fact payoff): the `op_effects` side-table is GONE. A
     // `denoted`-bearing effect label (`Modify[c]`) now lives in the
@@ -3783,7 +3766,6 @@ impl KnowledgeBase {
             existential_return_ops: std::collections::HashSet::new(),
             conditional_eq_conditions: std::collections::HashMap::new(),
             derived_members: std::collections::HashSet::new(),
-            derived_type_value_carriers: std::collections::HashSet::new(),
             entity_field_types: HashMap::new(),
             parameterized_type_sites: Vec::new(),
             written_provides_clauses: Vec::new(),

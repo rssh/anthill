@@ -1,0 +1,13 @@
+namespace tvop
+  import anthill.prelude.{Int64, Type, Option}
+  import anthill.reflect.{TypeValue, Term, Symbol, FactRef}
+
+  sort Money = ?
+
+  operation tvTerm() -> Type = TypeValue.type_value[Term]()
+  operation tvMoney() -> Type = TypeValue.type_value[Money]()
+  operation tvSymbol() -> Type = TypeValue.type_value[Symbol]()
+  operation tvFactRef() -> Type = TypeValue.type_value[FactRef]()
+  operation tvType() -> Type = TypeValue.type_value[Type]()
+  operation tvOptArrow() -> Type = TypeValue.type_value[Option[(Term) -> Int64]]()
+end

@@ -1390,6 +1390,15 @@ pub(crate) fn build_sort_info_index(kb: &mut KnowledgeBase) {
 /// abstract-spec-carrier dispatch gates (WI-598/601/608/609/614) would spuriously
 /// skip — regressing a legitimately-abstract spec value to a loud dispatch error.
 pub(crate) fn spec_has_any_providers(kb: &KnowledgeBase, spec_sort: Symbol) -> bool {
+    // 077 S3b, the step after 6b++ — every declared sort provides `TypeValue`, made from its
+    // type where a call needs it (`synth::sort_type_value_instance`) and stored as no row, so
+    // the bucket is empty and the answer is yes. Read off the bucket, `tv[B](x: B) =
+    // TypeValue.type_value[T = B]()` lost the refusal a spec with providers gets at an
+    // uncovered parameter ("covering abstract type parameter") and loaded (MEASURED:
+    // `wi_9wvt7_type_value_bracket_test::a_type_argument_nothing_supplies_is_refused_at_load`).
+    if super::synth::provided_by_every_sort(kb, spec_sort) {
+        return true;
+    }
     // WI-660: "any provider of this spec?" is a non-empty spec-base bucket of the provider
     // index — keyed on the `canonical_sort_sym(base)` this asks with, and holding live
     // facts only (WI-20261010-ANK4X: a retract takes its fact out). Asked of the bucket

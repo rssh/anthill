@@ -1,0 +1,17 @@
+namespace rp
+  import anthill.prelude.{Int64}
+  sort Sp2
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Mid
+    sort T = ?
+    provides Sp2[T = T]
+    operation other(m: Self) -> Int64 = 0
+  end
+  sort V
+    entity v
+    provides Mid[T = Int64]
+  end
+  operation drive() -> Int64 = 0
+end

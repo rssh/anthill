@@ -175,6 +175,10 @@ namespace {ns}
 
   sort Shape
   end
+  -- A provider of `Shape`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort ShapeProvider
+    provides Shape
+  end
   sort Circle
     requires Shape
     entity circle

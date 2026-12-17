@@ -5332,8 +5332,21 @@ fn check_apply_call(
                     env.sub_goal_requires(),
                 )
             };
+            // A call written in a member of a provider with values of its own, of a spec that
+            // provider provides, runs for the value the member was given (`Mid.other(m: Self) =
+            // Sp.name()` runs for `m`), as `parameterless_provider_call` reads it: while its own
+            // dispatch runs, that provider implements an operation through its providers too
+            // (`synth::implements_operation`, decided with the user 2026-12-17).
+            let for_an_argument = env
+                .enclosing_sort()
+                .filter(|&enclosing| {
+                    sort_class(kb, enclosing) == SortClass::OwnValues
+                        && entered_at_an_instance_of(kb, env, spec_sort)
+                })
+                .map(|enclosing| call_for_an_argument(kb, enclosing, spec_sort));
             let (mut outcome, mut resolved_tree) =
                 dispatch(kb, &subst, spec_sort, op_short_sym, dispatch_carrier.clone());
+            drop(for_an_argument);
             // THE REST OF A CHAIN OF PROVISIONS (proposal 073 §1, WI-20261105-C6GK8). The
             // provision a dispatch selects may be an intermediate spec's (`Mid provides Top[C =
             // Self]`), and it answers with that spec's own member, which receives on `Self`: a

@@ -66,6 +66,10 @@ namespace test.bdvyw
   -- its raise is a `Broad`, typed at `Wide` by `wideOf`.
   sort Wide
   end
+  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort WideProvider
+    provides Wide
+  end
   sort Broad
     requires Wide
     entity broad(n: Int64)
@@ -336,6 +340,10 @@ fn two_refinements_of_one_sort_are_refused() {
 namespace test.bdvyw.sib
   import anthill.prelude.{Int64, Error, Result}
   sort Wide
+  end
+  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort WideProvider
+    provides Wide
   end
   sort Left
     requires Wide

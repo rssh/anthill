@@ -3137,6 +3137,16 @@ impl Interpreter {
         // cannot drift on it.
         let spec =
             crate::kb::typing::dispatch_spec_of_op(&self.kb, dispatched_from).or_provider(provider);
+        // A `TypeValue` is made from the type, no provision's dictionary: it holds one
+        // sub-dictionary per type parameter of its sort (`typing::synth`'s
+        // `sort_type_value_instance`), and its member reads them off the dictionary itself, as a
+        // tuple's does. Laid out by the sort's `requires`, `TypeValue.type_value[T = Cat]()` over
+        // `Cat requires Animal` was refused here, "arity 0 but its requires chain wants 1".
+        if crate::kb::typing::type_value_spec_sym(&self.kb)
+            .is_some_and(|tv| self.kb.canonical_sort_sym(tv) == self.kb.canonical_sort_sym(spec))
+        {
+            return Ok(smallvec::smallvec![(self.fields.req_self, dict.clone())]);
+        }
         // Proposal 066 §7: a parent bundle (spec == provider) is the TARGET's frame, laid
         // out for the provision the target is a member of.
         let self_provision = crate::kb::typing::op_owner_provision(&self.kb, target);

@@ -1,0 +1,12 @@
+== new file, ANTHILL_BACKOUT_TV_SPEC
+[   1s] test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 10869 filtered out; finished in 0.91s
+[   1s] error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+[   1s] error: 1 target failed:
+wi_v69ps_s3b_type_value_made_from_the_type_test::every_type_answers_itself
+`-p anthill-core --test wi_tests`
+[   1s] 15:33: type mismatch in anthill.reflect.TypeValue.type_value.requires: expected a requirement suppliable at this call site, got requirement `anthill.reflect.TypeValue[T = test.tvmade.shapes.Shape]` cannot be supplied for call to `anthill.reflect.TypeValue.type_value`; no row of `anthill.reflect.TypeValue` answers here, a
+[   1s] 16:32: type mismatch in anthill.reflect.TypeValue.type_value.dispatch: expected matching impl for per-call bindings, got no impl matches — unresolved: anthill.reflect.TypeValue[T = test.tvmade.shapes.Shape] (no impl provides anthill.reflect.TypeValue: its instances are made from the type, for every sort but an abstract o
+[   1s] 22:33: type mismatch in anthill.reflect.TypeValue.type_value.dispatch: expected matching impl for per-call bindings, got no impl matches — unresolved: anthill.reflect.TypeValue[T = test.tvmade.shapes.Shape] (no impl provides anthill.reflect.TypeValue: its instances are made from the type, for every sort but an abstract o
+[   1s] 24:35: type mismatch in test.tvmade.shapes.tvAt.requires: expected a requirement suppliable at this call site, got requirement `anthill.reflect.TypeValue[T = test.tvmade.shapes.Pair[A = test.tvmade.shapes.Shape, B = anthill.prelude.Bool]]` cannot be supplied for call to `test.tvmade.shapes.tvAt`; no row of `anthill.refle
+[   1s] thread 'wi_v69ps_s3b_type_value_made_from_the_type_test::every_type_answers_itself' (323187) panicked at anthill-core/tests/common/mod.rs:325:9:
+[   1s] load failed with 4 errors: ["15:33: type mismatch in anthill.reflect.TypeValue.type_value.requires: expected a requirement suppliable at this call site, got requirement `anthill.reflect.TypeValue[T = test.tvmade.shapes.Shape]` cannot be supplied for call to `anthill.reflect.TypeValue.type_value`; no row of `anthill.refle

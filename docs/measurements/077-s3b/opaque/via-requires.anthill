@@ -1,0 +1,17 @@
+namespace lo8
+  import anthill.prelude.{Int64}
+  sort Sp
+    operation name() -> Int64
+  end
+  sort Mid
+    provides Sp
+    operation other(m: Self) -> Int64 = 0
+  end
+  sort W
+    entity w
+    provides Mid
+    operation name() -> Int64 = 42
+  end
+  operation viaReq() -> Int64 requires Sp = Sp.name()
+  operation drive() -> Int64 = viaReq()
+end

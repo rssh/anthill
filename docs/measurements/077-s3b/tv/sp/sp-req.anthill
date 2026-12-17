@@ -1,0 +1,20 @@
+namespace test.m32c2.places
+  import anthill.prelude.{Int64, Bool, List}
+  sort Sp
+    operation size(s: Sp) -> Int64
+  end
+  sort Car
+    entity car(n: Int64)
+    provides Sp
+    operation size(c: Car) -> Int64 = 40
+  end
+  sort Van
+    entity van(n: Int64)
+    provides Sp
+    operation size(c: Van) -> Int64 = 2
+  end
+  operation total(xs: List[T = Sp]) -> Int64 = List.foldLeft(xs, 0, lambda (acc, c) -> acc + Sp.size(c))
+  operation req[A](a: A, xs: List[T = Sp]) -> Int64 requires Sp[A] = total(xs)
+  operation required() -> Int64 = req(car(n: 1), [car(n: 1), van(n: 2)])
+  operation requiredVan() -> Int64 = req(van(n: 1), [car(n: 1), van(n: 2)])
+end

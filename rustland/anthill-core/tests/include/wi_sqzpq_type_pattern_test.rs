@@ -632,9 +632,22 @@ end
 /// library's specs (`library_instances`), the refusal advised "declare `provides
 /// anthill.reflect.TypePattern[T = Shape]` … or on a witness sort", which the derived-only
 /// check then refused.
+///
+/// The pattern is at an abstract sort, `anthill.reflect.Term` (`sort Term = ?`), which has no
+/// `TypeValue`. It was at the spec `Shape` until 077 S3b (the step after 6b++), where every sort
+/// got a `TypeValue` made from its type: a pattern at `Shape` admits `Shape` and not `Square`,
+/// which provides it (§8.2: providing a spec does not make a value of the provider one of the
+/// spec's).
 #[test]
 fn a_refused_pattern_advises_no_row() {
-    let src = program("    operation shape(n: Int64) -> Bool = admitsAt[P = Shape](Square)");
+    assert_answers(
+        &program(
+            "    operation shape(n: Int64) -> Bool = admitsAt[P = Shape](Square)\n    operation \
+             shapeSelf(n: Int64) -> Bool = admitsAt[P = Shape](Shape)",
+        ),
+        &[("shape", false), ("shapeSelf", true)],
+    );
+    let src = program("    operation term(n: Int64) -> Bool = admitsAt[P = anthill.reflect.Term](Square)");
     let errs = refusals(&src);
     assert!(
         errs.iter().any(|e| e.contains("no row of `anthill.reflect.TypePattern` answers here")),

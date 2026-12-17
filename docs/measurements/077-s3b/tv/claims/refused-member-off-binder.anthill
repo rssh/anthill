@@ -1,0 +1,14 @@
+namespace tvr7
+  import anthill.prelude.{Int64, Type, List}
+  import anthill.reflect.{TypeValue}
+  sort Num
+    sort T = ?
+    requires TypeValue[T = T]
+    operation add(a: T, b: T) -> T
+  end
+  sort NumInt
+    provides Num[T = Int64]
+    operation add(a: Int64, b: Int64) -> Int64 = a + b
+  end
+  operation go(l: List[T = Num]) -> List[T = Type] = l.map(lambda (y: Num) -> TypeValue.type_value[y.T]()).collect()
+end

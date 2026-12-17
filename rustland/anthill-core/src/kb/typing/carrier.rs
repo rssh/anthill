@@ -5931,8 +5931,12 @@ pub fn dispatch_spec_op_cached(
             .chain(goal.carrier.iter().flat_map(|c| c.args.iter()))
             .map(|(_, v)| v)
     };
+    // A dispatch made for a call that runs for an argument may answer what another call of the
+    // same goal is refused ([`typing_a_call_for_an_argument`]): it is neither read from the memo
+    // nor kept in it.
     let cacheable = parts().all(|v| matches!(v, Value::Term { .. }))
-        && (disambig.is_none() || parts().all(|v| type_is_ground(kb, v)));
+        && (disambig.is_none() || parts().all(|v| type_is_ground(kb, v)))
+        && !typing_a_call_for_an_argument();
     let key = cacheable.then(|| {
         (
             op_short_sym,
@@ -6014,8 +6018,9 @@ pub(super) fn resolve_at_goal(
     // ([`resolve_inner`]'s step 0, [`goal_at_named_witness`]) or refuses the selection there. Nor
     // is it `Deferred`: a pinned goal consults no scope entry.
     let pinned_witness = pin.and_then(InstanceSelection::witness);
-    // A tuple's instance has no provision row: the resolver builds it.
-    if candidates.is_empty() && pinned_witness.is_none() && tuple_instance_goal(kb, goal).is_none() {
+    // A tuple's instance, and a `TypeValue` made from the type, have no provision row: the
+    // resolver builds them.
+    if candidates.is_empty() && pinned_witness.is_none() && !instance_built_by_the_resolver(kb, goal) {
         for ar in scope.available_requires {
             if ar.required_sort == goal.spec_sort
                 && requires_entry_covers_goal(kb, ar, &goal, disambig)

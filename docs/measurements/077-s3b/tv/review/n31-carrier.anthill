@@ -1,0 +1,18 @@
+namespace test.n31xx.libspec
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+
+  sort Shape
+    sort T = ?
+    operation area(s: T) -> Int64
+  end
+  sort Wrap
+    sort V = ?
+    entity wrap(v: V)
+  end
+
+  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
+
+  operation ask(s: Shape) -> Type = tyOf(s)
+  operation askData(w: Wrap) -> Type = tyOf(w)
+end

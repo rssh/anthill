@@ -1,0 +1,13 @@
+namespace test.markerreq
+  import anthill.prelude.{Int64}
+  import anthill.realization.runtime.{Dictionary}
+  sort Base
+  end
+  sort BaseProv
+    provides Base
+  end
+  operation f() -> Int64 requires Base = 1
+  operation g() -> Int64 = f()
+  operation d() -> Base requires Base = Dictionary.instance[Base]()
+  operation h() -> Base = d()
+end

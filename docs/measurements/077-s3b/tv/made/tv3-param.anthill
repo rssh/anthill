@@ -1,0 +1,6 @@
+namespace tv3p
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tv[B]() -> Type = TypeValue.type_value[B]()
+end

@@ -1,0 +1,6 @@
+namespace tv3n
+  import anthill.prelude.{Type, Option}
+  import anthill.reflect.{TypeValue}
+
+  operation optOf[X]() -> Type = TypeValue.type_value[Option[X]]()
+end

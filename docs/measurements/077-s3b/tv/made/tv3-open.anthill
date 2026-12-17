@@ -1,0 +1,8 @@
+namespace tv3o
+  import anthill.prelude.{Int64, Type, Option}
+  import anthill.reflect.{TypeValue}
+
+  operation tvOption() -> Type = TypeValue.type_value[Option]()
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  operation tvrInt() -> Type = tvr[Int64]()
+end

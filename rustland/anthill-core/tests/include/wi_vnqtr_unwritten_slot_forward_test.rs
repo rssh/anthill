@@ -122,7 +122,9 @@ fn a_slot_inside_an_application_is_named_by_its_path() {
                 "Declare `requires anthill.reflect.TypeValue[T = xs.T]`",
             ],
         );
-        assert!(!e.contains("none may be written"), "{ns}: {e}");
+        // Not the library's own refusal, that `TypeValue` cannot be provided: the repair is
+        // the caller's `requires`.
+        assert!(!e.contains("`TypeValue` cannot be provided"), "{ns}: {e}");
         let repaired = replace_in_fixture(
             &src,
             &format!("{op} ="),

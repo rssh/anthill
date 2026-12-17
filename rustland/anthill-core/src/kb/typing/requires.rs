@@ -507,11 +507,14 @@ pub fn direct_requires_chain(kb: &mut KnowledgeBase, sort_sym: Symbol) -> Vec<Re
 /// path and is deliberately left whole. (`sort Narrow requires Boom` over a data sort `Boom`,
 /// the case measured above, is refused at load since proposal 074 stage 5; the fixture's
 /// boundary refines a constructor-less sort now.)
+///
+/// 077 S3b.6b++ — ONE SEARCH (decided with the user 2026-12-15, "Yes, one search"): every
+/// `requires` of a sort with no constructors searches for a provider, a sort with no type
+/// parameter and no operation (`requires Base`, `requires anthill.cli.Main`) as well. The
+/// exception above, which answered such a requirement with the sort itself and no search, is
+/// gone: the reason it was written for, a data sort no provider can supply, is refused at load.
 pub(crate) fn clause_is_dispatchable(kb: &KnowledgeBase, required: Symbol) -> bool {
-    let canon = kb.canonical_sort_sym(required);
-    !sort_is_data(kb, canon)
-        && (!kb.type_params_of_sort(required).is_empty()
-            || is_parameterless_dictionary_sort(kb, canon))
+    !sort_is_data(kb, kb.canonical_sort_sym(required))
 }
 
 pub fn direct_requires_chain_rc(

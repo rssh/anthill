@@ -75,6 +75,10 @@ namespace pu
   end
   sort Marker
   end
+  -- A provider of `Marker`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort MarkerProvider
+    provides Marker
+  end
 
   -- A provider of `Keeps`, and one only of a provider of it.
   sort Mid

@@ -1,0 +1,29 @@
+namespace srank
+  import anthill.prelude.{Int64, String, List, Set, HashSet, SortedSet, Bool, Eq, PartialEq, Hash, Ord, WeakOrd, PartialOrd}
+  import anthill.prelude.List.{nil, cons}
+
+  operation first(xs: List[T = Int64]) -> Int64 =
+    match xs
+      case nil() -> 0
+      case cons(h, _) -> h
+
+  enum Rank
+    import anthill.prelude.{Int64, Bool, Eq, PartialEq, PartialOrd, Ord}
+    import anthill.prelude.Numeric.{sub}
+    entity rank(n: Int64)
+    provides PartialEq[T = Self]
+    provides Eq[T = Self]
+    provides PartialOrd[T = Self]
+    provides Ord[T = Self]
+    operation eq(a: Self, b: Self) -> Bool = PartialEq.eq(a.n, b.n)
+    operation compare(a: Self, b: Self) -> Int64 = sub(a.n, b.n)
+  end
+
+  operation ns(xs: List[T = Rank]) -> List[T = Int64] =
+    match xs
+      case nil() -> nil()
+      case cons(h, t) -> cons(h.n, ns(t))
+
+  operation drive() -> Int64 =
+    first(ns(Set.elements(Set.insert(Set.insert(Set.insert(Set.empty[T = Rank](), rank(n: 30)), rank(n: 10)), rank(n: 20)))))
+end

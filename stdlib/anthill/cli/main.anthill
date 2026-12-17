@@ -1,2 +1,13 @@
+-- `anthill.cli.Main`: a program's entry point. An app writes `sort Program requires
+-- anthill.cli.Main` beside its `operation main(args: List[T = String]) -> Int64`, and
+-- `anthill run` finds the app by that `requires` (anthill-cli, `find_main_providers`).
 sort anthill.cli.Main
+end
+
+-- Its provider. A `requires` searches for a provider of the sort it names, a sort with no
+-- type parameter and no operation as well (proposal 077 S3b.6b++, "one search"), so an app's
+-- `requires anthill.cli.Main` finds this one. `Main` declares no operation, so there is
+-- nothing for it to supply: the search finding it is the whole of what it does.
+sort anthill.cli.MainProvider
+  provides anthill.cli.Main
 end

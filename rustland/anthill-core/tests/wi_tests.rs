@@ -2817,6 +2817,8 @@ mod wi_v69ps_s3b6b_whole_type_test_test;
 mod wi_v69ps_s3b6p_implicit_domain_test;
 #[path = "include/wi_v69ps_s3b6pp_check_at_load_test.rs"]
 mod wi_v69ps_s3b6pp_check_at_load_test;
+#[path = "include/wi_v69ps_s3b_type_value_made_from_the_type_test.rs"]
+mod wi_v69ps_s3b_type_value_made_from_the_type_test;
 #[path = "include/wi_v69ps_s3b6pp_provider_chains_test.rs"]
 mod wi_v69ps_s3b6pp_provider_chains_test;
 #[path = "include/wi_v69ps_s3b6pp_typer_only_test.rs"]

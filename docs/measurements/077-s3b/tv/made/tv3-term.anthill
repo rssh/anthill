@@ -1,0 +1,6 @@
+namespace tv3t
+  import anthill.prelude.{Int64, Type, Option}
+  import anthill.reflect.{TypeValue, Term}
+
+  operation tvTerm() -> Type = TypeValue.type_value[Option[(Term) -> Int64]]()
+end
