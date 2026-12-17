@@ -152,18 +152,17 @@ fills them from three sources, each decided on its own (§6.2):
   instance the caller runs at, takes the caller's requirements instead (`CalleeFrame::Inherited`).
   A plain `apply` passes no frame: its callee's sort has no `requires`, and the callee is no default
   body (a default body reads the dictionary it is entered with, to dispatch its siblings).
-- **The `requires` of the operation the call names.** Their parameters are bound to the
-  dictionaries the call built for them, which ride on the call's `op_dicts` stamp. That holds for
-  every call of an operation with a `requires` of its own, whatever its frame. A spec operation
-  written with a body is two things on one line — the operation every caller calls, and a default
-  body for providers that write none: `gt(a: T, b: T) -> Bool requires WeakOrd[T] = Int64.gt(…)`.
-  Its `requires` is attached to the body, which is the one that uses it, so a call of `gt` fills
-  nothing for it; the body's `requires` are the next item.
+- **The `requires` of the operation the call runs.** A call pinned at load runs the operation the
+  typer chose, and fills that operation's `requires` with dictionaries that ride on the call's
+  `op_dicts` stamp. What is filled is the `requires` of the operation that runs, not of the one the
+  call names: `gt(1.5, 2.5)` runs `Float`'s own `gt`, which declares no `requires`, so nothing is
+  filled for `PartialOrd.gt`'s `requires WeakOrd[T]`; `gt(pt(2, 1), pt(1, 9))` runs the default, and
+  its `requires WeakOrd[T]` is filled at the call with `WeakOrd[T = Point]`. A call through a
+  dictionary chooses nothing, so this item fills nothing for it; the next item does.
 - **The implementation's own `requires`, for a call through a dictionary.** They are in the
   dictionary's provider half (§2.3), filled where the dictionary was built. A member another sort's
   provision binds brings that sort's `requires`. The spec's default brings the `requires` written on
-  the spec operation over the spec's parameters: such a `requires` is the default's, not a condition
-  on every call of the operation. In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
+  the spec operation, since the default is that operation run as an implementation. In `p() = bigger(pt(2, 1), pt(1, 9))`, the typer builds
   `PartialOrd[T = Point]`; `Point` writes no `gt`, so `gt`'s implementation is the default, and its
   `requires WeakOrd[T]` is filled there with `WeakOrd[T = Point]` (§16.4). The call inside `bigger`,
   at the unknown `A`, fills nothing for it: the dictionary it passes on already carries it. A
