@@ -3,9 +3,9 @@
 - id: WI-20261216-N0XG2-no-absent-dictionary-where-an
 - created: 2026-12-16T20:13:31Z
 
-- status: Claimed
-- status_agent: claude
-- status_at: 2026-12-17T14:18:57Z
+- status: Delivered
+- status_agent: user
+- status_at: 2026-12-17T19:50:23Z
 
 - acceptance: cargo-test
 
@@ -37,3 +37,4 @@ PRODUCER (2): `stand_in_requirement` replaced by `Interpreter::own_sort_dictiona
 PRODUCER (3): refused at load at both sites (`rule_goal_routes`' `GuardRoute::EveryInstance`, reported where nothing else refuses the goal; `relation.rs`' `CarriedMisfit::EveryInstance`, dropped beside another misfit or an expected type that did not fit), naming the variable and the repair. The fixtures of the seven files the census named, and wi1045's hand-interned marker row, rewritten: the every-instance argument given a type (a typed head variable, a `let`, a bracket), `n4`'s `E` written in its head, the bare spelling asserted refused; wi1045's row deleted, no marker being left to refuse.
 
 Back-outs measured on the tree before the change with the new rows: 13 fail — (1), (3), the weave, and the ten rewritten rows asserting (3); (2) passes, as said.
+
