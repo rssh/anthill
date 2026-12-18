@@ -269,7 +269,7 @@ namespace witv0pa.ord
     entity foo(a: A)
     provides PartialEq[Self] :- PartialEq[A]
     provides Eq[Self] :- Eq[A]
-    provides PartialOrd[Self] :- Ord[A]
+    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare] :- Ord[A]
     provides Ord[Self] :- Ord[A]
     operation compare(x: Self, y: Self) -> Int64 = 7
   end

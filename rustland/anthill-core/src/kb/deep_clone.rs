@@ -1237,8 +1237,6 @@ impl KnowledgeBase {
             effect_guard_sites: plain(&self.effect_guard_sites),
             refused_bracket_sites: plain(&self.refused_bracket_sites),
             sort_goal_declarations: plain(&self.sort_goal_declarations),
-            absence_records: plain(&self.absence_records),
-            absence_marker_syms: plain(&self.absence_marker_syms),
             next_var: plain(&self.next_var),
             sort_base_subst: plain(&self.sort_base_subst),
             sort_sort: plain(&self.sort_sort),

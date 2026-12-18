@@ -450,7 +450,7 @@ Zeroable[E]`), where the chain needs the element and a nullary call pins nothing
 **Wrong claim 2: that the typer must write anything new.** It need not, at this edge.
 WI-1040's weave already rewrites a covered call to `Expr::ApplyWithin { requirements: [?d] }`,
 and `reduce_op_value`'s arm for it already reads the dictionary and resolves the impl member
-(`resolve_op_target_checked`). That IS the implicit argument and its reader; the weave simply
+(`resolve_op_target`). That IS the implicit argument and its reader; the weave simply
 declined to reach a carrier-less callee, on a WI-1040 measurement ("weaving a body-less spec op
 takes `require[PartialEq[T]], eq(?x, ?y)` from ONE solution to ZERO") that had since expired for
 half its population — WI-1057 built the goal-shape reader a woven body-less callee needs

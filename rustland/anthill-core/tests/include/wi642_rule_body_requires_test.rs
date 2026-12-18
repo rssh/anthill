@@ -217,8 +217,9 @@ end
 
 /// A comparison (`gt`) on a concrete sort with no order is refused at load
 /// (WI-20260909-SM910). It loaded clean while `PartialOrd.gt` was a resolver builtin
-/// answered structurally; it is now the call of the body written in `PartialOrd`, which
-/// requires `WeakOrd[T = Blob]`, and nothing provides it. The stdlib's `needs_rebuild`,
+/// answered structurally; it is now a call of `PartialOrd`'s operation at `Blob`, and nothing
+/// provides `PartialOrd[T = Blob]` (until WI-20261217-R4G9V the refusal named the `WeakOrd[T =
+/// Blob]` `PartialOrd.gt`'s body required). The stdlib's `needs_rebuild`,
 /// which compared two `Timestamp`s this way, compares their `String` values. Loads with
 /// `PartialOrd.gt` registered as a builtin again.
 #[test]
@@ -242,8 +243,8 @@ end
     let (_kb, errs) = try_load(src);
     let text = fmt_errs(&errs);
     assert!(
-        text.contains("`anthill.prelude.WeakOrd[T = test.wi642.builtin_cmp.Blob]` cannot be supplied"),
-        "`gt` at `Blob` owes the `WeakOrd[T = Blob]` its body requires; got:\n{text}"
+        text.contains("`test.wi642.builtin_cmp.Blob` provides no `anthill.prelude.PartialOrd`"),
+        "`gt` at `Blob` owes the `PartialOrd[T = Blob]` nothing provides; got:\n{text}"
     );
 }
 

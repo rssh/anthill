@@ -346,19 +346,6 @@ pub(crate) struct FieldSymbols {
     pub impl_functor: Symbol,
     pub requirements: Symbol,
     pub predicate: Symbol,
-    /// WI-857 — `anthill.reflect.NoProvider`, the functor a dictionary slot carries
-    /// when it pins no provider. Interned ONCE here, like every other well-known
-    /// name, so eval never re-derives it.
-    ///
-    /// WI-865 narrowed WHICH marker this is: eval's ONE remaining producer of a marker
-    /// is [`Interpreter::stand_in_requirement`]'s host-entry sub-slots, so this is
-    /// that record's symbol and no other. The resolver's markers are minted per
-    /// absence by `kb::typing::absence_marker_sym` and travel on the tree
-    /// (`port_resolved_tree` no longer needs a marker of its own). NOTE the typer-side
-    /// readers still test by NAME (`kb::typing::is_absence_marker`) because they hold
-    /// only a `&KnowledgeBase`, so there are two spellings, not one; see that
-    /// function for the cost.
-    pub no_provider: Symbol,
     /// `__req_self` — the Self-slot requirement-param name (WI-237
     /// names model). Interned, not a stdlib symbol.
     pub req_self: Symbol,
@@ -398,10 +385,6 @@ impl FieldSymbols {
             impl_functor: kb.intern("impl_functor"),
             requirements: kb.intern("requirements"),
             predicate: kb.intern("predicate"),
-            no_provider: crate::kb::typing::absence_marker_sym(
-                kb,
-                crate::kb::typing::AbsenceRecord::StandIn,
-            ),
             req_self: kb.intern("__req_self"),
             instance: kb.try_resolve_symbol("anthill.realization.runtime.Instance"),
         }
@@ -440,6 +423,10 @@ pub(crate) enum FrameReqFailure {
     /// No dictionary is constructible at all: the KB never loaded
     /// `anthill.realization.runtime.Dictionary`. Not the slot's fault.
     NoDictionarySort,
+    /// WI-20261216-N0XG2 — the frame's own sort's dictionary could not be built from the slots
+    /// it was handed ([`Interpreter::own_sort_dictionary`]): an evaluator invariant, raised as
+    /// [`EvalError::Internal`] on every route.
+    OwnSort(String),
 }
 
 /// Proposal 027.4 — the `Error` monad layer: the `reify` operation the dispatch arms
@@ -1666,10 +1653,22 @@ impl Interpreter {
                         truncated: false,
                     });
                 }
+                // WI-20261216-N0XG2 — a slot the values leave without a dictionary refuses the
+                // call here, before any frame is entered: a fault at the bridge, or the call's
+                // failure where the goal the arguments pinned has no provider.
+                BridgeRequirements::Refused { spec_sort, why } => {
+                    return Err(EvalError::UnpinnedRequirement {
+                        detail: crate::kb::typing::refused_requirement_detail(&self.kb, sym, spec_sort, &why),
+                        unprovided: matches!(why, crate::kb::typing::UnavailableWhy::NoProvider { .. }),
+                    });
+                }
                 BridgeRequirements::Resolved(parent, trees) => {
                     let p = crate::kb::typing::op_owner_provision(&self.kb, sym);
                     self.frame_requirements_from_trees(parent, p, &trees)
                         .map_err(|f| {
+                            if let FrameReqFailure::OwnSort(detail) = f {
+                                return EvalError::Internal(format!("bridge: {detail}"));
+                            }
                             EvalError::Blocked {
                                 detail: match f {
                                     FrameReqFailure::CallerScopeSlot(name) => format!(
@@ -1684,6 +1683,7 @@ impl Interpreter {
                                  `anthill.realization.runtime.Dictionary`",
                                         self.kb.qualified_name_of(sym),
                                     ),
+                                    FrameReqFailure::OwnSort(_) => unreachable!("raised above"),
                                 },
                                 // A missing caller frame is a flounder, not truncation.
                                 truncated: false,
@@ -1720,31 +1720,30 @@ impl Interpreter {
         self_provision: Option<Symbol>,
         trees: &[(Symbol, crate::kb::typing::BridgeSlot)],
     ) -> Result<smallvec::SmallVec<[(Symbol, value::Dictionary); 2]>, FrameReqFailure> {
+        if crate::kb::term_view::dictionary_view_syms(&self.kb).is_none() {
+            return Err(FrameReqFailure::NoDictionarySort);
+        }
         let mut out: smallvec::SmallVec<[(Symbol, value::Dictionary); 2]> =
             smallvec::SmallVec::with_capacity(trees.len() + 1);
-        // WI-857: layout-valid — see `stand_in_requirement`.
-        let self_slot = self
-            .stand_in_requirement(parent, parent, self_provision)
-            .map_err(|_| FrameReqFailure::NoDictionarySort)?;
-        out.push((self.fields.req_self, self_slot));
         for (name, slot) in trees {
             let dict = match slot {
                 // `port_resolved_tree` answers `None` for a `FromScope` AND for the
-                // missing-sort case; the `stand_in_requirement` above already ruled the
-                // second one out, so reaching here names the slot.
+                // missing-sort case; the check above ruled the second one out, so reaching
+                // here names the slot.
                 crate::kb::typing::BridgeSlot::Resolved(tree) => self
                     .port_resolved_tree(tree)
                     .ok_or(FrameReqFailure::CallerScopeSlot(*name))?,
-                // WI-857's marker, minted for THIS absence (WI-865), refused at any read.
-                crate::kb::typing::BridgeSlot::Absent { spec_sort, why } => {
-                    crate::kb::typing::dictionary_of_absence(&mut self.kb, *spec_sort, why.clone())
-                        .ok_or(FrameReqFailure::NoDictionarySort)?
-                }
                 // The calling clause's condition for this slot (WI-20260925-P7VP4).
                 crate::kb::typing::BridgeSlot::Supplied(dict) => dict.clone(),
             };
             out.push((*name, dict));
         }
+        // The frame's own sort's dictionary, over the slots the frame was just handed.
+        let own: Vec<value::Dictionary> = out.iter().map(|(_, d)| d.clone()).collect();
+        let self_slot = self
+            .own_sort_dictionary(parent, self_provision, &own)
+            .map_err(FrameReqFailure::OwnSort)?;
+        out.insert(0, (self.fields.req_self, self_slot));
         Ok(out)
     }
 
@@ -2088,99 +2087,34 @@ impl Interpreter {
 
 
 
-    /// WI-857 — a **stand-in** dictionary for `spec` under the functor `functor`:
-    /// layout-valid (its bundled count is `dict_layout(spec, functor).arity()`) with
-    /// every sub-slot a `NoProvider` marker, since a stand-in has no evidence for
-    /// any of them.
+    /// WI-20261216-N0XG2 — the frame's own sort's dictionary, `__req_self`, for a frame a
+    /// bridged or woven call enters: `parent` over the first slots of the frame, `own`, which are
+    /// its sort's chain (`op_dict_entries` leads with it, laid out for `self_provision`, the
+    /// provision the operation is a member of — the layout [`crate::kb::typing::dict_layout`]
+    /// counts for the parent bundle). It is the dictionary a typed call hands the same frame.
     ///
-    /// Producers of a dictionary must produce a layout-valid one — that is the
-    /// invariant the arity cross-check enforces, and this is what lets a stand-in
-    /// satisfy it without pretending to carry evidence. The stand-ins are a frame's
-    /// self-referential `__req_self` slots (a bridged call's, a woven call's): adequate for
-    /// same-sort recursion, and for a cross-sort `requires` they dispatch onto the spec's own
-    /// op, whose value-directed resolution reads the real carrier (WI-350/WI-822).
-    /// Before this they were `functor` with NO sub-slots, which the layout reads as
-    /// a dictionary claiming `functor`'s whole `requires` chain and bundling none.
-    ///
-    /// # WI-868 — THE TWO REPRESENTATIONS OF "NO EVIDENCE" STAY SEPARATE
-    ///
-    /// WI-857 left two, and WI-868 asked whether they should be one:
-    ///
-    ///  * a recorded ABSENCE — then the resolver's `ResolvedRequiresNode::Unavailable`,
-    ///    since WI-20260925-4ZZKZ only a value-only route's
-    ///    [`crate::kb::typing::BridgeSlot::Absent`] — emitted as an empty bundle over an
-    ///    `anthill.reflect.NoProvider` marker, which `resolve_op_target_checked` REFUSES
-    ///    to dispatch through;
-    ///  * this STAND-IN — marker sub-slots, but its own functor is a real sort, which is a
-    ///    claim that can mis-dispatch.
-    ///
-    /// The ticket's hypothesis: they cannot be merged only because the refusal sits
-    /// BEFORE the WI-350/WI-822 value-directed rescue, and moving it after the rescue
-    /// fails would let one representation serve both. MEASURED, that is FALSE, and the
-    /// obstacle is not the ordering. Three experiments, each run over the whole
-    /// `anthill-core` suite (4534 tests):
-    ///
-    /// 1. MERGE ALONE (this function mints the marker as its own functor, refusal
-    ///    untouched): 2 failures. `wi818 variant_b_carrier_impl_loads_and_evaluates` —
-    ///    a WORKING program — is refused, and `requires_path_reports_missing_body_-
-    ///    like_direct_call` reports a missing BODY as an unpinned REQUIREMENT. One
-    ///    representation, two outcomes collapsed into one message.
-    ///
-    /// 2. MERGE + MOVE THE REFUSAL after the rescue: the two do NOT recover. They
-    ///    become `Internal("dispatching dict for … has arity 1 but its requires chain
-    ///    wants 0 slot(s) — … provider `anthill.reflect.NoProvider`")`. THAT is the real
-    ///    obstacle: a dictionary's layout is computed FROM ITS FUNCTOR, so a marker
-    ///    functor erases which provider's chain the dictionary stands in for — the
-    ///    merged form is layout-incoherent, before any question of ordering. Nine more
-    ///    rows fail with it (`wi857`, `wi865` ×7, `wi869`), each a refusal that used to
-    ///    name its cause and now reports an arity mismatch or, in
-    ///    `a_spec_half_with_no_provider_…`, "operation has no body" — a repair pointing
-    ///    at the wrong file.
-    ///
-    /// 3. THE BUILTIN CASE, which the ticket asked to be measured rather than assumed.
-    ///    With the refusal off the dispatch path, a body reading a marker slot to call
-    ///    a BUILTIN-backed spec op gets the host's structural verdict, silently:
-    ///    `PartialEq.eq` over a `PartialEq[Wrap[E = Int64]]` that NOTHING provides
-    ///    answered `Ok(Int(1))` for equal operands and `Ok(Int(0))` for distinct ones.
-    ///    Both polarities, because `eq(x, x)` alone can be answered by reflexivity
-    ///    before dispatch. Driven and pinned by
-    ///    `wi868_a_builtin_read_through_a_marker_slot_is_refused`, which is the control
-    ///    for those two numbers and the tripwire for a future merge.
-    ///
-    /// SO THE DECISION IS: two representations, because they answer two questions. A
-    /// marker says "nothing pins this slot, and here is why" — a verdict, refused at
-    /// every dispatch. A stand-in says "this frame was entered from a host that named
-    /// no dictionary; the receiver VALUE may still say which impl" — an invitation to
-    /// the rescue, which is the only reason `interp.call` works at all on a sort with a
-    /// `requires`. Merging them would have to give the marker a second meaning that
-    /// depends on what the callee turns out to be, and experiment 3 is what that costs
-    /// when the callee is builtin-backed.
-    ///
-    /// WHAT WOULD RE-OPEN IT: a stand-in that keeps the provider's identity while
-    /// carrying an absence — i.e. the layout question and the evidence question
-    /// answered by different fields rather than by one functor. That is a change to the
-    /// dictionary VALUE, not a re-ordering of the refusal, and experiment 2 is the
-    /// measurement that says so.
-    fn stand_in_requirement(
+    /// It was a STAND-IN (WI-857): `parent` over `NoProvider` markers, one per slot, though the
+    /// frame was handed the dictionaries those slots hold, beside it. A read of a sub-slot
+    /// through it was refused, and a cross-sort `requires` went to value-direction. The census
+    /// of N0XG2 found every stand-in a frame of one slot, which is that slot. Fewer slots than
+    /// the layout counts is an evaluator invariant broken, never an absence: refused,
+    /// [`EvalError::Internal`].
+    pub(crate) fn own_sort_dictionary(
         &mut self,
-        spec: Symbol,
-        functor: Symbol,
-        // Proposal 066 §7 — [`crate::kb::typing::dict_layout`]'s parameter of the same
-        // name: read only for a `__req_self` stand-in (`spec == functor`).
+        parent: Symbol,
         self_provision: Option<Symbol>,
-    ) -> Result<value::Dictionary, EvalError> {
-        let arity =
-            crate::kb::typing::dict_layout(&mut self.kb, spec, functor, self_provision).arity();
-        if arity == 0 {
-            // The common `__req_self` case. Short-circuited so a requires-free sort
-            // does not build a marker dictionary per frame entry and discard it.
-            return self.build_dictionary(functor, []);
-        }
-        // ONE marker value, SHARED across the sub-slots: they are empty and
-        // interchangeable, and a dictionary's children are `Rc`-backed, so sharing
-        // is a refcount bump exactly as the arena's shared slot was.
-        let marker = self.build_dictionary(self.fields.no_provider, [])?;
-        self.build_dictionary(functor, std::iter::repeat_n(marker, arity))
+        own: &[value::Dictionary],
+    ) -> Result<value::Dictionary, String> {
+        let arity = crate::kb::typing::dict_layout(&mut self.kb, parent, parent, self_provision).arity();
+        let Some(subs) = own.get(..arity) else {
+            return Err(format!(
+                "the frame of an operation of `{}` holds {} requirement slot(s), and its sort's \
+                 own dictionary is laid out over {arity}",
+                self.kb.qualified_name_of(parent),
+                own.len(),
+            ));
+        };
+        self.build_dictionary(parent, subs.iter().cloned()).map_err(|e| format!("{e}"))
     }
 
     /// WI-1045 — build `Dictionary(subs…, impl: impl_sort)`, the ONE way eval

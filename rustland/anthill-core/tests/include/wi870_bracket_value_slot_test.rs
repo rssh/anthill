@@ -113,7 +113,7 @@ const PRELUDE: &str = r#"
     sort B = ?
     requires OA: WeakOrd[T = A]
     requires OB: WeakOrd[T = B]
-    provides PartialOrd[T = Duo[A = A, B = B]]
+    provides PartialOrd[T = Duo[A = A, B = B], partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Duo[A = A, B = B]]
     operation compare(a: Duo[A = A, B = B], b: Duo[A = A, B = B]) -> Int64 =
       match a

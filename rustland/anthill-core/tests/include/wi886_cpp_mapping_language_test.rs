@@ -59,7 +59,7 @@ namespace wi886.cpponly
 
     provides PartialEq[Box]
     provides Eq[Box]
-    provides PartialOrd[Box]
+    provides PartialOrd[T = Box, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Box]
 
     operation eq(a: Box, b: Box) -> Bool =

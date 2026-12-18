@@ -16,7 +16,8 @@
 //! resolver no longer records a spec half absent — so the SAME distinctions are now the
 //! load refusal's (`LoadError::UnsatisfiedProviderRequires::failure`), and this file
 //! pins them there: the one program under seven provider blocks, so the only thing that
-//! varies between rows is the thing the message is keyed on.
+//! varies between rows is the thing the message is keyed on. (The marker itself went with
+//! WI-20261216-N0XG2: no place makes one.)
 //!
 //! CONTROLS:
 //!

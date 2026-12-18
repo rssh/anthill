@@ -129,7 +129,7 @@ namespace {ns}
     import anthill.prelude.Additive.{{sub}}
     -- `WeakOrd requires PartialOrd[T]`, and nothing else provides one for `Word`; its
     -- surface is derived from `compare` (WI-876), so the row is all this owes.
-    provides PartialOrd[T = Word]
+    provides PartialOrd[T = Word, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Word]
     operation compare(a: Word, b: Word) -> Int64 = sub(Word.len(a), Word.len(b))
   end

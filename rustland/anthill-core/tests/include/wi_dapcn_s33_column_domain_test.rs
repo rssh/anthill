@@ -13,7 +13,9 @@
 //!   * through a BRACKET, or from an operation holding `requires SortDomain[T = X]`, what the
 //!     bracket fixes, or the operation's own;
 //!   * at a variable the argument is at EVERY instance of (`[]`, `ok(value: "s")`; 060.1 §8.20),
-//!     WI-857's absence, which no fill reads and which is refused, naming why, where one does.
+//!     nothing: the citation is refused at load, naming the variable and the type to write
+//!     (WI-20261216-N0XG2). Until then it passed WI-857's absence, which no fill read and which
+//!     was refused, naming why, where one did.
 //!
 //! Where nothing was passed, the fill read the type off the value, and a counter counted each such
 //! read; each row here counted none. Since 077 S3.5d a citation that would pass nothing is refused
@@ -28,6 +30,11 @@
 //! A construction puts a variable at what its fields write, where its type leaves another
 //! parameter open: `ok(value: 5)` puts `Result`'s `T` at `Int64`. S2's guards read the same type,
 //! so a requirement there is built, where the goal was refused.
+//!
+//! WI-20261216-N0XG2 (2026-12-17) rewrote the rows that passed an absence: `n4`'s head writes
+//! the `E` a construction leaves open, the every-instance arguments are given a type, and the
+//! three rows about them assert the load refusal. The lists below were measured on the rows as
+//! they were then; [E] and [A], the absence's, went with it.
 //!
 //! BACK-OUTS, measured at these rows (2026-12-04; one build, a switch per mechanism; the design
 //! doc's "S3.3 — built" has the table). The type-itself row came after the switches, from the
@@ -98,13 +105,18 @@ namespace s33
   rule declaredSD[A](?w: List[T = A]) :- SortDomain[T = A], ?w <=> [?]
   rule row2(?w) :- declaredSD[A = Colour](?w)
 
-  -- An argument at every instance of a slot: `ok(value: "s")` is a `Result` of every `E`.
+  -- An argument at every instance of a slot: `ok(value: "s")` is a `Result` of every `E`. The
+  -- citation `n2(ok(value: "s"))` is refused at load (WI-20261216-N0XG2), and the argument
+  -- given a type fixes `?e`: through a relation's typed column, or the clause's own head.
   rule n2(?r: Result[T = String, E = ?e]) :- true
-  rule viaN2(1) :- n2(ok(value: "s"))
+  rule okS(?o: Result[T = String, E = String]) :- ?o <=> ok(value: "s")
+  rule viaN2(1) :- okS(?o), n2(?o)
+  rule viaN2Head(?o: Result[T = String, E = String]) :- ?o <=> ok(value: "s"), n2(?o)
 
   -- Beside a column the citation routes: `?a` at `List[T = Colour]`, `?t` at the operation's own.
+  -- `n4`'s head writes the `E` a construction leaves open.
   rule mixed(?a: List[T = Colour], ?r: Result[T = String, E = ?e]) :- ?a <=> [?]
-  rule n4(?r: Result[T = ?t, E = ?e]) :- true
+  rule n4(?r: Result[T = ?t, E = String]) :- true
 
   -- A construction that leaves a parameter open: `ok(value: 5)` is at `Result[T = Int64, E = ?]`.
   rule viaN4Five(1) :- n4(ok(value: 5))
@@ -126,8 +138,12 @@ namespace s33
     operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
       Gen[T = X].cell.takeN(9).length()
     operation colours() -> Int64 effects {Error} = countAt[X = Colour]()
-    operation everyE() -> Int64 effects {Error} = n2(ok(value: "s")).takeN(9).length()
-    operation mixedN() -> Int64 effects {Error} = mixed([red], ok(value: "s")).takeN(9).length()
+    operation everyE() -> Int64 effects {Error} =
+      let r: Result[T = String, E = String] = ok(value: "s")
+      n2(r).takeN(9).length()
+    operation mixedN() -> Int64 effects {Error} =
+      let r: Result[T = String, E = String] = ok(value: "s")
+      mixed([red], r).takeN(9).length()
     operation okAt[X](v: X) -> Int64 effects {Error} requires SortDomain[T = X] =
       n4(ok(value: v)).takeN(9).length()
     operation okRed() -> Int64 effects {Error} = okAt[X = Colour](red)
@@ -223,23 +239,39 @@ fn a_sort_domain_guard_is_the_domain_the_column_fills_through() {
     assert_eq!(rows, colours(), "the three colours, each definite");
 }
 
-/// AN ARGUMENT AT EVERY INSTANCE OF A SLOT (060.1 §8.20). `ok(value: "s")` fixes `n2`'s `?e` as an
-/// operation call's argument does, and holds nothing of its type: the citation passes WI-857's
-/// absence for it, and the fill of `ok` reads only `String`'s. Before S3.3 the goal passed nothing,
-/// and the fill read `Result[T = String, E = ?]` off the value. Fails under [P], [D], [R], [E].
+/// AN ARGUMENT AT EVERY INSTANCE OF A SLOT IS REFUSED AT LOAD (060.1 §8.20; WI-20261216-N0XG2).
+/// `ok(value: "s")` fixes `n2`'s `?e` as an operation call's argument does, and holds nothing of
+/// its type: no `SortDomain` can be passed for it, so the goal `n2(ok(value: "s"))` is refused,
+/// naming `?e` and the repair. Given a type, the argument fixes `?e`: `viaN2` through `okS`'s
+/// typed column, `viaN2Head` through its own head, each answering. Until N0XG2 the bare goal
+/// passed WI-857's absence for `?e`, which no fill read (then failing under [P], [D], [R], [E]).
+/// FAILS with N0XG2's rule-goal refusal backed out: the bare goal loads.
 #[test]
-fn an_argument_at_every_instance_passes_an_absence() {
+fn an_argument_at_every_instance_is_refused_at_load() {
+    let bare = PROGRAM.replace("  rule viaN2(1) :- okS(?o), n2(?o)\n", "  rule viaN2(1) :- n2(ok(value: \"s\"))\n");
+    let errs = crate::common::load_errors_of(&bare);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["at every instance of `n2`'s `?e`", "give the argument a type"],
+        "the bare `n2(ok(value: \"s\"))`",
+    );
     let mut kb = crate::common::load_kb_with(PROGRAM);
-    let rows = answers(&mut kb, "s33.viaN2");
-    assert_eq!(rows, vec![("1".to_string(), true)], "`n2` holds of `ok(value: \"s\")`");
+    assert_eq!(answers(&mut kb, "s33.viaN2"), vec![("1".to_string(), true)], "through `okS`'s column");
+    assert_eq!(
+        answers(&mut kb, "s33.viaN2Head"),
+        vec![("ok(value: \"s\")".to_string(), true)],
+        "through the clause's own head",
+    );
 }
 
 /// A CONSTRUCTION THAT LEAVES A PARAMETER OPEN FIXES THE ONES ITS FIELDS WRITE. `ok(value: 5)` is
 /// at `Result[T = Int64, E = ?]`: `viaN4Five`'s goal `n4(ok(value: 5))` puts `n4`'s `?t` at `Int64`
-/// and passes `Int64`'s dictionary, beside the absence for `?e`; a typed query of the same goal
-/// does too. The type a goal puts a variable at was read only off an argument whose type is whole,
-/// so the goal put `?t` at nothing, and the fill read the type off the value. Fails under [P],
-/// [D], [R], [C], [E] (the absence for `?e`), and [K].
+/// and passes `Int64`'s dictionary, beside `String`'s for the `E` `n4`'s head writes; a typed query
+/// of the same goal does too. The type a goal puts a variable at was read only off an argument
+/// whose type is whole, so the goal put `?t` at nothing, and the fill read the type off the value.
+/// Fails under [P], [D], [R], [C], and [K] (and under [E] while `n4`'s `E` was open, before
+/// WI-20261216-N0XG2).
 ///
 /// Fails under 077 S3.5c's [X] (`KB.execute` runs its query untyped); the design doc's "S3.5c —
 /// built" has the table.
@@ -291,14 +323,15 @@ end
     assert_eq!(written, crate::common::shown_rows(&mut kb, "s33eq.viaEqBracket"), "as its bracketed twin answers");
 }
 
-/// AN ABSENCE READ IS REFUSED, NAMING WHY. A written domain whose `fill` reads its condition for a
-/// value that holds none of it: `box` is a `Box` of every `T`, so the citation passes an absence
-/// for `T`, and the fill reads it. The search records the fault, naming the absence's reason; the
-/// answer is undecided, never a silent one. Before S3.3 nothing was passed, and the fill waited on
-/// an element type nothing could fix: an undecided answer with no fault. Fails under [P], [D], [R],
-/// [E], [A].
+/// A VALUE AT EVERY INSTANCE OF A WRITTEN DOMAIN'S PARAMETER IS REFUSED AT LOAD (WI-20261216-N0XG2).
+/// `box` is a `Box` of every `T`, and `nb`'s column `?b: Box` reads the `SortDomain` of `b.T`,
+/// which no citation of `nb(box)` can pass: the goal is refused at load, naming `b.T`, though the
+/// written domain's `fill` is the only reader of it and nothing has run. Until N0XG2 the citation
+/// passed an absence for `T`, and the search recorded a fault where the `fill` read it, naming why
+/// (then failing under [P], [D], [R], [E], [A]). FAILS with N0XG2's rule-goal refusal backed out:
+/// the program loads.
 #[test]
-fn a_fill_that_reads_an_absence_is_refused_naming_why() {
+fn a_value_at_every_instance_of_a_written_domain_is_refused_at_load() {
     let src = r#"
 namespace s33abs
   import anthill.reflect.SortDomain
@@ -312,15 +345,9 @@ namespace s33abs
   rule viaNb(1) :- nb(box)
 end
 "#;
-    let (solutions, faults) = crate::common::resolve_with_messages(src, "s33abs.viaNb(?n)");
-    assert!(
-        solutions.iter().all(|s| !s.is_definite()),
-        "the fill cannot decide `box`: no definite answer",
-    );
-    assert!(
-        faults.iter().any(|f| f.contains("at every instance of this type parameter")),
-        "the read of the absence is a fault naming why nothing was passed: {faults:?}",
-    );
+    let errs = crate::common::load_errors_of(src);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(&errs, &["at every instance of `nb`'s `b.T`"], "`nb(box)`");
 }
 
 /// Call the operation `qn` of `PROGRAM`: its value.
@@ -346,26 +373,55 @@ fn an_operation_passes_the_sort_domain_it_holds() {
     );
 }
 
-/// AN OPERATION'S CITATION AT EVERY INSTANCE (060.1 §8.20). `n2(ok(value: "s"))` in an operation's
-/// body passes the absence for `?e`, as the rule-body goal does: one answer, nothing read off the
-/// value. Both paths reach it: the citation's routes, and, where those route nothing, the routing
-/// of the goal the operation asks at run time. Fails under [P], [D], and [B] with [R].
+/// The `PROGRAM` with `operation`'s `let`-typed argument `r` written bare, as `ok(value: "s")`, in
+/// its citation, which `call` begins up to the argument (`mixed([red], `).
+fn with_bare_argument(operation: &str, call: &str) -> String {
+    let typed = format!(
+        "    operation {operation}() -> Int64 effects {{Error}} =\n      \
+         let r: Result[T = String, E = String] = ok(value: \"s\")\n      {call}r)"
+    );
+    assert!(PROGRAM.contains(&typed), "`{operation}` is written with its `let`");
+    PROGRAM.replace(
+        &typed,
+        &format!("    operation {operation}() -> Int64 effects {{Error}} =\n      {call}ok(value: \"s\"))"),
+    )
+}
+
+/// AN OPERATION'S CITATION AT EVERY INSTANCE IS REFUSED AT LOAD (060.1 §8.20; WI-20261216-N0XG2).
+/// `n2(ok(value: "s"))` in an operation's body leaves `n2`'s `?e` at every error type, as the
+/// rule-body goal does, and is refused at load, naming `?e` and the `let` to write. With the
+/// argument's type written by a `let`, the citation passes `String`'s dictionary: one answer.
+/// Until N0XG2 the bare citation passed the absence for `?e` (then failing under [P], [D], and [B]
+/// with [R]). FAILS with N0XG2's operation-body refusal backed out: the bare citation loads.
 #[test]
-fn an_operations_citation_at_every_instance_passes_an_absence() {
+fn an_operations_citation_at_every_instance_is_refused_at_load() {
+    let errs = crate::common::load_errors_of(&with_bare_argument("everyE", "n2("));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(
+        &errs,
+        &["at every instance of `n2`'s `?e`", "with a `let` that writes it"],
+        "the bare `n2(ok(value: \"s\"))`",
+    );
     let n = call("s33.Driver.everyE");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
-        "`n2` holds of `ok(value: \"s\")`: got {n:?}",
+        "`n2` holds of `ok(value: \"s\")` at `E = String`: got {n:?}",
     );
 }
 
-/// AN OPERATION'S ROUTES ARE ALL ITS CALLEE IS PASSED. `mixed([red], ok(value: "s"))` routes the
-/// column `?a`, so the citation's routes are what `mixed` is handed, and the absence for `?e` is
-/// one of them. The operation's typer writes `ok(value: "s")`'s open `E` as its mark for a type it
-/// could not infer (`TypeVar`), which the citation reads as the open variable it is. Without that
-/// route the column `?r` reads its type off the value. Fails under [P], [D], [B], [T].
+/// AN OPERATION'S ROUTES ARE ALL ITS CALLEE IS PASSED, AND ONE IT CANNOT PASS REFUSES THE CITATION.
+/// `mixed([red], ok(value: "s"))` routes the column `?a`; the operation's typer writes
+/// `ok(value: "s")`'s open `E` as its mark for a type it could not infer (`TypeVar`), which the
+/// citation reads as the open variable it is: `mixed`'s `?e`, at every instance, refused at load
+/// (WI-20261216-N0XG2), once, and not for `?a`. With the argument's type written by a `let`, both
+/// columns are routed: one answer. Until N0XG2 the bare citation passed the absence for `?e`
+/// beside `?a`'s route (then failing under [P], [D], [B], [T]). FAILS with N0XG2's
+/// operation-body refusal backed out: the bare citation loads.
 #[test]
-fn an_operations_citation_passes_an_absence_beside_a_routed_column() {
+fn an_operations_citation_beside_a_routed_column_is_refused_for_the_open_one() {
+    let errs = crate::common::load_errors_of(&with_bare_argument("mixedN", "mixed([red], "));
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    crate::common::assert_refused_naming(&errs, &["at every instance of `mixed`'s `?e`"], "the bare `mixed`");
     let n = call("s33.Driver.mixedN");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
@@ -373,11 +429,12 @@ fn an_operations_citation_passes_an_absence_beside_a_routed_column() {
     );
 }
 
-/// THE OPERATION'S OWN, BESIDE AN ABSENCE. `n4(ok(value: v))` in `okAt[X]` puts `n4`'s `?t` at the
-/// operation's `X`, whose `SortDomain` the operation holds, and `?e` at every instance. The column's
-/// own read routes nothing (its `E` has no dictionary at load), so each parameter's is what fills
-/// it: `X`'s from the operation's frame, `E`'s the absence. At `X = Colour`, `red` is checked
-/// through `Colour`'s domain, and nothing is read off the value.
+/// THE OPERATION'S OWN, AT ITS PARAMETER. `n4(ok(value: v))` in `okAt[X]` puts `n4`'s `?t` at the
+/// operation's `X`, whose `SortDomain` the operation holds, and `n4`'s head writes `E`. Each
+/// parameter's read is what fills the column: `X`'s from the operation's frame, `E`'s `String`'s.
+/// At `X = Colour`, `red` is checked through `Colour`'s domain, and nothing is read off the value.
+/// Until WI-20261216-N0XG2 `n4`'s `E` was open, `?e` at every instance, and its read passed an
+/// absence.
 ///
 /// FOUND by the [B] back-out (the citation's parameter routes off): the goal the operation asks at
 /// run time was routed instead, and its every-instance test read `ok(value: red)` — a value with
@@ -385,11 +442,12 @@ fn an_operations_citation_passes_an_absence_beside_a_routed_column() {
 /// that holds a `Colour`. The test reads the argument's TYPE now, and a value spliced in at run
 /// time, which nothing at the goal types, is at no instance it can name.
 ///
-/// Fails under [P], [D], [V], [T], and [B] with [R]. Under [B] alone the citation routes nothing,
-/// and the goal the operation asks when it runs is routed as a query's, which reads `ok(value:
-/// red)` at `Result[T = Colour, E = ?]` and passes `Colour`'s dictionary and the absence.
+/// Fails under [P], [D], [V], [T], and [B] with [R] (measured while `E` was open). Under [B] alone
+/// the citation routes nothing, and the goal the operation asks when it runs is routed as a
+/// query's, which reads `ok(value: red)` at `Result[T = Colour, E = ?]` and passed `Colour`'s
+/// dictionary and the absence.
 #[test]
-fn an_operation_passes_its_own_dictionary_beside_an_absence() {
+fn an_operation_passes_its_own_dictionary_at_its_parameter() {
     let n = call("s33.Driver.okRed");
     assert!(
         matches!(n, Ok(anthill_core::eval::Value::Int(1))),
@@ -398,9 +456,10 @@ fn an_operation_passes_its_own_dictionary_beside_an_absence() {
 }
 
 /// AN OPERATION'S GROUND PART PASSES ITS DICTIONARY. `n4(ok(value: 5))` puts `n4`'s `?t` at
-/// `Int64`, whose domain is built at load; the citation passes it, and the absence for `?e`.
-/// Fails under [P], [D], [T] (the `E` the operation's typer could not infer read as a ground type,
-/// which builds nothing, so the citation passes nothing for it), and [B] with [R].
+/// `Int64`, whose domain is built at load; the citation passes it, and `String`'s for the `E`
+/// `n4`'s head writes. Failed under [P], [D], [T] (the `E` the operation's typer could not infer,
+/// read as a ground type, built nothing, so the citation passed nothing for it), and [B] with [R],
+/// while `E` was open (before WI-20261216-N0XG2).
 #[test]
 fn an_operations_ground_part_passes_its_dictionary() {
     let n = call("s33.Driver.okFive");
@@ -414,8 +473,8 @@ fn an_operations_ground_part_passes_its_dictionary() {
 /// nothing). `n4(ok(value: bag(items: [1])))` puts `n4`'s `?t` at `Bag`, whose domain is declined.
 /// A rule goal passes the type itself there, which the fill reads as its conformance check. An
 /// operation's route is a dictionary eval builds, and a type is none: the citation passes
-/// `__passed_type(Bag)`, which eval passes as the type (`typing::passed_type_of_route`), and the
-/// absence for `?e`. No fill reads a type off the value. Until S3.5b the citation passed nothing
+/// `__passed_type(Bag)`, which eval passes as the type (`typing::passed_type_of_route`), and
+/// `String`'s dictionary for the `E` `n4`'s head writes. No fill reads a type off the value. Until S3.5b the citation passed nothing
 /// for `?t`, and the fill read `Bag` off the value: one read, this row's count then. Fails under
 /// S3.5b's [P] (the read is back; measured, the one row of `wi_tests` that does). Under this
 /// file's [G] the type itself is passed unwrapped, as a rule goal's route passes it, and eval

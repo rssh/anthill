@@ -705,9 +705,13 @@ pub(crate) fn provider_dispatch_chain(
 /// [`provider_dispatch_chain`], with where each bound member's frame sits in it.
 pub(crate) struct DispatchLayout {
     pub(crate) chain: Rc<Vec<RequiresEntry>>,
-    /// Each member of a third sort the provision binds, with the slot of the chain each
-    /// entry of its frame chain is, in that chain's order.
-    members: Vec<(Symbol, Vec<usize>)>,
+    /// Each member of a third sort the provision binds, with where its frame sits in the
+    /// chain.
+    members: Vec<(Symbol, BoundMemberFrame)>,
+    /// WI-20261217-R4G9V — the slot holding the provider's own instance, where the provider
+    /// is a spec whose provision holds only where it does (`:- Cmp[T]`, written or written by
+    /// [`condition_spec_provisions_on_their_provider`]): the members it supplies run with it.
+    instance: Option<usize>,
 }
 
 fn provider_dispatch_layout(
@@ -738,7 +742,16 @@ fn provider_dispatch_layout(
                 };
                 at.push(i);
             }
-            members.push((kb.canonical_sym(bound.member), at));
+            let frame = match bound.kind {
+                BoundMemberKind::SpecOperation => {
+                    let [i] = at.as_slice() else {
+                        unreachable!("an operation of a spec owes one requirement, its instance")
+                    };
+                    BoundMemberFrame::Instance(*i)
+                }
+                BoundMemberKind::SortMember | BoundMemberKind::SpecBody => BoundMemberFrame::Chain(at),
+            };
+            members.push((kb.canonical_sym(bound.member), frame));
         }
     }
     let chain = if chain.len() > frame.len() {
@@ -746,7 +759,10 @@ fn provider_dispatch_layout(
     } else {
         frame
     };
-    let layout = Rc::new(DispatchLayout { chain, members });
+    let instance = (!same_sort_canonical(kb, provider, spec))
+        .then(|| chain.iter().position(|e| same_sort_canonical(kb, e.required_sort, provider)))
+        .flatten();
+    let layout = Rc::new(DispatchLayout { chain, members, instance });
     kb.provider_dispatch_chain_cache
         .borrow_mut()
         .insert((provider, spec), layout.clone());
@@ -776,11 +792,10 @@ pub(crate) struct BoundMemberRequirements {
     /// The bound operation, or the spec operation whose body in the spec the provision
     /// takes.
     pub(crate) member: Symbol,
-    /// `member` is the spec's own operation, run by its body in the spec, and `entries` are
-    /// that operation's own `requires` ([`spec_body_requirements_of_row`]).
-    pub(crate) spec_body: bool,
-    /// The member's frame chain ([`op_owner_dict_entries`]), entry for entry, at the types
-    /// the provision gives the member's parameters.
+    /// What `member` is, and so what `entries` hold.
+    pub(crate) kind: BoundMemberKind,
+    /// What the member's frame reads, at the types the provision gives the member's
+    /// parameters: per [`BoundMemberKind`].
     pub(crate) entries: Vec<RequiresEntry>,
     /// Parameters of the member's sort that its signature does not fix at the provision
     /// and that an entry names: the requirement would be owed at a type nothing chooses.
@@ -788,6 +803,46 @@ pub(crate) struct BoundMemberRequirements {
     /// A parameter of the member's sort the provision's types fix to two different types,
     /// with the two: no call of the member takes both.
     pub(crate) conflicting: Option<(Symbol, Value, Value)>,
+}
+
+/// What a member a provision takes from elsewhere is, which decides what its frame reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BoundMemberKind {
+    /// A member of a sort that is no spec it must be an instance of (`LeafDesc.describeLeaf`):
+    /// it runs by itself, and `entries` are its sort's chain ([`op_owner_dict_entries`]),
+    /// entry for entry.
+    SortMember,
+    /// An operation of a spec — a third one, neither the provision's spec nor its provider
+    /// (`Cmp.above`, bound by `Cmp provides Rel[T = T, rel = Cmp.above]` and carried to
+    /// `Pt`'s derived row): the binding is the call `Cmp.above(a, b)` at the provision's
+    /// types, which runs on that spec's instance there, so `entries` is that one
+    /// requirement, `Cmp[T = Pt]`, and the member is entered through its dictionary. Which
+    /// members are such is [`defaulted_call_owes_an_instance`]'s: every operation of a spec
+    /// with an abstract member.
+    SpecOperation,
+    /// The spec's own operation, run by its body in the spec, and `entries` are that
+    /// operation's own `requires` ([`spec_body_requirements_of_row`]).
+    SpecBody,
+}
+
+/// Where a bound member's frame sits in a provision's dispatch chain
+/// ([`provider_dispatch_chain`]), per [`BoundMemberKind`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BoundMemberFrame {
+    /// The slots holding each entry of the member's sort's chain, in that chain's order.
+    Chain(Vec<usize>),
+    /// The slot holding the dictionary of the spec the member is an operation of, which
+    /// the member is entered through.
+    Instance(usize),
+}
+
+impl BoundMemberFrame {
+    fn offset(self, by: usize) -> BoundMemberFrame {
+        match self {
+            BoundMemberFrame::Chain(at) => BoundMemberFrame::Chain(at.into_iter().map(|i| by + i).collect()),
+            BoundMemberFrame::Instance(i) => BoundMemberFrame::Instance(by + i),
+        }
+    }
 }
 
 /// The rows of the relation by which `provider` provides `spec`.
@@ -805,6 +860,14 @@ fn provision_rows(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> Vec<Pro
 /// binding is the call `lambda (x: Leaf) -> LeafDesc.describeLeaf(x)`, typed at the
 /// provision (proposal 073 §6.3), so the provision's dictionary carries what that call
 /// passes, as it carries the provision's conditions.
+///
+/// An operation of a spec ([`BoundMemberKind::SpecOperation`]) is the same call, and what it
+/// passes is that spec's instance at those types: `Cmp provides Rel[T = T, rel = Cmp.above]`,
+/// carried to `Pt`'s derived row, gives `above` with `Cmp[T = Pt]`. Before (WI-20261217-R4G9V)
+/// such a member read nothing from the dictionary and was entered with the dictionary of `Rel`
+/// in place of its own, so its call of `Cmp.cmp` dispatched through the wrong spec's
+/// dictionary — a frame-push arity error where `Rel`'s and `Cmp`'s chains differ in length,
+/// and a right answer by accident where they do not.
 ///
 /// The member's type parameters are read where the spec operation's parameters, at the
 /// provision's bindings, meet the member's. Each entry is written in the provider's own
@@ -836,8 +899,13 @@ pub(super) fn bound_member_requirements_of_row(
         if same_sort_canonical(kb, owner, row.provider) || same_sort_canonical(kb, owner, spec) {
             continue;
         }
+        let kind = if defaulted_call_owes_an_instance(kb, member, owner) {
+            BoundMemberKind::SpecOperation
+        } else {
+            BoundMemberKind::SortMember
+        };
         let chain = op_owner_dict_entries(kb, member);
-        if chain.is_empty() {
+        if chain.is_empty() && kind == BoundMemberKind::SortMember {
             continue;
         }
         // A key naming no operation of the spec is refused where the provision's coverage
@@ -878,6 +946,30 @@ pub(super) fn bound_member_requirements_of_row(
             );
         }
         let mut unfixed: Vec<Symbol> = Vec::new();
+        if kind == BoundMemberKind::SpecOperation {
+            unfixed.extend(
+                owner_params
+                    .iter()
+                    .filter(|p| !at_member.iter().any(|(q, _)| q == *p))
+                    .copied(),
+            );
+            let spec = sort_view_value(kb, owner, at_member.iter().cloned())
+                .expect("`anthill.reflect.SortView` resolves wherever a provision was loaded");
+            out.push(BoundMemberRequirements {
+                op,
+                member,
+                kind,
+                entries: vec![RequiresEntry {
+                    required_sort: owner,
+                    spec,
+                    supply: SupplySource::Required,
+                    binder: None,
+                }],
+                unfixed,
+                conflicting,
+            });
+            continue;
+        }
         let mut entries = Vec::with_capacity(chain.len());
         for e in chain.entries() {
             for &p in &owner_params {
@@ -898,7 +990,7 @@ pub(super) fn bound_member_requirements_of_row(
         out.push(BoundMemberRequirements {
             op,
             member,
-            spec_body: false,
+            kind,
             entries,
             unfixed,
             conflicting,
@@ -1024,7 +1116,7 @@ pub(super) fn spec_body_requirements_of_row(
         out.push(BoundMemberRequirements {
             op: short_name_of(kb.qualified_name_of(op)).to_string(),
             member: op,
-            spec_body: true,
+            kind: BoundMemberKind::SpecBody,
             entries,
             unfixed,
             conflicting: None,
@@ -1083,15 +1175,15 @@ fn bind_member_params(
     }
 }
 
-/// The slots of `provider`'s dispatch chain under `spec` ([`provider_dispatch_chain`]) that
-/// hold the frame of `member`, a member of a third sort the provision binds — one per entry
-/// of the member's frame chain, in its order. `None` where the chain lays no such member out.
+/// Where `provider`'s dispatch chain under `spec` ([`provider_dispatch_chain`]) holds the
+/// frame of `member`, a member of a third sort the provision binds ([`BoundMemberFrame`]).
+/// `None` where the chain lays no such member out.
 pub(crate) fn bound_member_slots(
     kb: &mut KnowledgeBase,
     provider: Symbol,
     spec: Symbol,
     member: Symbol,
-) -> Option<Vec<usize>> {
+) -> Option<BoundMemberFrame> {
     let member_canon = kb.canonical_sym(member);
     provider_dispatch_layout(kb, provider, spec)
         .members
@@ -2908,7 +3000,7 @@ impl DictLayout {
     /// WI-866 — the layout a PRODUCER actually built, from the lengths of the two
     /// half-lists it emitted. [`dict_layout`] is the same shape PREDICTED from the
     /// two sorts alone, for the consumers that hold no goal (`expand_dispatching_dict`
-    /// at the frame push, `stand_in_requirement`); this is the one derived from the
+    /// at the frame push, `own_sort_dictionary`); this is the one derived from the
     /// list itself, so the NUMBER has the same single source the ORDER does.
     ///
     /// FOLDS THE SELF CASE, exactly as [`dict_layout`] does, so a produced and a
@@ -3001,19 +3093,32 @@ impl DictLayout {
         }
     }
 
-    /// The dictionary slots that hold the frame of `member`, a member of a third sort the
-    /// provision binds ([`bound_member_slots`]), one per entry of its frame chain. `None`
+    /// Where the dictionary holds the frame of `member`, a member of a third sort the
+    /// provision binds ([`bound_member_slots`]), as slots of the whole dictionary. `None`
     /// where the provision binds no such member, and for a self-provider's one list.
     pub(crate) fn bound_member_slots(
         &self,
         kb: &mut KnowledgeBase,
         member: Symbol,
-    ) -> Option<Vec<usize>> {
+    ) -> Option<BoundMemberFrame> {
         if same_sort_canonical(kb, self.spec, self.provider) {
             return None;
         }
-        let at = bound_member_slots(kb, self.provider, self.spec, member)?;
-        Some(at.into_iter().map(|i| self.spec_len + i).collect())
+        Some(bound_member_slots(kb, self.provider, self.spec, member)?.offset(self.spec_len))
+    }
+
+    /// WI-20261217-R4G9V — the slot of the dictionary holding its provider's own instance, where
+    /// the provider is a spec whose provision holds only where it does (`Cmp provides Rel[T = T,
+    /// rel = Cmp.above]`, conditioned on `Cmp[T]`): `Rel`'s dictionary at `Pt` holds `Pt`'s `Cmp`
+    /// there, and a member of `Cmp` dispatched through it runs with that one. `None` for every
+    /// other provider, and for a self-provider's one list.
+    pub(crate) fn provider_instance_slot(&self, kb: &mut KnowledgeBase) -> Option<usize> {
+        if same_sort_canonical(kb, self.spec, self.provider) {
+            return None;
+        }
+        provider_dispatch_layout(kb, self.provider, self.spec)
+            .instance
+            .map(|i| self.spec_len + i)
     }
 
     /// Render the two halves for the arity diagnostic — a bare "expected N" cannot
@@ -3751,7 +3856,7 @@ fn supplies_any_operation_of(kb: &KnowledgeBase, subject: Symbol, target: Symbol
 /// The last dotted segment of an operation's local name — the identity
 /// `find_operation_in_scope` and `build_sort_ops_table` use to decide that a carrier's
 /// member backs a spec op.
-fn short_op_name(kb: &KnowledgeBase, op: Symbol) -> &str {
+pub(super) fn short_op_name(kb: &KnowledgeBase, op: Symbol) -> &str {
     kb.local_name_of(op).rsplit('.').next().unwrap_or("")
 }
 

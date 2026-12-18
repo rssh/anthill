@@ -1180,7 +1180,7 @@ namespace c6gk8.guard
     entity m(n: Int64)
     provides PartialEq[T = Money]
     provides Eq[T = Money]
-    provides PartialOrd[T = Money]
+    provides PartialOrd[T = Money, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Money]
     provides Ord[T = Money]
     operation eq(a: Money, b: Money) -> Bool = match a case m(x) -> (match b case m(y) -> PartialEq.eq(x, y))

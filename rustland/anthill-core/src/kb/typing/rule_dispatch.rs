@@ -2414,7 +2414,16 @@ fn stored_call_bracket_instances(
         BridgeRequirements::Ambiguous { requirement, candidates } => {
             Some(format!("`{requirement}` is answered by {}, and the bracket names none", candidates.join(", ")))
         }
-        BridgeRequirements::NoneNeeded | BridgeRequirements::Resolved(..) => None,
+        // The arguments pinned a goal no provider answers: a defect the bracket's types show.
+        BridgeRequirements::Refused {
+            spec_sort,
+            why: why @ UnavailableWhy::NoProvider { .. },
+        } => Some(refused_requirement_detail(kb, functor, spec_sort, &why)),
+        // A slot the literal arguments leave undetermined — the others stand for a fresh
+        // variable, which fixes no type — says nothing about the bracket: the run reads the
+        // call with its evaluated arguments, and refuses it there if they leave it so too
+        // (WI-20261216-N0XG2).
+        BridgeRequirements::Refused { .. } | BridgeRequirements::NoneNeeded | BridgeRequirements::Resolved(..) => None,
     };
     if let Some(detail) = refused {
         st.found.push(ClauseDisagreement {

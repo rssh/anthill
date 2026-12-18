@@ -22,6 +22,12 @@
 //! (`dispatch_resolved_operation`), as §8.3 says, so a pinned call answers what the
 //! resolver's semantic equality answers.
 //!
+//! WI-20261217-R4G9V rewrote the tower these rows ran on: `PartialOrd`'s `gt`/`gte`/`lt`/`lte`
+//! are written from its own `partialCompare`, and `WeakOrd provides PartialOrd` binds that to
+//! `some(compare(a, b))`, where `PartialOrd.gt` required `WeakOrd[T]`. The rows keep their
+//! answers; the fixtures' `provides PartialOrd` bind `partialCompare` to `WeakOrd`'s, and
+//! (3) is driven on a user spec (`a_provision_taking_the_body_owes_its_requires`).
+//!
 //! ## Back-out
 //!
 //! - `PartialOrd.gt` registered as a builtin again (`register_builtin_tag_as` for
@@ -80,7 +86,7 @@ fn point_program(ns: &str, own_gt: bool, tail: &str) -> String {
     entity pt(x: Int64, y: Int64)
     provides PartialEq[Point]
     provides Eq[Point]
-    provides PartialOrd[Point]
+    provides PartialOrd[T = Point, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Point]
     operation eq(a: Point, b: Point) -> Bool =
       match a
@@ -160,7 +166,8 @@ fn the_carriers_own_member_answers_every_spelling() {
 }
 
 /// A carrier writing `compare` alone takes `PartialOrd.gt`'s body, which derives the answer
-/// from it: `true` for `pt(2, 1)` over `pt(1, 9)`, in every spelling. Fails with
+/// from it through `partialCompare`, `WeakOrd`'s `some(compare(a, b))`: `true` for `pt(2, 1)`
+/// over `pt(1, 9)`, in every spelling. Fails with
 /// `PartialOrd.gt` a builtin again, as the row above does.
 #[test]
 fn a_carrier_writing_compare_alone_takes_the_spec_body() {
@@ -169,61 +176,65 @@ fn a_carrier_writing_compare_alone_takes_the_spec_body() {
     assert!(wrong.is_empty(), "every spelling answers `compare`'s `true`; got {got:?}");
 }
 
-/// The body written in `PartialOrd` requires `WeakOrd[T]`; a provision taking it owes that at
-/// its own type, and is refused where it does not hold, with no call anywhere. The advised
-/// repairs answer: providing `WeakOrd` (with its `compare`), or writing `gt`, `gte`, `lt`
-/// and `lte`. Fails with `spec_body_requirements_of_row` answering nothing: it loads clean.
+/// A body written in a spec that `requires` something (`Shape.area requires Sized[T]`): a
+/// provision taking it owes that at its own type, and is refused where it does not hold, with
+/// no call anywhere. The advised repairs answer: providing `Sized`, or writing `area`. Fails
+/// with `spec_body_requirements_of_row` answering nothing: it loads clean.
+///
+/// WRITTEN ON `PartialOrd.gt`'s `requires WeakOrd[T]` until WI-20261217-R4G9V, which wrote
+/// `PartialOrd`'s defaults from its own `partialCompare`, so no stdlib default requires another
+/// spec now. The rule this pins is WI-20261216-P0R3N's to replace (kernel-language §8.7).
 #[test]
 fn a_provision_taking_the_body_owes_its_requires() {
     let program = |members: &str| {
         format!(
             r#"namespace sm910.order
-  import anthill.prelude.{{Int64, Bool, WeakOrd, PartialOrd, PartialEq, Eq}}
+  import anthill.prelude.{{Int64, Bool}}
   import anthill.kernel.{{unify}}
+  sort Sized
+    sort T = ?
+    operation size(x: T) -> Int64
+  end
+  sort Shape
+    sort T = ?
+    operation area(x: T) -> Int64 requires Sized[T] = Int64.mul(Sized.size(x), 2)
+  end
   sort Blob
-    import anthill.prelude.{{Int64, Bool, WeakOrd, PartialOrd, PartialEq, Eq}}
+    import anthill.prelude.{{Int64}}
     entity blob(v: Int64)
-    provides PartialEq[Blob]
-    provides Eq[Blob]
-    provides PartialOrd[Blob]
+    provides Shape[T = Blob]
 {members}  end
-  operation probe() -> Bool = PartialOrd.gt(blob(2), blob(1))
+  operation probe() -> Int64 = Shape.area(blob(2))
   rule answer(?r) :- unify(?r, probe())
 end
 "#
         )
     };
     let errors = crate::common::load_errors_of(&program(""));
-    for op in ["gt", "gte", "lt", "lte"] {
-        crate::common::assert_refused_naming(
-            &errors,
-            &[
-                &format!("'sm910.order.Blob' provides 'anthill.prelude.PartialOrd' and writes no `{op}` of its own"),
-                "'sm910.order.Blob' does not provide 'anthill.prelude.WeakOrd'",
-            ],
-            "`Blob` taking the ordering bodies without `WeakOrd`",
-        );
-    }
-    let compare = "    provides WeakOrd[Blob]
-    \
-                   operation compare(a: Blob, b: Blob) -> Int64 = match a\n      \
-                   case blob(x) -> match b\n        case blob(y) -> WeakOrd.compare(x, y)\n";
-    let own = "    operation gt(a: Blob, b: Blob) -> Bool = true\n    \
-               operation gte(a: Blob, b: Blob) -> Bool = true\n    \
-               operation lt(a: Blob, b: Blob) -> Bool = false\n    \
-               operation lte(a: Blob, b: Blob) -> Bool = false\n";
-    for (repair, members) in [("WeakOrd", compare), ("its own members", own)] {
+    crate::common::assert_refused_naming(
+        &errors,
+        &[
+            "'sm910.order.Blob' provides 'sm910.order.Shape' and writes no `area` of its own",
+            "'sm910.order.Blob' does not provide 'sm910.order.Sized'",
+        ],
+        "`Blob` taking `Shape.area`'s body without `Sized`",
+    );
+    let sized = "    provides Sized[T = Blob]\n    \
+                 operation size(x: Blob) -> Int64 = match x\n      case blob(v) -> v\n";
+    let own = "    operation area(x: Blob) -> Int64 = 7\n";
+    for (repair, members, want) in [("Sized", sized, 4), ("its own member", own, 7)] {
         let mut kb = crate::common::load_kb_with(&program(members));
         let rows = crate::common::query_unary(&mut kb, "sm910.order.answer");
         assert!(
-            matches!(rows.as_slice(), [(Value::Bool(true), true)]),
-            "the repair by {repair} answers `true`; got {rows:?}"
+            matches!(rows.as_slice(), [(Value::Int(n), true)] if *n == want),
+            "the repair by {repair} answers {want}; got {rows:?}"
         );
     }
 }
 
 /// A generic caller holding `PartialOrd[T = A]` calls `PartialOrd.gt` through that
-/// dictionary and owes the body's `WeakOrd[T = A]` nothing: it loads, and answers at each
+/// dictionary (whose body owed `WeakOrd[T = A]` until WI-20261217-R4G9V, and owes nothing
+/// now): it loads, and answers at each
 /// carrier its own way — `Int64`'s primitive, `Float`'s IEEE order, a carrier's own `gt`,
 /// a carrier's `compare` through the body. A caller holding nothing of the spec owes the
 /// instance the call is at, as a call of a body-less spec operation does (proposal 073

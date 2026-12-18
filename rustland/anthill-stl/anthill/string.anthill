@@ -55,7 +55,10 @@ namespace anthill.prelude
     provides PartialEq[T = String]
     provides Eq[T = String]
     provides Hash[T = String]
-    provides PartialOrd[T = String]
+    -- Written beside `Ord` so that `>` at String is the host `gt` above, one call
+    -- (WI-876); its `partialCompare` is `WeakOrd`'s, `some(compare(a, b))` on this
+    -- carrier's `compare` (WI-20261217-R4G9V).
+    provides PartialOrd[T = String, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = String]
   end
 end

@@ -819,7 +819,7 @@ fn provision_requirement_errors(
                     spec: kb.qualified_name_of(p.spec).to_string(),
                     op: bound.op.clone(),
                     member: kb.qualified_name_of(bound.member).to_string(),
-                    spec_body: bound.spec_body,
+                    kind: bound.kind,
                     required: kb.qualified_name_of(required).to_string(),
                     clause: None,
                     failure,
@@ -886,7 +886,7 @@ fn provision_requirement_errors(
                         spec: kb.qualified_name_of(p.spec).to_string(),
                         op: bound.op.clone(),
                         member: kb.qualified_name_of(bound.member).to_string(),
-                        spec_body: bound.spec_body,
+                        kind: bound.kind,
                         required: kb.qualified_name_of(required).to_string(),
                         clause,
                         failure: requirement_failure_of(

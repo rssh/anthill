@@ -77,7 +77,9 @@ namespace anthill.prelude
     -- WI-644 / proposal 004: Int64 is lawful — partial bases + total markers.
     provides PartialEq[T = Int64]
     provides Eq[T = Int64]
-    provides PartialOrd[T = Int64]
+    -- WI-20261217-R4G9V: as the rust binding writes it — its `partialCompare` is `WeakOrd`'s,
+    -- `some(compare(a, b))` on this carrier's `compare`.
+    provides PartialOrd[T = Int64, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = Int64]
     provides Numeric[T = Int64]
     -- WI-20260824-VT8CF: the C++ backend's `Int64` is the same Euclidean domain the

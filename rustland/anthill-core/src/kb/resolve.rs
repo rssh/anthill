@@ -10788,17 +10788,6 @@ impl KnowledgeBase {
             ));
         };
         match impl_item.to_value().head(self) {
-            // 077 S3.3 — an ABSENCE a citation passed (060.1 §8.20, WI-857's marker): read, it is
-            // refused, naming why nothing was passed.
-            ViewHead::Ident(s)
-            | ViewHead::Functor {
-                functor: s,
-                pos_arity: 0,
-                ..
-            } if super::typing::is_absence_marker(self, s) => Err(DomainEvidence::NoDomain(
-                super::typing::marker_refusal(self, s)
-                    .expect_err("an absence marker is refused"),
-            )),
             ViewHead::Ident(s)
             | ViewHead::Functor {
                 functor: s,
@@ -12366,7 +12355,7 @@ impl KnowledgeBase {
         let eq = self.eq_functor();
         let member = self
             .try_resolve_symbol("anthill.prelude.Bool")
-            .and_then(|bool_sort| super::typing::resolve_op_target_checked(self, bool_sort, eq).ok())
+            .and_then(|bool_sort| super::typing::resolve_op_target(self, bool_sort, eq).ok())
             .filter(|member| *member != eq)
             .ok_or_else(|| "a condition is read at `Bool`'s `eq`, and `Bool` provides none".to_string())?;
         let child = |v: Value| match v {
@@ -13187,12 +13176,6 @@ impl KnowledgeBase {
                     }
                 }
                 Some((_, BridgeSlot::Supplied(dict))) => dict.clone(),
-                // The absence the bridge records for this slot, refused by the call when the
-                // form runs it.
-                Some((_, BridgeSlot::Absent { spec_sort, why })) => {
-                    let (spec_sort, why) = (*spec_sort, why.clone());
-                    return self.bind_absence(out, spec_sort, why, subst);
-                }
                 None => {
                     return BuiltinResult::Error(ResolveError::new(format!(
                         "a derived slot read names slot {slot} of `{}`, whose chain has {}",
@@ -13201,6 +13184,14 @@ impl KnowledgeBase {
                     )))
                 }
             },
+            // WI-20261216-N0XG2 — a slot of the callee's chain the values build no dictionary
+            // for: the call is refused here, naming it, where it used to bind an absence the
+            // call refused only when it ran.
+            BridgeRequirements::Refused { spec_sort, why } => {
+                return BuiltinResult::Error(ResolveError::new(
+                    super::typing::refused_requirement_detail(self, op_functor, spec_sort, &why),
+                ))
+            }
             // A slot read stands only for a callee whose chain has the slot.
             BridgeRequirements::NoneNeeded => {
                 return BuiltinResult::Error(ResolveError::new(format!(
@@ -13222,24 +13213,6 @@ impl KnowledgeBase {
             UnifyOutcome::Delay => BuiltinResult::delay(),
             _ => BuiltinResult::Failure,
         }
-    }
-
-    /// Bind a read's `out` to the dictionary that records `why` no provider of `spec_sort`
-    /// stands there ([`super::typing::dictionary_of_absence`]), refused by whatever reads it.
-    fn bind_absence(
-        &mut self,
-        out: Value,
-        spec_sort: Symbol,
-        why: super::typing::UnavailableWhy,
-        subst: &Substitution,
-    ) -> BuiltinResult {
-        let Some(dict) = super::typing::dictionary_of_absence(self, spec_sort, why) else {
-            return BuiltinResult::Error(ResolveError::new(format!(
-                "no dictionary sort to record that `{}` has no provider",
-                self.qualified_name_of(spec_sort),
-            )));
-        };
-        self.bind_read_out(out, dict.into_value(), subst)
     }
 
     /// WI-1040 — the `out` arm of [`Self::builtin_find_dictionary`]: fetch the
@@ -13449,14 +13422,16 @@ impl KnowledgeBase {
             }
             // A CARRIER KNOWN TO PROVIDE NO INSTANCE: the requirement is not available, and
             // the read fails — written by the author or inferred for a woven call alike. A
-            // missing provider is no undecided answer. A call under a form may not run, so
-            // its read binds the absence instead, which the call refuses when it does run.
+            // missing provider is no undecided answer. A call under a form is the read's whole
+            // reason, and it is refused here, naming the requirement (WI-20261216-N0XG2): it
+            // used to bind an absence the call refused only when it ran, so that a branch not
+            // taken cost the clause nothing.
             FindDictFetch::Guard(FindDictOutcome::DontFire) if in_form && !supplied => {
-                let why = super::typing::UnavailableWhy::NoProvider {
-                    goal: self.qualified_name_of(spec_sort).to_string(),
-                    why: "it has no provision at the call's carrier".to_string(),
-                };
-                return self.bind_absence(out, spec_sort, why, subst);
+                return BuiltinResult::Error(ResolveError::new(format!(
+                    "a call under a form needs a dictionary of `{}`, and the call's carrier has no \
+                     provision of it",
+                    self.qualified_name_of(spec_sort),
+                )));
             }
             FindDictFetch::Guard(FindDictOutcome::DontFire) => return BuiltinResult::Failure,
             // The carried type is not readable yet (the witness value is unbound).
@@ -15845,6 +15820,10 @@ impl KnowledgeBase {
                 ));
                 return Err(());
             }
+            BridgeRequirements::Refused { spec_sort, why } => {
+                faults.fault(super::typing::refused_requirement_detail(self, op, spec_sort, &why));
+                return Err(());
+            }
         };
         let names = super::typing::op_dict_entries(self, op).names(self);
         let mut slots: Vec<Option<crate::eval::value::Dictionary>> = Vec::with_capacity(names.len());
@@ -15852,7 +15831,7 @@ impl KnowledgeBase {
             let dict = match trees.iter().find(|(n, _)| n == name).map(|(_, slot)| slot) {
                 Some(BridgeSlot::Resolved(tree)) => super::typing::dictionary_of_tree(self, tree),
                 Some(BridgeSlot::Supplied(dict)) => Some(dict.clone()),
-                Some(BridgeSlot::Absent { .. }) | None => None,
+                None => None,
             };
             // Every slot is the bracket's to fill: what it leaves unfilled is named here, not
             // left to a derivation from arguments `empty` has none of.
@@ -15892,9 +15871,29 @@ impl KnowledgeBase {
             DictionaryOwed::Nothing => false,
         };
         (covered
-            && super::typing::resolve_op_target_checked(self, provider, op)
+            && self
+                .member_through(crate::eval::value::Dictionary::from_view(self, &dict).as_ref(), provider, op)
                 .is_ok_and(|entered| entered == op))
         .then_some((spec_op, dict))
+    }
+
+    /// WI-20261025-MS797 — the member eval enters for `spec_op` through `dict`, whose provider is
+    /// `provider`: resolved at the application the dictionary carries, as eval's dispatch
+    /// resolves it ([`super::typing::resolve_dictionary_op`]), so a provider supplying `spec_op`
+    /// apart at the applications it provides the spec at answers at the one this dictionary is
+    /// for. Read at `provider` alone, such a call through a clause's dictionary, and a call the
+    /// typer classified with one, were refused and left unreduced. A dictionary the view does not
+    /// read is resolved at `provider`, the `impl` it names, which is all that is read of it.
+    fn member_through(
+        &self,
+        dict: Option<&crate::eval::value::Dictionary>,
+        provider: Symbol,
+        spec_op: Symbol,
+    ) -> Result<Symbol, super::typing::ProviderSupplyRefusal> {
+        match dict {
+            Some(dict) => super::typing::resolve_dictionary_op(self, dict, spec_op),
+            None => super::typing::resolve_op_target(self, provider, spec_op),
+        }
     }
 
     /// WI-20260925-P7VP4 — the dictionary a woven call's requirement variable is BOUND to in
@@ -15920,21 +15919,25 @@ impl KnowledgeBase {
     /// `Dictionary(sub₀ … subₙ₋₁, impl: S)` — the ONE shape WI-1019's view also
     /// announces for an eval handle, read here through the ordinary `impl` accessor
     /// so this site does not care which side built it. `S` names
-    /// the impl, and [`super::typing::resolve_op_target_checked`] maps `(S, spec op)`
+    /// the impl, and [`super::typing::resolve_op_target`] maps `(S, spec op)`
     /// to the member — the SAME `(impl_sort, op_short)` table eval's
     /// `dispatch_via_sort_ops_table` reads, so the two crossings cannot pick
-    /// different members for one dictionary, and WI-857's `NoProvider` marker is
-    /// refused here exactly as it is there.
+    /// different members for one dictionary. A dictionary always names a provider
+    /// (WI-20261216-N0XG2).
     ///
     /// `None` — the caller leaves the call un-reduced — when the variable is still
     /// unbound, when the channel is not a single dictionary, or when the table has
     /// no member. Never a fallback to the spec op itself: that is the wrong answer.
-    /// And when the dictionary's provider gives the operation no single implementation (two
-    /// suppliers, or a different one at each sort it provides the spec at — WI-20261025-ZAWX9
-    /// for a defaulted operation, WI-20261025-7K84M for a body-less one): the call is
-    /// unreduced as value direction leaves one it
-    /// refuses (`UnstampedDispatch::Refused`), this function having no error channel to
-    /// raise it on, and the clause reaches no definite answer.
+    /// And when the dictionary's provider gives the operation no single implementation: the
+    /// call is unreduced as value direction leaves one it refuses
+    /// (`UnstampedDispatch::Refused`), this function having no error channel to raise it on,
+    /// and the clause reaches no definite answer. WI-20261025-MS797 took the two refusals a
+    /// program met here to where they are decided. A provider supplying the operation apart
+    /// at the applications it provides the spec at is resolved at the one the dictionary
+    /// carries (`at`, WI-20261122-CXR5B), as eval resolves it; and two suppliers in a clause's
+    /// dictionary are refused at load where the goal builds it (`fetch_at_goal`), as at an
+    /// operation's call (WI-20261025-7K84M). What is left is a dictionary carrying no `at`, or
+    /// one fetched when the clause runs.
     ///
     /// **THE PAIR'S SECOND HALF IS ITS OWN `Option`, and the nesting is the point**
     /// (WI-20260909-NAR1X). The MEMBER is what this function has always answered, off
@@ -15975,7 +15978,8 @@ impl KnowledgeBase {
             } => s,
             _ => return None,
         };
-        let target = super::typing::resolve_op_target_checked(self, impl_sym, spec_op).ok()?;
+        let handle = self.dictionary_of_binding(&dict);
+        let target = self.member_through(handle.as_ref(), impl_sym, spec_op).ok()?;
         // WI-20260909-NAR1X — THE DICTIONARY COMES BACK BESIDE THE MEMBER IT SELECTED,
         // read CARRIER-NEUTRALLY, and it is an `Option` of its own.
         //
@@ -16002,7 +16006,6 @@ impl KnowledgeBase {
         // WHY THE SUBTREE AND NOT THE IMPL SYMBOL: `060-typedomains-implementation.md`
         // §4.1 — "the components' types live in the subtree, so the subtree is what must
         // cross". The symbol FINDS the member; running it is what needs the tree.
-        let handle = self.dictionary_of_binding(&dict);
         Some((target, handle))
     }
 
@@ -16521,7 +16524,7 @@ impl KnowledgeBase {
             EvalError::Internal("a hash through a dictionary, in a KB that declares no `Hash`".to_string())
         })?;
         let member = super::typing::resolve_dictionary_op(self, dict, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, dict.impl_sort(), refusal))?;
+            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, refusal))?;
         let Some(outcome) = self.run_in_bridge_interp(|interp| {
             interp.call_op_bridged(member, &[x], Some((spec_op, dict)), &[])
         }) else {
@@ -16549,7 +16552,7 @@ impl KnowledgeBase {
     ) -> Result<BridgeEqOutcome, EvalError> {
         let spec_op = self.eq_functor();
         let member = super::typing::resolve_dictionary_op(self, dict, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, dict.impl_sort(), refusal))?;
+            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, refusal))?;
         let Some(outcome) = self.run_in_bridge_interp(|interp| {
             interp.call_op_bridged(member, &[a, b], Some((spec_op, dict)), &[])
         }) else {

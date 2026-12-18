@@ -74,6 +74,7 @@ pub(super) fn relation_reference_type(
         unopened,
         params,
         Vec::new(),
+        expected_read == ExpectedRead::Refused,
     );
     Ok(ty)
 }
@@ -1209,6 +1210,7 @@ pub(super) fn relation_reference_type_applied(
         unopened,
         params,
         selections,
+        expected_read == ExpectedRead::Refused,
     );
     Ok(ty)
 }
@@ -1528,8 +1530,15 @@ pub(crate) enum CitedFrom {
     /// requirement it leaves open is refused (proposal 073 §6.2), and so is a typed column it
     /// cites at a type of the operation's own that holds no `SortDomain` (077 S3.5d,
     /// [`CarriedMisfit::UnheldDomain`]). `citing` is the operation, `None` in a `const`'s body;
-    /// `sort_rigids` is how many leading `param_rigids` are its sort's.
-    Body { citing: Option<Symbol>, sort_rigids: usize },
+    /// `sort_rigids` is how many leading `param_rigids` are its sort's. `expected_refused`: the
+    /// type the citation is expected at did not fit it, which the expected-type check reports,
+    /// so a part it would have fixed is left open, and is not refused again as at every
+    /// instance (WI-20261216-N0XG2).
+    Body {
+        citing: Option<Symbol>,
+        sort_rigids: usize,
+        expected_refused: bool,
+    },
     /// A rule-body goal read as a citation. The goal's own router completes what its bracket
     /// leaves ([`super::rule_goal_routes`]).
     RuleGoal,
@@ -1556,6 +1565,7 @@ fn citation_routes(
     unopened: Vec<CitedParam>,
     declared: Vec<(Symbol, Value)>,
     selections: Vec<InstanceSelection>,
+    expected_refused: bool,
 ) {
     let pending = PendingCitationRoutes {
         occ: Rc::clone(occ),
@@ -1572,6 +1582,7 @@ fn citation_routes(
         from: CitedFrom::Body {
             citing: env.enclosing_op(),
             sort_rigids: env.enclosing_instance_param_rigids().len(),
+            expected_refused,
         },
     };
     kb.pending_citation_routes.push(pending);
@@ -1589,6 +1600,14 @@ fn route_citation(kb: &mut KnowledgeBase, pending: PendingCitationRoutes) {
         pending.occ.set_op_dicts(routes);
     }
     refuse_goals_left_free(kb, &pending, &mut Vec::new(), &mut misfits);
+    // WI-20261216-N0XG2 — a type the argument is at every instance of is refused where nothing
+    // else refuses the citation: a requirement the same type leaves unsupplied is, once, and an
+    // expected type that did not fit is (the part it would have fixed is open, not at every
+    // instance).
+    let expected_refused = matches!(pending.from, CitedFrom::Body { expected_refused: true, .. });
+    if expected_refused || misfits.iter().any(|m| !matches!(m, CarriedMisfit::EveryInstance { .. })) {
+        misfits.retain(|m| !matches!(m, CarriedMisfit::EveryInstance { .. }));
+    }
     for misfit in misfits {
         let refusal = citation_misfit_error(kb, pending.relation, pending.occ.span, misfit);
         kb.citation_refusals.push(refusal);
@@ -1749,6 +1768,16 @@ pub(super) fn citation_misfit_error(
             relation,
             sort,
             type_param: param,
+        },
+        CarriedMisfit::EveryInstance { open } => TypeError::Other {
+            site: TypeError::here(),
+            span,
+            context: TypeErrorContext::Rule {
+                name: relation,
+                field: RuleField::Whole,
+            },
+            expected: "a type this citation fixes for each `SortDomain` its columns read".to_string(),
+            actual: every_instance_refusal_text(kb, relation, &open, true),
         },
         CarriedMisfit::UnheldDomain { citing, at } => {
             let (whose, written) = at.said();
@@ -2087,7 +2116,7 @@ fn citation_requirement_routes(
             // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` at the
             // type this citation fixes it to.
             if let Some(p) = domain_param_read_slot(kb, read) {
-                let route = domain_param_citation_route(kb, pending, p, &fresh, &carrier_subst, misfits);
+                let route = domain_param_citation_route(kb, pending, rid, p, &fresh, &carrier_subst, misfits);
                 any |= route.is_some();
                 routes.push(route);
                 continue;
@@ -2617,6 +2646,7 @@ fn goal_edge_citation(
 fn domain_param_citation_route(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,
+    rid: crate::kb::RuleId,
     p: u32,
     fresh: &[VarId],
     carrier_subst: &Substitution,
@@ -2627,7 +2657,7 @@ fn domain_param_citation_route(
     }
     let at = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned()?;
     let at = walk_type_deep_value(kb, carrier_subst, &at);
-    domain_route_at(kb, pending, at, misfits)
+    domain_route_at(kb, pending, at, &|kb| every_instance_slot(kb, rid, p), misfits)
 }
 
 /// Proposal 077 S3b.6b+ — what a citation passes clause `rid`'s IMPLICIT `SortDomain` read at
@@ -2672,17 +2702,19 @@ fn domain_type_citation_route(
     }
     let (opened, _) = crate::kb::node_occurrence::open_value_type(kb, tau, fresh);
     let at = walk_type_deep_value(kb, carrier_subst, &opened);
-    domain_route_at(kb, pending, at, misfits)
+    domain_route_at(kb, pending, at, &|kb| EveryInstanceOf::Type(type_display_name_value(kb, tau)), misfits)
 }
 
 /// The route of a `SortDomain` read a citation fixes at the type `at` — a typed column's
 /// parameter read ([`domain_param_citation_route`]) or a rule's implicit read
 /// ([`domain_type_citation_route`]) — laid out as [`domain_dictionary_over`] lays a dictionary
-/// out, each part as [`domain_param_citation_route`] says.
+/// out, each part as [`domain_param_citation_route`] says. `open` says what the read is of, as a
+/// refusal names it where the argument is at every instance of the type: asked only then.
 fn domain_route_at(
     kb: &mut KnowledgeBase,
     pending: &PendingCitationRoutes,
     at: Value,
+    open: &dyn Fn(&mut KnowledgeBase) -> EveryInstanceOf,
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
     // The typer's mark for a type it could not infer (`[]` is `List[T = ??T]`, `ok(value: "s")`
@@ -2696,6 +2728,8 @@ fn domain_route_at(
     let (mut at_rigid, mut at_ground) = (Vec::new(), Vec::new());
     // The first part at a type of the operation's own that nothing it holds reaches.
     let unheld: std::cell::RefCell<Option<UnheldAt>> = std::cell::RefCell::new(None);
+    // WI-20261216-N0XG2 — a part the argument is at every instance of: refused, not passed.
+    let every_instance = std::cell::Cell::new(false);
     let built = domain_dictionary_over(
         kb,
         &syms,
@@ -2710,7 +2744,10 @@ fn domain_route_at(
                 }
                 route
             }
-            Var::Global(_) if in_operation => every_instance_absence(kb),
+            Var::Global(_) if in_operation => {
+                every_instance.set(true);
+                None
+            }
             _ => None,
         },
         // An operation's route is a dictionary eval builds, as its column read's is: a ground
@@ -2731,6 +2768,10 @@ fn domain_route_at(
             }
         },
     );
+    if every_instance.get() {
+        misfits.push(CarriedMisfit::EveryInstance { open: open(kb) });
+        return None;
+    }
     let built = built.filter(|_| at_rigid.is_empty() && at_ground.is_empty());
     // 077 S3.5b — at a WHOLE closed type with no domain to build (a sort no `SortDomain`
     // provision covers, a function type), the type itself, as a rule goal passes it: eval passes
@@ -2759,7 +2800,7 @@ fn domain_route_at(
 /// requirement names it: its sort's parameter or its own, by the body's `param_rigids`. A sort's
 /// parameter is named by its declaration: the variable the bridge holds for it is not.
 fn unheld_rigid(kb: &KnowledgeBase, pending: &PendingCitationRoutes, v: Var) -> UnheldAt {
-    let CitedFrom::Body { citing, sort_rigids } = pending.from else {
+    let CitedFrom::Body { citing, sort_rigids, .. } = pending.from else {
         unreachable!("a rigid is held to the operation's requirements in an operation's body alone")
     };
     let rigid_name = || match v.as_rigid() {
@@ -3261,6 +3302,11 @@ pub(crate) enum CarriedMisfit {
     /// passes the column's read ([`domain_param_citation_route`]). `citing` is the operation,
     /// `None` in a `const`'s body.
     UnheldDomain { citing: Option<Symbol>, at: UnheldAt },
+    /// WI-20261216-N0XG2 — the citation's argument is at every instance of a type the cited
+    /// clause reads the `SortDomain` of (`ok(value: "s")` at `Result[T = String, E = ?e]`): it
+    /// holds no value of that type and nothing names it, so no dictionary is built for it.
+    /// `open`, what of the clause that type is.
+    EveryInstance { open: EveryInstanceOf },
 }
 
 /// What the type an operation's citation leaves without a `SortDomain` is to the operation

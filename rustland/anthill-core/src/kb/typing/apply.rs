@@ -4525,6 +4525,78 @@ fn check_apply_call(
                                     kb, fn_sym, spec_sort, &elsewhere, span,
                                 ));
                             }
+                            // WI-20261217-R4G9V — THE INSTANCE BUILT FROM WHAT THE CALLER
+                            // HOLDS, as a body-less operation's dispatch builds it: a provision
+                            // whose conditions the caller's requirements answer. `wGt[A](a: A,
+                            // b: A) requires WeakOrd[T = A] = PartialOrd.gt(a, b)` holds no
+                            // `PartialOrd[A]`, and `WeakOrd provides PartialOrd[…] :-
+                            // WeakOrd[T]` (kernel-language §5.1) is one at `A` from the
+                            // `WeakOrd[A]` it does hold. Before, the call was refused "missing
+                            // `requires PartialOrd`" where its body-less twin loaded and ran.
+                            let dispatch_sigma = SigmaCtx {
+                                subst: &subst,
+                                param_rigids: env.param_rigids(),
+                            };
+                            let goal = sort_goal_from_subst(kb, &subst, spec_sort, None);
+                            let scope = ResolutionScope {
+                                available_requires: env.enclosing_requires(),
+                                sigma: Some(&dispatch_sigma),
+                                pin: pinned_selection_for(kb, &selections, spec_sort),
+                                sub_goal_requires: env.sub_goal_requires(),
+                            };
+                            let built = match resolve(kb, &goal, &scope) {
+                                ResolutionResult::Resolved(
+                                    tree @ (ResolvedRequiresNode::Conditional { .. }
+                                    | ResolvedRequiresNode::Leaf { .. }),
+                                ) => Some(tree),
+                                _ => None,
+                            };
+                            if let Some(tree) = built {
+                                if let Some((target, with_instance)) =
+                                    defaulted_call_target(kb, spec_sort, fn_sym, &tree, span)?
+                                {
+                                    if target != fn_sym {
+                                        effects = effects_of_pinned_call(
+                                            kb,
+                                            flow,
+                                            target,
+                                            None,
+                                            &op,
+                                            &call_view,
+                                            &subst,
+                                            span,
+                                            RowAtPin {
+                                                arg_effects: &arg_effects,
+                                                spec_row: &mut *spec_row,
+                                                before: effects,
+                                            },
+                                        )?;
+                                    }
+                                    classify_pin_or_apply_within(
+                                        kb,
+                                        occ,
+                                        fn_sym,
+                                        target,
+                                        env.enclosing_sort(),
+                                        with_instance.then_some(tree),
+                                        Some(&OpSupplyCtx {
+                                            subst: &subst,
+                                            caller_requires: env.enclosing_frame_chain(),
+                                            param_rigids: env.param_rigids(),
+                                            selected: &selections,
+                                            enclosing_op: env.enclosing_op(),
+                                            param_arg_types: &projection_receivers,
+                                            held: &held_views,
+                                        }),
+                                    )?;
+                                    return Ok(TypeResult {
+                                        ty: resolved_ret,
+                                        env: env.clone(),
+                                        effects,
+                                        node: Rc::clone(occ),
+                                    });
+                                }
+                            }
                             occ.set_classification(CallClass::UnresolvedSpecOp {
                                 spec_op_sym: fn_sym,
                                 spec_sort_sym: spec_sort,
@@ -6580,14 +6652,20 @@ fn check_apply_call(
                                 None,
                                 &op.params,
                             ));
-                    // A body-less operation: `resolve_op_target` refuses only a DEFAULTED one,
-                    // so nothing is refused here.
+                    // Asked as eval will ask it, and as the defaulted arm asks it: at the
+                    // application the dictionary carries ([`resolve_op_through_tree`]). At the
+                    // provider alone, one supplying the operation apart at its applications was
+                    // refused, and the call was handed no dictionary (WI-20261025-MS797; no
+                    // program was found that reaches this arm so — a static operation with a
+                    // body has no supplier at any application, WI-20261105-CBRD2 — and the
+                    // question is the defaulted arm's, so the two cannot disagree).
                     let through_spec_op = impl_op_sym == fn_sym
                         && reads_the_instance
                         && !kb.is_reify_operation(kb.canonical_sym(fn_sym))
-                        && resolved_tree.as_ref().and_then(|tree| tree.impl_sort()).is_some_and(
-                            |provider| resolve_op_target(kb, provider, fn_sym).is_ok_and(|t| t == fn_sym),
-                        );
+                        && resolved_tree
+                            .as_ref()
+                            .and_then(|tree| resolve_op_through_tree(kb, tree, fn_sym))
+                            .is_some_and(|r| r.is_ok_and(|t| t == fn_sym));
                     // A pin is what eval enters, so it is asked of the implementation THIS runtime
                     // has ([`op_is_interpretable`]): a member only a cpp `operation_map` or a
                     // resolver builtin implements stays the spec operation. Pinned through
@@ -6667,6 +6745,47 @@ fn check_apply_call(
                     // licence here must RETURN the spec-op result, exactly as the op-scoped
                     // branch does. A call the sort-level licence alone admits is refused
                     // where an operation body runs, as in that arm.
+                    //
+                    // Proposal 073 §3, as in the `NoCandidates` arm and first, as there: in the
+                    // spec's own default body, a call at the body's own carrier takes the
+                    // instance the body runs at, whatever else the search found. A provision
+                    // the search matched and whose condition failed at the open carrier is no
+                    // answer to it (WI-20261217-R4G9V: `PartialOrd.gt`'s call of
+                    // `partialCompare(a, b)` found `WeakOrd provides PartialOrd[…] :-
+                    // WeakOrd[T]`, whose `Eq[T]` nothing gives at an open `T`, and was refused).
+                    if env.in_evaluated_body() {
+                        if let Some(class) = call_at_own_instance(
+                            kb,
+                            env,
+                            &subst,
+                            &op,
+                            fn_sym,
+                            spec_sort,
+                            &pos_call_params,
+                            named_args,
+                            pos_results,
+                            named_results,
+                        ) {
+                            occ.set_classification(class);
+                            stamp_spec_op_supply(
+                                kb,
+                                env,
+                                occ,
+                                fn_sym,
+                                &subst,
+                                &selections,
+                                &projection_receivers,
+                                &held_views,
+                                span,
+                            )?;
+                            return Ok(TypeResult {
+                                ty: resolved_ret.clone(),
+                                env: env.clone(),
+                                effects,
+                                node: Rc::clone(occ),
+                            });
+                        }
+                    }
                     if op_requires_covers_call(kb, env, &subst, spec_sort)
                         || enclosing_requires_clause.is_some()
                     {
@@ -8106,33 +8225,6 @@ fn requirement_of_spec_in_scope(kb: &KnowledgeBase, env: &TypingEnv, spec: Symbo
         })
 }
 
-/// What a call of a defaulted spec operation runs at the instance `tree`, and whether the
-/// instance's dictionary is handed to it (the `bool`): the default body (`fn_sym` itself)
-/// where the instance's provider supplies nothing for it, and what it supplies where it does —
-/// its own member, or its provision's binding. The SAME answer eval's dispatch through that
-/// dictionary reaches, because it is the same [`resolve_op_target`], told here which
-/// application the instance is for ([`tree_application`]); what the provider supplies twice is
-/// refused here, as the call by name refuses it.
-///
-/// THE DEFAULT IS ENTERED WITHOUT THE DICTIONARY where the dictionary alone cannot answer:
-/// a provider supplying the operation differently at the applications it provides the spec
-/// at, whose instance here supplies nothing. Handed the dictionary, eval dispatches the
-/// operation through it again with no application to read, and refuses; the call by name
-/// at that application loaded and answered the default before WI-20261025-ZAWX9, and still
-/// does (found by /code-review). A default body that reads the instance then raises at the
-/// read, naming the frame.
-///
-/// A BINDING THE DICTIONARY DOES NOT COVER is refused: an operation of another sort whose
-/// `requires` the instance carries no slot for. Eval's dispatch through the same dictionary
-/// cannot fill its frame and raises (`expand_dispatching_dict`); left `None` here, the call
-/// fell through and ran the default in silence. NO PROGRAM REACHES THE REFUSAL, measured over
-/// the workspace: a provision's dictionary carries the requirements of the member it binds
-/// (`bound_member_requirements_of_row`), and a provider binding one spec's operations at two
-/// applications is refused as an ambiguous instance. It is the loud form of the silent
-/// default, kept for a binding a later change leaves uncovered. The provider's OWN member
-/// uncovered keeps that `None`, the answer WI-1091 gave a member whose frame the instance
-/// does not lay out.
-/// `None` is also the answer for a tree that names no provider.
 /// WI-20260926-Y6ZCD — the carrier each of a call's arguments stands at, by parameter index
 /// ([`known_call_carrier`] of its type under `subst`), `None` where the call supplies none or
 /// load does not know it: what a rule body's call reads off its stamped argument types.
@@ -8162,6 +8254,37 @@ fn call_arg_carriers(
         .collect()
 }
 
+/// What a call of a defaulted spec operation runs at the instance `tree`, and whether the
+/// instance's dictionary is handed to it (the `bool`): the default body (`fn_sym` itself)
+/// where the instance's provider supplies nothing for it, and what it supplies where it does —
+/// its own member, or its provision's binding. The SAME answer eval's dispatch through that
+/// dictionary reaches, because it is the same [`resolve_op_target`], told here which
+/// application the instance is for ([`tree_application`]); what the provider supplies twice is
+/// refused here, as the call by name refuses it.
+///
+/// THE DEFAULT IS ENTERED WITH THE DICTIONARY WHEREVER EVAL, DISPATCHING THROUGH IT, ANSWERS
+/// IT: the question is the one eval asks, at the application the dictionary built from `tree`
+/// carries ([`resolve_op_through_tree`]). A provider supplying
+/// the operation differently at the applications it provides the spec at is one whose
+/// dictionary carries its application (WI-20261122-CXR5B), so its default is entered with the
+/// instance, and a default body that reads it — `tag(x: T) = Tag.base(x) + 100` — reads it.
+/// Asked with no application, as it was, the dispatch refused, the default was entered with
+/// none, and that body loaded and died at the read (WI-20261025-MS797). Where the dictionary
+/// carries no application — a binding that is no ground type — eval's dispatch refuses, and
+/// the default is still entered without it.
+///
+/// A BINDING THE DICTIONARY DOES NOT COVER is refused: an operation of another sort whose
+/// `requires` the instance carries no slot for. Eval's dispatch through the same dictionary
+/// cannot fill its frame and raises (`expand_dispatching_dict`); left `None` here, the call
+/// fell through and ran the default in silence. NO PROGRAM REACHES THE REFUSAL, measured over
+/// the workspace: a provision's dictionary carries the requirements of the member it binds
+/// (`bound_member_requirements_of_row`), and a provider binding one spec's operations at two
+/// applications was refused as an ambiguous instance (measured before WI-20261122-CXR5B, which
+/// admits one). It is the loud form of the silent
+/// default, kept for a binding a later change leaves uncovered. The provider's OWN member
+/// uncovered keeps that `None`, the answer WI-1091 gave a member whose frame the instance
+/// does not lay out.
+/// `None` is also the answer for a tree that names no provider.
 fn defaulted_call_target(
     kb: &mut KnowledgeBase,
     spec_sort: Symbol,
@@ -8176,7 +8299,7 @@ fn defaulted_call_target(
     let target = resolve_op_target_at(kb, provider, fn_sym, application.as_ref())
         .map_err(|refusal| refusal.type_error(kb, fn_sym, span))?;
     if target == fn_sym {
-        let dictionary_answers = resolve_op_target(kb, provider, fn_sym).is_ok();
+        let dictionary_answers = resolve_op_through_tree(kb, tree, fn_sym).is_some_and(|r| r.is_ok());
         return Ok(Some((fn_sym, dictionary_answers)));
     }
     if dictionary_covers_target(kb, spec_sort, provider, target) {

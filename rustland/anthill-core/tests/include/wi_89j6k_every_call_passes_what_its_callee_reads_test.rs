@@ -425,7 +425,7 @@ namespace test.j6k.cell
               case cell(y) -> PartialEq.eq(x, y)
     end
     provides Eq[Self] :- Eq[E]
-    provides PartialOrd[Self] :- WeakOrd[E]
+    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare] :- WeakOrd[E]
     provides WeakOrd[Self] :- WeakOrd[E] where
       operation compare(a: Self, b: Self) -> Int64 =
         match a

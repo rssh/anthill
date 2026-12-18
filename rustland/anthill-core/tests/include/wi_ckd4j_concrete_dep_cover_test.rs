@@ -94,14 +94,15 @@ fn verdict(src: &str, ns: &str) -> Vec<String> {
 }
 
 /// Since WI-20260909-SM910 the call is refused with nothing in scope: `gt` at `Opaque` is the
-/// carrier's member, and `Opaque` provides no order (`PartialOrd`'s `PartialEq[Opaque]`,
-/// and the `WeakOrd[Opaque]` its body requires). Until then it loaded, as a builtin
-/// answered structurally.
+/// carrier's member, and `Opaque` provides no order. Until then it loaded, as a builtin
+/// answered structurally. Since WI-20261217-R4G9V the refusal names `PartialOrd[Opaque]`
+/// itself; it named `PartialOrd`'s `PartialEq[Opaque]`, reached through the `WeakOrd` the
+/// old `PartialOrd.gt` body required and the search for it.
 #[test]
 fn with_nothing_in_scope_the_same_call_is_refused() {
     let got = verdict(NOTHING_IN_SCOPE, "wickd4j.cover.none");
     assert!(
-        got.iter().any(|e| e.contains("`anthill.prelude.PartialEq[T = NS.Opaque]` of `anthill.prelude.PartialOrd` cannot be supplied")),
+        got.iter().any(|e| e.contains("`anthill.prelude.PartialOrd[T = NS.Opaque]` cannot be supplied")),
         "{got:#?}"
     );
 }

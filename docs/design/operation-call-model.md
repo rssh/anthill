@@ -1,943 +1,964 @@
 # The operation-call model
 
-## Status: Design decided AND implemented — the **names model** (main body) is the agreed target and, since WI-237, what the code runs. The **positional model** is retired: `requirement_at_current` is no longer emitted (body reads go through `var_ref` / `Expr::VarRef`). §"Legacy: the positional model" and §"Implementation roadmap" are kept as historical record.
+## Status
 
-## Tracks: WI-204 (port cmd_X), WI-218 (static-dispatch rewrite), WI-210 (spec/impl call-site dispatch), WI-222–WI-233 (elaboration / dictionary model)
+**The design for how a call reaches its implementation and its dictionaries**, in an operation body
+and in a rule body. Every section states the design — what the code is to do. Where the code does
+not do it yet, a note marked **Not built** says what the code does today and which ticket builds the
+rest; when it is built, the note is deleted and the text around it stays. The table lists every such
+note. Re-read against the code on 2026-12-16.
 
-## Superseded on ONE point — the dictionary's REPRESENTATION (WI-1045)
+### Not built
 
-Everything below about the *model* — parameter insertion, the names model, the
-`frame.requirements` channel, closure capture, projection, the no-cycles policy —
-stands. What is superseded is every sentence describing the dictionary's runtime
-CARRIER: `Value::Requirement(RequirementHandle)`, the per-interpreter
-`RequirementArena`, refcounted slots, `(arena, raw)` identity, and the IR spelling
-`construct_requirement(impl_functor =, requirements = <list>)`.
+| the design | the code today | where | ticket |
+|---|---|---|---|
+| a dictionary contains the implementations of its spec's operations, resolved where it is built, a dispatch reads the implementation; a default's `requires` are met by its call | a dictionary holds none; every dispatch walks the provider's suppliers, and a default's `requires` are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
+| no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
+| no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
-A dictionary is now an ordinary first-order value —
-`Dictionary(sub₀ … subₙ₋₁, impl: S)`, positional sub-dictionaries and one named
-`impl` — carried identically by σ, by `frame.requirements` and by
-`closure.requirements`, with no arena and no conversion at a crossing. The IR
-construction node is that SAME constructor rather than a second one. Read
-`construct_requirement(impl, [subs])` below as `Dictionary(subs…, impl: impl)`, and
-`Value::Requirement(handle)` as the value itself.
+The decisions behind the design are recorded in §16; what this document used to say, and what
+replaced it, in §17.
 
-**`docs/design/requirement-channel.md` §9 owns the representation**; this document
-owns the call model.
+**Merged 2026-12-16.** `requirement-channel.md` (the rule-body side) was merged into this document
+and is now a stub that maps its old section numbers to the ones here. The two were split by a
+representation difference: eval held a dictionary as an arena handle and the resolver held a term.
+WI-1045 removed that difference, and the split outlived it. Older documents and code comments cite
+`requirement-channel.md §N`; the stub resolves them.
 
-## Brainstorm: see `operation-call-model-brainstorm.md` for the exploration. This doc is the resulting design only.
+**Owns:** how a call is performed, step by step (§1.2); the dictionary's representation (§2); the staging invariant (§3); how a body reads its
+requirements (§4); which implementation a dispatch runs (§5); how the typer classifies a call and the
+insertion pass rewrites it (§6); resolution's interface — which provider answers a substituted sort (§7); requirements in rule bodies
+(§8); the eval↔SLD crossings (§9); closures and functional values (§10).
 
-## Two models: the implemented names model vs. the retired positional model
+**Does not own:** which provider a call gets, and which implementation of the provider answers.
+Those are language meaning: `docs/kernel-language.md` §8.7, with proposals
+[058](../proposals/058-modular-instances.md) (modular instances, the default rung) and
+[078](../proposals/078-conditional-default-providers.md) (conditions before ranking, preferred
+providers). Nor the surface of rule-body requirements, which is proposal
+[060](../proposals/060-clause-level-requirements-and-typed-heads.md) /
+[060.1](../proposals/060.1-written-rule-requirements.md).
 
-This doc describes **two models** for body-side requirement access, and the relationship between them:
+**Companions:** `operation-call-model-examples.md` (worked examples — programs that run, with the
+classes and dictionaries the typer stamps; they show the code as it runs), `supplier-question-map.md` (the supplier matrix), `spec-carrier-set.md` (the sort and
+operation carrier), `068-implementation.md` / `060-implementation.md` (the rule-body weave as
+built), `operation-call-model-brainstorm.md` (the original exploration).
 
-- The **names model** — the main body below. Requirements are extra params with elaborator-synthesized names, accessed via ordinary `var_ref`, exactly like value-level params. **This is the agreed design target.**
-- The **positional model** — §"Legacy: the positional model" near the end. Requirements are read positionally via `requirement_at_current(slot)` from a separate `frame.requirements` slot vector. **This is what WI-218–WI-236 originally implemented; WI-237 then migrated body reads to the names model, so the positional model is now retired — `requirement_at_current` is no longer emitted.**
+---
 
-The names model is the decision, reaffirmed after weighing both from first principles. The deciding factor is closure composition: a positional slot index is meaningless inside a lambda body — which runs in a different frame — whereas a requirement *name* is captured by the closure like any other free variable. Names compose with lexical scoping; positional slots do not.
+## Terms
 
-Requirement *values themselves* (the dictionaries) are a distinct runtime kind in **both** models — their internal sub-instances are positional and nameless — so `requirement_at_sort(dict, k)` and `construct_requirement(impl, [subs])` survive as primitives either way.
+Used in this document as `docs/kernel-language.md` uses them.
 
-**The implementation has migrated (WI-237).** The main body describes what the code now runs; §"Legacy: the positional model" and §"Implementation roadmap" are retained as historical record of the positional model and the migration path.
+- **Spec** — a sort that declares operations for others to supply: `sort Desc { sort T = ?; operation
+  describe(x: T) -> Int64 }`. A **spec operation** is one of them, `Desc.describe`.
+- **Provider** — a sort that provides a spec, by a **provision**: `sort Leaf { provides Desc[T = Leaf]
+  … }`. The provider is the carrier itself (`Leaf`) or a **witness** sort providing the spec for
+  another one.
+- **Substituted sort** — a spec with its parameters substituted: `Tag[T = Foo]`. A provision provides
+  one — `provides Tag[T = Foo]` provides `Tag` for `Foo` — and one provider may write several
+  provisions of one spec, one per substituted sort:
 
-## Decision in one paragraph
+  ```anthill
+  sort WT
+    provides Tag[T = Foo, tag = WT.tagFoo]    -- the substituted sort Tag[T = Foo]
+    provides Tag[T = Bar, tag = WT.tagBar]    -- the substituted sort Tag[T = Bar]
+  end
+  ```
 
-An operation declared inside a sort with `requires X` (or whose signature uses the sort's open type-params) is implicitly a function over an X-resolution **environment**. We materialize the environment as **parameter insertion** (Scala `using` / Lean instance arg / GHC dictionary-passing): every operation gains additional inserted params — one **slot** per top-level requirement (the direct `requires` declarations plus deps discovered by body walking). Each slot is filled with a **tree-shaped dictionary value**: a `(functor, sub_dicts)` pair whose sub-dicts are themselves dictionary values for the impl's own requires-chain. The typer adds an explicit requirements channel to apply / ho_apply / constructor / lambda IR forms; dictionaries become first-class runtime values; the eval gains a `frame.requirements` field structurally parallel to `frame.locals`. No body cloning, no side-table dispatch, no instantiation-context threading.
+  (The user's term, 2026-11-22, with **sort carrier** — the type-vars that say where a provision is
+  — and **operation carrier** — the type-vars an operation's signature mentions; `spec-carrier-set.md`.
+  Not "application", which is applying an operation to arguments, nor "instance", which reads as a
+  value of a sort.)
+- **Member** — anything a sort declares in its own body: an operation, an entity, a nested sort. The
+  members that matter here are operations: `Leaf.describe` is a member of `Leaf`.
+- **Implementation** of a spec operation at a provider — the operation that runs a call of the spec
+  operation there (kernel-language §8.7). It is one of: the provider's own member of that name
+  (`Leaf.describe`); an operation a provision binds to it (`provides Desc[T = Leaf, describe =
+  other]` → `other`); a witness sort's member; or, where none is written, the spec operation itself,
+  its **default** body. Two of them at one provider are a tie.
+- **Dictionary** — the value a call carries to say which provider answers a requirement (§2).
+- **Construction** — a description of how to build a dictionary. It is made where a requirement is
+  resolved, and followed later, and following it chooses nothing. Its nodes are of two kinds:
+  - *a provider with its children*: "a dictionary over `P`, whose sub-dictionaries are built by
+    these constructions";
+  - *a slot of the dictionary at hand*: "sub-dictionary `k` of `d`, then down this projection".
 
-## One concept: `ResolvedSortNode` (sort instantiation)
+  In the code a construction is a resolved tree (`ResolvedRequiresNode`: `Leaf` and `Conditional`
+  are the first kind, `FromScope` the second). The insertion pass writes one into a body as an
+  expression, with `var_ref`s for the second kind (§6.1).
+- **A dictionary's operations** — the entries of its `ops` (§2.1): each operation of its spec, with
+  the operation's implementation at the dictionary's provider.
+- **Dispatch** — a call of a spec operation through a dictionary: it runs the implementation the
+  dictionary holds for that operation (§5).
 
-Operations are defined on sorts. A **`ResolvedSortNode`** is a sort identity paired with the resolved list of its own requirements — recursively, since each sub-requirement is itself a `ResolvedSortNode`:
+---
 
-```
-ResolvedSortNode {
-    sort:          Symbol,                   // the impl sort (IntEq, EqList, ...)
-    sub_requires:  Vec<ResolvedSortNode>,    // positional; one per the sort's own `requires` clause
-}
-```
+## 1. The model
 
-This single tree-shaped concept appears at multiple lifecycles — typer metadata, IR, runtime — under different names:
+### 1.1 In one paragraph
 
-| Where it appears | Name in code / IR | Lifecycle |
+An operation declared in a sort with `requires X`, or with a `requires` of its own, is a function
+over the dictionaries of those requirements. They are materialized by **parameter insertion**
+(Scala `using`, GHC dictionary passing): the typer gives each operation named requirement
+parameters, and every call supplies them through a requirements channel. A dictionary is an
+ordinary first-order value naming its provider, holding the dictionaries of that provider's own
+conditions, and naming the implementation of each operation of its spec, resolved where the
+dictionary is built (§2). A call to a spec operation through a dictionary runs that implementation (§5). Selection happens while typing;
+run time reads what the typer chose (§3). A rule declares its requirements as an operation does,
+and each citation passes them; in its body they are logic variables (§8).
+
+### 1.2 How a call is performed
+
+This section follows one call from an operation body to its value. By the time it runs, the call has
+been typed and classified (§6.2), and the insertion pass has written what the call needs (§6.1). So
+the call is in one of four forms:
+
+| form | what it calls | example |
 |---|---|---|
-| Typer metadata (per-op slot trees) | `RequiresNode` (WI-230) | Compile-time. Computed by body walk + resolution; one tree per top-level slot the op exposes. |
-| Runtime value | `Value::Requirement(RequirementHandle)` → `RequirementSlot` in arena | Live during execution. The runtime materialization of a `ResolvedSortNode`. Also called a "sort instantiation" or a "dictionary." |
-| Frame slot binding | `frame.requirements[<synthesized_name>]` | Live during execution. Each top-level slot in an op's signature is bound at frame push to one runtime `ResolvedSortNode`. |
-| Closure capture | `closure.requirements` | Saved at lambda construction; restored on closure invocation. |
-| IR — call site | `apply_within(..., requirements = [<expr>, ...])` | Wire form: list of expressions evaluated to produce `ResolvedSortNode`s for the callee's frame. |
-| IR — construction | `construct_requirement(impl, [<expr>, ...])` | Wire form: builds a `ResolvedSortNode` with `sort = impl` and sub-tree from the expression list. |
+| `apply(f, args)` | an operation `f` that needs no dictionary | `inc(x)` |
+| `apply_within(f, args, [d])` | `f` with the dictionary `d`. Either `f` is the implementation itself (the typer pinned it), or `f` is a spec operation to be dispatched through `d` | `Desc.describe(x)` in a body that `requires Desc[T = A]` |
+| a call on an instance | a spec operation, on a value of an abstract type (proposal 073 §2) | `s.headOption()` for `s: Stream[T = Int64]` |
+| a call of a function value | a local that holds a closure or an `OpRef` (§10) | `f(x)` for `f: (Int64) -> Int64` |
 
-The two existing code names (`RequiresNode` typer-side, `RequirementSlot` runtime) are the same conceptual entity at two lifecycles. The doc uses **`ResolvedSortNode`** when speaking conceptually and the specific name when speaking about a specific layer.
+The interpreter performs the call in five steps.
 
-### Why one concept matters
+**1. Evaluate the dictionary, then the arguments.** The dictionary expression is evaluated first,
+then the arguments from left to right. A dictionary expression is one of three things: a requirement
+parameter (`var_ref(__req_…)`), a projection of one (§4.3), or a dictionary the insertion pass
+constructs from a resolved tree (§2.1). None of them chooses anything.
 
-The same recursive structure governs:
+**2. Find the operation to run.** Each form names it:
 
-- **Dispatch.** Given a `ResolvedSortNode`, you know which sort's ops to invoke (it's the `sort` field). The interpreter's `apply_within` dispatch rule on a spec-op `fn` reads the dispatching node's `sort` and looks up `sort_ops_table[sort][op_short]` (a direct table lookup; sort symbols carry their ops table).
-- **Sub-requirement supply.** When invoking an op on a `ResolvedSortNode`, the callee's frame is populated from the node's `sub_requires` (its impl-side requirements), zipped against the impl's synthesized requirement param names.
-- **Construction.** Building a `ResolvedSortNode` (via `construct_requirement` at the IR level) is exactly the operation of *instantiating a sort* with its resolved sub-instances — the SLD resolution chain materialized.
+- `apply(f, …)`, and `apply_within(f, …)` where `f` is an implementation: the operation is `f`.
+- `apply_within(Spec.op, …, [d])`: the implementation that `d` holds for `Spec.op`, read from `d`'s
+  `ops` (§5).
+- A call on an instance: the implementation held by the instance's own dictionary.
+- A call of a function value: for a closure, its lambda (§10.1). For an `OpRef`, the operation it
+  names, read through the dictionary it captured (§10.2).
 
-### Two access mechanisms
+Nothing in this step looks at an argument's value.
 
-A body reaches into the `ResolvedSortNode` structure two ways:
+**3. Give the callee its requirements.** The callee's frame binds its requirement parameters by name
+(§4.1). **A `requires` on an operation is a condition of that operation, and every call of it meets
+it** (kernel-language §8.7), whether the call names the operation or reaches it through a dictionary.
+The typer fills the requirements from three sources, each decided on its own (§6.2):
 
-- **Top-level slots** (the body's own inserted requirement params) — named by the elaborator, read via ordinary `var_ref(<synthesized_name>)`. Same mechanism as regular value-level params.
-- **Sub-nodes inside a `ResolvedSortNode`** — positional and nameless (impl-side `requires` clauses have no source-level names). Projected via `requirement_at_sort(node_expr, k)`.
+- **The frame of the callee's sort.** Where the call enters through a dictionary `d`, `__req_self` is
+  bound to `d`, and each name in the chain of the callee's sort to the sub-dictionary of `d` that
+  §2.3's layout gives the operation being entered. A call into the caller's own sort, at the
+  instance the caller runs at, takes the caller's requirements instead (`CalleeFrame::Inherited`).
+  A plain `apply` passes no frame: its callee's sort has no `requires`, and the callee is no default
+  body (a default body reads the dictionary it is entered with, to dispatch its siblings).
+- **The operation's own `requires`.** The call fills them, at its types or from the caller's own
+  `requires`, and they ride on its `op_dicts` stamp. A spec operation's default body is that
+  operation's body, so its `requires` are the operation's, and a call that reaches it through a
+  dictionary fills them too: `viaShow[A](a: A) requires Show[T = A] = Show.show(a)`, over
+  `show(x: T) -> String requires Pretty[T] = Pretty.pretty(x)`, must also declare `requires
+  Pretty[T = A]`, and is a load error until it does. An override has its parent's `requires` and
+  adds none.
+- **What a provision brings.** A member of another sort that a provision binds brings that sort's
+  `requires`, resolved at the provision's types; they are in the dictionary's provider half (§2.3).
+  Where that sort is a spec with an operation that has no body, the member is an operation of the
+  spec, and what it brings is the spec itself at those types: `Leaf provides Rel[T = Leaf, rel =
+  Cmp.above]` carries `Cmp[T = Leaf]`, and `Cmp.above` is entered through it. Where the provider
+  itself is such a spec (`Cmp provides Rel[T = T, rel = Cmp.above]`), the provision holds only where
+  the spec does (kernel-language §5.1): it carries the condition `Cmp[T]`, its dictionary at `Pt`
+  holds `Pt`'s `Cmp`, and `Cmp.above` runs on that one — `Pt`'s own `above` where `Pt` writes one
+  (WI-20261217-R4G9V). A caller that holds `Cmp[A]` holds `Rel[A]` so: its call of a `Rel`
+  operation builds `Rel`'s dictionary from that provision, its condition answered by the
+  caller's `Cmp[A]` — in an operation body and in a rule body alike. `WeakOrd provides
+  PartialOrd` is the standard library's one: a caller holding `WeakOrd[A]` or `Ord[A]` calls
+  `PartialOrd.gt` so.
 
-### Glossary — disambiguating overloaded terms
+A closure gets the requirements it captured where it was made, plus its own context (§10.1).
 
-The word "requirements" is used at several levels of the system; underneath, they all reference instances of the one structural concept (`ResolvedSortNode`). To avoid confusion, the doc uses these qualified forms when the level matters:
+**4. Run what the operation's record holds.** The interpreter reads the operation's record by its
+symbol (`op_records`, §2.1). The record holds one of three things:
 
-| Term | Level | Meaning |
-|---|---|---|
-| **`Sort.requires`** | source | The user-written `requires X` declarations on a sort. Plural reading: a list of source-level constraint declarations. |
-| **`Op.requirements`** | typer metadata | The positional, declaration-order list of top-level slots the op exposes. Each entry is a `RequiresNode` (the typer-side form of `ResolvedSortNode`) — tree-shaped, with sub-requirements nested inside. The elaborator assigns a synthesized symbol name to each top-level entry for body-side `var_ref` access. |
-| **`apply_within(..., requirements = [...])`** | IR (post-elaboration) | The expressions that evaluate to the callee's `frame.requirements` slot at runtime. Each expression evaluates to one `ResolvedSortNode`. |
-| **`frame.requirements`** | runtime | The `ResolvedSortNode`s populated when a frame is pushed. Stored as `[(Symbol, Value)]` keyed by the elaborator-synthesized names from `Op.requirements`. Read from the body via `var_ref(name)`. |
-| **`ResolvedSortNode`** | conceptual | The unifying entity — `(sort, sub_requires)`. Manifests at the levels above. Called `RequiresNode` at typer side, `RequirementSlot` at runtime arena, "dictionary" / "sort instantiation" informally. |
+- **A body.** The call's frame becomes the callee's frame, with the parameters bound to the argument
+  values and the requirements from step 3. The body's value is the call's value. Because the frame
+  is replaced rather than stacked, a call in tail position uses no extra stack.
+- **A host function.** This is a builtin, or the function an `operation_map` binds to the operation.
+  It is called with the argument values. A builtin that dispatches further reads the dictionary it
+  was entered with.
+- **Clauses.** Only a carrier's `eq` may be written as clauses (WI-20261011-CR6GD). The resolver
+  proves them over the argument values, through the eval→SLD crossing (§9).
 
-Whenever the word "requirements" appears unqualified in this doc, context makes the level clear; in cross-section references, the qualified form is used.
+An equality call on two identical operands answers `true` without entering its member where the law
+`eq_refl` applies at that call (kernel-language §8.3). That is decided per call, not per member
+(§5.4): from the member's law classification, and for a derived member from the dictionary it is
+entered with.
 
-## The IR
+An operation whose record holds no body, host function or clauses has no implementation. The load refuses the calls
+that would reach one: a provision that leaves a spec operation without an implementation (§5.4), a
+call of an operation defined by clauses (WI-20261011-CR6GD), and an operation declared
+host-implemented whose host function is missing (WI-20260922-BRT4Y). If a call reaches one anyway,
+the interpreter raises `OperationBodyMissing` (`unrunnable_target_error`).
 
-Four IR variants gain a requirements channel; the requirement-less forms become canonical aliases for `_within(..., requirements=[])` and are eliminated after migration:
+**5. Deliver the value.** The value goes to the frame waiting for it, at the argument or expression
+where the call was written. An effect's operations — a raise, `Error.reify`'s boundary — are not
+entered this way: they go to their handlers. That routing belongs to the effect system (proposals
+047 and 027.4), not to this document.
 
-```
-apply_within(fn, args, requirements)
-ho_apply_within(pred, args, requirements)
-constructor_within(name, args, requirements)
-lambda_within(params, body, requirements)
-```
+**From a rule body, and from the host.** A rule body calls an operation through the SLD→eval
+crossing (§9). The resolver hands over the operation, the argument values from σ, and the
+dictionaries σ holds for the call; steps 2 to 5 then run as for a body's call. A host call (§12) is
+typed as a body's call is, and it runs with the dictionaries the typer built for it.
 
-`requirements` is a positional vector of expressions producing dictionary values (one per `Op.requirements` entry in the callee). Each dictionary value at runtime is `Value::Requirement(RequirementHandle)` — an arena handle into the RequirementArena (parallel to `Closure`/`Cell`/`Map`). The arena slot stores `{ functor: <impl_sort_name>, requirements: [<sub-handles>] }` — the impl identity plus the deps it was constructed with.
+> **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
+> provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
+> §5.2). In step 3, a call that reaches a default through a dictionary fills nothing for the default's
+> `requires` over the spec's parameters — the exemption kernel-language §8.7's note describes — and
+> the interpreter resolves them each time the default is entered (`Interpreter::push_spec_body_slots`
+> asks `typing::spec_body_supply`), at run time. P0R3N removes the exemption. The standard library
+> no longer relies on it: since WI-20261217-R4G9V, `PartialOrd`'s defaults read only
+> `PartialOrd.partialCompare`.
+> And a type that writes its own version of an operation it reaches through a spec's provision —
+> `Pt`'s own `above` under `Cmp provides Rel[T = T, rel = Cmp.above]`, or its own `gt` beside the
+> `PartialOrd` it has only through `WeakOrd` — is refused at load
+> (`typing::check_members_a_spec_provision_passes_over`): which member runs is chosen where a
+> dictionary is read, by several readers, and P0R3N chooses it once where it is built.
+>
+> **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
+> one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
+> compound expression, or a lambda written in a rule (`Frame::untyped`, `Interpreter::untyped_caller`).
+> For such a call, the implementation is still found from the argument values
+> (`resolve_carrier_override_by_value`, `resolve_spec_op_target_by_value`). A receiver-less sibling
+> is resolved through whatever dictionary the frame holds (`spec_instance_for_sibling_call`,
+> `dictionary_resolved_sibling`, WI-20260921-R10KC).
+>
+> **Not built** (WI-20261216-P0R3N, §5.3's note): a dispatch can still meet a refusal at run time,
+> raised by eval as `UndeterminedDictionaryDispatch` or `AmbiguousSpecOpDispatch`.
 
-Dictionary values are a distinct runtime kind, not entities — their internal sub-instances are positional and nameless, so they need a dedicated projection primitive (`requirement_at_sort`) that doesn't exist for entities.
+---
 
-### How bodies refer to requirements
+## 2. The dictionary
 
-Requirement params are **named variables**, exactly like value-level params. The elaborator inserts them into each op's signature with synthesized symbol names; the body reads them via ordinary `var_ref(<name>)`.
+### 2.1 What a dictionary is
 
-A body's inserted requirement params are:
-
-1. **`__req_self_<spec>`** (or just `__req_self`) — by convention, the name of the **first** inserted requirement param. Bound to the `ResolvedSortNode` the body is running under (the dispatching dictionary). "Self" is a naming convention only — there's nothing structurally special about it beyond being the first argument.
-2. **One named param per entry in the enclosing op's `requires`-chain** — bound to the corresponding sub-instance of the Self dictionary at frame push. E.g., for an op of a sort declaring `requires Eq[T], requires Ord[T]`, the body has `__req_eq` and `__req_ord` (or similarly-named) params, bound to `Self.sub_requires[0]` and `Self.sub_requires[1]` respectively.
-
-The runtime populates all of these named bindings at frame push by expanding the dispatching dictionary's sub-tree. The body never sees explicit projection — it just uses `var_ref(__req_eq)` for the Eq dictionary, `var_ref(__req_ord)` for the Ord dictionary, etc.
-
-`requirement_at_sort(dict_expr, k)` is *not* used inside bodies in the common case. It appears at the IR level only at **call sites** when the caller needs to project a sub-instance out of a wrapping dictionary to supply as the apply's `requirements[0]`, or inside `construct_requirement` when building a dictionary from sub-pieces.
-
-There is **no** `requirement_at_current(i)` primitive. There are no positional slot reads. Future per-operation `requires` would add more inserted requirement params alongside the sort-level ones; in source surface they might appear as named requirement parameters (e.g., `op foo[...] requires (eq_b: Eq[B])`).
-
-### The one primitive: `requirement_at_sort`
-
-Sub-instances *inside* a dictionary value remain positional and nameless — they correspond to the impl's own `requires` clauses, which have no source-level names. To project the k-th sub-instance out of a dictionary value, the IR has one primitive:
-
-```
-requirement_at_sort(dict_expr, k)    -- yields dict_expr.requirements[k]
-```
-
-`dict_expr` is any expression evaluating to a `Value::Requirement` — typically `var_ref(<some_req_param>)`, but composes freely (`requirement_at_sort(requirement_at_sort(var_ref(__req_0), 1), 0)` reads a sub-sub-instance).
-
-### Channel cardinality (v0)
-
-For v0 (sort-level `requires` only, no per-operation `requires`), every `apply_within`'s `requirements` channel has **exactly one entry** — the dispatching `ResolvedSortNode` (dictionary):
-
-- **Defer** (`fn` = spec-op qualified symbol): the dict's functor determines which impl is invoked.
-- **Pin-now / Direct** (`fn` = impl-op qualified symbol): no runtime dispatch, but the same single-entry shape carries the impl's own dictionary so the callee's frame can be populated from its sub-tree at frame entry.
-
-Short example — Defer dispatch with var_ref to a caller's own requirement param:
-
-```
-apply_within(fn = Eq.eq, args = [x, y], requirements = [var_ref(__req_self_eq)])
-```
-
-The single dictionary expression can be sourced as:
-
-- **`var_ref(<name>)`** — one of the caller's own inserted requirement params (the typical case).
-- **`requirement_at_sort(<dict_expr>, k)`** — the k-th positional sub-instance of a caller-scope dictionary (used when the dispatching dict is one level deep in a wrapping dictionary's sub-tree).
-- **`construct_requirement(impl, [...])`** — a literal built at elaboration time when the typer statically resolves the impl tree (Pin-now).
-
-The callee's other inserted slot bindings come from this dictionary's `sub_requires` at frame entry — the impl's `requires` chain materialized as bundled sub-instances.
-
-For complete worked-out scenarios — Self-bound default bodies, conditional impls, monad transformer chains, Pin-now sub-trees — see `operation-call-model-examples.md`.
-
-> **Future extension**: per-operation `requires` clauses would let the channel hold more than one entry (the dispatching dict for the call's spec, plus one per per-op require). The separate-slot encoding scales naturally; see §"Why separate slots and not collapse-into-args" for the trade-off vs. folding into `args`.
-
-### Operation type arguments (proposal 042)
-
-[Proposal 042](../proposals/042-explicit-type-parameters-on-operations.md) introduces operation-level type parameter declarations (`operation foo[T1, T2](...)`) and call-site type argument bindings (`foo[T1 = Int64](args)`). These are interpreted as additional entries in the frame, sequenced **after** the sort-specific requirements:
-
-```
-frame.requirements = [
-  // ---- Sort-specific requirements (existing) ----
-  (__req_self_<spec>,        Self_dict),                          // dispatching dictionary
-  (<sort-requires[0] name>,  Self_dict.sub_requires[0]),          // expanded sub-instances
-  (<sort-requires[1] name>,  Self_dict.sub_requires[1]),
-  ...,
-
-  // ---- Operation type arguments (proposal 042) ----
-  (T1, type_arg_1),            // op[T1 = X] binds the declared T1 to X for this call
-  (T2, type_arg_2),
-  ...
-]
-```
-
-Two channels, deterministic ordering: every sort-level entry from §"How bodies refer to requirements" comes first, then one entry per declared `[T_i]` parameter in declaration order. Mixing produces no name collisions in practice because sort-level entries are synthesized names (`__req_self_<spec>`, etc.) and operation-level type-argument entries use the surface names from the operation's `[T1, T2, ...]` head.
-
-**IR form.** `apply_within` gains an additional positional channel for type arguments:
+> **A dictionary is a provider, its sub-dictionaries and its operations — each operation of its spec
+> with its implementation — an ordinary first-order value.**
 
 ```
-apply_within(fn, args, requirements, type_args)
+Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}, at: …, labels: …)
 ```
 
-`type_args` is a positional vector of type expressions, one per declared type parameter, in declaration order. Named-form call-site bindings (`foo[T2 = X]`) are reordered to positional during elaboration. Positions the caller leaves unbound (the call relies on inference) carry a typer-supplied entry — either the type the typer inferred, or a fresh logical variable for the resolver to fill at runtime via unification.
+- `impl: P` — the provider the substituted sort resolved to.
+- `subᵢ` — positional sub-dictionaries, one per slot of the layout (§2.3).
+- `ops` — the dictionary's **operations**: one entry per operation of the spec, keyed by the spec
+  operation's symbol, holding the `Symbol` of its implementation at `P` (§5, and below). Held as a
+  `Symbol`, not as an `OpRef`: the dictionary is the environment its implementations run in
+  (`__req_self` when one runs), and an `OpRef` over the dictionary would be a cycle. The keys say which
+  spec the dictionary is for.
+- `at` — which of its provider's substituted sorts the dictionary is for, written only where the
+  provider provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
+  dictionaries have `impl: WT`; `at` tells them apart — `Dictionary(impl: WT, at: SortView(Tag, T:
+  Foo))` is `WT`'s `Tag` for `Foo` — so `Tag.tag` runs `tagFoo` through the one and `tagBar` through
+  the other (WI-20261122-CXR5B, `typing::dictionary_application_view`; written only where the
+  substituted sort is ground). For a value's one-value provider (proposal 077 S3b.6b++), `at`
+  holds that value, a `Denoted` type (`relation::one_value_provider_term`). The implementations are
+  resolved at the substituted sort `at` names.
+- `labels` — only in a dictionary of a **tuple type**. A named tuple has no sort declaring its
+  components, so its dictionary of `TypeValue`, `Fillable` or `PartialEq` is built over the provider
+  `NamedTuple` from one sub-dictionary per component, and `labels` names the component of each, in
+  order (WI-20261116-411A7): `(a: Int64, b: String)`'s `PartialEq` is
+  `Dictionary(Dictionary(impl: Int64), Dictionary(impl: String), impl: NamedTuple, labels: (a, b))`.
+  Without `labels`, `(a: Int64, b: String)` and `(b: Int64, a: String)` would have one dictionary.
 
-**Construction site sources.** `type_args` entries are type-valued expressions, so the source grammar is simpler than `req_source`:
+**An entry of `ops` holds a `Symbol`, and a dispatch through it is a call of that implementation by
+name.** The implementation is an operation; the entry holds the symbol it is named by, as `impl` holds
+the provider's. A `Symbol` is an interned name (the `SymbolTable` maps names to symbols and holds
+nothing else). The dispatch does what every call of a named operation does — `foo(x)` holds `foo`'s symbol
+too: it reads the operation's record under the symbol (`op_records`, one hash-map read, no search) —
+its body (`KnowledgeBase::op_body_node`), or the host function registered for it (`host_fns`) — and
+enters it with the dictionary as its environment: `__req_self` bound to the dictionary, and its requirements to
+the sub-dictionaries §2.3's layout gives it (§4.2). Where the implementation is the default, the
+symbol is the spec operation's own, and its default body runs, entered so. Outside the dictionary,
+`Dictionary.resolveOp` hands out the pair, `OpRef { op: <the symbol>, dict: <the dictionary> }`.
 
-```
-type_arg_source ::= type_literal(sort_ref)            -- concrete type bound by the call site (foo[Int64](...))
-                  | var_ref(name)                     -- forward a caller-scope type parameter
-                  | type_at_sort(req_source, name)    -- type-arg projection from a dictionary
-```
+*Two lookups, one of them at creation.* **Which** implementation an entry holds — the choice among
+own member, binding, witness member and default, at the substituted sort — is made once, where the
+dictionary is built (§5.2). **Where its code is** is found at the call, by the symbol, as for any call by
+name: no selection, so a call through a dictionary costs what a direct call costs. (Making every call
+skip even the map read — operations indexed densely, or a call node caching its callee — is an
+optimization of all calls, not of dictionaries; generated C++ and Rust call the function directly.) The body is not copied into the dictionary: a dictionary stays a ground term that compares
+as data; the body is not final when the dictionary is built (dictionaries are built while typing, and
+the insertion pass rewrites bodies after it, §6.1); and a host implementation has no body to copy.
 
-The `type_at_sort` form lets an op forward a sort-level type parameter into a callee's operation-level slot — necessary when the callee's `[T]` aligns with the caller's enclosing `sort T = ?`.
+The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
+reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
+that declaration. `at` and `labels` are written only where needed, and take part in
+equality.
 
-**Body interpretation.** A body of `operation foo[T](x: T) -> T` references `T` in type position; the typer normalizes those references to `var_ref(T)` against the frame's type-argument entries — the same lookup path as sort-level requirement params, just hitting a different entry by name. The body never distinguishes the two channels; the elaborator separates them only because the population sources differ.
+A dictionary is an ordinary term: no closure and no host handle is inside one. So a dictionary
+unifies, indexes and binds a logic variable as any term does, and passes between the resolver and eval
+unchanged (§9). A dictionary is held in σ, in `eval::Frame::requirements`, in `Closure::requirements`
+and in `Value::OpRef`'s `dict`.
 
-**Closures.** A `lambda_within(...)` constructed inside an operation captures the enclosing `frame.requirements` map whole — both the sort-level entries and the operation type arguments. No new closure machinery for type args; same captured-scope mechanism as requirements.
+> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which implementation a call
+> through a dictionary runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether
+> `at` stays a key once the implementations are in the dictionary — `at` is read at construction, and by
+> `Dictionary.at` — is decided in that ticket.
 
-**Erasure.** Whether `type_args` entries are stripped at codegen depends on the host target. For Rust (proposal 029 forward mapping), most operation-level type parameters erase to nothing — the host's monomorphizer takes over. For SMT-LIB and any backend doing type-driven dispatch at runtime (e.g., `term_as_entity[E]`'s entity-shape selection), the entries must persist. The frame layout is uniform — the design above carries the entries; backends decide what to elide.
+Three functions build a dictionary from a resolved tree — the typer's (`typing::dictionary_of_tree`,
+`Dictionary::build_at`), eval's (`dictionary_of_tree_in`, which also forwards a `FromScope` node from
+the frame) and the term emission (`emit_tree_as_projection`) — so a change to its shape lands in all
+three.
 
-**Test fixture** (acceptance for proposal 042 + this design): a synthesized op `operation foo[T](x: T) -> T` with body `x` is called as `foo[Int64](42)`. After frame push, the test inspects `frame.requirements` and asserts:
+### 2.2 Identity, immutability, no partial dictionary
 
-- The sort-level Self entry, if any, occupies the leading positions.
-- An entry keyed `T` exists with the type-value for `Int64`.
-- The order in the frame is sort-level entries first, then `T`.
-- A second call `foo[String]("hi")` produces a fresh frame whose `T` entry holds `String` — the two calls do not share `T` (per-call binding, contra sort instantiation).
+A dictionary has one identity, its content. A dictionary stays valid in σ after the interpreter that
+built it is dropped, and two dictionaries compare by their keys and ordered children wherever they
+were built. A dictionary is immutable.
 
-A negative case: `foo(42)` (no type-arg list, type inferred) produces a `T` entry the typer filled to `Int64` via inference; the frame contents are identical to the explicit call.
+**A dictionary is acyclic, and that is a policy, not luck.** No dictionary holds itself. An
+implementation recursing on its own operation calls itself directly, forwarding its frame's requirements
+(`apply_within(EqList.eq, …, [var_ref(__req_…)])`); a default body that dispatches a sibling reads
+the dictionary it was entered with as `__req_self` and passes it on. So each sub-dictionary points
+only at dictionaries built before it, and mutual recursion between defaults passes a dictionary
+forward rather than storing it.
 
-### Construction site
+After typing there is **no partial dictionary**. Narrowing is done by one-way match at typing
+(§8.3), and every dictionary is built from a resolved tree, so what σ holds is always ground.
 
-Building a dictionary value:
+### 2.3 The layout of the sub-dictionaries (WI-857)
 
-```
-construct_requirement(impl_functor, requirements)
-```
-
-`requirements` is a list of expressions (each evaluating to a `Value::Requirement(handle)` at runtime). The grammar of allowed source expressions:
-
-```
-req_source ::= var_ref(name)                                 -- caller-scope requirement param
-            | requirement_at_sort(req_source, k)             -- positional projection from a dictionary
-            | construct_requirement(impl, [req_source ...])  -- nested construction
-            | const_requirement(symbol)                      -- load-time-constant ref to a registered impl
-```
-
-- **`var_ref(name)`** — references one of the enclosing scope's requirement params (synthesized by the elaborator from the enclosing op's `Op.requirements`). Used when the construction site has the needed dep already in its requirements scope.
-- **`requirement_at_sort(req_source, k)`** — projects the k-th sub-instance out of a dictionary value. Used when sub-deps live inside another dictionary already in scope.
-- **Nested `construct_requirement(...)`** — used when the typer has resolved a sub-impl at this construction site (typical for conditional-instance chains).
-- **`const_requirement(symbol)`** — a reference to a globally-registered impl (e.g., a non-conditional `fact Eq[T = Int64]` resolves to a single canonical IntEq value). At runtime this materializes as a single shared arena slot, identified by the symbol; only allocated lazily on first use.
-
-The typer at the construction site walks the impl's `requirements` (its transitive closure) and emits one expression per slot, choosing the most direct source from the construction's available scope.
-
-### Eval handling for requirement_at_sort and apply_within dispatch
-
-When the eval reduces `requirement_at_sort(dict_expr, k)`:
-
-```
-dict_value = eval(dict_expr)        // typically var_ref(<req_name>), so frame.requirements lookup
-return dict_value.requirements[k]
-```
-
-Body-side requirement reads (`var_ref(<req_name>)`) are the ordinary local-variable lookup path — no new eval logic. The runtime looks up the symbol in `frame.requirements` (or in a unified frame.locals; see Runtime section); both options are runtime layout choices that don't affect the IR or the eval verbs.
-
-When the eval reduces an `apply_within(fn, args, requirements)` (single-entry channel under v0):
-
-```
-dict_value = eval(requirements[0])           // the dispatching ResolvedSortNode
-if fn is an impl-op symbol (e.g., IntEq.eq):
-    impl_sym = fn                            // no dispatch — fn names the impl
-else (fn is a spec-op symbol, e.g., Eq.eq):
-    impl_sym = sort_ops_table[dict_value.sort][fn.op_short]
-
-push new frame for impl_sym:
-    locals       = zip(impl.params, eval(args))
-    requirements = bind the TARGET's inserted requirement param names to:
-                     [0] dict_value                        (the Self slot)
-                     [i+1..] dict_value.sub_requires[<the target's own slice>]
-```
-
-**Which sub-requirements the frame gets — the dictionary layout (WI-857).** A
-dictionary for spec `S` supplied by provider `P` bundles its sub-requirements in
-ONE order:
-
-```
-sub_requires = [ S's own direct `requires` … ] ++ [ P's own direct `requires` … ]
-```
-
-The **spec half** is `S`'s contract: what `requirement_at_sort(chain, k)` indexes
-(`k` is a slot of the *required spec's* own chain — see §"The one primitive"), and
-what a body owned by `S` itself reads when `dispatch_via_sort_ops_table` lands on
-the spec's own op because `P` supplies no member. The **provider half** is `P`'s
-conditional evidence, which `P`'s member body reads. `P == S` contributes ONE list,
-not two — which is also the shape of a **parent-bundle** dictionary
-(`build_concrete_dispatch_dict`), where the functor is the callee's parent sort and
-there is no separate spec.
-
-So the frame gets exactly the half owned by `impl_parent_of_op(target)`: the spec
-half when dispatch landed on `S`'s op, the provider half when it landed on `P`'s.
-`resolve_op_target` can also land on a THIRD sort (a same-short-name default the
-provider merely inherits, a WI-431 instance-fact binding defined elsewhere); the
-dictionary says nothing about such an owner's chain, so it gets no chain slots —
-harmless when that owner declares none, a loud error when it does.
-
-> This paragraph is the ticket WI-857 settled, and the disagreement it settled was
-> visible **in this document**: the pseudo-code above said "one per *impl's*
-> `requires`" while the worked example below indexes the *spec's*. The
-> implementation split the same way — the producer walked the provider's chain, two
-> consumers indexed the spec's — and they agreed only when the provider was a
-> chain-free witness sort. A carrier-keyed provision (`fact Ord[T = Int64]`,
-> whose provider `Int64` declares no `requires`) therefore built an arity-0
-> dictionary, and every spec with a non-empty chain died at eval. State the layout
-> once; `kb::typing::dict_layout` is its single owner in code.
-
-**A slot with no provider is recorded, not dropped.** A spec-half goal that does
-not resolve (no provider at those bindings, a tie, a cycle) still occupies its slot,
-as an empty bundle over a marker functor — the halves must stay positionally exact,
-and a spec-level `requires` is often satisfied only loosely: the load-time
-provider-requires check (WI-343/WI-356) falls back to a base-level existence check
-wherever σ leaves a binding abstract, and the stdlib relies on that
-(`FiniteCollection requires Iterable[C = C]` holds for a `List` through `List
-provides Stream provides Iterable`, which no `Iterable[C = List[…]]` provision
-matches). Dispatching through the marker is refused, so a slot nobody reads costs
-nothing and a slot somebody reads names the requirement that has no provider.
-
-**Locality.** When constructing provider `W`'s dictionary, a sub-goal that `W`
-itself provides resolves to `W`'s OWN provision before any global search. The rule
-becomes necessary once the spec half is bundled: `Ord requires PartialOrd[T]`,
-and the lawful form of an alternative ordering is a `PartialOrd` + `Ord`
-BUNDLE, so with two coexisting bundles `PartialOrd[C]` has one candidate inside
-each and a global search ties. It keys on the SELECTED provider and never on caller
-scope, so it does not make a program's meaning depend on its imports.
-
-**Sort symbols carry their own operations table.** Each sort symbol (e.g., `IntEq`, `EqList`) is associated in the KB with a mapping `op_short → impl_op_symbol` recording its declared operations. The dispatch lookup `sort_ops_table[dict_value.sort][fn.op_short]` is a direct table lookup, not a string concatenation + name resolution. (Conceptually equivalent to a C++ vtable / Haskell dictionary's method slot.)
-
-The dispatching dictionary at `requirements[0]` is both:
-1. **The dispatch key** for spec-op `fn` — its `sort` field selects which impl's operations table to consult.
-2. **The source of the callee's frame requirements** — bound to the callee's Self param, with its sub-tree expanded to the callee's per-`requires` inserted param names.
-
-This is **the** dispatch rule. No fn-position requirement form, no separate dispatch metadata. The single `requirements[0]` entry does both jobs.
-
-### Dispatch site: supplying the dispatching dictionary
-
-The runtime rule is **uniform**: at every `apply_within`, `requirements[0]` is the dispatching `ResolvedSortNode`; the callee's frame is populated from it (Self + sub-tree expansion). This holds for Direct, Pin-now, and Defer alike.
-
-What changes between the three call-rewrite cases is **how the caller sources that single dictionary**:
-
-- **`fn`** — impl-op qualified symbol (`IntEq.eq`) for Direct / Pin-now; spec-op qualified symbol (`Eq.eq`) for Defer.
-- **`requirements[0]`** — sourced from the caller's own scope as one of:
-  - **`var_ref(<req_param_name>)`** — the caller has the right dictionary already as one of its inserted requirement params.
-  - **`requirement_at_sort(var_ref(<req_param_name>), k)`** — the caller has a *wrapping* dictionary whose k-th sub-instance is the right one.
-  - **`construct_requirement(impl, [...])`** — the caller's typer resolved the dictionary tree statically (Pin-now sub-tree).
-
-Worked example:
-
-```anthill
-sort B[T]
-  requires Eq[T]
-  requires Ord[T]
-  op cmp(a: T, b: T) -> Int64
-end
-```
-
-In a generic caller `op outer(...) requires B[T]` (the elaborator synthesizes `__req_self_b` for the inserted B-dictionary param), dispatching `cmp(x, y)` becomes:
+A dictionary for spec `S` supplied by provider `P` bundles its sub-dictionaries in one order:
 
 ```
-apply_within(
-  fn   = B.cmp,                              -- spec-op symbol (Defer)
-  args = [x, y],
-  requirements = [var_ref(__req_self_b)]     -- the dispatching B-dictionary
-)
+subs = [ S's own direct `requires` … ] ++ [ P's chain under the provision … ]
 ```
 
-The interpreter sees `fn` is a spec-op, evaluates `requirements[0]` to a `ResolvedSortNode` `V`, reads `V.sort` (some impl of B, e.g. `BImpl`), looks up `sort_ops_table[BImpl][cmp]` → `BImpl.cmp`, and pushes the callee's frame with:
+The **spec half** is `S`'s contract: what `requirement_at_sort(d, k)` indexes, and what a body
+owned by `S` reads when a dispatch lands on the spec's own operation (its default). The **provider
+half** is `P`'s evidence under the provision (`provider_dispatch_chain`): its own `requires`, the
+provision's conditions, and then the `requires` of the members of a third sort the provision
+binds, each at the slots `provider_dispatch_layout` records for it — for a member that is an
+operation of a spec, the one slot holding that spec at the provision's types
+(`BoundMemberFrame::Instance`). Where the provider is a spec whose provision is conditioned on
+itself (kernel-language §5.1), the condition's slot holds the carrier's own instance of it, and the
+provider's operations are entered through it (`DictLayout::provider_instance_slot`,
+`Interpreter::through_provider_instance`). `P == S` contributes one list, not
+two — the shape of a parent-bundle dictionary (`build_concrete_dispatch_dict`), whose functor is the
+callee's parent sort. A frame gets exactly the half owned by the operation it enters
+(`impl_parent_of_op(target)`). `kb::typing::dict_layout` is the one owner.
 
-- `locals = [a → x, b → y]`
-- `requirements = [__req_self_b → V, __req_eq → V.sub_requires[0], __req_ord → V.sub_requires[1]]`
+*Why stated so plainly:* this document once said "one per impl's `requires`" in its pseudo-code
+and indexed the spec's in its example, and the code split the same way. A carrier-keyed provision
+whose provider declares no `requires` then built an arity-0 dictionary, and every spec with a
+non-empty chain died at eval.
 
-`BImpl.cmp`'s body uses `var_ref(__req_eq)` and `var_ref(__req_ord)` to access the Eq and Ord dictionaries — they're already named bindings on the frame.
+### 2.4 Locality
 
-Note which chain those two slots come from: `Eq` and `Ord` are **`B`'s** — the
-SPEC's — `requires`, so this example reads the layout's **spec half** (slots 0 and 1,
-since the spec half is the prefix). Had `BImpl` declared `requires` of its own, its
-body's reads would name those instead and take the **provider half**, at slots 2… —
-see the layout rule under §"Dispatch rule". `BImpl` here declares none, which is why
-the two coincide in this example and why the discrepancy went unnoticed (WI-857).
+When provider `W`'s dictionary is built, a sub-goal that `W` itself provides resolves to `W`'s own
+provision before any global search. Two coexisting `PartialOrd` + `Ord` bundles would otherwise tie
+on `PartialOrd[C]`. The rule keys on the selected provider, never on caller scope, so it does not
+make a program's meaning depend on its imports.
 
-> **Future extension (out of v0 scope)**: per-operation `requires` clauses (e.g., `op bar[U](u: U) requires Ord[U]`) would let the apply's `requirements` channel hold more than one entry — one for the dispatching dict, one per per-op require. Mechanism stays uniform; cardinality grows.
+### 2.5 No absent dictionary
 
-For Pin-now where the impl is statically resolved, the same shape applies — `requirements[0]` is a `construct_requirement` literal:
+A dictionary always names a provider that provides its substituted sort. Where none can be built,
+the program is refused there, naming the requirement and why: at load where the typer types the
+call or the citation (a requirement that does not resolve at load already is, WI-20260925-4ZZKZ),
+and at run time where a dictionary is built from values, before the body is entered. No dictionary
+stands for an absence, so no read of one has an absence to refuse, and `Dictionary.impl` always
+returns a provider (the user, 2026-12-16).
 
-```
-apply_within(
-  fn   = BImpl.cmp,                                        -- impl-op symbol (no dispatch)
-  args = [x, y],
-  requirements = [construct_requirement(BImpl, [           -- statically constructed dict
-    construct_requirement(IntEq, []),
-    construct_requirement(IntOrd, [])
-  ])]
-)
-```
+### 2.6 The reflect faces
 
-`BImpl.cmp`'s frame is populated identically: Self bound to the literal, sub-instances bound from its sub-tree.
+| face | reads |
+|---|---|
+| `Dictionary.impl(d)` | the provider |
+| `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
+| `Dictionary.labels(d)` | a tuple dictionary's component labels, `none` for any other |
+| `Dictionary.at(d)` | the substituted sort, `none` where `d` carries none |
+| `Dictionary.ops(d)` | `d`'s operations as data: the key `ops` read, `List[T = (op: Symbol, implementation: Symbol)]`, one per operation of its spec |
+| `Dictionary.resolveOp(d, Spec.op)` | the callable: the implementation `d` holds for `Spec.op` (§5), as an `OpRef` over `d` |
 
-### Requirement values carry their own requirements
+> **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the implementation as a dispatch does today
+> (`resolve_dictionary_op`), and `ops` returns `OpRef`s, not data: one per row of the **provider's**
+> short-name table (§5.4) — the provider's operations for another spec and operations of no spec
+> included — each resolved so, since the value does not record its spec.
 
-Each impl sort has its own `requirements` (its transitive closure) — the impl's body might use requirements beyond what the spec dictates. `IntEq.eq`'s body might use Numeric and Show, even though `Eq.eq`'s spec doesn't mention them.
+---
 
-Requirement values bundle their impl's resolved requirements at construction time. Representation: a **dedicated `Value::Requirement(RequirementHandle)` variant**, parallel to the existing arena handles (`Closure`, `Cell`, `Map`, `Stream`, `Substitution`):
+## 3. Run time performs no typing
+
+**After the typing pass, run time performs no typing operations** — no inference, no type
+unification, no selection of a provider — **and reads no type off a value**. Selection happens in the
+typing pass, and load routes every requirement to where it is read (§6, §8): every dictionary is
+passed by a caller, or built at load. The run-time kernel is a few operations over already-resolved
+dictionaries:
+
+| op | what it does |
+|---|---|
+| **read** | the implementation a dispatch runs, from the dictionary's `ops` (§5) |
+| **bind** | put a dictionary a citation passes in σ (§8.2) |
+| **copy** | the crossings (§9): install a σ value into `frame.requirements`, or hand an operation's dictionaries to the rule it cites |
+| **project** | `sub(d, i)` |
+| **check** | unify a passed dictionary against the clause's local row (§8.3) |
+
+> **Not built** (WI-20261216-P0R3N): a dispatch selects its implementation at run time, walking the
+> provider's suppliers (§5.2's note).
+>
+> **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4, "nothing read off a value"): a
+> dictionary is still found from a value's **carried type** (`value_type_term`) in places — the
+> SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch (WI-282)
+> — by a **fetch** that selects from the load-built provision tables and **composes** a conditional
+> provision's sub-dictionaries the same way; S4 lists the readers and decides each.
+
+Consequences:
+
+- **The spec term is a typing-time object.** Run time handles dictionaries, never `Eq[T]`.
+- **A run-time `provides` tie is unreachable, not refused.** Overlap between provider heads is
+  decided at load. Two *suppliers* of one operation at one provider (its own member and its
+  provision's binding) are not a `provides` overlap: they are refused where the dictionary is built
+  (§5.3).
+- **No run-time search over `provides`.**
+
+One grandfathered exception: `resolve_bridge_requirements` runs `unify_types` when the SLD→eval
+bridge derives a callee's chain at the argument types (§15, item 1).
+
+---
+
+## 4. How a body reads its requirements
+
+### 4.1 Named requirement parameters
+
+Requirement parameters are **named variables**, like value parameters. The typer synthesizes them
+(`synth_req_names_of`, `synth_op_req_names_of`) and a body reads them by `var_ref(<name>)`:
+
+1. `__req_self` — the dictionary the body is running under (the dispatching dictionary). "Self" is a
+   naming convention only.
+2. one name per slot of the operation's sort's `requires` chain, bound to the matching
+   sub-dictionary of the dispatching dictionary;
+3. one name per slot of the **operation's own** `requires` (`operation f[A](…) requires Desc[T = A]`),
+   filled by every call of the operation (`build_op_scoped_dicts`, carried on the call's `op_dicts`
+   stamp), a call that reaches it through a dictionary included (§1.2, step 3).
+
+A name, unlike a positional slot, is captured by a closure like any free variable — the reason
+names were chosen over slots (§17).
+
+### 4.2 The frame
 
 ```rust
-pub enum Value {
-    // ... existing scalars, Tuple, Entity unchanged ...
-    Closure(ClosureHandle),
-    Cell(CellHandle),
-    Map(MapHandle),
-    // ...
-    Requirement(RequirementHandle),          // NEW
-}
-
-struct RequirementSlot {
-    functor: Symbol,                  // the impl sort name (e.g., IntEq, EqList)
-    requirements: SmallVec<[RequirementHandle; 1]>,  // bundled deps, refs into the same arena
-    refcount: u32,
+struct Frame {
+    op, expr, locals,
+    requirements: SmallVec<[(Symbol, Dictionary); 2]>,   // requirement params by name
+    …
 }
 ```
 
-Why a separate variant instead of extending `Value::Entity`:
+An `apply_within` evaluates its requirements, then its arguments (the interpreter's await states
+for an application hold both), resolves the implementation where the operation is a spec's (§5), and enters
+it. At frame entry the dispatching dictionary is expanded into the callee's names
+(`Interpreter::expand_dispatching_dict`): `__req_self` bound to it, and each chain name bound to the
+sub-dictionary §2.3's layout gives the entered operation. A plain `apply` installs an empty
+channel, so a body's `var_ref(__req_*)` read there fails loudly ("unbound in requirement position")
+rather than silently.
 
-- Regular entities (`Pair`, `cons`, `Some`, every domain entity) don't carry an requirements slot — most values would pay for an unused field.
-- Requirement values are constructed via a different IR primitive (`construct_requirement`) and used in different positions (`frame.requirements`, `apply_within.requirements`) — keeping them a distinct variant matches their distinct role.
-- Pattern matches the codebase's existing arena scheme: `Closure`/`Cell`/`Map`/`Stream`/`Subst` all live in dedicated arenas with refcounted handles. `Requirement` joins as another arena.
-- `RequirementHandle` is `Clone` (bumps refcount) / `Drop` (decrements; frees at zero, cascading drops on bundled handles).
+### 4.3 Projection
 
-The entries in `RequirementSlot.requirements` are arena handles, not embedded copies. Multiple requirement values can share the same sub-requirement via refcount sharing; underlying requirement data lives in the arena once and is referenced from many places.
+Sub-dictionaries are positional and nameless (a provider's `requires` have no source names). The IR
+has one projection primitive, `requirement_at_sort(d, k)` — the reflect `Dictionary.sub` — used at
+call sites that pass a sub-dictionary of a dictionary in scope, and in constructions. A body's own
+reads are `var_ref`s, the expansion having already named them.
 
-### Why no substitution field on RequirementSlot
+### 4.4 Type arguments
 
-RequirementSlot carries `functor` and `requirements` — but no type-arg substitution (`?A = Int64`, etc.). This is deliberate: **the substitution is consumed at IR-emit time** and never needs to live at runtime.
+A call's type arguments (`foo[T = Int64](…)`, proposal
+[042](../proposals/042-explicit-type-parameters-on-operations.md)) ride the call's
+`Expr::Apply.type_args` channel and are the typer's: it fixes them and builds the dictionaries they
+determine. `frame.requirements` holds dictionaries only; no type argument is an entry of it.
 
-The reasoning chain:
+---
 
-1. Each call site has fully-substituted type-args at typing time (e.g., `T = List[Int64]` is concrete, not a free var).
-2. The IR transform resolves the bound (`Eq[List[Int64]]`) via SLD synthesis, producing a tree of impls + their sub-bindings.
-3. That tree is materialized as nested `construct_requirement` calls in the IR.
-4. At runtime, `construct_requirement` allocates arena slots — each (functor, requirements) pair encodes the substitution implicitly in *which* impl was chosen and *which* sub-requirements were bundled.
+## 5. Which implementation a dispatch runs
 
-Two different substitutions at the same source site → two different IR sub-trees → two different chains of arena slots:
+### 5.1 The question is §8.7's
 
-| Source-level instantiation | IR | Arena chain |
+A spec operation called through a dictionary over provider `P` runs **its implementation at `P`**
+(Terms): `P`'s own member, a provision's operation binding (`provides Desc[T = Leaf, describe =
+other]`), a witness sort's member, or — where none is written — the spec's default body. Two
+implementations at one provider are a tie. This is `docs/kernel-language.md` §8.7's answer, the same one a call by name gets;
+`supplier-question-map.md` is the matrix of 112 programs that holds the two routes to it.
+
+### 5.2 Resolved once, where the dictionary is built
+
+The suppliers are found by the **spec operation's symbol**, never its short name, and at the
+substituted sort the dictionary is for: a provider that provides one spec at two substituted sorts may
+supply an operation apart at them (`W provides Tag[T = Foo, tag = tagFoo]` beside `Tag[T = Bar]`).
+
+`typing::resolve_op_target_at(kb, provider, spec_op, application)` is the one resolution. It runs
+**where a dictionary is built** — in each of §2.1's builders — once for each operation of the spec, and its answers are the dictionary's `ops`. **Every dispatch reads the implementation
+there**: eval's dispatch, the SLD crossing (`dictionary_dispatch_target`), the resolver's bridge for a
+call the typer classified with a dictionary (`classified_entry`), the typer where it pins a call
+through a dictionary, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
+resolves an implementation at run time (§3).
+
+**The typer builds the dictionary, and resolves its implementations then.** A dictionary is made
+when the typer types a call: resolving the call's requirement gives the provider, the substituted
+sort (`at`) and the sub-dictionaries, and the dictionary is stamped on the call; the insertion pass
+writes it into the call's requirement slot (§6). What the choice of an implementation reads is
+declarations, and the load computes all of them before the typer runs (`load_phase_inner`): the
+provisions with their bindings, the derived ones (`derive_forwarded_provisions`, the derived `eq`
+members), the sort-operations table, which of a provider's own members supply nothing
+(`record_members_that_supply_nothing`) and the host mappings (`build_host_op_mappings`). No typed body
+is read, so the order bodies are typed in does not matter. A later load may not change who answers
+at an earlier load's types (kernel-language §8.3), so a sealed load's dictionaries stay right.
+
+> **Not checked** (WI-20261216-P0R3N): one pass asserts provisions after the typer, `eq_derive::run`
+> (the derived `NonEq` of a composite reaching a `Float`). Whether it can change an implementation a
+> dictionary built while typing holds is checked in that ticket. The code comment at
+> `typing::resolve_op_target` — "answered per call and not held at load: what the provider supplies
+> depends on bodies and host mappings a load is still setting while its typer asks this" (2026-10-25)
+> — does not hold for today's load order: both are set before the typer.
+
+> **Not built** (WI-20261216-P0R3N): the resolution runs at **every dispatch**, and four readers ask
+> it, each at the substituted sort the dictionary carries (`at`, WI-20261025-MS797):
+>
+> | reader | asks through |
+> |---|---|
+> | eval's dispatch (`Interpreter::dispatch_via_sort_ops_table`) and the reflect `resolveOp` / `ops` | `typing::resolve_dictionary_op(kb, dict, op)` |
+> | the SLD crossing and the resolver's bridge (`classified_entry`) | `KnowledgeBase::member_through`, which reads the dictionary and asks `resolve_dictionary_op` |
+> | the typer, which has the resolved tree and not yet the value (`defaulted_call_target`, the dispatch arm's `through_spec_op`) | `typing::resolve_op_through_tree`, at the `at` the built dictionary will carry |
+> | the resolver's `neq` as `not(eq)` (`neq_as_not_eq`) | `CallClass::sibling_through_dictionary`, which asks `resolve_dictionary_op` of the dictionary the `neq` call enters with |
+>
+> A dictionary a reader cannot read as one (a deferred fact-term path) is resolved at its `impl`
+> alone. The walk's cost, measured
+> (`resolve_op_target`'s cost note): about 1.3 µs more per defaulted dispatch, 0.85 µs per body-less
+> one.
+
+### 5.3 Where a refusal is raised
+
+- **Where the dictionary is built.** A provider in the dictionary's tree that supplies an operation twice is
+  refused at the call that builds the dictionary — an operation's call (WI-20261025-7K84M,
+  `instance_supplier_tie` through `build_dep_projection`) and a rule goal's clause dictionary
+  (WI-20261025-MS797, `rule_goal_routes::fetch_at_goal`). It is refused whichever operation the
+  callee dispatches: the dictionary answers every operation of its spec, and no default chooses
+  between two texts of one provider (WI-861; decided with the user 2026-10-25).
+- **At the call by name**, the same pair is refused where the typer meets it (WI-1012,
+  `supplier_tie_error`).
+
+> **Not built** (WI-20261216-P0R3N): a refusal can still be met at run time — a dictionary that
+> carries no `at` where the provider supplies apart (a binding that is no ground type), or one fetched
+> when a clause runs. Eval raises (`EvalError::UndeterminedDictionaryDispatch`,
+> `AmbiguousSpecOpDispatch`); the SLD crossing has no error channel and leaves the call unreduced, so
+> the clause reaches no definite answer. With the implementations resolved where the dictionary is built,
+> there is nothing left to refuse at a dispatch.
+
+### 5.4 No short-name table
+
+**Nothing maps a short name to an operation.** An operation's *short name* is the last segment of
+its qualified name: `describe` is the short name of `Desc.describe`. The implementation of a spec
+operation at a provider is found by the spec operation's symbol, at the substituted sort (§5.2), and
+the dictionary holds it in `ops` (§2.1). Only one step of §8.7's rule goes by the short name: the
+provider's own member of a spec operation is the operation the provider declares under the spec
+operation's short name. The symbol table already holds that name in the provider's scope, as it
+holds every name a sort declares, so the supplier walk reads it there. No second map copies it.
+
+**An own member that is another operation is passed over.** A provider can declare an operation
+under a spec operation's short name that does not fit the spec operation at that provider:
+`P.eq(a: Int64, b: Int64)`, where `P` provides `PartialEq[T = Foo]`. That member is a different
+operation that happens to have the same name. The load records each such member before the typer runs
+(`record_members_that_supply_nothing`), per provider and per witness provision, and the walk passes
+it over. These records are an input of the walk and are kept with it.
+
+**A provider inherits nothing by name.** Where a provider writes no implementation of a spec
+operation, the spec's default answers (§5.1): a default body, or the builtin or host function the
+spec operation has itself. Where the spec has no default either, the provision is refused at load
+(`check_provider_operations`). An operation of another spec the provider provides is never the answer, even under the same
+short name: two specs that each declare `find` declare two operations.
+
+**Equality is kept in an index of its own.** A carrier's `eq` is the implementation of
+`PartialEq.eq` at the carrier. The law `eq_refl` lets an equality call on identical operands answer
+`true` without entering that implementation (kernel-language §8.3). Whether it may is decided **per
+call**, not per implementation. Each `eq` member has a law classification (`EqLaw`):
+
+- **always**;
+- **only at an equality call at one of its carriers**: a member with type parameters of its own,
+  which is called at other types too, where `Eq` says nothing;
+- **by its fields**: a derived member, lawful where the dictionary it is entered with is
+  (`dictionary_is_lawful`);
+- **never**.
+
+The call's class and the dictionary it is entered with decide the rest (`eq_call_law`,
+`Interpreter::equal_by_the_law_at`). Neither the implementation's symbol nor an operand's value
+decides it alone. The load keeps the per-carrier and per-member facts in an equality index: each
+carrier's `eq` (`carrier_eq_member`), each member's classification (`eq_law_of_member`), and the
+carriers that provide `Eq`. "Is this operation some carrier's `eq`?" is asked of that index. No value's head is mapped to an `eq`: a typed comparison carries its
+implementation, and a comparison no type reached is an error (WI-20261105-CBRD2).
+
+> **Not built** (WI-20261216-70TBJ): one struct, `SortOpsTable`, holds all of this today.
+>
+> Its first map, `by_impl`, is `provider → short name → operation`. `load::build_sort_ops_table`
+> builds it in two passes:
+>
+> 1. each sort's own operations, read from the sort's `SortInfo` fact;
+> 2. for each provision, every operation of the spec that the provider does not declare itself.
+>
+> One short name holds one row, so a provider of two specs that both declare `find` keeps one of the
+> two (WI-20260825-EBMG8). Pass 2 also copies a `where`-block member, which is an operation of the
+> sort that writes the block, onto every provider of that sort (WI-20261020-85BMG). The map was
+> designed as the dispatch rule (§17). Its readers, and what each reads in the design:
+>
+> | reader | reads in the map | in the design, reads |
+> |---|---|---|
+> | the walk's own member (`member_declared_under`, under `carrier_own_op` and `witness_own_op`); `record_members_that_supply_nothing` | the provider's own row (pass 1) | the provider's scope |
+> | a spec's operation named by a short name: a provision binding's key (`instance_supplier_tie`), `spec_op_backed_by`, the typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`), the interpreter's `PartialEq.eq` | the spec's own row (pass 1) | the spec's scope |
+> | the walk where it finds no supplier (`inherited` in `resolve_op_target_at`) | the provider's row, which can be another spec's operation (pass 2) | the spec's default, or the refusal |
+> | the typer's dispatch arm: a provider with no row for the short name is no match (`resolve_at_goal`) | pass 2: the row exists when the provider provides a spec that declares the name, a derived provision included (the delta rebuild in `load_phase_inner`) | the walk: no implementation, a refusal |
+> | the provision check's candidates (`provision::op_backed`) | the provider's row | the walk |
+> | `Dictionary.ops` | every row of the provider, other specs' included | the dictionary's `ops` (WI-20261216-P0R3N) |
+>
+> The rest of the struct:
+>
+> - `eq_dispatch` maps a value-head functor to the carrier's `eq` (`load::build_eq_dispatch_index`).
+>   It has had no run-time reader since WI-20261105-CBRD2 part 5r. It is still read through its
+>   values as `is_eq_dispatch_target`, by the typer's and the load's checks and by the resolver
+>   (`body_less_bool_relation`). Read that way, it misses a carrier with no constructor (`Function`)
+>   and a host-mapped `eq`, both of which `carrier_eq_member` has.
+> - `eq_members`, `carrier_eq_member` and `eq_carriers` are the equality index above.
+> - `supplies_nothing` and `witness_supplies_nothing` are the walk's records above.
+>
+> Where the map's row differs from the design's answer, moving a reader changes what it answers:
+> another spec's operation where the walk falls back, a pass-2 row for a provider the walk refuses,
+> and `is_eq_dispatch_target` answering for the carriers it misses. The ticket measures each.
+
+---
+
+## 6. Classifying a call, and the insertion pass
+
+### 6.1 Two passes
+
+| pass | input | output |
 |---|---|---|
-| `Eq[List[Int64]]` | `construct_requirement(EqList, [construct_requirement(IntEq, [])])` | `EqList → IntEq` |
-| `Eq[List[String]]` | `construct_requirement(EqList, [construct_requirement(StringEq, [])])` | `EqList → StringEq` |
-
-Same functor at the outer level (`EqList`) — same body, shared at runtime. Different bundled inner requirements encode the substitution. The body uses `apply_within(fn = Eq.eq, ..., requirements = [requirement_at_sort(var_ref(__req_self), 0)])` to dispatch through whatever inner requirement got bundled — `IntEq.eq` vs `StringEq.eq` — without ever consulting a stored substitution.
-
-This matches the dictionary-passing contract: type-class machinery is compile-time, dictionaries are value-level. Anthill requirement values carry no runtime substitution — they ARE the substitution, encoded as a (functor, sub-requirements) pair.
-
-**Phantom type-params** (params that don't appear in any `requires` and don't drive dispatch) would be the only case requiring an explicit substitution. v0 handles them by giving each phantom binding a distinct impl sort (e.g., `UserId : sort` and `PostId : sort` as separate sorts each with `fact Tagged[Tag = …, T = …]`). The phantom binding is encoded in the impl sort's identity — `functor` again. No RequirementSlot field needed.
-
-If reflection (`meta(T)` returning the type as a runtime Term) becomes a feature, an explicit `subst` field on RequirementSlot is the natural extension. Out of scope for v0.
-
-When the typer at a caller's site builds the IntEq requirement value (to pass to a body that has `requires Eq`), it walks `IntEq.requirements` and resolves each from the caller's own requirement scope:
-
-```
-construct_requirement(
-    impl   = IntEq,
-    requirements   = [<resolved Numeric[T=Int64]>, <resolved Show[T=Int64]>]
-)
-```
-
-Recursive: if `Numeric[T=Int64]` (e.g., IntNum) has its own requirements, IntNum's requirement value bundles them too. Walk terminates at impls with no requires. Sub-requirement values are referenced by multiple constructors as needed; no duplication.
-
-### Putting it together: dispatch end-to-end
-
-When `apply_within(fn = Eq.eq, args = [x, y], requirements = [E])` reduces (Defer case), the eval performs (in order):
-
-1. **Evaluate `E`** via AwaitState → a single dictionary value `V`. (`E` is typically `var_ref(<req_name>)`, `requirement_at_sort(...)`, or a small `construct_requirement`.)
-2. **Evaluate `args`** via AwaitState, buffering Values.
-3. **Resolve the impl symbol** — read `V.sort` and look up `sort_ops_table[V.sort][eq]` → the impl-op symbol to invoke. (A direct table lookup, not name resolution; sort symbols carry their own operations table.)
-4. **Push new frame**:
-   - `locals` = zip(impl.params, evaluated args)
-   - `requirements` = `[(Self_Eq, V)] ++ [(impl_req_name_i, V.sub_requires[i]) for i in impl.requires]`
-   - `expr` = impl body
-
-For Pin-now / Direct (`fn` is already an impl-op symbol), step 3 is skipped — `impl_sym = fn`. Steps 1, 2, 4 are identical.
-
-So a dictionary is essentially closure-like: each carries the sort identity + the resolved sub-instances needed to invoke its ops. The IR transform at the dispatch site references the dictionary (via `var_ref`, projection, or literal construction) as the single `requirements[0]` entry. The runtime is uniform — `frame.requirements` always comes from expanding `requirements[0]`'s sub-tree, regardless of whether the call is direct or dispatched.
-
-This matches Haskell dictionaries (records of methods + sub-dictionaries) and Lean instances (instance values carry resolved sub-instances). It's the natural shape once we accept that impls have their own requires.
-
-### Why separate slots and not collapse-into-args
-
-An alternative is to encode requirements as the leading N entries of a regular `args` list (Scala / Lean / GHC style — requirement params are just function parameters). That avoids new IR variants and AwaitState extension at the cost of structural visibility. We chose separate slots because:
-
-- **Reinterpretation independence**: future analyses (re-derive requirements, recompute resolution after a SortProvidesInfo change, swap a requirement at a debug breakpoint) operate on the requirement channel without touching args. With collapsed-into-args, every reinterpretation pass has to re-partition based on op metadata.
-- **Codegen flexibility**: each target chooses how to render the requirement channel (Scala `using`, Rust `&impl Trait`, Lua positional). A separate slot in the elaborated IR lets each codegen pass decide its own surface; collapsing pushes that decision earlier.
-- **Reflection / proof records**: distinguishing "this is a requirement" from "this is a regular arg" is information proposal-030 specialization witnesses can use; preserving it structurally is cheap.
-- **Hash-consing of bodies is preserved either way**: bodies access requirements via `var_ref(<synthesized_name>)`; they don't bake in concrete requirement values. So generic bodies share TermIds across instantiations regardless of which encoding we pick. The separate-slot encoding doesn't lose this.
-
-## Compile-time representation
-
-Every scope (sort or operation) carries:
-
-```
-(sort_id, substitution, Vec<resolved_requires>)
-```
-
-- `sort_id` — the enclosing sort.
-- `substitution` — the type-arg bindings.
-- `Vec<resolved_requires>` — for each `requires` bound, the resolved `(bound_spec, impl_sort)` pair plus the sub-substitution that pins it.
-
-### Body walking is necessary
-
-Bodies can contain qualified calls like `C.foo(x)` where C is a different sort with its own requires. When B's body calls `C.foo`, the call needs a requirement for whatever C requires. But C's requires aren't in B's syntactically-declared `Sort.requires` — they're discovered by walking B's body.
-
-So body walking is necessary to discover the full requirements implied by a sort's operations. Sort-level closure (over explicit `requires` declarations only) is insufficient — it can't surface requirement needs that come from qualified calls inside bodies.
-
-### Impls have their own requires from day one
-
-A spec like `sort Eq { sort T = ?; operation eq(a, b) -> Bool }` declares the protocol. Each impl has its own requires set, derived from its body. **This is not a future case** — it's the ground-zero shape.
-
-The canonical example is `Eq[List[List[X]]]`. The conditional instance `fact Eq[T = List[T = ?A]] :- Eq[T = ?A]` has its `:-` body declaring a subgoal — that's the impl's own requires. The body uses both Self (recursion on `List[?A]`) and the subgoal (inner element's Eq). Two distinct requirements, both resolved at construction time.
-
-For any concrete `Eq[List[List[Int64]]]`, the resolution chain is:
-- `Eq[List[List[Int64]]]` matches conditional with `?A = List[Int64]`.
-- Subgoal: `Eq[List[Int64]]` — matches same conditional with `?A = Int64`.
-- Subgoal: `Eq[Int64]` — matches `IntEq`.
-
-Three requirement values constructed, chained — **no Self entry**:
-- `env_LLI` (functor=EqList, requirements=[env_LI])
-- `env_LI` (functor=EqList, requirements=[env_I])
-- `env_I` (functor=IntEq, requirements=[])
-
-Each level's `requirements` references only its already-constructed inner level. The chain depth equals the nesting depth of the type. **No cycles** — the arena's refcount alone cleans up the chain when the outermost reference drops.
-
-### No-cycles policy: how Self is handled
-
-A naive design would put a Self-handle in each conditional impl's `requirements` so the body could recursively dispatch via a Self slot. That would create a refcount cycle (env_LX.requirements[Self_slot] = env_LX itself), and refcounting alone would never free the chain.
-
-The design avoids this entirely:
-
-- **Impl-side self-recursion** (e.g., `EqList.eq` recursing on the tail of a List) → emit a **direct call by impl op name**: `apply_within(fn = EqList.eq, args = [rest_xs, rest_ys], requirements = [var_ref(__req_inner_eq)])`. The recursive frame's `requirements` is forwarded from the current frame; no Self in the dictionary's bundled list. See Examples doc, Example 7 and Example 8.
-
-- **Spec default body needing the dispatching impl** (e.g., `Eq.neq`'s default calling `eq`) → caller passes the impl dictionary into the body as one of its requirement params (`__req_self_eq`); the body dispatches via `apply_within(fn = Eq.eq, args = [...], requirements = [var_ref(__req_self_eq)])`. The dictionary itself isn't self-referential — IntEq's bundled requirements are its own deps (Numeric, Show), not IntEq itself. See Examples doc, Example 2.
-
-Under this discipline, every entry in a `RequirementSlot.requirements` references only earlier-constructed slots — strictly outward, never inward. Plain refcount cleans up correctly, no cycle detector or weak references required.
-
-Mutually recursive default bodies (e.g., `IntEq.eq` calling `Eq.neq` which calls `eq`) are handled the same way: `IntEq.eq`'s body is invoked with the IntEq dictionary as a requirement param; if that body calls `Eq.neq`, the IntEq dictionary is just **passed forward** in the next call's requirements slot via `var_ref(<its_param_name>)` — not stored inside any other dictionary's bundled list. So no cycle arises from mutual recursion either.
-
-**Same shape applies to non-conditional impls too**:
-
-```anthill
-sort IntEq
-  fact Eq[T = Int64]
-  requires Numeric[T = Int64]
-  requires Show[T = Int64]
-  operation eq(a, b) = ...      -- body uses add() and show()
-end
-```
-
-`IntEq.eq`'s requirements = [Numeric[T=Int64], Show[T=Int64]] — the explicit requires only. No Self entry. If the body recurses on `eq` directly, that's a Direct apply with `fn = IntEq.eq`.
-
-See "Requirement values carry their own sub-requirements" below in the IR section.
-
-### Op.requirements computation
-
-For each operation, `Op.requirements` is a **`RequiresNode` tree** describing the dispatching dictionary the op runs against. Each node:
-
-```
-RequiresNode {
-    entry:         RequiresEntry,                  // (spec_sort, type_bindings)
-    sub_requires:  Vec<RequiresNode>,              // the impl's own requires — populated when an impl is resolved
-}
-```
-
-For v0, this is a **single tree** (rooted at the enclosing sort's spec), corresponding to the single dispatching dictionary the op gets at runtime. The elaborator synthesizes named requirement params for the body — one for the root (`__req_self_<spec>`) and one for each entry in the sort's own `requires`-chain (named e.g. `__req_eq`, `__req_ord`).
-
-The tree's structure comes from the sort's declared `requires` chain plus what body walking discovers:
-
-```
-op.requirements_tree(sort) =
-    RequiresNode {
-        entry:        (sort, current_type_args),
-        sub_requires: [
-            requirements_tree(req_spec) for req_spec in
-                Sort.requires(sort) ∪ discovered_from_body(sort)
-        ]
-    }
-```
-
-`discovered_from_body` captures cross-sort calls inside bodies (e.g., `B.bar`'s body calling `C.foo` where C is a separate sort with its own requires). Each discovered spec must already be in `Sort.requires(B)` or this is a coverage-rule violation rejected at typing.
-
-**Substitution**: when computing requirements for a particular type-args binding, the sub-tree's bindings inherit the substitution. E.g., `requirements_tree(B[T = Int64])` produces a tree whose Eq sub-node has `T = Int64` (not `T = T`).
-
-**Ordering** within `sub_requires`: source declaration order in the sort's `requires` block, then depth-first traversal for body-discovered specs. For a *dictionary* the two halves come first — spec's chain, then provider's — each in that declaration order; see the layout rule under §"Dispatch rule" (WI-857).
-
-**Mutual recursion → cycle break**: if an op's requirements-tree computation visits the same `(sort, bindings)` it's currently computing, the back-edge is recorded but not expanded — a `RequiresNode::CycleBack` variant (or omitted entirely, by the WI-230 design). Termination guaranteed.
-
-**Per-op `requires` (future)**: per-operation `requires` clauses would add additional top-level requirement params to the op's signature alongside Self. The op's runtime would have multiple inserted requirement param names, all populated from corresponding entries in the apply's `requirements` channel.
-
-**Implementation choices**:
-
-- **Eager**: pre-pass walks per-sort call graphs, computes SCCs, runs fixed-point per SCC. Output: per-op requirements-tree map across all loaded sorts. Memoizable. (Current: WI-230's RequiresNode tree, computed eagerly during typing.)
-- **Demand-driven**: when typing a body's call, recursively type the callee's body first; memoize. Cycle detection on a stack.
-
-Both produce the same result. Lean's elaborator and GHC's constraint inference both do this (eagerly).
-
-### Defer-to-requirement detection
-
-The call-rewrite classification (Direct / Pin-now / Defer-to-requirement) needs a precise predicate. For a call `op_call(args)` with type-args `subst` at the call site:
-
-```
-classify(call):
-    if op_call.target is already a concrete impl op symbol:
-        return Direct
-
-    # op_call.target is a spec op symbol; needs resolution.
-    goal = (op_call.spec_sort, subst)
-
-    if goal contains any free type-variable that's an open type-param of the enclosing scope:
-        return DeferToRequirement   # OPEN-T trigger
-
-    if op_call.spec_sort is in Sort.requires(enclosing_sort) for some matching binding:
-        return DeferToRequirement   # OPEN-BOUND trigger
-        # (we have a slot in frame.requirements that holds the right impl;
-        #  use it instead of resolving statically)
-
-    # Otherwise the goal is fully ground and not via requires — resolve to the impl now.
-    return PinNow(resolve(goal, scope))
-```
-
-Both triggers (open-T and open-bound) must be checked; either one fires Defer-to-requirement. The open-bound trigger is what was missing in WI-218's original implementation — a call's type-args might be ground (e.g., `T = Int64`), but if the dispatching path comes through `requires Eq[T]`, the impl to invoke depends on which env the caller passed in, not on the static type. Pin-now would silently mis-rewrite to a single impl; Defer-to-requirement is correct.
-
-### Sort-level requirements
-
-Once per-op `requirements` is computed, the sort-level full set is the union across the sort's ops. This must equal (or be a subset of) `Sort.requires` declared in source — if a body uses a requirement not in the declared `Sort.requires`, that's an error: "B's body calls C.foo which needs env_Z, but B doesn't declare `requires Z`."
-
-The sort-level union ISN'T a separate analysis output — it's just the union of computed per-op values. The validity check is per-op (each op's requirements ⊆ Sort.requires).
-
-### Two different things to distinguish
-
-(1) **Conditional instance derivation**: derive `Eq[List[Int64]]` from `Eq[Int64]` — the same idea as Haskell's `instance Eq a => Eq [a]`. Anthill has this today, but **not** via a rule-bodied `fact Eq[T = List[T = ?A]] :- Eq[T = ?A]`: the grammar, loader, and typer handle only *ground* provider facts (`collect_provides_candidates` skips any rule with a body and looks providers up by functor index — it never runs SLD over a fact body). The realized mechanism is the **witness-sort + `requires`** pattern — a named sort carries the condition on its `requires`, and SLD resolves *that* chain:
-
-```anthill
-sort EqList                 -- "List[A] is Eq WHEN A is Eq"
-  sort A = ?
-  requires Eq[T = A]
-  fact Eq[T = List[T = A]]   -- ground head; the condition rides on `requires`
-end
-```
-
-Resolving `Eq[List[Int64]]` matches `EqList`'s ground `fact Eq[List[A]]` (binding `A = Int64`), then discharges its `requires Eq[Int64]` by SLD — a one-level conditional. See `wi224_sld_resolution_test` (acceptance criterion 2) and proposal `docs/proposals/library/003-finite-collection.md` ("Conditional provisions"). First-class today — just expressed through the witness sort, not the rule-bodied fact surface.
-
-(2) **Constraint inference of sort.requires from bodies**: instead of declaring `Sort.requires` source-explicit and validating, let body walking *generate* the sort's requires. The user lists operations and bodies; the typer infers what requirements the sort needs and prints them as the inferred signature. This is what Haskell GHC does for top-level let bindings (`foo x = show (x + 1)` → inferred `(Show a, Num a) => a -> String`).
-
-(1) is about resolution; (2) is about signature inference. Different mechanisms.
-
-For anthill v0: keep `Sort.requires` source-explicit and validate (need body walk for validation regardless). (2) is a possible future direction — less syntax, but less self-documenting (a user reading a sort declaration must walk all bodies to see what's required).
-
-### Runtime is unaffected
-
-The requirements slot of a frame is **already populated** by the caller before the body executes. The body never recomputes anything; it just reads its inserted requirement params via `var_ref` (and projects bundled sub-instances via `requirement_at_sort`). All analysis — including transitive-closure aggregation of `requirements` — is at compile time; runtime is pure lookup.
-
-## Pass structure: typer first, requirement-insertion separate
-
-Two distinct passes — they must not be conflated:
-
-| Pass | Input | Output | What it does |
-|---|---|---|---|
-| **Typer** | parsed body (uses spec ops by name) | typed body (still uses spec ops, with type info attached) + per-op `requirements` metadata | type-checks; computes transitive `requirements` per op; rejects bodies whose used envs aren't covered by `Sort.requires` |
-| **Requirement-insertion** | typed body + `requirements` metadata | rewritten body with `apply_within` / `var_ref` (to inserted req params) / `requirement_at_sort` / `construct_requirement` filled in | rewrites every spec-op call into one of the three call-rewrite cases below; constructs requirement values at sites that need them; populates `requirements` slots |
-
-Why separate them:
-
-- **Generated / lifted code in pre-transformed form**. Meta-programming that synthesizes anthill expressions (e.g., a FreeArrows-style transformation that returns Arrow values from each operation) wants to emit code in the original spec-op-name shape and rely on the requirement-insertion pass to elaborate it. If the typer baked the rewrite in, every code generator would have to mimic the rewrite.
-- **Alternative elaborations**. A future codegen target may want a different elaboration (different env representation, different dispatch shape, monomorphization). A clean pass boundary means alternatives plug in by replacing the requirement-insertion pass without touching the typer.
-- **Inspectability**. The post-typing-pre-insertion form is a stable IR that's easy to read (no `requirement_at_*` clutter); useful for debugging the typer and for any tooling that wants to see "what does the body do, semantically".
-- **Pass composition**. Other passes (constant folding, dead code elimination, partial evaluation) can run before or between typer and insertion as their semantics dictate. Forcing them to know about `apply_within` early is unnecessary coupling.
-
-So `apply_within` / `requirement_at_*` / `construct_requirement` are **outputs** of the requirement-insertion pass, not artifacts inherent to typed anthill IR. A typed body with no insertion run on it is still a valid IR — it just hasn't been elaborated yet.
-
-## Call rewrite cases
-
-At requirement-insertion time, the rewrite pass examines each call and chooses one of three actions:
-
-All three cases emit `apply_within(fn, args, requirements = [<single dict expr>])`. They differ only in `fn` and in how the single dictionary expression is sourced:
-
-| Case | Trigger | `fn` | `requirements[0]` |
-|---|---|---|---|
-| Direct | fn is already an impl op (e.g., a self-recursive call inside an impl body) | impl-op qn (`EqList.eq`) | `var_ref(<caller's own requirement param>)` — typically forwarding Self |
-| Pin-now | fn is a spec op AND per-call subst is fully ground AND not via `requires` | impl-op qn (statically resolved) | `construct_requirement(impl, [...])` — literal tree, statically built |
-| Defer-to-requirement | fn is a spec op AND per-call subst has a Var that is the body's open type-param OR fn is reached via `requires` | spec-op qn (`Eq.eq`) | `var_ref(<caller's req param>)` or `requirement_at_sort(<...>, k)` — sources the dispatching dict from caller scope; the interpreter reads the dict's `sort` at runtime and looks up `sort_ops_table[sort][op_short]` for the impl op |
-
-The defer-to-requirement case has two triggers (open-T and open-bound). Both must fire — the open-T check alone misses the ground-via-requires case (WI-218's latent bug). See the "Body walking is necessary" section above for why both triggers exist.
-
-In all three cases, the requirements list at the call site is the **full transitive closure** the callee needs. The runtime never builds it from anywhere except the apply's requirements slot.
-
-## Resolution
-
-Instance synthesis is an SLD query over `SortProvidesInfo` facts. Conditional instances (`fact Spec[…] :- subgoals`) are clauses with bodies; resolution composes via existing SLD machinery.
-
-### The `resolve` function — interface and contract
+| **typer** | a parsed body (spec operations by name) | a typed body + a classification stamped on each call (`CallClass`) + per-operation requirement metadata |
+| **requirement insertion** (`req_insertion::run`) | typed body + classifications | `apply_within` with its requirements channel filled, `var_ref`s to requirement parameters, projections, constructions |
+
+They are kept apart so that generated code can be emitted in spec-operation form and elaborated by
+the same pass, an alternative elaboration (another codegen target) can replace insertion without
+touching the typer, and the typed-but-unelaborated body stays a readable IR. External tools read the
+classifications directly (`node_occurrence::visit_classifications`).
+
+### 6.2 The classes
+
+Classifying a call makes three decisions, each on its own:
+
+1. **The target**: the operation the call runs. It is pinned at load (an implementation, or an
+   operation called by name), or dispatched through a dictionary.
+2. **The frame of the callee's sort** (`CalleeFrame`). It is the caller's own frame
+   (`Inherited`: a call into the caller's sort at the instance the caller runs at), a dictionary the
+   typer built (`Dict`), or none. The callee needs one where its sort has `requires`, where it reads
+   the instance it is entered at (a default body dispatching its siblings through `__req_self`), or
+   where it is a tuple's member (which reads its components' dictionaries off the tuple's).
+3. **The operation's own requirements**: the `op_dicts` stamp, on every call of an operation with a
+   `requires` of its own (§4.1, item 3).
+
+The classes are combinations of these:
+
+| `CallClass` | the call | what insertion emits |
+|---|---|---|
+| `PinNow` | pinned to an implementation that needs no frame and has no `requires` of its own | a plain `apply` of the implementation |
+| `ConcreteApplyWithin` | pinned to an implementation that needs a frame or has `requires` of its own, or a direct call of such an operation | `apply_within(implementation, args, [the frame])`: the dictionary the typer built, or the caller's requirements forwarded where the frame is the caller's; the `op_dicts` ride on the call |
+| `DeferToRequirement` | the substituted sort is a requirement in scope (an open type parameter, or reached through `requires`) | `apply_within(spec op, args, [var_ref / projection of that slot])`; the call runs the implementation that slot's dictionary holds (§5) |
+| `DeferToDictionary` | a call dispatched through a dictionary expression evaluated where it runs: a spec default body's call of a sibling (`var_ref(__req_self)`, the dictionary the default was entered with), or a call in a lambda body at the type of its unannotated parameter (`__ctx_…`, §10.1) | `apply_within(spec op, args, [that expression])` |
+| `OnInstance` | a call on a value of an abstract type (proposal 073 §2) | the implementation the value's own dictionary names (`dispatch_on_instance`) |
+| `EtaOpRef` | a bare operation reference used as a function value | an `OpRef` minted with its dictionary (§10.2) |
+| `UnresolvedSpecOp` | no candidate, a spec parameter left abstract | the refusal `MissingRequiresForSpecOp` |
+
+A spec-op call's dispatching dictionary is `requirements[0]`; an operation's own `requires`
+(§4.1, item 3) ride beside it on the `op_dicts` stamp. In a rule body the same classes are decided
+once per call (§8.5), and a call a declared requirement covers is woven (§8.2).
+
+> **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): a third frame, `CalleeFrame::Absent`.
+> It is a pinned call that hands its callee neither a dictionary the typer built nor the caller's
+> frame. Where the callee's sort has `requires`, a slot of it that the callee reads is resolved from
+> the argument values where a value can direct it, and raises otherwise. In the design, such a call
+> has a `Dict` built at load, or it is refused there.
+
+### 6.3 Coverage
+
+Bodies can call operations of other sorts that have requirements of their own, so a body's needs are
+found by walking it. Every requirement a body's calls need must be covered — by the enclosing sort's
+or operation's `requires`, by a requirement the clause declares, or by construction at a concrete
+substituted sort — or the call is refused at load (§14). Inference of `requires` from bodies (GHC's
+signature inference) is not done: `requires` stays written, and the walk validates it.
+
+### 6.4 Why a separate channel, not leading arguments
+
+A call's requirements are not folded into its `args`, as Scala, Lean and GHC fold them. A separate
+channel:
+
+- lets re-derivation and debugging work on the requirements without repartitioning the arguments;
+- lets each codegen target render the requirements in its own idiom;
+- keeps "this is a requirement" visible to reflection.
+
+---
+
+## 7. Resolution
+
+### 7.1 Interface
 
 ```
 resolve(goal: SortGoal, scope: ResolutionScope) -> ResolutionResult
 
-where:
-  SortGoal           = (spec_sort: Symbol, type_args: Substitution)
-  ResolutionScope    = (sort: SortId, subst: Substitution, available_requires: Vec<SortGoal>)
-  ResolutionResult   = ResolvedTree | NoMatch | Ambiguous(Vec<ResolvedTree>) | Cyclic
-
-  ResolvedTree       = leaf:    { impl: Symbol, type_args: Substitution }
-                     | conditional: { impl: Symbol, type_args: Substitution, sub_resolutions: Vec<ResolvedTree> }
-                     | from_scope:  { scope_index: usize }    // matched a scope-local available_require
+ResolutionResult  = Resolved(ResolvedRequiresNode) | NoMatch | Ambiguous | Undecided | Cyclic
+ResolvedRequiresNode
+                  = Leaf        { impl_sort, spec_sort, bindings }
+                  | Conditional { impl_sort, spec_sort, bindings, sub_resolutions }
+                  | FromScope   { scope_index, … }      // a requirement already in scope
 ```
 
-- **`goal`** — the spec sort instance to resolve (e.g., `Eq[T = List[Int64]]`).
-- **`scope`** — the calling context: which sort we're resolving inside, its substitution, and what `requires` declarations are already in scope (for callers that have them — e.g., a generic body in sort B with `requires Eq[T]` has `Eq[T = T]` as an available_require at scope_index 0).
-- **`ResolvedTree`** — the recursively-resolved chain. A `leaf` is a non-conditional impl; a `conditional` is an impl whose `:-` body produces sub-goals each resolved; `from_scope` means the goal matched something already in `available_requires` (no new construction needed).
+A goal is first matched against the requirements in scope (a `FromScope` node is forwarded, not
+built). Otherwise it is matched against the provisions (`collect_provides_candidates`), with a
+condition of the provision (`provides X[…] :- goals`, as `SortedSet`'s `provides Set[T = T] :- O: Ord[T]`)
+resolved as a sub-goal. The resolved tree is what §2's dictionary is built from.
 
-### Algorithm
+### 7.2 Which provider
 
+When several provisions match, which one answers is language meaning, not this document's:
+`docs/kernel-language.md` §8.7 — conditions before ranking (078 S0), the default rung (058),
+preferred providers (078 S1), a bracket naming a provider (`f[Spec = W](…)`, 058 §3.3). An unbroken
+tie is a load error naming the candidates.
+
+### 7.3 Termination and diagnostics
+
+A conditional provision can recurse (`Eq[F[T]] :- Eq[F[T]]`). Resolution keeps a stack of
+in-progress goals and answers `Cyclic` on a repeat — conservative, like Haskell without
+`UndecidableInstances`. Each failure is reported at the call or requirement that introduced it:
+`NoMatch` ("no impl provides …; declare `provides …` on the carrier or a witness sort, or add
+`requires …` in scope"), `Ambiguous` naming the candidates, `Cyclic` naming the path, `Undecided`
+where nothing is absent and nothing decided.
+
+---
+
+## 8. Calls in rule bodies: a rule declares its requirements
+
+> **A rule takes a dictionary only where it declares one, as an operation takes one only where it
+> writes `requires`** (proposal [060.1](../proposals/060.1-written-rule-requirements.md), decided
+> with the user 2026-11-04; kernel-language §5.3). A dictionary in a rule body is a logic variable,
+> bound in σ.
+
+### 8.1 Declaring
+
+A rule declares a requirement with a type parameter on the head's introducer and a guard naming the
+spec at it:
+
+```anthill
+rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+rule cmp2[A](?a: A, ?b: A, ?c) :- require WeakOrd[T = A], WeakOrd.compare(?a, ?b, ?c)
+rule cmp3[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)
 ```
-fn resolve(goal, scope):
-    # Step 1 — try to match an available_require in scope (free).
-    for (i, ar) in scope.available_requires.iter().enumerate():
-        if unify(goal, ar):
-            return from_scope { scope_index: i }
 
-    # Step 2 — search SortProvidesInfo for impls whose head unifies with goal.
-    candidates = sortprovidesinfo_lookup(goal.spec_sort, goal.type_args)
-    matches = []
-    for c in candidates:
-        subst = unify(c.head_pattern, goal)
-        if subst is not None:
-            matches.append((c, subst))
+The keyword form is the same guard; the named form is called through (`up.compare`) and bound by a
+citation's bracket (`cmp3[up = Descending](1, 5, ?c)`). Several requirements at one parameter read
+as an operation's `requires` lines: unnamed ones of one substituted sort beside a named one are that one, two
+names are two dictionaries. A declared requirement holds its spec's `requires` chain, as an
+operation's does. A rule of a sort holds the requirements its sort states, at the sort's own
+parameters.
 
-    if matches.is_empty(): return NoMatch
-    if matches.len() > 1:
-        # Step 3 — coherence resolution. See "Coherence" subsection.
-        chosen = pick_highest_priority(matches)  # rejects if priorities tie
-        if chosen is None: return Ambiguous(matches.map(|m| build_tree(m, scope)))
-    else:
-        chosen = matches[0]
+**Nothing is inferred.** A requirement a body call or goal needs is found **at load by one search**,
+as for an operation call: in the requirements the clause declares (directly, or through a conditional
+`provides` built from them) and in the program's provisions. At a concrete substituted sort it is built from
+the provisions and nothing is declared for it (`rule ints(?c) :- cmp(1, 2, ?c)` answers through
+`Int64`'s `WeakOrd`). Where the search finds nothing, the clause is refused at load, naming the
+introducer and guard to write. `SortDomain` is the one exception: a rule takes it with no line
+written (proposal 077 S3b.6b+).
 
-    # Step 4 — for conditional impls, recursively resolve the :- subgoals.
-    sub_resolutions = []
-    for subgoal in chosen.impl.requires_pattern_substituted(chosen.subst):
-        # Cycle check — keep a stack of in-progress goals; reject if subgoal recurs.
-        if subgoal in stack: return Cyclic
-        sub = resolve(subgoal, scope)
-        if sub is error: propagate up
-        sub_resolutions.append(sub)
-    return ResolvedTree::conditional { impl: chosen.impl, type_args: chosen.subst, sub_resolutions }
-```
+**Removed** (060.1 §5): `require[X]`, `?d = require[X]` and the check-only `requires(X)` as rule-body
+goals, and the kernel's dictionary read written by its name (`LoadError::WrittenFindDictionary`).
+Each is a load error naming the forms above. The inference of a rule body's requirements from its
+calls (WI-20260925-P7VP4) is withdrawn with them.
 
-Output `ResolvedTree` is the direct input to the requirement-insertion pass: each node becomes either a `from_scope` reference (`var_ref(<inserted_req_name>)` or a chain of `requirement_at_sort` projections from one) or a `construct_requirement(impl, [...])` term whose nested args are themselves emitted from the sub_resolutions.
+### 8.2 Passing: a citation supplies what the rule declares
 
-### Termination — bounded recursion
+A declared requirement is a column the clause takes: the typer installs a read of it
+(`install_rule_provider_dictionaries`), and **each citation fills it**.
 
-Conditional instance bodies can in principle recurse forever (`Eq[F[T]] :- Eq[F[T]]`). The cycle check above (the in-progress `stack`) makes resolution terminate, but it's pessimistic: it rejects ill-founded chains rather than trying to find a structural decrease. v0 rejects cyclic resolution; that's enough to stop infinite loops without sophisticated decreasing-measure analysis. (Compare with Haskell's `UndecidableInstances`-protected lookups — same conservative principle.)
+- **A rule-body goal** passes its callee's requirements through the citation marker
+  `__within_requirements(goal, callee, ?f)` (WI-20261102-ATVC1, `route_rule_goal_requirements`), one
+  slot per position of the callee's layout: the requirement the clause declares at the goal's
+  substituted sort, or one its sort states; on a goal of the clause's own relation at its own column types,
+  what the clause took, handed on down the recursion; or a dictionary built at load where the goal's
+  bracket or arguments fix the substituted sort (`Wrap[T = Int64].el(?x)`, `cmp(1, 2, ?c)`). Nothing else:
+  the callee never sees its caller's dictionaries implicitly ("replace, not inherit").
+- **An operation body's citation** of a rule passes its own `requires`, or a dictionary built at load.
+- **A citation fixes the clause's declared type parameters** at the citing call's instantiation, as an
+  operation call's are, by its bracket, its arguments' types or the expected type; a dictionary it
+  passes is the requirement's, whatever the value's own type.
+- **A requirement no caller passes, or at a type no head column reaches, is refused at load** (proposal
+  073 §6.2): a query `keep(?x, ?r)` over `rule keep[A](?x: A, ?r) :- …` is refused, `keep(1, ?r)`
+  passes the dictionary of `Int64`'s provision. A query is typed where it is read, as a rule body's goal is, and its
+  bracket binds what the relation declares.
 
-The SLD search itself is bounded by the size of the goal's term: each conditional instance's `:-` subgoals must be **structurally smaller** than the head (not enforced at v0, but a future strengthening would add this check, à la Haskell's `Paterson conditions`). For now, cycle detection on the stack is the only termination protection.
+A body call covered by a declared requirement carries its dictionary variable in its requirements
+channel (`Expr::ApplyWithin`, the call **woven**). `TermView` reads a woven call through its reflect
+twin's head, `anthill.reflect.Expr.apply_within` (WI-20260910-FDPJ8), and `is_unreduced_op_call`
+counts a surviving `ApplyWithin` as unreduced. Where the typer pinned a call, it carries the
+dictionary it built (`ConcreteApplyWithin`), and no read is installed for it.
 
-### Coherence
+### 8.3 At run time — determined, never chosen
 
-When step 2 finds multiple candidates, coherence picks among them or rejects:
+Load decides where each requirement comes from; run time reads it (060.1 §4). The read is a
+**function, never a generator** (058 §3.10): the provider was selected at typing by **one-way match**
+— only provider variables may bind; a match that would instantiate a query variable is no match.
 
-- **Priority-based**: each `fact Spec[...]` may carry an explicit priority annotation (future surface syntax; not v0). Higher priority wins.
-- **Specificity-based**: a more-specific instance head (fewer free variables) wins over a more general one (`fact Eq[T = List[Int64]]` beats `fact Eq[T = List[T = ?A]]` for the goal `Eq[List[Int64]]`). Standard subsumption ordering on patterns.
-- **Reject-as-ambiguous**: if neither rule disambiguates, return `Ambiguous`. The typer rejects the program with a diagnostic listing all candidates.
+**Check (WI-860): two derivations of one relation must agree.** A dictionary a citation passes is
+checked against the clause's local row where that row is unique; disagreement is a loud error. A
+passed dictionary decides only where the local derivation cannot (`Unresolvable` / `Ambiguous`,
+WI-855 — a provider named in a bracket upstream).
 
-Coherence at the **diamond join point** (caller D requires B and C, both with `requires A`): `resolve` is called twice — once with `goal = A[T_B]` for the B slot, once with `goal = A[T_C]` for the C slot. If the two resolved trees produce the same `ResolvedTree::leaf { impl: IntA, ... }` for the same type, they unify trivially (D supplies one IntA env). If they pick different impls (because D has `fact A[T = Int64]` resolving differently in different scopes), the typer rejects with an "incoherent diamond" diagnostic. v0's rule: each goal independently resolves; coherence is enforced at D's load time by checking that all uses of A within D resolve consistently.
+Each element a guard writes selects the provision (`Sp[C = A, P = Int64]` reads the provision at
+`P = Int64`); an element left unwritten or written as a variable does not discriminate. A guard at a
+spec with a carrier at two parameters names both, and its read waits until each is known.
 
-### Error reporting
+### 8.4 The clause environment a condition is routed in (decided 2026-10-21)
 
-- `NoMatch`: "no impl provides Eq[List[Int64]]; declare `provides Eq[…]` on the carrier or on a witness sort, or add `requires Eq[…]` in scope." (The `fact Eq[…]` this first advised stopped being a provision with WI-20260917-S8JYF, so the advice re-raised the error it answered.)
-- `Ambiguous(candidates)`: "Eq[List[Int64]] is ambiguous: matches IntListEq, GenericListEq[T=Int64]. Disambiguate with priority annotation."
-- `Cyclic`: "instance resolution for Eq[F[T]] is cyclic: F[T]'s impl requires Eq[F[T]] which requires Eq[F[T]] which..."
+A condition is routed at a citation by the type of its witness. Decided with the user on
+WI-20261013-GGXCX, built by WI-20261013-WF14Z (`068-implementation.md` §6.2):
 
-Each diagnostic should point to the source position of the ambiguity (the call site or `requires` declaration that introduced the open type-arg).
+- **A clause is typed as a whole**, as an operation body is: one substitution over its variables,
+  in any order of its goals, from every position that declares a type.
+- **The enclosing sort's parameters, a named requirement's slot included, are variables of the
+  clause that a citation fixes, and rigid in its body.** In
+  `sort Box { sort T = ?; requires O: WeakOrd[T]; entity box(a: T, b: T) }`,
+  `rule order(?p, ?c) :- ?p <=> box(a: ?x, b: ?y), WeakOrd.compare(?x, ?y, ?c)` types `?p` at
+  `Box[T = t, O = o]` and its condition at `WeakOrd[T = t]`, which `o` answers. A body that fixes
+  `T` is refused.
+- **A rule's declared type parameter is rigid in its body**, and a guard's variables are quantified
+  (060.1 §9, built through its S3; 077 S3.4).
 
-## Effects and requirements
+### 8.5 One classification per call (decided 2026-10-31)
 
-Anthill operations can carry effect annotations (`effects (Modify[store])`, etc.). Specs declare an **effect upper bound** that any impl must satisfy. The interaction with requirements has three rules:
+Every rule-body call that owes a dictionary has **one** class, read by the typer's refusal, its pin
+and the weave, wherever the call is written (decided with the user on WI-20261013-RYDNV):
 
-1. **Spec / impl effect compatibility**: an impl's `effects` must be a subset of the spec's declared effects (`impl.effects ⊆ spec.effects`). Validated at impl-load time, independently of requirement resolution.
+| class | when | what happens |
+|---|---|---|
+| pinned | every element of the substituted sort is concrete | selected at load and stamped (`op_dicts`); not woven; no provider is a load error |
+| supplied | an element is a type parameter of the clause, and a requirement the clause declares (or its sort states) answers it | woven; each citation fills it (§8.2) |
+| refused | an element is open and nothing declared answers it | load error, naming the introducer and guard to write |
+| value-directed | the callee is unknown at load (a dot on a receiver no position types, WI-282) | no read; dispatched by the value |
 
-2. **Defer-to-requirement call effects**: when a caller dispatches `apply_within(fn = <spec_op>, ..., requirements = [..., <dict>, ...])`, the call's effect contribution is the **spec's effect upper bound**, not the dispatched impl's specific effects. Reason: dynamic dispatch — the typer doesn't know which impl will be selected at runtime, so it has to assume the worst case. Conservative but sound.
+**The substituted sort a call does not fix is held to the provisions with its open parameters rigid**
+(decided 2026-10-31): a provision answers only where the requested substituted sort conforms to it for every
+type an open parameter could be. One provider does not pin a parameter the call leaves open: it is no
+evidence, and a provider a later load adds would turn the call into a refusal.
 
-3. **Pin-now call effects**: when the typer statically resolves a call to a specific impl (the Pin-now case), the call's effect contribution is **the impl's specific effects** (precise). This is one of Pin-now's wins over Defer-to-requirement.
+> **Not built** (WI-20261127-DAPCN, stage S4): the value-directed class reads the callee off a
+> value at run time; proposal 060.1 §9 withdraws reading a type off a value, and S4 decides this class
+> with the rest.
 
-4. **Default body effect inheritance**: a spec default body (e.g., `Eq.neq`'s body calling `eq`) is type-checked at the spec level using the **spec's effect upper bound** for the called spec ops. The default body's effect signature is fixed at the spec-declaration site. When inherited by an impl, the body's effects don't tighten: the impl pays the upper-bound cost in exchange for not re-typing the default body per impl.
+### 8.6 Non-goals
 
-**Effect parameters in `requires` is out of scope for v0.** Anthill's effect system supports polymorphic effects (`sort E = ?`), and one could imagine `requires E[some_effect]` carrying an effect-parameterized constraint. v0 sidesteps this — `requires` clauses constrain only on type sorts, not on effect sorts. Future work would integrate effect-parameterized requirements with the resolution machinery; the design above doesn't preclude it but doesn't define it either.
+- The dictionary is **not a head argument** — that changes arity and indexing and breaks a rule
+  cited as a relation (proposal 052). It is a column only the citation marker fills.
+- **No selection** at a rule-body requirement beyond what a citation's bracket names (058 §3.3).
 
-## Runtime: frame, requirement value, closure
+---
+
+## 9. The crossings
+
+- **SLD→eval** (`bridge_op_to_eval` → `call_op_bridged`). Where the clause holds a dictionary for
+  the callee's requirement, its σ value is installed into the callee's `frame.requirements`; a call
+  the typer classified enters with the dictionary on its stamp (`classified_entry`); otherwise the
+  bridge derives the chain at the argument types (`resolve_bridge_requirements`, the §3 exception).
+  A dictionary dispatched through at the crossing selects its implementation as eval would (§5.2),
+  and the implementation's own chain is the dictionary's subtree, carried one hop further (`WovenDispatch`,
+  WI-20260909-NAR1X).
+- **eval→SLD**: an operation body's citation of a rule passes the dictionaries load routed to it —
+  its own `requires`, or ones built at load — through the citation marker at the citation's root
+  goal (§8.2; 060.1 §4).
+
+A dictionary is immutable and lives in σ, so under `Branch` / `Suspension` (proposal 027.2) each
+branch's σ has its own dictionaries for free, with no undo registration.
+
+---
+
+## 10. Closures and functional values
+
+A functional value — a value of an arrow type `(A) -> R` / `Function[A, R]` — has two representations. The
+language treats them as interchangeable at an arrow type (WI-784): `List.map(xs, inc)` and
+`List.map(xs, lambda x -> x + 1)`.
+
+### 10.1 `Closure` — a lambda
 
 ```rust
-struct Frame {
-    expr: TermId,
-    locals:        SmallVec<[(Symbol, Value); 4]>,  // regular params
-    requirements:  SmallVec<[(Symbol, Value); 2]>,  // requirement params (synthesized names → dictionary values)
-    awaiting:      Option<AwaitState>,
-    ...
-}
-
-// Regular Value::Entity is UNCHANGED — no requirements field added.
-// Dictionary values live in a separate arena (RequirementArena), accessed via Value::Requirement(handle):
-struct RequirementSlot {
-    functor:      Symbol,                              // the impl sort name (IntEq, EqList, ...)
-    requirements: SmallVec<[RequirementHandle; 1]>,    // bundled deps, refs into the same arena
-    refcount:     u32,
-}
-
 struct Closure {
-    body:            TermId,
-    params:          SmallVec<[Symbol; 2]>,
-    captured_locals: SmallVec<[(Symbol, Value); 2]>,
-    requirements:    SmallVec<[(Symbol, Value); 1]>,  // requirement scope at creation time
+    param_pattern: Rc<NodeOccurrence>,
+    body:          Rc<NodeOccurrence>,
+    env:           SmallVec<[(Symbol, Value); 4]>,          // captured values
+    requirements:  SmallVec<[(Symbol, Dictionary); 1]>,     // requirement scope at creation
+    written_in:    Option<Symbol>,                         // the operation whose body wrote it
+    …
 }
 ```
 
-`frame.requirements` is keyed by elaborator-synthesized names — `Self_<spec>` and one name per entry in the impl's `requires`-chain. The body reads either slot (locals or requirements) uniformly via `var_ref(<name>)`. Implementations may merge into a single `frame.locals` map — they're structurally identical; the separate slot is preserved as metadata for codegen / reflection.
+A closure runs in the requirement scope where it was **created**, not where it is invoked: entering
+it sets `frame.requirements = closure.requirements`. This is the one exception to "the callee's
+requirements come from the call's channel", and it is what lexical scoping requires.
 
-The dictionary values themselves (the `Value::Requirement(handle)` payloads) are a distinct runtime kind because their sub-instances are positional/nameless. `RequirementSlot` is a separate arena entry from `Value::Entity`. `requirement_at_sort(dict, k)` is the projection primitive that walks one level of the tree.
+The one thing an application hands a closure is the lambda's **own** requirement: the context of
+its inferred ∀ (kernel-language §4.4), what a call in its body needs at the type of an unannotated
+parameter. Those dictionaries are built at the application's types, keyed by the lambda's slot names
+(`__ctx_…`), and added to `closure.requirements` — a handed dictionary in place of a captured one
+under the same name. In a typed body they ride the application's `closure_dicts` stamp (chosen once
+the walk has solved the use's type). A reference handed on unapplied is typed into
+`lambda y -> f(y)` carrying them. A lambda written in a rule is proved by the resolver and reaches
+eval as an occurrence, made a closure where it is applied.
 
-**How a frame's `requirements` is populated on push**: the apply's `requirements` channel has one entry (the dispatching `ResolvedSortNode`). The runtime evaluates it, then expands the dict's sub-tree into the callee's named param bindings:
+A closure lives in an arena behind a handle and is **opaque** to `TermView` (`ViewHead::Opaque`): it
+does not unify or index structurally, and its identity is its slot.
 
-```
-dict_value = eval(apply.requirements[0])
-frame.requirements = [
-  (Self_<spec_name>, dict_value),
-  (<impl's requires[0] name>, dict_value.sub_requires[0]),
-  (<impl's requires[1] name>, dict_value.sub_requires[1]),
-  ...
-]
-```
+### 10.2 `OpRef` — an operation as a value
 
-Sources for the single `requirements[0]` expression at the IR level:
+`Value::OpRef { op, dict, named, spread_labels, op_reqs }`: a top-level operation named in value
+position (WI-275), with the dictionary it needs captured **at mint**, in the eta site's frame
+(WI-420) — an eta'd reference escapes to a foreign frame, so it cannot inherit. `named` is the
+operation the call named where `op` is the implementation it resolved to (`Dictionary.resolveOp` sets it, so
+the layout is read against the right spec, WI-857). `spread_labels` are the labels of the tuple slot
+it was lifted into (WI-1087; rule 6 of proposal 002). `OpRef` is **structural**: `TermView` gives it a
+head and declared keys (`opref_shape`), and it unifies, indexes and dedups as a fact.
 
-| Call shape | What goes in `requirements[0]` |
-|---|---|
-| Direct call (impl-op self-recursion) | `var_ref(<own Self param>)` — forward the current dict. |
-| Pin-now (statically resolved impl) | `construct_requirement(impl, [...])` — literal dict, built at elaboration time. |
-| Defer-dispatched call | `var_ref(<own req param>)` or `requirement_at_sort(var_ref(<...>), k)` — sources the dispatching dictionary from caller scope. |
-| Higher-order (closure) call | Typically empty; closure's saved `requirements` is used instead — see below. |
+---
 
-**Closures carry their own requirements**: passing a lambda to a higher-order function is the canonical case. The HO function's frame may have a totally different requirement scope than the lambda's creation scope, but when the lambda's body runs, it needs requirements from where it was *created*, not from where it's *invoked*. The closure carries its requirement scope with it. Same mechanism as captured locals; same reason.
+## 11. Effects and requirements
 
-For closure invocation specifically, the runtime overrides the uniform rule: `frame.requirements = closure.requirements` (the saved value), regardless of what's in the apply's requirements slot. This is the HO-call exception, and it preserves lexical scoping for closures.
+1. **Spec / implementation compatibility**: an implementation's effects are within the spec
+   operation's row, checked where the implementation is declared.
+2. **A call dispatched through a requirement** (`DeferToRequirement`) contributes the spec
+   operation's row: the typer does not know which implementation runs, so it takes the upper bound.
+3. **A pinned call** contributes the implementation's own effects (`effects_of_pinned_call`, WI-365) — a pure
+   consumer of an effectful override is refused — including a binding reached through the subtype
+   relation (WI-20261025-ZAWX9).
+4. **A default body** is typed once against the spec's row for the spec operations it calls; a
+   provider inheriting it pays that row.
 
-Lambda construction (`lambda_within(params, body, requirements)`): the closure's saved `requirements` is built at construction time from the enclosing frame, with the IR's `requirements` field listing source expressions (each typically `var_ref(<enclosing_req_name>)` or `requirement_at_sort(var_ref(<...>), k)`) — the same form used at call sites.
+---
 
-## Eval mechanics: AwaitState with requirements
+## 12. The host boundary
 
-The eval's `AwaitState` continuation mechanism currently handles arg evaluation via something like `ApplyArgs { target, buffered, remaining }`. With requirement-aware IR, the apply path has two sub-evaluation lists (args and requirements).
+The model assumes every body runs in a frame whose `requirements` a caller's `apply_within` filled.
+The outermost call comes from the host, and the **typed host call** stands in for that caller.
 
-### Unified `ApplyWithin` state
+### 12.1 A host call is typed → `Interpreter::call(qname, &[HostValue])`
 
-```rust
-enum AwaitState {
-    ApplyWithin {
-        target: Symbol,
-        buffered_args: Vec<Value>,
-        remaining_args: Vec<TermId>,
-        buffered_requirements: Vec<Value>,
-        remaining_requirements: Vec<TermId>,
-    },
-    ...
-}
-```
+A host call is typed as the same call written in an operation body (proposal 074 §1.4):
+`op(x1, …, xn)`, each `xi` a local at the type the host holds its argument at, typed where an
+operation body is (the enclosing operation is the host's, `anthill.host.call`, which requires
+nothing). The typer fixes the call's type parameters and builds its dictionaries, the parent sort's
+same-sort chain included (`sort Main { requires anthill.cli.Main; … }`), and the typed call runs with
+each `xi` bound to its value. Nothing in it is chosen by a value.
 
-Evaluate `requirements[0]` (typically `var_ref(<req_name>)`, `requirement_at_sort(var_ref(<req_name>), k)`, or a small `construct_requirement` — all trivial reductions), then evaluate args, then push the new frame:
-
-- `dict_value` = the evaluated `requirements[0]`
-- If `fn` is a spec-op, resolve `impl_sym = <dict_value.functor>.<fn.op_short>`; otherwise `impl_sym = fn`.
-- Push frame with target = `impl_sym`:
-  - `frame.locals` = zip(impl's value-param symbols, evaluated args)
-  - `frame.requirements` = `(Self_<spec>, dict_value)` followed by one entry per impl's `requires`, sourced positionally from `dict_value.sub_requires`.
-
-### Per-IR-form behavior
-
-| IR form | Eval-time requirement work |
-|---|---|
-| `apply_within(fn, args, requirements)` | Eval requirements; eval args; (if fn is a spec-op, resolve via dispatching dictionary); push frame with both populated. |
-| `ho_apply_within(closure_expr, args, requirements)` | Eval closure; eval args; push frame with `frame.requirements = closure.requirements` plus the lambda's own requirements the application hands it (see below). |
-| `constructor_within(name, args, requirements=[])` | requirements always empty; constructors don't dispatch through requirements. IR carries the slot for shape uniformity. |
-| `lambda_within(params, body, requirements)` | One-shot: snapshot locals + requirements from enclosing frame (each `requirements` entry is a `var_ref` / `requirement_at_sort` expression evaluated immediately); deliver `Value::Closure`. No new AwaitState needed. |
-
-### Closure invocation: the one runtime exception
-
-For `ho_apply_within(closure_value, args, requirements=...)`:
-1. Evaluate the closure expression to a `Value::Closure`.
-2. Evaluate args.
-3. Push new frame: `frame.requirements = closure.requirements` (NOT the call site's requirements slot).
-
-This is the only place the uniform "callee.frame.requirements = caller.apply_within.requirements" rule is overridden — closures must run in the requirement scope where they were *created*, not where they were *invoked*.
-
-The one thing an application hands a closure is the lambda's OWN requirement: the context of its inferred ∀ (kernel-language §4.4), what a call in its body needs at the type of an unannotated parameter. The `requirements` slot then holds those dictionaries, built at the application's types and keyed by the lambda's slot names (`__ctx_…`), and the frame is `closure.requirements` with them added — a handed dictionary in place of a captured one under the same name. They are the lambda's parameters, not the caller's scope, so the lexical rule above stands. A reference handed on unapplied is typed into `lambda y -> ho_apply_within(f, [y], [dict])`, so the value carries them.
-
-In a typed body the application stays an `Apply`, and the dictionaries ride its `closure_dicts` stamp, read by eval as this slot: they are chosen once the walk has solved the use's type, after the node is built — the reason a call's `op_dicts` are a stamp too.
-
-### Why this is the right shape
-
-The unified state makes the requirement / arg distinction explicit through to the eval-state level. Alternative designs (treating requirements as a prefix of args, or splitting into two AwaitState variants) are simpler but lose the structural distinction. The unified state is the cleanest pairing with the IR's three-slot apply.
-
-### A note on hash-consing
-
-Hash-consing applies to two regions of the IR differently — important to understand which:
-
-**1. Inside generic bodies (post-elaboration)** — content hash-consing happens automatically; it is not a property the elaborator must protect.
-
-Generic bodies don't bake concrete requirement values into the apply terms; they reference requirement params via `var_ref(<synthesized_name>)`. Whether two structurally-identical elaborated bodies share a `TermId` is just the `TermStore` doing its usual job on `alloc` — a memory nicety, not a correctness property. The elaborator should *not* contort to maximize it: name a requirement param after its spec (`__req_eq` for `Eq`, `__req_ord` for `Ord`) — the obvious scheme, deterministic by nature — and let the store hash-cons whatever it hash-cons. Non-deterministic naming (e.g. a per-op counter) is the thing to avoid, and it is also simply unnecessary.
-
-**2. At concrete call sites (post-elaboration)** — hash-consing is *not* preserved across callers.
-
-A caller's `apply_within(fn = B.bar, args = [s], requirements = [<C2 requirement value>])` carries a literal resolved instance (or `construct_requirement(C2, ...)`) in the requirements slot. Different callers with different resolutions emit different terms. Two callers of `B.bar` resolving to `C1` vs `C2` produce two distinct apply TermIds.
-
-This is unavoidable — the call site's resolution information IS part of the IR, and structurally different resolutions produce structurally different terms. **Term store growth scales with the number of distinct (callsite, resolution) pairs**, not just the number of distinct callsites. Profiling will tell whether interning resolved instances at load time (one canonical `<IntEq value>` per program) is worth it; the design doesn't preclude that as a v1 optimization.
-
-### Side-table alternative (rejected)
-
-If we chose a side-table approach (requirement mapping kept outside the term) instead of separate IR slots, the side-table would need to be keyed on `OccurrenceId` (positional source identity), NOT `TermId`. Reason: hash-consing collapses structurally-identical calls in different bodies (e.g., `foo(x)` in B's body vs C's body) to the same TermId, but those calls live in different requirement scopes. Side-table indexing by TermId can't disambiguate; OccurrenceId can.
-
-The separate-slots approach (this design) avoids the side-table machinery entirely. Generic body interiors share TermIds across instantiations; concrete call sites get distinct TermIds, but that's the same situation any IR with embedded constants has.
-
-## Legacy: the positional model (current implementation)
-
-The implementation as of WI-236 uses a **positional model** for body-side requirement access — *not* the names model the main body describes. The names model is the agreed target; this section records what actually runs today, so the doc is honest about the gap. The migration removes everything here — see §"Implementation roadmap".
-
-In the positional model, a body reads its own requirements positionally:
-
-- **`requirement_at_current(slot)`** — positional read of the body's own `frame.requirements[slot]`. `frame.requirements` is a positional `SmallVec<RequirementHandle>` (slot 0 = Self; slots 1..N = the requires-chain in declaration order) — parallel to `frame.locals` but *indexed*, not named.
-- **`requirement_at_current(slot, op_short)`** — an fn-position fused form (slot read + functor extraction + method resolution in one node). Already dropped even within the positional model; dispatch is the interpreter rule on `apply_within` when `fn` is a spec-op symbol.
-
-Why it is being replaced: a positional slot index is relative to the *current activation*, so it does not survive constructs that introduce a different frame — most sharply, a `let` body or a lambda body. A requirement *name* is an ordinary lexically-scoped variable; it composes with `let`, closures, and hoisting for free. See §"Two models" for the rationale.
-
-`requirement_at_sort(dict, k)` and `construct_requirement(impl, [...])` are **not** legacy — they project/construct *inside* a dictionary value (whose sub-instances are positional and nameless in both models) and survive the migration unchanged.
-
-## Host-to-entry-op boundary
-
-The operation-call model assumes every body runs inside an activation frame whose `requirements` channel is populated by some caller's `apply_within` reduction. That covers all *in-program* calls — but the **outermost** call comes from the host (Rust, in the current realization), and the typed host call stands in for the anthill-side caller.
-
-The runtime exposes one host API for the boundary: the typed call.
-
-### A host call is typed → `Interpreter::call(qname, &[HostValue])`
-
-A host call is typed as the same call written in an operation body (proposal 074 §1.4): `op(x1, …, xn)`, each `xi` a local at the type the host holds its argument at, typed where an operation body is (the enclosing operation is the host's, `anthill.host.call`, which requires nothing). The typer fixes the call's type parameters and builds its dictionaries, the parent sort's same-sort chain included (`sort Main { requires anthill.cli.Main; … }`), and the typed call runs with each `xi` bound to its value. Nothing in it is chosen by a value.
-
-A `HostValue` is a value with the type it is held at. `HostValue::typed(value, ty)` states the type; what `call` returns is one, at the type the typer gave the call; `HostValue::from(value)` (and `HostValue::all(&values)`) is a value at the type it reads as (`interp.host_value(v)` computes it): a scalar at its sort, a construction at its sort with the arguments its fields fix, a name at `Symbol` (at `Type` where the parameter takes one), a run-time handle at its reflect sort (`KB`, `FactRef`, `Substitution`, `OpRef` where the parameter takes one), a function value at its operation's arrow. A value whose type says more than its value — an existential's slot, an opaque sort's carrier, a label in a type parameter — is passed as the call that made it returned it, or at a type the host states:
+A `HostValue` is a value with the type it is held at. `HostValue::typed(value, ty)` states the type;
+what `call` returns is one, at the type the typer gave the call; `HostValue::from(value)` (and
+`HostValue::all(&values)`) is a value at the type it reads as (`interp.host_value(v)` computes it): a
+scalar at its sort, a construction at its sort with the arguments its fields fix, a name at `Symbol`
+(at `Type` where the parameter takes one), a run-time handle at its reflect sort (`KB`, `FactRef`,
+`Substitution`, `OpRef` where the parameter takes one), a function value at its operation's arrow. A
+value whose type says more than its value — an existential's slot, an opaque sort's carrier, a label
+in a type parameter — is passed as the call that made it returned it, or at a type the host states:
 
 ```rust
 let set = interp.call("pkg.Driver.mkByLength", &[])?;              // at MySet[T = String, O = ByLength]
@@ -945,7 +966,8 @@ let aa = Value::Str("aa".into()).into();                            // at String
 interp.call("pkg.Bulk.has", &[set, aa])?;                           // reads s.O = ByLength
 ```
 
-A call's bracket is written as a body writes it, each entry a key or a position with a type the host holds, and read by the typer as there:
+A call's bracket is written as a body writes it, each entry a key or a position with a type the
+host holds, and read by the typer as there:
 
 ```rust
 let through = /* the type NonMonotonicStore */;
@@ -953,15 +975,27 @@ interp.call_bracketed("anthill.persistence.Store.persist", &[(Some("Store"), thr
 interp.call_bracketed("pkg.zeroOf", &[(Some("X"), int64)], &[])?;                                   // zeroOf[X = Int64]()
 ```
 
-`call` is the call with no bracket. A host function no operation declares has nothing a bracket binds, and a call with one is refused.
+`call` is the call with no bracket. A host function no operation declares has nothing a bracket
+binds, and a call with one is refused.
 
-Handed over bare, the set is at `MySet[T = String]`, `O` open, and `has` is refused naming `O`: the value was built with a provider the call cannot read (kernel-language §5.2, the existential return). A result typed at a spec is the instance a body holds; `interp.carried(v)` opens it to its carrier's value.
+Handed over bare, the set is at `MySet[T = String]`, `O` open, and `has` is refused naming `O`: the
+value was built with a provider the call cannot read (kernel-language §5.2, the existential return).
+A result typed at a spec is the instance a body holds; `interp.carried(v)` opens it to its carrier's
+value.
 
-What the typer refuses about the call, and a requirement it parks for the report after every body is typed, is refused before anything runs (`EvalError::HostCallRefused`), in the sentence the same call's load error has in a body: `zeroOf()` over `zeroOf[X]() -> X requires Additive[T = X]` names `X`, `add2(7, 2, 3)` over `add2(x: Additive, …)` names `add2.x`. An operation with no declared signature (a host function registered by key) has nothing to type and is called with the values.
+What the typer refuses about the call, and a requirement it parks for the report after every body is
+typed, is refused before anything runs (`EvalError::HostCallRefused`), in the sentence the same
+call's load error has in a body: `zeroOf()` over `zeroOf[X]() -> X requires Additive[T = X]` names
+`X`, `add2(7, 2, 3)` over `add2(x: Additive, …)` names `add2.x`. An operation with no declared
+signature (a host function registered by key) has nothing to type and is called with the values.
 
-### A parent sort's requirement at its own parameter
+### 12.2 A parent sort's requirement at its own parameter
 
-When the parent sort declares `requires X[…]` at a type parameter of its own (`sort Main { sort State = ?; requires WorkItemStore[State]; … }`), the arguments' types fix it, as for the same call in a body. The host hands the store's cell at `Cell[V = WIS]`, the type `FileBasedWorkitemStore.open` answers the state at, which fixes `State = WIS`, and `WorkItemStore[State = WIS]` is built from `FileBasedWorkitemStore`'s provision:
+When the parent sort declares `requires X[…]` at a type parameter of its own (`sort Main { sort
+State = ?; requires WorkItemStore[State]; … }`), the arguments' types fix it, as for the same call in
+a body. The host hands the store's cell at `Cell[V = WIS]`, the type
+`FileBasedWorkitemStore.open` answers the state at, which fixes `State = WIS`, and
+`WorkItemStore[State = WIS]` is built from `FileBasedWorkitemStore`'s provision:
 
 ```rust
 let wis = interp.call("anthill.todo.store.FileBasedWorkitemStore.open", &[store.into()])?; // at WIS
@@ -970,67 +1004,175 @@ let cell = HostValue::typed(Value::Cell(interp.alloc_cell(wis.value)), cell_ty);
 interp.call("anthill.todo.Main.main", &[args.into(), cell, agent.into()])?;
 ```
 
-A cell handed bare leaves `State` open, and the call is refused naming the `WorkItemStore` it owes. A host hands an operation no dictionary by hand. `Interpreter::alloc_dictionary_unchecked` builds a dictionary value for fixtures that drive the value carrier (a projection reading slot `k`, `Dictionary.impl` reading a symbol back); it is no way to pass one.
+A cell handed bare leaves `State` open, and the call is refused naming the `WorkItemStore` it owes. A
+host hands an operation no dictionary by hand. `Interpreter::alloc_dictionary_unchecked` builds a
+dictionary value for fixtures that drive the value carrier (a projection reading slot `k`,
+`Dictionary.impl` reading a symbol back); it is no way to pass one. A host's pre-call question for a
+bracket `[Spec = W]` is `typing::dictionary_at_selection` (WI-20261127-3R78F).
 
-## Codegen
+---
 
-Each target picks how to render the requirement slot per its idiom:
+## 13. Codegen
 
-- **Rust**: emit requirement as explicit `&impl Trait` parameter; or monomorphize on emit (re-substitute, eliminate the requirement param) when T is fully ground at the Rust call site.
-- **Scala**: emit `using` clause.
-- **C++**: emit extra constructor parameter pack or template-deduced argument.
-- **Lua / dynamic targets**: emit positional argument.
+Each target renders the requirements channel in its idiom — Rust an explicit parameter or
+monomorphization where the type is ground, Scala `using`, C++ an extra parameter, a dynamic target a
+positional argument. The KB stays canonical (one body per spec operation); each codegen pass
+chooses its surface.
 
-The KB stays canonical (one body per spec op); each codegen pass chooses its surface materialization.
+---
 
-## Soundness invariants
+## 14. Invariants
 
-1. **No silent dispatch**: every spec-op call either resolves at typing time (Pin-now: rewrite to impl) or has its requirement-arg inserted from the caller's requirement scope (Defer-to-requirement), or fails with a clear diagnostic.
-2. **Static dispatch preserved**: every dispatched call's resolution is known at compile/load time. Runtime carries requirement values; it does not synthesize instances.
-3. **Coherence at outermost site**: ambiguity in `requires` chains is rejected at the instantiation that introduces the choice.
+1. **No silent dispatch.** Every spec-operation call is pinned, dispatched through a requirement in
+   scope, dispatched on an instance, or refused at load with a diagnostic.
+2. **Selection is static.** Every provider, and every implementation a dispatch runs, is selected before
+   run time; run time reads, binds, projects and checks (§3).
+3. **One answer to which implementation runs**: the dictionary's own entry, read by every dispatch (§5.2).
+4. **Two suppliers are refused where the dictionary is built** (§5.3), not resolved by a default.
+5. **Coverage.** A body's requirements are covered by its sort's or operation's `requires`, the
+   clause's requirements, or construction at a concrete substituted sort (§6.3).
+6. **Requirements resolve by global symbol**, not by namespace: `requires X` is a constraint, not a
+   name reference, and needs no import.
+7. **A closure runs in its creation scope** (§10.1), plus the dictionaries of its own inferred ∀
+   handed by the application.
 
-## Implementation roadmap (WIs to file)
+---
 
-WI-218 through WI-236 landed the **positional model** (frame.requirements as a positional slot vector, `requirement_at_current` primitives, fn-position dispatch fusion, multi-entry requirements channel). The migration moves the implementation to the **names model** (single-entry channel, named requirement params, tree expansion at frame push):
+## 15. Open
 
-| Phase | Scope |
-|-------|-------|
-| **Redesign WI (new — supersedes WI-229)** | (1) Remove `requirement_at_current(i)` and the fn-position `(i, op_short)` form from the elaborated IR. (2) For Defer call sites, emit `apply_within(fn = <spec_op_qn>, args, requirements = [<single dispatching dict expr>])` — one entry, no slot-baking in `fn`. (3) Change `build_projected_requirements_list` to return a single dictionary expression rather than the impl's sub-instance list. (4) Move the dispatch step into the interpreter's `apply_within` reduction (spec-op branch). |
-| **Frame.requirements rekeyed + expanded at push** | Change `Frame.requirements` to `SmallVec<[(Symbol, Value); N]>`, parallel to `frame.locals`. At frame push, expand `requirements[0]`'s sub-tree: Self_<spec> bound to the dict, plus one binding per the impl's `requires` chain sourced positionally from `dict.sub_requires`. |
-| **Hoist obsoleted (WI-229 close)** | The let-binding hoist for repeated projections is no longer needed: the body's sub-instance accesses are `var_ref(<named_binding>)` (frame-pre-expanded), not repeated `requirement_at_sort` chains. Close WI-229 with a "superseded by redesign" rationale. |
-| **Typer pass (already landed; minor revision)** | Type-check bodies + compute per-op requirements-tree. Output unchanged; the elaborator now synthesizes a Self name plus one named binding per the impl's requires-chain. |
-| **Requirement-insertion pass (revised)** | Existing pass continues to emit one of the three rewrite cases per call. Each emits the single-entry shape per the redesign WI above. |
-| **Eval frame-push generalization** | Replace existing frame-push logic for `apply_within` to expand `requirements[0]`'s sub-tree into the callee's named requirement bindings. Add spec-op dispatch branch (look up `sort_ops_table[dict.sort][op_short]`). |
-| **Closure.requirements rekeyed** | Mirror Frame.requirements change for closure capture. Closures save their full requirement scope (Self + sub-instances by name). |
-| **Per-target codegen** | Each codegen target adapts to the new IR shape (var_ref for named req params; spec-op fn position for Defer; single-entry channel). |
+1. **The bridge's dispatch-time `unify_types`** (`resolve_bridge_requirements`, §3's exception).
+   WI-20260909-S8CBV closed its projection half — a `requires Desc[T = x.E]` is δ-grounded against
+   the argument before σ. Open is **forwarding**: where the receiver is the caller's own abstract
+   parameter, the dictionary can come only from the caller's slot, which needs the callee's neutral
+   re-keyed to the caller's argument; until then a caller that repeats the requirement supplies it
+   and one that does not is refused at load (`build_op_scoped_dicts`' `caller_covers` gate).
+2. **One callable value — proposed, not decided.** Lift each lambda to an anonymous operation with a
+   minted symbol; a closure is then `(op, env, dict)`, the shape `OpRef` already has, with `env` as
+   named fields, and `OpRef` and `Closure` (§10) merge into one structural value. A captured `Cell`
+   or `Stream` stays an opaque leaf inside an otherwise observable closure; the minted symbol gives
+   structural equality up to renaming of the body's bound variables. Lifting must keep a closure's
+   lexical requirements (§10.1) and `spread_labels`.
 
-## Out of scope (this design)
+---
 
-- **Per-operation requirement declarations** (Lean `[A T]` per-op style). Anthill keeps per-sort `requires` for now; per-op refinement is a future optimization. The Resolution algorithm and dispatch shape extend cleanly when this is added — the only difference is where a slot's source comes from (caller's frame for op-level vs dispatching value's bundle for sort-level). Mechanism is forward-compatible.
-- **Explicit instantiation syntax** (OCaml functor style). Future surface-syntax extension if user feedback requests it.
-- **`dyn Spec` dynamic dispatch** (surface syntax). Opt-in escape hatch for genuinely runtime-decided cases: heterogeneous collections (`List[?dyn Display]`), existential return types, module-boundary erasure. Not in v0's surface grammar.
+## 16. Decisions
 
-  **Forward-compatible with this design**: `dyn Spec` is a thin layer over the static mechanism. A `dyn Spec` value is just `(value, RequirementHandle)` packed — like Rust's fat pointer or Lean's instance value. To use one, unpack and dispatch via the bundled handle by feeding it as a requirement param to a spec-op `apply_within` (the interpreter's existing Defer rule does the rest). Adding dyn requires only: a `Value::Dyn` variant, a coercion from `(T, RequirementHandle)`, and an unpack primitive. No changes to `apply_within`, `resolve`, or the rest of the design.
+### 16.1 A dictionary contains its operations (the user, 2026-12-16)
 
-  **Without dyn**, programs that would need it fail to type-check for ordinary reasons: an open type-var not covered by any `requires` and not ground at the call site → resolution returns `NoMatch`. This isn't a special rejection — it's the existing resolution algorithm finding nothing to dispatch through. The diagnostic suggests adding `requires Display[T]` (cover it) or, in a future version, `dyn Display` (defer it to runtime).
-- **Recursive instance expansion** (`F[T = F[T = ...]]`). Naturally handled by parameter insertion when the chain is finite at the call site — `Eq[List[List[Int64]]]` resolves through three concrete construct_requirement calls. The Resolution algorithm's cycle check rejects ill-founded chains (e.g., `F[T] :- F[T]`). v0 has no support for productive co-inductive resolution.
-- **Specialization at the codegen level** (M-style mono on emit for native targets). Each target's codegen pass decides; not a KB-level concern.
+> "If dictionary does not contain operations, then we will make a query for selecting methods during
+> evaluation of each method."
 
-## Invariants and rejection rules
+That was the code: each dispatch through a dictionary walked the provider's suppliers (§5.2's note),
+a selection at run time against §3, and four readers asked it — the drift WI-20261025-MS797 was about.
+"Which code runs, with which environment" was answered by four structures: the dictionary value, the
+short-name table (§5.4), the supplier walk, and `OpRef` / `Closure` (§10). A dictionary is a
+**defunctionalized closure** — `impl` the label, the sub-dictionaries the captured environment, the
+method table defunctionalization's `apply` — and its implementations are ground operation symbols, so nothing
+forces them out of the value: in it, the `apply` leaves run time, and printing a dictionary shows what
+will run. The cost: every dictionary value carries its spec's table, and a run-time fetch builds its table
+once per fetch. Identity is unchanged (§2.2): two dictionaries are equal exactly when their whole
+contents are — provider, sub-dictionaries, `at`, `labels` and operations. One substituted sort can
+have several dictionaries: `WeakOrd[T = Int64]` selected as `Ascending` and as `Descending` are two
+(058 §3.3), and one provider can carry different sub-dictionaries. The operations follow from the
+provider and `at`, so adding them makes no two dictionaries equal that were not before, and makes
+none unequal. Interning or caching dictionaries must keep that identity. The work: WI-20261216-P0R3N.
 
-These are guarantees the typer / requirement-insertion pass enforces. Programs violating any of these are rejected with a diagnostic.
+### 16.2 Rejected: the methods as a relation beside the dictionary
 
-1. **No silent dispatch**: every spec-op call resolves cleanly via Direct / Pin-now / Defer-to-requirement. A spec op call in a context where neither requirement scope nor static resolution succeeds is an error.
-2. **No bodyless dispatch leaks**: a Pin-now or Direct rewrite to a spec op symbol with no body is rejected. (If the typer would emit `apply_within(fn = Eq.eq, ...)` directly because `T = Int64` is ground but no `IntEq` impl is registered, the resolution step earlier returns `NoMatch` and the program is rejected.)
-3. **No open type-args at resolution**: SLD synthesis at a call site requires the goal's type-args to be ground or to match an `available_require`. Open type-vars at resolution are rejected with "type T is unconstrained at this call site".
-4. **Closure call requirements slot must be empty**: `ho_apply_within(closure, args, requirements = [<non-empty>])` is rejected at typing time.
-5. **Sort-level requirements coverage**: per-op `requirements` ⊆ Sort.requires + (transitively-derived from body calls outside the sort). If a body uses a goal not covered by the sort's `requires` and not derivable from the called op's spec, error: "sort B's body uses Eq[T] but `requires Eq[T]` isn't declared".
-6. **Cross-namespace resolution**: `requires X` resolves against `SortProvidesInfo` records for `X` regardless of namespace; the resolver works on global symbol identity, not namespace-scoped name lookup. Importing the symbol is not required at the source level — `requires` is a constraint, not a name reference.
+`supplies(P, Spec.op, Implementation)` facts in the KB, with the dictionary naming its provision row.
+Observable through `anthill query`, and small values. Rejected (the user, 2026-12-16): it keeps a
+lookup at every method call — an indexed one, but a query during the evaluation of each method.
+
+### 16.3 Rejected: a dictionary that names its provision
+
+`Dictionary(subs…, provision: P)` in place of `impl` + `at`, since what a dictionary runs is a
+function of the provision row it was built from. Proposed the same day, before 16.1, and subsumed by
+it: with its implementations in it, which provision built a dictionary is not read at a dispatch.
+
+---
+
+### 16.4 A `requires` on an operation is a condition every call meets (the user, 2026-12-17)
+
+A spec operation's default body is that operation's body, and its `requires` are the operation's: a
+call that reaches it through a dictionary meets them as a direct call does, from its own types or its
+caller's `requires`, and is a load error where it cannot. `viaShow[A] requires Show[T = A]` calling
+`Show.show`, declared `requires Pretty[T]`, must declare `requires Pretty[T = A]`. An override has
+its parent's `requires` and adds none. This removes WI-20260909-SM910's exemption, under which such a
+call filled nothing and the default's `requires` were resolved elsewhere — and with it the question
+where they travel: they travel with the call, as any operation's own `requires` do.
+
+Considered and dropped on the way (2026-12-16/17): resolving a default's `requires` where the
+dictionary is built and carrying them in it (a dictionary would contain itself where two specs
+require each other, `Show` and `Pretty`), a construction beside the implementation's symbol in
+`ops` (an entry of `ops` stays two symbols; a dictionary declares no data records), and a load-time
+record keyed by provider, substituted sort and operation.
+
+## 17. Superseded — what this document said, and what replaced it
+
+| it said | replaced by |
+|---|---|
+| a dictionary is `Value::Requirement(RequirementHandle)`, a refcounted `RequirementSlot { functor, requirements }` in a per-interpreter `RequirementArena`, identity `(arena, raw)`; built by `construct_requirement(impl, [subs])` | WI-1045: the ordinary value `Dictionary(subs…, impl: S)` (§2.1); the construction node is the dictionary's constructor |
+| the conceptual `ResolvedSortNode` = `RequiresNode` (typer) = `RequirementSlot` (runtime) | the resolved tree `ResolvedRequiresNode` (§7.1) and the dictionary value built from it (§2.1) |
+| `const_requirement(symbol)`, a load-time-constant dictionary | never built |
+| **"the dispatch rule"**: `impl = sort_ops_table[dict.sort][fn.op_short]` | the supplier walk by spec-operation symbol at the dictionary's substituted sort, one resolution for every reader (§5.2; WI-20261025-ZAWX9, -7K84M, WI-20261122-CXR5B, WI-20261025-MS797) |
+| a call's requirements channel has exactly one entry; per-operation `requires` are future | an operation's own `requires` exist (§4.1 item 3, the `op_dicts` stamp); rule-body woven calls carry their slots (§8.4) |
+| proposal 042's operation type arguments are entries of `frame.requirements` after the sort's | `frame.requirements` holds dictionaries only; type arguments are the typer's (§4.4) |
+| conditional instances exist only as a witness sort carrying the condition on its `requires`; a rule-bodied provision is not supported | provisions with conditions, `provides X[…] :- goals` (§7.1) |
+| coherence: priority annotations (future), then specificity, then ambiguity | kernel-language §8.7: conditions before ranking, the default rung, preferred providers (§7.2) |
+| a slot with no provider is recorded as a marker and refused at its read | no dictionary stands for an absence: at load such a requirement is refused (WI-20260925-4ZZKZ), and at run time a call its argument values build no dictionary for is refused before its frame is entered (§2.5, WI-20261216-N0XG2) |
+| `dyn Spec` is out of scope | proposals 073/074: a value of an abstract type is an instance, `Instance(dict, value)`, dispatched by `OnInstance` (§6.2) |
+| explicit instantiation syntax is out of scope | a bracket naming a provider, `f[Spec = W](…)` (058 §3.3) |
+| invariant: a closure call's requirements slot must be empty | the application hands the lambda its own requirement (§10.1, `closure_dicts`) |
+| the body reads its requirements positionally, `requirement_at_current(slot)` (the positional model, WI-218–236), and the roadmap to migrate | WI-237: named requirement parameters (§4.1); the migration is done |
+| *(requirement-channel.md)* σ holds a term while eval holds a handle, with a conversion at the crossing | WI-1045: one value on both sides (§2.1, §9) |
+| *(requirement-channel.md)* a partial dictionary (`Eq[Pair[Int64, ?B]]`) needs the term representation | there is no partial dictionary after typing (§2.2); the term is right for §2.1's reasons |
+| *(requirement-channel.md)* `require[X]`, `?d = require[X]` and `requires(X)` bring a dictionary into a clause; the typer infers a rule body's requirements from its calls (WI-20260925-P7VP4) and weaves a `find_dictionary` goal before each call; anchors, wildcards and the written bracket compile that goal | proposal 060.1 (WI-20261104-J9SSG): a rule declares its requirements — an introducer and a guard, `require`, `require s:` — and nothing is inferred; a citation passes them (§8.1, §8.2) |
+| *(requirement-channel.md)* a rule goal passes its callee nothing; rule→rule inheritance is absent | WI-20261102-ATVC1 and 060.1: a goal passes the requirement its clause declares, or one built at load, through the citation marker `__within_requirements` (§8.2) |
+| *(requirement-channel.md)* a woven call is `ViewHead::Opaque` in `TermView` | WI-20260910-FDPJ8: it reads through its reflect twin's head, `anthill.reflect.Expr.apply_within` (§8.2) |
+| *(requirement-channel.md)* the eval→SLD handoff (`prove_rule_predicate` has no dictionary parameter) is open | a citation from an operation passes what load routed (060.1 §4; §9) |
+| *(requirement-channel.md)* open: attribution of two `require`s by projection root; transitive and inherited witnesses not woven | withdrawn with `require[X]` and the inference (060.1 §5): a requirement is declared, and two of one spec are told apart by name (§8.1) |
+| *(requirement-channel.md)* a requirement no caller passes is fetched from the carried type when its goal runs, and waits while the value is unbound | proposal 073 §6.2: it is refused at load (§8.2) |
+
+The text as it stood before the 2026-12-16 merge is in git history:
+`git show 9e3dd64d0:docs/design/operation-call-model.md`.
+
+### 17.1 Old section titles
+
+Code comments and other documents cite this document by its former section titles. They map as
+follows:
+
+| former title | now |
+|---|---|
+| "Two models" / "Names model" / "Legacy: the positional model" / "Implementation roadmap" | §4.1; the positional model and its roadmap, §17 |
+| "Decision in one paragraph" | §1.1 |
+| "One concept: `ResolvedSortNode`", "Glossary" | §7.1, §2.1; §17 |
+| "The IR", "Call rewrite cases", "Dispatch site", "Channel cardinality (v0)" | §6.2 |
+| "How bodies refer to requirements" | §4.1 |
+| "The one primitive: `requirement_at_sort`" / "Two primitives" | §4.3 |
+| "Operation type arguments (proposal 042)" | §4.4; §17 |
+| "Construction site", "Requirement values carry their own requirements", "Why no substitution field" | §2.1, §2.3; §17 |
+| "Eval handling … apply_within dispatch" / "Dispatch rule", "Putting it together", "Sort symbols carry their own operations table" | §4.2, §5; the table, §5.4 |
+| "Why separate slots" | §6.4 |
+| "A note on hash-consing", "Side-table alternative (rejected)" | removed: how terms are stored is not this document's subject, and an operation body is no longer a hash-consed term (WI-242) |
+| "Compile-time representation", "Body walking is necessary", "Op.requirements computation", "Defer-to-requirement detection", "Sort-level requirements", "Impls have their own requires" | §6.2, §6.3 |
+| "No-cycles policy" | §2.2 |
+| "Two different things to distinguish", "Resolution", "Coherence", "Termination", "Error reporting" | §7; §17 |
+| "Runtime is unaffected" | §3 |
+| "Pass structure: typer first, requirement-insertion separate" | §6.1 |
+| "Effects and requirements" | §11 |
+| "Runtime: frame, requirement value, closure", "Eval mechanics: AwaitState", "Closure invocation", "Closures carry their own requirements" | §4.2, §10.1 |
+| "Host-to-entry-op boundary" | §12 |
+| "Codegen" | §13 |
+| "Soundness invariants", "Invariants and rejection rules" | §14 |
+| "Out of scope" | §17 |
 
 ## References
 
-- `operation-call-model-brainstorm.md` — the exploration this doc resolves.
-- `spec-instance-dispatch.md` — WI-210 design.
-- WI-218 — current static-dispatch rewrite (needs soundness patch from this design).
-- proposal 030 — specialization witnesses; consume requirement metadata for proof records.
-- proposal 036 — Domain Store Sorts; the use case driving this design.
+- `docs/kernel-language.md` §8.7 (which provider, which implementation), §4.4 (a lambda's inferred ∀),
+  §5.2 (existential returns), §5.4 (call forms).
+- Proposals 058 (modular instances), 060 / 060.1 (rule-body requirements), 073 / 074 (abstract values,
+  the instance is a dictionary), 077 (domain provisions), 078 (conditional defaults).
+- `operation-call-model-examples.md`, `supplier-question-map.md`, `spec-carrier-set.md`,
+  `058-implementation.md`, `060-implementation.md`, `068-implementation.md`,
+  `op-to-rule-requirement-channel.md`, `requirement-dictionaries.md` (WI-577's runtime sorts),
+  `operation-call-model-brainstorm.md`.

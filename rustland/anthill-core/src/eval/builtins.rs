@@ -6409,13 +6409,12 @@ fn dict_resolve_op(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
     let Some(spec_op_sym) = interp.kb.value_symbol(&spec_op) else {
         return Err(type_mismatch("Symbol", &spec_op, None));
     };
-    // WI-857: refuses a `NoProvider` marker — `resolveOp` MINTS A CALLABLE, so it is
-    // a dispatch face, and letting it hand back an `OpRef` on the spec op is the
-    // silent fall-through the marker exists to prevent.
+    // `resolveOp` MINTS A CALLABLE, so it is a dispatch face: it refuses what a dispatch
+    // refuses (a supplier tie, a provider supplying the operation apart at its applications).
     // WI-20261122-CXR5B: at the application the dictionary is for, where it carries one.
     let target = crate::kb::typing::resolve_dictionary_op(&interp.kb, &h, spec_op_sym)
         .map_err(|refusal| {
-            EvalError::dispatch_refused(&interp.kb, spec_op_sym, h.impl_sort(), refusal)
+            EvalError::dispatch_refused(&interp.kb, spec_op_sym, refusal)
         })?;
     // WI-857: `target` is the RESOLVED member; `h` is a dictionary for the spec
     // `spec_op_sym` belongs to, whose layout has that spec's chain as its prefix.
@@ -6462,23 +6461,12 @@ fn dict_ops(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError
     let [d] = expect_args::<1>("Dictionary.ops", args)?;
     let h = Rc::new(expect_dictionary(interp, &d)?);
     let impl_sym = h.impl_sort();
-    // WI-857: refuse the marker UP FRONT, not per element. A marker's
-    // `sort_ops_for_impl` is EMPTY, so a per-element check never runs and the bulk
-    // face would answer `nil` — "this dictionary has no operations" — for a
-    // dictionary that pins no provider at all. That is the silent skip the marker
-    // exists to prevent, one level quieter than the one `resolveOp` refuses.
-    if let Err(detail) = crate::kb::typing::marker_refusal(&interp.kb, impl_sym) {
-        return Err(EvalError::UnpinnedRequirement {
-            detail,
-            marker: impl_sym,
-        });
-    }
     let rows = interp.kb.sort_ops_for_impl(impl_sym);
     let mut elems: Vec<Value> = Vec::with_capacity(rows.len());
     // WI-20261122-CXR5B: at the application the dictionary is for, as `resolveOp` reads it.
     let resolve = |interp: &Interpreter, op: crate::intern::Symbol| {
         crate::kb::typing::resolve_dictionary_op(&interp.kb, &h, op)
-            .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, op, impl_sym, refusal))
+            .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, op, refusal))
     };
     for row in rows {
         // WI-20261025-ZAWX9 — a row that is the provider's OWN member of a spec operation
@@ -6757,7 +6745,7 @@ fn map_empty(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalErro
         .try_resolve_symbol("anthill.prelude.Hash.hash")
         .ok_or_else(|| EvalError::Internal("this KB declares no `Hash.hash`".to_string()))?;
     crate::kb::typing::resolve_dictionary_op(&interp.kb, &key_hash, hash_op)
-        .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, hash_op, key_hash.impl_sort(), refusal))?;
+        .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, hash_op, refusal))?;
     let structural = keys_compare_as_structure(interp.kb_mut(), &key_hash);
     let handle = interp.alloc_map(super::map_arena::MapBody::keyed_by(key_hash, structural));
     Ok(Value::Map(handle))
@@ -6853,7 +6841,7 @@ fn sort_equality_is_structure(
     if !seen.insert(sort) {
         return true;
     }
-    let Ok(member) = crate::kb::typing::resolve_op_target_checked(kb, sort, eq_op) else {
+    let Ok(member) = crate::kb::typing::resolve_op_target(kb, sort, eq_op) else {
         return false;
     };
     if !kb.is_derived_member(member) {

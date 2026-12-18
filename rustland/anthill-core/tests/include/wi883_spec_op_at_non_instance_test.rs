@@ -425,7 +425,7 @@ namespace test.wi883.inst
   sort P
     entity p(n: Int64)
     provides Eq[T = P]
-    provides PartialOrd[T = P]
+    provides PartialOrd[T = P, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = P]
     operation compare(a: P, b: P) -> Int64 = sub(a.n, b.n)
   end

@@ -106,7 +106,7 @@ namespace dk0qj
     import anthill.prelude.{WeakOrd, PartialOrd}
     sort E = ?
     requires OI: WeakOrd[T = E]
-    provides PartialOrd[T = Boxed[E = E]]
+    provides PartialOrd[T = Boxed[E = E], partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Boxed[E = E]]
     operation compare(a: Boxed[E = E], b: Boxed[E = E]) -> Int64 =
       match a

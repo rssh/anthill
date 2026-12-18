@@ -701,7 +701,7 @@ pub(crate) fn no_call_of_it_runs(
         && impl_parent_sort_of_op(kb, op).is_none_or(|sort| {
             // A provider whose resolution is refused is left to the dispatch, which reports it.
             provides_rows_of_spec(kb, sort).all(|row| {
-                resolve_op_target_checked(kb, row.provider, op)
+                resolve_op_target(kb, row.provider, op)
                     .is_ok_and(|member| member == op || !runs_here(kb, member))
             })
         })
@@ -835,56 +835,6 @@ pub(super) fn clause_defined_operation_goal(
         (false, 0) => format!("{short}()"),
         (false, _) => format!("{short}(…)"),
     }
-}
-
-/// WI-857 — [`resolve_op_target`] with the `NoProvider` refusal, for every reader
-/// that DISPATCHES through a dictionary. `Err` carries the rendered reason.
-///
-/// The guard lives here, beside the resolution, rather than at eval's
-/// `dispatch_via_sort_ops_table`: `resolve_op_target`'s own doc promises that the
-/// interpreter and the reflect `Dictionary.resolveOp` / `ops` faces share it "so the
-/// three cannot drift", and a guard placed only in the interpreter would have made
-/// them drift in exactly the direction that doc names — a body could reach a marker
-/// slot through `Dictionary.sub` and `resolveOp` it into an `OpRef` on the spec op,
-/// which is the silent fall-through to the host default the marker exists to refuse.
-///
-/// `Dictionary.impl` deliberately does NOT go through this: it is an INSPECTION face
-/// ("which impl did this resolve to"), and the marker is a truthful answer to it —
-/// self-describing by name, and the only way to observe a recorded absence at all.
-/// The line is dispatch-vs-inspect, not read-vs-write.
-pub(crate) fn resolve_op_target_checked(
-    kb: &KnowledgeBase,
-    impl_sym: Symbol,
-    spec_op: Symbol,
-) -> Result<Symbol, DispatchRefusal> {
-    resolve_op_target_checked_at(kb, impl_sym, spec_op, None)
-}
-
-/// [`resolve_op_target_checked`], told the application the dictionary is for
-/// ([`resolve_dictionary_op`]).
-fn resolve_op_target_checked_at(
-    kb: &KnowledgeBase,
-    impl_sym: Symbol,
-    spec_op: Symbol,
-    application: Option<&SpecApplication>,
-) -> Result<Symbol, DispatchRefusal> {
-    if let Err(msg) = marker_refusal(kb, impl_sym) {
-        return Err(DispatchRefusal::Unpinned(format!(
-            "cannot dispatch `{}`: {msg}",
-            kb.qualified_name_of(spec_op),
-        )));
-    }
-    resolve_op_target_at(kb, impl_sym, spec_op, application).map_err(DispatchRefusal::Supply)
-}
-
-/// Why a dictionary cannot be dispatched through ([`resolve_op_target_checked`]). Two
-/// refusals of different kinds, each raised by eval as its own error: a dictionary that
-/// names no provider, and a provider that names two implementations.
-pub(crate) enum DispatchRefusal {
-    /// WI-857 — the dictionary is an absence marker; the rendered reason.
-    Unpinned(String),
-    /// WI-20261025-ZAWX9 — [`ProviderSupplyRefusal`].
-    Supply(ProviderSupplyRefusal),
 }
 
 /// WI-20261025-ZAWX9 — why a dictionary's provider gives a spec operation no single
@@ -1031,110 +981,6 @@ pub(crate) fn per_application_supply(
         p = kb.qualified_name_of(provider),
         n = applications.len(),
     )
-}
-
-/// WI-857 — `Err(sentence)` iff `functor` is a [`absence_marker_sym`] marker. The ONE
-/// place the refusal is worded, for every reader that treats a dictionary as usable:
-/// dispatch ([`resolve_op_target_checked`]), the bulk reflect face (`Dictionary.ops`,
-/// whose per-element check can never fire because a marker has no ops), and eval's
-/// projection descent.
-///
-/// WI-865 — AND IT NO LONGER HEDGES. The sentence used to name all three of "nothing
-/// provides it" / "more than one does" / "entered from a host entry point" at every
-/// read, because the marker carried no payload and the reader could not be sent to
-/// the wrong fix. Each is now its own arm, off the [`AbsenceRecord`] the mint filed.
-/// (The resolver's own failures — a miss, a tie, a cycle — no longer reach a marker at
-/// all: WI-20260925-4ZZKZ fails such a resolution, and the load reports its kind.)
-///
-/// The shared head — "pins no provider" — is load-bearing wording, not a leftover:
-/// it is what every reader of this refusal keys on, and the arms differ after it.
-pub(crate) fn marker_refusal(kb: &KnowledgeBase, functor: Symbol) -> Result<(), String> {
-    if !is_absence_marker(kb, functor) {
-        return Ok(());
-    }
-    let head = "the requirement it reads pins no provider";
-    // A marker with no filed record: reachable only when something minted the symbol
-    // without going through `absence_marker_sym`. Still refused (that is
-    // `is_absence_marker`'s job) and still says so, but it cannot say more — and it
-    // says THAT rather than reciting the old hedge, so a missing record reads as a
-    // missing record and not as a program defect.
-    let Some(rec) = kb.absence_record(functor) else {
-        return Err(format!(
-            "{head}, and no reason was recorded for the marker. Declare a provider, \
-             or select one at the call site."
-        ));
-    };
-    let detail = match rec {
-        AbsenceRecord::StandIn => {
-            "this frame's own sort's dictionary is a stand-in: the call that entered \
-             it supplied no dictionary for it."
-                .to_string()
-        }
-        AbsenceRecord::Slot { spec, why } => {
-            let slot_qn = kb.qualified_name_of(*spec);
-            match why {
-                // WI-20260830-NX4FD — recorded AT its own slot: the bridge pins per slot,
-                // and there is no sub-goal walk to inherit a deeper failure from.
-                UnavailableWhy::UnderDetermined => format!(
-                    "the argument types did not pin every type-parameter of \
-                     `{slot_qn}`, and its providers left no single completion for the \
-                     rest, so no provider was searched for this slot. Give the \
-                     operation a parameter that determines the element, or a provision \
-                     that decides it at this carrier."
-                ),
-                // WI-456 — likewise recorded only at its own slot.
-                // Recorded only by value-directed dispatch (`NamedSlotTies::RecordAbsent`),
-                // so the route in the sentence is the one that took it.
-                UnavailableWhy::NamedSlotNotCarried => format!(
-                    "`{slot_qn}` fills a NAMED requirement slot of the carrier, and this \
-                     operation was reached by dispatching on a VALUE, which carries its \
-                     sort but none of its type parameters — so the provider the value's \
-                     construction chose for the slot cannot be recovered here, and more \
-                     than one could have been. Reach the operation through a typed call \
-                     whose carrier type writes the slot, where the typer pins it."
-                ),
-                // WI-20260922-ATFGH — recorded only at its own slot, and by every
-                // value-only route, so the sentence names all three rather than guessing
-                // which one this was.
-                UnavailableWhy::ParamSlotNotCarried { param, binder } => {
-                    let slot = format!(
-                        "{}.{}",
-                        kb.local_name_of(*param),
-                        kb.local_name_of(*binder),
-                    );
-                    format!(
-                        "this is the `{slot_qn}` slot `{slot}`: parameter `{p}`'s type \
-                         leaves `{b}` unwritten, so its dictionary is the ARGUMENT's own. This \
-                         operation was entered with argument VALUES only (a host entry, a \
-                         rule body, or a value-directed dispatch), and a value carries its \
-                         sort but none of its type arguments — so the provider the \
-                         argument's construction chose for `{b}` cannot be read here, and \
-                         the arguments fix no single provider of its goal, so picking one \
-                         would answer for this signature rather than for the value. A host \
-                         passes the argument with its type, as `Interpreter::call` returned \
-                         it (its `{b}` written there); otherwise reach the operation through \
-                         a typed call.",
-                        p = kb.local_name_of(*param),
-                        b = kb.local_name_of(*binder),
-                    )
-                }
-                UnavailableWhy::NoProvider { goal, why } => format!(
-                    "the argument types pin `{goal}`, and no provider answers it ({why}), so \
-                     this call has no value at these arguments. Call the operation at a \
-                     carrier that provides `{slot_qn}`."
-                ),
-                // 077 S3.3 — passed by a citation for a typed column's parameter, never read by
-                // the fill it was passed to.
-                UnavailableWhy::EveryInstance => format!(
-                    "the citation's argument is at every instance of this type parameter (`[]` \
-                     is a list of every element type), so it holds no value of the type and \
-                     the citation passed no `{slot_qn}` for it. A fill that reads it reads \
-                     what the value does not hold."
-                ),
-            }
-        }
-    };
-    Err(format!("{head} — {detail}"))
 }
 
 /// Resolve `spec_op` against a dispatching impl sort to its concrete target op: the one
@@ -1556,7 +1402,23 @@ pub(crate) fn application_of_view_for_op(kb: &KnowledgeBase, view: TermId, spec_
         .then(|| SpecApplication::of_view(kb, spec, &Value::term(view)))
 }
 
-/// WI-20261122-CXR5B — [`resolve_op_target_checked`] for a dispatch through `dict`, told the
+/// WI-20261025-MS797 — what eval's dispatch of `spec_op` through the dictionary built from `tree`
+/// resolves to ([`resolve_dictionary_op`]): at the provider the tree names, told the application
+/// that dictionary carries ([`dictionary_application_view`]). The typer asks it of a call it hands
+/// the dictionary to, and must ask it as eval will: asked at the provider alone, a provider that
+/// supplies `spec_op` apart at its applications was refused, and the call was handed none.
+/// `None` for a tree that names no provider.
+pub(crate) fn resolve_op_through_tree(
+    kb: &mut KnowledgeBase,
+    tree: &ResolvedRequiresNode,
+    spec_op: Symbol,
+) -> Option<Result<Symbol, ProviderSupplyRefusal>> {
+    let provider = tree.impl_sort()?;
+    let carried = dictionary_application_view(kb, tree).and_then(|view| application_of_view_for_op(kb, view, spec_op));
+    Some(resolve_op_target_at(kb, provider, spec_op, carried.as_ref()))
+}
+
+/// WI-20261122-CXR5B — [`resolve_op_target`] for a dispatch through `dict`, told the
 /// application the dictionary is for where it carries one ([`dictionary_application_view`]):
 /// the interpreter's dispatch and the reflect `Dictionary.resolveOp` / `ops` faces, which must
 /// answer alike.
@@ -1564,9 +1426,9 @@ pub(crate) fn resolve_dictionary_op(
     kb: &KnowledgeBase,
     dict: &crate::eval::value::Dictionary,
     spec_op: Symbol,
-) -> Result<Symbol, DispatchRefusal> {
+) -> Result<Symbol, ProviderSupplyRefusal> {
     let application = dict.application_for(kb, spec_op);
-    resolve_op_target_checked_at(kb, dict.impl_sort(), spec_op, application.as_ref())
+    resolve_op_target_at(kb, dict.impl_sort(), spec_op, application.as_ref())
 }
 
 /// WI-20261025-ZAWX9 — the spec operation that `member`, an own member of `provider`, backs
@@ -2256,7 +2118,7 @@ pub(super) fn dispatch_to_the_clause(
 ///
 /// External codegen targets (Rust monomorphization, reflection
 /// tooling, alternative elaborations) can read these classifications
-/// directly (via `kb.occurrence_store().classifications_iter()`) and
+/// directly (via `node_occurrence::visit_classifications`) and
 /// choose to emit their own elaboration rather than invoking the
 /// standard pass.
 ///
@@ -2439,8 +2301,8 @@ pub(crate) enum SiblingCall {
     /// The spec's own operation: the instance has no member of its own, and the typer leaves
     /// such a call unclassified too.
     SpecsOwn,
-    /// The provider names no member the call may enter (an absence marker): running the body
-    /// raises it.
+    /// The provider supplies the operation twice, or apart at its applications
+    /// ([`ProviderSupplyRefusal`]): running the body raises it.
     Refused,
 }
 
@@ -2521,7 +2383,25 @@ impl CallClass {
         else {
             unreachable!("a spec body's provider is read off a `ConcreteApplyWithin`");
         };
-        let Ok(member) = resolve_op_target_checked(kb, provider, sibling) else {
+        // WI-20261025-MS797 — ASKED OF THE DICTIONARY THE BODY IS ENTERED WITH, as eval asks it
+        // ([`resolve_dictionary_op`]): at the application it carries (`at`), so a provider
+        // supplying `sibling` apart at the applications it provides the spec at answers here as
+        // the body would. Asked of the provider alone, this was `Refused` there, and the
+        // resolver kept the body as a function, which reads a proof's eigenvariable as a value:
+        // `ensures PartialEq.neq(x, x)` over such a provider's `eq` was discharged.
+        //
+        // The dictionary is the typer's own, so it reads as one; a frame that does not is a broken
+        // invariant, and asking the provider alone in its place would be the unsound route back.
+        let CalleeFrame::Dict(dict) = frame else {
+            unreachable!("a spec body's provider is entered through a dictionary (`spec_body_provider`)");
+        };
+        let dict = crate::eval::value::Dictionary::from_view(kb, dict).unwrap_or_else(|| {
+            unreachable!(
+                "the dictionary `{}` enters its spec's body through is the typer's, and reads as a dictionary",
+                kb.qualified_name_of(provider)
+            )
+        });
+        let Ok(member) = resolve_dictionary_op(kb, &dict, sibling) else {
             return Some(SiblingCall::Refused);
         };
         if kb.canonical_sym(member) == kb.canonical_sym(sibling) {

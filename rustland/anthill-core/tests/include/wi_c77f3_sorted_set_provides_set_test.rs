@@ -470,7 +470,7 @@ namespace test.c77f3.l
   import anthill.prelude.List.{cons, nil}
   sort Tag
     entity tag(k: Int64, extra: HashSet[T = Int64])
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = anthill.prelude.WeakOrd.partialCompareByCompare]
     provides Ord[T = Self]
     operation compare(a: Tag, b: Tag) -> Int64 = a.k - b.k
   end

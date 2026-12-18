@@ -64,7 +64,7 @@ const BY_SND: &str = r#"
     sort B = ?
     requires OA: Ord[A]
     requires OB: Ord[B]
-    provides PartialOrd[Pair[A, B]]
+    provides PartialOrd[T = Pair[A, B], partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Pair[A, B]]
     operation compare(a: Pair[A, B], b: Pair[A, B]) -> Int64 =
       match a
@@ -86,7 +86,7 @@ const BY_FST: &str = r#"
     sort B = ?
     requires OA: Ord[A]
     requires OB: Ord[B]
-    provides PartialOrd[Pair[A, B]]
+    provides PartialOrd[T = Pair[A, B], partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Pair[A, B]]
     operation compare(a: Pair[A, B], b: Pair[A, B]) -> Int64 =
       match a

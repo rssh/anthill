@@ -550,6 +550,8 @@ mod wi_c77f3_sorted_set_provides_set_test;
 mod wi_dya44_set_literal_at_provider_test;
 #[path = "include/wi_h6323_map_readable_test.rs"]
 mod wi_h6323_map_readable_test;
+#[path = "include/wi_n0xg2_no_absent_dictionary_test.rs"]
+mod wi_n0xg2_no_absent_dictionary_test;
 #[path = "include/wi_hhhcd_conditions_before_ranking_test.rs"]
 mod wi_hhhcd_conditions_before_ranking_test;
 #[path = "include/wi_41gh9_preferred_providers_test.rs"]
@@ -1363,6 +1365,8 @@ mod wi1012_static_supplier_tie_test;
 mod wi_zawx9_defaulted_dictionary_dispatch_test;
 #[path = "include/wi_0bd56_third_sort_member_dictionary_test.rs"]
 mod wi_0bd56_third_sort_member_dictionary_test;
+#[path = "include/wi_r4g9v_provides_holds_where_its_provider_does_test.rs"]
+mod wi_r4g9v_provides_holds_where_its_provider_does_test;
 #[path = "include/wi_7k84m_one_supplier_answer_test.rs"]
 mod wi_7k84m_one_supplier_answer_test;
 #[path = "include/wi_tsys6_own_eq_decides_test.rs"]
@@ -2837,3 +2841,5 @@ mod wi_ghr23_row_in_type_binding_test;
 mod wi_aezr4_choice_at_receiver_test;
 #[path = "include/wi_7g384_rigid_goal_test.rs"]
 mod wi_7g384_rigid_goal_test;
+#[path = "include/wi_ms797_dictionary_application_readers_test.rs"]
+mod wi_ms797_dictionary_application_readers_test;

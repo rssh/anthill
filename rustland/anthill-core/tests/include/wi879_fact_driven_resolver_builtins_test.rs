@@ -137,7 +137,10 @@ fn a_bool_comparison_is_refused_for_want_of_an_order() {
     );
     crate::common::assert_refused_naming(
         &errs,
-        &["`anthill.prelude.PartialOrd.gt`", "`anthill.prelude.Bool` provides no"],
+        // WI-20261217-R4G9V: the requirement the refusal names is `PartialOrd[T = Bool]`, the
+        // spec of the call (it was the `WeakOrd` `PartialOrd.gt`'s body required), so the
+        // operation is named as the place of the requirement, `….PartialOrd.gt.requires`.
+        &["anthill.prelude.PartialOrd.gt", "`anthill.prelude.Bool` provides no `anthill.prelude.PartialOrd`"],
         "`true > false`",
     );
 }
@@ -329,7 +332,7 @@ fn a_new_carriers_binding_block_is_enough() {
     operation compare(a: Tick, b: Tick) -> Int64 = 0
     provides PartialEq[T = Tick]
     provides Eq[T = Tick]
-    provides PartialOrd[T = Tick]
+    provides PartialOrd[T = Tick, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Tick]
   end
 
@@ -535,7 +538,7 @@ fn an_eager_constraint_guard_cannot_decide_from_a_comparison_with_no_order() {
     entity p(v: Int64)
     provides PartialEq[T = Pt]
     provides Eq[T = Pt]
-    provides PartialOrd[T = Pt]
+    provides PartialOrd[T = Pt, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Pt]
     operation eq(a: Pt, b: Pt) -> Bool = true
     operation compare(a: Pt, b: Pt) -> Int64 = 0
@@ -580,7 +583,7 @@ fn own_gt_program() -> String {
 
     provides PartialEq[Point]
     provides Eq[Point]
-    provides PartialOrd[Point]
+    provides PartialOrd[T = Point, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[Point]
 
     operation eq(a: Point, b: Point) -> Bool =

@@ -470,7 +470,9 @@ fn a_projection_in_a_result_is_read_off_the_argument() {
 ///
 /// The bounds wrote the part the value carries as a variable (`E = ?e`, `T = ?a`) until 060.1 §9
 /// item 3 quantified a bound's variable, which a body may not fix: they write it now, and the
-/// part the value does not carry is still the bound's alone.
+/// part the value does not carry is still the bound's alone. A query's `n2` wrote it as a variable
+/// too, `E = ?e`, until WI-20261216-N0XG2: `ok(value: 5)` is at every instance of it, whose
+/// `SortDomain` the column reads, and the query is refused (`n2e` below); it writes `String` now.
 #[test]
 fn a_typed_head_admits_a_value_whose_part_its_bound_fixes() {
     let ns = "wiwf14z.dom";
@@ -479,7 +481,8 @@ fn a_typed_head_admits_a_value_whose_part_its_bound_fixes() {
         "  rule w1(?r: Result[T = Int64, E = Int64]) :- ?r <=> err(error: 5)\n  \
          rule w2(?r: Result[T = Int64, E = Int64]) :- ?r <=> ok(value: 5)\n  \
          rule n1(?r: Result[T = Int64, E = Bool]) :- true\n  \
-         rule n2(?r: Result[T = Int64, E = ?e]) :- true\n",
+         rule n2(?r: Result[T = Int64, E = String]) :- true\n  \
+         rule n2e(?r: Result[T = Int64, E = ?e]) :- true\n",
     ));
     for rule in ["w1", "w2"] {
         let rows = crate::common::query_unary(&mut kb, &format!("{ns}.{rule}"));
@@ -498,6 +501,12 @@ fn a_typed_head_admits_a_value_whose_part_its_bound_fixes() {
         let got = kb.resolve_typed(&goal, &anthill_core::kb::resolve::ResolveConfig::default());
         assert_eq!(got.len(), 1, "{pattern}");
     }
+    let pattern = format!("{ns}.n2e(anthill.prelude.Result.ok(value: 5))");
+    crate::common::assert_refused_naming(
+        &crate::common::query_pattern_refusals(&mut kb, &pattern),
+        &["at every instance of `n2e`'s `?e`"],
+        &pattern,
+    );
     for (rule, value, says) in [
         ("n1", "err(error: 5)", "err.error (entity-field): expected Bool, got Int64"),
         ("n2", "ok(value: \"s\")", "ok.value (entity-field): expected Int64, got String"),

@@ -519,7 +519,7 @@ const BY_INNER: &str = r#"
     import anthill.prelude.{WeakOrd, PartialOrd}
     sort E = ?
     requires OI: WeakOrd[T = E]
-    provides PartialOrd[T = Boxed[E = E]]
+    provides PartialOrd[T = Boxed[E = E], partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Boxed[E = E]]
     operation compare(a: Boxed[E = E], b: Boxed[E = E]) -> Int64 =
       match a
@@ -573,13 +573,13 @@ const WORD: &str = r#"
     import anthill.prelude.{WeakOrd, PartialOrd}
     import anthill.prelude.String.{length}
     import anthill.prelude.Numeric.{sub}
-    provides PartialOrd[T = Word]
+    provides PartialOrd[T = Word, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Word]
     operation compare(a: Word, b: Word) -> Int64 = sub(length(a.s), length(b.s))
   end
   sort WordAlpha
     import anthill.prelude.{WeakOrd, PartialOrd}
-    provides PartialOrd[T = Word]
+    provides PartialOrd[T = Word, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Word]
     operation compare(a: Word, b: Word) -> Int64 = 0
   end
@@ -936,7 +936,7 @@ namespace wi456.misattr
     import anthill.prelude.{WeakOrd, PartialOrd}
     sort E = ?
     requires OI: WeakOrd[T = E]
-    provides PartialOrd[T = Boxed[E = E]]
+    provides PartialOrd[T = Boxed[E = E], partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Boxed[E = E]]
     operation compare(a: Boxed[E = E], b: Boxed[E = E]) -> Int64 =
       match a

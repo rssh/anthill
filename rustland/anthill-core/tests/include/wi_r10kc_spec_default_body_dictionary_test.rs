@@ -371,6 +371,12 @@ fn a_generic_consumer_over_a_list_keeps_each_elements_ordering() {
 // MEASURED here, and `UnavailableWhy::NamedSlotNotCarried`'s remaining job is what they
 // add up to (its site in kb/typing.rs names this section back).
 //
+// WI-20261216-N0XG2 (2026-12-17) took the stand-ins and markers this account speaks of away:
+// the own-sort dictionary of a bridged frame is built from the frame's own dictionaries, and a
+// slot the argument values cannot build refuses the call, naming it (a value-directed
+// dispatch's named slot no value carries, `NamedSlotNotCarried`, included). The account below
+// is the measurement as it was written; the rows assert what holds now.
+//
 //  1. THE HOST ENTRY (`Interpreter::call` → `seed_entry_requirements`) — RUNS, AND ITS
 //     ANSWER IS THE WRONG ONE. Driven by [`the_host_entry_route_answers_by_value_direction`].
 //     Not a gap this ticket opened and not one it may close by itself: the sort half of a

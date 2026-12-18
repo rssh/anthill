@@ -67,7 +67,7 @@ namespace test.dya44
   -- ordering it weakly.
   sort Word
     entity word(s: String)
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare]
   end
   sort ByWordLength
     provides WeakOrd[T = Word]
@@ -126,7 +126,7 @@ namespace test.dya44.l
   import anthill.prelude.{Set, HashSet, Int64, PartialOrd, Ord}
   sort Tag
     entity tag(k: Int64, extra: HashSet[T = Int64])
-    provides PartialOrd[T = Self]
+    provides PartialOrd[T = Self, partialCompare = anthill.prelude.WeakOrd.partialCompareByCompare]
     provides Ord[T = Self]
     operation compare(a: Tag, b: Tag) -> Int64 = a.k - b.k
   end

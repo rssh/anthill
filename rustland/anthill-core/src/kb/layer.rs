@@ -258,8 +258,6 @@ kb_scoped_fields!(
     tuple_literal_sym,
     has_dot_applies,
     simp_gate_cache,
-    absence_records,
-    absence_marker_syms,
     // ── spans and diagnostics accumulated by a load ────────────
     term_spans,
     functor_spans,
@@ -587,8 +585,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         tuple_literal_sym: _,
         has_dot_applies: _,
         simp_gate_cache: _,
-        absence_records: _,
-        absence_marker_syms: _,
         term_spans: _,
         functor_spans: _,
         parameterized_type_sites: _,

@@ -34,7 +34,10 @@ namespace anthill.prelude
     provides PartialEq[T = BigInt]
     provides Eq[T = BigInt]
     provides Hash[T = BigInt]
-    provides PartialOrd[T = BigInt]
+    -- Written beside `Ord` so that `>` at BigInt is the host `gt` above, one call
+    -- (WI-876); its `partialCompare` is `WeakOrd`'s, `some(compare(a, b))` on this
+    -- carrier's `compare` (WI-20261217-R4G9V).
+    provides PartialOrd[T = BigInt, partialCompare = WeakOrd.partialCompareByCompare]
     provides Ord[T = BigInt]
     provides Numeric[T = BigInt]
     -- WI-20260824-VT8CF: BigInt is the second Euclidean domain, and carries

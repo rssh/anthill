@@ -106,6 +106,9 @@
 //! | which fact a line states decided by the spec's identity, a term's id or an occurrence's address (`place_of_requirement`) | `which_requirement_a_line_states_does_not_turn_on_how_its_binding_is_written` |
 //! | the named requirement not held to the call's bindings (`read_requirement_by_name`'s cover) | `a_name_is_held_to_the_call_at_a_higher_kinded_carrier`, `a_name_says_which_requirement_and_not_that_it_fits` |
 //! | an entry's name left out of its equality and hash (`RequiresEntry`) | `a_refusal_names_the_requirements_of_its_own_operation` |
+//! | a rule-body call at the sort's parameter under two names read as unpicked, one dictionary from the citation (`sort_requirement_for_call`'s `Twice`; added 2026-12-17, measured alone) | `a_rule_body_call_that_names_neither_is_refused` |
+//! | two of the sort's own names that each hold the spec beneath them not read as two (`sort_states_requirement`'s `holders`; 2026-12-17, measured alone) | `a_rule_body_call_two_held_or_inherited_names_answer_is_refused` (the `Ord` row loads) |
+//! | a dictionary a provision builds from one of two names not tried (`composed_from_sort_requirements`'s trial; 2026-12-17, measured alone) | `a_rule_body_call_two_held_or_inherited_names_answer_is_refused` (the `Box` row loads) |
 //!
 //! PASS EITHER WAY, BY DESIGN: [`a_name_that_reaches_no_such_operation_is_refused`] — a
 //! name that reaches no operation is the qualified name it was written as, read or not.
@@ -130,8 +133,10 @@
 //!     holds what is; the forward under two names of the signature's own is the spelling
 //!     that runs.
 //!   * TWO SUCH REQUIREMENTS BENEATH ONE ENTRY OF THE FRAME — a pair in the chain of a
-//!     sort the frame requires, and not in the frame — are not looked for where a call is
-//!     read by its goal; the walk takes the first.
+//!     sort the frame requires, and not in the frame — are not looked for where an
+//!     OPERATION's call is read by its goal; the walk takes the first. A RULE of the sort
+//!     refuses such a pair (2026-12-17): its read of the sort's requirement is over the
+//!     whole chain ([`a_rule_body_call_two_held_or_inherited_names_answer_is_refused`]).
 //!   * A CALL AT A HIGHER-KINDED PARAMETER ITSELF. `CpsMonad.unit(42)` at a result typed
 //!     `G[T = Int64]`, under `requires CpsMonad[F = G]`, is a type error at the result
 //!     (`expected G[T = Int64], got F[T = Int64]`) — measured with this ticket's change
@@ -295,6 +300,105 @@ fn a_callees_unnamed_requirement_takes_one_by_its_name() {
             "`Anon.via[T = T, Mon = {name}]`",
         );
     }
+}
+
+/// …AND IN A RULE BODY TOO (the user, 2026-12-17: "yes, refuse"). `?r <=> Mon.combine(?a, ?b)`
+/// at `T` in a rule of `Semi` loaded: the clause took ONE `Mon[T]` dictionary from whoever cited
+/// the rule, and the names `Plus` and `Times` said nothing about which. A rule body has no
+/// spelling yet that names one of the sort's — `Plus.combine` and `[Mon = Plus]` are read in an
+/// operation body only — so the refusal names the repair a rule CAN write: a type parameter and a
+/// requirement of its own, which whoever cites it gives. That repair loads.
+/// FAILS with `SortStates::Twice` read as unpicked (`typing::sort_requirement_for_call`): the
+/// bare rule loads. The repair and the CONTROL under one named requirement load either way by
+/// design.
+#[test]
+fn a_rule_body_call_that_names_neither_is_refused() {
+    let bare = "    rule comb(?a: T, ?b: T, ?r: T) :- ?r <=> Mon.combine(?a, ?b)\n";
+    assert_refused_naming(
+        &load_errors_of(&program("wi50zmn.unsaid.rule", &semi_of(bare))),
+        &[
+            "the sort's requirements hold two under two names the call needs, `Plus` and `Times`",
+            "A rule body reads no requirement of its sort by name",
+            "`rule r[A](?x: A, …) :- require m: Mon[…], m.combine(…)`",
+        ],
+        "a rule-body call under two named requirements",
+    );
+    let own = "    rule comb[A](?a: A, ?b: A, ?r: A) :- require m: Mon[T = A], ?r <=> m.combine(?a, ?b)\n";
+    let errors = load_errors_of(&program("wi50zmn.own.rule", &semi_of(own)));
+    assert!(errors.is_empty(), "the repair loads: {errors:?}");
+    let one = format!("  sort Semi\n    sort T = ?\n    requires Plus: Mon[T]\n{bare}  end\n");
+    let errors = load_errors_of(&program("wi50zmn.said.rule", &one));
+    assert!(errors.is_empty(), "under one named requirement the rule loads: {errors:?}");
+}
+
+/// …AND WHERE THE TWO ARE NOT THE SORT'S OWN LINES (found by /code-review, 2026-12-17). Two the
+/// sort states under two names that each HOLD the spec beneath them — `requires A: Ord[T]` and
+/// `requires B: Ord[T]`, a call of `WeakOrd.compare` — and two a sort it requires states
+/// (`Ring requires Semi[T]`) are two dictionaries too; and so is a call at a type built of the
+/// parameter whose dictionary a provision builds from one of them (`Box provides Mon[Self] :-
+/// Mon[E]`, a call at `Box[E = T]`). Each loaded, taking one from the caller. The message
+/// says the sort's requirements hold them and names no spelling through them, which `Ring` and a
+/// rule body have none of.
+/// FAILS with each part backed out: the held pair (`sort_states_requirement`'s `holders`) — the
+/// `Ord` row loads; the composed pair (`composed_from_sort_requirements`'s trial) — the `Box`
+/// row loads. The `Ring` row is the flattened chain's, as the first row is. The CONTROLS under
+/// one name load either way by design.
+#[test]
+fn a_rule_body_call_two_held_or_inherited_names_answer_is_refused() {
+    let said = |what: &str, first: &str, second: &str| {
+        vec![
+            format!("the sort's requirements hold two under two names the call needs, `{first}` and `{second}`"),
+            "A rule body reads no requirement of its sort by name".to_owned(),
+            format!("({what})"),
+        ]
+    };
+    let refused = |ns: &str, body: &str, first: &str, second: &str, what: &str| {
+        let expected = said(what, first, second);
+        let expected: Vec<&str> = expected[..2].iter().map(String::as_str).collect();
+        assert_refused_naming(&load_errors_of(&program(ns, body)), &expected, what);
+    };
+    let loads = |ns: &str, body: &str, what: &str| {
+        let errors = load_errors_of(&program(ns, body));
+        assert!(errors.is_empty(), "{what} loads: {errors:?}");
+    };
+    // Held beneath two of the sort's own names.
+    let ords = |names: &str| {
+        format!(
+            "  sort Two\n    import anthill.prelude.{{Ord, WeakOrd}}\n    sort T = ?\n{names}    \
+             rule cmp(?a: T, ?b: T, ?c: Int64) :- WeakOrd.compare(?a, ?b, ?c)\n  end\n"
+        )
+    };
+    refused(
+        "wi50zmn.held.rule",
+        &ords("    requires A: Ord[T]\n    requires B: Ord[T]\n"),
+        "A",
+        "B",
+        "two named `Ord` holding a `WeakOrd`",
+    );
+    loads("wi50zmn.held.one", &ords("    requires A: Ord[T]\n"), "one named `Ord`");
+    // Stated by a sort the rule's sort requires.
+    let ring = "  sort Ring\n    sort T = ?\n    requires Semi[T]\n    \
+                rule comb(?a: T, ?b: T, ?r: T) :- ?r <=> Mon.combine(?a, ?b)\n  end\n";
+    refused(
+        "wi50zmn.inherited.rule",
+        &format!("{}{ring}", semi_of("")),
+        "Plus",
+        "Times",
+        "two names of a required sort",
+    );
+    // A dictionary a provision builds from one of the two.
+    let boxed = "  sort Box\n    sort E = ?\n    entity box(e: E)\n    provides Mon[Self] :- Mon[E] where\n      \
+                 operation combine(a: Self, b: Self) -> Self = a\n    end\n  end\n";
+    let at_box = "    rule combBox(?a: Box[E = T], ?b: Box[E = T], ?r: Box[E = T]) :- ?r <=> Mon.combine(?a, ?b)\n";
+    refused(
+        "wi50zmn.composed.rule",
+        &format!("{boxed}{}", semi_of(at_box)),
+        "Plus",
+        "Times",
+        "a dictionary built from one of two names",
+    );
+    let one = format!("  sort Semi\n    sort T = ?\n    requires Plus: Mon[T]\n{at_box}  end\n");
+    loads("wi50zmn.composed.one", &format!("{boxed}{one}"), "built under one name");
 }
 
 /// A CALL THAT DOES NOT SAY WHICH IS REFUSED, NAMING BOTH — it is not read from the first

@@ -2250,6 +2250,22 @@ pub(crate) fn fetch_dictionary_from_type(
     rung: DefaultRung,
     provider: Option<Symbol>,
 ) -> FindDictFetch {
+    fetch_tree_from_type(kb, subst, instance, carrier_type, rung, provider)
+        .map_or_else(|miss| miss, |tree| fetched_dictionary_of_tree(kb, &tree))
+}
+
+/// [`fetch_dictionary_from_type`] stopped at the instance it resolved, before the dictionary is
+/// built from it: `Err` with the fetch's verdict where it resolves none. For a reader at LOAD
+/// that asks of the instance what its dictionary cannot say ([`super::rule_goal_routes::
+/// fetch_at_goal`]: which provider in it supplies an operation twice).
+pub(super) fn fetch_tree_from_type(
+    kb: &mut KnowledgeBase,
+    subst: &Substitution,
+    instance: &Value,
+    carrier_type: &Value,
+    rung: DefaultRung,
+    provider: Option<Symbol>,
+) -> Result<ResolvedRequiresNode, FindDictFetch> {
     let goal = match provider_requirement_goal_with_provider(
         kb,
         subst,
@@ -2258,13 +2274,13 @@ pub(crate) fn fetch_dictionary_from_type(
         provider,
     ) {
         Ok(goal) => goal,
-        Err(TypeBoundVerdict::Refuted) => return FindDictFetch::Guard(FindDictOutcome::DontFire),
-        Err(TypeBoundVerdict::Blocked) => return FindDictFetch::Guard(FindDictOutcome::Blocked),
+        Err(TypeBoundVerdict::Refuted) => return Err(FindDictFetch::Guard(FindDictOutcome::DontFire)),
+        Err(TypeBoundVerdict::Blocked) => return Err(FindDictFetch::Guard(FindDictOutcome::Blocked)),
         Err(TypeBoundVerdict::Holds) => {
             unreachable!("building a requirement returns its goal on success")
         }
     };
-    fetch_built_dictionary(kb, goal, false, rung)
+    fetch_built_tree(kb, goal, false, rung)
 }
 
 pub(super) fn fetch_built_dictionary(
@@ -2273,18 +2289,35 @@ pub(super) fn fetch_built_dictionary(
     from_carried_types: bool,
     rung: DefaultRung,
 ) -> FindDictFetch {
-    match resolve_in_empty_scope(kb, &goal, rung) {
-        ResolutionResult::Resolved(tree) => match dictionary_of_tree(kb, &tree) {
-            Some(d) => FindDictFetch::Fetched(d.into_value()),
-            None => FindDictFetch::Undecided {
-                detail: "cannot build a dictionary value here: either the resolved tree \
-                         names a caller slot (a rule clause has none, and this \
-                         resolution ran with an empty scope, so `FromScope` should be \
-                         unreachable), or this KB never loaded \
-                         `anthill.realization.runtime.Dictionary`"
-                    .into(),
-            },
+    fetch_built_tree(kb, goal, from_carried_types, rung)
+        .map_or_else(|miss| miss, |tree| fetched_dictionary_of_tree(kb, &tree))
+}
+
+/// The dictionary of a resolved instance, as a fetch answers it.
+pub(super) fn fetched_dictionary_of_tree(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> FindDictFetch {
+    match dictionary_of_tree(kb, tree) {
+        Some(d) => FindDictFetch::Fetched(d.into_value()),
+        None => FindDictFetch::Undecided {
+            detail: "cannot build a dictionary value here: either the resolved tree \
+                     names a caller slot (a rule clause has none, and this \
+                     resolution ran with an empty scope, so `FromScope` should be \
+                     unreachable), or this KB never loaded \
+                     `anthill.realization.runtime.Dictionary`"
+                .into(),
         },
+    }
+}
+
+/// [`fetch_built_dictionary`]'s resolution: the instance `goal` resolves to, or the fetch's
+/// verdict where it resolves none.
+fn fetch_built_tree(
+    kb: &mut KnowledgeBase,
+    goal: SortGoal,
+    from_carried_types: bool,
+    rung: DefaultRung,
+) -> Result<ResolvedRequiresNode, FindDictFetch> {
+    Err(match resolve_in_empty_scope(kb, &goal, rung) {
+        ResolutionResult::Resolved(tree) => return Ok(tree),
         ResolutionResult::Ambiguous { goal_text, tie, .. } => {
             let detail = format!(
                 "two providers answer `{goal_text}` at run time: {}",
@@ -2343,7 +2376,7 @@ pub(super) fn fetch_built_dictionary(
                 path.join(" → ")
             ),
         },
-    }
+    })
 }
 
 /// WI-1040 — the [`SortGoal`] a witness call's carried types denote: which of the
@@ -2772,7 +2805,8 @@ pub(super) struct WitnessGoal {
 /// Built in WI-1019's shape: the sub-dictionaries are POSITIONAL children (slot `k`
 /// is the k-th entry of the WI-857 dictionary layout, so the order is the identity)
 /// and the impl carrier is the one named child. A resolved tree holds no absence
-/// (WI-20260925-4ZZKZ); a value-only route's recorded one is [`dictionary_of_absence`].
+/// (WI-20260925-4ZZKZ), and a value-only route refuses the call it cannot build one for
+/// (`BridgeRequirements::Refused`, WI-20261216-N0XG2).
 ///
 /// `None` when the tree names a caller slot — `FromScope` cannot arise from the
 /// empty-scope resolution this is called on, and answering `None` rather than
@@ -2808,19 +2842,6 @@ pub(crate) fn dictionary_of_tree(
         Dictionary::build_at(kb, impl_sort, subs, labels, at)
     }
     build(kb, tree)
-}
-
-/// WI-857's marker dictionary for a slot a value-only route recorded ABSENT
-/// ([`BridgeSlot::Absent`]): no sub-dictionaries, over the marker minted for THIS absence
-/// (WI-865), so every read of it is refused naming why. `None` when the KB has no
-/// `anthill.realization.runtime.Dictionary` to name.
-pub(crate) fn dictionary_of_absence(
-    kb: &mut KnowledgeBase,
-    spec: Symbol,
-    why: UnavailableWhy,
-) -> Option<Dictionary> {
-    let marker = absence_marker_sym(kb, AbsenceRecord::Slot { spec, why });
-    Dictionary::build(kb, marker, Vec::new())
 }
 
 /// How [`typed_pattern_bounds_hold`] reads a bound whose variable the match left UNFILLED: a

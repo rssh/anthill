@@ -51,8 +51,10 @@ fn shape(kb: &KnowledgeBase, instance: &RequirementInstance, depth: usize, out: 
 
 /// THE CHAIN OF `requires Ord[T = T]`: `Ord`, the `WeakOrd` it PROVIDES — a spec's
 /// `provides` is a conversion and stands in the chain where a `requires` does — and
-/// under that `Eq` with the `PartialEq` it provides, and `PartialOrd` with the
-/// `PartialEq` it requires. Every binding is the SCOPE'S parameter: `Eq.T` is bound to
+/// under that `Eq` with the `PartialEq` it provides. `PartialOrd` is not in it since
+/// WI-20261217-R4G9V: `WeakOrd` provides it by a provision that binds `partialCompare`, which
+/// holds where `WeakOrd` does and is no chain entry (kernel-language §5.1); it was
+/// `WeakOrd requires PartialOrd[T]`, with the `PartialEq` it requires under it. Every binding is the SCOPE'S parameter: `Eq.T` is bound to
 /// `WeakOrd.T` where it is written, and to `Scope.T` here. A binding whose value is an
 /// operation (`compare = compare`, completed by the loader) is not a type parameter's.
 #[test]
@@ -79,8 +81,6 @@ end
             at("Ord"),
             format!("  {}", at("WeakOrd")),
             format!("    {}", at("Eq")),
-            format!("      {}", at("PartialEq")),
-            format!("    {}", at("PartialOrd")),
             format!("      {}", at("PartialEq")),
         ]
     );

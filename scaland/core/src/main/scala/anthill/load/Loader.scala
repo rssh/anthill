@@ -3010,9 +3010,26 @@ object Loader:
     // (`wire_provides_scope_parent`, kb/load.rs) carries the same exemption, and the two
     // loaders differing about which clauses they wire is the drift this prevents.
     if type_expr_base_name_is_effects_runtime(fileSym, pc.spec) then return
+    // WI-20261217-R4G9V, as rustland reads it: an OPERATION binding (`WeakOrd provides
+    // PartialOrd[T = T, partialCompare = WeakOrd.partialCompareByCompare]`) says how one of
+    // the target's operations is implemented, not what the provision is about, so only the
+    // bindings of the TARGET's type parameters are read, where the target resolves. Read
+    // over every binding, that provision lent no names, and `WeakOrd`'s laws `gt(?a, ?b) <=>
+    // …` named a fresh `WeakOrd.gt`.
+    val targetScope: Option[kb.ScopeId] = pc.spec match
+      case TypeExpr.Parameterized(name, _) =>
+        lookupWritten(kb, joinSegments(fileSym, name.segments), scope) match
+          case ResolveResult.Found(sym) if kb.symbols.get(sym).kindsSet.contains(SymbolKind.Sort) =>
+            Some(kb.symbols.scopeOf(sym))
+          case _ => None
+      case _ => None
     val speaksOnlyOfOwnParams = pc.spec match
       case TypeExpr.Parameterized(_, bindings) if bindings.nonEmpty =>
-        bindings.forall(_.bound match
+        val about = bindings.filter(b => (b.param, targetScope) match
+          case (Some(param), Some(target)) =>
+            kb.symbols.isTypeParam(target, joinSegments(fileSym, param.segments))
+          case _ => true)
+        about.nonEmpty && about.forall(_.bound match
           case TypeExpr.Simple(n) =>
             kb.symbols.isTypeParam(scope, joinSegments(fileSym, n.segments))
           case _ => false)

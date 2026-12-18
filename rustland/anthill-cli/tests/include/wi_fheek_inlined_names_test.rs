@@ -420,6 +420,43 @@ end
     }
 }
 
+/// UNDER `requires Ord` THE COMPARISON IS `PartialOrd`'s AT `T` (WI-20261217-R4G9V). `lt` at `T`
+/// dispatches through a `PartialOrd` dictionary built from the `WeakOrd` one `T`'s chain holds
+/// (`WeakOrd provides PartialOrd[…]`), and the document compares with `PartialOrd.lt` at `T`, as
+/// under `requires PartialOrd[T = T]` above.
+/// CONTROL for the lowering of a composed dictionary: no `Dictionary.sub` read is composed here
+/// (`WeakOrd` is an entry of the chain in its own right), so the lowering, which refuses such a
+/// read as a goal, has none to pass over — MEASURED, it passes with those reads marked as
+/// inferred and without. The read that WAS refused ("unhandled body goal functor
+/// `Dictionary.sub`", `wi_zz7ph_law_lowering_test`) was composed for a spec the chain held, which
+/// `composed_from_sort_requirements` no longer does.
+#[test]
+fn under_ord_the_comparison_is_partial_ords_at_the_parameter() {
+    let out = dry_run(
+        "under_ord",
+        r#"
+namespace test.fheek.composed
+  import anthill.prelude.PartialOrd.{lt}
+
+  sort Scope
+    sort T = ?
+    requires anthill.prelude.Ord[T = T]
+
+    rule p(?x: T, ?y: T) :- lt(?x, ?y), lt(?y, ?x)
+    proof p by z3 end
+  end
+end
+"#,
+    );
+    assert_eq!(errors(&out), Vec::<&str>::new(), "stderr:\n{}", out.stderr);
+    let t = "test.fheek.composed.Scope.T";
+    let lt = format!("anthill.prelude.PartialOrd.lt@{t}");
+    let document = stated(&out, "test.fheek.composed.Scope.p");
+    for line in [format!("(assert ({lt} var_1 var_2))"), format!("(assert ({lt} var_2 var_1))")] {
+        assert!(document.contains(&line.as_str()), "`{line}`:\n{}", document.join("\n"));
+    }
+}
+
 const CTOR: &str = r#"
 namespace test.fheek.ctor
   import anthill.prelude.{Float}

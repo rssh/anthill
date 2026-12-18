@@ -3399,7 +3399,7 @@ pub(super) fn dict_sub_goals(
         provider_len,
     );
     // WI-866 — THE PRODUCER/CONSUMER CONTRACT: this list IS the layout
-    // `expand_dispatching_dict` and `stand_in_requirement` PREDICT from the two sorts
+    // `expand_dispatching_dict` and `own_sort_dictionary` PREDICT from the two sorts
     // alone. See [`check_against_prediction`] for why it is checked here and why it
     // raises the way it does.
     check_against_prediction(kb, layout, "the resolver's sub-goal list");
@@ -3425,7 +3425,7 @@ pub(super) fn dict_sub_goals(
 /// THE LAYOUT ITSELF IS NOT CARRIED, deliberately: nothing downstream of here holds a
 /// goal, so nothing downstream can be handed the produced layout instead of
 /// predicting one — [`Interpreter::expand_dispatching_dict`] has a runtime
-/// `Dictionary` value and `stand_in_requirement` two bare symbols. It is built and
+/// `Dictionary` value and `own_sort_dictionary` two bare symbols. It is built and
 /// CHECKED against the prediction inside [`dict_sub_goals`], which is what makes
 /// those predictions safe; a field nobody reads would not add a source of truth, only
 /// a copy of one.

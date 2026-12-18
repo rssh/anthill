@@ -368,8 +368,10 @@ end
 /// A COMPARISON AT A CARRIER WITH NO ORDER IS REFUSED, as its neighbour is
 /// (WI-20260909-SM910). `PartialOrd.gt` was a resolver builtin answered structurally, and
 /// this row asserted that the call loaded; its built-in answer now runs only a member a
-/// carrier binds to a primitive (`Int64.gt`), so `gt(a, b)` at `Blob` is the call of the
-/// body written in `PartialOrd`, and owes its `WeakOrd[T = Blob]`, which nothing provides.
+/// carrier binds to a primitive (`Int64.gt`), so `gt(a, b)` at `Blob` is a call of
+/// `PartialOrd`'s operation, and owes `PartialOrd[T = Blob]`, which nothing provides. (Until
+/// WI-20261217-R4G9V the refusal named the `WeakOrd[T = Blob]` `PartialOrd.gt`'s body
+/// required; that body now reads `PartialOrd`'s own `partialCompare`.)
 /// Restated on an OPERATION body beside `wi642 builtin_comparison_op_on_concrete_no_
 /// instance_is_refused`'s rule body.
 ///
@@ -395,9 +397,9 @@ end
 "#;
     let text = refusal(BUILTIN, "the comparison at `Blob`");
     assert!(
-        text.contains("`anthill.prelude.WeakOrd[T = wi1102.builtincmp.Blob]` cannot be supplied")
+        text.contains("`anthill.prelude.PartialOrd[T = wi1102.builtincmp.Blob]` cannot be supplied")
             && text.contains("`anthill.prelude.PartialOrd.gt`"),
-        "`gt` at `Blob` owes the `WeakOrd[T = Blob]` its body requires; got:\n{text}"
+        "`gt` at `Blob` owes the `PartialOrd[T = Blob]` nothing provides; got:\n{text}"
     );
 
     // THE NEIGHBOUR: identical but for the spec op, which is not a builtin.

@@ -127,8 +127,9 @@ fn law_at_own_t(spec: &str, of: &str) -> String {
 // ── A later load emits for the provisions it brought ─────────────────
 
 /// A spec of the program's own with a law and the program's provider of it; and a
-/// provider of two LIBRARY specs that have laws — `PartialOrd requires PartialEq[T]`,
-/// one, and `WeakOrd requires Eq[T]` and `PartialOrd[T]`, two.
+/// provider of two LIBRARY specs that have laws — `PartialOrd requires PartialEq[T]` and
+/// `WeakOrd requires Eq[T]`, one each (`WeakOrd` required `PartialOrd[T]` too until
+/// WI-20261217-R4G9V, which made it a provision of `WeakOrd`'s).
 const A_PROGRAM_WITH_LAWS: &str = r#"
 namespace test.zvpxs
   import anthill.prelude.{Bool, PartialEq, Eq, PartialOrd, WeakOrd, Int64}
@@ -151,7 +152,7 @@ namespace test.zvpxs
   end
 
   sort ByValue
-    provides PartialOrd[T = Half]
+    provides PartialOrd[T = Half, partialCompare = WeakOrd.partialCompareByCompare]
     provides WeakOrd[T = Half]
     operation compare(a: Half, b: Half) -> Int64 = 0
   end
@@ -185,12 +186,6 @@ fn the_programs_records() -> Vec<Record> {
             "anthill.prelude.WeakOrd",
             at_half,
             &law_at_own_t("anthill.prelude.Eq", "anthill.prelude.WeakOrd"),
-        ),
-        Record::specialization(
-            "test.zvpxs.ByValue",
-            "anthill.prelude.WeakOrd",
-            at_half,
-            &law_at_own_t("anthill.prelude.PartialOrd", "anthill.prelude.WeakOrd"),
         ),
     ]
 }

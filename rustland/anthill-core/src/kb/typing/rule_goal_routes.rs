@@ -2190,14 +2190,20 @@ fn route_goal(
             // 077 S3.3 — a typed column's parameter read: the parameter's `SortDomain` where the
             // goal fixes it ([`domain_param_route`]).
             if let Some(p) = domain_param_read_slot(kb, &read) {
-                return domain_param_route(kb, fd, writer.clause(), site, crid, p);
+                return domain_param_route(kb, fd, writer.clause(), site, callee, crid, p);
             }
             // 077 S3b.6b+ — the callee's implicit `SortDomain` read: the `SortDomain` of its type
             // at the types the goal fixes, routed as a typed column's read is, the caller's own
             // implicit read of it where it takes one.
             if let Some((_, tau)) = domain_type_read_type(kb, &read) {
                 return match domain_type_at_goal(kb, writer.clause(), site, callee, crid, &tau) {
-                    Ok(Some(at)) => match (stamped_type_route(kb, fd, writer.clause(), &at), writer.clause()) {
+                    Ok(Some(at)) => match (
+                        stamped_type_route(kb, fd, writer.clause(), &at, &|kb, part| {
+                            let shown = part.unwrap_or_else(|| type_display_name_value(kb, &at));
+                            every_instance_refusal_text(kb, callee, &EveryInstanceOf::Type(shown), false)
+                        }),
+                        writer.clause(),
+                    ) {
                         (GuardRoute::NoGuard, Some(rid)) => match callers_domain_type_read(kb, fd, rid, &at) {
                             Some(out) => GuardRoute::Declared(out),
                             None => match unheld_at_goal(kb, fd, rid, site, crid, None, &at) {
@@ -2604,6 +2610,36 @@ fn route_goal(
         }
         return None;
     }
+    // WI-20261216-N0XG2 — a `SortDomain` read at a type the argument is at every instance of,
+    // where nothing above refused the goal, and neither the goal's bracket nor the clause's own
+    // recursion passes it, as for an unheld read.
+    if let Some(why) = declared.iter().enumerate().find_map(|(j, g)| match g {
+        GuardRoute::EveryInstance(why)
+            if !refused_load
+                && !typing_refused
+                && !matches!(built.get(j), Some(Some(_)))
+                && !matches!(carried_built.get(j), Some(Some(_)))
+                && !own_passes(j) =>
+        {
+            Some(why.clone())
+        }
+        _ => None,
+    }) {
+        refused.push((
+            TypeError::Other {
+                site: TypeError::here(),
+                span: Some(site.span.span),
+                context: TypeErrorContext::Rule {
+                    name: relation,
+                    field: RuleField::Body,
+                },
+                expected: format!("a `SortDomain` at a type the goal of `{}` fixes", kb.qualified_name_of(callee)),
+                actual: why,
+            },
+            Some(site.span.source),
+        ));
+        return None;
+    }
     // WI-20261124-YFD7F S2 — a typed column whose argument the clause has established at the
     // column's bound is handed the clause's evidence with its dictionary (`trusted_columns`),
     // and checks and fills nothing (S3). Read only for a goal whose callee has such a column.
@@ -2828,6 +2864,10 @@ enum GuardRoute {
     /// 077 S3.5d — a typed column's parameter read at a type of the caller's it holds no
     /// `SortDomain` at ([`unheld_at_goal`]): refused where nothing else at the goal routes it.
     Unheld(UnheldGoal),
+    /// WI-20261216-N0XG2 — a `SortDomain` read at a type the goal's argument is at every instance
+    /// of ([`every_instance_refusal_text`]): why. Refused where nothing else refuses the goal: a
+    /// guard the same type leaves open is refused for that, once.
+    EveryInstance(String),
     /// No guard: the route is what it was.
     NoGuard,
 }
@@ -2918,9 +2958,25 @@ fn dictionary_at_goal(
 /// The dictionary of the ground `spec` at its carrier's type `at`, built from the provisions as
 /// a read at those types fetches it; `Err` with what the fetch says where it fetches none — no
 /// provision there, or two that answer — said of the goal at load.
+///
+/// AND WHERE A PROVIDER IN IT SUPPLIES AN OPERATION TWICE ([`instance_supplier_tie`]), as an
+/// operation's call building a dictionary is refused for it (WI-20261025-7K84M): the provider is
+/// chosen here, and no default chooses between two texts of one. Through a clause, the dispatch
+/// of the tied operation was left unreduced when the clause ran, and the goal answered nothing
+/// definite (WI-20261025-MS797).
 pub(super) fn fetch_at_goal(kb: &mut KnowledgeBase, spec: &Value, at: &Value) -> Result<Value, String> {
     let none = Substitution::new();
-    match fetch_dictionary_from_type(kb, &none, spec, at, DefaultRung::Consult, None) {
+    let fetched = match fetch_tree_from_type(kb, &none, spec, at, DefaultRung::Consult, None) {
+        Ok(tree) => {
+            if let Some((op, tie)) = instance_supplier_tie(kb, &tree) {
+                let dep = type_display_name_value(kb, spec);
+                return Err(tie.type_error(op, None, Some(dep)).format(kb));
+            }
+            fetched_dictionary_of_tree(kb, &tree)
+        }
+        Err(miss) => miss,
+    };
+    match fetched {
         FindDictFetch::Fetched(dict) => Ok(dict),
         FindDictFetch::Guard(FindDictOutcome::DontFire) => {
             Err(format!("nothing provides `{}` there", type_display_name_value(kb, spec)))
@@ -3073,9 +3129,9 @@ fn callers_own_guard(
 ///  * At a type variable of the CALLER, the caller's own `SortDomain` there: its parameter read,
 ///    or its written `SortDomain` guard ([`callers_own_domain`]).
 ///  * Where, at each column the variable is in, the goal's argument is a construction holding no
-///    variable whose type leaves the variable open (`[]` at every element; 060.1 §8.20), WI-857's
-///    absence ([`every_instance_absence`], [`fixed_at_every_instance`]): the value holds nothing
-///    of the type, so the fill reads none.
+///    variable whose type leaves the variable open (`[]` at every element; 060.1 §8.20)
+///    ([`fixed_at_every_instance`]): REFUSED at load, the value holding nothing of the type
+///    ([`every_instance_refusal_text`], WI-20261216-N0XG2).
 ///  * Else nothing: unrouted, the column's fill reads the type off the value, as before S3.3.
 ///
 /// 077 S3.5d — a stamped goal at a type that holds a variable of the caller's typing the caller
@@ -3087,12 +3143,21 @@ fn domain_param_route(
     fd: Symbol,
     caller: Option<RuleId>,
     site: &Rc<NodeOccurrence>,
+    callee: Symbol,
     callee_clause: RuleId,
     p: u32,
 ) -> GuardRoute {
+    // WI-20261216-N0XG2 — refused at load where the argument is at every instance of the type.
+    let every_instance = |kb: &mut KnowledgeBase, part: Option<String>| {
+        let open = match part {
+            Some(shown) => EveryInstanceOf::Type(shown),
+            None => every_instance_slot(kb, callee_clause, p),
+        };
+        every_instance_refusal_text(kb, callee, &open, false)
+    };
     match param_at_goal(kb, caller, site, callee_clause, p) {
         StampedAt::At(at) => {
-            let route = stamped_type_route(kb, fd, caller, &at);
+            let route = stamped_type_route(kb, fd, caller, &at, &every_instance);
             if let (GuardRoute::NoGuard, Some(rid)) = (&route, caller) {
                 // 077 S3b.6b+ — the `SortDomain` of the type the caller took implicitly.
                 if let Some(out) = callers_domain_type_read(kb, fd, rid, &at) {
@@ -3128,9 +3193,7 @@ fn domain_param_route(
         return GuardRoute::Declared(var);
     }
     if fixed_at_every_instance(kb, site, callee_clause, p) {
-        if let Some(absence) = every_instance_absence(kb) {
-            return GuardRoute::Concrete(Value::term(absence));
-        }
+        return GuardRoute::EveryInstance(every_instance(kb, None));
     }
     GuardRoute::NoGuard
 }
@@ -3659,14 +3722,18 @@ fn stamped_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_cl
 /// Nothing where a part has none — a variable of the caller's it holds no `SortDomain` of, a
 /// query's variable —: unrouted, the column's fill reads the type off the value (S3.5d refuses
 /// the first at load).
-fn stamped_type_route(kb: &mut KnowledgeBase, fd: Symbol, caller: Option<RuleId>, at: &Value) -> GuardRoute {
+fn stamped_type_route(
+    kb: &mut KnowledgeBase,
+    fd: Symbol,
+    caller: Option<RuleId>,
+    at: &Value,
+    every_instance: &dyn Fn(&mut KnowledgeBase, Option<String>) -> String,
+) -> GuardRoute {
     let any = fact_key_any(kb);
     let term = crate::kb::node_occurrence::value_to_term(kb, at).expect("a column's type is a type, which has a term");
+    // WI-20261216-N0XG2 — a type the goal is at every instance of: refused at load.
     if term == any {
-        return match every_instance_absence(kb) {
-            Some(absence) => GuardRoute::Concrete(Value::term(absence)),
-            None => GuardRoute::NoGuard,
-        };
+        return GuardRoute::EveryInstance(every_instance(kb, None));
     }
     if let Term::Var(_) = kb.get_term(term) {
         return match caller.and_then(|caller| callers_own_domain(kb, fd, caller, at)) {
@@ -3674,10 +3741,9 @@ fn stamped_type_route(kb: &mut KnowledgeBase, fd: Symbol, caller: Option<RuleId>
             None => GuardRoute::NoGuard,
         };
     }
-    let name = kb.intern("any_type");
-    let any_var = kb.fresh_var(name);
-    let stand_in = kb.alloc(Term::Var(Var::Global(any_var)));
-    let (term, holds_any) = replace_subterm(kb, term, any, stand_in);
+    // A part at every instance (`List[T = ?]`), shown as the unknown it is to the author.
+    let unknown = kb.alloc(Term::Var(Var::DeBruijn(0)));
+    let (shown, holds_any) = replace_subterm(kb, term, any, unknown);
     if !holds_any && passes_as_itself(kb, term) {
         return match concrete_domain_or_type(kb, term) {
             Some(dict) => GuardRoute::Concrete(Value::term(dict)),
@@ -3687,13 +3753,17 @@ fn stamped_type_route(kb: &mut KnowledgeBase, fd: Symbol, caller: Option<RuleId>
     let (Some(spec), Some(syms)) = (kb.try_resolve_symbol(SORT_DOMAIN_SPEC), ProjectionSyms::resolve(kb)) else {
         return GuardRoute::NoGuard;
     };
+    // WI-20261216-N0XG2 — a part the goal is at every instance of: refused at load.
+    if holds_any {
+        let shown = type_display_name(kb, shown);
+        return GuardRoute::EveryInstance(every_instance(kb, Some(shown)));
+    }
     let built = domain_dictionary_over(
         kb,
         &syms,
         spec,
         term,
         &mut |kb, v| match v {
-            Var::Global(g) if g == any_var => every_instance_absence(kb),
             Var::Global(_) => {
                 let read = callers_own_domain(kb, fd, caller?, &Value::Var(v))?;
                 match read.as_expr() {
@@ -3784,21 +3854,99 @@ pub(super) fn concrete_domain_or_type(kb: &mut KnowledgeBase, ty: TermId) -> Opt
     Some(dict.filter(|_| misfits.is_empty()).unwrap_or(ty))
 }
 
-/// Proposal 077 S3.3 (060.1 §8.20) — the dictionary a citation passes for a typed column's
-/// parameter its argument is at every instance of: WI-857's absence
-/// ([`UnavailableWhy::EveryInstance`]), refused where a fill reads it. `None` in a KB with no
-/// `SortDomain` or dictionary constructor.
-pub(super) fn every_instance_absence(kb: &mut KnowledgeBase) -> Option<TermId> {
-    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
-    let syms = ProjectionSyms::resolve(kb)?;
-    let marker = absence_marker_sym(
-        kb,
-        AbsenceRecord::Slot {
-            spec,
-            why: UnavailableWhy::EveryInstance,
-        },
-    );
-    Some(build_dictionary_term(kb, &syms, marker, &[]))
+/// WI-20261216-N0XG2 (kernel-language §5.3, 060.1 §8.20) — what of clause `rid` a citation leaves
+/// at every instance, where the clause reads the `SortDomain` of its frame slot `p`: a type
+/// parameter its head declares, which the citation's bracket writes, or a variable of its
+/// columns' bounds (`?e` in `?r: Result[T = String, E = ?e]`), which no bracket names.
+pub(super) fn every_instance_slot(kb: &mut KnowledgeBase, rid: RuleId, p: u32) -> EveryInstanceOf {
+    if let Some(&(param, _)) = kb.rule_type_params(rid).iter().find(|(_, slot)| *slot == p) {
+        return EveryInstanceOf::Param(param);
+    }
+    // A frame slot past the clause's named variables has no source name.
+    let name_at = |kb: &KnowledgeBase, d: u32| {
+        let globals = kb.rule_globals(rid);
+        globals.len().checked_sub(1 + d as usize).map(|i| globals[i].name())
+    };
+    let Some(var) = name_at(kb, p) else {
+        return EveryInstanceOf::Unnamed;
+    };
+    // A slot 077 S3.2 made a parameter has the slot's name: it is the column's `x.T`.
+    for (d, bound) in kb.rule_type_bounds(rid).to_vec() {
+        let Some(column) = name_at(kb, d) else { continue };
+        for key in bound.named_keys(kb) {
+            let Some(child) = named_child_value(kb, &bound, key) else { continue };
+            let at_p = crate::kb::node_occurrence::value_to_term(kb, &child)
+                .is_ok_and(|t| matches!(kb.get_term(t), Term::Var(Var::DeBruijn(q)) if *q == p));
+            if at_p && kb.local_name_of(key) == kb.local_name_of(var) {
+                return EveryInstanceOf::Projection { column, slot: key };
+            }
+        }
+    }
+    EveryInstanceOf::Var(var)
+}
+
+/// What a citation is at every instance of ([`every_instance_refusal_text`]).
+#[derive(Debug, Clone)]
+pub(crate) enum EveryInstanceOf {
+    /// A type parameter the cited clause's head declares (`rule pairU[A](…)`).
+    Param(Symbol),
+    /// A variable of the cited clause's column bounds, by its source name.
+    Var(Symbol),
+    /// A slot of a column's bound that proposal 077 S3.2 made a parameter (`x.T` of `?x: List`).
+    Projection { column: Symbol, slot: Symbol },
+    /// A type the cited clause reads the `SortDomain` of, which the citation leaves a part of
+    /// open, shown.
+    Type(String),
+    /// A type variable of the cited clause's frame no source name is written for.
+    Unnamed,
+}
+
+/// WI-20261216-N0XG2 (kernel-language §5.3, 060.1 §8.20) — why a citation of `relation` is refused
+/// whose argument is at every instance of `open`, a type the cited clause reads the `SortDomain`
+/// of: the argument holds no value of it, so nothing names it and no dictionary is built for it.
+/// The repair is what fixes it there: the bracket for a declared parameter; else a type for the
+/// argument — a `let` that writes it in an operation's body, a variable the clause's head types
+/// in a rule's — or the type written in the relation's head. It used to pass an absence, refused
+/// only where a column's fill read it (proposal 077 S3.3).
+pub(super) fn every_instance_refusal_text(
+    kb: &KnowledgeBase,
+    relation: Symbol,
+    open: &EveryInstanceOf,
+    in_operation: bool,
+) -> String {
+    let rel = short_name_of(kb.qualified_name_of(relation));
+    let (what, repair) = match open {
+        EveryInstanceOf::Param(param) => {
+            let param = kb.local_name_of(*param);
+            (
+                format!("`{rel}`'s type parameter `{param}`"),
+                format!("write it in the bracket, `{rel}[{param} = …](…)`"),
+            )
+        }
+        EveryInstanceOf::Var(var) => (format!("`{rel}`'s `?{}`", kb.local_name_of(*var)), String::new()),
+        EveryInstanceOf::Projection { column, slot } => (
+            format!("`{rel}`'s `{}.{}`", kb.local_name_of(*column), kb.local_name_of(*slot)),
+            String::new(),
+        ),
+        EveryInstanceOf::Type(shown) => (format!("a part of `{shown}`, which `{rel}` reads"), String::new()),
+        EveryInstanceOf::Unnamed => (format!("a type variable `{rel}`'s columns read"), String::new()),
+    };
+    let repair = if !repair.is_empty() {
+        repair
+    } else if in_operation {
+        format!("give the argument a type, with a `let` that writes it, or write the type in `{rel}`'s head")
+    } else {
+        format!(
+            "give the argument a type, through a variable the clause's head types, or write the type \
+             in `{rel}`'s head"
+        )
+    };
+    format!(
+        "the argument is at every instance of {what} — `ok(value: \"s\")` is a `Result` of every \
+         error type, `[]` a list of every element type — so it holds no value of that type, and no \
+         `SortDomain` can be passed for it. A relation reads no type off a value (proposal 060.1 \
+         §9): {repair}"
+    )
 }
 
 /// Proposal 077 S3.3 — the dictionary variable clause `caller` holds of `SortDomain` at its type
@@ -4565,7 +4713,7 @@ fn own_parameter_requirement_read(
         }
         SortStates::No => Err(none()),
         SortStates::Twice(first, second) => Err(format!(
-            "`{sort}` states two, `{}` and `{}`, and the goal names neither",
+            "`{sort}`'s requirements hold two under two names, `{}` and `{}`, and the goal names neither",
             kb.local_name_of(first),
             kb.local_name_of(second),
         )),
@@ -5357,9 +5505,8 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
             .collect();
         return SortStates::Once(instance_term(kb, spec, named));
     }
-    let mut stated: Vec<RequiresEntry> = Vec::new();
-    for entry in requires_chain(kb, domain) {
-        let at_instance = same_sort_canonical(kb, entry.required_sort, spec)
+    let at_instance = |kb: &KnowledgeBase, entry: &RequiresEntry| {
+        same_sort_canonical(kb, entry.required_sort, spec)
             && written.iter().all(|(name, value)| {
                 let Some(stated) = spec_binding_value(kb, &entry.spec, name) else {
                     return false;
@@ -5368,7 +5515,11 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
                     ViewHead::Var(Var::DeBruijn(at)) => slot_of(kb, &stated) == Some(at),
                     _ => views_structurally_equal(kb, value, &stated),
                 }
-            });
+            })
+    };
+    let mut stated: Vec<RequiresEntry> = Vec::new();
+    for entry in requires_chain(kb, domain) {
+        let at_instance = at_instance(kb, &entry);
         let again = stated.iter().any(|e| {
             e.binder == entry.binder && (e.binder.is_some() || same_type_bindings(kb, spec, &e.spec, &entry.spec))
         });
@@ -5379,6 +5530,28 @@ fn sort_states_requirement(kb: &mut KnowledgeBase, rid: RuleId, spec: Symbol, in
     let mut names = stated.iter().filter_map(|e| e.binder);
     if let (Some(first), Some(second)) = (names.next(), names.next()) {
         return SortStates::Twice(first, second);
+    }
+    // Two the sort states under two names that each HOLD the instance beneath them — `requires
+    // A: Ord[T]` and `requires B: Ord[T]` both hold a `WeakOrd[T]` — are two dictionaries as well
+    // (§5.2: "each covers it, or holds a dictionary that does"). The entries beneath them carry no
+    // name, so the walk above took them for one (found by /code-review, 2026-12-17).
+    let roots = requires_tree(kb, domain);
+    let holders: Vec<&RequiresEntry> = roots
+        .iter()
+        .filter(|root| {
+            root.entry.binder.is_some()
+                && flatten_requires_tree(std::slice::from_ref(*root))
+                    .iter()
+                    .any(|e| at_instance(kb, e))
+        })
+        .map(|root| &root.entry)
+        .collect();
+    for (i, a) in holders.iter().enumerate() {
+        for b in &holders[i + 1..] {
+            if let (true, Some(first), Some(second)) = (named_apart_at_one_goal(kb, a, b), a.binder, b.binder) {
+                return SortStates::Twice(first, second);
+            }
+        }
     }
     // One named beside unnamed ones is that one; the named one states it. Two unnamed at two
     // instances the goal's both fit are two requirements, and the goal says neither.
@@ -5523,7 +5696,8 @@ fn missing_domain_vars(kb: &mut KnowledgeBase, fd: Symbol, rid: RuleId, at: &Val
         spec,
         term,
         &mut |kb, v| match v {
-            Var::Global(g) if g == any_var => every_instance_absence(kb),
+            // A part at every instance is refused where the goal is routed; nothing is missing.
+            Var::Global(g) if g == any_var => Some(kb.alloc(Term::Var(v))),
             Var::Global(_) => {
                 if callers_own_domain(kb, fd, rid, &Value::Var(v)).is_none() && !missing.borrow().contains(&v) {
                     missing.borrow_mut().push(v);
@@ -5560,7 +5734,10 @@ fn implicit_domain_need(
     } else {
         return None;
     };
-    if instance_is_concrete(kb, &at) || !matches!(stamped_type_route(kb, fd, Some(rid), &at), GuardRoute::NoGuard) {
+    // Only whether the read is routed is asked here: the refusal's words are not read.
+    if instance_is_concrete(kb, &at)
+        || !matches!(stamped_type_route(kb, fd, Some(rid), &at, &|_, _| String::new()), GuardRoute::NoGuard)
+    {
         return None;
     }
     let vars = type_vars_of(kb, &at);
@@ -5949,6 +6126,10 @@ pub(super) enum SortCallRequirement {
     Picked(TermId),
     /// Two with no name the call fits, rendered: refused, nothing at the call saying which.
     Two(String, String),
+    /// One instance stated under two names (`requires Plus: Mon[T = T]`, `requires Times:
+    /// Mon[T = T]`): two dictionaries, refused as an operation body's call naming neither is
+    /// (WI-20261013-50ZMN; the user, 2026-12-17: "yes, refuse").
+    Named(Symbol, Symbol),
 }
 
 /// [`SortCallRequirement`] of a call of `spec` at the sort parameter at frame slot `slot` of
@@ -5986,6 +6167,7 @@ pub(super) fn sort_requirement_for_call(
     let asked = instance_term(kb, spec, named);
     match sort_states_requirement(kb, rid, spec, &Value::term(asked)) {
         SortStates::TwoInstances(first, second) => SortCallRequirement::Two(first, second),
+        SortStates::Twice(first, second) => SortCallRequirement::Named(first, second),
         SortStates::Once(stated) if written => SortCallRequirement::Picked(stated),
         _ => SortCallRequirement::Unpicked,
     }
@@ -6018,6 +6200,50 @@ pub(super) fn sort_requirement_read_of(
     let pass = kb.register_pass(SORT_REQUIREMENT_READ_PASS);
     let (read, var) = sort_requirement_read_node(kb, rid, fd, pass, &handed, anchor);
     (var, Some(read))
+}
+
+/// The specs clause `rid`'s sort states at its parameter at frame slot `slot` under two names —
+/// [`sort_states_requirement`]'s `Twice` — each with its instance at the slot and the two names:
+/// what [`sort_requirements_at_slot`] returns none of, for a caller that must know whether a
+/// dictionary it builds would be built from one of them (`composed_from_sort_requirements`).
+pub(super) fn sort_requirements_named_twice_at_slot(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    slot: u32,
+) -> Vec<(Symbol, Value, Symbol, Symbol)> {
+    let domain = kb.rule_domain(rid);
+    let globals = kb.rule_globals(rid).to_vec();
+    let mut specs: Vec<Symbol> = Vec::new();
+    for entry in requires_chain(kb, domain) {
+        if entry.binder.is_none() || specs.iter().any(|s| same_sort_canonical(kb, *s, entry.required_sort)) {
+            continue;
+        }
+        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(entry.required_sort)) else {
+            continue;
+        };
+        let at_slot = spec_binding_value(kb, &entry.spec, kb.local_name_of(key)).is_some_and(|binding| {
+            let var = match binding.head(kb) {
+                ViewHead::Var(Var::Global(v)) => Some(v),
+                _ => ref_or_nullary_name_view(kb, &binding).and_then(|s| type_param_global_var(kb, s)),
+            };
+            var.and_then(|v| frame_slot_of(&globals, v)) == Some(slot)
+        });
+        if at_slot {
+            specs.push(entry.required_sort);
+        }
+    }
+    let mut out = Vec::new();
+    for spec in specs {
+        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
+            continue;
+        };
+        let at = kb.alloc(Term::Var(Var::DeBruijn(slot)));
+        let asked = instance_term(kb, spec, vec![(key, at)]);
+        if let SortStates::Twice(first, second) = sort_states_requirement(kb, rid, spec, &Value::term(asked)) {
+            out.push((spec, Value::term(asked), first, second));
+        }
+    }
+    out
 }
 
 /// Kernel-language §5.3, 060.1 §8.2 — THE REQUIREMENTS CLAUSE `rid`'S SORT STATES AT ITS

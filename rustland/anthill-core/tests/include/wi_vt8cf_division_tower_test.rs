@@ -422,7 +422,10 @@ fn a_user_carrier_gets_plus_and_provides_the_division_tower() {
     operation gt(a: Money, b: Money) -> Bool  = a.cents > b.cents
     operation gte(a: Money, b: Money) -> Bool = a.cents >= b.cents
     operation lt(a: Money, b: Money) -> Bool  = a.cents < b.cents
-    operation lte(a: Money, b: Money) -> Bool = a.cents <= b.cents"#;
+    operation lte(a: Money, b: Money) -> Bool = a.cents <= b.cents
+    -- WI-20261217-R4G9V: `PartialOrd`'s one comparison, its field's.
+    operation partialCompare(a: Money, b: Money) -> anthill.prelude.Option[T = Int64] =
+      PartialOrd.partialCompare(a.cents, b.cents)"#;
 
     let additive = format!(
         r#"
