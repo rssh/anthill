@@ -1713,7 +1713,7 @@ fn container_param(
 ///     `anthill.realization.Implementation` fact targeting `X`. Mirrors how
 ///     [`check_provider_requires`] skips `EffectsRuntime`.
 ///   - **spec/carrier op body**: a runnable `operation … = …` on `Spec` or `X`
-///     (resolved via `sort_ops` + `op_has_runnable_body`).
+///     (resolved via the supplier walk + `op_has_runnable_body`).
 ///   - **builtin**: an op mapped to a resolver builtin (`PartialEq.eq`, `Numeric.add`).
 ///   - **instance-fact op binding** (WI-431, checked by the caller): a
 ///     provision that BINDS the op (`fact Spec[X, op = boundOp]`) backs it with
@@ -1964,7 +1964,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                         spec: kb.qualified_name_of(p.spec).to_string(),
                         op: op_short.clone(),
                         spec_default,
-                        carrier_eq: kb.is_eq_dispatch_target(member),
+                        carrier_eq: kb.is_carrier_eq_member(member),
                         derived_from: derived_from.clone(),
                         span: site.map(|s| s.span),
                     };
@@ -1975,11 +1975,13 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                 }
                 continue;
             }
+            let application = SpecApplication::of_view(kb, p.spec, &p.spec_view);
             if op_backed(
                 kb,
                 p.carrier,
                 &carrier_qn,
                 spec_op,
+                Some(&application),
                 &op_short,
                 host_realized,
             ) {

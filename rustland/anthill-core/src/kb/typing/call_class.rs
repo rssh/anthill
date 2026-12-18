@@ -327,7 +327,7 @@ pub(super) fn clause_defined_own_operation(kb: &KnowledgeBase, op_sym: Symbol) -
             sort_is_data(kb, sort)
                 || (!sort_is_parametric(kb, sort) && signature_names_no_carrier(kb, op_sym, sort))
         })
-        && !kb.is_eq_dispatch_target(op_sym)
+        && !kb.is_carrier_eq_member(op_sym)
 }
 
 /// WI-20260909-M8QWJ — a call of `op_sym`, in an operation body, that NOTHING CAN RUN
@@ -678,7 +678,7 @@ pub(super) fn runs_nothing_of_its_own(kb: &KnowledgeBase, op: Symbol) -> bool {
     kb.op_body_node(op).is_none()
         && !kb.is_builtin(op)
         && !kb.is_host_mapped_op(op)
-        && !kb.is_eq_dispatch_target(op)
+        && !kb.is_carrier_eq_member(op)
         && !kb.is_reify_operation(kb.canonical_sym(op))
 }
 
@@ -1100,22 +1100,21 @@ pub(crate) fn routes_supply(
 /// data sort is no spec operation and keeps the table's answer, itself. A member of a
 /// sort that may be provided reads as a defaulted operation of THAT sort, whose
 /// provisions write none of it, so it answers itself as well — or, where the
-/// dictionary's provider is another sort with a member of that name the interpreter can
-/// run, that member, as the table read answered. Eval cannot tell the two kinds of
+/// dictionary's provider is another sort that declares a member of that name of its own,
+/// that member ([`carrier_own_op`]). Eval cannot tell the two kinds of
 /// symbol apart on the WI-415 route, whose call records the member as the operation it
 /// named, so the rule is one for both. `Dictionary.ops` asks an own-member row by the spec
 /// operation it backs where the member is not that operation's answer, so the two reflect
 /// faces agree (`dict_ops`).
 ///
-/// A SAME-NAMED OPERATION OF ANOTHER SORT IS NOT A SUPPLIER of a defaulted one: the
-/// provider's own member is [`carrier_own_op`]'s, whose owner must be the provider. The
-/// table row for the short name may be another spec's operation the provider inherits
-/// (WI-1042: one of two specs with one short name; WI-1091: `FiniteCollection.filter` at
-/// a carrier whose row is `Iterable.filter`), and that row is what a dictionary call of
-/// the defaulted operation used to enter — an operation of another contract, chosen by
-/// the order the provisions were read in. It runs the dispatched operation's default
-/// now, as the call by name does. A BODY-LESS operation the provider supplies nothing for
-/// still takes the row, as before: it has no default to run instead.
+/// A SAME-NAMED OPERATION OF ANOTHER SORT IS NOT A SUPPLIER: the provider's own member is
+/// [`carrier_own_op`]'s, whose owner must be the provider. A short-name table's row could be
+/// another spec's operation the provider inherited (WI-1042: one of two specs with one short
+/// name; WI-1091: `FiniteCollection.filter` at a carrier whose row is `Iterable.filter`), and
+/// that row is what a dictionary call used to enter — an operation of another contract,
+/// chosen by the order the provisions were read in. A defaulted operation runs its default,
+/// as the call by name does, and since WI-20261216-70TBJ a BODY-LESS one the provider
+/// supplies nothing for answers itself: a provider inherits nothing by name.
 ///
 /// COST, MEASURED (optimized build, 20 000 dictionary calls against a plain call in the
 /// same process, four runs of each build at CPU_Speed_Limit 100): a defaulted dispatch's
@@ -1129,8 +1128,7 @@ pub(crate) fn routes_supply(
 ///
 /// What the walk reads is declarations the load computes BEFORE its typer runs, which is where
 /// dictionaries are built (`load_phase_inner`): the provisions and their bindings, the derived
-/// provisions, the sort-operations table, the members that supply nothing, the bodies and the
-/// host mappings. So a dictionary built while typing holds what a dispatch at run time would
+/// provisions, the members that supply nothing, the bodies and the host mappings. So a dictionary built while typing holds what a dispatch at run time would
 /// have chosen. (This comment said, 2026-10-25, that the provider's supply "depends on bodies
 /// and host mappings a load is still setting while its typer asks this"; the load order no
 /// longer does.)
@@ -1176,21 +1174,6 @@ pub(crate) fn resolve_op_target_at(
     let Some(op_short_sym) = kb.lookup_symbol(op_short) else {
         return Ok(spec_op);
     };
-    // What the provider's table holds under the short name other than `spec_op` itself: its
-    // own member, or one it inherits from another sort it provides.
-    //
-    // Not the provider's own member where that supplies nothing to `spec_op`
-    // ([`carrier_own_op`]'s rule, WI-20261020-NNQ1S): `PartialEq.eq` is a builtin with no
-    // body, so it reaches this read, and a `P.eq(a: Int64, b: Int64)` is no `eq` of `P`'s.
-    let inherited = || {
-        kb.sort_ops_lookup(impl_sym, op_short_sym)
-            .filter(|&op| op != spec_op)
-            .filter(|&op| {
-                !(impl_parent_of_op(kb, op).is_some_and(|p| same_sort_canonical(kb, p, impl_sym))
-                    && kb.own_member_supplies_nothing(impl_sym, spec_op))
-            })
-            .unwrap_or(spec_op)
-    };
     // The body read first: it is one map probe, and it is false for every body-less
     // operation, which is most of what a dictionary dispatches. `defaulted_spec_op_parent`
     // reads the same body through a whole `OpInfoRecord`.
@@ -1214,7 +1197,10 @@ pub(crate) fn resolve_op_target_at(
                 spec_sort,
                 spec_op_suppliers_of_provider(kb, spec_sort, impl_sym, spec_op, op_short_sym, &|_| true),
             ),
-            None => return Ok(inherited()),
+            // No spec declares it — a member already chosen, handed in with the dictionary of
+            // a provider (eval's WI-415 route): the provider's own member of that name, else
+            // the operation itself. Never another operation the provider has by name.
+            None => return Ok(carrier_own_op(kb, impl_sym, spec_op, op_short_sym).unwrap_or(spec_op)),
         },
     };
     let (carrier, suppliers) = match supply {
@@ -1240,7 +1226,13 @@ pub(crate) fn resolve_op_target_at(
     };
     match suppliers.as_slice() {
         // What the provision the provider's row is derived through supplies comes before the
-        // default and before what the provider's table inherits by name.
+        // default. A provider inherits nothing by name (WI-20261216-70TBJ): where nothing is
+        // written the spec's default answers — a default body, or the builtin or host function
+        // the spec operation has itself — and never another spec's operation of the same short
+        // name. Where the spec has no default either, the entry is the spec operation: a
+        // provision that owes it is refused at load (`check_provider_operations`), and a
+        // provider that reaches the spec only through another spec's provision has its entry
+        // read again in that instance ([`dispatch_entry`]).
         [] => match member_of_the_derivation(kb, impl_sym, spec_sort, spec_op, op_short_sym, application) {
             Err(routes) => Err(ProviderSupplyRefusal::Routes {
                 provider: impl_sym,
@@ -1249,7 +1241,7 @@ pub(crate) fn resolve_op_target_at(
             }),
             Ok(member) => Ok(member
                 .filter(|&member| defaulted.is_none() || op_is_interpretable(kb, member))
-                .unwrap_or_else(|| if defaulted.is_some() { spec_op } else { inherited() })),
+                .unwrap_or(spec_op)),
         },
         [only] => Ok(only.target),
         _ => Err(ProviderSupplyRefusal::Tie {
@@ -1864,12 +1856,9 @@ pub(super) fn answered_by_its_dictionary(kb: &KnowledgeBase, spec_op: Symbol) ->
 /// REGARDLESS of how it is backed (a runnable body, or SLD rules only — the
 /// `Set.eq`/`Map.eq` membership instances are bodyless rule-backed ops). The
 /// body-agnostic core [`carrier_override_op`] layers its runnable-body gate on.
-/// The two non-`carrier` cases the parent check rejects are NOT overrides:
-///   * the spec op itself — a carrier that only INHERITS the default;
-///   * a DIFFERENT spec's same-short-name default the carrier also inherits
-///     (`Stream.find` when resolving `Iterable.find` on a `List` that provides
-///     both `Stream` and `Iterable`) — `sort_ops_lookup` returns one arbitrarily,
-///     and it is not the carrier's own member.
+/// Read from the carrier's scope ([`member_declared_under`]): an operation of another spec
+/// the carrier provides is never its own member, whatever its short name
+/// (operation-call-model.md §5.4).
 pub(crate) fn carrier_own_op(
     kb: &KnowledgeBase,
     carrier: Symbol,
@@ -1885,9 +1874,9 @@ pub(crate) fn carrier_own_op(
         .filter(|_| !kb.own_member_supplies_nothing(carrier, spec_op))
 }
 
-/// The member `sort` itself declares under `spec_op`'s short name, whatever it supplies: the
-/// table's entry, not the spec operation and not another spec's default `sort` inherits
-/// ([`carrier_own_op`]'s two cases). No verdict is read. [`carrier_own_op`] reads the one for
+/// The member `sort` itself declares under `spec_op`'s short name, whatever it supplies, read
+/// from `sort`'s scope ([`KnowledgeBase::operation_declared_in`]); not the spec operation, where
+/// `sort` is the spec. No verdict is read. [`carrier_own_op`] reads the one for
 /// `sort`'s own values, [`witness_own_op`] the one for a carrier `sort` witnesses; a reader that
 /// asks which member a NAME reaches, whatever it supplies, reads this.
 pub(crate) fn member_declared_under(
@@ -1896,10 +1885,8 @@ pub(crate) fn member_declared_under(
     spec_op: Symbol,
     op_short_sym: Symbol,
 ) -> Option<Symbol> {
-    let sort_canon = kb.canonical_sort_sym(sort);
-    kb.sort_ops_lookup(sort, op_short_sym)
-        .filter(|&o| o != spec_op)
-        .filter(|&o| impl_parent_of_op(kb, o).map(|p| kb.canonical_sort_sym(p)) == Some(sort_canon))
+    kb.operation_declared_in(sort, kb.local_name_of(op_short_sym))
+        .filter(|&o| kb.canonical_sym(o) != kb.canonical_sym(spec_op))
 }
 
 /// WI-20261126-Q1WE9 — a WITNESS's own member for a spec op's short name, as it supplies the
@@ -2261,7 +2248,7 @@ pub(crate) fn pins_an_equality_member(kb: &KnowledgeBase, fn_sym: Symbol, impl_o
 pub(crate) fn eq_member_written_as_clauses(kb: &KnowledgeBase, op: Symbol) -> bool {
     !op_has_runnable_body(kb, op)
         && (kb.has_clauses_under(op) || kb.has_clauses_under(kb.canonical_sym(op)))
-        && kb.is_eq_dispatch_target(op)
+        && kb.is_carrier_eq_member(op)
 }
 
 /// WI-20261001-80ZV8 — WHERE A [`CallClass::ConcreteApplyWithin`] CALLEE'S FRAME COMES

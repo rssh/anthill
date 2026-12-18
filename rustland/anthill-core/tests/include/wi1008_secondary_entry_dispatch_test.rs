@@ -350,13 +350,12 @@ fn sort_info_operations(kb: &KnowledgeBase, sort_qn: &str) -> Vec<String> {
 
 /// THE FIX'S ACTUAL CLAIM — that the RECORD is complete, not that one reader was
 /// taught a second lookup. Asserted at both ends: the `SortInfo` field the six
-/// readers scan, and the `sort_ops` table `build_sort_ops_table` derives from it.
+/// readers scan, and the scope the supplier walk reads a provider's own member from
+/// (WI-20261216-70TBJ; it was a short-name table built off this record).
 ///
-/// Without the fix, `operations` is `[]` and `sort_ops_lookup` answers
-/// `test.wi1008.Show.show` — the body-less SPEC declaration substituted by pass 2,
-/// which is verbatim the name the `OperationBodyMissing` error carried. Asserting
-/// the table too is what ties this record to that error rather than leaving the
-/// connection to the prose above.
+/// Without the fix, `operations` is `[]` and the table answered
+/// `test.wi1008.Show.show` — the body-less SPEC declaration its pass 2 substituted,
+/// which is verbatim the name the `OperationBodyMissing` error carried.
 #[test]
 fn sort_info_lists_the_secondary_entrys_operation() {
     let mut kb = crate::common::load_kb_with(&secondary_entry_fixture());
@@ -373,15 +372,14 @@ fn sort_info_lists_the_secondary_entrys_operation() {
     );
 
     let rec = kb.try_resolve_symbol("test.wi1008.Rec").expect("Rec");
-    let show = kb.intern("show");
     let target = kb
-        .sort_ops_lookup(rec, show)
+        .operation_declared_in(rec, "show")
         .map(|s| kb.qualified_name_of(s).to_string());
     assert_eq!(
         target.as_deref(),
         Some("test.wi1008.Rec.show"),
-        "the dispatch table must route Rec's `show` to the CARRIER's op, not to the \
-         body-less spec declaration"
+        "the scope the supplier walk reads Rec's own member from must hold the CARRIER's \
+         op, not the body-less spec declaration"
     );
 }
 

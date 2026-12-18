@@ -12063,10 +12063,9 @@ impl KnowledgeBase {
     ///    exactly the pre-WI-616 answer). NOT for an operand of a carrier whose own
     ///    `eq` provides no `Eq` (WI-20261025-TSYS6): that `eq` decides identical
     ///    operands too, and the call goes to dispatch.
-    /// 2. **Dispatch** — an operand whose head functor keys the load-time
-    ///    eq-dispatch index ([`KnowledgeBase::eq_dispatch_target`]: the carrier
-    ///    sort declares its OWN `eq` override — `Set.eq`/`Map.eq`, the
-    ///    WI-350/WI-444 short-name convention): prove `<carrier>.eq(a, b)` by a
+    /// 2. **Dispatch** — an operand of a carrier whose `eq` the load-time equality
+    ///    index records ([`KnowledgeBase::carrier_eq_member`]: the carrier supplies its
+    ///    OWN `eq` — `Set.eq`/`Map.eq`): prove `<carrier>.eq(a, b)` by a
     ///    bounded SUB-RESOLUTION ([`Self::sem_eq_dispatch`]). Only GROUND
     ///    operand pairs dispatch — `=` is a TEST and must never bind
     ///    (kernel-language.md §8.3), and a sub-proof over non-ground operands
@@ -17943,7 +17942,7 @@ impl KnowledgeBase {
     /// is decided where the call reduces, as for that view. The return is read before the
     /// dispatch lookup, which is the expensive leg.
     ///
-    /// Not the `eq` a carrier's equality dispatches to ([`Self::is_eq_dispatch_target`]): a call
+    /// Not the `eq` a carrier's equality dispatches to ([`Self::is_carrier_eq_member`]): a call
     /// of that one is run by proving this very goal (eval's `eq_bridge_target`, through
     /// [`Self::prove_rule_predicate`]), so its goal is its clauses. Read as the call, the proof
     /// re-entered the bridge: a witness `ColorEq.eq` whose one equation is inert came back an
@@ -17954,7 +17953,7 @@ impl KnowledgeBase {
             .and_then(|r| r.signature.as_ref())
             .is_some_and(|sig| self.signature_returns_bool(sig))
             && self.body_less_relation_arity(f).is_some()
-            && !self.is_eq_dispatch_target(f)
+            && !self.is_carrier_eq_member(f)
     }
 
     /// Does `sig` return `Bool` — a sort head read as [`Self::sort_sym_is_bool`] reads it? The
@@ -21585,7 +21584,7 @@ mod tests {
 
         // A rule-backed carrier `eq` that self-loops: `myeq(?a, ?b) :- myeq(?a, ?b)`
         // — a non-terminating sub-proof that TRUNCATES at SEM_EQ_SUB_DEPTH, never
-        // refutes. `box` is its dispatch head (a `box(_)` operand routes eq→myeq).
+        // refutes, recorded as `box`'s `eq` in the equality index.
         let myeq = kb.intern("myeq");
         // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
         // data term whose functor names nothing is refused there (WI-1058).
@@ -21608,7 +21607,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         kb.assert_rule(myeq_head, vec![myeq_body], sort, domain, None, ClauseLabel::Runtime);
-        kb.insert_eq_dispatch(box_sym, myeq);
+        kb.note_eq_member(box_sym, myeq, crate::kb::EqLaw::Never);
 
         // `eq(box(1), box(2))` — two DISTINCT ground `box` operands (no reflexivity
         // shortcut), so dispatch fires `myeq(box(1), box(2))`, which truncates.
@@ -21658,7 +21657,7 @@ mod tests {
         let myeq0 = kb.intern("myeq0");
         // Declared, as `box` is above.
         let box0_sym = kb.define_symbol("box0", "box0", crate::intern::SymbolKind::Entity, scope);
-        kb.insert_eq_dispatch(box0_sym, myeq0);
+        kb.note_eq_member(box0_sym, myeq0, crate::kb::EqLaw::Never);
         let mk_box0 = |kb: &mut KnowledgeBase, n: i64| {
             let lit = kb.alloc(Term::Const(Literal::Int(n)));
             kb.alloc(Term::Fn {
@@ -21802,7 +21801,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         kb.assert_rule(head, vec![body_eq], sort, domain, None, ClauseLabel::Runtime);
-        kb.insert_eq_dispatch(box_f, myeq_f);
+        kb.note_eq_member(box_f, myeq_f, crate::kb::EqLaw::Never);
 
         let mk_box = |kb: &mut KnowledgeBase, n: i64| {
             let lit = kb.alloc(Term::Const(Literal::Int(n)));

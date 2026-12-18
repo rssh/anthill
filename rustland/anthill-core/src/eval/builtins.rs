@@ -95,8 +95,8 @@ pub fn register_standard_builtins(interp: &mut Interpreter) {
 ///
 /// Registering here does NOT make an operation dispatchable on its own — the
 /// carrier must also DECLARE the operation (`operation compare(a: Int64, b: Int64)
-/// -> Int64`, body-less), which is what puts it in the `sort_ops` table both the
-/// typer's static pin and the evaluator's value-directed dispatch read.
+/// -> Int64`, body-less), which is what puts it in the carrier's scope, where the supplier
+/// walk reads a provider's own member.
 ///
 /// WI-884 — a SLICE rather than a `match` on the key, so that the registry can be
 /// ITERATED. The arity column is written by hand and

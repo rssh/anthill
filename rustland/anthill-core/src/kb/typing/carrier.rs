@@ -1282,8 +1282,8 @@ pub(crate) fn directly_provided_specs(
 ///
 /// Resolve to the INTERMEDIATE spec that DIRECTLY binds the carrier param
 /// `pvid` to itself — `Stream`, whose `iterator(s) = s` is the genuine impl —
-/// so the value-directed op resolution (`sort_ops_lookup(Stream, iterator)`)
-/// finds the inherited member instead of dying `UnknownOperation`. A DIRECT
+/// so the value-directed op resolution reads `Stream`'s own `iterator`
+/// instead of dying `UnknownOperation`. A DIRECT
 /// provider wins unchanged (returns `value_sort` itself — the `iterator`-on-a-
 /// `List`, `Eq`-on-`Int64` hot path). Otherwise walk the specs `value_sort`
 /// provides, depth-first, first match wins; `visited` guards a cyclic
@@ -5887,7 +5887,7 @@ pub fn dispatch_spec_op_cached(
     // `collect_provides_candidates`' impl-sort filter.
     let goal = sort_goal_from_subst(kb, subst, spec_sort, carrier);
     // WI-507: `op_short_sym` is part of the key — `resolve_at_goal`'s outcome
-    // resolves the impl op via `sort_ops_lookup(impl_sort, op_short_sym)`, so
+    // reads the spec operation of that short name out of the spec's scope, so
     // two carrier-only ops on the same carrier (`clear(s)` / `insert(s, x)` on
     // a `MutableStack`) share a goal but must NOT share a memo entry.
     // WI-829: the σ-present and σ-less regimes can resolve the same (op, goal,
@@ -6048,23 +6048,34 @@ pub(super) fn resolve_at_goal(
                 // that reader answers first. Through the table, `sort Door { … operation
                 // type_value(n: Int64) -> String }` pinned `TypeValue.type_value[T = Door]()` to
                 // `Door`'s member, which died at the call "expected 1 args, got 0" (MEASURED).
-                let Some(spec_op) = kb.sort_ops_lookup(goal.spec_sort, op_short_sym) else {
+                // The spec's operation of the call's short name, read from the spec's scope.
+                let Some(spec_op) = kb.operation_declared_in(goal.spec_sort, kb.local_name_of(op_short_sym))
+                else {
                     return (DispatchOutcome::NoMatch { unmet: None }, None);
                 };
                 // Semantic equality is no exception: a carrier's `eq` supplied by a binding
                 // (`provides PartialEq[T = Tagged, eq = taggedEq]`) is the call's member as
                 // its own member is (decided with the user 2026-11-08). A circular binding,
                 // `loopEq(x, y) = eq(x, y)`, then calls itself, as a circular member does.
-                // A provider whose table holds no row for the short name — no member, no
-                // inherited default, not the spec's own — has nothing a call could reach, and
-                // is no match, as the table read answered it.
-                if !answered_by_its_dictionary(kb, spec_op)
-                    && kb.sort_ops_lookup(*impl_sort, op_short_sym).is_none()
-                {
-                    return (DispatchOutcome::NoMatch { unmet: None }, None);
-                }
+                // What the provider supplies is the walk's answer (WI-20261216-70TBJ), read by
+                // the spec operation's symbol, never a row of a short-name table.
                 let application = tree_application(kb, &tree);
                 match resolve_op_target_at(kb, *impl_sort, spec_op, application.as_ref()) {
+                    // The walk answers the spec operation itself, which runs nothing of its own,
+                    // at a provider with no provision of the spec — an instance the resolver
+                    // builds, a carrier matched through a chain of provisions: no provision
+                    // check owed it the operation, and no instance the dictionary carries reads
+                    // it again ([`dispatch_entry`]), so a call has nothing to reach. No match,
+                    // as the short-name table answered a provider with no row of the name.
+                    Ok(target)
+                        if kb.canonical_sym(target) == kb.canonical_sym(spec_op)
+                            && !op_is_executable(kb, spec_op)
+                            && !provides_rows_of_provider(kb, *impl_sort).any(|row| {
+                                same_sort_canonical(kb, row.spec_base, goal.spec_sort)
+                            }) =>
+                    {
+                        (DispatchOutcome::NoMatch { unmet: None }, None)
+                    }
                     Ok(target) => (DispatchOutcome::Unique(target), Some(tree)),
                     Err(refusal) => (
                         DispatchOutcome::Unsupplied(refusal.rendered(kb, spec_op)),

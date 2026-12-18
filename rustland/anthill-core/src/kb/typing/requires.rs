@@ -115,10 +115,9 @@ pub(super) fn requires_node(kb: &mut KnowledgeBase, entry: &RequiresEntry) -> Re
 ///     multi-parameter floor — each of which loaded clean and trapped at eval. It needed
 ///     COMPLETING, which is the opposite of needing removing.
 ///   * THE EAGER ROWS HAVE A SECOND READER A LAZY EDGE CANNOT SERVE.
-///     `build_sort_ops_table` inherits a forwarded spec's operations onto every carrier
-///     that gained a row (kb/load.rs, at the `build_sort_ops_table (derived-provision
-///     delta)` mark) — it is what makes `WeakOrd.compare` dispatch on a carrier that wrote
-///     only `provides Ord`. Driven by
+///     The supplier walk reads a derived row as it reads a written one — it is what makes
+///     `WeakOrd.compare` dispatch on a carrier that wrote only `provides Ord` (until
+///     WI-20261216-70TBJ through a short-name table rebuilt over the derived rows). Driven by
 ///     `q5_the_derived_row_is_what_makes_the_operation_dispatch`.
 ///   * AND THE SLOT IS FILLED BY THOSE SAME ROWS, so a projection would add a third path
 ///     without retiring either of the first two. Driven, with a REVERSED order so the
@@ -3752,8 +3751,9 @@ pub(super) fn chain_has_conversion(kb: &KnowledgeBase, subject: Symbol, target: 
 
 /// WI-1110 — does `subject` DECLARE an operation of `target`'s surface, i.e. is it (at
 /// least partly) a dictionary for it? By operation SHORT NAME, which is the same
-/// identity `find_operation_in_scope` and `build_sort_ops_table` use to decide that a
-/// carrier's member backs a spec op.
+/// identity `find_operation_in_scope` and the supplier walk's own-member read
+/// (`KnowledgeBase::operation_declared_in`) use to decide that a carrier's member backs a
+/// spec op.
 fn supplies_any_operation_of(kb: &KnowledgeBase, subject: Symbol, target: Symbol) -> bool {
     // BORROWED, NOT OWNED (WI-1111), AND TIGHTENED HERE BECAUSE HERE IS WHERE THE PER-ROW
     // USE BEGAN. `local_name_of` hands back a `&str` into the symbol table and `kb` is
@@ -3793,8 +3793,8 @@ fn supplies_any_operation_of(kb: &KnowledgeBase, subject: Symbol, target: Symbol
 }
 
 /// The last dotted segment of an operation's local name — the identity
-/// `find_operation_in_scope` and `build_sort_ops_table` use to decide that a carrier's
-/// member backs a spec op.
+/// `find_operation_in_scope` and the supplier walk's own-member read use to decide that a
+/// carrier's member backs a spec op.
 pub(super) fn short_op_name(kb: &KnowledgeBase, op: Symbol) -> &str {
     kb.local_name_of(op).rsplit('.').next().unwrap_or("")
 }

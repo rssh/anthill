@@ -31,7 +31,7 @@
 -- resolved only because the implicit tier deterministically answered `Numeric.add`. The
 -- same duplication had the additive identity under TWO NAMES (`Numeric.zero-val` and
 -- `Ring.zero`), which does not even collide, so nothing complained; a carrier providing
--- both specs would get two `sort_ops` entries for one concept. Both specs now reach these
+-- both specs had two operations for one concept. Both specs now reach these
 -- declarations by `provides`, so there is one `add` and one `zero`.
 --
 -- `zero`, NOT `zero-val`, and the argument for keeping the old spelling was refuted by a

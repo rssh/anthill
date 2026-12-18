@@ -12,7 +12,6 @@ note. Re-read against the code on 2026-12-18.
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
 The decisions behind the design are recorded in §16; what this document used to say, and what
@@ -502,8 +501,8 @@ sort (`at`) and the sub-dictionaries, and the dictionary is stamped on the call;
 writes it into the call's requirement slot (§6). What the choice of an implementation reads is
 declarations, and the load computes all of them before the typer runs (`load_phase_inner`): the
 provisions with their bindings, the derived ones (`derive_forwarded_provisions`, the derived `eq`
-members), the sort-operations table, which of a provider's own members supply nothing
-(`record_members_that_supply_nothing`) and the host mappings (`build_host_op_mappings`). No typed body
+members), which of a provider's own members supply nothing
+(`record_members_that_supply_nothing`), the equality index (`build_equality_index`) and the host mappings (`build_host_op_mappings`). No typed body
 is read, so the order bodies are typed in does not matter. A later load may not change who answers
 at an earlier load's types (kernel-language §8.3), so a sealed load's dictionaries stay right.
 
@@ -536,20 +535,27 @@ operation at a provider is found by the spec operation's symbol, at the substitu
 the dictionary holds it in `ops` (§2.1). Only one step of §8.7's rule goes by the short name: the
 provider's own member of a spec operation is the operation the provider declares under the spec
 operation's short name. The symbol table already holds that name in the provider's scope, as it
-holds every name a sort declares, so the supplier walk reads it there. No second map copies it.
+holds every name a sort declares, so the supplier walk reads it there
+(`KnowledgeBase::operation_declared_in`, through `member_declared_under`). No second map copies it.
+A reader that names a spec's own operation by a short name reads the spec's scope the same way: the
+typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`)
+and the interpreter's `PartialEq.eq`.
 
 **An own member that is another operation is passed over.** A provider can declare an operation
 under a spec operation's short name that does not fit the spec operation at that provider:
 `P.eq(a: Int64, b: Int64)`, where `P` provides `PartialEq[T = Foo]`. That member is a different
 operation that happens to have the same name. The load records each such member before the typer runs
 (`record_members_that_supply_nothing`), per provider and per witness provision, and the walk passes
-it over. These records are an input of the walk and are kept with it.
+it over. These records are an input of the walk and are kept with it (`MembersThatSupplyNothing`).
 
 **A provider inherits nothing by name.** Where a provider writes no implementation of a spec
 operation, the spec's default answers (§5.1): a default body, or the builtin or host function the
 spec operation has itself. Where the spec has no default either, the provision is refused at load
 (`check_provider_operations`). An operation of another spec the provider provides is never the answer, even under the same
-short name: two specs that each declare `find` declare two operations.
+short name: two specs that each declare `find` declare two operations. A provider with no provision
+of the spec — an instance the resolver builds for a carrier (proposal 073 §2), a carrier matched
+through a chain — owes no implementation at load, so a call it supplies nothing for, of an operation
+that runs nothing of its own, is no match for the call's dispatch (`resolve_at_goal`).
 
 **Equality is kept in an index of its own.** A carrier's `eq` is the implementation of
 `PartialEq.eq` at the carrier. The law `eq_refl` lets an equality call on identical operands answer
@@ -565,45 +571,13 @@ call**, not per implementation. Each `eq` member has a law classification (`EqLa
 
 The call's class and the dictionary it is entered with decide the rest (`eq_call_law`,
 `Interpreter::equal_by_the_law_at`). Neither the implementation's symbol nor an operand's value
-decides it alone. The load keeps the per-carrier and per-member facts in an equality index: each
-carrier's `eq` (`carrier_eq_member`), each member's classification (`eq_law_of_member`), and the
-carriers that provide `Eq`. "Is this operation some carrier's `eq`?" is asked of that index. No value's head is mapped to an `eq`: a typed comparison carries its
-implementation, and a comparison no type reached is an error (WI-20261105-CBRD2).
-
-> **Not built** (WI-20261216-70TBJ): one struct, `SortOpsTable`, holds all of this today.
->
-> Its first map, `by_impl`, is `provider → short name → operation`. `load::build_sort_ops_table`
-> builds it in two passes:
->
-> 1. each sort's own operations, read from the sort's `SortInfo` fact;
-> 2. for each provision, every operation of the spec that the provider does not declare itself.
->
-> One short name holds one row, so a provider of two specs that both declare `find` keeps one of the
-> two (WI-20260825-EBMG8). Pass 2 also copies a `where`-block member, which is an operation of the
-> sort that writes the block, onto every provider of that sort (WI-20261020-85BMG). The map was
-> designed as the dispatch rule (§17). Its readers, and what each reads in the design:
->
-> | reader | reads in the map | in the design, reads |
-> |---|---|---|
-> | the walk's own member (`member_declared_under`, under `carrier_own_op` and `witness_own_op`); `record_members_that_supply_nothing` | the provider's own row (pass 1) | the provider's scope |
-> | a spec's operation named by a short name: a provision binding's key (`instance_supplier_tie`), the typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`), the interpreter's `PartialEq.eq` | the spec's own row (pass 1) | the spec's scope |
-> | the walk where it finds no supplier (`inherited` in `resolve_op_target_at`) | the provider's row, which can be another spec's operation (pass 2) | the spec's default, or the refusal |
-> | the typer's dispatch arm: a provider with no row for the short name is no match (`resolve_at_goal`) | pass 2: the row exists when the provider provides a spec that declares the name, a derived provision included (the delta rebuild in `load_phase_inner`) | the walk: no implementation, a refusal |
-> | the provision check's candidates (`provision::op_backed`) | the provider's row | the walk |
->
-> The rest of the struct:
->
-> - `eq_dispatch` maps a value-head functor to the carrier's `eq` (`load::build_eq_dispatch_index`).
->   It has had no run-time reader since WI-20261105-CBRD2 part 5r. It is still read through its
->   values as `is_eq_dispatch_target`, by the typer's and the load's checks and by the resolver
->   (`body_less_bool_relation`). Read that way, it misses a carrier with no constructor (`Function`)
->   and a host-mapped `eq`, both of which `carrier_eq_member` has.
-> - `eq_members`, `carrier_eq_member` and `eq_carriers` are the equality index above.
-> - `supplies_nothing` and `witness_supplies_nothing` are the walk's records above.
->
-> Where the map's row differs from the design's answer, moving a reader changes what it answers:
-> another spec's operation where the walk falls back, a pass-2 row for a provider the walk refuses,
-> and `is_eq_dispatch_target` answering for the carriers it misses. The ticket measures each.
+decides it alone. The load keeps the per-carrier and per-member facts in an equality index
+(`EqualityIndex`, `load::build_equality_index`): each carrier's `eq` (`carrier_eq_member`), each
+member's classification (`eq_law_of_member`), and the carriers that provide `Eq`. "Is this operation
+some carrier's `eq`?" is asked of that index (`is_carrier_eq_member`), and it holds the `eq` of a
+carrier with no constructor and a host-mapped `eq` as it holds any other. No value's head is mapped
+to an `eq`: a typed comparison carries its implementation, and a comparison no type reached is an
+error (WI-20261105-CBRD2).
 
 ---
 

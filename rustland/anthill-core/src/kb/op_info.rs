@@ -497,7 +497,7 @@ pub(crate) fn with_op_signature<R>(
     }
     // Fallback: the fact read. Taken by any lookup that runs BEFORE
     // `build_op_signatures` — the eq-dispatch-table build (`load.rs`'s
-    // `build_eq_dispatch_index`, which runs before `type_check_sorts`), when no record
+    // `build_equality_index`, which runs before `type_check_sorts`), when no record
     // holds a signature yet (a converted operation's record holds its contract and, where
     // written, its body and defaults — WI-20261122-517Y5) — or on a KB that never
     // type-checks. NOT

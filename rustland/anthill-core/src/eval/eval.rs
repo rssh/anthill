@@ -3898,8 +3898,8 @@ impl Interpreter {
         // here — the interpreter has no equational-rewrite fallback.
         // (`Stream.head` was the example until WI-818 gave it a default body;
         // the shape now arises only in a KB the load-time backing check did
-        // not cover.) Such an op has no own `sort_ops` entry, so the inherited
-        // entry points back at the body-less spec op (`impl_target ==
+        // not cover.) Such an op has no member at the provider, so the
+        // walk answers the body-less spec op itself (`impl_target ==
         // target`); the guard below skips it and it falls through to the
         // WI-818 classifier — `OperationBodyMissing` for a declared op,
         // `UnknownOperation` otherwise.
@@ -4172,8 +4172,8 @@ impl Interpreter {
     /// "Strictly additive" was the first cut's justification — it runs only after step 3
     /// found no body and step 3b found no supplier, so every call it serves is one that
     /// raised a moment ago — and it is true about the PREVIOUS outcome and says nothing
-    /// about the new one. [`crate::kb::typing::resolve_op_target`] keys on the target's
-    /// SHORT NAME alone (`sort_ops_lookup(provider, short)`), so an unrelated spec's
+    /// about the new one. [`crate::kb::typing::resolve_op_target`] keyed on the target's
+    /// SHORT NAME alone (the deleted short-name table's row), so an unrelated spec's
     /// member reached while the frame happens to hold some instance dictionary was
     /// redirected into that dictionary's provider by name. MEASURED: `Other.mark()`,
     /// body-less and receiver-less, called from `Marked`'s default body at a carrier
@@ -4852,7 +4852,7 @@ impl Interpreter {
     /// one. Any other operation with clauses and nothing else is defined relationally:
     /// its clauses answer a goal, a call of it is refused where an operation body writes
     /// it (`typing::clause_defined_own_operation`, which reads this gate as
-    /// `KnowledgeBase::is_eq_dispatch_target`), and what still arrives here — through a
+    /// `KnowledgeBase::is_carrier_eq_member`), and what still arrives here — through a
     /// dictionary, a host entry, a rule body's bridge — is told so by
     /// `unrunnable_target_error`.
     pub(crate) fn eq_bridge_target(&self, target: Symbol, args: &[Value]) -> Option<Symbol> {

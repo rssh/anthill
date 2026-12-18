@@ -575,27 +575,30 @@ end
     }
 }
 
-/// A provider's `fill` is found through its `SortDomain` entry, so its OPERATION table holds
-/// operations only: `Int64`'s rows list no `Int64.domain`, a relation that cannot be applied.
-/// FAILS with the `(S, fill) ↦ S.domain` rows recorded again. Read off the table itself:
-/// `Dictionary.ops` lists a dictionary's spec's operations since WI-20261216-P0R3N, not the
-/// provider's rows.
+/// A provider's `fill` is found through its `SortDomain` entry, and no operation of the
+/// provider stands for its domain relation: `Int64`'s scope, which the supplier walk reads a
+/// provider's own member from, holds no operation named `fill`, `__fill` or `domain`. It was
+/// the operation table's `(S, fill) ↦ S.domain` rows that made the relation a provider's
+/// `fill`; since WI-20261216-70TBJ no table maps a short name to an operation, and the
+/// behaviour is driven by `a_later_phases_fill_operation_is_not_shadowed`. The control: the
+/// same reader answers `Int64`'s own `add`.
 #[test]
-fn a_domain_relation_is_no_row_of_the_operation_table() {
+fn a_domain_relation_is_no_operation_of_its_provider() {
     let interp = crate::common::interp_for(PROGRAM);
-    let int64 = interp.kb().resolve_symbol("anthill.prelude.Int64");
-    let listed: Vec<String> = interp
-        .kb()
-        .sort_ops_for_impl(int64)
-        .into_iter()
-        .map(|op| interp.kb().qualified_name_of(op).to_string())
-        .collect();
-    assert!(!listed.is_empty(), "`Int64`'s dictionary lists its operations");
-    let relations: Vec<&String> = listed
-        .iter()
-        .filter(|qn| qn.ends_with(".domain") || qn.ends_with(".__fill"))
-        .collect();
-    assert!(relations.is_empty(), "no domain relation among `Int64`'s operations: {relations:?}");
+    let kb = interp.kb();
+    let int64 = kb.resolve_symbol("anthill.prelude.Int64");
+    for name in ["fill", "__fill", "domain"] {
+        assert_eq!(
+            kb.operation_declared_in(int64, name).map(|op| kb.qualified_name_of(op).to_string()),
+            None,
+            "no operation of `Int64` is named `{name}`",
+        );
+    }
+    assert_eq!(
+        kb.operation_declared_in(int64, "add").map(|op| kb.qualified_name_of(op).to_string()),
+        Some("anthill.prelude.Int64.add".to_string()),
+        "the control: `Int64` declares its own `add`",
+    );
 }
 
 /// A sort from an EARLIER load phase that a later phase makes provide a spec with an

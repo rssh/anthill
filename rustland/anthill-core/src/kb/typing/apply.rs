@@ -3770,7 +3770,7 @@ fn check_apply_call(
                     //
                     // THE PAIRING IS UNGUARDED, stated rather than asserted. `impl_op`
                     // comes from `cands` (`carrier_override_suppliers`); the tree's
-                    // `impl_sort` comes from `sort_ops_lookup` inside `resolve_at_goal`.
+                    // `impl_sort` comes from the dictionary `resolve_at_goal` resolves.
                     // Nothing here requires them to name the same provider, and if they
                     // diverged `expand_dispatching_dict`'s `slots_for(owner)` would find
                     // the callee's parent is neither the layout's spec nor its provider
@@ -3916,11 +3916,10 @@ fn check_apply_call(
                 // CONDITIONS, which the bundle does not carry at all.
                 //
                 // NOT `dispatch_spec_op_cached`, and that is the crux: it resolves the
-                // instance and then PROJECTS it to a member through
-                // `sort_ops_lookup(impl_sort, op_short)`, discarding the tree when the
-                // projection misses. Here it MUST miss — "no supplier" is exactly what
-                // selects this arm — so it answers `NoMatch` with `None` and the fix is
-                // INERT. What this arm wants is the INSTANCE, not a dispatch: the default
+                // instance and then PROJECTS it to a member through the supplier walk.
+                // Here "no supplier" is exactly what selects this arm, and the projection
+                // answers the default this arm already holds — with the provider's table
+                // it answered `NoMatch` with `None`, which made the fix INERT. What this arm wants is the INSTANCE, not a dispatch: the default
                 // body is already the target and nothing is being chosen.
                 //
                 // GATED ON A CONSTRUCTED INSTANCE (`Leaf` / `Conditional`); every other

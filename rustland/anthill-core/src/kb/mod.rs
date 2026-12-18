@@ -1017,66 +1017,43 @@ pub enum SortKind {
     Enum,
 }
 
-// ── Sort operations table ───────────────────────────────────────
+// ── The equality index, and the supplier walk's records ─────────
 
-/// WI-240 — per-impl-sort operations table. For each impl sort `S`
-/// with a `fact Spec[bindings]`, maps each of `Spec`'s declared op
-/// short names to the symbol the runtime should invoke: `S.<op>` when
-/// the impl overrides with a runnable body, otherwise the spec op
-/// itself (`Spec.<op>` — resolved via the spec's rewrite rule or a
-/// registered builtin at runtime).
-///
-/// Built once at load time by `load::build_sort_ops_table` (and, for the
-/// `eq_dispatch` field below, `load::build_eq_dispatch_index` right after), once all
-/// `SortProvidesInfo` / `OperationInfo` facts are asserted. Dispatch
-/// consumers (the typer's `resolve_at_goal`, the eval's
-/// `apply_within`) read it via [`KnowledgeBase::sort_ops_lookup`] — a
-/// direct table lookup, replacing the prior
-/// `format!("{impl_qn}.{op}").or_else(spec_qn)` string-concatenation
-/// fallback. See `docs/design/operation-call-model.md` §"Putting it
-/// together: dispatch end-to-end".
+/// Each carrier's `eq` and how the law `eq_refl` reads it (operation-call-model.md §5.4,
+/// kernel-language.md §8.3). Built by `load::build_equality_index`, once over the written
+/// provisions and again over the derived members. Nothing here is keyed by a value's head: a
+/// typed comparison carries its implementation, and one no type reached is an error
+/// (WI-20261105-CBRD2).
 #[derive(Default, Debug, Clone)]
-pub(crate) struct SortOpsTable {
-    /// impl sort symbol → (op short-name symbol → target op symbol).
-    by_impl: HashMap<Decl, HashMap<Symbol, Symbol>>,
-    /// WI-616 — semantic-equality dispatch index: value-head functor →
-    /// the carrier's `eq` override op. Built by `load::build_eq_dispatch_index`
-    /// for every sort with exactly one `eq` supplier — its own member
-    /// (`typing::carrier_own_op` filters: not the `PartialEq.eq` spec op, parented
-    /// by the sort itself), a retroactive instance fact's op binding, or (WI-837) a
-    /// witness sort's; two DISTINCT suppliers is a load error, not a silent pick.
-    /// `load::EqDispatchIndex` owns that criterion. Keys are the
-    /// sort's entity constructors and its SELF-RETURNING ops (the shapes its
-    /// values are made of — `Set.insert`/`Set.empty`; a non-self-returning
-    /// op like `Map.get` returns a DIFFERENT sort's value and must not key
-    /// dispatch here). NO RUN-TIME READER ASKS IT BY A VALUE'S HEAD (WI-20261105-CBRD2): a
-    /// typed comparison carries its member, and one no type reached is an error. Its values
-    /// answer which operations are a carrier's `eq` ([`KnowledgeBase::is_eq_dispatch_target`]).
-    eq_dispatch: HashMap<Symbol, Symbol>,
-    /// Every carrier's `eq` member — keyed in [`Self::eq_dispatch`] or not — each under its
-    /// symbol and its canonical copy, with whether every carrier whose `eq` it is provides
-    /// `Eq` and the member is typed at it: then
-    /// identical operands are equal by `eq_refl` and the member is not asked
-    /// (kernel-language.md §8.3). Rebuilt by `load::build_eq_dispatch_index`.
+pub(crate) struct EqualityIndex {
+    /// Every carrier's `eq` member, each under its symbol and its canonical copy, with where
+    /// the law decides a call of it on identical operands ([`EqLaw`]). "Is this operation some
+    /// carrier's `eq`?" is asked here ([`KnowledgeBase::is_carrier_eq_member`]).
     eq_members: HashMap<Symbol, EqLaw>,
     /// WI-20261201-TX62Q — each carrier's `eq`, by the carrier's canonical symbol: its own
-    /// member or the operation a provision binds, for EVERY carrier
-    /// `load::build_eq_dispatch_index` finds one `eq` for — keyed by its values' shapes in
-    /// [`Self::eq_dispatch`] or not (a host carrier has no constructor, and `Function` no
-    /// operation returning it). Rebuilt with [`Self::eq_members`].
+    /// member or the operation a provision binds, for every carrier
+    /// `load::build_equality_index` finds one `eq` for, whatever its values are made of (a
+    /// host carrier has no constructor, and `Function` no operation returning it).
     carrier_eq_member: HashMap<Symbol, Symbol>,
     /// Each sort that provides `Eq`, by its canonical symbol, and whether under a condition:
     /// the law at an instance a dictionary names ([`KnowledgeBase::dictionary_is_lawful`]).
-    /// Rebuilt with [`Self::eq_members`].
     eq_carriers: HashMap<Symbol, crate::kb::load::CarrierEq>,
+}
+
+/// The supplier walk's records of the members it passes over (operation-call-model.md §5.4):
+/// a member a provider declares under a spec operation's short name that does not fit the
+/// spec operation there is another operation of the same name. Filled by
+/// `typing::record_members_that_supply_nothing` before the typer runs, and read by the walk
+/// alone.
+#[derive(Default, Debug, Clone)]
+pub(crate) struct MembersThatSupplyNothing {
     /// WI-20261020-NNQ1S / WI-20260930-FB53M — `(carrier, spec operation)`, both canonical,
     /// where the carrier's own member of the operation's short name does NOT supply it: the
     /// operation has an implementation of its own (a body, a builtin) and the member does not
     /// fit it at that carrier, so it is another operation of the same name. Every reader of a
     /// carrier's own member goes through `typing::carrier_own_op`, which passes such a member
-    /// over. Filled by `typing::record_members_that_supply_nothing` after each build of the
-    /// table above.
-    supplies_nothing: HashSet<(Symbol, Symbol)>,
+    /// over.
+    own: HashSet<(Symbol, Symbol)>,
     /// WI-20261126-Q1WE9 — `(witness, spec operation, provision)`, the two symbols canonical,
     /// where the witness's own member of the operation's short name does NOT supply it at one of
     /// the witness's provisions of the spec: it does not fit the operation there — a composite's
@@ -1089,8 +1066,8 @@ pub(crate) struct SortOpsTable {
     /// `Sp[A = W, B = Int64]` at `Int64` — and a member fitting one does not fit the other. Keyed
     /// by the carrier, one misfit made the member supply nothing at both (MEASURED, a call that
     /// fits answered the default's 0 where the member's 7 runs).
-    /// Read by the witness route (`typing::witness_own_op`); filled beside the set above.
-    witness_supplies_nothing: HashSet<(Symbol, Symbol, RuleId)>,
+    /// Read by the witness route (`typing::witness_own_op`).
+    witness: HashSet<(Symbol, Symbol, RuleId)>,
 }
 
 /// Where the law `eq_refl` decides a call of a carrier's `eq` member on identical operands
@@ -3203,8 +3180,8 @@ pub struct KnowledgeBase {
     // scope is fixed and the key effectively reduces to the goal + op.
     //
     // WI-507: the op's short-name symbol is part of the key. The cached
-    // `DispatchOutcome` resolves the impl op via `sort_ops_lookup(impl_sort,
-    // op_short)`, so two DIFFERENT carrier-only ops on the SAME carrier
+    // `DispatchOutcome` reads the spec operation of that name out of the spec's scope,
+    // so two DIFFERENT carrier-only ops on the SAME carrier
     // (e.g. `clear(s)` and `insert(s, x)` on a `MutableStack`) produce the
     // same goal but must NOT share a memo entry — without `op_short` the
     // first-resolved op poisons the other (`clear` → `MutableStack.insert`).
@@ -3287,10 +3264,10 @@ pub struct KnowledgeBase {
     // read must not take the guard away.
     pub(crate) rule_goal_columns_in_flight: RefCell<std::collections::HashSet<Symbol>>,
 
-    // WI-240 — per-impl-sort operations table; see `SortOpsTable`.
-    // Built at load time, read by dispatch consumers via
-    // `sort_ops_lookup`.
-    pub(crate) sort_ops: SortOpsTable,
+    // Each carrier's `eq` and how the law reads it; see `EqualityIndex`.
+    pub(crate) equality: EqualityIndex,
+    // The members the supplier walk passes over; see `MembersThatSupplyNothing`.
+    pub(crate) supplies_nothing: MembersThatSupplyNothing,
     // WI-876 — operations a binding block gave a host implementation
     // (`operation_map`). The cache and the two membership indexes derived from it;
     // all three written by `load::build_host_op_mappings`. See `is_host_mapped_op`
@@ -3792,7 +3769,8 @@ impl KnowledgeBase {
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
             typed_query_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_in_flight: RefCell::new(std::collections::HashSet::new()),
-            sort_ops: SortOpsTable::default(),
+            equality: EqualityIndex::default(),
+            supplies_nothing: MembersThatSupplyNothing::default(),
             host_mapped_ops: std::collections::HashSet::new(),
             interpreter_mapped_ops: std::collections::HashSet::new(),
             host_op_mappings: Vec::new(),
@@ -10049,110 +10027,65 @@ impl KnowledgeBase {
 
     // ── Sort management queries ──────────────────────────────────
 
-    /// WI-240 — look up the runtime target op for a spec op dispatched
-    /// onto impl sort `impl_sort`. `op_short` is the spec op's short
-    /// name symbol (e.g. `lt`). Returns `S.<op>` when the impl
-    /// overrides with a runnable body, the spec op itself when it
-    /// relies on the spec's rewrite-rule default, or `None` when the
-    /// impl carries no entry for `op_short` (the impl doesn't claim to
-    /// provide this spec — the typer rejects such dispatches before
-    /// this lookup). Direct table read, no string concatenation.
-    pub fn sort_ops_lookup(&self, impl_sort: Symbol, op_short: Symbol) -> Option<Symbol> {
-        let key = self.canonical_sort_sym(impl_sort);
-        self.sort_ops.by_impl.get(&Decl::of(key))?.get(&op_short).copied()
-    }
-
-    /// WI-577 — every target op sort `impl_sort` provides in its `sort_ops`
-    /// table (the stored `S.<op>` override or inherited spec-op entry). The bulk
-    /// face of [`Self::sort_ops_lookup`] (one key), backing `Dictionary.ops`'s
-    /// enumeration — which resolves each target through
-    /// [`typing::resolve_op_target`], so the raw (possibly placeholder) entry is
-    /// what this returns. Empty vec when the impl carries no row; order is
-    /// unspecified (a `HashMap` walk) — the enumeration is a set, not a sequence.
-    pub fn sort_ops_for_impl(&self, impl_sort: Symbol) -> Vec<Symbol> {
-        let key = self.canonical_sort_sym(impl_sort);
-        self.sort_ops
-            .by_impl
-            .get(&Decl::of(key))
-            .map(|m| m.values().copied().collect())
-            .unwrap_or_default()
-    }
-
-    /// Every `(impl sort, short name, target)` row of the table, the impl sort as it is keyed
-    /// (canonical, plain). For `typing::record_members_that_supply_nothing`, which reads the
-    /// whole of it once per build.
-    pub(crate) fn sort_ops_rows(&self) -> Vec<(Symbol, Symbol, Symbol)> {
-        self.sort_ops
-            .by_impl
-            .iter()
-            .flat_map(|(decl, m)| m.iter().map(move |(&short, &op)| (decl.sym(), short, op)))
-            .collect()
+    /// The operation `sort` itself declares under the short name `short`, read from `sort`'s
+    /// scope in the symbol table, which holds every name the sort declares
+    /// (operation-call-model.md §5.4). Nothing maps a short name to an operation beside it:
+    /// the supplier walk reads a provider's own member here, and a reader that names a spec's
+    /// operation by its short name reads the spec's.
+    pub fn operation_declared_in(&self, sort: Symbol, short: &str) -> Option<Symbol> {
+        let owner = self.canonical_sort_sym(sort);
+        let scope = self.symbols.scope(self.symbols.scope_id(owner))?;
+        let sym = *scope.locals.get(short)?;
+        self.has_kind(sym, crate::intern::SymbolKind::Operation).then_some(sym)
     }
 
     /// WI-20261020-NNQ1S — does `carrier`'s own member of `spec_op`'s short name supply
-    /// NOTHING to `spec_op` ([`SortOpsTable::supplies_nothing`])? Read by
+    /// NOTHING to `spec_op` ([`MembersThatSupplyNothing::own`])? Read by
     /// `typing::carrier_own_op` alone.
     pub(crate) fn own_member_supplies_nothing(&self, carrier: Symbol, spec_op: Symbol) -> bool {
-        !self.sort_ops.supplies_nothing.is_empty()
-            && self.sort_ops.supplies_nothing.contains(&(
+        !self.supplies_nothing.own.is_empty()
+            && self.supplies_nothing.own.contains(&(
                 self.canonical_sort_sym(carrier),
                 self.canonical_sym(spec_op),
             ))
     }
 
-    /// WI-20261020-NNQ1S — replace [`SortOpsTable::supplies_nothing`]. Called only by
+    /// WI-20261020-NNQ1S — replace [`MembersThatSupplyNothing::own`]. Called only by
     /// `typing::record_members_that_supply_nothing`.
     pub(crate) fn set_members_that_supply_nothing(&mut self, pairs: HashSet<(Symbol, Symbol)>) {
-        self.sort_ops.supplies_nothing = pairs;
+        self.supplies_nothing.own = pairs;
     }
 
     /// WI-20261126-Q1WE9 — does `witness`'s own member of `spec_op`'s short name supply NOTHING
-    /// to `spec_op` at the witness provision `row` ([`SortOpsTable::witness_supplies_nothing`])?
+    /// to `spec_op` at the witness provision `row` ([`MembersThatSupplyNothing::witness`])?
     pub(crate) fn witness_member_supplies_nothing(
         &self,
         witness: Symbol,
         spec_op: Symbol,
         row: RuleId,
     ) -> bool {
-        !self.sort_ops.witness_supplies_nothing.is_empty()
-            && self.sort_ops.witness_supplies_nothing.contains(&(
+        !self.supplies_nothing.witness.is_empty()
+            && self.supplies_nothing.witness.contains(&(
                 self.canonical_sort_sym(witness),
                 self.canonical_sym(spec_op),
                 row,
             ))
     }
 
-    /// WI-20261126-Q1WE9 — replace [`SortOpsTable::witness_supplies_nothing`]. Called only by
+    /// WI-20261126-Q1WE9 — replace [`MembersThatSupplyNothing::witness`]. Called only by
     /// `typing::record_members_that_supply_nothing`.
     pub(crate) fn set_witness_members_that_supply_nothing(
         &mut self,
         triples: HashSet<(Symbol, Symbol, RuleId)>,
     ) {
-        self.sort_ops.witness_supplies_nothing = triples;
-    }
-
-    /// WI-240 — record a `(impl_sort, op_short) → target` entry. Called
-    /// only by `load::build_sort_ops_table`.
-    pub(crate) fn insert_sort_op(&mut self, impl_sort: Symbol, op_short: Symbol, target: Symbol) {
-        let key = self.canonical_sort_sym(impl_sort);
-        self.sort_ops
-            .by_impl
-            .entry(Decl::of(key))
-            .or_default()
-            .insert(op_short, target);
-    }
-
-    /// WI-616 — record a `value-head functor → carrier's eq` dispatch
-    /// entry. Called only by `load::build_eq_dispatch_index`.
-    pub(crate) fn insert_eq_dispatch(&mut self, functor: Symbol, target: Symbol) {
-        self.sort_ops.eq_dispatch.insert(functor, target);
+        self.supplies_nothing.witness = triples;
     }
 
     /// The `eq` `carrier`'s equality dispatches to, whatever its values are made of
-    /// ([`SortOpsTable::carrier_eq_member`]); `None` for a carrier compared by structure or
+    /// ([`EqualityIndex::carrier_eq_member`]); `None` for a carrier compared by structure or
     /// with two suppliers.
     pub(crate) fn carrier_eq_member(&self, carrier: Symbol) -> Option<Symbol> {
-        self.sort_ops
+        self.equality
             .carrier_eq_member
             .get(&self.canonical_sort_sym(carrier))
             .copied()
@@ -10161,16 +10094,14 @@ impl KnowledgeBase {
     /// Forget which members are a carrier's `eq` ([`Self::is_lawful_eq_member`]), ahead of the
     /// load's rebuild of the index, which may give a carrier `Eq`.
     pub(crate) fn clear_eq_members(&mut self) {
-        self.sort_ops.eq_members.clear();
-        self.sort_ops.eq_carriers.clear();
-        self.sort_ops.carrier_eq_member.clear();
+        self.equality = EqualityIndex::default();
     }
 
     /// Record that `sort` provides `Eq`, and how ([`Self::dictionary_is_lawful`]). Called only
-    /// by `load::build_eq_dispatch_index`.
+    /// by `load::build_equality_index`.
     pub(crate) fn note_eq_carrier(&mut self, sort: Symbol, how: crate::kb::load::CarrierEq) {
         let canon = self.canonical_sort_sym(sort);
-        self.sort_ops.eq_carriers.insert(canon, how);
+        self.equality.eq_carriers.insert(canon, how);
     }
 
     /// Is every value of the instance `dict` names equal to itself by `Eq`'s law? Its provider
@@ -10180,7 +10111,7 @@ impl KnowledgeBase {
     /// reads a type). Read off the dictionary the typer built, never off a value.
     pub(crate) fn dictionary_is_lawful(&self, dict: &crate::eval::dictionary::Dictionary) -> bool {
         use crate::kb::load::CarrierEq;
-        match self.sort_ops.eq_carriers.get(&self.canonical_sort_sym(dict.impl_sort())) {
+        match self.equality.eq_carriers.get(&self.canonical_sort_sym(dict.impl_sort())) {
             Some(CarrierEq::Unconditional) => true,
             Some(CarrierEq::Conditional) => {
                 (0..dict.arity()).all(|k| dict.sub(k).is_some_and(|sub| self.dictionary_is_lawful(&sub)))
@@ -10222,13 +10153,13 @@ impl KnowledgeBase {
     /// Record `member` as the `eq` of `carrier`, with where the law decides its call there.
     /// A member several carriers share takes the narrowest. Keyed under the symbol and its
     /// canonical copy, so [`Self::eq_law_of_member`] reads the symbol a call holds without
-    /// canonicalizing it. Called only by `load::build_eq_dispatch_index`.
+    /// canonicalizing it. Called only by `load::build_equality_index`.
     pub(crate) fn note_eq_member(&mut self, carrier: Symbol, member: Symbol, law: EqLaw) {
         let carrier = self.canonical_sort_sym(carrier);
-        self.sort_ops.carrier_eq_member.insert(carrier, member);
+        self.equality.carrier_eq_member.insert(carrier, member);
         let canon = self.canonical_sym(member);
         for key in [member, canon] {
-            let entry = self.sort_ops.eq_members.entry(key).or_insert(EqLaw::Always);
+            let entry = self.equality.eq_members.entry(key).or_insert(EqLaw::Always);
             *entry = match (*entry, law) {
                 (EqLaw::Never, _) | (_, EqLaw::Never) => EqLaw::Never,
                 (EqLaw::AtItsCarriers, EqLaw::ByItsFields)
@@ -10254,7 +10185,7 @@ impl KnowledgeBase {
     /// ([`Self::sem_eq_values`], reflexivity): `Never` for an operation that is no carrier's
     /// `eq`. One hash probe of the symbol the call holds.
     pub(crate) fn eq_law_of_member(&self, op: Symbol) -> EqLaw {
-        self.sort_ops
+        self.equality
             .eq_members
             .get(&op)
             .copied()
@@ -10276,17 +10207,14 @@ impl KnowledgeBase {
             .is_some_and(|n| self.canonical_sort_sym(n) == self.canonical_sort_sym(sort))
     }
 
-    /// Is `op` the `eq` some carrier's equality is dispatched to? The one operation a
-    /// call runs by its clauses (eval's `eq_bridge_target`), asked where a call to an
-    /// operation with clauses and nothing else is judged. A walk of the index's values:
-    /// its caller has already found the operation to be clause-defined, which almost no
-    /// call's target is.
-    pub(crate) fn is_eq_dispatch_target(&self, op: Symbol) -> bool {
-        let op = self.canonical_sym(op);
-        self.sort_ops
-            .eq_dispatch
-            .values()
-            .any(|target| self.canonical_sym(*target) == op)
+    /// Is `op` some carrier's `eq` ([`EqualityIndex::eq_members`])? The one operation a call
+    /// runs by its clauses (eval's `eq_bridge_target`), asked where a call to an operation with
+    /// clauses and nothing else is judged. Asked of the index by the symbol as given and its
+    /// canonical copy, as the index holds both: a host-mapped `eq` and the `eq` of a carrier with
+    /// no constructor are in it (WI-20261216-70TBJ).
+    pub(crate) fn is_carrier_eq_member(&self, op: Symbol) -> bool {
+        self.equality.eq_members.contains_key(&op)
+            || self.equality.eq_members.contains_key(&self.canonical_sym(op))
     }
 
     /// WI-860 — install the materialized `default_provider` relation (058 §3.6).
@@ -10501,8 +10429,8 @@ impl KnowledgeBase {
         }
     }
 
-    /// Sort-specific alias of [`Self::canonical_sym`]. Used as the `sort_ops`
-    /// outer key so a table populated under one copy is found via another at
+    /// Sort-specific alias of [`Self::canonical_sym`]. Used as the key of every
+    /// per-sort index, so an index populated under one copy is found via another at
     /// dispatch. WI-350: also used by the carrier-aware dispatch filter and
     /// the interpreter's value-directed dispatch, which compare sort
     /// identities that may be interned under different copies. WI-581
@@ -10511,7 +10439,7 @@ impl KnowledgeBase {
     ///
     /// A SORT IS A DECLARATION, so this answers the PLAIN symbol (WI-20260902-JB6RS):
     /// the type `Foo†` and the constructor `Foo` are one sort — the one `Foo` declares —
-    /// and every table and comparison keyed through here (`sort_ops`, the provider
+    /// and every table and comparison keyed through here (the equality index, the provider
     /// index, `same_sort_canonical`) reads them as one, exactly as it did while they
     /// were one symbol.
     pub(crate) fn canonical_sort_sym(&self, sym: Symbol) -> Symbol {
@@ -13389,8 +13317,6 @@ impl KnowledgeBase {
     /// allocating a new one. Unlike `try_resolve_symbol`, this matches
     /// the raw intern key (e.g. a bare op short name like `lt`), not a
     /// qualified name. Returns `None` when the name was never interned.
-    /// WI-240 — used by the eval's dispatch table lookup to recover the
-    /// short-name symbol `build_sort_ops_table` keyed its entries by.
     pub fn lookup_symbol(&self, name: &str) -> Option<Symbol> {
         self.symbols.lookup(name)
     }
@@ -15811,7 +15737,7 @@ impl KnowledgeBase {
     /// `try_resolve_symbol` returned and its canonical twin — because one qualified
     /// name can be interned under several `Symbol`s, and the reader that consumes this
     /// (`typing::op_is_interpretable`, on the dispatch path) may be handed either. The
-    /// eq-dispatch index keys under both spellings for the same reason.
+    /// equality index records a member under both spellings for the same reason.
     ///
     /// A LOOKUP-ONLY fallback would be wrong here: the interpreter-side predicate
     /// promises the INTERPRETER has an implementation, and the interpreter's builtin
@@ -19883,5 +19809,51 @@ end
         let printer = TermPrinter::new(&kb);
         assert_eq!(printer.print_term(red_face_ref), "red[]");
         assert_eq!(printer.print_term(red_ref), "red");
+    }
+}
+
+#[cfg(test)]
+mod wi_70tbj_equality_index_tests {
+    const SRC: &str = r#"
+namespace wi70tbj.eqidx
+  import anthill.prelude.Bool
+  sort Coin
+    operation eq(a: Coin, b: Coin) -> Bool = true
+  end
+  sort Tok
+    entity tok
+    operation eq(a: Tok, b: Tok) -> Bool = true
+  end
+end
+"#;
+
+    /// WI-20261216-70TBJ — "is this operation some carrier's `eq`?" is asked of the equality
+    /// index, which holds the `eq` of every carrier it records: a host-mapped one (`Int64.eq`)
+    /// and one whose carrier has no constructor and no operation returning it (`Coin.eq`), as it
+    /// holds any other (`Tok.eq`). FAILS for the first two with the deleted value-head index put
+    /// back as the reader — it keyed a carrier's `eq` under the constructors and the
+    /// self-returning operations its values are made of, and a host-mapped `eq` under none — and
+    /// passes for `Tok.eq` either way, by design (MEASURED).
+    #[test]
+    fn every_carriers_eq_is_a_carrier_eq_member() {
+        let kb = crate::kb::test_support::load_stdlib(Some(SRC));
+        for carrier in ["anthill.prelude.Int64", "wi70tbj.eqidx.Coin", "wi70tbj.eqidx.Tok"] {
+            let sort = kb.resolve_symbol(carrier);
+            let member = kb
+                .carrier_eq_member(sort)
+                .unwrap_or_else(|| panic!("PREMISE: the index records `{carrier}`'s `eq`"));
+            assert!(
+                kb.is_carrier_eq_member(member),
+                "`{}` is `{carrier}`'s `eq`",
+                kb.qualified_name_of(member)
+            );
+        }
+        let int64 = kb.resolve_symbol("anthill.prelude.Int64");
+        assert!(
+            kb.carrier_eq_member(int64).is_some_and(|m| kb.is_host_mapped_op(m)),
+            "PREMISE: `Int64`'s `eq` is host-mapped"
+        );
+        let not_eq = kb.resolve_symbol("anthill.prelude.Int64.add");
+        assert!(!kb.is_carrier_eq_member(not_eq), "`Int64.add` is no carrier's `eq`");
     }
 }

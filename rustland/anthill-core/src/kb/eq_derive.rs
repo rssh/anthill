@@ -16,8 +16,8 @@
 //!   ([`derive_conditional_eq`]'s fixpoint, over each field's TYPE).
 //!   A boundary is a sort whose `eq` is DISPATCHED — a declared `operation eq`, an
 //!   op-bound provision (`fact PartialEq[T=X, eq=…]`), or (WI-837) a WITNESS SORT's
-//!   `eq` — read through the very predicate the eq-dispatch index uses
-//!   (`load::EqDispatchIndex`, built by `load::build_eq_dispatch_index`), so the
+//!   `eq` — read through the very predicate the equality index uses
+//!   (`load::EqDispatchIndex`, read by `load::build_equality_index`), so the
 //!   classifier's boundary is exactly the resolver's dispatch boundary. Since WI-856
 //!   the composite half of the DOMAIN is shared as well ([`composite_sorts`]). That is
 //!   what keeps `TotalFloat` (a `Float` wrapper that declares its own total `eq`)
@@ -42,9 +42,8 @@
 //!   ([`derive_conditional_noneq`], WI-20260919-9KYPA) rides in the same pass for the
 //!   same two reasons. [`derive_conditional_eq`] asserts every derived
 //!   `Eq`+`PartialEq`, unconditional (`Colour`) and conditional (`List :- Eq[T]`)
-//!   alike, and must run BEFORE the typer AND have its rows reach the sort-ops table
-//!   (the load refreshes that table after it for exactly this reason) — that
-//!   function's doc carries why, and why the `NonEq` half cannot join it.
+//!   alike, and must run BEFORE the typer — that function's doc carries why, and why
+//!   the `NonEq` half cannot join it.
 //!
 //! SCOPE (proposal 004 / WI-664): entities + named tuples. A partial leaf reached only
 //! THROUGH a parametric container (`Option[Float]`, `List[Float]`, `Pair[Float, …]`) was
@@ -100,8 +99,8 @@ pub(crate) struct EqClassification {
 
 /// WI-664 — compute the classification. Runs ONCE, at the EARLIER of the two
 /// assertion points ([`derive_conditional_eq`]), because every input is final by then: the
-/// entity field-type registry (`declare_field_types`), the sort-ops table and the
-/// eq-dispatch index (`build_eq_dispatch_index`, immediately above the call), and the
+/// entity field-type registry (`declare_field_types`), the members that supply nothing and
+/// the equality index (`build_equality_index`, immediately above the call), and the
 /// source-level `SortProvidesInfo` facts.
 ///
 /// THE FIELD REGISTRY IS NOT FROZEN, and the invariant is narrower than "nothing
@@ -200,13 +199,10 @@ pub(crate) type Condition = (Symbol, Symbol);
 /// died with `DeferToRequirement: requirement param __req_eq not bound in caller frame …
 /// frame binds []`, byte-identical to the no-provision baseline.
 ///
-/// The SECOND reader is the sort-ops table, whose pass 2 inherits the spec's `eq` onto
-/// each providing carrier; the load refreshes that table after this pass because it is
-/// built above (the eq-dispatch index the classification reads is built off it).
-/// Without the refresh the provision exists, dispatch RESOLVES it, and then
-/// `sort_ops_lookup(carrier, eq)` answers `None` → `NoMatch` — so deriving a provision
-/// BREAKS a direct `eq(a, b)` call that worked without one. `load.rs` carries that
-/// measurement.
+/// The SECOND reader is the supplier walk, which reads the derived row as it reads a written
+/// one (WI-20261216-70TBJ). It was a short-name table whose pass 2 copied the spec's `eq` onto
+/// each providing carrier, and without a refresh of it after this pass a derived provision
+/// BROKE a direct `eq(a, b)` call that worked without one (MEASURED, WI-1098).
 ///
 /// The `NonEq` half cannot move here, and the asymmetry has a reason rather than being
 /// an accident of ordering: a derived `NonEq` carries the witness operation
@@ -549,7 +545,7 @@ fn compared_without_a_member(kb: &KnowledgeBase, carrier: Symbol) -> bool {
 /// WI-20261121-TV0PA — every composite a provision of `PartialEq` is about has an `eq` that
 /// answers it, or the load is refused (`LoadError::EqualityReachesNoEq`). Asked once the load's
 /// suppliers are all in: the forwarded rows (`Eq provides PartialEq`, so a witness that writes
-/// `Eq` alone is read here), the derived members, and the eq-dispatch index rebuilt over them.
+/// `Eq` alone is read here), the derived members, and the equality index rebuilt over them.
 ///
 /// The run-time error it replaces is `EqualityWithNoMember`, raised at the first comparison: a
 /// witness speaks for its carrier, so the load derives the carrier no equality, and a witness
@@ -578,8 +574,8 @@ pub(crate) fn equality_reaching_no_eq(kb: &mut KnowledgeBase) -> Vec<super::load
     // relation order; the composites in any order, the refusals being sorted below.
     let provisions = super::typing::ProvisionsOfSpec::of(kb, partial_eq);
     let eq_op = kb.try_resolve_symbol("anthill.prelude.PartialEq.eq");
-    // Interned as the sort-operations table keys a short name (`load::intern_op_short`): looked
-    // up, it can be another symbol (`record_members_that_supply_nothing` has the measurement).
+    // Interned, as `record_members_that_supply_nothing` keys a short name: looked up, it can be
+    // another symbol.
     let eq_short = eq_op.map(|_| kb.intern("eq"));
     let mut unanswered: Vec<(Symbol, Vec<(Symbol, Symbol)>, Vec<Symbol>)> = Vec::new();
     for &carrier in &composites {
@@ -1680,7 +1676,7 @@ pub(crate) fn record_equality_signatures(kb: &mut KnowledgeBase, held: &[Symbol]
 ///
 /// Returns the refusals with the carriers they are about, which the caller hands to
 /// [`record_equality_signatures`] so that those stay held. Called once this load's
-/// sources are in and the eq-dispatch index is built, before [`classify`]; above the
+/// sources are in and the equality index is built, before [`classify`]; above the
 /// `run_typer` fork, so a partial load refuses the same thing.
 pub(crate) fn later_equality_refusals(
     kb: &mut KnowledgeBase,
@@ -1910,8 +1906,8 @@ pub(crate) fn composite_sorts(kb: &KnowledgeBase) -> Vec<Symbol> {
 }
 
 /// Is `sort` a lawful-Eq boundary — its `eq` is dispatched, never field-wise-derived?
-/// Literally the PREDICATE [`super::load::build_eq_dispatch_index`] uses to decide
-/// what keys the eq-dispatch index, through its one owner
+/// Literally the PREDICATE [`super::load::build_equality_index`] uses to decide
+/// which carriers' `eq` the equality index records, through its one owner
 /// [`super::load::EqDispatchIndex`] — a declared `operation eq`, the op-bound spelling
 /// `fact PartialEq/Eq[T=sort, eq=…]`, or (WI-837) a witness sort's own `eq`. Sharing
 /// the function, rather than restating the criterion, is what keeps the classifier

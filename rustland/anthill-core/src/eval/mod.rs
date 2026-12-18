@@ -757,10 +757,9 @@ impl Interpreter {
         let error_layer = ErrorLayer::resolve(&mut kb);
         let eq_spec_op = {
             let named = kb.try_resolve_symbol("anthill.prelude.PartialEq.eq");
-            let short = kb.intern("eq");
             let declared = kb
                 .try_resolve_symbol("anthill.prelude.PartialEq")
-                .and_then(|spec| kb.sort_ops_lookup(spec, short))
+                .and_then(|spec| kb.operation_declared_in(spec, "eq"))
                 .filter(|d| Some(*d) != named);
             [named, declared]
         };

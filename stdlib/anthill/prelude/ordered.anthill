@@ -106,7 +106,7 @@ sort anthill.prelude.WeakOrd
   -- (WI-837) refuses one. Hence: required, never provided. (WI-456 asked whether a
   -- local `Eq` should be derived from the order; this is the answer, and the reason
   -- it does not contradict the `provides` links elsewhere in this tower is that a
-  -- PROOF IS NOT A SUPPLIER — a law adds no `sort_ops` entry and no dispatch
+  -- PROOF IS NOT A SUPPLIER — a law adds no implementation and no dispatch
   -- candidate, so relating an order to `Eq` never mints a rival.)
   requires Eq[T]
 

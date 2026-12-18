@@ -106,8 +106,8 @@ pub(super) fn resolve_nullary_result_carrier(
 /// The requires-check keys on `impl_parent_of_op(impl_op)`, NOT on `carrier`, to
 /// mirror the `Unique` arm's own PinNow-vs-`ConcreteApplyWithin` decision. They
 /// coincide when the carrier overrides the op (the op's parent IS the carrier),
-/// but diverge for an INHERITED defaulted op (`build_sort_ops_table` pass 2
-/// records an intermediate spec's runnable default for a non-overriding carrier):
+/// but diverge for an INHERITED defaulted op (the walk answers an intermediate spec's
+/// runnable default for a non-overriding carrier, a member the derivation supplies):
 /// a requires-bearing default on a requires-free carrier would otherwise slip a
 /// carrier-only check and reach a dict-less `ConcreteApplyWithin`.
 fn nullary_carrier_impl_op(
@@ -894,10 +894,9 @@ fn candidates_at(
         //
         //   sort_provides(Ord, WeakOrd)          = true
         //   sort_provides(Eq, PartialEq)         = true
-        //   sort_ops_lookup(Ord, "compare")      = anthill.prelude.WeakOrd.compare
-        //   sort_ops_lookup(Eq,  "eq")           = anthill.prelude.PartialEq.eq
         //
-        // Every one of those is the RIGHT answer, and it is right for the conversion's
+        // (and the deleted short-name table's rows, `Ord`'s `compare` ↦ `WeakOrd.compare`,
+        // `Eq`'s `eq` ↦ `PartialEq.eq`). Every one of those is the RIGHT answer, and it is right for the conversion's
         // own reason: "hold an `Ord[T]` and you can obtain a `WeakOrd[T]`" is exactly
         // what "Ord provides WeakOrd, and `compare` is reachable through it" says. These
         // readers are not being fooled; they are reading the edge correctly. What they
@@ -959,7 +958,7 @@ fn candidates_at(
         // matching below does the discrimination. Canonicalize both sides:
         // `impl_sort` (a `SortProvidesInfo.sort_ref` functor) and the carrier
         // may be interned under different copies of the same logical sort —
-        // the same normalization `sort_ops_lookup` applies to `impl_sort`.
+        // the same normalization every per-sort index applies to its key.
         if let Some(carrier) = goal.carrier.as_ref().map(|c| c.sort) {
             // WI-714 (proposal 052): accept the provider when the carrier IS the
             // impl sort (the direct hot path) OR — only as a FALLBACK, when the
