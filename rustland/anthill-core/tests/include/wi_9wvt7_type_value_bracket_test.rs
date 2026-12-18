@@ -233,7 +233,7 @@ fn an_arrow_over_a_type_with_no_instance_has_none() {
         &[
             "anthill.reflect.TypeValue.type_value.dispatch",
             "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
-            "a tuple's or an arrow's only where each type argument, component or part has one",
+            "a tuple or an arrow only where each type argument, component or part has one",
         ],
         "a type-argument at an arrow over `Term`",
     );

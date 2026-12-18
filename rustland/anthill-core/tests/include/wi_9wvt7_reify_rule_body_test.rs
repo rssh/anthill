@@ -327,7 +327,7 @@ fn an_unpinned_host_entry_is_refused_and_leaves_no_frame() {
 
 /// The shapes whose pattern slot the call builds no evidence for, each its own load so one
 /// refusal cannot stand for another.
-const UNFILLED_PATTERN_PROGRAMS: [(&str, &str); 6] = [
+const UNFILLED_PATTERN_PROGRAMS: [(&str, &str); 5] = [
     (
         "a rule variable's type beside a second label",
         r#"
@@ -384,27 +384,6 @@ end
 "#,
     ),
     (
-        "a spec as the payload",
-        r#"
-namespace test.rrbo
-  import anthill.prelude.{Error, Int64, Result}
-  sort Shape
-    sort T = ?
-    operation area(s: T) -> Int64
-  end
-  -- A provision makes `Shape` a spec, which has no `TypeValue`: with none, it is a sort like
-  -- another, and the pattern `Shape[T = ?]` is answered, its slot open (proposal 071 §1.6).
-  sort Sq
-    entity sq(side: Int64)
-    provides Shape[T = Sq]
-    operation area(s: Sq) -> Int64 = 4
-  end
-  operation declaresShape() -> Int64 effects {Error[Shape]} = 1
-  rule specPayload(?r) :- Error.reify(lambda () -> declaresShape(), ?r)
-end
-"#,
-    ),
-    (
         "a thunk that raises no `Error` label",
         r#"
 namespace test.rrbo
@@ -428,8 +407,9 @@ end
 /// over a sort with no `TypeValue` is refused at the boundary, which has no pattern at it, naming
 /// that sort (an arrow whose parts have one is caught since 077 S3b step 6b,
 /// [`a_rule_body_boundary_at_an_arrow_catches_it`]; a tuple's since WI-20261116-HWD8A). Where the
-/// thunk raises nothing open — a spec as
-/// the payload, no `Error` label — the refusal is the pattern's. The boundary catches by that evidence, and with none it refuses to run, so the
+/// thunk raises nothing open — no `Error` label — the refusal is the pattern's. A spec as the
+/// payload is no longer refused: it has a `TypeValue`, made from its type, since 077 S3b (the
+/// step after 6b++), and [`a_spec_as_the_payload_is_caught_in_a_rule_body`] drives it. The boundary catches by that evidence, and with none it refuses to run, so the
 /// call can never answer: with (d)'s load refusal backed out the programs load and
 /// `either(7, 7, ?r)` is undecided at every query. Before the boundary refused to run with
 /// no evidence it caught every payload, and `either(7, 7, ?r)` answered `err(other(n: 7))`,
@@ -439,8 +419,7 @@ end
 /// leaves an element open (WI-20261016-YM8HD). "Pin the element at this call" is not a
 /// bracket — a rule-body goal reads none — but a payload whose type the clause knows, which
 /// `the_advised_repairs_answer` drives. Where the call pins every element it is the account
-/// an operation body gives: an arrow, the part that has no instance; a spec, which has no `TypeValue`,
-/// that no row of `TypePattern` answers. A collection whose element is open raises at `List`,
+/// an operation body gives: an arrow, the part that has no instance. A collection whose element is open raises at `List`,
 /// its element unwritten (proposal 074 stage 8, H5), and the boundary's refusal is the two-label
 /// one. FAILS
 /// with the rule-body gate's two pinned arms backed out: those three shapes are told "this
@@ -477,12 +456,6 @@ fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
                 "expected one pattern for `T1` that admits every `Error` label the argument raises",
                 "the argument raises `Error[T = List]` and `Error[T = Other]`, which no one sort heads",
             ]
-        } else if shape == "a spec as the payload" {
-            &[
-                "anthill.reflect.TypePattern[T = ",
-                "no row of `anthill.reflect.TypePattern` answers here, and none may be written",
-                "for an `Error.reify`, raise a value of one in the thunk",
-            ]
         } else {
             &[
                 "anthill.reflect.TypePattern[T = ",
@@ -492,6 +465,42 @@ fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
         };
         crate::common::assert_refused_naming(&errs, wants, shape);
     }
+}
+
+/// 077 S3b, the step after 6b++ — A SPEC AS THE PAYLOAD IS CAUGHT IN A RULE BODY. Every sort has a
+/// `TypeValue`, made from its type where a call needs it, a spec among them ("For each type we can
+/// generate TypeValue. That's all.", decided with the user 2026-12-15). So the boundary has a
+/// pattern at `Shape`, and the thunk that returns answers its `ok` arm, 1. The column of
+/// `specPayload` stays unqueried: its `E` is the spec `Shape`, over its parameter `T`, which a
+/// query's variable cannot be typed at.
+///
+/// FAILS with a spec's `TypeValue` withheld (`type_value_is_made_for` false for a sort a `provides`
+/// names, as the stored rows were): refused at load, "no row of `anthill.reflect.TypePattern`
+/// answers here".
+#[test]
+fn a_spec_as_the_payload_is_caught_in_a_rule_body() {
+    let mut kb = crate::common::load_kb_with(
+        r#"
+namespace test.rrbo
+  import anthill.prelude.{Error, Int64, Result}
+  import anthill.prelude.Result.{ok, err}
+  sort Shape
+    sort T = ?
+    operation area(s: T) -> Int64
+  end
+  sort Sq
+    entity sq(side: Int64)
+    provides Shape[T = Sq]
+    operation area(s: Sq) -> Int64 = 4
+  end
+  operation declaresShape() -> Int64 effects {Error[Shape]} = 1
+  rule specPayload(?r) :- Error.reify(lambda () -> declaresShape(), ?r)
+  rule specOk(?n) :- Error.reify(lambda () -> declaresShape(), Result.ok(value: ?n))
+end
+"#,
+    );
+    let n = crate::common::one_definite(&mut kb, "test.rrbo.specOk");
+    assert_eq!(crate::common::show_value(&kb, &n), "1");
 }
 
 /// 077 S3b step 6b — A RULE-BODY BOUNDARY AT AN ARROW CATCHES IT. An arrow is the `Function`

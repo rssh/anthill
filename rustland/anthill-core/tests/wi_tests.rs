@@ -1195,6 +1195,10 @@ mod wi456_sorted_set_tree_test;
 #[path = "include/wi456_no_scope_route_test.rs"]
 mod wi456_no_scope_route_test;
 
+#[path = "include/wi1109_derived_row_diamond_test.rs"]
+mod wi1109_derived_row_diamond_test;
+#[path = "include/wi1109_derived_row_member_test.rs"]
+mod wi1109_derived_row_member_test;
 #[path = "include/wi1109_ordering_tower_test.rs"]
 mod wi1109_ordering_tower_test;
 #[path = "include/wi1110_supply_source_test.rs"]
@@ -1923,6 +1927,8 @@ mod wi_p0qgf_abstract_values_are_instances_test;
 mod wi_p0qgf_spec_instance_values_test;
 #[path = "include/wi_p0qgf_lambda_instance_test.rs"]
 mod wi_p0qgf_lambda_instance_test;
+#[path = "include/wi_p0qgf_provision_at_a_parameter_test.rs"]
+mod wi_p0qgf_provision_at_a_parameter_test;
 #[path = "include/wi_q2c01_parameterless_dictionary_test.rs"]
 mod wi_q2c01_parameterless_dictionary_test;
 #[path = "include/wi_dy84v_requires_data_sort_test.rs"]
@@ -2823,6 +2829,8 @@ mod wi_v69ps_s3b6b_whole_type_test_test;
 mod wi_v69ps_s3b6p_implicit_domain_test;
 #[path = "include/wi_v69ps_s3b6pp_check_at_load_test.rs"]
 mod wi_v69ps_s3b6pp_check_at_load_test;
+#[path = "include/wi_v69ps_s3b_type_value_made_from_the_type_test.rs"]
+mod wi_v69ps_s3b_type_value_made_from_the_type_test;
 #[path = "include/wi_v69ps_s3b6pp_provider_chains_test.rs"]
 mod wi_v69ps_s3b6pp_provider_chains_test;
 #[path = "include/wi_v69ps_s3b6pp_typer_only_test.rs"]

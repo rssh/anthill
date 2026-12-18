@@ -91,6 +91,11 @@ fn program(tail: &str) -> String {
 /// names has no constructors (proposal 074 stage 5, WI-20261113-DY84V), so this `Leaf` has
 /// none: an operation receives on it and it provides `Desc` at itself, so it has values of its
 /// own, its own carrier, as the data sort it replaces was.
+///
+/// `LeafProvider` provides `Leaf`: a `requires` asks for a provider of the sort it names (077
+/// S3b.6b++, one search), and a goal at a `Sub` is held to `Sub`'s (077 S3b, a call is held to
+/// the `requires` of the types it names). Without it nothing answers at a `Sub`
+/// ([`REFINING_WITH_NO_PROVIDER`]).
 fn refining(tail: &str) -> String {
     format!(
         r#"namespace test.qmfc5r
@@ -114,11 +119,19 @@ fn refining(tail: &str) -> String {
     entity sub
   end
 
+  sort LeafProvider
+    provides Leaf
+  end
+
   fact seed(sub())
 {tail}end
 "#
     )
 }
+
+/// The provider of `Leaf` the fixture writes, which [`refining`]'s programs take out to show
+/// that a goal at a `Sub` is then refused.
+const REFINING_WITH_NO_PROVIDER: &str = "  sort LeafProvider\n    provides Leaf\n  end\n";
 
 /// A CONDITIONAL provision — `Wrap provides Sh[T = Wrap] :- Sh[A]` — whose guard depends
 /// on a type argument no BOUND records. `Bad` provides nothing, so `wrap(bad())` does not
@@ -480,14 +493,29 @@ fn the_check_tier_emits_the_same_goal_the_bind_tier_does() {
 /// provision — 7 — as `o[A](x: A) requires Desc[T = A]` cited at `Sub.sub()` loads and reads
 /// it (measured). Both removed tiers, check and bind, answered nothing: the anchor asked
 /// `sort_provides`, which walks no refinement.
+///
+/// AND ONLY WHERE WHAT IT REFINES HAS A PROVIDER (077 S3b, decided with the user 2026-12-16:
+/// "We should refuse when load call, for each we can't find provider"): with no
+/// `LeafProvider`, `Sub`'s `requires Leaf` is answered by nothing, and the goal at a `Sub` is
+/// refused at load naming both, though `Leaf`'s provision of `Desc` holds at a `Sub`. That half
+/// FAILS — the rule answers 7 — with `synth::unmet_requirement_of_a_named_type` answering
+/// nothing (MEASURED); the first half passes either way, by design.
 #[test]
 fn a_refining_carrier_answers_the_same_in_both_tiers() {
-    let mut kb = crate::common::load_kb_with(&refining(
+    let program = refining(
         "  rule answer(?r) :- checked(sub(), ?r)\n  \
          rule checked[A](?x: A, ?r) :- require d: Desc[T = A], d.tag(?r)\n",
-    ));
+    );
+    let mut kb = crate::common::load_kb_with(&program);
     let got = crate::common::query_unary(&mut kb, "test.qmfc5r.answer");
     assert!(matches!(got.as_slice(), [(Value::Int(7), true)]), "`Leaf`'s `tag`: {got:?}");
+    let unprovided = program.replace(REFINING_WITH_NO_PROVIDER, "");
+    assert_ne!(unprovided, program, "the fixture writes `LeafProvider`");
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&unprovided),
+        &["`test.qmfc5r.Sub`, a type the goal names, requires it", "no impl provides test.qmfc5r.Leaf"],
+        "a goal at a `Sub` with nothing providing `Leaf`",
+    );
     let errs = crate::common::load_errors_of(&refining(
         "  rule checked(?x: Leaf, ?r) :- seed(?x), Desc.tag(?r)\n",
     ));

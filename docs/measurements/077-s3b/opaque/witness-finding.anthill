@@ -1,0 +1,23 @@
+namespace wf
+  import anthill.prelude.{Int64}
+
+  sort Sp
+    operation name() -> Int64
+  end
+
+  sort Mid[T]
+    provides Sp
+  end
+
+  sort Hi
+    provides Mid[T = Int64]
+    operation other(m: Self) -> Int64 = Sp.name()
+  end
+
+  sort W
+    entity w
+    provides Hi
+  end
+
+  operation go() -> Int64 = Hi.other(w())
+end

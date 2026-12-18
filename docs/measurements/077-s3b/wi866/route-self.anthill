@@ -1,0 +1,20 @@
+namespace rs
+  import anthill.prelude.{Int64}
+  sort Top
+    sort C = ?
+    operation get(c: C) -> Int64
+  end
+  sort Mid
+    import rs.Top
+    provides Top[C = Self]
+    operation midGet(m: Self) -> Int64
+    operation get(m: Self) -> Int64 = midGet(m) * 10
+  end
+  sort Box
+    import rs.Mid
+    entity box(n: Int64)
+    provides Mid
+    operation midGet(b: Self) -> Int64 = match b case box(n) -> n
+  end
+  operation probe() -> Int64 = Top.get(box(n: 7))
+end

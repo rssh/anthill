@@ -1,0 +1,10 @@
+namespace tv3x
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue, Symbol, FactRef}
+
+  sort Money = ?
+
+  operation tvMoney() -> Type = TypeValue.type_value[Money]()
+  operation tvSymbol() -> Type = TypeValue.type_value[Symbol]()
+  operation tvFactRef() -> Type = TypeValue.type_value[FactRef]()
+end

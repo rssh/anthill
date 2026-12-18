@@ -802,14 +802,19 @@ fn a_conditional_provisions_goals_answer_a_reflect_query() {
     // `Pair`'s are `:- SortDomain[A], SortDomain[B]`, two conditions each. A demand gate
     // derived them only for a program that wrote a `SortDomain` requirement.
     //
+    // SIXTEEN since 077 S3b (the step after 6b++): `TypeValue` is no provision. It is made
+    // from the type where a call needs it, and no row of it is stored, so `Pair`'s two
+    // `TypeValue` conditions are gone from the relation this query reads (decided with the
+    // user 2026-12-15: "TypeValue is not a provision").
+    //
     // Still asserted as a COUNT and not `!is_empty()`, for the original reason: a rule
     // that dropped the `provided` join would still answer, and would answer the same
     // rows for every spec.
     assert_eq!(
         solutions.len(),
-        18,
+        16,
         "`provides_when(Pair, ?spec, ?cond)` must answer once per condition of each of \
-         `Pair`'s six written provisions PLUS its derived `TypeValue`, `SortDomain` and \
+         `Pair`'s six written provisions PLUS its derived `SortDomain` and \
          `Fillable` ones",
     );
 }

@@ -1,0 +1,22 @@
+namespace test.n31xx.libtag
+  import anthill.prelude.{Error, Int64}
+  import anthill.prelude.Result.{ok, err}
+
+  sort Shape
+    sort T = ?
+    operation area(s: T) -> Int64
+  end
+
+  sort Sq
+    entity sq(side: Int64)
+    provides Shape[T = Sq]
+    operation area(s: Sq) -> Int64 = 4
+  end
+
+  operation declaresShape() -> Int64 effects {Error[Shape]} = 1
+
+  operation caught() -> Int64 =
+    match Error.reify(lambda () -> declaresShape())
+      case ok(n) -> n
+      case err(_) -> 0
+end

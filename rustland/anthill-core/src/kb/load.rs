@@ -468,6 +468,10 @@ pub enum RequirementFailure {
         goal: String,
         detail: String,
     },
+    /// A provision answers, and a type the requirement names has a `requires` no provider
+    /// answers — `goal` is that requirement, `detail` the resolver's account, which names the
+    /// type (`typing::synth`'s `unmet_requirement_of_a_named_type`).
+    OfType { goal: String, detail: String },
     /// WI-20261003-QGVB1 — the requirement leaves slots unwritten, and the provisions that
     /// answer the rest name different types for them, so it says none; `account` says which.
     OpenSlotsNamedApart { account: String },
@@ -524,6 +528,9 @@ fn requirement_failure_clause(
             "and its provider `{provider}` was chosen, but `{goal}` beneath it does not hold: \
              {detail}"
         ),
+        RequirementFailure::OfType { goal, detail } => {
+            format!("but `{goal}` does not hold: {detail}")
+        }
         RequirementFailure::OpenSlotsNamedApart { account } => format!("but {account}"),
         RequirementFailure::UnfixedMemberParams { goal, params } => format!(
             "at `{goal}`, which names {} — a parameter of the member's sort that its signature \
@@ -607,6 +614,7 @@ fn requirement_failure_repair(required: &str, failure: &RequirementFailure) -> S
         RequirementFailure::Cyclic { .. }
         | RequirementFailure::Refused { .. }
         | RequirementFailure::Below { .. }
+        | RequirementFailure::OfType { .. }
         | RequirementFailure::MemberParamTwice { .. } => String::new(),
     }
 }
@@ -4354,7 +4362,7 @@ impl LoadError {
                 equality_reaches_no_eq_detail(carrier, provisions, passed_over)
             }
             LoadError::HandWrittenTypeValue { provider } => {
-                format!("'{provider}' writes `provides anthill.reflect.TypeValue[…]`, but every `TypeValue` instance is DERIVED by the loader and none may be written. A written instance would make `type_value()` a claim instead of a fact — an instance answering the wrong type would route a reify boundary, a `facts_of` or an error tag to the wrong sort, silently. Delete the clause: the loader derives each sort's instance.")
+                format!("'{provider}' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` cannot be provided: every type's `TypeValue` is made from the type. A provider a program wrote could answer the wrong type, and send a reify boundary, a `facts_of` or an error tag to the wrong sort, silently. Delete the clause.")
             }
             LoadError::ProvidesNamedTuple { provider } => {
                 format!("'{provider}' writes `provides anthill.prelude.NamedTuple`, but no sort provides `NamedTuple`: a tuple type is `NamedTuple` applied to its components and is written only as tuple syntax. Delete the clause.")
@@ -7163,8 +7171,8 @@ impl std::fmt::Display for LoadError {
             LoadError::HandWrittenTypeValue { provider } => {
                 write!(
                     f,
-                    "'{}' writes `provides anthill.reflect.TypeValue[…]`, but every \
-                     `TypeValue` instance is DERIVED and none may be written",
+                    "'{}' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` \
+                     cannot be provided: every type's `TypeValue` is made from the type",
                     provider,
                 )
             }
@@ -20064,13 +20072,10 @@ fn load_phase_inner(
         ));
     }
     mark!("load_derived_eq_members");
-    // WI-20260919-HXGXF — BEFORE THE TYPER, for `derive_conditional_eq`'s reason and measured
-    // the same way. The typer RESOLVES a call's `requires TypeValue[…]` against the
-    // provider relation, so a row asserted after it does not exist for the only reader
-    // that would have used it: with this pass below the typer every `tv[B = Boom]()` was
-    // refused "no impl provides anthill.reflect.TypeValue" while the rows were sitting in
-    // the KB. Unlike `eq_derive::run`'s half there is no reason to be late — these rows
-    // introduce no unbacked operation, so `check_provider_operations` passes them.
+    // WI-20260919-HXGXF — no `TypeValue` or `TypePattern` is written: refused here, before the
+    // typer, where every row of either relation is a program's. Each `TypeValue` is made from
+    // the type where a call needs it (`typing::synth`'s `sort_type_value_instance`); none is
+    // stored (077 S3b, the step after 6b++).
     all_errors.extend(super::type_value_derive::run(kb));
     // No sort provides `NamedTuple`, and no `SortDomain` is written at a tuple (proposal 004's
     // extension): read whether or not the reflect library that `TypeValue`'s pass needs is

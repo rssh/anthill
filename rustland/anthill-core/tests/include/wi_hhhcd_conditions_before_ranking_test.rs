@@ -239,6 +239,10 @@ namespace hhhcd.animal
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort AnimalDesc
     provides Desc[T = Animal] :- Desc[T = Dog]
     operation describe(x: Animal) -> Int64 = 1

@@ -944,6 +944,20 @@ fn requirement_failure_of(
             provider: kb.qualified_name_of(*provider).to_string(),
             hint: hint.clone(),
         },
+        // A type the requirement names has a `requires` nothing answers: no provider was
+        // chosen for it, and the resolver's account names the type. Read as `Below`, it said
+        // "its provider `rc.Cat` was chosen", and `wi_v69ps_s3b_type_value_made_from_the_type_
+        // test::the_refusal_names_a_provider_of_the_requirement_as_its_repair` fails (MEASURED).
+        (
+            ResolutionResult::NoMatch { hint, .. } | ResolutionResult::Undecided { hint, .. },
+            Some(TopFailure {
+                at: FailedAt::OfType { goal: required },
+                ..
+            }),
+        ) => RequirementFailure::OfType {
+            goal: format_goal(kb, required),
+            detail: hint.clone(),
+        },
         (
             ResolutionResult::NoMatch { goal_text, .. }
             | ResolutionResult::Undecided { goal_text, .. }
@@ -2002,6 +2016,8 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
         }
     }
 
+    check_operations_left_to_providers(kb, &provisions, &concrete, &host_targets, effects_runtime, &mut errors);
+
     // COHERENCE (WI-431 rule 2 / WI-450 witness flavor / WI-838 the MIXED pair /
     // WI-859 the self-provider) — the VERDICT half; what is SEEN is
     // [`provider_coherence_groups_with`], whose doc owns why the two are separate.
@@ -2135,6 +2151,144 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
 
     errors.extend(check_provision_binding_agreement(kb, &provisions));
     errors
+}
+
+/// 077 S3b, the step after 6b++ (decided with the user 2026-12-17: "provider should implement
+/// operations directly or indirectly", and "1 - yes") — A SORT THAT LEAVES AN OPERATION TO ITS
+/// PROVIDERS HOLDS EACH OF THEM TO IT, AT ITS PROVISION. A sort without constructors that
+/// provides a spec with no parameter (`Mid provides Sp`) and does not implement `Sp`'s body-less
+/// `name` leaves it to its providers: a call in `Mid.other(m: Self)` runs the `name` of `m`'s
+/// provider (kernel-language §5.4, "At the provision"; `synth::implements_operation`). So a
+/// provider whose values are its own — one [`provider_owes_operations`] holds, or an opaque one —
+/// that reaches `Sp` through such sorts (`W provides Mid`; `W provides Mid2`, `Mid2 provides
+/// Mid`) implements `name` itself, or a sort on the way does (`synth::implements_directly`, the
+/// test the call asks), and is refused here where none does, naming the provision written on it
+/// (`V provides Mid` with no `name`). A spec the provider provides itself is the walk above's.
+///
+/// Held here, where every load checks every provision, a provider a later load adds is held as
+/// one written beside `Mid`, and `Mid` with no provider yet loads. MEASURED before: a library of
+/// `Sp` and `Mid` alone was refused at the call ("give `Mid` a member `name`"), and a provider
+/// that implemented no `name` loaded, `Mid.other(v())` answering nothing when it ran.
+fn check_operations_left_to_providers(
+    kb: &mut KnowledgeBase,
+    provisions: &[Provision],
+    concrete: &std::collections::HashSet<Symbol>,
+    host_targets: &std::collections::HashSet<String>,
+    effects_runtime: Option<Symbol>,
+    errors: &mut Vec<crate::kb::load::LoadError>,
+) {
+    let mut by_provider: HashMap<Symbol, Vec<&Provision>> = HashMap::new();
+    for p in provisions {
+        by_provider.entry(kb.canonical_sort_sym(p.carrier)).or_default().push(p);
+    }
+    let owes = |kb: &KnowledgeBase, p: &Provision| {
+        let host_realized = host_targets.contains(kb.qualified_name_of(p.carrier));
+        provider_owes_operations(kb, p, concrete.contains(&p.carrier), host_realized)
+    };
+    let mut refused: std::collections::HashSet<(Symbol, Symbol)> = std::collections::HashSet::new();
+    // What each provided sort reaches, walked once: it does not depend on the provider.
+    let mut reach_of: HashMap<Symbol, Vec<(Symbol, Vec<Symbol>)>> = HashMap::new();
+    for p in provisions {
+        if Some(p.spec) == effects_runtime
+            || kb.is_unbacked_derived_provision(p.rid)
+            || kb.is_named_tuple_sort(p.spec)
+        {
+            continue;
+        }
+        let provider = kb.canonical_sort_sym(p.carrier);
+        if !owes(kb, p) && !kb.opaque_sorts.contains(&provider) {
+            continue;
+        }
+        let provided = kb.canonical_sort_sym(p.spec);
+        let reached = reach_of
+            .entry(provided)
+            .or_insert_with(|| {
+                let mut reached = Vec::new();
+                specs_left_to_providers(kb, &by_provider, &owes, &mut vec![provided], &mut reached);
+                reached
+            })
+            .clone();
+        // The provision the author wrote, where the loader derived this row from one
+        // (WI-1109's channel): the refusal sends the author to text in the file.
+        let written_as = kb
+            .derived_provision_origin_of(p.rid)
+            .map(|origin| kb.qualified_name_of(origin).to_string())
+            .unwrap_or_else(|| kb.qualified_name_of(p.spec).to_string());
+        let written: Vec<Symbol> = by_provider[&provider]
+            .iter()
+            .map(|row| kb.canonical_sort_sym(row.spec))
+            .collect();
+        for (spec, way) in reached {
+            if written.contains(&spec) {
+                continue;
+            }
+            let bodiless: Vec<Symbol> = crate::kb::op_requirements::operations_of_sort(kb, spec)
+                .into_iter()
+                .filter(|op| !op_is_executable(kb, *op))
+                .collect();
+            for op in bodiless {
+                let short = kb.qualified_name_of(op).rsplit('.').next().unwrap_or("").to_string();
+                let short_sym = kb.intern(&short);
+                if std::iter::once(provider)
+                    .chain(way.iter().copied())
+                    .any(|on_the_way| super::synth::implements_directly(kb, spec, on_the_way, op, short_sym))
+                {
+                    continue;
+                }
+                if !refused.insert((provider, kb.canonical_sym(op))) {
+                    continue;
+                }
+                errors.push(crate::kb::load::LoadError::UnbackedProviderOperation {
+                    carrier: kb.qualified_name_of(provider).to_string(),
+                    spec: kb.qualified_name_of(spec).to_string(),
+                    op: short,
+                    derived_from: Some(written_as.clone()),
+                });
+            }
+        }
+    }
+}
+
+/// The sorts with a dictionary and no parameter that the last sort of `path` provides, through
+/// sorts that leave their operations to their providers ([`check_operations_left_to_providers`]),
+/// each with the sorts on every way to it (the provided sort first). A witness provision on the way
+/// ([`provider_owes_operations`]) names its provider the dictionary at another type, and is no
+/// way a value of the provider takes; a cycle of provisions is walked once.
+fn specs_left_to_providers(
+    kb: &KnowledgeBase,
+    by_provider: &HashMap<Symbol, Vec<&Provision>>,
+    owes: &dyn Fn(&KnowledgeBase, &Provision) -> bool,
+    path: &mut Vec<Symbol>,
+    reached: &mut Vec<(Symbol, Vec<Symbol>)>,
+) {
+    let from = *path.last().expect("a path holds its provider");
+    let Some(rows) = by_provider.get(&from) else {
+        return;
+    };
+    for row in rows {
+        if owes(kb, row) {
+            continue;
+        }
+        let spec = kb.canonical_sort_sym(row.spec);
+        if path.contains(&spec) {
+            continue;
+        }
+        if is_parameterless_dictionary_sort(kb, spec) {
+            match reached.iter_mut().find(|(s, _)| *s == spec) {
+                Some((_, way)) => {
+                    for &on_the_way in path.iter() {
+                        if !way.contains(&on_the_way) {
+                            way.push(on_the_way);
+                        }
+                    }
+                }
+                None => reached.push((spec, path.clone())),
+            }
+        }
+        path.push(spec);
+        specs_left_to_providers(kb, by_provider, owes, path, reached);
+        path.pop();
+    }
 }
 
 /// WI-363 / WI-20260909-M8QWJ — must the PROVIDER of `p` back every operation of the spec

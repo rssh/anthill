@@ -2598,9 +2598,9 @@ fn member_projection(kb: &KnowledgeBase, ty: &Value) -> Option<(Vec<Symbol>, Str
 /// off the hot path: almost every operation body in a program reads no rigid at all, and
 /// this walk answers empty for it without asking what the operation requires.
 /// [`type_value_backed_params`] costs a `lookup_operation_info` and a `direct_requires`
-/// chain per call — the same per-operation read `any_requirement_names_spec`' doc
-/// measured at ~23 ms over a stdlib load — so it runs only once this has found something
-/// to admit.
+/// chain per call — a per-operation read measured at ~23 ms over a stdlib load, when a gate
+/// read it for every operation (WI-20260919-HXGXF) — so it runs only once this has found
+/// something to admit.
 ///
 /// THE SHAPE IT LOOKS FOR is proposal 055 §2's classified form: the loader mints a
 /// nominal type in value position as an `Expr::TypeValue`, and a BARE one (no type

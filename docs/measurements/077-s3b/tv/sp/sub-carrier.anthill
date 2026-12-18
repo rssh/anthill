@@ -1,0 +1,15 @@
+namespace test.subcarrier
+  import anthill.prelude.{Int64}
+  sort Sp
+    operation size(s: Sp) -> Int64
+  end
+  sort Shape
+    entity circle(r: Int64)
+    entity square(s: Int64)
+    provides Sp
+    operation size(s: Shape) -> Int64 = 3
+  end
+  operation req[A](a: A) -> Int64 requires Sp[A] = 1
+  operation viaVariant() -> Int64 = req(circle(r: 1))
+  operation viaVariantBound() -> Int64 = req[A = Shape](circle(r: 1))
+end

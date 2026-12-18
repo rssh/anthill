@@ -5410,8 +5410,21 @@ fn check_apply_call(
                     env.sub_goal_requires(),
                 )
             };
+            // A call written in a member of a provider with values of its own, of a spec that
+            // provider provides, runs for the value the member was given (`Mid.other(m: Self) =
+            // Sp.name()` runs for `m`), as `parameterless_provider_call` reads it: while its own
+            // dispatch runs, that provider implements an operation through its providers too
+            // (`synth::implements_operation`, decided with the user 2026-12-17).
+            let for_an_argument = env
+                .enclosing_sort()
+                .filter(|&enclosing| {
+                    sort_class(kb, enclosing) == SortClass::OwnValues
+                        && entered_at_an_instance_of(kb, env, spec_sort)
+                })
+                .map(|enclosing| call_for_an_argument(kb, enclosing, spec_sort));
             let (mut outcome, mut resolved_tree) =
                 dispatch(kb, &subst, spec_sort, op_short_sym, dispatch_carrier.clone());
+            drop(for_an_argument);
             // THE REST OF A CHAIN OF PROVISIONS (proposal 073 §1, WI-20261105-C6GK8). The
             // provision a dispatch selects may be an intermediate spec's (`Mid provides Top[C =
             // Self]`), and it answers with that spec's own member, which receives on `Self`: a
@@ -8264,12 +8277,15 @@ fn call_arg_carriers(
 /// A BINDING THE DICTIONARY DOES NOT COVER is refused: an operation of another sort whose
 /// `requires` the instance carries no slot for. Eval's dispatch through the same dictionary
 /// cannot fill its frame and raises (`expand_dispatching_dict`); left `None` here, the call
-/// fell through and ran the default in silence. NO PROGRAM REACHES THE REFUSAL, measured over
-/// the workspace: a provision's dictionary carries the requirements of the member it binds
-/// (`bound_member_requirements_of_row`), and a provider binding one spec's operations at two
-/// applications was refused as an ambiguous instance (measured before WI-20261122-CXR5B, which
-/// admits one). It is the loud form of the silent
-/// default, kept for a binding a later change leaves uncovered. The provider's OWN member
+/// fell through and ran the default in silence. A provision's dictionary carries the
+/// requirements of the member it binds, and of the member a row derived through a spec's
+/// provision takes from that spec (`bound_member_requirements_of_row`), but only where the
+/// provider provides the spec at one application: a layout holds one frame for a member. A
+/// provider at two applications through a member that reads its sort's `requires` reaches the
+/// refusal — `V provides Mid[T = Int64]` and `Mid[T = String]`, under `Mid provides Sp2[T = T]`
+/// with `Mid.name` reading `Mid requires Sz[T]`
+/// (`wi1109_derived_row_member_test::at_two_types_a_call_with_a_default_is_refused`); the
+/// default ran there before. It is the loud form of the silent default. The provider's OWN member
 /// uncovered keeps that `None`, the answer WI-1091 gave a member whose frame the instance
 /// does not lay out.
 /// `None` is also the answer for a tree that names no provider.

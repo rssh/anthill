@@ -527,6 +527,8 @@ fn a_spec_with_rule_members_is_no_marker() {
 /// `Shape`). A later load that adds a rule to a sort checked only at load is refused, as one that
 /// adds an operation is. THE CONTROL: `Base2`, with no rule, and `Base3`, which requires it, keep
 /// their domain: the check holds of `bt2(n: 1)`, whose sort requires `Base3`, and the call loads.
+/// `Base2Provider` is the provider a requirement of `Base2` finds, every `requires` searching for
+/// one (077 S3b, the step after 6b++: "Add a provider").
 ///
 /// FAILS under [RU] (a rule not counted): each refusal loads, and so does the later rule. The
 /// control passes under every switch by design.
@@ -547,6 +549,9 @@ fn a_sort_with_a_rule_is_a_spec_whatever_its_parameters() {
     requires Pickable
   end
   sort Base2 end
+  sort Base2Provider
+    provides Base2
+  end
   sort Base3
     requires Base2
   end

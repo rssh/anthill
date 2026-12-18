@@ -732,7 +732,7 @@ end
 "#,
             &[
                 "anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]",
-                "no row of `anthill.reflect.TypeValue` answers here",
+                "no `anthill.reflect.TypeValue` can be made here",
             ][..],
         ),
     ] {

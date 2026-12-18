@@ -377,8 +377,11 @@ const DESC_AT: &str = "  sort Desc\n    sort T = ?\n    operation describe(x: T)
 fn incomparable_heads_tie_and_a_chain_is_ranked() {
     // `Being` and `Animal` have no constructors: a `requires` naming a sort with constructors is
     // refused (proposal 074 stage 5), and only `dog` is built here.
-    let animals = "  sort Being\n  end\n  sort Animal\n    requires Being\n  end\n  sort Dog\n    \
-                   requires Animal\n    entity dog\n  end\n";
+    // A provider of `Being` and of `Animal`: a `requires` searches for one (077 S3b.6b++, one
+    // search).
+    let animals = "  sort Being\n  end\n  sort BeingProvider\n    provides Being\n  end\n  \
+                   sort Animal\n    requires Being\n  end\n  sort AnimalProvider\n    provides Animal\n  \
+                   end\n  sort Dog\n    requires Animal\n    entity dog\n  end\n";
     let tri = format!(
         "namespace test.r6.three\n  import anthill.prelude.{{Int64}}\n{DESC_AT}{animals}  sort Tri\n    \
          sort A = ?\n    sort B = ?\n    sort C = ?\n    entity tri(a: A, b: B, c: C)\n  end\n  \
@@ -556,7 +559,8 @@ fn an_arrow_parameter_is_met_as_itself() {
     let program = |param: &str, arg: &str, callback: &str| {
         format!(
             "namespace test.r6.arrow\n  import anthill.prelude.{{Int64, String, List, Nothing}}\n  sort Runner\n    \
-             sort F = ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  sort Cat\n    \
+             sort F = ?\n    operation run(f: F) -> Int64\n  end\n  sort Animal\n  end\n  \
+             sort AnimalProvider\n    provides Animal\n  end\n  sort Cat\n    \
              requires Animal\n    entity cat\n  end\n  sort Dog\n    requires Animal\n    entity dog\n  \
              end\n  sort AnimalRunner\n    \
              provides Runner[F = ({param}) -> Int64]\n    operation run(f: ({param}) -> Int64) -> \
@@ -636,35 +640,46 @@ fn the_callers_evidence_is_read_through_its_requirements_contracts() {
     );
 }
 
-/// A PART'S MISSING INSTANCE IS TOLD BY THE GOAL IT FAILED AT. `part[C](x: C, k: Keyed[K =
-/// Float]) requires TypeValue[T = C] = tyOf(pair(x, k))`, with `Keyed requires Desc[T = K]`: the
-/// part `Keyed[K = Float]` has no `TypeValue` because no `Desc[T = Float]` exists, and it was told
-/// to pass a value of a sort with every type argument written, which it is. Its direct twin
-/// `tyOf(k)` is told the missing `Desc`; so is the part now, and the provision repairs both.
+/// A PART'S `TypeValue` HOLDS WHATEVER ITS SORT REQUIRES, AND ITS CONSTRUCTION IS ASKED THAT.
+/// `part[C](x: C, k: Keyed[K = Float]) requires TypeValue[T = C] = tyOf(pair(x, k))`, with `Keyed
+/// requires Desc[T = K]`: the part `Keyed[K = Float]` has a `TypeValue`, made from its type (077
+/// S3b, the step after 6b++), and `part` loads. The call `part(1, Keyed.keyed(k: 1.5))`
+/// constructs a `Keyed` at `Float`, where no `Desc` holds: the construction is refused naming
+/// `Desc`, and the provision repairs it.
 ///
-/// FAILS with the part kept as a bool: the library's advice.
+/// FAILS at `1ae906acf`, where the part's stored `TypeValue` row carried `Keyed`'s `requires`:
+/// `part` itself was refused at `tyOf`, "holds `test.r6.keyed.Keyed[K = anthill.prelude.Float]`".
 #[test]
-fn a_parts_missing_instance_is_told_by_the_goal_it_failed_at() {
-    let program = |extra: &str| {
+fn a_parts_type_value_holds_and_its_construction_is_asked_the_requirement() {
+    let program = |extra: &str, go: &str| {
         format!(
             "namespace test.r6.keyed\n  import anthill.prelude.{{Int64, Float, Pair}}\n  import \
              anthill.prelude.Pair.{{pair}}\n  import anthill.reflect.{{TypeValue}}\n  sort Desc\n    \
              sort T = ?\n    operation describe(x: T) -> Int64\n  end\n{extra}  sort Keyed\n    sort K = \
              ?\n    requires Desc[T = K]\n    entity keyed(k: K)\n  end\n  operation tyOf[B](x: B) -> \
              Int64 requires TypeValue[T = B] = 1\n  operation part[C](x: C, k: Keyed[K = Float]) -> \
-             Int64 requires TypeValue[T = C] = tyOf(pair(x, k))\n  operation go() -> Int64 = part(1, \
-             Keyed.keyed(k: 1.5))\nend\n"
+             Int64 requires TypeValue[T = C] = tyOf(pair(x, k))\n{go}end\n"
         )
     };
-    let errs = load_errors_of(&program(""));
+    let go = "  operation go() -> Int64 = part(1, Keyed.keyed(k: 1.5))\n";
+    let errs = load_errors_of(&program("", ""));
+    assert!(errs.is_empty(), "the part has a `TypeValue`: {errs:#?}");
+    let errs = load_errors_of(&program("", go));
     assert_refused_naming(
         &errs,
-        &["holds `test.r6.keyed.Keyed[K = anthill.prelude.Float]`", "no impl provides test.r6.keyed.Desc"],
-        "the part",
+        &[
+            "cannot be supplied for the construction `test.r6.keyed.Keyed.keyed`",
+            "no impl provides test.r6.keyed.Desc",
+        ],
+        "the construction",
     );
-    assert!(errs.iter().all(|e| !e.contains("every type argument of it written")), "{errs:#?}");
+    assert!(
+        errs.iter().all(|e| !e.contains("holds `test.r6.keyed.Keyed[K = anthill.prelude.Float]`")),
+        "{errs:#?}"
+    );
     let repaired = program(
         "  sort FloatDesc\n    provides Desc[T = Float]\n    operation describe(x: Float) -> Int64 = 2\n  end\n",
+        go,
     );
     assert_eq!(run_int64(&repaired, "test.r6.keyed.go"), Ok(1));
 }

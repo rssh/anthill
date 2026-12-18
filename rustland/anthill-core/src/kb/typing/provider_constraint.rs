@@ -316,8 +316,8 @@ pub(crate) fn provider_requirement_goal_with_provider(
 
 /// The type a `TypeValue` dictionary is the evidence of — the one walk `TypeValue.type_value`
 /// reads its answer off (`eval::builtins::type_of_dictionary`) and a dictionary handed to a
-/// rule's guard binds its carrier by. `impl` names the head, and the subs after the head's own
-/// sort-level requirements carry one argument each, in declaration order. A pattern's open slot
+/// rule's guard binds its carrier by. `impl` names the head, and the subs carry one argument
+/// each, in declaration order. A pattern's open slot
 /// (proposal 071 §1.6) is `open_slot`, which only the evaluator's error layer names. A tuple's
 /// dictionary holds its labels beside its subs, one per component, in the type's order, and
 /// reads as the tuple type they name. `Err` with why where the layout does not fit, or a slot
@@ -366,17 +366,14 @@ pub(crate) fn type_of_type_value_dictionary(
         // does not unify with it.
         return Ok(kb.make_sort_ref(head));
     }
-    // The head's own type parameters in DECLARATION order — the order `type_value_derive`
-    // emits the conditions in — after the carrier's own sort-level `requires`, which come
-    // first in a provision's chain (`provider_dict_chain`): `Map requires Eq[T = K]` shifts
-    // every condition by one.
+    // The head's own type parameters in DECLARATION order, one sub each and nothing else: the
+    // instance is made from the type (`synth::sort_type_value_instance`), and holds nothing its
+    // sort `requires` (077 S3b, the step after 6b++).
     let params: Vec<String> = kb.type_params_of_sort(head);
-    let base = provider_dict_entries(kb, head, None).len();
-    if base + params.len() != arity {
+    if params.len() != arity {
         return Err(format!(
-            "`{}` has {} type parameter(s) after {base} sort-level requirement(s), but its \
-             dictionary carries {arity} sub-instance(s); `type_value_derive` and this reader \
-             disagree about the layout",
+            "`{}` has {} type parameter(s), but its dictionary carries {arity} sub-instance(s); \
+             `synth::sort_type_value_instance` and this reader disagree about the layout",
             kb.qualified_name_of(head),
             params.len(),
         ));
@@ -384,7 +381,7 @@ pub(crate) fn type_of_type_value_dictionary(
     let mut bindings: Vec<(Symbol, TermId)> = Vec::with_capacity(params.len());
     for (i, name) in params.iter().enumerate() {
         let sub = dict
-            .sub(base + i)
+            .sub(i)
             .ok_or_else(|| format!("dictionary sub {i} missing below arity {arity}"))?;
         // Proposal 074 stage 8 (H5): a parameter the type leaves unwritten stays unwritten —
         // `Option`'s dictionary names `Option`, `Pair[A = Int64]`'s `Pair[A = Int64]`.

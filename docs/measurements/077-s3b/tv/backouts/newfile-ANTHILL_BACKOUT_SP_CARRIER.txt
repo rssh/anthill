@@ -1,0 +1,13 @@
+== new file, ANTHILL_BACKOUT_SP_CARRIER
+[   1s] test result: FAILED. 3 passed; 2 failed; 0 ignored; 0 measured; 10869 filtered out; finished in 0.82s
+[   1s] error: test failed, to rerun pass `-p anthill-core --test wi_tests`
+[   1s] error: 1 target failed:
+wi_v69ps_s3b_type_value_made_from_the_type_test::a_requirements_written_carrier_chooses_the_provider
+wi_v69ps_s3b_type_value_made_from_the_type_test::every_type_answers_itself
+`-p anthill-core --test wi_tests`
+[   1s] thread 'wi_v69ps_s3b_type_value_made_from_the_type_test::a_requirements_written_carrier_chooses_the_provider' (323726) panicked at anthill-core/tests/common/mod.rs:1260:5:
+[   1s] a call at `Van`: expected a refusal, got a clean load
+[   1s] thread 'wi_v69ps_s3b_type_value_made_from_the_type_test::every_type_answers_itself' (323728) panicked at anthill-core/tests/include/wi_v69ps_s3b_type_value_made_from_the_type_test.rs:27:9:
+[   1s] assertion `left == right` failed: test.tvmade.shapes.tvArrow
+[   1s]   left: "Function[E = {}, A = Int64, B = Bool]"
+[   1s]  right: "Function[A = Int64, B = Bool, E = {}]"

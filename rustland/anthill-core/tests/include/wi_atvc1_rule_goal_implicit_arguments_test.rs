@@ -600,6 +600,10 @@ namespace atvc1.pat
   -- `Base` declares no constructor: a `requires` naming one is refused (proposal 074 stage 5).
   sort Base
   end
+  -- A provider of `Base`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort BaseProvider
+    provides Base
+  end
   sort Boom
     requires Base
     entity boom(why: String)

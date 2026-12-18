@@ -1,0 +1,8 @@
+namespace tvend
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  sort Money2 end
+
+  operation tvEnd() -> Type = TypeValue.type_value[Money2]()
+end

@@ -1,0 +1,24 @@
+namespace test.r5.keyedreq
+  import anthill.prelude.{Int64, Float, Type, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{TypeValue, TypePattern}
+  sort Desc
+    sort T = ?
+    operation describe(x: T) -> Int64
+  end
+  sort IntDesc
+    provides Desc[T = Int64]
+    operation describe(x: Int64) -> Int64 = 1
+  end
+  sort Keyed
+    sort K = ?
+    requires Desc[T = K]
+    entity keyed(k: K)
+  end
+  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
+  operation catchIt[P](x: P) -> Int64 requires TypePattern[T = P], TypeValue[T = P] =
+    match Error.reify(lambda () -> Error.raise(x))
+      case ok(v) -> 1
+      case err(e) -> 2
+  operation ask(x: Keyed[K = Float]) -> Int64 = catchIt(x)
+end

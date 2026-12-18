@@ -1,0 +1,8 @@
+namespace tv3c
+  import anthill.prelude.{Int64, String, Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  operation callerA() -> Type = tvr[Int64]()
+  operation callerB() -> Type = tvr[String]()
+end

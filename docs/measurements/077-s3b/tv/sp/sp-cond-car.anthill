@@ -1,0 +1,22 @@
+namespace test.m32c2.cond
+  import anthill.prelude.{Int64, Bool, List}
+  sort Sp
+    operation size(s: Sp) -> Int64
+  end
+  sort Gate
+    sort T = ?
+    operation gate(x: T) -> Int64
+  end
+  sort Car
+    entity car(n: Int64)
+    provides Sp
+    operation size(c: Car) -> Int64 = 40
+  end
+  sort Van
+    entity van(n: Int64)
+    provides Sp :- Gate[T = Van]
+    operation size(c: Van) -> Int64 = 2
+  end
+  operation req[A](a: A) -> Int64 requires Sp[A] = 1
+  operation required() -> Int64 = req(car(n: 1))
+end

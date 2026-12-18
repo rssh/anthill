@@ -1,0 +1,88 @@
+
+namespace wisqzpq.tp
+  import anthill.prelude.{Int64, Type, Bool, Option, Result, Stream, Nothing, Function}
+  import anthill.prelude.Console.{ConsoleOutput}
+  import anthill.prelude.Option.{some, none}
+  import anthill.reflect.{TypeValue, TypePattern, TypeValuePattern, type_admits, term_as_sort, as_term}
+  import anthill.reflect.typing.{Contravariant}
+  sort Boom
+    sort Reason = ?
+    entity boom(reason: Reason)
+  end
+  sort IoError
+  end
+  sort FileNotFound
+    requires IoError
+    entity file_not_found
+  end
+  sort Animal
+  end
+  sort Cat
+    requires Animal
+    entity cat
+  end
+  sort Bag
+    sort T = ?
+  end
+  sort Sink
+    sort T = ?
+  end
+  fact Contravariant(sort: Sink, param: T)
+  sort Box
+    sort V = ?
+  end
+  sort Wide
+    sort W = ?
+  end
+  sort Narrow
+    requires Wide[W = Int64]
+  end
+  sort Narrow2
+    sort Q = ?
+    requires Wide[W = Q]
+  end
+  sort Narrower
+    requires Narrow2[Q = String]
+  end
+  sort NestedQ
+    sort Q = ?
+    requires Wide[W = Option[T = Q]]
+  end
+  sort Pr
+    sort L = ?
+    entity left(l: L)
+  end
+  entity Point(x: Int64)
+  sort Crate
+    sort V = ?
+    entity crate(V: V)
+  end
+  sort IntFn = (Int64) -> Int64
+  sort CatOut = (Int64) -> Cat
+  sort AnimalIn = (Animal) -> Int64
+  sort CatIn = (Cat) -> Int64
+  sort Forger
+    entity forger
+    operation type_value() -> Type = Animal
+  end
+  sort Forger2
+    entity forger2
+    operation type_value(n: Int64) -> Bool = true
+  end
+  sort Shape
+    operation area(s: Shape) -> Int64
+  end
+  sort Square
+    entity square
+    provides Shape
+    operation area(s: Square) -> Int64 = 1
+  end
+  sort D
+    operation admitsAt[P](t: Type) -> Bool requires TypePattern[T = P] =
+      TypePattern.admits[T = P](t)
+    operation shape(n: Int64) -> Bool = admitsAt[P = Shape](Square)
+    operation shapeOther(n: Int64) -> Bool = admitsAt[P = Shape](Boom)
+    operation squareShape(n: Int64) -> Bool = admitsAt[P = Square](Shape)
+    operation shapeSelf(n: Int64) -> Bool = admitsAt[P = Shape](Shape)
+  end
+end

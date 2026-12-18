@@ -796,6 +796,10 @@ namespace {ns}
     rule p(?x)
     rule p(0) :- true
   end
+  -- A provider of `Spec`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort SpecProvider
+    provides Spec
+  end
   sort A
     entity a1
     requires {ns}.Spec
@@ -830,6 +834,10 @@ namespace wi80zv8.guard3
   sort Spec
     rule p(?x)
     rule p(0) :- true
+  end
+  -- A provider of `Spec`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort SpecProvider
+    provides Spec
   end
   sort A
     entity a1

@@ -1,0 +1,27 @@
+namespace rc
+  import anthill.prelude.{Int64}
+
+  sort Desc
+    sort T = ?
+    operation describe(x: T) -> Int64
+  end
+
+  sort Animal end
+  sort AnimalProvider
+    provides Animal
+  end
+
+  sort Cat
+    requires Animal
+    entity cat
+    provides Desc[T = Cat]
+    operation describe(x: Cat) -> Int64 = 2
+  end
+
+  sort AnimalDesc
+    provides Desc[T = Animal]
+    operation describe(x: Animal) -> Int64 = 1
+  end
+
+  operation go() -> Int64 = Desc.describe(cat)
+end

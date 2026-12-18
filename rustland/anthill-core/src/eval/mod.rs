@@ -544,7 +544,8 @@ impl ErrorLayer {
             let sort = r(kb, qn);
             crate::kb::typing::account_type_value_evidence(kb, sort).unwrap_or_else(|| {
                 disagree(&format!(
-                    "no unconditional `TypeValue` row of `{qn}`, a payload the runtime raises"
+                    "`{qn}`, a payload the runtime raises, has no constant `TypeValue`: it has \
+                     a type parameter, it is abstract, or `anthill.reflect.TypeValue` is not loaded"
                 ))
             })
         };

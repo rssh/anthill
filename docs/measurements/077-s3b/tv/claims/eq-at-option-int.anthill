@@ -1,0 +1,7 @@
+namespace tvr5
+  import anthill.prelude.{Int64, Float, String, Type, Option}
+  import anthill.reflect.{TypeValue, Term}
+  import anthill.prelude.PartialEq
+  operation eqOf[X]() -> Int64 requires PartialEq[T = X] = 1
+  operation go() -> Int64 = eqOf[X = Option[Int64]]()
+end

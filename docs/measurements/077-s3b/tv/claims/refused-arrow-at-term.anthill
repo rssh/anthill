@@ -1,0 +1,6 @@
+namespace tvr2
+  import anthill.prelude.{Int64, Float, String, Type, Option}
+  import anthill.reflect.{TypeValue, Term}
+  import anthill.prelude.PartialEq
+  operation f() -> Type = TypeValue.type_value[(Term) -> Int64]()
+end

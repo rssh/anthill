@@ -1,0 +1,36 @@
+namespace dftwob
+  import anthill.prelude.{Int64, String}
+  import anthill.realization.runtime.Dictionary
+  sort Sz
+    sort T = ?
+    operation tagOf() -> Int64
+  end
+  sort IntSz
+    provides Sz[T = Int64]
+    operation tagOf() -> Int64 = 10
+  end
+  sort StrSz
+    provides Sz[T = String]
+    operation tagOf() -> Int64 = 30
+  end
+  sort Sp2
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Mid
+    sort T = ?
+    requires Sz[T = T]
+    provides Sp2[T = T]
+    operation name(x: T) -> Int64 = Sz[T = T].tagOf() + 50
+  end
+  sort V
+    entity v
+    provides Mid[T = Int64]
+    provides Mid[T = String]
+  end
+  operation atInt() -> Int64 = Sp2.name(3)
+  operation atStr() -> Int64 = Sp2.name("s")
+  operation nameVia(d: Sp2, x: d.T) -> Int64 = Sp2.name(x)
+  operation viaDictAtInt() -> Int64 = nameVia(Dictionary.instance[Sp2[T = Int64]](), 3)
+  operation viaDictAtStr() -> Int64 = nameVia(Dictionary.instance[Sp2[T = String]](), "s")
+end

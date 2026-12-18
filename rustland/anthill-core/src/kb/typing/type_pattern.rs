@@ -1150,19 +1150,19 @@ fn named_type_param(kb: &KnowledgeBase, v: &Value) -> Option<Symbol> {
 
 /// Proposal 071 §1.3 — the `TypeValue` evidence of `sort`, a sort the RUNTIME raises a value
 /// of with no operation behind the raise to thread it: a `match` with no arm that fits, a
-/// stream pulled. Its type is fixed, so its evidence is a constant (user, 2026-10-24):
-/// `sort`'s derived row, which must be unconditional — a sort with no type parameter and no
-/// `requires`, whose dictionary is `Dictionary(impl: sort)`. `None` where it is not, or where
-/// that dictionary is refused (a supplier tie), which the caller reports as a library its
-/// evaluator was not written for.
+/// stream pulled. Its type is fixed, so its evidence is a constant (user, 2026-10-24): the
+/// instance made from its type (`synth::sort_type_value_instance`), which for a sort with no
+/// type parameter is `Dictionary(impl: sort)`, whatever the sort requires. `None` where
+/// `sort` has a type parameter, where it has no `TypeValue` (an abstract `sort T = ?`,
+/// [`super::synth::type_value_is_made_for`]), or where no `TypeValue` is loaded, which the
+/// caller reports as a library its evaluator was not written for — and where its dictionary is
+/// refused (a supplier tie).
 pub(crate) fn account_type_value_evidence(
     kb: &mut KnowledgeBase,
     sort: Symbol,
 ) -> Option<crate::eval::value::Dictionary> {
     let type_value = kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
-    let derived = provides_rows_of_provider(kb, sort)
-        .any(|row| same_sort_canonical(kb, row.spec_base, type_value));
-    if !derived || dict_layout(kb, type_value, sort, None).arity() != 0 {
+    if !kb.type_param_syms_of(sort).is_empty() || !super::synth::type_value_is_made_for(kb, sort) {
         return None;
     }
     let ops = dictionary_operations(kb, sort, type_value, None).ok()?;

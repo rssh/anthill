@@ -1,0 +1,17 @@
+namespace lo12
+  import anthill.prelude.{Int64}
+  sort Sp
+    operation name() -> Int64
+  end
+  sort Mid
+    sort T = ?
+    provides Sp
+    operation other(m: Mid[T]) -> Int64 = Sp.name()
+  end
+  sort W
+    entity w
+    provides Mid[Int64]
+    operation name() -> Int64 = 42
+  end
+  operation drive() -> Int64 = Mid.other(w())
+end

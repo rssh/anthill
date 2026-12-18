@@ -1,0 +1,17 @@
+namespace tv3
+  import anthill.prelude.{Int64, Bool, Type, Option, List, Nothing}
+  import anthill.reflect.{TypeValue, TypePattern}
+
+  sort Animal end
+  sort Cat
+    requires Animal
+    entity cat
+  end
+
+  operation tvCat() -> Type = TypeValue.type_value[Cat]()
+  operation tvOptInt() -> Type = TypeValue.type_value[Option[Int64]]()
+  operation tvNothing() -> Type = TypeValue.type_value[Nothing]()
+  operation tvListNothing() -> Type = TypeValue.type_value[List[Nothing]]()
+  operation patCat() -> Bool = TypePattern.admits[Cat](Cat)
+  operation patCatInt() -> Bool = TypePattern.admits[Cat](Int64)
+end

@@ -1,0 +1,6 @@
+namespace opentve
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tvNothingWritten() -> Type = TypeValue.type_value()
+end

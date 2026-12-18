@@ -1,0 +1,34 @@
+namespace tvc
+  import anthill.prelude.{Int64, String, Bool, Type, Option, List}
+  import anthill.prelude.Option.{some, none}
+  import anthill.prelude.PartialEq.{eq}
+  import anthill.reflect.{TypeValue}
+  import anthill.realization.runtime.{Dictionary}
+
+  sort Pair[A, B]
+    entity pair(a: A, b: B)
+  end
+
+  sort Mon[M[T]]
+    operation pure[A](a: A) -> M[A]
+  end
+  sort OptionMon
+    provides Mon[M = Option]
+    operation pure[A](a: A) -> Option[A] = some(a)
+  end
+
+  operation ground() -> Type = TypeValue.type_value[Int64]()
+  operation bareOption() -> Type = TypeValue.type_value[Option]()
+  operation openOption() -> Type = TypeValue.type_value[Option[?]]()
+  operation pairA() -> Type = TypeValue.type_value[Pair[A = Int64]]()
+  operation tyOf[B](x: B) -> Type requires TypeValue[B] = B
+  operation viaNone() -> Type = tyOf(none)
+  operation tOf(m: Mon) -> Type requires TypeValue[m.M] = m.M
+  operation viaDict() -> Type = tOf(Dictionary.instance[Mon[M = Option]]())
+  operation builtOver[E]() -> Type requires TypeValue[E] = TypeValue.type_value[Option[E]]()
+  operation built() -> Type = builtOver[Int64]()
+  operation sameAsWritten() -> Bool = eq(TypeValue.type_value[Option[Int64]](), Option[Int64])
+  operation arrow() -> Type = TypeValue.type_value[(Int64) -> Int64]()
+  operation tuple() -> Type = TypeValue.type_value[(a: Int64, b: String)]()
+  operation dictOfOption() -> TypeValue[T = Option] = Dictionary.instance[TypeValue[T = Option]]()
+end

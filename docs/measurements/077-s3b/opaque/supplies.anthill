@@ -1,0 +1,14 @@
+namespace lo1
+  import anthill.prelude.{Int64}
+
+  sort Ticker
+    operation now() -> Int64
+  end
+
+  sort Clock
+    provides Ticker
+    operation now() -> Int64 = 42
+  end
+
+  operation tick() -> Int64 = Ticker.now()
+end

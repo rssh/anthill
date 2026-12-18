@@ -1,0 +1,10 @@
+namespace rq1
+  import anthill.prelude.{Int64}
+  sort Base
+  end
+  sort Tag
+    requires Base
+    entity tag(n: Int64)
+  end
+  operation mk() -> Tag = tag(n: 1)
+end

@@ -1,0 +1,28 @@
+namespace test.r5.noinst
+  import anthill.prelude.{Int64, Type, Pair}
+  import anthill.prelude.Pair.{pair}
+  import anthill.reflect.{TypeValue}
+  sort Coll
+    sort T = ?
+    operation size(s: Self) -> Int64
+  end
+  sort Bag
+    sort T = ?
+    provides Coll[T = T]
+    entity bag(x: T)
+    operation size(s: Bag[T = T]) -> Int64 = 3
+  end
+  sort Shape
+    sort T = ?
+    operation area(s: T) -> Int64
+  end
+  sort Wrap
+    sort V = ?
+    entity wrap(v: V)
+    entity other(n: Int64)
+  end
+  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
+  operation spec[C](s: Coll[T = C]) -> Type = tyOf(s)
+  operation part[C](x: C, s: Shape) -> Type requires TypeValue[T = C] = tyOf(pair(x, s))
+  operation variant[C](w: Wrap.wrap[V = C]) -> Type = tyOf(w)
+end

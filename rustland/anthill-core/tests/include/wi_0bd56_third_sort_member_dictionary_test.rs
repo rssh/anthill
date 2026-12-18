@@ -257,6 +257,10 @@ namespace test.bd56.zawx9
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort Cat
     requires Animal
     entity cat(n: Int64)

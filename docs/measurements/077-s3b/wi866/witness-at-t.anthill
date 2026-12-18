@@ -1,0 +1,30 @@
+namespace w866s
+  import anthill.prelude.{Int64}
+  sort Sz
+    sort T = ?
+    operation size(x: T) -> Int64
+  end
+  sort IntSz
+    provides Sz[T = Int64]
+    operation size(x: Int64) -> Int64 = 1
+  end
+  sort Sp2
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Mid
+    sort T = ?
+    requires Sz[T = T]
+    provides Sp2[T = T]
+    operation other(m: Self) -> Int64 = 0
+    operation name(x: T) -> Int64 = Sz.size(x) + 50
+  end
+  sort V
+    entity v
+    provides Mid[T = Int64]
+    provides Sz[T = V]
+    operation size(x: V) -> Int64 = 2
+  end
+  operation atInt() -> Int64 = Sp2.name(3)
+  operation atV() -> Int64 = Sp2.name(v)
+end

@@ -54,6 +54,10 @@ namespace q9
   import anthill.reflect.{SortDomain}
   sort Base
   end
+  -- A provider of `Base`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort BaseProvider
+    provides Base
+  end
   sort Boom
     requires Base
     entity boom(why: String)

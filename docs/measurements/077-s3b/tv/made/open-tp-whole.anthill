@@ -1,0 +1,6 @@
+namespace opentpw
+  import anthill.prelude.{String, Bool}
+  import anthill.reflect.{TypePattern}
+
+  operation tpOpen() -> Bool = TypePattern.admits[?](String)
+end

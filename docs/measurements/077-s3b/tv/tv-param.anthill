@@ -1,0 +1,7 @@
+namespace p
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tv[B](x: B) -> Type = TypeValue.type_value[T = B]()
+  operation go() -> Type = tv(1)
+end

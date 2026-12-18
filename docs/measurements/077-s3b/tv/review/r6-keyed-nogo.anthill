@@ -1,0 +1,16 @@
+namespace test.r6.keyed
+  import anthill.prelude.{Int64, Float, Pair}
+  import anthill.prelude.Pair.{pair}
+  import anthill.reflect.{TypeValue}
+  sort Desc
+    sort T = ?
+    operation describe(x: T) -> Int64
+  end
+  sort Keyed
+    sort K = ?
+    requires Desc[T = K]
+    entity keyed(k: K)
+  end
+  operation tyOf[B](x: B) -> Int64 requires TypeValue[T = B] = 1
+  operation part[C](x: C, k: Keyed[K = Float]) -> Int64 requires TypeValue[T = C] = tyOf(pair(x, k))
+end

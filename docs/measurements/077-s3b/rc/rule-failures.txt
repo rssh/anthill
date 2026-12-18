@@ -1,0 +1,2 @@
+wi_qmfc5_typed_head_anchor_test::a_refining_carrier_answers_the_same_in_both_tiers
+`-p anthill-core --test wi_tests`

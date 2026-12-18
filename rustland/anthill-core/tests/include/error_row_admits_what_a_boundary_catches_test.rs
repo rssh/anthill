@@ -36,6 +36,10 @@ namespace test.rowcatch
   import anthill.prelude.Result.{ok, err}
   sort Wide
   end
+  -- A provider of `Wide`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort WideProvider
+    provides Wide
+  end
   sort Broad
     requires Wide
     entity broad(n: Int64)

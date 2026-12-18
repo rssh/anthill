@@ -20,7 +20,16 @@
 //! 3. The dictionary IS the type: `Dictionary(sub₀ … subₙ₋₁, impl: S)` names the head in
 //!    `impl` and carries one sub per condition, so the answer is a walk of the evidence.
 //!
-//! ── WHICH TESTS FAIL WHEN EACH PART IS BACKED OUT ────────────────────────────────
+//! ── SINCE 077 S3b (the step after 6b++) ──────────────────────────────────────────
+//!
+//! No row is stored. A goal `TypeValue[T = τ]` at a sort's type is answered by an instance made
+//! from `τ` where the call needs it (`synth::sort_type_value_instance`): the sort, and one
+//! sub-instance per type parameter in declaration order. Nothing the sort requires is asked of
+//! it ("TypeValue is not a provision", decided with the user 2026-12-15). The back-outs below are
+//! the derivation's, as they were measured; `type_value_derive::run` now only refuses a written
+//! row.
+//!
+//! ── WHICH TESTS FAIL WHEN EACH PART IS BACKED OUT (the derivation, before 077 S3b) ──
 //!
 //! Remove the `type_value_derive::run` call: every row of `a_written_type_answers_itself`
 //! fails as a LOAD refusal ("no impl provides anthill.reflect.TypeValue"), and
@@ -179,8 +188,9 @@ fn a_carrier_with_its_own_requires_still_answers() {
     );
 }
 
-/// DERIVED-ONLY (065 §2). A hand-written provision is a load error naming the carrier —
-/// a forgeable instance would make `type_value()` a claim instead of a fact.
+/// DERIVED-ONLY (065 §2): `TypeValue` cannot be provided, every type's `TypeValue` is made from the
+/// type (kernel-language §5.4, 077 S3b). A provision a program writes is a load error naming the
+/// carrier — one could answer the wrong type.
 #[test]
 fn a_hand_written_provision_is_refused() {
     let src = r#"
@@ -196,7 +206,8 @@ end
     let errs = refusals(src);
     assert!(
         errs.iter()
-            .any(|e| e.contains("wihxgxf.written.Boom") && e.contains("DERIVED")),
+            .any(|e| e.contains("wihxgxf.written.Boom")
+                && e.contains("`TypeValue` cannot be provided: every type's `TypeValue` is made from the type")),
         "a written `provides TypeValue` must be refused naming the carrier; got {errs:?}"
     );
 }
@@ -211,102 +222,57 @@ fn the_same_sort_without_the_clause_loads_and_answers() {
     assert_eq!(type_answer(&src, "wihxgxf.tv.D.c"), "Boom");
 }
 
-/// THE GATE'S OTHER HALF. `type_value_derive` derives nothing unless something REQUIRES
-/// `TypeValue`, and a requirement can be written at the SORT level as well as on an
-/// operation. Every other row here uses the operation-level spelling, so this is the only
-/// one that drives `any_requirement_names_spec`'s `SortRequiresInfo` branch — and it is
-/// the spelling 065 §6 says step 3's migration needs (a sort parameter read as a value,
-/// so "the sort gains `requires TypeValue[T = T]`").
+/// A SORT-LEVEL `requires TypeValue` IS ANSWERED BY THE TYPE AT ITS CONSTRUCTION. `Holder
+/// requires TypeValue[T = V]`, and its member reads `V`'s type: `Holder.vty(holder(v: 1))`
+/// answers `Int64`, and over `holder(v: "a")` `String`. The construction fills the requirement
+/// with the instance made from `V`'s type where it stands (077 S3b, the step after 6b++).
 ///
-/// Asserted on the DERIVED ROWS rather than on a call, because the question is whether
-/// the gate opened, not whether dispatch works — the rows appearing at all is the answer,
-/// and `a_written_type_answers_itself` already drives the dispatch.
+/// Until that step this row asserted the derivation gate: a sort-level `requires TypeValue` made
+/// the loader store `Holder`'s row. No row is stored now ([`no_type_value_row_is_stored`]).
 ///
-/// BACK-OUT: delete the `SortRequiresInfo` scan from `any_requirement_names_spec` and
-/// this row fails with zero derived rows, while every other row in the file still passes.
+/// FAILS with `sort_type_value_instance` answering nothing, as 10 580 of `wi_tests`' 10 864 tests
+/// do: the standard library does not load, its `Error.raise` at `EmptyStream` needing a
+/// `TypeValue` (MEASURED 2026-12-16).
 #[test]
-fn a_sort_level_requires_opens_the_gate() {
+fn a_sort_level_requires_is_answered_at_the_construction() {
     let src = r#"
 namespace wihxgxf.sortreq
-  import anthill.prelude.{Int64}
+  import anthill.prelude.{Int64, Type}
   import anthill.reflect.{TypeValue}
   sort Holder
     sort V = ?
     requires TypeValue[T = V]
     entity holder(v: V)
+    operation vty(h: Self) -> Type = TypeValue.type_value[T = V]()
   end
+  operation c(n: Int64) -> Type = Holder.vty(holder(v: 1))
+  operation s(n: Int64) -> Type = Holder.vty(holder(v: "a"))
 end
 "#;
-    assert_eq!(refusals(src), Vec::<String>::new());
-    let kb = crate::common::load_kb_with(src);
-    let rows: Vec<(String, String)> = crate::common::sort_provisions_all(&kb)
-        .into_iter()
-        .filter(|(_, spec)| spec == "anthill.reflect.TypeValue")
-        .collect();
-    assert!(
-        rows.iter().any(|(c, _)| c == "wihxgxf.sortreq.Holder"),
-        "a SORT-level `requires TypeValue` must open the gate and derive `Holder`'s row;          got {rows:?}"
-    );
+    assert_eq!(type_answer(src, "wihxgxf.sortreq.c"), "Int64");
+    assert_eq!(type_answer(src, "wihxgxf.sortreq.s"), "String");
 }
 
-/// THE GATE HAS OPENED, AND THE TRANSITION IS THE POINT OF THIS ROW NOW.
+/// NO `TypeValue` ROW IS STORED, AND THE TYPE ANSWERS AT THE CALL. "TypeValue is not a
+/// provision" (decided with the user 2026-12-15): the loader stores no `provides TypeValue` fact
+/// for any sort, the user's `Box` included, and `tv[B = Box[V = Int64]](0)` answers
+/// `Box[V = Int64]`, its instance made from the type (`synth::sort_type_value_instance`).
 ///
-/// It used to assert the CONTROL — that a program requiring `TypeValue` nowhere derives
-/// NOTHING — and that was the cost argument (~113ms/load unconditionally, 0 gated). The
-/// gate's own comment predicted the end of it: "step 3 is what makes the clause appear at
-/// every rigid value read, and at that point the gate opens BY ITSELF: it keys on the
-/// REQUIREMENT existing, so step 3 removes nothing and there is no flag left behind."
+/// Until 077 S3b (the step after 6b++) this row asserted the opposite: `TypePattern`'s condition
+/// held the derivation gate open, and every sort carried a stored row.
 ///
-/// WI-20260921-28TAT IS WHEN THAT ARRIVED, one step earlier than expected and from the
-/// prelude rather than from a user's rigid read: `Error.reify requires ErrorTag[T = T1]`
-/// with `Error provides ErrorTag[T = T] :- TypeValue[T = T]`. Every program that loads
-/// the prelude — which is every program — now carries a standing demand for `TypeValue`,
-/// so the derivation runs and the gate is permanently open. Proposal 071 added a second
-/// condition of the same shape, `TypeValuePattern provides TypePattern[T = T] :-
-/// TypeValue[T = T]`, and since its stage (c) (WI-20261016-YM8HD) it is the one:
-/// `Error.reify requires TypePattern[T = T1]`, and `ErrorTag` is retired. The condition is a
-/// demand whether or not anything requires `TypePattern`, so the gate no longer hangs on
-/// `reify`'s clause.
-///
-/// WHAT THIS ROW STILL GUARANTEES, and it is why it was kept rather than deleted: the
-/// gate is not DEAD. It is still the predicate that decides, and the assertion now names
-/// the clause that opens it — so a change breaking `any_requirement_names_spec`'
-/// provision-condition leg (WI-20260921-28TAT: conditions are `SortView`-shaped, and reading
-/// them with the bare-application decoder matched NOTHING while looking like it worked), or
-/// one removing `TypePattern`'s row, takes this row red instead of silently returning the
-/// workspace to deriving nothing.
-///
-/// BACKED OUT: the `condition_names_spec` leg of the gate, and this goes red. (Dropping
-/// `reify`'s `requires` line did too while its spec was `ErrorTag`, whose row was the
-/// prelude's only `TypeValue` condition.)
+/// FAILS at `1ae906acf`, where every sort's row was stored; and with `sort_type_value_instance`
+/// answering nothing, the standard library not loading.
 #[test]
-fn the_type_pattern_rows_condition_holds_the_derivation_gate_open() {
-    let src = r#"
-namespace wihxgxf.nogate
-  import anthill.prelude.{Int64}
-  sort Holder
-    sort V = ?
-    entity holder(v: V)
-  end
-end
-"#;
-    let kb = crate::common::load_kb_with(src);
+fn no_type_value_row_is_stored() {
+    let src = program(r#"    operation c(n: Int64) -> Type = tv[B = Box[V = Int64]](0)"#);
+    let kb = crate::common::load_kb_with(&src);
     let rows: Vec<(String, String)> = crate::common::sort_provisions_all(&kb)
         .into_iter()
         .filter(|(_, spec)| spec == "anthill.reflect.TypeValue")
         .collect();
-    assert!(
-        !rows.is_empty(),
-        "`TypePattern`'s one row, conditioned on `TypeValue`, is a standing demand, so the \
-         gate is open and every sort carries a derived row; got none"
-    );
-    // The demand reaches a sort of the USER's program, not merely the prelude's own:
-    // the gate is program-wide, and a row only for `anthill.*` would mean the
-    // derivation had been narrowed to the asker rather than opened.
-    assert!(
-        rows.iter().any(|(c, _)| c == "wihxgxf.nogate.Holder"),
-        "the open gate derives for every sort, this program's included; got {rows:?}"
-    );
+    assert!(rows.is_empty(), "no `TypeValue` row is stored; got {rows:?}");
+    assert_eq!(type_answer(&src, "wihxgxf.tv.D.c"), "Box[V = Int64]");
 }
 
 /// PASSES EITHER WAY BY DESIGN — a rule body carries no requirement dictionaries, so a

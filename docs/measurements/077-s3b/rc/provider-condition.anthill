@@ -1,0 +1,27 @@
+namespace pc
+  import anthill.prelude.{Int64}
+
+  sort Desc
+    sort T = ?
+    operation tag() -> Int64
+  end
+
+  sort Red end
+
+  sort Key
+    entity key(n: Int64)
+  end
+
+  sort ViaRed
+    requires Red
+    provides Desc[T = Key]
+    operation tag() -> Int64 = 1
+  end
+
+  sort Plain
+    provides Desc[T = Key]
+    operation tag() -> Int64 = 2
+  end
+
+  operation go() -> Int64 = Desc[T = Key].tag()
+end

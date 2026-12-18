@@ -1,0 +1,12 @@
+namespace wihxgxf.sortreq
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+  sort Holder
+    sort V = ?
+    requires TypeValue[T = V]
+    entity holder(v: V)
+    operation vty(h: Self) -> Type = TypeValue.type_value[T = V]()
+  end
+  operation c() -> Type = Holder.vty(holder(v: 1))
+  operation s() -> Type = Holder.vty(holder(v: "a"))
+end

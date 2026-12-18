@@ -1,0 +1,10 @@
+namespace tv3w
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  sort Mine
+    entity mine
+    provides TypeValue[Mine]
+    operation type_value() -> Type = Mine
+  end
+end

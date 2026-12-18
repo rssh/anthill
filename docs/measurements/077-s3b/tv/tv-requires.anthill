@@ -1,0 +1,22 @@
+namespace b
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+
+  sort Animal end
+  sort Cat
+    requires Animal
+    entity cat
+  end
+  sort Base2 end
+  sort Base3
+    requires Base2
+  end
+  sort BT2
+    entity bt2(n: Int64)
+    requires Base3
+  end
+
+  operation tvCat() -> Type = TypeValue.type_value[T = Cat]()
+  operation tvBase3() -> Type = TypeValue.type_value[T = Base3]()
+  operation tvBT2() -> Type = TypeValue.type_value[T = BT2]()
+end

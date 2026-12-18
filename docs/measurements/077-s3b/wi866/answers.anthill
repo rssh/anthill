@@ -1,0 +1,21 @@
+namespace w866
+  import anthill.prelude.{Int64}
+  sort Sp2
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Mid
+    sort T = ?
+    provides Sp2[T = T]
+    operation other(m: Self) -> Int64 = 0
+    operation viaMid(m: Self, x: T) -> Int64 = Sp2.name(x) + 100
+  end
+  sort V
+    entity v
+    provides Mid[T = Int64]
+    operation name(x: Int64) -> Int64 = x * 2
+  end
+  operation direct() -> Int64 = Sp2.name(3)
+  operation throughMid() -> Int64 = Mid.viaMid(v, 4)
+  operation otherOf() -> Int64 = Mid.other(v)
+end

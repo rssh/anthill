@@ -1,0 +1,7 @@
+namespace tv3w
+  import anthill.prelude.{Int64, Type, Option}
+  import anthill.reflect.{TypeValue}
+
+  operation optOf[X]() -> Type requires TypeValue[Option[X]] = TypeValue.type_value[Option[X]]()
+  operation callOpt() -> Type = optOf[Int64]()
+end

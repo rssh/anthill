@@ -383,6 +383,10 @@ namespace {ns}
   end
   sort Animal
   end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
+  end
   sort Dog
     requires Animal
     entity dog(n: Int64)
@@ -456,6 +460,10 @@ fn a_tie_at_a_provider_reached_through_the_subtype_relation_is_refused_at_load()
   sort Animal
     provides TOrd[T = Animal]
     operation cmp(a: Animal, b: Animal) -> Int64 = 40
+  end
+  -- A provider of `Animal`: a `requires` searches for one (077 S3b.6b++, one search).
+  sort AnimalProvider
+    provides Animal
   end
   operation animalCmp(a: Animal, b: Animal) -> Int64 = 30
   namespace Animal

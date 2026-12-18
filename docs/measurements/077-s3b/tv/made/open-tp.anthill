@@ -1,0 +1,7 @@
+namespace opentp
+  import anthill.prelude.{Int64, String, Bool, Option}
+  import anthill.reflect.{TypePattern}
+
+  operation tpOptOpen() -> Bool = TypePattern.admits[Option[?]](Option[Int64])
+  operation tpOptOpenStr() -> Bool = TypePattern.admits[Option[?]](Option[String])
+end

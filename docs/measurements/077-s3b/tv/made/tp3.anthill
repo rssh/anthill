@@ -1,0 +1,9 @@
+namespace tp3
+  import anthill.prelude.{Int64, String, Bool, Option}
+  import anthill.reflect.{TypePattern}
+
+  operation openAdmits() -> Bool = TypePattern.admits[Option](Option[Int64])
+  operation openAdmitsStr() -> Bool = TypePattern.admits[Option](Option[String])
+  operation closedAdmits() -> Bool = TypePattern.admits[Option[Int64]](Option[String])
+  operation closedSelf() -> Bool = TypePattern.admits[Option[Int64]](Option[Int64])
+end

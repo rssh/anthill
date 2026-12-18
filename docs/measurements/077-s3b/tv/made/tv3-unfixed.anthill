@@ -1,0 +1,7 @@
+namespace tv3u
+  import anthill.prelude.{Type}
+  import anthill.reflect.{TypeValue}
+
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  operation nothingFixesB() -> Type = tvr()
+end

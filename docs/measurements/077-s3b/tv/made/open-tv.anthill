@@ -1,0 +1,6 @@
+namespace opentv
+  import anthill.prelude.{Int64, Type, Option}
+  import anthill.reflect.{TypeValue}
+
+  operation tvOptOpen() -> Type = TypeValue.type_value[Option[?]]()
+end
