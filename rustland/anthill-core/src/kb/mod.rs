@@ -3092,6 +3092,17 @@ pub struct KnowledgeBase {
     /// with those chains.
     pub(crate) member_slots_at_spec_op_cache:
         RefCell<HashMap<(Symbol, Symbol), Rc<Vec<(Symbol, Symbol)>>>>,
+    /// WI-20261216-P0R3N — a dictionary's operations per (provider, spec, `at`), as the
+    /// supplier walk chose them (`typing::dictionary_operations`): every builder of a
+    /// dictionary asks, and a dictionary is built for each call the typer types and each
+    /// clause dictionary a goal fetches, so the walk runs once per key. Forgotten with the
+    /// provision caches, since a provision is what the walk reads.
+    pub(crate) dictionary_ops_cache: RefCell<
+        HashMap<
+            (Symbol, Symbol, Option<TermId>),
+            Result<crate::eval::dictionary::DictionaryOps, (Symbol, crate::kb::typing::UnsuppliedDispatch)>,
+        >,
+    >,
 
     /// WI-869 / proposal 066 §7 — memoized DICTIONARY chain per (carrier, provision
     /// layout key): the sort's own `requires` chain followed by that provision's `:-
@@ -3781,6 +3792,7 @@ impl KnowledgeBase {
             op_dict_chain_cache: RefCell::new(HashMap::new()),
             op_frame_names_cache: RefCell::new(HashMap::new()),
             member_slots_at_spec_op_cache: RefCell::new(HashMap::new()),
+            dictionary_ops_cache: RefCell::new(HashMap::new()),
             sort_param_pairs_cache: RefCell::new(HashMap::new()),
             spec_carrier_param_cache: RefCell::new(HashMap::new()),
             spec_self_representing_cache: RefCell::new(HashMap::new()),
@@ -3842,6 +3854,7 @@ impl KnowledgeBase {
         self.op_dict_chain_cache.borrow_mut().clear();
         self.op_frame_names_cache.borrow_mut().clear();
         self.member_slots_at_spec_op_cache.borrow_mut().clear();
+        self.dictionary_ops_cache.borrow_mut().clear();
     }
 
     /// Drop the memoized spec-op SLD dispatch results. Called when a

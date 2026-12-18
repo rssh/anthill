@@ -1861,11 +1861,21 @@ fn build_dispatching_dict_from_chain(
         ),
         "the parent-bundle slot list",
     );
+    // WI-20261216-P0R3N — the bundle is the callee sort's dictionary at itself, and holds what
+    // it runs for each of its operations.
+    let ops = dictionary_operations(kb, callee_spec_sort, callee_spec_sort, None).map_err(|(op, tie)| {
+        DictRefusal::SupplierTie {
+            dep_text: kb.qualified_name_of(callee_spec_sort).to_string(),
+            op,
+            tie,
+        }
+    })?;
     Ok(Some(build_dictionary_term(
         kb,
         syms,
         callee_spec_sort,
         &proj_terms,
+        &ops,
     )))
 }
 

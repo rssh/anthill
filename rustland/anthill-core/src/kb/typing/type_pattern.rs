@@ -1164,5 +1164,6 @@ pub(crate) fn account_type_value_evidence(
     if !derived || dict_layout(kb, type_value, sort, None).arity() != 0 {
         return None;
     }
-    crate::eval::value::Dictionary::build(kb, sort, [])
+    let ops = dictionary_operations(kb, sort, type_value, None).ok()?;
+    crate::eval::value::Dictionary::build(kb, sort, [], ops)
 }

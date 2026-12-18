@@ -172,8 +172,8 @@ impl Interpreter {
             // its values runs the member the instance's dictionary names, as a body's call on
             // an instance does.
             Ok(args) => match self.host_call_on_instance(sym, &args) {
-                Some(abstract_sort) => {
-                    self.dispatch_on_instance(sym, abstract_sort, args, SmallVec::new())
+                Some((abstract_sort, member)) => {
+                    self.dispatch_on_instance(sym, abstract_sort, member, args, SmallVec::new())
                 }
                 None => {
                     let saved = std::mem::replace(&mut self.host_entry_dispatch, true);
@@ -205,15 +205,18 @@ impl Interpreter {
     /// The sort with abstract values `op` belongs to, where the host calls it on one of that
     /// sort's values — its argument at `Self` an instance (`Stream.splitFirst(s)` with `s` a
     /// `Stream`); `None` for any other call. Read off the operation's signature: the instance
-    /// is the argument's, nothing is chosen from its value.
-    fn host_call_on_instance(&self, op: Symbol, args: &[Value]) -> Option<Symbol> {
+    /// is the argument's, nothing is chosen from its value. With the sort, its member for the call,
+    /// as the typer chooses it for a body's call on an instance (`typing::instance_member`,
+    /// `CallClass::OnInstance`'s `member`): the host's call is not typed, so it is chosen here.
+    fn host_call_on_instance(&self, op: Symbol, args: &[Value]) -> Option<(Symbol, Symbol)> {
         let sort = crate::kb::typing::impl_parent_sort_of_op(&self.kb, op)?;
         if !crate::kb::typing::is_abstract_carrier_sort(&self.kb, sort) {
             return None;
         }
         let info = crate::kb::op_info::lookup_operation_info(&self.kb, op)?;
         let index = crate::kb::typing::self_receiver_param_index(&self.kb, &info.params, sort)?;
-        self.open_instance(args.get(index)?).map(|_| sort)
+        self.open_instance(args.get(index)?)?;
+        Some((sort, crate::kb::typing::instance_member(&self.kb, sort, op)?))
     }
 
     /// Proposal 073 §6.1, STAGE 4'S: a host call — `Interpreter::call`, the bridge a rule body's
@@ -716,9 +719,11 @@ impl Interpreter {
                     Some(CallClass::OnInstance {
                         spec_op_sym,
                         abstract_sort,
+                        member,
                     }) => self.start_apply_on_instance(
                         *spec_op_sym,
                         *abstract_sort,
+                        *member,
                         &op_dicts,
                         pos_args,
                         named_args,
@@ -833,7 +838,8 @@ impl Interpreter {
                 subs,
                 labels,
                 at,
-            } => self.reduce_dictionary_node(*impl_sort, subs, labels.as_deref(), *at),
+                ops,
+            } => self.reduce_dictionary_node(*impl_sort, subs, labels.as_deref(), *at, ops),
             // `ListLit` / `SetLit` / `TupleLit` are the literal nodes of a rule's own
             // term. In an operation body, and in a lambda a rule body writes, the typer
             // has read one as the constructor written there
@@ -1801,13 +1807,14 @@ impl Interpreter {
         sub_occs: &[Rc<NodeOccurrence>],
         labels: Option<&[Symbol]>,
         at: Option<crate::kb::term::TermId>,
+        ops: &super::dictionary::DictionaryOps,
     ) -> Result<StepOutcome, EvalError> {
         let mut subs: SmallVec<[super::value::Dictionary; 1]> = SmallVec::new();
         for occ in sub_occs.iter() {
             subs.push(self.eval_requirement_chain_node(occ)?);
         }
         Ok(StepOutcome::Deliver(
-            self.build_dictionary_at(impl_sort, subs, labels, at)?.into_value(),
+            self.build_dictionary_at(impl_sort, subs, labels, at, ops.clone())?.into_value(),
         ))
     }
 
@@ -1846,12 +1853,13 @@ impl Interpreter {
                 subs: sub_occs,
                 labels,
                 at,
+                ops,
             } => {
                 let mut subs: SmallVec<[super::value::Dictionary; 1]> = SmallVec::new();
                 for r in sub_occs.iter() {
                     subs.push(self.eval_requirement_chain_node(r)?);
                 }
-                self.build_dictionary_at(*impl_sort, subs, labels.as_deref(), *at)
+                self.build_dictionary_at(*impl_sort, subs, labels.as_deref(), *at, ops.clone())
             }
             Expr::VarRef { name } => {
                 let top = self.stack.top().ok_or_else(|| {
@@ -1964,6 +1972,7 @@ impl Interpreter {
                 subs: sub_occs,
                 labels,
                 at,
+                ops,
             } => {
                 let mut subs: SmallVec<[super::value::Dictionary; 1]> = SmallVec::new();
                 for r in sub_occs.iter() {
@@ -1974,7 +1983,7 @@ impl Interpreter {
                     };
                     subs.push(s);
                 }
-                self.build_dictionary_at(*impl_sort, subs, labels.as_deref(), *at).map(Some)
+                self.build_dictionary_at(*impl_sort, subs, labels.as_deref(), *at, ops.clone()).map(Some)
             }
             // No frame binds nothing: the bridge reads a call's stamps before it pushes
             // one, and a stamp that forwards the caller's own slot names a frame it has not
@@ -1990,30 +1999,18 @@ impl Interpreter {
         }
     }
 
-    /// Spec-op dispatch via the dispatching dictionary's sort. Reads the
-    /// load-time `sort_ops_table[dict.sort][op_short]` (WI-240) — a real
-    /// override (`S.<op>`), a retroactive instance-fact binding, or `fn_sym`
-    /// itself (a spec rewrite-rule / builtin default, or a Pin-now / Direct
-    /// caller's already-concrete `fn_sym` the dict carries no row for). The
-    /// resolution lives in [`crate::kb::typing::resolve_op_target`], shared with
-    /// the reflect `Dictionary.resolveOp` / `ops` faces so they cannot drift.
-    ///
-    /// WI-857 — the `NoProvider` refusal rides in
-    /// [`crate::kb::typing::resolve_op_target`], which is where the resolution
-    /// it guards lives and therefore the only place the interpreter and the reflect
-    /// `Dictionary` faces cannot drift apart. Dispatching through the marker would
-    /// silently fall through to `fn_sym` — the spec's own builtin/default — i.e. take
-    /// the host answer where a provider's was wanted.
+    /// Spec-op dispatch through the dispatching dictionary: the implementation its `ops` holds
+    /// for `fn_sym`, chosen where the dictionary was built (WI-20261216-P0R3N,
+    /// [`crate::kb::typing::dictionary_implementation`]) — the provider's own member, a
+    /// provision's binding, a witness sort's member, or `fn_sym` itself, whose default or
+    /// builtin answers. Nothing is selected here (`operation-call-model.md` §3), and the
+    /// reflect `Dictionary.resolveOp` reads the same entry.
     fn dispatch_via_sort_ops_table(
         &self,
         fn_sym: Symbol,
         dispatching_dict: &super::value::Dictionary,
     ) -> Result<Symbol, EvalError> {
-        // WI-20261122-CXR5B: at the application the dictionary is for, where it carries one
-        // (`typing::dictionary_application_view`).
-        crate::kb::typing::resolve_dictionary_op(&self.kb, dispatching_dict, fn_sym).map_err(|refusal| {
-            EvalError::dispatch_refused(&self.kb, fn_sym, refusal)
-        })
+        crate::kb::typing::dictionary_implementation(&self.kb, dispatching_dict, fn_sym).map_err(EvalError::Internal)
     }
 
     /// WI-350 — value-directed dispatch for a body-less spec op the typer
@@ -2834,6 +2831,7 @@ impl Interpreter {
         &mut self,
         spec_op: Symbol,
         abstract_sort: Symbol,
+        member: Symbol,
         op_dicts: &[Option<TermId>],
         pos_args: &[Rc<NodeOccurrence>],
         named_args: &[(Symbol, Rc<NodeOccurrence>)],
@@ -2855,6 +2853,7 @@ impl Interpreter {
             AwaitState::InstanceApplyArgs {
                 spec_op,
                 abstract_sort,
+                member,
                 buffered: Vec::new(),
                 remaining,
                 filled,
@@ -2875,11 +2874,12 @@ impl Interpreter {
         &mut self,
         spec_op: Symbol,
         abstract_sort: Symbol,
+        // The abstract sort's member for the call, chosen where it was typed
+        // (`CallClass::OnInstance`, WI-20261216-P0R3N).
+        at_abstract: Symbol,
         mut args: Vec<Value>,
         filled: SmallVec<[(Symbol, super::value::Dictionary); 2]>,
     ) -> Result<StepOutcome, EvalError> {
-        let at_abstract = crate::kb::typing::resolve_op_target(&self.kb, abstract_sort, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(&self.kb, spec_op, refusal))?;
         // The receiver: the member's parameter at the abstract sort, or — where the sort
         // writes no member of a spec over a carrier parameter and the spec's own body answers
         // (`FiniteCollection.size`) — the operation's parameter at that carrier.
@@ -3387,7 +3387,8 @@ impl Interpreter {
             }
             ResolvedRequiresNode::Leaf { impl_sort, .. } => {
                 let at = crate::kb::typing::dictionary_application_view(&mut self.kb, tree);
-                super::value::Dictionary::build_at(&self.kb, *impl_sort, Vec::new(), None, at)
+                let ops = crate::kb::typing::dictionary_operations(&self.kb, *impl_sort, tree.spec_sort(), at).ok()?;
+                super::value::Dictionary::build_at(&self.kb, *impl_sort, Vec::new(), None, at, ops)
             }
             ResolvedRequiresNode::Conditional {
                 impl_sort,
@@ -3400,7 +3401,8 @@ impl Interpreter {
                     .map(|s| self.dictionary_of_tree_in(s, dict, base))
                     .collect::<Option<Vec<_>>>()?;
                 let at = crate::kb::typing::dictionary_application_view(&mut self.kb, tree);
-                super::value::Dictionary::build_at(&self.kb, *impl_sort, subs, labels.as_deref(), at)
+                let ops = crate::kb::typing::dictionary_operations(&self.kb, *impl_sort, tree.spec_sort(), at).ok()?;
+                super::value::Dictionary::build_at(&self.kb, *impl_sort, subs, labels.as_deref(), at, ops)
             }
         }
     }
@@ -4324,7 +4326,15 @@ impl Interpreter {
         {
             return None;
         }
-        let impl_target = self.dispatch_via_sort_ops_table(target, &dict).ok()?;
+        // NOT A DISPATCH THROUGH THE DICTIONARY: `target` is an operation of `spec`, and `dict`
+        // the frame's own, a dictionary of another spec its provider provides beside it, whose
+        // `ops` hold its own spec's operations (WI-20261216-P0R3N). Which member of the provider
+        // answers `target` is asked of the provider, as this value-directed route always asked
+        // it (WI-20260921-R10KC) — a selection at run time, which WI-20261127-DAPCN's S4 removes
+        // with the route.
+        let application = dict.application_for(&self.kb, target);
+        let impl_target =
+            crate::kb::typing::resolve_op_target_at(&self.kb, provider, target, application.as_ref()).ok()?;
         (impl_target != target).then_some(impl_target)
     }
 
@@ -4593,7 +4603,11 @@ impl Interpreter {
                 let p = crate::kb::typing::op_owner_provision(&self.kb, impl_target);
                 self.frame_requirements_from_trees(parent, p, &trees)
                     .map_err(|f| {
+                        if let super::FrameReqFailure::Refused(detail) = f {
+                            return EvalError::DictionaryRefused { detail };
+                        }
                         EvalError::Internal(match f {
+                            super::FrameReqFailure::Refused(_) => unreachable!("returned above"),
                             super::FrameReqFailure::OwnSort(detail) => {
                                 format!("value-directed dispatch to `{}`: {detail}", self.kb.qualified_name_of(impl_target))
                             }
@@ -5928,19 +5942,21 @@ impl Interpreter {
                 AwaitState::InstanceApplyArgs {
                     spec_op,
                     abstract_sort,
+                    member,
                     mut buffered,
                     mut remaining,
                     filled,
                 } => {
                     buffered.push(v);
                     if remaining.is_empty() {
-                        return self.dispatch_on_instance(spec_op, abstract_sort, buffered, filled);
+                        return self.dispatch_on_instance(spec_op, abstract_sort, member, buffered, filled);
                     }
                     let next_expr = remaining.remove(0);
                     let top = self.stack.top_mut().unwrap();
                     top.awaiting = Some(AwaitState::InstanceApplyArgs {
                         spec_op,
                         abstract_sort,
+                        member,
                         buffered,
                         remaining,
                         filled,

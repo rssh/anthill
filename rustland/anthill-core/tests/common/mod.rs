@@ -3425,6 +3425,20 @@ pub fn dict(
         .expect("the loaded stdlib declares anthill.realization.runtime.Dictionary")
 }
 
+/// WI-20261216-P0R3N — [`dict`] for a dictionary OF `spec`, holding what `impl_sym` runs for
+/// each of its operations: a dispatch through it reads the implementation as one through a
+/// typer-built dictionary does. [`dict`]'s is a dictionary of no spec, which dispatches nothing.
+pub fn spec_dict(
+    interp: &Interpreter,
+    spec: anthill_core::intern::Symbol,
+    impl_sym: anthill_core::intern::Symbol,
+    subs: impl IntoIterator<Item = eval::value::Dictionary>,
+) -> eval::value::Dictionary {
+    interp
+        .alloc_spec_dictionary_unchecked(spec, impl_sym, subs)
+        .unwrap_or_else(|why| panic!("a dictionary of the spec: {why}"))
+}
+
 /// WI-1045 — the dictionary IR CONSTRUCTION node,
 /// `Dictionary(sub₀ … subₙ₋₁, impl: impl_sym)`.
 ///
@@ -3451,6 +3465,48 @@ pub fn dict_term(
         functor: ctor,
         pos_args: subs.iter().copied().collect(),
         named_args: smallvec::SmallVec::from_slice(&[(impl_key, impl_ref)]),
+    })
+}
+
+/// WI-20261216-P0R3N — [`dict_term`] holding `ops`, the `(spec op, implementation)` pairs a
+/// dispatch through it reads: a hand-built dictionary dispatches only what its `ops` name, as a
+/// typer-built one does.
+#[allow(dead_code)]
+pub fn dict_term_with_ops(
+    kb: &mut KnowledgeBase,
+    impl_sym: anthill_core::intern::Symbol,
+    subs: &[anthill_core::kb::term::TermId],
+    ops: &[(anthill_core::intern::Symbol, anthill_core::intern::Symbol)],
+) -> anthill_core::kb::term::TermId {
+    use anthill_core::kb::term::Term;
+    let bare = dict_term(kb, impl_sym, subs);
+    let Term::Fn {
+        functor,
+        pos_args,
+        mut named_args,
+    } = kb.get_term(bare).clone()
+    else {
+        unreachable!("`dict_term` builds an application")
+    };
+    let ops_key = kb
+        .try_resolve_symbol("anthill.realization.runtime.Dictionary.ops")
+        .expect("the loaded stdlib declares Dictionary.ops");
+    let pair = |op, implementation| eval::Value::Tuple {
+        pos: std::rc::Rc::from([eval::Value::SymbolRef(op), eval::Value::SymbolRef(implementation)]),
+        named: std::rc::Rc::from([]),
+    };
+    let value = eval::Value::Tuple {
+        pos: ops.iter().map(|&(op, implementation)| pair(op, implementation)).collect(),
+        named: std::rc::Rc::from([]),
+    };
+    let ops_term = anthill_core::kb::node_occurrence::value_to_term(kb, &value).expect("a tuple of symbols is a term");
+    named_args.push((ops_key, ops_term));
+    // A dictionary's keys in the order every builder writes them: by symbol.
+    named_args.sort_by_key(|(k, _)| k.to_bits());
+    kb.alloc(Term::Fn {
+        functor,
+        pos_args,
+        named_args,
     })
 }
 

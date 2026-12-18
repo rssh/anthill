@@ -19714,6 +19714,11 @@ fn load_phase_inner(
     // The rewrite limit this load's typing reads, kept for the resolver's after it.
     kb.simp_limit = options.simp_limit;
     kb.sort_alias_index = None;
+    // WI-20261216-P0R3N — the operations an earlier load's dictionaries were built with were
+    // chosen from what it declared; this load may add a member, a binding or a host mapping a
+    // later choice reads, and not every such door asserts a provision (which forgets the memo
+    // with the requires chain). Chosen again here, from this load's declarations.
+    kb.dictionary_ops_cache.borrow_mut().clear();
     // WI-1049 — same reset, and it is what makes the duplicate-operation refusal
     // mean anything: the log takes one entry per `Item::Operation` THIS phase
     // converts, and `check_duplicate_operation_declarations` reads its COUNT. Carry
@@ -20466,7 +20471,18 @@ fn load_phase_inner(
     // checks below — and the runtime, `sort_provides` from the resolver's simp guard —
     // read the index the pass leaves. `constant` (WI-665) forbids only EVAL-time
     // mutation; this LOAD-time derivation is legitimate.
+    // WI-20261216-P0R3N — the dictionaries the typer built above hold their operations, chosen
+    // then; `eq_derive` is the one pass to assert provisions after the typer. What it asserts —
+    // a composite's derived `NonEq`, which binds nothing — changes the implementation of no
+    // operation a dictionary built above holds: no call could build a dictionary of `NonEq` at a
+    // composite before the row existed, and a provision binding nothing supplies no other spec's
+    // operation. Held to that in a build with debug assertions: every dictionary's operations
+    // chosen before the pass are chosen again after it and compared.
+    #[cfg(debug_assertions)]
+    let operations_before = super::typing::dictionary_operations_chosen(kb);
     super::eq_derive::run(kb, &eq_classification);
+    #[cfg(debug_assertions)]
+    super::typing::assert_dictionary_operations_unchanged(kb, operations_before, "`eq_derive::run`");
     // THE REBUILD THAT STOOD HERE, KEPT AS A CHECK. `eq_derive` is the last pass of a
     // load to assert a provision, and this is where the index was last built from the
     // relation. In a build with debug assertions — the test gate's — the index every

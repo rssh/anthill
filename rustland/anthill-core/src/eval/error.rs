@@ -239,12 +239,12 @@ pub enum EvalError {
         candidates: Vec<String>,
         repair: crate::kb::typing::SupplierTieRepair,
     },
-    /// WI-20261025-ZAWX9 — a dictionary dispatch of a defaulted spec operation whose
-    /// provider provides the spec at several sorts and supplies the operation differently at
-    /// them: the dictionary names the provider, not the sort, so no one of them is the
-    /// answer. A PROGRAM error, the sibling of [`Self::AmbiguousSpecOpDispatch`]; `detail` is
-    /// `kb::typing::per_application_supply`'s sentence, which the load face quotes too.
-    UndeterminedDictionaryDispatch { detail: String },
+    /// WI-20261216-P0R3N — a dictionary built when the program runs (a clause's fetch, a bridged
+    /// call's slot) whose provider gives an operation of its spec no single implementation: two
+    /// suppliers, or one apart at applications the dictionary does not choose between. A dictionary
+    /// holds one implementation of each operation, so it is refused where it would be built, as
+    /// the load refuses one a call builds. A PROGRAM error; `detail` is the load's sentence.
+    DictionaryRefused { detail: String },
     /// WI-20261105-CBRD2 — `PartialEq.eq` reached with no member the typer chose: a call no
     /// type reached, at any carrier. Its operands are not compared by their values (§8.3);
     /// `operands` is how they print.
@@ -574,32 +574,6 @@ impl EvalError {
         }
     }
 
-    /// What a dispatch through a dictionary raises where
-    /// [`crate::kb::typing::resolve_op_target`] refuses it: its provider supplies
-    /// `spec_op` twice, or apart at its applications (WI-20261025-ZAWX9).
-    pub(crate) fn dispatch_refused(
-        kb: &crate::kb::KnowledgeBase,
-        spec_op: crate::intern::Symbol,
-        refusal: crate::kb::typing::ProviderSupplyRefusal,
-    ) -> EvalError {
-        match refusal {
-            crate::kb::typing::ProviderSupplyRefusal::Tie { carrier, candidates } => {
-                Self::ambiguous_spec_op_dispatch(kb, spec_op, carrier, &candidates)
-            }
-            crate::kb::typing::ProviderSupplyRefusal::PerApplication {
-                provider,
-                applications,
-            } => EvalError::UndeterminedDictionaryDispatch {
-                detail: crate::kb::typing::per_application_supply(
-                    kb,
-                    spec_op,
-                    provider,
-                    &applications,
-                ),
-            },
-        }
-    }
-
     /// WI-20260911-0V0F7 — which [`BridgeDisposition`] this error has when it escapes
     /// the SLD→eval bridge. See that enum for why each side exists.
     ///
@@ -691,7 +665,7 @@ impl EvalError {
             | EvalError::AmbiguousRequirement { .. }
             | EvalError::UnpinnedRequirement { .. }
             | EvalError::AmbiguousSpecOpDispatch { .. }
-            | EvalError::UndeterminedDictionaryDispatch { .. }
+            | EvalError::DictionaryRefused { .. }
             | EvalError::EqualityWithNoMember { .. }
             | EvalError::MacroRejected { .. }
             | EvalError::UnboundTypeParam { .. }
@@ -997,9 +971,7 @@ impl std::fmt::Display for EvalError {
                     op, carrier, candidates, *repair, None,
                 ),
             ),
-            EvalError::UndeterminedDictionaryDispatch { detail } => {
-                write!(f, "cannot dispatch through the dictionary: {detail}")
-            }
+            EvalError::DictionaryRefused { detail } => write!(f, "no dictionary is built here: {detail}"),
             EvalError::EqualityWithNoMember { operands } => write!(
                 f,
                 "{}",

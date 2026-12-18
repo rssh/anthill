@@ -58,9 +58,11 @@ use super::value::Value;
 /// `impl → Value::SymbolRef(S)` and, for a tuple's `TypeValue` instance only, `labels`, one
 /// label per positional child ([`Dictionary::build_labelled`]), and, where its provider
 /// provides the spec at more than one application, `at → Value::Term(SortView(Spec, …))`, the
-/// application it is for ([`Dictionary::build_at`]). The three are told apart by their
-/// carriers — a symbol, a tuple of symbols, a term — as the accessors below read them. Every
-/// constructor here establishes that, so the accessors below are total.
+/// application it is for ([`Dictionary::build_at`]), and `ops`, the implementation of each
+/// operation of its spec ([`DictionaryOps`]), written where the spec has one. The four are told
+/// apart by their carriers — a symbol, a tuple of symbols, a term, a tuple of pairs — as the
+/// accessors below read them. Every constructor here establishes that, so the accessors below
+/// are total.
 #[derive(Clone, Debug)]
 pub struct Dictionary(Value);
 
@@ -100,8 +102,9 @@ impl Dictionary {
         kb: &KnowledgeBase,
         impl_sort: Symbol,
         subs: impl IntoIterator<Item = Dictionary>,
+        ops: DictionaryOps,
     ) -> Option<Dictionary> {
-        Self::build_labelled(kb, impl_sort, subs, None)
+        Self::build_labelled(kb, impl_sort, subs, None, ops)
     }
 
     /// [`Self::build`], with the labels of a tuple's components where the dictionary is a
@@ -114,8 +117,9 @@ impl Dictionary {
         impl_sort: Symbol,
         subs: impl IntoIterator<Item = Dictionary>,
         labels: Option<&[Symbol]>,
+        ops: DictionaryOps,
     ) -> Option<Dictionary> {
-        Self::build_at(kb, impl_sort, subs, labels, None)
+        Self::build_at(kb, impl_sort, subs, labels, None, ops)
     }
 
     /// [`Self::build_labelled`], with the application the dictionary is for, `at`, the spec
@@ -123,12 +127,17 @@ impl Dictionary {
     /// (WI-20261122-CXR5B; [`crate::kb::typing::dictionary_application_view`] decides it): a
     /// dispatch through the dictionary reads the operation off the provision at that
     /// application ([`Self::application_for`]). `None` for every other dictionary.
+    ///
+    /// `ops` is what the dictionary runs for each operation of its spec, chosen by the builder
+    /// ([`crate::kb::typing::dictionary_operations`], WI-20261216-P0R3N); written under the
+    /// `ops` key where there is one.
     pub(crate) fn build_at(
         kb: &KnowledgeBase,
         impl_sort: Symbol,
         subs: impl IntoIterator<Item = Dictionary>,
         labels: Option<&[Symbol]>,
         at: Option<TermId>,
+        ops: DictionaryOps,
     ) -> Option<Dictionary> {
         let (ctor, impl_key) = crate::kb::term_view::dictionary_view_syms(kb)?;
         let pos: Vec<Value> = subs.into_iter().map(|d| d.0).collect();
@@ -145,6 +154,10 @@ impl Dictionary {
         if let Some(at) = at {
             let at_key = crate::kb::term_view::dictionary_at_key(kb)?;
             named.push((at_key, Value::term(at)));
+        }
+        if !ops.is_empty() {
+            let ops_key = crate::kb::term_view::dictionary_ops_key(kb)?;
+            named.push((ops_key, ops.0));
         }
         if named.len() > 1 {
             kb.canonicalize_record_named_args(ctor, &mut named);
@@ -185,9 +198,10 @@ impl Dictionary {
         if *functor != ctor {
             return None;
         }
-        // One `impl` naming a symbol, and beside it a tuple's `labels`, one symbol per sub, and
-        // an application's `at`, a term — each at most once. The two optional keys are looked
-        // up only where a dictionary holds more than `impl`, which almost none does.
+        // One `impl` naming a symbol, and beside it a tuple's `labels`, one symbol per sub, an
+        // application's `at`, a term, and the spec's `ops`, a tuple of pairs of symbols — each
+        // at most once. The optional keys are looked up only where a dictionary holds more than
+        // `impl`.
         let impl_ok = |(k, v): &(Symbol, Value)| *k == impl_key && matches!(v, Value::SymbolRef(_));
         match named.as_ref() {
             [i] if impl_ok(i) => {}
@@ -195,7 +209,8 @@ impl Dictionary {
             more => {
                 let labels_key = crate::kb::term_view::dictionary_labels_key(kb);
                 let at_key = crate::kb::term_view::dictionary_at_key(kb);
-                let (mut impls, mut labels, mut ats) = (0, 0, 0);
+                let ops_key = crate::kb::term_view::dictionary_ops_key(kb);
+                let (mut impls, mut labels, mut ats, mut ops) = (0, 0, 0, 0);
                 for child @ (k, v) in more {
                     if impl_ok(child) {
                         impls += 1;
@@ -205,11 +220,13 @@ impl Dictionary {
                         labels += 1;
                     } else if Some(*k) == at_key && matches!(v, Value::Term { .. }) {
                         ats += 1;
+                    } else if Some(*k) == ops_key && DictionaryOps::of_value(v).is_some_and(|o| !o.is_empty()) {
+                        ops += 1;
                     } else {
                         return None;
                     }
                 }
-                if impls != 1 || labels > 1 || ats > 1 {
+                if impls != 1 || labels > 1 || ats > 1 || ops > 1 {
                     return None;
                 }
             }
@@ -260,7 +277,7 @@ impl Dictionary {
         let ViewHead::Functor {
             functor: f,
             pos_arity,
-            named_arity: named_arity @ (1..=3),
+            named_arity: named_arity @ (1..=4),
         } = v.head(kb)
         else {
             return None;
@@ -268,10 +285,11 @@ impl Dictionary {
         if f != ctor {
             return None;
         }
-        // A tuple's `labels` (see [`Self::build_labelled`]) and an application's `at` ([`Self::
-        // build_at`]), the two other keys there are; every key beside `impl` is one of them.
-        let (labels, at) = match named_arity {
-            1 => (None, None),
+        // A tuple's `labels` (see [`Self::build_labelled`]), an application's `at` ([`Self::
+        // build_at`]) and the spec's `ops`, the other keys there are; every key beside `impl` is
+        // one of them.
+        let (labels, at, ops) = match named_arity {
+            1 => (None, None, DictionaryOps::none()),
             _ => {
                 let labels = match crate::kb::term_view::dictionary_labels_key(kb)
                     .and_then(|key| v.named_arg(kb, key))
@@ -286,10 +304,16 @@ impl Dictionary {
                     None => None,
                     Some(child) => Some(child.as_term_id()?),
                 };
-                if 1 + usize::from(labels.is_some()) + usize::from(at.is_some()) != named_arity {
+                let ops = match crate::kb::term_view::dictionary_ops_key(kb).and_then(|key| v.named_arg(kb, key)) {
+                    None => DictionaryOps::none(),
+                    Some(child) => DictionaryOps::of_view(kb, &child).filter(|o| !o.is_empty())?,
+                };
+                if 1 + usize::from(labels.is_some()) + usize::from(at.is_some()) + usize::from(!ops.is_empty())
+                    != named_arity
+                {
                     return None;
                 }
-                (labels, at)
+                (labels, at, ops)
             }
         };
         // The `impl` child is a SYMBOL on every carrier — `Value::SymbolRef` on the
@@ -309,7 +333,7 @@ impl Dictionary {
         for i in 0..pos_arity {
             subs.push(Self::from_view(kb, &v.pos_arg(kb, i)?)?);
         }
-        Self::build_at(kb, impl_sort, subs, labels.as_deref(), at)
+        Self::build_at(kb, impl_sort, subs, labels.as_deref(), at, ops)
     }
 
     /// The impl this dictionary pins — the `impl` named child.
@@ -317,8 +341,8 @@ impl Dictionary {
     /// Total: every constructor above established the `impl → SymbolRef` named child. This is what `RequirementHandle::functor` was.
     pub fn impl_sort(&self) -> Symbol {
         match &self.0 {
-            // The one child naming a symbol: a tuple's `labels` is a tuple of them, and an
-            // application's `at` a term.
+            // The one child naming a symbol: a tuple's `labels` is a tuple of them, an
+            // application's `at` a term, and `ops` a tuple of pairs of them.
             Value::Entity { named, .. } => named
                 .iter()
                 .find_map(|(_, v)| match v {
@@ -338,14 +362,48 @@ impl Dictionary {
         labels_of_value(self.labels_child()?)
     }
 
-    /// The `labels` child, the one named child that is a tuple ([`Self::build_labelled`]):
-    /// `impl` is a symbol and `at` a term.
+    /// The `labels` child, the one named child that is a tuple of symbols, or `Unit`
+    /// ([`Self::build_labelled`]): `impl` is a symbol, `at` a term, and `ops` a tuple of pairs
+    /// ([`DictionaryOps`], never empty where it is written).
     fn labels_child(&self) -> Option<&Value> {
         match &self.0 {
             Value::Entity { named, .. } => named
                 .iter()
                 .map(|(_, v)| v)
-                .find(|v| matches!(v, Value::Tuple { .. } | Value::Unit)),
+                .find(|v| match v {
+                    Value::Unit => true,
+                    Value::Tuple { pos, .. } => !matches!(pos.first(), Some(Value::Tuple { .. })),
+                    _ => false,
+                }),
+            other => unreachable!("a Dictionary wraps a Value::Entity, got {other:?}"),
+        }
+    }
+
+    /// What this dictionary runs for each operation of its spec — the `ops` child, the one
+    /// named child that is a tuple of pairs ([`DictionaryOps`]); none for a spec with no
+    /// operation.
+    pub fn ops(&self) -> DictionaryOps {
+        match &self.0 {
+            Value::Entity { named, .. } => named
+                .iter()
+                .map(|(_, v)| v)
+                .find(|v| matches!(v, Value::Tuple { pos, .. } if matches!(pos.first(), Some(Value::Tuple { .. }))))
+                .map_or_else(DictionaryOps::none, |v| DictionaryOps(v.clone())),
+            other => unreachable!("a Dictionary wraps a Value::Entity, got {other:?}"),
+        }
+    }
+
+    /// The implementation this dictionary runs for the spec operation `spec_op`, read from its
+    /// `ops` ([`DictionaryOps::implementation_of`]): `None` where `spec_op` is no operation of
+    /// its spec.
+    pub fn implementation_of(&self, spec_op: Symbol) -> Option<Symbol> {
+        match &self.0 {
+            Value::Entity { named, .. } => named.iter().find_map(|(_, v)| match v {
+                Value::Tuple { pos, .. } if matches!(pos.first(), Some(Value::Tuple { .. })) => {
+                    DictionaryOps::implementation_in(pos, spec_op)
+                }
+                _ => None,
+            }),
             other => unreachable!("a Dictionary wraps a Value::Entity, got {other:?}"),
         }
     }
@@ -410,7 +468,7 @@ impl Dictionary {
     }
 }
 
-/// Structural equality — the `(impl, labels, at, ordered subs)` tree, which is all a
+/// Structural equality — the `(impl, labels, at, ops, ordered subs)` tree, which is all a
 /// dictionary is. No arena half to drop (the mistake WI-1019 recorded at
 /// [`Value::opaque_carrier_eq`]) because there is no arena.
 impl PartialEq for Dictionary {
@@ -418,6 +476,7 @@ impl PartialEq for Dictionary {
         self.impl_sort() == other.impl_sort()
             && same_labels(self.labels_child(), other.labels_child())
             && self.at() == other.at()
+            && self.ops() == other.ops()
             && self.arity() == other.arity()
             && (0..self.arity()).all(|k| self.sub(k) == other.sub(k))
     }
@@ -472,6 +531,172 @@ fn labels_of_value(v: &Value) -> Option<Vec<Symbol>> {
         _ => None,
     }
 }
+
+/// What a dictionary runs for each operation of its spec — its `ops` key
+/// (`docs/design/operation-call-model.md` §2.1, WI-20261216-P0R3N): one `(op, implementation)`
+/// pair per operation of the spec, in the order the spec declares them, `op` the spec
+/// operation's symbol and `implementation` the symbol of the operation that runs a call of it
+/// through the dictionary — the provider's own member, a provision's binding, a witness sort's
+/// member, or the spec operation itself, whose default or builtin answers.
+///
+/// Chosen ONCE, where the dictionary is built ([`crate::kb::typing::dictionary_operations`]),
+/// and read at every dispatch through it ([`Dictionary::implementation_of`]): nothing selects an
+/// implementation at run time (§3). Held as symbols, not `OpRef`s: the dictionary is the
+/// environment its implementations run in, and an `OpRef` over it would be a cycle.
+///
+/// The VALUE the key holds — a tuple of pairs of symbols, so the dictionary stays an ordinary
+/// first-order value on every carrier — wrapped so its shape is checked once
+/// ([`Self::of_value`], [`Self::of_view`]). A spec with no operation has none, and its
+/// dictionary writes no `ops` key: `Unit` here.
+#[derive(Clone, Debug)]
+pub struct DictionaryOps(Value);
+
+impl DictionaryOps {
+    /// WI-20261009-D0SD4 — these operations with every `Rc` in them made anew; see
+    /// [`crate::kb::deep_clone`].
+    pub(crate) fn deep_clone_with(&self, copier: &mut crate::kb::deep_clone::Copier) -> DictionaryOps {
+        DictionaryOps(copier.value(&self.0))
+    }
+
+    /// No operation: a spec that declares none (`Eq`).
+    pub(crate) fn none() -> DictionaryOps {
+        DictionaryOps(Value::Unit)
+    }
+
+    /// The operations `pairs` names, `(spec op, implementation)`, in the order given.
+    pub(crate) fn from_pairs(pairs: &[(Symbol, Symbol)]) -> DictionaryOps {
+        if pairs.is_empty() {
+            return DictionaryOps::none();
+        }
+        DictionaryOps(Value::Tuple {
+            pos: pairs
+                .iter()
+                .map(|&(op, implementation)| Value::Tuple {
+                    pos: Rc::from([Value::SymbolRef(op), Value::SymbolRef(implementation)]),
+                    named: Rc::from([]),
+                })
+                .collect(),
+            named: Rc::from([]),
+        })
+    }
+
+    /// Does the spec declare no operation?
+    pub fn is_empty(&self) -> bool {
+        matches!(self.0, Value::Unit)
+    }
+
+    /// The `(spec op, implementation)` pairs, in the spec's order.
+    pub fn pairs(&self) -> impl Iterator<Item = (Symbol, Symbol)> + '_ {
+        let pos: &[Value] = match &self.0 {
+            Value::Tuple { pos, .. } => pos,
+            _ => &[],
+        };
+        pos.iter().map(|pair| pair_of(pair).expect("`DictionaryOps` holds pairs of symbols"))
+    }
+
+    /// The implementation held for `spec_op`; `None` where it is no operation of the spec.
+    pub fn implementation_of(&self, spec_op: Symbol) -> Option<Symbol> {
+        match &self.0 {
+            Value::Tuple { pos, .. } => Self::implementation_in(pos, spec_op),
+            _ => None,
+        }
+    }
+
+    fn implementation_in(pairs: &[Value], spec_op: Symbol) -> Option<Symbol> {
+        pairs.iter().find_map(|pair| match pair_of(pair)? {
+            (op, implementation) if op == spec_op => Some(implementation),
+            _ => None,
+        })
+    }
+
+    /// The value the dictionary holds under `ops`.
+    pub fn as_value(&self) -> &Value {
+        &self.0
+    }
+
+    /// Recognize the `ops` child on the value carrier: a tuple of pairs of symbols, or `Unit`.
+    fn of_value(v: &Value) -> Option<DictionaryOps> {
+        match v {
+            Value::Unit => Some(DictionaryOps::none()),
+            Value::Tuple { pos, named } if named.is_empty() && !pos.is_empty() => {
+                pos.iter().all(|p| pair_of(p).is_some()).then(|| DictionaryOps(v.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The carrier-neutral twin of [`Self::of_value`] ([`Dictionary::from_view`]'s read): a tuple
+    /// of pairs of symbols on any carrier, `TupleLiteral(_1: TupleLiteral(_1: op, _2: impl), …)`
+    /// on the term one.
+    pub(crate) fn of_view<V: crate::kb::term_view::TermView + ?Sized>(
+        kb: &KnowledgeBase,
+        v: &V,
+    ) -> Option<DictionaryOps> {
+        use crate::kb::term_view::{TermView, ViewHead};
+        let entries = tuple_children(kb, v)?;
+        let mut pairs: Vec<(Symbol, Symbol)> = Vec::with_capacity(entries.len());
+        for entry in &entries {
+            let [op, implementation]: [crate::kb::term_view::ViewItem<'_>; 2] =
+                tuple_children(kb, entry)?.try_into().ok()?;
+            let symbol = |item: &crate::kb::term_view::ViewItem<'_>| match item.head(kb) {
+                ViewHead::Ident(s) => Some(s),
+                ViewHead::Functor {
+                    functor: s,
+                    pos_arity: 0,
+                    named_arity: 0,
+                } => Some(s),
+                _ => None,
+            };
+            pairs.push((symbol(&op)?, symbol(&implementation)?));
+        }
+        Some(DictionaryOps::from_pairs(&pairs))
+    }
+}
+
+/// The components of a tuple on any carrier, in order — a `Value::Tuple` and a `TupleLiteral(_1:
+/// …, _2: …)` term both view as the latter, `Unit` as one with none. `None` for anything else.
+fn tuple_children<'a, V: crate::kb::term_view::TermView + ?Sized>(
+    kb: &'a KnowledgeBase,
+    v: &'a V,
+) -> Option<Vec<crate::kb::term_view::ViewItem<'a>>> {
+    use crate::kb::term_view::ViewHead;
+    match v.head(kb) {
+        ViewHead::Functor {
+            functor,
+            pos_arity: 0,
+            named_arity,
+        } if Some(functor) == crate::kb::term_view::tuple_literal_functor(kb) => (0..named_arity)
+            .map(|i| v.named_arg(kb, kb.positional_label_symbol(i)?))
+            .collect(),
+        _ => None,
+    }
+}
+
+/// `(op, implementation)` read off one pair of [`DictionaryOps`]'s value.
+fn pair_of(v: &Value) -> Option<(Symbol, Symbol)> {
+    match v {
+        Value::Tuple { pos, named } if named.is_empty() => match pos.as_ref() {
+            [Value::SymbolRef(op), Value::SymbolRef(implementation)] => Some((*op, *implementation)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Two dictionaries' operations are equal where they hold the same pairs in the same order —
+/// one `Rc` read where both were copied from one build.
+impl PartialEq for DictionaryOps {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Value::Tuple { pos: a, .. }, Value::Tuple { pos: b, .. }) => {
+                Rc::ptr_eq(a, b) || (a.len() == b.len() && self.pairs().eq(other.pairs()))
+            }
+            (Value::Unit, Value::Unit) => true,
+            _ => false,
+        }
+    }
+}
+impl Eq for DictionaryOps {}
 
 /// A dictionary held inside a `Value` — the `Value::OpRef` `dict` slot.
 ///
@@ -537,7 +762,7 @@ mod tests {
             "PREMISE: `Dictionary` is constructor-less, so the belongs-to index has \
              no entry for it — which is why the carrier row needs a fallback at all",
         );
-        let dict = Dictionary::build(&kb, impl_sym, []).expect("both names resolve");
+        let dict = Dictionary::build(&kb, impl_sym, [], DictionaryOps::none()).expect("both names resolve");
         assert_eq!(
             crate::eval::eval::runtime_carrier_sort(&kb, dict.as_value()),
             Some(ctor),
@@ -555,7 +780,7 @@ mod tests {
     fn a_dictionary_functored_entity_with_a_foreign_child_is_not_a_dictionary() {
         let kb = kb_with_dictionary_sort();
         let (ctor, impl_key) = crate::kb::term_view::dictionary_view_syms(&kb).unwrap();
-        let good = Dictionary::build(&kb, ctor, []).unwrap();
+        let good = Dictionary::build(&kb, ctor, [], DictionaryOps::none()).unwrap();
         assert!(
             Dictionary::from_value(&kb, good.as_value()).is_some(),
             "PREMISE: a well-formed one IS recognized, so the refusals below are not \

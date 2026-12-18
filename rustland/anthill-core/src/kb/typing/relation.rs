@@ -4261,7 +4261,8 @@ pub(super) fn sort_domain_route(
             for label in &labels {
                 subs.push(sort_domain_route(kb, chain, param_rigids, subst, spec, label, syms, misfits)?);
             }
-            return Some(build_dictionary_term(kb, syms, rows, &subs));
+            let ops = evidence_ops(kb, rows, spec);
+            return Some(build_dictionary_term(kb, syms, rows, &subs, &ops));
         }
         // A row that is one row variable is that variable.
         Some(EffectRow::Tail(var)) => {
@@ -4288,14 +4289,17 @@ pub(super) fn sort_domain_route(
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
         // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
         kb.intern_positional_labels(labels.len());
+        let fillable_ops = evidence_ops(kb, named_tuple, fillable_spec(kb)?);
         let fillable = labelled_dictionary_term(
             kb,
             (syms.dict_ctor, syms.dict_impl),
             named_tuple,
             &subs,
             &labels,
+            &fillable_ops,
         )?;
-        return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
+        let ops = evidence_ops(kb, named_tuple, spec);
+        return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable], &ops));
     }
     let head = match ty.head(kb) {
         ViewHead::Functor {
@@ -4324,8 +4328,10 @@ pub(super) fn sort_domain_route(
     }
     if let Some((head, entry)) = head.and_then(|h| kb.sort_domain(h).cloned().map(|e| (h, e))) {
         let head = kb.canonical_sort_sym(head);
+        // The chain slots before the conditions are PADDING, `head` standing in each (`sort_domain_
+        // sub_offset`): no claim about a spec, so no operations.
         let mut subs: Vec<TermId> = (0..entry.sub_offset)
-            .map(|_| build_dictionary_term(kb, syms, head, &[]))
+            .map(|_| build_dictionary_term(kb, syms, head, &[], &DictionaryOps::none()))
             .collect();
         for (key, slot, requirement) in sort_domain_binder_slots(kb, head) {
             subs[slot] = named_requirement_route(
@@ -4347,7 +4353,7 @@ pub(super) fn sort_domain_route(
             // read off the provider leaves unwritten, as `TypeValue`'s does (proposal 074 H5).
             let Some(arg) = crate::kb::fill_derive::condition_arg(kb, &ty, &entry.params[j]) else {
                 let unwritten = kb.type_value_unwritten();
-                subs.push(build_dictionary_term(kb, syms, unwritten, &[]));
+                subs.push(build_dictionary_term(kb, syms, unwritten, &[], &DictionaryOps::none()));
                 continue;
             };
             let arg = arg.to_value();
@@ -4362,7 +4368,8 @@ pub(super) fn sort_domain_route(
                 misfits,
             )?);
         }
-        return Some(build_dictionary_term(kb, syms, head, &subs));
+        let ops = evidence_ops(kb, head, spec);
+        return Some(build_dictionary_term(kb, syms, head, &subs, &ops));
     }
     let built = anchor_sort_goal(kb, spec, &[ty], &[])?;
     // A domain at a concrete type with none is the type test's to answer, not the citation's.
@@ -4374,11 +4381,21 @@ pub(super) fn sort_domain_route(
 /// (`3` in `Vec[T = Int64, N = 3]`, which rides as the type `Denoted(value: 3)`; decided with the
 /// user 2026-12-13, "One-value provider"): `Dictionary(impl: OneValue, at: Denoted(value: 3))`
 /// ([`KnowledgeBase::one_value_provider`]), that type its `at`. The type read off it is that
-/// type. `None` in a KB that declares no `Dictionary.at`.
+/// type. `None` in a KB that declares no `Dictionary.at`. It is `SortDomain` evidence
+/// ([`sort_domain_route`]), a spec with no operation, so it holds none
+/// ([`one_value_provider_ops`]).
 pub(super) fn one_value_provider_term(kb: &mut KnowledgeBase, syms: &ProjectionSyms, denoted: &Value) -> Option<TermId> {
     let at = crate::kb::node_occurrence::value_to_term(kb, denoted).ok()?;
     let mark = kb.one_value_provider();
-    dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), mark, &[], None, Some(at))
+    let ops = one_value_provider_ops(kb, mark)?;
+    dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), mark, &[], None, Some(at), &ops)
+}
+
+/// The operations of a one-value provider's dictionary ([`one_value_provider_term`]): `SortDomain`
+/// evidence, so `SortDomain`'s ([`evidence_ops`]). `None` in a KB with no `SortDomain`.
+pub(crate) fn one_value_provider_ops(kb: &KnowledgeBase, mark: Symbol) -> Option<DictionaryOps> {
+    let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    Some(evidence_ops(kb, mark, sort_domain))
 }
 
 /// Proposal 077 S3b.6b++ — the slots of a `SortDomain` provider of `head` that hold a NAMED
@@ -4420,8 +4437,9 @@ pub(super) fn named_requirement_route(
     misfits: &mut Vec<CarriedMisfit>,
 ) -> Option<TermId> {
     let Some(at) = ty.named_field(kb, kb.local_name_of(binder)).map(|a| a.to_value()) else {
+        // The unwritten mark names no provider of the requirement's spec, and runs nothing.
         let unwritten = kb.type_value_unwritten();
-        return Some(build_dictionary_term(kb, syms, unwritten, &[]));
+        return Some(build_dictionary_term(kb, syms, unwritten, &[], &DictionaryOps::none()));
     };
     let (spec, view) = unwrap_spec_view_value(kb, &requirement.spec)?;
     let args = receiver_type_args(kb, ty);
@@ -4454,7 +4472,10 @@ pub(super) fn named_requirement_route(
         // answers there is the sort's requirement's to say where the type is fixed. MEASURED
         // before: `cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c)` lost its provider, and its
         // check faulted at the open type.
-        _ if !goal_is_concrete(kb, &goal) => Some(build_dictionary_term(kb, syms, provider, &[])),
+        _ if !goal_is_concrete(kb, &goal) => {
+            let ops = dictionary_operations(kb, provider, spec, None).ok()?;
+            Some(build_dictionary_term(kb, syms, provider, &[], &ops))
+        }
         _ => None,
     }
 }

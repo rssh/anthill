@@ -427,6 +427,10 @@ pub(crate) enum FrameReqFailure {
     /// it was handed ([`Interpreter::own_sort_dictionary`]): an evaluator invariant, raised as
     /// [`EvalError::Internal`] on every route.
     OwnSort(String),
+    /// WI-20261216-P0R3N — a provider in this slot's tree gives an operation of its spec no single
+    /// implementation, so the slot's dictionary is refused where it would be built
+    /// ([`EvalError::DictionaryRefused`]).
+    Refused(String),
 }
 
 /// Proposal 027.4 — the `Error` monad layer: the `reify` operation the dispatch arms
@@ -1668,6 +1672,9 @@ impl Interpreter {
                             if let FrameReqFailure::OwnSort(detail) = f {
                                 return EvalError::Internal(format!("bridge: {detail}"));
                             }
+                            if let FrameReqFailure::Refused(detail) = f {
+                                return EvalError::DictionaryRefused { detail };
+                            }
                             EvalError::Blocked {
                                 detail: match f {
                                     FrameReqFailure::CallerScopeSlot(name) => format!(
@@ -1682,7 +1689,9 @@ impl Interpreter {
                                  `anthill.realization.runtime.Dictionary`",
                                         self.kb.qualified_name_of(sym),
                                     ),
-                                    FrameReqFailure::OwnSort(_) => unreachable!("raised above"),
+                                    FrameReqFailure::OwnSort(_) | FrameReqFailure::Refused(_) => {
+                                        unreachable!("raised above")
+                                    }
                                 },
                                 // A missing caller frame is a flounder, not truncation.
                                 truncated: false,
@@ -1729,9 +1738,15 @@ impl Interpreter {
                 // `port_resolved_tree` answers `None` for a `FromScope` AND for the
                 // missing-sort case; the check above ruled the second one out, so reaching
                 // here names the slot.
-                crate::kb::typing::BridgeSlot::Resolved(tree) => self
-                    .port_resolved_tree(tree)
-                    .ok_or(FrameReqFailure::CallerScopeSlot(*name))?,
+                crate::kb::typing::BridgeSlot::Resolved(tree) => match self.port_resolved_tree(tree) {
+                    Ok(dict) => dict,
+                    Err(miss) => {
+                        return Err(match miss.refusal(&self.kb) {
+                            Some(refused) => FrameReqFailure::Refused(refused),
+                            None => FrameReqFailure::CallerScopeSlot(*name),
+                        })
+                    }
+                },
                 // The calling clause's condition for this slot (WI-20260925-P7VP4).
                 crate::kb::typing::BridgeSlot::Supplied(dict) => dict.clone(),
             };
@@ -1764,7 +1779,7 @@ impl Interpreter {
     fn port_resolved_tree(
         &mut self,
         tree: &crate::kb::typing::ResolvedRequiresNode,
-    ) -> Option<value::Dictionary> {
+    ) -> Result<value::Dictionary, crate::kb::typing::TreeDictionaryMiss> {
         crate::kb::typing::dictionary_of_tree(&mut self.kb, tree)
     }
 
@@ -2113,35 +2128,34 @@ impl Interpreter {
                 own.len(),
             ));
         };
-        self.build_dictionary(parent, subs.iter().cloned()).map_err(|e| format!("{e}"))
+        let ops = crate::kb::typing::dictionary_operations(&self.kb, parent, parent, None).map_err(|(op, why)| {
+            format!(
+                "the dictionary of `{}` at itself has no single implementation of `{}`: {why:?}",
+                self.kb.qualified_name_of(parent),
+                self.kb.qualified_name_of(op),
+            )
+        })?;
+        self.build_dictionary_at(parent, subs.iter().cloned(), None, None, ops)
+            .map_err(|e| format!("{e}"))
     }
 
-    /// WI-1045 — build `Dictionary(subs…, impl: impl_sort)`, the ONE way eval
-    /// produces a dictionary. Delegates to the shared
-    /// [`value::Dictionary::build`], so eval and the resolver spell the shape in
-    /// one place.
+    /// WI-1045 — build `Dictionary(subs…, impl: impl_sort, …)`, the ONE way eval produces a
+    /// dictionary, with a tuple's labels, the application the dictionary is for and its
+    /// operations ([`value::Dictionary::build_at`]). Delegates to the shared builder, so eval
+    /// and the resolver spell the shape in one place.
     ///
     /// LOUD, not silent: a KB that never loaded `anthill.realization.runtime` has
     /// no name for a dictionary to carry, and answering with some other shape
     /// would put a value into `frame.requirements` that no reader can read.
-    pub(crate) fn build_dictionary(
-        &self,
-        impl_sort: Symbol,
-        subs: impl IntoIterator<Item = value::Dictionary>,
-    ) -> Result<value::Dictionary, EvalError> {
-        self.build_dictionary_at(impl_sort, subs, None, None)
-    }
-
-    /// [`Self::build_dictionary`] with a tuple's labels and the application the dictionary is
-    /// for ([`value::Dictionary::build_at`]).
     pub(crate) fn build_dictionary_at(
         &self,
         impl_sort: Symbol,
         subs: impl IntoIterator<Item = value::Dictionary>,
         labels: Option<&[Symbol]>,
         at: Option<crate::kb::term::TermId>,
+        ops: dictionary::DictionaryOps,
     ) -> Result<value::Dictionary, EvalError> {
-        value::Dictionary::build_at(&self.kb, impl_sort, subs, labels, at).ok_or_else(|| {
+        value::Dictionary::build_at(&self.kb, impl_sort, subs, labels, at, ops).ok_or_else(|| {
             EvalError::Internal(format!(
                 "cannot build a requirement dictionary for `{}`: this KB never loaded \
                  `anthill.realization.runtime.Dictionary`",
@@ -2197,13 +2211,36 @@ impl Interpreter {
     /// What is unchecked is that `subs` is the number the (spec, provider) layout wants,
     /// which is what makes a dictionary usable as EVIDENCE. Its callers build a dictionary
     /// to exercise the value machinery — `Dictionary.impl` reading a symbol back, a
-    /// projection reading slot `k` — where the pair is not a claim about any spec.
+    /// projection reading slot `k` — where the pair is not a claim about any spec. So it
+    /// holds no operations (WI-20261216-P0R3N): it is a dictionary of no spec.
     pub fn alloc_dictionary_unchecked(
         &self,
         functor: Symbol,
         requirements: impl IntoIterator<Item = value::Dictionary>,
     ) -> Option<value::Dictionary> {
-        value::Dictionary::build(&self.kb, functor, requirements)
+        value::Dictionary::build(&self.kb, functor, requirements, dictionary::DictionaryOps::none())
+    }
+
+    /// [`Self::alloc_dictionary_unchecked`] for a dictionary OF `spec`: it holds what `functor`
+    /// runs for each operation of `spec` (WI-20261216-P0R3N,
+    /// [`crate::kb::typing::dictionary_operations`]), so a dispatch through it reads its
+    /// implementation as one through a typer-built dictionary does. Still unchecked against the
+    /// layout. `Err` where the provider gives an operation of `spec` no single implementation.
+    pub fn alloc_spec_dictionary_unchecked(
+        &self,
+        spec: Symbol,
+        functor: Symbol,
+        requirements: impl IntoIterator<Item = value::Dictionary>,
+    ) -> Result<value::Dictionary, String> {
+        let ops = crate::kb::typing::dictionary_operations(&self.kb, functor, spec, None).map_err(|(op, why)| {
+            format!(
+                "`{}` gives `{}` no single implementation: {why:?}",
+                self.kb.qualified_name_of(functor),
+                self.kb.qualified_name_of(op)
+            )
+        })?;
+        value::Dictionary::build(&self.kb, functor, requirements, ops)
+            .ok_or_else(|| "this KB never loaded `anthill.realization.runtime.Dictionary`".to_string())
     }
 
     /// Test-only: read a closure's snapshotted `requirements` channel.

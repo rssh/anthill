@@ -532,6 +532,12 @@ pub(crate) fn dictionary_at_in_scope(
         ResolutionResult::Resolved(tree) => {
             let syms = ProjectionSyms::resolve(kb)
                 .ok_or_else(|| why(kb, "no dictionary can be built in this knowledge base"))?;
+            // WI-20261216-P0R3N — an instance whose provider gives an operation of its spec no
+            // single implementation is refused where it would be built, naming the operation.
+            if let Some((op, tie)) = instance_supplier_tie(kb, &tree) {
+                let refused = tie.type_error(op, None, None).format(kb);
+                return Err(why(kb, &refused));
+            }
             emit_tree_as_projection(kb, chain, &tree, &syms).ok_or_else(|| {
                 why(
                     kb,
@@ -1806,6 +1812,13 @@ impl InstanceWalk<'_> {
                     .zip(impl_parent_of_op(kb, member))
                     .is_some_and(|(p, q)| same_sort_canonical(kb, p, q));
             if packs_at_spec {
+                // WI-20261216-P0R3N — a provider giving an operation no single implementation
+                // builds no dictionary: refused, naming the operation.
+                if let Some((op, tie)) = instance_supplier_tie(kb, tree) {
+                    let refused = tie.type_error(op, None, None).format(kb);
+                    self.refuse(occ, site, refused);
+                    return None;
+                }
                 return match ProjectionSyms::resolve(kb)
                     .and_then(|syms| emit_tree_as_projection(kb, self.chain, tree, &syms))
                 {

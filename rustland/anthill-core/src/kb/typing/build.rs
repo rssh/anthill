@@ -2464,6 +2464,13 @@ pub(crate) fn classify_pin_or_apply_within(
                         .map(|s| provider_dict_entries(kb, s, None))
                         .unwrap_or_else(DictChain::empty),
                 };
+                // WI-20261216-P0R3N — a provider in the tree that gives an operation of its spec
+                // no single implementation builds no dictionary: refused here, at the call that
+                // would build it, whichever operation the callee dispatches.
+                if let Some((op, tie)) = instance_supplier_tie(kb, tree) {
+                    let dep = kb.qualified_name_of(tree.spec_sort()).to_string();
+                    return Err(tie.type_error(op, Some(occ.span.span), Some(dep)));
+                }
                 let dict = ProjectionSyms::resolve(kb)
                     .and_then(|syms| emit_tree_as_projection(kb, &caller, tree, &syms));
                 // A cross-sort constructing tree that fails to emit would degrade

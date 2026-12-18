@@ -6391,10 +6391,10 @@ fn dict_sub(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError
     Ok(sub.into_value())
 }
 
-/// `Dictionary.resolveOp(d, specOp: Symbol) -> OpRef` — resolve a spec op
-/// against this dict's impl sort into a callable handle. The reflect face of the
-/// interpreter's dict-threaded dispatch: [`resolve_op_target`] on
-/// `(impl(d), specOp)`, wrapped as `OpRef { op, dict: Some(d) }` — capturing the
+/// `Dictionary.resolveOp(d, specOp: Symbol) -> OpRef` — the implementation this dict holds
+/// for a spec op, as a callable handle. The reflect face of the interpreter's dict-threaded
+/// dispatch: the entry `d`'s `ops` holds for `specOp` (WI-20261216-P0R3N),
+/// wrapped as `OpRef { op, dict: Some(d) }` — capturing the
 /// dispatch dict so the op stays runnable under THIS dict. `specOp` is the SPEC
 /// OP symbol — the same key the interpreter dispatches on — and is expected to
 /// be a resolved symbol (as minted by `impl` / `op` / reflect `lookup_symbol`).
@@ -6409,13 +6409,16 @@ fn dict_resolve_op(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
     let Some(spec_op_sym) = interp.kb.value_symbol(&spec_op) else {
         return Err(type_mismatch("Symbol", &spec_op, None));
     };
-    // `resolveOp` MINTS A CALLABLE, so it is a dispatch face: it refuses what a dispatch
-    // refuses (a supplier tie, a provider supplying the operation apart at its applications).
-    // WI-20261122-CXR5B: at the application the dictionary is for, where it carries one.
-    let target = crate::kb::typing::resolve_dictionary_op(&interp.kb, &h, spec_op_sym)
-        .map_err(|refusal| {
-            EvalError::dispatch_refused(&interp.kb, spec_op_sym, refusal)
-        })?;
+    // `resolveOp` MINTS A CALLABLE, so it is a dispatch face: the implementation the dictionary
+    // holds for the operation, as a dispatch through it reads it (WI-20261216-P0R3N). `specOp` is
+    // the caller's argument, so an operation `d` holds no entry for — one of another spec — is
+    // the caller's mismatch, not the evaluator's.
+    let target = crate::kb::typing::dictionary_implementation(&interp.kb, &h, spec_op_sym).map_err(|why| {
+        EvalError::TypeMismatch {
+            expected: "an operation of the dictionary's spec",
+            got: why,
+        }
+    })?;
     // WI-857: `target` is the RESOLVED member; `h` is a dictionary for the spec
     // `spec_op_sym` belongs to, whose layout has that spec's chain as its prefix.
     // Carry the named op so applying this ref measures `h` against the right layout —
@@ -6436,66 +6439,28 @@ fn dict_resolve_op(interp: &mut Interpreter, args: &[Value]) -> Result<Value, Ev
     })
 }
 
-/// `Dictionary.ops(d) -> FiniteStream[OpRef]` — all this dict's operations as
-/// resolved OpRef handles (the bulk face of `resolveOp`). Each `sort_ops` entry
-/// is put through the SAME [`resolve_op_target`] as `resolveOp` — so the two
-/// faces agree (an inherited instance-fact placeholder resolves to its bound
-/// impl op, not the placeholder) — then wrapped as `OpRef { op, dict: Some(d) }`.
-/// An entry that is the provider's own member of a defaulted spec operation, and not that
-/// operation's answer, is put through it AS that operation (WI-20261025-ZAWX9), which is what
-/// `resolveOp` is asked.
+/// `Dictionary.ops(d) -> List[T = (op: Symbol, implementation: Symbol)]` — the dictionary's
+/// operations as DATA (`operation-call-model.md` §2.6, decided with the user 2026-12-16): its
+/// `ops` key read, one `(op, implementation)` per operation of its spec, in the spec's order —
+/// the spec operation and the operation a call of it through `d` runs, chosen where `d` was
+/// built (WI-20261216-P0R3N). Nothing is resolved here. `resolveOp` is the callable face.
 ///
-/// An operation the dictionary cannot answer — its provider supplies it twice, or differently
-/// at the sorts it provides the spec at — fails the whole enumeration, as `resolveOp` fails on
-/// it: a list without it would read as a dictionary that has no such operation. And the
-/// entries are the PROVIDER's table, whatever spec `d` is a dictionary of, which `d` does not
-/// record: an entry of another spec the provider provides is listed too, as it always was.
-///
-/// Returned as an EAGER `List` value: `List provides FiniteStream`, so it
-/// satisfies the declared `FiniteStream[OpRef]` return, whereas a bare
-/// `Value::Stream` carries as `LogicalStream` (provides only `Stream`). A
-/// genuinely lazy carrier is a follow-on; the (already-resolved, finite) set is
-/// materialized up front today. Each element is a callable OpRef, same as a
-/// `resolveOp` result.
+/// It listed `OpRef`s, one per row of the PROVIDER's short-name table — other specs' operations
+/// and operations of no spec included, since the value did not record its spec — each resolved
+/// here as a dispatch was.
 fn dict_ops(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [d] = expect_args::<1>("Dictionary.ops", args)?;
-    let h = Rc::new(expect_dictionary(interp, &d)?);
-    let impl_sym = h.impl_sort();
-    let rows = interp.kb.sort_ops_for_impl(impl_sym);
-    let mut elems: Vec<Value> = Vec::with_capacity(rows.len());
-    // WI-20261122-CXR5B: at the application the dictionary is for, as `resolveOp` reads it.
-    let resolve = |interp: &Interpreter, op: crate::intern::Symbol| {
-        crate::kb::typing::resolve_dictionary_op(&interp.kb, &h, op)
-            .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, op, refusal))
-    };
-    for row in rows {
-        // WI-20261025-ZAWX9 — a row that is the provider's OWN member of a spec operation
-        // (defaulted or, since WI-20261025-7K84M, body-less) answers what `resolveOp` answers
-        // for that operation: the member is one of its suppliers, not the answer. Asked by
-        // the row, a member the interpreter cannot run was handed back where `resolveOp`
-        // answers the provision's binding, and a member beside a binding where it refuses.
-        // Where the member IS the answer the row stays as it was, `named` included: which
-        // spec `d` is a dictionary of is not written on it, and a row's spec operation
-        // would measure `d` against that spec's layout.
-        let backed = crate::kb::typing::spec_op_backed_by(&interp.kb, impl_sym, row)
-            .map(|spec_op| resolve(interp, spec_op).map(|answer| (spec_op, answer)))
-            .transpose()?;
-        let (named, resolved) = match backed {
-            Some((spec_op, answer)) if answer != row => (spec_op, answer),
-            _ => (row, resolve(interp, row)?),
-        };
-        elems.push(Value::OpRef {
-            // WI-1087 / WI-1091: not an eta site — see the sibling mint above for both
-            // halves.
-            spread_labels: None,
-            op: resolved,
-            dict: Some(h.clone()),
-            // The op named here, pre-resolution: the table row, or the spec operation it
-            // backs.
-            named: Some(named),
-            op_reqs: None,
-        });
-    }
+    let h = expect_dictionary(interp, &d)?;
+    let op_key = interp.kb.intern("op");
+    let implementation_key = interp.kb.intern("implementation");
+    let elems: Vec<Value> = h
+        .ops()
+        .pairs()
+        .map(|(op, implementation)| Value::Tuple {
+            pos: Rc::from([]),
+            named: Rc::from([(op_key, symbol_value(op)), (implementation_key, symbol_value(implementation))]),
+        })
+        .collect();
     build_value_list(interp, elems)
 }
 
@@ -6744,8 +6709,7 @@ fn map_empty(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalErro
         .kb
         .try_resolve_symbol("anthill.prelude.Hash.hash")
         .ok_or_else(|| EvalError::Internal("this KB declares no `Hash.hash`".to_string()))?;
-    crate::kb::typing::resolve_dictionary_op(&interp.kb, &key_hash, hash_op)
-        .map_err(|refusal| EvalError::dispatch_refused(&interp.kb, hash_op, refusal))?;
+    crate::kb::typing::dictionary_implementation(&interp.kb, &key_hash, hash_op).map_err(EvalError::Internal)?;
     let structural = keys_compare_as_structure(interp.kb_mut(), &key_hash);
     let handle = interp.alloc_map(super::map_arena::MapBody::keyed_by(key_hash, structural));
     Ok(Value::Map(handle))

@@ -208,7 +208,7 @@ fn a_value_that_does_not_pin_a_parameter_leaves_it_unwritten() {
     match interp.type_value_of(&empty) {
         Ok(tv) => assert_eq!(
             crate::common::show_value(interp.kb(), &tv.into_value()),
-            "Dictionary(Dictionary(impl: Unwritten), impl: List)"
+            "Dictionary(Dictionary(impl: Unwritten, ops: (_1: (type_value, type_value))), impl: List, ops: (_1: (type_value, type_value)))"
         ),
         other => panic!("an empty list is a `List`, its element unwritten; got {other:?}"),
     }

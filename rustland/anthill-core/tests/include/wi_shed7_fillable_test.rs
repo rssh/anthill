@@ -576,24 +576,19 @@ end
 }
 
 /// A provider's `fill` is found through its `SortDomain` entry, so its OPERATION table holds
-/// operations only: `Dictionary.ops` over an `Int64` dictionary lists no `Int64.domain`, a
-/// relation that cannot be applied. FAILS with the `(S, fill) ↦ S.domain` rows recorded again.
+/// operations only: `Int64`'s rows list no `Int64.domain`, a relation that cannot be applied.
+/// FAILS with the `(S, fill) ↦ S.domain` rows recorded again. Read off the table itself:
+/// `Dictionary.ops` lists a dictionary's spec's operations since WI-20261216-P0R3N, not the
+/// provider's rows.
 #[test]
 fn a_domain_relation_is_no_row_of_the_operation_table() {
-    let mut interp = crate::common::interp_for(PROGRAM);
+    let interp = crate::common::interp_for(PROGRAM);
     let int64 = interp.kb().resolve_symbol("anthill.prelude.Int64");
-    let dict = crate::common::dict(&interp, int64, []).into_value();
-    let ops = interp
-        .call("anthill.realization.runtime.Dictionary.ops", &anthill_core::eval::HostValue::all(&[dict])).map(|h| h.value)
-        .expect("`Dictionary.ops` answers");
-    // A `FiniteStream` instance, as a body holds it: the list is its carrier's value.
-    let ops = interp.carried(ops);
-    let listed: Vec<String> = crate::common::list_heads(&ops)
-        .iter()
-        .map(|r| match r {
-            Value::OpRef { op, .. } => interp.kb().qualified_name_of(*op).to_string(),
-            other => panic!("`Dictionary.ops` lists OpRefs, got {other:?}"),
-        })
+    let listed: Vec<String> = interp
+        .kb()
+        .sort_ops_for_impl(int64)
+        .into_iter()
+        .map(|op| interp.kb().qualified_name_of(op).to_string())
         .collect();
     assert!(!listed.is_empty(), "`Int64`'s dictionary lists its operations");
     let relations: Vec<&String> = listed

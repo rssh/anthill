@@ -526,7 +526,7 @@ fn set_literal_functor(kb: &KnowledgeBase) -> Option<Symbol> {
     kb.try_resolve_symbol(dt::qualified(dt::SET_LITERAL))
 }
 
-fn tuple_literal_functor(kb: &KnowledgeBase) -> Option<Symbol> {
+pub(crate) fn tuple_literal_functor(kb: &KnowledgeBase) -> Option<Symbol> {
     kb.try_resolve_symbol(dt::qualified(dt::TUPLE_LITERAL))
 }
 
@@ -1306,10 +1306,10 @@ fn occ_head(occ: &NodeOccurrence, kb: &KnowledgeBase) -> ViewHead {
         // That is the third carrier of the one representation
         // (`requirement-channel.md` §9) — a `TermId`, a `Value` and a
         // `NodeOccurrence` spelling one dictionary must not present three heads.
-        Some(Expr::Dictionary { subs, labels, at, .. }) => ViewHead::Functor {
+        Some(Expr::Dictionary { subs, labels, at, ops, .. }) => ViewHead::Functor {
             functor: dictionary_ctor_sym(kb),
             pos_arity: subs.len(),
-            named_arity: 1 + usize::from(labels.is_some()) + usize::from(at.is_some()),
+            named_arity: 1 + usize::from(labels.is_some()) + usize::from(at.is_some()) + usize::from(!ops.is_empty()),
         },
         Some(Expr::Const(lit)) => ViewHead::Const(lit.clone()),
         // WI-714: a `Spliced` occurrence carries a structured `Value` (which
@@ -1649,14 +1649,17 @@ fn occ_named_keys(occ: &NodeOccurrence, kb: &KnowledgeBase) -> Vec<Symbol> {
             keys
         }
         // WI-1045 — the keys the head counted, the symbols the value's `named_keys`
-        // answers: `impl`, a tuple's `labels` and an application's `at`.
-        Some(Expr::Dictionary { labels, at, .. }) => {
+        // answers: `impl`, a tuple's `labels`, an application's `at` and the spec's `ops`.
+        Some(Expr::Dictionary { labels, at, ops, .. }) => {
             let mut keys = vec![(dictionary_impl_key(kb), ())];
             if labels.is_some() {
                 keys.push((dictionary_labels_key(kb).expect("a dictionary node holds labels"), ()));
             }
             if at.is_some() {
                 keys.push((dictionary_at_key(kb).expect("a dictionary node holds an application"), ()));
+            }
+            if !ops.is_empty() {
+                keys.push((dictionary_ops_key(kb).expect("a dictionary node holds operations"), ()));
             }
             if keys.len() > 1 {
                 // In the order the value's are (`Dictionary::build_at`).
@@ -2844,6 +2847,13 @@ pub(crate) fn dictionary_at_key(kb: &KnowledgeBase) -> Option<Symbol> {
     kb.try_resolve_symbol("anthill.realization.runtime.Dictionary.at")
 }
 
+/// The `ops` key of a dictionary of a spec with operations
+/// ([`crate::eval::dictionary::DictionaryOps`], WI-20261216-P0R3N): the declared accessor
+/// `Dictionary.ops`. `None` in a KB that never loaded it.
+pub(crate) fn dictionary_ops_key(kb: &KnowledgeBase) -> Option<Symbol> {
+    kb.try_resolve_symbol("anthill.realization.runtime.Dictionary.ops")
+}
+
 /// The labels a tuple's dictionary holds under its `labels` key, on any carrier: a tuple of
 /// symbols, which views as `TupleLiteral(_1: a, _2: b)`. `None` for anything else.
 pub(crate) fn labels_of_view<V: TermView + ?Sized>(kb: &KnowledgeBase, v: &V) -> Option<Vec<Symbol>> {
@@ -3296,12 +3306,15 @@ fn occ_view_named_arg<'a>(
     // the `Rc<NodeOccurrence>` channel `occ_named_child` returns. Answered as an
     // owned `Value::SymbolRef`, which views as `ViewHead::Ref` — the same head the
     // term twin's `Term::Ref(impl)` child gives.
-    if let Some(Expr::Dictionary { impl_sort, labels, at, .. }) = occ.as_expr() {
+    if let Some(Expr::Dictionary { impl_sort, labels, at, ops, .. }) = occ.as_expr() {
         if dictionary_impl_key(kb) == sym {
             return Some(ViewItem::Owned(Value::SymbolRef(*impl_sort)));
         }
         if let Some(at) = at.filter(|_| dictionary_at_key(kb) == Some(sym)) {
             return Some(ViewItem::Term(at));
+        }
+        if !ops.is_empty() && dictionary_ops_key(kb) == Some(sym) {
+            return Some(ViewItem::Owned(ops.as_value().clone()));
         }
         return labels
             .as_ref()

@@ -144,9 +144,11 @@ fn resolve_op_real_impl_yields_callable_opref() {
     let mut interp = interp();
     let int64 = resolve(&interp, "anthill.prelude.Int64");
 
-    // Int64 provides Eq — resolve `Eq.eq` against a Dictionary{Int64}.
+    // Int64 provides PartialEq — resolve `PartialEq.eq` against `Int64`'s dictionary of it,
+    // which holds what `eq` runs there (WI-20261216-P0R3N).
+    let partial_eq = resolve(&interp, "anthill.prelude.PartialEq");
     let eq_eq = sym_val(&mut interp, "anthill.prelude.PartialEq.eq");
-    let dict = crate::common::dict(&interp, int64, []).into_value();
+    let dict = crate::common::spec_dict(&interp, partial_eq, int64, []).into_value();
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, eq_eq])).map(|h| h.value)
         .unwrap();
@@ -197,8 +199,11 @@ fn resolve_op_no_table_row_falls_back_to_spec_op() {
     // row for the Bool impl — so resolveOp falls back to the spec op itself (mirrors
     // `dispatch_via_sort_ops_table`'s `unwrap_or(fn_sym)`).
     let bool_sym = resolve(&interp, "anthill.prelude.Bool");
+    let additive = resolve(&interp, "anthill.prelude.Additive");
     let add = sym_val(&mut interp, "anthill.prelude.Additive.add");
-    let dict = crate::common::dict(&interp, bool_sym, []).into_value();
+    // A dictionary of `Additive` over `Bool`, made by hand: its `ops` hold `add` itself, the
+    // walk's answer where the provider writes nothing (WI-20261216-P0R3N).
+    let dict = crate::common::spec_dict(&interp, additive, bool_sym, []).into_value();
 
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, add])).map(|h| h.value)
@@ -207,40 +212,55 @@ fn resolve_op_no_table_row_falls_back_to_spec_op() {
     assert_eq!(sym_qn(&interp, &op_id), "anthill.prelude.Additive.add");
 }
 
-// ── Dictionary.ops — bulk enumeration ────────────────────────────────────────
+// ── Dictionary.ops — the dictionary's operations, as data ─────────────────────
 
+/// `Dictionary.ops(d)` lists `d`'s operations as DATA (WI-20261216-P0R3N, `operation-call-model.md`
+/// §2.6): one `(op, implementation)` per operation of its spec, in the order the spec declares
+/// them — `Additive`'s four at `Int64` — each the operation a dispatch of it through `d` runs,
+/// which `resolveOp` hands out as a callable. It listed `OpRef`s, one per row of the PROVIDER's
+/// table, other specs' operations included.
 #[test]
-fn ops_enumerates_dict_operations_as_oprefs() {
+fn ops_lists_the_dictionarys_operations_as_data() {
     let mut interp = interp();
     let int64 = resolve(&interp, "anthill.prelude.Int64");
-    // Sanity: the impl carries table rows to enumerate.
-    assert!(
-        !interp.kb().sort_ops_for_impl(int64).is_empty(),
-        "Int64 should have SortOpsTable rows (own + inherited spec ops)"
+    let additive = resolve(&interp, "anthill.prelude.Additive");
+    let dict = crate::common::spec_dict(&interp, additive, int64, []).into_value();
+    let list = interp
+        .call(&format!("{DICT}.ops"), &anthill_core::eval::HostValue::all(&[dict.clone()]))
+        .map(|h| h.value)
+        .unwrap();
+    let rows: Vec<(String, String)> = crate::common::list_heads(&list)
+        .iter()
+        .map(|row| match row {
+            Value::Tuple { named, .. } => (
+                sym_qn(&interp, named_field(&interp, named, "op")),
+                sym_qn(&interp, named_field(&interp, named, "implementation")),
+            ),
+            other => panic!("each entry is an `(op, implementation)` tuple, got {}", other.type_name()),
+        })
+        .collect();
+    let ops: Vec<&str> = rows.iter().map(|(op, _)| op.as_str()).collect();
+    assert_eq!(
+        ops,
+        [
+            "anthill.prelude.Additive.add",
+            "anthill.prelude.Additive.sub",
+            "anthill.prelude.Additive.neg",
+            "anthill.prelude.Additive.zero",
+        ],
+        "the spec's operations, in its order, and no other"
     );
-
-    let dict = crate::common::dict(&interp, int64, []).into_value();
-    // `ops` answers a `FiniteStream`, a spec: the call's value is the instance a body holds,
-    // and the list is its carrier's value.
-    let list = interp.call(&format!("{DICT}.ops"), &anthill_core::eval::HostValue::all(&[dict])).map(|h| h.value).unwrap();
-    let list = interp.carried(list);
-
-    // A non-empty cons list whose head is a dict-bearing OpRef.
-    match &list {
-        Value::Entity { functor, named, .. } => {
-            let qn = interp.kb().qualified_name_of(*functor).to_string();
-            assert!(
-                qn.ends_with(".cons"),
-                "ops over an impl with rows must be a non-empty List, got {qn}"
-            );
-            let head = named_field(&interp, named, "head");
-            assert!(
-                matches!(head, Value::OpRef {
-                op_reqs: None, dict: Some(_), .. }),
-                "each ops element is a callable, dict-bearing OpRef"
-            );
-        }
-        other => panic!("ops must return a List, got {}", other.type_name()),
+    for (op, implementation) in &rows {
+        let op_val = sym_val(&mut interp, op);
+        let opref = interp
+            .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict.clone(), op_val]))
+            .map(|h| h.value)
+            .unwrap();
+        let resolved = interp
+            .call(&format!("{OPREF}.op"), &anthill_core::eval::HostValue::all(&[opref]))
+            .map(|h| h.value)
+            .unwrap();
+        assert_eq!(&sym_qn(&interp, &resolved), implementation, "`resolveOp` hands out `ops`'s entry for {op}");
     }
 }
 
@@ -329,7 +349,10 @@ fn resolve_op_remembers_the_named_spec_op() {
     let mut subs: SmallVec<[_; 1]> = SmallVec::new();
     subs.push(crate::common::dict(&interp, desc, []));
     subs.push(crate::common::dict(&interp, desc, []));
-    let dict = crate::common::dict(&interp, desc, subs).into_value();
+    // `compare` is `WeakOrd`'s operation, so the dictionary it is dispatched through is one of
+    // `WeakOrd`, whose `ops` hold `Descending.compare` for it (WI-20261216-P0R3N).
+    let weak_ord = resolve(&interp, "anthill.prelude.WeakOrd");
+    let dict = crate::common::spec_dict(&interp, weak_ord, desc, subs).into_value();
     let cmp = sym_val(&mut interp, "anthill.prelude.WeakOrd.compare");
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, cmp])).map(|h| h.value)
@@ -417,7 +440,10 @@ fn opref_named_reads_the_spec_op_through_the_accessor() {
     let mut subs: SmallVec<[_; 1]> = SmallVec::new();
     subs.push(crate::common::dict(&interp, desc, []));
     subs.push(crate::common::dict(&interp, desc, []));
-    let dict = crate::common::dict(&interp, desc, subs).into_value();
+    // `compare` is `WeakOrd`'s operation, so the dictionary it is dispatched through is one of
+    // `WeakOrd`, whose `ops` hold `Descending.compare` for it (WI-20261216-P0R3N).
+    let weak_ord = resolve(&interp, "anthill.prelude.WeakOrd");
+    let dict = crate::common::spec_dict(&interp, weak_ord, desc, subs).into_value();
     let cmp = sym_val(&mut interp, "anthill.prelude.WeakOrd.compare");
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, cmp])).map(|h| h.value)

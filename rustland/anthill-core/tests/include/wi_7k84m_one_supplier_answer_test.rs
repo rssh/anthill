@@ -423,14 +423,16 @@ end
     );
 }
 
-/// THE TWO REFLECT FACES AGREE ON A BODY-LESS TIE: `Dictionary.resolveOp(d, Desc.name)` refuses
-/// the member beside the binding, and so does `Dictionary.ops(d)`, which asks the member's row
-/// by the spec operation it backs. It asked that only of a defaulted operation, and listed
-/// `Leaf.name` (found by /code-review). The dictionary is made by hand: no call of this
-/// program could build it, since the call that would is refused at load.
+/// A DICTIONARY OF A BODY-LESS TIE IS NOT BUILT: `Leaf` writes `name` beside its provision's
+/// binding of it, and a dictionary of `Desc` at `Leaf` holds one implementation of each of
+/// `Desc`'s operations (WI-20261216-P0R3N), so building one is refused, naming `name` — whichever
+/// operation a call through it would dispatch. The reflect faces read that dictionary and have
+/// nothing left to refuse; they refused the tie when they read the dictionary (`resolveOp`, and
+/// `ops` by the spec operation a row backs, found by /code-review), as a dispatch did when it
+/// ran. Made by hand: no call of this program could build it, since the call that would is
+/// refused at load.
 #[test]
-fn the_reflect_faces_agree_on_a_bodyless_tie() {
-    const DICT: &str = "anthill.realization.runtime.Dictionary";
+fn a_dictionary_of_a_bodyless_tie_is_not_built() {
     let ns = "test.k84m.reflect";
     let src = without(
         &without(
@@ -439,25 +441,13 @@ fn the_reflect_faces_agree_on_a_bodyless_tie() {
         ),
         "throughDictionary",
     );
-    let mut interp = crate::common::interp_for(&src);
-    let leaf = interp
-        .kb()
-        .try_resolve_symbol(&format!("{ns}.Leaf"))
-        .expect("Leaf");
-    let d = crate::common::dict(&interp, leaf, []).into_value();
-    let spec_op = crate::common::symbol_term(&mut interp, &format!("{ns}.Desc.name"));
-    for (face, args) in [("resolveOp", vec![d.clone(), spec_op]), ("ops", vec![d])] {
-        let err = interp
-            .call(&format!("{DICT}.{face}"), &anthill_core::eval::HostValue::all(&args)).map(|h| h.value)
-            .expect_err("the provider supplies `name` twice");
-        assert!(
-            matches!(
-                err,
-                anthill_core::eval::EvalError::AmbiguousSpecOpDispatch { .. }
-            ),
-            "{face}: {err:?}"
-        );
-    }
+    let interp = crate::common::interp_for(&src);
+    let sym = |qn: &str| interp.kb().try_resolve_symbol(qn).unwrap_or_else(|| panic!("{qn}"));
+    let (leaf, desc) = (sym(&format!("{ns}.Leaf")), sym(&format!("{ns}.Desc")));
+    let refused = interp
+        .alloc_spec_dictionary_unchecked(desc, leaf, [])
+        .expect_err("the provider supplies `name` twice");
+    assert!(refused.contains(&format!("`{ns}.Desc.name`")), "{refused}");
 }
 
 /// IDENTICAL OPERANDS OF A LAWFUL BINDING ARE EQUAL: `PartialEq.eq(lp(v: 1), lp(v: 1))` beside

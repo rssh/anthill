@@ -2240,6 +2240,10 @@ pub enum Expr {
         /// provider provides the spec at more than one (`eval::dictionary::Dictionary::
         /// build_at`); `None` for every other.
         at: Option<TermId>,
+        /// What the dictionary runs for each operation of its spec, chosen where the node was
+        /// built (`typing::dictionary_operations`, WI-20261216-P0R3N); none for a spec with no
+        /// operation. The value it evaluates to holds the same value.
+        ops: crate::eval::dictionary::DictionaryOps,
     },
     /// `var_ref(name)` — a body reading a `__req_*` requirement param.
     VarRef {
@@ -5461,8 +5465,9 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
             subs,
             labels,
             at,
+            ops,
         }) => {
-            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_view_syms};
+            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_ops_key, dictionary_view_syms};
             // A knowledge base that never loaded `Dictionary` builds none: no term form.
             let (functor, impl_key) = dictionary_view_syms(kb)?;
             let mut pos: smallvec::SmallVec<[TermId; 4]> = smallvec::SmallVec::new();
@@ -5477,6 +5482,9 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
             }
             if let Some(at) = at {
                 named.push((dictionary_at_key(kb)?, *at));
+            }
+            if !ops.is_empty() {
+                named.push((dictionary_ops_key(kb)?, value_to_term(kb, ops.as_value()).ok()?));
             }
             kb.canonicalize_record_named_args(functor, &mut named);
             kb.alloc(Term::Fn {
@@ -8520,6 +8528,7 @@ pub(crate) enum BuildFrame {
         sub_count: usize,
         labels: Option<Rc<[Symbol]>>,
         at: Option<TermId>,
+        ops: crate::eval::dictionary::DictionaryOps,
     },
     ListLit {
         span: SourceSpan,
@@ -8933,6 +8942,8 @@ fn visit_fn(
                 .expect("is_dictionary_src just read `impl` off this node");
             let labels = dictionary_src_labels(kb, src).map(Rc::from);
             let at = dictionary_src_at(kb, src);
+            let ops = dictionary_src_ops(kb, src)
+                .expect("is_dictionary_src just read the `ops` this node holds, or none");
             let visits: Vec<WorkOp> = src.pos_args(kb).into_iter().map(WorkOp::Visit).collect();
             work.push(WorkOp::Build(BuildFrame::Dictionary {
                 span,
@@ -8940,6 +8951,7 @@ fn visit_fn(
                 sub_count: visits.len(),
                 labels,
                 at,
+                ops,
             }));
             for v in visits.into_iter().rev() {
                 work.push(v);
@@ -9474,6 +9486,7 @@ pub(crate) fn build_frame(
             sub_count,
             labels,
             at,
+            ops,
         } => {
             let mut subs: Vec<Rc<NodeOccurrence>> = Vec::with_capacity(sub_count);
             for _ in 0..sub_count {
@@ -9485,6 +9498,7 @@ pub(crate) fn build_frame(
                 subs,
                 labels,
                 at,
+                ops,
             };
             results.push(NodeOccurrence::new_expr(expr, span, None));
         }
@@ -9747,14 +9761,29 @@ fn is_dictionary_src(kb: &KnowledgeBase, functor: Symbol, src: &Src) -> bool {
         && src.field(kb, "impl").and_then(|v| v.symbol(kb)).is_some()
         && match src.named_keys(kb).len() {
             1 => true,
-            // Every key beside `impl` a tuple's `labels` or an application's `at`.
-            n @ (2 | 3) => {
+            // Every key beside `impl` a tuple's `labels`, an application's `at` or the spec's
+            // `ops`.
+            n @ (2..=4) => {
                 1 + usize::from(dictionary_src_labels(kb, src).is_some())
                     + usize::from(dictionary_src_at(kb, src).is_some())
+                    + usize::from(dictionary_src_ops(kb, src).is_some_and(|ops| !ops.is_empty()))
                     == n
             }
             _ => false,
         }
+}
+
+/// What a dictionary construction runs for each operation of its spec, under its `ops` key
+/// (`eval::dictionary::DictionaryOps`); none where it holds no key, and `None` where the key
+/// holds something else.
+fn dictionary_src_ops(kb: &KnowledgeBase, src: &Src) -> Option<crate::eval::dictionary::DictionaryOps> {
+    let Some(ops) = super::term_view::dictionary_ops_key(kb).and_then(|key| src.named_arg(kb, key)) else {
+        return Some(crate::eval::dictionary::DictionaryOps::none());
+    };
+    match &ops {
+        Src::Term(t) => crate::eval::dictionary::DictionaryOps::of_view(kb, t),
+        Src::Node(n) => crate::eval::dictionary::DictionaryOps::of_view(kb, n),
+    }
 }
 
 /// The application a dictionary construction is for, the spec view under its `at` key

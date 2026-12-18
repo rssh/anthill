@@ -281,8 +281,9 @@ fn a_spec_application_where_a_type_is_expected_is_the_type() {
 
 // ── Dictionary.instance: what it is, and what it refuses (§2, "The value") ────────────
 
-/// A dictionary prints as the value it is (§3): `Dictionary(impl: Int64)`, its
-/// sub-dictionaries positional before `impl`. It printed `Dictionary[impl = Int64]`, the bracket
+/// A dictionary prints as the value it is (§3): `Dictionary(impl: Int64, ops: …)`, its
+/// sub-dictionaries positional before `impl`, and after it the implementation of each operation
+/// of its spec (WI-20261216-P0R3N). It printed `Dictionary[impl = Int64]`, the bracket
 /// of a type applied.
 #[test]
 fn a_dictionary_prints_as_a_value() {
@@ -299,10 +300,10 @@ end
         crate::common::DESC_INSTANCES
     );
     let mut interp = interp_for(&src);
-    assert_eq!(shown(&mut interp, "p074.print.ints"), "Dictionary(impl: Int64)");
+    assert_eq!(shown(&mut interp, "p074.print.ints"), "Dictionary(impl: Int64, ops: ((add, add), (sub, sub), (neg, neg), (zero, zero)))");
     assert_eq!(
         shown(&mut interp, "p074.print.wrapped"),
-        "Dictionary(Dictionary(impl: Leaf), impl: WrapDesc)"
+        "Dictionary(Dictionary(impl: Leaf, ops: (_1: (describe, describe))), impl: WrapDesc, ops: (_1: (describe, describe)))"
     );
 }
 
@@ -636,7 +637,7 @@ fn a_sort_nothing_provides_is_its_own_provider() {
     Dictionary.instance[ProjAdditive[X = Int64, Y = Meters]]()";
     assert_eq!(
         answers("projown", body, "f"),
-        "Dictionary(Dictionary(impl: Int64), Dictionary(impl: MetersIso), impl: ProjAdditive)"
+        "Dictionary(Dictionary(impl: Int64, ops: ((add, add), (sub, sub), (neg, neg), (zero, zero))), Dictionary(impl: MetersIso, ops: ((to, to), (from, from))), impl: ProjAdditive, ops: ((add, add), (neg, neg), (zero, zero)))"
     );
 }
 
@@ -741,7 +742,7 @@ fn t12_a_constant_holds_a_dictionary() {
     let body = format!("{T12}  operation go() -> Int64 = add2(ints, 2, 3)");
     let mut interp = interp_for(&program("t12", &body));
     assert_eq!(shown(&mut interp, "p074.t12.go"), "5");
-    assert_eq!(shown(&mut interp, "p074.t12.held"), "Dictionary(impl: Int64)");
+    assert_eq!(shown(&mut interp, "p074.t12.held"), "Dictionary(impl: Int64, ops: ((add, add), (sub, sub), (neg, neg), (zero, zero)))");
 }
 
 /// A constant dictionary is read as any value is: its bracket left to the declared type, the

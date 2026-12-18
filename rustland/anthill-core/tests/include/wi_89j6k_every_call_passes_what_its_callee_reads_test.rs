@@ -227,7 +227,7 @@ fn a_handler_reads_a_values_type_value_off_its_type() {
     match interp.type_value_of(&Value::SymbolRef(nil)) {
         Ok(tv) => assert_eq!(
             crate::common::show_value(interp.kb(), &tv.into_value()),
-            "Dictionary(Dictionary(impl: Unwritten), impl: List)"
+            "Dictionary(Dictionary(impl: Unwritten, ops: (_1: (type_value, type_value))), impl: List, ops: (_1: (type_value, type_value)))"
         ),
         other => panic!("a bare `nil` is a `List`, its element unwritten; got {other:?}"),
     }

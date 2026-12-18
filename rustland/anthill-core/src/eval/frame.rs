@@ -101,6 +101,9 @@ pub enum AwaitState {
     InstanceApplyArgs {
         spec_op: Symbol,
         abstract_sort: Symbol,
+        /// The abstract sort's member for the call, chosen where it was typed
+        /// (`CallClass::OnInstance`).
+        member: Symbol,
         buffered: Vec<Value>,
         remaining: Vec<Rc<NodeOccurrence>>,
         filled: SmallVec<[(Symbol, crate::eval::value::Dictionary); 2]>,

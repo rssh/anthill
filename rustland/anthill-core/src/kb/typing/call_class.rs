@@ -986,12 +986,11 @@ pub(crate) fn per_application_supply(
 /// when that is nothing (a builtin, or a Pin-now / already-concrete op the dict carries no
 /// row for).
 ///
-/// The single source for dict-threaded op resolution: the interpreter's
-/// `Interpreter::dispatch_via_sort_ops_table` and the reflect
-/// `Dictionary.resolveOp` / `Dictionary.ops` faces all call this so the three
-/// cannot drift. `spec_op` is expected to be a RESOLVED (canonical) symbol —
-/// the interpreter's `fn_sym` is, and the reflect callers pass symbols minted by
-/// `impl`/`op`/`lookup_symbol`, all resolved.
+/// The single source for dict-threaded op resolution: [`dictionary_operations`] asks it once
+/// per operation where a dictionary is BUILT, and every dispatch reads the answer off the
+/// dictionary (WI-20261216-P0R3N) — the interpreter's `Interpreter::dispatch_via_sort_ops_table`
+/// and the reflect `Dictionary.resolveOp` / `Dictionary.ops` faces read the same entry, so they
+/// cannot drift. `spec_op` is expected to be a RESOLVED (canonical) symbol.
 ///
 /// AN OPERATION WHOSE ANSWER IS ITS DICTIONARY (`TypeValue.type_value`,
 /// [`crate::kb::resolve::BuiltinTag::answers_from_its_dictionary`]) is its builtin at every
@@ -1042,9 +1041,16 @@ pub(crate) fn per_application_supply(
 /// gave the body-less one the walk too: MEASURED, the anthill-core build the gate runs, 200 000
 /// calls through `requires` of a body-less operation the provider's own member answers,
 /// against the call by name, four runs each, the overhead went from about 1.65 µs to 2.5 µs.
-/// Answered per call and not held at load: what the provider supplies depends on bodies and
-/// host mappings a load is still setting while its typer asks this (`defaulted_call_target`),
-/// so a table filled then would have to be forgotten where each of those is written.
+/// That cost is paid where a dictionary is built now, once per (provider, spec, application)
+/// ([`dictionary_operations`]' memo), and a dispatch pays a read of the dictionary's entry.
+///
+/// What the walk reads is declarations the load computes BEFORE its typer runs, which is where
+/// dictionaries are built (`load_phase_inner`): the provisions and their bindings, the derived
+/// provisions, the sort-operations table, the members that supply nothing, the bodies and the
+/// host mappings. So a dictionary built while typing holds what a dispatch at run time would
+/// have chosen. (This comment said, 2026-10-25, that the provider's supply "depends on bodies
+/// and host mappings a load is still setting while its typer asks this"; the load order no
+/// longer does.)
 pub(crate) fn resolve_op_target(
     kb: &KnowledgeBase,
     impl_sym: Symbol,
@@ -1067,6 +1073,7 @@ pub(crate) fn resolve_op_target_at(
     spec_op: Symbol,
     application: Option<&SpecApplication>,
 ) -> Result<Symbol, ProviderSupplyRefusal> {
+    SUPPLIER_WALKS.with(|c| c.set(c.get() + 1));
     if answered_by_its_dictionary(kb, spec_op) {
         return Ok(spec_op);
     }
@@ -1162,6 +1169,18 @@ pub(crate) fn resolve_op_target_at(
     }
 }
 
+thread_local! {
+    static SUPPLIER_WALKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// WI-20261216-P0R3N — how many times the supplier walk ([`resolve_op_target_at`]) has run ON
+/// THIS THREAD, ever. An instrument for what a result cannot show, that a dispatch through a
+/// dictionary chose nothing: a test reads it before and after a run of dispatches and asserts
+/// on the difference; a libtest thread runs one test.
+pub fn supplier_walks_by_this_thread() -> u64 {
+    SUPPLIER_WALKS.with(|c| c.get())
+}
+
 /// Does `provider` provide `spec_op`'s spec by a provision of its own, or is it that spec?
 fn provides_spec_itself(kb: &KnowledgeBase, provider: Symbol, spec_op: Symbol) -> bool {
     let Some(spec) = impl_parent_sort_of_op(kb, spec_op) else {
@@ -1210,20 +1229,21 @@ fn member_through_abstract_provision(
     None
 }
 
-/// WI-20261025-7K84M — an operation a provider in the instance `tree` gives two implementations,
-/// read as a dispatch through a dictionary built from it reads it ([`resolve_op_target_at`], at
-/// the application each node is for): the instance's own provider, or one an instance its
-/// conditions resolved to. A call that builds such a dictionary is refused there, at load
-/// (§8.7): the provider is chosen, a default names a provider and so cannot choose between
-/// two texts of one (WI-861), and the call by name refuses the same pair. Through the
-/// dictionary it was refused only when the call ran.
+/// WI-20261025-7K84M — an operation a provider in the instance `tree` gives no single
+/// implementation, where the dictionary built from it is built: its operations
+/// ([`dictionary_operations`], WI-20261216-P0R3N), asked at each node — the instance's own
+/// provider, and each one an instance its conditions resolved to — at the application the node
+/// is for. A call that builds such a dictionary is refused there, at load (§8.7): the provider
+/// is chosen, a default names a provider and so cannot choose between two texts of one
+/// (WI-861), and the call by name refuses the same pair. It is refused whichever operation the
+/// call dispatches: the dictionary holds every operation of its spec
+/// (`operation-call-model.md` §5.3).
 ///
-/// Asked of the operations a provision of the provider BINDS, since the one other text a
-/// provider writes for an operation is its member. A provider that supplies an operation
-/// differently at its applications, where a node names none, is the dispatch's to refuse when
-/// the call runs ([`ProviderSupplyRefusal::PerApplication`]).
+/// Before P0R3N this asked only the operations a provision of the provider BINDS, and a
+/// provider supplying an operation apart at its applications, where a node names none, was the
+/// dispatch's to refuse when the call ran.
 pub(crate) fn instance_supplier_tie(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     tree: &ResolvedRequiresNode,
 ) -> Option<(Symbol, UnsuppliedDispatch)> {
     let (provider, subs) = match tree {
@@ -1235,35 +1255,9 @@ pub(crate) fn instance_supplier_tie(
         } => (*impl_sort, sub_resolutions.as_slice()),
         ResolvedRequiresNode::FromScope { .. } => return None,
     };
-    let spec = tree.spec_sort();
-    let spec_canon = kb.canonical_sort_sym(spec);
-    let spec_qn = kb.qualified_name_of(spec);
-    // The spec operations the provider's provisions bind, each once: two provisions of one
-    // view may bind the same one.
-    let mut bound: SmallVec<[Symbol; 2]> = SmallVec::new();
-    for row in provides_rows_of_provider(kb, provider) {
-        if kb.canonical_sort_sym(row.spec_base) != spec_canon {
-            continue;
-        }
-        for (key, value) in provision_bindings(kb, &row.spec_view) {
-            if binding_op_symbol(kb, &value).is_none() || is_type_param_binding(kb, key, spec_qn) {
-                continue;
-            }
-            let spec_op = kb
-                .lookup_symbol(short_name_of(kb.qualified_name_of(key)))
-                .and_then(|short| kb.sort_ops_lookup(spec, short));
-            if let Some(spec_op) = spec_op.filter(|op| !bound.contains(op)) {
-                bound.push(spec_op);
-            }
-        }
-    }
-    let application = tree_application(kb, tree);
-    for spec_op in bound {
-        if let Err(tie @ ProviderSupplyRefusal::Tie { .. }) =
-            resolve_op_target_at(kb, provider, spec_op, application.as_ref())
-        {
-            return Some((spec_op, tie.rendered(kb, spec_op)));
-        }
+    let at = dictionary_application_view(kb, tree);
+    if let Err(refusal) = dictionary_operations(kb, provider, tree.spec_sort(), at) {
+        return Some(refusal);
     }
     subs.iter().find_map(|sub| instance_supplier_tie(kb, sub))
 }
@@ -1300,9 +1294,8 @@ pub(crate) fn tree_application(kb: &KnowledgeBase, tree: &ResolvedRequiresNode) 
 /// route, a derived `fill` clause, `TypeValue` evidence, a host's unchecked build — carries
 /// none: none of those heads is a provider of one spec at two applications.
 ///
-/// THE PROVISIONS, NOT THE SUPPLY. What a provider supplies at each application depends on
-/// bodies and host mappings a load is still setting while its typer builds dictionaries
-/// ([`resolve_op_target`]'s cost note), so the question here is one the declarations answer.
+/// THE PROVISIONS, NOT THE SUPPLY: whether a provider provides the spec at several applications
+/// is a question its provisions answer, asked of the declarations alone.
 pub(crate) fn dictionary_application_view(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> Option<TermId> {
     let (ResolvedRequiresNode::Leaf {
         impl_sort,
@@ -1401,32 +1394,184 @@ pub(crate) fn application_of_view_for_op(kb: &KnowledgeBase, view: TermId, spec_
 }
 
 /// WI-20261025-MS797 — what eval's dispatch of `spec_op` through the dictionary built from `tree`
-/// resolves to ([`resolve_dictionary_op`]): at the provider the tree names, told the application
-/// that dictionary carries ([`dictionary_application_view`]). The typer asks it of a call it hands
-/// the dictionary to, and must ask it as eval will: asked at the provider alone, a provider that
-/// supplies `spec_op` apart at its applications was refused, and the call was handed none.
-/// `None` for a tree that names no provider.
+/// runs: the entry its `ops` holds (WI-20261216-P0R3N, [`dictionary_operations`]), at the
+/// provider the tree names, for the application that dictionary carries
+/// ([`dictionary_application_view`]). The typer asks it of a call it hands the dictionary to,
+/// and reads what the dictionary will hold. `None` for a tree that names no provider, and for
+/// an operation that is no operation of the tree's spec; `Err` where the provider gives one of
+/// its spec's operations no single implementation, which refuses the dictionary.
 pub(crate) fn resolve_op_through_tree(
     kb: &mut KnowledgeBase,
     tree: &ResolvedRequiresNode,
     spec_op: Symbol,
-) -> Option<Result<Symbol, ProviderSupplyRefusal>> {
+) -> Option<Result<Symbol, (Symbol, UnsuppliedDispatch)>> {
     let provider = tree.impl_sort()?;
-    let carried = dictionary_application_view(kb, tree).and_then(|view| application_of_view_for_op(kb, view, spec_op));
-    Some(resolve_op_target_at(kb, provider, spec_op, carried.as_ref()))
+    let at = dictionary_application_view(kb, tree);
+    match dictionary_operations(kb, provider, tree.spec_sort(), at) {
+        Ok(ops) => ops
+            .implementation_of(spec_op)
+            .or_else(|| ops.implementation_of(kb.canonical_sym(spec_op)))
+            .map(Ok),
+        Err(refusal) => Some(Err(refusal)),
+    }
 }
 
-/// WI-20261122-CXR5B — [`resolve_op_target`] for a dispatch through `dict`, told the
-/// application the dictionary is for where it carries one ([`dictionary_application_view`]):
-/// the interpreter's dispatch and the reflect `Dictionary.resolveOp` / `ops` faces, which must
-/// answer alike.
-pub(crate) fn resolve_dictionary_op(
+/// WI-20261216-P0R3N — the implementation a dispatch of `spec_op` through `dict` runs: the entry
+/// `dict`'s `ops` holds for it, chosen where `dict` was built ([`dictionary_operations`]). Every
+/// dispatch reader asks this — eval's dispatch, the reflect `resolveOp`, the SLD crossing, the
+/// resolver's bridge and its `neq` — and nothing is resolved here (`operation-call-model.md`
+/// §3). `Err` where `spec_op` is no operation of `dict`'s spec: the typer built `dict` for a
+/// spec the call does not dispatch, an evaluator invariant broken and never a program's error.
+pub(crate) fn dictionary_implementation(
     kb: &KnowledgeBase,
     dict: &crate::eval::value::Dictionary,
     spec_op: Symbol,
-) -> Result<Symbol, ProviderSupplyRefusal> {
-    let application = dict.application_for(kb, spec_op);
-    resolve_op_target_at(kb, dict.impl_sort(), spec_op, application.as_ref())
+) -> Result<Symbol, String> {
+    dict.implementation_of(spec_op)
+        .or_else(|| {
+            let canon = kb.canonical_sym(spec_op);
+            (canon != spec_op).then(|| dict.implementation_of(canon)).flatten()
+        })
+        .ok_or_else(|| {
+            format!(
+                "a dispatch of `{}` through a dictionary of `{}` that holds no such operation \
+                 (its operations: {})",
+                kb.qualified_name_of(spec_op),
+                kb.qualified_name_of(dict.impl_sort()),
+                dict.ops()
+                    .pairs()
+                    .map(|(op, _)| kb.qualified_name_of(op).to_string())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            )
+        })
+}
+
+/// WI-20261216-P0R3N — what a dictionary of `spec` over `provider`, for the application `at`
+/// names, runs for each operation of `spec` (`docs/design/operation-call-model.md` §2.1, §5.2):
+/// [`resolve_op_target_at`] asked once per operation, where the dictionary is BUILT, its
+/// answers the dictionary's `ops`. Every builder asks this — the typer's and eval's, the term
+/// emission, a clause's fetch — and every dispatch reads the answer off the dictionary, so the
+/// walk runs here and nowhere at run time (§3). `Err` names the first operation the provider
+/// gives no single implementation (a supplier tie, or one supplied apart at applications `at`
+/// does not choose between): the dictionary is refused where it is built, whichever operation
+/// its call dispatches (§5.3).
+///
+/// AN INSTANCE OF A SORT WITH ABSTRACT VALUES (proposal 073 §2) holds the operations of every
+/// spec that sort provides for its carriers too ([`instance_specs`]): `List`'s `Stream` is the
+/// instance a `Stream` value pairs with and the dictionary of `Iterable` at `List` alike, and a
+/// call of `Stream.splitFirst` and one of `Iterable.find` both dispatch through it.
+///
+/// Memoized per key ([`KnowledgeBase::dictionary_ops_cache`]): a dictionary is built for every
+/// call the typer types through one.
+pub(crate) fn dictionary_operations(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec: Symbol,
+    at: Option<TermId>,
+) -> Result<crate::eval::dictionary::DictionaryOps, (Symbol, UnsuppliedDispatch)> {
+    let key = (kb.canonical_sort_sym(provider), kb.canonical_sort_sym(spec), at);
+    if let Some(known) = kb.dictionary_ops_cache.borrow().get(&key) {
+        return known.clone();
+    }
+    let mut pairs: Vec<(Symbol, Symbol)> = Vec::new();
+    let mut answer = Ok(());
+    let own = key.1;
+    let ops = instance_specs(kb, key.0, key.1)
+        .into_iter()
+        .flat_map(|s| crate::kb::op_requirements::operations_of_sort(kb, s).into_iter().map(move |op| (s, op)));
+    for (of, op) in ops {
+        let op = kb.canonical_sym(op);
+        if pairs.iter().any(|&(seen, _)| seen == op) {
+            continue;
+        }
+        let application = at.and_then(|view| application_of_view_for_op(kb, view, op));
+        match resolve_op_target_at(kb, provider, op, application.as_ref()) {
+            Ok(implementation) => pairs.push((op, implementation)),
+            // The dictionary's own spec: refused, whichever operation its call dispatches.
+            Err(refusal) if of == own => {
+                answer = Err((op, refusal.rendered(kb, op)));
+                break;
+            }
+            // An operation of a spec the dictionary's provides, which the provider gives no single
+            // implementation — supplied apart at its applications of that spec, which `at`, an
+            // application of the dictionary's own spec, does not choose between: no entry. A
+            // dispatch of it through this dictionary is refused, naming it
+            // ([`dictionary_implementation`]); the dictionary stays the instance of its own spec.
+            Err(_) => {}
+        }
+    }
+    let built = answer.map(|()| crate::eval::dictionary::DictionaryOps::from_pairs(&pairs));
+    kb.dictionary_ops_cache.borrow_mut().insert(key, built.clone());
+    built
+}
+
+/// The operations every dictionary built so far holds, by (provider, spec, application) —
+/// [`dictionary_operations`]' memo, read for [`assert_dictionary_operations_unchanged`].
+#[cfg(debug_assertions)]
+pub(crate) type ChosenOperations = Vec<(
+    (Symbol, Symbol, Option<TermId>),
+    Result<crate::eval::dictionary::DictionaryOps, (Symbol, UnsuppliedDispatch)>,
+)>;
+
+/// See [`ChosenOperations`].
+#[cfg(debug_assertions)]
+pub(crate) fn dictionary_operations_chosen(kb: &KnowledgeBase) -> ChosenOperations {
+    kb.dictionary_ops_cache
+        .borrow()
+        .iter()
+        .map(|(key, ops)| (*key, ops.clone()))
+        .collect()
+}
+
+/// WI-20261216-P0R3N — a pass that runs after dictionaries were built changed none of the
+/// implementations they hold: each key of `before` is chosen again, from what the knowledge base
+/// declares now, and must answer what it answered. Panics naming the first that differs, and
+/// `after` (the pass).
+#[cfg(debug_assertions)]
+pub(crate) fn assert_dictionary_operations_unchanged(kb: &KnowledgeBase, before: ChosenOperations, after: &str) {
+    kb.dictionary_ops_cache.borrow_mut().clear();
+    for ((provider, spec, at), was) in before {
+        let now = dictionary_operations(kb, provider, spec, at);
+        assert!(
+            now == was,
+            "{after} changed what a dictionary of `{}` over `{}` holds, after dictionaries of it were \
+             built: {was:?} became {now:?}",
+            kb.qualified_name_of(spec),
+            kb.qualified_name_of(provider),
+        );
+    }
+}
+
+/// The specs a dictionary of `spec` over `provider` is the instance of (proposal 073 §2):
+/// `spec` itself, and where the dictionary is an instance of a sort with abstract values —
+/// `spec` is such a sort, or `provider` reaches `spec` through one's provision for its carriers
+/// ([`spec_reached_through_abstract_provision`]: `Iterable` at `List`, through `Stream`) —
+/// that sort and every spec it provides, transitively (`Stream` provides `Iterable`). A value of
+/// the abstract sort is paired with that one dictionary, and a call of an operation of any of
+/// them on it dispatches through it. In the dictionary's own spec first, then as reached.
+pub(crate) fn instance_specs(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> Vec<Symbol> {
+    let mut specs: Vec<Symbol> = vec![kb.canonical_sort_sym(spec)];
+    let mut next = 0;
+    if let Some(abstract_sort) = spec_reached_through_abstract_provision(kb, spec, provider) {
+        specs.push(kb.canonical_sort_sym(abstract_sort));
+    }
+    while next < specs.len() {
+        let sort = specs[next];
+        next += 1;
+        if !is_abstract_carrier_sort(kb, sort) {
+            continue;
+        }
+        let provided: Vec<Symbol> = provides_rows_of_provider(kb, sort)
+            .map(|row| kb.canonical_sort_sym(row.spec_base))
+            .collect();
+        for s in provided {
+            if !specs.contains(&s) {
+                specs.push(s);
+            }
+        }
+    }
+    specs
 }
 
 /// WI-20261025-ZAWX9 — the spec operation that `member`, an own member of `provider`, backs
@@ -2229,9 +2374,15 @@ pub enum CallClass {
     /// static sort, whose member answers `spec_op_sym` and names the receiver among its
     /// parameters. Nothing is chosen from a value: the dictionary is the one fixed where the
     /// value was made.
+    ///
+    /// `member` is `abstract_sort`'s own operation for the call — `spec_op_sym` itself, or the
+    /// member the sort writes for another spec's operation (`Iterable.find` on a `Stream` is
+    /// `Stream.find`) — chosen where the call is typed (WI-20261216-P0R3N): the instance's
+    /// dictionary is read for it when the call runs, and nothing is resolved then.
     OnInstance {
         spec_op_sym: Symbol,
         abstract_sort: Symbol,
+        member: Symbol,
     },
     /// WI-325: dispatch returned `NoCandidates` AND the call's per-call
     /// substitution leaves at least one of the spec's type parameters
@@ -2382,7 +2533,7 @@ impl CallClass {
             unreachable!("a spec body's provider is read off a `ConcreteApplyWithin`");
         };
         // WI-20261025-MS797 — ASKED OF THE DICTIONARY THE BODY IS ENTERED WITH, as eval asks it
-        // ([`resolve_dictionary_op`]): at the application it carries (`at`), so a provider
+        // ([`dictionary_implementation`], its `ops`, WI-20261216-P0R3N), so a provider
         // supplying `sibling` apart at the applications it provides the spec at answers here as
         // the body would. Asked of the provider alone, this was `Refused` there, and the
         // resolver kept the body as a function, which reads a proof's eigenvariable as a value:
@@ -2399,7 +2550,7 @@ impl CallClass {
                 kb.qualified_name_of(provider)
             )
         });
-        let Ok(member) = resolve_dictionary_op(kb, &dict, sibling) else {
+        let Ok(member) = dictionary_implementation(kb, &dict, sibling) else {
             return Some(SiblingCall::Refused);
         };
         if kb.canonical_sym(member) == kb.canonical_sym(sibling) {
@@ -3417,6 +3568,12 @@ pub(super) fn parameterless_provider_call(
     };
     match resolve_with_rung(kb, &goal, &scope, DefaultRung::Consult) {
         ResolutionResult::Resolved(tree) => {
+            // WI-20261216-P0R3N — a provider giving an operation of the spec no single
+            // implementation builds no dictionary: refused here, naming the operation.
+            if let Some((op, tie)) = instance_supplier_tie(kb, &tree) {
+                let dep = kb.qualified_name_of(spec).to_string();
+                return Err(tie.type_error(op, span, Some(dep)));
+            }
             let dict = emit_tree_as_projection(kb, &chain, &tree, &syms).ok_or_else(|| {
                 TypeError::DictionaryCannotAnswer {
                     span,

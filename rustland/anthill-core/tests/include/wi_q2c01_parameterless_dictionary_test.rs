@@ -294,7 +294,7 @@ fn a_module_is_its_own_provider() {
     interp
         .register_effect_handler("anthill.prelude.Time.Clock", frozen_clock())
         .expect("register the frozen clock");
-    assert_eq!(shown(&mut interp, "q2c01.mod1.time"), "Dictionary(impl: Time)");
+    assert_eq!(shown(&mut interp, "q2c01.mod1.time"), "Dictionary(impl: Time, ops: (_1: (now, now)))");
     assert_eq!(shown(&mut interp, "q2c01.mod1.viaT"), "\"2000-01-01T00:00:00Z\"");
     let body = "  sort Mod
     operation k() -> Int64 = 11

@@ -1747,12 +1747,17 @@ fn composed_dictionary_node(
             }
             Some(dict)
         }
-        ResolvedRequiresNode::Leaf { impl_sort, .. } => Some(node(Expr::Dictionary {
-            impl_sort: *impl_sort,
-            subs: Vec::new(),
-            labels: None,
-            at: dictionary_application_view(kb, tree),
-        })),
+        ResolvedRequiresNode::Leaf { impl_sort, .. } => {
+            let at = dictionary_application_view(kb, tree);
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
+            Some(node(Expr::Dictionary {
+                impl_sort: *impl_sort,
+                subs: Vec::new(),
+                labels: None,
+                at,
+                ops,
+            }))
+        }
         ResolvedRequiresNode::Conditional {
             impl_sort,
             sub_resolutions,
@@ -1763,11 +1768,14 @@ fn composed_dictionary_node(
                 .iter()
                 .map(|sub| composed_dictionary_node(kb, rid, sub, held, site, reads))
                 .collect::<Option<Vec<_>>>()?;
+            let at = dictionary_application_view(kb, tree);
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
             Some(node(Expr::Dictionary {
                 impl_sort: *impl_sort,
                 subs,
                 labels: labels.clone(),
-                at: dictionary_application_view(kb, tree),
+                at,
+                ops,
             }))
         }
     }

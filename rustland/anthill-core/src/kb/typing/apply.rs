@@ -3457,11 +3457,13 @@ fn check_apply_call(
                     pos_results,
                     named_results,
                 )
-                .filter(|&abstract_sort| instance_holds_member(kb, abstract_sort, fn_sym))
+                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
                 {
+                    let (abstract_sort, member) = abstract_sort;
                     occ.set_classification(CallClass::OnInstance {
                         spec_op_sym: fn_sym,
                         abstract_sort,
+                        member,
                     });
                     stamp_spec_op_supply(
                         kb,
@@ -5190,11 +5192,13 @@ fn check_apply_call(
                     pos_results,
                     named_results,
                 )
-                .filter(|&abstract_sort| instance_holds_member(kb, abstract_sort, fn_sym))
+                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
                 {
+                    let (abstract_sort, member) = abstract_sort;
                     occ.set_classification(CallClass::OnInstance {
                         spec_op_sym: fn_sym,
                         abstract_sort,
+                        member,
                     });
                     stamp_spec_op_supply(
                         kb,
@@ -5294,11 +5298,13 @@ fn check_apply_call(
                     pos_results,
                     named_results,
                 )
-                .filter(|&abstract_sort| instance_holds_member(kb, abstract_sort, fn_sym))
+                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
                 {
+                    let (abstract_sort, member) = abstract_sort;
                     occ.set_classification(CallClass::OnInstance {
                         spec_op_sym: fn_sym,
                         abstract_sort,
+                        member,
                     });
                     stamp_spec_op_supply(
                         kb,
@@ -9114,12 +9120,15 @@ fn member_called_through(kb: &KnowledgeBase, through: Symbol, spec_op: Symbol) -
 /// the sort's provision of the spec gives it, through the call's dispatch, never the
 /// carrier's own member, and its calls on the value run the instance's. A member the sort
 /// cannot name (two suppliers) is the dispatch's to refuse, at load.
-fn instance_holds_member(kb: &KnowledgeBase, abstract_sort: Symbol, spec_op: Symbol) -> bool {
-    let Ok(member) = resolve_op_target_at(kb, abstract_sort, spec_op, None) else {
-        return false;
-    };
-    impl_parent_sort_of_op(kb, member).is_some_and(|owner| same_sort_canonical(kb, owner, abstract_sort))
-        || kb.op_body_node(member).is_none()
+///
+/// `Some` with that member, which the call's class carries (`CallClass::OnInstance`'s
+/// `member`): it is chosen here, where the call is typed, and the instance's dictionary is read
+/// for it when the call runs (WI-20261216-P0R3N).
+pub(crate) fn instance_member(kb: &KnowledgeBase, abstract_sort: Symbol, spec_op: Symbol) -> Option<Symbol> {
+    let member = resolve_op_target_at(kb, abstract_sort, spec_op, None).ok()?;
+    (impl_parent_sort_of_op(kb, member).is_some_and(|owner| same_sort_canonical(kb, owner, abstract_sort))
+        || kb.op_body_node(member).is_none())
+    .then_some(member)
 }
 
 /// Proposal 073 §1 — the provision answering `spec_sort` at the call, asked of the goal the
