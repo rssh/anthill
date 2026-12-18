@@ -6608,3 +6608,96 @@ controls pass in each. The neighbouring tests (wi1109–1111, wi210, wi224, wi32
 wi714, wi841, wi866, the p0qgf, c6gk8, 2ksaa, n3w68, zpetz, v69ps files): 527 passed, 0 failed.
 Reviewed (`/code-review high`): five findings, four fixed (two doc sentences, the twin asserted,
 a stray patch file), the older failure above left.
+
+**The derived row's member, fixed** (2026-12-17, after merging origin/main at d74e1392a; the user,
+"fix", for the older failure above). Kernel-language §5.1 (WI-20261217-R4G9V, upstream): `S provides
+X` gives `X` at the types where `S` holds, and an operation `S` writes for `X` is `X`'s operation
+there. `Mid provides Sp2[T = T]` beside `Mid.name(x: T) = Sz[T = T].tagOf() + 50`, with `Mid
+requires Sz[T]`, gives `V`, which provides `Mid[T = Int64]`, the derived row `V provides Sp2[T =
+Int64]` (WI-1109), and `name` there is `Mid.name`. The derived row was read as a provision `V` wrote
+with nothing in it, and two things followed from that, one of them silent:
+
+- Where `Sp2.name` has a default body, both routes ran it. `Sp2.name(3)` answered 1, where without
+  `V` it answers 60. So adding a carrier of `Mid` that says nothing about `name` changed the answer.
+- Where it has none, the supplier walk landed on `Mid.name` only through `V`'s short-name table
+  (`V` inherits it by name; WI-20261216-70TBJ's "a provider inherits nothing by name" removes
+  that read). The typer's route built `Mid.name`'s frame itself and answered 60. A dispatch through `V`'s
+  dictionary had no slot for `Mid`'s `requires`, and failed at run time (the `viaDictAtInt()` failure
+  above).
+
+Two changes, reading one helper:
+
+- The walk (`resolve_op_target_at`), where the provider supplies nothing itself, answers the member
+  the derivation supplies (`member_of_the_derivation`, `typing/call_class.rs`): the member of that
+  name the forwarding spec writes, before the spec's default and before what the provider's table
+  inherits. A forwarding spec that writes none, but whose own row of the spec is derived in turn,
+  passes on what that row supplies: `V provides Top[T = Int64]`, `Top provides Mid2[T = T]`, `Mid2
+  provides Sp2[T = T]` with `Mid2.name` gives `Top` its own derived row of `Sp2`, and `V`'s is
+  derived through `Top`'s. A derived row is made from rows of an earlier round, so the walk back
+  ends. A carrier's own member, binding or witness still answers first.
+- The layout (`bound_member_requirements_of_row`, through `derived_members_of_row` in
+  `typing/requires.rs`) lays out that member's frame in the derived row's dictionary, as it lays out
+  a bound member's, where the walk takes it. Both the resolver's sub-goals and the WI-866
+  prediction read this layout, so they agree.
+
+Measured with the CLI (`docs/measurements/077-s3b/derived-member/`, and `wi866/witness-dict*`). The
+first column is the merge without the fix. The rows not measured there are read from the test
+file's whole back-out, which builds the same programs:
+
+| program | call | before | fixed |
+|---|---|---|---|
+| `defaulted` (`Sp2.name = 1`) | `atInt()`, `viaDictAtInt()` | 1, 1 | 60, 60 |
+| `bodyless` | `atInt()`, `viaDictAtInt()` | 60, fails at run time | 60, 60 |
+| `wi866/witness-dict`, `witness-dict-plain` | `viaDictAtInt()` | fails at run time | 60 |
+| `wi866/witness-dict`, `witness-dict-plain` | `atInt()`, `atV()`, `viaDictAtV()` | 60, 70, 70 | 60, 70, 70 |
+| `hop` (two hops, a default) | `atInt()`, `viaDictAtInt()` | 1, 1 | 60, 60 |
+| `defaulted-noV` (control: no `V`) | `atInt()`, `viaDictAtInt()` | 60, 60 | 60, 60 |
+| `own` (control: `V` writes `name = x * 2`) | `atInt()`, `viaDictAtInt()` | 6, 6 | 6, 6 |
+| `abstract` (`Mid.other` has no body: R4G9V's conditioned provision, no derived row) | `atInt()`, `viaDictAtInt()` | not measured | 60, 60 |
+| `two` (`V` provides `Mid` at `Int64` and at `String`, a default) | load | loads, both calls 1 | refused at load (below) |
+| `two-bodyless` | `atInt()`, `atStr()`; through either dictionary | 60, 80; fails at run time | the same |
+| `two-written` (`V` binds `name = Mid.name` at both types) | the same | not measured | 60, 80; fails at run time |
+
+**A carrier at two types, left as it is.** A dictionary's layout is keyed by its provider and its
+spec, and holds one frame for a member, so a provider that provides a spec at two applications gets
+no frame laid out for a member of a third sort (`provider_dispatch_layout`'s one-row condition). The
+two frames differ, `Sz[T = Int64]` and `Sz[T = String]`. This is older than the fix: with `name`
+bound by hand at both types (`two-written`) the typer's route answers 60 and 80, and a dispatch
+through either dictionary fails at run time, as it does for the derived rows with no default
+(`two-bodyless`). With a default, the typer now refuses the call at load, by the refusal that was
+written for this case (`defaulted_call_target`: "a call of `Sp2.name` that no dictionary can answer:
+`Mid.name`, which `V` supplies for it, reads the requirements of `Mid`, and a dictionary of `Sp2`
+at `V` carries no slot for them"). Before, it ran the default and answered 1. Laying out a member's
+frame for each application the dictionary carries (its `at`, WI-20261122-CXR5B) would answer all
+of these. Not filed; asked of the user.
+
+**Found by the review, fixed.** A member the derivation supplies runs at the provider's own row
+of the member's sort. Read off the member's signature alone, a parameter of that sort the signature
+does not mention was left open. `Mid requires Sz[T = U]`, with `U` in no signature of `Mid.name`
+and `V provides Mid[T = Int64, U = String]`, was refused at load ("… names `Mid.U` — a parameter of
+the member's sort that its signature does not fix at this provision"). Now the layout reads it at
+`V`'s row of `Mid`, `U = String`, and both routes answer 80 (`derived-member/unfixed.anthill`).
+The review also asked whether a forwarding spec that redeclares the operation with no body would
+be taken as its member. It cannot be reached: `hop-shadow.anthill`, where `Top` redeclares `name`,
+is refused at `V provides Top` ("backs no operation `Top.name`"), before any dispatch.
+
+Tests: `wi1109_derived_row_member_test` (8). Back-outs, each measured with the file through a
+temporary switch, removed:
+- the whole fix fails 4: `atInt()` 1 for the defaulted and the two-hop programs, the two-type
+  program loads clean, and the body-less dispatch through the dictionary fails at run time;
+- the walk alone fails the first three of those, the same way;
+- the layout alone fails 3: the typer refuses the defaulted and two-hop programs at load ("no
+  dictionary can answer"), and the body-less dispatch fails at run time;
+- the walk back through a derived forwarding alone fails the two-hop program, `atInt()` 1.
+- the parameters read at the carrier's row alone: `unfixed` is refused at load, as above.
+The three controls (`own`, no `V`, the two-type typer route) pass in each.
+`wi_p0qgf_provision_at_a_parameter_test`: 6 of 6.
+
+Reviewed (`/code-review high`): six findings. Fixed: the parameter read at the carrier's row (above)
+and three comments. No change needed: the redeclared member, which is refused at load. Left: a scan
+of the provider's rows on a dispatch that finds no supplier, not measured as a cost. Gate, on the
+merge of origin/main at d74e1392a (MEASURED 2026-12-17): `scripts/test.sh` 13 693 passed, 0 failed,
+26 ignored, 36 binaries (13 685 on the merge alone, and the 8 new); `scripts/families.sh` green, no
+verdict moved; the provision oracle (`ANTHILL_PROVISION_ORACLE=1`, `anthill-core`), on the shared
+base and under `ANTHILL_TEST_TWO_STEP_LOAD=1`, 12 597 passed, 0 failed each, the oracle observed ON.
+No stdlib file changed.

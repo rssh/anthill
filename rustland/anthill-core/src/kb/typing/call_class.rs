@@ -986,10 +986,11 @@ pub(crate) fn per_application_supply(
 /// Resolve `spec_op` against a dispatching impl sort to its concrete target op: the one
 /// implementation the provider supplies for it — its own member, a provision's binding
 /// (`fact HasZero[T = Tag, zero = tagZero]`, WI-431) or a witness's member — `Err` where it
-/// supplies two, and where it supplies none, the spec's default for a defaulted operation
-/// and what the provider's table inherits (WI-240) for a body-less one — `spec_op` itself
-/// when that is nothing (a builtin, or a Pin-now / already-concrete op the dict carries no
-/// row for).
+/// supplies two, and where it supplies none, the member of the spec its row of the spec is
+/// derived through ([`member_of_the_derivation`]), else the spec's default for a defaulted
+/// operation and what the provider's table inherits (WI-240) for a body-less one — `spec_op`
+/// itself when that is nothing (a builtin, or a Pin-now / already-concrete op the dict carries
+/// no row for).
 ///
 /// The single source for dict-threaded op resolution: the interpreter's
 /// `Interpreter::dispatch_via_sort_ops_table` and the reflect
@@ -1112,10 +1113,11 @@ pub(crate) fn resolve_op_target_at(
     let defaulted = kb
         .op_body_node(spec_op)
         .and_then(|_| defaulted_spec_op_parent(kb, spec_op));
-    let supply = match defaulted {
-        Some(spec_sort) => {
-            provider_override_suppliers(kb, spec_sort, impl_sym, spec_op, op_short_sym)
-        }
+    let (spec_sort, supply) = match defaulted {
+        Some(spec_sort) => (
+            spec_sort,
+            provider_override_suppliers(kb, spec_sort, impl_sym, spec_op, op_short_sym),
+        ),
         // WI-20261025-7K84M — A BODY-LESS OPERATION IS RESOLVED BY THE SAME SUPPLIERS: the
         // provider's own member, its provisions' bindings, a witness's member — two of them
         // a tie — where this used to take the first of `own.or_else(binding)`, so a carrier's
@@ -1124,13 +1126,9 @@ pub(crate) fn resolve_op_target_at(
         // interpreter cannot run is still a supplier ([`carrier_override_suppliers`] has
         // why), and a provider writing none answers what it inherits, as before.
         None => match lookup_spec_op_dispatch(kb, spec_op) {
-            Some(spec_sort) => spec_op_suppliers_of_provider(
-                kb,
+            Some(spec_sort) => (
                 spec_sort,
-                impl_sym,
-                spec_op,
-                op_short_sym,
-                &|_| true,
+                spec_op_suppliers_of_provider(kb, spec_sort, impl_sym, spec_op, op_short_sym, &|_| true),
             ),
             None => return Ok(inherited()),
         },
@@ -1157,14 +1155,73 @@ pub(crate) fn resolve_op_target_at(
         }
     };
     match suppliers.as_slice() {
-        [] if defaulted.is_some() => Ok(spec_op),
-        [] => Ok(inherited()),
+        // What the provision the provider's row is derived through supplies comes before the
+        // default and before what the provider's table inherits by name.
+        [] => Ok(member_of_the_derivation(kb, impl_sym, spec_sort, spec_op, op_short_sym, application)
+            .filter(|&member| defaulted.is_none() || op_is_interpretable(kb, member))
+            .unwrap_or_else(|| if defaulted.is_some() { spec_op } else { inherited() })),
         [only] => Ok(only.target),
         _ => Err(ProviderSupplyRefusal::Tie {
             carrier,
             candidates: suppliers,
         }),
     }
+}
+
+/// Kernel-language §5.1 — what a provision DERIVED THROUGH A SPEC'S PROVISION supplies for
+/// `spec_op`: the member of that name the spec writes. `Mid provides Sp2[T = T]`, beside
+/// `Mid.name(x: T) = …`, gives `V`, which provides `Mid[T = Int64]`, the derived row `V provides
+/// Sp2[T = Int64]` (`derive_forwarded_provisions`), and `name` there is `Mid.name`, as it is at
+/// `Mid`'s own row. Asked only where the provider supplies nothing itself: its own member, a
+/// binding or a witness's member answers first, so `V` writing its own `name` runs that.
+///
+/// Before, the row was read as one `V` wrote with nothing in it. Where `Sp2.name` had a default
+/// body, `Sp2.name(3)` ran it and answered 1, where without `V` it answered `Mid.name`'s 60; where
+/// it had none, the walk landed on `Mid.name` only through `V`'s short-name table, and a dispatch
+/// through `V`'s dictionary had no frame for it ([`derived_members_of_row`] lays one out).
+///
+/// A spec that writes no such member but whose own row of the spec is derived in turn passes on
+/// what that row supplies: under `Top provides Mid2[T = T]` and `Mid2 provides Sp2[T = T]` with
+/// `Mid2.name`, the derivation gives `Top` the row `Top provides Sp2[T = T]` and `V`, providing
+/// `Top[T = Int64]`, a row derived through it, and `name` there is `Mid2.name` — or `Top`'s own,
+/// where `Top` writes one. A derived row is made from rows of an earlier round, so the walk back
+/// ends.
+///
+/// `None` where the provider's row of the spec is not derived, where it is the provision a sort
+/// with abstract values makes for its carriers ([`read_at_the_carrier`]: proposal 073 §2's route
+/// answers that one), where no spec on the way writes a member that supplies `spec_op`
+/// ([`carrier_own_op`]), and where the provider's rows give two. Several rows are read at
+/// `application` where one is named.
+pub(crate) fn member_of_the_derivation(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec_sort: Symbol,
+    spec_op: Symbol,
+    op_short_sym: Symbol,
+    application: Option<&SpecApplication>,
+) -> Option<Symbol> {
+    let spec = kb.canonical_sort_sym(spec_sort);
+    let rows: SmallVec<[ProvidesRow; 2]> = provides_rows_of_provider(kb, provider)
+        .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec)
+        .collect();
+    let at_application = |row: &ProvidesRow| match application {
+        Some(asked) if rows.len() > 1 => SpecApplication::of_view(kb, spec, &row.spec_view).same(kb, asked),
+        _ => true,
+    };
+    let mut found: Option<Symbol> = None;
+    for row in rows.iter().filter(|row| at_application(row)) {
+        let origin = kb.derived_provision_origin_of(row.rid)?;
+        if read_at_the_carrier(kb, row) {
+            return None;
+        }
+        let member = carrier_own_op(kb, origin, spec_op, op_short_sym)
+            .or_else(|| member_of_the_derivation(kb, origin, spec_sort, spec_op, op_short_sym, None))?;
+        match found {
+            Some(other) if kb.canonical_sym(other) != kb.canonical_sym(member) => return None,
+            _ => found = Some(member),
+        }
+    }
+    found
 }
 
 /// Does `provider` provide `spec_op`'s spec by a provision of its own, or is it that spec?

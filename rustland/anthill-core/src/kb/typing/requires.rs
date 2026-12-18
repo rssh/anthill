@@ -869,6 +869,9 @@ fn provision_rows(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> Vec<Pro
 /// dictionary — a frame-push arity error where `Rel`'s and `Cmp`'s chains differ in length,
 /// and a right answer by accident where they do not.
 ///
+/// A row derived through a spec's provision takes the members that spec writes for it as if
+/// it bound them ([`derived_members_of_row`]).
+///
 /// The member's type parameters are read where the spec operation's parameters, at the
 /// provision's bindings, meet the member's. Each entry is written in the provider's own
 /// parameters, as a condition is, so a dispatch instantiates it at the goal's.
@@ -879,7 +882,7 @@ pub(super) fn bound_member_requirements_of_row(
     let bindings = row.bindings(kb);
     let spec = row.spec_base;
     let spec_qn = kb.qualified_name_of(spec).to_string();
-    let bound: Vec<(String, Symbol)> = bindings
+    let mut bound: Vec<(String, Symbol)> = bindings
         .iter()
         .filter(|(k, _)| !is_type_param_binding(kb, *k, &spec_qn))
         .filter_map(|(k, v)| {
@@ -887,12 +890,15 @@ pub(super) fn bound_member_requirements_of_row(
             Some((short_name_of(kb.qualified_name_of(*k)).to_string(), member))
         })
         .collect();
+    let written = bound.len();
+    let derived = derived_members_of_row(kb, row, &bound);
+    bound.extend(derived);
     if bound.is_empty() {
         return Vec::new();
     }
     let sigma = spec_param_sigma(kb, spec, &bindings);
     let mut out = Vec::new();
-    for (op, member) in bound {
+    for (i, (op, member)) in bound.into_iter().enumerate() {
         let Some(owner) = impl_parent_of_op(kb, member) else {
             continue;
         };
@@ -944,6 +950,25 @@ pub(super) fn bound_member_requirements_of_row(
                 &mut at_member,
                 &mut conflicting,
             );
+        }
+        // A member the derivation supplies runs at the provider's own row of its sort, which
+        // the derivation reads through (`V provides Mid[T = Int64, U = String]`): a parameter
+        // of the sort the member's signature does not mention is fixed there. Read off the
+        // signature alone, `Mid requires Sz[T = U]` was owed at no one type.
+        if i >= written {
+            if let [source] = provision_rows(kb, row.provider, owner).as_slice() {
+                for (key, value) in source.bindings(kb) {
+                    let Some(&p) = owner_params
+                        .iter()
+                        .find(|p| kb.local_name_of(**p) == kb.local_name_of(key))
+                    else {
+                        continue;
+                    };
+                    if !at_member.iter().any(|(q, _)| *q == p) {
+                        at_member.push((p, value));
+                    }
+                }
+            }
         }
         let mut unfixed: Vec<Symbol> = Vec::new();
         if kind == BoundMemberKind::SpecOperation {
@@ -997,6 +1022,47 @@ pub(super) fn bound_member_requirements_of_row(
         });
     }
     out
+}
+
+/// The members a row derived through a spec's provision runs for the spec's operations it does
+/// not bind: each operation whose implementation at the row's provider is the member the
+/// derivation supplies — of that spec, or of one its own derived row is derived through
+/// ([`member_of_the_derivation`], as [`resolve_op_target_at`] answers it at the row's
+/// application) — with the operation's short name. `Mid provides Sp2[T = T]` beside `Mid.name(x:
+/// T) = Sz[T = T].tagOf() + 50`, with `Mid requires Sz[T]`, gives `V`'s derived `Sp2[T = Int64]`
+/// `name` and `Mid.name`, whose frame reads `Sz[T = Int64]`: the dictionary carries it, as it
+/// carries a bound member's. Before, it carried nothing, and a dispatch of `Sp2.name` through
+/// `Dictionary.instance[Sp2[T = Int64]]()` failed at run time ("landed on `Mid.name`, whose
+/// parent `Mid` is neither the spec nor the provider of the dictionary").
+///
+/// Laid out where the walk takes it, and nowhere else, so the layout holds the frame of the
+/// member a dispatch enters: where `V` writes its own `name`, the walk answers that, and nothing
+/// is laid out for `Mid.name`. Where the walk refuses (a tie, or a provider supplying the
+/// operation apart at its applications), nothing is laid out either: the dispatch raises that
+/// refusal itself, at load where the typer builds the dictionary and at run time otherwise.
+fn derived_members_of_row(
+    kb: &KnowledgeBase,
+    row: &ProvidesRow,
+    bound: &[(String, Symbol)],
+) -> Vec<(String, Symbol)> {
+    if kb.derived_provision_origin_of(row.rid).is_none() {
+        return Vec::new();
+    }
+    let application = SpecApplication::of_view(kb, row.spec_base, &row.spec_view);
+    crate::kb::op_requirements::operations_of_sort(kb, row.spec_base)
+        .into_iter()
+        .filter_map(|op| {
+            let short = short_op_name(kb, op).to_string();
+            if bound.iter().any(|(b, _)| *b == short) {
+                return None;
+            }
+            let short_sym = kb.lookup_symbol(&short)?;
+            let member =
+                member_of_the_derivation(kb, row.provider, row.spec_base, op, short_sym, Some(&application))?;
+            let entered = resolve_op_target_at(kb, row.provider, op, Some(&application)).ok()?;
+            (kb.canonical_sym(entered) == kb.canonical_sym(member)).then_some((short, member))
+        })
+        .collect()
 }
 
 /// Are the `requires` written on `op`, an operation with a body in its spec, owed by the
