@@ -424,6 +424,7 @@ impl Copier {
                 instance_conversion,
                 call_params,
                 instance_binders,
+                call_requirements,
             } => {
                 receiver = lowered_receiver.borrow().as_ref().map(Weak::upgrade);
                 NodeKind::Expr {
@@ -474,6 +475,12 @@ impl Copier {
                                 .collect()
                         },
                     )),
+                    call_requirements: RefCell::new(
+                        call_requirements
+                            .borrow()
+                            .as_ref()
+                            .map(|requirements| requirements.iter().map(|r| self.value(r)).collect()),
+                    ),
                 }
             }
             NodeKind::RuleHead {

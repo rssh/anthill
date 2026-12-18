@@ -1769,6 +1769,16 @@ pub(super) fn citation_misfit_error(
             sort,
             type_param: param,
         },
+        CarriedMisfit::SupplierTie { why } => TypeError::Other {
+            site: TypeError::here(),
+            span,
+            context: TypeErrorContext::Rule {
+                name: relation,
+                field: RuleField::Whole,
+            },
+            expected: "a dictionary the provisions build for this citation".to_string(),
+            actual: why,
+        },
         CarriedMisfit::EveryInstance { open } => TypeError::Other {
             site: TypeError::here(),
             span,
@@ -3006,7 +3016,7 @@ fn route_requirement_read(
             };
             let built = anchor_sort_goal(kb, spec_sort, &[carrier], &bracket.written)?;
             return match resolve_at_caller(kb, chain, param_rigids, subst, &built.goal, Some(&selection)) {
-                ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree),
+                ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree, misfits),
                 _ => {
                     misfits.push(CarriedMisfit::NotAnswered {
                         witness: selection.provider.symbol(),
@@ -3204,6 +3214,7 @@ fn route_requirement_read(
                 spec_sort,
                 projection: SmallVec::new(),
             },
+            misfits,
         ),
         CarriedReading::Pinned(selected, slot_goal) => {
             // A witness that does not answer the slot's requirement at the citation's types
@@ -3220,7 +3231,7 @@ fn route_requirement_read(
                 });
                 return None;
             };
-            emit_route(kb, chain, &tree)
+            emit_route(kb, chain, &tree, misfits)
         }
         CarriedReading::Refused(misfit) => {
             misfits.push(misfit);
@@ -3307,6 +3318,10 @@ pub(crate) enum CarriedMisfit {
     /// holds no value of that type and nothing names it, so no dictionary is built for it.
     /// `open`, what of the clause that type is.
     EveryInstance { open: EveryInstanceOf },
+    /// WI-20261216-P0R3N — the dictionary the citation would pass is refused where it is built: a
+    /// provider in it supplies an operation of its spec twice (`instance_supplier_tie`), and a
+    /// dictionary answers every operation of its spec (§8.7). `why`, the tie said.
+    SupplierTie { why: String },
 }
 
 /// What the type an operation's citation leaves without a `SortDomain` is to the operation
@@ -3913,7 +3928,10 @@ fn sort_requirement_route(
     // an operation's call there is, and as no provider does.
     let concrete = goal_is_concrete(kb, &goal);
     match resolve_at_caller(kb, &pending.chain, &pending.param_rigids, &pending.subst, &goal, None) {
-        ResolutionResult::Resolved(tree) => emit_route(kb, &pending.chain, &tree).map(Ok),
+        ResolutionResult::Resolved(tree) => match supplier_tie_misfit(kb, &tree) {
+            Some(misfit) => Some(Err(misfit)),
+            None => emit_route(kb, &pending.chain, &tree, &mut Vec::new()).map(Ok),
+        },
         ResolutionResult::Ambiguous { .. } if !concrete => None,
         failure @ (ResolutionResult::NoMatch { .. }
         | ResolutionResult::Undecided { .. }
@@ -3948,7 +3966,7 @@ fn resolve_route(
         return None;
     }
     match resolve_at_caller(kb, chain, param_rigids, subst, goal, None) {
-        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree),
+        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree, misfits),
         // At a concrete instance a requirement is built here or the citation is refused, as an
         // operation's call there is (060.1 §1): no provider, or two, answer it.
         failure @ (ResolutionResult::NoMatch { .. }
@@ -4066,10 +4084,32 @@ fn resolve_at_caller(
     resolve(kb, goal, &scope)
 }
 
-/// A resolved route as the projection the citation passes.
-fn emit_route(kb: &mut KnowledgeBase, chain: &DictChain, tree: &ResolvedRequiresNode) -> Option<TermId> {
+/// A resolved route as the projection the citation passes. A dictionary refused where it is built
+/// — a provider in it that supplies an operation of its spec twice — is the citation's refusal,
+/// pushed onto `misfits` (WI-20261216-P0R3N): no route, and said.
+fn emit_route(
+    kb: &mut KnowledgeBase,
+    chain: &DictChain,
+    tree: &ResolvedRequiresNode,
+    misfits: &mut Vec<CarriedMisfit>,
+) -> Option<TermId> {
+    if let Some(misfit) = supplier_tie_misfit(kb, tree) {
+        misfits.push(misfit);
+        return None;
+    }
     let syms = ProjectionSyms::resolve(kb)?;
     emit_tree_as_projection(kb, chain, tree, &syms)
+}
+
+/// [`CarriedMisfit::SupplierTie`] for `tree`, where a provider in it supplies an operation of its
+/// spec twice ([`instance_supplier_tie`]).
+fn supplier_tie_misfit(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> Option<CarriedMisfit> {
+    let (op, tie) = instance_supplier_tie(kb, tree)?;
+    let spec = tree.spec_sort();
+    let dep = kb.qualified_name_of(spec).to_owned();
+    Some(CarriedMisfit::SupplierTie {
+        why: tie.type_error(op, None, Some(dep)).format(kb),
+    })
 }
 
 /// WI-20260925-P7VP4 — the slot index `k` of a SLOT read (`slot: k`), or `None` for any
@@ -4466,16 +4506,22 @@ pub(super) fn named_requirement_route(
         args: Vec::new(),
     };
     match resolve_at_caller(kb, chain, param_rigids, subst, &goal, Some(&pin)) {
-        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree),
+        ResolutionResult::Resolved(tree) => emit_route(kb, chain, &tree, misfits),
         // At a type the goal leaves open the provider is named and not yet built: what the
         // whole-type test reads is its name (`resolve::named_provider_type`), and whether it
         // answers there is the sort's requirement's to say where the type is fixed. MEASURED
         // before: `cmpV(?p: Pair2[T = ?v, U = ?v, O = Down], ?c)` lost its provider, and its
         // check faulted at the open type.
-        _ if !goal_is_concrete(kb, &goal) => {
-            let ops = dictionary_operations(kb, provider, spec, None).ok()?;
-            Some(build_dictionary_term(kb, syms, provider, &[], &ops))
-        }
+        _ if !goal_is_concrete(kb, &goal) => match dictionary_operations(kb, provider, spec, None) {
+            Ok(ops) => Some(build_dictionary_term(kb, syms, provider, &[], &ops)),
+            Err((op, tie)) => {
+                let dep = kb.qualified_name_of(spec).to_owned();
+                misfits.push(CarriedMisfit::SupplierTie {
+                    why: tie.type_error(op, None, Some(dep)).format(kb),
+                });
+                None
+            }
+        },
         _ => None,
     }
 }

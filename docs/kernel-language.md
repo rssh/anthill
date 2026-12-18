@@ -1521,12 +1521,9 @@ it would add a candidate the cycle detector must reject on every ordering goal, 
 cycle where the same edge is also written `requires`. A spec's provision that binds an
 operation, by a spec with an operation that has no body, holds as if it were written
 `provides Rel[T = T, rel = Cmp.above] :- Cmp[T]`: its dictionary at `Pt` carries `Pt`'s
-`Cmp` dictionary, and an operation of `Cmp` it binds runs with that one. (Not yet so in the
-implementation: where `Pt` writes its own version of such an operation — its own `above`, or a
-`gt` of its own beside `PartialOrd` it has only through `WeakOrd` — the program is refused at
-load, and the error asks for `provides Rel[…]` written on `Pt`, binding what is to run, as
-`Int64` writes `provides PartialOrd[T = Int64, partialCompare = …]` beside its host `gt`.
-WI-20261216-P0R3N chooses the member where the dictionary is built, and lifts it.) A provision is
+`Cmp` dictionary, and an operation of `Cmp` it binds runs with that one — `Pt`'s own `above`
+where `Pt` writes one, and likewise `Pt`'s own `gt` beside the `PartialOrd` it has only through
+`WeakOrd`, whichever route the call takes. A provision is
 a conversion only where every binding sends a target parameter to one of the subject's own
 type parameters and the target is a constraint on something rather than a thing in its own
 right. A **self-representing** target is a thing, so `LogicalStream provides Stream[T = T,
@@ -8323,8 +8320,6 @@ A sort-level `requires` keeps its meaning (it conditions **every** provision, an
 A provider's own member that overrides a spec operation runs in the provision's chain, which the dictionary already holds. **An override may not add a `requires` its parent does not have**: it may state its parent's, and a `requires` that is not in the parent is refused at load (it strengthens the precondition).
 
 A provision that binds an operation to a member of another sort brings that sort's `requires` with it: they are resolved at the types the provision gives the member's parameters, as the call `lambda (x: Leaf) -> LeafDesc.describeLeaf(x)` written at the provision would resolve them, and the provision's dictionary carries them. `namespace Leaf provides Desc[T = Leaf, describe = LeafDesc.describeLeaf] end`, with `LeafDesc requires Tag[G = L]`, resolves `Tag[G = Leaf]`. These requirements follow the conditions in the provision's chain, alternatives included, and a provision one of them does not hold for is refused at load.
-
-(Not yet so in the implementation: a default's `requires` over the spec's parameters is exempted from the calls that reach it through a dictionary and resolved when the default is entered. WI-20261216-P0R3N removes the exemption. The standard library no longer relies on it: `PartialOrd`'s defaults read only `PartialOrd.partialCompare` since WI-20261217-R4G9V.)
 
 A condition **admits, it never ranks**: it shrinks where a provision applies, and provisions still applicable after their conditions resolve are settled by the ordinary dispatch ladder. A provider's conditions do not discharge the *spec's* own `requires`.
 

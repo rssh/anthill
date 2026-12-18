@@ -567,6 +567,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span,
             owner,
@@ -677,6 +678,7 @@ impl NodeOccurrence {
                     instance_conversion: RefCell::new(None),
                     call_params: RefCell::new(None),
                     instance_binders: RefCell::new(None),
+                    call_requirements: RefCell::new(None),
                 },
                 span: self.span,
                 owner: self.owner,
@@ -846,6 +848,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span: self.span,
             owner,
@@ -882,6 +885,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span: at.span,
             owner: at.owner,
@@ -983,6 +987,7 @@ impl NodeOccurrence {
                 instance_conversion: dst_conv,
                 call_params: dst_params,
                 instance_binders: dst_binders,
+                call_requirements: dst_requirements,
             },
             NodeKind::Expr {
                 expr: _,
@@ -1001,6 +1006,7 @@ impl NodeOccurrence {
                 instance_conversion: src_conv,
                 call_params: src_params,
                 instance_binders: src_binders,
+                call_requirements: src_requirements,
             },
         ) = (&self.kind, &src.kind)
         else {
@@ -1039,6 +1045,9 @@ impl NodeOccurrence {
         }
         if let Some(binders) = src_binders.borrow().as_ref() {
             *dst_binders.borrow_mut() = Some(Rc::clone(binders));
+        }
+        if let Some(requirements) = src_requirements.borrow().as_ref() {
+            *dst_requirements.borrow_mut() = Some(Rc::clone(requirements));
         }
     }
 
@@ -1115,6 +1124,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span,
             owner,
@@ -1383,6 +1393,22 @@ impl NodeOccurrence {
         } = &self.kind
         {
             *instance_binders.borrow_mut() = binders;
+        }
+    }
+
+    /// WI-20261216-P0R3N — record a rule body's call's own `requires` at its σ (see the
+    /// `call_requirements` field). One writer, the typer. No-op on non-Expr kinds.
+    pub fn set_call_requirements(&self, requirements: Rc<[crate::eval::value::Value]>) {
+        if let NodeKind::Expr { call_requirements, .. } = &self.kind {
+            *call_requirements.borrow_mut() = Some(requirements);
+        }
+    }
+
+    /// The requirements [`Self::set_call_requirements`] recorded, or `None`.
+    pub fn call_requirements(&self) -> Option<Rc<[crate::eval::value::Value]>> {
+        match &self.kind {
+            NodeKind::Expr { call_requirements, .. } => call_requirements.borrow().clone(),
+            _ => None,
         }
     }
 
@@ -1874,6 +1900,14 @@ pub enum NodeKind {
         /// fills where the lambda is applied: the body's calls at `x.T` read that slot. Written
         /// by the typer's lambda arm; `None` on every other node.
         instance_binders: RefCell<Option<Rc<[(Symbol, Symbol)]>>>,
+        /// WI-20261216-P0R3N — on a rule body's call, its operation's own `requires` at the
+        /// call's σ, one per op-scoped slot in chain order: `Unit[T = E]` for `Pc2.both()`'s
+        /// `requires Unit[T = Element]` under a requirement writing `Element = E`. What the
+        /// weave routes to a condition of the clause where the call is dispatched through the
+        /// clause's dictionary (`infer_rule_body_requirements`): the call meets them as any
+        /// call does (kernel-language §8.7). Written by the typer where it types a rule body's
+        /// call with an own half; `None` on every other node.
+        call_requirements: RefCell<Option<Rc<[crate::eval::value::Value]>>>,
     },
     /// Rule head — positional wrapper around a Term-shaped head pattern.
     /// Args are `TermId` (KB-position content); the wrap exists for span

@@ -200,8 +200,8 @@ pub struct TypingEnv {
     /// `UnsatisfiableRequirement` into an eval-time unbound `var_ref`. All four now
     /// fill: a host `interp.call`, typed as a body's call (proposal 074 §1.4), an eta'd
     /// `OpRef` (`push_captured_op_scoped_slots`), value-directed dispatch (which reads
-    /// the composed chain), and the DEFERRED route — the call's own stamp, and for a body
-    /// written in a spec the provision's slots (`push_spec_body_slots`). Nothing fills a
+    /// the composed chain), and the DEFERRED route — the call's own stamp, a body written in
+    /// a spec's included (WI-20261216-P0R3N). Nothing fills a
     /// slot from argument values on entry (WI-20261105-89J6K). The premise went away
     /// before the narrowing did.
     ///

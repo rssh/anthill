@@ -1152,8 +1152,9 @@ fn named_type_param(kb: &KnowledgeBase, v: &Value) -> Option<Symbol> {
 /// of with no operation behind the raise to thread it: a `match` with no arm that fits, a
 /// stream pulled. Its type is fixed, so its evidence is a constant (user, 2026-10-24):
 /// `sort`'s derived row, which must be unconditional — a sort with no type parameter and no
-/// `requires`, whose dictionary is `Dictionary(impl: sort)`. `None` where it is not, which
-/// the caller reports as a library its evaluator was not written for.
+/// `requires`, whose dictionary is `Dictionary(impl: sort)`. `None` where it is not, or where
+/// that dictionary is refused (a supplier tie), which the caller reports as a library its
+/// evaluator was not written for.
 pub(crate) fn account_type_value_evidence(
     kb: &mut KnowledgeBase,
     sort: Symbol,

@@ -6399,10 +6399,13 @@ fn dict_sub(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError
 /// OP symbol — the same key the interpreter dispatches on — and is expected to
 /// be a resolved symbol (as minted by `impl` / `op` / reflect `lookup_symbol`).
 ///
-/// The result both INSPECTS (`op` = which op it resolved to, `dict` = its
-/// dispatch env — payoff #2) and RUNS: applying the OpRef dispatches `op` under
-/// its captured dict (`spread_eta_args` reads a body-less op's arity from its
-/// signature, so a native-builtin-backed resolved op like `PartialEq.eq` is callable).
+/// The result both INSPECTS (`op` = the entry the dictionary holds, `dict` = its
+/// dispatch env — payoff #2) and RUNS: applying the OpRef dispatches `named` under
+/// its captured dict, as a call through it does — an entry the provider passes over
+/// read again in the instance the dict carries (`typing::dispatch_entry`), so what runs
+/// can be the type's own member where `op` names the default (`spread_eta_args` reads a
+/// body-less op's arity from its signature, so a native-builtin-backed resolved op like
+/// `PartialEq.eq` is callable).
 fn dict_resolve_op(interp: &mut Interpreter, args: &[Value]) -> Result<Value, EvalError> {
     let [d, spec_op] = expect_args::<2>("Dictionary.resolveOp", args)?;
     let h = expect_dictionary(interp, &d)?;

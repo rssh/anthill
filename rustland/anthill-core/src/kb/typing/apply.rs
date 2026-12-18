@@ -7173,21 +7173,20 @@ fn check_apply_call(
                         let chain = op_dict_entries(kb, fn_sym);
                         chain.entries().len() > chain.sort_len()
                     };
-                    // A SPEC operation with a body in the spec, at a type the call does not fix,
-                    // called through a dictionary of the spec the caller holds
-                    // ([`caller_holds_spec`]): its member is the one that dictionary holds, and the
-                    // body's own `requires` are owed by the provision that takes it
-                    // (`spec_body_requirements_of_row`), not by the call. In a rule's own term the
-                    // clause's condition is that dictionary.
+                    // WI-20261216-P0R3N — the operation's own `requires`, a spec operation's with a
+                    // body in the spec included, are the call's to meet (kernel-language §8.7): a
+                    // call through a dictionary of the spec the caller holds fills them as any call
+                    // fills an operation's own, and is refused where it cannot. WI-20260909-SM910
+                    // exempted such a call, the body's `requires` resolved where it was entered.
                     let own_half_open =
                         has_own_half && !own_requirements_fixed_at(kb, fn_sym, &subst, &projection_receivers);
-                    let spec_body_open = (own_half_open
-                        && spec_body_requires_are_the_provisions(kb, fn_sym))
-                    .then(|| defaulted_spec_op_parent(kb, fn_sym))
-                    .flatten()
-                    .filter(|spec| caller_holds_spec(kb, env, &held_views, *spec));
-                    let clause_dispatches =
-                        spec_body_open.is_some() && env.clause_supplies_requirements(pos_args, named_args);
+                    // A rule body's call records them at its σ, for the weave to route where the
+                    // clause dispatches the call ([`NodeOccurrence::call_requirements`]). An
+                    // equation's side is typed where the rewriter splices it, and meets them there.
+                    if has_own_half && env.in_rule_body() && env.enclosing_op().is_none() {
+                        let requirements = own_requirements_at_call(kb, fn_sym, &subst, &projection_receivers);
+                        occ.set_call_requirements(requirements.into());
+                    }
                     // A comparison at a type the clause leaves open and holds no dictionary of
                     // its spec for — `rule related(?a, ?b) :- gte(?a, ?b)`, or `gte(?a, ?a)` at
                     // the `T` of a sort that requires nothing — is a call of its spec's member as
@@ -7195,7 +7194,6 @@ fn check_apply_call(
                     // declares no requirement of the spec, and reads the one it declares (decided
                     // with the user 2026-11-09).
                     let untyped_comparison = own_half_open
-                        && spec_body_open.is_none()
                         && env.clause_supplies_requirements(pos_args, named_args)
                         && kb.spec_op_primitive_of(fn_sym).is_some();
                     let spec_of_the_comparison =
@@ -7343,14 +7341,11 @@ fn check_apply_call(
                     // such a call is decided at load, as in an operation body — or where one
                     // is open that no argument carries, which no condition of the clause could
                     // derive. One an argument carries is the clause's to supply.
-                    if let Some(spec_sort) =
-                        spec_body_open.filter(|_| clause_dispatches).or(spec_of_the_comparison)
-                    {
+                    if let Some(spec_sort) = spec_of_the_comparison {
                         dispatch_to_the_clause(kb, env, occ, fn_sym, spec_sort, span)?;
                     }
                     if !untyped_comparison {
                     let own_half_to_the_clause = env.clause_supplies_requirements(pos_args, named_args)
-                        && spec_body_open.is_none()
                         && own_half_open
                         && own_requirements_carried_by_arguments(kb, fn_sym);
                     // A chain the clause supplies: the call carries its slots, each read by a
@@ -7363,8 +7358,8 @@ fn check_apply_call(
                     {
                         leave_to_the_clause(kb, occ, fn_sym, ClauseCondition::Slots);
                     }
-                    if !own_half_to_the_clause && !clause_dispatches {
-                    let park = call_park_site(kb, env, &held_views, fn_sym, span, occ.span.source);
+                    if !own_half_to_the_clause {
+                    let park = OpSlotParkSite::for_call(kb, fn_sym, env.enclosing_op(), span, occ.span.source);
                     stamp_op_scoped_dicts(
                         kb,
                         occ,
@@ -8149,7 +8144,7 @@ fn defaulted_call_at_non_instance(
 
 /// The requirement of `spec` the sort `domain`'s `requires` chain holds, where it holds one:
 /// `None` where it holds none, or two that name different types.
-fn the_one_requirement_of(
+pub(super) fn the_one_requirement_of(
     kb: &mut KnowledgeBase,
     domain: Symbol,
     spec: Symbol,

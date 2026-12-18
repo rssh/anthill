@@ -1396,7 +1396,15 @@ pub(crate) fn record_apply_within_concrete(
     let dict_term = match (resolved_tree, dispatch_dict) {
         (Some(tree), _) => match emit_tree_as_projection(kb, caller_requires, tree, &syms) {
             Some(t) => t,
-            None => return false,
+            None => {
+                // A dictionary refused where it is built (a supplier tie) was refused where the
+                // typer classified the call; this path is not where it is met.
+                debug_assert!(
+                    instance_supplier_tie(kb, tree).is_none(),
+                    "a tied dictionary reached the insertion pass: the typer refuses it at the call"
+                );
+                return false;
+            }
         },
         (None, Some(built)) => built,
         (None, None) => match build_dispatching_dict_direct(

@@ -2099,6 +2099,63 @@ pub(super) fn own_requirements_fixed_at(
         })
 }
 
+/// WI-20261216-P0R3N — `callee_op`'s own `requires` at a call's σ, one per op-scoped slot in chain
+/// order, a projection off a parameter read at the argument there where it can be
+/// ([`own_requirements_fixed_at`]'s reading), each as the application it asks for: what a rule
+/// body's call owes, for the weave to route to the clause's conditions.
+pub(super) fn own_requirements_at_call(
+    kb: &mut KnowledgeBase,
+    callee_op: Symbol,
+    subst: &Substitution,
+    param_arg_types: &HashMap<Symbol, Value>,
+) -> Vec<Value> {
+    let chain = op_dict_entries(kb, callee_op);
+    let entries = chain.op_entries().to_vec();
+    entries
+        .iter()
+        .map(|entry| {
+            let projected = if value_contains_projection(kb, &entry.spec) {
+                let ctx = TypeErrorContext::OperationReturn {
+                    op_name: callee_op,
+                    surface: None,
+                };
+                eliminate_type_projections(
+                    kb,
+                    &entry.spec,
+                    param_arg_types,
+                    Receivers::Call(None),
+                    None,
+                    &ctx,
+                    None,
+                )
+                .unwrap_or_else(|_| entry.spec.clone())
+            } else {
+                entry.spec.clone()
+            };
+            // Each parameter at what σ binds it to — another type parameter included (`Element`
+            // at the rule sort's `E`), which [`substitute_spec_via_subst`] leaves as written for
+            // the enclosing frame to carry: the weave routes the requirement at it.
+            let spec = rewrite_type_leaves(kb, &projected, &|kb, leaf| {
+                let vid = match leaf.head(kb) {
+                    ViewHead::Var(Var::Global(vid)) => vid,
+                    _ => type_param_global_var(kb, ref_or_nullary_name_view(kb, leaf)?)?,
+                };
+                spec_param_binding(kb, subst, vid)
+            })
+            .unwrap_or(projected);
+            // The application the requirement asks for (`Unit[T = E]`), as a call's bracket
+            // writes one: its entry holds it on a sort view.
+            match goal_from_requires_entry(kb, &RequiresEntry { spec: spec.clone(), ..entry.clone() }) {
+                Some(goal) => {
+                    let base = kb.make_sort_ref(goal.spec_sort);
+                    parameterized_value(kb, base, &goal.bindings, crate::kb::node_occurrence::empty_span(), None)
+                }
+                None => spec,
+            }
+        })
+        .collect()
+}
+
 /// Is every element of `callee_op`'s own `requires` that the call leaves open carried by an
 /// argument — named by a type parameter that some parameter's declared type writes, or a
 /// projection off a parameter — at a spec some sort provides? Then the clause can supply it: the
@@ -2900,21 +2957,18 @@ pub(super) fn build_op_scoped_dicts(
                 SelectedProvider::Witness(w) => Some(w),
                 SelectedProvider::Enclosing(_) => None,
             });
-            // A call through a dictionary the caller holds is given what the body owes by
-            // the provision ([`call_park_site`], whose other `None` is a builtin callee).
-            let through_held = park.is_none() && !kb.is_builtin(callee_op);
+            // WI-20261216-P0R3N — every call owes its callee's own `requires`, a call through a
+            // dictionary the caller holds of a spec's body included (kernel-language §8.7).
             let required = dep.required_sort;
             let left_unbound = |kb: &KnowledgeBase, v: &Value| {
-                !through_held
-                    && ref_or_nullary_name_view(kb, v).is_some_and(|sym| {
-                        // A slot at the required spec's own parameter is its instance's
-                        // own (`Llm[C = Llm.C]`), not one the call left open.
-                        !kb.type_param_syms_of(required).contains(&sym)
-                            && type_param_global_var(kb, sym).is_some_and(|var| {
-                                subst.resolve_as_value(var).is_none()
-                                    && !param_rigids.iter().any(|(r, _)| *r == var)
-                            })
-                    })
+                ref_or_nullary_name_view(kb, v).is_some_and(|sym| {
+                    // A slot at the required spec's own parameter is its instance's
+                    // own (`Llm[C = Llm.C]`), not one the call left open.
+                    !kb.type_param_syms_of(required).contains(&sym)
+                        && type_param_global_var(kb, sym).is_some_and(|var| {
+                            subst.resolve_as_value(var).is_none() && !param_rigids.iter().any(|(r, _)| *r == var)
+                        })
+                })
             };
             match dep_completed_by_provisions(kb, &dep, witness, &left_unbound) {
                 PartialCompletion::Completed(completed) => {
@@ -3716,8 +3770,7 @@ fn dep_completed_by_provisions(
     dep: &RequiresEntry,
     selected: Option<Symbol>,
     // Is this binding a parameter of the callee's the call leaves unbound — not one of the
-    // caller's own, and not at a call through a dictionary the caller holds, whose provision
-    // passes what the body owes ([`call_park_site`]).
+    // caller's own.
     left_unbound: &dyn Fn(&KnowledgeBase, &Value) -> bool,
 ) -> PartialCompletion {
     let ViewHead::Functor {

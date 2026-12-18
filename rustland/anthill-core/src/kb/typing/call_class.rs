@@ -1447,6 +1447,87 @@ pub(crate) fn dictionary_implementation(
         })
 }
 
+/// WI-20261216-P0R3N — what a dispatch of `spec_op` through `dict` runs, and the dictionary its
+/// frame is laid out from (kernel-language §5.1; `operation-call-model.md` §1.2 step 3). The entry
+/// `dict` holds ([`dictionary_implementation`]), read again in an instance `dict` carries where
+/// the entry is an operation the dictionary enters through one:
+///
+/// * an operation of its provider, a spec whose provision holds only where it does (`Cmp.above`
+///   through `Rel`'s dictionary at `Pt`, from `Cmp provides Rel[T = T, rel = Cmp.above]`): the
+///   provider's instance at the type (`DictLayout::provider_instance_slot`) holds its
+///   implementation there — `Pt`'s own `above` where `Pt` writes one, the default where not,
+///   which runs on that instance;
+/// * an operation of the dictionary's own spec that such a provider passes over, the spec's
+///   default (`PartialOrd.gt` through `WeakOrd provides PartialOrd`): read in the same instance,
+///   which holds the operations of the specs its spec provides where it holds
+///   ([`instance_specs`]) — `Pw`'s own `gt` where `Pw` writes one; where it is the default
+///   still, the default is entered through `dict`, whose spec it is;
+/// * an operation of a third spec a provision binds (`Leaf provides Rel[T = Leaf, rel =
+///   Cmp.above]`): that spec's instance at the provision's types (`BoundMemberFrame::Instance`).
+///
+/// Read entry by entry, chosen nowhere: each instance's entries were chosen where it was built,
+/// at the type the dictionary that carries it is for — before the caller of a dictionary over
+/// a caller's slot knows that type. `Err` where an entry is missing
+/// ([`dictionary_implementation`]).
+pub(crate) fn dispatch_entry(
+    kb: &mut KnowledgeBase,
+    spec_op: Symbol,
+    dict: &crate::eval::value::Dictionary,
+) -> Result<DispatchEntry, String> {
+    let mut spec = dispatch_spec_of_op(kb, spec_op).or_provider(dict.impl_sort());
+    let mut through = dict.clone();
+    let mut target = dictionary_implementation(kb, &through, spec_op)?;
+    loop {
+        let provider = through.impl_sort();
+        let Some(owner) = impl_parent_of_op(kb, target) else {
+            break;
+        };
+        let layout = dict_layout(kb, spec, provider, None);
+        let own_of_provider = same_sort_canonical(kb, owner, provider) && op_owner_provision(kb, target).is_none();
+        let default_of_spec = same_sort_canonical(kb, owner, spec) && !same_sort_canonical(kb, owner, provider);
+        let instance = if own_of_provider || default_of_spec {
+            layout.provider_instance_slot(kb).map(|i| (i, provider))
+        } else if layout.slots_for(kb, owner).is_none() {
+            match layout.bound_member_slots(kb, target) {
+                Some(BoundMemberFrame::Instance(i)) => Some((i, owner)),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let Some((slot, instance_spec)) = instance else {
+            break;
+        };
+        let held = through.sub(slot).ok_or_else(|| {
+            format!(
+                "the dictionary ({}) has no slot {slot} for the instance `{}` is read in",
+                layout.describe(kb),
+                kb.qualified_name_of(target),
+            )
+        })?;
+        let next = dictionary_implementation(kb, &held, target)?;
+        if next == target && default_of_spec {
+            break;
+        }
+        target = next;
+        through = held;
+        spec = instance_spec;
+    }
+    Ok(DispatchEntry { target, through, spec })
+}
+
+/// What [`dispatch_entry`] answers: the operation that runs, and the dictionary — with its spec,
+/// for the layout — its frame is read from.
+pub(crate) struct DispatchEntry {
+    /// The operation that runs.
+    pub(crate) target: Symbol,
+    /// The dictionary its frame is laid out from: the one dispatched through, or the instance the
+    /// entry was read in.
+    pub(crate) through: crate::eval::value::Dictionary,
+    /// The spec `through` is a dictionary of.
+    pub(crate) spec: Symbol,
+}
+
 /// WI-20261216-P0R3N — what a dictionary of `spec` over `provider`, for the application `at`
 /// names, runs for each operation of `spec` (`docs/design/operation-call-model.md` §2.1, §5.2):
 /// [`resolve_op_target_at`] asked once per operation, where the dictionary is BUILT, its
@@ -1543,13 +1624,23 @@ pub(crate) fn assert_dictionary_operations_unchanged(kb: &KnowledgeBase, before:
     }
 }
 
-/// The specs a dictionary of `spec` over `provider` is the instance of (proposal 073 §2):
-/// `spec` itself, and where the dictionary is an instance of a sort with abstract values —
-/// `spec` is such a sort, or `provider` reaches `spec` through one's provision for its carriers
-/// ([`spec_reached_through_abstract_provision`]: `Iterable` at `List`, through `Stream`) —
-/// that sort and every spec it provides, transitively (`Stream` provides `Iterable`). A value of
-/// the abstract sort is paired with that one dictionary, and a call of an operation of any of
-/// them on it dispatches through it. In the dictionary's own spec first, then as reached.
+/// The specs a dictionary of `spec` over `provider` is the instance of — `spec` itself, and every
+/// spec it provides at the same types (decided with the user 2026-12-18, "spec + provided"), in
+/// the dictionary's own spec first, then as reached:
+///
+/// * where the dictionary is an instance of a sort with abstract values (proposal 073 §2) —
+///   `spec` is such a sort, or `provider` reaches `spec` through one's provision for its
+///   carriers ([`spec_reached_through_abstract_provision`]: `Iterable` at `List`, through
+///   `Stream`) — that sort and every spec it provides (`Stream` provides `Iterable`). A value of
+///   the abstract sort is paired with that one dictionary, and a call of an operation of any of
+///   them on it dispatches through it;
+/// * every spec one of them provides where it holds ([`specs_provided_where_it_holds`]:
+///   `WeakOrd provides PartialOrd`), whose dictionary carries this one as its provider's instance
+///   and reads the implementation of its operations here, where the type is known:
+///   `Pw`'s `WeakOrd` holds `PartialOrd.gt` as `Pw`'s own `gt`, where `Pw` writes one.
+///
+/// Transitively. A provider that provides two specs independently (`WT` of `Tag` and `Other`) is
+/// none of these: a dictionary of `Tag` holds `Tag`'s operations.
 pub(crate) fn instance_specs(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> Vec<Symbol> {
     let mut specs: Vec<Symbol> = vec![kb.canonical_sort_sym(spec)];
     let mut next = 0;
@@ -1559,12 +1650,10 @@ pub(crate) fn instance_specs(kb: &KnowledgeBase, provider: Symbol, spec: Symbol)
     while next < specs.len() {
         let sort = specs[next];
         next += 1;
-        if !is_abstract_carrier_sort(kb, sort) {
-            continue;
+        let mut provided = specs_provided_where_it_holds(kb, sort);
+        if is_abstract_carrier_sort(kb, sort) {
+            provided.extend(provides_rows_of_provider(kb, sort).map(|row| kb.canonical_sort_sym(row.spec_base)));
         }
-        let provided: Vec<Symbol> = provides_rows_of_provider(kb, sort)
-            .map(|row| kb.canonical_sort_sym(row.spec_base))
-            .collect();
         for s in provided {
             if !specs.contains(&s) {
                 specs.push(s);
@@ -1572,52 +1661,6 @@ pub(crate) fn instance_specs(kb: &KnowledgeBase, provider: Symbol, spec: Symbol)
         }
     }
     specs
-}
-
-/// WI-20261025-ZAWX9 — the spec operation that `member`, an own member of `provider`, backs
-/// for a spec `provider` provides: what `Dictionary.ops` asks [`resolve_op_target`] for such a
-/// table row, so that it answers what `Dictionary.resolveOp` answers for the operation. `None`
-/// for a row that is no own member of `provider`, that backs no spec operation, or that backs
-/// two different ones (two provided specs with one short name, WI-1042) — such a row is asked
-/// as itself.
-///
-/// A DEFAULTED operation or a BODY-LESS one, the two halves `resolve_op_target_at` reads by
-/// one rule (WI-20261025-7K84M): asked of the defaulted half alone, a body-less member beside
-/// its provision's binding was listed by `ops` where `resolveOp` refuses the two.
-///
-/// The operation is read off each provided spec's own table row for the short name, and
-/// the member is confirmed as its backing by [`provision_own_op`] at that row — the relation
-/// the resolution itself reads, a witness row by the verdict at the carrier it witnesses.
-pub(crate) fn spec_op_backed_by(
-    kb: &KnowledgeBase,
-    provider: Symbol,
-    member: Symbol,
-) -> Option<Symbol> {
-    let owner = impl_parent_of_op(kb, member)?;
-    if !same_sort_canonical(kb, owner, provider) {
-        return None;
-    }
-    let short_sym = kb.lookup_symbol(short_name_of(kb.qualified_name_of(member)))?;
-    let member_canon = kb.canonical_sym(member);
-    let mut backed: Option<Symbol> = None;
-    for row in provides_rows_of_provider(kb, provider) {
-        let Some(spec_op) = kb.sort_ops_lookup(row.spec_base, short_sym) else {
-            continue;
-        };
-        let witnessed = witness_dispatch_carrier(kb, row.spec_base, provider, &row.spec_view);
-        if (defaulted_spec_op_parent(kb, spec_op).is_none()
-            && lookup_spec_op_dispatch(kb, spec_op).is_none())
-            || provision_own_op(kb, provider, witnessed.map(|_| row.rid), spec_op, short_sym)
-                .is_none_or(|o| kb.canonical_sym(o) != member_canon)
-        {
-            continue;
-        }
-        match backed {
-            Some(b) if kb.canonical_sym(b) != kb.canonical_sym(spec_op) => return None,
-            _ => backed = Some(spec_op),
-        }
-    }
-    backed
 }
 
 /// Does `spec_op` answer from the dictionary of the instance its call is handed

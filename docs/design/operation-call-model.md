@@ -6,13 +6,12 @@
 and in a rule body. Every section states the design — what the code is to do. Where the code does
 not do it yet, a note marked **Not built** says what the code does today and which ticket builds the
 rest; when it is built, the note is deleted and the text around it stays. The table lists every such
-note. Re-read against the code on 2026-12-16.
+note. Re-read against the code on 2026-12-18.
 
 ### Not built
 
 | the design | the code today | where | ticket |
 |---|---|---|---|
-| a dictionary contains the implementations of its spec's operations, resolved where it is built, a dispatch reads the implementation; a default's `requires` are met by its call | a dictionary holds none; every dispatch walks the provider's suppliers, and a default's `requires` are resolved on every entry | §1.2, §2.1, §2.6, §3, §5 | WI-20261216-P0R3N |
 | no short-name table: a sort's operation by name is read from its scope, a provider inherits nothing by name, equality has its own index | `SortOpsTable` maps a provider's short names to operations, one row per name, and holds the equality index and the walk's records | §5.4 | WI-20261216-70TBJ |
 | no type is read off a value at run time: every dictionary is passed, or built at load | a value's carried type is still read in places — the SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch | §1.2, §3, §6.2, §8.5 | WI-20261127-DAPCN (proposal 060.1 §9, stage S4) |
 
@@ -205,30 +204,14 @@ crossing (§9). The resolver hands over the operation, the argument values from 
 dictionaries σ holds for the call; steps 2 to 5 then run as for a body's call. A host call (§12) is
 typed as a body's call is, and it runs with the dictionaries the typer built for it.
 
-> **Not built** (WI-20261216-P0R3N): in step 2, a dispatch reads no `ops`. Today it walks the
-> provider's suppliers at every dispatch (`dispatch_via_sort_ops_table` → `resolve_dictionary_op`,
-> §5.2). In step 3, a call that reaches a default through a dictionary fills nothing for the default's
-> `requires` over the spec's parameters — the exemption kernel-language §8.7's note describes — and
-> the interpreter resolves them each time the default is entered (`Interpreter::push_spec_body_slots`
-> asks `typing::spec_body_supply`), at run time. P0R3N removes the exemption. The standard library
-> no longer relies on it: since WI-20261217-R4G9V, `PartialOrd`'s defaults read only
-> `PartialOrd.partialCompare`.
-> And a type that writes its own version of an operation it reaches through a spec's provision —
-> `Pt`'s own `above` under `Cmp provides Rel[T = T, rel = Cmp.above]`, or its own `gt` beside the
-> `PartialOrd` it has only through `WeakOrd` — is refused at load
-> (`typing::check_members_a_spec_provision_passes_over`): which member runs is chosen where a
-> dictionary is read, by several readers, and P0R3N chooses it once where it is built.
->
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4): step 2 looks at argument values for
 > one kind of call: a call with no typed caller. That is the resolver's own bridged call, a query's
 > compound expression, or a lambda written in a rule (`Frame::untyped`, `Interpreter::untyped_caller`).
 > For such a call, the implementation is still found from the argument values
 > (`resolve_carrier_override_by_value`, `resolve_spec_op_target_by_value`). A receiver-less sibling
 > is resolved through whatever dictionary the frame holds (`spec_instance_for_sibling_call`,
-> `dictionary_resolved_sibling`, WI-20260921-R10KC).
->
-> **Not built** (WI-20261216-P0R3N, §5.3's note): a dispatch can still meet a refusal at run time,
-> raised by eval as `UndeterminedDictionaryDispatch` or `AmbiguousSpecOpDispatch`.
+> `dictionary_resolved_sibling`, WI-20260921-R10KC). A dispatch found so can meet a refusal at run
+> time, raised by eval as `AmbiguousSpecOpDispatch`.
 
 ---
 
@@ -249,7 +232,14 @@ Dictionary(sub₀ … subₙ₋₁, impl: P, ops: {Spec.op: Implementation, …}
   operation's symbol, holding the `Symbol` of its implementation at `P` (§5, and below). Held as a
   `Symbol`, not as an `OpRef`: the dictionary is the environment its implementations run in
   (`__req_self` when one runs), and an `OpRef` over the dictionary would be a cycle. The keys say which
-  spec the dictionary is for.
+  spec the dictionary is for. **And one per operation of each spec the spec provides at the same
+  types** (decided with the user 2026-12-18, "spec + provided"): a dictionary of a sort with abstract
+  values holds its family's (proposal 073 §2: `List`'s `Stream` instance used as `Iterable`'s
+  dictionary), and a dictionary of `S` holds the operations of each spec a provision conditioned on
+  `S` provides (`WeakOrd provides PartialOrd[…] :- WeakOrd[T]`: `Int64`'s `WeakOrd` holds
+  `PartialOrd.gt`). A provider of two specs it provides independently keeps them apart:
+  `Dictionary.instance[Tag[T = Foo], Tag = WT]()` holds `Tag`'s operations only, never `WT`'s
+  others. Written only where there is at least one entry; the empty key is no key.
 - `at` — which of its provider's substituted sorts the dictionary is for, written only where the
   provider provides the spec at more than one (Terms: `WT` at `Tag[T = Foo]` and at `Tag[T = Bar]`). Both
   dictionaries have `impl: WT`; `at` tells them apart — `Dictionary(impl: WT, at: SortView(Tag, T:
@@ -286,7 +276,7 @@ as data; the body is not final when the dictionary is built (dictionaries are bu
 the insertion pass rewrites bodies after it, §6.1); and a host implementation has no body to copy.
 
 The stdlib sort `anthill.realization.runtime.Dictionary` declares each key, with an operation that
-reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`; §2.6), so the key set is fixed by
+reads it (`Dictionary.impl`, `Dictionary.labels`, `Dictionary.at`, `Dictionary.ops`; §2.6), so the key set is fixed by
 that declaration. `at` and `labels` are written only where needed, and take part in
 equality.
 
@@ -295,15 +285,16 @@ unifies, indexes and binds a logic variable as any term does, and passes between
 unchanged (§9). A dictionary is held in σ, in `eval::Frame::requirements`, in `Closure::requirements`
 and in `Value::OpRef`'s `dict`.
 
-> **Not built** (WI-20261216-P0R3N): a dictionary has no `ops` key. Which implementation a call
-> through a dictionary runs is resolved at every dispatch, from `impl` and `at` (§5.2's note). Whether
-> `at` stays a key once the implementations are in the dictionary — `at` is read at construction, and by
-> `Dictionary.at` — is decided in that ticket.
+`at` stays a key beside `ops`: it is what the implementations were resolved at, `Dictionary.at`
+reads it, and a dictionary at one substituted sort is still told apart from one at another by it
+where their implementations agree.
 
 Three functions build a dictionary from a resolved tree — the typer's (`typing::dictionary_of_tree`,
-`Dictionary::build_at`), eval's (`dictionary_of_tree_in`, which also forwards a `FromScope` node from
-the frame) and the term emission (`emit_tree_as_projection`) — so a change to its shape lands in all
-three.
+`Dictionary::build_at`), eval's (`Interpreter::build_dictionary_at`, beside `port_resolved_tree`,
+which also forwards a `FromScope` node from the frame) and the term emission
+(`emit_tree_as_projection`) — so a change to its shape lands in all three. Each takes its `ops` from
+one function, `typing::dictionary_operations(kb, provider, spec, at)`, which is where §5.2's
+resolution runs.
 
 ### 2.2 Identity, immutability, no partial dictionary
 
@@ -372,13 +363,8 @@ returns a provider (the user, 2026-12-16).
 | `Dictionary.sub(d, i)`, `arity(d)` | the sub-dictionaries |
 | `Dictionary.labels(d)` | a tuple dictionary's component labels, `none` for any other |
 | `Dictionary.at(d)` | the substituted sort, `none` where `d` carries none |
-| `Dictionary.ops(d)` | `d`'s operations as data: the key `ops` read, `List[T = (op: Symbol, implementation: Symbol)]`, one per operation of its spec |
+| `Dictionary.ops(d)` | `d`'s operations as data: the key `ops` read, `List[T = (op: Symbol, implementation: Symbol)]`, one per operation it holds (§2.1) |
 | `Dictionary.resolveOp(d, Spec.op)` | the callable: the implementation `d` holds for `Spec.op` (§5), as an `OpRef` over `d` |
-
-> **Not built** (WI-20261216-P0R3N): `resolveOp` resolves the implementation as a dispatch does today
-> (`resolve_dictionary_op`), and `ops` returns `OpRef`s, not data: one per row of the **provider's**
-> short-name table (§5.4) — the provider's operations for another spec and operations of no spec
-> included — each resolved so, since the value does not record its spec.
 
 ---
 
@@ -398,9 +384,6 @@ dictionaries:
 | **project** | `sub(d, i)` |
 | **check** | unify a passed dictionary against the clause's local row (§8.3) |
 
-> **Not built** (WI-20261216-P0R3N): a dispatch selects its implementation at run time, walking the
-> provider's suppliers (§5.2's note).
->
 > **Not built** (WI-20261127-DAPCN, proposal 060.1 §9 stage S4, "nothing read off a value"): a
 > dictionary is still found from a value's **carried type** (`value_type_term`) in places — the
 > SLD→eval bridge deriving a callee's chain at its argument types, a value-directed dispatch (WI-282)
@@ -490,11 +473,28 @@ substituted sort the dictionary is for: a provider that provides one spec at two
 supply an operation apart at them (`W provides Tag[T = Foo, tag = tagFoo]` beside `Tag[T = Bar]`).
 
 `typing::resolve_op_target_at(kb, provider, spec_op, application)` is the one resolution. It runs
-**where a dictionary is built** — in each of §2.1's builders — once for each operation of the spec, and its answers are the dictionary's `ops`. **Every dispatch reads the implementation
-there**: eval's dispatch, the SLD crossing (`dictionary_dispatch_target`), the resolver's bridge for a
+**where a dictionary is built** — in each of §2.1's builders, through
+`typing::dictionary_operations`, which holds its answers per provider and substituted sort for the
+load (`kb.dictionary_ops_cache`, forgotten where a provision is filed) — once for each operation the
+dictionary holds (§2.1), and its answers are the dictionary's `ops`. **Every dispatch reads the
+implementation there** (`typing::dictionary_implementation`): eval's dispatch, the SLD crossing
+(`dictionary_dispatch_target`, through `KnowledgeBase::member_through`), the resolver's bridge for a
 call the typer classified with a dictionary (`classified_entry`), the typer where it pins a call
-through a dictionary, the resolver's reading of `neq` as `not(eq)`, and `resolveOp` / `ops`. Nothing
-resolves an implementation at run time (§3).
+through a dictionary (`resolve_op_through_tree`, at the tree's nodes), the resolver's reading of
+`neq` as `not(eq)` (`CallClass::sibling_through_dictionary`), and `resolveOp` / `ops`. Nothing
+resolves an implementation at run time (§3): `typing::supplier_walks_by_this_thread` counts the
+walks, and a run of dispatches through built dictionaries adds none
+(`wi_p0r3n_dictionary_holds_its_operations_test`).
+
+**An entry is read again in an instance the dictionary carries** (`typing::dispatch_entry`). A
+dictionary's entry for an operation a provider passes over — the spec's default, where the provider
+reaches the spec only through another spec's provision — is read again in the dictionary of that
+other spec the provider half holds (`DictLayout::provider_instance_slot`, `BoundMemberFrame::Instance`),
+whose entries were chosen where it was built, at the type the outer dictionary is for. So a type's
+own member under a spec's provision runs in every route (kernel-language §5.1): `Pt`'s own `above`
+under `Cmp provides Rel[T = T, rel = Cmp.above]`, through `Rel`, through `Cmp`, in a lambda and in a
+rule body alike; and `Pw`'s own `gt` beside the `PartialOrd` it has only through `WeakOrd`. Before
+WI-20261216-P0R3N such a member was refused at load, since the readers chose apart.
 
 **The typer builds the dictionary, and resolves its implementations then.** A dictionary is made
 when the typer types a call: resolving the call's requirement gives the provider, the substituted
@@ -507,27 +507,10 @@ members), the sort-operations table, which of a provider's own members supply no
 is read, so the order bodies are typed in does not matter. A later load may not change who answers
 at an earlier load's types (kernel-language §8.3), so a sealed load's dictionaries stay right.
 
-> **Not checked** (WI-20261216-P0R3N): one pass asserts provisions after the typer, `eq_derive::run`
-> (the derived `NonEq` of a composite reaching a `Float`). Whether it can change an implementation a
-> dictionary built while typing holds is checked in that ticket. The code comment at
-> `typing::resolve_op_target` — "answered per call and not held at load: what the provider supplies
-> depends on bodies and host mappings a load is still setting while its typer asks this" (2026-10-25)
-> — does not hold for today's load order: both are set before the typer.
-
-> **Not built** (WI-20261216-P0R3N): the resolution runs at **every dispatch**, and four readers ask
-> it, each at the substituted sort the dictionary carries (`at`, WI-20261025-MS797):
->
-> | reader | asks through |
-> |---|---|
-> | eval's dispatch (`Interpreter::dispatch_via_sort_ops_table`) and the reflect `resolveOp` / `ops` | `typing::resolve_dictionary_op(kb, dict, op)` |
-> | the SLD crossing and the resolver's bridge (`classified_entry`) | `KnowledgeBase::member_through`, which reads the dictionary and asks `resolve_dictionary_op` |
-> | the typer, which has the resolved tree and not yet the value (`defaulted_call_target`, the dispatch arm's `through_spec_op`) | `typing::resolve_op_through_tree`, at the `at` the built dictionary will carry |
-> | the resolver's `neq` as `not(eq)` (`neq_as_not_eq`) | `CallClass::sibling_through_dictionary`, which asks `resolve_dictionary_op` of the dictionary the `neq` call enters with |
->
-> A dictionary a reader cannot read as one (a deferred fact-term path) is resolved at its `impl`
-> alone. The walk's cost, measured
-> (`resolve_op_target`'s cost note): about 1.3 µs more per defaulted dispatch, 0.85 µs per body-less
-> one.
+One pass asserts provisions after the typer, `eq_derive::run` (the derived `NonEq` of a composite
+reaching a `Float`). It changes no implementation a dictionary built while typing holds: a build with
+debug assertions records every choice the load made before it and compares them after
+(`typing::assert_dictionary_operations_unchanged`, in `load_phase_inner`).
 
 ### 5.3 Where a refusal is raised
 
@@ -540,12 +523,10 @@ at an earlier load's types (kernel-language §8.3), so a sealed load's dictionar
 - **At the call by name**, the same pair is refused where the typer meets it (WI-1012,
   `supplier_tie_error`).
 
-> **Not built** (WI-20261216-P0R3N): a refusal can still be met at run time — a dictionary that
-> carries no `at` where the provider supplies apart (a binding that is no ground type), or one fetched
-> when a clause runs. Eval raises (`EvalError::UndeterminedDictionaryDispatch`,
-> `AmbiguousSpecOpDispatch`); the SLD crossing has no error channel and leaves the call unreduced, so
-> the clause reaches no definite answer. With the implementations resolved where the dictionary is built,
-> there is nothing left to refuse at a dispatch.
+- **Where a dictionary is built at run time** — a fetch from values on §3's grandfathered routes —
+  the same refusal is raised there, before any body is entered (`EvalError::DictionaryRefused`);
+  the SLD crossing reports it as the goal's error. A dispatch through a built dictionary reads an
+  entry, and has nothing to refuse.
 
 ### 5.4 No short-name table
 
@@ -605,11 +586,10 @@ implementation, and a comparison no type reached is an error (WI-20261105-CBRD2)
 > | reader | reads in the map | in the design, reads |
 > |---|---|---|
 > | the walk's own member (`member_declared_under`, under `carrier_own_op` and `witness_own_op`); `record_members_that_supply_nothing` | the provider's own row (pass 1) | the provider's scope |
-> | a spec's operation named by a short name: a provision binding's key (`instance_supplier_tie`), `spec_op_backed_by`, the typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`), the interpreter's `PartialEq.eq` | the spec's own row (pass 1) | the spec's scope |
+> | a spec's operation named by a short name: a provision binding's key (`instance_supplier_tie`), the typer's dispatch arm (`resolve_at_goal`), the host-mapping tags (`load::derive_carrier_builtin_tags`), the interpreter's `PartialEq.eq` | the spec's own row (pass 1) | the spec's scope |
 > | the walk where it finds no supplier (`inherited` in `resolve_op_target_at`) | the provider's row, which can be another spec's operation (pass 2) | the spec's default, or the refusal |
 > | the typer's dispatch arm: a provider with no row for the short name is no match (`resolve_at_goal`) | pass 2: the row exists when the provider provides a spec that declares the name, a derived provision included (the delta rebuild in `load_phase_inner`) | the walk: no implementation, a refusal |
 > | the provision check's candidates (`provision::op_backed`) | the provider's row | the walk |
-> | `Dictionary.ops` | every row of the provider, other specs' included | the dictionary's `ops` (WI-20261216-P0R3N) |
 >
 > The rest of the struct:
 >
@@ -797,6 +777,23 @@ channel (`Expr::ApplyWithin`, the call **woven**). `TermView` reads a woven call
 twin's head, `anthill.reflect.Expr.apply_within` (WI-20260910-FDPJ8), and `is_unreduced_op_call`
 counts a surviving `ApplyWithin` as unreduced. Where the typer pinned a call, it carries the
 dictionary it built (`ConcreteApplyWithin`), and no read is installed for it.
+
+**A woven call meets its operation's own `requires` too** (§1.2 step 3, kernel-language §8.7). Its
+requirements channel holds the dictionary it is dispatched through first, then one condition of the
+clause for each of the callee's own `requires`, in its chain order
+(`own_conditions_of_dispatched_call`, in both weaves: `install_rule_provider_dictionaries` for a
+call a guard covers, `infer_rule_body_requirements` for one the clause's sort or a provision built
+from the guards answers). Each is found as the call's dictionary is: a guard the clause declares at
+the type, a dictionary a provision builds from the guards or from the sort's requirements, the
+sort's requirement at its parameter — a parameter no column carries is put in the clause's frame,
+where the citation fixes it by its bracket — or, at a concrete type, the dictionary the provisions
+build there now. The type each is at is read off the typer's record of the call
+(`NodeOccurrence::call_requirements`), at what the sort's requirement of the dispatched spec writes
+(`Pc2.both()` under `requires Pc2[C = C, Element = E]` owes `Unit[T = E]`) and at the types the
+clause gives the call's arguments. Where none meets one, the clause is refused, naming it. The SLD
+crossing waits while one is unbound, as for the dictionary, and the bridge places each at the slot
+of the member the dispatch enters (`Interpreter::call_op_bridged_dispatched`); under a form the
+evaluator runs whole, `start_apply_within` places them the same way.
 
 ### 8.3 At run time — determined, never chosen
 
@@ -1075,7 +1072,27 @@ contents are — provider, sub-dictionaries, `at`, `labels` and operations. One 
 have several dictionaries: `WeakOrd[T = Int64]` selected as `Ascending` and as `Descending` are two
 (058 §3.3), and one provider can carry different sub-dictionaries. The operations follow from the
 provider and `at`, so adding them makes no two dictionaries equal that were not before, and makes
-none unequal. Interning or caching dictionaries must keep that identity. The work: WI-20261216-P0R3N.
+none unequal. Interning or caching dictionaries must keep that identity. Built by WI-20261216-P0R3N.
+
+### 16.1a Which operations a dictionary holds: its spec's and those it provides (the user, 2026-12-18)
+
+"Spec + provided": a dictionary of `S` holds `S`'s operations and those of each spec `S` provides at
+the same types — a sort with abstract values' family (073 §2), and a provision conditioned on `S`
+(`WeakOrd provides PartialOrd[…] :- WeakOrd[T]`). A provider that provides `Tag` and `X`
+independently keeps them apart: its `Tag` dictionary lists `Tag`'s operations only. The alternative,
+the spec's operations alone, would leave `PartialOrd.gt` through a `WeakOrd` dictionary no entry
+to read, which the readers would then walk for — the run-time selection §16.1 removes.
+
+### 16.1b A `requires` on an operation is every call's to meet (the user, 2026-12-17)
+
+A spec operation's default body is that operation's body, and its `requires` are the operation's:
+a call that reaches it through a dictionary meets them, as a call that names it does (§1.2 step 3;
+kernel-language §8.7). WI-20260909-SM910 had exempted such a call, the provision taking the body owing
+them and the interpreter resolving them where it entered the body (`push_spec_body_slots`). Removed
+by WI-20261216-P0R3N, for operation bodies and rule bodies alike: a rule body's call dispatched
+through its clause's dictionary carries the clause's conditions for the callee's own `requires`
+after that dictionary (`own_conditions_of_dispatched_call`, §8), and the bridge places them
+(`Interpreter::call_op_bridged_dispatched`).
 
 ### 16.2 Rejected: the methods as a relation beside the dictionary
 

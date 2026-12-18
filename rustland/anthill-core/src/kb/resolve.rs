@@ -2810,6 +2810,11 @@ enum WovenDispatch {
         spec_op: Symbol,
         dict: crate::eval::value::Dictionary,
         stamps: SmallVec<[Option<TermId>; 2]>,
+        /// WI-20261216-P0R3N — the clause's conditions for `spec_op`'s own `requires`, in its
+        /// chain order ([`KnowledgeBase::own_conditions_of_woven_call`]): what the call meets
+        /// them with, placed at the member's slots where the bridge enters it. Empty for a
+        /// call that carries none.
+        own: Vec<crate::eval::value::Dictionary>,
     },
     /// WI-20260925-P7VP4 — an ordinary operation's call carrying the clause's conditions
     /// for its dictionary chain, one per slot in chain order: `Some` where the slot's read
@@ -15515,6 +15520,11 @@ impl KnowledgeBase {
                 else {
                     return OpReduction::Value(v);
                 };
+                // Its own `requires`, met by the clause: a call waits for an unbound one, as for
+                // its dictionary.
+                let Some(own) = self.own_conditions_of_woven_call(&requirements[1..], subst) else {
+                    return OpReduction::Value(v);
+                };
                 // WI-20260909-NAR1X — DOES THE SELECTED IMPL NEED THE DICTIONARY ITSELF?
                 //
                 // The re-stamp below says the callee is decided, and for a leaf impl
@@ -15539,6 +15549,7 @@ impl KnowledgeBase {
                             target,
                             &occ.op_dicts(),
                         ),
+                        own,
                     })
                 });
                 let (pos_args, named_args) = self.woven_args_at_member(*functor, args, named_args);
@@ -15908,6 +15919,18 @@ impl KnowledgeBase {
     /// WI-20260925-P7VP4 — the dictionary a woven call's requirement variable is BOUND to in
     /// σ ([`Self::dictionary_of_binding`]), or `None` while it is unbound (or not a
     /// dictionary a frame can take).
+    /// WI-20261216-P0R3N — the clause's conditions a woven dispatch carries after its dictionary,
+    /// for its operation's own `requires` (`own_conditions_of_dispatched_call`), each read as
+    /// the dictionary it is bound to. `None` while one is unbound or reads as no dictionary: the
+    /// call waits, as for its dictionary, and is never run without what it owes.
+    fn own_conditions_of_woven_call(
+        &mut self,
+        own: &[Rc<NodeOccurrence>],
+        subst: &Substitution,
+    ) -> Option<Vec<crate::eval::value::Dictionary>> {
+        own.iter().map(|r| self.supplied_dictionary(r, subst)).collect()
+    }
+
     fn supplied_dictionary(
         &mut self,
         req: &Rc<NodeOccurrence>,
@@ -15958,9 +15981,9 @@ impl KnowledgeBase {
         requirements: &[Rc<NodeOccurrence>],
         subst: &Substitution,
     ) -> Option<(Symbol, Option<crate::eval::value::Dictionary>)> {
-        let [dict_occ] = requirements else {
-            return None;
-        };
+        // The dictionary first; a call whose own `requires` the clause meets carries them after it
+        // (WI-20261216-P0R3N, [`Self::own_conditions_of_woven_call`]).
+        let dict_occ = requirements.first()?;
         let dict = self.walk_arg(Some(ViewItem::Node(Rc::clone(dict_occ))), subst)?;
         // Read through the ORDINARY view — the same `impl` accessor WI-1019 answers
         // for an eval handle, so this reader does not care which side built the
@@ -16328,7 +16351,8 @@ impl KnowledgeBase {
                     spec_op,
                     dict,
                     stamps,
-                }) => interp.call_op_bridged_stamped(op, &args, Some((*spec_op, dict)), stamps),
+                    own,
+                }) => interp.call_op_bridged_dispatched(op, &args, *spec_op, dict, stamps, own),
                 Some(WovenDispatch::Slots(slots)) => interp.call_op_bridged(op, &args, None, slots),
                 Some(WovenDispatch::Stamped(stamps)) => {
                     interp.call_op_bridged_stamped(op, &args, None, stamps)

@@ -30,14 +30,16 @@
 //!    whether or not the caller declared `requires Unit[T = E]`, and its rule twin floundered
 //!    at `find_dictionary(Pc2, …)`. Now the parameter is read at the body's rigid for it
 //!    (`bind_params_the_requirement_says`, at any depth), so the call's own requirement is
-//!    `Unit[T = E]`, forwarded from the caller where it holds one. (It was refused where the
-//!    caller held none, naming the clause to add; since WI-20260909-SM910 a call through the
-//!    caller's dictionary of `Pc2` owes the body's `requires` nothing — each provision taking
-//!    the body owes it, checked where the provision is written.) In
-//!    a rule, the citation's bracket writes `E`, which no column mentions: it reaches the
-//!    route of the clause's read of `Pc2` (`bracket_params_no_column_reads`), and the default
-//!    entered through that dictionary is passed its `Unit` by the provider's provision
-//!    (`push_spec_body_slots`; it was read off the arguments until WI-20261105-89J6K).
+//!    `Unit[T = E]`, forwarded from the caller where it holds one, and refused where the
+//!    caller holds none, naming the clause to add (WI-20261216-P0R3N, kernel-language §8.7;
+//!    from WI-20260909-SM910 until then a call through the caller's dictionary of `Pc2` owed
+//!    the body's `requires` nothing, each provision taking the body owing it instead). In a
+//!    rule, the citation's bracket writes `E`, which no column mentions: it reaches the route
+//!    of the clause's read of `Pc2` (`bracket_params_no_column_reads`), and the call carries
+//!    the clause's read of its sort's `Unit[T = E]` after that dictionary
+//!    (`own_conditions_of_dispatched_call`), which the citation fills. Until P0R3N it was
+//!    passed by the provider's provision where the default was entered
+//!    (`push_spec_body_slots`), and read off the arguments until WI-20261105-89J6K.
 //!
 //! 4. A citation at an instance where nothing provides the cited sort's requirement —
 //!    `Sat[C = Foo].model(foo())` under `sort Sat[C] requires Pc2[C = C, Element = Bit]`,
@@ -297,10 +299,6 @@ namespace d5wfq.generic
     requires Pc2[C = C, Element = E]
     operation m() -> C requires Unit[T = E] = Pc2.both()
   end
-  sort RSat[C, E]
-    requires Pc2[C = C, Element = E]
-    rule model(vs: C) :- vs <=> Pc2.both()
-  end
   sort Sat[C]
     requires Pc2[C = C, Element = Bit]
     rule model(vs: C) :- vs <=> Pc2.both()
@@ -323,7 +321,6 @@ namespace d5wfq.generic
     operation ruleInner() -> Int64 effects {Error} = GSat[C = Bag, E = Bit].count()
     operation ruleArg() -> Int64 effects {Error} =
       GSat[C = Bag, E = Bit].modelArg(bsome(b: t())).takeN(5).length()
-    operation ruleNoReq() -> Int64 effects {Error} = RSat[C = Bag, E = Bit].model(bsome(b: t())).takeN(5).length()
     operation boxT() -> Int64 effects {Error} = Sat[C = PBox[T = Bit]].model(psome(x: t())).takeN(5).length()
     operation boxF() -> Int64 effects {Error} = Sat[C = PBox[T = Bit]].model(psome(x: f())).takeN(5).length()
   end
@@ -622,38 +619,54 @@ fn the_default_is_read_at_the_callers_parameter() {
     );
 }
 
-/// The same calls where the caller holds no `Unit[T = E]` load and answer: they are calls
-/// through the dictionary of `Pc2` the caller holds, and the `requires` of `both`'s body is
-/// owed by each provision that takes the body (WI-20260909-SM910; `Bag` provides `Unit`'s
-/// binding, and `PBox` states it as its condition). The provision passes it: the body entered
-/// through `Bag`'s dictionary runs on `Unit[T = Bit]`, built from the provision, with no
-/// argument to read it from (WI-20261105-89J6K). Until SM910 each was refused naming
-/// `Unit[T = E]`, and until 89J6K each loaded and died `__req_unit not bound`.
-///
-/// Fails with the caller's park restored (`call_park_site` answering `for_call`): each is
-/// refused naming `Unit[T = E]` / `Unit[T = Y]`. Fails with the provision's slots not placed
-/// on entry (`push_spec_body_slots`): each dies `__req_unit not bound`.
+/// The same calls where the caller holds no `Unit[T = E]` are refused, naming it: `both`'s
+/// `requires Unit[T = Element]` is the call's to meet, a call through the caller's dictionary of
+/// `Pc2` included (WI-20261216-P0R3N, kernel-language §8.7) — in an operation of a sort, a
+/// generic operation, a sort with one provider of `Unit`, and a rule, whose sort requires none.
+/// Declaring the requirement answers, as `GSat` and `OSat` do above. Until P0R3N each loaded and
+/// answered: the requirement was owed by the provision taking the body (WI-20260909-SM910) and
+/// resolved where the body was entered (`push_spec_body_slots`); before SM910 each was refused
+/// as here, and before WI-20261105-89J6K each loaded and died `__req_unit not bound`.
 #[test]
-fn a_call_through_the_callers_dictionary_owes_the_body_none_of_its_requirement() {
+fn a_call_through_the_callers_dictionary_owes_the_bodys_requirement() {
     let decl = "  sort NoUnit[C, E]\n    requires Pc2[C = C, Element = E]\n    \
                 operation m() -> C = Pc2.both()\n  end\n  \
                 operation viaNo[X, Y]() -> X requires Pc2[C = X, Element = Y] = Pc2.both()\n";
     let drivers = "  sort Driver\n    operation opNoUnit() -> Bag = NoUnit[C = Bag, E = Bit].m()\n    \
                    operation opViaNo() -> Bag = viaNo[X = Bag, Y = Bit]()\n";
     let src = GENERIC.swap("  sort Driver\n", &format!("{decl}{drivers}"));
-    assert_answers(
-        &src,
-        "d5wfq.generic",
-        &[("opNoUnit", "bsome(b: t)"), ("opViaNo", "bsome(b: t)")],
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src),
+        &["`d5wfq.generic.Unit[T = E]`", "`d5wfq.generic.Unit[T = Y]`"],
+        "a call of `both` through `Pc2` with no `Unit`",
     );
-    assert_answers(ONE_UNIT, "d5wfq.one", &[("op", "bsome(b: t)")]);
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(ONE_UNIT),
+        &["`d5wfq.one.Unit[T = E]`"],
+        "a call of `both` through `Pc2` with no `Unit`, one provider of it",
+    );
+    let declared = ONE_UNIT.swap(
+        "    requires Pc2[C = C, Element = E]\n    operation m() -> C = Pc2.both()\n",
+        "    requires Pc2[C = C, Element = E]\n    requires Unit[T = E]\n    operation m() -> C = Pc2.both()\n",
+    );
+    assert_answers(&declared, "d5wfq.one", &[("op", "bsome(b: t)")]);
+    let rule = GENERIC.swap(
+        "  sort Driver\n",
+        "  sort RSat[C, E]\n    requires Pc2[C = C, Element = E]\n    \
+         rule model(vs: C) :- vs <=> Pc2.both()\n  end\n  sort Driver\n",
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&rule),
+        &["a requirement of `Unit`", "d5wfq.generic.Pc2.both"],
+        "a rule's call of `both` through its sort's `Pc2`, the sort requiring no `Unit`",
+    );
 }
 
 /// A rule: the citation's bracket writes `E`, which no column of the clause mentions, so the
 /// clause's read of `Pc2` is routed at it, and the default entered through that dictionary
-/// reads `Element` at the provider's provision — from outside the sort and from a member of
-/// it, at two providers of `Pc2`, at a witness, and where the sort requires no `Unit` (the
-/// citation's `Unit[T = Bit]` is constructed when the default enters).
+/// is given its `Unit` by the call — the clause's read of its sort's `requires Unit[T = E]`,
+/// which the citation fills (WI-20261216-P0R3N) — from outside the sort and from a member of it,
+/// at two providers of `Pc2`, at a witness, and through a call with an argument.
 #[test]
 fn a_rule_reads_the_parameter_its_citation_writes() {
     assert_answers(
@@ -666,17 +679,18 @@ fn a_rule_reads_the_parameter_its_citation_writes() {
             ("ruleNum", "1"),
             ("ruleWit", "1"),
             ("ruleInner", "1"),
-            ("ruleNoReq", "1"),
             ("ruleArg", "1"),
         ],
     );
 }
 
 /// A provision whose `Element` is its own parameter says no type for it, so the default is
-/// read at the call's stamps: the rule sort's requirement writes `Element = Bit`. The
-/// provision states `Unit[T = T]` as its condition: it takes `both`'s body, whose `requires`
-/// it owes (WI-20260909-SM910); written without it, it is refused naming
-/// `Unit[T = d5wfq.generic.PBox.T]`.
+/// read at the call's stamps: the rule sort's requirement writes `Element = Bit`, and the call
+/// meets `both`'s `requires Unit[T = Bit]` at that concrete type, where `Bit` provides it. So the
+/// provision states nothing for it: written with its condition `Unit[T = T]` or without, both
+/// answer (WI-20261216-P0R3N). Until P0R3N the provision owed the body's requirement
+/// (WI-20260909-SM910), and without its condition was refused naming `Unit[T =
+/// d5wfq.generic.PBox.T]`.
 #[test]
 fn a_parametric_provision_takes_the_call_sites_evidence() {
     assert_answers(GENERIC, "d5wfq.generic", &[("boxT", "1"), ("boxF", "0")]);
@@ -684,11 +698,7 @@ fn a_parametric_provision_takes_the_call_sites_evidence() {
         "provides Pc2[C = PBox[T = T], Element = T] :- Unit[T = T]\n",
         "provides Pc2[C = PBox[T = T], Element = T]\n",
     );
-    crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(&unconditional),
-        &["'d5wfq.generic.PBox' provides 'd5wfq.generic.Pc2' and writes no `both`", "Unit[T = d5wfq.generic.PBox.T]"],
-        "`PBox` taking `both`'s body without its `Unit`",
-    );
+    assert_answers(&unconditional, "d5wfq.generic", &[("boxT", "1"), ("boxF", "0")]);
 }
 
 /// A citation in an operation body at an instance where nothing provides the cited sort's

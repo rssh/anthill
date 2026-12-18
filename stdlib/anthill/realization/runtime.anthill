@@ -95,15 +95,22 @@ namespace anthill.realization.runtime
     -- The implementation this dict holds for a spec operation, as a callable
     -- handle: the implementation plus this dict as its dispatch environment.
     -- Keyed by the SPEC OP SYMBOL (e.g. `Eq.eq`) — the same key a dispatch
-    -- through the dict reads its `ops` by.
+    -- through the dict reads its `ops` by. Applying it runs what such a dispatch
+    -- runs: where the provider reaches the operation only through another spec's
+    -- provision, the entry read again in that spec's instance the dict carries
+    -- (the type's own member, where it writes one).
     operation resolveOp(d: Self, specOp: Symbol) -> OpRef @[host_implemented]
 
     -- The dict's operations as DATA: its `ops` key, one pair per operation of its
-    -- spec, in the order the spec declares them — the spec operation, and the
-    -- operation a call of it through the dict runs (the provider's own member, a
-    -- provision's binding, a witness sort's member, or the spec operation itself,
-    -- whose default or builtin answers). Chosen where the dict was built
-    -- (docs/design/operation-call-model.md §2.1); `resolveOp` is the callable face.
+    -- spec, in the order the spec declares them, then one per operation of each spec
+    -- its spec provides at the same types (a `WeakOrd` dict holds `PartialOrd.gt`)
+    -- — the spec operation, and the entry the dict holds for it (the provider's own
+    -- member, a provision's binding, a witness sort's member, or the spec operation
+    -- itself, whose default or builtin answers). Chosen where the dict was built
+    -- (docs/design/operation-call-model.md §2.1, §5.2); a dispatch reads an entry
+    -- the provider passes over again in the instance the dict carries, as
+    -- `resolveOp`'s handle does when applied. A provider's other specs are not
+    -- listed: `WT`'s `Tag` dict holds `Tag`'s operations only.
     operation ops(d: Self) -> List[T = (op: Symbol, implementation: Symbol)] @[host_implemented]
   end
 

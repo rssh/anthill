@@ -17,8 +17,11 @@
 //!   as, and derives nothing from the value: with the bridge's derivation back in its place,
 //!   the same row fails on the count.
 //! * A spec body entered through a provider's dictionary given the provision's slots
-//!   (`push_spec_body_slots`, `kb::typing::spec_body_supply`):
-//!   [`a_provision_passes_the_requirement_of_a_spec_body_it_takes`].
+//!   (`push_spec_body_slots`, `kb::typing::spec_body_supply`) — gone with WI-20261216-P0R3N:
+//!   a default body's `requires` are its call's (kernel-language §8.7), filled as any
+//!   operation's own are, and nothing is resolved where the body is entered.
+//!   [`a_spec_body_is_given_its_requires_by_its_call`] passes either way by design; the call
+//!   that cannot fill them is refused in `wi_sm910_ordering_dispatch_test`.
 //! * A requirement fixed in part completed by §8.7's order (`dep_completed_by_provisions`):
 //!   [`a_requirement_fixed_in_part_takes_the_provision_that_answers_it`],
 //!   [`two_provisions_neither_more_specific_are_refused_at_load`].
@@ -400,66 +403,59 @@ end
     );
 }
 
-// ── (5) A body written in a spec, taken by a provision ─────────────────────────────────────
+// ── (5) A body written in a spec, entered through a dictionary ─────────────────────────────
 
-/// `Cell` provides `PartialOrd` under `:- WeakOrd[E]` and writes `compare` alone, so it takes
-/// `PartialOrd.gt`'s body, whose `requires WeakOrd[T]` its provision owes: `WeakOrd[T =
-/// Cell[E]]`, built at `Cell`'s own parameters and read through the condition's slot of the
-/// dictionary the body is entered with — from an operation body, through a generic caller
-/// holding `PartialOrd[T = A]`, nested, at `String`, and from a rule-body goal. Through the
-/// generic caller and the goal it died "`__req_weakord` not bound" once nothing read the
-/// arguments for it.
+/// `Show.show`, a body in its spec, `requires Pretty[T]`; `Cell` provides both under conditions
+/// on its `E`. Every call of `Show.show` fills that `Pretty` itself (WI-20261216-P0R3N,
+/// kernel-language §8.7): at `Cell[E = Leaf]` from an operation body and from a rule-body goal,
+/// and through a generic caller declaring `Pretty[T = A]` beside `Show[T = A]`, nested too. The
+/// default is entered with what its call filled, nothing resolved there; until P0R3N its
+/// `requires` were resolved where it was entered (`push_spec_body_slots`), off the provision.
 #[test]
-fn a_provision_passes_the_requirement_of_a_spec_body_it_takes() {
+fn a_spec_body_is_given_its_requires_by_its_call() {
     let src = r#"
 namespace test.j6k.cell
-  import anthill.prelude.{Bool, Int64, String, PartialEq, Eq, PartialOrd, Ord, WeakOrd}
+  import anthill.prelude.{String}
+  sort Pretty
+    sort T = ?
+    operation pretty(x: T) -> String
+  end
+  sort Show
+    sort T = ?
+    operation show(x: T) -> String requires Pretty[T] = Pretty.pretty(x)
+  end
   enum Cell
     sort E = ?
     entity cell(v: E)
-    provides PartialEq[Self] :- PartialEq[E] where
-      operation eq(a: Self, b: Self) -> Bool =
-        match a
-          case cell(x) ->
-            match b
-              case cell(y) -> PartialEq.eq(x, y)
+    provides Pretty[Self] :- Pretty[E] where
+      operation pretty(a: Self) -> String = match a case cell(x) -> Pretty.pretty(x)
     end
-    provides Eq[Self] :- Eq[E]
-    provides PartialOrd[T = Self, partialCompare = WeakOrd.partialCompareByCompare] :- WeakOrd[E]
-    provides WeakOrd[Self] :- WeakOrd[E] where
-      operation compare(a: Self, b: Self) -> Int64 =
-        match a
-          case cell(x) ->
-            match b
-              case cell(y) -> WeakOrd.compare(x, y)
-    end
-    provides Ord[Self] :- Ord[E]
+    provides Show[Self] :- Show[E]
+  end
+  sort Leaf
+    import anthill.prelude.{String}
+    entity leaf
+    provides Pretty[Leaf]
+    provides Show[Leaf]
+    operation pretty(x: Leaf) -> String = "leaf"
   end
   import test.j6k.cell.Cell.cell
-  operation viaOp() -> Bool = PartialOrd.gt(cell(2), cell(1))
-  operation viaOpLt() -> Bool = PartialOrd.lt(cell(2), cell(1))
-  operation bigger[A](a: A, b: A) -> Bool requires PartialOrd[T = A] = PartialOrd.gt(a, b)
-  operation viaGen() -> Bool = bigger(cell(2), cell(1))
-  operation viaGenNested() -> Bool = bigger(cell(cell(2)), cell(cell(5)))
-  operation viaGenStr() -> Bool = bigger(cell("b"), cell("a"))
-  rule goal(?r) :- PartialOrd.gt(cell(2), cell(1), ?r)
+  operation viaOp() -> String = Show.show(cell(leaf))
+  operation shown[A](a: A) -> String requires Show[T = A], Pretty[T = A] = Show.show(a)
+  operation viaGen() -> String = shown(cell(leaf))
+  operation viaGenNested() -> String = shown(cell(cell(leaf)))
+  rule goal(?r) :- Show.show(cell(leaf), ?r)
 end
 "#;
     let mut interp = interp_for(src);
-    for (op, want) in [
-        ("viaOp", true),
-        ("viaOpLt", false),
-        ("viaGen", true),
-        ("viaGenNested", false),
-        ("viaGenStr", true),
-    ] {
+    for op in ["viaOp", "viaGen", "viaGenNested"] {
         let got = interp.call(&format!("test.j6k.cell.{op}"), &anthill_core::eval::HostValue::all(&[])).map(|h| h.value);
-        assert!(matches!(got, Ok(Value::Bool(b)) if b == want), "{op} answers {want}; got {got:?}");
+        assert!(matches!(&got, Ok(Value::Str(s)) if s == "leaf"), "{op} answers \"leaf\"; got {got:?}");
     }
     let mut kb = load_kb_with(src);
     let rows = query_unary(&mut kb, "test.j6k.cell.goal");
     assert!(
-        matches!(rows.as_slice(), [(Value::Bool(true), true)]),
-        "the goal answers `true`, definite; got {rows:?}"
+        matches!(rows.as_slice(), [(Value::Str(s), true)] if s == "leaf"),
+        "the goal answers \"leaf\", definite; got {rows:?}"
     );
 }

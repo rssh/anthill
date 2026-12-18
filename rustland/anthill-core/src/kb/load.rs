@@ -567,16 +567,6 @@ fn unsatisfied_member_requires_message(
             provision_clause_note(spec, clause),
         );
     }
-    if kind == BoundMemberKind::SpecBody {
-        return format!(
-            "'{carrier}' provides '{spec}' and writes no `{op}` of its own, so `{member}` runs \
-             the body written in '{spec}', which requires '{required}', {}{}, or write `{op}` \
-             for '{carrier}'{}",
-            requirement_failure_clause(carrier, required, failure),
-            requirement_failure_repair(required, failure),
-            provision_clause_note(spec, clause),
-        );
-    }
     format!(
         "'{carrier}' provides '{spec}' with `{op} = {member}`, whose sort requires \
          '{required}', {}{}{}",
@@ -20393,8 +20383,6 @@ fn load_phase_inner(
     // the satisfaction fact unsound (calls resolve to nothing at runtime).
     // Load-blocking.
     all_errors.extend(super::typing::check_provider_operations(kb));
-    // WI-20261217-R4G9V — a member a spec's provision passes over, refused until P0R3N.
-    all_errors.extend(super::typing::check_members_a_spec_provision_passes_over(kb));
     mark!("check_provider_operations");
     // WI-20260913-KXNEX: a written `provides` clause must NAME A CARRIER — bind the
     // spec's carrier parameter (§5.1). The clause that does not loaded clean and died

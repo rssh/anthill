@@ -172,15 +172,16 @@ impl Interpreter {
             // its values runs the member the instance's dictionary names, as a body's call on
             // an instance does.
             Ok(args) => match self.host_call_on_instance(sym, &args) {
-                Some((abstract_sort, member)) => {
+                Ok(Some((abstract_sort, member))) => {
                     self.dispatch_on_instance(sym, abstract_sort, member, args, SmallVec::new())
                 }
-                None => {
+                Ok(None) => {
                     let saved = std::mem::replace(&mut self.host_entry_dispatch, true);
                     let dispatched = self.dispatch_resolved_operation(sym, args, requirements);
                     self.host_entry_dispatch = saved;
                     dispatched
                 }
+                Err(e) => Err(e),
             },
             Err(e) => Err(e),
         };
@@ -208,15 +209,28 @@ impl Interpreter {
     /// is the argument's, nothing is chosen from its value. With the sort, its member for the call,
     /// as the typer chooses it for a body's call on an instance (`typing::instance_member`,
     /// `CallClass::OnInstance`'s `member`): the host's call is not typed, so it is chosen here.
-    fn host_call_on_instance(&self, op: Symbol, args: &[Value]) -> Option<(Symbol, Symbol)> {
-        let sort = crate::kb::typing::impl_parent_sort_of_op(&self.kb, op)?;
-        if !crate::kb::typing::is_abstract_carrier_sort(&self.kb, sort) {
-            return None;
+    /// A sort that names no member for the call — it supplies the operation twice — refuses the
+    /// call here, as the instance's dispatch would, rather than handing it to the value.
+    fn host_call_on_instance(&self, op: Symbol, args: &[Value]) -> Result<Option<(Symbol, Symbol)>, EvalError> {
+        let on_instance = || {
+            let sort = crate::kb::typing::impl_parent_sort_of_op(&self.kb, op)?;
+            if !crate::kb::typing::is_abstract_carrier_sort(&self.kb, sort) {
+                return None;
+            }
+            let info = crate::kb::op_info::lookup_operation_info(&self.kb, op)?;
+            let index = crate::kb::typing::self_receiver_param_index(&self.kb, &info.params, sort)?;
+            self.open_instance(args.get(index)?)?;
+            Some(sort)
+        };
+        let Some(sort) = on_instance() else {
+            return Ok(None);
+        };
+        if let Err(refusal) = crate::kb::typing::resolve_op_target_at(&self.kb, sort, op, None) {
+            return Err(EvalError::DictionaryRefused {
+                detail: refusal.type_error(&self.kb, op, None).format(&self.kb),
+            });
         }
-        let info = crate::kb::op_info::lookup_operation_info(&self.kb, op)?;
-        let index = crate::kb::typing::self_receiver_param_index(&self.kb, &info.params, sort)?;
-        self.open_instance(args.get(index)?)?;
-        Some((sort, crate::kb::typing::instance_member(&self.kb, sort, op)?))
+        Ok(crate::kb::typing::instance_member(&self.kb, sort, op).map(|member| (sort, member)))
     }
 
     /// Proposal 073 §6.1, STAGE 4'S: a host call — `Interpreter::call`, the bridge a rule body's
@@ -1999,18 +2013,19 @@ impl Interpreter {
         }
     }
 
-    /// Spec-op dispatch through the dispatching dictionary: the implementation its `ops` holds
-    /// for `fn_sym`, chosen where the dictionary was built (WI-20261216-P0R3N,
-    /// [`crate::kb::typing::dictionary_implementation`]) — the provider's own member, a
-    /// provision's binding, a witness sort's member, or `fn_sym` itself, whose default or
-    /// builtin answers. Nothing is selected here (`operation-call-model.md` §3), and the
-    /// reflect `Dictionary.resolveOp` reads the same entry.
-    fn dispatch_via_sort_ops_table(
-        &self,
-        fn_sym: Symbol,
-        dispatching_dict: &super::value::Dictionary,
-    ) -> Result<Symbol, EvalError> {
-        crate::kb::typing::dictionary_implementation(&self.kb, dispatching_dict, fn_sym).map_err(EvalError::Internal)
+    /// WI-20261216-P0R3N — a dispatch of `spec_op` through `dict`: the operation that runs, read
+    /// entry by entry ([`crate::kb::typing::dispatch_entry`], kernel-language §5.1 — the type's
+    /// own member, read in the instance the dictionary carries), and the frame it is entered
+    /// with, laid out from the dictionary the entry was read in. Every route that dispatches
+    /// through a dictionary enters so, and they cannot run two members for one call.
+    pub(super) fn enter_through(
+        &mut self,
+        spec_op: Symbol,
+        dict: &super::value::Dictionary,
+    ) -> Result<(Symbol, SmallVec<[(Symbol, super::value::Dictionary); 2]>), EvalError> {
+        let entry = crate::kb::typing::dispatch_entry(&mut self.kb, spec_op, dict).map_err(EvalError::Internal)?;
+        let requirements = self.expand_dispatching_dict_in(entry.spec, entry.target, &entry.through)?;
+        Ok((entry.target, requirements))
     }
 
     /// WI-350 — value-directed dispatch for a body-less spec op the typer
@@ -2308,42 +2323,53 @@ impl Interpreter {
         // An equality call whose class says the law answers identical operands.
         law: bool,
     ) -> Result<StepOutcome, EvalError> {
-        if requirements_occ.len() > 1 {
-            return Err(EvalError::Internal(format!(
-                "apply_within requirements channel has {} entries; v0 Model 1 \
-                 expects 0 or 1",
-                requirements_occ.len(),
-            )));
-        }
+        // The dispatching dictionary, and after it — a rule body's call under a form whose own
+        // `requires` its clause meets — the conditions for `spec_op`'s own (WI-20261216-P0R3N).
         let dispatching_dict: Option<super::value::Dictionary> =
             if let Some(first) = requirements_occ.first() {
                 Some(self.eval_requirement_chain_node(first)?)
             } else {
                 None
             };
+        let mut own: Vec<super::value::Dictionary> = Vec::with_capacity(requirements_occ.len().saturating_sub(1));
+        for condition in requirements_occ.iter().skip(1) {
+            own.push(self.eval_requirement_chain_node(condition)?);
+        }
 
         // Proposal 073 §1 — where the typer stamped a member other than the operation the call
         // names (`Leaf2.conv` for `Conv.conv` through `W3`'s provision), that member is what
         // the call runs, decided at load; the dictionary lays out its frame. Re-dispatched
         // through the dictionary's sort table it was `W3`'s inherited default.
-        let target = match &dispatching_dict {
-            Some(dict) if functor == spec_op => self.dispatch_via_sort_ops_table(functor, dict)?,
-            _ => functor,
-        };
-
+        //
+        // WI-20261216-P0R3N — the call through the dictionary, or a pin the typer read off its entry
+        // for the operation: entered as a dispatch through it is, the entry read again in an
+        // instance the dictionary carries ([`Self::enter_through`]).
+        //
         // Names model (WI-237): expand the dispatching dict into
         // name-keyed frame requirements (`__req_self` → the dict,
         // `__req_<spec>` → each positional sub-instance). Same name
         // synthesis as the typer's IR emitter, so the callee body's
         // `var_ref(__req_*)` reads resolve against this frame.
-        let mut requirements = match &dispatching_dict {
-            Some(dict) => self.expand_dispatching_dict(spec_op, target, dict)?,
-            None => SmallVec::new(),
+        let (target, mut requirements) = match &dispatching_dict {
+            Some(dict) if functor == spec_op || dict.implementation_of(spec_op) == Some(functor) => {
+                self.enter_through(spec_op, dict)?
+            }
+            Some(dict) => (functor, self.expand_dispatching_dict(spec_op, functor, dict)?),
+            None => (functor, SmallVec::new()),
         };
         // WI-822 LEG 1: the OP-SCOPED tail, evaluated in THIS (the caller's) frame —
         // a forwarded slot is a `var_ref` into the caller's own channel, so it has to
         // be read before the callee's frame is pushed.
         self.push_op_scoped_slots(target, functor, op_dicts, &mut requirements)?;
+        let entry = dispatching_dict
+            .as_ref()
+            .and_then(|dict| dict.implementation_of(spec_op))
+            .filter(|entry| functor == spec_op || *entry == functor)
+            .unwrap_or(functor);
+        for (name, met) in self.own_conditions_through(spec_op, entry, target, &own)? {
+            requirements.retain(|(n, _)| *n != name);
+            requirements.push((name, met));
+        }
         // Proposal 073 §2 — the call was typed at `functor`'s parameters; where the
         // dictionary sends it to a default body of a sort with abstract values, the receiver
         // that body reads as an instance is paired with the dictionary.
@@ -2394,33 +2420,37 @@ impl Interpreter {
         if op_dicts.is_empty() {
             return Ok(());
         }
+        // WI-20261216-P0R3N — a dispatch through a dictionary reads its entry again in an instance
+        // the dictionary carries (`typing::dispatch_entry`), and can land on a member other than
+        // the one the typer built the stamps for: the type's own member under a spec's provision.
+        // Each stamp is evaluated for `built_for`'s slot and placed at the slot of `target` that
+        // states the same `requires` (`own_slots_at_spec_op`), by name; one `target` does not
+        // state it does not read. Before P0R3N this arm was unreachable, and refused.
         if built_for != target {
-            // Loud rather than placed: the count check below cannot tell two
-            // operations' chains apart when they happen to be the same length, and a
-            // dictionary keyed to the wrong clause is the one outcome this channel
-            // must never produce. Nothing in tree reaches this — a WI-415 parent-bundle
-            // dict and a WI-829 spec-instance dict both resolve back to the member the
-            // classification named — so it is an internal disagreement, not a program.
-            //
-            // RE-DERIVED (WI-1092 review), which proposed that a `provides Spec[…,
-            // member = other]` binding makes the redirect an ordinary program shape and
-            // this raise a program-killer. It does not reach here, for two reasons that
-            // have to BOTH hold: `op_dicts` is non-empty only where the TYPER
-            // classified the call, and the classified routes are the two named above —
-            // the deferred route (`start_apply_deferred`), which is where a provision's
-            // op binding actually redirects, carries no op half at all; and a provision
-            // binding that rivals a member the carrier declares itself is a supplier tie
-            // refused before it runs (WI-842/WI-1010), so the table cannot hold both.
-            // Examined, not driven: no fixture reaches this arm in either direction, and
-            // the neighbouring "place nothing, let the read complain" policy is what it
-            // should become if one ever does.
-            return Err(EvalError::Internal(format!(
-                "op-scoped frame push: the call site supplied {} slot(s) for `{}`, but \
-                 dispatch landed on `{}`",
-                op_dicts.len(),
-                self.kb.qualified_name_of(built_for),
-                self.kb.qualified_name_of(target),
-            )));
+            let from = crate::kb::typing::op_dict_entries(&mut self.kb, built_for);
+            let from_names = from.names(&mut self.kb);
+            let from_own = from_names[from.sort_len().min(from_names.len())..].to_vec();
+            if from_own.len() != op_dicts.len() {
+                return Err(EvalError::Internal(format!(
+                    "op-scoped frame push: `{}` reads {} op-scoped requirement slot(s) but the call \
+                     site supplied {}",
+                    self.kb.qualified_name_of(built_for),
+                    from_own.len(),
+                    op_dicts.len(),
+                )));
+            }
+            let to = self.own_slots_at_spec_op(built_for, target)?;
+            for (name, supplied) in from_own.iter().copied().zip(op_dicts.iter()) {
+                let Some(tid) = supplied else { continue };
+                let Some((ours, _)) = to.iter().find(|(_, theirs)| *theirs == name).copied() else {
+                    continue;
+                };
+                let occ = crate::kb::node_occurrence::materialize_from_handle(&self.kb, *tid);
+                if let Some(dict) = self.try_eval_requirement_chain_node(&occ)? {
+                    out.push((ours, dict));
+                }
+            }
+            return Ok(());
         }
         let chain = crate::kb::typing::op_dict_entries(&mut self.kb, target);
         let sort_len = chain.sort_len();
@@ -2906,8 +2936,7 @@ impl Interpreter {
             ))
         })?;
         let (dict, carried) = self.expect_instance(held, abstract_sort)?;
-        let target = self.dispatch_via_sort_ops_table(at_abstract, &dict)?;
-        let mut requirements = self.expand_dispatching_dict(at_abstract, target, &dict)?;
+        let (target, mut requirements) = self.enter_through(at_abstract, &dict)?;
         self.hand_spec_op_slots(spec_op, target, &filled, &mut requirements);
         self.note_dispatch(target);
         // A default body of a sort with abstract values — this sort's, or one its provision
@@ -2987,9 +3016,7 @@ impl Interpreter {
         pos_args: &[Rc<NodeOccurrence>],
         named_args: &[(Symbol, Rc<NodeOccurrence>)],
     ) -> Result<StepOutcome, EvalError> {
-        let target = self.dispatch_via_sort_ops_table(spec_op_sym, &dispatching_dict)?;
-        let mut requirements =
-            self.expand_dispatching_dict(spec_op_sym, target, &dispatching_dict)?;
+        let (target, mut requirements) = self.enter_through(spec_op_sym, &dispatching_dict)?;
         // Read in THIS (the caller's) frame, as every op-scoped slot is: a forwarded one
         // is a `var_ref` into the caller's own channel. Not read at all for a member that
         // states no requirement.
@@ -3095,7 +3122,7 @@ impl Interpreter {
     /// dictionary is built (`typing::check_members_a_spec_provision_passes_over`).
     fn through_provider_instance(
         &mut self,
-        dispatched_from: Symbol,
+        spec: Symbol,
         target: Symbol,
         dict: &super::value::Dictionary,
     ) -> Result<Option<super::value::Dictionary>, EvalError> {
@@ -3115,8 +3142,6 @@ impl Interpreter {
         if crate::kb::typing::op_owner_provision(&self.kb, target).is_some() {
             return Ok(None);
         }
-        let spec =
-            crate::kb::typing::dispatch_spec_of_op(&self.kb, dispatched_from).or_provider(provider);
         let layout = crate::kb::typing::dict_layout(&mut self.kb, spec, provider, None);
         let Some(i) = layout.provider_instance_slot(&mut self.kb) else {
             return Ok(None);
@@ -3153,6 +3178,21 @@ impl Interpreter {
         target: Symbol,
         dict: &super::value::Dictionary,
     ) -> Result<SmallVec<[(Symbol, super::value::Dictionary); 2]>, EvalError> {
+        let spec = crate::kb::typing::dispatch_spec_of_op(&self.kb, dispatched_from).or_provider(dict.impl_sort());
+        self.expand_dispatching_dict_in(spec, target, dict)
+    }
+
+    /// WI-20261216-P0R3N — [`Self::expand_dispatching_dict`] for a caller that names the spec
+    /// `dict` is a dictionary of: a dispatch's entry read in an instance the dictionary carries
+    /// (`typing::dispatch_entry`) is laid out at that instance's spec, which the operation the
+    /// call named need not be an operation of (`Pw.gt`, read in `Pw`'s `WeakOrd` for
+    /// `PartialOrd.gt`).
+    pub(super) fn expand_dispatching_dict_in(
+        &mut self,
+        spec: Symbol,
+        target: Symbol,
+        dict: &super::value::Dictionary,
+    ) -> Result<SmallVec<[(Symbol, super::value::Dictionary); 2]>, EvalError> {
         let provider = dict.impl_sort();
         // A tuple's dictionary holds one sub-dictionary per component, however many the tuple
         // has, and its member reads them off the dictionary itself.
@@ -3178,8 +3218,6 @@ impl Interpreter {
         // raise after it. The collapse itself has ONE owner
         // ([`DispatchSpec::or_provider`]), so this site and the value-directed one
         // cannot drift on it.
-        let spec =
-            crate::kb::typing::dispatch_spec_of_op(&self.kb, dispatched_from).or_provider(provider);
         // Proposal 066 §7: a parent bundle (spec == provider) is the TARGET's frame, laid
         // out for the provision the target is a member of.
         let self_provision = crate::kb::typing::op_owner_provision(&self.kb, target);
@@ -3217,8 +3255,8 @@ impl Interpreter {
         // at `Pt` under `Cmp[T = Pt]`, kernel-language §5.1): it runs on the carrier's own
         // instance of that spec, which the dictionary carries — `__req_self` is `Pt`'s `Cmp`, so
         // `Cmp.above`'s call of `Cmp.cmp` reaches `Pt.cmp`. It was entered with `Rel`'s.
-        if let Some(instance) = self.through_provider_instance(dispatched_from, target, dict)? {
-            return self.expand_dispatching_dict(target, target, &instance);
+        if let Some(instance) = self.through_provider_instance(spec, target, dict)? {
+            return self.expand_dispatching_dict_in(provider, target, &instance);
         }
         // WI-20261217-R4G9V — an operation of a THIRD SPEC the provision binds runs on that
         // spec's instance at the provision's types, which the dictionary carries
@@ -3238,7 +3276,7 @@ impl Interpreter {
                         self.kb.qualified_name_of(target),
                     ))
                 })?;
-                return self.expand_dispatching_dict(target, target, &instance);
+                return self.expand_dispatching_dict_in(owner, target, &instance);
             }
         }
         // Proposal 066 §7: the target's OWN frame — its sort's chain under its provision.
@@ -3282,10 +3320,10 @@ impl Interpreter {
                 Some(crate::kb::typing::BoundMemberFrame::Chain(at)) if at.len() == names.len() => at,
                 _ => {
                     return Err(EvalError::Internal(format!(
-                        "deferred dispatch frame-push: dispatch of `{}` landed on `{}`, whose \
-                         parent `{}` is neither the spec nor the provider of the dictionary \
-                         ({}), so its {} requirement slot(s) cannot be filled",
-                        self.kb.qualified_name_of(dispatched_from),
+                        "deferred dispatch frame-push: a dispatch through a dictionary of `{}` \
+                         landed on `{}`, whose parent `{}` is neither the spec nor the provider \
+                         of the dictionary ({}), so its {} requirement slot(s) cannot be filled",
+                        self.kb.qualified_name_of(spec),
                         self.kb.qualified_name_of(target),
                         self.kb.qualified_name_of(owner),
                         layout.describe(&self.kb),
@@ -3305,106 +3343,7 @@ impl Interpreter {
                 })?,
             ));
         }
-        self.push_spec_body_slots(target, dict, &layout, &mut reqs)?;
         Ok(reqs)
-    }
-
-    /// The slots of a body written in a spec, entered through a dictionary of a provider that
-    /// takes it: what the provision owes for the body's `requires`, built from the provision
-    /// (`kb::typing::spec_body_supply`) and read out of the dictionary's provider half where the
-    /// provision's own frame answers it. Nothing is read off the call's arguments (proposal 073
-    /// §6.3): `PartialOrd.gt` entered through `Point`'s dictionary runs on `WeakOrd[T = Point]`.
-    fn push_spec_body_slots(
-        &mut self,
-        target: Symbol,
-        dict: &super::value::Dictionary,
-        layout: &crate::kb::typing::DictLayout,
-        reqs: &mut SmallVec<[(Symbol, super::value::Dictionary); 2]>,
-    ) -> Result<(), EvalError> {
-        use crate::kb::typing::SpecBodySupply;
-        let takes = match self.spec_body_ops.get(&target) {
-            Some(takes) => *takes,
-            None => {
-                let takes =
-                    crate::kb::typing::spec_body_requires_are_the_provisions(&mut self.kb, target);
-                self.spec_body_ops.insert(target, takes);
-                takes
-            }
-        };
-        if !takes {
-            return Ok(());
-        }
-        let provider = dict.impl_sort();
-        let slots = match crate::kb::typing::spec_body_supply(&mut self.kb, target, provider) {
-            SpecBodySupply::Nothing => return Ok(()),
-            SpecBodySupply::Slots(slots) => slots,
-            SpecBodySupply::Refused(why) => return Err(EvalError::Internal(why)),
-        };
-        let Some(base) = layout.slots_for(&self.kb, provider).map(|r| r.start) else {
-            return Err(EvalError::Internal(format!(
-                "`{}` entered through a dictionary of `{}` with no provider half ({})",
-                self.kb.qualified_name_of(target),
-                self.kb.qualified_name_of(provider),
-                layout.describe(&self.kb),
-            )));
-        };
-        for (name, tree) in &slots {
-            let built = self.dictionary_of_tree_in(tree, dict, base).ok_or_else(|| {
-                EvalError::Internal(format!(
-                    "`{}` entered through a dictionary of `{}`: its slot `{}` names a slot the \
-                     dictionary does not hold ({})",
-                    self.kb.qualified_name_of(target),
-                    self.kb.qualified_name_of(provider),
-                    self.kb.local_name_of(*name),
-                    layout.describe(&self.kb),
-                ))
-            })?;
-            reqs.push((*name, built));
-        }
-        Ok(())
-    }
-
-    /// A resolved tree as a dictionary, a `FromScope` leaf read out of `dict` at slot `base +`
-    /// its index, then down its projection.
-    fn dictionary_of_tree_in(
-        &mut self,
-        tree: &crate::kb::typing::ResolvedRequiresNode,
-        dict: &super::value::Dictionary,
-        base: usize,
-    ) -> Option<super::value::Dictionary> {
-        use crate::kb::typing::ResolvedRequiresNode;
-        match tree {
-            ResolvedRequiresNode::FromScope {
-                scope_index,
-                projection,
-                ..
-            } => {
-                let mut d = dict.sub(base + scope_index)?;
-                for &k in projection {
-                    d = d.sub(k)?;
-                }
-                Some(d)
-            }
-            ResolvedRequiresNode::Leaf { impl_sort, .. } => {
-                let at = crate::kb::typing::dictionary_application_view(&mut self.kb, tree);
-                let ops = crate::kb::typing::dictionary_operations(&self.kb, *impl_sort, tree.spec_sort(), at).ok()?;
-                super::value::Dictionary::build_at(&self.kb, *impl_sort, Vec::new(), None, at, ops)
-            }
-            ResolvedRequiresNode::Conditional {
-                impl_sort,
-                sub_resolutions,
-                labels,
-                ..
-            } => {
-                let subs = sub_resolutions
-                    .iter()
-                    .map(|s| self.dictionary_of_tree_in(s, dict, base))
-                    .collect::<Option<Vec<_>>>()?;
-                let at = crate::kb::typing::dictionary_application_view(&mut self.kb, tree);
-                let ops = crate::kb::typing::dictionary_operations(&self.kb, *impl_sort, tree.spec_sort(), at).ok()?;
-                super::value::Dictionary::build_at(&self.kb, *impl_sort, subs, labels.as_deref(), at, ops)
-            }
-        }
     }
 
     /// Suspend the current frame with `ApplyWithinArgs` (or dispatch
@@ -3697,13 +3636,15 @@ impl Interpreter {
                         // an instance (`via(rank, x)` in `Sp`'s default `ranked`) runs
                         // the member that instance's dictionary names, as a call
                         // through the dictionary does.
-                        let target = match named {
-                            Some(_) => op,
-                            None => self.dispatch_via_sort_ops_table(op, &d)?,
-                        };
-                        let requirements =
-                            self.expand_dispatching_dict(named.unwrap_or(op), target, &d)?;
-                        (target, requirements)
+                        // WI-20261216-P0R3N — entered as a dispatch through `d` is, where the
+                        // ref names the operation or the entry `d` holds for it.
+                        match named {
+                            None => self.enter_through(op, &d)?,
+                            Some(spec_op) if d.implementation_of(spec_op) == Some(op) => {
+                                self.enter_through(spec_op, &d)?
+                            }
+                            Some(spec_op) => (op, self.expand_dispatching_dict(spec_op, op, &d)?),
+                        }
                     }
                     None => (op, requirements),
                 };

@@ -42,7 +42,17 @@
 //!
 //! And the refusal of a member a provision passes over
 //! (`typing::check_members_a_spec_provision_passes_over`), backed out alone after
-//! /code-review: the three `…_refused_until_p0r3n` rows load.
+//! /code-review: the three `…_refused_until_p0r3n` rows loaded. WI-20261216-P0R3N deleted the
+//! refusal and turned the three rows into answers: the type's own member runs in every route.
+//! MEASURED 2026-12-18, each alone, by a temporary edit:
+//!   * `typing::dispatch_entry` reading no entry again in the instance the dictionary carries —
+//!     `a_carriers_own_member_runs_in_every_route`, `a_comparison_of_its_own_beside_weak_ord_runs`
+//!     and `a_third_specs_member_the_carrier_writes_runs` fail, each answering `true`, the
+//!     default's;
+//!   * `typing::instance_specs` without the specs a spec provides where it holds —
+//!     `a_comparison_of_its_own_beside_weak_ord_runs` fails, and so does
+//!     `a_total_order_is_a_partial_one`: `Int64`'s and `Pw`'s `WeakOrd` holds no
+//!     `PartialOrd.gt`, and its dispatch through them is refused naming it.
 //!
 //! The rows added from /code-review — `a_provision_written_twice_is_conditioned_once` and
 //! `a_provision_supplying_by_a_member_holds_where_the_spec_does` — are the shapes the review
@@ -152,23 +162,116 @@ fn not_where_the_spec_does_not() {
 }
 
 /// `rel` at `Pt` is the call `Cmp.above(a, b)` at `Pt`, which runs `Pt`'s own `above` where `Pt`
-/// writes one (kernel-language §5.1). Not every reader of a dispatch took it, so until
-/// WI-20261216-P0R3N chooses the member where the dictionary is built the program is refused at
-/// load, naming the repair (decided with the user 2026-12-17). Found by /code-review: the eta
-/// route, the SLD bridge and `frame_through_dictionary` ended in an internal error where the
-/// main evaluator route ran `Pt.above`.
+/// writes one (kernel-language §5.1): `false` here, where `Cmp`'s default answers `true` — in
+/// every route: a call through `requires Rel`, through `requires Cmp`, at `Pt`, in a lambda, and
+/// in a rule body, at `Pt` and through a clause's requirement. WI-20261216-P0R3N reads the entry `Rel`'s dictionary holds (`Cmp.above`) again
+/// in the `Cmp` instance it carries, which holds `Pt.above` (`typing::dispatch_entry`); R4G9V
+/// refused the program at load, because the eta route, the SLD bridge and
+/// `frame_through_dictionary` ended in an internal error where the main evaluator route ran
+/// `Pt.above` (found by /code-review). `byCmp` builds `Rel`'s dictionary over the caller's `Cmp`
+/// slot, before `Pt` is known.
 #[test]
-fn a_carriers_own_member_is_refused_until_p0r3n() {
-    let src = cmp_program("wi_r4g9v.own", "operation above(a: Pt, b: Pt) -> Bool = false", "");
-    refused_with(&src, "'wi_r4g9v.own.Pt' writes its own `above`, and has 'wi_r4g9v.own.Rel' only through");
+fn a_carriers_own_member_runs_in_every_route() {
+    let tail = "  operation apply2[X](f: (X, X) -> Bool, a: X, b: X) -> Bool = f(a, b)\n  \
+                operation lamRel[A](a: A, b: A) -> Bool requires Rel[T = A] =\n    \
+                  apply2(lambda (x: A, y: A) -> Rel.rel(x, y), a, b)\n  \
+                operation byLambda() -> Bool = lamRel(pt(2), pt(1))\n  \
+                rule goal(?r) :- Rel.rel(pt(2), pt(1), ?r)\n  \
+                rule relR[A](?a: A, ?b: A, ?r) :- Rel[T = A], Rel.rel(?a, ?b, ?r)\n  \
+                rule byRule(?r) :- relR(pt(2), pt(1), ?r)\n";
+    let src = cmp_program("wi_r4g9v.own", "operation above(a: Pt, b: Pt) -> Bool = false", tail);
+    for entry in ["byRel", "byCmp", "direct", "byLambda"] {
+        answers_bool(&src, &format!("wi_r4g9v.own.{entry}"), false);
+    }
+    let mut kb = crate::common::load_kb_with(&src);
+    for rule in ["goal", "byRule"] {
+        let rows = crate::common::query_unary(&mut kb, &format!("wi_r4g9v.own.{rule}"));
+        assert!(
+            matches!(rows.as_slice(), [(eval::Value::Bool(false), true)]),
+            "`{rule}` answers by `Pt.above`: {rows:?}"
+        );
+    }
+}
+
+/// The same, where the operations read an own `requires` (`Sized[T]`) the call meets
+/// (WI-20261216-P0R3N, kernel-language §8.7): the dictionary's entry for `Rel.rel` is `Cmp.above`,
+/// the dispatch reads it again to `Pt.above` in the `Cmp` instance the dictionary carries, which
+/// states no `Sized` (at `Pt` it needs none) — in an operation body, a rule's call at `Pt` (the
+/// typer's stamp) and a rule's call through its guards (the clause's condition, carried after
+/// `Rel`'s dictionary). `Pt.above` answers `false`, the default `true`. Found by /code-review:
+/// through the SLD bridge the slots laid out for `Cmp.above` were refused as an internal error
+/// once the entry was read again to a member they were not laid out for.
+/// MEASURED 2026-12-18: with `call_op_bridged` refusing the slots again, `goal` and `byRule` fail;
+/// with `push_op_scoped_slots` refusing them, `direct` dies "the call site supplied 1 slot(s) for
+/// `…Cmp.above`, but dispatch landed on `…Pt.above`".
+#[test]
+fn an_own_member_reached_through_a_provision_gets_the_requires_its_call_meets() {
+    let src = r#"
+namespace wi_r4g9v.ownreq
+  import anthill.prelude.{Int64, Bool, PartialEq}
+  sort Sized
+    sort T = ?
+    operation size(x: T) -> Int64
+  end
+  sort Rel
+    sort T = ?
+    requires PartialEq[T]
+    operation rel(a: T, b: T) -> Bool requires Sized[T]
+  end
+  sort Cmp
+    sort T = ?
+    requires PartialEq[T]
+    provides Rel[T = T, rel = Cmp.above]
+    operation cmp(a: T, b: T) -> Int64
+    operation above(a: T, b: T) -> Bool requires Sized[T] = Int64.gt(Int64.add(cmp(a, b), Sized.size(a)), 0)
+  end
+  sort Pt
+    import anthill.prelude.{Int64, Bool, PartialEq}
+    entity pt(x: Int64)
+    provides PartialEq[Pt]
+    provides Cmp[Pt]
+    provides Sized[Pt]
+    operation eq(a: Pt, b: Pt) -> Bool =
+      match a
+        case pt(ax) -> match b case pt(bx) -> PartialEq.eq(ax, bx)
+    operation cmp(a: Pt, b: Pt) -> Int64 =
+      match a
+        case pt(ax) -> match b case pt(bx) -> if Int64.gt(ax, bx) then 1 else 0
+    operation size(x: Pt) -> Int64 = match x case pt(n) -> n
+    operation above(a: Pt, b: Pt) -> Bool = Int64.gt(Sized.size(a), 100)
+  end
+  operation viaRel[A](a: A, b: A) -> Bool requires Rel[T = A], Sized[T = A] = Rel.rel(a, b)
+  operation byRel() -> Bool = viaRel(pt(2), pt(1))
+  operation direct() -> Bool = Rel.rel(pt(2), pt(1))
+  rule goal(?r) :- Rel.rel(pt(2), pt(1), ?r)
+  rule relR[A](?a: A, ?b: A, ?r) :- Rel[T = A], Sized[T = A], Rel.rel(?a, ?b, ?r)
+  rule byRule(?r) :- relR(pt(2), pt(1), ?r)
+end
+"#;
+    for entry in ["byRel", "direct"] {
+        answers_bool(src, &format!("wi_r4g9v.ownreq.{entry}"), false);
+    }
+    let mut kb = crate::common::load_kb_with(src);
+    for rule in ["goal", "byRule"] {
+        let rows = crate::common::query_unary(&mut kb, &format!("wi_r4g9v.ownreq.{rule}"));
+        assert!(
+            matches!(rows.as_slice(), [(eval::Value::Bool(false), true)]),
+            "`{rule}` answers by `Pt.above` and its `Sized`: {rows:?}"
+        );
+    }
 }
 
 /// A type writing an operation of `PartialOrd` beside the `PartialOrd` it has only through
-/// `WeakOrd` — the member would be passed over for `PartialOrd`'s default, silently (found by
-/// /code-review). Refused until P0R3N; the repair the error names, `provides PartialOrd`
-/// written on the type, loads and runs the member.
+/// `WeakOrd` runs it (kernel-language §5.1): `Pw`'s `gt` answers `false` where `PartialOrd`'s
+/// default reads `compare` and answers `true` — through a caller holding `PartialOrd`, one holding
+/// only `WeakOrd` (whose `PartialOrd` dictionary is built over its `WeakOrd` slot, before `Pw` is
+/// known), the call at `Pw` and the infix. `Pw`'s `WeakOrd` holds `PartialOrd`'s operations
+/// (decided with the user 2026-12-18, "spec + provided"), `PartialOrd.gt` as `Pw.gt`, and the
+/// dispatch reads it there. R4G9V refused the program at load (found by /code-review: the member
+/// was passed over for the default, silently); its repair, `provides PartialOrd` written on the
+/// type, runs the member as well. `pGte` is no member of `Pw`'s and runs the default.
 #[test]
-fn a_comparison_of_its_own_beside_weak_ord_is_refused_until_p0r3n() {
+fn a_comparison_of_its_own_beside_weak_ord_runs() {
     let program = |own_provision: &str| {
         format!(
             r#"
@@ -185,17 +288,32 @@ namespace wi_r4g9v.owngt
     operation gt(a: Pw, b: Pw) -> Bool = false
   end
   operation pGt[A](a: A, b: A) -> Bool requires PartialOrd[T = A] = PartialOrd.gt(a, b)
+  operation pGte[A](a: A, b: A) -> Bool requires PartialOrd[T = A] = PartialOrd.gte(a, b)
+  operation wGt[A](a: A, b: A) -> Bool requires WeakOrd[T = A] = PartialOrd.gt(a, b)
   operation viaP() -> Bool = pGt(pw(2), pw(1))
+  operation viaW() -> Bool = wGt(pw(2), pw(1))
+  operation direct() -> Bool = PartialOrd.gt(pw(2), pw(1))
+  operation infix() -> Bool = pw(2) > pw(1)
+  operation gte() -> Bool = pGte(pw(2), pw(1))
 end
 "#
         )
     };
-    refused_with(
-        &program(""),
-        "'wi_r4g9v.owngt.Pw' writes its own `gt`, and has 'anthill.prelude.PartialOrd' only through",
-    );
-    let repaired = program("    provides PartialOrd[T = Pw, partialCompare = WeakOrd.partialCompareByCompare]\n");
-    answers_bool(&repaired, "wi_r4g9v.owngt.viaP", false);
+    for (written, src) in [
+        ("through `WeakOrd`", program("")),
+        (
+            "with `provides PartialOrd` written",
+            program("    provides PartialOrd[T = Pw, partialCompare = WeakOrd.partialCompareByCompare]\n"),
+        ),
+    ] {
+        for entry in ["viaP", "viaW", "direct", "infix"] {
+            match run(&src, &format!("wi_r4g9v.owngt.{entry}")) {
+                Ok(eval::Value::Bool(false)) => {}
+                other => panic!("{written}: `{entry}` runs `Pw.gt`: {other:?}"),
+            }
+        }
+        answers_bool(&src, "wi_r4g9v.owngt.gte", true);
+    }
 }
 
 /// A provision written twice, each clause with a condition of its own, gains its provider's
@@ -257,10 +375,12 @@ end
     refused_with(src, "an operation of 'wi_r4g9v.third.Cmp'");
 }
 
-/// …and where the carrier writes that member itself, the binding would run the third spec's
-/// default and not the carrier's own: refused until P0R3N, naming the binding to write.
+/// …and where the carrier writes that member itself, the binding is the call `Cmp.above(a, b)`
+/// at `Leaf`, which runs `Leaf`'s own `above` (kernel-language §5.1): `false`, where the default
+/// answers `true`. The entry `Rel`'s dictionary holds is read again in the `Cmp[T = Leaf]`
+/// instance it carries (`BoundMemberFrame::Instance`). R4G9V refused it at load.
 #[test]
-fn a_third_specs_member_the_carrier_writes_is_refused_until_p0r3n() {
+fn a_third_specs_member_the_carrier_writes_runs() {
     let src = r#"
 namespace wi_r4g9v.thirdown
   import anthill.prelude.{Int64, Bool}
@@ -283,9 +403,14 @@ namespace wi_r4g9v.thirdown
   namespace Leaf
     provides Rel[T = Leaf, rel = Cmp.above]
   end
+  operation viaRel[A](a: A, b: A) -> Bool requires Rel[T = A] = Rel.rel(a, b)
+  operation byRel() -> Bool = viaRel(leaf(v: 1), leaf(v: 2))
+  operation direct() -> Bool = Rel.rel(leaf(v: 1), leaf(v: 2))
 end
 "#;
-    refused_with(src, "and writes its own `above`, which that binding does not run yet");
+    for entry in ["byRel", "direct"] {
+        answers_bool(src, &format!("wi_r4g9v.thirdown.{entry}"), false);
+    }
 }
 
 /// The ordering tower: `Float`, `Int64`, `String`, `Pair`, a carrier writing only `compare` for

@@ -677,11 +677,6 @@ pub struct Interpreter {
     /// per-dispatch path in `requirements_for_value_directed_impl`, where every
     /// leaf-impl call would otherwise pay an env lookup to print nothing.
     pub(crate) trace_requirements: bool,
-    /// Per operation: is it a body written in a spec whose `requires` the provision taking it
-    /// passes (`kb::typing::spec_body_requires_are_the_provisions`)? Asked at every frame push
-    /// through a dictionary (`push_spec_body_slots`); a declaration's answer, which nothing
-    /// changes while the program runs.
-    pub(crate) spec_body_ops: HashMap<Symbol, bool>,
     /// Proposal 073 §2 — per `(operation of an abstract sort, member)`: the conversion of the
     /// member's result to the type a call on an instance was typed at
     /// (`kb::typing::member_result_conversion`).
@@ -796,7 +791,6 @@ impl Interpreter {
             const_cache: HashMap::new(),
             profiling: std::env::var_os("ANTHILL_PROFILE").is_some(),
             trace_requirements: std::env::var_os("ANTHILL_TRACE_REQ").is_some(),
-            spec_body_ops: HashMap::new(),
             member_result_conversions: HashMap::new(),
             pair_positions: HashMap::new(),
             config,
@@ -1387,6 +1381,124 @@ impl Interpreter {
         self.call_op_bridged(sym, args, dispatched_through, &slots)
     }
 
+    /// WI-20261216-P0R3N — [`Self::call_op_bridged_stamped`] for a rule body's call the clause
+    /// dispatched through `dict`, with the clause's conditions for `spec_op`'s own `requires`,
+    /// `own`, in its chain order: each is placed at the slot of `sym`, the member the dispatch
+    /// enters, that states it — the spec operation's own where `sym` is it, a member's by
+    /// [`crate::kb::typing::member_slots_at_spec_op`] — over the call site's stamp there. What
+    /// the call meets them with is what its body reads (kernel-language §8.7); nothing is
+    /// resolved where the body is entered.
+    pub(crate) fn call_op_bridged_dispatched(
+        &mut self,
+        sym: Symbol,
+        args: &[Value],
+        spec_op: Symbol,
+        dict: &value::Dictionary,
+        stamps: &[Option<crate::kb::term::TermId>],
+        own: &[value::Dictionary],
+    ) -> Result<Value, EvalError> {
+        let mut slots = self.stamped_slots(sym, stamps)?;
+        let met = self.own_conditions_at_member(spec_op, sym, own)?;
+        if !met.is_empty() {
+            let names = crate::kb::typing::op_dict_entries(&mut self.kb, sym).names(&mut self.kb);
+            if slots.is_empty() {
+                slots = vec![None; names.len()];
+            }
+            for (name, d) in met {
+                let at = names.iter().position(|n| *n == name).expect("a member's own slot is in its chain");
+                slots[at] = Some(d);
+            }
+        }
+        self.call_op_bridged(sym, args, Some((spec_op, dict)), &slots)
+    }
+
+    /// WI-20261216-P0R3N — the clause's conditions for `spec_op`'s own `requires`, `own`, in its
+    /// chain order, placed at the slots of `member`, the operation a dispatch of `spec_op`
+    /// enters, that state them ([`Self::own_slots_at_spec_op`]).
+    pub(crate) fn own_conditions_at_member(
+        &mut self,
+        spec_op: Symbol,
+        member: Symbol,
+        own: &[value::Dictionary],
+    ) -> Result<Vec<(Symbol, value::Dictionary)>, EvalError> {
+        if own.is_empty() {
+            return Ok(Vec::new());
+        }
+        let theirs = crate::kb::typing::op_dict_entries(&mut self.kb, spec_op);
+        let their_names = theirs.names(&mut self.kb);
+        let their_own = their_names[theirs.sort_len().min(their_names.len())..].to_vec();
+        if their_own.len() != own.len() {
+            return Err(EvalError::Internal(format!(
+                "the clause met {} own requirement(s) of `{}`, whose chain has {}",
+                own.len(),
+                self.kb.qualified_name_of(spec_op),
+                their_own.len(),
+            )));
+        }
+        self.own_slots_at_spec_op(spec_op, member)?
+            .into_iter()
+            .map(|(ours, theirs)| {
+                let i = their_own
+                    .iter()
+                    .position(|n| *n == theirs)
+                    .expect("a slot of the spec operation's own is in its chain");
+                Ok((ours, own[i].clone()))
+            })
+            .collect()
+    }
+
+    /// [`Self::own_conditions_at_member`] for a dispatch of `spec_op` through a dictionary whose
+    /// entry for it is `entry`, read again to `runs` in an instance the dictionary carries: placed
+    /// at `entry`'s slots, then at the slots of `runs` that state the same `requires` of `entry`.
+    pub(crate) fn own_conditions_through(
+        &mut self,
+        spec_op: Symbol,
+        entry: Symbol,
+        runs: Symbol,
+        own: &[value::Dictionary],
+    ) -> Result<Vec<(Symbol, value::Dictionary)>, EvalError> {
+        let at_entry = self.own_conditions_at_member(spec_op, entry, own)?;
+        if runs == entry || at_entry.is_empty() {
+            return Ok(at_entry);
+        }
+        // A requirement of `entry`'s that `runs` does not state, it does not read (a member at a
+        // concrete type needs none of the spec's there): not placed.
+        let to = self.own_slots_at_spec_op(entry, runs)?;
+        Ok(at_entry
+            .into_iter()
+            .filter_map(|(name, d)| to.iter().find(|(_, e)| *e == name).map(|(ours, _)| (*ours, d)))
+            .collect())
+    }
+
+    /// Each own slot of `member`, an operation a dispatch of `spec_op` enters, with the own slot of
+    /// `spec_op` it states: itself where `member` is `spec_op`, else by
+    /// [`crate::kb::typing::member_slots_at_spec_op`]. A member states only its parent's
+    /// `requires` (kernel-language §8.7), so every own slot of it has one; one that has none is
+    /// an internal error, never a slot left unplaced. (The parent's that the member does not
+    /// state are not its to read.)
+    pub(super) fn own_slots_at_spec_op(&mut self, spec_op: Symbol, member: Symbol) -> Result<Vec<(Symbol, Symbol)>, EvalError> {
+        let ours = crate::kb::typing::op_dict_entries(&mut self.kb, member);
+        let our_names = ours.names(&mut self.kb);
+        let our_own = our_names[ours.sort_len().min(our_names.len())..].to_vec();
+        if member == spec_op {
+            return Ok(our_own.into_iter().map(|n| (n, n)).collect());
+        }
+        let pairs = crate::kb::typing::member_slots_at_spec_op(&mut self.kb, spec_op, member);
+        our_own
+            .into_iter()
+            .map(|ours| match pairs.iter().find(|(o, _)| *o == ours) {
+                Some((_, theirs)) => Ok((ours, *theirs)),
+                None => Err(EvalError::Internal(format!(
+                    "`{}`, entered for `{}`, reads its own slot `{}`, which states no `requires` of `{}`",
+                    self.kb.qualified_name_of(member),
+                    self.kb.qualified_name_of(spec_op),
+                    self.kb.local_name_of(ours),
+                    self.kb.qualified_name_of(spec_op),
+                ))),
+            })
+            .collect()
+    }
+
     /// The call site's op-scoped stamps for `sym`, evaluated, as the slots of `sym`'s whole
     /// chain ([`Self::call_op_bridged`]'s `supplied_slots`): `None` at each of its sort's
     /// slots and at a stamp this frame-less entry cannot read. Empty where it can read none.
@@ -1451,12 +1563,29 @@ impl Interpreter {
     /// ([`Self::expand_dispatching_dict`]), by slot name. For a reader that runs a part of
     /// `target`'s body elsewhere and owes that part the same dictionaries (the resolver's
     /// unfold).
+    ///
+    /// WI-20261216-P0R3N — where `target` is `dict`'s entry for `spec_op`, the frame a dispatch
+    /// enters it with ([`Self::enter_through`]); and where that dispatch runs another member —
+    /// the type's own, read in an instance the dictionary carries — this frame is no frame of
+    /// `target`'s, and is refused rather than handed to a reader of `target`'s body.
     pub(crate) fn frame_through_dictionary(
         &mut self,
         spec_op: Symbol,
         target: Symbol,
         dict: &value::Dictionary,
     ) -> Result<Vec<(Symbol, value::Dictionary)>, EvalError> {
+        if target == spec_op || dict.implementation_of(spec_op) == Some(target) {
+            let (runs, requirements) = self.enter_through(spec_op, dict)?;
+            if runs != target {
+                return Err(EvalError::Internal(format!(
+                    "a dispatch of `{}` through this dictionary runs `{}`, not `{}`",
+                    self.kb.qualified_name_of(spec_op),
+                    self.kb.qualified_name_of(runs),
+                    self.kb.qualified_name_of(target),
+                )));
+            }
+            return Ok(requirements.into_vec());
+        }
         Ok(self.expand_dispatching_dict(spec_op, target, dict)?.into_vec())
     }
 
@@ -1568,19 +1697,46 @@ impl Interpreter {
         // firing on something ordinary today.
         //
         // The callee's OWN `requires` follow the dictionary's half, as eval's apply places
-        // them (`push_op_scoped_slots`): what the call supplied for a slot, after what the
-        // dictionary's provision passes a body written in a spec (`push_spec_body_slots`,
-        // inside `expand_dispatching_dict`). A default body reading its own `requires`
-        // (`both() -> C requires Unit[T = Element]`) runs on the provision's `Unit`.
+        // them (`push_op_scoped_slots`): what the call supplied for a slot. A default body's own
+        // `requires` are its call's too (WI-20261216-P0R3N, kernel-language §8.7): the call
+        // fills them, and nothing reads them off the provision where the body is entered.
         if let Some((dispatched_from, dict)) = dispatched_through {
-            let mut requirements = self.expand_dispatching_dict(dispatched_from, sym, dict)?;
-            if !supplied_slots.is_empty() {
-                let chain = crate::kb::typing::op_dict_entries(&mut self.kb, sym);
+            // WI-20261216-P0R3N — the entry the resolver read off the dictionary for the call, read
+            // again in an instance the dictionary carries, as eval's dispatch reads it
+            // (`Interpreter::enter_through`): a type's own member under a spec's provision runs
+            // here too (kernel-language §5.1). A member the typer pinned past the dictionary is
+            // entered as it was.
+            let written = sym;
+            let (sym, mut requirements) = if sym == dispatched_from || dict.implementation_of(dispatched_from) == Some(sym) {
+                self.enter_through(dispatched_from, dict)?
+            } else {
+                (sym, self.expand_dispatching_dict(dispatched_from, sym, dict)?)
+            };
+            if supplied_slots.iter().any(Option::is_some) {
+                // The slots were laid out for `written`, the member the resolver read off the
+                // dictionary; where the entry is read again to another member, each goes to the
+                // slot of that member stating the same `requires` of the spec operation.
+                let chain = crate::kb::typing::op_dict_entries(&mut self.kb, written);
                 let sort_len = chain.sort_len();
                 let names = chain.names(&mut self.kb);
-                for (name, supplied) in names.iter().zip(supplied_slots).skip(sort_len) {
-                    if let Some(supplied) = supplied {
-                        requirements.push((*name, supplied.clone()));
+                let laid: Vec<(Symbol, value::Dictionary)> = names
+                    .iter()
+                    .zip(supplied_slots)
+                    .skip(sort_len)
+                    .filter_map(|(name, supplied)| supplied.clone().map(|d| (*name, d)))
+                    .collect();
+                if sym == written {
+                    requirements.extend(laid);
+                } else {
+                    // `sym` is what `written` is read again to in an instance the dictionary
+                    // carries: a member for `written`, stating some of its `requires`, each at its
+                    // own slot. One it does not state it does not read — a member at a concrete
+                    // type needs none of the spec's there — and is not placed.
+                    let to = self.own_slots_at_spec_op(written, sym)?;
+                    for (name, d) in laid {
+                        if let Some((ours, _)) = to.iter().find(|(_, w)| *w == name) {
+                            requirements.push((*ours, d));
+                        }
                     }
                 }
             }
