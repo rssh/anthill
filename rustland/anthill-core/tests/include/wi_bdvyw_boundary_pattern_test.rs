@@ -39,7 +39,10 @@
 //!   `a_brackets_open_slot_is_closed_at_the_call`, which then loads and dies at run time.
 //! * A `TypePattern` goal's open slot opened in the search (`synth::pattern_goal_opened`): the
 //!   member called at a bracket in `a_slot_a_call_leaves_open_in_a_pattern_admits_every_type`.
-//! * The evidence of an open slot (`synth::open_slot_beneath_pattern`), and the slot's type read
+//!   Gone with `TypePattern` (077 S3b, one `TypeValue`): a slot a `TypeValue` leaves out is
+//!   unwritten, which a pattern reads as open (074 H5).
+//! * The evidence of an open slot (`synth::open_slot_type_value`; `open_slot_beneath_pattern`
+//!   until 077 S3b, which answered it only beneath a `TypePattern` goal), and the slot's type read
 //!   off it at run time (`builtins::type_of_dictionary`): the rows that run a pattern with one.
 //! * A pattern's open slot substituted where a call's spec is (`dict::resolve_var_value_via_subst`),
 //!   and a raise of the unknown type asked about (`Interpreter::raised_type_value`): the `?` row.
@@ -57,7 +60,7 @@ const PROGRAM: &str = r#"
 namespace test.bdvyw
   import anthill.prelude.{Int64, String, Error, Result, Option}
   import anthill.prelude.Result.{ok, err}
-  import anthill.reflect.{TypePattern}
+  import anthill.reflect.{TypeValue}
   sort Boom
     sort Reason = ?
     entity boom(reason: Reason)
@@ -127,7 +130,7 @@ namespace test.bdvyw
 
   -- A generic boundary: the evidence is built at its caller and forwarded to the `reify`.
   operation catchAt[P](f: () -> Int64 @ {Error[P]}) -> Result[E = P, T = Int64]
-      requires TypePattern[T = P] =
+      requires TypeValue[T = P] =
     Error.reify[T1 = P](f)
   operation viaCatchAt(n: Int64) -> String =
     match catchAt(lambda () -> both(n))
@@ -365,18 +368,19 @@ end
     assert_eq!(errs.len(), 1, "the bracketed twin loads; got {errs:#?}");
 }
 
-/// A TYPE PATTERN'S SLOT A CALL LEAVES OPEN IS OPEN, at any call that requires one — not only
-/// at a boundary: `admitsAt[P = Boom](t)` answers by the open pattern, and so does the member
-/// called at the bracket, `TypePattern.admits[T = Boom](t)`; both were refused at load, no row of
-/// `TypePattern` answering there. A `TypeValue` at such a type still has no instance
-/// (`wi_sqzpq_type_pattern_test::a_type_value_call_at_an_open_slot_is_refused_at_load`). The member
-/// call FAILS with a `TypePattern` goal's open slots searched as written (`synth::pattern_goal_opened`).
+/// A SLOT A TYPE LEAVES OUT IS OPEN IN THE PATTERN IT IS READ AS, at any call — not only at a
+/// boundary: `admitsAt[P = Boom](t)` answers by the open pattern, and so does the read at the
+/// bracket, `type_admits(TypeValue.type_value[T = Boom](), t)`. Until proposal 071 stage (e) both
+/// were refused at load, no row of `TypePattern` answering there; until 077 S3b the pattern was
+/// that spec's (`admitsAt[P](t) requires TypePattern[T = P]`), its slot a pattern's open slot.
+/// Since 077 S3b it is the type's `TypeValue`, whose slot is unwritten (074 H5), which
+/// `type_admits` reads as open on the pattern's side: the same verdicts.
 #[test]
 fn a_slot_a_call_leaves_open_in_a_pattern_admits_every_type() {
     let src = r#"
 namespace test.bdvyw.slot
   import anthill.prelude.{Int64, String, Type, Bool}
-  import anthill.reflect.{TypePattern}
+  import anthill.reflect.{TypeValue, type_admits}
   sort Boom
     sort Reason = ?
     entity boom(reason: Reason)
@@ -384,12 +388,12 @@ namespace test.bdvyw.slot
   sort Other
     entity other(n: Int64)
   end
-  operation admitsAt[P](t: Type) -> Bool requires TypePattern[T = P] = TypePattern.admits[T = P](t)
+  operation admitsAt[P](t: Type) -> Bool requires TypeValue[T = P] = type_admits(TypeValue.type_value[T = P](), t)
   operation atInt() -> Bool = admitsAt[P = Boom](Boom[Reason = Int64])
   operation atString() -> Bool = admitsAt[P = Boom[Reason = ?]](Boom[Reason = String])
   operation atOther() -> Bool = admitsAt[P = Boom](Other)
-  operation direct() -> Bool = TypePattern.admits[T = Boom](Boom[Reason = Int64])
-  operation directOther() -> Bool = TypePattern.admits[T = Boom](Other)
+  operation direct() -> Bool = type_admits(TypeValue.type_value[T = Boom](), Boom[Reason = Int64])
+  operation directOther() -> Bool = type_admits(TypeValue.type_value[T = Boom](), Other)
 end
 "#;
     let mut interp = crate::common::interp_for(src);

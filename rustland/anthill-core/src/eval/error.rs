@@ -309,11 +309,10 @@ pub enum EvalError {
         raised: Option<String>,
     },
     /// Proposal 027.4 — `Error.reify` was entered without the pattern it catches by: no
-    /// `TypePattern` slot in the call's requirement channel (proposal 071 §1.4) — a host
-    /// entry that hands none, or a call entered from argument values that do not pin the
-    /// payload — or a dictionary there that is no `TypePattern` instance, such as the
-    /// stand-in a host entry seeds for a sort-level `requires`. Read as "cannot narrow", it
-    /// would catch every payload, including a label the thunk's row leaves to the caller.
+    /// `TypeValue` slot in the call's requirement channel (proposal 071 §1.4; 077 S3b, one
+    /// `TypeValue`) — a host entry that hands none, or a call entered from argument values
+    /// that do not pin the payload. Read as "cannot narrow", it would catch every payload,
+    /// including a label the thunk's row leaves to the caller.
     /// `detail` is pre-rendered at the boundary. A PROGRAM limit, not an evaluator
     /// invariant, so not [`Self::Internal`].
     ReifyPayloadUnread {
@@ -329,12 +328,12 @@ pub enum EvalError {
     RaiseTypeUnread {
         detail: String,
     },
-    /// Proposal 071 — `anthill.reflect.type_admits` (the test `TypePattern.admits` runs) was
+    /// Proposal 071 — `anthill.reflect.type_admits` (the test a reify boundary runs) was
     /// asked about a pair its predicate does not judge (`kb::typing::type_pattern_admits`,
     /// whose `form` lists what it does not). An answer there would be a guess. `detail` is
     /// the predicate's. A PROGRAM limit, not an evaluator invariant, so not
     /// [`Self::Internal`].
-    TypePatternUnjudged {
+    TypeAdmitsUnjudged {
         detail: String,
     },
     /// A name a program handed a host function as text — `make_fn`'s functor,
@@ -712,7 +711,7 @@ impl EvalError {
             | EvalError::ScopedKbOutlivesCall { .. }
             | EvalError::ReifyPayloadUnread { .. }
             | EvalError::RaiseTypeUnread { .. }
-            | EvalError::TypePatternUnjudged { .. }
+            | EvalError::TypeAdmitsUnjudged { .. }
             | EvalError::HostNameUnresolved { .. }
             | EvalError::HostCallRefused { .. }
             | EvalError::Internal(_) => BridgeDisposition::Fault,
@@ -1057,7 +1056,7 @@ impl std::fmt::Display for EvalError {
             }
             EvalError::ReifyPayloadUnread { detail } => write!(f, "{detail}"),
             EvalError::RaiseTypeUnread { detail } => write!(f, "{detail}"),
-            EvalError::TypePatternUnjudged { detail } => write!(f, "type_admits: {detail}"),
+            EvalError::TypeAdmitsUnjudged { detail } => write!(f, "type_admits: {detail}"),
             EvalError::HostNameUnresolved { detail } => write!(f, "{detail}"),
             EvalError::HostCallRefused { op, detail } => {
                 write!(f, "host call of `{op}` refused: {detail}")

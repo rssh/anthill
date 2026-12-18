@@ -1,0 +1,28 @@
+namespace rr
+  import anthill.prelude.{Int64, String, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+
+  sort Boom
+    sort Reason = ?
+    entity boom(reason: Reason)
+  end
+
+  operation raiseInt() -> Int64 effects {Error[Boom[Reason = Int64]]} = Error.raise(boom(5))
+
+  -- A caught payload, its reason a type not known, raised again.
+  operation again() -> Int64 effects {Error[Boom]} =
+    match Error.reify[T1 = Boom](lambda () -> raiseInt())
+      case ok(n) -> n
+      case err(e) -> Error.raise(e)
+
+  -- Raised again, then caught at `Boom[Reason = String]` (must not catch a reason of Int64)
+  -- and at `Boom` (catches).
+  operation atString() -> String effects {Error[Boom]} =
+    match Error.reify[T1 = Boom[Reason = String]](lambda () -> again())
+      case ok(_) -> "ok"
+      case err(_) -> "caught at String"
+  operation outer() -> String =
+    match Error.reify[T1 = Boom](lambda () -> atString())
+      case ok(s) -> s
+      case err(_) -> "caught at Boom"
+end

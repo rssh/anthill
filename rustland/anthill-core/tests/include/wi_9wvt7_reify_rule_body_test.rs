@@ -18,8 +18,9 @@
 //!       that install `Error.reify`'s boundary, so it found no body
 //!       (`OperationBodyMissing`). It now installs the boundary as they do: the one frame
 //!       the run owns is the boundary, the thunk runs above it, and the boundary's
-//!       `ok` / `err` is the run's value. The payload's `TypePattern` evidence is the one the
-//!       typer stamped on the call (`ErrorTag` until WI-20261016-YM8HD). Entering the
+//!       `ok` / `err` is the run's value. The payload's `TypeValue` evidence is the one the
+//!       typer stamped on the call (`ErrorTag` until WI-20261016-YM8HD, then `TypePattern`
+//!       until 077 S3b made the one spec `TypeValue`). Entering the
 //!       thunk is the run's FIRST STEP (`run_from`),
 //!       read by the loop as every step is: an error there leaves the run truncated to its
 //!       floor, and a raise there would meet the boundary as any later raise does — though
@@ -40,8 +41,8 @@
 //!       refuses the call at load (`build_op_scoped_dicts`) when the call builds no
 //!       evidence — a payload type that is a rule variable's or none, a tuple. (A collection
 //!       whose element is open is a pattern open there since proposal 071 stage (e); its
-//!       raise is refused first.) Since WI-20261016-YM8HD the slot is `TypePattern`'s, a
-//!       spec with a member, so the refusal is the rule-body gate's for every such spec (a
+//!       raise is refused first.) Since WI-20261016-YM8HD the slot is a spec's with a member
+//!       (`TypePattern`'s, `TypeValue`'s since 077 S3b), so the refusal is the rule-body gate's for every such spec (a
 //!       tuple getting the structural former's account, as in an operation body); until
 //!       then it was `ErrorTag`'s, a marker spec, refused by a gate keyed on its name. A
 //!       generic operation that reifies at its own `P` and is cited from a rule whose
@@ -57,7 +58,9 @@
 //!   * (b) backed out → the first three, `the_advised_repairs_answer` and
 //!     `an_unpinned_host_entry_is_refused_and_leaves_no_frame`: the bridge is asked and answers
 //!     no body; outside this file, the scoped-KB row that loads through a rule-body reify and
-//!     `wi_9wvt7_error_reify_test::evidence_that_names_no_payload_sort_is_refused`.
+//!     `wi_9wvt7_error_reify_test::evidence_that_names_no_payload_sort_is_refused` (since 077 S3b
+//!     `a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known`, which no longer
+//!     reaches the bridge's refusal; not measured again).
 //!   * (b)'s first step backed out — an error from entering the thunk returned past the run,
 //!     as the host entry first did → `an_unpinned_host_entry_is_refused_and_leaves_no_frame`
 //!     (the boundary's frame is left on the stack).
@@ -371,15 +374,19 @@ end
 "#,
     ),
     (
-        "an arrow over a sort with no instance",
+        "an arrow over a type with no instance",
         r#"
 namespace test.rrbo
   import anthill.prelude.{Int64, String, Error, Result}
-  import anthill.reflect.{Term}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
   -- DECLARES the arrow label and raises nothing: a raise at this arrow is refused at the raise.
-  -- An arrow's `TypeValue` is its parts' (077 S3b step 6b), and `Term` has none.
-  operation raiseArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64]} = n
-  rule arrowWide(?r) :- Error.reify(lambda () -> raiseArrow(7), ?r)
+  -- An arrow's `TypeValue` is its parts' (077 S3b step 6b), and `s.V`, the slot `Src`'s type
+  -- leaves unwritten, has none.
+  operation raiseArrow(s: Src, n: Int64) -> Int64 effects {Error[(s.V) -> Int64]} = n
+  rule arrowWide(?s, ?r) :- Error.reify(lambda () -> raiseArrow(?s, 7), ?r)
 end
 "#,
     ),
@@ -404,10 +411,15 @@ end
 /// the refusal is the boundary's: no one pattern admits `Error[T = ?P]` and `Error[T = Other]`;
 /// FAILS with the typer leaving a call to the clause only outside a form
 /// (`clause_supplies_requirements`): the raise is refused first, naming its `TypeValue`. An arrow
-/// over a sort with no `TypeValue` is refused at the boundary, which has no pattern at it, naming
-/// that sort (an arrow whose parts have one is caught since 077 S3b step 6b,
-/// [`a_rule_body_boundary_at_an_arrow_catches_it`]; a tuple's since WI-20261116-HWD8A). Where the
-/// thunk raises nothing open — no `Error` label — the refusal is the pattern's. A spec as the
+/// over a type with no `TypeValue` is refused at the boundary, which has no pattern at it, naming
+/// that type (an arrow whose parts have one is caught since 077 S3b step 6b,
+/// [`a_rule_body_boundary_at_an_arrow_catches_it`]; a tuple's since WI-20261116-HWD8A). The type is
+/// `s.V`, the slot a parameter's type leaves unwritten: it was `Term` until 077 S3b gave every
+/// sort a `TypeValue`, an opaque one included. Where the thunk raises nothing — no `Error` label —
+/// nothing in the clause says `T1`, and the call is the rule-body gate's, as at e3415920c: in an
+/// operation body the pattern is `?`, the type not known (077 S3b, one `TypeValue`), and a rule
+/// body's types are the clause's to say
+/// (`wi_v69ps_s3b_type_not_known_test::a_rule_body_says_its_types_itself`). A spec as the
 /// payload is no longer refused: it has a `TypeValue`, made from its type, since 077 S3b (the
 /// step after 6b++), and [`a_spec_as_the_payload_is_caught_in_a_rule_body`] drives it. The boundary catches by that evidence, and with none it refuses to run, so the
 /// call can never answer: with (d)'s load refusal backed out the programs load and
@@ -424,25 +436,29 @@ end
 /// one. FAILS
 /// with the rule-body gate's two pinned arms backed out: those three shapes are told "this
 /// call pins no element". FAILS under 077 S3b step 6b's back-out `p` (the part finder reading only
-/// a former): the arrow over `Term` loads.
+/// a former): the arrow over `Term` loaded (measured before 077 S3b; not measured again over
+/// `s.V`). FAILS with `open_types_a_type_value_needs` run in a rule body too (077 S3b, one
+/// `TypeValue`): the first shape is told "expected a requirement of `TypeValue` the clause
+/// declares", its `P` bound to `?` (MEASURED); the thunk that raises nothing loads
+/// (`wi_v69ps_s3b_type_not_known_test::a_rule_body_says_its_types_itself`).
 #[test]
 fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
     for (shape, src) in UNFILLED_PATTERN_PROGRAMS {
         let errs = crate::common::load_errors_of(src);
         assert!(!errs.is_empty(), "{shape}: refused, got a clean load");
-        let wants: &[&str] = if shape == "an arrow over a sort with no instance" {
+        let wants: &[&str] = if shape == "an arrow over a type with no instance" {
             &[
-                "anthill.reflect.TypePattern[T = Term -> Int64]",
-                "its carrier `Term -> Int64` is an arrow",
-                "nothing provides it at its part `anthill.reflect.Term`",
-                "Name a type that has a `TypeValue` at each of its parts",
+                "anthill.reflect.TypeValue[T = s.V -> Int64]",
+                "its carrier `s.V -> Int64` is an arrow",
+                "nothing provides it at its part `s.V`",
+                "Pass a value whose type has a `TypeValue` at each of its parts",
             ]
         } else if shape == "a rule variable's type beside a second label" {
             &[
                 "expected one pattern for `T1` that admits every `Error` label the argument raises",
                 "the argument raises `Error[T = ?P]` and `Error[T = Other]`, which no one sort heads",
             ]
-        } else if shape.starts_with("a rule variable's type") {
+        } else if shape.starts_with("a rule variable's type") || shape == "a thunk that raises no `Error` label" {
             &[
                 "anthill.reflect.TypeValue[T = ",
                 "nothing in the clause determines which `anthill.reflect.TypeValue` instance",
@@ -457,11 +473,7 @@ fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
                 "the argument raises `Error[T = List]` and `Error[T = Other]`, which no one sort heads",
             ]
         } else {
-            &[
-                "anthill.reflect.TypePattern[T = ",
-                "nothing in the clause determines which `anthill.reflect.TypePattern` instance",
-                "Pin the element at this call",
-            ]
+            panic!("{shape}: no refusal is stated for this shape")
         };
         crate::common::assert_refused_naming(&errs, wants, shape);
     }
@@ -476,7 +488,7 @@ fn an_unfilled_pattern_slot_is_refused_where_it_is_written() {
 ///
 /// FAILS with a spec's `TypeValue` withheld (`type_value_is_made_for` false for a sort a `provides`
 /// names, as the stored rows were): refused at load, "no row of `anthill.reflect.TypePattern`
-/// answers here".
+/// answers here" (measured before 077 S3b removed `TypePattern`).
 #[test]
 fn a_spec_as_the_payload_is_caught_in_a_rule_body() {
     let mut kb = crate::common::load_kb_with(
@@ -533,7 +545,7 @@ end
     assert!(matches!(payload, Value::Closure(_)), "the raised closure is caught: {payload:?}");
 }
 
-/// A GENERIC operation that reifies at its own `P` (`requires TypePattern[T = P]`), cited from
+/// A GENERIC operation that reifies at its own `P` (`requires TypeValue[T = P]`), cited from
 /// a rule whose arguments do not pin `P`, IS REFUSED AT LOAD, AT THE CATCHER: the thunk calls
 /// `raiseEither(?p, ?n)`, which raises `Error[P]` at `?p`'s type, open in the clause, beside
 /// `Error[Other]`, and no one pattern for the catcher's `P` admits both. The raise's `requires
@@ -544,11 +556,13 @@ end
 /// evidence, refused there, and `eitherW` had the bridge pin `P` from `?p`'s value as it ran.
 /// With the payload a constructor's value the clause pins `P`, and the boundary narrows: the
 /// `Other` passes it, the `Boom` is caught.
+///
+/// FAILS with `open_types_a_type_value_needs` run in a rule body too (077 S3b, one `TypeValue`):
+/// both clauses load, the catcher's `P` bound to `?`, which admits every label (MEASURED).
 const GENERIC_CATCHER: &str = r#"
 namespace test.rrbg
   import anthill.reflect.{TypeValue}
   import anthill.prelude.{Int64, String, Error, Result}
-  import anthill.reflect.{TypePattern}
   sort Boom
     entity boom(why: String)
   end
@@ -559,10 +573,10 @@ namespace test.rrbg
       requires TypeValue[T = P] =
     if n < 0 then Error.raise(p) else Error.raise(other(n))
   operation catchAll[P, R](body: () -> Int64 @ {Error[P], R}) -> Result[E = P, T = Int64]
-      effects {R} requires TypePattern[T = P] =
+      effects {R} requires TypeValue[T = P] =
     Error.reify(body)
   operation catchWith[P, R](p: P, body: () -> Int64 @ {Error[P], R}) -> Result[E = P, T = Int64]
-      effects {R} requires TypePattern[T = P] =
+      effects {R} requires TypeValue[T = P] =
     Error.reify(body)
   rule eitherA[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchAll(lambda () -> raiseEither(?p, ?n), ?r)
   rule eitherW[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchWith(?p, lambda () -> raiseEither(?p, ?n), ?r)

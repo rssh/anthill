@@ -61,7 +61,7 @@ namespace anthill.reflect
       sub_occurrence_labels: "reflect_sub_occurrence_labels",
       reject: "reflect_reject",
       is_modifiable: "reflect_is_modifiable",
-      -- The subtype test `TypePattern.admits` runs (`kb/typing/type_pattern.rs`).
+      -- The subtype test a reify boundary runs (`kb/typing/type_pattern.rs`).
       type_admits: "reflect_type_admits",
       -- WI-20260914-Z73FX — what a scope may name, and a declaration's block.
       visible_from: "reflect_visible_from",

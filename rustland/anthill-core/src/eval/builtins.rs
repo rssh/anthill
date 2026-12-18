@@ -288,7 +288,7 @@ const HOST_FNS: &[(
     ),
     ("reflect_reject", 2, reflect_reject),
     ("reflect_is_modifiable", 1, reflect_is_modifiable),
-    // Proposal 071 — the subtype test `TypePattern.admits` runs.
+    // Proposal 071 — the subtype test a reify boundary runs.
     ("reflect_type_admits", 2, reflect_type_admits),
     // WI-20260914-Z73FX — visibility and a declaration's block, as the kernel reads
     // them: resolution's own `internal` filter, and the readers `@[simp]` goes through.
@@ -6005,10 +6005,10 @@ fn reflect_is_modifiable(interp: &mut Interpreter, args: &[Value]) -> Result<Val
 }
 
 /// `anthill.reflect.type_admits(pattern: Type, t: Type) -> Bool` (proposal 071 §1.1,
-/// §1.5) — whether `t` is a subtype of an instance of `pattern`: the test
-/// `TypePattern.admits` runs, `TypeValuePattern`'s row asking it with its own `T` read as a
-/// value. The predicate is [`crate::kb::typing::type_pattern_admits`], the walk the typer's
-/// discharge of an `Error` label runs too ([`crate::kb::typing::pattern_discharges`]).
+/// §1.5) — whether `t` is a subtype of an instance of `pattern`: the test a reify boundary
+/// runs (`Interpreter::boundary_admits`), with the type its `TypeValue` evidence names. The
+/// predicate is [`crate::kb::typing::type_pattern_admits`], the walk the typer's discharge of
+/// an `Error` label runs too ([`crate::kb::typing::pattern_discharges`]).
 ///
 /// Only types are asked about, at every depth: a data value standing where a type is
 /// asked for (`boom(reason: "s")`, a free-standing entity's `Point(x: 3)`, a rule body's
@@ -6018,7 +6018,7 @@ fn reflect_type_admits(interp: &mut Interpreter, args: &[Value]) -> Result<Value
     let [pattern, t] = expect_args::<2>("type_admits", args)?;
     crate::kb::typing::type_pattern_admits(&interp.kb, &pattern, &t)
         .map(Value::Bool)
-        .map_err(|u| EvalError::TypePatternUnjudged {
+        .map_err(|u| EvalError::TypeAdmitsUnjudged {
             detail: u.detail(&interp.kb),
         })
 }
@@ -6358,8 +6358,8 @@ pub(crate) fn type_of_dictionary(
     interp: &mut Interpreter,
     dict: &Dictionary,
 ) -> Result<crate::kb::term::TermId, EvalError> {
-    // A type pattern's open slot (proposal 071 §1.6): the evidence the typer builds for it,
-    // beneath a `TypePattern`, names the slot itself.
+    // An open slot (proposal 071 §1.6), the type not known: the evidence the typer builds
+    // for it names the slot itself.
     let open_slot = interp.error_layer.as_ref().map(|layer| layer.open_slot);
     crate::kb::typing::type_of_type_value_dictionary(interp.kb_mut(), dict, open_slot)
         .map_err(|why| EvalError::Internal(format!("TypeValue.type_value: {why}")))

@@ -1,0 +1,31 @@
+namespace nk
+  import anthill.prelude.{Int64, Type, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{TypeValue}
+
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  sort Holder
+    sort V = ?
+    entity h(v: V)
+    operation tv(n: Int64) -> Type requires TypeValue[T = V] = TypeValue.type_value[T = V]()
+  end
+
+  -- In an operation body: a type a `TypeValue` is needed of, which nothing says.
+  operation direct() -> Type = TypeValue.type_value[?]()
+  operation viaTvr() -> Type = tvr[B = ?]()
+  operation bareTvr() -> Type = tvr()
+  operation holderTv() -> Type = Holder.tv(0)
+  operation atInt() -> Type = tvr[B = Int64]()
+  operation reifyBare() -> Int64 =
+    match Error.reify(lambda () -> 7)
+      case ok(n) -> n
+      case err(_) -> 0 - 1
+
+  -- Each read from a rule, which says nothing of the type itself.
+  rule qDirect(?x) :- ?x <=> direct()
+  rule qViaTvr(?x) :- ?x <=> viaTvr()
+  rule qBareTvr(?x) :- ?x <=> bareTvr()
+  rule qHolderTv(?x) :- ?x <=> holderTv()
+  rule qAtInt(?x) :- ?x <=> atInt()
+  rule qReifyBare(?x) :- ?x <=> reifyBare()
+end

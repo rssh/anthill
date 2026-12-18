@@ -607,21 +607,26 @@ fn opaque_ticker(handle: &str) -> String {
 }
 
 /// An opaque provider has no provider of its own — its values are the host's — and implements an
-/// operation directly or not at all: `Handle` with no `now` is refused at load. TODAY a `now` in
-/// its secondary entry is not seen either, and is refused the same: the operation table a member
-/// is found in is built from `SortInfo` facts, and an opaque sort has none (the record; a
-/// `SortInfo` for every sort, the next step, makes it answer 7). FAILS with the change backed out:
-/// each loads, and `tick` answers nothing (MEASURED, `leaves-out-opaque`, `opaque-implements`).
-/// The control, `Clock`, which implements `now`: 42, by design either way.
+/// operation directly or not at all: `Handle` with no `now` is refused at load, and with a `now`
+/// in its secondary entry `tick()` answers 7. The operation table a member is found in is built
+/// from `SortInfo` facts, and an opaque sort has one since 077 S3b, a `SortInfo` for every sort
+/// (decided with the user 2026-12-17). Until then the `now` was not seen either, and was refused
+/// as the one left out is (this row at e3415920c). FAILS with no `SortInfo` written for an opaque
+/// sort (`load_abstract_sort`): the `now` written is refused again (not measured; the back-out is
+/// measured on `wi_5cdn5_raise_carries_its_type_test::a_raised_term_is_caught_at_its_type`).
+/// FAILS with the refusal of a provider that leaves a member out backed out: `Handle` with no
+/// `now` loads, and `tick` answers nothing (MEASURED, `leaves-out-opaque`). The control, `Clock`,
+/// which implements `now`: 42, by design either way.
 #[test]
 fn an_opaque_provider_implements_an_operation_directly_or_not_at_all() {
-    for handle in ["", "    operation now() -> Int64 = 7\n"] {
-        assert_refused_naming(
-            &load_errors_of(&opaque_ticker(handle)),
-            &["its provider `tvmade.opq.Handle` supplies no `now` that runs"],
-            &format!("`Handle` with {handle:?}"),
-        );
-    }
+    assert_refused_naming(
+        &load_errors_of(&opaque_ticker("")),
+        &["its provider `tvmade.opq.Handle` supplies no `now` that runs"],
+        "`Handle` with no `now`",
+    );
+    let implements = opaque_ticker("    operation now() -> Int64 = 7\n");
+    assert_eq!(run_int64(&implements, "tvmade.opq.tick"), Ok(7), "`Handle` with its own `now`");
+    assert_eq!(run_int64(&implements, "tvmade.opq.tock"), Ok(42));
     let clock_only = opaque_ticker("").replace(
         "  operation tick() -> Int64 = Ticker.now[Ticker = Handle]()\n",
         "",

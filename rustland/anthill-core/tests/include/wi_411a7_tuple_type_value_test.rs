@@ -66,7 +66,7 @@ fn src(ns: &str, body: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Bool, String, Type, List, Cell, PartialEq, Error, Result, Function, Option}}
-  import anthill.reflect.{{TypeValue, TypePattern, Term}}
+  import anthill.reflect.{{TypeValue, Term}}
   import anthill.realization.runtime.{{Dictionary}}
   sort Box
     sort V = ?
@@ -175,28 +175,34 @@ fn a_generic_reader_is_handed_a_tuples_dictionary() {
 }
 
 /// A tuple with a component that has no instance has none, and the refusal names the
-/// component: `Term`, which has no `TypeValue` — met inside an arrow, nested in a tuple, inside a
-/// list, and as a component itself — and an arrow at `PartialEq`, which no arrow provides. An
-/// arrow alone is refused at its part that has none: its instance is its parts' (077 S3b step
-/// 6b), as a tuple's is its components'.
+/// component: `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type, which has no
+/// `TypeValue` — met inside an arrow, nested in a tuple, inside a list, at a bracket, and as a
+/// component itself — and an arrow at `PartialEq`, which no arrow provides. An arrow alone is
+/// refused at its part that has none: its instance is its parts' (077 S3b step 6b), as a tuple's
+/// is its components'. Inside a list, a sort holding it, the component is the caller's slot to
+/// cover with a `requires`.
+///
+/// The component was `Term` until 077 S3b gave every sort a `TypeValue`, an opaque one included;
+/// [`a_component_of_an_opaque_sort_has_an_instance`] drives those programs now.
 #[test]
 fn a_component_without_an_instance_is_named() {
     let ns = "test.r411a7.t4";
-    let term = "nothing provides it at its component `anthill.reflect.Term`";
+    let src_sort = "  sort Src\n    sort V = ?\n    entity src(v: V)\n  end\n";
+    let part = "nothing provides it at its component `s.V`";
     for (body, tokens) in [
         (
-            "  operation g() -> Type = tyOf((1, lambda (x: Term) -> 1))",
-            vec!["its carrier `(_1: Int64, _2: Term -> Int64)` is a tuple", term],
+            "  operation g(s: Src) -> Type = tyOf((1, lambda (x: s.V) -> 1))",
+            vec!["its carrier `(_1: Int64, _2: s.V -> Int64)` is a tuple", part],
         ),
         (
-            "  operation g() -> Type = tyOf((1, (true, lambda (x: Term) -> 1)))",
-            vec![term],
+            "  operation g(s: Src) -> Type = tyOf((1, (true, lambda (x: s.V) -> 1)))",
+            vec![part],
         ),
         // A component with no instance that is no former: it loaded, and died when run, its slot
-        // never bound (MEASURED before 077 S3b step 6b).
+        // never bound (MEASURED before 077 S3b step 6b, over `Term`).
         (
-            "  operation g(t: Term) -> Type = tyOf((1, t))",
-            vec!["its carrier `(_1: Int64, _2: Term)` is a tuple", term],
+            "  operation g(s: Src, t: s.V) -> Type = tyOf((1, t))",
+            vec!["its carrier `(_1: Int64, _2: s.V)` is a tuple", part],
         ),
         (
             "  operation g(f: (Int64) -> Int64) -> Bool = same((1, f), (1, f))",
@@ -206,30 +212,67 @@ fn a_component_without_an_instance_is_named() {
             ],
         ),
         (
-            "  operation g() -> Type = TypeValue.type_value[T = (Int64, (Term) -> Int64)]()",
+            "  operation g(s: Src) -> Type = TypeValue.type_value[T = (Int64, (s.V) -> Int64)]()",
             vec![
-                "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
-                "a tuple or an arrow only where each type argument, component or part has one",
+                "unresolved: anthill.reflect.TypeValue[T = s.V]",
+                "a tuple's or an arrow's is made where each type argument, component or part has one",
             ],
         ),
         (
-            "  operation g() -> Type = tyOf([(1, lambda (x: Term) -> 1)])",
+            "  operation g(s: Src) -> Type = tyOf([(1, lambda (x: s.V) -> 1)])",
             vec![
-                "`anthill.reflect.TypeValue[T = anthill.prelude.List[T = (_1: Int64, _2: Term -> Int64)]]`",
-                "no `anthill.reflect.TypeValue` can be made here",
+                "`anthill.reflect.TypeValue[T = anthill.prelude.List[T = (anthill.prelude.Int64, s.V -> anthill.prelude.Int64)]]`",
+                "holds `s.V`, a slot the signature of the CALLING operation `test.r411a7.t4.g` leaves unwritten",
             ],
         ),
         (
-            "  operation g() -> Type = tyOf(lambda (x: Term) -> 1)",
+            "  operation g(s: Src) -> Type = tyOf(lambda (x: s.V) -> 1)",
             vec![
-                "its carrier `Term -> Int64` is an arrow, which provides `anthill.reflect.TypeValue` where each of its parts does",
-                "nothing provides it at its part `anthill.reflect.Term`",
+                "its carrier `s.V -> Int64` is an arrow, which provides `anthill.reflect.TypeValue` where each of its parts does",
+                "nothing provides it at its part `s.V`",
             ],
         ),
     ] {
-        let errs = load_errors_of(&src(ns, body));
+        let errs = load_errors_of(&src(ns, &format!("{src_sort}{body}")));
         assert_eq!(errs.len(), 1, "{body}: {errs:#?}");
         assert_refused_naming(&errs, &tokens, body);
+    }
+}
+
+/// 077 S3b — A COMPONENT OF AN OPAQUE SORT HAS AN INSTANCE: `Term` (`sort Term = ?`) has a
+/// `TypeValue`, made from its type, as every sort has, so each program the row above wrote over
+/// `Term` until 077 S3b answers its type — compared by value with the type written out, and, the
+/// control, with one whose part differs. Each was refused there, naming `anthill.reflect.Term`
+/// (this file at e3415920c).
+///
+/// FAILS with no `SortInfo` written for an opaque sort (`load_abstract_sort`): each is refused
+/// again (not measured; the back-out is measured on
+/// `wi_5cdn5_raise_carries_its_type_test::a_raised_term_is_caught_at_its_type`).
+#[test]
+fn a_component_of_an_opaque_sort_has_an_instance() {
+    let ns = "test.r411a7.t4t";
+    let program = src(
+        ns,
+        "  operation tuple() -> Bool = PartialEq.eq(tyOf((1, lambda (x: Term) -> 1)), TypeValue.type_value[T = (Int64, (Term) -> Int64)]())\n  \
+         operation nested() -> Bool = PartialEq.eq(tyOf((1, (true, lambda (x: Term) -> 1))), TypeValue.type_value[T = (Int64, (Bool, (Term) -> Int64))]())\n  \
+         operation component(t: Term) -> Bool = PartialEq.eq(tyOf((1, t)), TypeValue.type_value[T = (Int64, Term)]())\n  \
+         operation bracket() -> Bool = PartialEq.eq(TypeValue.type_value[T = (Int64, (Term) -> Int64)](), TypeValue.type_value[T = (Int64, (Term) -> Int64)]())\n  \
+         operation list() -> Bool = PartialEq.eq(tyOf([(1, lambda (x: Term) -> 1)]), TypeValue.type_value[T = List[T = (Int64, (Term) -> Int64)]]())\n  \
+         operation arrow() -> Bool = PartialEq.eq(tyOf(lambda (x: Term) -> 1), TypeValue.type_value[T = (Term) -> Int64]())\n  \
+         operation other() -> Bool = PartialEq.eq(tyOf(lambda (x: Term) -> 1), TypeValue.type_value[T = (String) -> Int64]())\n  \
+         operation viaComponent() -> Bool = component(anthill.reflect.as_term(1))",
+    );
+    let mut interp = interp_for(&program);
+    for (entry, want) in [
+        ("tuple", true),
+        ("nested", true),
+        ("bracket", true),
+        ("list", true),
+        ("arrow", true),
+        ("other", false),
+        ("viaComponent", true),
+    ] {
+        assert_eq!(bool_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }
 }
 

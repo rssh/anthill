@@ -1213,20 +1213,17 @@ impl<'s> LocalProvider<'s> {
     }
 }
 
-/// Proposal 071 §1.6 — THE EVIDENCE OF A TYPE PATTERN'S OPEN SLOT IS BUILT, NOT SEARCHED FOR.
-/// `TypePattern[T = X]` is answered by its one row, whose condition is `TypeValue[T = X]`, and
-/// each sort application in `X` by its derived instance, conditioned on its arguments'; at an
-/// open slot of the pattern ([`KnowledgeBase::pattern_slot`]) the condition `TypeValue[T = ?]`
-/// is answered by a dictionary whose type is the open slot, `impl` the slot's name — only
-/// beneath a `TypePattern` goal. Anywhere else such a type is a type not known, which has no
-/// `TypeValue`: a caught payload raised again (`Error.raise(e)` over `e: Boom[Reason = ?]`)
-/// is refused as before. No instance search could answer it: an open slot written as a
-/// variable matches every instance.
-fn open_slot_beneath_pattern(
-    kb: &mut KnowledgeBase,
-    goal: &SortGoal,
-    stack: &[SortGoal],
-) -> Option<ResolutionResult> {
+/// Proposal 071 §1.6, 077 S3b (one `TypeValue`) — THE `TypeValue` OF AN OPEN SLOT IS BUILT, NOT
+/// SEARCHED FOR. At an open slot ([`KnowledgeBase::pattern_slot`], the type not known) — a
+/// boundary's, as a whole type (`?` over a bare `Error`) or a part of one (`Boom` over two
+/// `Boom` labels), and a type nothing says where its `TypeValue` is needed — `TypeValue[T = ?]`
+/// is answered by a dictionary whose type is the open slot, `impl` the slot's name. Wherever it
+/// is asked: a caught payload raised again (`Error.raise(e)` over `e: Boom[Reason = ?]`) carries
+/// `Boom[Reason = ?]`, which a boundary at `Boom[Reason = String]` does not admit
+/// (`one-tv/reraise`). Until `TypePattern` went it was answered only beneath a `TypePattern`
+/// goal. No instance search could answer it: an open slot written as a variable matches every
+/// instance.
+fn open_slot_type_value(kb: &mut KnowledgeBase, goal: &SortGoal) -> Option<ResolutionResult> {
     let [(_, t)] = goal.bindings.as_slice() else {
         return None;
     };
@@ -1235,10 +1232,6 @@ fn open_slot_beneath_pattern(
     }
     let type_value = type_value_spec_sym(kb)?;
     if !same_sort_canonical(kb, goal.spec_sort, type_value) {
-        return None;
-    }
-    let pattern = kb.type_pattern_sym()?;
-    if !stack.iter().any(|g| same_sort_canonical(kb, g.spec_sort, pattern)) {
         return None;
     }
     Some(ResolutionResult::Resolved(ResolvedRequiresNode::Leaf {
@@ -1254,9 +1247,9 @@ fn open_slot_beneath_pattern(
 /// `TypeValue[T = Option]`, `Pair`'s `B` in `[T = Pair[A = Int64]]`) or one inference left free
 /// (`tyOf(none)`'s `Option[T = ?]`) is a dictionary whose `type_value()` leaves the parameter
 /// unwritten ([`KnowledgeBase::type_value_unwritten`]), so the type is the constructor read as
-/// a value, `Option`. Only beneath a `TypeValue` goal: a type not known at the top names nothing,
-/// a rigid parameter is the caller's to hand (`requires TypeValue[…]`), a pattern's open slot
-/// is its own (`open_slot_beneath_pattern`), and no other spec answers at an open slot —
+/// a value, `Option`. Only beneath a `TypeValue` goal: a rigid parameter is the caller's to hand
+/// (`requires TypeValue[…]`), an open slot is the type not known (`open_slot_type_value`), and
+/// no other spec answers at an open slot —
 /// `Additive` at a free or unwritten slot stays refused. MEASURED before:
 /// `TypeValue.type_value[T = Option]()` refused, "unresolved: TypeValue[T = Option.T]".
 fn unwritten_parameter_of_a_type(
@@ -1295,8 +1288,8 @@ fn unwritten_parameter_of_a_type(
         _ => return None,
     };
     let open = match extract_type(kb, t) {
-        // A variable inference left free, no parameter's own variable. (A pattern's open slot
-        // is a rigid, read beneath its pattern by `open_slot_beneath_pattern`.)
+        // A variable inference left free, no parameter's own variable. (An open slot is a
+        // rigid, the type not known, read by `open_slot_type_value`.)
         TypeExtractor::FlexVar { .. } => kb
             .value_global_var(t)
             .is_none_or(|vid| kb.type_param_of_canonical_var(vid).is_none()),
@@ -1338,46 +1331,6 @@ fn one_value_instance(kb: &mut KnowledgeBase, goal: &SortGoal) -> Option<Resolut
         spec_sort: goal.spec_sort,
         bindings: goal.bindings.clone(),
     }))
-}
-
-/// A `TypePattern` goal whose type leaves a slot out, or holds a variable nothing bound there,
-/// with that slot open ([`fill_open_slots`]): a call states the pattern `Boom` by
-/// `TypePattern.admits[T = Boom](t)`, and a slot it leaves open is open, as a bracket's slot
-/// nothing fills is (proposal 071 §1.6). A call whose pattern a boundary reads off labels has
-/// its variables bound or opened in σ before this ([`open_pattern_slots`]).
-/// Searched as written, the derived instance's condition asked `TypeValue` of the slot left
-/// out and no row answered. `None` where the goal is no `TypePattern` one or leaves nothing out.
-fn pattern_goal_opened(kb: &mut KnowledgeBase, goal: &SortGoal) -> Option<SortGoal> {
-    let pattern = kb.type_pattern_sym()?;
-    if !same_sort_canonical(kb, goal.spec_sort, pattern) {
-        return None;
-    }
-    let [(key, t)] = goal.bindings.as_slice() else {
-        return None;
-    };
-    // A slot the bracket left open rides here as a variable nothing bound: an open slot too.
-    // The pattern itself a variable is a parameter left unconstrained, refused as such.
-    let vars = kb.collect_vars(t);
-    let t = if vars.is_empty() || matches!(type_head(kb, t), TypeHead::FlexVar(_)) {
-        t.clone()
-    } else {
-        let mut open = crate::kb::subst::Substitution::new();
-        for v in vars {
-            let slot = kb.pattern_slot();
-            open.bind_term(kb, v, slot);
-        }
-        walk_type_deep_value(kb, &open, t)
-    };
-    let filled = fill_open_slots(kb, &t);
-    if views_structurally_equal(kb, &filled, &goal.bindings[0].1) {
-        return None;
-    }
-    Some(SortGoal {
-        spec_sort: goal.spec_sort,
-        bindings: SmallVec::from_elem((*key, filled), 1),
-        carrier: goal.carrier.clone(),
-        left_open: goal.left_open.clone(),
-    })
 }
 
 /// The specs a tuple provides, each derived from its components' (proposal 004's extension).
@@ -1899,11 +1852,9 @@ fn type_value_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Va
 /// is the caller's, which its values were built under, and a variable is not yet a type
 /// (MEASURED, asked at a rigid: `wi_fcmja_member_type_value_test`'s three at `Num[T = ?T]` and
 /// `wi_wn9p8_forward_soundness_test::a_forward_through_a_requirement_runs_in_every_spelling` are
-/// refused). Not asked of `TypePattern`, whose one row stands over the type's `TypeValue`
-/// (`TypeValuePattern`), and a `TypeValue` is made from the type whatever it requires (077 S3b;
-/// MEASURED, asked there, `wi_sqzpq_type_pattern_test`'s `a_generic_caller_forwards_or_builds_the_
-/// pattern` and `admits_through_a_slot`, and `wi_9wvt7_review5_test::a_sorts_requirement_is_asked_
-/// at_its_construction_not_at_its_type_value`, are refused). A `TypeValue` goal never reaches
+/// refused). Not asked of `TypeValue`, which is made from the type whatever it requires (077 S3b;
+/// MEASURED, asked there, `wi_9wvt7_review5_test::a_sorts_requirement_is_asked_at_its_construction_
+/// not_at_its_type_value` is refused). A `TypeValue` goal never reaches
 /// here: [`sort_type_value_instance`] answers it before any provision is asked. A requirement
 /// the goal is already resolving, or one with a part nothing fixes, is not asked; one more than
 /// one provider answers is the construction's to choose, where a value is built, and is not
@@ -2104,8 +2055,9 @@ fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &
 
 /// Is `goal`'s instance one the resolver builds and no provision row stands for: a tuple's
 /// ([`tuple_instance_goal`]), or a `TypeValue` made from the type, at a sort
-/// ([`sort_type_value_instance`]) or at an effect row ([`row_type_value_instance`])? A dispatch
-/// that finds no row asks the resolver for it, and does not leave the call to the run time.
+/// ([`sort_type_value_instance`]), at an effect row ([`row_type_value_instance`]) or at the type
+/// not known ([`open_slot_type_value`], `TypeValue.type_value[?]()`)? A dispatch that finds no
+/// row asks the resolver for it, and does not leave the call to the run time.
 pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal) -> bool {
     if tuple_instance_goal(kb, goal).is_some() || type_value_sort_of(kb, goal).is_some() {
         return true;
@@ -2114,7 +2066,7 @@ pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal
         return false;
     };
     type_value_spec_sym(kb).is_some_and(|tv| same_sort_canonical(kb, goal.spec_sort, tv))
-        && matches!(type_head(kb, ty), TypeHead::EffectsRows)
+        && (matches!(type_head(kb, ty), TypeHead::EffectsRows) || is_pattern_slot(kb, ty))
 }
 
 /// The refusal of a tuple's instance of a spec laid out over one slot of its chain, `slot`
@@ -2309,7 +2261,7 @@ pub(super) fn resolve_inner<'a>(
             bindings: SmallVec::new(),
         });
     }
-    if let Some(open) = open_slot_beneath_pattern(kb, goal, stack) {
+    if let Some(open) = open_slot_type_value(kb, goal) {
         return open;
     }
     if let Some(unwritten) = unwritten_parameter_of_a_type(kb, goal, stack) {
@@ -2317,9 +2269,6 @@ pub(super) fn resolve_inner<'a>(
     }
     if let Some(one_value) = one_value_instance(kb, goal) {
         return one_value;
-    }
-    if let Some(opened) = pattern_goal_opened(kb, goal) {
-        return resolve_inner(kb, &opened, scope, stack, local_provider, slot_pin, rung, report);
     }
     // WI-841 (058 §4.5) — STEP 0. `stack.is_empty()` is exactly "this is the goal the
     // CALL made", so a selection reaches the call's own goal and no sub-goal: a
@@ -2790,10 +2739,7 @@ pub(super) fn resolve_inner<'a>(
                 apart.account()
             ),
             // `TypeValue` is a spec no row may be written for (`HandWrittenTypeValue`), so
-            // advising one sent the author to a second refusal. `TypePattern` is the other
-            // (`HandWrittenTypePattern`), and a goal of it never reaches this arm: its one
-            // row, `TypeValuePattern`'s, is at its own `T` and matches every goal, so a goal
-            // that fails fails beneath it, the forwarded arm. A `requires` in scope is
+            // advising one sent the author to a second refusal. A `requires` in scope is
             // advice only where the goal holds a parameter a caller could say: at a ground
             // type there is no caller to take it from, and such a clause holds nowhere —
             // for every spec, below as here.
@@ -2801,9 +2747,10 @@ pub(super) fn resolve_inner<'a>(
                 let ground = goal.bindings.iter().all(|(_, v)| type_is_ground(kb, v));
                 format!(
                     "no `{0}` can be made here, and `TypeValue` cannot be provided: every type's \
-                     `TypeValue` is made from the type, for every sort but an abstract one (`sort \
-                     T = ?`), and for a parametric sort, a tuple or an arrow only where each type \
-                     argument, component or part has one{1}",
+                     `TypeValue` is made from the type, but a type parameter's, which a generic \
+                     operation is handed by its callers through `requires TypeValue[T = P]`; a \
+                     parametric sort's, a tuple's or an arrow's is made where each type argument, \
+                     component or part has one{1}",
                     kb.qualified_name_of(goal.spec_sort),
                     if ground {
                         String::new()

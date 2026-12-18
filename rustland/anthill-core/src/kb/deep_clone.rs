@@ -1323,7 +1323,6 @@ impl KnowledgeBase {
             and_connective_sym: plain(&self.and_connective_sym),
             reify_operation_sym: plain(&self.reify_operation_sym),
             error_sort_sym: plain(&self.error_sort_sym),
-            type_pattern_sym: plain(&self.type_pattern_sym),
             sort_goal_info_sym: plain(&self.sort_goal_info_sym),
             runtime_account_syms: plain(&self.runtime_account_syms),
             induction_axioms: plain(&self.induction_axioms),

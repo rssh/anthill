@@ -698,25 +698,34 @@ fn a_failed_match_is_caught_at_its_sort() {
 /// [`a_raised_arrow_is_caught_at_its_type`]). Until that step every arrow was refused here.
 ///
 /// Fails under step 6b's back-out `p` (the part finder reading only a former): the raise over
-/// `Term` loads. Fails under `a` too: the raise at a plain arrow is refused.
+/// `Term` loaded (measured before 077 S3b; not measured again over `s.V`). Fails under `a` too:
+/// the raise at a plain arrow is refused.
+///
+/// The part with no `TypeValue` is `s.V`, the slot `Src`'s type leaves unwritten in a
+/// parameter's type. It was `Term` until 077 S3b gave every sort a `TypeValue`, an opaque one
+/// included: a raise over `Term` loads now, in the last program below. Inside a sort the part is
+/// the caller's slot, and the refusal says to cover it with a `requires`.
 #[test]
 fn a_raise_at_a_former_with_no_instance_is_refused_at_the_raise() {
     for (shape, src, wants) in [
         (
-            "an arrow over a sort with no instance",
+            "an arrow over a type with no instance",
             r#"
 namespace test.c5f
   import anthill.prelude.{Int64, String, Error}
-  import anthill.reflect.{Term}
-  operation raisesArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64]} =
-    Error.raise(lambda (x: Term) -> n)
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
+  operation raisesArrow(s: Src, n: Int64) -> Int64 effects {Error[(s.V) -> Int64]} =
+    Error.raise(lambda (x: s.V) -> n)
 end
 "#,
             &[
-                "anthill.reflect.TypeValue[T = Term -> Int64]",
+                "anthill.reflect.TypeValue[T = s.V -> Int64]",
                 "cannot be supplied for call to `anthill.prelude.Error.raise`",
-                "its carrier `Term -> Int64` is an arrow",
-                "nothing provides it at its part `anthill.reflect.Term`",
+                "its carrier `s.V -> Int64` is an arrow",
+                "nothing provides it at its part `s.V`",
             ][..],
         ),
         (
@@ -725,14 +734,17 @@ end
 namespace test.c5f
   import anthill.prelude.{Int64, String, Error, Option}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{Term}
-  operation raisesOpt() -> Int64 effects {Error[Option[T = (Term) -> Int64]]} =
-    Error.raise(some(lambda (x: Term) -> 1))
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
+  operation raisesOpt(s: Src) -> Int64 effects {Error[Option[T = (s.V) -> Int64]]} =
+    Error.raise(some(lambda (x: s.V) -> 1))
 end
 "#,
             &[
-                "anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]",
-                "no `anthill.reflect.TypeValue` can be made here",
+                "anthill.reflect.TypeValue[T = anthill.prelude.Option[T = s.V -> anthill.prelude.Int64]]",
+                "holds `s.V`, a slot the signature of the CALLING operation `test.c5f.raisesOpt` leaves unwritten",
             ][..],
         ),
     ] {
@@ -753,6 +765,8 @@ namespace test.c5f
     Error.raise(lambda (x: Int64) -> x)
   operation raisesOptArrow() -> Int64 effects {Error[Option[T = (Int64) -> Int64]]} =
     Error.raise(some(lambda (x: Int64) -> x))
+  operation raisesTermArrow(n: Int64) -> Int64 effects {Error[(anthill.reflect.Term) -> Int64]} =
+    Error.raise(lambda (x: anthill.reflect.Term) -> n)
 end
 "#,
     );
@@ -805,27 +819,48 @@ end
     assert_eq!(crate::common::scalar_str(interp.kb(), &nested).as_deref(), Some("outer"), "nested(5)");
 }
 
-/// A RAISED `Term` IS REFUSED AT LOAD: `Term` has no `TypeValue` (it is no sort a type
-/// value names), so a raise of one has no type to carry.
+/// 077 S3b — A RAISED `Term` IS CAUGHT AT ITS TYPE. `Term` is a sort a namespace declares opaque
+/// (`sort Term = ?`), and every sort has a `TypeValue`, made from its type, an opaque one included
+/// (decided with the user 2026-12-17, "SortInfo should show all sorts"). So the raise carries
+/// `Term`, a boundary at `Term` catches it (`caught`), and one at `String` lets it pass to the
+/// boundary at `Term` around it (`outer`). Until 077 S3b the raise was refused at load,
+/// "`anthill.reflect.TypeValue[T = anthill.reflect.Term]` cannot be supplied for call to
+/// `anthill.prelude.Error.raise`" (this row at e3415920c).
+///
+/// FAILS with no `SortInfo` written for an opaque sort (`load_abstract_sort`): refused at load, as
+/// at e3415920c.
 #[test]
-fn a_raised_term_is_refused_at_load() {
-    let src = r#"
+fn a_raised_term_is_caught_at_its_type() {
+    let mut interp = crate::common::interp_for(
+        r#"
 namespace test.c5t
-  import anthill.prelude.{Int64, Error, List}
-  import anthill.prelude.List.{nil}
-  import anthill.reflect.{Term, make_fn}
+  import anthill.prelude.{Int64, String, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{Term, as_term}
   operation viaTerm() -> Int64 effects Error[Term] =
-    Error.raise(make_fn("anthill.prelude.RelationFloundered.relation_floundered", nil()))
+    Error.raise(as_term(1))
+  operation caught() -> String =
+    match Error.reify[T1 = Term](lambda () -> viaTerm())
+      case ok(_) -> "none"
+      case err(_) -> "caught at Term"
+  operation passes() -> String effects {Error[Term]} =
+    match Error.reify[T1 = String](lambda () -> viaTerm())
+      case ok(_) -> "none"
+      case err(_) -> "caught at String"
+  operation outer() -> String =
+    match Error.reify[T1 = Term](lambda () -> passes())
+      case ok(s) -> s
+      case err(_) -> "outer"
 end
-"#;
-    crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(src),
-        &[
-            "anthill.reflect.TypeValue[T = anthill.reflect.Term]",
-            "cannot be supplied for call to `anthill.prelude.Error.raise`",
-        ],
-        "a raised Term",
+"#,
     );
+    for (entry, want) in [("caught", "caught at Term"), ("outer", "outer")] {
+        let v = interp
+            .call(&format!("test.c5t.{entry}"), &anthill_core::eval::HostValue::all(&[]))
+            .map(|h| h.value)
+            .unwrap_or_else(|e| panic!("{entry}(): {e}"));
+        assert_eq!(crate::common::scalar_str(interp.kb(), &v).as_deref(), Some(want), "{entry}()");
+    }
 }
 
 /// THE BRIDGE DOES NOT RUN A CALLEE ON A CALL TERM. A callee that reads a requirement slot is

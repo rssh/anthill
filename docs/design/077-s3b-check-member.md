@@ -6768,3 +6768,228 @@ first.
 Reviewed (`/code-review high`, 2026-12-18): five findings. Fixed: two in comments and this record.
 Left: the silent route's rule and the no-`V` call by name (both above, for the user), and the
 sentence's fallback where no spec is known, which `per_application_supply` shares. Gate, on 7b4d8592b (MEASURED 2026-12-18): scripts/test.sh 13 700 / 0 / 26, 36 binaries (13 693 + the 7 new); scripts/families.sh green, no verdict moved; the provision oracle on the shared base and two-step, 12 604 / 0 each, observed ON. No stdlib file changed.
+
+### One spec, `TypeValue` — the plan (2026-12-18)
+
+The step decided on 2026-12-17 ("Yes, remove TypePattern"). MEASURED at e3415920c, the debug CLI
+(`docs/measurements/077-s3b/one-tv/`):
+
+| program | today |
+|---|---|
+| `boom` (`tv/made/`): `type_value[Boom[String]]()`, `type_value[Boom]()` | `Boom[Reason = String]`, `Boom` |
+| `boom`: `TypePattern.admits[Boom](Boom[String])`, `[Boom](Boom[Int64])`, `[Boom[String]](Boom[String])`, `[Boom[String]](Boom[Int64])` | true, true, true, false |
+| `reraise`: a caught `Boom` (`Error.reify[T1 = Boom]`), its reason a type not known, raised again | loads; a boundary at `Boom[Reason = String]` lets it pass, one at `Boom` catches it |
+| `term-raise`: `type_value[Term]()`; `Error.raise(t)` over `t: Term` | both refused at load ("no `TypeValue` can be made") |
+| `whole-open`: `type_value[?]()` | refused: "expected `requires TypeValue[…]` covering abstract type parameter" |
+| `whole-open`: `tvr[B = ?]()`, `Error.reify[T1 = ?](lambda () -> 0)` | refused: "expected a type for 'B', got unconstrained — use `tvr[B = …](…)`" |
+| `tv/made/tv3-unfixed`: `tvr()` | refused, the same |
+
+**What the code holds.** `TypePattern` is read in four places: the stdlib (`reflect.anthill`,
+`TypePattern` and `TypeValuePattern`; `effects.anthill`, `Error.reify requires TypePattern[T = T1]`),
+the run time (`enter_reify_boundary` takes the `TypePattern` dictionary and dispatches its `admits`),
+the typer, and the refusals of a written row. In the typer:
+- `slots.rs`: a call of an op that `requires TypePattern[T = X]` is a BOUNDARY. Its `X` is read off what
+  the thunk raises, at the least type that admits every label (`fix_boundary_patterns`: `Boom` over
+  `Boom[Reason = String]` and `Boom[Reason = Int64]`, `?` over a bare `Error`). A slot of `X` the call
+  leaves open is closed there, as a type not known (`open_pattern_slots`), so a later use of the result
+  does not narrow it (`wi_bdvyw::a_brackets_open_slot_is_closed_at_the_call`: left open, the reason is
+  read as a `String` and the run dies on an `Int64`).
+- `synth.rs`: `TypeValue` at such a closed slot is answered by the slot itself, but only beneath a
+  `TypePattern` goal (`open_slot_beneath_pattern`); a `TypePattern` goal that leaves a slot out is
+  opened (`pattern_goal_opened`).
+The typer's discharge of an `Error` label does not read `TypePattern`: it reads the callback's
+declared `Error[X]` label (`effects.rs`, `error_labels_discharged`).
+
+**Two kinds of open part stay two.** A part inference leaves free, or a sort's parameter left
+unwritten, is answered UNWRITTEN (074 H5): `type_value[Option]()` is `Option`, and `type_admits`
+admits it on either side, since the value is of every such type (`none`). A slot a boundary closes is
+a type NOT KNOWN: `type_admits` admits it only where the pattern is open there. That is what keeps
+`reraise` sound: the raise again carries `Boom[Reason = ?]`, and `Boom[Reason = String]` does not
+catch a reason that was an `Int64`. So the step does not merge them. It removes `TypePattern`, and
+`TypeValue` answers at a closed slot wherever it is asked.
+
+**The plan.**
+1. `SortInfo` for every sort, an opaque one included (the user, 2026-12-17: "SortInfo should show all
+   sorts"). Then `Term`, `Symbol`, `FactRef`, `SourceId`, `NodeOccurrence`, `ConstraintId` and `Type`
+   get a `TypeValue`, and `term-raise` loads. It also lets the operation table see an opaque sort's
+   own operations (`opaque/opaque-implements`, "Left" above). The 13 tests that pin the refusal at
+   `Term` move.
+2. `TypePattern` and `TypeValuePattern` removed. `Error.reify requires TypeValue[T = T1]`; a generic
+   boundary writes `requires TypeValue[T = P]`. The run time reads the dictionary's `type_value()` and
+   asks `type_admits`, as a host raise point already does (`effects.rs`, `raise_point_admits`). A
+   boundary is still told by its signature: a `requires TypeValue[T = X]` whose `X` a callback's
+   declared `Error` label names. `TypeValue` at a closed slot is answered everywhere. A program's
+   `TypePattern.admits[T = X](t)` is written `type_admits(X, t)`.
+3. A whole `?` (the question below).
+4. §5.4's text: `TypePattern`'s paragraph goes; `TypeValue`'s says what a part left open is; §5.5's
+   `Error.reify` paragraph reads `TypeValue`. Shown to the user before it is applied.
+
+**Decided: a type nothing says is `?` where its `TypeValue` is needed** (the user, 2026-12-18). Asked
+whether `tvr[B = ?]()` and `tvr()` differ: they do not, as a `Type` or to the typer (a `?` in a bracket
+leaves the type to the arguments, as no bracket does). The user: "we should [not] have rules which
+reflect heuristic. It should be technical and deterministic … add extra complexity - better not",
+then "All answer ?". So `TypeValue.type_value[?]()`, `tvr[B = ?]()` and `tvr()` each answer `?`, the
+type not known, and `Error.reify(lambda () -> 0)` loads at `T1 = ?`. Where no `TypeValue` is needed,
+a type nothing says is refused as before (WI-270).
+
+### One spec, `TypeValue` — built (2026-12-18)
+
+**What changed.**
+1. Every sort has a `SortInfo`, an opaque one included (`kb/load.rs`): kind "abstract", no
+   constructor, no parameter. So an opaque sort (`sort Term = ?` in a namespace) has a `TypeValue`,
+   and its own operations are in its operation table.
+2. `TypePattern` and `TypeValuePattern` are gone (`reflect.anthill`). `Error.reify` requires
+   `TypeValue[T = T1]` (`effects.anthill`). The boundary reads the type its `TypeValue` evidence
+   names and asks `type_pattern_admits`, the test a host raise point asks (`eval/eval.rs`,
+   `enter_reify_boundary`, `boundary_admits`). It dispatched `TypePattern.admits` before.
+   `TypeValue` at an open slot is answered wherever it is asked (`synth.rs`,
+   `open_slot_type_value`), where it was answered only beneath a `TypePattern` goal. The refusal of
+   a written `provides TypePattern[…]` (`LoadError::HandWrittenTypePattern`) went with the spec. A
+   written `provides TypeValue[…]` is refused as before.
+3. In an operation body, a type a `TypeValue` is needed of, which nothing says, is `?`
+   (`slots.rs`, `open_types_a_type_value_needs`, called from `check_apply_call` after the call's
+   own inference and its defaults).
+
+**Measured, the `anthill` CLI** (`docs/measurements/077-s3b/one-tv/`), at e3415920c and now. The
+CLI shows the type not known as `!?`.
+
+| program | e3415920c | now |
+|---|---|---|
+| `term-raise`: `type_value[Term]()`; `Error.raise(t)` over `t: Term` | both refused at load | loads |
+| `whole-open`: `type_value[?]()`, `tvr[B = ?]()`, `Error.reify[T1 = ?](lambda () -> 0)` | three refusals | loads |
+| `not-known`: `type_value[?]()`, `tvr[B = ?]()`, `tvr()`, `Holder.tv(0)`, each in an operation, read from a rule | five refusals, the file not loaded | `!?` each |
+| `not-known`: `tvr[B = Int64]()`; `Error.reify(lambda () -> 7)` | (the file not loaded) | `Int64`; 7 |
+| `rule-body`: `?x <=> tvr()`; `Error.reify(lambda () -> pure(1), ?r)`, in rule bodies | refused at load, "nothing in the clause determines which … instance it means" | the same, naming `TypeValue` where it named `TypePattern` |
+| `reraise`: a caught `Boom` raised again | loads | loads |
+
+`reraise`'s value, "caught at Boom", is the row
+`wi_v69ps_s3b_type_not_known_test::a_payload_caught_at_a_pattern_is_raised_again_at_the_type_it_was_caught_at`.
+`TypeValue` is now both the type a raise carries and the pattern a boundary asks. The two
+readings of `?` stay apart: a pattern's `?` admits every type there, and a carried type's `?` is
+admitted only by a pattern's.
+
+**What the `?` rule leaves free.** A first version bound every free type a `TypeValue` clause
+names. Two tests broke, and each is now a case the rule leaves alone:
+- A parameter of the callee's sort that the call's result holds. `Bx.mk()` in `if c then
+  Bx.mk() else fill(Bx.mk())` was refused, "expected Bx[T = ?], got Bx[T = Int64]"
+  (`held_call_slot_said_test`). The call waits, and the other arm says `Int64`.
+- A boundary over a callback whose effect row has a tail. `g[R](f: () -> Int64 @ {R})` with
+  `Error.reify(f)` loaded at `?`, where e3415920c refused it. A boundary at `?` would catch
+  what the row leaves to `g`'s caller. It is refused as before, with `[T1 = ?]` written too.
+
+**A rule body says its types itself.** Three versions were measured:
+1. The rule run in rule bodies too. `raiseEither(?p, ?n)` had its `P` bound to `?`, where the
+   value of `?p` says it. The generic catcher cited from a rule loaded, its pattern `?`
+   (`wi_9wvt7_reify_rule_body_test::a_generic_catcher_cited_from_a_rule_is_refused_at_load`).
+2. The rule skipping a type held by the rule variables handed to the call. Those tests passed
+   again. But `rule pureThunk(?r) :- Error.reify(lambda () -> pure(1), ?r)` loaded, and its
+   column was refused where a goal cites it, "nothing fixes its `E`". The clause's own typing
+   (`opened_for_the_clause`) reads the `?` as an unknown foreign to the clause, and reads the call
+   at its declared result.
+3. That reader told the `?` is no unknown. `pureThunk` answered `ok(value: 2)`. But two programs
+   that loaded at e3415920c were refused, "expected Result[E = Shape[T = ?], T = Int64], got
+   Result[E = Shape[T = ?], T = Int64] … two different unknowns"
+   (`a_spec_as_the_payload_is_caught_in_a_rule_body`,
+   `a_rule_body_boundary_infers_a_tuple_pattern`). The boundary's inference makes its own `?`
+   for a part the labels leave open, before the clause's type is read.
+
+So the rule is an operation body's. A clause's calls take their dictionaries from the clause's
+values when it runs. A type nothing in the clause says has no value to take one from, and the
+rule-body gate refuses it at load, as at e3415920c
+(`wi_v69ps_s3b_type_not_known_test::a_rule_body_says_its_types_itself`).
+
+**Older, found on the way, not changed.**
+- `rule viaHolder(?x) :- ?x <=> Holder.tv(0)`, where `Holder.tv` requires `TypeValue` at its
+  sort's `V`, loads. Its query panics, "requirement param `__req_typevalue` not bound in caller
+  frame". The same at e3415920c. The rule-body gate does not refuse a requirement an operation
+  writes at a parameter of its sort that nothing in the clause fixes. In an operation body the
+  call was refused at e3415920c, and is `?` now.
+- `operation bareRaise() -> Int64 effects {Error} = 1` with `rule bareThunk(?r) :-
+  Error.reify(lambda () -> bareRaise(), ?r)` loads, and a query of `bareThunk` is refused, "the
+  type of `bareThunk`'s column `_1` is left open at this goal … nothing fixes its `E`". The same
+  at e3415920c.
+- `TypeValue.type_value()`, with no bracket, is refused at load, "a call of
+  `anthill.reflect.TypeValue.type_value` that names no instance of `anthill.reflect.TypeValue`".
+  The same at e3415920c. It is the bracket-less rule's (`receiver_less_call_names_no_instance`,
+  decided 2026-10-17), which runs before the `?` rule. `TypeValue.type_value[?]()` answers `?`.
+
+**Tests moved.** A test that pinned a refusal at `Term` moved to `s.V`, the slot a parameter's
+type leaves unwritten (`sort Src { sort V = ?; entity src(v: V) }`, `s: Src`), which has no
+`TypeValue`. Beside it a row over `Term` now drives `Term`'s `TypeValue`. Replaced:
+`evidence_that_names_no_payload_sort_is_refused` by
+`a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known`;
+`a_part_with_no_instance_beside_the_callers_parameter_is_its_refusal` by
+`a_part_beside_the_callers_parameter_leaves_the_clause_as_what_the_call_lacks`;
+`a_raised_term_is_refused_at_load` by `a_raised_term_is_caught_at_its_type`. Deleted:
+`a_forged_admits_beside_the_one_row_is_refused_at_load`, since `TypePattern`'s written row is
+gone. New: `a_component_of_an_opaque_sort_has_an_instance`, and the file
+`wi_v69ps_s3b_type_not_known_test.rs`.
+
+### Back-outs (MEASURED 2026-12-18)
+
+Temporary switches in `open_types_a_type_value_needs` and at its call, removed after. A
+selected run over the 24 files around the change, 375 tests; with the change, 375 / 0.
+
+| backed out | fail |
+|---|---|
+| the rule binding nothing | 4: `a_type_value_nothing_says_is_the_type_not_known`, `a_boundary_over_a_closed_row_catches_at_the_type_not_known`, `wi_sqzpq …::a_parameter_left_unbound_is_the_type_not_known`, `wi_9wvt7_error_reify …::a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known` |
+| a parameter of the callee's sort that the result holds, bound too | 1: `held_call_slot_said_test::a_type_value_an_arm_leaves_open_is_answered_at_the_join` |
+| a boundary over an open row, bound too | 1: `a_boundary_over_an_open_row_is_refused` |
+| the rule run in a rule body too | 3: `a_rule_body_says_its_types_itself`, `wi_9wvt7_reify_rule_body …::an_unfilled_pattern_slot_is_refused_where_it_is_written`, `…::a_generic_catcher_cited_from_a_rule_is_refused_at_load` |
+
+### The review (/code-review high, 2026-12-18)
+
+Six findings. Two fixed, with a row each; the rest left, for the user or as they are.
+- Fixed: a generic boundary written `requires TypeValue[P]` was no boundary, where `requires
+  TypeValue[T = P]` is one (`pattern_vars` read the named spelling alone). Its call over two
+  `Boom` labels was refused; it answers 9 now, as the named spelling does
+  (`a_generic_boundary_is_told_by_either_spelling_of_its_clause`).
+- Fixed: the open-row case read every callback's row. Now it reads only a callback whose declared
+  row holds a label the boundary catches by. `catch2[P, R](f: () -> Int64 @ {Error[P]}, g: () ->
+  Int64 @ {R})`, handed a thunk that raises nothing as `f`, answers 8; e3415920c refused it
+  (`another_callbacks_open_row_leaves_the_boundary_at_the_type_not_known`).
+- Left, for the user: an operation's OWN type parameter that its result holds is made `?` at
+  once. `tyOf(if c then mk() else some(5))`, over `mk[B]() -> Option[T = B] requires
+  TypeValue[B]`, is refused, "expected Option[T = ?], got Option[T = Int64]". The other arm says
+  `Int64`. At e3415920c it was refused too, "expected a type for 'B', got unconstrained". A sort's
+  parameter waits for the join (`HeldCall`); an own parameter is refused before any call is held
+  (WI-270), so making it wait is a change to the held-call path.
+- Left, for the user: `TypeValue.type_value()` with no bracket (above, "Older").
+- Older, left: the rule-body `Holder.tv(0)` panic (above, "Older").
+- Left as it is: the boundary no longer checks which provider its evidence came from. A sort's own
+  dictionary would be read as that sort's type. No entry hands one since the untyped host entry
+  went (WI-20261113-S4D63).
+
+### The gate (MEASURED 2026-12-18)
+
+`scripts/test.sh`: 13 705 / 0 / 26, 36 binaries. `ANTHILL_TEST_OPT=2 scripts/test.sh -p
+anthill-core`, before the review's two fixes: 12 607 / 0. `scripts/families.sh` green, no verdict
+moved. scaland `sbt testFull`: 872, 0 failed (`BootstrapTest` parses `effects.anthill`). Not run:
+the node-carrier control, which has 29 older failures of its own (carried, not this step's).
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md, in these places:
+- §5.4, `TypeValue` cannot be provided. A free parameter nothing fixes is `?`, the type not known,
+  in an operation body; a rule body refuses the call at load. `sort Term = ?` written directly in
+  a namespace is the exception: there `?` does not mean the type not known, and the line declares
+  an opaque sort, which has a `TypeValue`: `type_value[Term]()` is `Term`. The examples of a type
+  with no `TypeValue` moved from `Term` to `s.V`.
+- §5.4, a new paragraph: a type a `TypeValue` is needed of, which nothing says, is `?`. Two types
+  are not made `?`: a parameter of the callee's sort that the result holds, and a boundary's
+  pattern over a callback whose effect row has a tail. A rule body says its types itself. H5's
+  sentence follows it.
+- §5.4, the pattern paragraph: a `TypeValue` is also a pattern; `TypePattern` and its one row are
+  gone; the test is `anthill.reflect.type_admits`.
+- §5.7, `Error.reify`: `requires TypeValue[T = T1]`; over a thunk that raises no `Error` label it
+  is `?` in an operation body where the row has no tail, and refused over a row with a tail. The
+  raise paragraph names a type parameter or an unwritten slot as the type with no `TypeValue`.
+- §8.7, the rule-body reify paragraph, its last sentence, and the `ErrorTag` history.
+- §5.3, the `SortDomain` line: `(Term) -> Int64` has none since `Term` has none.
+- §5.2, the unspecified sort: inside a sort body a type parameter; directly in a namespace the
+  exception, an opaque sort (proposal 074 §2). *Not yet:* an opaque sort has no declaration of
+  its own. The user, 2026-12-18: "we can say exception (? in namespace, which is now opaque). I
+  think later we change syntax to have opaque own declaration". No ticket filed for the syntax.
+- §8.7, namespaces, and §5.1, where a provision is written: two sentences that said `sort T = ?`
+  never stands directly in a namespace, or called it an alias. Both were older than this step:
+  the loader has read it as an opaque sort since proposal 074 §2.

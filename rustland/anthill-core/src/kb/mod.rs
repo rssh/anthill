@@ -2664,9 +2664,6 @@ pub struct KnowledgeBase {
     /// before the prelude loads.
     error_sort_sym: Option<Symbol>,
 
-    /// `anthill.reflect.TypePattern`, cached where the connectives are: the resolver asks of
-    /// every goal whether it is a pattern's (`typing::synth`). `None` before the prelude loads.
-    type_pattern_sym: Option<Symbol>,
     /// `anthill.reflect.SortGoalInfo` (proposal 062), read where an instance of a sort is
     /// made — at every call and construction the typer checks.
     sort_goal_info_sym: Option<Symbol>,
@@ -3722,7 +3719,6 @@ impl KnowledgeBase {
             and_connective_sym: None,
             reify_operation_sym: None,
             error_sort_sym: None,
-            type_pattern_sym: None,
             sort_goal_info_sym: None,
             runtime_account_syms: [None; RuntimeAccount::ALL.len()],
             induction_axioms: HashSet::new(),
@@ -4498,10 +4494,11 @@ impl KnowledgeBase {
         self.alloc(Term::Var(Var::Rigid(fresh)))
     }
 
-    /// The name every type pattern's open slot is opened under ([`MintedParam::PatternSlot`]),
-    /// minted at the first ask. It is also the `impl` of the evidence the typer builds for
-    /// `TypeValue` at such a slot beneath a `TypePattern` (`typing::synth`): a dictionary
-    /// whose type is the open slot.
+    /// The name every open slot is opened under ([`MintedParam::PatternSlot`]): the type not
+    /// known, which a boundary is typed at where its thunk raises a bare `Error`, and a type
+    /// nothing says where its `TypeValue` is needed (077 S3b, one `TypeValue`). Minted at the
+    /// first ask. It is also the `impl` of the evidence the typer builds for `TypeValue` at
+    /// such a slot (`typing::synth`): a dictionary whose type is the open slot.
     pub(crate) fn pattern_slot_name(&mut self) -> Symbol {
         match self.pattern_slot_name {
             Some(name) => name,
@@ -12918,7 +12915,6 @@ impl KnowledgeBase {
         self.and_connective_sym = self.try_resolve_symbol("anthill.kernel.and");
         self.reify_operation_sym = self.try_resolve_symbol("anthill.prelude.Error.reify");
         self.error_sort_sym = self.try_resolve_symbol("anthill.prelude.Error");
-        self.type_pattern_sym = self.try_resolve_symbol("anthill.reflect.TypePattern");
         self.sort_goal_info_sym = self.try_resolve_symbol("anthill.reflect.SortGoalInfo");
         self.runtime_account_syms =
             RuntimeAccount::ALL.map(|account| self.try_resolve_symbol(account.qualified_name()));
@@ -15667,12 +15663,6 @@ impl KnowledgeBase {
     /// connectives; `None` for a KB without the reflect library.
     pub(crate) fn sort_goal_info_sym(&self) -> Option<Symbol> {
         self.sort_goal_info_sym
-    }
-
-    /// `anthill.reflect.TypePattern`, resolved once with the other connectives; `None` for a
-    /// KB without the prelude.
-    pub(crate) fn type_pattern_sym(&self) -> Option<Symbol> {
-        self.type_pattern_sym
     }
 
     /// Is `f` [`Self::reify_operation`]? One comparison: it is asked on the resolver's

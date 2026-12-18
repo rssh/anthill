@@ -1,27 +1,22 @@
-//! WI-20261016-SQZPQ (proposal 071 stage (b)) — `anthill.reflect.TypePattern` and its one
-//! row, `TypeValuePattern provides TypePattern[T = T] :- TypeValue[T = T]`, whose `admits`
-//! asks the one subtype test `type_admits` (`kb/typing/type_pattern.rs`). Nothing reads
-//! `TypePattern` yet.
-//!
-//! Every `admits` row below calls it THROUGH A REQUIREMENT SLOT — `admitsAt[P](t) requires
-//! TypePattern[T = P]` — or at a ground instance, so the answer comes from the row's member
-//! reading `T` as a value under the row's own condition.
+//! WI-20261016-SQZPQ (proposal 071 stage (b)) — the one subtype test `type_admits`
+//! (`kb/typing/type_pattern.rs`), asked of a type read as a value. Until 077 S3b (one
+//! `TypeValue`, 2026-12-18) the type was read through `anthill.reflect.TypePattern` and its one
+//! row, `TypeValuePattern provides TypePattern[T = T] :- TypeValue[T = T]`, whose `admits` asked
+//! the test; the spec is gone, and a type is a pattern by its `TypeValue`: the rows below ask
+//! `type_admits(TypeValue.type_value[T = P](), t)`, through a requirement slot — `admitsAt[P](t)
+//! requires TypeValue[T = P]` — or at a ground type.
 //!
 //! ── WHICH ROWS FAIL WHEN EACH PART IS BACKED OUT ──────────────────────────────────
 //!
-//! On the parent tree a row naming `TypePattern`, `TypeValuePattern` or `type_admits` fails
-//! to load, the names being new. Rows that load there: `a_question_mark_argument_is_an_open_slot`
-//! dies at run time, "unknown operation: _", in every op but its control `written`;
+//! On the parent of WI-20261016-SQZPQ a row naming `type_admits` fails to load, the name being
+//! new. Rows that load there: `a_question_mark_argument_is_an_open_slot` dies at run time,
+//! "unknown operation: _", in every op but its control `written`;
 //! `a_sorts_own_type_value_is_held_to_no_contract_of_it` is refused at load, as each of its
 //! sorts overriding `TypeValue.type_value`; `an_open_slot_of_a_programs_spec_gets_the_left_out_account`
-//! loads its refused programs clean and dies at run time; and `type_value_gains_no_member`
-//! passes, by design — it is what the row broke while it stood on `TypeValue`.
+//! loads its refused programs clean and dies at run time.
 //!
-//! On this tree, each part out alone (MEASURED with a temporary switch per part):
+//! On that stage's tree, each part out alone (MEASURED with a temporary switch per part):
 //!
-//! * The derived-only check (`written_type_pattern_provisions`):
-//!   `a_written_type_pattern_row_is_refused`, whose first program then loads clean; its
-//!   binding half alone: the same row's `other_binding`.
 //! * `?` left out where the typer types a type value: `a_question_mark_argument_is_an_open_slot`
 //!   and the variance row's two `?` cases die "unknown operation: _"; the `?_` mentions
 //!   counted over the operation: the `?` row's tie assertions, nested and apart.
@@ -33,14 +28,16 @@
 //!   `a_type_value_call_at_an_open_slot_is_refused_at_load`, which then loads clean; its account:
 //!   that row and `an_open_slot_of_a_programs_spec_gets_the_left_out_account`.
 //! * The resolver's advice for a goal that is not ground: `a_ground_call_at_an_open_slot_advises_both_repairs`.
-//! * `TypePattern` among the library's specs (`library_instances`):
-//!   `a_refused_pattern_advises_no_row`.
 //! * The lowered read's bracket, keyed by the bare parameter: `a_body_typed_again_by_a_later_load_answers`
 //!   (the bracket) and `a_lowered_read_typed_again_by_a_rewrite_answers` (the keys).
 //! * The predicate: each row of `the_test_reads_variance_open_slots_and_the_bottom_type`,
 //!   `an_arrow_is_the_function_it_is`, `a_refining_sort_is_each_instance_its_clauses_give_it`
 //!   and `what_the_test_does_not_judge_is_an_error` says which arm it holds; each arm answered
 //!   otherwise fails one of them.
+//!
+//! 077 S3b's own rows: `a_pattern_at_a_spec_or_an_opaque_sort_admits_its_own_type` (an opaque
+//! sort's `TypeValue`) and `a_parameter_left_unbound_is_the_type_not_known` (the type nothing
+//! says); each says what it measured.
 
 use anthill_core::eval::value::Value;
 
@@ -55,7 +52,7 @@ namespace wisqzpq.tp
   import anthill.prelude.{{Int64, Type, Bool, Option, Result, Stream, Nothing, Function}}
   import anthill.prelude.Console.{{ConsoleOutput}}
   import anthill.prelude.Option.{{some, none}}
-  import anthill.reflect.{{TypeValue, TypePattern, TypeValuePattern, type_admits, term_as_sort, as_term}}
+  import anthill.reflect.{{TypeValue, Term, type_admits, term_as_sort, as_term}}
   import anthill.reflect.typing.{{Contravariant}}
   sort Boom
     sort Reason = ?
@@ -130,8 +127,8 @@ namespace wisqzpq.tp
     operation area(s: Square) -> Int64 = 1
   end
   sort D
-    operation admitsAt[P](t: Type) -> Bool requires TypePattern[T = P] =
-      TypePattern.admits[T = P](t)
+    operation admitsAt[P](t: Type) -> Bool requires TypeValue[T = P] =
+      type_admits(TypeValue.type_value[T = P](), t)
 {ops}
   end
 end
@@ -185,9 +182,9 @@ fn admits_through_a_slot() {
     operation subsort(n: Int64) -> Bool = admitsAt[P = IoError](FileNotFound)
     operation supersort(n: Int64) -> Bool = admitsAt[P = FileNotFound](IoError)
     operation ground(n: Int64) -> Bool =
-      TypePattern.admits[T = Boom[Reason = String]](Boom[Reason = String])
+      type_admits(TypeValue.type_value[T = Boom[Reason = String]](), Boom[Reason = String])
     operation groundOther(n: Int64) -> Bool =
-      TypePattern.admits[T = Boom[Reason = String]](Boom[Reason = Int64])"#,
+      type_admits(TypeValue.type_value[T = Boom[Reason = String]](), Boom[Reason = Int64])"#,
     );
     assert_answers(
         &src,
@@ -231,15 +228,14 @@ fn a_body_typed_again_by_a_later_load_answers() {
     );
 }
 
-/// A GENERIC CALLER: the pattern's evidence forwarded through a `requires TypePattern`, and
-/// built from a `requires TypeValue` alone — the row's condition answered by the caller's
-/// own slot, which is the route a generic boundary takes.
+/// A GENERIC CALLER: the pattern's evidence forwarded through the caller's `requires TypeValue`,
+/// and read there by the caller itself — the route a generic boundary takes.
 #[test]
 fn a_generic_caller_forwards_or_builds_the_pattern() {
     let src = program(
-        r#"    operation forward[Q](t: Type) -> Bool requires TypePattern[T = Q] = admitsAt[P = Q](t)
+        r#"    operation forward[Q](t: Type) -> Bool requires TypeValue[T = Q] = admitsAt[P = Q](t)
     operation fromValue[Q](t: Type) -> Bool requires TypeValue[T = Q] =
-      TypePattern.admits[T = Q](t)
+      type_admits(TypeValue.type_value[T = Q](), t)
     operation forwarded(n: Int64) -> Bool = forward[Q = Animal](Cat)
     operation forwardedNot(n: Int64) -> Bool = forward[Q = Cat](Animal)
     operation built(n: Int64) -> Bool = fromValue[Q = Option[T = Animal]](Option[T = Cat])
@@ -432,10 +428,10 @@ end
 #[test]
 fn a_sorts_own_type_value_answers_no_type_read() {
     let src = program(
-        r#"    operation forged(n: Int64) -> Bool = TypePattern.admits[T = Forger](Animal)
-    operation own(n: Int64) -> Bool = TypePattern.admits[T = Forger](Forger)
+        r#"    operation forged(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Forger](), Animal)
+    operation own(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Forger](), Forger)
     operation viaSlot(n: Int64) -> Bool = admitsAt[P = Forger](Animal)
-    operation otherSignature(n: Int64) -> Bool = TypePattern.admits[T = Forger2](Forger2)
+    operation otherSignature(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Forger2](), Forger2)
     operation directRead(n: Int64) -> Bool =
       type_admits(TypeValue.type_value[T = Forger2](), Forger2)
     operation stillItsOwn(n: Int64) -> Bool = Forger2.type_value(1)"#,
@@ -458,9 +454,9 @@ fn a_sorts_own_type_value_answers_no_type_read() {
 /// leaves it open since proposal 074 stage 8 (H5, decided with the user 2026-11-13): a call
 /// naming such a type — `[P = Boom]` over `sort Boom { sort Reason = ? }` — reads `Boom`, the
 /// slot unwritten. Before H5 it was refused at load, "no row of `anthill.reflect.TypeValue`
-/// answers here"; and before that it loaded clean and the callee's read died at run time. A
-/// `TypePattern` at such a type is answered since proposal 071 stage (e), its evidence built with
-/// the slot open (`wi_bdvyw_boundary_pattern_test::a_slot_a_call_leaves_open_in_a_pattern_admits_every_type`).
+/// answers here"; and before that it loaded clean and the callee's read died at run time. Such a
+/// type read as a pattern admits every type at the slot
+/// (`wi_bdvyw_boundary_pattern_test::a_slot_a_call_leaves_open_in_a_pattern_admits_every_type`).
 #[test]
 fn a_type_value_call_at_an_open_slot_reads_the_sort() {
     let src = program(
@@ -537,8 +533,8 @@ end
 /// `Boom.Reason` no caller holds, and since proposal 074 stage 8 (H5) that is the slot `Boom`
 /// leaves unwritten: `TypeValue.type_value[T = Boom]()` is `Boom`. Until then the call was
 /// refused, the resolver's advice naming both things the open part could be — a parameter of
-/// the caller and a slot the call leaves open (asked of `TypePattern.admits[T = Boom](t)` until
-/// proposal 071 stage (e), which answers it, the slot open).
+/// the caller and a slot the call leaves open (asked of `TypePattern.admits[T = Boom](t)`, a spec
+/// 077 S3b removed, until proposal 071 stage (e), which answered it, the slot open).
 #[test]
 fn a_ground_call_at_an_open_slot_reads_the_sort() {
     let src = program("    operation ground(n: Int64) -> Type = TypeValue.type_value[T = Boom]()");
@@ -550,23 +546,27 @@ fn a_ground_call_at_an_open_slot_reads_the_sort() {
     assert_eq!(crate::common::show_value(interp.kb(), &v), "Boom");
 }
 
-/// A PARAMETER OF THE CALLEE LEFT UNBOUND IS NO TYPE THE CALL STATES. At a library spec no
-/// slot of the frame is filled at run time, every instance being derived at a type, and the
-/// call is refused with the unconstrained element's account — `Holder.tv(0)`, `Catch.catches(…)`
-/// — as a sort's own clause is; the receiver written in full answers (`Catch[P = IoError]`). At
-/// a program's spec the provider facts complete the element to one provision: `Box.tagOf2(0)`
-/// answers through `Animal`'s. BACK-OUT: with the open-slot arm taking every open element,
-/// `Box.tagOf2(0)` was refused with the open-slot account; with no arm for an unbound
-/// parameter, the two library calls loaded clean and died at run time, "requirement param
-/// not bound in caller frame". `completed` PASSES ON THE PARENT TREE, BY DESIGN.
+/// A PARAMETER OF THE CALLEE LEFT UNBOUND, WHOSE `TypeValue` IS NEEDED, IS THE TYPE NOT KNOWN
+/// (077 S3b, one `TypeValue`; decided with the user 2026-12-18, "All answer ?"): `Holder.tv(0)`
+/// answers `?`, and `Catch.catches(FileNotFound)` reads its pattern at `?`, which admits every
+/// type. The typer cannot tell this call from `Holder[V = ?].tv(0)`, so the two get one rule.
+/// Until then each was refused with the unconstrained element's account, "element `T =
+/// wisqzpq.tp.Holder.V` is unconstrained at this call site" (this row at e3415920c); before
+/// that they loaded clean and died at run time, "requirement param not bound in caller
+/// frame". The receiver written in full answers at its type (`Catch[P = IoError]`). At a
+/// program's spec, whose `TypeValue` is not what is needed, the provider facts complete the
+/// element to one provision: `Box.tagOf2(0)` answers through `Animal`'s. BACK-OUT: with
+/// `open_types_a_type_value_needs` taking nothing, `library` and `pattern` are refused as they
+/// were, "element `T = wisqzpq.tp.Holder.V` is unconstrained at this call site" and the same at
+/// `Catch.P` (MEASURED); `completed` and `stated` PASS EITHER WAY, BY DESIGN.
 #[test]
-fn a_parameter_left_unbound_is_no_open_type() {
+fn a_parameter_left_unbound_is_the_type_not_known() {
     let src = |ops: &str| {
         format!(
             r#"
 namespace wisqzpq.tp
   import anthill.prelude.{{Int64, Type, Bool}}
-  import anthill.reflect.{{TypeValue, TypePattern}}
+  import anthill.reflect.{{TypeValue, type_admits}}
   sort Tag
     sort T = ?
     operation tag() -> Int64
@@ -595,7 +595,7 @@ namespace wisqzpq.tp
   end
   sort Catch
     sort P = ?
-    operation catches(t: Type) -> Bool requires TypePattern[T = P] = TypePattern.admits[T = P](t)
+    operation catches(t: Type) -> Bool requires TypeValue[T = P] = type_admits(TypeValue.type_value[T = P](), t)
   end
   sort D
 {ops}
@@ -605,7 +605,7 @@ end
         )
     };
     let mut interp = crate::common::interp_for(&src(
-        "    operation completed(n: Int64) -> Int64 = Box.tagOf2(0)\n    operation stated(n: Int64) -> Bool = Catch[P = IoError].catches(FileNotFound)",
+        "    operation completed(n: Int64) -> Int64 = Box.tagOf2(0)\n    operation stated(n: Int64) -> Bool = Catch[P = IoError].catches(FileNotFound)\n    operation library(n: Int64) -> Type = Holder.tv(0)\n    operation pattern(n: Int64) -> Bool = Catch.catches(FileNotFound)\n    operation patternOther(n: Int64) -> Bool = Catch.catches(Tag)",
     ));
     match interp.call("wisqzpq.tp.D.completed", &anthill_core::eval::HostValue::all(&[Value::Int(0)])).map(|h| h.value) {
         Ok(Value::Int(7)) => {}
@@ -615,47 +615,39 @@ end
         Ok(Value::Bool(true)) => {}
         other => panic!("the receiver written in full answers; got {other:?}"),
     }
-    for (call, element) in [
-        ("operation library(n: Int64) -> Type = Holder.tv(0)", "`T = wisqzpq.tp.Holder.V`"),
-        ("operation pattern(n: Int64) -> Bool = Catch.catches(FileNotFound)", "`T = wisqzpq.tp.Catch.P`"),
-    ] {
-        let errs = refusals(&src(&format!("    {call}")));
-        assert!(
-            errs.iter().any(|e| e.contains(&format!("element {element} is unconstrained at this call site"))),
-            "`{call}` must be refused for its unbound element; got {errs:?}"
-        );
+    let library = interp
+        .call("wisqzpq.tp.D.library", &anthill_core::eval::HostValue::all(&[Value::Int(0)]))
+        .map(|h| h.value)
+        .expect("`Holder.tv(0)` answers");
+    // The type not known is shown `!?`, as the CLI shows it.
+    assert_eq!(crate::common::show_value(interp.kb(), &library), "!?", "`Holder.tv(0)` is the type not known");
+    for op in ["pattern", "patternOther"] {
+        match interp.call(&format!("wisqzpq.tp.D.{op}"), &anthill_core::eval::HostValue::all(&[Value::Int(0)])).map(|h| h.value) {
+            Ok(Value::Bool(true)) => {}
+            other => panic!("{op}: the pattern `?` admits every type; got {other:?}"),
+        }
     }
 }
 
-/// A REFUSED `TypePattern` REQUIREMENT ADVISES NO ROW TO WRITE: its one row is
-/// `TypeValuePattern`'s, and a written one is refused. BACK-OUT: with `TypePattern` not among the
-/// library's specs (`library_instances`), the refusal advised "declare `provides
-/// anthill.reflect.TypePattern[T = Shape]` … or on a witness sort", which the derived-only
-/// check then refused.
-///
-/// The pattern is at an abstract sort, `anthill.reflect.Term` (`sort Term = ?`), which has no
-/// `TypeValue`. It was at the spec `Shape` until 077 S3b (the step after 6b++), where every sort
-/// got a `TypeValue` made from its type: a pattern at `Shape` admits `Shape` and not `Square`,
-/// which provides it (§8.2: providing a spec does not make a value of the provider one of the
-/// spec's).
+/// A PATTERN AT A SPEC, OR AT A SORT A NAMESPACE DECLARES OPAQUE, ADMITS ITS OWN TYPE: a pattern
+/// at `Shape` admits `Shape` and not `Square`, which provides it (§8.2: providing a spec does not
+/// make a value of the provider one of the spec's), and one at `anthill.reflect.Term` (`sort Term
+/// = ?`) admits `Term` and not `Square`. Until 077 S3b an opaque sort had no `TypeValue`, and the
+/// pattern at `Term` was refused at load, "no row of `anthill.reflect.TypePattern` answers here"
+/// (this row at e3415920c); the spec's row is 077 S3b's earlier step, where every sort got a
+/// `TypeValue` made from its type. BACK-OUT: with no `SortInfo` written for an opaque sort
+/// (`load_abstract_sort`), `term` and `termSelf` are refused at load, "no `TypeValue` can be
+/// made".
 #[test]
-fn a_refused_pattern_advises_no_row() {
+fn a_pattern_at_a_spec_or_an_opaque_sort_admits_its_own_type() {
     assert_answers(
         &program(
             "    operation shape(n: Int64) -> Bool = admitsAt[P = Shape](Square)\n    operation \
-             shapeSelf(n: Int64) -> Bool = admitsAt[P = Shape](Shape)",
+             shapeSelf(n: Int64) -> Bool = admitsAt[P = Shape](Shape)\n    operation \
+             term(n: Int64) -> Bool = admitsAt[P = Term](Square)\n    operation \
+             termSelf(n: Int64) -> Bool = admitsAt[P = Term](Term)",
         ),
-        &[("shape", false), ("shapeSelf", true)],
-    );
-    let src = program("    operation term(n: Int64) -> Bool = admitsAt[P = anthill.reflect.Term](Square)");
-    let errs = refusals(&src);
-    assert!(
-        errs.iter().any(|e| e.contains("no row of `anthill.reflect.TypePattern` answers here")),
-        "the refusal must say no row may be written; got {errs:?}"
-    );
-    assert!(
-        !errs.iter().any(|e| e.contains("declare `provides anthill.reflect.TypePattern")),
-        "the refusal must not advise writing a row; got {errs:?}"
+        &[("shape", false), ("shapeSelf", true), ("term", false), ("termSelf", true)],
     );
 }
 
@@ -703,7 +695,7 @@ fn what_the_test_does_not_judge_is_an_error() {
 /// AN ARROW IS THE `Function` IT IS (kernel-language.md §4.4: `(A) -> B` is `Function[A, B,
 /// E = {}]`), compared as that application by `Function`'s declared variance — contravariant
 /// in its parameter, covariant in its result and row — and the empty row is one row, written
-/// `{}` or reported `Nothing` by a `TypeValue` (`throughTheRow`). BACK-OUT: with an arrow a
+/// `{}` or reported `Nothing` by a `TypeValue` (`throughTheTypeValue`). BACK-OUT: with an arrow a
 /// former of its own, every `Function` pattern answered `no` of an arrow, and `selfAdmits`
 /// errored as two formers.
 #[test]
@@ -716,8 +708,8 @@ fn an_arrow_is_the_function_it_is() {
     operation param(n: Int64) -> Bool = type_admits(Function[A = Cat, B = Int64], AnimalIn)
     operation paramNot(n: Int64) -> Bool = type_admits(Function[A = Animal, B = Int64], CatIn)
     operation emptyRow(n: Int64) -> Bool = type_admits(Function[A = Int64, B = Int64, E = {}], IntFn)
-    operation throughTheRow(n: Int64) -> Bool =
-      TypePattern.admits[T = Function[A = Int64, B = Int64, E = {}]](IntFn)"#,
+    operation throughTheTypeValue(n: Int64) -> Bool =
+      type_admits(TypeValue.type_value[T = Function[A = Int64, B = Int64, E = {}]](), IntFn)"#,
     );
     assert_answers(
         &src,
@@ -729,7 +721,7 @@ fn an_arrow_is_the_function_it_is() {
             ("param", true),
             ("paramNot", false),
             ("emptyRow", true),
-            ("throughTheRow", true),
+            ("throughTheTypeValue", true),
         ],
     );
 }
@@ -754,7 +746,7 @@ fn a_refining_sort_is_each_instance_its_clauses_give_it() {
     operation twoDownNot(n: Int64) -> Bool = type_admits(Wide[W = Int64], Narrower)
     operation nested(n: Int64) -> Bool = type_admits(Wide[W = Option[T = Animal]], NestedQ[Q = Animal])
     operation nestedNot(n: Int64) -> Bool = type_admits(Wide[W = Option[T = Cat]], NestedQ[Q = Animal])
-    operation throughTheRow(n: Int64) -> Bool = TypePattern.admits[T = Wide[W = Int64]](Narrow)"#,
+    operation throughTheTypeValue(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Wide[W = Int64]](), Narrow)"#,
     );
     assert_answers(
         &src,
@@ -769,113 +761,26 @@ fn a_refining_sort_is_each_instance_its_clauses_give_it() {
             ("twoDownNot", false),
             ("nested", true),
             ("nestedNot", false),
-            ("throughTheRow", true),
+            ("throughTheTypeValue", true),
         ],
     );
 }
 
-/// DERIVED-ONLY (071 §1.2): `TypePattern` has one row, `TypeValuePattern`'s, and a written
-/// one is refused wherever it is written — a sort's own body, a witness sort, and a
-/// `namespace` block at `TypeValuePattern`'s address at another binding. Each names the
-/// provider it was written for. A second clause of the row itself, conditioned or not, is
-/// refused by the row's `where` block (proposal 066 §7.5). BACK-OUT: with the check gone,
-/// the first program loads clean, and its `admits` answers for `Boom`; with its binding half
-/// gone (the provider alone read), `other_binding` loads clean.
-///
-/// CONTROL: the stdlib presented to a KB a second time is the same row and the same clause
-/// — the idempotent-across-loads suites (`scope_axiom_witness_test` and its siblings,
-/// `wi_4zrtg_sealed_library_test`) load clean.
+/// THE TYPE A BRACKET NAMES IS THE ONE READ: `type_admits(TypeValue.type_value[T = X](), t)` reads
+/// `X` at a ground type and from a caller's `requires TypeValue`, beside a second `TypeValue`
+/// slot as well (`two`). Until 077 S3b the pattern was read through `TypeValuePattern.admits[T =
+/// X](t)`, the one row of `TypePattern`, called directly; `two` is the program that read the
+/// first slot when that row stood on `TypeValue`.
 #[test]
-fn a_written_type_pattern_row_is_refused() {
-    let own_body = r#"
-namespace wisqzpq.own
-  import anthill.prelude.{Type, Bool}
-  import anthill.reflect.{TypePattern}
-  sort Boom
-    entity boom
-    provides TypePattern[T = Boom] where
-      operation admits(t: Type) -> Bool = true
-    end
-  end
-end
-"#;
-    let witness = r#"
-namespace wisqzpq.witness
-  import anthill.prelude.{Type, Bool}
-  import anthill.reflect.{TypePattern}
-  sort Boom
-    entity boom
-  end
-  sort Wrapper
-    provides TypePattern[T = Boom] where
-      operation admits(t: Type) -> Bool = true
-    end
-  end
-end
-"#;
-    let other_binding = r#"
-namespace wisqzpq.other
-  sort Boom
-    entity boom
-  end
-end
-namespace anthill.reflect.TypeValuePattern
-  import anthill.reflect.{TypePattern, TypeValue}
-  import wisqzpq.other.{Boom}
-  provides TypePattern[T = Boom] :- TypeValue[T = T]
-end
-"#;
-    let second_clause = r#"
-namespace anthill.reflect.TypeValuePattern
-  import anthill.reflect.{TypePattern}
-  provides TypePattern[T = T] :- TypePattern[T = T]
-end
-"#;
-    let unconditioned_clause = r#"
-namespace anthill.reflect.TypeValuePattern
-  import anthill.reflect.{TypePattern}
-  provides TypePattern[T = T]
-end
-"#;
-    for (src, provider) in [
-        (own_body, "wisqzpq.own.Boom"),
-        (witness, "wisqzpq.witness.Wrapper"),
-        (other_binding, "anthill.reflect.TypeValuePattern"),
-    ] {
-        let errs = refusals(src);
-        assert!(
-            errs.iter().any(|e| e.contains(&format!(
-                "a `provides anthill.reflect.TypePattern[…]` is written for '{provider}'"
-            ))),
-            "a written `provides TypePattern` must be refused naming `{provider}`; got {errs:?}"
-        );
-    }
-    for src in [second_clause, unconditioned_clause] {
-        let errs = refusals(src);
-        assert!(
-            errs.iter().any(|e| e.contains(
-                "`anthill.reflect.TypeValuePattern` provides `anthill.reflect.TypePattern` in 2 clauses, and one of them has a `where` block"
-            )),
-            "a second clause of the row must be refused; got {errs:?}"
-        );
-    }
-}
-
-/// THE ROW'S MEMBER IS ITS OWN SORT'S, called directly: `TypeValuePattern.admits[T = X](t)`
-/// builds the row's dictionary where it is written, at a ground instance and from a
-/// caller's `requires TypeValue`, and reads the instance the bracket names — beside a
-/// second `TypeValue` slot as well (`two`). That last is the program that read the first
-/// slot when the row stood on `TypeValue`, a sort every sort provides.
-#[test]
-fn the_rows_member_is_called_directly() {
+fn the_type_a_bracket_names_is_the_one_read() {
     let src = program(
-        r#"    operation direct(n: Int64) -> Bool = TypeValuePattern.admits[T = Animal](Cat)
-    operation directNot(n: Int64) -> Bool = TypeValuePattern.admits[T = Cat](Animal)
+        r#"    operation direct(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Animal](), Cat)
+    operation directNot(n: Int64) -> Bool = type_admits(TypeValue.type_value[T = Cat](), Animal)
     operation viaValue[Q](t: Type) -> Bool requires TypeValue[T = Q] =
-      TypeValuePattern.admits[T = Q](t)
+      type_admits(TypeValue.type_value[T = Q](), t)
     operation generic(n: Int64) -> Bool = viaValue[Q = Animal](Cat)
     operation two[P, Q](t: Type) -> Bool requires TypeValue[T = P], TypeValue[T = Q] =
-      TypeValuePattern.admits[T = Q](t)
+      type_admits(TypeValue.type_value[T = Q](), t)
     operation secondSlot(n: Int64) -> Bool = two[P = IoError, Q = FileNotFound](IoError)
     operation secondSlotHolds(n: Int64) -> Bool = two[P = FileNotFound, Q = IoError](FileNotFound)"#,
     );
@@ -891,27 +796,12 @@ fn the_rows_member_is_called_directly() {
     );
 }
 
-/// A CALL OF `admits` NAMES ITS INSTANCE: no argument or result stands at `T`, so the bare
-/// `TypePattern.admits(t)` is refused at load, as `TypeValue.type_value()` is, the refusal
-/// naming the bracket to write. BACK-OUT: with the row on `TypeValue`, every sort provided
-/// `TypePattern` through its derived `TypeValue` row, and the bare call loaded and died at
-/// run time. On the parent tree it is refused for the names alone, which these words are not.
-#[test]
-fn a_bare_admits_call_is_refused() {
-    let src = program("    operation bare(t: Type) -> Bool = TypePattern.admits(t)");
-    let errs = refusals(&src);
-    assert!(
-        errs.iter().any(|e| e.contains("no provider can be selected here")
-            && e.contains("Name the instance in the call's bracket")),
-        "a bare `TypePattern.admits(t)` must be refused at load, naming the bracket; got {errs:?}"
-    );
-}
-
-/// `TypeValue` GAINS NO MEMBER, which is why the row is a sort of its own. A sort's own
-/// `admits` is its own, called inside it (`Club.check`) or on a value through another spec's
-/// row (`door().admits(…)`). PASSES ON THE PARENT TREE, BY DESIGN: it is what the row broke
-/// while it stood on `TypeValue`, whose member every sort then had — `Club.check(1)` answered
-/// `true` through `TypeValue.admits`, and `door().admits(Door)` was refused for its arity.
+/// `TypeValue` GAINS NO MEMBER: a sort's own `admits` is its own, called inside it
+/// (`Club.check`) or on a value through another spec's row (`door().admits(…)`). PASSES EITHER
+/// WAY, BY DESIGN: it is what `TypePattern`'s row broke while it stood on `TypeValue`, whose
+/// member every sort then had — `Club.check(1)` answered `true` through `TypeValue.admits`, and
+/// `door().admits(Door)` was refused for its arity. The library declares no `admits` since
+/// 077 S3b removed `TypePattern`.
 #[test]
 fn type_value_gains_no_member() {
     let src = r#"

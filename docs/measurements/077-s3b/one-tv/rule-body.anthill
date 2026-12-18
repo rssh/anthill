@@ -1,0 +1,11 @@
+namespace rb
+  import anthill.prelude.{Int64, Type, Error, Result}
+  import anthill.reflect.{TypeValue}
+
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  operation pure(n: Int64) -> Int64 = n + 1
+
+  -- In a rule body: nothing in the clause says `B`, or `T1`.
+  rule viaTvr(?x) :- ?x <=> tvr()
+  rule pureThunk(?r) :- Error.reify(lambda () -> pure(1), ?r)
+end

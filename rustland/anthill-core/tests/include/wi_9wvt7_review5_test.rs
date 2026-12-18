@@ -287,7 +287,7 @@ const KEYED: &str = r#"
 namespace test.r5.keyedreq
   import anthill.prelude.{Int64, Float, Type, Error, Result}
   import anthill.prelude.Result.{ok, err}
-  import anthill.reflect.{TypeValue, TypePattern}
+  import anthill.reflect.{TypeValue}
   sort Desc
     sort T = ?
     operation describe(x: T) -> Int64
@@ -302,7 +302,7 @@ namespace test.r5.keyedreq
     entity keyed(k: K)
   end
   operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
-  operation catchIt[P](x: P) -> Int64 requires TypePattern[T = P], TypeValue[T = P] =
+  operation catchIt[P](x: P) -> Int64 requires TypeValue[T = P] =
     match Error.reify(lambda () -> Error.raise(x))
       case ok(v) -> 1
       case err(e) -> 2
@@ -321,7 +321,7 @@ namespace test.r5.keyedreq
 fn a_sorts_requirement_is_asked_at_its_construction_not_at_its_type_value() {
     for (shape, call) in [
         ("TypeValue", "  operation ask(x: Keyed[K = Float]) -> Type = tyOf(x)\nend\n"),
-        ("TypePattern", "  operation ask(x: Keyed[K = Float]) -> Int64 = catchIt(x)\nend\n"),
+        ("a boundary", "  operation ask(x: Keyed[K = Float]) -> Int64 = catchIt(x)\nend\n"),
     ] {
         let errs = load_errors_of(&format!("{KEYED}{call}"));
         assert!(errs.is_empty(), "{shape}: the call loads; got {errs:#?}");
@@ -469,17 +469,23 @@ end
 
 /// A PROGRAM SPEC'S CONTRACT IS READ THROUGH THE PROGRAM'S SPECS IT NAMES, and on a spec
 /// operation's call as on a generic one's: `Desc requires Mid[T = T]`, `Mid requires TypeValue[T =
-/// T]`, at `Option[T = (Term) -> Int64]`. Each was advised a row of `Desc` there, refused for its
-/// contract in turn. (At `Option[T = (Int64) -> Int64]` until 077 S3b step 6b, where an arrow
-/// gets the `TypeValue` its parts have, and the contract holds there.) Passes under each of that
-/// step's back-outs, by design: the type with no instance is `Term`, however the arrow is read.
+/// T]`, at `Option[T = (s.V) -> Int64]`, where `s.V` is the slot `Src`'s type leaves unwritten,
+/// which has no `TypeValue`. Each was advised a row of `Desc` there, refused for its contract in
+/// turn. (At `Option[T = (Int64) -> Int64]` until 077 S3b step 6b, where an arrow gets the
+/// `TypeValue` its parts have, and the contract holds there; over `Term` until 077 S3b gave every
+/// sort a `TypeValue`, an opaque one included.) Passes under each of step 6b's back-outs, by
+/// design: the type with no instance is `s.V`, however the arrow is read.
 #[test]
 fn a_programs_spec_with_a_contract_that_holds_nowhere_is_told_so() {
     let two_hops = r#"
 namespace test.r5.contract
   import anthill.prelude.{Int64, Option, Type}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
   sort Mid
     import anthill.prelude.Type
     import anthill.reflect.{TypeValue}
@@ -497,8 +503,8 @@ namespace test.r5.contract
   operation dOf[B](x: B) -> Type requires Desc[T = B] = Desc.d()
 "#;
     for (shape, call) in [
-        ("through a program spec", "  operation ask() -> Type = dOf(some(lambda (y: Term) -> 1))\nend\n"),
-        ("a spec operation's call", "  operation ask() -> Int64 = Desc.e(some(lambda (y: Term) -> 1))\nend\n"),
+        ("through a program spec", "  operation ask(s: Src) -> Type = dOf(some(lambda (y: s.V) -> 1))\nend\n"),
+        ("a spec operation's call", "  operation ask(s: Src) -> Int64 = Desc.e(some(lambda (y: s.V) -> 1))\nend\n"),
     ] {
         let errs = load_errors_of(&format!("{two_hops}{call}"));
         assert_refused_naming(
@@ -518,7 +524,7 @@ namespace test.r5.contract
 
 /// AN `Error.reify` OF A RAISE AT AN APPLICATION HOLDING THE CALLER'S PARAMETER IS REFUSED AT
 /// LOAD, and the clause it names answers: `Error.raise(some(x))` over `x: C`. The boundary's
-/// spec (`ErrorTag` then, `TypePattern` since WI-20261016-YM8HD) has its one row at a
+/// spec (`ErrorTag` then, `TypePattern` from WI-20261016-YM8HD until 077 S3b) has its one row at a
 /// parameter, so the reading asked for a row of it at the application's sort and found none:
 /// the program loaded and died "entered with no `ErrorTag` evidence". The
 /// parameter's order in the spec does not decide it either: `Spec2` with `T` before `A` and after.
@@ -706,23 +712,27 @@ end
     assert_eq!(crate::common::show_value(interp.kb(), &v), "Coll[T = Int64]");
 }
 
-/// A PART WITH NO INSTANCE BESIDE THE CALLER'S PARAMETER IS ITS OWN REFUSAL, with the clause
-/// declared or not: `tyOf(pair(x, lambda (y: Term) -> 1))`, whose arrow has no `TypeValue`, `Term`
-/// having none. It was told to declare `requires TypeValue[T = C]`, and with it declared got the
-/// same refusal. A tuple there, or an arrow whose parts have an instance, is no such part: the
-/// clause is what the call lacks, and with it declared the call loads (a tuple since
-/// WI-20261116-411A7, an arrow since 077 S3b step 6b) and runs.
+/// A PART BESIDE THE CALLER'S PARAMETER THAT HAS A `TypeValue` LEAVES THE CLAUSE AS WHAT THE CALL
+/// LACKS: `tyOf(pair(x, …))` over `x: C`, the other part a tuple, an arrow, or an arrow over the
+/// opaque `Term`. Without the clause the call is refused naming `requires TypeValue[T = C]`; with it
+/// the call loads and runs — `same` true and `other` false, by value.
 ///
-/// Until that step every arrow was refused here, as "a STRUCTURAL FORMER". With the arrow not
-/// read as the `Function` it is (the temporary back-out `a`), the plain arrow's two rows fail;
-/// with the effect row given no `TypeValue` of its own (`r`), its `same` answers `false`, `E`
-/// being `Nothing`.
+/// The arrow over `Term` was this test's refusal until 077 S3b gave every sort a `TypeValue`, an
+/// opaque one included: refused with the clause declared or not, "its carrier
+/// `anthill.prelude.Pair[A = C, B = Term -> Int64]` holds `Term -> Int64`" (this row at
+/// e3415920c). No part with no `TypeValue` is left that a `requires` could not cover: a type
+/// parameter or a slot a parameter's type leaves unwritten (`s.V`) is covered by one. Until 077
+/// S3b step 6b every arrow was refused here, as "a STRUCTURAL FORMER". With the arrow not read as
+/// the `Function` it is (the temporary back-out `a`), the plain arrow's two rows fail; with the
+/// effect row given no `TypeValue` of its own (`r`), its `same` answers `false`, `E` being
+/// `Nothing`. With no `SortInfo` written for an opaque sort (`load_abstract_sort`), the arrow over
+/// `Term` is refused again, with the clause declared.
 #[test]
-fn a_part_with_no_instance_beside_the_callers_parameter_is_its_refusal() {
+fn a_part_beside_the_callers_parameter_leaves_the_clause_as_what_the_call_lacks() {
     // `same` compares what `f(true)` answers with the type written out, and `other` with one
     // that differs in a part: compared by value, since the term holds a type application's
     // arguments in interning order, `Function`'s `E` first.
-    let program = |clause: &str, other: &str| {
+    let program = |clause: &str, other: &str, want: &str, wrong: &str| {
         format!(
             r#"
 namespace test.r5.former
@@ -734,30 +744,30 @@ namespace test.r5.former
   operation same() -> Bool = PartialEq.eq(f(true), Pair[A = Bool, B = {want}])
   operation other() -> Bool = PartialEq.eq(f(true), Pair[A = Bool, B = {wrong}])
 end
-"#,
-            want = if other.starts_with('(') { "(Int64, Int64)" } else { "Function[A = Int64, B = Int64, E = {}]" },
-            wrong = if other.starts_with('(') { "(Int64, String)" } else { "Function[A = String, B = Int64, E = {}]" },
+"#
         )
     };
-    for clause in ["", " requires TypeValue[T = C]"] {
-        let errs = load_errors_of(&program(clause, "lambda (y: Term) -> 1"));
+    for (shape, other, want, wrong) in [
+        ("a tuple", "(1, 2)", "(Int64, Int64)", "(Int64, String)"),
+        (
+            "an arrow",
+            "lambda (y: Int64) -> y",
+            "Function[A = Int64, B = Int64, E = {}]",
+            "Function[A = String, B = Int64, E = {}]",
+        ),
+        (
+            "an arrow over an opaque sort",
+            "lambda (y: Term) -> 1",
+            "Function[A = Term, B = Int64, E = {}]",
+            "Function[A = String, B = Int64, E = {}]",
+        ),
+    ] {
         assert_refused_naming(
-            &errs,
-            &[
-                "its carrier `anthill.prelude.Pair[A = C, B = Term -> Int64]` holds `Term -> Int64`",
-                "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
-            ],
-            &format!("`{clause}`"),
-        );
-        assert!(errs.iter().all(|e| !e.contains("Declare `requires")), "{errs:#?}");
-    }
-    for (shape, other) in [("a tuple", "(1, 2)"), ("an arrow", "lambda (y: Int64) -> y")] {
-        assert_refused_naming(
-            &load_errors_of(&program("", other)),
+            &load_errors_of(&program("", other, want, wrong)),
             &["Declare `requires anthill.reflect.TypeValue[T = C]` on `test.r5.former.f`"],
             &format!("{shape}, no clause"),
         );
-        let mut interp = crate::common::interp_for(&program(" requires TypeValue[T = C]", other));
+        let mut interp = crate::common::interp_for(&program(" requires TypeValue[T = C]", other, want, wrong));
         for (op, want) in [("same", true), ("other", false)] {
             let v = interp
                 .call(&format!("test.r5.former.{op}"), &anthill_core::eval::HostValue::all(&[]))

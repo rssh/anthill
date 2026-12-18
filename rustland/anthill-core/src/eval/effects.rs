@@ -77,7 +77,7 @@ pub enum HandlerAction {
     /// payload is an ordinary opaque `Value`, untagged.
     ///
     /// Applied only where the raise point admits the type, by the test a boundary runs
-    /// (`TypePattern.admits`): for the `Error` handler the raise it answers, so every boundary
+    /// (`type_admits`): for the `Error` handler the raise it answers, so every boundary
     /// that would catch that raise still catches the throw; for a handler of another effect
     /// the `Error` label of the operation it performs, none where its row declares none.
     /// Otherwise [`HandlerErrorReason::ThrowNotAdmitted`](super::HandlerErrorReason).
@@ -530,7 +530,8 @@ impl Interpreter {
     }
 
     /// Whether the raise point `at` admits `thrown`: the test a boundary runs
-    /// (`TypePattern.admits`), on the types the two carry as a boundary reads a raise's
+    /// (`type_admits`, `Interpreter::boundary_admits`), on the types the two carry as a
+    /// boundary reads a raise's
     /// ([`Self::raised_type_value`]) — so a raise of the unknown type is admitted only where
     /// the raise point's type is unknown too.
     fn throw_admitted(&mut self, at: &RaiseAt<'_>, thrown: &RaisedType) -> Result<bool, EvalError> {
@@ -540,7 +541,7 @@ impl Interpreter {
         let pattern = self.raised_type_value(admits)?;
         let thrown = self.raised_type_value(thrown)?;
         crate::kb::typing::type_pattern_admits(&self.kb, &pattern, &thrown)
-            .map_err(|u| EvalError::TypePatternUnjudged { detail: u.detail(&self.kb) })
+            .map_err(|u| EvalError::TypeAdmitsUnjudged { detail: u.detail(&self.kb) })
     }
 
     fn throw_not_admitted(

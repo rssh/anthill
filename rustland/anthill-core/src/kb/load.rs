@@ -1379,19 +1379,6 @@ pub enum LoadError {
         /// The `provides` clause.
         span: Span,
     },
-    /// Proposal 071 §1.2 — a `provides anthill.reflect.TypePattern[…]` other than its one
-    /// row, `TypeValuePattern`'s `provides TypePattern[T = T] :- TypeValue[T = T]` at its own
-    /// `T` (`typing::written_type_pattern_provisions`). Refused wherever it is written, as
-    /// [`Self::HandWrittenTypeValue`] is: a sort's body, a `namespace <Carrier>` block —
-    /// `TypeValuePattern`'s own address among them — or a witness sort.
-    ///
-    /// The same soundness rule. A pattern says which types it admits, and a written
-    /// `admits` would make that a claim: a boundary typed at `Boom` delivering an `Other`
-    /// inside its `Result`, or letting a `Boom` escape a row that no longer holds it.
-    HandWrittenTypePattern {
-        /// The provider the row was written for, qualified.
-        provider: String,
-    },
     /// WI-20260831-V25N3 — an effect label written in a ROW TYPE-ARGUMENT
     /// (`s: Spec[E = {Beep}]`) that names no registered kind, or a `Modify` whose
     /// target is not a place. §5.5 judges a row element ONCE, AT ITS ORIGIN, so a
@@ -4383,10 +4370,6 @@ impl LoadError {
             LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
                 format!("{}: {}", loc.format_start(*span), sort_domain_off_its_carrier_message(provider, at, *arrow))
             }
-            LoadError::HandWrittenTypePattern { provider } => {
-                format!("a `provides anthill.reflect.TypePattern[…]` is written for '{}', but `TypePattern` has one row, `TypeValuePattern`'s, and no other may be written: a written `admits` would make what a type pattern admits a claim instead of a fact. Delete the clause: a type with a `TypeValue` instance is already a pattern.",
-                    provider)
-            }
             LoadError::KeyWithoutEq {
                 container,
                 param,
@@ -7208,14 +7191,6 @@ impl std::fmt::Display for LoadError {
                     sort_domain_off_its_carrier_message(provider, at, *arrow),
                     span.start,
                     span.end
-                )
-            }
-            LoadError::HandWrittenTypePattern { provider } => {
-                write!(
-                    f,
-                    "a `provides anthill.reflect.TypePattern[…]` is written for '{}', but \
-                     `TypePattern` has one row, `TypeValuePattern`'s, and no other may be written",
-                    provider,
                 )
             }
         }
@@ -20077,8 +20052,8 @@ fn load_phase_inner(
         ));
     }
     mark!("load_derived_eq_members");
-    // WI-20260919-HXGXF — no `TypeValue` or `TypePattern` is written: refused here, before the
-    // typer, where every row of either relation is a program's. Each `TypeValue` is made from
+    // WI-20260919-HXGXF — no `TypeValue` is written: refused here, before the typer, where
+    // every row of the relation is a program's. Each `TypeValue` is made from
     // the type where a call needs it (`typing::synth`'s `sort_type_value_instance`); none is
     // stored (077 S3b, the step after 6b++).
     all_errors.extend(super::type_value_derive::run(kb));
@@ -50013,6 +49988,18 @@ impl<'a> Loader<'a> {
             self.record_alias_target(sort_term, &s.definition, stands_for);
             self.refuse_public_alias_of_internal(sort_term, s);
         }
+        // 077 S3b, one `TypeValue` (the user, 2026-12-17: "SortInfo should show all sorts") — a
+        // sort a namespace declares opaque (`sort Term = ?`, proposal 074 §2) is a sort, and has
+        // the record every sort has: kind "abstract", its definition a variable, no constructor,
+        // no parameter. Its operations are those its entries declare (`namespace Handle … end`),
+        // which `merge_secondary_entry_operations` adds. Before, it had none, and every reader
+        // that takes a missing record as "not a sort" read it so: no `TypeValue`
+        // (`type_value_is_made_for`), no operation table (`build_sort_ops_table`), no listing.
+        let sym = self.kb.name_term_sym(sort_term);
+        if matches!(s.definition, TypeExpr::Variable { .. }) && self.kb.opaque_sorts.contains(&sym) {
+            self.defined_sorts.push(sym);
+            self.emit_sort_info(sym, false, "abstract", &[], &[], &[], &[], ClauseKind::Sort, domain);
+        }
 
         // Emit DescriptionInfo facts for all description blocks
         for desc_text in &s.descriptions {
@@ -51710,9 +51697,9 @@ impl<'a> Loader<'a> {
             // A spec that is no sort with a dictionary over a parameter (proposal 074 §2: one
             // with values of its own, an operation-free one) states its requirement at the type
             // the variable is, as an operation's `requires` line does; there is no carrier to
-            // check the variable against. `TypePattern[T = P]` is now one with a dictionary
-            // (`admits` is its operation, receiving on no parameter): its member spelling is
-            // held to the carrier `HeadMember` names, its sole parameter `T`.
+            // check the variable against. `TypeValue[T = P]` is one with a dictionary
+            // (`type_value` is its operation, receiving on no parameter): its member spelling
+            // is held to the carrier `HeadMember` names, its sole parameter `T`.
             let over_a_parameter = super::typing::spec_over_parameter(self.kb, spec).is_some();
             if is_carrier && over_a_parameter && (!named_args.is_empty() || pos_args.len() > 1) {
                 let member = self.kb.intern(&key);
