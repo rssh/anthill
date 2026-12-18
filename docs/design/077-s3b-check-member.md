@@ -6669,7 +6669,7 @@ written for this case (`defaulted_call_target`: "a call of `Sp2.name` that no di
 `Mid.name`, which `V` supplies for it, reads the requirements of `Mid`, and a dictionary of `Sp2`
 at `V` carries no slot for them"). Before, it ran the default and answered 1. Laying out a member's
 frame for each application the dictionary carries (its `at`, WI-20261122-CXR5B) would answer all
-of these. Not filed; asked of the user.
+of these. Filed (the user, 2026-12-18) as WI-20261218-S7SQQ.
 
 **Found by the review, fixed.** A member the derivation supplies runs at the provider's own row
 of the member's sort. Read off the member's signature alone, a parameter of that sort the signature
@@ -6701,3 +6701,70 @@ merge of origin/main at d74e1392a (MEASURED 2026-12-17): `scripts/test.sh` 13 69
 verdict moved; the provision oracle (`ANTHILL_PROVISION_ORACLE=1`, `anthill-core`), on the shared
 base and under `ANTHILL_TEST_TWO_STEP_LOAD=1`, 12 597 passed, 0 failed each, the oracle observed ON.
 No stdlib file changed.
+
+**A diamond of derived provisions, fixed** (2026-12-18; the user, "About diamond - yes, can fix
+online", after asking whether the two-type gap was diamond inheritance; it is not: there each type
+has one answer). `Mid1` and `Mid2` each `provides Sp2[T = T]` and write a `name` of their own
+(60 and 510 at `Int64`); `V provides Mid1[T = Int64]` and `V provides Mid2[T = Int64]`. The
+derivation gives `V` one provision of `Sp2[T = Int64]`, reached through both. Kernel-language
+§8.7, Instance coherence: "Two routes to `A[X]` agree unless a call site deliberately says
+otherwise".
+
+The derivation (`forwarded_rows_to_derive`) kept the route it met first: the second `provides`
+found the first one's row pending, or already asserted, and was skipped. So the order the two
+`provides` are written in chose the member, silently. Measured with the CLI
+(`docs/measurements/077-s3b/derived-member/diamond*.anthill`), `Sp2.name(3)` and the dispatch
+through `Dictionary.instance[Sp2[T = Int64]]()`:
+
+| program | f0dca7791 | 7b4d8592b | fixed |
+|---|---|---|---|
+| `diamond` (a default), `Mid1` written first | 1, 1 | 60, 60 | refused at load |
+| `diamond-swapped`, `Mid2` first | 1, 1 | 510, 510 | refused at load |
+| `diamond-bodyless`, either order | 60 or 510; the dictionary call panics | 60 or 510 | refused at load |
+| `diamond-hop` (`V provides Top`, `Top provides Mid2[T = T]`) | not measured | not measured | refused at load |
+| `diamond-dict-only` (no call by name) | not measured | not measured | refused at load, at `Dictionary.instance` |
+| `diamond-silent` (`Mid2` writes no `name`), either order | not measured | 60, or 1 with `Mid2` first (the test's back-out) | 60, 60 |
+| `diamond-shared` (`Left`, `Right` → `Base`, which writes `name`) | 1, 1; with no default, 60 and a panic through the dictionary | 60, 60 | 60, 60 |
+| `diamond-own` (`V` writes `name(x: Int64) = x * 2`) | 6, 6 | 6, 6 | 6, 6 |
+| `diamond-noV` (`Mid1`, `Mid2`, no `V`) | — | refused at `Dictionary.instance`: "ambiguous among providers" | the same |
+
+The refusal: "a call of `dd.Sp2.name` that no dictionary can answer: `dd.V` provides
+`dd.Sp2[T = Int64]` through `dd.Mid1` and through `dd.Mid2`, and they write `name` differently
+(`dd.Mid1.name` through `dd.Mid1`, `dd.Mid2.name` through `dd.Mid2`). Two routes to one provision
+must agree: write `name` on `dd.V`, which answers before them".
+
+What changed:
+- The derivation keeps every route (`KnowledgeBase::derived_provision_routes_of`; the first is
+  still `derived_provision_origin_of`, which names the row's provenance). A route found in the
+  same round is recorded on the pending row; one found in a later round, on the asserted row.
+  A row the carrier wrote itself has no route.
+- The walk (`member_of_the_derivation`) reads each route: the member its spec writes, or what
+  that spec's own derived row supplies. Two different members are `ProviderSupplyRefusal::Routes`,
+  raised at load where the call is typed (`TypeError::DictionaryCannotAnswer`) and at run time
+  where a dispatch meets it. One member through two routes answers.
+- The dictionary build (`instance_supplier_tie`) asks every operation of a spec whose provision
+  is reached through two routes, not only the bound ones, so `Dictionary.instance` is refused at
+  load. Its message (`build_spec_dictionary_in`) now says the tie's sentence; before, a tie there
+  read "no dictionary this scope can build or hold", for two suppliers too.
+
+A route that writes nothing does not contradict one that writes `name` (`diamond-silent`): the
+spec's default is what a provision answers where no member is written, and one is. That is
+decided here, and is not in the spec text.
+
+**Found on the way, not fixed:** without `V`, `Mid1` and `Mid2` both provide `Sp2` at `Int64`.
+`Dictionary.instance[Sp2[T = Int64]]()` is refused as ambiguous between them, but `Sp2.name(3)`
+alone (no `Dictionary.instance` call in the file) answers 1, the default
+(`diamond-noV` with its dictionary call removed, MEASURED 2026-12-18).
+
+Tests: `wi1109_derived_row_diamond_test` (7). Back-outs, each measured with the file through a
+temporary switch, removed: the routes the derivation keeps, and the walk reading the first route
+alone, fail five each (four load clean, and the silent route answers 1); the check at the
+dictionary build fails `the_dictionary_of_a_diamond_is_refused_where_it_is_built` (loads clean),
+and so does its sentence (no route named). The two controls (`routes_to_one_member_answer_it`,
+`the_carriers_own_member_settles_a_diamond`) pass in each. The run-time face
+(`EvalError::dispatch_refused`) is not driven by a test: every diamond program is refused at load
+first.
+
+Reviewed (`/code-review high`, 2026-12-18): five findings. Fixed: two in comments and this record.
+Left: the silent route's rule and the no-`V` call by name (both above, for the user), and the
+sentence's fallback where no spec is known, which `per_application_supply` shares. Gate, on 7b4d8592b (MEASURED 2026-12-18): scripts/test.sh 13 700 / 0 / 26, 36 binaries (13 693 + the 7 new); scripts/families.sh green, no verdict moved; the provision oracle on the shared base and two-step, 12 604 / 0 each, observed ON. No stdlib file changed.

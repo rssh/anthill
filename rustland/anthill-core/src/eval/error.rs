@@ -597,6 +597,19 @@ impl EvalError {
                     &applications,
                 ),
             },
+            crate::kb::typing::ProviderSupplyRefusal::Routes {
+                provider,
+                application,
+                routes,
+            } => EvalError::UndeterminedDictionaryDispatch {
+                detail: crate::kb::typing::routes_supply(
+                    kb,
+                    spec_op,
+                    provider,
+                    application.as_ref(),
+                    &routes,
+                ),
+            },
         }
     }
 

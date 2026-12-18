@@ -1,0 +1,38 @@
+namespace dds
+  import anthill.prelude.{Int64, String}
+  import anthill.realization.runtime.Dictionary
+  sort Sz
+    sort T = ?
+    operation tagOf() -> Int64
+  end
+  sort IntSz
+    provides Sz[T = Int64]
+    operation tagOf() -> Int64 = 10
+  end
+  sort Sp2
+    sort T = ?
+    operation name(x: T) -> Int64 = 1
+  end
+  sort Base
+    sort T = ?
+    requires Sz[T = T]
+    provides Sp2[T = T]
+    operation name(x: T) -> Int64 = Sz[T = T].tagOf() + 50
+  end
+  sort Left
+    sort T = ?
+    provides Base[T = T]
+  end
+  sort Right
+    sort T = ?
+    provides Base[T = T]
+  end
+  sort V
+    entity v
+    provides Left[T = Int64]
+    provides Right[T = Int64]
+  end
+  operation atInt() -> Int64 = Sp2.name(3)
+  operation nameVia(d: Sp2, x: d.T) -> Int64 = Sp2.name(x)
+  operation viaDictAtInt() -> Int64 = nameVia(Dictionary.instance[Sp2[T = Int64]](), 3)
+end

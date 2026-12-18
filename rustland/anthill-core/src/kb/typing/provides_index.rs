@@ -1669,6 +1669,7 @@ pub(super) fn is_param_forwarding<V: TermView>(
 /// the module's existing `ProvisionRow` (which carries a provider and a spec VIEW) —
 /// this one is the raw (carrier, spec base, bindings) triple the pass indexes on.
 struct DecodedProvision {
+    pub(super) rid: crate::kb::RuleId,
     pub(super) carrier: Symbol,
     pub(super) base: Symbol,
     pub(super) bindings: SmallVec<[(Symbol, Value); 2]>,
@@ -1693,6 +1694,7 @@ struct DecodedProvision {
 fn decoded_provision_rows(kb: &KnowledgeBase) -> Vec<DecodedProvision> {
     provides_rows(kb)
         .map(|row| DecodedProvision {
+            rid: row.rid,
             carrier: kb.canonical_sort_sym(row.provider),
             base: kb.canonical_sort_sym(row.spec_base),
             bindings: row.bindings(kb),
@@ -1851,7 +1853,11 @@ pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
     // on the second, which is what ends the loop.
     const ROUNDS: usize = 8;
     for _round in 0..ROUNDS {
-        let pending = forwarded_rows_to_derive(kb);
+        let ForwardedRows { pending, routes } = forwarded_rows_to_derive(kb);
+        // A row derived in an earlier round, reached through another spec now.
+        for (rid, origin) in routes {
+            kb.add_derived_provision_route(rid, origin);
+        }
         if pending.is_empty() {
             return;
         }
@@ -1861,6 +1867,9 @@ pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
             // Provenance, so a later refusal against this row can say where it came
             // from instead of naming a `provides` clause the author never wrote.
             kb.mark_derived_provision(rid, row.source_spec);
+            for &origin in &row.also_through {
+                kb.add_derived_provision_route(rid, origin);
+            }
             if !row.clauses.is_empty() {
                 assert_forwarded_conditions(kb, &row, view);
             }
@@ -1872,7 +1881,11 @@ pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
     // below would then be raised on a COMPLETE fixpoint, with a message saying rows are
     // missing when none are. Ask once more; only a still-non-empty set is the failure the
     // assertion is about.
-    if forwarded_rows_to_derive(kb).is_empty() {
+    let ForwardedRows { pending, routes } = forwarded_rows_to_derive(kb);
+    for (rid, origin) in routes {
+        kb.add_derived_provision_route(rid, origin);
+    }
+    if pending.is_empty() {
         return;
     }
     // FALLING OUT OF THE LOOP MEANS THE LAST ROUND STILL HAD WORK, so rows a further
@@ -2231,6 +2244,10 @@ pub(super) struct ForwardedRow {
     pub(super) target: Symbol,
     /// The spec whose provision it is forwarded from.
     pub(super) source_spec: Symbol,
+    /// The other specs the same round reaches the same row through, each once: `V provides
+    /// Mid1[T = Int64]` and `V provides Mid2[T = Int64]`, both forwarding to `Sp2`, give one
+    /// row of `Sp2[T = Int64]`, from `Mid1` and also through `Mid2`.
+    pub(super) also_through: Vec<Symbol>,
     /// Keyed by the TARGET's parameter LOCAL NAMES, already translated through
     /// [`forwarding_param_map`].
     pub(super) bindings: Vec<(String, Value)>,
@@ -2247,9 +2264,25 @@ pub(super) struct ForwardedRow {
     pub(super) unconditioned_too: bool,
 }
 
+/// What one round of the derivation finds.
+pub(super) struct ForwardedRows {
+    /// The rows not already present.
+    pub(super) pending: Vec<ForwardedRow>,
+    /// A row derived in an earlier round that this one reaches through another spec, with
+    /// that spec ([`KnowledgeBase::add_derived_provision_route`]).
+    pub(super) routes: Vec<(crate::kb::RuleId, Symbol)>,
+}
+
 /// One round: every (carrier, forwarded floor) row not already present, with the source
-/// spec that produced it and the source's conditions. Reads only — the caller asserts.
-pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> Vec<ForwardedRow> {
+/// spec that produced it and the source's conditions, and every other spec a row is reached
+/// through. Reads only — the caller asserts.
+///
+/// EVERY ROUTE IS KEPT, not the first one met. `V provides Mid1[T = Int64]` beside
+/// `V provides Mid2[T = Int64]`, each forwarding to `Sp2` and writing its own `name`, give
+/// one row of `Sp2[T = Int64]`; read with one origin, `Sp2.name(3)` ran `Mid1.name` (60),
+/// and with the two `provides` written the other way round `Mid2.name` (510), silently
+/// (MEASURED 2026-12-18). A row the carrier wrote itself has no route: its own text answers.
+pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> ForwardedRows {
     let rows = decoded_provision_rows(kb);
 
     let conditioned = conditioned_provision_pairs(kb);
@@ -2279,22 +2312,28 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> Vec<ForwardedRow> 
         }
     }
     if forwards.is_empty() {
-        return Vec::new();
+        return ForwardedRows {
+            pending: Vec::new(),
+            routes: Vec::new(),
+        };
     }
 
-    // (carrier, spec) -> the bindings it is ALREADY provided at. Fill silence, never
-    // overwrite speech — and binding-precisely, so a row at OTHER bindings cannot
-    // suppress the one actually needed.
-    let mut existing: std::collections::HashMap<(Symbol, Symbol), Vec<&[(Symbol, Value)]>> =
-        std::collections::HashMap::new();
+    // (carrier, spec) -> the bindings it is ALREADY provided at, each with its row. Fill
+    // silence, never overwrite speech — and binding-precisely, so a row at OTHER bindings
+    // cannot suppress the one actually needed.
+    let mut existing: std::collections::HashMap<
+        (Symbol, Symbol),
+        Vec<(&[(Symbol, Value)], crate::kb::RuleId)>,
+    > = std::collections::HashMap::new();
     for r in &rows {
         existing
             .entry((r.carrier, r.base))
             .or_default()
-            .push(&r.bindings);
+            .push((&r.bindings, r.rid));
     }
 
     let mut pending: Vec<ForwardedRow> = Vec::new();
+    let mut routes: Vec<(crate::kb::RuleId, Symbol)> = Vec::new();
     for r in &rows {
         // The forwarding row itself is what is being read THROUGH, never a carrier of it.
         if same_sort_canonical(kb, r.carrier, r.base) {
@@ -2376,32 +2415,50 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> Vec<ForwardedRow> 
             // silent drop on the very path that backs the candidate exclusion: the
             // conversion is excluded whether or not this fires, so a skip here DELETES the
             // answer rather than relocating it.
-            let already = existing
-                .get(&(r.carrier, *target))
-                .is_some_and(|rows| rows.iter().any(|b| bindings_cover_named(kb, b, &asked)));
+            let covering = existing.get(&(r.carrier, *target)).and_then(|rows| {
+                rows.iter()
+                    .find(|(b, _)| bindings_cover_named(kb, b, &asked))
+                    .map(|(_, rid)| *rid)
+            });
+            // A derived row reached again, through another spec, keeps that route too.
+            if let Some(rid) = covering {
+                let known = kb.derived_provision_routes_of(rid);
+                if !known.is_empty()
+                    && !known.contains(&r.base)
+                    && !routes.contains(&(rid, r.base))
+                {
+                    routes.push((rid, r.base));
+                }
+            }
+            let already = covering.is_some();
             // AND THE PENDING TEST IS BINDING-AWARE, which WI-1111 measured the cost of:
             // keyed on the (carrier, target) PAIR alone it derived at most ONE binding per
             // round, so a carrier providing the forwarder at N distinct bindings needed N
             // rounds and nine of them exhausted `ROUNDS` — tripping the settle assertion in
             // a debug build and silently dropping rows in a release one. Driven by
             // `nine_bindings_of_one_forwarder_all_derive`.
-            if already
-                || pending.iter().any(|p| {
-                    p.carrier == r.carrier
-                        && p.target == *target
-                        && bindings_cover_named_pairs(
-                            kb,
-                            &p.bindings.iter().chain(&p.operations).cloned().collect::<Vec<_>>(),
-                            &asked,
-                        )
-                })
-            {
+            if already {
+                continue;
+            }
+            if let Some(p) = pending.iter_mut().find(|p| {
+                p.carrier == r.carrier
+                    && p.target == *target
+                    && bindings_cover_named_pairs(
+                        kb,
+                        &p.bindings.iter().chain(&p.operations).cloned().collect::<Vec<_>>(),
+                        &asked,
+                    )
+            }) {
+                if p.source_spec != r.base && !p.also_through.contains(&r.base) {
+                    p.also_through.push(r.base);
+                }
                 continue;
             }
             pending.push(ForwardedRow {
                 carrier: r.carrier,
                 target: *target,
                 source_spec: r.base,
+                also_through: Vec::new(),
                 bindings: mapped,
                 operations,
                 clauses: clauses.clone(),
@@ -2409,7 +2466,7 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> Vec<ForwardedRow> 
             });
         }
     }
-    pending
+    ForwardedRows { pending, routes }
 }
 
 /// The `:- goals` tail of a forwarded row, filed as the loader files a written one

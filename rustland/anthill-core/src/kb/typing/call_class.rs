@@ -860,6 +860,15 @@ pub(crate) enum ProviderSupplyRefusal {
         provider: Symbol,
         applications: SmallVec<[ProvisionApplication; 2]>,
     },
+    /// The provider's provision of the spec at `application` is derived through two specs
+    /// that write the operation differently ([`member_of_the_derivation`]): each route, the
+    /// spec it goes through and the member it writes. `V provides Mid1[T = Int64]` beside
+    /// `V provides Mid2[T = Int64]`, each forwarding to `Sp2` with a `name` of its own.
+    Routes {
+        provider: Symbol,
+        application: Option<SpecApplication>,
+        routes: DerivedRoutes,
+    },
 }
 
 impl ProviderSupplyRefusal {
@@ -896,6 +905,13 @@ impl ProviderSupplyRefusal {
             } => UnsuppliedDispatch::PerApplication {
                 detail: per_application_supply(kb, spec_op, provider, &applications),
             },
+            ProviderSupplyRefusal::Routes {
+                provider,
+                application,
+                routes,
+            } => UnsuppliedDispatch::Routes {
+                detail: routes_supply(kb, spec_op, provider, application.as_ref(), &routes),
+            },
         }
     }
 }
@@ -913,9 +929,33 @@ pub enum UnsuppliedDispatch {
     },
     /// [`per_application_supply`]'s sentence.
     PerApplication { detail: String },
+    /// [`routes_supply`]'s sentence.
+    Routes { detail: String },
 }
 
 impl UnsuppliedDispatch {
+    /// The refusal as one sentence, where it is met building a dictionary a call asked for
+    /// (`Dictionary.instance[…]()`), in the words its other faces use.
+    pub(crate) fn sentence(self, kb: &KnowledgeBase, spec_op: Symbol) -> String {
+        match self {
+            UnsuppliedDispatch::Tie {
+                carrier,
+                candidates,
+                repair,
+            } => ambiguous_spec_op_dispatch_message(
+                kb.qualified_name_of(spec_op),
+                kb.qualified_name_of(carrier),
+                &candidates,
+                repair,
+                None,
+            ),
+            UnsuppliedDispatch::PerApplication { detail } | UnsuppliedDispatch::Routes { detail } => format!(
+                "a call of `{}` that no dictionary can answer: {detail}",
+                kb.qualified_name_of(spec_op),
+            ),
+        }
+    }
+
     /// The refusal at the call of `spec_op`, or at a call building the dictionary of the
     /// requirement `in_dictionary` names.
     pub(crate) fn type_error(
@@ -937,11 +977,13 @@ impl UnsuppliedDispatch {
                 repair,
                 in_dictionary,
             },
-            UnsuppliedDispatch::PerApplication { detail } => TypeError::DictionaryCannotAnswer {
-                span,
-                op: spec_op,
-                detail,
-            },
+            UnsuppliedDispatch::PerApplication { detail } | UnsuppliedDispatch::Routes { detail } => {
+                TypeError::DictionaryCannotAnswer {
+                    span,
+                    op: spec_op,
+                    detail,
+                }
+            }
         }
     }
 }
@@ -980,6 +1022,41 @@ pub(crate) fn per_application_supply(
         each.join("; "),
         p = kb.qualified_name_of(provider),
         n = applications.len(),
+    )
+}
+
+/// The sentence of a provision reached through two specs that write `spec_op` differently,
+/// shared by its load face ([`ProviderSupplyRefusal::type_error`]) and its eval face
+/// (`EvalError::dispatch_refused`).
+pub(crate) fn routes_supply(
+    kb: &KnowledgeBase,
+    spec_op: Symbol,
+    provider: Symbol,
+    application: Option<&SpecApplication>,
+    routes: &[(Symbol, Symbol)],
+) -> String {
+    let op_qn = kb.qualified_name_of(spec_op);
+    let short = short_name_of(op_qn);
+    let spec_sym = impl_parent_of_op(kb, spec_op);
+    let spec = application
+        .and_then(|application| application.display_of(kb, spec_sym))
+        .unwrap_or_else(|| spec_sym.map_or(op_qn, |s| kb.qualified_name_of(s)).to_string());
+    let through: Vec<String> = routes
+        .iter()
+        .map(|(origin, _)| format!("`{}`", kb.qualified_name_of(*origin)))
+        .collect();
+    let each: Vec<String> = routes
+        .iter()
+        .map(|(origin, member)| {
+            format!("`{}` through `{}`", kb.qualified_name_of(*member), kb.qualified_name_of(*origin))
+        })
+        .collect();
+    format!(
+        "`{p}` provides `{spec}` through {}, and they write `{short}` differently ({}). Two routes \
+         to one provision must agree: write `{short}` on `{p}`, which answers before them",
+        through.join(" and through "),
+        each.join(", "),
+        p = kb.qualified_name_of(provider),
     )
 }
 
@@ -1157,9 +1234,16 @@ pub(crate) fn resolve_op_target_at(
     match suppliers.as_slice() {
         // What the provision the provider's row is derived through supplies comes before the
         // default and before what the provider's table inherits by name.
-        [] => Ok(member_of_the_derivation(kb, impl_sym, spec_sort, spec_op, op_short_sym, application)
-            .filter(|&member| defaulted.is_none() || op_is_interpretable(kb, member))
-            .unwrap_or_else(|| if defaulted.is_some() { spec_op } else { inherited() })),
+        [] => match member_of_the_derivation(kb, impl_sym, spec_sort, spec_op, op_short_sym, application) {
+            Err(routes) => Err(ProviderSupplyRefusal::Routes {
+                provider: impl_sym,
+                application: application.cloned(),
+                routes,
+            }),
+            Ok(member) => Ok(member
+                .filter(|&member| defaulted.is_none() || op_is_interpretable(kb, member))
+                .unwrap_or_else(|| if defaulted.is_some() { spec_op } else { inherited() })),
+        },
         [only] => Ok(only.target),
         _ => Err(ProviderSupplyRefusal::Tie {
             carrier,
@@ -1187,11 +1271,23 @@ pub(crate) fn resolve_op_target_at(
 /// where `Top` writes one. A derived row is made from rows of an earlier round, so the walk back
 /// ends.
 ///
-/// `None` where the provider's row of the spec is not derived, where it is the provision a sort
-/// with abstract values makes for its carriers ([`read_at_the_carrier`]: proposal 073 §2's route
-/// answers that one), where no spec on the way writes a member that supplies `spec_op`
-/// ([`carrier_own_op`]), and where the provider's rows give two. Several rows are read at
-/// `application` where one is named.
+/// A ROW REACHED THROUGH TWO SPECS reads both (`KnowledgeBase::derived_provision_routes_of`):
+/// `V provides Mid1[T = Int64]` beside `V provides Mid2[T = Int64]`, each forwarding to `Sp2`,
+/// give `V` one row of `Sp2[T = Int64]`. Where the two write `name` differently, that is `Err`
+/// with each route, the spec it goes through and the member it writes: kernel-language §8.7,
+/// "Two routes to `A[X]` agree unless a call site deliberately says otherwise", and nothing at
+/// a call names one route of one provider. Before, the derivation kept the route it met first,
+/// and the order the two `provides` are written in chose: `Sp2.name(3)` answered 60 written one
+/// way and 510 the other (MEASURED 2026-12-18). Where they write one member (`Left` and `Right`
+/// both forwarding to `Base`, which writes `name`), that member answers. A route that writes
+/// nothing for `spec_op` says nothing, and does not contradict one that writes it: the spec's
+/// default is what a provision answers where no member is written, and one is.
+///
+/// `Ok(None)` where the provider's row of the spec is not derived, where it is the provision a
+/// sort with abstract values makes for its carriers ([`read_at_the_carrier`]: proposal 073 §2's
+/// route answers that one), where no spec on the way writes a member that supplies `spec_op`
+/// ([`carrier_own_op`]), and where the provider's rows give two at two applications and
+/// `application` names neither. Several rows are read at `application` where one is named.
 pub(crate) fn member_of_the_derivation(
     kb: &KnowledgeBase,
     provider: Symbol,
@@ -1199,7 +1295,7 @@ pub(crate) fn member_of_the_derivation(
     spec_op: Symbol,
     op_short_sym: Symbol,
     application: Option<&SpecApplication>,
-) -> Option<Symbol> {
+) -> Result<Option<Symbol>, DerivedRoutes> {
     let spec = kb.canonical_sort_sym(spec_sort);
     let rows: SmallVec<[ProvidesRow; 2]> = provides_rows_of_provider(kb, provider)
         .filter(|row| kb.canonical_sort_sym(row.spec_base) == spec)
@@ -1210,19 +1306,40 @@ pub(crate) fn member_of_the_derivation(
     };
     let mut found: Option<Symbol> = None;
     for row in rows.iter().filter(|row| at_application(row)) {
-        let origin = kb.derived_provision_origin_of(row.rid)?;
-        if read_at_the_carrier(kb, row) {
-            return None;
+        let routes = kb.derived_provision_routes_of(row.rid);
+        if routes.is_empty() || read_at_the_carrier(kb, row) {
+            return Ok(None);
         }
-        let member = carrier_own_op(kb, origin, spec_op, op_short_sym)
-            .or_else(|| member_of_the_derivation(kb, origin, spec_sort, spec_op, op_short_sym, None))?;
+        // What each route writes: its spec's own member, or what that spec's own derived row
+        // supplies in turn. Each member once.
+        let mut written: DerivedRoutes = SmallVec::new();
+        for &origin in routes {
+            let member = match carrier_own_op(kb, origin, spec_op, op_short_sym) {
+                Some(member) => Some(member),
+                None => member_of_the_derivation(kb, origin, spec_sort, spec_op, op_short_sym, None)?,
+            };
+            if let Some(member) = member {
+                if !written.iter().any(|&(_, m)| kb.canonical_sym(m) == kb.canonical_sym(member)) {
+                    written.push((origin, member));
+                }
+            }
+        }
+        let member = match written.as_slice() {
+            [] => return Ok(None),
+            [(_, member)] => *member,
+            _ => return Err(written),
+        };
         match found {
-            Some(other) if kb.canonical_sym(other) != kb.canonical_sym(member) => return None,
+            Some(other) if kb.canonical_sym(other) != kb.canonical_sym(member) => return Ok(None),
             _ => found = Some(member),
         }
     }
-    found
+    Ok(found)
 }
+
+/// The routes of a provision derived through two specs that write an operation differently:
+/// each the spec the route goes through and the member it writes ([`member_of_the_derivation`]).
+pub(crate) type DerivedRoutes = SmallVec<[(Symbol, Symbol); 2]>;
 
 /// Does `provider` provide `spec_op`'s spec by a provision of its own, or is it that spec?
 fn provides_spec_itself(kb: &KnowledgeBase, provider: Symbol, spec_op: Symbol) -> bool {
@@ -1278,7 +1395,10 @@ fn member_through_abstract_provision(
 /// dictionary it was refused only when the call ran.
 ///
 /// Asked of the operations a provision of the provider BINDS, since the one other text a
-/// provider writes for an operation is its member. A provider that supplies an operation
+/// provider writes for an operation is its member — and of every operation of the spec where
+/// the provider's provision of it is derived through two specs, which may write one
+/// differently ([`ProviderSupplyRefusal::Routes`]); a tie between two suppliers among those
+/// operations is refused there too, as it is at the call by name. A provider that supplies an operation
 /// differently at its applications, where a node names none, is the dispatch's to refuse when
 /// the call runs ([`ProviderSupplyRefusal::PerApplication`]).
 pub(crate) fn instance_supplier_tie(
@@ -1316,12 +1436,23 @@ pub(crate) fn instance_supplier_tie(
             }
         }
     }
+    let reached_twice = provides_rows_of_provider(kb, provider).any(|row| {
+        kb.canonical_sort_sym(row.spec_base) == spec_canon
+            && kb.derived_provision_routes_of(row.rid).len() > 1
+    });
+    if reached_twice {
+        for spec_op in crate::kb::op_requirements::operations_of_sort(kb, spec) {
+            if !bound.contains(&spec_op) {
+                bound.push(spec_op);
+            }
+        }
+    }
     let application = tree_application(kb, tree);
     for spec_op in bound {
-        if let Err(tie @ ProviderSupplyRefusal::Tie { .. }) =
+        if let Err(refusal @ (ProviderSupplyRefusal::Tie { .. } | ProviderSupplyRefusal::Routes { .. })) =
             resolve_op_target_at(kb, provider, spec_op, application.as_ref())
         {
-            return Some((spec_op, tie.rendered(kb, spec_op)));
+            return Some((spec_op, refusal.rendered(kb, spec_op)));
         }
     }
     subs.iter().find_map(|sub| instance_supplier_tie(kb, sub))

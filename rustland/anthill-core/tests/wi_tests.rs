@@ -1195,6 +1195,8 @@ mod wi456_sorted_set_tree_test;
 #[path = "include/wi456_no_scope_route_test.rs"]
 mod wi456_no_scope_route_test;
 
+#[path = "include/wi1109_derived_row_diamond_test.rs"]
+mod wi1109_derived_row_diamond_test;
 #[path = "include/wi1109_derived_row_member_test.rs"]
 mod wi1109_derived_row_member_test;
 #[path = "include/wi1109_ordering_tower_test.rs"]

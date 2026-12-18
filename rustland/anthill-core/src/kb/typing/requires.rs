@@ -1057,8 +1057,9 @@ fn derived_members_of_row(
                 return None;
             }
             let short_sym = kb.lookup_symbol(&short)?;
-            let member =
-                member_of_the_derivation(kb, row.provider, row.spec_base, op, short_sym, Some(&application))?;
+            let member = member_of_the_derivation(kb, row.provider, row.spec_base, op, short_sym, Some(&application))
+                .ok()
+                .flatten()?;
             let entered = resolve_op_target_at(kb, row.provider, op, Some(&application)).ok()?;
             (kb.canonical_sym(entered) == kb.canonical_sym(member)).then_some((short, member))
         })

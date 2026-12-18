@@ -2906,7 +2906,13 @@ pub struct KnowledgeBase {
     /// "provides `WeakOrd` but backs no operation `WeakOrd.compare`", word for word what
     /// a carrier that HAD written `provides WeakOrd` gets. This records which spec the
     /// row came from so the diagnostic can say so.
-    derived_provision_origin: std::collections::HashMap<RuleId, Symbol>,
+    ///
+    /// EVERY SPEC THE ROW IS REACHED THROUGH, the first the derivation asserted it from:
+    /// `V provides Mid1[T = Int64]` beside `V provides Mid2[T = Int64]`, each forwarding to
+    /// `Sp2`, give `V` one row of `Sp2[T = Int64]` reached through both. Keeping the first
+    /// alone let the order the two `provides` are written in choose which spec's `name` ran
+    /// there ([`typing::member_of_the_derivation`] reads them all).
+    derived_provision_origin: std::collections::HashMap<RuleId, SmallVec<[Symbol; 1]>>,
 
     /// WI-20261006-SZKV7 — what decided each composite's equality AS THE LAST LOAD LEFT
     /// IT, keyed by canonical sort: who supplied its `eq`, and which provisions of
@@ -4079,12 +4085,31 @@ impl KnowledgeBase {
     /// so the mark and the fact cannot come apart.
     /// WI-1109 — record that `rid` was derived from the carrier's provision of `origin`.
     pub(crate) fn mark_derived_provision(&mut self, rid: RuleId, origin: Symbol) {
-        self.derived_provision_origin.insert(rid, origin);
+        self.derived_provision_origin.insert(rid, SmallVec::from_elem(origin, 1));
     }
 
-    /// The spec whose forwarding produced `rid`, when it was derived.
+    /// Record that the derived row `rid` is reached through the carrier's provision of
+    /// `origin` too, where the derivation asserted it from another spec's. Once per spec.
+    pub(crate) fn add_derived_provision_route(&mut self, rid: RuleId, origin: Symbol) {
+        let routes = self
+            .derived_provision_origin
+            .get_mut(&rid)
+            .expect("a route is added to a row the derivation asserted");
+        if !routes.contains(&origin) {
+            routes.push(origin);
+        }
+    }
+
+    /// The spec whose forwarding produced `rid`, when it was derived: the first it was
+    /// reached through ([`Self::derived_provision_routes_of`] has them all).
     pub(crate) fn derived_provision_origin_of(&self, rid: RuleId) -> Option<Symbol> {
-        self.derived_provision_origin.get(&rid).copied()
+        self.derived_provision_origin.get(&rid).and_then(|routes| routes.first().copied())
+    }
+
+    /// Every spec the derived row `rid` is reached through, in the order the derivation met
+    /// them; empty for a row that was written.
+    pub(crate) fn derived_provision_routes_of(&self, rid: RuleId) -> &[Symbol] {
+        self.derived_provision_origin.get(&rid).map_or(&[], |routes| routes.as_slice())
     }
 
     pub(crate) fn mark_unbacked_derived_provision(&mut self, rid: RuleId) {

@@ -2374,9 +2374,12 @@ fn build_spec_dictionary_in(
         false,
     ) {
         Some(dict) if tie.is_none() => Ok(dict),
-        _ => Err(match &failure {
-            Some(f) => describe_resolution_failure(kb, f),
-            None => "no dictionary this scope can build or hold".into(),
+        // What the provider supplies twice, said as the call by name says it: before, a tie
+        // here read "no dictionary this scope can build or hold".
+        _ => Err(match (tie, &failure) {
+            (Some((spec_op, refusal)), _) => refusal.sentence(kb, spec_op),
+            (None, Some(f)) => describe_resolution_failure(kb, f),
+            (None, None) => "no dictionary this scope can build or hold".into(),
         }),
     }
 }
