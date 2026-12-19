@@ -1,0 +1,10 @@
+namespace lv
+  sort Colour
+    entity red
+    entity green
+  end
+  rule p[T](?x: T) :- true
+  rule viaColour(?x) :- p[T = Colour](?x)
+  rule mid[A](?y: A) :- p[T = A](?y)
+  rule viaMid(?x) :- mid[A = Colour](?x)
+end

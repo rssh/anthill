@@ -3625,6 +3625,7 @@ argument (`x.T`).
 A rule holds the `SortDomain` of each type variable its typed columns name.
 It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Option[T = A]`).
 This is a hidden column of the rule: each citation fills it at the type it fixes there.
+A call through a spec fills it from the provision's `SortDomain` condition (§8.7).
 Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`.
 `Fwd[A = Int64].go(?t)` answers `"v"`, and `Fwd[A = String].go(?t)` answers `"s"`.
 If a citation fixes nothing there, it is refused at load, naming the bracket to write: `rule bare(?t) :- Fwd.go(?t)`.
@@ -8372,6 +8373,10 @@ end
 If the `where` block does not write a rule that the spec declares, the sort's own rule of that name is used. For example, `Pick` declares `rule pick(?x)` and `rule spare(?x)`. `Colour` writes `rule pick(green) :- true` in its body, and its block writes only `rule spare(red) :- true`. Then `Pick[Colour].pick(?x)` answers `green`, and `Pick[Colour].spare(?x)` answers `red`.
 
 A rule written for the spec, in the sort's body or in the block, takes as many arguments as the spec's rule of that name. If `Pick` declares `rule pick(?x)` and `Colour` writes `rule pick(red, red) :- true`, then `provides Pick[Colour]` is refused at load.
+
+A call through the spec fixes the provider sort's parameters, and no other type. So a rule member's typed column may have no type variable of the rule's own. If it has one, the load is refused. The type may be written in the head, as in `rule pick[U](?x: Box[T = U])`. It may also be inferred from the body: `rule pick(?x) :- ?x <=> nobox` gives `?x` the type `Box[T = ?]`, and that `?` is `pick`'s own. The refusal asks for the type written with the sort's parameters, `?x: Box[T]`.
+
+A rule reads the `SortDomain` of its sort's parameter for a typed column, and for a goal that needs it (§5.3). A call through the spec reads it from the provision's `SortDomain` condition at that parameter. For example, `sort Box[T]` has `entity nobox` and `entity box(v: T)`. It writes `rule pick(?x: Box[T]) :- true` and `provides Pick[T = Box[T = T]] :- SortDomain[T = T]`. `Letter` has `entity a` and `entity b`. Then `Pick[Box[Letter]].pick(?x)` answers `nobox`, `box(v: a)` and `box(v: b)`. If the provision states no such condition, the load is refused. A sort-level `requires SortDomain[T = T]` serves as that condition. A goal `SortDomain[T = Option[T = T]]` written in the rule reads a condition written at that same type, `:- SortDomain[T = Option[T = T]]`.
 
 If a sort writes `SortDomain`'s `check`, it writes `fill` in the same place: both in the `where` block, or both in the sort's body. If `Hue` writes `rule check(hr) :- true` and `provides SortDomain[Hue]`, and no `fill`, the load is refused.
 

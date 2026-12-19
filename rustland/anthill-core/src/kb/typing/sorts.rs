@@ -610,6 +610,16 @@ fn elaborate_rules(
         errors.push(err);
         sources.push(src);
     }
+
+    // Proposal 077 S3b (kernel-language §8.7): what each read of a provider's rule member is
+    // handed at a call through the spec, and a typed column such a call cannot fill, refused —
+    // AFTER the routing above, the last pass that adds a read to a clause (`block_members`).
+    let member_reads = route_member_reads(kb);
+    sources.resize(errors.len(), None);
+    for (err, src) in member_reads {
+        errors.push(err);
+        sources.push(src);
+    }
 }
 
 /// A constant with a written value, and that value as the KB holds it.

@@ -3785,7 +3785,7 @@ fn stamped_type_route(
 /// `at` as a refusal shows it to the clause's author: a parameter of a sort by the name its
 /// declaration wrote (`Marker[T = A]`), not by the variable the typing holds for it, which has
 /// none (`Marker[T = ?_]`).
-fn type_display_at_sort_params(kb: &mut KnowledgeBase, at: &Value) -> String {
+pub(super) fn type_display_at_sort_params(kb: &mut KnowledgeBase, at: &Value) -> String {
     let named = rewrite_type_leaves(kb, at, &|kb, leaf| match leaf.head(kb) {
         ViewHead::Var(Var::Global(v)) => {
             let param = kb.type_param_of_canonical_var(v)?;
@@ -5779,7 +5779,7 @@ fn type_depth(kb: &KnowledgeBase, ty: &Value) -> usize {
 }
 
 /// Each variable the type `ty` holds, once, in the order it holds them.
-fn type_vars_of(kb: &KnowledgeBase, ty: &Value) -> Vec<Var> {
+pub(super) fn type_vars_of(kb: &KnowledgeBase, ty: &Value) -> Vec<Var> {
     fn collect<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Var>) {
         match ty.head(kb) {
             ViewHead::Var(v) => {
@@ -5981,7 +5981,7 @@ fn callers_domain_type_read_in_frame(
 
 /// `ty` with each type parameter it names by its name (`B`, as a bracket writes it) at its
 /// canonical variable, as the typing names it.
-fn type_params_as_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
+pub(super) fn type_params_as_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     rewrite_type_leaves(kb, ty, &|kb, leaf| {
         let name = ref_or_nullary_name_view(kb, leaf)?;
         type_param_global_var(kb, name).map(|g| Value::Var(Var::Global(g)))

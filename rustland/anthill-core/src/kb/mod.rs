@@ -1290,6 +1290,22 @@ pub(crate) struct RuleMember {
     pub(crate) written_in: WrittenIn,
 }
 
+/// Proposal 077 S3b (WI-20261127-V69PS; kernel-language §8.7) — what one requirement read of a
+/// provider's rule member is handed at a call through the spec, decided at load
+/// ([`KnowledgeBase::member_reads`], `typing::route_member_reads`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MemberRead {
+    /// A read of the spec the member answers, in a block's rule: the provider's dictionary.
+    Spec,
+    /// A `SortDomain` read at a type over the provider's sort's parameters — a typed column's, or
+    /// one a goal needs: the dictionary the provision's `SortDomain` condition at that type, or the
+    /// provider's sort-level `requires` of it, holds, the provider's dictionary's sub at this
+    /// index.
+    Condition(usize),
+    /// Any other read: handed nothing.
+    Unrouted,
+}
+
 /// WI-20260913-KXNEX — one `provides` clause AS WRITTEN, recorded so the post-load
 /// carrier check can ask whether it names a carrier at all.
 ///
@@ -2236,6 +2252,14 @@ pub struct KnowledgeBase {
     /// each member's name, where the provision is a `provides` line with no block
     /// (kernel-language §8.7).
     pub(crate) rule_members: HashMap<(Decl, Symbol, Symbol), RuleMember>,
+
+    /// Proposal 077 S3b (WI-20261127-V69PS) — for each rule member ([`Self::rule_members`], by
+    /// its key), what each requirement read of its relation is handed at a call through the
+    /// spec, in the flat layout `typing::requirement_read_specs` reads (clause after clause, read
+    /// after read). By the member's key and not its relation's: a sort's own rule may answer two
+    /// specs, whose provisions state their conditions apart. Written by the typer at every load
+    /// (`typing::route_member_reads`), read by [`Self::lower_apply_member`].
+    pub(crate) member_reads: HashMap<(Decl, Symbol, Symbol), Vec<MemberRead>>,
 
     /// Proposal 077 S2c — every provision block of a spec other than `SortDomain` the loader
     /// admitted, collected during the item walk and drained ONCE by
@@ -3701,6 +3725,7 @@ impl KnowledgeBase {
             written_check_copies: HashMap::new(),
             domain_jobs: Vec::new(),
             rule_members: HashMap::new(),
+            member_reads: HashMap::new(),
             block_jobs: Vec::new(),
             sort_domain_declined: HashMap::new(),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
@@ -4670,6 +4695,18 @@ impl KnowledgeBase {
             self.canonical_sym(member),
         );
         self.rule_members.get(&key).copied()
+    }
+
+    /// Proposal 077 S3b — what each requirement read of the relation answering `spec`'s rule
+    /// `member` at `provider` is handed at a call through the spec, or `None` where no typer run
+    /// laid it out ([`Self::member_reads`]).
+    pub(crate) fn member_reads_of(&self, provider: Symbol, spec: Symbol, member: Symbol) -> Option<&[MemberRead]> {
+        let key = (
+            Decl::of(self.canonical_sort_sym(provider)),
+            self.canonical_sort_sym(spec),
+            self.canonical_sym(member),
+        );
+        self.member_reads.get(&key).map(Vec::as_slice)
     }
 
     /// WI-20260925-SHED7 — record `sort`'s `SortDomain`, and its `fill` relation's way back

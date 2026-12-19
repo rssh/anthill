@@ -2839,6 +2839,8 @@ mod wi_v69ps_s3b_one_domain_per_sort_test;
 mod wi_v69ps_s3b_old_domain_spellings_test;
 #[path = "include/wi_v69ps_s3b_line_rule_members_test.rs"]
 mod wi_v69ps_s3b_line_rule_members_test;
+#[path = "include/wi_v69ps_s3b_member_domain_test.rs"]
+mod wi_v69ps_s3b_member_domain_test;
 #[path = "include/wi_v69ps_s3b_no_fillable_test.rs"]
 mod wi_v69ps_s3b_no_fillable_test;
 #[path = "include/wi_v69ps_s3b6pp_provider_chains_test.rs"]

@@ -1,0 +1,7 @@
+namespace lv
+  import anthill.reflect.{SortDomain}
+  sort Hidden
+    operation make() -> Hidden
+  end
+  rule q(?x) :- SortDomain[T = Hidden].fill(?x)
+end

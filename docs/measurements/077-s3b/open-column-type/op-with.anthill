@@ -1,0 +1,23 @@
+namespace lv
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Letter
+    entity a
+    entity b
+    entity c
+  end
+  sort Gen[T]
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Gen[T = X].el.takeN(9).length()
+    operation colours() -> Int64 effects {Error} = countAt[X = Colour]()
+    operation letters() -> Int64 effects {Error} = countAt[X = Letter]()
+  end
+  rule nColours(?n) :- ?n <=> Driver.colours()
+  rule nLetters(?n) :- ?n <=> Driver.letters()
+end

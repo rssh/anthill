@@ -1294,6 +1294,7 @@ impl KnowledgeBase {
             written_check_copies: plain(&self.written_check_copies),
             domain_jobs: plain(&self.domain_jobs),
             rule_members: plain(&self.rule_members),
+            member_reads: plain(&self.member_reads),
             block_jobs: plain(&self.block_jobs),
             sort_domain_declined: plain(&self.sort_domain_declined),
             sort_alias_index: plain(&self.sort_alias_index),

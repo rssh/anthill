@@ -197,6 +197,8 @@ kb_scoped_fields!(
     domain_jobs,
     // Proposal 077 S2c — a layer's blocks file their members beside its domains.
     rule_members,
+    // Proposal 077 S3b — and its typer what each member's reads are handed.
+    member_reads,
     block_jobs,
     sort_domain_declined,
     const_types,
@@ -517,6 +519,7 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         written_check_copies: _,
         domain_jobs: _,
         rule_members: _,
+        member_reads: _,
         block_jobs: _,
         sort_domain_declined: _,
         const_types: _,

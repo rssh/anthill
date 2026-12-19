@@ -1,0 +1,21 @@
+namespace lv
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Hidden
+    operation make() -> Hidden
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    rule any(?x: Box[T]) :- true
+  end
+  sort Mid[A]
+    rule through(?x) :- Box[T = A].any(?x)
+  end
+  rule colourBoxes(?x) :- Box[T = Colour].any(?x)
+  rule hiddenBoxes(?x) :- Box[T = Hidden].any(?x)
+  rule viaMidColour(?x) :- Mid[A = Colour].through(?x)
+  rule viaMidHidden(?x) :- Mid[A = Hidden].through(?x)
+end

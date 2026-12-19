@@ -10034,29 +10034,48 @@ impl KnowledgeBase {
             .filter_map(|i| goal.pos_arg(self, i).map(|a| a.to_value()))
             .collect();
         let call = self.make_goal_value(relation, args);
-        // The provider's own rule, which a `provides` line with no block takes (kernel-language
-        // §8.7): an ordinary rule of the sort, called as by name. Its conditions reach no body,
-        // so it is handed no dictionary and its reads are its own (`WrittenIn::Sort`).
-        if filed.written_in == crate::kb::WrittenIn::Sort {
-            return ApplyDomainLowering::Goal {
-                goal: call,
-                pin: None,
-                rounds: false,
-            };
+        // What each read of the relation is handed, decided at load (`typing::route_member_reads`,
+        // 077 S3b): a block's reads of the spec, the dictionary, as a `SortDomain` block's `fill`
+        // is handed its own (`fill_goal`'s Written arm); a `SortDomain` read at a type over the
+        // provider's parameters — a typed column's, or one a goal needs (kernel-language §5.3) —
+        // the dictionary the provision's condition holds at that type, a sub of this one, in a
+        // block's rule and in the provider's own rule a `provides` line takes (§8.7); any other
+        // read, nothing.
+        let laid_out = super::typing::requirement_read_specs(self, relation).len();
+        let routes: Vec<super::MemberRead> = match self.member_reads_of(provider, spec, member) {
+            Some(routes) if routes.len() == laid_out => routes.to_vec(),
+            None if laid_out == 0 => Vec::new(),
+            routes => {
+                return ApplyDomainLowering::Error(format!(
+                    "apply_member: `{}`'s {laid_out} requirement read(s) are laid out at load for {} \
+                     (`typing::route_member_reads`)",
+                    self.qualified_name_of(relation),
+                    match routes {
+                        Some(routes) => format!("{} read(s)", routes.len()),
+                        None => "no call through its spec".to_string(),
+                    },
+                ));
+            }
+        };
+        let mut dicts: Vec<Value> = Vec::with_capacity(routes.len());
+        for route in routes {
+            dicts.push(match route {
+                super::MemberRead::Spec => d.clone(),
+                super::MemberRead::Condition(sub) => match self.walk_arg(d.pos_arg(self, sub), subst) {
+                    Some(held) if self.value_is_unbound_var(&held) => return ApplyDomainLowering::NotYet,
+                    Some(held) => held.carried().clone(),
+                    None => {
+                        return ApplyDomainLowering::Error(format!(
+                            "apply_member: the dictionary of `{}` handed to `{}` has no sub-dictionary \
+                             {sub}, where its provision's `SortDomain` condition is laid out",
+                            self.local_name_of(spec),
+                            self.qualified_name_of(relation),
+                        ));
+                    }
+                },
+                super::MemberRead::Unrouted => unrouted_read(self),
+            });
         }
-        // The relation's reads of the spec are handed the dictionary, as a `SortDomain` block's
-        // `fill` is handed its own (`fill_goal`'s Written arm); any other read is the routing's.
-        let spec_canon = self.canonical_sort_sym(spec);
-        let dicts: Vec<Value> = super::typing::requirement_read_specs(self, relation)
-            .into_iter()
-            .map(|s| {
-                if s.is_some_and(|s| self.canonical_sort_sym(s) == spec_canon) {
-                    d.clone()
-                } else {
-                    unrouted_read(self)
-                }
-            })
-            .collect();
         let goal = if dicts.iter().any(|x| !is_unrouted_read(self, x)) {
             within_requirements_goal(self, call, relation, dicts)
         } else {

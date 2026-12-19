@@ -1,0 +1,328 @@
+== cond-body
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/cond-body.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rul
+== cond-body-named
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(?x) :- Pick[T = T].pick(?y), ?x <=> box(v: ?y)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/cond-body-named.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`
+== cond-body-eqfirst
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(?x) :- ?x <=> box(v: ?y), Pick[T].pick(?y)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/cond-body-eqfirst.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Bo
+== cond-head
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(box(v: ?y)) :- Pick[T].pick(?y)
+-- q(?x)
+      ?x = box(v: b)
+    1 solution(s)
+== cond-body-not
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)
+    rule t(?x) :- ?x <=> box(v: b), not q(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/cond-body-not.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s
+-- t(?x)
+    error: docs/measurements/077-s3b/open-column-type/cond-body-not.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s
+== cond-head-not
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(box(v: ?y)) :- Pick[T].pick(?y)
+    rule t(?x) :- ?x <=> box(v: b), not q(?x)
+-- q(?x)
+      ?x = box(v: b)
+    1 solution(s)
+-- t(?x)
+      no solutions
+== plain-body
+    rule pick(?x)
+    provides Pick[T = Box[T = T]] where
+    rule pick(?x) :- ?x <=> nobox
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/plain-body.anthill:14:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s ru
+== plain-head
+    rule pick(?x)
+    provides Pick[T = Box[T = T]] where
+    rule pick(nobox) :- true
+-- q(?x)
+      ?x = nobox
+    1 solution(s)
+== no-param
+    rule pick(?x)
+    rule pick(?x) :- ?x <=> b
+-- q(?x)
+      ?x = b
+    1 solution(s)
+== written-plain
+    rule pick(?x)
+    provides Pick[T = Box[T = T]] where
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/written-plain.anthill:14:12: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain` 
+== with-condition
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T], SortDomain[T = T] where
+    rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/with-condition.anthill:17:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'
+== generic
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+    rule pick(?x) :- Pick[T].pick(?y), ?x <=> box(v: ?y)
+    rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/generic.anthill:16:12: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rule 
+== line
+    rule pick(?x)
+    rule pick(?x) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]]
+    rule direct(?x: Box[T = Letter]) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/line.anthill:13:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rule `pi
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/line.anthill:13:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rule `pi
+== no-domain
+    rule pick(?x)
+    rule pick(?x) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]]
+    rule direct(?x: Box[T = Hidden]) :- Box[T = Hidden].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/no-domain.anthill:12:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rul
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/no-domain.anthill:12:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s rul
+== no-domain-sd
+    rule q(?x) :- SortDomain[T = Hidden].fill(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/no-domain-sd.anthill:6:17: type mismatch in fill.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Hidden]`, got no provider answers `anthill.r
+== typed-head
+    rule q(?x: Box[T = Hidden]) :- ?x <=> nobox
+    rule t(?x: Box[T = Hidden]) :- true
+-- q(?x)
+      ?x = nobox
+    1 solution(s)
+-- t(?x)
+      ?x = ?_
+        residual: domain(?_, Box[T = Hidden])
+    1 solution(s), 1 conditional (residual goals undischarged)
+== thread
+-- colourBoxes(?x)
+      ?x = nobox
+      ?x = box(v: red)
+      ?x = box(v: green)
+    3 solution(s)
+-- hiddenBoxes(?x)
+      ?x = nobox
+      ?x = box(v: ?_)
+        residual: __domain_guard(box(v: ?_), Box[T = Hidden]), apply_domain(__domain_sub(Dictionary(Hidden, impl: Box), 0), ?_)
+    2 solution(s), 1 conditional (residual goals undischarged)
+-- viaMidColour(?x)
+      ?x = nobox
+      ?x = box(v: red)
+      ?x = box(v: green)
+    3 solution(s)
+-- viaMidHidden(?x)
+      ?x = nobox
+      ?x = box(v: ?_)
+        residual: __domain_guard(box(v: ?_), Box[T = Hidden]), apply_domain(__domain_sub(Dictionary(Hidden, impl: Box), 0), ?_)
+    2 solution(s), 1 conditional (residual goals undischarged)
+== unknown-t
+-- viaColour(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+-- viaMid(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+== unknown-t-bare
+-- viaColour(?x)
+    error: docs/measurements/077-s3b/open-column-type/unknown-t-bare.anthill:10:20: type mismatch in bare.body (rule): expected a `SortDomain` `bare` holds at the type the goal of `lv.p` is at, got `bare` cites `lv.p` at the type of its column 
+-- viaMid(?x)
+    error: docs/measurements/077-s3b/open-column-type/unknown-t-bare.anthill:10:20: type mismatch in bare.body (rule): expected a `SortDomain` `bare` holds at the type the goal of `lv.p` is at, got `bare` cites `lv.p` at the type of its column 
+== line-inferred
+    rule pick(?x)
+    rule pick(?x) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s
+-- typedCaller(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'s
+== line-inferred-cond
+    rule pick(?x)
+    rule pick(?x) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred-cond.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `B
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred-cond.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `B
+-- typedCaller(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-inferred-cond.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `B
+== line-typed
+    rule pick(?x)
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-typed.anthill:14:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain` fro
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-typed.anthill:14:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain` fro
+-- typedCaller(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-typed.anthill:14:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain` fro
+== line-typed-cond
+    rule pick(?x)
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+      ?x = nobox
+    1 solution(s)
+-- direct(?x)
+      ?x = nobox
+    1 solution(s)
+-- typedCaller(?x)
+      ?x = nobox
+    1 solution(s)
+== op-with
+    rule el(?x: T) :- true
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+-- nColours(?x)
+      ?x = 2
+    1 solution(s)
+-- nLetters(?x)
+      ?x = 3
+    1 solution(s)
+== op-without
+    rule el(?x: T) :- true
+    operation countAt[X]() -> Int64 effects {Error} =
+-- nColours(?x)
+    error: docs/measurements/077-s3b/open-column-type/op-without.anthill:17:7: type mismatch in el.rule (rule): expected a `SortDomain[T = X]` the citing operation holds, got `countAt` cites `lv.Gen.el` at its type parameter `X`, and holds no `
+-- nLetters(?x)
+    error: docs/measurements/077-s3b/open-column-type/op-without.anthill:17:7: type mismatch in el.rule (rule): expected a `SortDomain[T = X]` the citing operation holds, got `countAt` cites `lv.Gen.el` at its type parameter `X`, and holds no `
+== line-own-param
+    rule pick(?x)
+    rule pick[U](?x: Box[T = U]) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-own-param.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-own-param.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'
+-- typedCaller(?x)
+    error: docs/measurements/077-s3b/open-column-type/line-own-param.anthill:14:10: type mismatch in pick.head (rule): expected a column of `pick` typed with no type variable but `Box`'s parameters, which a call through `Pick` fixes, got `Box`'
+== cond-body-fixed
+    rule pick(?x)
+    rule pick(b) :- true
+    provides Pick[T = Box[T = T]] :- Pick[T = T], SortDomain[T = T] where
+    rule pick(?x: Box[T]) :- Pick[T].pick(?y), ?x <=> box(v: ?y)
+-- q(?x)
+      ?x = box(v: b)
+    1 solution(s)
+== written-plain-fixed
+    rule pick(?x)
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T] where
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+-- q(?x)
+      ?x = nobox
+    1 solution(s)
+== goal-param
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> box(v: ?y)
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+      ?x = box(v: a)
+      ?x = box(v: b)
+    2 solution(s)
+-- direct(?x)
+      ?x = box(v: a)
+      ?x = box(v: b)
+    2 solution(s)
+== goal-param-nocond
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> box(v: ?y)
+    provides Pick[T = Box[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-param-nocond.anthill:17:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDoma
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-param-nocond.anthill:17:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDoma
+== goal-sd-nocond
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x) :- SortDomain[T = T], Wrap[T = T].el(?y), ?x <=> box(v: ?y)
+    provides Pick[T = Box[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-sd-nocond.anthill:17:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain`
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-sd-nocond.anthill:17:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = T]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `T`'s `SortDomain`
+== goal-sd-built
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x: Box[T]) :- SortDomain[T = Option[T = T]], ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-sd-built.anthill:18:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = Option[T = T]]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `Option
+-- direct(?x)
+    error: docs/measurements/077-s3b/open-column-type/goal-sd-built.anthill:18:10: type mismatch in pick.head (rule): expected a condition `SortDomain[T = Option[T = T]]` on `Box`'s provision of `Pick`, which a call through `Pick` hands `Option
+== goal-sd-built-cond
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x: Box[T]) :- SortDomain[T = Option[T = T]], ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T], SortDomain[T = Option[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+      ?x = nobox
+    1 solution(s)
+-- direct(?x)
+      ?x = nobox
+    1 solution(s)
+== sortreq-line
+    rule pick(?x)
+    rule el(?x: T) :- true
+    rule pick(?x: Box[T]) :- true
+    provides Pick[T = Box[T = T]]
+    rule direct(?x) :- Box[T = Letter].pick(?x)
+-- q(?x)
+      ?x = nobox
+      ?x = box(v: a)
+      ?x = box(v: b)
+    3 solution(s)
+-- direct(?x)
+      ?x = nobox
+      ?x = box(v: a)
+      ?x = box(v: b)
+    3 solution(s)
+== sortreq-block
+    rule pick(?x)
+    rule el(?x: T) :- true
+    provides Pick[T = Box[T = T]] where
+    rule pick(?x: Box[T]) :- true
+-- q(?x)
+      ?x = nobox
+      ?x = box(v: a)
+      ?x = box(v: b)
+    3 solution(s)

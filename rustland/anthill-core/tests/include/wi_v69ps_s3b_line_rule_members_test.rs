@@ -22,7 +22,9 @@
 //!  * a `provides SortDomain` line takes the sort's own `fill` as its domain, and its own `check`
 //!    beside it; with no own `fill`, the domain is derived, as before;
 //!  * the sort's own rule is an ordinary rule of the sort: a dispatch to it hands it no
-//!    dictionary, and it reads what it reads as when it is called by name;
+//!    dictionary of the spec, and its goals read what they read when it is called by name. What
+//!    it is handed is the domain its typed column reads at the sort's parameter, from the
+//!    provision's `SortDomain` condition (since 2026-12-19, `wi_v69ps_s3b_member_domain_test`);
 //!  * a rule that takes another number of arguments than the spec declares is refused, in the
 //!    sort and in a block alike (MEASURED: a block's `pick(red, red)` for `rule pick(?x)` loaded,
 //!    and the dispatch answered nothing);
@@ -59,7 +61,9 @@
 //! as any other spec's block). Their refusals were removed with them.
 //!
 //! PASSING EITHER WAY, BY DESIGN: how a dispatch treats the sort's own rule
-//! (`crate::kb::WrittenIn::Sort`). `lower_apply_member` and `fill_goal` hand it no dictionary,
+//! (`crate::kb::WrittenIn::Sort`). `lower_apply_member` and `fill_goal` hand it no dictionary of
+//! the spec (`lower_apply_member` hands a typed column's domain read the provision's condition,
+//! since 2026-12-19: `wi_v69ps_s3b_member_domain_test` holds that, and no program here has one),
 //! the waiting clause in front of its `check` hands its cases nothing, the weave of a conditional
 //! block's reads skips it, and a copy of its `fill` in a derived `check` is not read as a block's
 //! clause. Each was backed out alone, and all seven tests passed: a dictionary handed to a rule

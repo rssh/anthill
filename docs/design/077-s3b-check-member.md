@@ -7689,6 +7689,13 @@ passed it, and nothing in the clause fixed it". The member's column is at `Box[T
 at `Box[Letter]` does not pass `T`. The same warning is recorded for a column at a parameter's type
 that no citation passed (S3b.6b+, `d25`, `d37`); this case, a member of a conditional block, is not.
 
+**Found since (2026-12-19), and built:** not a conditional block's case alone. Any rule member — a
+block's rule, or the sort's own rule a `provides` line takes, conditional or not — whose typed
+column's type names a type variable got that warning at a call through the spec. Here the column's
+type is worked out from the body as `Box[T = ?]`, with a variable of `pick`'s own. It is refused at
+load now, and `cond-body-fixed` in `open-column-type/` is the program written as the refusal
+advises; see "A rule member's domain, through the spec" below.
+
 ### A helper rule in a block, refused (built 2026-12-19)
 
 Decided with the user (2026-12-19): "Refuse them now", to the question "Should a helper rule
@@ -7809,3 +7816,183 @@ the block's own: no name outside the block reaches it.", is kept. The example is
 (refused) and `helper-in-sort` (`q` answers `red`) in `after-refuse.txt`.
 
 The measurements' `after-refuse.txt` was made again after the review's fix to the message.
+
+### A rule member's domain, through the spec (built 2026-12-19)
+
+Decided with the user (2026-12-19). To "Should a rule called through its spec get `T`'s domain
+from a written or a hidden slot?": "A written condition". Asked whether `SortDomain` becomes
+implicit once every type has one (proposal 077 question 9): it does not — an operation writes
+`requires SortDomain[T = X]` (kernel-language §5.3), and a typed column of a rule "IS the
+declaration of its requirement" (077 §5) — and the user: "ok, so continue writing in signature".
+Then, to "Should the load refuse the program above, and ask for `rule pick(?x: Box[T])` in
+`pick`'s head? Or keep loading it, with the conditional answer and run-time warning it gives
+today?": "Refuse at load". Beside both: "We should not have runtime check for existence of
+SortDomain" — the domain is decided at load.
+
+**The defect.** A call through a spec hands the member the provider's dictionary and nothing
+else. A typed column of the member at a type naming the provider's parameter reads that
+parameter's `SortDomain`, which a call BY NAME fills from its bracket. Through the spec nothing
+filled it:
+
+```anthill
+namespace lv
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+end
+```
+
+`q(?x)` answered `nobox` CONDITIONALLY, `residual: apply_domain(?_, nobox, Box[T = ?_],
+Dictionary(?_, impl: Box))`, with the warning "the type `Box[T = ?_]` of a typed column is open
+where its value `nobox` is filled: no citation passed it" — in a block's rule and in the sort's own
+rule a `provides` line takes, on a conditional provision or not, concrete at the call or through a
+requirement (`picks[A]`). The condition `SortDomain[T = T]`, written, changed nothing. It answers
+`nobox` now, definitely.
+
+Where the head writes no type, `rule pick(?x) :- ?x <=> nobox`, the column's type is worked out
+from the body (0RRQP) as `Box[T = ?]`: `nobox` is a `Box` of any kind, and its `?` is a type
+variable of `pick`'s own, not `Box`'s `T` — the rule reads as `rule pick[U](?x: Box[T = U])` does
+(MEASURED, `line-own-param`: the two behave alike). No condition at `Box`'s `T` can reach it, and
+no bracket either: `rule direct(?x) :- Box[T = Letter].pick(?x)` was refused as a query, "it is
+`Box[T = ?U]`, and nothing fixes its `T`". Such a provision is refused at load now.
+
+**Built.**
+
+- `typing::route_member_reads` (`typing/block_members.rs`), at every load, after the routing —
+  the last pass that adds a read to a clause: for each rule member
+  (`KnowledgeBase::rule_members`), what each requirement read of its relation is handed at a call
+  through the spec, in the flat layout `requirement_read_specs` reads, recorded in
+  `KnowledgeBase::member_reads` (`MemberRead::Spec`, `Condition(sub)`, `Unrouted`), keyed by the
+  member's key (a sort's own rule may answer two specs). A `SortDomain` read at a type over the
+  provider's parameters — a typed column's, at its parameter (`domain_param_read_slot`), or the
+  clause's implicit read of a type its goals need (`domain_type_read_type`, kernel-language
+  §5.3) — is the provision's `SortDomain` condition at that type, compared structurally with each
+  condition's (`sort_domain_conditions`): the provider's dictionary's sub at that condition's
+  slot (`block_layout`). A block's read of the spec is the provider's dictionary, as before; any
+  other read, nothing, as before.
+- Refused at load, at the member's head, as `TypeError::Other`: a read at a type the provision
+  states no `SortDomain` condition at — a column's ("… its column `?x` is typed at `Box`'s
+  parameter `T`. A call through `Pick` hands it the `SortDomain` at `T` only from the provision's
+  condition: write `:- SortDomain[T = T]` on the provision") or a goal's ("… and a goal of it
+  needs the `SortDomain` at `T`. …", the same line to write; at `Option[T = T]` for a written
+  goal `SortDomain[T = Option[T = T]]`, whose domain the rule takes whole, and the line is `:-
+  SortDomain[T = Option[T = T]]`); a column whose type has a type variable of the member's own
+  ("… has a type variable of `pick`'s own. A call through `Pick` fixes `Box`'s parameters and no
+  other type, so nothing hands that variable a `SortDomain`: write the column's type in the head
+  with `Box`'s parameters, as `?x: Box[T]`"). A goal's read at a type variable of the member's own
+  has its message too, and no program reaches it: such a variable is introduced only in a column's
+  type, and the column is refused first (`rule pick[U](?x) :- Wrap[T = U].el(?x)` is "unresolved
+  name 'U'"). Not for a clause a sealed load typed or a refused load asserted.
+- `KnowledgeBase::lower_apply_member` hands each read what was decided. The sort's own rule
+  (`WrittenIn::Sort`) is handed its column's domain; it was handed nothing. A layout that does not
+  match the decisions is an error at the dispatch, not a skip.
+- `block_members::lowered_goal`: a block's rule whose typed column names the parameter holds the
+  parameter at a slot of its frame, and its bracket goal `Pick[T].pick(?y)` names the slot. It was
+  not read through the provision's condition, and the program was refused, "a sort's type bracket
+  on `lv.Pick.pick` in a rule body is not read" (the `written` program of the investigation). It
+  is matched at the slot now (`cond-body-fixed`: `box(v: b)`), so the repair the refusal advises
+  loads.
+
+**Measured** (`docs/measurements/077-s3b/open-column-type/`, 35 programs, both files recorded
+whole: `before.txt` on ec6afc62f, `after.txt` on this tree). On ec6afc62f every call through the
+spec below answered CONDITIONALLY. Now:
+- refused, a column with a type variable of the rule's own: `cond-body`, `cond-body-named`,
+  `cond-body-eqfirst`, `cond-body-not`, `plain-body`, `with-condition`, `generic`, `line`,
+  `no-domain`, `line-inferred`, `line-inferred-cond`, `line-own-param`;
+- refused, no condition at the column's or the goal's type: `written-plain`, `line-typed`,
+  `goal-param-nocond`, `goal-sd-nocond`, `goal-sd-built` (`direct`, by name, answered in each
+  before; the program is refused whole now);
+- definite: `line-typed-cond` (`nobox`), `written-plain-fixed` (`nobox`), `cond-body-fixed`
+  (`box(v: b)`; refused on ec6afc62f for its bracket at a frame slot), `goal-param` (`box(v: a)`,
+  `box(v: b)`, where it was `box(v: ?_)`), `goal-sd-built-cond` (`nobox`), `sortreq-line` and
+  `sortreq-block` (`nobox`, `box(v: a)`, `box(v: b)`, where it was one unbound `?_`).
+Unchanged: the value in the head (`cond-head`, `plain-head`), a sort with no type parameter
+(`no-param`), the calls by name and the threading of an unknown `T` (`thread`, `unknown-t`,
+`op-with`), and the refusals of `unknown-t-bare`, `op-without` and `no-domain-sd`. Still
+conditional, as before, and not this step's: a column at `Box[Hidden]` (`thread`'s `hiddenBoxes`
+and `viaMidHidden`, `typed-head`'s `t`), where `Hidden`, an operation and no constructor, has no
+domain — 077 question 9, not built.
+
+**Found on the way, built in the same step** (both the same defect as the column's): a goal's
+implicit read — `rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> box(v: ?y)` takes `T`'s domain with
+no line written, `find_dictionary(SortDomain[T = ?#2], SortDomain, out: ?#3, domain_type: true)`
+as `--mode functor` lists the clause — and a sort-level `requires SortDomain[T = T]`, which
+conditions every provision (§8.7) and sits in the provider's dictionary after the spec's own
+chain. Through the spec neither was read.
+
+The suite on the change, before its tests were added: `anthill-core` 12 621 / 0 / 9, 13 binaries
+(`ANTHILL_TEST_OPT=2`), and with the goal's read 12 627 / 0 / 9 (the 6 tests then written). No test
+needed a change.
+
+**Tests**: `wi_v69ps_s3b_member_domain_test`, seven — the sort's own rule and a block's rule
+generate every `Box` of the type the call fixes, from the condition's domain (`Letter`'s at
+`Box[Letter]`, `Bool`'s at `Box[Bool]`, and through a requirement), every answer definite; a
+block's rule reading its `Pick` condition with a typed column; a goal's domain read from the
+condition (`Bin`, at `T`; `Jar`, a written `SortDomain[T = Option[T = T]]` at a condition at that
+type); a sort-level `requires`, on a line and in a block; the refusals — a column with no condition, on a line and in a block; a goal with no
+condition, three forms; a column with a type variable of the rule's own, three forms. Back-outs
+(MEASURED 2026-12-19, the 174 tests of `wi_v69ps`, one temporary switch at a time): a
+`Condition` read handed nothing fails the four answering tests (an answer, conditional and
+unbound); the sort-level `requires` not read fails its test (refused at load); the goal's implicit read not read (handed nothing, refused nowhere) fails the two goal
+tests; no own-variable refusal fails its test; no missing-condition refusal fails the column's
+and the goal's; no bracket match at a frame slot fails the block's test (the program is refused).
+The test `wi_v69ps_s3b_line_rule_members_test` says what the sort's own rule is handed now.
+
+**Not changed.**
+- A member's reads of other specs than `SortDomain` are handed what they were: a block's read of
+  its own spec, the provider's dictionary; any other — a guard's, or a read of a sort-level
+  `requires` in the sort's own rule — nothing. Not looked into: no program measured has one.
+- A call by name at a type with no domain still passes the type itself (077 question 9, step 6f).
+- The spec's own column is not typed: `rule pick(?x: T)` in `Pick`, which would give each
+  provider's column its type from the provision, is refused as a declaration ("the declaration
+  reading … is undelivered"). Discussed with the user, not chosen now: a spec whose `pick` is
+  untyped would still need the refusal above.
+
+**Reviewed** (/code-review high, six findings): the layout's slot assumed for a provider with two
+clauses of the spec — now none is assumed, and the refusal names the provider; the doc of
+`MemberRead::Condition` and the refusal's text for a line's member — fixed; the goal arm no program
+reaches — said at the arm. Left: a dispatch is an error, not a skip, where a relation's reads
+outgrow what the load laid out (a clause with reads asserted after the typer ran; none in the
+suite); and a member's reads of specs other than `SortDomain` still handed nothing (older than
+this step).
+
+**Gate**, on this tree (MEASURED 2026-12-19): scripts/test.sh 13 724 / 0 / 26, 36 binaries
+(13 717 and the 7 new tests); scripts/families.sh green, no verdict moved. No stdlib file changed.
+
+**The spec text (applied 2026-12-19; the user: "Apply as shown").** §8.7, after the paragraph
+"A rule written for the spec … takes as many arguments as the spec's rule of that name":
+
+> A call through the spec fixes the provider sort's parameters, and no other type. So a rule
+> member's typed column may have no type variable of the rule's own. If it has one, the load is
+> refused. The type may be written in the head, as in `rule pick[U](?x: Box[T = U])`. It may also
+> be inferred from the body: `rule pick(?x) :- ?x <=> nobox` gives `?x` the type `Box[T = ?]`,
+> and that `?` is `pick`'s own. The refusal asks for the type written with the sort's
+> parameters, `?x: Box[T]`.
+>
+> A rule reads the `SortDomain` of its sort's parameter for a typed column, and for a goal that
+> needs it (§5.3). A call through the spec reads it from the provision's `SortDomain` condition
+> at that parameter. For example, `sort Box[T]` has `entity nobox` and `entity box(v: T)`. It
+> writes `rule pick(?x: Box[T]) :- true` and `provides Pick[T = Box[T = T]] :- SortDomain[T =
+> T]`. `Letter` has `entity a` and `entity b`. Then `Pick[Box[Letter]].pick(?x)` answers
+> `nobox`, `box(v: a)` and `box(v: b)`. If the provision states no such condition, the load is
+> refused. A sort-level `requires SortDomain[T = T]` serves as that condition. A goal
+> `SortDomain[T = Option[T = T]]` written in the rule reads a condition written at that same
+> type, `:- SortDomain[T = Option[T = T]]`.
+
+§5.3, after "This is a hidden column of the rule: each citation fills it at the type it fixes
+there.":
+
+> A call through a spec fills it from the provision's `SortDomain` condition (§8.7).
