@@ -273,7 +273,7 @@ fn derived_conditions_clause(spec: &str, derived_from: Option<&str>) -> String {
     }
 }
 
-/// The short face.
+/// `UnbackedProviderOperation`'s message ([`LoadError::message`]).
 fn unbacked_provider_operation_message(
     carrier: &str,
     spec: &str,
@@ -283,26 +283,6 @@ fn unbacked_provider_operation_message(
     format!(
         "'{carrier}' provides '{spec}' but backs no operation '{spec}.{op}' (no default \
          on '{spec}', no own '{op}' on '{carrier}'){}",
-        derived_row_clause(spec, derived_from)
-    )
-}
-
-/// The located face.
-fn unbacked_provider_operation_detail(
-    carrier: &str,
-    spec: &str,
-    op: &str,
-    derived_from: Option<&str>,
-) -> String {
-    format!(
-        // WI-818 reversed WI-363 here: BACKING IS EXECUTABLE — a runnable body or a
-        // builtin. A spec-level `rule` is a LAW, not backing (`op_is_executable`,
-        // typing.rs), so this message must NOT offer one as a repair; an author who
-        // added `rule {op}(…) = …` got the byte-identical error back.
-        "'{carrier}' provides '{spec}' but does not back operation '{spec}.{op}': there \
-         is no executable default on '{spec}' (an `operation {op}(…) = …` body or a \
-         builtin — a `rule` is a law, not backing) and '{carrier}' supplies no own \
-         '{op}' (add a body on '{spec}' or an `operation {op}(…) = …` on '{carrier}'){}",
         derived_row_clause(spec, derived_from)
     )
 }
@@ -3904,183 +3884,172 @@ impl LoadError {
         )
     }
 
-    /// The 20-odd span-bearing renderings, resolving every position through the
-    /// ONE owner of the line/col rule ([`LineIndex`]) — the same one
-    /// `ParseError::format_at` uses, so the two families cannot disagree about
-    /// what a column counts.
+    /// `line:col: message` — [`Self::message`] placed by [`Self::position`], the line and
+    /// column resolved through the ONE owner of that rule ([`LineIndex`]), the same one
+    /// `ParseError::format_at` uses, so the two families cannot disagree about what a
+    /// column counts.
+    ///
+    /// WI-745: a `Located` renders from its OWN source — `loc` (a caller's guess) is
+    /// ignored, and building an index for that own source is why a BATCH goes through
+    /// `render_all`, which handles `Located` directly.
     pub fn format_at(&self, loc: &LineIndex) -> String {
+        if let LoadError::Located {
+            path,
+            source,
+            inner,
+        } = self
+        {
+            return LoadError::located_render(path, source, inner);
+        }
+        let message = self.message();
+        match self.position() {
+            ErrorPosition::Span(span) => format!("{}: {message}", loc.format_start(span)),
+            ErrorPosition::Site(site) => format!("{site}: {message}"),
+            ErrorPosition::Unplaced => message,
+        }
+    }
+
+    /// Where the error is, as both renderings place it: [`Self::format_at`] FIRST
+    /// (`line:col: message`, `site: message`), `Display` LAST (`message at start..end`,
+    /// `message at site`). A span is the one [`Self::user_span`] answers, indexing into the
+    /// file the error is stamped with; a site is a position an error over several files'
+    /// declarations carries already rendered (`path:line:col`), since no one file renders
+    /// it.
+    fn position(&self) -> ErrorPosition<'_> {
         match self {
-            // WI-745: a `Located` renders from its OWN source — `loc` (a caller's
-            // guess) is ignored, and building an index for that own source is why
-            // a BATCH goes through `render_all`, which handles `Located` directly.
-            LoadError::Located {
-                path,
-                source: own,
-                inner,
-            } => LoadError::located_render(path, own, inner),
+            LoadError::ProvisionNamesNoCarrier { site, .. }
+            | LoadError::ConstructorArity { site, .. }
+            | LoadError::AmbiguousSpecMember { site, .. } => ErrorPosition::Site(site),
+            LoadError::ConstraintLoweringFailed { constraint, .. }
+            | LoadError::ConstraintRefused { constraint, .. }
+            | LoadError::ConstraintUndecidable { constraint, .. } => match constraint {
+                Some(c) => ErrorPosition::Site(&c.site),
+                None => ErrorPosition::Unplaced,
+            },
+            _ => match self.user_span() {
+                Some(span) => ErrorPosition::Span(span),
+                None => ErrorPosition::Unplaced,
+            },
+        }
+    }
+
+    /// What the error says, without where it is: ONE wording per variant, which both
+    /// renderings place ([`Self::position`]). A new variant writes its message here and
+    /// its span in [`Self::user_span`], and both renderings have it.
+    ///
+    /// Each rendering used to spell every variant itself, and for some thirty the two had
+    /// drifted apart. Which one a reader got depended on whether the error was stamped
+    /// with its file (`Located`), and the wording kept here is the one that was read: an
+    /// error with a span is stamped and was read through `format_at`; one without — a
+    /// whole-KB check's, `IncompatibleOverride`, `UnbackedProviderOperation` — was not,
+    /// and was read through `Display`. `UnsatisfiedProviderRequires` is the exception the
+    /// suite measures: the CLI prints it located, and it keeps its located repair.
+    pub fn message(&self) -> String {
+        match self {
+            LoadError::Located { inner, .. } => inner.message(),
             LoadError::UnresolvedName {
                 name,
-                span,
                 scope_name,
+                ..
             } => {
                 format!(
-                    "{}: unresolved name '{}' in scope '{}'",
-                    loc.format_start(*span),
+                    "unresolved name '{}' in scope '{}'",
                     name,
                     scope_name
                 )
             }
-            LoadError::UnresolvedImport { path, span } => {
-                format!("{}: unresolved import '{}'", loc.format_start(*span), path)
+            LoadError::UnresolvedImport { path, .. } => {
+                format!("unresolved import '{}'", path)
             }
-            LoadError::WildcardImportOfNonScope { path, kind, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    wildcard_non_scope_message(path, *kind)
-                )
+            LoadError::WildcardImportOfNonScope { path, kind, .. } => {
+                wildcard_non_scope_message(path, *kind)
             }
             LoadError::RequiresNamesNonSort {
                 written,
                 resolved,
                 kind,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    requires_non_sort_message(written, resolved, *kind)
-                )
+                requires_non_sort_message(written, resolved, *kind)
             }
             LoadError::AmbiguousSymbol {
                 name,
                 candidates,
                 contested,
-                span,
                 scope_name,
+                ..
             } => {
                 format!(
-                    "{}: ambiguous symbol '{}' in scope '{}': {} {:?}",
-                    loc.format_start(*span),
+                    "ambiguous symbol '{}' in scope '{}': {} {:?}",
                     name,
                     scope_name,
                     contested.candidates_label(),
                     candidates
                 )
             }
-            LoadError::IncompleteConstruction { ctor, missing, span } => match span {
-                Some(sp) => format!(
-                    "{}: {}",
-                    loc.format_start(*sp),
-                    incomplete_construction_message(ctor, missing)
-                ),
-                None => incomplete_construction_message(ctor, missing),
-            },
-            LoadError::NamespaceHasNoValue { namespace, span } => {
-                let msg = namespace_has_no_value_message(namespace);
-                match span {
-                    Some(sp) => format!("{}: {msg}", loc.format_start(*sp)),
-                    None => msg,
-                }
+            LoadError::IncompleteConstruction { ctor, missing, .. } => incomplete_construction_message(ctor, missing),
+            LoadError::NamespaceHasNoValue { namespace, .. } => {
+                namespace_has_no_value_message(namespace)
             }
             LoadError::DottedNameNamesNothing {
                 path,
                 prefix,
                 missing,
                 scope_name,
-                span,
-            } => {
-                let msg =
-                    dotted_name_names_nothing_message(
-                    path,
-                    prefix.as_ref().map(|(kind, name)| (*kind, name.as_str())),
-                    missing,
-                    scope_name,
-                );
-                match span {
-                    Some(sp) => format!("{}: {msg}", loc.format_start(*sp)),
-                    None => msg,
-                }
-            }
+                ..
+            } => dotted_name_names_nothing_message(
+                path,
+                prefix.as_ref().map(|(kind, name)| (*kind, name.as_str())),
+                missing,
+                scope_name,
+            ),
             LoadError::TypeMismatch {
                 entity_name,
                 field_name,
                 expected_type,
                 actual_type,
-                span,
                 origin,
+                ..
             } => {
                 let tag = type_mismatch_tag(origin);
                 let site = type_mismatch_origin_suffix(origin);
-                if let Some(sp) = span {
-                    format!(
-                        "{}: type mismatch in {}.{}{}: expected {}, got {}{}",
-                        loc.format_start(*sp),
-                        entity_name,
-                        field_name,
-                        tag,
-                        expected_type,
-                        actual_type,
-                        site
-                    )
-                } else {
-                    format!(
-                        "type mismatch in {}.{}{}: expected {}, got {}{}",
-                        entity_name, field_name, tag, expected_type, actual_type, site
-                    )
-                }
+                format!(
+                    "type mismatch in {}.{}{}: expected {}, got {}{}",
+                    entity_name, field_name, tag, expected_type, actual_type, site
+                )
             }
             LoadError::BareMemberCall {
                 member,
                 owning_sorts,
                 dot_dispatchable,
-                span,
+                ..
             } => {
-                let msg = super::typing::bare_member_call_message(
+                super::typing::bare_member_call_message(
                     member,
                     owning_sorts,
                     *dot_dispatchable,
-                );
-                if let Some(sp) = span {
-                    format!("{}: {}", loc.format_start(*sp), msg)
-                } else {
-                    msg
-                }
+                )
             }
             LoadError::UnreducedEquationFunctor {
                 functor,
                 census,
-                span,
+                ..
             } => {
-                let msg = super::typing::unreduced_equation_functor_message(functor, *census);
-                if let Some(sp) = span {
-                    format!("{}: {}", loc.format_start(*sp), msg)
-                } else {
-                    msg
-                }
+                super::typing::unreduced_equation_functor_message(functor, *census)
             }
             LoadError::NonDefiningConnectiveHead {
                 connective,
                 subject,
-                span,
+                ..
             } => {
-                let msg = non_defining_connective_head_message(connective, subject.as_deref());
-                if let Some(sp) = span {
-                    format!("{}: {}", loc.format_start(*sp), msg)
-                } else {
-                    msg
-                }
+                non_defining_connective_head_message(connective, subject.as_deref())
             }
             LoadError::MacroRejected {
                 macro_name,
                 detail,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    crate::eval::macro_rejection_message(Some(macro_name), detail),
-                )
+                crate::eval::macro_rejection_message(Some(macro_name), detail)
             }
             LoadError::UnsatisfiedProviderRequires {
                 carrier,
@@ -4090,12 +4059,16 @@ impl LoadError {
                 clause,
                 failure,
             } => {
-                format!("'{}' provides '{}', which requires '{}', {}{}{}{}",
-                    carrier, spec, required,
+                format!(
+                    "'{}' provides '{}', which requires '{}', {}{}{}{}",
+                    carrier,
+                    spec,
+                    required,
                     requirement_failure_clause(carrier, required, failure),
                     requirement_failure_repair(required, failure),
                     provision_clause_note(spec, clause.as_ref()),
-                    derived_row_clause(spec, derived_from.as_deref()))
+                    derived_row_clause(spec, derived_from.as_deref())
+                )
             }
             LoadError::UnsatisfiedMemberRequires {
                 carrier,
@@ -4124,176 +4097,99 @@ impl LoadError {
                 derived_from,
                 clause,
             } => {
-                let repair = match derived_from {
-                    None => format!(
-                        "Strengthen `provides {spec}[…] :- …` to a condition that implies \
-                         `{unentailed}`"
-                    ),
-                    // A derived floor carries its origin's conditions and no others
-                    // (WI-20261121-TV0PA), so conditioning the origin conditions the floor.
-                    Some(origin) => format!(
-                        "'{spec}' is not written on this carrier: it is DERIVED from its \
-                         `provides {origin}`, and carries that provision's conditions and no \
-                         others. Write `provides {spec}[…] :- …` yourself, with a condition \
-                         that implies `{unentailed}` (a conditional provider writes each \
-                         floor, as `pair.anthill` does), or condition `provides {origin}` so \
-                         that it does"
-                    ),
-                };
                 format!(
                     "'{carrier}' provides '{spec}', which requires '{required}' — and \
-                     '{carrier}' DOES provide '{required}', but only under the condition \
-                     `{unentailed}`, which the conditions of '{spec}' do not entail{}. So \
-                     '{spec}' would be claimed where '{required}' does not hold. \
-                     {repair}, or weaken `provides {required}[…] :- …`.",
+                     '{carrier}' DOES provide '{required}', but only under `{unentailed}`, \
+                     which the conditions of '{spec}' do not entail{}{}",
                     provision_clause_note(spec, clause.as_ref()),
+                    derived_conditions_clause(spec, derived_from.as_deref()),
                 )
             }
-            LoadError::UndefinedRuleBodyTerm { functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_rule_body_term_message(functor)
-                )
+            LoadError::UndefinedRuleBodyTerm { functor, .. } => {
+                undefined_rule_body_term_message(functor)
             }
-            LoadError::UndefinedHeadArgument { functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_head_argument_message(functor)
-                )
+            LoadError::UndefinedHeadArgument { functor, .. } => {
+                undefined_head_argument_message(functor)
             }
-            LoadError::UndefinedEquationReplacement { functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_equation_replacement_message(functor)
-                )
+            LoadError::UndefinedEquationReplacement { functor, .. } => {
+                undefined_equation_replacement_message(functor)
             }
             LoadError::UndefinedEffectGuardGoal {
                 functor,
                 dot_on_value,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_effect_guard_goal_message(functor, *dot_on_value)
-                )
+                undefined_effect_guard_goal_message(functor, *dot_on_value)
             }
-            LoadError::UndefinedSortGoal { sort, functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_sort_goal_message(sort, functor)
-                )
+            LoadError::UndefinedSortGoal { sort, functor, .. } => {
+                undefined_sort_goal_message(sort, functor)
             }
-            LoadError::SortGoalNamesAnotherParameter { sort, param, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    sort_goal_names_another_parameter_message(sort, param)
-                )
+            LoadError::SortGoalNamesAnotherParameter { sort, param, .. } => {
+                sort_goal_names_another_parameter_message(sort, param)
             }
-            LoadError::SortAppliedAsData { sort, span } => {
-                format!("{}: {}", loc.format_start(*span), sort_applied_as_data_message(sort))
+            LoadError::SortAppliedAsData { sort, .. } => {
+                sort_applied_as_data_message(sort)
             }
-            LoadError::BracketOnCallable { name, on, span } => {
-                format!("{}: {}", loc.format_start(*span), bracket_on_callable_message(name, *on))
+            LoadError::BracketOnCallable { name, on, .. } => {
+                bracket_on_callable_message(name, *on)
             }
-            LoadError::TypeApplicationHead { written, sort, data, span } => {
-                format!("{}: {}", loc.format_start(*span), type_application_head_message(written, sort, *data))
+            LoadError::TypeApplicationHead { written, sort, data, .. } => {
+                type_application_head_message(written, sort, *data)
             }
-            LoadError::UndefinedRuleBodyGoal { functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_rule_body_goal_message(functor)
-                )
+            LoadError::UndefinedRuleBodyGoal { functor, .. } => {
+                undefined_rule_body_goal_message(functor)
             }
             LoadError::UndefinedContractGoal {
                 functor,
                 op,
                 clause,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    undefined_contract_goal_message(functor, op, clause)
-                )
+                undefined_contract_goal_message(functor, op, clause)
             }
             LoadError::UnresolvedContractName {
                 name,
                 op,
                 clause,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    unresolved_contract_name_message(name, op, clause)
-                )
+                unresolved_contract_name_message(name, op, clause)
             }
             LoadError::HostImplementedUnsupplied {
                 op,
                 owner,
                 name,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                host_implemented_unsupplied_message(op, owner, name)
-            ),
-            LoadError::HostImplementedWithBody { op, span } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                host_implemented_with_body_message(op)
-            ),
+                ..
+            } => host_implemented_unsupplied_message(op, owner, name),
+            LoadError::HostImplementedWithBody { op, .. } => host_implemented_with_body_message(op),
             LoadError::HostRaiseWithoutTypeValue {
                 op,
                 payloads,
                 bare,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                host_raise_without_type_value_message(op, payloads, *bare)
-            ),
+                ..
+            } => host_raise_without_type_value_message(op, payloads, *bare),
             LoadError::OperationWithoutDefinition {
                 op,
                 owner,
                 inert_equations,
                 carrier_eq,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                operation_without_definition_message(op, owner, *inert_equations, *carrier_eq)
-            ),
+                ..
+            } => operation_without_definition_message(op, owner, *inert_equations, *carrier_eq),
             LoadError::HostMappingUnclaimed {
                 op,
                 host_fn,
                 lang,
-                span,
+                ..
             } => {
-                let msg = host_mapping_unclaimed_message(op, host_fn, lang);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                host_mapping_unclaimed_message(op, host_fn, lang)
             }
             LoadError::HostMappingOnBodiedOperation {
                 op,
                 host_fn,
                 lang,
-                span,
+                ..
             } => {
-                let msg = host_mapping_on_bodied_operation_message(op, host_fn, lang);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                host_mapping_on_bodied_operation_message(op, host_fn, lang)
             }
             LoadError::HostMappingDuplicate {
                 member,
@@ -4301,56 +4197,38 @@ impl LoadError {
                 lang,
                 first,
                 second,
-                span,
+                ..
             } => {
-                let msg = host_mapping_duplicate_message(member, clause, lang, first, second);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                host_mapping_duplicate_message(member, clause, lang, first, second)
             }
-            LoadError::ConstantInGoalPosition { literal, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    constant_in_goal_position_message(literal)
-                )
+            LoadError::ConstantInGoalPosition { literal, .. } => {
+                constant_in_goal_position_message(literal)
             }
             LoadError::ConstInGoalPosition {
                 name,
                 problem,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    const_in_goal_position_message(name, problem)
-                )
+                const_in_goal_position_message(name, problem)
             }
-            LoadError::EquationSubjectInGoalPosition { functor, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    equation_subject_in_goal_position_message(functor)
-                )
+            LoadError::EquationSubjectInGoalPosition { functor, .. } => {
+                equation_subject_in_goal_position_message(functor)
             }
             LoadError::NamespaceAsGoal {
                 position,
                 namespace,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    namespace_as_goal_message(position, namespace)
-                )
+                namespace_as_goal_message(position, namespace)
             }
             LoadError::UnbackedProviderOperation {
                 carrier,
                 spec,
                 op,
                 derived_from,
-            } => unbacked_provider_operation_detail(carrier, spec, op, derived_from.as_deref()),
+            } => {
+                unbacked_provider_operation_message(carrier, spec, op, derived_from.as_deref())
+            }
             LoadError::SimpDefinedProviderOperation {
                 member,
                 provider,
@@ -4359,9 +4237,9 @@ impl LoadError {
                 spec_default,
                 carrier_eq,
                 derived_from,
-                span,
+                ..
             } => {
-                let msg = simp_defined_provider_operation_message(
+                simp_defined_provider_operation_message(
                     member,
                     provider,
                     spec,
@@ -4369,14 +4247,10 @@ impl LoadError {
                     *spec_default,
                     *carrier_eq,
                     derived_from.as_deref(),
-                );
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                )
             }
             LoadError::IncompatibleEqNonEq { carrier } => {
-                format!("'{}' provides both 'Eq' and 'NonEq', which are mutually exclusive: a carrier's `eq` cannot be both lawful (reflexive) and non-reflexive. A partial carrier (e.g. IEEE Float) provides PartialEq + NonEq; a lawful carrier provides PartialEq + Eq — drop whichever is wrong.",
+                format!("'{}' provides both 'Eq' and 'NonEq', which are mutually exclusive (a partial carrier provides PartialEq + NonEq; a lawful one PartialEq + Eq)",
                     carrier)
             }
             LoadError::EqNotDerivable { carrier, field, field_type } => {
@@ -4387,17 +4261,29 @@ impl LoadError {
                 equality_reaches_no_eq_detail(carrier, provisions, passed_over)
             }
             LoadError::HandWrittenTypeValue { provider } => {
-                format!("'{provider}' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` cannot be provided: every type's `TypeValue` is made from the type. A provider a program wrote could answer the wrong type, and send a reify boundary, a `facts_of` or an error tag to the wrong sort, silently. Delete the clause.")
+                format!(
+                    "'{}' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` \
+                     cannot be provided: every type's `TypeValue` is made from the type",
+                    provider,
+                )
             }
             LoadError::ProvidesNamedTuple { provider } => {
-                format!("'{provider}' writes `provides anthill.prelude.NamedTuple`, but no sort provides `NamedTuple`: a tuple type is `NamedTuple` applied to its components and is written only as tuple syntax. Delete the clause.")
+                format!(
+                    "'{provider}' writes `provides anthill.prelude.NamedTuple`, but no sort \
+                     provides `NamedTuple`: a tuple type is written only as tuple syntax",
+                )
             }
             LoadError::SortDomainWrittenAtTuple { provider, tuple } => {
-                format!("'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, but a tuple's `SortDomain` is derived from its components' and none may be written at a tuple type: the derived one answers there, and a written one would never be read. Delete the clause.")
+                format!(
+                    "'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, \
+                     but a tuple's `SortDomain` is derived from its components' and none may \
+                     be written at a tuple type",
+                )
             }
-            LoadError::SortDomainOffItsCarrier { provider, at, how, span } => {
+
+            LoadError::SortDomainOffItsCarrier { provider, at, how, .. } => {
                 let message = sort_domain_off_its_carrier_message(provider, at, how);
-                format!("{}: {message}", loc.format_start(*span))
+                message.clone()
             }
             LoadError::KeyWithoutEq {
                 container,
@@ -4405,7 +4291,7 @@ impl LoadError {
                 spec,
                 carrier,
                 part,
-                span,
+                ..
             } => {
                 let part = part
                     .as_ref()
@@ -4417,12 +4303,8 @@ impl LoadError {
                 } else {
                     ""
                 };
-                let msg = format!("'{}' requires `{}` at its parameter `{}`, but `{} = {}` binds a type that does not provide `{}`{} (its equality is not lawful — IEEE `nan != nan` — or there is none{}), so it is not a lawful key. Bind `{}` to a type that provides `{}` (`TotalFloat` for floats) instead of '{}'.",
-                    container, spec, param, param, carrier, short, part, no_hash, param, short, carrier);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                format!("'{}' requires `{}` at its parameter `{}`, but `{} = {}` binds a type that does not provide `{}`{} (its equality is not lawful — IEEE `nan != nan` — or there is none{}), so it is not a lawful key. Bind `{}` to a type that provides `{}` (`TotalFloat` for floats) instead of '{}'.",
+                    container, spec, param, param, carrier, short, part, no_hash, param, short, carrier)
             }
             LoadError::KeyEqNotJudged {
                 container,
@@ -4430,44 +4312,29 @@ impl LoadError {
                 spec,
                 key,
                 reason,
-                span,
+                ..
             } => {
-                let msg = key_eq_not_judged_message(container, param, spec, key, reason);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                key_eq_not_judged_message(container, param, spec, key, reason)
             }
             LoadError::SortGoalUnmet {
                 sort,
                 goal,
                 bindings,
                 reason,
-                span,
+                ..
             } => {
-                let msg = sort_goal_unmet_message(sort, goal, bindings, reason);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                sort_goal_unmet_message(sort, goal, bindings, reason)
             }
-            LoadError::UnfixedRelationColumn { message, span } => match span {
-                Some(sp) => format!("{}: {}", loc.format_start(*sp), message),
-                None => message.clone(),
-            },
+            LoadError::UnfixedRelationColumn { message, .. } => message.clone(),
             LoadError::WrittenEffectRowLabel {
                 spec,
                 param,
                 label,
                 origin,
                 detail,
-                span,
+                ..
             } => {
-                let msg = written_effect_row_label_message(spec, param, label, origin, detail);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                written_effect_row_label_message(spec, param, label, origin, detail)
             }
             LoadError::BindingOfAnotherKind {
                 spec,
@@ -4476,21 +4343,17 @@ impl LoadError {
                 value,
                 is,
                 origin,
-                span,
+                ..
             } => {
-                let msg = binding_of_another_kind_message(spec, param, takes, value, is, origin);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                binding_of_another_kind_message(spec, param, takes, value, is, origin)
             }
             LoadError::AmbiguousInstanceFact {
                 carrier,
                 spec,
                 count,
             } => {
-                format!("ambiguous instance: {} distinct instance facts provide '{}' for carrier '{}' — each binds the spec's operations differently, and an instance fact has no NAME, so no use-site selection can spell one (named instance facts are not supported); keep exactly one op-binding `provides {}[…, op = f]` per (spec, carrier) — that clause is what an instance fact is written as since WI-20260917-S8JYF retired `fact Spec[…]`",
-                    count, spec, carrier, spec)
+                format!("ambiguous instance: {} distinct instance facts provide '{}' for carrier '{}' (keep exactly one)",
+                    count, spec, carrier)
             }
             LoadError::MixedProviderKinds {
                 carrier,
@@ -4498,35 +4361,25 @@ impl LoadError {
                 fact_count,
                 witnesses,
             } => {
-                format!("ambiguous provider kinds: '{}' for carrier '{}' is provided BOTH by {} instance fact(s) (`provides {}[…, op = f]`, binding the spec's operations in the clause itself) AND by {} witness sort(s) ({}), backing them with their own member ops — two distinct dictionaries for one (spec, carrier); drop either the instance fact(s) or the witness sort(s). Two WITNESSES here would be legal and selected at the use site (`[{} = <witness>]`), but an instance fact has NO NAME, so no call site could spell it.",
-                    spec, carrier, fact_count, spec,
-                    witnesses.len(),
-                    witnesses.iter().map(|w| format!("'{}'", w)).collect::<Vec<_>>().join(", "),
-                    last_segment(spec))
+                format!("ambiguous provider kinds: '{}' for carrier '{}' is provided by {} instance fact(s) AND {} witness sort(s) ({}) — keep one kind",
+                    spec, carrier, fact_count, witnesses.len(), witnesses.join(", "))
             }
             LoadError::UnselectedInstance {
                 op,
                 spec,
                 candidates,
                 repair,
-                span,
+                ..
             } => {
-                let msg = super::typing::unselected_instance_message(op, spec, candidates, repair);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                super::typing::unselected_instance_message(op, spec, candidates, repair)
             }
             LoadError::EqualityOfEarlierSort { carrier, changes } => {
                 equality_of_earlier_sort_message(carrier, changes)
             }
-            LoadError::ChangesSealedCode { message, span }
-            | LoadError::ChangesEarlierFactSelection { message, span } => match span {
-                Some(sp) => format!("{}: {}", loc.format_start(*sp), message),
-                None => message.clone(),
-            },
+            LoadError::ChangesSealedCode { message, .. }
+            | LoadError::ChangesEarlierFactSelection { message, .. } => message.clone(),
             LoadError::AmbiguousEqDispatch { carrier, providers } => {
-                format!("ambiguous semantic equality: {} distinct `eq` implementations are supplied for carrier '{}' ({}) — semantic `eq`/`neq` dispatch fires from UNIFICATION, so there is no call site at which to select one; keep exactly one `eq` per carrier",
+                format!("ambiguous semantic equality: {} distinct `eq` implementations for carrier '{}' ({}) — `eq` dispatches from unification, with no call site to select at (keep exactly one)",
                     providers.len(), carrier, providers.join("; "))
             }
             LoadError::CarrierSuppliesNeq {
@@ -4540,19 +4393,15 @@ impl LoadError {
                 candidates,
                 repair,
                 in_dictionary,
-                span,
+                ..
             } => {
-                let msg = super::typing::ambiguous_spec_op_dispatch_message(
+                super::typing::ambiguous_spec_op_dispatch_message(
                     op,
                     carrier,
                     candidates,
                     *repair,
                     in_dictionary.as_deref(),
-                );
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                )
             }
             LoadError::ConflictingProvisionBindings {
                 carrier,
@@ -4560,8 +4409,8 @@ impl LoadError {
                 param,
                 values,
             } => {
-                format!("conflicting provisions: '{}' declares '{}' more than once, binding '{}' to {} different types ({}) — every reader of a carrier's provider view takes the first matching provision, so which one applies would be decided by the order the provisions are written; keep one `{}[…]` per carrier, or bind the differing parameter on distinct carriers",
-                    carrier, spec, param, values.len(), values.join(", "), spec)
+                format!("conflicting provisions: '{}' declares '{}' twice, binding '{}' to {} ({}) — the first provision written would silently win (keep one)",
+                    carrier, spec, param, values.len(), values.join(", "))
             }
             // WI-860 — both faces read ONE owner in `defaults`, and neither variant is
             // span-bearing, so the two are byte-identical by construction (pinned by
@@ -4589,8 +4438,10 @@ impl LoadError {
                 op,
                 reason,
             } => {
-                format!("'{}' overrides '{}.{}' (it provides '{}') but the override does not refine it: {}",
-                    carrier, spec, op, spec, reason)
+                format!(
+                    "'{}' overrides '{}.{}' but does not refine it: {}",
+                    carrier, spec, op, reason
+                )
             }
             LoadError::IncompatibleMemberSignature {
                 carrier,
@@ -4610,8 +4461,7 @@ impl LoadError {
                 op,
                 reason,
             } => {
-                format!("instance fact `{}[…]` binds operation '{}.{}' to an operation whose signature does not match (with '{}' substituted for the spec's type parameter): {}",
-                    spec, spec, op, carrier, reason)
+                format!("instance fact '{}' binds '{}.{}' to a signature-incompatible operation (carrier '{}'): {}", spec, spec, op, carrier, reason)
             }
             // WI-744: no "load error: " prefix — every other variant renders the
             // bare fact and the callers prepend "error: ", so a prefix here read
@@ -4622,20 +4472,19 @@ impl LoadError {
                 name,
                 scope,
                 owner,
-                span,
+                ..
             } => {
                 let cause = match owner {
                     Some(o) => format!(" It was decided to be a clause of '{o}'."),
                     None => String::new(),
                 };
                 format!(
-                    "{}: the rule head `{}` written in '{}' resolves to nothing, so this \
+                    "the rule head `{}` written in '{}' resolves to nothing, so this \
                      clause would be stored under a name no scope can cite.{} This is a \
                      loader invariant failing rather than a fault in the program — the \
                      binding decision and the name ladder have disagreed. Please report \
                      it; as a workaround, declaring `{}` in '{}' gives the head something \
                      to resolve to.",
-                    loc.format_start(*span),
                     name,
                     scope,
                     cause,
@@ -4648,16 +4497,15 @@ impl LoadError {
                 scope,
                 importing_files,
                 introducing_files,
-                span,
+                ..
             } => format!(
-                "{}: the local rule-head name `{}` in '{}' would capture the same head \
+                "the local rule-head name `{}` in '{}' would capture the same head \
                  as resolved through an import in {}. Imports belong only to the files \
                  that write them, but the local declaration requested by {} would \
                  belong to every file at this scope and outrank those imports, silently \
                  retargeting an unchanged clause. Qualify the imported head, import it \
                  by name in every contributing file, or declare the local predicate \
                  explicitly and qualify the foreign contribution.",
-                loc.format_start(*span),
                 name,
                 scope,
                 importing_files.join(", "),
@@ -4667,15 +4515,14 @@ impl LoadError {
                 name,
                 scope,
                 files,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: the predicate `{}` has rule heads in {} files — {} — and no \
+                    "the predicate `{}` has rule heads in {} files — {} — and no \
                      declaration. A predicate whose clauses are all in ONE file is \
                      declared by them; one assembled from several must be declared \
                      once, in the scope that owns it, by a rule with no body: write \
                      `rule {}(…)` in '{}' (proposal 061).",
-                    loc.format_start(*span),
                     name,
                     files.len(),
                     files.join(", "),
@@ -4688,7 +4535,7 @@ impl LoadError {
                 scopes,
                 owner,
                 equation_elsewhere,
-                span,
+                ..
             } => {
                 let repair = match owner {
                     // WI-20260821-D0EXD — an EQUATION SUBJECT is not collected by a
@@ -4751,13 +4598,12 @@ impl LoadError {
                     )
                 };
                 format!(
-                    "{}: the rule head `{}` introduces that name at {} scopes, each of \
+                    "the rule head `{}` introduces that name at {} scopes, each of \
                      which reaches or is reached by another of them — {} — and none of \
                      them declares it. Each scope's own \
                      name beats what it imports or inherits, so a bare `{}` written in any \
                      of them would silently reach only that scope's half, with no \
                      ambiguity reported. {}",
-                    loc.format_start(*span),
                     name,
                     scopes.len(),
                     named,
@@ -4770,14 +4616,13 @@ impl LoadError {
                 head_scope,
                 predicate_scopes,
                 ambiguous,
-                span,
+                ..
             } => format!(
-                "{}: the equation subject `{}` names the RELATION `{}` declared in {} — \
+                "the equation subject `{}` names the RELATION `{}` declared in {} — \
                  a predicate, or a labelled rule, which a rule head names and equations \
                  do not define. An equation's clauses index under the `<=>` connective \
                  and never under its subject (WI-898), so this equation would define that \
                  relation and `{}.{}` would not exist. {}",
-                loc.format_start(*span),
                 name,
                 name,
                 quoted_scope_list(predicate_scopes),
@@ -4811,15 +4656,14 @@ impl LoadError {
                 name,
                 scope,
                 predicate,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: the unguarded rule head `{}` in '{}' joins predicate '{}' \
+                    "the unguarded rule head `{}` in '{}' joins predicate '{}' \
                      through a non-enclosing scope edge. `requires`, `provides`, and a \
                      wildcard import expose a whole scope; they do not opt this clause \
                      into another predicate. Declare `{}` in '{}' to keep a separate \
                      predicate, or import '{}' by name to extend it explicitly.",
-                    loc.format_start(*span),
                     name,
                     scope,
                     predicate,
@@ -4831,12 +4675,11 @@ impl LoadError {
             LoadError::BodylessRuleDeclaresNothing {
                 detail,
                 clause_can_stand,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: a rule with no body DECLARES a predicate (proposal 061), and \
+                    "a rule with no body DECLARES a predicate (proposal 061), and \
                      this one declares nothing — {}.{}",
-                    loc.format_start(*span),
                     detail,
                     if *clause_can_stand {
                         " Give it a body (`:- true` asserts it), or write it as a `fact`."
@@ -4848,33 +4691,27 @@ impl LoadError {
             LoadError::DeclarationCarriesClauseText {
                 name,
                 carrier,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: the body-less rule `{}` DECLARES the predicate and stores no \
+                    "the body-less rule `{}` DECLARES the predicate and stores no \
                      clause (proposal 061). {} Add `:- true` to make it an assertion, or \
                      move it to a clause.",
-                    loc.format_start(*span),
                     name,
                     carrier
                 )
             }
-            LoadError::RewriteTagOffEquation { declaration, span } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                rewrite_tag_off_equation(declaration)
-            ),
-            LoadError::GoalIsANamedTuple { span } => {
-                format!("{}: {}", loc.format_start(*span), GOAL_IS_A_NAMED_TUPLE)
+            LoadError::RewriteTagOffEquation { declaration, .. } => rewrite_tag_off_equation(declaration),
+            LoadError::GoalIsANamedTuple { .. } => {
+                GOAL_IS_A_NAMED_TUPLE.to_string()
             }
             LoadError::UndefinedAfterDefinePass {
                 qualified,
                 consequence,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: internal: '{}' was not defined by the loader's name pass, so {}",
-                    loc.format_start(*span),
+                    "internal: '{}' was not defined by the loader's name pass, so {}",
                     qualified,
                     consequence
                 )
@@ -4883,30 +4720,21 @@ impl LoadError {
                 kind,
                 named,
                 name,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    clause_head_names_no_relation_message(kind, *named, name)
-                )
+                clause_head_names_no_relation_message(kind, *named, name)
             }
-            LoadError::EquationSubjectNamesNoFunction { named, name, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    equation_subject_names_no_function_message(*named, name)
-                )
+            LoadError::EquationSubjectNamesNoFunction { named, name, .. } => {
+                equation_subject_names_no_function_message(*named, name)
             }
             LoadError::FunctorOwnedByExtent {
                 kind,
                 functor,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: resident {} for '{}' is refused: the functor is owned by a \
+                    "resident {} for '{}' is refused: the functor is owned by a \
                      mounted extent source; seed it through the store's own channel",
-                    loc.format_start(*span),
                     kind,
                     functor
                 )
@@ -4914,88 +4742,71 @@ impl LoadError {
             LoadError::ClauseOfTypeTest {
                 kind,
                 functor,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    clause_of_type_test_message(kind, functor)
-                )
+                clause_of_type_test_message(kind, functor)
             }
-            LoadError::ArrowTermInExprPosition { span } => {
-                format!("{}: {}", loc.format_start(*span), arrow_expr_hint())
+            LoadError::ArrowTermInExprPosition { .. } => {
+                arrow_expr_hint()
             }
-            LoadError::PatternAnnotatedTwice { span } => {
+            LoadError::PatternAnnotatedTwice { .. } => {
                 format!(
-                    "{}: this pattern is annotated twice — `let (x: T1): T2 = …` writes \
+                    "this pattern is annotated twice — `let (x: T1): T2 = …` writes \
                      two types into the one annotation slot; keep either the binder's \
                      `: T1` or the let's `: T2`",
-                    loc.format_start(*span)
                 )
             }
-            LoadError::LetAnnotationOnNonPattern { span } => {
+            LoadError::LetAnnotationOnNonPattern { .. } => {
                 format!(
-                    "{}: let annotation on a term that is not a pattern form",
-                    loc.format_start(*span)
+                    "let annotation on a term that is not a pattern form",
                 )
             }
             LoadError::BareArrowInLogicPosition {
                 position,
                 unresolved,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    bare_arrow_logic_msg(position, unresolved)
-                )
+                bare_arrow_logic_msg(position, unresolved)
             }
-            LoadError::LambdaInTermPosition { span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    LAMBDA_IN_TERM_POSITION_MSG
-                )
+            LoadError::LambdaInTermPosition { .. } => {
+                LAMBDA_IN_TERM_POSITION_MSG.to_string()
             }
-            LoadError::RuntimeAccountInClause { ctor, span } => {
-                format!("{}: {}", loc.format_start(*span), runtime_account_in_clause_msg(ctor))
+            LoadError::RuntimeAccountInClause { ctor, .. } => {
+                runtime_account_in_clause_msg(ctor)
             }
-            LoadError::ProofInClause { span } => {
-                format!("{}: {}", loc.format_start(*span), PROOF_IN_CLAUSE_MSG)
+            LoadError::ProofInClause { .. } => {
+                PROOF_IN_CLAUSE_MSG.to_string()
             }
-            LoadError::AggregationConstraintUnsupported { label, span } => {
-                format!("{}: aggregation constraint '{label}' is not yet enforced (the guard engine cannot evaluate count/sum/min/max)", loc.format_start(*span))
+            LoadError::AggregationConstraintUnsupported { label, .. } => {
+                format!("aggregation constraint '{label}' is not yet enforced (the guard engine cannot evaluate count/sum/min/max)")
             }
             LoadError::ConstraintViolated {
                 constraint,
                 descriptions,
             } => {
+                // The site goes between the claim and the prose the constraint was
+                // described by, so the message carries it and [`Self::position`] places
+                // this error nowhere: `… is violated by the loaded facts at 6:3 — every p
+                // is big`.
                 let (claim, prose) = constraint_violated_parts(constraint, descriptions);
-                format!("{}{prose}", ReportedConstraint::located(constraint, claim))
+                match constraint {
+                    Some(c) => format!("{claim} at {}{prose}", c.site),
+                    None => format!("{claim}{prose}"),
+                }
             }
-            LoadError::ConstraintLoweringFailed { constraint, detail } => {
-                ReportedConstraint::located(
-                    constraint,
-                    format!(
-                        "{} uses a LogicalQuery form the resolver cannot lower: {detail}",
-                        ReportedConstraint::subject(constraint),
-                    ),
-                )
-            }
-            LoadError::ConstraintRefused { constraint, detail } => ReportedConstraint::located(
-                constraint,
-                format!("{} is refused: {detail}", ReportedConstraint::subject(constraint)),
+            LoadError::ConstraintLoweringFailed { constraint, detail } => format!(
+                "{} uses a LogicalQuery form the resolver cannot lower: {detail}",
+                ReportedConstraint::subject(constraint),
             ),
-            LoadError::ConstraintUndecidable { constraint, detail } => {
-                ReportedConstraint::located(
-                    constraint,
-                    format!("{} is not decided: {detail}", ReportedConstraint::subject(constraint)),
-                )
+            LoadError::ConstraintRefused { constraint, detail } => {
+                format!("{} is refused: {detail}", ReportedConstraint::subject(constraint))
             }
-            LoadError::UnsupportedConstraintForm { label, detail, span } => {
+            LoadError::ConstraintUndecidable { constraint, detail } => {
+                format!("{} is not decided: {detail}", ReportedConstraint::subject(constraint))
+            }
+            LoadError::UnsupportedConstraintForm { label, detail, .. } => {
                 format!(
-                    "{}: constraint '{label}' uses an unsupported form: {detail}",
-                    loc.format_start(*span),
+                    "constraint '{label}' uses an unsupported form: {detail}",
                 )
             }
             LoadError::QuantifierBinderNotSelected {
@@ -5003,17 +4814,12 @@ impl LoadError {
                 quantifier,
                 binder,
                 condition,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
-            ),
-            LoadError::WrittenFindDictionary { name, span } => {
+                ..
+            } => quantifier_binder_not_selected_message(label, quantifier, binder, condition),
+            LoadError::WrittenFindDictionary { name, .. } => {
                 format!(
-                    "{}: `{name}` is the kernel's dictionary read, which a program does not \
+                    "`{name}` is the kernel's dictionary read, which a program does not \
                      write: {}",
-                    loc.format_start(*span),
                     crate::parse::desugar_target::DECLARE_A_REQUIREMENT
                 )
             }
@@ -5033,97 +4839,62 @@ impl LoadError {
             }
             LoadError::UnresolvedTypeName {
                 name,
-                span,
                 scope_name,
+                ..
             } => {
                 format!(
-                    "{}: unresolved type name '{}' in scope '{}' — not a value \
+                    "unresolved type name '{}' in scope '{}' — not a value \
                      projection (`s.Member` off a param/local/field), not a \
                      type-parameter or sort projection (`P.Member` / `Sort.Member`), \
                      and not a resolvable qualified sort reference",
-                    loc.format_start(*span),
                     name,
                     scope_name,
                 )
             }
-            LoadError::CyclicArrowProjection { cycle, span } => {
-                format!("{}: {}", loc.format_start(*span), cyclic_arrow_projection_msg(cycle))
+            LoadError::CyclicArrowProjection { cycle, .. } => {
+                cyclic_arrow_projection_msg(cycle)
             }
-            LoadError::InvalidTypeArgument { detail, span } => match span {
-                Some(sp) => {
-                    format!(
-                        "{}: invalid type argument: {}",
-                        loc.format_start(*sp),
-                        detail
-                    )
-                }
-                None => format!("invalid type argument: {}", detail),
-            },
-            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
-                let detail = fact_call_names_no_instance_detail(op, name, written);
-                match span {
-                    Some(sp) => format!("{}: {detail}", loc.format_start(*sp)),
-                    None => detail,
-                }
+            LoadError::InvalidTypeArgument { detail, .. } => format!("invalid type argument: {}", detail),
+            LoadError::FactCallNamesNoInstance { op, name, written, .. } => {
+                fact_call_names_no_instance_detail(op, name, written)
             }
             LoadError::QueryDotOnVariable {
                 receiver,
                 member,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                query_dot_on_variable_detail(receiver, member)
-            ),
+                ..
+            } => query_dot_on_variable_detail(receiver, member),
             LoadError::QueryGoalRefused {
                 goal,
                 expected,
                 actual,
-                span,
-            } => format!(
-                "{}: {}",
-                loc.format_start(*span),
-                query_goal_refused_detail(goal, expected, actual)
-            ),
+                ..
+            } => query_goal_refused_detail(goal, expected, actual),
             LoadError::CallTypeArgsNotSupportedHere {
                 callee,
                 position,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    call_type_args_unsupported_detail(callee, *position),
-                )
+                call_type_args_unsupported_detail(callee, *position)
             }
-            LoadError::SelfTypeMisuse { problem, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    self_type_misuse_detail(problem),
-                )
+            LoadError::SelfTypeMisuse { problem, .. } => {
+                self_type_misuse_detail(problem)
             }
             LoadError::TypeParamShadowsSlot {
                 op,
                 param,
                 shadowed,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    type_param_shadow_detail(op, param, shadowed),
-                )
+                type_param_shadow_detail(op, param, shadowed)
             }
             LoadError::InvalidFieldProjection {
                 path,
                 field,
                 type_display,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: field projection '{}': {} has no field '{}'",
-                    loc.format_start(*span),
+                    "field projection '{}': {} has no field '{}'",
                     path,
                     type_display,
                     field,
@@ -5133,11 +4904,10 @@ impl LoadError {
                 entity,
                 field,
                 declared,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: '{}' has no field '{}' (declares: {})",
-                    loc.format_start(*span),
+                    "'{}' has no field '{}' (declares: {})",
                     entity,
                     field,
                     declared,
@@ -5189,100 +4959,64 @@ impl LoadError {
                 construct,
                 name,
                 reason,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    secondary_entry_message(sort, construct, name.as_deref(), reason),
-                )
+                secondary_entry_message(sort, construct, name.as_deref(), reason)
             }
-            LoadError::ProvidesClauseNeedsSort { namespace, span } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    provides_needs_sort_message(namespace)
-                )
+            LoadError::ProvidesClauseNeedsSort { namespace, .. } => {
+                provides_needs_sort_message(namespace)
             }
             LoadError::EffectExpressionDrift {
                 unclassified,
                 undeclared,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    effect_expression_drift_message(unclassified, undeclared)
-                )
+                effect_expression_drift_message(unclassified, undeclared)
             }
             LoadError::ProvidesNamesDataSort {
                 spec,
                 provider,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    provides_names_data_sort_message(spec, provider)
-                )
+                provides_names_data_sort_message(spec, provider)
             }
             LoadError::RequiresNamesDataSort {
                 required,
                 requiring,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    requires_names_data_sort_message(required, requiring)
-                )
+                requires_names_data_sort_message(required, requiring)
             }
             LoadError::ProvidesAtAliasAddress {
                 alias,
                 target,
                 head,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    provides_at_alias_address_message(alias, target, head.as_ref())
-                )
+                provides_at_alias_address_message(alias, target, head.as_ref())
             }
             LoadError::PublicAliasOfInternal {
                 alias,
                 hidden,
                 declared_in,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    public_alias_of_internal_message(alias, hidden, declared_in)
-                )
+                public_alias_of_internal_message(alias, hidden, declared_in)
             }
             LoadError::AliasArgumentRebound {
                 alias,
                 param,
                 value,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    alias_argument_rebound_message(alias, param, value)
-                )
+                alias_argument_rebound_message(alias, param, value)
             }
             LoadError::SpecAliasRefused {
                 alias,
                 reason,
-                span,
+                ..
             } => {
-                format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    spec_alias_refused_message(alias, reason)
-                )
+                spec_alias_refused_message(alias, reason)
             }
             LoadError::ProvisionNamesNoCarrier {
                 spec,
@@ -5290,14 +5024,8 @@ impl LoadError {
                 taken_by,
                 dispatch,
                 provider,
-                site,
-            } => {
-                format!(
-                    "{}: {}",
-                    site,
-                    provision_names_no_carrier_message(spec, carrier_param, taken_by, *dispatch, provider)
-                )
-            }
+                ..
+            } => provision_names_no_carrier_message(spec, carrier_param, taken_by, *dispatch, provider),
             LoadError::ConstructorArity {
                 spec,
                 param,
@@ -5307,76 +5035,64 @@ impl LoadError {
                 undeclared,
                 provider,
                 own,
-                site,
-            } => format!(
-                "{}: {}",
-                site,
-                constructor_arity_message(spec, param, slots, constructor, open, undeclared, provider, own.as_deref())
+                ..
+            } => constructor_arity_message(
+                spec,
+                param,
+                slots,
+                constructor,
+                open,
+                undeclared,
+                provider,
+                own.as_deref(),
             ),
             LoadError::AmbiguousSpecMember {
                 spec,
                 member,
                 carrier,
                 bound,
-                site,
-            } => {
-                format!(
-                    "{}: {}",
-                    site,
-                    ambiguous_spec_member_message(spec, member, carrier, bound)
-                )
-            }
-            LoadError::TypedPatternNotEnforced { rule, reason, span } => {
-                let msg = typed_pattern_refusal_detail(rule.as_deref(), *reason);
-                match span {
-                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
-                    None => msg,
-                }
+                ..
+            } => ambiguous_spec_member_message(spec, member, carrier, bound),
+            LoadError::TypedPatternNotEnforced { rule, reason, .. } => {
+                typed_pattern_refusal_detail(rule.as_deref(), *reason)
             }
             LoadError::ForbiddenInternalAccess {
                 name,
                 declared_in,
                 scope_name,
-                span,
+                ..
             } => {
                 format!(
-                    "{}: '{}' is internal to '{}' and cannot be referenced from scope '{}'",
-                    loc.format_start(*span),
+                    "'{}' is internal to '{}' and cannot be referenced from scope '{}'",
                     name,
                     declared_in,
                     scope_name,
                 )
             }
-            LoadError::ConstValueUnavailableInDataSlot { name, reason, span } => {
+            LoadError::ConstValueUnavailableInDataSlot { name, reason, .. } => {
+                const_unavailable_message(name, reason)
+            }
+            LoadError::QueryConstHasNoValue { name, why, .. } => {
+                format!("the const `{name}` {why}")
+            }
+            LoadError::TypeMemberOpen { name, why, .. } => {
+                format!("`{name}` names no type here: {why}")
+            }
+            LoadError::AnnotationNamesNoType { name, what, .. } => {
+                format!("`{name}` names no type here: it is {what}")
+            }
+            LoadError::UnsafeNegatedUnify { var_name, .. } => {
                 format!(
-                    "{}: {}",
-                    loc.format_start(*span),
-                    const_unavailable_message(name, reason),
-                )
-            }
-            LoadError::QueryConstHasNoValue { name, why, span } => {
-                format!("{}: the const `{name}` {why}", loc.format_start(*span))
-            }
-            LoadError::TypeMemberOpen { name, why, span } => {
-                format!("{}: `{name}` names no type here: {why}", loc.format_start(*span))
-            }
-            LoadError::AnnotationNamesNoType { name, what, span } => {
-                format!("{}: `{name}` names no type here: it is {what}", loc.format_start(*span))
-            }
-            LoadError::UnsafeNegatedUnify { var_name, span } => {
-                format!(
-                    "{}: variable '{}' in a `<=>` (unify) under `not` is not bound by \
+                    "variable '{}' in a `<=>` (unify) under `not` is not bound by \
                      an earlier positive goal — negation-as-failure on an unbound \
                      unification is unsound; bind it positively first",
-                    loc.format_start(*span),
                     var_name,
                 )
             }
-            LoadError::BindingInContract { position, span } => {
+            LoadError::BindingInContract { position, .. } => {
                 format!(
-                    "{}: a binding `<=>` / `let` is not allowed in a {} contract — \
+                    "a binding `<=>` / `let` is not allowed in a {} contract — \
                      contracts must TEST, not bind; use `=` (equality test) instead",
-                    loc.format_start(*span),
                     position,
                 )
             }
@@ -5513,22 +5229,6 @@ impl ReportedConstraint {
         match constraint {
             Some(c) => format!("integrity constraint '{}'", c.label),
             None => "integrity constraint registered at run time".to_owned(),
-        }
-    }
-
-    /// `message`, located as a `format_at` rendering is: `site: message`.
-    fn located(constraint: &Option<ReportedConstraint>, message: String) -> String {
-        match constraint {
-            Some(c) => format!("{}: {message}", c.site),
-            None => message,
-        }
-    }
-
-    /// `message`, located as a `Display` rendering is: `message at site`.
-    fn at(constraint: &Option<ReportedConstraint>, message: String) -> String {
-        match constraint {
-            Some(c) => format!("{message} at {}", c.site),
-            None => message,
         }
     }
 }
@@ -5675,1560 +5375,37 @@ fn unsupported_quantifier_form(body: &ConstraintBody) -> Option<String> {
 }
 
 impl std::fmt::Display for LoadError {
+    /// `message at start..end`: [`LoadError::message`], placed LAST, by its raw byte range
+    /// ([`LoadError::position`]). That range names nothing once files merge, so a
+    /// `Located` renders `path:line:col: message` from its own source instead (WI-745) —
+    /// a `Located` is what the CLIs actually emit. An error never stamped with its file
+    /// prints the byte range; see [`LoadError::render_all`].
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            // WI-745: a `Located` renders `path:line:col: message` from its own
-            // source (the raw byte offset the bare variants print names nothing
-            // once files merge — a `Located` is what the CLIs actually emit).
-            LoadError::Located {
-                path,
-                source,
-                inner,
-            } => {
-                write!(f, "{}", LoadError::located_render(path, source, inner))
-            }
-            LoadError::UnresolvedName {
-                name,
-                span,
-                scope_name,
-            } => {
-                write!(
-                    f,
-                    "unresolved name '{}' in scope '{}' at {}..{}",
-                    name, scope_name, span.start, span.end
-                )
-            }
-            LoadError::DuplicateTypeDeclaration {
-                name,
-                scope_name,
-                sites,
-            } => {
-                write!(f, "{}", duplicate_type_message(name, scope_name, sites))
-            }
-            LoadError::DuplicateOperationDeclaration { op, sites, facts } => {
-                write!(f, "{}", duplicate_operation_message(op, sites, *facts))
-            }
-            LoadError::DuplicateConstDeclaration { name, sites } => {
-                write!(f, "{}", duplicate_const_message(name, sites))
-            }
-            LoadError::OperationBesideASealedType { name, site } => {
-                write!(f, "{}", operation_beside_a_sealed_type_message(name, site))
-            }
-            LoadError::ClausesOfDifferentArity {
-                name,
-                kind,
-                arities,
-            } => write!(f, "{}", different_arity_message(name, kind, arities)),
-            LoadError::OperationBodyAndClauses {
-                op,
-                definition,
-                slots,
-                decl_site,
-                clause_sites,
-            } => write!(
-                f,
-                "{}",
-                body_and_clauses_message(op, definition, *slots, decl_site, clause_sites)
-            ),
-            LoadError::NameCapture {
-                sort,
-                construct,
-                name,
-                site,
-                captured,
-                captured_origin,
-            } => write!(
-                f,
-                "{}",
-                name_capture_message(
-                    sort,
-                    construct,
-                    name,
-                    site,
-                    captured,
-                    captured_origin.as_ref()
-                )
-            ),
-            LoadError::SecondaryEntryContent {
-                sort,
-                construct,
-                name,
-                reason,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    secondary_entry_message(sort, construct, name.as_deref(), reason),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::ProvidesClauseNeedsSort { namespace, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    provides_needs_sort_message(namespace),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::EffectExpressionDrift {
-                unclassified,
-                undeclared,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    effect_expression_drift_message(unclassified, undeclared),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ProvidesNamesDataSort {
-                spec,
-                provider,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    provides_names_data_sort_message(spec, provider),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::RequiresNamesDataSort {
-                required,
-                requiring,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    requires_names_data_sort_message(required, requiring),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ProvidesAtAliasAddress {
-                alias,
-                target,
-                head,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    provides_at_alias_address_message(alias, target, head.as_ref()),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::PublicAliasOfInternal {
-                alias,
-                hidden,
-                declared_in,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    public_alias_of_internal_message(alias, hidden, declared_in),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::AliasArgumentRebound {
-                alias,
-                param,
-                value,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    alias_argument_rebound_message(alias, param, value),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::SpecAliasRefused {
-                alias,
-                reason,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    spec_alias_refused_message(alias, reason),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ProvisionNamesNoCarrier {
-                spec,
-                carrier_param,
-                taken_by,
-                dispatch,
-                provider,
-                site,
-            } => {
-                write!(
-                    f,
-                    "{} at {}",
-                    provision_names_no_carrier_message(spec, carrier_param, taken_by, *dispatch, provider),
-                    site
-                )
-            }
-            LoadError::ConstructorArity {
-                spec,
-                param,
-                slots,
-                constructor,
-                open,
-                undeclared,
-                provider,
-                own,
-                site,
-            } => write!(
-                f,
-                "{} at {}",
-                constructor_arity_message(spec, param, slots, constructor, open, undeclared, provider, own.as_deref()),
-                site
-            ),
-            LoadError::AmbiguousSpecMember {
-                spec,
-                member,
-                carrier,
-                bound,
-                site,
-            } => {
-                write!(
-                    f,
-                    "{} at {}",
-                    ambiguous_spec_member_message(spec, member, carrier, bound),
-                    site
-                )
-            }
-            LoadError::UnresolvedImport { path, span } => {
-                write!(
-                    f,
-                    "unresolved import '{}' at {}..{}",
-                    path, span.start, span.end
-                )
-            }
-            LoadError::WildcardImportOfNonScope { path, kind, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    wildcard_non_scope_message(path, *kind),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::RequiresNamesNonSort {
-                written,
-                resolved,
-                kind,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    requires_non_sort_message(written, resolved, *kind),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::AmbiguousSymbol {
-                name,
-                candidates,
-                contested,
-                span,
-                scope_name,
-            } => {
-                write!(
-                    f,
-                    "ambiguous symbol '{}' in scope '{}' at {}..{}: {} {:?}",
-                    name,
-                    scope_name,
-                    span.start,
-                    span.end,
-                    contested.candidates_label(),
-                    candidates
-                )
-            }
-            LoadError::IncompleteConstruction { ctor, missing, span } => match span {
-                Some(sp) => write!(
-                    f,
-                    "{} at {}..{}",
-                    incomplete_construction_message(ctor, missing),
-                    sp.start,
-                    sp.end
-                ),
-                None => write!(f, "{}", incomplete_construction_message(ctor, missing)),
-            },
-            LoadError::NamespaceHasNoValue { namespace, span } => {
-                let msg = namespace_has_no_value_message(namespace);
-                match span {
-                    Some(sp) => write!(f, "{msg} at {}..{}", sp.start, sp.end),
-                    None => write!(f, "{msg}"),
-                }
-            }
-            LoadError::DottedNameNamesNothing {
-                path,
-                prefix,
-                missing,
-                scope_name,
-                span,
-            } => {
-                let msg =
-                    dotted_name_names_nothing_message(
-                    path,
-                    prefix.as_ref().map(|(kind, name)| (*kind, name.as_str())),
-                    missing,
-                    scope_name,
-                );
-                match span {
-                    Some(sp) => write!(f, "{msg} at {}..{}", sp.start, sp.end),
-                    None => write!(f, "{msg}"),
-                }
-            }
-            LoadError::TypeMismatch {
-                entity_name,
-                field_name,
-                expected_type,
-                actual_type,
-                span,
-                origin,
-            } => {
-                let tag = type_mismatch_tag(origin);
-                let site = type_mismatch_origin_suffix(origin);
-                if let Some(sp) = span {
-                    write!(
-                        f,
-                        "type mismatch in {}.{}{}: expected {}, got {}{} at {}..{}",
-                        entity_name,
-                        field_name,
-                        tag,
-                        expected_type,
-                        actual_type,
-                        site,
-                        sp.start,
-                        sp.end
-                    )
-                } else {
-                    write!(
-                        f,
-                        "type mismatch in {}.{}{}: expected {}, got {}{}",
-                        entity_name, field_name, tag, expected_type, actual_type, site
-                    )
-                }
-            }
-            LoadError::BareMemberCall {
-                member,
-                owning_sorts,
-                dot_dispatchable,
-                span,
-            } => {
-                let msg = super::typing::bare_member_call_message(
-                    member,
-                    owning_sorts,
-                    *dot_dispatchable,
-                );
-                if let Some(sp) = span {
-                    write!(f, "{} at {}..{}", msg, sp.start, sp.end)
-                } else {
-                    write!(f, "{}", msg)
-                }
-            }
-            LoadError::UnreducedEquationFunctor {
-                functor,
-                census,
-                span,
-            } => {
-                let msg = super::typing::unreduced_equation_functor_message(functor, *census);
-                if let Some(sp) = span {
-                    write!(f, "{} at {}..{}", msg, sp.start, sp.end)
-                } else {
-                    write!(f, "{}", msg)
-                }
-            }
-            LoadError::NonDefiningConnectiveHead {
-                connective,
-                subject,
-                span,
-            } => {
-                let msg = non_defining_connective_head_message(connective, subject.as_deref());
-                if let Some(sp) = span {
-                    write!(f, "{} at {}..{}", msg, sp.start, sp.end)
-                } else {
-                    write!(f, "{}", msg)
-                }
-            }
-            LoadError::MacroRejected {
-                macro_name,
-                detail,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    crate::eval::macro_rejection_message(Some(macro_name), detail),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::UnsatisfiedProviderRequires {
-                carrier,
-                spec,
-                required,
-                derived_from,
-                clause,
-                failure,
-            } => {
-                write!(
-                    f,
-                    "'{}' provides '{}', which requires '{}', {}{}{}",
-                    carrier,
-                    spec,
-                    required,
-                    requirement_failure_clause(carrier, required, failure),
-                    provision_clause_note(spec, clause.as_ref()),
-                    derived_row_clause(spec, derived_from.as_deref())
-                )
-            }
-            LoadError::UnsatisfiedMemberRequires {
-                carrier,
-                spec,
-                op,
-                member,
-                kind,
-                required,
-                clause,
-                failure,
-            } => f.write_str(&unsatisfied_member_requires_message(
-                carrier,
-                spec,
-                op,
-                member,
-                *kind,
-                required,
-                clause.as_ref(),
-                failure,
-            )),
-            LoadError::ProvisionConditionsTooWeak {
-                carrier,
-                spec,
-                required,
-                unentailed,
-                derived_from,
-                clause,
-            } => {
-                write!(
-                    f,
-                    "'{carrier}' provides '{spec}', which requires '{required}' — and \
-                     '{carrier}' DOES provide '{required}', but only under `{unentailed}`, \
-                     which the conditions of '{spec}' do not entail{}{}",
-                    provision_clause_note(spec, clause.as_ref()),
-                    derived_conditions_clause(spec, derived_from.as_deref()),
-                )
-            }
-            LoadError::UndefinedRuleBodyGoal { functor, span } => {
-                // ONE message body, rendered by `undefined_rule_body_goal_message` for
-                // both faces — the located `format_with_source` above and this
-                // span-less `Display` — so the two cannot drift into two wordings.
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_rule_body_goal_message(functor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UndefinedContractGoal {
-                functor,
-                op,
-                clause,
-                span,
-            } => {
-                // ONE message body for both faces, as its rule-body neighbour above.
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_contract_goal_message(functor, op, clause),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UnresolvedContractName {
-                name,
-                op,
-                clause,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    unresolved_contract_name_message(name, op, clause),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::HostImplementedUnsupplied {
-                op,
-                owner,
-                name,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                host_implemented_unsupplied_message(op, owner, name),
-                span.start,
-                span.end
-            ),
-            LoadError::HostImplementedWithBody { op, span } => write!(
-                f,
-                "{} at {}..{}",
-                host_implemented_with_body_message(op),
-                span.start,
-                span.end
-            ),
-            LoadError::HostRaiseWithoutTypeValue {
-                op,
-                payloads,
-                bare,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                host_raise_without_type_value_message(op, payloads, *bare),
-                span.start,
-                span.end
-            ),
-            LoadError::OperationWithoutDefinition {
-                op,
-                owner,
-                inert_equations,
-                carrier_eq,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                operation_without_definition_message(op, owner, *inert_equations, *carrier_eq),
-                span.start,
-                span.end
-            ),
-            LoadError::HostMappingUnclaimed {
-                op,
-                host_fn,
-                lang,
-                span,
-            } => {
-                let msg = host_mapping_unclaimed_message(op, host_fn, lang);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::HostMappingOnBodiedOperation {
-                op,
-                host_fn,
-                lang,
-                span,
-            } => {
-                let msg = host_mapping_on_bodied_operation_message(op, host_fn, lang);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::HostMappingDuplicate {
-                member,
-                clause,
-                lang,
-                first,
-                second,
-                span,
-            } => {
-                let msg = host_mapping_duplicate_message(member, clause, lang, first, second);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::UndefinedRuleBodyTerm { functor, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_rule_body_term_message(functor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UndefinedHeadArgument { functor, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_head_argument_message(functor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UndefinedEquationReplacement { functor, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_equation_replacement_message(functor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UndefinedEffectGuardGoal {
-                functor,
-                dot_on_value,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    undefined_effect_guard_goal_message(functor, *dot_on_value),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UndefinedSortGoal { sort, functor, span } => write!(
-                f,
-                "{} at {}..{}",
-                undefined_sort_goal_message(sort, functor),
-                span.start,
-                span.end
-            ),
-            LoadError::SortGoalNamesAnotherParameter { sort, param, span } => write!(
-                f,
-                "{} at {}..{}",
-                sort_goal_names_another_parameter_message(sort, param),
-                span.start,
-                span.end
-            ),
-            LoadError::SortGoalUnmet {
-                sort,
-                goal,
-                bindings,
-                reason,
-                span,
-            } => {
-                let msg = sort_goal_unmet_message(sort, goal, bindings, reason);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::UnfixedRelationColumn { message, span } => match span {
-                Some(sp) => write!(f, "{} at {}..{}", message, sp.start, sp.end),
-                None => write!(f, "{}", message),
-            },
-            LoadError::SortAppliedAsData { sort, span } => write!(
-                f,
-                "{} at {}..{}",
-                sort_applied_as_data_message(sort),
-                span.start,
-                span.end
-            ),
-            LoadError::BracketOnCallable { name, on, span } => write!(
-                f,
-                "{} at {}..{}",
-                bracket_on_callable_message(name, *on),
-                span.start,
-                span.end
-            ),
-            LoadError::TypeApplicationHead { written, sort, data, span } => write!(
-                f,
-                "{} at {}..{}",
-                type_application_head_message(written, sort, *data),
-                span.start,
-                span.end
-            ),
-            LoadError::ConstInGoalPosition {
-                name,
-                problem,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    const_in_goal_position_message(name, problem),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ConstantInGoalPosition { literal, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    constant_in_goal_position_message(literal),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::EquationSubjectInGoalPosition { functor, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    equation_subject_in_goal_position_message(functor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::NamespaceAsGoal {
-                position,
-                namespace,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    namespace_as_goal_message(position, namespace),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UnbackedProviderOperation {
-                carrier,
-                spec,
-                op,
-                derived_from,
-            } => {
-                write!(
-                    f,
-                    "{}",
-                    unbacked_provider_operation_message(carrier, spec, op, derived_from.as_deref())
-                )
-            }
-            LoadError::SimpDefinedProviderOperation {
-                member,
-                provider,
-                spec,
-                op,
-                spec_default,
-                carrier_eq,
-                derived_from,
-                span,
-            } => {
-                let msg = simp_defined_provider_operation_message(
-                    member,
-                    provider,
-                    spec,
-                    op,
-                    *spec_default,
-                    *carrier_eq,
-                    derived_from.as_deref(),
-                );
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::IncompatibleEqNonEq { carrier } => {
-                write!(f, "'{}' provides both 'Eq' and 'NonEq', which are mutually exclusive (a partial carrier provides PartialEq + NonEq; a lawful one PartialEq + Eq)",
-                    carrier)
-            }
-            LoadError::EqNotDerivable { carrier, field, field_type } => {
-                write!(f, "{}", eq_not_derivable_detail(carrier, field, field_type))
-            }
-            LoadError::EqNeedsCondition { carrier, params } => {
-                write!(f, "{}", eq_needs_condition_detail(carrier, params))
-            }
-            LoadError::EqualityReachesNoEq { carrier, provisions, passed_over } => {
-                write!(f, "{}", equality_reaches_no_eq_detail(carrier, provisions, passed_over))
-            }
-            LoadError::KeyWithoutEq {
-                container,
-                param,
-                spec,
-                carrier,
-                part,
-                span,
-            } => {
-                // The trailing byte range follows the convention every other
-                // span-bearing variant here uses, so `dedup_key` (= this rendering)
-                // separates two refusals written at different offsets. It is NOT what
-                // keeps the two apart today, and a byte range alone would not survive a
-                // cross-FILE collision anyway (no path, no `SourceId`). That case is
-                // decided TWICE over: at the producer, by `check_use_site_requires_eq`'s
-                // per-site `SourceSpan` key, and again at the channel — WI-20260903-W9D4Z
-                // gave `load_phase_inner` a batch-wide `dedup_rendered_load_errors` whose
-                // key carries the SOURCE's identity for exactly this reason.
-                // `wi835_use_site_requires_scope_test`'s
-                // `one_refusal_per_site_including_across_files_at_equal_offsets` is the
-                // row that measures it, and it fails if EITHER key drops the file.
-                let part = part
-                    .as_ref()
-                    .map(|p| format!(" (its component `{p}` does not)"))
-                    .unwrap_or_default();
-                let short = spec.rsplit('.').next().unwrap_or(spec);
-                let msg = format!("'{}' requires `{}` at `{}`, but `{} = {}` does not provide `{}`{} — not a lawful key; use `TotalFloat` for floats",
-                    container, spec, param, param, carrier, short, part);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::KeyEqNotJudged {
-                container,
-                param,
-                spec,
-                key,
-                reason,
-                span,
-            } => {
-                let msg = key_eq_not_judged_message(container, param, spec, key, reason);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::WrittenEffectRowLabel {
-                spec,
-                param,
-                label,
-                origin,
-                detail,
-                span,
-            } => {
-                let msg = written_effect_row_label_message(spec, param, label, origin, detail);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::BindingOfAnotherKind {
-                spec,
-                param,
-                takes,
-                value,
-                is,
-                origin,
-                span,
-            } => {
-                let msg = binding_of_another_kind_message(spec, param, takes, value, is, origin);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::AmbiguousInstanceFact {
-                carrier,
-                spec,
-                count,
-            } => {
-                write!(f, "ambiguous instance: {} distinct instance facts provide '{}' for carrier '{}' (keep exactly one)",
-                    count, spec, carrier)
-            }
-            LoadError::UnselectedInstance {
-                op,
-                spec,
-                candidates,
-                repair,
-                span,
-            } => {
-                let msg = super::typing::unselected_instance_message(op, spec, candidates, repair);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::MixedProviderKinds {
-                carrier,
-                spec,
-                fact_count,
-                witnesses,
-            } => {
-                write!(f, "ambiguous provider kinds: '{}' for carrier '{}' is provided by {} instance fact(s) AND {} witness sort(s) ({}) — keep one kind",
-                    spec, carrier, fact_count, witnesses.len(), witnesses.join(", "))
-            }
-            LoadError::EqualityOfEarlierSort { carrier, changes } => write!(
-                f,
-                "{}",
-                equality_of_earlier_sort_message(carrier, changes)
-            ),
-            LoadError::ChangesSealedCode { message, span }
-            | LoadError::ChangesEarlierFactSelection { message, span } => match span {
-                Some(sp) => write!(f, "{} at {}..{}", message, sp.start, sp.end),
-                None => write!(f, "{}", message),
-            },
-            LoadError::AmbiguousEqDispatch { carrier, providers } => {
-                write!(f, "ambiguous semantic equality: {} distinct `eq` implementations for carrier '{}' ({}) — `eq` dispatches from unification, with no call site to select at (keep exactly one)",
-                    providers.len(), carrier, providers.join("; "))
-            }
-            // ONE spelling, unlike its `AmbiguousEqDispatch` neighbour above, whose two
-            // renderings have drifted apart: the message names a law and a repair, and
-            // two copies of that is two things to keep true.
-            LoadError::CarrierSuppliesNeq {
-                carrier,
-                suppliers,
-                eq_supplier,
-            } => write!(
-                f,
-                "{}",
-                carrier_supplies_neq_message(carrier, suppliers, eq_supplier.as_deref())
-            ),
-            LoadError::AmbiguousSpecOpDispatch {
-                op,
-                carrier,
-                candidates,
-                repair,
-                in_dictionary,
-                span,
-            } => {
-                let msg = super::typing::ambiguous_spec_op_dispatch_message(
-                    op,
-                    carrier,
-                    candidates,
-                    *repair,
-                    in_dictionary.as_deref(),
-                );
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::ConflictingProvisionBindings {
-                carrier,
-                spec,
-                param,
-                values,
-            } => {
-                write!(f, "conflicting provisions: '{}' declares '{}' twice, binding '{}' to {} ({}) — the first provision written would silently win (keep one)",
-                    carrier, spec, param, values.len(), values.join(", "))
-            }
-            LoadError::AmbiguousDefaultProvider {
-                spec,
-                carrier,
-                providers,
-                collision,
-            } => {
-                write!(
-                    f,
-                    "{}",
-                    super::defaults::ambiguous_default_message(
-                        spec, carrier, providers, *collision
-                    )
-                )
-            }
-            LoadError::DerivedDefaultProvider { head } => {
-                write!(
-                    f,
-                    "{}",
-                    super::defaults::derived_default_provider_message(head)
-                )
-            }
-            LoadError::DefaultProviderDoesNotProvide {
-                spec,
-                provider,
-                provides,
-            } => {
-                write!(
-                    f,
-                    "{}",
-                    super::defaults::default_provider_not_a_provider_message(
-                        spec, provider, provides
-                    )
-                )
-            }
-            LoadError::PreferredProviderRefused { fact, why } => {
-                write!(
-                    f,
-                    "{}",
-                    super::preferences::preferred_provider_refused_message(fact, why)
-                )
-            }
-            LoadError::IncompatibleOverride {
-                carrier,
-                spec,
-                op,
-                reason,
-            } => {
-                write!(
-                    f,
-                    "'{}' overrides '{}.{}' but does not refine it: {}",
-                    carrier, spec, op, reason
-                )
-            }
-            LoadError::IncompatibleMemberSignature {
-                carrier,
-                spec,
-                op,
-                reason,
-                misfit: _,
-            } => {
-                write!(
-                    f,
-                    "'{}' provides '{}' but its own member '{}' does not fit '{}.{}': {}",
-                    carrier, spec, op, spec, op, reason
-                )
-            }
-            LoadError::IncompatibleInstanceBinding {
-                carrier,
-                spec,
-                op,
-                reason,
-            } => {
-                write!(f, "instance fact '{}' binds '{}.{}' to a signature-incompatible operation (carrier '{}'): {}", spec, spec, op, carrier, reason)
-            }
-            // WI-744: bare message — see `format_with_source`'s note.
-            LoadError::Other { message } => {
-                write!(f, "{}", message)
-            }
-            LoadError::RuleHeadOwnedByNoScope {
-                name, scope, span, ..
-            } => {
-                write!(
-                    f,
-                    "the rule head '{}' in '{}' resolves to nothing (at {}..{})",
-                    name, scope, span.start, span.end
-                )
-            }
-            LoadError::RuleHeadImportCapturedByLocal {
-                name,
-                scope,
-                importing_files,
-                introducing_files,
-                span,
-            } => write!(
-                f,
-                "the local rule-head name '{}' in '{}' would capture an imported head \
-                 from {} when introduced by {} (at {}..{})",
-                name,
-                scope,
-                importing_files.join(", "),
-                introducing_files.join(", "),
-                span.start,
-                span.end
-            ),
-            LoadError::PredicateHeadsSpanFiles {
-                name,
-                scope,
-                files,
-                span,
-            } => {
-                write!(
-                    f,
-                    "the predicate '{}' in '{}' has heads in {} files ({}) and no declaration (at {}..{})",
-                    name,
-                    scope,
-                    files.len(),
-                    files.join(", "),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::NameIntroducedAtTwoVisibleScopes {
-                name,
-                scopes,
-                owner,
-                equation_elsewhere,
-                span,
-            } => {
-                // TRUNCATED LIKE `format_with_source`, and for its reason: a transitive
-                // import chain is one group of however many links it has (measured, 261)
-                // and this arm joined every one of them. Found by `/code-review`.
-                let named = if scopes.len() <= COLLISION_SCOPES_SHOWN {
-                    scopes.join(", ")
-                } else {
-                    format!(
-                        "{}, … and {} more",
-                        scopes[..COLLISION_SCOPES_SHOWN].join(", "),
-                        scopes.len() - COLLISION_SCOPES_SHOWN
-                    )
-                };
-                write!(
-                    f,
-                    "the name '{}' is introduced at {} linked scopes ({}), declared at none{} (at {}..{})",
-                    name,
-                    scopes.len(),
-                    named,
-                    match owner {
-                        // WI-20260821-D0EXD — the terse form carries the same
-                        // correction as `format_with_source`'s: a body-less `rule` in
-                        // the owner does not collect an equation subject written
-                        // elsewhere, so this one-liner must not say "declare it" flat.
-                        Some(o) if *equation_elsewhere =>
-                            format!("; declare it in '{o}' as an `operation`"),
-                        Some(o) => format!("; declare it in '{o}'"),
-                        None => String::new(),
-                    },
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::EquationSubjectNamesAPredicate {
-                name,
-                head_scope,
-                predicate_scopes,
-                ambiguous,
-                span,
-            } => {
-                write!(
-                    f,
-                    "the equation subject `{}` in '{}' names the relation `{}` declared \
-                     in {}{} (at {}..{})",
-                    name,
-                    head_scope,
-                    name,
-                    quoted_scope_list(predicate_scopes),
-                    if *ambiguous { " (ambiguously)" } else { "" },
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::UnguardedNonEnclosingPredicateJoin {
-                name,
-                scope,
-                predicate,
-                span,
-            } => {
-                write!(
-                    f,
-                    "the unguarded rule head '{}' in '{}' joins predicate '{}' through a non-enclosing scope edge (at {}..{})",
-                    name, scope, predicate, span.start, span.end
-                )
-            }
-            LoadError::BodylessRuleDeclaresNothing { detail, span, .. } => {
-                write!(
-                    f,
-                    "a body-less rule declares nothing here — {} (at {}..{})",
-                    detail, span.start, span.end
-                )
-            }
-            LoadError::DeclarationCarriesClauseText {
-                name,
-                carrier,
-                span,
-            } => {
-                write!(
-                    f,
-                    "the body-less rule '{}' DECLARES the predicate and stores no clause. {} (at {}..{})",
-                    name, carrier, span.start, span.end
-                )
-            }
-            LoadError::RewriteTagOffEquation { declaration, span } => write!(
-                f,
-                "{} (at {}..{})",
-                rewrite_tag_off_equation(declaration),
-                span.start,
-                span.end
-            ),
-            LoadError::GoalIsANamedTuple { span } => {
-                write!(f, "{} (at {}..{})", GOAL_IS_A_NAMED_TUPLE, span.start, span.end)
-            }
-            LoadError::UndefinedAfterDefinePass {
-                qualified,
-                consequence,
-                span,
-            } => {
-                write!(
-                    f,
-                    "internal: '{}' was not defined by the loader's name pass, so {} (at {}..{})",
-                    qualified, consequence, span.start, span.end,
-                )
-            }
-            LoadError::ClauseHeadNamesNoRelation {
-                kind,
-                named,
-                name,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    clause_head_names_no_relation_message(kind, *named, name),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::EquationSubjectNamesNoFunction { named, name, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    equation_subject_names_no_function_message(*named, name),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::FunctorOwnedByExtent {
-                kind,
-                functor,
-                span,
-            } => {
-                write!(
-                    f,
-                    "resident {} for '{}' is refused: the functor is owned by a mounted \
-                     extent source; seed it through the store's own channel at {}..{}",
-                    kind, functor, span.start, span.end,
-                )
-            }
-            LoadError::ClauseOfTypeTest {
-                kind,
-                functor,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    clause_of_type_test_message(kind, functor),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::ArrowTermInExprPosition { span } => {
-                write!(f, "{} at {}..{}", arrow_expr_hint(), span.start, span.end)
-            }
-            LoadError::PatternAnnotatedTwice { span } => {
-                write!(
-                    f,
-                    "this pattern is annotated twice — `let (x: T1): T2 = …` writes two types \
-                     into the one annotation slot; keep either the binder's `: T1` \
-                     or the let's `: T2` at {}..{}",
-                    span.start, span.end
-                )
-            }
-            LoadError::LetAnnotationOnNonPattern { span } => {
-                write!(
-                    f,
-                    "let annotation on a term that is not a pattern form at {}..{}",
-                    span.start, span.end
-                )
-            }
-            LoadError::BareArrowInLogicPosition {
-                position,
-                unresolved,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    bare_arrow_logic_msg(position, unresolved),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::LambdaInTermPosition { span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    LAMBDA_IN_TERM_POSITION_MSG, span.start, span.end
-                )
-            }
-            LoadError::RuntimeAccountInClause { ctor, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    runtime_account_in_clause_msg(ctor),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ProofInClause { span } => {
-                write!(f, "{} at {}..{}", PROOF_IN_CLAUSE_MSG, span.start, span.end)
-            }
-            LoadError::AggregationConstraintUnsupported { label, span } => {
-                write!(
-                    f,
-                    "aggregation constraint '{label}' is not yet enforced at {}..{}",
-                    span.start, span.end
-                )
-            }
-            LoadError::ConstraintViolated {
-                constraint,
-                descriptions,
-            } => {
-                let (claim, prose) = constraint_violated_parts(constraint, descriptions);
-                write!(f, "{}{prose}", ReportedConstraint::at(constraint, claim))
-            }
-            LoadError::ConstraintLoweringFailed { constraint, detail } => write!(
-                f,
-                "{}",
-                ReportedConstraint::at(
-                    constraint,
-                    format!(
-                        "{} uses a LogicalQuery form the resolver cannot lower: {detail}",
-                        ReportedConstraint::subject(constraint),
-                    ),
-                )
-            ),
-            LoadError::ConstraintRefused { constraint, detail } => write!(
-                f,
-                "{}",
-                ReportedConstraint::at(
-                    constraint,
-                    format!("{} is refused: {detail}", ReportedConstraint::subject(constraint)),
-                )
-            ),
-            LoadError::ConstraintUndecidable { constraint, detail } => write!(
-                f,
-                "{}",
-                ReportedConstraint::at(
-                    constraint,
-                    format!("{} is not decided: {detail}", ReportedConstraint::subject(constraint)),
-                )
-            ),
-            LoadError::UnsupportedConstraintForm { label, detail, span } => {
-                write!(
-                    f,
-                    "constraint '{label}' uses an unsupported form ({detail}) at {}..{}",
-                    span.start, span.end
-                )
-            }
-            LoadError::QuantifierBinderNotSelected {
-                label,
-                quantifier,
-                binder,
-                condition,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                quantifier_binder_not_selected_message(label, quantifier, binder, condition),
-                span.start,
-                span.end
-            ),
-            LoadError::WrittenFindDictionary { name, span } => {
-                write!(
-                    f,
-                    "`{name}` is the kernel's dictionary read, which a program does not write: \
-                     {} at {}..{}",
-                    crate::parse::desugar_target::DECLARE_A_REQUIREMENT,
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::ValueInTypeNotResolved { position, name } => {
-                write!(
-                    f,
-                    "value-in-type binding in {position} (`{name}[…]`) is not yet \
-                     resolved (gated on effect-expressions-as-types)"
-                )
-            }
-            LoadError::UnresolvedEffectPlace { name } => {
-                write!(
-                    f,
-                    "unresolved place `{name}` in a `-…` effect-absence label — \
-                     the lacks-constraint would be vacuous"
-                )
-            }
-            LoadError::UnresolvedTypeName {
-                name,
-                span,
-                scope_name,
-            } => {
-                write!(
-                    f,
-                    "unresolved type name '{}' in scope '{}' at {}..{} — not a value \
-                     projection (`s.Member` off a param/local/field), not a \
-                     type-parameter or sort projection (`P.Member` / `Sort.Member`), \
-                     and not a resolvable qualified sort reference",
-                    name, scope_name, span.start, span.end,
-                )
-            }
-            LoadError::CyclicArrowProjection { cycle, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    cyclic_arrow_projection_msg(cycle),
-                    span.start,
-                    span.end
-                )
-            }
-            LoadError::InvalidTypeArgument { detail, span } => match span {
-                Some(sp) => {
-                    write!(
-                        f,
-                        "invalid type argument at {}..{}: {}",
-                        sp.start, sp.end, detail
-                    )
-                }
-                None => write!(f, "invalid type argument: {}", detail),
-            },
-            LoadError::FactCallNamesNoInstance { op, name, written, span } => {
-                let detail = fact_call_names_no_instance_detail(op, name, written);
-                match span {
-                    Some(sp) => write!(f, "{detail} at {}..{}", sp.start, sp.end),
-                    None => write!(f, "{detail}"),
-                }
-            }
-            LoadError::QueryDotOnVariable {
-                receiver,
-                member,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                query_dot_on_variable_detail(receiver, member),
-                span.start,
-                span.end
-            ),
-            LoadError::QueryGoalRefused {
-                goal,
-                expected,
-                actual,
-                span,
-            } => write!(
-                f,
-                "{} at {}..{}",
-                query_goal_refused_detail(goal, expected, actual),
-                span.start,
-                span.end
-            ),
-            LoadError::CallTypeArgsNotSupportedHere {
-                callee,
-                position,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    call_type_args_unsupported_detail(callee, *position),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::SelfTypeMisuse { problem, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    self_type_misuse_detail(problem),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::TypeParamShadowsSlot {
-                op,
-                param,
-                shadowed,
-                span,
-            } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    type_param_shadow_detail(op, param, shadowed),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::InvalidFieldProjection {
-                path,
-                field,
-                type_display,
-                span,
-            } => {
-                write!(
-                    f,
-                    "field projection '{}' at {}..{}: {} has no field '{}'",
-                    path, span.start, span.end, type_display, field,
-                )
-            }
-            LoadError::UnknownEntityField {
-                entity,
-                field,
-                declared,
-                span,
-            } => {
-                write!(
-                    f,
-                    "'{}' has no field '{}' (declares: {}) at {}..{}",
-                    entity, field, declared, span.start, span.end,
-                )
-            }
-            LoadError::TypedPatternNotEnforced { rule, reason, span } => {
-                let msg = typed_pattern_refusal_detail(rule.as_deref(), *reason);
-                match span {
-                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
-                    None => write!(f, "{}", msg),
-                }
-            }
-            LoadError::ForbiddenInternalAccess {
-                name,
-                declared_in,
-                scope_name,
-                span,
-            } => {
-                write!(
-                    f,
-                    "'{}' is internal to '{}' and cannot be referenced from scope '{}' at {}..{}",
-                    name, declared_in, scope_name, span.start, span.end,
-                )
-            }
-            LoadError::ConstValueUnavailableInDataSlot { name, reason, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    const_unavailable_message(name, reason),
-                    span.start,
-                    span.end,
-                )
-            }
-            LoadError::QueryConstHasNoValue { name, why, span } => {
-                write!(f, "the const `{name}` {why} at {}..{}", span.start, span.end)
-            }
-            LoadError::TypeMemberOpen { name, why, span } => {
-                write!(f, "`{name}` names no type here: {why} at {}..{}", span.start, span.end)
-            }
-            LoadError::AnnotationNamesNoType { name, what, span } => {
-                write!(f, "`{name}` names no type here: it is {what} at {}..{}", span.start, span.end)
-            }
-            LoadError::UnsafeNegatedUnify { var_name, span } => {
-                write!(
-                    f,
-                    "variable '{}' in a `<=>` (unify) under `not` is not bound by an \
-                     earlier positive goal (unsound NAF) at {}..{}",
-                    var_name, span.start, span.end,
-                )
-            }
-            LoadError::BindingInContract { position, span } => {
-                write!(
-                    f,
-                    "a binding `<=>` / `let` is not allowed in a {} contract \
-                     (contracts test, not bind; use `=`) at {}..{}",
-                    position, span.start, span.end,
-                )
-            }
-            LoadError::HandWrittenTypeValue { provider } => {
-                write!(
-                    f,
-                    "'{}' writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` \
-                     cannot be provided: every type's `TypeValue` is made from the type",
-                    provider,
-                )
-            }
-            LoadError::ProvidesNamedTuple { provider } => {
-                write!(
-                    f,
-                    "'{provider}' writes `provides anthill.prelude.NamedTuple`, but no sort \
-                     provides `NamedTuple`: a tuple type is written only as tuple syntax",
-                )
-            }
-            LoadError::SortDomainWrittenAtTuple { provider, tuple } => {
-                write!(
-                    f,
-                    "'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, \
-                     but a tuple's `SortDomain` is derived from its components' and none may \
-                     be written at a tuple type",
-                )
-            }
-            LoadError::SortDomainOffItsCarrier { provider, at, how, span } => {
-                write!(
-                    f,
-                    "{} at {}..{}",
-                    sort_domain_off_its_carrier_message(provider, at, how),
-                    span.start,
-                    span.end
-                )
-            }
+        if let LoadError::Located {
+            path,
+            source,
+            inner,
+        } = self
+        {
+            return f.write_str(&LoadError::located_render(path, source, inner));
+        }
+        let message = self.message();
+        match self.position() {
+            ErrorPosition::Span(span) => write!(f, "{message} at {}..{}", span.start, span.end),
+            ErrorPosition::Site(site) => write!(f, "{message} at {site}"),
+            ErrorPosition::Unplaced => f.write_str(&message),
         }
     }
+}
+
+/// Where a [`LoadError`] is, as its two renderings place it ([`LoadError::position`]).
+enum ErrorPosition<'a> {
+    /// A span in the file the error is stamped with.
+    Span(Span),
+    /// A position already rendered, `path:line:col`.
+    Site(&'a str),
+    /// Nowhere: the message is the whole rendering.
+    Unplaced,
 }
 
 /// A non-fatal load diagnostic (WI-345). Parallel to [`LoadError`], but
@@ -59213,6 +57390,88 @@ mod wi819_diagnostic_tests {
             assert!(
                 !rendered.contains("  "),
                 "{label} renders with a collapsed-continuation run: {rendered:?}",
+            );
+        }
+    }
+
+    /// The two renderings say ONE message and differ only in where they put the position:
+    /// `format_at` first (`line:col: m`, `site: m`), `Display` last (`m at start..end`,
+    /// `m at site`). One case per kind of position — a span, a site an error carries, none,
+    /// and a message that carries its site itself (`ConstraintViolated`, whose site goes
+    /// between its claim and its prose), which both renderings print as it is.
+    ///
+    /// RED when each rendering spells its own message, as both did before
+    /// `LoadError::message`: `KeyWithoutEq` said "binds a type that does not provide … so it
+    /// is not a lawful key" located and "does not provide … — not a lawful key" under
+    /// `Display`, `IncompatibleOverride` had drifted the same way, and `ConstraintViolated`
+    /// was `site: claim — prose` located and `claim at site — prose` under `Display`.
+    /// `AmbiguousSpecMember` passes either way: its two renderings already read one helper.
+    #[test]
+    fn both_renderings_say_one_message() {
+        let source = "namespace a\n  fact one(x: 1)\n";
+        let loc = crate::span::LineIndex::new(source);
+        let span = crate::span::Span { start: 14, end: 18 };
+        let site = "b.anthill:7:3";
+        let cases: Vec<(LoadError, Option<String>, Option<String>)> = vec![
+            (
+                LoadError::KeyWithoutEq {
+                    container: "anthill.prelude.Map".to_string(),
+                    param: "K".to_string(),
+                    spec: "anthill.prelude.Eq".to_string(),
+                    carrier: "anthill.prelude.Float".to_string(),
+                    part: None,
+                    span: Some(span),
+                },
+                Some("2:3: ".to_string()),
+                Some(" at 14..18".to_string()),
+            ),
+            (
+                LoadError::IncompatibleOverride {
+                    carrier: "a.C".to_string(),
+                    spec: "a.S".to_string(),
+                    op: "f".to_string(),
+                    reason: "it strengthens the precondition".to_string(),
+                },
+                None,
+                None,
+            ),
+            (
+                LoadError::AmbiguousSpecMember {
+                    spec: "a.S".to_string(),
+                    member: "f".to_string(),
+                    carrier: "a.C".to_string(),
+                    bound: vec!["a.C.f".to_string(), "a.D.f".to_string()],
+                    site: site.to_string(),
+                },
+                Some(format!("{site}: ")),
+                Some(format!(" at {site}")),
+            ),
+            (
+                LoadError::ConstraintViolated {
+                    constraint: Some(ReportedConstraint {
+                        label: "big".to_string(),
+                        site: site.to_string(),
+                    }),
+                    descriptions: vec!["every p is big".to_string()],
+                },
+                None,
+                None,
+            ),
+        ];
+        for (error, first, last) in cases {
+            let located = error.format_at(&loc);
+            let displayed = error.to_string();
+            let from_located = match &first {
+                Some(p) => located.strip_prefix(p.as_str()),
+                None => Some(located.as_str()),
+            };
+            let from_displayed = match &last {
+                Some(s) => displayed.strip_suffix(s.as_str()),
+                None => Some(displayed.as_str()),
+            };
+            assert!(
+                from_located.is_some() && from_located == from_displayed,
+                "one message, placed two ways:\n  format_at: {located:?}\n  Display:   {displayed:?}",
             );
         }
     }
