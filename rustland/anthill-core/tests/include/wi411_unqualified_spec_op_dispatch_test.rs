@@ -58,7 +58,10 @@ sort test.wi411.Rewrap
           case none() -> none
           case some(pair(h, rest)) -> some(pair(h, rewrapped(rest)))
 
-  operation rewrap[Elem, Eff](s: FiniteStream[T = Elem, E = Eff]) -> FiniteStream[T = Elem, E = Eff] = rewrapped(s)
+  -- WI-20261124-H31PJ: `Eff` is written only at row parameters' slots, which give it no
+  -- `EffectsRuntime`; building `Rewrap[E = Eff]` owes it, so `rewrap` requires it.
+  operation rewrap[Elem, Eff](s: FiniteStream[T = Elem, E = Eff]) -> FiniteStream[T = Elem, E = Eff]
+    requires EffectsRuntime[Effects = Eff] = rewrapped(s)
 end
 "#;
 

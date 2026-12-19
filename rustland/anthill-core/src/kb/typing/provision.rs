@@ -1007,66 +1007,77 @@ pub(crate) fn check_provision_constructors(
     for clause in clauses {
         let params: Vec<Symbol> = kb.type_param_syms_of(clause.spec).to_vec();
         for param in params {
-            if !is_higher_kinded_param(kb, param) {
+            // WI-20261124-H31PJ: the one judgement of a binding's kind ([`judge_at`]), here at
+            // a higher-kinded parameter alone — a type's and a row's at a provision are asked
+            // by the written-binding census ([`check_written_row_bindings`]), which skips this
+            // one for the span and the repair this clause carries.
+            let Some(kind @ Kind::Constructor(_)) = param_kind(kb, param) else {
                 continue;
-            }
+            };
             let Some(binding) = provision_binding_value_at_param(kb, param, &clause.spec_view) else {
                 continue;
             };
-            let Some(ctor) = constructor_of(kb, &binding) else {
+            let Some(misfit) = judge_at(kb, &kind, param, &binding) else {
                 continue;
             };
-            let slots: Vec<String> = kb
-                .type_param_syms_of(param)
-                .iter()
-                .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
-                .collect();
-            if slots.len() == ctor.open.len() {
-                // Proposal 074 stage 8 (G1): each open parameter of the kind of the slot's it
-                // takes — a row where the spec uses a row (`GradedMonad`'s `M[E, T]`'s `E`,
-                // `Eff`'s `effects E = ?`), a type where it does not. MEASURED before: `provides
-                // GradedMonad[M = Box2]` over `sort Box2 { sort V = ?  sort T = ? }` loaded, its
-                // bodies refused one by one where they read the row.
-                let rows = hk_row_members(kb, param);
-                let theirs: Vec<Symbol> = kb.type_param_syms_of(param).to_vec();
-                for (slot, open) in theirs.iter().zip(&ctor.open) {
-                    let slot_is_row = rows.contains(slot);
-                    let open_short = short_name_of(kb.local_name_of(*open)).to_string();
-                    if slot_is_row == sort_param_is_effect_row(kb, ctor.base, &open_short) {
-                        continue;
-                    }
-                    errors.push(crate::kb::load::LoadError::ConstructorKind {
-                        spec: kb.qualified_name_of(clause.spec).to_string(),
-                        param: short_name_of(kb.local_name_of(param)).to_string(),
-                        slot: short_name_of(kb.local_name_of(*slot)).to_string(),
-                        slot_is_row,
-                        constructor: type_display_name_value(kb, &binding),
-                        open: open_short,
-                        provider: kb.qualified_name_of(clause.provider).to_string(),
-                        site: crate::kb::load::render_decl_site(kb, clause.span),
+            let param_short = short_name_of(kb.local_name_of(param)).to_string();
+            let spec = kb.qualified_name_of(clause.spec).to_string();
+            let provider = kb.qualified_name_of(clause.provider).to_string();
+            let constructor = type_display_name_value(kb, &binding);
+            let site = crate::kb::load::render_decl_site(kb, clause.span);
+            match misfit {
+                // The provider at its own parameters (`Self`, `Option[T = T]`): the spelling
+                // that matched the slot by name. The constructor is the sort with its leading
+                // parameters written as themselves and as many left open as the slot takes
+                // (`Option`, `Result[E = E]`), which the refusal names (decided with the user
+                // 2026-11-24).
+                KindMisfit::Names { ctor } => {
+                    let slots: Vec<String> = kb
+                        .type_param_syms_of(param)
+                        .iter()
+                        .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
+                        .collect();
+                    let own = own_application_spelling(kb, clause.provider, &ctor, &slots);
+                    let declared: Vec<String> = kb
+                        .type_param_syms_of(ctor.base)
+                        .iter()
+                        .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
+                        .collect();
+                    let undeclared: Vec<String> =
+                        slots.iter().filter(|s| !declared.contains(s)).cloned().collect();
+                    errors.push(crate::kb::load::LoadError::ConstructorArity {
+                        spec,
+                        param: param_short,
+                        slots,
+                        constructor,
+                        open: ctor
+                            .open
+                            .iter()
+                            .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
+                            .collect(),
+                        undeclared,
+                        provider,
+                        own,
+                        site,
                     });
                 }
-                continue;
+                // No constructor at all: a type parameter of the provider's (`provides Mon[M =
+                // X]` over `sort P[X]`), a row. MEASURED before H31PJ: loaded, `constructor_of`
+                // answering nothing and this pass judging nothing.
+                other => {
+                    let short = short_name_of(&spec).to_string();
+                    errors.push(crate::kb::load::LoadError::BindingOfAnotherKind {
+                        takes: kind.takes(kb, param),
+                        is: other.is(kb),
+                        origin: format!("`provides {short}[{param_short} = {constructor}]` in '{provider}'"),
+                        spec,
+                        param: param_short,
+                        value: constructor,
+                        span: Some(clause.span.span),
+                    }
+                    .located_in_kb_source(kb, clause.span.source));
+                }
             }
-            // The provider at its own parameters (`Self`, `Option[T = T]`): the spelling that
-            // matched the slot by name. The constructor is the sort with its leading parameters
-            // written as themselves and as many left open as the slot takes (`Option`,
-            // `Result[E = E]`), which the refusal names (decided with the user 2026-11-24).
-            let own = own_application_spelling(kb, clause.provider, &ctor, &slots);
-            errors.push(crate::kb::load::LoadError::ConstructorArity {
-                spec: kb.qualified_name_of(clause.spec).to_string(),
-                param: short_name_of(kb.local_name_of(param)).to_string(),
-                slots,
-                constructor: type_display_name_value(kb, &binding),
-                open: ctor
-                    .open
-                    .iter()
-                    .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
-                    .collect(),
-                provider: kb.qualified_name_of(clause.provider).to_string(),
-                own,
-                site: crate::kb::load::render_decl_site(kb, clause.span),
-            });
         }
     }
     errors
@@ -1074,10 +1085,10 @@ pub(crate) fn check_provision_constructors(
 
 /// Where `ctor` is `provider` at its own parameters, each written as itself (`Self`, `Option[T =
 /// T]`, `Result[E = E, T = T]`): the constructor that provider meant at a slot whose parameters
-/// are `slots`. That spelling matched the slot BY NAME, so the parameters named as the slot's are
-/// the ones meant open, the others written as themselves (`Option`, `Result[E = E]`, and `R3[E =
-/// E]` for `R3[T = T, E = E]` at `M[T]`); where the names do not all match, the last ones are
-/// open. `None` otherwise, or where the provider declares fewer.
+/// are `slots`. A constructor leaves the slot's names open (WI-20261124-H31PJ), so the parameters
+/// named as the slot's are the ones meant open, the others written as themselves (`Option`,
+/// `Result[E = E]`, and `R3[E = E]` for `R3[T = T, E = E]` at `M[T]`). `None` otherwise, or where
+/// the provider does not declare every one of the slot's names — no spelling of it fits.
 fn own_application_spelling(
     kb: &KnowledgeBase,
     provider: Symbol,
@@ -1096,7 +1107,7 @@ fn own_application_spelling(
                     || extract_sort_ref_sym(kb, v).is_some_and(|r| r == *q))
         })
     });
-    if !as_itself || own.len() < slots.len() {
+    if !as_itself {
         return None;
     }
     let name = short_name_of(kb.local_name_of(ctor.base)).to_string();
@@ -1104,18 +1115,13 @@ fn own_application_spelling(
         .iter()
         .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
         .collect();
-    let by_name = slots.iter().all(|s| shorts.contains(s));
+    if !slots.iter().all(|s| shorts.contains(s)) {
+        return None;
+    }
     let fixed: Vec<String> = shorts
         .iter()
-        .enumerate()
-        .filter(|(i, s)| {
-            if by_name {
-                !slots.contains(s)
-            } else {
-                *i < shorts.len() - slots.len()
-            }
-        })
-        .map(|(_, s)| format!("{s} = {s}"))
+        .filter(|s| !slots.contains(s))
+        .map(|s| format!("{s} = {s}"))
         .collect();
     Some(if fixed.is_empty() { name } else { format!("{name}[{}]", fixed.join(", ")) })
 }

@@ -2134,11 +2134,45 @@ at its declaration: it may name only the parameters declared before it, so
 naming itself or a later one is refused and a chain of defaults ends at a slot
 something else decides; it is of the parameter's kind — a type for a type
 parameter, a row for an effect-row parameter (or an earlier one of either), and
-for a higher-kinded parameter a sort declaring as many parameters, written
-bare. A written type that leaves the parameter out takes its default, in every
+for a higher-kinded parameter a sort leaving open the parameters it declares, by
+name, written bare. A written type that leaves the parameter out takes its default, in every
 position (§8.1, *Expansion during unification*). A rule reads a default
 through `anthill.reflect.SortParamDefault(param, default)`, an earlier parameter
 it names written by reference.
+
+**A substitution is of its parameter's kind** (WI-20261124-H31PJ, decided with
+the user 2026-12-19). A type parameter is a logical variable, and its kind is a
+constraint on it. A type parameter (`sort T = ?`) writes none and takes any type,
+an effect row included, a row being a type (`TypeExtractor.EffectsRows`):
+`Option[T = E]` over an effect-row parameter `E` is an option of that row. An
+effect-row parameter (`effects E = ?`, which is `sort E = ?` with `requires
+EffectsRuntime[Effects = E]`) takes an effect or a row: `{}`, `{Error[T = String],
+Modify[c]}`, or one effect, `Error[T = String]`, which stands for its one-label row
+(§5.5) — not `Int64`. An operation's own parameter is an effect row where its
+signature writes it at an effect position — in its effects, after an arrow's `@`,
+anywhere inside a row — or at a row slot of its `requires`, whose spec's own
+requirement its body is given as a spec's are. Written as the value of another
+sort's row parameter (`-> Eff[E = X]`) it is not: `Eff`'s requirement is checked
+where `Eff` is applied, as `Holder[T = Y]` gives `Y` no `Ordy`, so a body building
+`Eff[E = X]` requires `EffectsRuntime[Effects = X]` of its own. A higher-kinded
+parameter takes a constructor (below).
+Every substitution is held to its parameter's constraint, the ones a program writes
+and the ones the typer infers alike. An effect row's is its `requires`, checked
+where every requirement is — at each call, each construction in an operation body or
+a constant (a rule's term is matched, not built), and each use of an operation as a
+function value, at what that binds the parameter to: over `g[X](a: X) -> Eff[E =
+X]`, `g(5)` is refused, its requirement `EffectsRuntime[Effects = Int64]` unmet, and
+so is a body constructing `Eff[E = T]` at a sort's `sort T = ?`; a label written in
+a row is held to §5.5. The anchor holds no dictionary slot (proposal 073 §6.3),
+and differs from other requirements in that alone. A type compared with a row is a
+row only where it is one effect: `5` is no value of `{}`, and `some(5)` none of
+`Option[T = {}]`. A value is read at the parameter's kind: a sort written with
+parameters left out (`List`, `Pair[Int64]`) is, at a type parameter, that sort with
+them open (`Option[List]` is `Option[T = List[T = ?]]`, §8.1), and at a
+higher-kinded one the constructor over them. At a higher-kinded parameter, what is
+no constructor of it is refused where it is written (`requires Mon[M = Int64]`, `x:
+OptionT[F = Int64, T = Int64]`, `requires Mon[M = X]` with `X` a type parameter),
+and so is a key that names no parameter of the sort (`requires Sp[Q = Int64]`).
 
 **A higher-kinded parameter takes a constructor** (proposal 074 stage 8).
 
@@ -2147,41 +2181,46 @@ sort Mon[M[T]]
   operation pure[A](a: A) -> M[A]
 end
 sort Box
-  sort V = ?
-  entity box(v: V)
+  sort T = ?
+  entity box(v: T)
 end
 sort BoxMon
   provides Mon[M = Box]
   operation pure[A](a: A) -> Box[A] = box(v: a)
 end
-sort PairMon
-  provides Mon[M = Pair[Int64]]
-  operation pure[X](a: X) -> Pair[Int64, X] = Pair.pair(fst: 0, snd: a)
+sort ResMon
+  provides Mon[M = Result[E = String]]
+  operation pure[X](a: X) -> Result[E = String, T = X] = ok(value: a)
 end
 
-operation viaBox() -> Box[Int64] = Mon.pure[M = Box](7)                   -- box(v: 7)
+operation viaBox() -> Box[Int64] = Mon.pure[M = Box](7)                      -- box(v: 7)
 operation viaExpected() -> Box[Int64] =
   let b: Box[Int64] = Mon.pure(7)
-  b                                                                         -- box(v: 7)
-operation viaPair() -> Pair[Int64, Int64] = Mon.pure[M = Pair[Int64]](7)  -- pair(fst: 0, snd: 7)
+  b                                                                            -- box(v: 7)
+operation viaRes() -> Result[String, Int64] = Mon.pure[M = Result[E = String]](7)  -- ok(value: 7)
 ```
 
 `M` is bound to a constructor: a sort with the parameters it writes, over the
-ones it leaves unwritten — `Box` over `V`, `Pair[Int64]` over `B`. Those
-parameters, in declaration order, take the arguments of an application of `M`,
-and there are as many of them as `M` declares: `M[A]` is `Box[A]` at `M = Box`
-and `Pair[Int64, A]` at `M = Pair[Int64]`. The names do not decide it; `Box`'s
-`V` takes `M`'s `T`. A binding that leaves another count open is refused where
-it is written: `provides Mon[M = Pair]`, two open for `M`'s one;
-`Mon[M = Option[Int64]]` and `Mon[M = Self]`, none (`Self` is the sort at its
-own parameters, a type), the refusal naming the constructor to write,
-`Mon[M = Box]`; and a call's bracket, `Mon.pure[M = Pair](7)` or
-`Mon[M = Pair].pure(7)`. A call's bracket fixes the constructor, and so does the
-type the call's result or an argument is at. Where that type fits two
-constructors, the spec's provisions choose: `Result[Boom, Int64]` is
-`Result[Boom]` over `T` and `Result[T = Int64]` over `E`, and `Result provides
-Monad[M = Result[E = E]]` leaves `T` open, so `Monad.map(r, lambda (x: Int64) ->
-x * 2)` at `r = ok(value: 41)` answers `ok(value: 82)`.
+ones it leaves unwritten, a defaulted one too (a sort at such a slot takes no
+default, §8.1) — `Box` over `T`, `Result[E = String]` over `T`. An
+application of `M` binds them BY NAME, as every application binds (§8.1), so a
+constructor leaves open exactly the parameters `M` declares: `M[T = A]` is
+`Box[T = A]` at `M = Box` and `Result[E = String, T = A]` at `M = Result[E =
+String]`. A positional application is the same shorthand as anywhere: `M[A]` is
+`M[T = A]`, its argument taking `M`'s parameter of its place. A binding that
+leaves other parameters open is refused where it is written: `provides Mon[M =
+Pair]`, which leaves `A` and `B`; `Mon[M = Option[Int64]]` and `Mon[M = Self]`,
+which leave none (`Self` is the sort at its own parameters, a type), the refusal
+naming the constructor to write, `Mon[M = Box]`; a sort that declares no
+parameter of the slot's name, which no spelling of it fits (`Mon[M = Pair[A =
+Int64]]`, over `B`); and a call's bracket, `Mon.pure[M = Pair](7)` or `Mon[M =
+Pair].pure(7)`. A call's bracket fixes the constructor, and so does the type the
+call's result or an argument is at, one way only: `Result[Boom, Int64]` at
+`M[T]` is `M = Result[E = Boom]`, so `Monad.map(r, lambda (x: Int64) -> x * 2)`
+at `r = ok(value: 41)` answers `ok(value: 82)`. (Proposal 074's H4 lined a
+constructor's parameters up with the slot's by order; that is withdrawn — it put
+a dictionary's run-time layout, which is by position, in place of how a type is
+applied, which is by name.)
 
 A constructor may itself be a higher-kinded parameter, over its own parameters.
 Under `requires Mon[M = F]`, `M[A]` is `F[A]`, and a call at `F = Option`
@@ -2277,15 +2316,19 @@ The grade is checked. `greet` declared `-> M[E = {}, T = Int64]` over the same
 body is refused, since the body's effect row holds `ConsoleOutput`. `force(b)` in
 an operation whose effect row lacks `ConsoleOutput` is refused too.
 
-A provider's constructor must agree with the slot in kind, parameter by
-parameter, in the order that lines them up. An open parameter that takes an
-effect row is declared `effects E = ?`, and one that takes a type is a type
-parameter. A mismatch is refused at the provision:
+A provider's constructor is not held to the kinds of the slot's parameters
+(WI-20261124-H31PJ, decided with the user 2026-12-19; proposal 074 stage 8
+refused a mismatch at the provision). A type parameter takes any type, an
+effect row included, and an effect-row parameter's requirement is checked where
+the constructor is applied, as any requirement is (*A substitution is of its
+parameter's kind*, above):
 
-- `provides DelayMonad[M = Delay, …]` over a `Delay` whose `E` is `sort E = ?` is
-  refused, because `DelayMonad` writes effect rows at `M`'s `E`;
-- `provides Mon[M = RowBox]` over a `RowBox` whose one open parameter is `effects
-  E = ?` is refused, because `Mon`'s `T` is a type.
+- `provides DelayMonad[M = Delay, …]` over a `Delay` whose `E` is `sort E = ?`
+  loads, `DelayMonad`'s rows standing at a parameter that takes any type;
+- `provides Mon[M = RowBox]` over a `RowBox` whose `T` is `effects T = ?` is
+  refused where its provider builds `RowBox[T = A]` (`pure[A](a: A) -> RowBox[T
+  = A] = rb(n: 0)`): `A`, at no effect position, has no `EffectsRuntime`, as a
+  `RowBox` requiring `Prov[T = T]` is refused there for want of `Prov[T = A]`.
 
 `effects E = ?` is the effect-row-specific spelling of such a sort parameter;
 `effects E = Row` binds it to a row.  It lowers to the corresponding sort
@@ -4568,7 +4611,7 @@ A query follows the same rule: the query `keep0(seven, ?f)` binds `?f` to the fu
 
 **A declared type parameter may carry a DEFAULT** (proposal 069 §1.3; WI-850 refused the form until then). `operation decode[T = String](bytes: Bytes) -> T` declares the type a call takes for `T` where nothing else binds it; its value is written as a type argument's, so a row parameter's default is a written row (`[E = {}]`), and `[T = ?]` is the bare `T`, which declares none. At a call a parameter is settled in this order: (1) a binding the call writes (`decode[T = Json](b)`); (2) inference — the arguments, the requirements, the receiver and the expected result; (3) its declared default; (4) the unconstrained-parameter refusal. Each argument is checked at what its parameter is settled to, one the arguments left open included: under `sort Both` with `requires Wide[W = Int64]` and `requires Wide[W = String]`, `optOf[Y](x: Wide[W = Y]) -> Option[T = Y]` applied to a `Both` is at `Int64` where an `Option[T = Int64]` is expected, and is refused where an `Option[T = Bool]` is. A default fills silence and never overrides evidence: over `which[T = String](o: Option[T])`, `which(some(42))` is at `Int64` and `which(none())` at `String`. It is installed once, in declaration order, where the call's own inference is done, and every check after it reads the parameter through it; a default naming an earlier parameter (`[T, U = List[T = T]]`) is read at what the call has there. A call written as an argument meets its slot's type first — `wantI(pick())` is at `wantI`'s — and a `let` with no evidence is the boundary: `let o = pick()` is at the default, and a later use at another type is refused. In a rule body too, a type default being context-free; but the clause types a variable from all of its goals before its calls, so a later goal of the clause is evidence (`?o <=> pick(), wantI(?o, ?n)` is at `Int64`), and the default reaches only a call nothing in the clause fixes. A rule-body call's own `requires` that the default fixes is decided at load, as one its arguments fix (§5.3). A default may name the bracket's earlier parameters and the enclosing sort's. It is refused at the declaration, and not recorded, where it names its own parameter or a later one; where its kind is not the parameter's — a type for a parameter the signature uses as an effect row, or a row for one it uses as a type, an operation's parameter declaring no kind but its use (an element of a row — the operation's `effects`, an arrow's, a written one — or the value of a sort's effect-row slot, `Stream[T = Int64, E = E]`, is a row use); where it holds a value; and where it holds a variable that is no parameter (`[T = List[T = ?x]]`) or leaves a slot out (`[T = List]`, which `[T = List[T = ?]]` is), a slot it would leave open. *Not yet:* a bare zero-arg call (`let o = pick`) does not take it — that reading settles none of the callee's type parameters, the unconstrained-parameter refusal included (WI-20261024-97QN7). A refusal quotes the default as the type it lowered to, never its source text. A declared default is reflected as `anthill.reflect.OperationTypeParamDefault(op, param, default)`. Code generation emits the parameter without its default: a Rust function and a Scala method admit none, and a generator from the parsed file emits no call a default could fill.
 
-**An operation's higher-kinded parameter** (proposal 074 stage 8). An operation declares one with the sort's spelling. Its own parameters only count the parameters of the constructor it takes (§5.2, *A higher-kinded parameter takes a constructor*):
+**An operation's higher-kinded parameter** (proposal 074 stage 8). An operation declares one with the sort's spelling. Its own parameters are the ones the constructor it takes leaves open, by name (§5.2, *A higher-kinded parameter takes a constructor*):
 
 ```anthill
 sort Mon[M[T]]
@@ -4578,7 +4621,7 @@ sort OptionMon
   provides Mon[M = Option]
   operation pure[A](a: A) -> Option[A] = some(a)
 end
--- ListMon provides Mon[M = List], BoxMon provides Mon[M = Box] (`sort Box` with `sort V = ?`)
+-- ListMon provides Mon[M = List], BoxMon provides Mon[M = Box] (`sort Box` with `sort T = ?`)
 
 operation lift[F[T]](x: Int64) -> F[Int64] requires Mon[M = F] = Mon.pure(x)
 
@@ -4589,23 +4632,7 @@ operation viaExpected() -> Box[Int64] =
   b                                                                -- box(v: 7)
 ```
 
-A call fixes `F` as it fixes any type parameter: by its bracket, by position, by an argument, or by the type its result is expected at. Where one of these fits two constructors, the call is refused. The refusal names both constructors and the bracket that picks one:
-
-```anthill
-sort PairMon
-  provides Mon[M = Pair[Int64]]
-  operation pure[X](a: X) -> Pair[Int64, X] = Pair.pair(fst: 0, snd: a)
-end
-operation size[F[T]](m: F[Int64]) -> Int64 = 0
-
-operation expected() -> Pair[Int64, Int64] =
-  let p: Pair[Int64, Int64] = lift(7)       -- refused: fits `F = Pair[A = Int64]` and `F = Pair[B = Int64]`
-  p
-operation argument() -> Int64 = size(m: Pair.pair(fst: 1, snd: 2))         -- refused, naming the same two
-operation bracket() -> Pair[Int64, Int64] = lift[F = Pair[A = Int64]](7)   -- pair(fst: 0, snd: 7)
-```
-
-Neither the last parameters nor the providers of `requires Mon[M = F]` choose. That is where an operation's parameter differs from a spec's own parameter, whose providers do choose (§5.2). Kinds count: under `sort Eff` with `effects E = ?` and `sort T = ?`, `let e: Eff[E = {}, T = Int64] = lift(7)` fits the one constructor `F = Eff[E = {}]`, because `E` is a row and `F`'s parameter takes a type. A parameter of a higher-kinded parameter is a type, or an effect row by use (§5.2), and it takes no parameters or default of its own, so `lift[F[G[T]]]` and `lift[F[T = Int64]]` are refused where they are written. A higher-kinded parameter declares no default either: `lift[F[T] = Option]` is refused.
+A call fixes `F` as it fixes any type parameter: by its bracket, by position, by an argument, or by the type its result is expected at. A type fixes it one way only, the constructor leaving `F`'s parameters open by name: `let r: Result[Boom, Int64] = lift(7)` is at `F = Result[E = Boom]`, and `let p: Pair[Int64, Int64] = lift(7)` is refused, `Pair` declaring no parameter `T`. Kinds count as well: under `sort Eff` with `effects E = ?` and `sort T = ?`, `let e: Eff[E = {}, T = Int64] = lift(7)` is at `F = Eff[E = {}]`. A parameter of a higher-kinded parameter is a type, or an effect row by use (§5.2), and it takes no parameters or default of its own, so `lift[F[G[T]]]` and `lift[F[T = Int64]]` are refused where they are written. A higher-kinded parameter declares no default either: `lift[F[T] = Option]` is refused.
 
 **Every call-site binding must land, and only an operation body may carry one** (WI-839). Within one bracket, each binding must reach a **distinct** target of the callee. Four ways it can fail, all **load errors**: a named key naming no target; the **same key twice**; a positional with no parameter **left** to bind (those a named key already took do not count as available); and a callee that is neither an operation nor a constructor — a function value, an applied rule citation — which has no type-parameter list for a bracket to bind. A constructor's list is its sort's (below).
 
@@ -7124,7 +7151,7 @@ operation typeOnly() -> Int64 = probeAt(Tagger[C = B], b(k: 0))                 
 
 A member that backs a spec operation and types its receiver by such a spec takes an instance, where the spec passes the carrier, and is refused (§8.7).
 
-**A dictionary of a spec over a constructor** (proposal 074 stage 8, H1). It is written at the constructor, as a provision is (§5.2, *A higher-kinded parameter takes a constructor*): `Dictionary.instance[Mon[M = Option]]()`. At a constructor that leaves another count of parameters open it is refused: `Mon[M = Pair]` leaves two, `Mon[M = Option[Int64]]` none. A parameter typed at the spec is that dictionary, and its member applied, `m.M[Int64]`, is the constructor the dictionary is at:
+**A dictionary of a spec over a constructor** (proposal 074 stage 8, H1). It is written at the constructor, as a provision is (§5.2, *A higher-kinded parameter takes a constructor*): `Dictionary.instance[Mon[M = Option]]()`. At a constructor that does not leave open the slot's own parameters, by name, it is refused: `Mon[M = Pair]` leaves two, `Mon[M = Option[Int64]]` none, and `Mon[M = Box]` over `V` one of another name. A parameter typed at the spec is that dictionary, and its member applied, `m.M[Int64]`, is the constructor the dictionary is at:
 
 ```anthill
 sort Mon[M[T]]
@@ -7144,7 +7171,7 @@ operation viaOption() -> Option[Int64] = lift(Dictionary.instance[Mon[M = Option
 operation viaList() -> List[Int64] = outer(Dictionary.instance[Mon[M = List]](), 7)        -- [7]
 ```
 
-A call fixes `P` by the dictionary it hands, and `m` answers the body's `Mon.pure(x)`. A dictionary handed on carries its constructor with it: in `outer`, `lift`'s `P` is `outer`'s own. A constructor parameter handed on does the same (`lift2(x)` under `outer2[G[T]] … requires Mon[M = G]`). The spelling holds in another parameter's type (`same(m: Mon, v: m.M[Int64])`) and in the body (`let y: m.M[Int64] = Mon.pure(x)`). Where the parameter's type writes the member, `m.M[Int64]` is the constructor written there, applied: `Option[Int64]` for `m: Mon[M = Option]`, and `Pair[Int64, Int64]` for `m: Mon[M = Pair[Int64]]`. A written constructor that holds a variable of its own occurrence (`m: Mon[M = Pair[?]]`) is refused, since each `m.M[…]` would read a different one.
+A call fixes `P` by the dictionary it hands, and `m` answers the body's `Mon.pure(x)`. A dictionary handed on carries its constructor with it: in `outer`, `lift`'s `P` is `outer`'s own. A constructor parameter handed on does the same (`lift2(x)` under `outer2[G[T]] … requires Mon[M = G]`). The spelling holds in another parameter's type (`same(m: Mon, v: m.M[Int64])`) and in the body (`let y: m.M[Int64] = Mon.pure(x)`). Where the parameter's type writes the member, `m.M[Int64]` is the constructor written there, applied: `Option[Int64]` for `m: Mon[M = Option]`, and `Result[String, Int64]` for `m: Mon[M = Result[E = String]]`. A written constructor that holds a variable of its own occurrence (`m: Mon[M = Result[?]]`) is refused, since each `m.M[…]` would read a different one.
 
 **A clause the parameter's provider holds** (proposal 074 stage 6).
 

@@ -2137,11 +2137,12 @@ pub(super) fn dictionary_instance_call(
             .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)
             .map(|(_, ty)| ty.clone());
         // Proposal 074 stage 8 (H1): at a HIGHER-KINDED parameter the binding is a constructor,
-        // whose open parameters are the slot's (`Mon[M = Option]`): written in full where it is
-        // a constructor of the slot's count with every binding it writes determined. MEASURED
-        // before: `Dictionary.instance[Mon[M = Option]]()` refused, "leaves `M` with a slot open".
-        let slots: Vec<String> = kb
-            .type_param_sym_of(spec, &short)
+        // whose open parameters are the slot's (`Mon[M = Option]`), BY NAME (WI-20261124-H31PJ):
+        // written in full where it leaves the slot's names open with every binding it writes
+        // determined. MEASURED before: `Dictionary.instance[Mon[M = Option]]()` refused, "leaves
+        // `M` with a slot open".
+        let slot_param = kb.type_param_sym_of(spec, &short);
+        let slots: Vec<String> = slot_param
             .map(|p| kb.type_param_syms_of(p).to_vec())
             .unwrap_or_default()
             .iter()
@@ -2150,7 +2151,7 @@ pub(super) fn dictionary_instance_call(
         let open = match &bound {
             None => Some("unwritten"),
             Some(ty) if !slots.is_empty() => match constructor_of(kb, ty) {
-                Some(ctor) if ctor.open.len() == slots.len() => ctor
+                Some(ctor) if slot_param.is_some_and(|p| constructor_fits_slot_names(kb, &ctor, p)) => ctor
                     .written
                     .iter()
                     .any(|(_, w)| {
@@ -2167,11 +2168,11 @@ pub(super) fn dictionary_instance_call(
                             .join(", "),
                         _ => "none".to_string(),
                     };
+                    let wanted: Vec<String> = slots.iter().map(|q| format!("`{q}`")).collect();
                     return Err(refuse(
                         format!(
-                            "a constructor of {} parameter{} at `{short}` (`{short}[{}]`)",
-                            slots.len(),
-                            if slots.len() == 1 { "" } else { "s" },
+                            "a constructor leaving {} open at `{short}` (`{short}[{}]`)",
+                            wanted.join(", "),
                             slots.join(", "),
                         ),
                         format!(

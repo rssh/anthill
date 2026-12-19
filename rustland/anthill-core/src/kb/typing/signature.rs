@@ -5379,7 +5379,14 @@ pub(crate) fn check_written_row_bindings<'s>(
     });
 
     // Snapshot first: the judging walk below mutates `kb` (interning, row explosion).
+    //
+    // WI-20261124-H31PJ — EVERY binding, not the row ones alone: each is held to its
+    // parameter's kind below ([`judge_at`]), and `row` says which of them the label rules
+    // judge too.
     struct RowBinding {
+        /// Whether `param` is an effect-row parameter of `spec` — the label rules'
+        /// population ([`effect_row_params_of_spec`]).
+        row: bool,
         /// WHERE the author wrote it — named only if a label of it is refused
         /// ([`RowOrigin::names`]), since nearly every label is lawful.
         origin: RowOrigin,
@@ -5398,6 +5405,11 @@ pub(crate) fn check_written_row_bindings<'s>(
     // Shared by all three sources — see [`row_params_of`] for why it is memoized.
     let mut row_params_by_spec: HashMap<Symbol, Vec<Symbol>> = HashMap::new();
 
+    // A key of an operation's `requires` clause's spec that names nothing of it
+    // (WI-20261124-H31PJ). A sort's is refused where the loader completes its clause
+    // (`load::resolve_requires_bindings`); a `provides` clause's and a provision condition's by
+    // their own passes.
+    let mut unknown_keys: Vec<crate::kb::load::LoadError> = Vec::new();
     // ── Source 2: the three spec-clause facts ────────────────────────────────
     let clauses = all_spec_clause_views(kb);
     for (at, clause) in clauses.iter().enumerate() {
@@ -5418,9 +5430,6 @@ pub(crate) fn check_written_row_bindings<'s>(
             continue;
         };
         let row_params = row_params_of(kb, spec_base, &mut row_params_by_spec);
-        if row_params.is_empty() {
-            continue;
-        }
         let spec_qn = kb.qualified_name_of(spec_base).to_string();
         // NO SPAN, and the two candidates were BUILT AND MEASURED ANSWERING `None`
         // rather than argued away (/code-review raised the gap and proposed the first).
@@ -5435,10 +5444,8 @@ pub(crate) fn check_written_row_bindings<'s>(
             let Some(param) = type_param_sym_of_binding(kb, *k, &spec_qn) else {
                 continue;
             };
-            if !row_params.iter().any(|p| *p == param) {
-                continue;
-            }
             bindings.push(RowBinding {
+                row: row_params.contains(&param),
                 origin: RowOrigin::SpecClause(at),
                 spec: spec_base,
                 param,
@@ -5456,9 +5463,6 @@ pub(crate) fn check_written_row_bindings<'s>(
     // that is the right argument rather than an empty-looking accident.
     for site in sites.into_iter().filter(|_| judging) {
         let row_params = row_params_of(kb, site.base, &mut row_params_by_spec);
-        if row_params.is_empty() {
-            continue;
-        }
         let spec_qn = kb.qualified_name_of(site.base).to_string();
         for (key, bound) in &site.bindings {
             // THROUGH THE SAME LADDER AS A `SortView` KEY, not a raw `Symbol` compare.
@@ -5472,10 +5476,8 @@ pub(crate) fn check_written_row_bindings<'s>(
             let Some(param) = type_param_sym_of_binding(kb, *key, &spec_qn) else {
                 continue;
             };
-            if !row_params.iter().any(|p| *p == param) {
-                continue;
-            }
             bindings.push(RowBinding {
+                row: row_params.contains(&param),
                 origin: RowOrigin::Site,
                 spec: site.base,
                 param,
@@ -5520,14 +5522,36 @@ pub(crate) fn check_written_row_bindings<'s>(
             .chain(ensures.into_iter().enumerate().map(|(at, e)| ("ensures", at, e)));
         for (keyword, at, goal) in goals {
             let mut in_goal: Vec<(Symbol, Symbol, Value)> = Vec::new();
-            collect_row_bindings_in_goal(kb, &goal.spec, &mut row_params_by_spec, &mut in_goal, 0);
+            let mut unknown: Vec<(Symbol, Symbol)> = Vec::new();
+            collect_bindings_in_goal(kb, &goal.spec, &mut in_goal, &mut unknown, 0);
+            // WI-20261124-H31PJ: MEASURED before, `operation g() -> Int64 requires Sp[Q = Int64]`
+            // loaded, where `x: Sp[Q = Int64]` is refused at the type's lowering.
+            for (spec, key) in unknown {
+                let problem = crate::kb::TypeArgProblem::UndeclaredParam {
+                    param: kb.local_name_of(key).to_string(),
+                };
+                let binder = goal
+                    .binder
+                    .map(|b| format!("{}: ", kb.local_name_of(b)))
+                    .unwrap_or_default();
+                unknown_keys.push(crate::kb::load::LoadError::Other {
+                    message: format!(
+                        "`{}`'s `{keyword} {binder}{}` binds a parameter that is none: {}",
+                        kb.qualified_name_of(contract.op),
+                        type_display_name_value(kb, &goal.spec),
+                        problem.describe(kb, spec),
+                    ),
+                });
+            }
             if in_goal.is_empty() {
                 continue;
             }
             // No span — see the spec-clause loop above, where the same two lookups were
             // measured answering `None`.
             for (spec, param, value) in in_goal {
+                let row = row_params_of(kb, spec, &mut row_params_by_spec).contains(&param);
                 bindings.push(RowBinding {
+                    row,
                     origin: RowOrigin::Goal {
                         op: contract.op,
                         keyword,
@@ -5549,7 +5573,7 @@ pub(crate) fn check_written_row_bindings<'s>(
     let mut refused: Vec<(usize, String, String)> = Vec::new();
     // The modifiable sorts, read once and only if a written place needs judging.
     let mut regions: Option<HashSet<Symbol>> = None;
-    for (at, b) in bindings.iter().enumerate() {
+    for (at, b) in bindings.iter().enumerate().filter(|(_, b)| b.row) {
         for label in effect_element_labels(kb, &b.value, keys.label) {
             let display = type_display_name_value(kb, &label);
             let mut push = |detail: String| refused.push((at, display.clone(), detail));
@@ -5625,15 +5649,46 @@ pub(crate) fn check_written_row_bindings<'s>(
             ));
         }
     }
-    if refused.is_empty() {
-        return Vec::new();
+    // WI-20261124-H31PJ — EVERY BINDING IS OF ITS PARAMETER'S KIND (kernel-language §5.2): a
+    // row at a type parameter (`Box[V = {}]`), a type parameter at a row one, and at a
+    // higher-kinded one what is no constructor of its count (`requires Mon[M = Int64]`). This
+    // census is the one place that sees every written binding, so the rule is asked here
+    // rather than at each position. A `provides` clause's constructor is the exception, asked
+    // by [`check_provision_constructors`] over the clause as recorded, which carries its span
+    // and the repair for a provider at its own parameters; asked here as well, it would be
+    // refused twice.
+    let mut misfits: Vec<(usize, Kind, KindMisfit)> = Vec::new();
+    let mut kinds: HashMap<Symbol, Option<Kind>> = HashMap::new();
+    for (at, b) in bindings.iter().enumerate() {
+        let kind = match kinds.get(&b.param) {
+            Some(known) => known.clone(),
+            None => {
+                let read = param_kind(kb, b.param);
+                kinds.insert(b.param, read.clone());
+                read
+            }
+        };
+        let Some(kind) = kind else {
+            continue;
+        };
+        let at_provision = matches!(b.origin, RowOrigin::SpecClause(i)
+            if matches!(clauses[i].kind, SpecClauseKind::Provides));
+        if at_provision && matches!(kind, Kind::Constructor(_)) {
+            continue;
+        }
+        if let Some(misfit) = judge_at(kb, &kind, b.param, &b.value) {
+            misfits.push((at, kind, misfit));
+        }
+    }
+    if refused.is_empty() && misfits.is_empty() {
+        return unknown_keys;
     }
 
     // Each refused binding's clause, written out: one name for each line it stands for
     // (a requirement two names gave is two lines), with what tells it from another
     // clause that reads the same.
     let mut names: HashMap<usize, Vec<ClauseName>> = HashMap::new();
-    for (at, _, _) in &refused {
+    for at in refused.iter().map(|(at, _, _)| at).chain(misfits.iter().map(|(at, _, _)| at)) {
         if !names.contains_key(at) {
             let named = bindings[*at].origin.names(kb, &clauses);
             names.insert(*at, named);
@@ -5688,6 +5743,30 @@ pub(crate) fn check_written_row_bindings<'s>(
             };
             // WI-745: attribute a site-sourced refusal to the file its span indexes into, so
             // it renders `path:line:col`. A spec-clause refusal has no span and stays bare.
+            errors.push(match b.span {
+                Some(s) => err.located_in_kb_source(kb, s.source),
+                None => err,
+            });
+        }
+    }
+    errors.extend(unknown_keys);
+    for (at, kind, misfit) in &misfits {
+        let b = &bindings[*at];
+        let value = shown_value(kb, &b.value);
+        for name in &names[at] {
+            let origin = written(name);
+            if !reported.insert((origin.clone(), b.span, b.spec, b.param, String::new())) {
+                continue;
+            }
+            let err = crate::kb::load::LoadError::BindingOfAnotherKind {
+                spec: kb.qualified_name_of(b.spec).to_string(),
+                param: kb.local_name_of(b.param).to_string(),
+                takes: kind.takes(kb, b.param),
+                value: value.clone(),
+                is: misfit.is(kb),
+                origin,
+                span: b.span.map(|s| s.span),
+            };
             errors.push(match b.span {
                 Some(s) => err.located_in_kb_source(kb, s.source),
                 None => err,
@@ -5759,8 +5838,11 @@ fn clause_spec_text(kb: &KnowledgeBase, spec: &Value) -> String {
     crate::kb::load::spec_display_text(kb, spec).unwrap_or_else(|| type_display_name_value(kb, spec))
 }
 
-/// WI-20260831-V25N3 — every `Spec[rowParam = …]` reachable inside one GOAL term, as
-/// `(spec, row parameter, bound row)`.
+/// WI-20260831-V25N3 — every `Spec[param = …]` reachable inside one GOAL term, as `(spec,
+/// parameter, bound value)`. Every parameter of a SORT, since WI-20261124-H31PJ: the row ones
+/// for the label rules, and each for its kind ([`judge_at`]). Only a sort's: a goal's functor
+/// may be an operation (a value precondition, `requires neq(b, 0)`), whose arguments are
+/// values and bind no type parameter of it.
 ///
 /// A STRUCTURAL DESCENT, because a clause is not one application: a multi-goal clause is
 /// a `conjunction(g1, …)`, and a spec application can be an ARGUMENT of another
@@ -5772,11 +5854,11 @@ fn clause_spec_text(kb: &KnowledgeBase, spec: &Value) -> String {
 /// DEPTH-BOUNDED for the same reason [`effect_element_labels`] is: the bound guards a
 /// malformed (cyclic) structure this walk owns no verdict for, and on overflow it returns
 /// what it found rather than nothing.
-fn collect_row_bindings_in_goal(
+fn collect_bindings_in_goal(
     kb: &mut KnowledgeBase,
     v: &Value,
-    row_params_by_spec: &mut HashMap<Symbol, Vec<Symbol>>,
     out: &mut Vec<(Symbol, Symbol, Value)>,
+    unknown: &mut Vec<(Symbol, Symbol)>,
     depth: u32,
 ) {
     if depth > EFFECT_ELEMENT_DEPTH_LIMIT {
@@ -5790,16 +5872,18 @@ fn collect_row_bindings_in_goal(
         return;
     };
     let keys = v.named_keys(kb);
-    let row_params = row_params_of(kb, base, row_params_by_spec);
-    if !row_params.is_empty() {
+    if kb.sort_kind(base).is_some() && !kb.type_param_syms_of(base).is_empty() {
         let spec_qn = kb.qualified_name_of(base).to_string();
         for k in &keys {
             let Some(param) = type_param_sym_of_binding(kb, *k, &spec_qn) else {
+                // WI-20261124-H31PJ: a key that names nothing of the sort binds no slot — refused
+                // as a written type argument's is at its lowering (`TypeArgProblem`). A key
+                // naming a member that is no type parameter (an operation) is not this walk's.
+                if kb.try_resolve_symbol(&format!("{spec_qn}.{}", kb.local_name_of(*k))).is_none() {
+                    unknown.push((base, *k));
+                }
                 continue;
             };
-            if !row_params.iter().any(|p| *p == param) {
-                continue;
-            }
             if let Some(bound) = v.named_arg(kb, *k).map(|b| b.to_value()) {
                 out.push((base, param, bound));
             }
@@ -5818,7 +5902,7 @@ fn collect_row_bindings_in_goal(
             for (name, bound) in positional {
                 let Some(param) = kb
                     .try_resolve_symbol(&format!("{spec_qn}.{name}"))
-                    .filter(|p| row_params.contains(p))
+                    .filter(|p| resolve_sort_alias(kb, *p).is_some())
                 else {
                     continue;
                 };
@@ -5838,7 +5922,7 @@ fn collect_row_bindings_in_goal(
         }
     }
     for k in kids {
-        collect_row_bindings_in_goal(kb, &k, row_params_by_spec, out, depth + 1);
+        collect_bindings_in_goal(kb, &k, out, unknown, depth + 1);
     }
 }
 

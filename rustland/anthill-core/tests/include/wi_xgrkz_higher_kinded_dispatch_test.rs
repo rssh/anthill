@@ -203,7 +203,7 @@ end
         "the call is refused at the dispatch, as before; got {errs:?}"
     );
     assert!(
-        errs.iter().any(|e| e.contains("`provides Lift[F = Int64]` in 'test.xga.Num': `F` is a constructor of 1 parameter (`F[T]`)")
+        errs.iter().any(|e| e.contains("`provides Lift[F = Int64]` in 'test.xga.Num': `F` is a constructor leaving `T` open (`F[T]`)")
             && e.contains("`Int64` leaves none")),
         "the provision is refused, its constructor leaving no parameter open; got {errs:?}"
     );

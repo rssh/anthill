@@ -1337,7 +1337,8 @@ fn rewrite_occ_deep(
                 // `F`'s variable, so an open carrier's application headed by a variable and read
                 // as no type (`?F[T = Int64]`, an `Error` to `extract_type`), and a filled one
                 // took its constructor's keys by name. Grounding fills it with the constructor,
-                // by order, as the term walk does ([`apply_constructor`]). MEASURED, under
+                // each argument at the open parameter of its name, as the term walk does
+                // ([`apply_constructor`]; by name since WI-20261124-H31PJ). MEASURED, under
                 // ANTHILL_TEST_NODE_CARRIER=1: `UseM`'s `lift(x: Int64) -> F[Int64] =
                 // Mon.pure(x)` was refused, "expected ?F[T = Int64], got M[T = Int64]".
                 let hk_head = match base {
@@ -1358,10 +1359,10 @@ fn rewrite_occ_deep(
                         } else {
                             None
                         };
-                        let slots: Vec<Symbol> = kb.type_param_syms_of(carrier).to_vec();
-                        match filled.filter(|c| c.open.len() == slots.len()) {
-                            // The constructor applied by order, on this carrier: its written
-                            // arguments, then each open parameter the slot's argument there.
+                        match filled.filter(|c| constructor_fits_slot_names(kb, c, carrier)) {
+                            // The constructor applied by name, on this carrier: its written
+                            // arguments, then each open parameter the slot's argument of its
+                            // name.
                             Some(ctor) => {
                                 changed = true;
                                 let short = |kb: &KnowledgeBase, s: Symbol| {
@@ -1372,10 +1373,10 @@ fn rewrite_occ_deep(
                                     let key = kb.intern(&short(kb, *k));
                                     nb.push((key, value_to_type_child_at(kb, v, occ.span, occ.owner)));
                                 }
-                                for (slot, open) in slots.iter().zip(&ctor.open) {
-                                    let want = short(kb, *slot);
+                                for open in &ctor.open {
+                                    let want = short(kb, *open);
                                     if let Some((_, c)) = bs.iter().find(|(k, _)| short(kb, *k) == want) {
-                                        let key = kb.intern(&short(kb, *open));
+                                        let key = kb.intern(&want);
                                         nb.push((key, c.clone()));
                                     }
                                 }

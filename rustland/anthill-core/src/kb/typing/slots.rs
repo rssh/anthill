@@ -537,21 +537,19 @@ fn seed_bracket_bindings(
             // same function at [`receiver_bracket_entries`], one rule at both writers.
             // Proposal 074 stage 8: a value at a higher-kinded parameter is a constructor,
             // bound as written (`[M = Option]`, `[M = Pair[A = Int64]]`).
-            let at_constructor = target
-                .param()
-                .and_then(|v| match v {
-                    Var::Global(vid) => kb.type_param_of_canonical_var(vid),
-                    _ => None,
-                })
-                .filter(|p| is_higher_kinded_param(kb, *p));
+            let at_param = target.param().and_then(|v| match v {
+                Var::Global(vid) => kb.type_param_of_canonical_var(vid),
+                _ => None,
+            });
+            let at_constructor = at_param.is_some_and(|p| is_higher_kinded_param(kb, p));
             let bound = &bracket_value_to_bind(
                 kb,
                 env,
                 written,
-                target.slot().is_some() || at_constructor.is_some(),
+                target.slot().is_some() || at_constructor,
             );
-            if let Some(param) = at_constructor {
-                if let Some(refused) = constructor_arity_refusal(kb, param, bound, fn_sym, span) {
+            if let Some(param) = at_param {
+                if let Some(refused) = bracket_kind_refusal(kb, param, bound, fn_sym, span) {
                     return Err(refused);
                 }
             }
@@ -872,10 +870,8 @@ pub(super) fn seed_receiver_type_args(
             value,
             slot,
         } = entry;
-        if is_higher_kinded_param(kb, param) {
-            if let Some(refused) = constructor_arity_refusal(kb, param, &value, fn_sym, span) {
-                return Err(refused);
-            }
+        if let Some(refused) = bracket_kind_refusal(kb, param, &value, fn_sym, span) {
+            return Err(refused);
         }
         // READ BEFORE THE UNIFY, because it is what decides WHICH fault a `false` is.
         // [`seed_op_type_args`] is the only earlier writer, so a parameter that is
@@ -1115,49 +1111,30 @@ pub(super) fn pin_provider_receiver_arguments(
     Ok(())
 }
 
-/// Proposal 074 stage 8 (H4's rule) — a bracket's constructor at the higher-kinded parameter
-/// `param` whose open parameters are not as many as the slot's, refused at the call as at a
-/// provision ([`check_provision_constructors`]): `[M = Pair]` at `M[T]`, in the callee's bracket
-/// (`Mon.pure[M = Pair](7)`) and in the receiver's (`Mon[M = Pair].pure(7)`). MEASURED before:
-/// refused at the dispatch, "no impl matches". `None` for a value that is no constructor.
-fn constructor_arity_refusal(
+/// WI-20261124-H31PJ — a bracket's value at the parameter `param` that is not of its kind
+/// ([`judge_at`], kernel-language §5.2), refused at the call as a written binding is where it
+/// is written: at a higher-kinded parameter what is no constructor of its count (proposal 074
+/// stage 8, H4's rule: `[M = Pair]` at `M[T]`, in the callee's bracket, `Mon.pure[M = Pair](7)`,
+/// and in the receiver's, `Mon[M = Pair].pure(7)`; MEASURED before: refused at the dispatch,
+/// "no impl matches"), and a row at a type parameter (`Box.box[V = {}](1)`; MEASURED before
+/// H31PJ: refused only where the call's result met its use, "expected Int64, got Box[V = {}]").
+/// `None` where it is of the kind, or where [`judge_at`] cannot tell.
+fn bracket_kind_refusal(
     kb: &mut KnowledgeBase,
     param: Symbol,
     bound: &Value,
     fn_sym: Symbol,
     span: Option<Span>,
 ) -> Option<TypeError> {
-    let ctor = constructor_of(kb, bound)?;
-    let slots: Vec<String> = kb
-        .type_param_syms_of(param)
-        .iter()
-        .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
-        .collect();
-    if slots.len() == ctor.open.len() {
-        return None;
-    }
+    let kind = param_kind(kb, param)?;
+    let misfit = judge_at(kb, &kind, param, bound)?;
     let name = short_name_of(kb.local_name_of(param)).to_string();
-    let left = if ctor.open.is_empty() {
-        "none".to_string()
-    } else {
-        ctor.open
-            .iter()
-            .map(|o| format!("`{}`", short_name_of(kb.local_name_of(*o))))
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
     Some(TypeError::Other {
         site: TypeError::here(),
         span,
         context: TypeErrorContext::OperationTypeParams { op_name: fn_sym },
-        expected: format!(
-            "a constructor of {} parameter{} at `{name}` (`{name}[{}]`), whose arguments fill \
-             the parameters it leaves open, in declaration order",
-            slots.len(),
-            if slots.len() == 1 { "" } else { "s" },
-            slots.join(", "),
-        ),
-        actual: format!("`{}`, which leaves {left}", type_display_name_value(kb, bound)),
+        expected: format!("`{name}` to take {}", kind.takes(kb, param)),
+        actual: format!("`{}`, {}", type_display_name_value(kb, bound), misfit.is(kb)),
     })
 }
 

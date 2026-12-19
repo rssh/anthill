@@ -300,14 +300,16 @@ fn a_narrowed_modify_is_not_refused_as_placeless() {
 /// spellings — the spec's and the carrier's, at a ground `E` and at a row variable — are charged
 /// one row, the override's; backed out, the spec spelling at the ground row alone was refused
 /// "undeclared effect: Error[T = EmptyStream]" (MEASURED), the one of the four where the spec's
-/// `s.E` resolved to labels rather than to a variable.
+/// `s.E` resolved to labels rather than to a variable. `open` and `openCar` require
+/// `EffectsRuntime[Effects = R]`: `R` is written only at `Cnt`'s row parameter, which gives it
+/// none, and a call of `x`'s member owes it (WI-20261124-H31PJ).
 #[test]
 fn a_receivers_row_the_override_does_not_declare_is_not_charged() {
     let ns = "wi_skwth.receiver";
     let src = format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, List, Option, Pair, Stream, Error, EmptyStream}}
+  import anthill.prelude.{{Int64, List, Option, Pair, Stream, Error, EmptyStream, EffectsRuntime}}
   import anthill.prelude.List.{{cons, nil}}
   import anthill.prelude.Option.{{some, none}}
   import anthill.prelude.Pair.{{pair}}
@@ -329,11 +331,11 @@ namespace {ns}
     match Cnt.splitFirst(x)
       case some(pair(h, _)) -> h
       case none() -> 0
-  operation open[R](x: Cnt[T = Int64, E = R]) -> Int64 =
+  operation open[R](x: Cnt[T = Int64, E = R]) -> Int64 requires EffectsRuntime[Effects = R] =
     match Stream.splitFirst(x)
       case some(pair(h, _)) -> h
       case none() -> 0
-  operation openCar[R](x: Cnt[T = Int64, E = R]) -> Int64 =
+  operation openCar[R](x: Cnt[T = Int64, E = R]) -> Int64 requires EffectsRuntime[Effects = R] =
     match Cnt.splitFirst(x)
       case some(pair(h, _)) -> h
       case none() -> 0

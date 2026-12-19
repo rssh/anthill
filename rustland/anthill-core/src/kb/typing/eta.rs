@@ -599,6 +599,20 @@ pub(super) fn attach_eta_dispatch_dict(
     // Proposal 077 S3b.6b++ — a function value fixes the operation's parameters as a call does,
     // and is held to the ones it relies on as a call is ([`note_typer_only_call`]).
     note_typer_only_call(kb, env, &subst, sym, Some(occ.span.span), occ.span.source)?;
+    // WI-20261124-H31PJ — and its effect-row parameters held to their `EffectsRuntime` anchor,
+    // as a call's are ([`check_call_effect_rows`]).
+    if let Some(op) = lookup_operation_info_full(kb, sym) {
+        check_call_effect_rows(
+            kb,
+            &subst,
+            env.param_rigids(),
+            &op.type_params,
+            sym,
+            impl_parent_sort_of_op(kb, sym),
+            RequirementUse::FunctionValue,
+            Some(occ.span.span),
+        )?;
+    }
     let Some(parent) = impl_parent_of_op(kb, sym) else {
         // Namespace-level op — no enclosing sort `requires`. WI-700: still MARK the
         // eta (dict None) so a nullary eta mints an `OpRef` at eval (a namespace op

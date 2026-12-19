@@ -122,16 +122,19 @@ int main() {
 /// parameter `T`", where it lowered to `std::optional` before templates. `Result`'s
 /// template reorders its parameters, so its name would take them in the wrong order,
 /// and it is refused (passes either way: it was refused before for want of a mapping).
+/// `Result` is written at `F[E, T]`: a constructor fills a higher-kinded slot BY NAME,
+/// so at `F[T]` the bare `Result`, which leaves `E` open too, is refused at load
+/// (WI-20261124-H31PJ; kernel-language §5.2), and codegen never sees it.
 #[test]
 fn an_unapplied_mapped_sort_stands_as_its_template_name() {
-    let program = |arg: &str| {
+    let program = |slot: &str, arg: &str| {
         format!(
             r#"
             namespace test.hk
               import anthill.prelude.{{Int64, Option, Result}}
               import anthill.realization.{{Implementation, CarrierBinding}}
               import anthill.prelude.Option.{{none}}
-              sort Wrap[F[T]]
+              sort Wrap[{slot}]
               end
               fact Implementation(target: "test.hk.Wrap", artifact: "", language: "cpp",
                                   profile: none, description: none,
@@ -142,11 +145,11 @@ fn an_unapplied_mapped_sort_stands_as_its_template_name() {
         "#
         )
     };
-    let mut kb = load_kb_with(&program("Option"));
+    let mut kb = load_kb_with(&program("F[T]", "Option"));
     let h = emit_namespace_header(&mut kb, "test.hk").expect("emit test.hk");
     assert!(h.contains("my::Wrap<std::optional> w;"), "{h}");
 
-    let mut kb = load_kb_with(&program("Result"));
+    let mut kb = load_kb_with(&program("F[E, T]", "Result"));
     let err = emit_namespace_header(&mut kb, "test.hk").expect_err("Result has no bare name");
     assert!(
         err.message

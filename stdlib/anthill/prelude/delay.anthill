@@ -7,9 +7,9 @@
 
    `E` is an EFFECT-ROW parameter: `DelayMonad` writes effect rows at its
    constructor's `E` (`{}`, `EffP`, `{E1, E2}`), so `E` is an effect row by use,
-   and a provider's constructor declares its `E` an effect row too (`effects E =
-   ?` in `Delay` below; a type parameter there is refused at the provision —
-   proposal 074 stage 8). The reify bridge between an arrow's effect row (`@ E`)
+   and `Delay` below declares its `E` one (`effects E = ?`). A provider whose `E`
+   is a type parameter (`sort E = ?`) is a provider too: a type parameter takes
+   any type, a row included (kernel-language §5.2). The reify bridge between an arrow's effect row (`@ E`)
    and `E` is the IDENTITY (the same effect row in both positions). A SINGLE captured row is the bare
    variable `E` (not `{E}`); `{E1, E2}` is a union, `{}` the empty row.
 

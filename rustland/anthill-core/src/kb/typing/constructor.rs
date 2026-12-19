@@ -1230,9 +1230,22 @@ fn construction_meets_sort_requires(
     sort: Symbol,
     span: Option<Span>,
 ) -> Result<(), TypeError> {
-    if (env.enclosing_op().is_none() && env.enclosing_const.is_none())
-        || direct_requires_chain_rc(kb, sort).is_empty()
-    {
+    if env.enclosing_op().is_none() && env.enclosing_const.is_none() {
+        return Ok(());
+    }
+    // WI-20261124-H31PJ — the sort's effect-row parameters, held to their `EffectsRuntime`
+    // anchor, which holds no slot and so is not in the chain below (proposal 073 §6.3).
+    check_call_effect_rows(
+        kb,
+        subst,
+        env.param_rigids(),
+        &[],
+        ctor_sym,
+        Some(sort),
+        RequirementUse::Construction,
+        span,
+    )?;
+    if direct_requires_chain_rc(kb, sort).is_empty() {
         return Ok(());
     }
     let enclosing_sort = env.enclosing_sort();

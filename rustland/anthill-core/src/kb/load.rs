@@ -373,6 +373,22 @@ fn written_effect_row_label_message(
     )
 }
 
+/// WI-20261124-H31PJ — ONE rendering for [`LoadError::BindingOfAnotherKind`], shared by the
+/// located and the bare face so the two cannot drift.
+fn binding_of_another_kind_message(
+    spec: &str,
+    param: &str,
+    takes: &str,
+    value: &str,
+    is: &str,
+    origin: &str,
+) -> String {
+    format!(
+        "{origin} binds `{spec}`'s `{param}`, which takes {takes}, to `{value}`, {is}: a \
+         substitution for a type parameter is of the parameter's kind (kernel-language.md §5.2)"
+    )
+}
+
 /// WI-20261102-7AB56 — ONE rendering for [`LoadError::KeyEqNotJudged`], shared by the
 /// located and the bare face so the two cannot drift: the bare face is the batch's dedup key.
 fn key_eq_not_judged_message(
@@ -1425,6 +1441,30 @@ pub enum LoadError {
         /// own note.
         span: Option<Span>,
     },
+    /// WI-20261124-H31PJ — a written binding of a higher-kinded parameter to what is no
+    /// constructor of it (kernel-language §5.2): `requires Mon[M = Int64]` at `M[T]`. Raised by
+    /// [`super::typing::check_written_row_bindings`], which sees every written binding; a
+    /// `provides` clause's constructor is [`Self::ConstructorArity`] instead, and a call's
+    /// bracket a type error. Located as [`Self::WrittenEffectRowLabel`] is, and for its reason: a
+    /// written type argument carries a span, a clause none.
+    BindingOfAnotherKind {
+        /// The sort whose parameter is bound, qualified.
+        spec: String,
+        /// The parameter, short.
+        param: String,
+        /// Its kind, as the object of "which takes": `a type`, `a constructor of 1 parameter
+        /// (`M[T]`), …`.
+        takes: String,
+        /// The value as written, rendered.
+        value: String,
+        /// What the value is at that kind, after "to `value`, ".
+        is: String,
+        /// Where it was written, as the subject of the sentence — as
+        /// [`Self::WrittenEffectRowLabel`]'s `origin`.
+        origin: String,
+        /// The base name's span, for a written type argument; `None` for a clause.
+        span: Option<Span>,
+    },
     /// WI-644 / WI-835: a parametric sort with a `requires Eq[param]` clause is
     /// instantiated — ANYWHERE the type is written: an entity field, an operation
     /// parameter or return type, a `const` type, a sort alias, a body `let`
@@ -1998,29 +2038,6 @@ pub enum LoadError {
         /// rendering, so two files' refusals at equal offsets would collapse into one.
         site: String,
     },
-    /// Proposal 074 stage 8 (§6, G1; decided with the user 2026-11-13) — a `provides` clause
-    /// binding a higher-kinded parameter of its spec to a constructor one of whose open
-    /// parameters is not of the kind the slot's parameter it takes is: `provides
-    /// GradedMonad[M = Box2]` where `M`'s `E` is a row and `Box2`'s `V`, which takes it, a type.
-    /// Raised by [`super::typing::check_provision_constructors`].
-    ConstructorKind {
-        /// The spec, qualified.
-        spec: String,
-        /// The higher-kinded parameter, by short name (`M`).
-        param: String,
-        /// The slot's parameter, by short name (`E`).
-        slot: String,
-        /// Whether the slot's parameter is a row (and the constructor's a type), or the reverse.
-        slot_is_row: bool,
-        /// The binding as written (`Box2`).
-        constructor: String,
-        /// The constructor's open parameter that takes the slot's, by short name (`V`).
-        open: String,
-        /// The provider, qualified.
-        provider: String,
-        /// The clause's `path:line:col`.
-        site: String,
-    },
     /// Proposal 074 stage 8 (§6, H4's rule) — a `provides` clause binding a higher-kinded
     /// parameter of its spec to a constructor whose open parameters are not as many as the
     /// slot's: `provides Monad[M = Pair]` (two for `M[T]`'s one). Raised by
@@ -2037,6 +2054,9 @@ pub enum LoadError {
         constructor: String,
         /// The parameters the binding leaves open, by short name (`[A, B]`).
         open: Vec<String>,
+        /// The slot's parameters the constructor's sort does not declare at all (`[T]` for
+        /// `Box` over `V`), by short name — no spelling of that sort fits the slot.
+        undeclared: Vec<String>,
         /// The provider, qualified.
         provider: String,
         /// Where the binding is the provider at its own parameters (`Self`, `Option[T = T]`):
@@ -3785,6 +3805,7 @@ impl LoadError {
             | LoadError::SortGoalUnmet { span, .. }
             | LoadError::UnfixedRelationColumn { span, .. }
             | LoadError::WrittenEffectRowLabel { span, .. }
+            | LoadError::BindingOfAnotherKind { span, .. }
             | LoadError::UnselectedInstance { span, .. }
             | LoadError::ChangesSealedCode { span, .. }
             | LoadError::ChangesEarlierFactSelection { span, .. }
@@ -4442,6 +4463,21 @@ impl LoadError {
                 span,
             } => {
                 let msg = written_effect_row_label_message(spec, param, label, origin, detail);
+                match span {
+                    Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
+                    None => msg,
+                }
+            }
+            LoadError::BindingOfAnotherKind {
+                spec,
+                param,
+                takes,
+                value,
+                is,
+                origin,
+                span,
+            } => {
+                let msg = binding_of_another_kind_message(spec, param, takes, value, is, origin);
                 match span {
                     Some(sp) => format!("{}: {}", loc.format_start(*sp), msg),
                     None => msg,
@@ -5261,32 +5297,20 @@ impl LoadError {
                     provision_names_no_carrier_message(spec, carrier_param, taken_by, *dispatch, provider)
                 )
             }
-            LoadError::ConstructorKind {
-                spec,
-                param,
-                slot,
-                slot_is_row,
-                constructor,
-                open,
-                provider,
-                site,
-            } => format!(
-                "{site}: {}",
-                constructor_kind_message(spec, param, slot, *slot_is_row, constructor, open, provider)
-            ),
             LoadError::ConstructorArity {
                 spec,
                 param,
                 slots,
                 constructor,
                 open,
+                undeclared,
                 provider,
                 own,
                 site,
             } => format!(
                 "{}: {}",
                 site,
-                constructor_arity_message(spec, param, slots, constructor, open, provider, own.as_deref())
+                constructor_arity_message(spec, param, slots, constructor, open, undeclared, provider, own.as_deref())
             ),
             LoadError::AmbiguousSpecMember {
                 spec,
@@ -5857,33 +5881,20 @@ impl std::fmt::Display for LoadError {
                     site
                 )
             }
-            LoadError::ConstructorKind {
-                spec,
-                param,
-                slot,
-                slot_is_row,
-                constructor,
-                open,
-                provider,
-                site,
-            } => write!(
-                f,
-                "{} at {site}",
-                constructor_kind_message(spec, param, slot, *slot_is_row, constructor, open, provider)
-            ),
             LoadError::ConstructorArity {
                 spec,
                 param,
                 slots,
                 constructor,
                 open,
+                undeclared,
                 provider,
                 own,
                 site,
             } => write!(
                 f,
                 "{} at {}",
-                constructor_arity_message(spec, param, slots, constructor, open, provider, own.as_deref()),
+                constructor_arity_message(spec, param, slots, constructor, open, undeclared, provider, own.as_deref()),
                 site
             ),
             LoadError::AmbiguousSpecMember {
@@ -6487,6 +6498,21 @@ impl std::fmt::Display for LoadError {
                 span,
             } => {
                 let msg = written_effect_row_label_message(spec, param, label, origin, detail);
+                match span {
+                    Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
+                    None => write!(f, "{}", msg),
+                }
+            }
+            LoadError::BindingOfAnotherKind {
+                spec,
+                param,
+                takes,
+                value,
+                is,
+                origin,
+                span,
+            } => {
+                let msg = binding_of_another_kind_message(spec, param, takes, value, is, origin);
                 match span {
                     Some(sp) => write!(f, "{} at {}..{}", msg, sp.start, sp.end),
                     None => write!(f, "{}", msg),
@@ -10677,48 +10703,32 @@ fn spec_alias_refused_message(alias: &str, reason: &str) -> String {
     )
 }
 
-/// Proposal 074 stage 8 (G1) — the sentence for [`LoadError::ConstructorKind`].
-fn constructor_kind_message(
-    spec: &str,
-    param: &str,
-    slot: &str,
-    slot_is_row: bool,
-    constructor: &str,
-    open: &str,
-    provider: &str,
-) -> String {
-    let short = spec.rsplit('.').next().unwrap_or(spec);
-    let base = constructor.split('[').next().unwrap_or(constructor);
-    let (theirs, mine) = if slot_is_row { ("a row", "a type") } else { ("a type", "a row") };
-    format!(
-        "`provides {short}[{param} = {constructor}]` in '{provider}': `{param}`'s `{slot}` is \
-         {theirs}, and `{base}`'s `{open}`, which takes it, is {mine} — a constructor's open \
-         parameters take `{param}`'s in order, each of the same kind"
-    )
-}
-
-/// Proposal 074 stage 8 — the sentence for [`LoadError::ConstructorArity`]: the slot, what the
-/// constructor leaves open, and how to make the two agree.
+/// Proposal 074 stage 8, WI-20261124-H31PJ — the sentence for [`LoadError::ConstructorArity`]:
+/// the slot, what the constructor leaves open, and how to make the two agree. A constructor
+/// leaves open exactly the slot's parameters BY NAME, which an application of the slot binds
+/// (kernel-language §5.2).
 fn constructor_arity_message(
     spec: &str,
     param: &str,
     slots: &[String],
     constructor: &str,
     open: &[String],
+    undeclared: &[String],
     provider: &str,
     own: Option<&str>,
 ) -> String {
     let short = spec.rsplit('.').next().unwrap_or(spec);
     let slot_list = slots.join(", ");
+    let wanted = slots.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(", ");
+    let head = format!(
+        "`provides {short}[{param} = {constructor}]` in '{provider}': `{param}` is a constructor \
+         leaving {wanted} open (`{param}[{slot_list}]`), whose parameters an application binds by \
+         name"
+    );
     if let Some(meant) = own {
         return format!(
-            "`provides {short}[{param} = {constructor}]` in '{provider}': `{param}` is a \
-             constructor of {} parameter{} (`{param}[{slot_list}]`), whose arguments fill the \
-             parameters the binding leaves open, in declaration order; `{constructor}` is \
-             '{provider}' at its own parameters and leaves none — write the constructor, \
-             `provides {short}[{param} = {meant}]`",
-            slots.len(),
-            if slots.len() == 1 { "" } else { "s" },
+            "{head}; `{constructor}` is '{provider}' at its own parameters and leaves none — write \
+             the constructor, `provides {short}[{param} = {meant}]`"
         );
     }
     let left = if open.is_empty() {
@@ -10726,22 +10736,22 @@ fn constructor_arity_message(
     } else {
         open.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", ")
     };
-    let repair = if open.len() > slots.len() {
+    let extra: Vec<&String> = open.iter().filter(|o| !slots.contains(o)).collect();
+    let repair = if !undeclared.is_empty() {
+        let missing = undeclared.iter().map(|s| format!("`{s}`")).collect::<Vec<_>>().join(", ");
         format!(
-            "write the parameters the constructor fixes, leaving {} open: `provides {short}[{param} = {constructor}[{} = …]]`",
-            slots.len(),
-            open[0]
+            "its sort declares no parameter named {missing}, which `{param}[{slot_list}]` binds, so \
+             no spelling of it fits"
+        )
+    } else if let Some(first) = extra.first() {
+        format!(
+            "write the parameters the constructor fixes, leaving {wanted} open: `provides \
+             {short}[{param} = {constructor}[{first} = …]]`"
         )
     } else {
-        format!("leave {} of its parameters unwritten, as `{param}[{slot_list}]` fills them", slots.len())
+        format!("leave {wanted} unwritten, as `{param}[{slot_list}]` binds them")
     };
-    format!(
-        "`provides {short}[{param} = {constructor}]` in '{provider}': `{param}` is a constructor \
-         of {} parameter{} (`{param}[{slot_list}]`), whose arguments fill the parameters the \
-         binding leaves open, in declaration order; `{constructor}` leaves {left} — {repair}",
-        slots.len(),
-        if slots.len() == 1 { "" } else { "s" },
-    )
+    format!("{head}; `{constructor}` leaves {left} — {repair}")
 }
 
 /// WI-20260913-KXNEX — the sentence for [`LoadError::ProvisionNamesNoCarrier`]. One
@@ -19935,7 +19945,7 @@ fn load_phase_inner(
     // return so a partial load drains its own guards too.
     all_errors.extend(check_undefined_effect_guard_goals(kb));
     mark!("check_undefined_effect_guard_goals");
-    resolve_instantiations(kb);
+    all_errors.extend(resolve_instantiations(kb));
     mark!("resolve_instantiations");
     register_requires_axiom_witnesses(kb);
     mark!("register_requires_axiom_witnesses");
@@ -20566,7 +20576,6 @@ fn load_phase_inner(
     // registration pass because both ask a question of an operation's own declared row.
     all_errors.extend(super::typing::check_declared_row_contradiction(kb));
     mark!("check_declared_row_contradiction");
-
     // WI-20260831-RSRP5 / WI-20260831-V25N3: the same two rules, applied wherever a ROW
     // is WRITTEN — a carrier's `provides Spec[E = {…}]`, a sort's `requires`, a
     // provision condition, and every written type argument (a signature's parameter and
@@ -21593,12 +21602,13 @@ mod unlocated_exemption_tests {
 /// `resolve_requires_bindings` auto-binds by that list — so a record completed after
 /// them would leave the substitutions built off the short list. Inside, the ordering
 /// is unforgeable; beside, it is a convention a caller can get wrong.
-pub fn resolve_instantiations(kb: &mut KnowledgeBase) {
+pub fn resolve_instantiations(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     merge_secondary_entry_operations(kb);
     build_base_substitutions(kb);
-    resolve_requires_bindings(kb);
+    let errors = resolve_requires_bindings(kb);
     // After the requirement facts are final: `resolve_requires_bindings` reorders them.
     kb.settle_named_requirement_slots();
+    errors
 }
 
 /// WI-1008 / proposal 059 R2 — a SECONDARY ENTRY's operations join their sort's
@@ -22016,15 +22026,16 @@ fn collect_ref_list(kb: &mut KnowledgeBase, list_tid: TermId, out: &mut Vec<(Sym
 /// ([`KnowledgeBase::assert_fact_carrier`]): a binding that rides an occurrence — one
 /// written through a type alias, one that holds a value — is completed like any other and
 /// stays the occurrence it is.
-fn resolve_requires_bindings(kb: &mut KnowledgeBase) {
+fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     use crate::eval::value::Value;
+    let mut errors = Vec::new();
     let requires_sym = match kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
         Some(sym) => sym,
-        None => return,
+        None => return errors,
     };
     let param_type_sym = match kb.try_resolve_symbol("anthill.reflect.SortView") {
         Some(sym) => sym,
-        None => return,
+        None => return errors,
     };
 
     let spec_field = kb.intern("spec");
@@ -22164,6 +22175,27 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) {
             })
             .collect();
 
+        // WI-20261124-H31PJ — a key naming no slot of the spec is refused, as it is under an
+        // operation's `requires` and in a written type. MEASURED before: `sort User { requires
+        // Sp[Q = Int64] }` loaded, the binding dropped here in silence (found by /code-review).
+        for (short, _) in &explicit_by_short {
+            let names_a_slot = base_subst.iter().any(|(slot, _)| {
+                let name = kb.local_name_of(*slot);
+                name.rsplit('.').next().unwrap_or(name) == short
+            });
+            if !names_a_slot {
+                let problem = crate::kb::TypeArgProblem::UndeclaredParam { param: short.clone() };
+                errors.push(LoadError::Other {
+                    message: format!(
+                        "`{} requires {}[{short} = …]` binds a parameter that is none: {}",
+                        crate::kb::typing::type_display_name_value(kb, &Value::term(sort_ref_tid)),
+                        kb.qualified_name_of(spec_sort_sym),
+                        problem.describe(kb, spec_sort_sym),
+                    ),
+                });
+            }
+        }
+
         for (slot_sym, default_tid) in &base_subst {
             let slot_name = kb.local_name_of(*slot_sym);
             let slot_short = slot_name.rsplit('.').next().unwrap_or(slot_name).to_owned();
@@ -22238,6 +22270,7 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) {
         // `requires Spec[E = {…}]` loses its refusal.
         kb.note_metadata_fact_presented(new_rid);
     }
+    errors
 }
 
 /// Proposal 030 phase α.6: emit a synthetic `ProofRecord` fact for
@@ -49213,8 +49246,8 @@ impl<'a> Loader<'a> {
         let param = self.remap_name(decl.name);
         let site = SourceSpan::from_span(self.source_id, decl.span);
         let short = self.kb.local_name_of(param).to_owned();
-        if let Some(members) = decl.members {
-            self.record_higher_kinded_default(owner, param, members, default, site);
+        if decl.members.is_some() {
+            self.record_higher_kinded_default(owner, param, default, site);
             return;
         }
         let is_row_param = effect_params.contains(&param);
@@ -49783,13 +49816,13 @@ impl<'a> Loader<'a> {
     }
 
     /// [`Self::record_parameter_default`] of a HIGHER-KINDED parameter (`F[T] = List`):
-    /// its default is an unapplied sort that declares as many parameters as `F` does
-    /// (`members`), written bare, or an earlier HK parameter of the same arity.
+    /// its default is an unapplied sort that leaves open exactly the parameters `F` declares,
+    /// BY NAME (WI-20261124-H31PJ, as a constructor fills the slot anywhere), written bare, or
+    /// an earlier HK parameter declaring the same names.
     fn record_higher_kinded_default(
         &mut self,
         owner: Symbol,
         param: Symbol,
-        members: usize,
         default: &TypeExpr,
         site: SourceSpan,
     ) {
@@ -49800,7 +49833,16 @@ impl<'a> Loader<'a> {
                 let value = self.type_expr_to_value(default);
                 self.hk_slot = saved;
                 let sym = self.remap_name(name);
-                let arity = self.kb.type_param_syms_of(sym).len();
+                let short_of = |kb: &KnowledgeBase, q: Symbol| {
+                    super::typing::short_name_of(kb.local_name_of(q)).to_owned()
+                };
+                let wanted: Vec<String> =
+                    self.kb.type_param_syms_of(param).iter().map(|q| short_of(self.kb, *q)).collect();
+                // A bare sort at a higher-kinded slot takes no default (§8.1): every parameter
+                // it declares is open.
+                let open: Vec<String> =
+                    self.kb.type_param_syms_of(sym).iter().map(|q| short_of(self.kb, *q)).collect();
+                let fits = open.len() == wanted.len() && wanted.iter().all(|w| open.contains(w));
                 // An HK parameter named is an EARLIER one: declaration order, as for every
                 // default.
                 let params = self.kb.type_param_syms_of(owner);
@@ -49814,7 +49856,7 @@ impl<'a> Loader<'a> {
                     }
                 }
                 match value {
-                    crate::eval::value::Value::Term { id, .. } if arity == members => Some(id),
+                    crate::eval::value::Value::Term { id, .. } if fits => Some(id),
                     _ => None,
                 }
             }
@@ -49824,10 +49866,16 @@ impl<'a> Loader<'a> {
             self.errors.push(LoadError::Other {
                 message: format!(
                     "{}: the default of `{short}` is of the wrong kind: `{short}` is a \
-                     higher-kinded parameter of `{}` declaring {members} parameter(s), so its \
-                     default is a sort declaring {members}, written bare (`{short} = List`)",
+                     higher-kinded parameter of `{}` declaring {}, so its default is a sort \
+                     leaving open the parameters of those names, written bare (`{short} = List`)",
                     render_decl_site(self.kb, site),
                     self.kb.qualified_name_of(owner),
+                    self.kb
+                        .type_param_syms_of(param)
+                        .iter()
+                        .map(|q| format!("`{}`", super::typing::short_name_of(self.kb.local_name_of(*q))))
+                        .collect::<Vec<_>>()
+                        .join(", "),
                 ),
             });
             return;

@@ -13,12 +13,11 @@
    and a checker's whole job is to report those diagnostics.
 
    THE CONSTRUCTOR FIXES THE PAYLOAD. A sort written at `Monad[M[T]]`'s `M` is a
-   constructor whose UNWRITTEN parameters take `M`'s arguments in declaration
-   order (proposal 074 stage 8): `Result[E = E]` writes the payload `E` and leaves
-   the SUCCESS type `T` open, so `M[T = A]` reads `Result[E = E, T = A]`. The
-   names do not decide it — the parameter left open does — and a bare `Result`,
-   leaving two open for `M`'s one, is refused at the provision. The short-circuit
-   is in the `match` bodies below and nowhere else. >}
+   constructor whose UNWRITTEN parameters are `M`'s, BY NAME, as any application
+   binds (kernel-language §5.2): `Result[E = E]` writes the payload `E` and leaves
+   the SUCCESS type `T` open, so `M[T = A]` reads `Result[E = E, T = A]`. A bare
+   `Result`, leaving `E` and `T` open where `M` names `T` alone, is refused at the
+   provision. The short-circuit is in the `match` bodies below and nowhere else. >}
 enum anthill.prelude.Result
   import anthill.prelude.{Monad, Error}
   import anthill.reflect.{TypeValue}

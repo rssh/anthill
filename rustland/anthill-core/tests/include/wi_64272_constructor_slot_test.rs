@@ -3,9 +3,13 @@
 //! §5.4).
 //!
 //! A sort written at a higher-kinded parameter's slot (`M` of `sort Mon[M[T]]`) is a CONSTRUCTOR:
-//! the sort with the parameters it writes, over the ones it leaves open, which take the slot's
-//! arguments in declaration order, their count the same. `M[T = A]` with `M = Box` (`sort V = ?`)
-//! is `Box[V = A]`, and with `M = Pair[A = Int64]` is `Pair[A = Int64, B = A]`. Before the stage:
+//! the sort with the parameters it writes, over the ones it leaves open. SINCE WI-20261124-H31PJ
+//! (decided with the user 2026-12-19) it leaves open exactly the slot's parameters BY NAME, and
+//! an application of the slot binds them by name, as every application does: `M[T = A]` with `M =
+//! Box` (`sort T = ?`) is `Box[T = A]`, and with `M = Duo[A = Int64]` is `Duo[A = Int64, T = A]`.
+//! The stage lined them up BY ORDER (H4), which H31PJ withdrew: `Box` over `V` and `Pair[A =
+//! Int64]` over `B` are refused at `M[T]`, and a type fits one constructor at most, so the rows
+//! for a call fitting two are gone with it. Before the stage:
 //! the slot's keys were matched by name, so `provides Mon[M = Box]` was refused ("the member
 //! returns `Box[V = ?A]`, which is not a subtype of the spec's `M[T = ?A]`"); a call's bracket
 //! `[M = Option]` was expanded to the type `Option[T = ?]` and filled nothing (`Mon.pure[M =
@@ -15,9 +19,9 @@
 //! (`provides Monad[M = Self]`, `Option[T = T]`, `Result[E = E, T = T]`) writes a type, not a
 //! constructor, and is refused naming the constructor (`Option`, `Result[E = E]`) — the
 //! standard library's three such provisions and the fixtures were rewritten; and where an
-//! argument fits two constructors (`Result[E = Boom, T = Int64]` is `Result[E = Boom]` over `T`
-//! and `Result[T = Int64]` over `E`), a spec's own parameter is fixed by the constructors its
-//! provisions write.
+//! argument fitted two constructors by order, a spec's own parameter was fixed by the
+//! constructors its provisions write — by name `Result[E = Boom, T = Int64]` is `Result[E =
+//! Boom]` alone, and that rule is gone.
 //!
 //! CONTROLS — the back-out ledger at the end of this file.
 
@@ -50,15 +54,28 @@ const MON: &str = "
   end
 ";
 
-/// `Box`, whose one parameter is `V`, and its provider.
+/// `Box`, whose one parameter is `T`, the slot's name, and its provider.
 const BOX: &str = "
   sort Box
-    sort V = ?
-    entity box(v: V)
+    sort T = ?
+    entity box(v: T)
   end
   sort BoxMon
     provides Mon[M = Box]
-    operation pure[A](a: A) -> Box[V = A] = box(v: a)
+    operation pure[A](a: A) -> Box[T = A] = box(v: a)
+  end
+";
+
+/// `Duo`, over `A` and `T`: `Duo[A = Int64]` leaves the slot's `T` open.
+const DUO: &str = "
+  sort Duo
+    sort A = ?
+    sort T = ?
+    entity duo(fst: A, snd: T)
+  end
+  sort DuoMon
+    provides Mon[M = Duo[A = Int64]]
+    operation pure[X](a: X) -> Duo[A = Int64, T = X] = duo(fst: 0, snd: a)
   end
 ";
 
@@ -117,24 +134,24 @@ fn an_expected_type_fixes_a_constructor_named_alike() {
     answers("expected", "", body, &[("go", "(some(value: 7), [7])")]);
 }
 
-// ── By order, not by name ─────────────────────────────────────────────────────────────────
+// ── By name, not by order (WI-20261124-H31PJ) ───────────────────────────────────────────
 
-/// `Box`'s parameter is `V`, the slot's `T`: by order, `provides Mon[M = Box]` loads and its
-/// member answers through the bracket and through the expected type, a lambda typed from it.
-/// MEASURED before: the provision was refused, "the member returns `Box[V = ?A]`, which is not
-/// a subtype of the spec's `M[T = ?A]`".
+/// `Box`'s parameter is `T`, the slot's: `provides Mon[M = Box]` loads and its member answers
+/// through the bracket and through the expected type, a lambda typed from it. CONTROL, passes
+/// either way by design (by order `Box`'s one parameter is the slot's one too); the row that
+/// measures the rule is the next one.
 #[test]
-fn a_constructor_fills_by_order_not_by_name() {
-    let body = "  operation viaBracket() -> Box[V = Int64] = Mon.pure[M = Box](7)
-  operation viaExpected() -> Box[V = Int64] =
-    let b: Box[V = Int64] = Mon.pure(7)
+fn a_constructor_fills_by_name() {
+    let body = "  operation viaBracket() -> Box[T = Int64] = Mon.pure[M = Box](7)
+  operation viaExpected() -> Box[T = Int64] =
+    let b: Box[T = Int64] = Mon.pure(7)
     b
   operation viaLambda() -> Int64 =
-    let b: Box[V = (x: Int64) -> Int64] = Mon.pure(lambda (x) -> x + 1)
+    let b: Box[T = (x: Int64) -> Int64] = Mon.pure(lambda (x) -> x + 1)
     match b
       case box(f) -> f(41)";
     answers(
-        "byorder",
+        "byname",
         BOX,
         body,
         &[
@@ -145,39 +162,89 @@ fn a_constructor_fills_by_order_not_by_name() {
     );
 }
 
-/// A partial constructor: `Pair[A = Int64]` is `Pair` over `B`. Through the bracket, and
-/// through the expected type `Pair[A = Int64, B = Int64]` — which fits `Pair[A = Int64]` and
-/// `Pair[B = Int64]`, and the provision's constructor chooses. MEASURED before: the provision was
-/// refused, its binding expanded to `Pair[A = Int64, B = ?]`.
+/// A sort whose parameter is named otherwise than the slot's is no constructor of it, and is
+/// refused where it is written — at the provision and at a call's bracket. Not a control:
+/// lined up by order (the stage's H4), `Box`'s `V` took `M`'s `T`, and both loaded and answered
+/// `box(v: 7)`.
+#[test]
+fn a_constructor_named_otherwise_is_refused() {
+    let decls = "
+  sort Box
+    sort V = ?
+    entity box(v: V)
+  end
+  sort BoxMon
+    provides Mon[M = Box]
+    operation pure[A](a: A) -> Box[V = A] = box(v: a)
+  end
+";
+    let text = refusal("named", decls, "");
+    assert!(
+        text.contains("`provides Mon[M = Box]` in 'p074s8.named.BoxMon': `M` is a constructor leaving `T` open (`M[T]`)")
+            && text.contains("`Box` leaves `V` — its sort declares no parameter named `T`"),
+        "{text}"
+    );
+    let text = refusal(
+        "namedbracket",
+        "
+  sort Box
+    sort V = ?
+    entity box(v: V)
+  end
+",
+        "  operation go() -> Int64 =
+    let b = Mon.pure[M = Box](7)
+    0",
+    );
+    assert!(
+        text.contains("expected `M` to take a constructor leaving `T` open (`M[T]`)")
+            && text.contains("got `Box`, which leaves `V` open"),
+        "{text}"
+    );
+}
+
+/// A partial constructor: `Duo[A = Int64]` is `Duo` over `T`. Through the bracket, and through
+/// the expected type `Duo[A = Int64, T = Int64]`, which by name is that one constructor. And
+/// `Pair[A = Int64]`, over `B`, is refused at the provision — its sort declares no `T`. Not a
+/// control: by order, `Pair[A = Int64]` loaded and `Duo[A = Int64, T = Int64]` fitted two
+/// constructors, chosen between by the provisions.
 #[test]
 fn a_partial_constructor_is_the_sort_over_what_it_leaves_open() {
-    let decls = "
+    let body =
+        "  operation viaBracket() -> Duo[A = Int64, T = Int64] = Mon.pure[M = Duo[A = Int64]](7)
+  operation viaExpected() -> Duo[A = Int64, T = Int64] =
+    let p: Duo[A = Int64, T = Int64] = Mon.pure(7)
+    p";
+    answers(
+        "partial",
+        DUO,
+        body,
+        &[
+            ("viaBracket", "duo(fst: 0, snd: 7)"),
+            ("viaExpected", "duo(fst: 0, snd: 7)"),
+        ],
+    );
+    let text = refusal(
+        "partialpair",
+        "
   sort PairMon
     provides Mon[M = Pair[A = Int64]]
     operation pure[X](a: X) -> Pair[A = Int64, B = X] = Pair.pair(fst: 0, snd: a)
   end
-";
-    let body =
-        "  operation viaBracket() -> Pair[A = Int64, B = Int64] = Mon.pure[M = Pair[A = Int64]](7)
-  operation viaExpected() -> Pair[A = Int64, B = Int64] =
-    let p: Pair[A = Int64, B = Int64] = Mon.pure(7)
-    p";
-    answers(
-        "partial",
-        decls,
-        body,
-        &[
-            ("viaBracket", "pair(fst: 0, snd: 7)"),
-            ("viaExpected", "pair(fst: 0, snd: 7)"),
-        ],
+",
+        "",
+    );
+    assert!(
+        text.contains("`Pair[A = Int64]` leaves `B` — its sort declares no parameter named `T`"),
+        "{text}"
     );
 }
 
 /// The standard library's `Result`: `provides Monad[M = Result[E = E]]` leaves the success type
-/// open. A `Result[E = Boom, T = Int64]` fits two constructors, and the provision chooses, so
-/// `Monad.map` maps the success.
+/// open. A `Result[E = Boom, T = Int64]` is, by name, the one constructor `Result[E = Boom]`, so
+/// `Monad.map` maps the success. Under the stage's order it fitted two, and the provision chose.
 #[test]
-fn a_spec_call_whose_argument_fits_two_constructors_takes_the_provisions() {
+fn a_spec_call_reads_its_constructor_by_name() {
     let src = "namespace p074s8.result
   import anthill.prelude.{Int64, String, Monad, Result}
   import anthill.prelude.Result.{ok}
@@ -195,9 +262,9 @@ end
 
 // ── Refused where it is written ───────────────────────────────────────────────────────────
 
-/// A constructor whose open parameters are not as many as the slot's is refused at the
-/// provision: `Pair` leaves two, `Option[T = Int64]` none. MEASURED before: refused only where
-/// the member was compared, naming the member and not the clause.
+/// A constructor that does not leave the slot's parameters open is refused at the provision:
+/// `Pair` leaves two, neither named `T`, `Option[T = Int64]` none. MEASURED before the stage:
+/// refused only where the member was compared, naming the member and not the clause.
 #[test]
 fn a_constructor_of_another_arity_is_refused_at_the_provision() {
     let text = refusal(
@@ -211,9 +278,8 @@ fn a_constructor_of_another_arity_is_refused_at_the_provision() {
         "",
     );
     assert!(
-        text.contains("`provides Mon[M = Pair]` in 'p074s8.twoopen.PM': `M` is a constructor of 1 parameter (`M[T]`)")
-            && text.contains("`Pair` leaves `A`, `B`")
-            && text.contains("`provides Mon[M = Pair[A = …]]`"),
+        text.contains("`provides Mon[M = Pair]` in 'p074s8.twoopen.PM': `M` is a constructor leaving `T` open (`M[T]`)")
+            && text.contains("`Pair` leaves `A`, `B` — its sort declares no parameter named `T`"),
         "{text}"
     );
     let text = refusal(
@@ -226,20 +292,23 @@ fn a_constructor_of_another_arity_is_refused_at_the_provision() {
 ",
         "",
     );
-    assert!(text.contains("`Option[T = Int64]` leaves none"), "{text}");
+    assert!(
+        text.contains("`Option[T = Int64]` leaves none — leave `T` unwritten, as `M[T]` binds them"),
+        "{text}"
+    );
 }
 
 /// A provider at its own parameters writes a type, and is refused naming the constructor it
-/// meant (decided with the user 2026-11-24): `Self` in `Box2` is `Box2[V = V]`, meant `Box2`;
+/// meant (decided with the user 2026-11-24): `Self` in `Box2` is `Box2[T = T]`, meant `Box2`;
 /// `R2[E = E, T = T]` meant `R2[E = E]`, and `R3[T = T, E = E]` meant `R3[E = E]`.
 #[test]
 fn a_provider_at_its_own_parameters_is_refused_naming_the_constructor() {
     let decls = "
   sort Box2
-    sort V = ?
-    entity b2(v: V)
+    sort T = ?
+    entity b2(v: T)
     provides Mon[M = Self]
-    operation pure[A](a: A) -> Box2[V = A] = b2(v: a)
+    operation pure[A](a: A) -> Box2[T = A] = b2(v: a)
   end
   sort R2
     sort E = ?
@@ -258,7 +327,7 @@ fn a_provider_at_its_own_parameters_is_refused_naming_the_constructor() {
 ";
     let text = refusal("own", decls, "");
     assert!(
-        text.contains("`Box2[V = V]` is 'p074s8.own.Box2' at its own parameters and leaves none — write the constructor, `provides Mon[M = Box2]`")
+        text.contains("`Box2[T = T]` is 'p074s8.own.Box2' at its own parameters and leaves none — write the constructor, `provides Mon[M = Box2]`")
             && text.contains("write the constructor, `provides Mon[M = R2[E = E]]`")
             // The parameter named as the slot's is the one meant open, wherever it is declared
             // (found by /code-review: `R3[T = T]` was suggested, leaving `E` open).
@@ -267,8 +336,9 @@ fn a_provider_at_its_own_parameters_is_refused_naming_the_constructor() {
     );
 }
 
-/// A bracket's constructor of another arity is refused at the call, as at a provision.
-/// MEASURED before: refused at the dispatch, "no impl matches".
+/// A bracket's constructor that does not leave the slot's parameters open is refused at the
+/// call, as at a provision. MEASURED before the stage: refused at the dispatch, "no impl
+/// matches".
 #[test]
 fn a_bracket_constructor_of_another_arity_is_refused_at_the_call() {
     let text = refusal(
@@ -279,8 +349,8 @@ fn a_bracket_constructor_of_another_arity_is_refused_at_the_call() {
     0",
     );
     assert!(
-        text.contains("expected a constructor of 1 parameter at `M` (`M[T]`)")
-            && text.contains("got `Pair`, which leaves `A`, `B`"),
+        text.contains("expected `M` to take a constructor leaving `T` open (`M[T]`)")
+            && text.contains("got `Pair`, which leaves `A`, `B` open"),
         "{text}"
     );
     // The receiver's bracket, too (found by /code-review: refused only at the dispatch).
@@ -292,22 +362,22 @@ fn a_bracket_constructor_of_another_arity_is_refused_at_the_call() {
     0",
     );
     assert!(
-        text.contains("expected a constructor of 1 parameter at `M` (`M[T]`)")
-            && text.contains("got `Pair`, which leaves `A`, `B`"),
+        text.contains("expected `M` to take a constructor leaving `T` open (`M[T]`)")
+            && text.contains("got `Pair`, which leaves `A`, `B` open"),
         "{text}"
     );
 }
 
-/// A result the constructor does not make is refused. Not a control: with the fill by name
-/// (back-out p1b) `Mon.pure[M = Box](7)` read `Box[T = Int64]`, and the refusal named that.
+/// A result the constructor does not make is refused. CONTROL since WI-20261124-H31PJ, passing
+/// either way by design: `Box` is over `T`, the slot's, by name and by order alike.
 #[test]
 fn a_result_the_constructor_does_not_make_is_refused() {
     let text = refusal(
         "wrong",
         BOX,
-        "  operation go() -> Box[V = String] = Mon.pure[M = Box](7)",
+        "  operation go() -> Box[T = String] = Mon.pure[M = Box](7)",
     );
-    assert!(text.contains("expected Box[V = String]"), "{text}");
+    assert!(text.contains("expected Box[T = String]"), "{text}");
 }
 
 // ── Part 2: a requirement's constructor, read through it ─────────────────────────────────
@@ -458,7 +528,7 @@ fn a_sibling_call_at_the_bodys_instance_or_a_required_one_answers() {
 
 /// H2: an operation declares a higher-kinded parameter with the sort's spelling, and a call
 /// fixes it as any type parameter — by its bracket, by position, by the type its result is
-/// expected at; `Box`'s `V` takes `F`'s `T` by order. MEASURED before: `[F[T]]` in an
+/// expected at; `Box`'s `T` is `F`'s, by name. MEASURED before: `[F[T]]` in an
 /// operation's bracket was a syntax error.
 #[test]
 fn h2_an_operations_higher_kinded_parameter_is_fixed_as_any_parameter() {
@@ -484,19 +554,17 @@ fn h2_an_operations_higher_kinded_parameter_is_fixed_as_any_parameter() {
     );
 }
 
-/// H2, decided with the user 2026-11-13: where a call's types fit two constructors the call is
-/// refused, naming both and the bracket that picks one — `Pair[Int64, Int64]` is `F = Pair[A =
-/// Int64]` over `B` and `F = Pair[B = Int64]` over `A`; neither the last parameters nor the
-/// providers of the clause choose. The bracket loads. Kinds count: `Eff[E = {}, T = Int64]`
-/// fits one, `F = Eff[E = {}]`, `E` being a row where `F`'s parameter takes a type. MEASURED
-/// before part 3: refused "expected a type for 'F', got unconstrained", naming neither.
+/// H2 by name (WI-20261124-H31PJ): a call's type fixes an operation's higher-kinded parameter one
+/// way only, the constructor leaving its parameters open by name — `Duo[Int64, Int64]` is `F =
+/// Duo[A = Int64]`, at the result and at an argument alike — and a type that is no application
+/// of it is refused naming what it lacks: `Pair` declares no `T`. Kinds count: `Eff[E = {}, T =
+/// Int64]` is `F = Eff[E = {}]`. Not a control: under the stage's order `Pair[Int64, Int64]`
+/// fitted `F = Pair[A = Int64]` and `F = Pair[B = Int64]` and was refused naming both; with
+/// `no_constructor_the_call_fits` backed out it is refused naming neither, "expected a type for
+/// 'F', got unconstrained".
 #[test]
-fn h2_a_call_fitting_two_constructors_is_refused_and_kinds_count() {
+fn h2_a_type_fixes_a_constructor_by_name_and_kinds_count() {
     let decls = "
-  sort PairMon
-    provides Mon[M = Pair[Int64]]
-    operation pure[X](a: X) -> Pair[Int64, X] = Pair.pair(fst: 0, snd: a)
-  end
   sort Eff
     effects E = ?
     sort T = ?
@@ -507,43 +575,41 @@ fn h2_a_call_fitting_two_constructors_is_refused_and_kinds_count() {
     operation pure[A](a: A) -> Eff[E = {}, T = A] = eff(v: a)
   end
   operation lift[F[T]](x: Int64) -> F[Int64] requires Mon[M = F] = Mon.pure(x)
+  operation size[F[T]](m: F[Int64]) -> Int64 = 0
 ";
+    let decls = format!("{DUO}{decls}");
     let text = refusal(
-        "twofit",
-        decls,
+        "nofit",
+        &decls,
         "  operation go() -> Pair[Int64, Int64] =
     let p: Pair[Int64, Int64] = lift(7)
     p",
     );
     assert!(
-        text.contains(
-            "`Pair[A = Int64, B = Int64]` fits `F = Pair[A = Int64]` and `F = Pair[B = Int64]`"
-        ) && text.contains("`lift[F = Pair[A = Int64]](…)`"),
+        text.contains("got `Pair[A = Int64, B = Int64]`, no application of `F[T]`: `Pair` declares no parameter named `T`"),
         "{text}"
     );
-    // An ARGUMENT that fits two, too (found by /code-review). MEASURED on part 3's first code:
-    // refused "expected a type for 'F', got unconstrained", naming neither.
     let text = refusal(
-        "twofitarg",
-        decls,
-        "  operation size[F[T]](m: F[Int64]) -> Int64 = 0
-  operation go() -> Int64 = size(m: Pair.pair(fst: 1, snd: 2))",
+        "nofitarg",
+        &decls,
+        "  operation go() -> Int64 = size(m: Pair.pair(fst: 1, snd: 2))",
     );
     assert!(
-        text.contains(
-            "`Pair[A = Int64, B = Int64]` fits `F = Pair[A = Int64]` and `F = Pair[B = Int64]`"
-        ) && text.contains("`size[F = Pair[A = Int64]](…)`"),
+        text.contains("got `Pair[A = Int64, B = Int64]`, no application of `F[T]`: `Pair` declares no parameter named `T`"),
         "{text}"
     );
-    let body = "  operation named() -> Pair[Int64, Int64] = lift[F = Pair[Int64]](7)
+    let body = "  operation viaResult() -> Duo[Int64, Int64] =
+    let d: Duo[Int64, Int64] = lift(7)
+    d
+  operation viaArgument() -> Int64 = size(m: Duo.duo(fst: 1, snd: 2))
   operation byKind() -> Eff[E = {}, T = Int64] =
     let e: Eff[E = {}, T = Int64] = lift(7)
     e";
     answers(
         "onefit",
-        decls,
+        &decls,
         body,
-        &[("named", "pair(fst: 0, snd: 7)"), ("byKind", "eff(v: 7)")],
+        &[("viaResult", "duo(fst: 0, snd: 7)"), ("viaArgument", "0"), ("byKind", "eff(v: 7)")],
     );
 }
 
@@ -603,18 +669,19 @@ fn h3_the_member_spelling_in_the_specs_own_body_and_an_operations_body() {
 
 /// H3 in a carrier block that provides the spec at one constructor: the member IS that
 /// constructor (WI-201's narrowing), applied — `Box`, `R2[E = E]` over `T` (the block's `E` the
-/// call's), `Pair[Int64]` over `B` (found by /code-review). MEASURED on part 3's first code:
-/// refused, "expected M[T = Int64], got Box[V = Int64]", the narrowing recorded and dropped.
+/// call's), `Duo[A = Int64]` over `T` (found by /code-review, with `Pair[Int64]`, which by name
+/// fits no `M[T]`). MEASURED on part 3's first code: refused, "expected M[T = Int64], got Box[V =
+/// Int64]", the narrowing recorded and dropped.
 #[test]
 fn h3_the_member_spelling_in_a_carrier_block_is_its_constructor() {
     let decls = "
   sort Box
-    sort V = ?
-    entity box(v: V)
+    sort T = ?
+    entity box(v: T)
   end
   sort BoxMon
     provides Mon[M = Box]
-    operation pure[A](a: A) -> Box[V = A] = box(v: a)
+    operation pure[A](a: A) -> Box[T = A] = box(v: a)
     operation lift(x: Int64) -> Mon.M[Int64] = box(v: x)
   end
   sort R2
@@ -627,15 +694,20 @@ fn h3_the_member_spelling_in_a_carrier_block_is_its_constructor() {
     operation pure[A](a: A) -> R2[E = E, T = A] = r2(t: a)
     operation lift(x: Int64) -> Mon.M[Int64] = r2(t: x)
   end
-  sort PairMon
-    provides Mon[M = Pair[Int64]]
-    operation pure[X](a: X) -> Pair[Int64, X] = Pair.pair(fst: 0, snd: a)
-    operation lift(x: Int64) -> Mon.M[Int64] = Pair.pair(fst: 1, snd: x)
+  sort Duo
+    sort A = ?
+    sort T = ?
+    entity duo(fst: A, snd: T)
+  end
+  sort DuoMon
+    provides Mon[M = Duo[Int64]]
+    operation pure[X](a: X) -> Duo[Int64, X] = duo(fst: 0, snd: a)
+    operation lift(x: Int64) -> Mon.M[Int64] = duo(fst: 1, snd: x)
   end
 ";
     let body = "  operation viaBox() -> Box[Int64] = BoxMon.lift(7)
   operation viaR2() -> R2[E = String, T = Int64] = R2Mon[E = String].lift(7)
-  operation viaPair() -> Pair[Int64, Int64] = PairMon.lift(7)";
+  operation viaDuo() -> Duo[Int64, Int64] = DuoMon.lift(7)";
     answers(
         "h3block",
         decls,
@@ -643,7 +715,7 @@ fn h3_the_member_spelling_in_a_carrier_block_is_its_constructor() {
         &[
             ("viaBox", "box(v: 7)"),
             ("viaR2", "r2(t: 7)"),
-            ("viaPair", "pair(fst: 1, snd: 7)"),
+            ("viaDuo", "duo(fst: 1, snd: 7)"),
         ],
     );
 }
@@ -736,28 +808,23 @@ fn h1_a_dictionary_parameters_applied_member_is_its_constructor() {
 }
 
 /// H1 where the parameter's type writes the member: `m.M[Int64]` is the constructor written
-/// there, applied — `Option[Int64]`, and `Pair[Int64, Int64]` for `Pair[Int64]`. MEASURED
-/// before part 4: refused, "unresolved type name 'm.M'".
+/// there, applied — `Option[Int64]`, and `Duo[Int64, Int64]` for `Duo[Int64]` (`Pair[Int64]`
+/// before WI-20261124-H31PJ, which by name fits no `M[T]`). MEASURED before part 4: refused,
+/// "unresolved type name 'm.M'".
 #[test]
 fn h1_a_member_the_parameters_type_writes_is_that_constructor() {
-    let decls = "
-  sort PairMon
-    provides Mon[M = Pair[Int64]]
-    operation pure[X](a: X) -> Pair[Int64, X] = Pair.pair(fst: 0, snd: a)
-  end
-";
     let body = "  operation written(m: Mon[M = Option], x: Int64) -> m.M[Int64] = Mon.pure(x)
-  operation writtenPair(m: Mon[M = Pair[Int64]], x: Int64) -> m.M[Int64] = Mon.pure(x)
+  operation writtenDuo(m: Mon[M = Duo[Int64]], x: Int64) -> m.M[Int64] = Mon.pure(x)
   operation viaOption() -> Option[Int64] = written(Dictionary.instance[Mon[M = Option]](), 7)
-  operation viaPair() -> Pair[Int64, Int64] =
-    writtenPair(Dictionary.instance[Mon[M = Pair[Int64]]](), 7)";
+  operation viaDuo() -> Duo[Int64, Int64] =
+    writtenDuo(Dictionary.instance[Mon[M = Duo[Int64]]](), 7)";
     answers(
         "h1written",
-        decls,
+        DUO,
         body,
         &[
             ("viaOption", "some(value: 7)"),
-            ("viaPair", "pair(fst: 0, snd: 7)"),
+            ("viaDuo", "duo(fst: 0, snd: 7)"),
         ],
     );
 }
@@ -838,8 +905,8 @@ fn the_member_a_parameters_type_writes_is_found_as_its_lowering_keys_it() {
 }
 
 /// A dictionary of a spec over a constructor is written at the constructor, which leaves the
-/// slot's count of parameters open (H4's rule): `Dictionary.instance[Mon[M = Option]]()`, and
-/// refused where the constructor leaves another count — `Pair` two, `Option[Int64]` none.
+/// slot's parameters open by name (WI-20261124-H31PJ): `Dictionary.instance[Mon[M = Option]]()`,
+/// and refused where the constructor leaves others — `Pair` `A` and `B`, `Option[Int64]` none.
 /// MEASURED before part 4: refused, "`Mon[M = Option]` leaves `M` with a slot open".
 #[test]
 fn a_dictionary_at_a_constructor_slot_is_written_at_the_constructor() {
@@ -863,7 +930,7 @@ fn a_dictionary_at_a_constructor_slot_is_written_at_the_constructor() {
             ),
         );
         assert!(
-            text.contains("expected a constructor of 1 parameter at `M` (`M[T]`)")
+            text.contains("expected a constructor leaving `T` open at `M` (`M[T]`)")
                 && text.contains(left),
             "{text}"
         );
@@ -1175,13 +1242,13 @@ fn g3_a_grade_the_body_does_not_have_is_refused() {
     );
 }
 
-/// G1's provision rule: a provider's constructor agrees in kind with the slot it fills, by
-/// order. A type parameter where the spec writes a row is refused at the provision — `Delay`
-/// with `sort E = ?` providing the standard library's `DelayMonad`, which the standard library's
-/// own `Delay` wrote before part 6 and now declares `effects E = ?` — and the row-declared twin
-/// loads and runs. MEASURED before part 6: the type form loaded.
+/// A type parameter takes a row where the spec writes one: `Delay` with `sort E = ?` providing the
+/// standard library's `DelayMonad`, whose `M`'s `E` is a row by use, loads and runs, as its
+/// `effects E = ?` twin does. G1's provision rule refused it from part 6 until WI-20261124-H31PJ
+/// (decided with the user 2026-12-19): a type parameter takes any type, a row included, so a
+/// constructor's open parameters are not held to the kinds of the slot's members.
 #[test]
-fn a_type_parameter_where_the_spec_writes_a_row_is_refused_at_the_provision() {
+fn a_type_parameter_where_the_spec_writes_a_row_takes_it() {
     let delay = |e: &str| {
         format!(
             "namespace p074s8.delay{e}
@@ -1208,38 +1275,35 @@ end
 "
         )
     };
-    let errors = load_errors_of(&delay("sort"));
-    assert_eq!(
-        errors,
-        vec![
-            "`provides DelayMonad[M = Delay]` in 'p074s8.delaysort.Delay': `M`'s `E` is a row, and `Delay`'s `E`, which takes it, is a type — a constructor's open parameters take `M`'s in order, each of the same kind at 18:5"
-                .to_string()
-        ],
-    );
-    let mut interp = interp_for(&delay("effects"));
-    assert_eq!(call(&mut interp, "p074s8.delayeffects.run"), "7");
+    for e in ["sort", "effects"] {
+        let mut interp = interp_for(&delay(e));
+        assert_eq!(call(&mut interp, &format!("p074s8.delay{e}.run")), "7", "{e} E = ?");
+    }
 }
 
-/// The other direction: a row parameter where the spec uses a type is refused at the provision —
-/// `Mon`'s `T` is no row anywhere, and `RowBox`'s one open parameter is. MEASURED before part 6:
-/// loaded.
+/// The other direction: a row parameter where the spec writes any type is refused where the
+/// provider applies it — `RowBoxMon.pure[A]` builds `RowBox[T = A]`, and `A`, at no effect
+/// position, has no `EffectsRuntime`: the construction's requirement is unmet, as it is for any
+/// requirement of `RowBox`'s (`requires Prov[T = T]` is refused there the same way). G1 refused it
+/// at the provision from part 6 until WI-20261124-H31PJ (decided with the user 2026-12-19).
+/// MEASURED before part 6: loaded.
 #[test]
-fn a_row_parameter_where_the_spec_uses_a_type_is_refused_at_the_provision() {
+fn a_row_parameter_where_the_spec_uses_a_type_is_refused_where_it_is_applied() {
     let text = refusal(
         "rowbox",
         "  sort RowBox
-    effects E = ?
+    effects T = ?
     entity rb(n: Int64)
   end
   sort RowBoxMon
     provides Mon[M = RowBox]
-    operation pure[A](a: A) -> RowBox[E = A] = rb(n: 0)
+    operation pure[A](a: A) -> RowBox[T = A] = rb(n: 0)
   end",
         "",
     );
     assert!(
         text.contains(
-            "`provides Mon[M = RowBox]` in 'p074s8.rowbox.RowBoxMon': `M`'s `T` is a type, and `RowBox`'s `E`, which takes it, is a row"
+            "requirement `anthill.prelude.EffectsRuntime[Effects = A]` of `p074s8.rowbox.RowBox` cannot be supplied for the construction `p074s8.rowbox.RowBox.rb`"
         ),
         "{text}"
     );
@@ -1311,6 +1375,15 @@ fn a_match_reads_a_field_at_the_scrutinees_constructor() {
 }
 
 // ── Back-out ledger ───────────────────────────────────────────────────────────────────────
+//
+// SINCE WI-20261124-H31PJ (2026-12-19) A CONSTRUCTOR FILLS BY NAME, and the part-1 entries below
+// are the by-order code's, kept as measured: `a_constructor_fills_by_order_not_by_name` is now
+// `a_constructor_fills_by_name`, and `a_spec_call_whose_argument_fits_two_constructors_takes_the_
+// provisions` went with H2's two-constructor rule. What measures the fill by name is said at each
+// row: `a_constructor_named_otherwise_is_refused` (`Box` over `V` loaded and answered by order)
+// and `h2_a_type_fixes_a_constructor_by_name_and_kinds_count` (`Pair[Int64, Int64]` refused
+// naming two constructors by order); `a_constructor_fills_by_name` passes either way by design.
+// The written census of a higher-kinded slot is measured in `wi_h31pj_binding_kind_test`.
 //
 // MEASURED 2026-11-24: each piece backed out by a temporary switch, every row of anthill-core
 // run (control 11653 passed, 0 failed). The standard library's rewritten provisions

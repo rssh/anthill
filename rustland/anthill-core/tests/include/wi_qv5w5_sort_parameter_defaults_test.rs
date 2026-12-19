@@ -312,7 +312,7 @@ fn a_default_is_checked_at_its_declaration() {
         ),
         (
             "sort H[F[T] = Int64, A]  entity h(a: A) end",
-            "`F` is a higher-kinded parameter of `qv5w5.decl.H` declaring 1 parameter(s)",
+            "`F` is a higher-kinded parameter of `qv5w5.decl.H` declaring `T`",
         ),
         (
             "sort H5[F[T] = G, G[T]]  entity h5(x: Int64) end",

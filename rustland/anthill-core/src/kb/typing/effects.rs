@@ -193,11 +193,11 @@ pub(super) fn decompose_effect_row_raw(
         walked.clone()
     } else {
         // Not an effects_rows wrapper — a bare row Var is itself an open-tail
-        // row (mostly partial arrows in tests); anything else is empty.
-        match row_tail_termid(kb, &walked) {
-            Some(t) => return Some((Vec::new(), vec![t], Vec::new())),
-            None => return Some((Vec::new(), Vec::new(), Vec::new())),
+        // row (mostly partial arrows in tests).
+        if let Some(t) = row_tail_termid(kb, &walked) {
+            return Some((Vec::new(), vec![t], Vec::new()));
         }
+        return type_read_as_a_row(kb, &walked);
     };
 
     let mut present: Vec<Value> = Vec::new();
@@ -487,6 +487,34 @@ fn permission_entails(
     // `Permission[LiveLlm]` where `LiveLlm provides Llm`. A provision relates two
     // capabilities though it does not make a `LiveLlm` an `Llm`.
     spec_as_its_providers(kb, |kb| types_compatible(kb, &mut probe, &p_arg, &a_arg))
+}
+
+/// WI-20261124-H31PJ — a type that is no row, read where a row is compared
+/// ([`decompose_effect_row_raw`]): one registered effect is its one-label row (`Error[T =
+/// String]` is `{Error[T = String]}`, kernel-language §5.5), and a declared sort that is no
+/// effect, an arrow and a tuple are no row at all (`None`, which the comparison refuses).
+///
+/// They were read as the EMPTY row, so a type compared with a row matched every row the empty
+/// one is under: `g(5, bx)` over `g[X](a: X, b: Box[V = X])` with `bx: Box[V = {}]` — or `{Error[T
+/// = String]}` — loaded, `5` accepted at `X = {}`, and so did `f(some(5))` at `f(o: Option[T =
+/// {}])`. A row standing at a type parameter is lawful (§5.2), so the hole was reachable from
+/// any program. What this cannot tell — a type parameter's name, an alias, the bottom type, a
+/// projection, a value in a type — keeps that reading.
+fn type_read_as_a_row(kb: &mut KnowledgeBase, ty: &Value) -> Option<(Vec<Value>, Vec<TermId>, Vec<Value>)> {
+    let empty = Some((Vec::new(), Vec::new(), Vec::new()));
+    match type_head(kb, ty) {
+        TypeHead::SortRef(s) | TypeHead::Parameterized { base: s } => {
+            if is_registered_effect_kind(kb, s) {
+                Some((vec![ty.clone()], Vec::new(), Vec::new()))
+            } else if is_sort_param_symbol(kb, s) || resolve_sort_alias(kb, s).is_some() || kb.sort_kind(s).is_none() {
+                empty
+            } else {
+                None
+            }
+        }
+        TypeHead::Arrow | TypeHead::NamedTuple => None,
+        _ => empty,
+    }
 }
 
 /// The self-contradiction-filtering decomposition used by the row subtype / unify

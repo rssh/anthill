@@ -482,8 +482,8 @@ pub(crate) fn slot_is_higher_kinded(kb: &KnowledgeBase, head: Symbol, key: Symbo
 /// Proposal 074 stage 8 (§6, G1; decided with the user 2026-11-13) — the members of the
 /// higher-kinded parameter `param` that are ROWS, by use: written as a row in an operation's
 /// signature or an entity's field type ([`KnowledgeBase::hk_row_member_written`], `M[E =
-/// {}]`), or at the place of a row of the
-/// spec's own higher-kinded slot a clause binds `param` to, by order (`greet[M[E, T]] …
+/// {}]`), or named as a row of the
+/// spec's own higher-kinded slot a clause binds `param` to (`greet[M[E, T]] …
 /// requires GradedMonad[M = M]`: `E`, because `GradedMonad`'s `M` has a row there; a minted
 /// carrier, `m: GradedMonad[M = P]` or the member sugar's, likewise). Empty for any other sort.
 /// [`sort_param_is_effect_row`] reads it beside the `effects E = ?` anchor.
@@ -505,11 +505,14 @@ fn hk_row_members_seen(kb: &KnowledgeBase, param: Symbol, seen: &mut Vec<Symbol>
         .copied()
         .filter(|m| kb.hk_row_member_written(*m))
         .collect();
+    // BY NAME, as a constructor fills the slot (WI-20261124-H31PJ): `F`'s `E` is a row where the
+    // slot it is bound to has a row named `E`.
     for slot in clause_slots_binding(kb, param) {
-        let theirs = kb.type_param_syms_of(slot).to_vec();
         let their_rows = hk_row_members_seen(kb, slot, seen);
-        for (mine, their) in members.iter().zip(&theirs) {
-            if their_rows.contains(their) && !rows.contains(mine) {
+        for mine in &members {
+            let name = short_name_of(kb.local_name_of(*mine));
+            let theirs = their_rows.iter().any(|t| short_name_of(kb.local_name_of(*t)) == name);
+            if theirs && !rows.contains(mine) {
                 rows.push(*mine);
             }
         }
@@ -576,10 +579,12 @@ fn clause_slots_binding(kb: &KnowledgeBase, param: Symbol) -> Vec<Symbol> {
     out
 }
 
-/// Proposal 074 stage 8 (§6, H4's rule; kernel-language §5.4) — a CONSTRUCTOR, the value a
-/// higher-kinded slot takes: a sort with the parameters it writes (`Option`, `Box`, `Pair[A =
-/// Int64]`, `OptionT[F = F]`), and the ones it leaves OPEN — declared, unwritten, with no
-/// default (proposal 069) — in declaration order: `[T]`, `[V]`, `[B]`, `[T]`.
+/// Proposal 074 stage 8 (§6; kernel-language §5.2) — a CONSTRUCTOR, the value a higher-kinded
+/// slot takes: a sort with the parameters it writes (`Option`, `Box`, `Pair[A = Int64]`,
+/// `OptionT[F = F]`), and the ones it leaves OPEN — declared and unwritten, a defaulted one too
+/// (§8.1: no default at such a slot) — in declaration order: `[T]`, `[V]`, `[B]`, `[T]`. It fits
+/// a slot whose parameters are its open ones BY NAME ([`constructor_fits_slot_names`],
+/// WI-20261124-H31PJ).
 #[derive(Clone, Debug)]
 pub(crate) struct Constructor {
     pub(crate) base: Symbol,
@@ -621,6 +626,11 @@ pub(crate) fn constructor_of(kb: &mut KnowledgeBase, v: &Value) -> Option<Constr
     if genuine_concrete_sort(kb, base).is_none() && !is_higher_kinded_param(kb, base) {
         return None;
     }
+    // EVERY parameter it does not write is open, one with a default too: a sort written into a
+    // higher-kinded slot is the unapplied constructor, and takes no default (kernel-language
+    // §8.1) — `Seq` under `sort Seq[T = Int64]` is the constructor over `T` at `F[T]`.
+    // WI-20261124-H31PJ: proposal 074 stage 8 left a defaulted one out, which no check read
+    // until the binding of a written type was judged, and then refused `Holder[F = Seq, …]`.
     let open = kb
         .type_param_syms_of(base)
         .iter()
@@ -628,18 +638,35 @@ pub(crate) fn constructor_of(kb: &mut KnowledgeBase, v: &Value) -> Option<Constr
         .filter(|q| {
             let short = kb.local_name_of(*q);
             !written.iter().any(|(k, _)| kb.local_name_of(*k) == short)
-                && !kb.sort_param_defaults.contains_key(q)
         })
         .collect();
     Some(Constructor { base, written, open })
 }
 
+/// Does `ctor` leave open exactly the parameters the higher-kinded parameter `carrier` declares,
+/// BY NAME — `Option` (`T`) and `Result[E = E]` (`T`) at `M[T]`, `Delay` (`T`, `E`) at `M[T,
+/// E]`? A constructor slot is applied as any sort is, by its parameters' names, so a constructor
+/// it takes is one an application of the slot's names is an application of (kernel-language
+/// §5.2; WI-20261124-H31PJ, decided with the user 2026-12-19, superseding proposal 074's H4,
+/// which lined them up by order: `Box` over `V` and `Pair[A = Int64]` over `B` no longer fit
+/// `M[T]`).
+pub(crate) fn constructor_fits_slot_names(kb: &KnowledgeBase, ctor: &Constructor, carrier: Symbol) -> bool {
+    let slots = kb.type_param_syms_of(carrier);
+    slots.len() == ctor.open.len()
+        && slots.iter().all(|slot| {
+            let want = short_name_of(kb.local_name_of(*slot));
+            ctor.open.iter().any(|o| short_name_of(kb.local_name_of(*o)) == want)
+        })
+}
+
 /// `ctor` applied at the arguments `args` of an application headed by the higher-kinded
-/// parameter `carrier` (`M[T = A]`'s `[(T, A)]`): its open parameters take the carrier's
-/// parameters' arguments in declaration order, so `M[T = A]` with `M = Box` is `Box[V = A]`
-/// and with `M = Pair[A = Int64]` is `Pair[A = Int64, B = A]`. `None` where the counts differ
-/// (`Pair` and `Option[T = Int64]` at a slot of one parameter), which a provision and a bracket
-/// refuse where they are written. An argument the application leaves out stays open.
+/// parameter `carrier` (`M[T = A]`'s `[(T, A)]`): each argument binds the constructor's open
+/// parameter OF ITS NAME, as an application of any sort binds by name, so `M[T = A]` with `M =
+/// Option` is `Option[T = A]` and with `M = Result[E = E]` is `Result[E = E, T = A]`. `None`
+/// where the constructor does not leave open the slot's names ([`constructor_fits_slot_names`]:
+/// `Box` over `V`, `Pair`, `Option[T = Int64]` at `M[T]`), which a provision, a written binding
+/// and a bracket refuse where they are written. An argument the application leaves out stays
+/// open.
 pub(crate) fn apply_constructor(
     kb: &mut KnowledgeBase,
     ctor: &Constructor,
@@ -648,29 +675,16 @@ pub(crate) fn apply_constructor(
     span: crate::span::SourceSpan,
     owner: Option<Symbol>,
 ) -> Option<Value> {
-    let slots = kb.type_param_syms_of(carrier).to_vec();
-    if slots.is_empty() || slots.len() != ctor.open.len() {
+    if kb.type_param_syms_of(carrier).is_empty() || !constructor_fits_slot_names(kb, ctor, carrier) {
         return None;
     }
     // Every key bare, as a written type keys its bindings: a written one may come back keyed by
     // the parameter's qualified symbol, and one application with two spellings of its keys is a
     // second term for one type.
-    let mut bindings: Vec<(Symbol, Value)> = Vec::with_capacity(ctor.written.len() + slots.len());
-    for (k, v) in &ctor.written {
+    let mut bindings: Vec<(Symbol, Value)> = Vec::with_capacity(ctor.written.len() + args.len());
+    for (k, v) in ctor.written.iter().chain(args) {
         let bare = short_name_of(kb.local_name_of(*k)).to_string();
         bindings.push((kb.intern(&bare), v.clone()));
-    }
-    for (slot, open) in slots.iter().zip(&ctor.open) {
-        let short = short_name_of(kb.local_name_of(*slot)).to_string();
-        let arg = args
-            .iter()
-            .find(|(k, _)| short_name_of(kb.local_name_of(*k)) == short)
-            .map(|(_, v)| v.clone());
-        if let Some(arg) = arg {
-            let open_short = short_name_of(kb.local_name_of(*open)).to_string();
-            let key = kb.intern(&open_short);
-            bindings.push((key, arg));
-        }
     }
     let base = kb.make_sort_ref(ctor.base);
     Some(parameterized_value(kb, base, &bindings, span, owner))

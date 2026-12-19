@@ -680,23 +680,19 @@ pub(super) fn unify_parameterized_view<A: TermView, B: TermView>(
     ok
 }
 
-/// Proposal 074 stage 8 (§6, H4's rule; kernel-language §5.4) — `M[T = A] ≟ S[…]`, where
-/// `carrier` (`M`) is a higher-kinded parameter and `other` (`S`) a concrete sort: `Some` of the
-/// verdict, `None` where `carrier` is no higher-kinded parameter or its variable is neither free
-/// nor filled with a constructor (a definition site's rigid, compared as written).
+/// Proposal 074 stage 8 (§6; kernel-language §5.2) — `M[T = A] ≟ S[…]`, where `carrier` (`M`) is
+/// a higher-kinded parameter and `other` (`S`) a concrete sort: `Some` of the verdict, `None`
+/// where `carrier` is no higher-kinded parameter or its variable is neither free nor filled with
+/// a constructor (a definition site's rigid, compared as written).
 ///
-/// FILLED (`M := Box`, from a bracket or a provision): the constructor applied at `args` by
-/// order ([`apply_constructor`]) against `other`. FREE: the ways `S`'s parameters split into the
-/// constructor's and the application's. The application takes as many as `M` declares, in
-/// declaration order, none with a default; every other one `other` writes, and the constructor
-/// writes it too. `Box[V = Int64]` against `M[T]` is the one split `M := Box`, `A ≟ Int64`.
-/// `Result[E = Boom, T = Int64]` is two, `M := Result[E = Boom]` and `M := Result[T = Int64]`;
-/// where two remain, a parameter of `S` that is a row takes no argument of `M` (a type), and
-/// for a SPEC's own parameter the constructors its provisions at `S` write choose (decided with
-/// the user 2026-11-24): `Result provides Monad[M = Result[E = E]]` leaves the first. Any other
-/// count is no unification (an operation's own parameter, proposal 074 part 3, refuses two).
-/// MEASURED before: the keys were matched by name, so `Box`'s `V` was skipped and `Result`'s
-/// `T` was paired for the name alone.
+/// BY NAME, as every application is (WI-20261124-H31PJ, decided with the user 2026-12-19,
+/// superseding H4's order). FILLED (`M := Option`, from a bracket or a provision): the
+/// constructor applied at `args` ([`apply_constructor`]) against `other`. FREE: `S` with every
+/// binding but the slot's names is the constructor ([`constructor_by_name`]) —
+/// `Result[E = Boom, T = Int64]` against `M[T]` is `M := Result[E = Boom]`, `A ≟ Int64`, the one
+/// reading there is; `Box[V = Int64]` (`V`) is none, and no unification. Before, by order,
+/// `Result[E = Boom, T = Int64]` fitted two constructors, and a rule of the spec's provisions
+/// chose between them; and `Box`'s `V` took `M`'s `T`.
 fn unify_constructor_application(
     kb: &mut KnowledgeBase,
     subst: &mut Substitution,
@@ -725,147 +721,80 @@ fn unify_constructor_application(
     }
     // Free, or nothing this reads.
     kb.value_global_var(&walked)?;
-    let slots: Vec<Symbol> = kb.type_param_syms_of(carrier).to_vec();
-    let declared: Vec<Symbol> = kb.type_param_syms_of(other).to_vec();
-    let candidates = constructor_candidates(kb, carrier, other, other_bindings);
-    let [(split, ctor_value)] = candidates.as_slice() else {
+    let Some(ctor_value) = constructor_by_name(kb, carrier, other, other_bindings) else {
         return Some(false);
     };
-    let (split, ctor_value) = (split.clone(), ctor_value.clone());
     let short = |kb: &KnowledgeBase, s: Symbol| short_name_of(kb.local_name_of(s)).to_string();
-    let written_at = |kb: &KnowledgeBase, q: Symbol| {
-        let want = short(kb, q);
-        other_bindings
+    let mut ok = unify_types(kb, subst, &TermIdView(var_t), &ctor_value);
+    let slots: Vec<Symbol> = kb.type_param_syms_of(carrier).to_vec();
+    for slot in slots {
+        let want = short(kb, slot);
+        let arg = args.iter().find(|(k, _)| short(kb, *k) == want).map(|(_, v)| v.clone());
+        let written = other_bindings
             .iter()
             .find(|(k, _)| short(kb, *k) == want)
-            .map(|(_, v)| v.clone())
-    };
-    let mut ok = unify_types(kb, subst, &TermIdView(var_t), &ctor_value);
-    for (slot, j) in slots.iter().zip(split.iter()) {
-        let want = short(kb, *slot);
-        let arg = args.iter().find(|(k, _)| short(kb, *k) == want).map(|(_, v)| v.clone());
-        if let (Some(arg), Some(b)) = (arg, written_at(kb, declared[*j])) {
+            .map(|(_, v)| v.clone());
+        if let (Some(arg), Some(b)) = (arg, written) {
             ok &= unify_types(kb, subst, &arg, &b);
         }
     }
     Some(ok)
 }
 
-/// Proposal 074 stage 8 — the constructors a carrier `M` (`M[T]`) can be for the application
-/// `other[other_bindings]` to be an application of it: each a split of `other`'s parameters
-/// into the application's (as many as `M` declares, in order, none with a default) and the
-/// constructor's (each written there), with the constructor value — `Result[E = Boom]` for
-/// `Result[E = Boom, T = Int64]` at `M[T]`. Where two remain, a row parameter of `other` takes
-/// no argument of `M` (a type); then, for a SPEC's own parameter, the constructors its
-/// provisions at `other` write choose. More than one left is a call the bracket must decide
-/// (an operation's own parameter, H2), none is no fit.
-pub(super) fn constructor_candidates(
+/// The constructor `other[other_bindings]` is an application of at the higher-kinded parameter
+/// `carrier` (`M[T]`), BY NAME: `other` with every binding but the slot's names —
+/// `Result[E = Boom]` for `Result[E = Boom, T = Int64]`, bare `Option` for `Option[T = Int64]`.
+/// A parameter `other` leaves unwritten takes its default, as a type that leaves one out does
+/// (kernel-language §5.2, `load::parameter_default_fills`), and the constructor writes it:
+/// `Seq[T = X]` over `sort D = Int64` is `Seq[D = Int64]` over `T`. Left out, the constructor
+/// left `D` open as well and fitted `M[T]` nowhere else. `None` where it is none: `other` does
+/// not declare one of the slot's names (`Box` over `V`), or leaves another of its parameters
+/// unwritten with no default.
+pub(super) fn constructor_by_name(
     kb: &mut KnowledgeBase,
     carrier: Symbol,
     other: Symbol,
     other_bindings: &[(Symbol, Value)],
-) -> Vec<(Vec<usize>, Value)> {
-    let slots: Vec<Symbol> = kb.type_param_syms_of(carrier).to_vec();
-    let declared: Vec<Symbol> = kb.type_param_syms_of(other).to_vec();
+) -> Option<Value> {
     let short = |kb: &KnowledgeBase, s: Symbol| short_name_of(kb.local_name_of(s)).to_string();
-    let written_at = |kb: &KnowledgeBase, q: Symbol| {
-        let want = short(kb, q);
-        other_bindings
-            .iter()
-            .find(|(k, _)| short(kb, *k) == want)
-            .map(|(_, v)| v.clone())
-    };
-    let defaulted = |kb: &KnowledgeBase, q: Symbol| kb.sort_param_defaults.contains_key(&q);
-    let mut candidates: Vec<Vec<usize>> = index_subsets(declared.len(), slots.len())
-        .into_iter()
-        .filter(|split| {
-            declared.iter().enumerate().all(|(j, q)| {
-                if split.contains(&j) {
-                    !defaulted(kb, *q)
-                } else {
-                    defaulted(kb, *q) || written_at(kb, *q).is_some()
-                }
-            })
-        })
-        .collect();
-    if candidates.len() > 1 {
-        let rows = declared_effect_row_params(kb, other);
-        let rows: Vec<String> = rows.iter().map(|r| short(kb, *r)).collect();
-        let typed: Vec<Vec<usize>> = candidates
-            .iter()
-            .filter(|split| split.iter().all(|j| !rows.contains(&short(kb, declared[*j]))))
-            .cloned()
-            .collect();
-        if !typed.is_empty() {
-            candidates = typed;
-        }
+    let slots: Vec<String> = kb.type_param_syms_of(carrier).iter().map(|q| short(kb, *q)).collect();
+    let declared: Vec<Symbol> = kb.type_param_syms_of(other).to_vec();
+    let mut ctor_bindings: Vec<(Symbol, Value)> = Vec::new();
+    if !slots.iter().all(|slot| declared.iter().any(|q| short(kb, *q) == *slot)) {
+        return None;
     }
-    if candidates.len() > 1 {
-        if let Some(spec) = kb
-            .declaring_scope_symbol(carrier)
-            .filter(|s| kb.has_kind(*s, crate::intern::SymbolKind::Sort))
-        {
-            let bindings: Vec<Value> = provides_rows_of_spec(kb, spec)
-                .filter_map(|row| provision_binding_value_at_param(kb, carrier, &row.spec_view))
-                .collect();
-            let other_canon = kb.canonical_sort_sym(other);
-            let mut opens: Vec<Vec<String>> = Vec::new();
-            for b in bindings {
-                if let Some(c) = constructor_of(kb, &b) {
-                    if kb.canonical_sort_sym(c.base) == other_canon {
-                        opens.push(c.open.iter().map(|o| short(kb, *o)).collect());
-                    }
-                }
+    let defaults = crate::kb::load::parameter_default_fills(kb, other, other_bindings);
+    for q in &declared {
+        let name = short(kb, *q);
+        if slots.contains(&name) {
+            continue;
+        }
+        let written = other_bindings
+            .iter()
+            .find(|(k, _)| short(kb, *k) == name)
+            .map(|(_, v)| v.clone());
+        match written {
+            Some(v) => {
+                let key = kb.intern(&name);
+                ctor_bindings.push((key, v));
             }
-            candidates.retain(|split| {
-                let names: Vec<String> = split.iter().map(|j| short(kb, declared[*j])).collect();
-                opens.contains(&names)
-            });
+            None => {
+                let default = defaults
+                    .iter()
+                    .find(|f| f.default_of.is_some_and(|d| d == *q))
+                    .map(|f| f.value.clone())?;
+                let key = kb.intern(&name);
+                ctor_bindings.push((key, default));
+            }
         }
     }
-    let empty = crate::kb::node_occurrence::empty_span();
-    candidates
-        .into_iter()
-        .map(|split| {
-            let ctor_bindings: Vec<(Symbol, Value)> = declared
-                .iter()
-                .enumerate()
-                .filter(|(j, _)| !split.contains(j))
-                .filter_map(|(_, q)| {
-                    let v = written_at(kb, *q)?;
-                    let key = kb.intern(&short(kb, *q));
-                    Some((key, v))
-                })
-                .collect();
-            let other_base = kb.make_sort_ref(other);
-            let ctor_value = if ctor_bindings.is_empty() {
-                Value::term(other_base)
-            } else {
-                parameterized_value(kb, other_base, &ctor_bindings, empty, None)
-            };
-            (split, ctor_value)
-        })
-        .collect()
-}
-
-/// Every order-preserving choice of `k` indices out of `0..n`, in lexicographic order.
-fn index_subsets(n: usize, k: usize) -> Vec<Vec<usize>> {
-    fn go(start: usize, n: usize, k: usize, cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-        if cur.len() == k {
-            out.push(cur.clone());
-            return;
-        }
-        for i in start..n {
-            cur.push(i);
-            go(i + 1, n, k, cur, out);
-            cur.pop();
-        }
-    }
-    let mut out = Vec::new();
-    if k <= n {
-        go(0, n, k, &mut Vec::new(), &mut out);
-    }
-    out
+    let other_base = kb.make_sort_ref(other);
+    Some(if ctor_bindings.is_empty() {
+        Value::term(other_base)
+    } else {
+        let empty = crate::kb::node_occurrence::empty_span();
+        parameterized_value(kb, other_base, &ctor_bindings, empty, None)
+    })
 }
 
 /// THE ONE UNIFICATION OF TWO FUNCTION TYPES, whichever spelling each is written in — an

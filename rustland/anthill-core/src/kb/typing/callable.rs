@@ -843,7 +843,7 @@ pub(super) fn callable_effect_present_values(
 /// The labels as written, an uninhabitable row's (`{e, -e}`) too: that row is refused where it
 /// is stated, and its labels are not dropped from what applying it incurs. A row that does not
 /// decompose — an unknown functor in the algebra — is a construction bug, loud in a debug build
-/// as the term walk's is ([`effects_rows_to_flat_list`]).
+/// as the term walk's is ([`effects_rows_to_flat_list`]); a type that is no row has none.
 fn row_present_values_by_view(kb: &mut KnowledgeBase, row: &impl TermView) -> Vec<Value> {
     let subst = Substitution::new();
     match decompose_effect_row_raw(kb, &subst, row) {
@@ -852,7 +852,11 @@ fn row_present_values_by_view(kb: &mut KnowledgeBase, row: &impl TermView) -> Ve
             present
         }
         None => {
-            debug_assert!(false, "an effect row that does not decompose");
+            // A type that is no row has no labels to incur: `Int64` an inference bound at a row
+            // parameter, which the call's `EffectsRuntime` requirement refuses once its type
+            // arguments are fixed (WI-20261124-H31PJ, `check_call_effect_rows`). Only a row the
+            // algebra cannot read is a bug.
+            debug_assert!(!value_is_row_shaped(kb, row), "an effect row that does not decompose");
             Vec::new()
         }
     }

@@ -151,19 +151,23 @@ const PURE_SPEC_OWN_ROW: Touch = Touch {
 /// `Sp2.touch` over `Car2` shaped by `touch`, called as `call` from `use`, which declares
 /// `declared` and takes `x` at `row`. `go` runs `use` on a `Car2` holding 7, which `touch`
 /// answers.
+/// The fixtures' operations over a row `R` written only in a row parameter's slot (`x:
+/// Car2[…, EC = R]`) require `EffectsRuntime[Effects = R]`: a call of `x`'s member binds that
+/// slot to `R`, and the slot's requirement is owed by the caller, as `Prov[T = Y]` is under `x:
+/// Holder2[T = Y]` (WI-20261124-H31PJ; kernel-language §5.2).
 fn outside_program(ns: &str, touch: &Touch, row: Row, declared: &str, call: &str) -> String {
     let Touch {
         spec_effects,
         member,
     } = touch;
-    let (head, x_row, c_row) = match row {
-        Row::Param => ("use[R]", "R", "{}"),
-        Row::Ground => ("use", "{Error[DivisionByZero]}", "{Error[DivisionByZero]}"),
+    let (head, x_row, c_row, req) = match row {
+        Row::Param => ("use[R]", "R", "{}", " requires EffectsRuntime[Effects = R]"),
+        Row::Ground => ("use", "{Error[DivisionByZero]}", "{Error[DivisionByZero]}", ""),
     };
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, Option, Error, DivisionByZero}}
+  import anthill.prelude.{{Int64, Option, Error, DivisionByZero, EffectsRuntime}}
   import anthill.prelude.Option.{{some, none}}
 
   sort Sp2
@@ -180,7 +184,7 @@ namespace {ns}
     operation {member} = some(c.v)
   end
 
-  operation {head}(x: Car2[V = Int64, EC = {x_row}]) -> Int64 effects {declared} =
+  operation {head}(x: Car2[V = Int64, EC = {x_row}]) -> Int64 effects {declared}{req} =
     match {call}
       case some(v) -> v
       case none() -> 0
@@ -350,7 +354,7 @@ fn second_receiver_program(ns: &str, declared: &str, call: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64}}
+  import anthill.prelude.{{Int64, EffectsRuntime}}
 
   sort Sp
     sort T = ?
@@ -366,7 +370,8 @@ namespace {ns}
     operation pick[W, R](x: Car[V = W, EC = R], s: Self) -> Int64 effects {{EC}} = 1
   end
 
-  operation use[R1, R2](a: Car[V = Int64, EC = R1], b: Car[V = Int64, EC = R2]) -> Int64 effects {declared} =
+  operation use[R1, R2](a: Car[V = Int64, EC = R1], b: Car[V = Int64, EC = R2]) -> Int64 effects {declared}
+    requires EffectsRuntime[Effects = R1], EffectsRuntime[Effects = R2] =
     {call}
 
   operation go() -> Int64 =
@@ -528,20 +533,23 @@ fn a_default_body_at_the_callers_instance_is_charged_the_callers_row() {
 
 /// A result-carrier spec operation `CpsM.unit` whose instance for `Option` binds it to
 /// `optionUnit`, declared `impl_effects`; `use[R]` declares nothing and answers `call`. A LOAD
-/// VERDICT: `use`'s `R` is fixed by no argument, so nothing can call it.
+/// VERDICT: `use`'s `R` is fixed by no argument, so nothing can call it. `use` requires
+/// `EffectsRuntime[Effects = R]`: its signature writes `R` at no row, and a body binding a row
+/// parameter to it (`unit[E = R]`) owes that requirement, as every requirement at a caller's type
+/// parameter is owed (WI-20261124-H31PJ; kernel-language §5.2).
 fn instance_bound_program(ns: &str, impl_effects: &str, call: &str) -> String {
     format!(
         r#"
 namespace {ns}
   import anthill.prelude.Option.{{some}}
-  import anthill.prelude.{{Option, Int64, Error}}
+  import anthill.prelude.{{Option, Int64, Error, EffectsRuntime}}
   import {ns}.CpsM.{{unit}}
   sort CpsM[F[T]]
     effects E = ?
     operation unit[A](a: A) -> F[T = A] effects E
   end
   operation optionUnit[A](a: A) -> Option[T = A]{impl_effects} = some(a)
-  operation use[R]() -> Option[T = Int64] effects {{}} = {call}
+  operation use[R]() -> Option[T = Int64] effects {{}} requires EffectsRuntime[Effects = R] = {call}
 end
 
 namespace anthill.prelude.Option
@@ -595,11 +603,13 @@ fn a_call_pinned_by_an_instance_binding_is_charged_the_bound_impls_row_control()
 /// and a member `make() -> Self effects {EC}`, which no argument binds: `use[R]` declares
 /// `declared` and binds `let c: {annot} = {call}`. A LOAD VERDICT: `use`'s `R` is fixed by no
 /// argument, so nothing can call it.
+/// `use` requires `EffectsRuntime[Effects = R]`, which its body owes where `R` is written at
+/// `Car`'s or `Mk`'s row parameter and its signature writes `R` at no row (WI-20261124-H31PJ).
 fn result_carrier_program(ns: &str, annot: &str, call: &str, declared: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64}}
+  import anthill.prelude.{{Int64, EffectsRuntime}}
   sort Mk
     sort C = ?
     effects E = ?
@@ -611,7 +621,7 @@ namespace {ns}
     provides Mk[C = Self, E = {{EC}}]
     operation make() -> Self effects {{EC}} = car(n: 1)
   end
-  operation use[R]() -> Int64 effects {declared} =
+  operation use[R]() -> Int64 effects {declared} requires EffectsRuntime[Effects = R] =
     let c: {annot} = {call}
     1
 end
@@ -682,7 +692,7 @@ fn defaulted_program(ns: &str, member: &str, declared: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, Option}}
+  import anthill.prelude.{{Int64, Option, EffectsRuntime}}
   import anthill.prelude.Option.{{some, none}}
 
   sort Sp3
@@ -699,7 +709,7 @@ namespace {ns}
     {member}
   end
 
-  operation use[R](x: Car3[V = Int64, EC = R]) -> Int64 effects {declared} =
+  operation use[R](x: Car3[V = Int64, EC = R]) -> Int64 effects {declared} requires EffectsRuntime[Effects = R] =
     match Sp3.touch(x)
       case some(v) -> v
       case none() -> 0
@@ -749,7 +759,7 @@ fn stream_program(ns: &str, declared: &str, call: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, Bool, Option}}
+  import anthill.prelude.{{Int64, Bool, Option, EffectsRuntime}}
   import anthill.prelude.Option.{{some, none}}
 
   sort Strm
@@ -772,7 +782,8 @@ namespace {ns}
     operation touch(c: Self, st: Strm[T = Int64]) -> Option[T = V] effects {{EC, st.E}} = some(c.v)
   end
 
-  operation use[R, Q](x: Car2[V = Int64, EC = R], y: Strm[T = Int64, E = Q]) -> Int64 effects {declared} =
+  operation use[R, Q](x: Car2[V = Int64, EC = R], y: Strm[T = Int64, E = Q]) -> Int64 effects {declared}
+    requires EffectsRuntime[Effects = R], EffectsRuntime[Effects = Q] =
     match {call}
       case some(v) -> v
       case none() -> 0
@@ -837,7 +848,7 @@ fn sibling_program(ns: &str, declared: &str, call: &str) -> String {
     format!(
         r#"
 namespace {ns}
-  import anthill.prelude.{{Int64, Option, Pair}}
+  import anthill.prelude.{{Int64, Option, Pair, EffectsRuntime}}
   import anthill.prelude.Option.{{some, none}}
   import anthill.prelude.Pair.{{pair}}
 
@@ -854,7 +865,7 @@ namespace {ns}
     provides Sp[T = Car[V = ?, EC = ?], E = {{EC}}]
     operation pick[W, R](x: Car[V = W, EC = R], s: Self) -> Option[T = Pair[A = Car[V = W, EC = R], B = Car[V = V, EC = EC]]] effects {{EC}} =
       some(pair(x, s))
-    operation probe[W, R](x: Car[V = W, EC = R], s: Self) -> Int64 effects {declared} =
+    operation probe[W, R](x: Car[V = W, EC = R], s: Self) -> Int64 effects {declared} requires EffectsRuntime[Effects = R] =
       match {call}
         case some(_) -> 1
         case none() -> 0

@@ -1941,6 +1941,8 @@ mod wi_5cz9f_named_provider_test;
 mod wi_fcmja_member_type_value_test;
 #[path = "include/wi_64272_constructor_slot_test.rs"]
 mod wi_64272_constructor_slot_test;
+#[path = "include/wi_h31pj_binding_kind_test.rs"]
+mod wi_h31pj_binding_kind_test;
 #[path = "include/wi_2ksaa_dictionary_instance_test.rs"]
 mod wi_2ksaa_dictionary_instance_test;
 #[path = "include/wi_p85z7_paren_less_nullary_head_test.rs"]

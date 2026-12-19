@@ -1071,9 +1071,9 @@ fn check_apply_call(
         // arg loops because a row tail's lower bound is the UNION over every parameter
         // naming it. Empty for an op with no type parameters (the gate at each push).
         let mut callback_pairs: Vec<(Symbol, Value, Value)> = Vec::new();
-        // Proposal 074 stage 8 (H2): (declared, actual) per argument of an operation with a
-        // higher-kinded parameter, for the refusal of an argument that fits two constructors
-        // there ([`constructors_the_call_fits`]). Kept only for such an operation.
+        // WI-20261124-H31PJ: (declared, actual) per argument of an operation with a
+        // higher-kinded parameter, for naming an argument no constructor of it is an
+        // application of ([`no_constructor_the_call_fits`]). Kept only for such an operation.
         let constructor_param = op.type_params.iter().any(|(_, v)| match v {
             Var::Global(vid) => kb
                 .type_param_of_canonical_var(*vid)
@@ -3125,11 +3125,10 @@ fn check_apply_call(
         // WI-557/602 scoped the sibling value-precondition obligation.
         if !env.in_rule_body() {
             if let Some(open) = first_unconstrained_type_param(kb, &subst, &op) {
-                let fits = constructors_the_call_fits(
+                if let Some(none) = no_constructor_the_call_fits(
                     kb, &subst, &op, open, expected.as_ref(), &constructor_args, fn_sym, span,
-                );
-                if let Some(two) = fits {
-                    return Err(two);
+                ) {
+                    return Err(none);
                 }
                 return Err(unconstrained_type_param_error(
                     kb, &subst, fn_sym, open, span,
@@ -3145,6 +3144,18 @@ fn check_apply_call(
         // Proposal 077 S3b.6b++ — and what it binds them to held to the parameters the callee
         // relies on, once every body is typed ([`note_typer_only_call`]).
         note_typer_only_call(kb, env, &subst, fn_sym, span, occ.span.source)?;
+        // WI-20261124-H31PJ — and what it binds the callee's effect-row parameters to, held to
+        // their `EffectsRuntime` anchor, which holds no slot (proposal 073 §6.3).
+        check_call_effect_rows(
+            kb,
+            &subst,
+            env.param_rigids(),
+            &op.type_params,
+            fn_sym,
+            callee_parent_sort,
+            RequirementUse::Call,
+            span,
+        )?;
 
         // WI-272's per-call-site type-argument STAMP (`set_resolved_type_args`) was
         // written here, and WI-20260921-28TAT removed it with the channel it fed. What
@@ -9237,19 +9248,17 @@ fn sibling_at_another_instance_refusal(
     }
 }
 
-
-/// Proposal 074 stage 8 (§6, H2; decided with the user 2026-11-13) — the refusal of a call whose
-/// types fit TWO constructors at an operation's higher-kinded parameter: `let p: Pair[Int64,
-/// Int64] = lift(7)` over `lift[F[T]](x: Int64) -> F[Int64]` is `F = Pair[A = Int64]` over `B`
-/// and `F = Pair[B = Int64]` over `A`. Neither the last parameters (as Scala's partial
-/// unification takes them) nor the providers of `requires Mon[M = F]` choose; the bracket does.
-/// Read where the result is an application of it at an expected type, and where a parameter is
-/// one at its argument's (`args`, found by /code-review: `size(m: Pair.pair(fst: 1, snd: 2))`
-/// over `size[F[T]](m: F[Int64])`). `None` where `open` is no higher-kinded parameter or no
-/// such place fits two constructors. MEASURED before: refused "expected a type for 'F', got
-/// unconstrained", naming neither.
+/// WI-20261124-H31PJ — the refusal of a call whose types are no application of an operation's
+/// higher-kinded parameter: `let p: Pair[Int64, Int64] = lift(7)` over `lift[F[T]](x: Int64) ->
+/// F[Int64]` — a constructor at `F` leaves `T` open by name, and `Pair` declares none. Read where
+/// the result is an application of it at an expected type, and where a parameter is one at its
+/// argument's (`size(m: Pair.pair(fst: 1, snd: 2))` over `size[F[T]](m: F[Int64])`). `None` where
+/// `open` is no higher-kinded parameter or every such place has its constructor
+/// ([`constructor_by_name`]). MEASURED before (by name, with this absent): refused "expected a
+/// type for 'F', got unconstrained", naming neither the type nor what it lacks. Under proposal
+/// 074's H4 such a type fitted two constructors by order, and the call was refused naming both.
 #[allow(clippy::too_many_arguments)]
-fn constructors_the_call_fits(
+fn no_constructor_the_call_fits(
     kb: &mut KnowledgeBase,
     subst: &Substitution,
     op: &OperationInfoFull,
@@ -9272,39 +9281,42 @@ fn constructors_the_call_fits(
         let Some((other, other_bindings)) = sort_application_parts(kb, &actual) else {
             continue;
         };
-        if genuine_concrete_sort(kb, other).is_none() {
+        if genuine_concrete_sort(kb, other).is_none()
+            || constructor_by_name(kb, carrier, other, &other_bindings).is_some()
+        {
             continue;
         }
-        let mut candidates = constructor_candidates(kb, carrier, other, &other_bindings);
-        if candidates.len() < 2 {
-            continue;
-        }
-        // Shown the constructor writing the LEADING parameters first (`Pair[A = Int64]` over
-        // `B`), the one the advice writes: the order the proposal's own example reads them in.
-        candidates.reverse();
+        let kind = param_kind(kb, carrier)?;
         let name = short_name_of(kb.local_name_of(carrier)).to_string();
         let slots: Vec<String> = kb
             .type_param_syms_of(carrier)
             .iter()
             .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
             .collect();
-        let shown: Vec<String> = candidates
+        let declared_by: Vec<String> = kb
+            .type_param_syms_of(other)
             .iter()
-            .map(|(_, c)| format!("`{name} = {}`", type_display_name_value(kb, c)))
+            .map(|q| short_name_of(kb.local_name_of(*q)).to_string())
             .collect();
-        let first = type_display_name_value(kb, &candidates[0].1);
-        let op_short = short_name_of(kb.qualified_name_of(fn_sym)).to_string();
+        let lacking: Vec<String> = slots
+            .iter()
+            .filter(|s| !declared_by.contains(s))
+            .map(|s| format!("`{s}`"))
+            .collect();
+        let other_short = short_name_of(kb.qualified_name_of(other)).to_string();
+        let why = if lacking.is_empty() {
+            format!(
+                "it leaves another of `{other_short}`'s parameters unwritten, which no constructor at `{name}` writes"
+            )
+        } else {
+            format!("`{other_short}` declares no parameter named {}", lacking.join(", "))
+        };
         return Some(TypeError::Other {
             site: TypeError::here(),
             span,
             context: TypeErrorContext::OperationTypeParams { op_name: fn_sym },
-            expected: format!("one constructor at `{name}` (`{name}[{}]`) the call's types fix", slots.join(", ")),
-            actual: format!(
-                "`{}` fits {}: a constructor's open parameters take `{name}`'s arguments in order, \
-                 and nothing at the call says which — write it, `{op_short}[{name} = {first}](…)`",
-                type_display_name_value(kb, &actual),
-                shown.join(" and "),
-            ),
+            expected: format!("an application of `{name}`, which takes {}", kind.takes(kb, carrier)),
+            actual: format!("`{}`, no application of `{name}[{}]`: {why}", type_display_name_value(kb, &actual), slots.join(", ")),
         });
     }
     None
