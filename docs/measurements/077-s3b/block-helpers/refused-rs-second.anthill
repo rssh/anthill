@@ -1,0 +1,15 @@
+namespace rs
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  rule anyOf[A](?x: A) :- true
+  sort Colour
+    entity red
+    entity green
+    provides SortDomain[T = Colour] where
+      rule fill(red) :- true
+    end
+    provides SortDomain[T = Colour] where
+      rule fill(?x) :- anyOf[A = Colour](?x)
+    end
+  end
+end

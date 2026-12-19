@@ -1,0 +1,19 @@
+namespace opsblock
+  import anthill.prelude.{Int64}
+  sort Named
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Colour
+    entity red
+    provides Named[T = Colour] where
+      operation name(x: Colour) -> Int64 = 6
+    end
+  end
+  sort Driver
+    operation viaSpec() -> Int64 = Named.name(red())
+    operation viaSort() -> Int64 = Colour.name(red())
+  end
+  rule q(?n) :- ?n <=> Driver.viaSpec()
+  rule s(?n) :- ?n <=> Driver.viaSort()
+end

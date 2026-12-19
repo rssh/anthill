@@ -14,6 +14,9 @@
 //! sort and in its block is refused at load. A member neither writes is the derived one where
 //! there is one (a sort's domain), and is refused at load where there is none. So:
 //!
+//!  * a block holds its spec's members only: a helper rule written in it is refused at load, as a
+//!    helper operation is, and is written in the sort's body (proposal 066 §5 question 2; user,
+//!    2026-12-19, "Refuse them now");
 //!  * a member a block does not write is the sort's own rule of its name, as an operation the
 //!    block does not write is the sort's own;
 //!  * a `provides SortDomain` line takes the sort's own `fill` as its domain, and its own `check`
@@ -37,7 +40,12 @@
 //!  * [L] `load::file_line_members` files nothing and refuses nothing;
 //!  * [D] `load::derive_sort_domains` reads no `provides SortDomain` line
 //!    (`provides_sort_domain_on_a_line` answers false);
-//!  * [B] `Loader::admit_block_rule` does not refuse a name written in the sort and its block;
+//!  * [B] neither `Loader::admit_block_rule` (a `SortDomain` block) nor `load::file_block_members`
+//!    (another spec's) refuses a member written in the sort and in its block;
+//!  * [HR] neither `Loader::block_refusal` (a `SortDomain` block) nor `load::file_block_members`
+//!    (another spec's) refuses a rule the block's spec does not declare;
+//!  * [RS] the sweeps of unread brackets and `require` goals read a refused block's rules
+//!    (`Loader::in_a_refused_block` answers false);
 //!  * [A] `load::member_arity_misfit` answers `None`;
 //!  * [O] `load::file_block_members` does not take the sort's own rule for a member the block
 //!    does not write;
@@ -469,6 +477,115 @@ fn a_member_neither_writes_or_writes_twice_is_refused() {
             let errors = load_errors_of(&program(ns, body));
             (errors.len() != 1 || !errors[0].contains(says))
                 .then(|| format!("{ns}: one error saying {says:?}, got {errors:#?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `Pick` declares `pick` only. `Colour`'s block writes `pick`, which calls `near`, a HELPER: no
+/// member of `Pick`. `in_sort` writes `near(green)` in `Colour`'s body, `in_block` writes
+/// `near(red)` in the block.
+fn helper_program(in_sort: bool, in_block: bool) -> String {
+    let sort_near = if in_sort { "    rule near(green) :- true\n" } else { "" };
+    let block_near = if in_block { "      rule near(red) :- true\n" } else { "" };
+    format!(
+        "namespace s3b.line.helper
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+{sort_near}    provides Pick[Colour] where
+{block_near}      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end
+"
+    )
+}
+
+/// A HELPER RULE IS WRITTEN OUTSIDE THE BLOCK (proposal 066 §5 question 2, for a rule as for an
+/// operation; user, 2026-12-19, "Refuse them now"): one written in the block is refused at load,
+/// one error, and so is one beside a rule of the sort of its name — for being a helper, not for the
+/// name written twice, since the spec's members are asked first (`load::file_block_members`).
+/// FAILS under [HR]: both load, and `q` answers the block's `red`; beside the sort's `near`, the
+/// name then has two meanings, the block's `red` and `Colour.near`'s `green` (MEASURED). The
+/// control, the helper written in `Colour`'s body alone: `q` answers its `green` through the
+/// block's `pick`, by design either way. A `SortDomain` block's helper is refused where the block
+/// is admitted (`wi_v69ps_s3b_check_member_test`).
+#[test]
+fn a_helper_rule_is_written_outside_the_block() {
+    for (in_sort, in_block) in [(false, true), (true, true)] {
+        let errors = load_errors_of(&helper_program(in_sort, in_block));
+        assert!(
+            errors.len() == 1
+                && errors[0].contains(
+                    "`Pick` declares no rule `near`. A provision's block holds that spec's own members"
+                ),
+            "near in the sort: {in_sort}; one error naming `near`, got {errors:#?}"
+        );
+    }
+    assert_eq!(answers(&helper_program(true, false), "s3b.line.helper.q"), ["green"]);
+}
+
+/// A generic rule to call with a bracket, and `Colour`, whose body ends with `block`.
+fn refused_block_program(block: &str) -> String {
+    format!(
+        "namespace s3b.line.refused
+  import anthill.reflect.{{SortDomain}}
+  rule anyOf[A](?x: A) :- true
+  sort Colour
+    entity red
+    entity green
+{block}  end
+end
+"
+    )
+}
+
+/// A BLOCK REFUSED WHERE IT IS ADMITTED SAYS ONE THING: its rules load nothing, and what they write
+/// is not reported again as unread — a call's bracket, a receiver's bracket, a `require` goal
+/// (`Loader::in_a_refused_block`). The first three blocks are refused for a helper, the last for
+/// being a second block of one spec, a refusal older than the helper's that had the same fault.
+/// FAILS under [RS]: each gives a second error, "call-site type arguments `anyOf[…](…)` are not
+/// supported here", "a companion receiver's type bracket is not read here", "`require` at … states
+/// a requirement of a rule, and is read only as a goal of a rule's body", and the first again.
+/// FAILS under [HR] as well: the `call` and `receiver` blocks load clean, and the `require` one is
+/// refused for its `require` alone (MEASURED).
+#[test]
+fn a_refused_blocks_rules_are_not_reported_again() {
+    let helper = "`SortDomain` declares no rule `step`";
+    let cases: &[(&str, &str, &str)] = &[
+        (
+            "call",
+            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- anyOf[A = Colour](?x)\n    end\n",
+            helper,
+        ),
+        (
+            "receiver",
+            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- SortDomain[T = Colour].fill(?x)\n    end\n",
+            helper,
+        ),
+        (
+            "require",
+            "    provides SortDomain[T = Colour] where\n      rule fill(?x) :- step(?x)\n      rule step(?x) :- require SortDomain[T = Colour], anyOf(?x)\n    end\n",
+            helper,
+        ),
+        (
+            "second",
+            "    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n    provides SortDomain[T = Colour] where\n      rule fill(?x) :- anyOf[A = Colour](?x)\n    end\n",
+            "has a `SortDomain` block already",
+        ),
+    ];
+    let wrong: Vec<String> = cases
+        .iter()
+        .filter_map(|(what, block, says)| {
+            let errors = load_errors_of(&refused_block_program(block));
+            (errors.len() != 1 || !errors[0].contains(says))
+                .then(|| format!("{what}: one error saying {says:?}, got {errors:#?}"))
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

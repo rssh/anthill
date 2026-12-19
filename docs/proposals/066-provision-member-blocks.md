@@ -81,6 +81,8 @@ provides PartialEq[Pair] :- PartialEq[A], PartialEq[B] where {
 1. **One operation serving two provisions.** ANSWERED (measured, 2026-09-19): `Ord` declares no operation — it is a conversion to `WeakOrd` — so `compare` is only ever dispatched as `WeakOrd.compare`, with `WeakOrd`'s slots filled, including through a body that `requires Ord[T]`. Written once, in the `WeakOrd` block. The case the question feared is real only for an operation that serves two specs DECLARING the same member; there the dispatch through the other spec leaves the block's slots unfilled and the read is refused at eval (WI-865's message), pinned in `wi869_per_provision_conditions_test::a_member_dispatched_through_another_spec_is_refused_at_eval`.
 2. **Helpers.** DECIDED: the block holds the provided spec's own members only (a loud load error otherwise); a helper states its own operation-level `requires` (supported since CKD4J's sub-goal fix), which answers both a component compare and a whole-carrier compare whose condition is a sub-goal.
 
+   **Later, if needed (user, 2026-12-19).** Helpers local to a block may be added later, if a program needs them. A local helper is written in the block, is no member of the spec, and is seen only by the block. If they are added, they are added for operations and rules together, under one rule. Until then a helper rule in a block is refused at load, as a helper operation is (user, 2026-12-19, "Refuse them now"). It is written in the sort's body. Proposal 077 §2 had allowed it.
+
 ## 6. Implementation (WI-20260919-1Z3E7)
 
 - **Grammar**: `provides_members` on `provides_clause`; the converter flattens a block into carrier operations marked with `Operation::provision`, refusing it outside a sort/enum body.

@@ -1,0 +1,22 @@
+namespace hp1
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  sort Colour
+    entity red
+    entity green
+    rule near(red) :- true
+    provides Pick[Colour] where
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end

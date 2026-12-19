@@ -7437,7 +7437,8 @@ The two controls (MEASURED 2026-12-18, the same tree):
 domain's `check` is written and the `Fillable` refusal (offered, not applied); whether the
 both-check covers a block's helpers, as the approved text's "a name" does today. (2026-12-19: the
 first three are applied, "Apply as shown" — "The spec text (applied 2026-12-19 …)" below; the
-`Fillable` refusal went with `Fillable`. The question about a block's helpers is still open.)
+`Fillable` refusal went with `Fillable`. A block's helpers: refused as built, "refuse for now"
+(user, 2026-12-19), in "A block's helper and a rule of the sort, of one name" below.)
 
 ### `Fillable` removed (built 2026-12-19)
 
@@ -7589,3 +7590,222 @@ declares `pick` with 1", and `block-arity` the same for a block; `sd-owncheck` i
 block writes `fill`, the sort its own `check`) is refused too.
 
 Decided with the user (2026-12-19): "Apply as shown".
+
+### A block's helper and a rule of the sort, of one name (decided 2026-12-19)
+
+Decided with the user (2026-12-19): "so, refuse for now". A rule that a `where` block writes and
+its spec does not declare (a HELPER) may not share a name with a rule the sort writes in its
+body, as a member may not (kernel-language §8.7: "A name written both in the sort and in its block
+is refused at load"). `Loader::admit_block_rule` has refused it since the rule-member step; proposal
+077 §2 had said a block's rules collide with nothing, and now says this.
+
+```anthill
+namespace helpers
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule near(green) :- true
+    provides Pick[Colour] where
+      rule near(red) :- true
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+  rule s(?x) :- Colour.near(?x)
+end
+```
+
+Refused at load: "`near` is written both in `helpers.Colour` and in this block — a name is written
+once: in the block, or in the sort with a `provides` line that has no block (kernel-language
+§8.7)". With the check backed out ([B]) it loads, and `near` has two meanings in one sort: `q`
+answers the block's `red`, `s` the sort's `green`. With the sort's rule named `close`, it loads:
+`q` `red`, `s` `green` (MEASURED 2026-12-19; `docs/measurements/077-s3b/block-helpers/`).
+
+Pinned by `wi_v69ps_s3b_line_rule_members_test::a_blocks_helper_may_not_share_a_name_with_the_sorts_rule`
+(new). Under [B] it fails, with `a_member_neither_writes_or_writes_twice_is_refused`; the file's six
+other tests pass (MEASURED).
+
+**For now: the question behind it is open.** A block treats operations and rules differently
+(MEASURED on the merge, df64891b3):
+- An operation the spec declares, written in a block, is the sort's own: `Colour.name(red())`
+  answers 6, as `Named.name(red())` does. A helper operation in a block is refused at load:
+  "`Named` declares no operation `helper`. A provision's block holds that spec's own members
+  (proposal 066); write a helper outside it, with its own `requires`" — proposal 066 §5 question 2,
+  decided 2026-09-19, which records the reason: a helper's own `requires` already answered the
+  cases at hand.
+- A rule written in a block is given a name of its own at parse time (`pick#Pick`,
+  `parse/convert.rs`, `block_rule_names`), and is reached only through the provision:
+  `Colour.pick` and `Colour.near` name nothing. A helper rule in a block is allowed (proposal 077
+  §2).
+
+Two ways to make them one were shown to the user, not decided: helpers outside the block for
+rules as for operations (a block holds its spec's members, which are the sort's own; the names of
+a block's own go); or local helpers in a block for operations as for rules (reverses 066's
+decision; a local operation is not built: a helper operation in a block has been refused at load
+since 066 was built, 30bf7f8c9). 066 records no reason but that a helper's own `requires` covered
+the cases at hand; hidden names were not the obstacle, since 066 gives a block's operations none.
+
+Decided with the user (2026-12-19): local helpers may be added later, if a program needs them, and
+then for operations and rules together, under one rule ("they can be added if needed later, and
+that this should be done for both rules and operations"). Recorded in proposal 066 §5, question 2.
+
+**What a helper can reach today** (MEASURED 2026-12-19 on df64891b3's build; the programs are in
+`docs/measurements/077-s3b/block-helpers/`, `run.sh` and `after.txt`). `Box[T]` provides
+`Pick[Box[T]] :- Pick[T]` in a block, and `q(?x) :- Pick[Box[Letter]].pick(?x)`:
+- At an unconditional block a helper rule works in the block (`helper-apart`: `q` answers `red`)
+  and in the sort (`helper-in-sort`: `q` answers `red`).
+- At a conditional block only a MEMBER reads the condition: `rule pick(?x) :- Pick[T].pick(?y),
+  ?x <=> box(v: ?y)` answers `box(v: b)` (`cond-member-reads`). Without the bracket it is refused,
+  "no requirement of the clause covers this goal".
+- A helper reads it nowhere. In the block, `rule inner(?y: T) :- Pick[T].pick(?y)` is refused, "a
+  sort's type bracket on `Pick.pick` in a rule body is not read", and without the bracket as the
+  member is. In the sort, the same two refusals, with a guard `Pick[T = T]` or without. As a generic
+  rule outside the sort, `rule inner[A](?y: A) :- Pick[T = A], Pick.pick(?y)`, the member's call
+  `inner(?y)` is refused, "the clause declares none, and a rule takes no dictionary it does not
+  declare", with a guard `Pick[T = T]` in the member's body or without.
+- An operation has no such gap: a helper operation outside the block states its own `requires`,
+  and a member's call fills it (066 §5, question 2).
+- A `SortDomain` condition is read no better. `step` in `wi_v69ps_s3b_check_member_test`, a helper
+  of a conditional `SortDomain` block, `rule step(?v, ?n) :- SortDomain[T].fill(?v), fill(?n)`,
+  was refused at load: for calling `fill` with no dictionary, and since the refusal below for
+  being a helper; with that refusal backed out, the typer refuses its goal, "a sort's type bracket
+  on `anthill.reflect.SortDomain.fill` in a rule body is not read" (MEASURED). (Corrected
+  2026-12-19: this line said `SortDomain[T].fill` works in a helper anywhere, citing `step`; it
+  never loaded. Every helper rule written in a block in the suite was in a refused program.)
+- `internal rule near(red) :- true` in a sort body is a syntax error, so a helper rule written in
+  the sort cannot be hidden (`internal-rule`).
+
+So a block's helper rule gives a hidden name, and nothing more. What a helper of either kind would
+need, local or not, is the block's condition passed to it; for a rule that is not built.
+
+**Seen on the way, not looked into:** `cond-member-reads` answers `box(v: b)` CONDITIONALLY, on a
+leftover `apply_domain(?_, box(v: b), Box[T = ?_], Dictionary(?_, impl: Box))`, with the warning
+"the type `Box[T = ?_]` of a typed column is open where its value `box(v: b)` is filled: no citation
+passed it, and nothing in the clause fixed it". The member's column is at `Box[T]`, and the dispatch
+at `Box[Letter]` does not pass `T`. The same warning is recorded for a column at a parameter's type
+that no citation passed (S3b.6b+, `d25`, `d37`); this case, a member of a conditional block, is not.
+
+### A helper rule in a block, refused (built 2026-12-19)
+
+Decided with the user (2026-12-19): "Refuse them now", to the question "Should a helper rule
+written inside a block be refused at load now, as a helper operation is?". A `where` block holds
+its spec's members only, for a rule as for an operation (proposal 066 §5 question 2). A rule the
+block's spec does not declare is refused at load, and is written in the sort's body:
+
+```anthill
+namespace helpers
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Pick[Colour] where
+      rule near(red) :- true
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end
+```
+
+Refused: "the `where` block of the provision at …: `Pick` declares no rule `near`. A provision's
+block holds that spec's own members (proposal 066); write a helper outside it, in the sort's
+body". It loaded before, and `q` answered `red`. With `rule near(red) :- true` written in
+`Colour`'s body instead, `q` answers `red` (`helper-in-sort`).
+
+**Where it is asked.** A `SortDomain` block's members are known when the block is admitted:
+`fill` and `check`. `Loader::block_refusal` refuses any other name there, before the domain is
+derived. Another spec's members are known only at the drain, once every file is in: a spec may be
+declared in a later file. `load::file_block_members` refuses a name the spec does not declare
+there, before it reads the members. The check of a name written both in the sort and in the block
+moved with it, for another spec's block: it is asked at the drain, of a member, after the helper
+check. So a helper named like a rule of the sort is refused for being a helper: `helper-both`, the
+program of "A block's helper and a rule of the sort, of one name" above, said "`near` is written
+both in `helpers.Colour` and in this block", and now says "`Pick` declares no rule `near`". A
+`SortDomain` block keeps that check where it is admitted (`both_fill`).
+
+**What went with it.** The refusal of a conditional block's helper that calls a member
+(`helper_reaching_a_member`, 077 S2c) is unreachable, and is deleted; so are the taking out of a
+refused `SortDomain` block's derived `check` (`take_out_derived_check`), which served only that
+refusal, and `KnowledgeBase::written_check_copies_of`, which served only it. A `SortDomain` block
+is no job of the drain any more: it had one only for that refusal (`BlockJob`'s doc already said
+so). `refuse_block` returns nothing. The comment at `fill_derive::emit_written_check_waits` named
+the deleted path, and is reworded.
+
+**Found while building it: a refused block's rules were reported again.** Three sweeps report
+what no lowering read: a call's bracket (`check_unconsumed_call_type_args`), a receiver's bracket
+(`check_unconsumed_recv_types`) and a `require` goal (`check_unread_require_goals`). A block
+refused where it is admitted is never lowered, so each sweep reported what its rules write, a
+second error beside the block's refusal. MEASURED with the `refused-rs-*` programs: a helper
+calling `anyOf[A = Colour](?x)` drew "call-site type arguments `anyOf[…](…)` are not supported
+here"; one reading `SortDomain[T = Colour].fill(?x)`, "a companion receiver's type bracket is not
+read here"; one with `require SortDomain[T = Colour]`, "`require` at … states a requirement of a
+rule, and is read only as a goal of a rule's body". The fault is older than this step:
+`refused-rs-second`, a second `SortDomain` block of one sort, refused for that since 077 S2, drew
+the call's error too. Now `Loader::load_rule` records the span of a rule its block's admission
+refused, and the three sweeps skip a node inside one (`Loader::in_a_refused_block`).
+
+**Tests.** `wi_v69ps_s3b_line_rule_members_test`: `a_helper_rule_is_written_outside_the_block`
+(new; it replaces `a_blocks_helper_may_not_share_a_name_with_the_sorts_rule`, written earlier on
+2026-12-19 for the name alone) and `a_refused_blocks_rules_are_not_reported_again` (new).
+`wi_v69ps_s3b_check_member_test`: `a_refused_blocks_check_is_taken_out_with_it` becomes
+`a_blocks_helper_is_refused_before_its_domain_is_derived`, the same program, one error naming
+`step`. `wi_v69ps_provision_rule_members_test`: the rows `L2`, `rest` and `down` name the helper.
+`L2`'s block writes only `rule helper(?x) :- true`; it said "the block writes no rule `pick`",
+since the helper is asked first. A block that writes `Pick`'s other rules and not `pick` is
+`block_no_rule` of the line test.
+
+**Back-outs** (MEASURED 2026-12-19, the 167 tests of `wi_v69ps`, one temporary switch at a time):
+- [HR] no helper refused, at either site: 4 tests fail — `a_helper_rule_is_written_outside_the_block`
+  (both programs load; `q` answers the block's `red`, and beside the sort's `near` `Colour.near`
+  answers `green`: two meanings for one name), `a_refused_blocks_rules_are_not_reported_again`
+  (the call and receiver blocks load clean; the `require` one is refused for its `require` alone),
+  `a_blocks_helper_is_refused_before_its_domain_is_derived` (refused by the typer at `step`'s
+  goal) and `a_block_this_stage_does_not_load_is_refused` (`L2` names `pick`).
+- [B] the check of a name written both, off at both sites: 1 test fails,
+  `a_member_neither_writes_or_writes_twice_is_refused`, its rows `both` (now asked at the drain)
+  and `both_fill` (where the block is admitted), each loading clean.
+- [RS] the sweeps read a refused block's rules: 3 tests fail —
+  `a_refused_blocks_rules_are_not_reported_again`, `a_blocks_helper_is_refused_before_its_domain_is_derived`
+  and `a_block_this_stage_does_not_load_is_refused` (`rest`), each with a second error.
+
+The programs: `docs/measurements/077-s3b/block-helpers/`, `after.txt` (df64891b3, before this step)
+and `after-refuse.txt` (after it). Five programs differ: `helper-both`, `helper-apart`,
+`rule-outside`, `cond-helper-in-block` and `cond-helper-in-block-nobracket`, each refused now for
+its helper, where it loaded or was refused by the typer. The `refused-rs-*` programs are new with
+this step.
+
+**Not changed.** A block's member rules keep their own names (`pick#Pick`), reached only through
+the provision. A helper rule written in the sort cannot be hidden: `internal rule` in a sort body
+is a syntax error. A helper rule cannot be handed a block's condition: only a member reads it.
+These are the two things a helper rule would need, outside a block as in it.
+
+**Reviewed** (/code-review high, three findings, all nits). Fixed: the refusal advised writing a
+helper in the sort's body, which a helper reading the block's conditions cannot follow; it now
+adds "A goal that reads the block's conditions is written in a member's own clause: no helper rule
+is handed them". §8.7 was not yet in step: applied since (below). Left: a helper of another
+spec's block is refused at the drain, after its rules were lowered, so a fault found while
+lowering it is reported beside the refusal, where a `SortDomain` block's helper says one thing.
+
+**Gate** (MEASURED 2026-12-19, on this tree before the review's message fix): `scripts/test.sh`
+13 717 / 0 / 26, 36 binaries (13 715 and the 2 new tests); after the fix, the 167 tests of
+`wi_v69ps` pass, and `scripts/families.sh` is green.
+
+**The spec text (applied 2026-12-19, "Apply as shown").** Kernel-language §8.7 said: "A rule is a
+rule member the spec declares, as `SortDomain`'s `fill` (§5.3), or a helper the block's rules call
+(proposal 077)." It now says: "A rule is a rule member the spec declares, as `SortDomain`'s `fill`
+(§5.3). A rule the spec does not declare is refused at load, as an operation is. A helper is
+written outside the block, in the sort's body. For example, `Pick` declares only `rule
+pick(?x)`. If `Colour`'s block writes `rule near(red) :- true` and `rule pick(?x) :- near(?x)`,
+the load is refused. If `Colour`'s body writes `rule near(red) :- true`, the block's `pick` calls
+it, and `Pick[Colour].pick(?x)` answers `red`." The sentence after it, "Every rule of the block is
+the block's own: no name outside the block reaches it.", is kept. The example is `helper-apart`
+(refused) and `helper-in-sort` (`q` answers `red`) in `after-refuse.txt`.
+
+The measurements' `after-refuse.txt` was made again after the review's fix to the message.

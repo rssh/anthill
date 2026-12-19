@@ -4727,18 +4727,6 @@ impl KnowledgeBase {
         of_a_block(rid) || self.written_check_copy_of(rid).is_some_and(of_a_block)
     }
 
-    /// 077 S3b — the live copies of `originals` ([`Self::written_check_copy_of`]), in clause order.
-    pub(crate) fn written_check_copies_of(&self, originals: &[RuleId]) -> Vec<RuleId> {
-        let mut copies: Vec<RuleId> = self
-            .written_check_copies
-            .iter()
-            .filter(|(&copy, original)| originals.contains(original) && !self.rules[copy.index()].retracted)
-            .map(|(&copy, _)| copy)
-            .collect();
-        copies.sort_by_key(|r| r.index());
-        copies
-    }
-
     /// WI-20261115-YR3N7 — `sort`'s `SortDomain` entry, to complete while its `fill` is
     /// derived (`fill_derive::run` counts the clauses that read the dictionary as it emits
     /// them).

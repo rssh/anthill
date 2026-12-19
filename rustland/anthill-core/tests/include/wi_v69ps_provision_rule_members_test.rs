@@ -322,7 +322,10 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// Since 077 S3.1: the `Pair` block FAILS with `sort_domain_derive`'s `already` answering nothing
 /// (measured, two refusals: a derived row stands beside the block's, and each goal is refused as
 /// unread). A witness's block FAILS with the witness refusal off (`typing::
-/// sort_domain_off_its_carrier` answering `None`: a clean load).
+/// sort_domain_off_its_carrier` answering `None`: a clean load). Since 2026-12-19 a rule a block's
+/// spec does not declare is refused (`L2`, `rest`, `down`): they FAIL under [HR] of
+/// `wi_v69ps_s3b_line_rule_members_test` (`L2` says the block writes no rule `pick`), and `rest`
+/// under its [RS] as well, a second error for the bracket its refused rules write (MEASURED).
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
@@ -332,9 +335,12 @@ fn a_block_this_stage_does_not_load_is_refused() {
         // S2c: a block of another spec implements every rule member its spec declares, once at a
         // provider; a member goal is read through a requirement the clause states, one, and
         // `fill` through a `SortDomain` one.
+        // A rule its spec does not declare is refused first (user, 2026-12-19, "Refuse them
+        // now"). A block that writes `Pick`'s other rules and not `pick` is
+        // `wi_v69ps_s3b_line_rule_members_test`'s `block_no_rule`.
         (
             "  sort L2\n    entity c\n    provides Pick[T = L2] where\n      rule helper(?x) :- true\n    end\n  end\n",
-            "`Pick` declares the rule `pick`, and the block writes no rule `pick`",
+            "`Pick` declares no rule `helper`",
         ),
         (
             "  sort L3\n    entity c\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n  end\n",
@@ -357,14 +363,15 @@ fn a_block_this_stage_does_not_load_is_refused() {
             "provides `Pick` in another clause too",
         ),
         // Found building S2c's second slice: a helper of a conditional block that calls a member
-        // relation calls it with no dictionary.
+        // relation calls it with no dictionary. Refused for that until 2026-12-19; since, every
+        // rule a block's spec does not declare is (user, "Refuse them now").
         (
             "  sort L[T]\n    entity lnil\n    entity lcons(h: T, t: L[T = T])\n    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where\n      rule fill(lnil) :- true\n      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), rest(?t)\n      rule rest(?t) :- fill(?t)\n    end\n  end\n",
-            "its helper rule `rest` calls `fill`",
+            "`SortDomain` declares no rule `rest`",
         ),
         (
             "  sort Tr[T]\n    entity leaf(v: T)\n    entity node(l: Tr[T = T])\n    provides Pick[T = Tr[T = T]] :- Pick[T = T] where\n      rule pick(leaf(v: ?v)) :- Pick[T = T].pick(?v)\n      rule pick(node(l: ?l)) :- down(?l)\n      rule down(?l) :- pick(?l)\n    end\n  end\n",
-            "its helper rule `down` calls `pick`",
+            "`Pick` declares no rule `down`",
         ),
         // Found by the review of S2c's first slice: a block of a spec with no type parameter wrote
         // rules no requirement could read; a member goal in a directional equation's right side

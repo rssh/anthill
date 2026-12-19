@@ -1,0 +1,88 @@
+== helper-both (check)
+    error: docs/measurements/077-s3b/block-helpers/helper-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/block-helpers/helper-both.anthill:11:7: `near` is written both in `helpers.Colour` and in this block — a name is written once: in the block, or in the sort with a `prov
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/helper-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/block-helpers/helper-both.anthill:11:7: `near` is written both in `helpers.Colour` and in this block — a name is written once: in the block, or in the sort with a `prov
+-- s(?x)
+    error: docs/measurements/077-s3b/block-helpers/helper-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/block-helpers/helper-both.anthill:11:7: `near` is written both in `helpers.Colour` and in this block — a name is written once: in the block, or in the sort with a `prov
+== helper-apart (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+-- s(?x)
+      ?x = green
+    1 solution(s)
+== op-block (check)
+    loads
+-- q(?x)
+      ?x = 6
+    1 solution(s)
+-- s(?x)
+      ?x = 6
+    1 solution(s)
+== op-helper (check)
+    error: docs/measurements/077-s3b/block-helpers/op-helper.anthill: operation `opsblock.Colour.helper` is written in the `where` block of `provides opsblock.Named[…]`, but `opsblock.Named` declares no operation `helper`. A provision's block holds that spec's own members (proposal 066); write a helper 
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/op-helper.anthill: operation `opsblock.Colour.helper` is written in the `where` block of `provides opsblock.Named[…]`, but `opsblock.Named` declares no operation `helper`. A provision's block holds that spec's own members (proposal 066); write a helper 
+-- s(?x)
+    error: docs/measurements/077-s3b/block-helpers/op-helper.anthill: operation `opsblock.Colour.helper` is written in the `where` block of `provides opsblock.Named[…]`, but `opsblock.Named` declares no operation `helper`. A provision's block holds that spec's own members (proposal 066); write a helper 
+== rule-outside (check)
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:15:17: rule-body goal `Colour.near` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:16:17: rule-body goal `Colour.pick` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:15:17: rule-body goal `Colour.near` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:16:17: rule-body goal `Colour.pick` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+-- s(?x)
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:15:17: rule-body goal `Colour.near` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:16:17: rule-body goal `Colour.pick` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+-- t(?x)
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:15:17: rule-body goal `Colour.near` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+    error: docs/measurements/077-s3b/block-helpers/rule-outside.anthill:16:17: rule-body goal `Colour.pick` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, or impor
+== helper-in-sort (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== cond-member-reads (check)
+    loads
+-- q(?x)
+    warning: apply_domain: the type `Box[T = ?_]` of a typed column is open where its value `box(v: b)` is filled: no citation passed it, and nothing in the clause fixed it
+      ?x = box(v: b)
+        residual: apply_domain(?_, box(v: b), Box[T = ?_], Dictionary(?_, impl: Box))
+    1 solution(s), 1 conditional (residual goals undischarged)
+== cond-member-reads-nobracket (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-member-reads-nobracket.anthill:16:24: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp5.Pick.pick` is a rule member of `Pick`, answered by a provider's
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-member-reads-nobracket.anthill:16:24: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp5.Pick.pick` is a rule member of `Pick`, answered by a provider's
+== cond-helper-in-block (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-block.anthill:16:28: type mismatch in pick.rule (rule): expected the relation written without the bracket, `hp2c.Pick.pick(…)`, got a sort's type bracket on `hp2c.Pick.pick` in a rule body is not read — `hp2c.Pick.pick` has no clause of i
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-block.anthill:16:28: type mismatch in pick.rule (rule): expected the relation written without the bracket, `hp2c.Pick.pick(…)`, got a sort's type bracket on `hp2c.Pick.pick` in a rule body is not read — `hp2c.Pick.pick` has no clause of i
+== cond-helper-in-block-nobracket (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-block-nobracket.anthill:16:28: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp2.Pick.pick` is a rule member of `Pick`, answered by a provide
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-block-nobracket.anthill:16:28: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp2.Pick.pick` is a rule member of `Pick`, answered by a provide
+== cond-helper-in-sort (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort.anthill:15:26: type mismatch in pick.rule (rule): expected the relation written without the bracket, `hp3c.Pick.pick(…)`, got a sort's type bracket on `hp3c.Pick.pick` in a rule body is not read — `hp3c.Pick.pick` has no clause of it
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort.anthill:15:26: type mismatch in pick.rule (rule): expected the relation written without the bracket, `hp3c.Pick.pick(…)`, got a sort's type bracket on `hp3c.Pick.pick` in a rule body is not read — `hp3c.Pick.pick` has no clause of it
+== cond-helper-in-sort-guard (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort-guard.anthill:15:39: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp3.Pick.pick` is a rule member of `Pick`, answered by a provider's r
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort-guard.anthill:15:26: type mismatch in inner.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type param
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort-guard.anthill:15:39: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `hp3.Pick.pick` is a rule member of `Pick`, answered by a provider's r
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-in-sort-guard.anthill:15:26: type mismatch in inner.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type param
+== cond-helper-generic (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-generic.anthill:17:24: type mismatch in pick#Pick.body (rule): expected a requirement of `Pick` the clause declares, at the type the goal of `hp4.inner` is at, got the clause declares none, and a rule takes no dictionary it does not declare:
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-generic.anthill:17:24: type mismatch in pick#Pick.body (rule): expected a requirement of `Pick` the clause declares, at the type the goal of `hp4.inner` is at, got the clause declares none, and a rule takes no dictionary it does not declare:
+== cond-helper-generic-guard (check)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-generic-guard.anthill:17:37: type mismatch in pick#Pick.body (rule): expected a requirement of `Pick` the clause declares, at the type the goal of `hp6.inner` is at, got the clause declares none, and a rule takes no dictionary it does not de
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/cond-helper-generic-guard.anthill:17:37: type mismatch in pick#Pick.body (rule): expected a requirement of `Pick` the clause declares, at the type the goal of `hp6.inner` is at, got the clause declares none, and a rule takes no dictionary it does not de
+== internal-rule (check)
+    error: docs/measurements/077-s3b/block-helpers/internal-rule.anthill:16:5: syntax error near `internal rule near(red) :- true`
+    error: docs/measurements/077-s3b/block-helpers/internal-rule.anthill:16:5: unexpected top-level node: ERROR
+-- q(?x)
+    error: docs/measurements/077-s3b/block-helpers/internal-rule.anthill:16:5: syntax error near `internal rule near(red) :- true`
+    error: docs/measurements/077-s3b/block-helpers/internal-rule.anthill:16:5: unexpected top-level node: ERROR

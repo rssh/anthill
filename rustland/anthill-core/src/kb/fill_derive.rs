@@ -1928,10 +1928,9 @@ pub(crate) fn emit_written_check_waits(kb: &mut KnowledgeBase) {
         // made before the typer ran, so it stays where the load refused the clause it copies
         // (MEASURED: `wi_v69ps_provision_rule_members_test`'s refused `Pair` block). A written
         // domain has a `fill` clause, or its block is refused (`Loader::block_refusal`), so a
-        // `check` with no case to wait in front of is a fault of the derivation: loud. But for a
-        // block refused after its domain was derived, for a helper that calls a member
-        // (`load::file_block_members`): it is taken out whole, its `check` with it, and its
-        // refusal is the report. Nothing waits in front of no case there.
+        // `check` with no case to wait in front of, where `fill` has clauses, is a fault of the
+        // derivation: loud. A `fill` with no clause has no value, and nothing waits in front of
+        // no case.
         let Some(first) = kb.rules_by_functor(cases).first().copied() else {
             assert!(
                 kb.rules_by_functor(entry.fill).is_empty(),
