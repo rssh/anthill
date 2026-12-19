@@ -14908,6 +14908,43 @@ fn register_prelude_constructor(kb: &mut KnowledgeBase, ctor_sym: Symbol, parent
     kb.register_entity_of(ctor_term, parent_sort);
 }
 
+/// Define `short` in `scope`, at the qualified name of `scope`'s owner followed by
+/// `.short` — the address every name [`register_stdlib_scopes`] defines by name has.
+fn define_in(kb: &mut KnowledgeBase, scope: ScopeId, short: &str, kind: SymbolKind) -> Symbol {
+    let qualified = format!("{}.{short}", kb.qualified_name_of(scope.owner()));
+    kb.symbols.define(short, &qualified, kind, scope)
+}
+
+/// Define the form at its full `address` in `scope`, under the address's last segment.
+fn define_at(kb: &mut KnowledgeBase, scope: ScopeId, address: &str, kind: SymbolKind) -> Symbol {
+    kb.symbols.define(dt::short(address), address, kind, scope)
+}
+
+/// `sym`'s scope, enclosed by `parent`.
+fn enclosed_scope(kb: &mut KnowledgeBase, sym: Symbol, parent: ScopeId) -> ScopeId {
+    let scope = kb.symbols.scope_id(sym);
+    kb.symbols.add_parent(
+        scope,
+        ScopeInclusion {
+            parent_scope: parent,
+            is_enclosing: true,
+        },
+    );
+    scope
+}
+
+/// [`define_in`] a name that is a scope of its own, enclosed by `parent`: its scope.
+fn define_scope_in(kb: &mut KnowledgeBase, parent: ScopeId, short: &str, kind: SymbolKind) -> ScopeId {
+    let sym = define_in(kb, parent, short, kind);
+    enclosed_scope(kb, sym, parent)
+}
+
+/// Register `sym`'s declared fields, in this order.
+fn register_bootstrap_fields(kb: &mut KnowledgeBase, sym: Symbol, fields: &[&str]) {
+    let fields = fields.iter().map(|f| kb.intern(f)).collect();
+    kb.register_entity_fields(sym, fields);
+}
+
 /// Create the stdlib scope hierarchy for names the loader references directly.
 ///
 /// Mirrors the structure of `stdlib/anthill/prelude/{list,option}.anthill`
@@ -14924,66 +14961,23 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     let anthill_sym = kb
         .symbols
         .define("anthill", "anthill", SymbolKind::Namespace, global_scope);
-    let anthill_scope = kb.symbols.scope_id(anthill_sym);
-    kb.symbols.add_parent(
-        anthill_scope,
-        ScopeInclusion {
-            parent_scope: global_scope,
-            is_enclosing: true,
-        },
-    );
+    let anthill_scope = enclosed_scope(kb, anthill_sym, global_scope);
 
     // anthill.prelude namespace
-    let prelude_sym = kb.symbols.define(
-        "prelude",
-        "anthill.prelude",
-        SymbolKind::Namespace,
-        anthill_scope,
-    );
-    let prelude_scope = kb.symbols.scope_id(prelude_sym);
-    kb.symbols.add_parent(
-        prelude_scope,
-        ScopeInclusion {
-            parent_scope: anthill_scope,
-            is_enclosing: true,
-        },
-    );
+    let prelude_scope = define_scope_in(kb, anthill_scope, "prelude", SymbolKind::Namespace);
 
     // anthill.prelude.List sort
-    let list_sym = kb.symbols.define(
-        "List",
-        "anthill.prelude.List",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
+    let list_scope = define_scope_in(kb, prelude_scope, "List", SymbolKind::Sort);
     let list_term = kb.alloc(Term::Fn {
-        functor: list_sym,
+        functor: list_scope.owner(),
         pos_args: SmallVec::new(),
         named_args: SmallVec::new(),
     });
-    let list_scope = kb.symbols.scope_id(list_sym);
-    kb.symbols.add_parent(
-        list_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
     // WI-521: defined (registers in `by_qualified_name`) but NOT `<global>`-imported
     // — WI-909: defined so the QUALIFIED spelling resolves (and so bootstrap tag
     // registration can find them); there is no fallback rung for a bare one.
-    let cons_sym = kb.symbols.define(
-        "cons",
-        "anthill.prelude.List.cons",
-        SymbolKind::Entity,
-        list_scope,
-    );
-    let nil_sym = kb.symbols.define(
-        "nil",
-        "anthill.prelude.List.nil",
-        SymbolKind::Entity,
-        list_scope,
-    );
+    let cons_sym = define_in(kb, list_scope, "cons", SymbolKind::Entity);
+    let nil_sym = define_in(kb, list_scope, "nil", SymbolKind::Entity);
     // WI-719: register List's constructors as constructors NOW, at bootstrap,
     // so `is_constructor_symbol(nil/cons)` answers true before any project file
     // loads. Without this the alloc canon (`Fn{c,[],[]}`→`Ref(c)`, gated on
@@ -15004,38 +14998,12 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // a bare `sort Type = ?` with NO constructors. Kept pre-registered so
     // `make_sort_ref_by_name("anthill.prelude.Type")` and the `Eq`/`Lattice`
     // facts riding Type's nominal identity resolve at bootstrap.
-    let type_sort_sym = kb.symbols.define(
-        "Type",
-        "anthill.prelude.Type",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let type_sort_scope = kb.symbols.scope_id(type_sort_sym);
-    kb.symbols.add_parent(
-        type_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, prelude_scope, "Type", SymbolKind::Sort);
 
     // anthill.prelude.Nothing sort — the bottom type. Pre-registered so
     // `make_nothing_type` builds at bootstrap the term a written `Nothing` resolves to;
     // `nothing.anthill` re-declares it idempotently.
-    let nothing_sort_sym = kb.symbols.define(
-        "Nothing",
-        "anthill.prelude.Nothing",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let nothing_sort_scope = kb.symbols.scope_id(nothing_sort_sym);
-    kb.symbols.add_parent(
-        nothing_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, prelude_scope, "Nothing", SymbolKind::Sort);
 
     // anthill.prelude.TypeExtractor sort — the STRUCTURAL type forms the engine
     // builds as the term backing of a `Type` (WI-361). `make_arrow_type` /
@@ -15047,77 +15015,22 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // the bottom the sort `anthill.prelude.Nothing`), never built by the engine, so
     // they need no pre-registration here — only the `extract` builtin mints them,
     // post-load, resolving against the stdlib declaration.
-    let type_extractor_sort_sym = kb.symbols.define(
-        "TypeExtractor",
-        "anthill.prelude.TypeExtractor",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let type_extractor_sort_scope = kb.symbols.scope_id(type_extractor_sort_sym);
-    kb.symbols.add_parent(
-        type_extractor_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "Arrow",
-        "anthill.prelude.TypeExtractor.Arrow",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
-    kb.symbols.define(
-        "TypeVar",
-        "anthill.prelude.TypeExtractor.TypeVar",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
-    kb.symbols.define(
-        "NamedTuple",
-        "anthill.prelude.TypeExtractor.NamedTuple",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
-    kb.symbols.define(
-        "Denoted",
-        "anthill.prelude.TypeExtractor.Denoted",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
-    kb.symbols.define(
-        "ExprCarried",
-        "anthill.prelude.TypeExtractor.ExprCarried",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
+    let type_extractor_scope = define_scope_in(kb, prelude_scope, "TypeExtractor", SymbolKind::Sort);
+    for form in ["Arrow", "TypeVar", "NamedTuple", "Denoted", "ExprCarried"] {
+        define_in(kb, type_extractor_scope, form, SymbolKind::Entity);
+    }
     // WI-1083 — the ∀ the eta lift mints (`KnowledgeBase::make_poly_type_occ`). Here for
     // the block's own rule: a form the ENGINE builds is pre-registered, and only the
     // computed-only ones are left to the stdlib declaration. Without it
     // `type_functor_sym(kb, "PolyType")` answers `None` on a KB that has not loaded
     // `sort.anthill`, the node never classifies as `TypeHead::PolyType`, and — worse —
     // `type_node_to_term`'s `resolve_symbol` on the same name PANICS.
-    kb.symbols.define(
-        "PolyType",
-        "anthill.prelude.TypeExtractor.PolyType",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
+    define_in(kb, type_extractor_scope, "PolyType", SymbolKind::Entity);
     // WI-320 — variant-7 substrate: the EffectExpression-into-Type bridge.
-    kb.symbols.define(
-        "EffectsRows",
-        "anthill.prelude.TypeExtractor.EffectsRows",
-        SymbolKind::Entity,
-        type_extractor_sort_scope,
-    );
+    define_in(kb, type_extractor_scope, "EffectsRows", SymbolKind::Entity);
     // Standalone record for a named-tuple element (anthill.prelude.NamedTupleElement) —
     // built by make_named_tuple_type; lives at prelude scope (not inside an enum).
-    kb.symbols.define(
-        "NamedTupleElement",
-        "anthill.prelude.NamedTupleElement",
-        SymbolKind::Entity,
-        prelude_scope,
-    );
+    define_in(kb, prelude_scope, "NamedTupleElement", SymbolKind::Entity);
 
     // WI-307 — v1a row-substrate: the EffectExpression algebra entities, the
     // payload `effects_rows` wraps. Pre-registered so `make_arrow_type` can
@@ -15129,26 +15042,14 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // EVERY constructor the engine classifies, read off the one table
     // (WI-20260930-K5KQ9) — `guarded` was the one this list left out, so a builder of it
     // panicked on a KB the stdlib had not loaded where its siblings' did not.
-    let effect_expr_sort_sym = kb.symbols.define(
-        "EffectExpression",
-        EffectCtor::SORT,
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let effect_expr_sort_scope = kb.symbols.scope_id(effect_expr_sort_sym);
-    kb.symbols.add_parent(
-        effect_expr_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    let effect_expr_sym = define_at(kb, prelude_scope, EffectCtor::SORT, SymbolKind::Sort);
+    let effect_expr_scope = enclosed_scope(kb, effect_expr_sym, prelude_scope);
     for &ctor in EffectCtor::ALL {
         kb.symbols.define(
             ctor.local_name(),
             ctor.qualified_name(),
             SymbolKind::Entity,
-            effect_expr_sort_scope,
+            effect_expr_scope,
         );
     }
 
@@ -15159,55 +15060,19 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // `sort Effects = ?` parameter; the re-declare is idempotent (the
     // loader's existing `if defined` guards skip the symbol). No
     // entities, no operations — scope A is a pure kind anchor.
-    let er_sort_sym = kb.symbols.define(
-        "EffectsRuntime",
-        "anthill.prelude.EffectsRuntime",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let er_sort_scope = kb.symbols.scope_id(er_sort_sym);
-    kb.symbols.add_parent(
-        er_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, prelude_scope, "EffectsRuntime", SymbolKind::Sort);
 
     // anthill.prelude.Option sort
-    let option_sym = kb.symbols.define(
-        "Option",
-        "anthill.prelude.Option",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
+    let option_scope = define_scope_in(kb, prelude_scope, "Option", SymbolKind::Sort);
     let option_term = kb.alloc(Term::Fn {
-        functor: option_sym,
+        functor: option_scope.owner(),
         pos_args: SmallVec::new(),
         named_args: SmallVec::new(),
     });
-    let option_scope = kb.symbols.scope_id(option_sym);
-    kb.symbols.add_parent(
-        option_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
     // WI-521 / WI-909: defined but NOT `<global>`-imported. The fallback rung that
     // used to answer a bare spelling is gone; the definition serves the qualified one.
-    let some_sym = kb.symbols.define(
-        "some",
-        "anthill.prelude.Option.some",
-        SymbolKind::Entity,
-        option_scope,
-    );
-    let none_sym = kb.symbols.define(
-        "none",
-        "anthill.prelude.Option.none",
-        SymbolKind::Entity,
-        option_scope,
-    );
+    let some_sym = define_in(kb, option_scope, "some", SymbolKind::Entity);
+    let none_sym = define_in(kb, option_scope, "none", SymbolKind::Entity);
     // WI-719: pre-register Option's constructors at bootstrap (see the List
     // block above). `none` is the load-bearing case — it is NULLARY, so a bare
     // `none` fact field converted before option.anthill loads keys `Fn{none,0,0}`
@@ -15227,109 +15092,29 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // fallback resolve to the same symbols the stdlib .anthill files reuse.
 
     // anthill.prelude.PartialEq sort (operations: eq, neq)
-    let partial_eq_sort_sym = kb.symbols.define(
-        "PartialEq",
-        "anthill.prelude.PartialEq",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let partial_eq_sort_scope = kb.symbols.scope_id(partial_eq_sort_sym);
-    kb.symbols.add_parent(
-        partial_eq_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "eq",
-        "anthill.prelude.PartialEq.eq",
-        SymbolKind::Operation,
-        partial_eq_sort_scope,
-    );
-    kb.symbols.define(
-        "neq",
-        "anthill.prelude.PartialEq.neq",
-        SymbolKind::Operation,
-        partial_eq_sort_scope,
-    );
+    let partial_eq_scope = define_scope_in(kb, prelude_scope, "PartialEq", SymbolKind::Sort);
+    for op in ["eq", "neq"] {
+        define_in(kb, partial_eq_scope, op, SymbolKind::Operation);
+    }
 
     // anthill.prelude.Eq — lawful marker (requires PartialEq; no own operations)
-    let eq_sort_sym =
-        kb.symbols
-            .define("Eq", "anthill.prelude.Eq", SymbolKind::Sort, prelude_scope);
-    let eq_sort_scope = kb.symbols.scope_id(eq_sort_sym);
-    kb.symbols.add_parent(
-        eq_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, prelude_scope, "Eq", SymbolKind::Sort);
 
     // anthill.prelude.PartialOrd sort (operations: gt, lt, gte, lte)
-    let partial_ord_sort_sym = kb.symbols.define(
-        "PartialOrd",
-        "anthill.prelude.PartialOrd",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let partial_ord_sort_scope = kb.symbols.scope_id(partial_ord_sort_sym);
-    kb.symbols.add_parent(
-        partial_ord_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "gt",
-        "anthill.prelude.PartialOrd.gt",
-        SymbolKind::Operation,
-        partial_ord_sort_scope,
-    );
-    kb.symbols.define(
-        "lt",
-        "anthill.prelude.PartialOrd.lt",
-        SymbolKind::Operation,
-        partial_ord_sort_scope,
-    );
-    kb.symbols.define(
-        "gte",
-        "anthill.prelude.PartialOrd.gte",
-        SymbolKind::Operation,
-        partial_ord_sort_scope,
-    );
-    kb.symbols.define(
-        "lte",
-        "anthill.prelude.PartialOrd.lte",
-        SymbolKind::Operation,
-        partial_ord_sort_scope,
-    );
+    let partial_ord_scope = define_scope_in(kb, prelude_scope, "PartialOrd", SymbolKind::Sort);
+    for op in ["gt", "lt", "gte", "lte"] {
+        define_in(kb, partial_ord_scope, op, SymbolKind::Operation);
+    }
 
     // anthill.prelude.Ord sort (total; operations: compare, max, min; the
     // gt/lt/gte/lte comparison surface is inherited from PartialOrd)
-    let ord_sort_sym = kb.symbols.define(
-        "Ord",
-        "anthill.prelude.Ord",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let ord_sort_scope = kb.symbols.scope_id(ord_sort_sym);
-    kb.symbols.add_parent(
-        ord_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, prelude_scope, "Ord", SymbolKind::Sort);
     // WI-20261013-50ZMN — NO `anthill.prelude.Ord.compare`. It was defined here, an
     // operation of `Ord`'s scope, from when `Ord` declared `compare`; the declaration
     // is `WeakOrd`'s (WI-1110) and nothing declared this name any more. A name with no
     // operation behind it answered `Ord.compare` ahead of the provision that gives the
     // real one, and a call through a requirement on `Ord` (`O.compare(a, b)`) took it
-    // for `Ord`'s own. `ord_sort_scope` is what the bootstrap still needs of the sort.
-    let _ = ord_sort_scope;
+    // for `Ord`'s own. The sort's scope is what the bootstrap still needs of it.
 
     // `anthill.prelude.Numeric` IS NOT PRE-REGISTERED, and its departure is the point.
     // It was here — sort scope plus `add` / `sub` / `mul` — solely so that
@@ -15356,48 +15141,12 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // to the stdlib load like every other member — pre-registering more than the
     // bootstrap requires would be a second, silently-drifting copy of the sorts'
     // contents.
-    let additive_sort_sym = kb.symbols.define(
-        "Additive",
-        "anthill.prelude.Additive",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let additive_sort_scope = kb.symbols.scope_id(additive_sort_sym);
-    kb.symbols.add_parent(
-        additive_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    for (short, qualified) in [
-        ("add", "anthill.prelude.Additive.add"),
-        ("sub", "anthill.prelude.Additive.sub"),
-    ] {
-        kb.symbols
-            .define(short, qualified, SymbolKind::Operation, additive_sort_scope);
+    let additive_scope = define_scope_in(kb, prelude_scope, "Additive", SymbolKind::Sort);
+    for op in ["add", "sub"] {
+        define_in(kb, additive_scope, op, SymbolKind::Operation);
     }
-
-    let multiplicative_sort_sym = kb.symbols.define(
-        "Multiplicative",
-        "anthill.prelude.Multiplicative",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let multiplicative_sort_scope = kb.symbols.scope_id(multiplicative_sort_sym);
-    kb.symbols.add_parent(
-        multiplicative_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "mul",
-        "anthill.prelude.Multiplicative.mul",
-        SymbolKind::Operation,
-        multiplicative_sort_scope,
-    );
+    let multiplicative_scope = define_scope_in(kb, prelude_scope, "Multiplicative", SymbolKind::Sort);
+    define_in(kb, multiplicative_scope, "mul", SymbolKind::Operation);
 
     // WI-20260824-VT8CF — the DIVISION TOWER (`stdlib/anthill/prelude/division.anthill`).
     // Pre-registered here for the same reason the ARITHMETIC CATEGORIES above are (this
@@ -15415,64 +15164,16 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // pre-registered. `rem` needs neither, so it is left to the stdlib load like every other
     // member; pre-registering more than the bootstrap requires would be a second,
     // silently-drifting copy of the sorts' contents.
-    let divisible_sort_sym = kb.symbols.define(
-        "Divisible",
-        "anthill.prelude.Divisible",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let divisible_sort_scope = kb.symbols.scope_id(divisible_sort_sym);
-    kb.symbols.add_parent(
-        divisible_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "div",
-        "anthill.prelude.Divisible.div",
-        SymbolKind::Operation,
-        divisible_sort_scope,
-    );
-
-    let euclid_sort_sym = kb.symbols.define(
-        "EuclideanDomain",
-        "anthill.prelude.EuclideanDomain",
-        SymbolKind::Sort,
-        prelude_scope,
-    );
-    let euclid_sort_scope = kb.symbols.scope_id(euclid_sort_sym);
-    kb.symbols.add_parent(
-        euclid_sort_scope,
-        ScopeInclusion {
-            parent_scope: prelude_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "mod",
-        "anthill.prelude.EuclideanDomain.mod",
-        SymbolKind::Operation,
-        euclid_sort_scope,
-    );
+    let divisible_scope = define_scope_in(kb, prelude_scope, "Divisible", SymbolKind::Sort);
+    define_in(kb, divisible_scope, "div", SymbolKind::Operation);
+    let euclid_scope = define_scope_in(kb, prelude_scope, "EuclideanDomain", SymbolKind::Sort);
+    define_in(kb, euclid_scope, "mod", SymbolKind::Operation);
 
     // Proposal 038: register primitive sorts at anthill.prelude scope so
     // stdlib's `sort anthill.prelude.Int64 { ... }` reuses the same Symbol,
     // alias the bare QN for try_resolve_symbol("Int64"), import into <global>.
     for &name in PRELUDE_SORTS {
-        let qualified = prelude_sort_qn(name);
-        let sym = kb
-            .symbols
-            .define(name, &qualified, SymbolKind::Sort, prelude_scope);
-        let sort_scope = kb.symbols.scope_id(sym);
-        kb.symbols.add_parent(
-            sort_scope,
-            ScopeInclusion {
-                parent_scope: prelude_scope,
-                is_enclosing: true,
-            },
-        );
+        let sym = define_scope_in(kb, prelude_scope, name, SymbolKind::Sort).owner();
         kb.symbols.alias_qualified_name(name, sym);
         kb.symbols
             .add_import(global_scope, name, sym, ImportOrigin::Builtin);
@@ -15480,364 +15181,100 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // BigInt conversion operations — pre-registered so stdlib body reuses them.
     let bigint_sym = kb.symbols.by_qualified_name["anthill.prelude.BigInt"];
     let bigint_scope = kb.symbols.scope_id(bigint_sym);
-    kb.symbols.define(
-        "to_bigint",
-        "anthill.prelude.BigInt.to_bigint",
-        SymbolKind::Operation,
-        bigint_scope,
-    );
-    kb.symbols.define(
-        "to_int",
-        "anthill.prelude.BigInt.to_int",
-        SymbolKind::Operation,
-        bigint_scope,
-    );
+    for op in ["to_bigint", "to_int"] {
+        define_in(kb, bigint_scope, op, SymbolKind::Operation);
+    }
 
     // anthill.reflect namespace
-    let reflect_sym = kb.symbols.define(
-        "reflect",
-        "anthill.reflect",
-        SymbolKind::Namespace,
-        anthill_scope,
-    );
-    let reflect_scope = kb.symbols.scope_id(reflect_sym);
-    kb.symbols.add_parent(
-        reflect_scope,
-        ScopeInclusion {
-            parent_scope: anthill_scope,
-            is_enclosing: true,
-        },
-    );
+    let reflect_scope = define_scope_in(kb, anthill_scope, "reflect", SymbolKind::Namespace);
     // WI-521: the reflection `*Info` sorts are defined (registered in
     // `by_qualified_name`) but NOT `<global>`-imported — reflection code reaches
     // them by explicit import (`reflect/typing.anthill`) or self-scope.
-    kb.symbols.define(
+    for info in [
         "SortInfo",
-        "anthill.reflect.SortInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "FieldInfo",
-        "anthill.reflect.FieldInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "OperationInfo",
-        "anthill.reflect.OperationInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "EntityInfo",
-        "anthill.reflect.EntityInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "SortRequiresInfo",
-        "anthill.reflect.SortRequiresInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "SortProvidesInfo",
-        "anthill.reflect.SortProvidesInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "ProvidesConditionInfo",
-        "anthill.reflect.ProvidesConditionInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "ProvisionMemberInfo",
-        "anthill.reflect.ProvisionMemberInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
         "SortView",
-        "anthill.reflect.SortView",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let member_info = kb.symbols.define(
-        "MemberInfo",
-        "anthill.reflect.MemberInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let description_info = kb.symbols.define(
-        "DescriptionInfo",
-        "anthill.reflect.DescriptionInfo",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let declaration_meta = kb.symbols.define(
-        "DeclarationMeta",
-        "anthill.reflect.DeclarationMeta",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let declaration_meta_fields = vec![kb.intern("name"), kb.intern("kind"), kb.intern("meta")];
-    kb.register_entity_fields(declaration_meta, declaration_meta_fields);
-    let member_info_fields = vec![kb.intern("name"), kb.intern("kind"), kb.intern("parent")];
-    kb.register_entity_fields(member_info, member_info_fields);
-    let description_info_fields = vec![
-        kb.intern("target"),
-        kb.intern("content"),
-        kb.intern("index"),
-    ];
-    kb.register_entity_fields(description_info, description_info_fields);
-    let sort_param_default = kb.symbols.define(
-        "SortParamDefault",
-        "anthill.reflect.SortParamDefault",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let sort_param_default_fields = vec![kb.intern("param"), kb.intern("default")];
-    kb.register_entity_fields(sort_param_default, sort_param_default_fields);
-    let op_type_param_default = kb.symbols.define(
-        "OperationTypeParamDefault",
-        "anthill.reflect.OperationTypeParamDefault",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    let op_type_param_default_fields =
-        vec![kb.intern("op"), kb.intern("param"), kb.intern("default")];
-    kb.register_entity_fields(op_type_param_default, op_type_param_default_fields);
+    ] {
+        define_in(kb, reflect_scope, info, SymbolKind::Entity);
+    }
+    let member_info = define_in(kb, reflect_scope, "MemberInfo", SymbolKind::Entity);
+    let description_info = define_in(kb, reflect_scope, "DescriptionInfo", SymbolKind::Entity);
+    let declaration_meta = define_in(kb, reflect_scope, "DeclarationMeta", SymbolKind::Entity);
+    register_bootstrap_fields(kb, declaration_meta, &["name", "kind", "meta"]);
+    register_bootstrap_fields(kb, member_info, &["name", "kind", "parent"]);
+    register_bootstrap_fields(kb, description_info, &["target", "content", "index"]);
+    let sort_param_default = define_in(kb, reflect_scope, "SortParamDefault", SymbolKind::Entity);
+    register_bootstrap_fields(kb, sort_param_default, &["param", "default"]);
+    let op_type_param_default =
+        define_in(kb, reflect_scope, "OperationTypeParamDefault", SymbolKind::Entity);
+    register_bootstrap_fields(kb, op_type_param_default, &["op", "param", "default"]);
 
     // MemberInfo is emitted while loading arbitrary source, including the small
     // bootstrap/test KBs that do not load reflect.anthill. Pre-register its enum
     // and nullary variants so every emitted `kind` is a real MemberKind value,
     // not an unscoped display-string Ident.
-    let member_kind = kb.symbols.define(
-        "MemberKind",
-        "anthill.reflect.MemberKind",
-        SymbolKind::Sort,
-        reflect_scope,
-    );
-    let member_kind_scope = kb.symbols.scope_id(member_kind);
-    kb.symbols.add_parent(
-        member_kind_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
+    let member_kind_scope = define_scope_in(kb, reflect_scope, "MemberKind", SymbolKind::Sort);
     for variant in MemberKind::ALL.map(MemberKind::as_str) {
-        let qualified = format!("anthill.reflect.MemberKind.{variant}");
-        kb.symbols
-            .define(variant, &qualified, SymbolKind::Entity, member_kind_scope);
+        define_in(kb, member_kind_scope, variant, SymbolKind::Entity);
     }
     // WI-040: the literal carriers are DEFINED here (registers them in
     // `by_qualified_name`) but NOT `<global>`-imported. Since WI-20260825-5W3RJ that
     // registration is the WHOLE mechanism: the converter writes
     // `anthill.reflect.ListLiteral`, and this is what the absolute rung finds when no
     // stdlib has been read. So the returned symbols are intentionally unused.
-    kb.symbols.define(
-        dt::short(dt::SET_LITERAL),
-        dt::qualified(dt::SET_LITERAL),
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::TUPLE_LITERAL),
-        dt::qualified(dt::TUPLE_LITERAL),
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::LIST_LITERAL),
-        dt::qualified(dt::LIST_LITERAL),
-        SymbolKind::Entity,
-        reflect_scope,
-    );
+    for literal in [dt::SET_LITERAL, dt::TUPLE_LITERAL, dt::LIST_LITERAL] {
+        define_at(kb, reflect_scope, dt::qualified(literal), SymbolKind::Entity);
+    }
     // WI-390 — Positioned(pos, internal): a local-binder reference carried with its
     // absolute binding-site identity (`pos`) so two distinct locals don't collide as
     // hash-consed terms. Built by `make_positioned`; leaf-only; unifies structurally.
-    kb.symbols.define(
-        "Positioned",
-        "anthill.reflect.Positioned",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
+    define_in(kb, reflect_scope, "Positioned", SymbolKind::Entity);
 
     // anthill.reflect.Expr sort + entities
-    let expr_sym = kb.symbols.define(
-        "Expr",
-        "anthill.reflect.Expr",
-        SymbolKind::Sort,
-        reflect_scope,
-    );
-    let expr_scope = kb.symbols.scope_id(expr_sym);
-    kb.symbols.add_parent(
-        expr_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        dt::short(dt::MATCH_EXPR),
+    let expr_scope = define_scope_in(kb, reflect_scope, "Expr", SymbolKind::Sort);
+    for form in [
         dt::qualified(dt::MATCH_EXPR),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::IF_EXPR),
         dt::qualified(dt::IF_EXPR),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::LET_EXPR),
         dt::qualified(dt::LET_EXPR),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::LAMBDA_EXPR),
         dt::qualified(dt::LAMBDA_EXPR),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::ProofStmt.address()),
         ReflectForm::ProofStmt.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::Apply.address()),
         ReflectForm::Apply.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::HO_APPLY),
         dt::qualified(dt::HO_APPLY),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::Constructor.address()),
         ReflectForm::Constructor.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(dt::DOT_APPLY),
         dt::qualified(dt::DOT_APPLY),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::VarRef.address()),
         ReflectForm::VarRef.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::IntLit.address()),
         ReflectForm::IntLit.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::BigIntLit.address()),
         ReflectForm::BigIntLit.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::FloatLit.address()),
         ReflectForm::FloatLit.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::StringLit.address()),
         ReflectForm::StringLit.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
-    kb.symbols.define(
-        dt::short(ReflectForm::BoolLit.address()),
         ReflectForm::BoolLit.address(),
-        SymbolKind::Entity,
-        expr_scope,
-    );
+    ] {
+        define_at(kb, expr_scope, form, SymbolKind::Entity);
+    }
 
     // anthill.reflect.Pattern sort + entities
-    let pattern_sym = kb.symbols.define(
-        "Pattern",
-        "anthill.reflect.Pattern",
-        SymbolKind::Sort,
-        reflect_scope,
-    );
-    let pattern_scope = kb.symbols.scope_id(pattern_sym);
-    kb.symbols.add_parent(
-        pattern_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
+    let pattern_scope = define_scope_in(kb, reflect_scope, "Pattern", SymbolKind::Sort);
+    for pattern in [
         "var_pattern",
-        "anthill.reflect.Pattern.var_pattern",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
-    kb.symbols.define(
         "tuple_pattern",
-        "anthill.reflect.Pattern.tuple_pattern",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
-    kb.symbols.define(
         "named_tuple_pattern",
-        "anthill.reflect.Pattern.named_tuple_pattern",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
-    kb.symbols.define(
         "constructor_pattern",
-        "anthill.reflect.Pattern.constructor_pattern",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
-    kb.symbols.define(
         "literal_pattern",
-        "anthill.reflect.Pattern.literal_pattern",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
-    kb.symbols.define(
         "wildcard",
-        "anthill.reflect.Pattern.wildcard",
-        SymbolKind::Entity,
-        pattern_scope,
-    );
+    ] {
+        define_in(kb, pattern_scope, pattern, SymbolKind::Entity);
+    }
 
     // anthill.reflect standalone entities for expressions
-    kb.symbols.define(
-        "MatchBranch",
-        "anthill.reflect.MatchBranch",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
-    kb.symbols.define(
-        "ApplyArg",
-        "anthill.reflect.ApplyArg",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
+    for entity in ["MatchBranch", "ApplyArg"] {
+        define_in(kb, reflect_scope, entity, SymbolKind::Entity);
+    }
     // WI-1013: `type_arg(name, value)` — the cell of a call's CALL-SITE TYPE-ARGUMENT
     // list, which `TermView` now presents as an `Expr::Apply`'s `type_args` child and
     // `try_occurrence_to_term` builds as its term twin. Pre-registered beside
@@ -15845,123 +15282,34 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // `field_access[Name = …]` Apply while typing ARBITRARY source, including a
     // bootstrap/test KB that never loads reflect.anthill, and the view resolves this
     // constructor eagerly (it PANICS rather than degrading — WI-1014 Part C).
-    kb.symbols.define(
-        "type_arg",
-        "anthill.reflect.type_arg",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
+    define_in(kb, reflect_scope, "type_arg", SymbolKind::Entity);
     // WI-445: a `case Foo(field: pat)` named sub-pattern rides a NamedPattern
     // (the same reflect entity `named_tuple_pattern` uses); register it
     // programmatically so `ExprBuilderSyms` can resolve it during load.
-    kb.symbols.define(
-        "NamedPattern",
-        "anthill.reflect.NamedPattern",
-        SymbolKind::Entity,
-        reflect_scope,
-    );
+    define_in(kb, reflect_scope, "NamedPattern", SymbolKind::Entity);
 
     // anthill.reflect.TypedExpr sort
-    let typed_expr_sym = kb.symbols.define(
-        "TypedExpr",
-        "anthill.reflect.TypedExpr",
-        SymbolKind::Sort,
-        reflect_scope,
-    );
-    let typed_expr_scope = kb.symbols.scope_id(typed_expr_sym);
-    kb.symbols.add_parent(
-        typed_expr_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "typed",
-        "anthill.reflect.TypedExpr.typed",
-        SymbolKind::Entity,
-        typed_expr_scope,
-    );
+    let typed_expr_scope = define_scope_in(kb, reflect_scope, "TypedExpr", SymbolKind::Sort);
+    define_in(kb, typed_expr_scope, "typed", SymbolKind::Entity);
 
     // anthill.reflect.typing namespace
-    let typing_sym = kb.symbols.define(
-        "typing",
-        "anthill.reflect.typing",
-        SymbolKind::Namespace,
-        reflect_scope,
-    );
-    let typing_scope = kb.symbols.scope_id(typing_sym);
-    kb.symbols.add_parent(
-        typing_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, reflect_scope, "typing", SymbolKind::Namespace);
 
     // anthill.reflect.feed namespace (WI-352) — created here so the `provenance`
     // builtin can register before stdlib/anthill/reflect/feed.anthill loads.
-    let feed_sym = kb.symbols.define(
-        "feed",
-        "anthill.reflect.feed",
-        SymbolKind::Namespace,
-        reflect_scope,
-    );
-    let feed_scope = kb.symbols.scope_id(feed_sym);
-    kb.symbols.add_parent(
-        feed_scope,
-        ScopeInclusion {
-            parent_scope: reflect_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, reflect_scope, "feed", SymbolKind::Namespace);
 
     // anthill.memory namespace (proposal 050.1) — created here so the two memory
     // relations' builtin tags can register before stdlib/anthill/memory/ loads.
-    let memory_sym = kb.symbols.define(
-        "memory",
-        "anthill.memory",
-        SymbolKind::Namespace,
-        anthill_scope,
-    );
-    let memory_scope = kb.symbols.scope_id(memory_sym);
-    kb.symbols.add_parent(
-        memory_scope,
-        ScopeInclusion {
-            parent_scope: anthill_scope,
-            is_enclosing: true,
-        },
-    );
+    define_scope_in(kb, anthill_scope, "memory", SymbolKind::Namespace);
 
     // anthill.kernel namespace — resolver primitives (proposal 033).
     // Pre-declared here so that the loader's resolve_symbol calls find
     // these names with proper scoping when stdlib/anthill/kernel/ loads.
-    let kernel_sym = kb.symbols.define(
-        "kernel",
-        "anthill.kernel",
-        SymbolKind::Namespace,
-        anthill_scope,
-    );
-    let kernel_scope = kb.symbols.scope_id(kernel_sym);
-    kb.symbols.add_parent(
-        kernel_scope,
-        ScopeInclusion {
-            parent_scope: anthill_scope,
-            is_enclosing: true,
-        },
-    );
-    kb.symbols.define(
-        "push_choice",
-        "anthill.kernel.push_choice",
-        SymbolKind::Operation,
-        kernel_scope,
-    );
-    kb.symbols.define(
-        "or",
-        "anthill.kernel.or",
-        SymbolKind::Operation,
-        kernel_scope,
-    );
+    let kernel_scope = define_scope_in(kb, anthill_scope, "kernel", SymbolKind::Namespace);
+    for op in ["push_choice", "or"] {
+        define_in(kb, kernel_scope, op, SymbolKind::Operation);
+    }
     // WI-20260825-P9Y67 — `and` IS PRE-DECLARED TOO, and its absence was a live defect
     // rather than a gap this ticket opened. WI-20260822-J38JE added `kernel.and` (the
     // rule over `push_and`) and a `POSITION_DIRECTED_BOOLEANS` row crediting it with the
@@ -15978,12 +15326,7 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
     // missing name rather than skipping it. Found by extending
     // `wi040_reserved_vocab_test` to the connective addresses, which named
     // `..anthill.kernel.and` as an orphan the moment `&` started carrying one.
-    kb.symbols.define(
-        "and",
-        "anthill.kernel.and",
-        SymbolKind::Operation,
-        kernel_scope,
-    );
+    define_in(kb, kernel_scope, "and", SymbolKind::Operation);
     // WHY THESE ARE `define`d WITH NO `<global>` IMPORT, which is the question this
     // comment exists to answer and whose ANSWER CHANGED in WI-909.
     //
