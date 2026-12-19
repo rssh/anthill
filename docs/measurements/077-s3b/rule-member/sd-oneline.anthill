@@ -1,0 +1,13 @@
+-- A one-line `SortDomain` provision: the carrier writes `fill` in its body.
+namespace rmsd
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    rule fill(hr) :- true
+    provides SortDomain[Hue]
+  end
+  rule q(?x) :- SortDomain[Hue].fill(?x)
+  rule col(?x: Hue) :- true
+end

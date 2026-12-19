@@ -118,8 +118,9 @@ pub(super) fn route_rule_goal_requirements(
         let mut own = Vec::new();
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            // A written domain's `check` copied from its `fill` is of the block `fill` is written in.
-            let of_a_block = kb.is_block_rule(relation) || kb.written_check_copy_of(rid).is_some();
+            // A written domain's `check` copied from its `fill` is of the block `fill` is written in,
+            // and of no block where `fill` is the sort's own (kernel-language §8.7).
+            let of_a_block = kb.is_clause_of_a_block(rid);
             let at = WrittenIn::Clause { of_a_block };
             refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, at, &mut own);
         }
@@ -4482,7 +4483,7 @@ fn lower_own_parameter_spec_goals(
         let Some(relation) = relation else {
             continue;
         };
-        if kb.is_block_rule(relation) || kb.written_check_copy_of(rid).is_some() {
+        if kb.is_clause_of_a_block(rid) {
             continue;
         }
         let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();

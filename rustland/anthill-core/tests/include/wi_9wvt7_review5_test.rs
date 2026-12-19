@@ -909,7 +909,8 @@ fn an_operation_named_like_the_induction_axiom_is_refused() {
 
 /// A CLAUSE THE LOADER DERIVES IS NO HAND-WRITTEN CLAUSE OF AN OPERATION: beside `operation
 /// domain`, a body-less `rule domain(?x)` is refused for what it is, and the derived `domain`
-/// clause of the sort is not reported as a clause written at the sort's own line.
+/// clause of the sort was not reported as a clause written at the sort's own line. (077 S3b
+/// removed that derived clause, the sort's value face; the row keeps the body-less rule's refusal.)
 #[test]
 fn a_derived_clause_is_not_counted_as_hand_written() {
     let errs = load_errors_of(

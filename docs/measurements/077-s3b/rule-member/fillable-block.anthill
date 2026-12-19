@@ -1,0 +1,12 @@
+-- A `Fillable` provision with a block that writes `fill`.
+namespace rmflblock
+  import anthill.reflect.{SortDomain, Fillable}
+  sort Hue
+    entity hr
+    entity hg
+    provides Fillable[Hue] where
+      rule fill(hr) :- true
+    end
+  end
+  rule q(?x) :- SortDomain[Hue].fill(?x)
+end

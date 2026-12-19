@@ -1279,6 +1279,40 @@ impl WrittenTypeSites {
     }
 }
 
+/// Proposal 077 (kernel-language §8.7) — WHERE a provision's member rule is written, which
+/// decides what a dispatch to it hands its dictionary reads.
+///
+/// A rule written in the provision's `where` block reads the provision's conditions through
+/// the dictionary it is handed: its reads of the spec are handed that dictionary
+/// (`resolve::apply_member`, `fill_goal`), and its condition goals are woven into reads of the
+/// dictionary's slots (`typing::block_members`). A rule written in the provider's own body,
+/// which a `provides` line with no block takes, is an ordinary rule of the sort: its
+/// conditions reach no body, so it is handed nothing and its reads are its own, as when it is
+/// called by name.
+///
+/// No program that loads tells the two apart at a dispatch today, and no test fails with the
+/// sort's own rule read as a block's (MEASURED, `wi_v69ps_s3b_line_rule_members_test`): a
+/// dictionary handed to a rule reaches only its reads of the spec it answers, and a sort's own
+/// rule that reads its spec at its own parameter is refused at load. The two are told apart
+/// because a block's rule reads the provision's conditions and the sort's does not.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum WrittenIn {
+    /// The provision's `where` block (`provides Pick[T = Colour] where rule pick(red) :- true
+    /// end`).
+    Block,
+    /// The provider's own body, taken by a `provides` line with no block (`sort Colour …
+    /// rule pick(red) :- true  provides Pick[Colour] end`).
+    Sort,
+}
+
+/// Proposal 077 S2c — the relation that answers a provider's rule member, and where it is
+/// written ([`KnowledgeBase::rule_members`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RuleMember {
+    pub(crate) relation: Symbol,
+    pub(crate) written_in: WrittenIn,
+}
+
 /// WI-20260913-KXNEX — one `provides` clause AS WRITTEN, recorded so the post-load
 /// carrier check can ask whether it names a carrier at all.
 ///
@@ -1313,6 +1347,11 @@ pub(crate) struct WrittenProvidesClause {
     /// spec and a slot condition's slot to a named requirement slot of the provider
     /// (`typing::check_provision_binding_names`).
     pub conditions: Vec<ProvisionCondition>,
+    /// Proposal 077 (kernel-language §8.7) — its `where` block, by the names of the rules the
+    /// block writes: `None` for a `provides` line with no block, which takes the provider's own
+    /// rules of the names its spec declares (`load::file_line_members`,
+    /// `load::derive_sort_domains`); empty where the block writes operations alone.
+    pub block_rules: Option<Vec<String>>,
     /// Where the clause was written, for a `path:line:col` diagnostic. Carries the
     /// `SourceId`: byte offsets alone repeat across files.
     pub span: SourceSpan,
@@ -2186,8 +2225,8 @@ pub struct KnowledgeBase {
     /// only at load is refused: the test the clause narrows with holds of any value there.
     pub(crate) typer_only_op_reliance: HashMap<Symbol, Vec<(VarId, crate::kb::typing::TestDepth)>>,
 
-    /// WI-20260925-SHED7 — each `fill` relation the table above names, and each derived value
-    /// face over one (WI-20261115-YR3N7), mapped back to its (canonical) sort. The typed-head
+    /// WI-20260925-SHED7 — each `fill` relation the table above names, mapped back to its
+    /// (canonical) sort. The typed-head
     /// sweep reads it to leave a sort's own domain clauses alone: they ARE the generator, and
     /// a goal generated from their bound would run it again (060-typedomains §0).
     pub(crate) fill_relations: HashMap<Symbol, Symbol>,
@@ -2217,8 +2256,10 @@ pub struct KnowledgeBase {
     /// reads one spec's dictionary is never handed another's, laid out otherwise (a
     /// `Fillable` dictionary has no `SortDomain` chain slot). Filed by
     /// [`load::file_block_members`] for every rule a provision's `where` block writes for a
-    /// member of its spec.
-    pub(crate) rule_members: HashMap<(Decl, Symbol, Symbol), Symbol>,
+    /// member of its spec, and by [`load::file_line_members`] for the provider's own rule of
+    /// each member's name, where the provision is a `provides` line with no block
+    /// (kernel-language §8.7).
+    pub(crate) rule_members: HashMap<(Decl, Symbol, Symbol), RuleMember>,
 
     /// Proposal 077 S2c — every provision block of a spec other than `SortDomain` the loader
     /// admitted, collected during the item walk and drained ONCE by
@@ -2226,17 +2267,6 @@ pub struct KnowledgeBase {
     /// its spec a block must implement is read off the spec's declarations, and a spec may be
     /// declared in a later file of the same load.
     pub(crate) block_jobs: Vec<load::BlockJob>,
-
-    /// WI-20260911-WT8WG — the sorts that HAVE a domain but NO `<Sort>.domain` VALUE face,
-    /// with the reason, keyed by canonical sort symbol: something else already holds the
-    /// name — an operation, a const, the author's own relation at another arity — so the
-    /// sort's `fill` is derived under an internal name (`kb::fill_derive::fill_symbol`).
-    ///
-    /// A SECOND MAP, not a second meaning for [`Self::sort_domain_declined`]. That one
-    /// answers "this sort has no domain at all"; this one answers "the domain exists, the
-    /// NAME does not", and folding the two would make
-    /// [`Self::sort_domain_decline_reason`] say such a sort was declined.
-    pub(crate) domain_value_face_declined: HashMap<Symbol, String>,
 
     /// WI-743 — the sorts whose derivation was DECLINED, with the reason, keyed by
     /// canonical sort symbol.
@@ -3686,7 +3716,6 @@ impl KnowledgeBase {
             rule_members: HashMap::new(),
             block_jobs: Vec::new(),
             sort_domain_declined: HashMap::new(),
-            domain_value_face_declined: HashMap::new(),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
             provider_dispatch_chain_cache: RefCell::new(HashMap::new()),
             provision_layout_key_cache: RefCell::new(HashMap::new()),
@@ -4622,27 +4651,29 @@ impl KnowledgeBase {
         self.sort_domains.get(&Decl::of(self.canonical_sort_sym(sort)))
     }
 
-    /// Proposal 077 S2c — file `relation` as `provider`'s implementation of `spec`'s rule
-    /// `member` ([`Self::rule_members`]); the relation filed before it under the same key, if
-    /// any.
+    /// Proposal 077 S2c — file `relation`, written `written_in`, as `provider`'s implementation
+    /// of `spec`'s rule `member` ([`Self::rule_members`]); the member filed before it under the
+    /// same key, if any.
     pub(crate) fn record_rule_member(
         &mut self,
         provider: Symbol,
         spec: Symbol,
         member: Symbol,
         relation: Symbol,
-    ) -> Option<Symbol> {
+        written_in: WrittenIn,
+    ) -> Option<RuleMember> {
         let key = (
             Decl::of(self.canonical_sort_sym(provider)),
             self.canonical_sort_sym(spec),
             self.canonical_sym(member),
         );
-        self.rule_members.insert(key, relation)
+        self.rule_members.insert(key, RuleMember { relation, written_in })
     }
 
-    /// Proposal 077 S2c — the relation that answers `spec`'s rule `member` at `provider`, or
-    /// `None` where the provider implements none ([`Self::rule_members`]).
-    pub(crate) fn rule_member(&self, provider: Symbol, spec: Symbol, member: Symbol) -> Option<Symbol> {
+    /// Proposal 077 S2c — the relation that answers `spec`'s rule `member` at `provider`, and
+    /// where it is written, or `None` where the provider implements none
+    /// ([`Self::rule_members`]).
+    pub(crate) fn rule_member(&self, provider: Symbol, spec: Symbol, member: Symbol) -> Option<RuleMember> {
         let key = (
             Decl::of(self.canonical_sort_sym(provider)),
             self.canonical_sort_sym(spec),
@@ -4690,6 +4721,22 @@ impl KnowledgeBase {
         self.written_check_copies.get(&rid).copied()
     }
 
+    /// Kernel-language §8.7 — is `rid` a clause of a provision's `where` block, or a copy of one
+    /// in a written domain's derived `check` ([`Self::written_check_copy_of`])? Such a clause is
+    /// answered through the block's dictionary. A copy of the sort's OWN `fill`, which a `provides
+    /// SortDomain` line takes, is not: it is an ordinary rule of the sort, as the clause it copies
+    /// is.
+    pub(crate) fn is_clause_of_a_block(&self, rid: RuleId) -> bool {
+        let of_a_block = |rid: RuleId| {
+            use crate::kb::term_view::TermView;
+            self.rule_head_value(rid)
+                .head(self)
+                .functor_sym()
+                .is_some_and(|f| self.is_block_rule(f))
+        };
+        of_a_block(rid) || self.written_check_copy_of(rid).is_some_and(of_a_block)
+    }
+
     /// 077 S3b — the live copies of `originals` ([`Self::written_check_copy_of`]), in clause order.
     pub(crate) fn written_check_copies_of(&self, originals: &[RuleId]) -> Vec<RuleId> {
         let mut copies: Vec<RuleId> = self
@@ -4710,16 +4757,8 @@ impl KnowledgeBase {
         self.sort_domains.get_mut(&Decl::of(canon))
     }
 
-    /// WI-20261115-YR3N7 — record `face`, the derived value face `<Sort>.domain` over `sort`'s
-    /// `fill`, as one of `sort`'s own domain relations ([`Self::fill_relation_sort`]).
-    pub(crate) fn record_domain_value_face(&mut self, face: Symbol, sort: Symbol) {
-        let canon = self.canonical_sort_sym(sort);
-        self.fill_relations.insert(face, canon);
-    }
-
-    /// WI-20260925-SHED7 — the sort whose `fill` relation — or derived value face, which
-    /// calls it (WI-20261115-YR3N7), or `check` relation (077 S3b) — `rel` is, or `None` for any
-    /// other relation.
+    /// WI-20260925-SHED7 — the sort whose `fill` relation — or `check` relation (077 S3b) —
+    /// `rel` is, or `None` for any other relation.
     pub(crate) fn fill_relation_sort(&self, rel: Symbol) -> Option<Symbol> {
         self.fill_relations.get(&rel).copied()
     }
@@ -4733,8 +4772,7 @@ impl KnowledgeBase {
     }
 
     /// WI-20261115-YR3N7 — is `rel` a sort's DERIVED `fill`, one clause per constructor
-    /// (`kb::fill_derive`)? Not its value face, nor a written domain's or an outer-type test's
-    /// relation.
+    /// (`kb::fill_derive`)? Not a written domain's or an outer-type test's relation.
     pub(crate) fn is_derived_fill_relation(&self, rel: Symbol) -> bool {
         self.fill_relation_sort(rel)
             .and_then(|s| self.sort_domain(s))
@@ -4778,22 +4816,6 @@ impl KnowledgeBase {
     pub(crate) fn forget_domain_params(&mut self, sort: Symbol) {
         let canon = self.canonical_sort_sym(sort);
         self.domain_params.remove(&Decl::of(canon));
-    }
-
-    /// WI-20260911-WT8WG — record that `sort` has a domain but no `<Sort>.domain` value
-    /// face, and why. See [`Self::domain_value_face_declined`].
-    pub(crate) fn record_domain_value_face_declined(&mut self, sort: Symbol, reason: String) {
-        let canon = self.canonical_sort_sym(sort);
-        self.domain_value_face_declined.insert(canon, reason);
-    }
-
-    /// WI-20260911-WT8WG — why `sort` got no `<Sort>.domain`, or `None` when it got one
-    /// (or has no domain at all — [`Self::sort_domain_decline_reason`] answers for that).
-    pub fn domain_value_face_decline_reason(&self, sort: Symbol) -> Option<&str> {
-        let canon = self.canonical_sort_sym(sort);
-        self.domain_value_face_declined
-            .get(&canon)
-            .map(String::as_str)
     }
 
     /// WI-743, WI-20260925-SHED7 — record that `sort` has NO domain, and why.
@@ -6067,7 +6089,7 @@ impl KnowledgeBase {
     /// (WI-20261121-MVQP8's rule for a fact written twice). A label the loader gives a
     /// clause it derives names that clause alone: one minted for it
     /// ([`Self::derived_label`]) is its own, and one that is a predicate's name — an
-    /// induction principle's, a domain's value face — names the derivation's one clause,
+    /// induction principle's, a domain's `fill` — names the derivation's one clause,
     /// which the derivation stores once. Asked for a clause while it labels another, it is
     /// a loader defect, refused here rather than merged into a citation two clauses answer.
     fn label_clause(&mut self, id: RuleId, label: ClauseLabel) {
@@ -14919,6 +14941,12 @@ impl KnowledgeBase {
     /// ownership, as [`Self::record_parameterized_type_site`] above.
     pub(crate) fn record_written_provides_clause(&mut self, clause: WrittenProvidesClause) {
         self.written_provides_clauses.push(clause);
+    }
+
+    /// The clauses this load has written so far ([`WrittenProvidesClause`]): read at the drain,
+    /// before `load_phase_inner` takes them.
+    pub(crate) fn written_provides_clauses(&self) -> &[WrittenProvidesClause] {
+        &self.written_provides_clauses
     }
 
     /// WI-20260913-KXNEX — take the recorded clauses, leaving the registry empty.

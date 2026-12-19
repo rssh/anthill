@@ -199,7 +199,6 @@ kb_scoped_fields!(
     rule_members,
     block_jobs,
     sort_domain_declined,
-    domain_value_face_declined,
     const_types,
     const_bodies,
     // WI-20261001-KDMQS — a layer's const declarations record value sources beside the
@@ -518,7 +517,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         rule_members: _,
         block_jobs: _,
         sort_domain_declined: _,
-        domain_value_face_declined: _,
         const_types: _,
         const_bodies: _,
         const_sources: _,

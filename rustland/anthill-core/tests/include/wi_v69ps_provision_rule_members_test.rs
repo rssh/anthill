@@ -95,7 +95,7 @@ fn a_where_blocks_rules_are_the_blocks_own() {
 }
 
 /// The program of the rows below: `Colour`'s domain written in its block as `red` and `green`,
-/// a rule of the carrier's own named `fill` beside it, and `Nat`'s recursive block.
+/// and `Nat`'s recursive block.
 const DOMAINS: &str = "namespace v69ps.s2b
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
   import anthill.reflect.{SortDomain}
@@ -107,7 +107,6 @@ const DOMAINS: &str = "namespace v69ps.s2b
       rule fill(red) :- true
       rule fill(green) :- true
     end
-    rule fill(?x) :- ?x <=> green()
   end
   import v69ps.s2b.Colour.{red, green, blue}
   rule all(?x: Colour) :- true
@@ -125,14 +124,14 @@ end
 ";
 
 /// A `SortDomain` BLOCK'S `fill` IS ITS CARRIER'S DOMAIN (077 §1): a column typed `Colour` answers
-/// the block's `red` and `green`, not the three values the derivation gives; the carrier's own rule
-/// `fill` takes none of the block's clauses and answers `green` alone (077 §2: a head in a block
-/// names the block's own rule). It answered `blue` until 077 S3b step 5, since which its typing
-/// types `?x` at `Colour`, a check-only column, whose check refuses the `blue` the block's domain
-/// leaves out; `green` is in it, so the row passes under every switch of that step, by design; and a block's rule calls its sibling, `fill(?p)` in `Nat`'s, so the
-/// domain answers `z`, `s(z)`, `s(s(z))` in order. FAILS with `derive_sort_domains` not reading
-/// the block (the column answers 3), and with the converter not naming the block's rules its own
-/// (the carrier's `fill` answers the block's values too).
+/// the block's `red` and `green`, not the three values the derivation gives; and a block's rule
+/// calls its sibling, `fill(?p)` in `Nat`'s, so the domain answers `z`, `s(z)`, `s(s(z))` in order.
+/// FAILS with `derive_sort_domains` not reading the block (the column answers 3).
+///
+/// The program also wrote a rule of `Colour`'s own named `fill` beside the block, which took none
+/// of the block's clauses (077 §2: a head in a block names the block's own rule) and answered
+/// `green`. Since kernel-language §8.7 (2026-12-18), a name written both in the sort and in its
+/// block is refused at load: `wi_v69ps_s3b_line_rule_members_test`, `both_fill`.
 #[test]
 fn a_sortdomain_blocks_fill_is_its_carriers_domain() {
     let mut kb = crate::common::load_kb_with(DOMAINS);
@@ -148,9 +147,6 @@ fn a_sortdomain_blocks_fill_is_its_carriers_domain() {
     let colours = shown(&mut kb, "v69ps.s2b.all");
     assert_eq!(colours.len(), 2, "the block's two values: {colours:?}");
     assert!(colours.iter().any(|c| c.ends_with("red")) && colours.iter().any(|c| c.ends_with("green")), "{colours:?}");
-    let own = shown(&mut kb, "v69ps.s2b.Colour.fill");
-    assert_eq!(own.len(), 1, "the carrier's own `fill`: {own:?}");
-    assert!(own[0].ends_with("green"), "{own:?}");
     let first: Vec<String> = shown_n(&mut kb, "v69ps.s2b.nats", 3);
     assert!(first[0].ends_with("z") && first[1].contains("s(p: ") && first[2].contains("s(p: s(p: "), "{first:?}");
 }
@@ -304,7 +300,7 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 
 /// A BLOCK THIS STAGE DOES NOT LOAD IS REFUSED BY NAME, its rules loading nothing: a `SortDomain`
 /// block on another sort than its carrier (077 open question 5), one with no `fill`; a sort writing its
-/// domain twice, a `domain` rule and a block, or two blocks (077 §5.1); a block rule with a label
+/// domain twice, in two blocks (077 §5.1); a block rule with a label
 /// or a head the block does not rename, whose name would reach outside the block (077 §2). Before
 /// the review, the label and the nullary `flag` loaded, reachable from outside, and the two
 /// blocks' clauses joined. A conditional block is refused where a condition is not `SortDomain` at
@@ -397,10 +393,6 @@ fn a_block_this_stage_does_not_load_is_refused() {
         (
             "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule helper(?x) :- true\n    end\n  end\n",
             "writes no rule `fill`",
-        ),
-        (
-            "  sort Colour\n    entity red\n    entity green\n    rule domain(?x) :- ?x <=> red()\n    provides SortDomain[T = Colour] where\n      rule fill(green) :- true\n    end\n  end\n",
-            "writes its domain twice",
         ),
         // Found by the review: a block rule's name must be the block's alone — no label, no head
         // the block does not rename — and a carrier has one block.

@@ -159,6 +159,10 @@ providing sort (`List.fill`, which an earlier draft of this section said) nor an
   `checkCase`).
 - **It takes no name in the providing sort.** `List` has no `fill` of its own; a rule `fill` written
   in `sort List` is unrelated to the provision's, and nothing collides (open question 7, withdrawn).
+  **Superseded (user, 2026-12-18: "It should be the same."; kernel-language §8.7):** a `provides`
+  line with no block takes the sort's own rules of the names its spec declares, as it takes the
+  sort's own operations, and a block takes them for a member it does not write. A name written
+  both in the sort and in its block is refused at load.
 - **It is reached through the dictionary**: a goal at the spec's member with a dictionary `D` runs
   the rules of the provision `D` names (§3) — today identified by its providing sort and spec, as 066
   identifies a block (its rule 5 refuses a second block of one spec). A domain wanted as a value

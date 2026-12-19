@@ -1,0 +1,16 @@
+-- The same rule member, written in the provision's block.
+namespace rmblock
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Pick[Colour] where
+      rule pick(red) :- true
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end

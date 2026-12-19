@@ -1,0 +1,25 @@
+-- The carrier's own `fill`, taken by a one-line `SortDomain`, reads `SortDomain` at another type.
+namespace rmsdownreads
+  import anthill.prelude.{Int64, Error, List}
+  import anthill.reflect.{SortDomain}
+  sort Letter
+    entity a
+    entity b
+  end
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    rule fill(hr) :- true
+    rule fill(?x) :- SortDomain[Letter].fill(?y), ?y <=> Letter.b(), ?x <=> hg()
+    provides SortDomain[Hue]
+  end
+  rule fillAt[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
+  sort Driver
+    operation listFill[X]() -> List[T = (x: X)] effects {Error} requires SortDomain[T = X] =
+      fillAt[A = X]().takeN(10).collect()
+    operation hues() -> Int64 effects {Error} = listFill[X = Hue]().length()
+  end
+  rule q(?x) :- SortDomain[Hue].fill(?x)
+  rule n(?n) :- ?n <=> Driver.hues()
+end

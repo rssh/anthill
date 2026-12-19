@@ -52,6 +52,11 @@ namespace classic.mapcolouring
        q != nsw,
        nsw != v
 
+  -- The colours as a VALUE: this rule holds every `Colour`, and cited by name it is
+  -- a Relation like `colouring` — its one column ranges over the domain the
+  -- annotation reads, so its rows are the three `entity` lines above.
+  rule colours(c: Colour) :- true
+
   sort Program
     requires anthill.cli.Main
 
@@ -64,12 +69,11 @@ namespace classic.mapcolouring
     =
       let sols = colouring.takeN(20)
       let _ = println(console(), to_string(length(sols)))
-      -- The sort IS the domain, and the domain is a VALUE: `Colour.domain` is
-      -- derived beside `Colour`'s constructors and cited like any other relation
-      -- (WI-20260911-WT8WG). Nothing below is written anywhere else in this file —
-      -- the three rows are the three `entity` lines above, read back.
-      let colours = Colour.domain.takeN(9)
-      let _ = println(console(), to_string(length(colours)))
+      -- The sort IS the domain, and the domain is a VALUE: `colours` is cited
+      -- like any other relation. Nothing below is written anywhere else in this
+      -- file — the three rows are the three `entity` lines above, read back.
+      let shades = colours.takeN(9)
+      let _ = println(console(), to_string(length(shades)))
       0
   end
 end

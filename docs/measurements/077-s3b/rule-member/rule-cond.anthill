@@ -1,0 +1,20 @@
+-- A conditional one-line provision whose carrier's own `pick` reads the spec at its parameter.
+namespace rmcond
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[Colour]
+  end
+  sort Box[T]
+    entity box(v: T)
+    rule pick(box(v: ?v)) :- Pick[T].pick(?v)
+    provides Pick[Box[T]] :- Pick[T]
+  end
+  rule q(?x) :- Pick[Box[Colour]].pick(?x)
+end

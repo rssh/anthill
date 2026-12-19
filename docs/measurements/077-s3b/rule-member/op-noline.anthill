@@ -1,0 +1,12 @@
+-- The carrier writes its own `eq`, and no `provides PartialEq` line: `PartialEq` at `Pt` is derived.
+namespace rmnoline
+  import anthill.prelude.{Int64, Bool, Error, PartialEq}
+  sort Pt
+    entity pt(x: Int64)
+    operation eq(a: Pt, b: Pt) -> Bool = true
+  end
+  sort Driver
+    operation viaSpec() -> Bool = PartialEq[Pt].eq(pt(x: 1), pt(x: 2))
+  end
+  rule q(?b) :- ?b <=> Driver.viaSpec()
+end

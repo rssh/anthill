@@ -90,12 +90,15 @@ namespace s3b1
     end
   end
 
-  -- The older spelling: a `domain` rule in the sort's body.
+  -- A block whose `fill` is one clause with a body (until 077 S3b, the older spelling: a
+  -- `domain` rule in the sort's body).
   sort Pal
     entity pr
     entity pg
     entity pb
-    rule domain(?x) :- ?x <=> pr() | ?x <=> pg()
+    provides SortDomain[Pal] where
+      rule fill(?x) :- ?x <=> pr() | ?x <=> pg()
+    end
   end
 
   -- An unconditional block with its own recursion; `w` is no value of its domain.
@@ -236,8 +239,8 @@ fn a_conditions_check_reads_the_dictionary_the_cases_are_handed() {
 }
 
 /// A WRITTEN DOMAIN'S `check` IS DERIVED FROM ITS `fill` (decision (A)): `Hue`'s block lists `hr`
-/// and `hg`, so `check(hb)` is false though `hb` is a `Hue`, and `check(?x)` waits; the older
-/// spelling, a `domain` rule (`Pal`), alike. FAILS under [W] (`?x` is two definite answers) and
+/// and `hg`, so `check(hb)` is false though `hb` is a `Hue`, and `check(?x)` waits; a block whose
+/// `fill` is one clause with a body (`Pal`), alike. FAILS under [W] (`?x` is two definite answers) and
 /// [V].
 #[test]
 fn a_written_domains_check_agrees_with_its_fill() {

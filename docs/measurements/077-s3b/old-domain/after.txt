@@ -1,0 +1,29 @@
+face.anthill  (check)
+    error: docs/measurements/077-s3b/old-domain/face.anthill:10:52: type mismatch in Colour.domain.takeN.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that na
+    error: docs/measurements/077-s3b/old-domain/face.anthill:11:52: type mismatch in List.domain.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that name. Fix 
+    error: docs/measurements/077-s3b/old-domain/face.anthill:13:23: rule-body goal `Colour.domain` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can nev
+face.anthill  viaGoal(?x)
+    error: docs/measurements/077-s3b/old-domain/face.anthill:10:52: type mismatch in Colour.domain.takeN.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that na
+    error: docs/measurements/077-s3b/old-domain/face.anthill:11:52: type mismatch in List.domain.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that name. Fix 
+    error: docs/measurements/077-s3b/old-domain/face.anthill:13:23: rule-body goal `Colour.domain` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can nev
+face.anthill  qFace(?n)
+    error: docs/measurements/077-s3b/old-domain/face.anthill:10:52: type mismatch in Colour.domain.takeN.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that na
+    error: docs/measurements/077-s3b/old-domain/face.anthill:11:52: type mismatch in List.domain.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that name. Fix 
+    error: docs/measurements/077-s3b/old-domain/face.anthill:13:23: rule-body goal `Colour.domain` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can nev
+face.anthill  qList(?n)
+    error: docs/measurements/077-s3b/old-domain/face.anthill:10:52: type mismatch in Colour.domain.takeN.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that na
+    error: docs/measurements/077-s3b/old-domain/face.anthill:11:52: type mismatch in List.domain.apply: expected known operation or arrow-typed variable, got unknown functor — no rule, fact, operation, entity, const or builtin is declared under that name. Fix 
+    error: docs/measurements/077-s3b/old-domain/face.anthill:13:23: rule-body goal `Colour.domain` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can nev
+body.anthill  (check)
+    loads
+body.anthill  colH(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+body.anthill  viaFill(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+body.anthill  viaRule(?x)
+      ?x = hr
+    1 solution(s)

@@ -1155,6 +1155,7 @@ impl Copier {
             spec,
             spec_view,
             conditions,
+            block_rules,
             span,
         } = clause;
         WrittenProvidesClause {
@@ -1162,6 +1163,7 @@ impl Copier {
             spec: plain(spec),
             spec_view: self.value(spec_view),
             conditions: self.provision_conditions(conditions),
+            block_rules: plain(block_rules),
             span: plain(span),
         }
     }
@@ -1282,7 +1284,6 @@ impl KnowledgeBase {
             domain_jobs: plain(&self.domain_jobs),
             rule_members: plain(&self.rule_members),
             block_jobs: plain(&self.block_jobs),
-            domain_value_face_declined: plain(&self.domain_value_face_declined),
             sort_domain_declined: plain(&self.sort_domain_declined),
             sort_alias_index: plain(&self.sort_alias_index),
             alias_targets: plain(&self.alias_targets),

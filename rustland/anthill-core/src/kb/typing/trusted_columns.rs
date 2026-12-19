@@ -408,7 +408,7 @@ pub(super) fn domain_holds_every_value(kb: &mut KnowledgeBase, ty: &Value) -> bo
                 continue;
             }
             match kb.sort_domain(head).map(|entry| entry.kind) {
-                Some(crate::kb::fill_derive::SortDomainKind::Written) => return false,
+                Some(crate::kb::fill_derive::SortDomainKind::Written(_)) => return false,
                 // A sort parameter in a field type stands for the argument `ty` writes, which
                 // the walk reads where it is written.
                 _ => {

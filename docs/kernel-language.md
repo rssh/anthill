@@ -180,7 +180,7 @@ Description blocks can appear in three positions:
 
    **Every rule that stores a clause, every fact and every constraint has a label** (WI-20261121-MVQP8). One written without — a `fact` always is — gets the label it would have if one were written: the name of the predicate its head states, `-`, and an 8-character hash of its content, `pos-K3M9Q2XA`. An equation is named by its subject, a quantified constraint by its innermost consequent; a head that states no predicate (an operator, a variable, `⊥`, an aggregation) by its kind, `rule-…`, `fact-…`, `constraint-…`. The hash is of the clause's **canonical form** — its kind, then its tokens with comments and description blocks left out and each variable renamed by its first occurrence — so another clause never changes a label, renaming a variable or reformatting leaves it, and `fact p(1)` and `rule p(1) :- true`, one clause, share one; changing what the clause says changes it.
 
-   A generated label is an ordinary name (an identifier may hold `-`) and is in every respect a written one: it is defined in its scope, it is the target of the clause's blocks, `describe` and `using` reach it, a constraint is reported by it (§6.2), and a multi-head rule takes its first head's. A message that names a clause by its label says where the clause is written. **A clause the loader derives has a label too** (WI-20261121-G8E02, proposal 075). It has no text to generate one from, so its label is the name of what derived it. An induction principle's one clause is labeled `<Sort>.induction` (`IntList.induction`), and a sort domain's own clause `<Sort>.domain`: the principle's and the domain's own names. A domain's case for a constructor is labeled with the domain's name, `-` and the constructor's (`IntList.domain-i_cons`). A bodied operation's defining rule is `<op>__defeq`, and an ordinary denial's goals clause `<label>-goals` (a quantified constraint stores none, §6.2). Any other clause the loader derives is a row about a declaration: a reflect row (`SortInfo`, `EntityInfo`), a provision, or an operation's equation. It is labeled as a fact written without a label is, by the predicate's name, `-` and a hash of the row, under the declaration it is about (`IntList.SortInfo-K3M9Q2XA`). Only the principle's and the domain's labels are names a program can write. Every other derived label is made for its one clause: a proof prints it, and no written name resolves to it. So every clause the loader stores has a label, and a proof names each clause it uses by it (§8.3, *The proof of a goal*). A fact a program asserts while it runs is not the loader's and has none. A body-less rule **declaration** (proposal 061, §5.3) stores no clause and takes no label — a label on one is refused, because a declaration stores no clause for a citation to cite — and its target is the predicate symbol it brings into existence, a `DescriptionInfo.target` of exactly the kind a `sort` or an `operation` gets.
+   A generated label is an ordinary name (an identifier may hold `-`) and is in every respect a written one: it is defined in its scope, it is the target of the clause's blocks, `describe` and `using` reach it, a constraint is reported by it (§6.2), and a multi-head rule takes its first head's. A message that names a clause by its label says where the clause is written. **A clause the loader derives has a label too** (WI-20261121-G8E02, proposal 075). It has no text to generate one from, so its label is the name of what derived it. An induction principle's one clause is labeled `<Sort>.induction` (`IntList.induction`). A domain's case for a constructor is labeled with the domain's name, `-` and the constructor's (`IntList.domain-i_cons`). A bodied operation's defining rule is `<op>__defeq`, and an ordinary denial's goals clause `<label>-goals` (a quantified constraint stores none, §6.2). Any other clause the loader derives is a row about a declaration: a reflect row (`SortInfo`, `EntityInfo`), a provision, or an operation's equation. It is labeled as a fact written without a label is, by the predicate's name, `-` and a hash of the row, under the declaration it is about (`IntList.SortInfo-K3M9Q2XA`). Only the principle's and the domain's labels are names a program can write. Every other derived label is made for its one clause: a proof prints it, and no written name resolves to it. So every clause the loader stores has a label, and a proof names each clause it uses by it (§8.3, *The proof of a goal*). A fact a program asserts while it runs is not the loader's and has none. A body-less rule **declaration** (proposal 061, §5.3) stores no clause and takes no label — a label on one is refused, because a declaration stores no clause for a citation to cite — and its target is the predicate symbol it brings into existence, a `DescriptionInfo.target` of exactly the kind a `sort` or an `operation` gets.
 2. **After `describe Name`** — standalone, can reference any named symbol. Appends to existing descriptions.
 3. **After a variable (`?` or `?name`), closed by trailing `?`** — describes what the variable represents in that rule, constraint, fact, or operation contract. The trailing `?` delimiter disambiguates variable descriptions from declaration descriptions.
 
@@ -2410,10 +2410,6 @@ existential readings of the same list:
   its body (WI-20261115-YR3N7). This is what makes a typed relational head a
   GENERATOR, and what CHECKS a bound value; see *A closed sort defines its domain*
   under the rule section, where the rule that reads it is written up.
-- `<Sort>.domain` — that same domain as a first-class `Relation` value: a clause
-  of its own, typed at the sort, that hands the sort's dictionary to the domain.
-  Derived for a sort with constructors, unless the sort writes its own `domain`,
-  in which case the written relation is the value face.
 
 Both take the constructors in DECLARATION order, from one walk, so their case
 orders cannot disagree.
@@ -3209,8 +3205,7 @@ the clause is a clause, and the generated guard becomes its whole body. What
 keeps its loud rejection is the **untagged equational** head, which has neither
 reader — no rewrite fires it, and it is not a relational clause.
 
-**A closed sort defines its DOMAIN (proposal 060 §2.2, WI-743; the value face,
-WI-20260911-WT8WG).** A sort with
+**A closed sort defines its DOMAIN (proposal 060 §2.2, WI-743).** A sort with
 constructors already says what its inhabitants are; a typed relational head is
 what RANGES over them. The loader derives, from the same constructor list the
 induction principle is derived from, one clause of a member relation — "`?x` is
@@ -3531,45 +3526,11 @@ A column the citation leaves free is generated, and is handed the plain dictiona
 Every goal of a clause that holds a cut is handed the plain dictionary.
 The cut would commit past the cells a trusted callee's fill no longer fills before it.
 
-**`<Sort>.domain` is the VALUE face of the same relation** — the sort's domain
-cited by name, as an ordinary `Relation` (proposal 052). It is DERIVED beside the
-clause above, in the sort's own scope, the way `<Sort>.induction` is; the author
-writes no domain expression at either face:
-
-```
-Colour.domain(?x)  ==  domain_member(?x, Colour)
-
-Colour.domain            -- Relation[T = (x: Colour), E = {Error}]
-Colour.domain.takeN(5)   -- three rows, every one definite
-Colour.domain.where(lambda c -> eq(c.x, red()))
-```
-
-Its column is typed at the sort, so `Colour.domain.head.x` is a `Colour`. An
-infinite domain is a lazy stream like any other (`Nat.domain.takeN(4)` is `z`,
-`s(z)`, `s(s(z))`, `s(s(s(z)))`); a `Relation` has no full drain to flounder in.
-
-**`<Sort>.domain` is superseded by `SortDomain[T].fill`** (proposal 060 §2.3,
-2026-11-02). It still answers — `List[T = Letter].domain` through the dictionary its
-bracket builds; bare `List.domain` is refused — but a domain wanted as a value is a
-typed rule cited by name (`rule colours(?x: Colour) :- true`, then
-`colours.takeN(5)`), which also reaches the domain of a type variable. `Bool`,
-derived after the decision, has no `.domain` at all (user, 2026-11-27): every
-fill reaches its clauses through the dictionary, and `Bool.domain` names nothing,
-refused at load as a goal and as a citation.
-
-**Any sort may write its own `domain`**, as a relation `domain(?x)` in the sort's
-body, and it then REPLACES the derivation for that sort — today's wrapper pattern
-(a `Palette` sort plus three facts) is a hand-written domain the language gave no
-name. A written `domain` IS the value face, and the kernel's 2-ary form forwards
-to it. It is DOMAIN-DEFINING, not a generator hint: where a sort defines its
-domain, BOTH modes read it, so a value that conforms to the sort but is not a
-member is REFUTED. A `domain` in a sort's scope that is not a relation of that
-shape — an operation, a const — is not the sort's domain and changes nothing; a
-sort in that position has a domain and no `.domain` to cite it by. (A FIELD named
-`domain` is not such a case: a field is reached through its entity, so
-`Address.domain` the relation and `addr.domain` the field coexist.) A rule-local
-narrowing ("this rule's `x` ranges over a subset") stays an ordinary body goal, as
-today.
+A domain wanted as a value is a typed rule cited by name.
+`rule colours(?x: Colour) :- true` holds every `Colour`.
+`colours.takeN(5)` gives three rows.
+A sort's domain has no name of its own: `Colour.domain` names nothing.
+A rule named `domain` in a sort's body is an ordinary rule.
 
 **Not yet:** an ABSTRACT `T` (a type-variable bound introduced by the rule's own
 bracket) does not enumerate — nothing is derived for a spec, so the bound keeps
@@ -8406,7 +8367,7 @@ end
 
 `SortedSet[T = Int64, O = Descending]` is a `Set` where `Descending` provides `Ord[T = Int64]`; `SortedSet[T = String, O = ByLength]` is none, though `String` has the `Ord` the plain `:- Ord[T]` would ask about. The goal is asked of that provider alone, never searched: a dispatch through the provision, a value converted to the spec, and a direct call of a member of its `where` block are each refused where it does not provide the spec, naming it; where the type binds the slot to no provider sort (an enclosing declaration's parameter), there is none to ask, and it is refused. The name must be a named requirement slot of the providing sort: a plain type parameter binds a type, which the plain spelling asks about. A condition's bindings are held to its spec as the provided spec's are: a name that is no parameter of the spec and no operation it reaches is a load error (before, `:- Ord[T = T, Foo = O]` loaded with `Foo` read by nothing).
 
-**A provision's conditions are in scope exactly for the members written in its `where` block** (proposal 066). The block — `provides X :- goals where … end`, or `where { … }` — holds operations and rules. Each operation is a member **the provided spec itself declares**; they remain ordinary operations of the carrier (`Pair.eq`), found by the same rules, and conform to the spec's signature unchanged. A rule is a rule member the spec declares, as `SortDomain`'s `fill` (§5.3), or a helper the block's rules call (proposal 077). Every rule of the block is the block's own: no name outside the block reaches it. Every other body of the carrier sees only the sort-level `requires` and its own operation-level `requires`: reading a condition from outside its block is a load error naming the block, and so is reading a *sibling* provision's condition from inside one. A helper that needs a condition states it as its own `requires`. The one-line clause is a provision with no members of its own (backed by the spec's defaults, or by derived structure); its conditions reach no body. A block is admitted in a sort or enum body only, and `where` with no `:- goals` is legal.
+**A provision's conditions are in scope exactly for the members written in its `where` block** (proposal 066). The block — `provides X :- goals where … end`, or `where { … }` — holds operations and rules. Each operation is a member **the provided spec itself declares**; they remain ordinary operations of the carrier (`Pair.eq`), found by the same rules, and conform to the spec's signature unchanged. A rule is a rule member the spec declares, as `SortDomain`'s `fill` (§5.3), or a helper the block's rules call (proposal 077). Every rule of the block is the block's own: no name outside the block reaches it. Every other body of the carrier sees only the sort-level `requires` and its own operation-level `requires`: reading a condition from outside its block is a load error naming the block, and so is reading a *sibling* provision's condition from inside one. A helper that needs a condition states it as its own `requires`. A `provides` line with no block uses the sort's own operations and rules of the names the spec declares; its conditions reach no body. A rule written inside a `where` block belongs to the block only. A name written both in the sort and in its block is refused at load. If neither writes a name, the spec's default or the derived one is used. If there is none, the `provides` line is refused at load. A block is admitted in a sort or enum body only, and `where` with no `:- goals` is legal.
 
 A sort-level `requires` keeps its meaning (it conditions **every** provision, and supplies every body's evidence) and the two compose. **Each provision has a dictionary layout of its own** (066 §7): its chain is the carrier's sort-level `requires` followed by that provision's conditions, and it is the frame of the provision's members and the provider half of every dispatch through the provision; an operation outside every block has the sort-level chain alone. The sort-level slots carry one name in every chain of a carrier, so a body of the carrier calling another reads the caller's frame by name where the callee's chain is the caller's or the sort-level one; a direct call to a member of a provision the caller is not in builds that member's dictionary at the call, its conditions resolved in the caller's scope (the caller's own `requires` included). A member backs **only its own provision**: another spec of the carrier that declares a member of the same name has no such member from it, and is refused at load unless backed otherwise. Two or more clauses of one spec are **alternatives** — the provision holds where one clause's conditions resolve — and contribute no slot; such a spec may not carry a `where` block yet (a member is still named `Carrier.op`). **A `requires` on an operation is a condition of that operation, and every call of it meets it**, whether the call names the operation or reaches it through a dictionary: the call fills it at its own types, or from the caller's own `requires`, and a call that can do neither is a load error. A spec operation's default body is that operation's body, so its `requires` are the operation's. With `sort Show { sort T = ?; operation show(x: T) -> String requires Pretty[T] = Pretty.pretty(x) }`, `viaShow[A](a: A) -> String requires Show[T = A] = Show.show(a)` is a load error until it also declares `requires Pretty[T = A]`; `viaShow(box(n: 1))` then fills both at `Box`.
 

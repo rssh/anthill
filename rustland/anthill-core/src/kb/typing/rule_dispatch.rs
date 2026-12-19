@@ -1931,17 +1931,6 @@ fn subgoal_shape_error(
     if kb.is_namespace_only(*functor) {
         return None;
     }
-    // 077 S3b.6b++ — a sort's `.domain` that no clause holds: the sort has no domain, or its
-    // domain is held under another name. Its name is minted before the derivation can decline
-    // (`load::mint_domain_value_face_name`), so it names something, and the goal answered
-    // nothing, in silence. MEASURED: `rule r(?x) :- Hs.domain(?x)`, over a `sort Hs[T]` whose
-    // field holds a `Map`, loaded and answered nothing. A citation of it as a relation value
-    // gives the reason (`relation_columns_and_params`); a goal gives the same one.
-    if kb.rules_by_functor_iter(*functor).next().is_none() {
-        if let Some(e) = domain_value_face_refusal(kb, *functor, Some(occ.span.span)) {
-            return Some(e);
-        }
-    }
     let mut shapes: Vec<(usize, Vec<Symbol>)> = Vec::new();
     for rid in kb.rules_by_functor_iter(*functor) {
         // No readable shape ⇒ no proof; say nothing at all.

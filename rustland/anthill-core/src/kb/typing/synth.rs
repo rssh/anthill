@@ -1790,6 +1790,23 @@ fn sort_type_value_instance(
 /// sort's type, an arrow read as its `Function` application (kernel-language §4.4), `Nothing` as
 /// its sort. `None` for any other goal — a type parameter's, which has no domain of its own, and a
 /// sort's that writes its domain, which a provision answers.
+/// The sort a `SortDomain` / `Fillable` goal asks at, and the reason the derivation recorded
+/// for giving it no domain ([`KnowledgeBase::sort_domain_decline_reason`]); `None` for another
+/// spec, a binding that names no sort, or a sort that was not declined.
+fn declined_domain_of<'k>(kb: &'k KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, &'k str)> {
+    if !is_domain_spec(kb, goal.spec_sort) {
+        return None;
+    }
+    let [(_, written)] = goal.bindings.as_slice() else {
+        return None;
+    };
+    let sort = match extract_type(kb, written) {
+        TypeExtractor::SortRef(s) | TypeExtractor::Parameterized { base: s, .. } => s,
+        _ => return None,
+    };
+    Some((sort, kb.sort_domain_decline_reason(sort)?))
+}
+
 fn domain_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)> {
     if !is_domain_spec(kb, goal.spec_sort) {
         return None;
@@ -2911,6 +2928,18 @@ pub(super) fn resolve_inner<'a>(
                      the one a named requirement slot binds — and not of any other that \
                      provides `{1}`; bind the slot to a provider of it",
                     kb.qualified_name_of(carrier.sort),
+                    kb.qualified_name_of(goal.spec_sort),
+                )
+            }
+            // 077 S3b — a `SortDomain` (or `Fillable`) asked at a sort the derivation DECLINED:
+            // the sort has no domain, and the reason was recorded where it was declined (a field
+            // whose type has none, `fill_derive`). Saying it here is the only place it is said
+            // since the value face `<Sort>.domain`, which carried it, was removed; the advice
+            // below — "declare `provides`" — cannot repair a field.
+            None if let Some((sort, reason)) = declined_domain_of(kb, goal) => {
+                format!(
+                    "`{0}` has no domain, so no provider answers `{1}` at it: {reason}",
+                    kb.qualified_name_of(sort),
                     kb.qualified_name_of(goal.spec_sort),
                 )
             }

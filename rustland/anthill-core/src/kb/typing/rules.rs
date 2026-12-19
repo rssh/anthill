@@ -700,7 +700,7 @@ fn install_inferred_column_bounds(
     var_types: &HashMap<u32, Value>,
 ) {
     // The typed-head pass's own population ([`install_typed_head_domain_goals`]), and not a
-    // sort's `fill` of any kind: a hand-written domain's clause is its own generator.
+    // sort's `fill` of any kind: a `SortDomain` block's clause is its own generator.
     if kb.is_directional_equation(rid) || own_fill_kind(kb, rid).is_some() {
         return;
     }
@@ -893,8 +893,7 @@ fn body_with_written_type_calls(
 /// outside the set `desugar_target::ALL` obliges its readers to cover. It is looked
 /// up rather than written for the same reason `find_dictionary` is — `anthill.kernel`
 /// is not implicitly imported, so no source `domain(…)` reaches this symbol unless the
-/// author names the namespace, which is what makes WI-743's user-defined `domain`
-/// member a DIFFERENT name rather than a capture of this one.
+/// author names the namespace.
 pub(crate) const TYPE_DOMAIN_GOAL: &str = "anthill.kernel.domain";
 
 /// WI-20260925-SHED7 — the type test a FILLABLE typed-head bound runs in front of its body,
@@ -1141,9 +1140,8 @@ pub fn is_typed_head_domain_goal(kb: &KnowledgeBase, goal: &NodeOccurrence) -> b
 /// domain mechanism"). With `?x` bound it fills `?x` in mode (in) — a membership test, which
 /// for a derived domain or a primitive's waiting check is also the type test; with `?x`
 /// unbound it GENERATES. What it is depends on what the bound names:
-///   * a GROUND type with a domain — `Colour.domain(?x)`, the provider's `fill` called by
-///     name, where the sort's `fill` reads no dictionary; else `apply_domain(B, ?x)`, the
-///     dictionary built from the type (`List[T = Letter]`);
+///   * a GROUND type with a domain — `apply_domain(B, ?x)`, the dictionary built from the type
+///     (`Colour`, `List[T = Letter]`);
 ///   * a type MENTIONING A VARIABLE — `apply_domain(?d, ?x, B)`, which first CONFORMS (reads
 ///     `?x`'s type into `B`'s variables: the tie between two columns) and fills through
 ///     `?d`, the clause's implicit `SortDomain` parameter a citation routes — the read
@@ -1234,7 +1232,7 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
         ) {
             continue;
         }
-        let written_domain = own_fill == Some(crate::kb::fill_derive::SortDomainKind::Written);
+        let written_domain = matches!(own_fill, Some(crate::kb::fill_derive::SortDomainKind::Written(_)));
         let body: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
         // IDEMPOTENT by provenance: a second run finds its own stamp and stops. The typer is
         // not guaranteed to run once per KB, and generating twice would fill twice.

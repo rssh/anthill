@@ -7198,3 +7198,241 @@ Asked by the user on the way, and answered with those programs:
 Decided with the user (2026-12-18): "So, if Inside have type-param T, then domain should be for
 Inside[T]. (or Inside. Note, that type-parameters are synomim to ligical type-vars)"; then the text,
 "Apply as shown".
+
+### The old domain spellings, removed (built 2026-12-18)
+
+Decided with the user (2026-12-18): "but we removed domain ? Where it left - it need to be
+removed"; "as the next step"; then "we can not bother. Just delete all special handling of
+domain".
+
+**What was removed.** Two spellings that read or wrote a sort's domain outside `SortDomain`:
+- The derived VALUE FACE `<Sort>.domain` (WI-20260911-WT8WG). Before, this loaded:
+  ```anthill
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  rule viaGoal(?x) :- Colour.domain(?x)
+  sort Driver
+    operation qFace() -> Int64 effects {Error} = Colour.domain.takeN(5).length()
+    operation qList() -> Int64 effects {Error} = List[T = Colour].domain.takeN(5).length()
+  end
+  ```
+  `viaGoal` answered `red`, `green`, `blue`; `qFace` 3; `qList` 5. Now the loader mints no
+  `.domain` name, so each of the three is refused at load as an unknown name is ("names
+  nothing", "unknown functor"). A domain wanted as a value is a typed rule cited by name:
+  `rule colours(?c: Colour) :- true`, `colours.takeN(5)` is 3.
+- A sort's own `rule domain(?x)`, which REPLACED the sort's derived domain. Before,
+  `sort Hue { entity hr; entity hg; rule domain(?x) :- ?x <=> hr() }` gave `?x: Hue` and
+  `SortDomain[Hue].fill` the one value `hr`. Now it is an ordinary rule: the column and `fill`
+  give `hr`, `hg`, and `Hue.domain(?x)` gives `hr`.
+- With them, three refusals: a 2-ary `domain` in a sort ("has a 2-ary clause"), a `domain` rule
+  beside a `SortDomain` block ("writes its domain twice"), and a `domain` rule in a sort with type
+  parameters (WI-743). Each refused a spelling that no longer means anything special.
+
+The programs are in `docs/measurements/077-s3b/old-domain/` (`face.anthill`, `body.anthill`);
+`run.sh` runs them through the CLI, `before.txt` on 9637f3be6 with the `SortDomain` step and
+`after.txt` with this one.
+
+**Sites.** `kb/load.rs`: `mint_domain_value_face_name`, `DefinePass::exit_scope` and the
+free-standing `entity E`'s mint removed; `derive_sort_domains` reads a `SortDomain` block only.
+`kb/fill_derive.rs`: `value_face_symbol`, `emit_value_face`, `is_finite_primitive_qn` removed; an
+infinite primitive's `fill` is the internal `<P>.__fill` (it was `Int64.domain`), as every derived
+sort's is. `kb/mod.rs`, `layer.rs`, `deep_clone.rs`: the `domain_value_face_declined` record
+removed. `kb/typing/relation.rs`, `rule_dispatch.rs`: `domain_value_face_refusal` removed. The
+labels of a derived domain's cases are unchanged (`IntList.domain-i_cons`).
+
+**Where a sort has no domain, the refusal says why.** The value face carried the reason the
+derivation recorded (`KnowledgeBase::sort_domain_decline_reason`): `Hs.domain(?x)`, over
+`sort Hs[T] { entity hs(m: Map[K = T, V = Unit]) }`, was refused naming the field. With the face
+gone nothing read the record, and `SortDomain[Hs[T = Int64]].fill(?x)` was refused "no impl
+provides `SortDomain`; declare `provides …` on the carrier or on a witness sort", advice that
+cannot repair a field (review finding). Now: "`Hs` has no domain, so no provider answers
+`SortDomain` at it: field `m` of constructor `Hs.hs` has a type with no `SortDomain`"
+(`typing::synth::declined_domain_of`).
+
+**Tests.** `wi_v69ps_s3b_old_domain_spellings_test` (new, 4 rows): the face names nothing, with
+the control `colours` (3); a rule named `domain` is ordinary (2, 2, 1); a second load does not
+double the domain (3 clauses); a sort with no domain says why, with the control `Hs` over a
+`Bool` field (2). `wi_wt8wg_domain_value_face_test` deleted (17 rows, all of the face; its
+kernel-test row is held by `wi_dapcn_s35e_no_type_off_a_value_test` and others). Moved to the new
+spellings: `wi743` (the narrowing written in a `SortDomain` block; the explicit member goal on
+`Colour.__fill`; the 2-ary refusal's row deleted), `wi_5tk6b` (`Int64.domain` names nothing),
+`wi_shed7` (`List[T = Letter]`'s domain cited through a typed rule), `wi_g8e02` (the face's label
+row taken out), `wi_v69ps_s3b6pp` (the face-refusal row deleted), `wi_v69ps_s3b_check_member`
+(`Pal` writes a block), `wi_v69ps_provision_rule_members` (the "twice" row deleted), and the
+docs of `wi_5g28a`, `wi_yr3n7`, `wi_9wvt7`. The example `classic-mini/map-colouring` counts its
+colours with `colours.takeN(9)` (README too): 6 and 3, as before.
+
+**Back-outs** (MEASURED 2026-12-18). The removal: `before.txt` against `after.txt`, above —
+`the_value_face_names_nothing` and `a_rule_named_domain_is_an_ordinary_rule` fail on the build
+before. The reason: `declined_domain_of` answering `None`, `a_sort_with_no_domain_says_why` fails
+and the three other rows pass.
+
+**The review** (/code-review high, 2026-12-18), four findings: the reason nothing showed (fixed,
+above); a leftover alias in `derive_sort_domains` (fixed); kernel-language.md still describing
+`<Sort>.domain` (applied, below); WI-20260911-WT8WG open for a feature now removed (asked of the
+user).
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with the `SortDomain` step and this one):
+`scripts/test.sh` 13 696 / 0 / 26, 36 binaries (13 711 − 17 − 2 deleted + 4 new).
+`scripts/families.sh`: green, no verdict moved. One stdlib file changed, a comment
+(`reflect.anthill`).
+
+**Measured for the next step.** `docs/measurements/077-s3b/rule-member/` (`run.sh`,
+`before.txt`): a one-line `provides` of a spec with an operation member takes the sort's own
+operation (`op-oneline`, 7); one of a spec with a rule member does not take the sort's own rule
+(`rule-oneline` warns at run time, "implements no rule `pick`"; `sd-oneline` ignores the sort's
+own `fill`). The user (2026-12-18): "It should be the same." The spec text for it is shown, not
+applied.
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md, four places:
+- The labels of derived clauses (§1, "A clause the loader derives has a label too"): the clause
+  "and a sort domain's own clause `<Sort>.domain`: the principle's and the domain's own names"
+  deleted. The next sentence was kept as shown: "A domain's case for a constructor is labeled with
+  the domain's name, `-` and the constructor's (`IntList.domain-i_cons`)". It now says "the
+  domain's name" where §5.3 says a sort's domain has no name; a wording without it was offered to
+  the user.
+- §5.1, the derived members of a closed sort: the `<Sort>.domain` bullet deleted.
+- §5.3, the heading "A closed sort defines its DOMAIN": "; the value face, WI-20260911-WT8WG"
+  dropped.
+- §5.3, the three paragraphs "`<Sort>.domain` is the VALUE face …", "`<Sort>.domain` is superseded
+  by `SortDomain[T].fill` …" and "Any sort may write its own `domain` …" replaced by: "A domain
+  wanted as a value is a typed rule cited by name. `rule colours(?x: Colour) :- true` holds every
+  `Colour`. `colours.takeN(5)` gives three rows. A sort's domain has no name of its own:
+  `Colour.domain` names nothing. A rule named `domain` in a sort's body is an ordinary rule." What
+  the third paragraph said that still holds, that a written domain refutes a value of its sort it
+  does not list, is said where a written domain's `check` is (§5.3, "A written domain's `check` is
+  derived from its `fill`"; and "A written domain may list fewer values than its sort has").
+
+Decided with the user (2026-12-18): "Apply as shown".
+
+### A `provides` line takes the sort's own rules (built 2026-12-18)
+
+Decided with the user (2026-12-18): "It should be the same." — a rule member is taken as an
+operation member is. The spec text (kernel-language §8.7), "Apply as shown": "A `provides` line
+with no block uses the sort's own operations and rules of the names the spec declares; its
+conditions reach no body. A rule written inside a `where` block belongs to the block only. A name
+written both in the sort and in its block is refused at load. If neither writes a name, the
+spec's default or the derived one is used. If there is none, the `provides` line is refused at
+load."
+
+The program it is about:
+
+```anthill
+namespace demo
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[T = Colour]
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end
+```
+
+Before, `q` warned at run time, "`Colour` implements no rule `pick` of `Pick`", and answered
+nothing. Now it answers `red`.
+
+**What was built.**
+- The parse IR says whether a `provides` clause has a block, and the names of the rules it writes
+  (`ProvidesClause::block_rules`); the loader keeps them on `WrittenProvidesClause`.
+- `load::file_line_members`, at the drain after `file_block_members`: for a clause with no block,
+  or a block of operations alone, each rule member the spec declares is the provider's own rule
+  of that name (`load::own_rule_of`). It is filed as written in the sort
+  (`kb::WrittenIn::Sort`). A provider that writes none is refused. A forwarding (`Mid provides
+  Pick[T = T]`) owes nothing (`typing::written_provision_forwards`).
+- `load::file_block_members`: a member a block does not write is the provider's own rule of that
+  name, as an operation the block does not write is the provider's own (MEASURED for operations,
+  before the step: a block that writes `b` beside a sort's own `a` answers 1 for `a` and 2 for
+  `b`). Where neither writes it, the block is refused, and the sentence now names the sort.
+- `load::derive_sort_domains`: a `provides SortDomain` line takes the sort's own `fill` as its
+  domain, and its own `check` beside it. With no own `fill`, the domain is derived, as before.
+- Refused at load, new: a name written in the sort and in its block (`Loader::admit_block_rule`);
+  a member rule that takes another number of arguments than the spec declares
+  (`load::member_arity_misfit`), in a block too — before, a block's `pick(red, red)` for `rule
+  pick(?x)` loaded and the dispatch answered nothing; a block's `fill` beside the sort's own
+  `check`, and a sort's own `check` on a line with no own `fill` (not built: a domain's `fill`
+  and `check` are read in one place); a written `fill` on a `Fillable` provision, in a line or a
+  block — `Fillable`'s `fill` is the sort's domain and `fill` under a `Fillable` requirement is
+  not dispatched, so it was read by nothing, and before it loaded and the derived domain
+  answered; and a line beside an unconditional block of the same spec at the same sort, which
+  §8.7 already forbids ("a spec provided in two clauses may not carry a block yet"), and which
+  loaded before with the block's rule answering. Beside a conditional block, the block's own
+  refusal ("in another clause too") is the one report, and the line adds none.
+- The dispatch reads the sort's own rule as an ordinary rule: `WrittenIn` is on the rule-member
+  table and on `SortDomainKind::Written`. `lower_apply_member` and `fill_goal` hand it no
+  dictionary; the waiting clause in front of its `check` hands its cases nothing; the weave of a
+  conditional block's reads skips it; a copy of its `fill` in a derived `check` is not read as a
+  block's clause (`KnowledgeBase::is_clause_of_a_block`). No program that loads tells these apart
+  today: a sort's own rule that reads its spec at its own parameter is refused at load
+  (`rule-cond`, `rule-cond2`, `rule-cond3`, `sd-cond`), so a dictionary has nothing to reach.
+
+**Measured.** `docs/measurements/077-s3b/rule-member/` — `run.sh`, 29 programs; `before.txt` on
+the build before the step, `after.txt` on the build after. The build before was made in the
+scratchpad from 9637f3be6 with the saved `SortDomain` step and the removal step's diff applied,
+without that step's two review fixes, which touch no rule member; on the six programs measured
+earlier on the real build, it printed the same, but for the paths. What moved:
+
+| program | before | after |
+|---|---|---|
+| `rule-oneline`, `rule-req`, `witness`, `cond-line`, `own-reads`, `op-block-own` | run-time "implements no rule `pick`" | `red`; 1; `green`; `box(v: a)`; `red`, `green`; `red` |
+| `sd-oneline` | `hr`, `hg` | `hr` |
+| `sd-check` | `hg` holds | `hg` refuted (the sort's own `check`) |
+| `sd-own-reads` | `hr`, `hg`, `hb`; 3 | `hr`, `hg`; 2 |
+| `block-own` | refused: the block writes no `pick` | `pick` `green` (the sort's), `spare` `red` (the block's) |
+| `rule-noown`, `rule-arity` | loaded; run-time "implements no rule" | refused at load |
+| `rule-both`, `sd-both` | loaded; the block's rule answered | refused at load |
+| `block-arity` | loaded; no answer | refused at load |
+| `sd-mixed`, `sd-owncheck` | loaded; the derived `check` answered | refused at load |
+| `fillable-line`, `fillable-block` | loaded; the derived domain answered | refused at load |
+| `block-and-line` | loaded; the block's `pick` answered, `red` | refused at load: "provides `Pick` in another clause too, which has a `where` block" |
+
+Unchanged, by design: `op-*`, `rule-block`, `spec-forward` (`red`), and the four `*-cond*`
+refusals.
+
+**Tests.** `wi_v69ps_s3b_line_rule_members_test` (new, 7 tests). Back-outs, MEASURED one at a
+time with temporary switches, each named at its test: the line's filing (5 tests fail), the
+`SortDomain` line (2), the both-check (1), the arity check (1), the block's own fallback (1), the
+mixed refusal (1), the forwarding guard (1), the `Fillable` block refusal (1). The five dispatch
+branches above, backed out one at a time, fail nothing, as said.
+
+**Moved.** `wi_v69ps_provision_rule_members_test`'s `DOMAINS` wrote a rule of `Colour`'s own
+named `fill` beside its `SortDomain` block (decided 2026-12-03: "a head in a block always names
+the block's own rule", so the two stood apart). §8.7 now refuses the pair; the row keeps the
+block's domain and `Nat`'s recursion, and the pair's refusal is `both_fill` in the new test.
+
+**The review** (/code-review high, 2026-12-18), six findings. Fixed: a `Fillable` line's own
+`fill` filed and read by nothing (now refused, line and block); an unrelated rule `check` of two
+arguments refused with the wrong sentence (it now names the arity); alternatives of one spec
+refused once per clause (now once); this record's word on how `before.txt` was made. Left for the
+user: kernel-language §8.7 does not yet state the block's fallback, the arity rule, and the two
+`fill`/`check` refusals; and the both-check covers a block's helpers as well as its members,
+which the approved text says ("a name") and proposal 077 §2 had said never collide.
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with the `SortDomain` step, the removal step and
+this one): `scripts/test.sh` 13 703 / 0 / 26, 36 binaries (13 696 + the 7 new).
+`scripts/families.sh`: green, no verdict moved. A first run failed two rows of
+`wi_v69ps_provision_rule_members_test`: `DOMAINS`' own `fill` beside its block (moved, above), and
+a conditional block beside a line of the same spec, refused twice where the row pins one refusal
+(the line now stands aside there, above). No stdlib file changed in this step.
+
+The two controls (MEASURED 2026-12-18, the same tree):
+- `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p
+  anthill-core`: 12 607 / 0 / 9, the oracle observed ON.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_FRESH_LOAD=1 scripts/test.sh -p anthill-core`: 12 606 / 1 / 9.
+  The one is `wi_64272`'s `a_later_load_may_not_make_a_sealed_specs_member_a_row`, with the two
+  `Monad` refusals (`provides Monad[M = Option]` at 33:3, and `Result`'s) that WI-20261205-ZJNDG
+  records under this recipe since 2026-11-26: its subject is a later load, which the one-call
+  recipe has none of. Not this step's. The ticket's five other rows under this recipe pass now.
+
+**Not settled with the user.** The spec text for the block's fallback, the arity rule, where a
+domain's `check` is written and the `Fillable` refusal (offered, not applied); whether the
+both-check covers a block's helpers, as the approved text's "a name" does today.

@@ -39,9 +39,11 @@
 //!  * [F] the bound's FILLABILITY test in the sweep (a bound filled whenever its head has a
 //!    domain) — 3, all `wi_pw9a0`'s introducer rows: a spec-recorded bound, filled, errors.
 //!  * [S] the STRUCTURAL route of a `SortDomain` read at a citation (the general search) — 3:
-//!    `a_citation_at_a_concrete_instance_enumerates`, `a_parameterised_value_face_is_cited`
-//!    and WT8WG's `a_parameterised_sorts_value_face_is_cited_through_its_bracket` — no
-//!    provision row exists for the search to find, so nothing is routed.
+//!    `a_citation_at_a_concrete_instance_enumerates`, `a_parameterised_value_face_is_cited` (now
+//!    `a_parameterised_domain_is_cited_through_a_typed_rule`) and WT8WG's `a_parameterised_sorts_value_face_is_cited_through_its_bracket` — no
+//!    provision row exists for the search to find, so nothing is routed. (077 S3b removed the
+//!    value face: the second row cites a typed rule at `List[T = Letter]` now, not measured
+//!    under [S], and WT8WG's row went with the face.)
 //!  * [T] TRUSTING a filled `SortDomain` read (checked instead, against the value's type) — 6:
 //!    every row whose dictionary a citation or a caller hands in.
 //!
@@ -82,10 +84,11 @@ namespace shed7
   rule q(?h)        :- Wrap.same([?h], [red()])
 
   rule ints(?w: List[T = Int64]) :- true
+  rule letterLists(?l: List[T = Letter]) :- true
 
   sort Driver
     operation concrete() -> Int64 effects {Error} = Wrap[T = Colour].dom.takeN(5).length()
-    operation letters() -> Int64 effects {Error} = List[T = Letter].domain.takeN(5).length()
+    operation letters() -> Int64 effects {Error} = letterLists.takeN(5).length()
     operation oneInt() -> Int64 effects {Error} = ints.takeN(1).length()
     operation threeInts() -> Int64 effects {Error} = ints.takeN(3).length()
   end
@@ -170,11 +173,12 @@ fn a_citation_at_a_concrete_instance_enumerates() {
     assert_eq!(drive("concrete"), Ok(3));
 }
 
-/// THE PARAMETERISED VALUE FACE — `List`'s `fill` is `List.domain`, cited like any relation;
-/// it was a load error naming 5G28A. Lists come out by length: `[]`, `[a]`, `[b]`,
-/// `[a, a]`, `[b, a]`. [S] reddens it, as it does the row above.
+/// A PARAMETERISED DOMAIN CITED AS A VALUE — a typed rule at `List[T = Letter]`, cited like any
+/// relation (`List.domain`, the value face this row cited until 077 S3b removed it, was a load
+/// error naming 5G28A before SHED7). Lists come out by length: `[]`, `[a]`, `[b]`, `[a, a]`,
+/// `[b, a]`.
 #[test]
-fn a_parameterised_value_face_is_cited() {
+fn a_parameterised_domain_is_cited_through_a_typed_rule() {
     assert_eq!(drive("letters"), Ok(5));
 }
 
@@ -576,7 +580,7 @@ end
 }
 
 /// A provider's `fill` is found through its `SortDomain` entry, so its OPERATION table holds
-/// operations only: `Dictionary.ops` over an `Int64` dictionary lists no `Int64.domain`, a
+/// operations only: `Dictionary.ops` over an `Int64` dictionary lists no `Int64.__fill`, a
 /// relation that cannot be applied. FAILS with the `(S, fill) ↦ S.domain` rows recorded again.
 #[test]
 fn a_domain_relation_is_no_row_of_the_operation_table() {

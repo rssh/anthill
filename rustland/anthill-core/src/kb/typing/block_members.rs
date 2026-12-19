@@ -151,7 +151,10 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
     };
     if let (Some(sort_domain), Some(fill)) = (syms.sort_domain, syms.fill_member) {
         for (decl, entry) in &kb.sort_domains {
-            if entry.kind == crate::kb::fill_derive::SortDomainKind::Written && !entry.conditions.is_empty() {
+            // A block's: the sort's own `fill` reads no condition (`WrittenIn::Sort`).
+            if entry.kind == crate::kb::fill_derive::SortDomainKind::Written(crate::kb::WrittenIn::Block)
+                && !entry.conditions.is_empty()
+            {
                 add(decl.sym(), sort_domain, entry.fill, fill);
                 // 077 S3b — its `check`, written or derived from `fill`, and the cases a derived
                 // one copies from `fill`'s clauses, read through the same dictionary: a case's
@@ -165,8 +168,12 @@ fn conditional_blocks(kb: &mut KnowledgeBase, syms: &BlockSyms) -> Vec<Block> {
             }
         }
     }
-    for (&(provider, spec, member), &relation) in &kb.rule_members {
-        add(provider.sym(), spec, relation, member);
+    // A block's members: the provider's own rule, which a `provides` line takes, reads no
+    // condition (`WrittenIn::Sort`).
+    for (&(provider, spec, member), filed) in &kb.rule_members {
+        if filed.written_in == crate::kb::WrittenIn::Block {
+            add(provider.sym(), spec, filed.relation, member);
+        }
     }
     groups.sort_by_key(|((provider, spec), _)| (provider.to_bits(), spec.to_bits()));
     let mut blocks = Vec::new();
@@ -836,11 +843,7 @@ fn lower_parameter_check_goal(
     // MEASURED (review of step 2): `SortDomain[T = Box[T = Int64]].check(box(v: true))` held
     // over `provides SortDomain[T = Box[T = T]] where rule fill(?x) :- ?x <=> box(v: ?v),
     // SortDomain[T = T].check(?v)`. Left to the routing, which refuses it naming the condition.
-    let relation = match kb.rule_head_value(rid).clone() {
-        Value::Term { id, .. } => kb.head_functor(id),
-        _ => None,
-    };
-    if relation.is_some_and(|r| kb.is_block_rule(r)) || kb.written_check_copy_of(rid).is_some() {
+    if kb.is_clause_of_a_block(rid) {
         return None;
     }
     let d = match reads.at.iter().find(|(v, _)| *v == param_var) {

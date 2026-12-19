@@ -1,0 +1,20 @@
+-- A spec that provides a spec with a rule member, on one line: its members are the spec's.
+namespace rmfwd
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Mid
+    sort T = ?
+    provides Pick[T = T]
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Mid[Colour] where
+      rule pick(red) :- true
+    end
+  end
+  rule q(?x) :- Mid[Colour].pick(?x)
+end

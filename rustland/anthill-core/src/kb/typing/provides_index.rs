@@ -1671,6 +1671,20 @@ pub(super) fn is_param_forwarding<V: TermView>(
             .all(|(_, value)| type_param_local_name(kb, value).is_some())
 }
 
+/// Kernel-language §8.7 — is a written provision of `spec` by `provider`, whose spec view is
+/// `spec_view`, a FORWARDING of the provider's own type parameters (`Mid provides Pick[T = T]`):
+/// a sub-interface whose values are its providers', which leaves the spec's members to them? Read
+/// by `load::file_line_members`, which holds every other provision to the rule members of its
+/// spec.
+pub(crate) fn written_provision_forwards(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec: Symbol,
+    spec_view: &Value,
+) -> bool {
+    is_param_forwarding(kb, provider, spec, &spec_view_bindings_value(kb, spec_view))
+}
+
 /// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Named apart from
 /// the module's existing `ProvisionRow` (which carries a provider and a spec VIEW) —
 /// this one is the raw (carrier, spec base, bindings) triple the pass indexes on.

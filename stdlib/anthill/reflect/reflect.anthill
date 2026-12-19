@@ -239,9 +239,9 @@ namespace anthill.reflect
 
      The relation a provider's `fill` runs is derived beside the sort, a clause per
      constructor — the constructor in its head, so a bound value selects one clause and an
-     unbound one is generated in clause order — or written in it as `domain`; the loader
-     records it as the provider's `SortDomain` entry, so a dictionary finds it by its
-     `impl` (`Colour.domain`, the derived value face, answers `red`, `green`, `blue`). >}
+     unbound one is generated in clause order — or written in its `SortDomain` block; the
+     loader records it as the provider's `SortDomain` entry, so a dictionary finds it by its
+     `impl` (`SortDomain[Colour].fill(?x)` answers `red`, `green`, `blue`). >}
   sort SortDomain
     sort T = ?
     provides Fillable[T = T]

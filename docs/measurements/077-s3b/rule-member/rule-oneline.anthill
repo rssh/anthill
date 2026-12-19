@@ -1,0 +1,15 @@
+-- A one-line provision of a spec with a RULE member: the carrier writes `pick` in its body.
+namespace rmrule
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[Colour]
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end

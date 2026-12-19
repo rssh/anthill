@@ -1,0 +1,15 @@
+-- A `SortDomain` block writes `fill`; the carrier writes `check` in its body.
+namespace rmsdmixed
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    rule check(hr) :- true
+    provides SortDomain[Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  rule q(?x) :- ?x <=> Hue.hg(), SortDomain[Hue].check(?x)
+end

@@ -7,7 +7,7 @@
 //! PARAMETER instead of a member goal — since WI-20260925-SHED7 `apply_domain(?d, ?x, T),
 //! find_dictionary(SortDomain, SortDomain, ?x, out: ?d)` — and a citation fills it from the caller's own
 //! `requires SortDomain[T = X]` slot (§7.3 S2's channel). `apply_domain` runs the domain the
-//! dictionary names: its provider's `domain` relation, `Colour.domain` here. The spec is
+//! dictionary names: its provider's `fill`, `Colour.__fill` here. The spec is
 //! `anthill.reflect.SortDomain`; its instances are DERIVED per sort with a domain
 //! (`kb::sort_domain_derive`), and only on demand.
 //!
@@ -158,8 +158,8 @@ fn a_free_type_variable_with_no_caller_is_refused() {
     );
 }
 
-/// CONTROL — a bound that NAMES its sort. The sweep calls `Colour.domain(?x)` — the member
-/// of `Colour`'s `SortDomain`, dispatched statically because the bound names the provider;
+/// CONTROL — a bound that NAMES its sort. The sweep calls `apply_domain(Colour, ?x)` — the member
+/// of `Colour`'s `SortDomain`, through the dictionary the bound's type builds;
 /// it called the retired `domain_member(?x, Colour)` before SHED7, and the three rows are the
 /// same. FAILS with the ground bound's FILL backed out (`install_typed_head_domain_goals`'
 /// static arm answering `None`, conformance alone): the free `?x` only waits — and sixteen

@@ -1,0 +1,17 @@
+-- The carrier writes `pick` in its body AND in the provision's block.
+namespace rmrboth
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[Colour] where
+      rule pick(green) :- true
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end

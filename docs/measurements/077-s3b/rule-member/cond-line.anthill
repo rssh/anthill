@@ -1,0 +1,22 @@
+-- A one-line provision with a condition; the carrier writes `pick` in its body, reading nothing.
+namespace rmcondline
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  sort Box[T]
+    entity box(v: T)
+    rule pick(?x: Box[T = Letter]) :- ?x <=> box(v: Letter.a())
+    provides Pick[T = Box[T = T]] :- Pick[T = T]
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+  rule direct(?x) :- Box.pick(?x)
+end

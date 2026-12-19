@@ -1,0 +1,22 @@
+-- A one-line rule member reached through a requirement the clause states.
+namespace rmreq
+  import anthill.prelude.{Int64, Error, List}
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(green) :- true
+    provides Pick[Colour]
+  end
+  rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+  sort Driver
+    operation listPicks[X]() -> List[T = (x: X)] effects {Error} requires Pick[T = X], SortDomain[T = X] =
+      picks[A = X]().takeN(10).collect()
+    operation colourPicks() -> Int64 effects {Error} = listPicks[X = Colour]().length()
+  end
+  rule q(?n) :- ?n <=> Driver.colourPicks()
+end

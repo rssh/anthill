@@ -342,7 +342,8 @@ fn met_with_column(
 
 /// WI-20260911-5G28A S1 — the last source, then the verdict. The type the consumer passed
 /// down pins what the bracket, the arguments and the enclosing instance left open —
-/// `operation g() -> Relation[T = (x: List[T = Letter]), …] = List.domain` — adopted only
+/// `operation g() -> Relation[T = (x: List[T = Letter]), …] = lists`, over `rule lists[A](?x:
+/// List[T = A]) :- true` — adopted only
 /// if the whole type unifies, so a mismatch is left for the ordinary expected-type check to
 /// report rather than half-applied here. Then any parameter still free is REFUSED: the
 /// relation value would carry a variable its consumer cannot recover, which is WI-270's
@@ -455,52 +456,6 @@ enum ExpectedRead {
     /// the wrong thing (`-> Relation[T = (x: Wrap[T = Colour], n: String), …] = tagP` over an
     /// `Int64` `n`).
     Refused,
-}
-
-/// WI-20260911-WT8WG — the citation-site diagnostic for a `<Sort>.domain` that was
-/// MINTED but never given a clause, or `None` when `sym` is not such a name.
-///
-/// A SORT WITH NO DOMAIN is why it exists since WI-20260925-SHED7, which gave the
-/// parameterised sort its value face (the case this was written for): a sort whose field
-/// nothing can fill has a minted `.domain` and no `fill` behind it, and its citation says
-/// so. The name is minted in pass 1, before the derivation can decline
-/// (`load::mint_domain_value_face_name`) — without it there is nothing to attach a reason
-/// to, and the author gets "no such member `domain`": true, and useless.
-///
-/// A goal on such a name gets the same reason (077 S3b.6b++, `subgoal_shape_error`), so the
-/// context names the relation in both places.
-pub(super) fn domain_value_face_refusal(
-    kb: &KnowledgeBase,
-    sym: Symbol,
-    span: Option<Span>,
-) -> Option<TypeError> {
-    let qn = kb.qualified_name_of(sym).to_string();
-    let sort_qn = qn.strip_suffix(".domain")?;
-    let sort = kb.try_resolve_symbol(sort_qn)?;
-    // TWO RECORDS, TWO QUESTIONS, and the message must not merge them. The first says
-    // "the domain EXISTS, the name does not" — the sort's `fill` was derived under an
-    // internal name because something else holds this one. The second says the sort has
-    // NO domain at all (a field nothing can fill), which is `sort_domain_decline_reason`'s
-    // own answer. Saying "has a domain" in that second case would be false, so the two get
-    // their own sentence.
-    let (has_domain, reason) = match kb.domain_value_face_decline_reason(sort) {
-        Some(reason) => (true, reason),
-        None => (false, kb.sort_domain_decline_reason(sort)?),
-    };
-    Some(TypeError::Other {
-        site: TypeError::here(),
-        span,
-        context: TypeErrorContext::Rule {
-            name: sym,
-            field: RuleField::Whole,
-        },
-        expected: format!("`{qn}`, the derived domain of sort `{sort_qn}`, as a relation"),
-        actual: if has_domain {
-            format!("sort `{sort_qn}` has a domain but no `.domain` to cite it by: {reason}")
-        } else {
-            format!("sort `{sort_qn}` has no derived domain, so no `.domain` to cite: {reason}")
-        },
-    })
 }
 
 /// The refusal of a dotted name with a segment `internal` to a scope the text is not
@@ -4478,12 +4433,7 @@ fn relation_columns_and_params(
 ) -> Result<(Vec<ClauseColumn>, Vec<(Symbol, Value)>), TypeError> {
     let qn = kb.qualified_name_of(sym).to_string();
     let rids = kb.rule_ids_by_qn(&qn);
-    let first = *rids.first().ok_or_else(|| {
-        // WI-20260911-WT8WG — a derived `<Sort>.domain` whose clause was NOT derived
-        // says WHY, instead of reporting the name as unresolved.
-        domain_value_face_refusal(kb, sym, span)
-            .unwrap_or(TypeError::UnresolvedName { span, name: sym })
-    })?;
+    let first = *rids.first().ok_or(TypeError::UnresolvedName { span, name: sym })?;
     let head_err = |kb: &KnowledgeBase, msg: &str| TypeError::Other {
         site: TypeError::here(),
         span,

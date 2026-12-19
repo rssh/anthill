@@ -474,7 +474,7 @@ pub enum BuiltinTag {
     TypeApplication,
     /// WI-742 (proposal 060 §2) — `anthill.kernel.domain(?x, T)`: the CONFORMANCE check.
     /// Two things are spelled with it since WI-20260925-SHED7: a PRIMITIVE's `fill` — the
-    /// waiting type check, `Int64.domain(?x) :- domain(?x, Int64)` (`kb::fill_derive`) —
+    /// waiting type check, `Int64.__fill(?x) :- domain(?x, Int64)` (`kb::fill_derive`) —
     /// and the whole of a typed head whose type has NO domain (a function type, a tuple, a
     /// spec, an abstract sort; `typing::install_typed_head_domain_goals`). Writable under
     /// `import anthill.kernel.*`.
@@ -10016,7 +10016,7 @@ impl KnowledgeBase {
                 crate::persistence::print::TermPrinter::new(self).print_value(&d),
             ));
         };
-        let Some(relation) = self.rule_member(provider, spec, member) else {
+        let Some(filed) = self.rule_member(provider, spec, member) else {
             return ApplyDomainLowering::Error(format!(
                 "apply_member: `{}` implements no rule `{}` of `{}`",
                 self.qualified_name_of(provider),
@@ -10024,10 +10024,21 @@ impl KnowledgeBase {
                 self.local_name_of(spec),
             ));
         };
+        let relation = filed.relation;
         let args: Vec<Value> = (3..pos_arity)
             .filter_map(|i| goal.pos_arg(self, i).map(|a| a.to_value()))
             .collect();
         let call = self.make_goal_value(relation, args);
+        // The provider's own rule, which a `provides` line with no block takes (kernel-language
+        // §8.7): an ordinary rule of the sort, called as by name. Its conditions reach no body,
+        // so it is handed no dictionary and its reads are its own (`WrittenIn::Sort`).
+        if filed.written_in == crate::kb::WrittenIn::Sort {
+            return ApplyDomainLowering::Goal {
+                goal: call,
+                pin: None,
+                rounds: false,
+            };
+        }
         // The relation's reads of the spec are handed the dictionary, as a `SortDomain` block's
         // `fill` is handed its own (`fill_goal`'s Written arm); any other read is the routing's.
         let spec_canon = self.canonical_sort_sym(spec);
@@ -10418,7 +10429,13 @@ impl KnowledgeBase {
         dict: Value,
     ) -> Value {
         let goal = self.make_goal_value(fill, vec![x]);
-        if kind != super::fill_derive::SortDomainKind::Written {
+        // The sort's own `fill`, which a `provides SortDomain` line with no block takes
+        // (kernel-language §8.7): an ordinary rule of the sort, called as by name, its reads its
+        // own (`WrittenIn::Sort`).
+        if kind == super::fill_derive::SortDomainKind::Written(crate::kb::WrittenIn::Sort) {
+            return goal;
+        }
+        if !matches!(kind, super::fill_derive::SortDomainKind::Written(_)) {
             return if reads > 0 {
                 within_requirements_goal(self, goal, fill, vec![dict; reads])
             } else {
@@ -10556,7 +10573,7 @@ impl KnowledgeBase {
             SortDomainKind::TypeTest => Some(true),
             SortDomainKind::Effect => Some(false),
             SortDomainKind::Derived
-            | SortDomainKind::Written
+            | SortDomainKind::Written(_)
             | SortDomainKind::OuterTypeTest
             | SortDomainKind::TyperOnly => None,
         }
@@ -13270,7 +13287,7 @@ impl KnowledgeBase {
         // one domain. So a dictionary that arrives filled — `apply_domain` handing a
         // provider's `fill` clause its own, or a citation's route — is TRUSTED rather than
         // checked, and `fill` itself refuses a value the dictionary does not describe
-        // (`Colour.domain(7)` has no case). An unfilled read builds the dictionary from the
+        // (`Colour`'s `fill` has no case for `7`). An unfilled read builds the dictionary from the
         // witness's type, ONE LEVEL deep, its conditions pending until `fill` reads them —
         // never by a search among providers, where `SortDomain[?]`'s wildcard would match
         // every candidate (060 §2.3, X9PB4). A witness with no type head yet waits.
