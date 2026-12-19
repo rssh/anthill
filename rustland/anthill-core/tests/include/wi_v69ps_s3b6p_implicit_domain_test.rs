@@ -80,8 +80,11 @@ fn answers(src: &str, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// A RULE OF A SORT TAKES THE `SortDomain` AT ITS SORT'S PARAMETER, with no column at it and no
-/// line written: `go`'s goal at `A`, `goO`'s at `Option[T = A]` (built from `A`'s, one read at
+/// A RULE OF A SORT TAKES THE `SortDomain` AT ITS SORT'S PARAMETER, with no line written. Since
+/// 077 S3b ("Refuse go2 too", 2026-12-19) each clause proves the value it reads there: `go` with
+/// its written `check` at `A`, `goO` and `goF` with the value's type declared in the head (a check
+/// at a type built of `A` is not lowered); before, `el`'s column alone tested it, with no column
+/// at `A`: `go`'s goal at `A`, `goO`'s at `Option[T = A]` (built from `A`'s, one read at
 /// `A`), `goF`'s at the function type `(A) -> A` (built from `A`'s since 077 S3b.6b++; the row read
 /// at the whole-type test `Marker[T = A]` until that step's typer-only rule). A goal of a rule of
 /// the sort with no bracket stands at the rule's own parameters and passes its own read on
@@ -100,16 +103,16 @@ fn a_rule_of_a_sort_takes_the_domain_at_its_sorts_parameter() {
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
-    rule goO(?t) :- opts(?t, ?x), Wrap[T = Option[T = A]].el(?x)
-    rule goF(?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
+    rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule goO(?x: Option[T = A], ?t) :- opts(?t, ?x), Wrap[T = Option[T = A]].el(?x)
+    rule goF(?f: (A) -> A, ?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
     rule viaGo(?t) :- go(?t)
-    rule viaGoF(?t) :- goF(?t)
+    rule viaGoF(?t) :- goF(?, ?t)
   end
   rule goInt(?t) :- Fwd[A = Int64].viaGo(?t)
   rule goStr(?t) :- Fwd[A = String].viaGo(?t)
-  rule optInt(?t) :- Fwd[A = Int64].goO(?t)
-  rule optStr(?t) :- Fwd[A = String].goO(?t)
+  rule optInt(?t) :- Fwd[A = Int64].goO(?, ?t)
+  rule optStr(?t) :- Fwd[A = String].goO(?, ?t)
   rule fnInt(?t) :- Fwd[A = Int64].viaGoF(?t)
   rule fnStr(?t) :- Fwd[A = String].viaGoF(?t)
 "#,
@@ -192,6 +195,11 @@ fn a_goal_with_no_bracket_on_its_own_sort_stands_at_the_clauses_own_parameters()
 /// taking the recursion for the clause's own changes nothing here (it does at a type no route
 /// builds, the next row). Passes [S], [G], [U], [O] (no bracket-less goal of its sort, no
 /// operation), and [D] (a read at `A` alone).
+///
+/// 077 S3b: the two clauses over `vals` and `opts` prove their value with a written `check` at
+/// `A`, which reads at the larger type through the recursion (`typing::bracket_param_at`; before,
+/// the check was handed no domain there and held of every value). FAILS under [B] of
+/// `wi_v69ps_s3b_clause_params_test` (MEASURED 2026-12-19).
 #[test]
 fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
     let src = program(
@@ -203,8 +211,8 @@ fn a_recursion_at_a_larger_type_passes_the_larger_types_domain() {
   sort Fwd
     sort A = ?
     entity fw
-    rule poly(?t, ?d) :- ?d <=> Nat.zero, vals(?t, ?x), Wrap[T = A].el(?x)
-    rule poly(?t, ?d) :- ?d <=> Nat.zero, opts(?t, ?x), Wrap[T = A].el(?x)
+    rule poly(?t, ?d) :- ?d <=> Nat.zero, vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule poly(?t, ?d) :- ?d <=> Nat.zero, opts(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
     rule poly(?t, ?d) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].poly(?t, ?n)
   end
   rule depth0(?t) :- Fwd[A = Int64].poly(?t, Nat.zero)
@@ -270,13 +278,18 @@ fn a_recursion_over_a_type_taken_whole_that_grows_is_refused() {
 /// and [L]: the load of `Fwd.goN` overflows its stack (MEASURED on the CLI, the probe of this
 /// row: exit 134), `A` bound to a type that names `A`. FAILS under [I]: `go` is refused at load,
 /// "which no column of `go` carries". Passes [S], [G], [K], [W], [U], [O], [D] and [C] by design.
+///
+/// 077 S3b: `go` proves its value with a written `check` at `A`, whose parameter, unwritten at
+/// the citation, is refused as the implicit read's is; without that, the refusal named `Wrap`'s
+/// `T` at `el`'s goal. MEASURED 2026-12-19, the switches of `wi_v69ps_s3b_clause_params_test`:
+/// FAILS under [N] and [B].
 #[test]
 fn a_citation_that_fixes_nothing_for_the_parameter_is_refused_once() {
     let part = r#"
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
+    rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
     rule goN(?t) :- Fwd[A = Option[T = A]].go(?t)
   end
   sort Driver
@@ -313,14 +326,16 @@ fn a_citation_that_fixes_nothing_for_the_parameter_is_refused_once() {
 /// determined at this citation", the goal's `A` read as free. FAILS under [I]: `go` and `goM` are
 /// refused at load. Passes [S], [G], [K] and [D] by design. Measured before 6b++, at the marker
 /// ([O] and [W] were measured at the read 6b+ took whole, `Marker[T = X]`).
+///
+/// 077 S3b: `go` writes its `check` at `A`, and `goF` declares `?f: (A) -> A` in its head.
 #[test]
 fn an_operation_writes_the_domain_it_passes_a_rule() {
     let part = r#"
   sort Fwd
     sort A = ?
     entity fw
-    rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)
-    rule goF(?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
+    rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)
+    rule goF(?f: (A) -> A, ?t) :- named(?t, ?f), Wrap[T = (A) -> A].el(?f)
   end
   sort Driver
     operation cnt[X]() -> Int64 effects {Error, Error[EmptyStream]} REQ1= Fwd[A = X].go.takeN(5).length()

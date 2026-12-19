@@ -32837,10 +32837,11 @@ struct Loader<'a> {
     // ([`Loader::rule_head_bound_var`]), as an operation body reads its own `T` in a call's
     // bracket; nothing else of a head bound's reading applies.
     in_goal_own_bracket: bool,
-    // 077 S3.4 (060.1 §8.25): are we lowering the receiver bracket of an entity goal in a rule
-    // body (`Holder[E = T].holder(h: ?w)`)? The rule's type parameters are read there as the
-    // clause's own, guarded or not ([`Loader::goal_receiver_bracket_var`]), and each one read
-    // joins the clause's frame ([`Loader::goal_receiver_bracket_vars`]).
+    // 077 S3.4 (060.1 §8.25): are we lowering the receiver bracket of a goal in a rule body — an
+    // entity goal's (`Holder[E = T].holder(h: ?w)`), or, since 077 S3b, a goal of a sort's rule
+    // (`Wrap[T = B].el(?x)`)? The rule's type parameters are read there as the clause's own,
+    // guarded or not ([`Loader::goal_receiver_bracket_var`]), and each one read joins the
+    // clause's frame ([`Loader::goal_receiver_bracket_vars`]).
     in_goal_receiver_bracket: bool,
     // 077 S3.4 — the rule's own type parameters the receiver brackets of its entity goals name,
     // in the order read: each joins the clause's frame at its assert, as a head bound's variable
@@ -34063,11 +34064,11 @@ impl<'a> Loader<'a> {
         self.rule_tvar_vars.get(name).copied()
     }
 
-    /// 077 S3.4 (060.1 §8.25) — the variable `name` stands for in an entity goal's receiver
-    /// bracket (`Holder[E = T].holder(h: ?w)`), where it is a type parameter the rule's head
-    /// introduced: the guard's carrier where a guard bounds it (`SortDomain[T = T]`), the rule's
-    /// own variable where none does. `None` elsewhere, for a guard with no carrier, and for any
-    /// other name.
+    /// 077 S3.4 (060.1 §8.25) — the variable `name` stands for in a goal's receiver bracket — an
+    /// entity goal's (`Holder[E = T].holder(h: ?w)`) or a sort rule's (`Wrap[T = B].el(?x)`) —
+    /// where it is a type parameter the rule's head introduced: the guard's carrier where a guard
+    /// bounds it (`SortDomain[T = T]`), the rule's own variable where none does. `None` elsewhere,
+    /// for a guard with no carrier, and for any other name.
     fn goal_receiver_bracket_var(&self, name: &str) -> Option<VarId> {
         if !self.in_goal_receiver_bracket {
             return None;
@@ -44009,9 +44010,17 @@ impl<'a> Loader<'a> {
                             //
                             // A sort's bracket on a RELATION is read by the typer's routing of
                             // the goal (WI-20261102-ATVC1, `route_rule_goal_requirements`), which
-                            // refuses it where nothing reads it.
+                            // refuses it where nothing reads it. At a goal of a rule body it may
+                            // name the rule's own type parameter (`Wrap[T = B].el(?x)` in
+                            // `rule goB[B](…)`), read as an entity goal's receiver bracket reads
+                            // it ([`Self::with_goal_receiver_bracket`]; 077 S3b, `d29`).
                             recv_type: if reread_reflect_form {
                                 None
+                            } else if at_goal && self.in_rule_clause_body {
+                                let saved = std::mem::replace(&mut self.in_goal_receiver_bracket, true);
+                                let recv = self.build_recv_type(parse_id, new_functor);
+                                self.in_goal_receiver_bracket = saved;
+                                recv
                             } else {
                                 self.build_recv_type(parse_id, new_functor)
                             },
@@ -47536,7 +47545,7 @@ impl<'a> Loader<'a> {
                     if let Some(var) = self.rule_head_bound_var(name) {
                         return node_occurrence::TypeChild::Interned(self.kb.alloc(Term::Var(Var::Global(var))));
                     }
-                    // 077 S3.4 — and in an entity goal's receiver bracket, guarded or not.
+                    // 077 S3.4 — and in a goal's receiver bracket, guarded or not.
                     if let Some(var) = self.goal_receiver_bracket_var(name) {
                         if !self.goal_receiver_bracket_vars.contains(&var) {
                             self.goal_receiver_bracket_vars.push(var);

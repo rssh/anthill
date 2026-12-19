@@ -2201,6 +2201,10 @@ pub(super) fn walk_clause(
     body_nodes: &[Rc<NodeOccurrence>],
     st: &mut ClauseConstraints,
 ) {
+    // 077 S3b — the frame a check's bracket reads, and what a bare `SortDomain.check(?x)` in the
+    // body tests.
+    st.type_frame = clause_type_frame(kb, ClauseSite::Rule { rid, head });
+    st.domain_guard = clause_domain_guard(kb, rid, &st.type_frame.clone());
     // An equation's head is a rewrite pattern, its sides the reflect terms that write them:
     // its constructions are not data. Its guard's are.
     st.checks_constructions = !is_equation(kb, rid);

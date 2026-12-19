@@ -1,0 +1,84 @@
+== own-bracket
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-positional
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-relation
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-option
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-sort-rule
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-guarded
+  refused at 18:70: type mismatch in el._1 (rule-column): expected B, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `B`: a goal's column there tests it only when the clause runs. To give it the type, check it first, `SortDomain.check(?x)`, or declare it in the head, `?x: B`
+== own-negated
+  refused at 18:62: type mismatch in el._1 (rule-column): expected B, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `B`: a goal's column there tests it only when the clause runs. To give it the type, declare it in the head, `?x: B`
+== own-nocol
+  refused at 18:51: type mismatch in el._1 (rule-column): expected B, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `B`: a goal's column there tests it only when the clause runs. To give it the type, declare it in the head, `?x: B`
+== own-nocol-relation
+  refused at 18:47: type mismatch in el2._1 (rule-column): expected B, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `B`: a goal's column there tests it only when the clause runs. To give it the type, declare it in the head, `?x: B`
+== own-check
+  refused at 18:43: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+== sort-param-control
+  refused at 19:57: type mismatch in el._1 (rule-column): expected A, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `A`: a goal's column there tests it only when the clause runs. To give it the type, check it first, `SortDomain[T = A].check(?x)`, or declare it in the head, `?x: A`
+== one-fact
+  refused at 19:49: type mismatch in el._1 (rule-column): expected A, got Option[T = Int64]
+== one-fact-column
+  refused at 19:56: type mismatch in el._1 (rule-column): expected A, got Option[T = Int64]
+== two-facts
+  refused at 19:50: type mismatch in el._1 (rule-column): expected A, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `A`: a goal's column there tests it only when the clause runs. To give it the type, check it first, `SortDomain[T = A].check(?x)`, or declare it in the head, `?x: A`
+== construction
+  refused at 19:59: type mismatch in el._1 (rule-column): expected A, got Option[T = Int64]
+== one-fact-own
+  refused at 18:50: type mismatch in el._1 (rule-column): expected B, got Option[T = Int64]
+== one-fact-own-relation
+  refused at 18:46: type mismatch in el2._1 (rule-column): expected B, got Option[T = Int64]
+== tested-twice
+  refused at 19:60: type mismatch in Fwd.A (sort-parameter): expected A, got Tag
+== tested-twice-column
+  refused at 19:67: type mismatch in Fwd.A (sort-parameter): expected A, got Tag
+== proof-check
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-head
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-alias
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-negated
+-- atInt(?t): ?t = "s" 1 solution(s)
+-- atStr(?t): ?t = "i" 1 solution(s)
+== proof-guard
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== check-beside-column
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== check-larger
+-- atInt(?t): ?t = "o" 1 solution(s)
+== check-recursion
+-- atZero(?t): ?t = "i" 1 solution(s)
+-- atOne(?t): ?t = "o" 1 solution(s)
+== check-other-type
+  refused at 21:69: type mismatch in Fwd.A (sort-parameter): expected A, got Tag
+== check-other-type-control
+-- atInt(?t): ?t = "tag" 1 solution(s)
+-- atTag(?t): no solutions
+-- atClosed(?t): no solutions
+== check-unfixed
+  refused at 21:22: type mismatch in atBare.body (rule): expected a `SortDomain` at a type the goal of `m.Fwd.go` fixes, got `go` takes the `SortDomain` at `Fwd`'s `A`, and nothing at the goal fixes it: write it in the goal's bracket, `Fwd[A = …].go(…)`
+== check-unfixed-control
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atSib(?t): ?t = "s" 1 solution(s)
+-- atIsT(?t): ?t = "k" 1 solution(s)
+== check-narrowed
+  refused at 23:34: type mismatch in atHolds.body (rule): expected a `SortDomain` `atHolds` holds at the type the goal of `m.Chk.isT` is at, got `atHolds` cites `m.Chk.isT` at the type of its column `?t`, which it leaves open, and holds no `SortDomain` there. A relation reads no type off a value (proposal 060.1 §9): write the type of `?t` in `atHolds`'s head
+== check-narrowed-control
+-- atFive(?t): ?t = 1 1 solution(s)
+-- atInt(?t): ?t = 5 1 solution(s)
+-- atNotInt(?t): ?t = "a" 1 solution(s)

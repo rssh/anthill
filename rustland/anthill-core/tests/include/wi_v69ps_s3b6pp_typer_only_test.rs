@@ -78,12 +78,13 @@ PART
 end
 "#;
 
-/// Sorts whose clauses read a value of some type, `vals`'s, at their parameter, and operations
-/// that pass a parameter of their own to them: what a citation and a call fix.
+/// Sorts whose clauses read a value of some type, `vals`'s, at their parameter, proved there by a
+/// written `check` (077 S3b), and operations that pass a parameter of their own to them: what a
+/// citation and a call fix.
 const FWD: &str = r#"
   sort Fwd[A]
     entity fwd
-    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?x)
+    rule go(?t) :- vals(?t, ?x), SortDomain[A].check(?x), Wrap[A].el(?x)
     rule goOn(?t) :- go(?t)
     operation cntIn() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = go.takeN(5).length()
     operation cntIn2() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[A] = cntIn()
@@ -359,15 +360,23 @@ fn a_value_of_some_type_that_flows_to_the_type_is_refused() {
 }
 
 /// A CITATION AT THE TYPE IS REFUSED WHERE THE CLAUSE RELIES ON IT ("Yes, at the citation"):
-/// `Fwd[A]`'s `go` narrows `vals`'s value only with `el` at `A`, and `Fwd[Marker[Int64]].go`
-/// would answer all three of `vals`. Refused in a rule body, as a query, at a type built of the
-/// marker, through a clause that cites `go` (`goOn`, and `Fwd2[B]`'s `go2` across sorts), at a
-/// head's bound (`Box3`), at `SortDomain[A].check` (`Fwd5`), through `?y <=> ?x` (`Fwd13`), in a
-/// negation (`Fwd14`), through a clause with a head's bound at its own parameter that cites `go`
-/// (`Fwd16`), and in an operation's body and a `const`'s. Until 6b++'s check each loaded
-/// and answered all three (an operation's count, 3). THE CONTROL: each at `Int64` answers "one";
-/// a clause whose test at a type with one narrows the value (`Fwd15`, `colT`) answers "tag"; a
-/// clause whose value the citation types (`Fwd6`, cited with `tag(1)`) holds.
+/// `Fwd[A]`'s `go` narrows `vals`'s value only with its `check` at `A`, and
+/// `Fwd[Marker[Int64]].go` would answer all three of `vals`. Refused in a rule body, as a query, at
+/// a type built of the marker, through a clause that cites `go` (`goOn`, and `Fwd2[B]`'s `go2`
+/// across sorts), at a head's bound (`Box3`), at `SortDomain[A].check` alone (`Fwd5`), through `?y
+/// <=> ?x` (`Fwd13`), in a negation (`Fwd14`), through a clause with a head's bound at its own
+/// parameter that cites `go` (`Fwd16`), and in an operation's body and a `const`'s. Until 6b++'s
+/// check each loaded and answered all three (an operation's count, 3). THE CONTROL: each at `Int64`
+/// answers "one"; a clause whose value the citation types (`Fwd6`, cited with `tag(1)`) holds.
+///
+/// 077 S3b ("Refuse go2 too", 2026-12-19): each clause proves the value it passes to `el` at `A`
+/// with a written `check` (`Fwd13` on `?y`, `Fwd14` in its negation), where `el`'s column alone
+/// tested it before; such a clause without the check is refused at load
+/// (`wi_v69ps_s3b_clause_params_test`). `Fwd15`, which read the value at `A` and at `Tag`
+/// (`vals(?t, ?x), Wrap[A].el(?x), colT(?x)`) and answered "tag" at every citation, `Fwd15[Int64]`
+/// too, is refused at load now, "expected A, got Tag": `A` is rigid in the clause. MEASURED
+/// 2026-12-19, the switches of `wi_v69ps_s3b_clause_params_test`: FAILS under [P], [A] (`Fwd13`'s
+/// check on `?y` is no proof of `?x`) and [B].
 ///
 /// `Fwd16`, found by the step's review (2026-12-15): `rule go(?t, ?y: B) :- Fwd[B].go(?t)`. At 6b+
 /// the clause was refused, "a type nothing in it fixes" (the head's bound puts `B` in the frame, and
@@ -390,15 +399,11 @@ fn a_citation_at_the_type_is_refused_where_the_clause_relies_on_it() {
   end
   sort Fwd13[A]
     entity fwd13
-    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?y), ?y <=> ?x
+    rule go(?t) :- vals(?t, ?x), ?y <=> ?x, SortDomain[A].check(?y), Wrap[A].el(?y)
   end
   sort Fwd14[A]
     entity fwd14
-    rule go(?t) :- vals(?t, ?x), not(Wrap[A].el(?x))
-  end
-  sort Fwd15[A]
-    entity fwd15
-    rule go(?t) :- vals(?t, ?x), Wrap[A].el(?x), colT(?x)
+    rule go(?t) :- vals(?t, ?x), not(SortDomain[A].check(?x))
   end
   sort Fwd6[A]
     entity fwd6
@@ -440,14 +445,12 @@ fn a_citation_at_the_type_is_refused_where_the_clause_relies_on_it() {
         "  rule q1(?t) :- Fwd[Int64].go(?t)
   rule q2(?t) :- Fwd[Int64].goOn(?t)
   rule q3(?t) :- Fwd2[Int64].go2(?t)
-  rule q4(?t) :- Fwd15[Marker[Int64]].go(?t)
   rule p5() :- Fwd6[Marker[Int64]].go(tag(1))
   rule q6(?t) :- Fwd16[Int64].go(?t, 5)",
     ));
     for q in ["q1", "q2", "q3", "q6"] {
         assert_eq!(answers_in(&mut kb, q), ["\"one\""], "{q}");
     }
-    assert_eq!(answers_in(&mut kb, "q4"), ["\"tag\""]);
     assert_eq!(counts(&mut kb, "p5()"), (1, 1));
     assert_refused_naming(
         &query_pattern_refusals(&mut kb, "s3b6t.Fwd[s3b6t.Marker[anthill.prelude.Int64]].go(?t)"),

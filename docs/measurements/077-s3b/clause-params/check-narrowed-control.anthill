@@ -1,0 +1,26 @@
+namespace m
+  import anthill.prelude.{Int64, String, Option}
+  import anthill.prelude.Option.{some}
+  import anthill.reflect.{SortDomain}
+  fact vals("i", 1)
+  fact vals("s", "a")
+  fact opts("o", some(value: 1))
+  sort Tag
+    entity tag(n: Int64)
+  end
+  fact mixed("tag", tag(n: 1))
+  fact mixed("one", 1)
+  rule colT(?x: Tag) :- true
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  rule el2[T](?x: T) :- true
+  sort Chk[T]
+    rule isT(?x) :- SortDomain[T = T].check(?x)
+  end
+  fact holds("a")
+  fact holds(5)
+  rule atFive(?t) :- Chk.isT(5), ?t <=> 1
+  rule atInt(?t) :- holds(?t), Chk[T = Int64].isT(?t)
+  rule atNotInt(?t) :- holds(?t), not(Chk[T = Int64].isT(?t))
+end

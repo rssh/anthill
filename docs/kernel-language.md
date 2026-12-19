@@ -3196,7 +3196,20 @@ pr(?x: Self) :- ?x <=> b3(v: 5)` is refused, `expected T, got Int64`, while `rul
 Box3)`, an open slot, loads. A column whose clauses give it no common type is of some type: a
 value read from it goes wherever any type is taken, and a demand on it (a call's argument at
 a parameter of a stated type, a dot) is refused until a test narrows it: `SortDomain[T =
-X].check(?v)`, `<=>` against a construction or a literal, or a head's bound. A clause that puts such a value
+X].check(?v)`, `<=>` against a construction or a literal, or a head's bound. A goal's column
+at a type parameter of the clause is such a demand too. The parameter is the sort's (`A` in
+`sort Fwd[A]`) or the rule's own (`B` in `rule go[B]`). That column tests the value only when
+the clause runs, so at load it proves nothing. The clause proves the type itself: with a check
+at the parameter, or with the head's bound. Over `fact vals("i", 1)` and `fact vals("s", "a")`,
+in `sort Fwd[A]`, `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)` is refused at load. `rule
+go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)` loads, and so does
+`rule go(?x: A, ?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`. Then `Fwd[A = Int64].go(?t)` answers
+`"i"`. A rule's own parameter `B` is proved by the head's bound `?x: B`. Under the guard
+`SortDomain[T = B]`, the bare `SortDomain.check(?x)` proves it too. A type built of a
+parameter, like `Option[T = A]`, is proved by the head's bound alone. A value checked at one
+parameter cannot go to a column at another: that is a type mismatch, refused at load. A column
+at a type with no parameter narrows the value: `rule goI(?t) :- vals(?t, ?x), Wrap[T =
+Int64].el(?x)` answers `"i"`. A clause that puts such a value
 in its own head column, and types it nowhere else, makes that column of some type too: over
 `fact holds(1)` and `fact holds("a")`, `rule anyHolds(?x) :- holds(?x)`. A citation reads a
 column of some type at an unknown of its own: over `rule mix(?v) :- isInt(?v)` and `rule
@@ -3386,6 +3399,11 @@ Under a requirement `SortDomain[T = A]`, `SortDomain.check(?x)` reads the requir
 In a rule of `sort Wrap[T]`, `SortDomain[T = T].check(?x)` reads the dictionary the citation passes at `T`.
 Over `rule isT(?x) :- SortDomain[T = T].check(?x)`, `Wrap[T = Bool].isT(true)` holds.
 `check` narrows its value, as every test does: there, `isT`'s column is `T`.
+At a type parameter of the clause, it is the proof a goal's column there needs (above).
+Its value must then have that type.
+In `sort Fwd[A]`, over `fact mixed("tag", tag(n: 1))` and `rule colT(?x: Tag) :- true`, `rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)` is refused at load: "expected A, got Tag".
+At a closed type, `check` is a test of any value.
+It holds of no value of another type: `SortDomain[T = Int64].check("a")` answers nothing.
 `fill` at the parameter is written as a typed column: `rule el(?x: T) :- true`.
 In a provision's `where` block, the parameter's `check` reads the provision's condition (§8.7).
 `provides SortDomain[T = Box[T = T]] :- SortDomain[T = T] where rule fill(?x) :- ?x <=> box(v: ?v), SortDomain[T = T].check(?v) end` loads.
@@ -3669,7 +3687,7 @@ A rule holds the `SortDomain` of each type variable its typed columns name.
 It also takes, with no line written, the `SortDomain` its goals need at its sort's parameters, or at a type built of them (`Option[T = A]`).
 This is a hidden column of the rule: each citation fills it at the type it fixes there.
 A call through a spec fills it from the provision's `SortDomain` condition (§8.7).
-Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), Wrap[T = A].el(?x)`.
+Over `fact vals("v", 1)` and `fact vals("s", "a")`, take `sort Fwd[A]` with `rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)`.
 `Fwd[A = Int64].go(?t)` answers `"v"`, and `Fwd[A = String].go(?t)` answers `"s"`.
 If a citation fixes nothing there, it is refused at load, naming the bracket to write: `rule bare(?t) :- Fwd.go(?t)`.
 An operation takes no `SortDomain` implicitly.
@@ -4188,7 +4206,9 @@ introducer, it declares a type parameter of the relation, and nothing else:
 
 The parameter is rigid in the rule's body, as a sort's parameter is in a member.
 If the body fixes it, the rule is refused: `rule pinned[T](?x: Wrap[T = T]) :- ?x
-<=> wrap(v: 5)` is refused, "expected T, got Int64".
+<=> wrap(v: 5)` is refused, "expected T, got Int64". It is rigid where no column names it
+too. Over `fact opts("o", some(value: 1))`, `rule go[B](?t) :- opts(?t, ?x), Wrap[T =
+B].el(?x)` is refused, "expected B, got Option[T = Int64]".
 
 Each citation fixes the parameter: by its bracket, by an argument, or by the type
 it is expected at. If nothing fixes it, the citation is refused at load, naming the
@@ -4198,7 +4218,12 @@ argument fixes `T`. `tag(?x)` is refused.
 
 A goal's bracket may name the clause's own parameter, as an operation body's call
 names its own: `rule hasAt[T](?w: Wrap[T = T]) :- holder(h: ?w), tag[T = T](?)`
-cites `tag` at the clause's `T`.
+cites `tag` at the clause's `T`. A sort rule's bracket may name it too: `rule goB[B](?x: B,
+?t) :- vals(?t, ?x), Wrap[T = B].el(?x)` cites `el` at the clause's `B`, and `goB[B =
+Int64](?, ?t)` answers `"i"`. Suppose no column of the clause carries the parameter and no
+guard bounds it. Then such a goal is refused, because no citation passes a `SortDomain`
+there. `rule goJ[B](?t) :- Wrap[T = B].el(?x), ?t <=> "k"` is refused; write a column at
+`B`.
 
 If a guard names the parameter, the guard's requirement fixes it at each citation,
 or refuses the citation (above). This holds where the guard names it at another of

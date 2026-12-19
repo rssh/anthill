@@ -1210,8 +1210,18 @@ fn lower_parameter_check_goal(
     {
         return None;
     }
-    let ViewHead::Var(Var::Global(param_var)) = recv.named_field(kb, "T")?.to_value().head(kb) else {
-        return None;
+    // The parameter's canonical variable; in a clause whose frame holds it (a head column at it,
+    // `?a: A`), the frame's slot, which holds that variable. MEASURED before (2026-12-19, and on
+    // e262e1a28): `rule goA(?a: A, ?t) :- vals(?t, ?x), SortDomain[T = A].check(?x)` in `sort
+    // Fwd[A]` was refused at load, "a sort's type bracket on `…SortDomain.check` in a rule body is
+    // not read".
+    let param_var = match recv.named_field(kb, "T")?.to_value().head(kb) {
+        ViewHead::Var(Var::Global(v)) => v,
+        ViewHead::Var(Var::DeBruijn(k)) => {
+            let globals = kb.rule_globals(rid);
+            *globals.get(globals.len().checked_sub(1 + k as usize)?)?
+        }
+        _ => return None,
     };
     if !is_own_sort_parameter(kb, rid, param_var) {
         return None;

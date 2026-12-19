@@ -219,7 +219,9 @@ fn a_value_in_a_bracket_tells_two_types_apart() {
 /// A RECURSION AT A LARGER TYPE OVER A FUNCTION TYPE LOADS, and answers at each depth. `polyN`'s
 /// goal is at `(A) -> Int64`, whose provider is built from `A`'s, so the rule takes its domain at
 /// `A`, and the recursion at `Option[T = A]` builds its own from it, as one over `Option[T = A]`
-/// does. Before, the read was taken whole and grew with each turn: refused at load, "a larger type
+/// does. Since 077 S3b ("Refuse go2 too") the clause declares `?f: (A) -> Int64` in its head, the
+/// proof that `named`'s value has that type; FAILS under [B] of `wi_v69ps_s3b_clause_params_test`
+/// (MEASURED 2026-12-19): at `(Option[T = Int64]) -> Int64`, no answer where "fO" is one. Before, the read was taken whole and grew with each turn: refused at load, "a larger type
 /// than its own". A type with no domain is still taken whole, and still grows
 /// (`wi_v69ps_s3b6p_implicit_domain_test`'s `HashSet[T = A]`).
 ///
@@ -241,12 +243,12 @@ fn a_recursion_at_a_larger_type_over_a_function_type_loads() {
   sort Fwd
     sort A = ?
     entity fw
-    rule polyN(?t, ?d) :- ?d <=> Nat.zero, named(?t, ?f), Wrap[T = (A) -> Int64].el(?f)
-    rule polyN(?t, ?d) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyN(?t, ?n)
+    rule polyN(?f: (A) -> Int64, ?t, ?d) :- ?d <=> Nat.zero, named(?t, ?f), Wrap[T = (A) -> Int64].el(?f)
+    rule polyN(?, ?t, ?d) :- ?d <=> Nat.succ(p: ?n), Fwd[A = Option[T = A]].polyN(?, ?t, ?n)
   end
-  rule depth0(?t) :- Fwd[A = Int64].polyN(?t, Nat.zero)
-  rule depth1(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.zero))
-  rule depth2(?t) :- Fwd[A = Int64].polyN(?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
+  rule depth0(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.zero)
+  rule depth1(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.succ(p: Nat.zero))
+  rule depth2(?t) :- Fwd[A = Int64].polyN(?, ?t, Nat.succ(p: Nat.succ(p: Nat.zero)))
 "#;
     let mut kb = load_kb_with(&program(part));
     assert_eq!(answers_in(&mut kb, "depth0"), ["\"fI\""], "at `(Int64) -> Int64`");
