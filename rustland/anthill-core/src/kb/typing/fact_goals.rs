@@ -831,9 +831,8 @@ fn canonical_fact_key(kb: &mut KnowledgeBase, parts: &[Value]) -> TermId {
 /// type key reads it when the goal runs: its provider's carrier type, each parameter a condition
 /// covers at the type its sub-dictionary names, and each other parameter the wildcard
 /// (`__any_type`, [`FACT_KEY_ANY`]): the selection is partial there, and the column's check keeps
-/// the rest out. A dictionary whose provider has no `SortDomain` entry — a tuple's, whose
-/// components ride a `Fillable` of their own, or an absence's — names no type the key reads: the
-/// wildcard.
+/// the rest out. A dictionary whose provider has no `SortDomain` entry — a tuple's, or an
+/// absence's — names no type the key reads: the wildcard.
 pub(crate) fn sort_domain_dictionary_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
@@ -956,20 +955,18 @@ fn dictionary_named_type(
     kb.make_parameterized_type(base, &bindings)
 }
 
-/// A tuple's `SortDomain` dictionary's components, each with its label: the labelled dictionary
-/// it bundles (its one sub), or itself where it is labelled. `None` where the labels and the
-/// sub-dictionaries do not pair up.
+/// A tuple's `SortDomain` dictionary's components, each with its label. `None` where the labels
+/// and the sub-dictionaries do not pair up.
 pub(crate) fn tuple_component_dictionaries(
     dict: &crate::eval::dictionary::Dictionary,
 ) -> Option<Vec<(Symbol, crate::eval::dictionary::Dictionary)>> {
-    let holder = if dict.labels().is_some() { dict.clone() } else { dict.sub(0)? };
-    let labels = holder.labels()?;
-    if labels.len() != holder.arity() {
+    let labels = dict.labels()?;
+    if labels.len() != dict.arity() {
         return None;
     }
     labels
         .into_iter()
         .enumerate()
-        .map(|(k, label)| Some((label, holder.sub(k)?)))
+        .map(|(k, label)| Some((label, dict.sub(k)?)))
         .collect()
 }

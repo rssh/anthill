@@ -1,4 +1,5 @@
-//! WI-20260925-SHED7 (proposal 060 §2.3, proposal 067) — `SortDomain provides Fillable`:
+//! WI-20260925-SHED7 (proposal 060 §2.3, proposal 067) — `SortDomain provides Fillable` (until
+//! `Fillable` was removed, 2026-12-19: `SortDomain` declares `fill` since):
 //! a sort's domain is its `SortDomain`'s `fill`, derived PER ENTITY and PER FIELD, reached
 //! through a DICTIONARY, and a typed head is its FILL after the body — with, for a fillable
 //! bound, the TYPE TEST in front of it (code review, rounds 2 and 3):
@@ -31,7 +32,10 @@
 //!    `conditions_are_per_field` (now `every_parameter_is_a_condition`) and
 //!    `a_condition_is_the_parameter_the_sort_declares_for_it`.
 //!  * [L] the SHARED LAYOUT (`SortDomainEntry::sub_offset` forced to 0, the row pass's
-//!    layout check off) — exactly `a_dictionary_the_typer_builds_is_read_at_its_layout`.
+//!    layout check off) — exactly `a_dictionary_the_typer_builds_is_read_at_its_layout`, until
+//!    `Fillable` was removed (2026-12-19); since, exactly
+//!    `wi_v69ps_s3b6pp_provider_chains_test::a_named_requirements_parameter_is_read_off_its_own_slot`
+//!    (MEASURED over 348 domain rows: the row's own doc says why).
 //!  * [C] PER-FIELD conditions (every parameter a condition) — exactly
 //!    `conditions_are_per_field`. 077 S3b.6b++ made every parameter a condition (decided with
 //!    the user 2026-12-13, "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"); the row moved with it,
@@ -235,12 +239,18 @@ end
 "#;
 
 /// ONE LAYOUT FOR EVERY `SortDomain` DICTIONARY. The typer lays the call site's dictionary out
-/// by its requirement chain — `SortDomain`'s own `Fillable` conversion first, then the
-/// condition — and `Wrap`'s derived `fill` reads its element at that offset.
+/// by its requirement chain — `SortDomain`'s own chain, then the sort's named requirements, then
+/// the condition — and `Wrap`'s derived `fill` reads its element at that offset.
 ///
-/// [L] reddens it, and the VALUE is what shows it: read at sub 0, the element is handed
-/// `Wrap`'s own `Fillable` dictionary, which fills it as a `Wrap` again — three rows still,
-/// every one `wrap(wrap(…))`. A count alone passes under the back-out.
+/// [L] reddened it while `SortDomain` provided `Fillable`, and the VALUE showed it: read at sub
+/// 0, the element was handed `Wrap`'s own `Fillable` dictionary, which filled it as a `Wrap`
+/// again — three rows still, every one `wrap(wrap(…))`; a count alone passed under the back-out.
+/// Since `Fillable` was removed (2026-12-19) `SortDomain`'s chain is empty, `Wrap`'s offset is 0,
+/// and this row passes under [L] by design. The offset is not 0 where a sort has a named
+/// requirement, whose slot comes first: [L] reddens
+/// `wi_v69ps_s3b6pp_provider_chains_test::a_named_requirements_parameter_is_read_off_its_own_slot`,
+/// the one failure among the 348 domain rows (MEASURED 2026-12-19). A plain `requires PartialEq[T
+/// = T]` on `Wrap` puts no slot there: that program passes under [L] too (MEASURED).
 #[test]
 fn a_dictionary_the_typer_builds_is_read_at_its_layout() {
     let mut interp = crate::common::interp_for(RIGID);

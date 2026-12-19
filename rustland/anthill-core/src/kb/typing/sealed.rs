@@ -832,7 +832,7 @@ pub(super) fn provisions_that_change_a_sealed_dispatch(
         // between their members at the sealed call (measured: `provides Desc[T = Leaf,
         // describe = other]` in a later `namespace …Leaf` — refused in one call, loaded
         // clean in two). NOT every later row a sealed sort is the provider of: a sort's
-        // domain and its `Fillable` are derived for a library sort by the first load
+        // domain is derived for a library sort by the first load
         // that reads them, and those are rows where the sort provided nothing before.
         if provider_is_sealed {
             let restated = provides_rows_of_provider(kb, row.provider)

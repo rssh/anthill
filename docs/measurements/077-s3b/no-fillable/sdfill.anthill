@@ -1,0 +1,12 @@
+-- queries: viaF(?x) direct(?x)
+namespace sdfill
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  rule f[A](?x: A) :- SortDomain[T = A], SortDomain.fill(?x)
+  rule viaF(?x) :- f[A = Colour](?x)
+  rule direct(?x) :- SortDomain[T = Colour].fill(?x)
+end

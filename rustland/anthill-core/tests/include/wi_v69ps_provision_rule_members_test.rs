@@ -310,8 +310,9 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// provision takes no condition at is refused as unread, as a spec's rule goal is outside a block.
 /// S2c's: a block of another spec that leaves a member of its spec unwritten, or a second block
 /// of one spec at a provider (its clauses would join the first's); a member goal no requirement
-/// of the clause covers (it loaded and answered nothing before S2c), or two do; `fill` under a
-/// `Fillable` requirement, whose dictionary a `fill` relation reads one slot off. Measured with
+/// of the clause covers (it loaded and answered nothing before S2c), or two do. (A third, `fill`
+/// under a `Fillable` requirement, whose dictionary a `fill` relation read one slot off, went with
+/// `Fillable`, removed 2026-12-19: `wi_v69ps_s3b_no_fillable_test`.) Measured with
 /// each check off (2026-12-03): the uncovered goal loads with `typing::refuse_uncovered_member_goals`
 /// off; the second block with `Loader::admit_block_rule`'s one-block check off; the two
 /// requirements and the `Fillable` one are refused no longer as such with the member weave off
@@ -325,7 +326,7 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
-        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain, Fillable}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
+        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
     );
     for (body, said) in [
         // S2c: a block of another spec implements every rule member its spec declares, once at a
@@ -343,10 +344,6 @@ fn a_block_this_stage_does_not_load_is_refused() {
         (
             "  rule two[A, B](?x: A, ?y: B) :- Pick[T = A], Pick[T = B], Pick.pick(?x)\n",
             "covered by distinct carrier requirements",
-        ),
-        (
-            "  rule f[A](?x: A) :- Fillable[T = A], Fillable.fill(?x)\n",
-            "`fill` under a `Fillable` requirement is not dispatched yet",
         ),
         // S2c's conditional slice: a goal at a parameter the provision takes no condition at is
         // read by no one; a provider that provides the spec in another clause too has no slot

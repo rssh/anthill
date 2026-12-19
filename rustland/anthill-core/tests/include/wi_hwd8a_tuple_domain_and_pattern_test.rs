@@ -6,8 +6,9 @@
 //! condition's sub), at a citation (`typing::sort_domain_route`), in a sort's derived `fill`
 //! for a field of tuple type (`kb::fill_derive`), and as the instance a written `requires
 //! SortDomain[T = X]` is handed (`typing::synth`'s `tuple_instance`). Its dictionary is
-//! `NamedTuple`'s: its `Fillable` holds each component's `SortDomain` and the tuple's labels,
-//! and its `SortDomain` holds that `Fillable` in its chain's slot. A type pattern at a tuple
+//! `NamedTuple`'s, holding each component's `SortDomain` and the tuple's labels (until
+//! `Fillable` was removed, 2026-12-19, those were its `Fillable`'s, which its `SortDomain` held in
+//! its chain's slot). A type pattern at a tuple
 //! admits a type as every pattern does, where the type is a subtype of an instance of it, and
 //! `<:` at a tuple is by label with width and permutation (kernel-language §4.5).
 //!
@@ -44,6 +45,7 @@
 //!   [`a_sort_with_a_tuple_field_has_a_domain`], `Pair[V = Colour]` floundering.
 //! * A tuple's `SortDomain` dictionary not unwrapped to its `Fillable`
 //!   (`tuple_fillable_dictionary`): [`a_requirement_at_a_tuple_is_answered`], the count raising.
+//!   That reader went with `Fillable` (2026-12-19): the dictionary is one level since.
 //! * A tuple bound not fillable in the typer (`rules::bound_is_fillable`): the typed head, the
 //!   typed query variable and the clause citing `any` answer one conditional row.
 //! * A tuple field not fillable in the derivation (`fill_derive::field_fillable`), or filled
@@ -52,9 +54,10 @@
 //!   tuple left unfilled.
 //! * No route at a tuple (`typing::sort_domain_route`): [`a_citation_routes_a_tuples_domain`],
 //!   `Wrap[T = (Colour, Size)].el` raising where it is counted.
-//! * No `SortDomain` or `Fillable` instance at a tuple (`tuple_instance`):
-//!   [`a_requirement_at_a_tuple_is_answered`] refused at load as a structural former (with the
-//!   `Fillable` instance alone taken out, at `fillableAt`'s call), and
+//! * No `SortDomain` instance at a tuple (`tuple_instance`):
+//!   [`a_requirement_at_a_tuple_is_answered`] refused at load as a structural former (measured
+//!   with `Fillable`'s instance too, at a `fillableAt` the test had until `Fillable` was removed,
+//!   2026-12-19; `sdAt` stands in its place), and
 //!   [`a_tuple_holding_an_arrow_with_no_instance_is_refused`] refused without naming the arrow.
 //! * `TypeValue` (`TypePattern` until 077 S3b) not read through tuples in the former refusal
 //!   (`dict::reads_through_tuples`):
@@ -82,7 +85,7 @@ fn src(ns: &str, body: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Bool, String, Option, List, Error, EmptyStream, Result}}
-  import anthill.reflect.{{TypeValue, SortDomain, Fillable, type_admits, Term}}
+  import anthill.reflect.{{TypeValue, SortDomain, type_admits, Term}}
   sort Colour
     entity red
     entity green
@@ -526,11 +529,11 @@ fn a_citation_routes_a_tuples_domain() {
 }
 
 /// A written `requires SortDomain[T = X]` is answered at a tuple: `countAt[X = (Colour, Size)]`
-/// counts six, through `NamedTuple`'s dictionary, which `Wrap`'s `el` reads through its chain's
-/// `Fillable` slot; inside `Option` seven, a labelled tuple holding an `Option` nine, nested
-/// twelve, `()` one, inside `Wrap` six. A `requires Fillable[T = X]` at a tuple is answered too:
-/// nothing reads a `Fillable` dictionary but a fill, so the row drives its resolution, the call
-/// that needs it running.
+/// counts six, through `NamedTuple`'s dictionary, which `Wrap`'s `el` reads, one level deep;
+/// inside `Option` seven, a labelled tuple holding an `Option` nine, nested twelve, `()` one,
+/// inside `Wrap` six. At an operation that reads nothing of its requirement (`sdAt`), the row
+/// drives the requirement's resolution alone, the call that needs it running. It was
+/// `fillableAt`, under `requires Fillable[T = X]`, until `Fillable` was removed (2026-12-19).
 #[test]
 fn a_requirement_at_a_tuple_is_answered() {
     let ns = "test.hwd8a.s5";
@@ -544,8 +547,8 @@ fn a_requirement_at_a_tuple_is_answered() {
          operation nested() -> Int64 effects {Error} = countAt[X = (Colour, (Size, Size))]()\n  \
          operation unit() -> Int64 effects {Error} = countAt[X = ()]()\n  \
          operation wrapped() -> Int64 effects {Error} = countAt[X = Wrap[T = (Colour, Size)]]()\n  \
-         operation fillableAt[X](x: X) -> Int64 requires Fillable[T = X] = 1\n  \
-         operation fillablePair() -> Int64 = fillableAt((Colour.red, Size.small))\n",
+         operation sdAt[X](x: X) -> Int64 requires SortDomain[T = X] = 1\n  \
+         operation sdPair() -> Int64 = sdAt((Colour.red, Size.small))\n",
     );
     let mut interp = interp_for(&program);
     for (entry, want) in [
@@ -555,7 +558,7 @@ fn a_requirement_at_a_tuple_is_answered() {
         ("nested", 12),
         ("unit", 1),
         ("wrapped", 6),
-        ("fillablePair", 1),
+        ("sdPair", 1),
     ] {
         assert_eq!(int_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }

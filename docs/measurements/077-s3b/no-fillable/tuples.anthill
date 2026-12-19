@@ -1,0 +1,30 @@
+-- queries: pairs(?x) isPair(?n) wrapped(?x) viaReq(?n) direct(?x) directCheck(?n) directCheckNo(?n)
+namespace fltup
+  import anthill.prelude.{Int64, Bool, Error, List}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  import fltup.Colour.{red, green}
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation sdAt[X](x: X) -> Int64 requires SortDomain[T = X] = 1
+    operation one() -> Int64 = sdAt[X = (a: Colour, b: Bool)]((a: red(), b: true))
+  end
+  -- a tuple's domain made by a typed column
+  rule pairs(?x: (a: Colour, b: Bool)) :- true
+  -- a tuple's domain checked: a bound value is walked by label
+  rule isPair(?n) :- ?x <=> (b: false, a: green()), pairs(?x), ?n <=> 1
+  -- a tuple at a sort's parameter: the domain is read through the citation's dictionary
+  rule wrapped(?x) :- Wrap[T = (a: Colour, b: Bool)].el(?x)
+  -- through a requirement
+  rule viaReq(?n) :- ?n <=> Driver.one()
+  -- the fill named directly
+  rule direct(?x) :- SortDomain[T = (a: Colour, b: Bool)].fill(?x)
+  rule directCheck(?n) :- SortDomain[T = (a: Colour, b: Bool)].check((a: red(), b: true)), ?n <=> 1
+  rule directCheckNo(?n) :- SortDomain[T = (a: Colour, b: Bool)].check((a: red(), b: 7)), ?n <=> 1
+end

@@ -1,0 +1,12 @@
+namespace v69ps.nofill.requires
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort D
+    operation at[X](x: X) -> Int64 requires anthill.reflect.Fillable[T = X] = 1
+  end
+end

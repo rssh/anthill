@@ -1,0 +1,126 @@
+== dom2 (check)
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:10:5: 'dom2.Dom2' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the 
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:12:36: type mismatch in fill.body (rule): expected a `fill` read through a `SortDomain` requirement, got `fill` under a `Dom2` requirement is not dispatched (proposal 077 §9): a `fill` relation reads a `SortDomain` dictionary — state `SortDom
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:13:36: type mismatch in check.body (rule): expected a `fill` read through a `SortDomain` requirement, got `check` under a `Dom2` requirement is not dispatched (proposal 077 §9): a `check` relation reads a `SortDomain` dictionary — state `Sort
+== gone (check)
+    error: docs/measurements/077-s3b/no-fillable/gone.anthill:8:14: unresolved name 'anthill.reflect.Fillable' in scope 'gone.Colour'
+    error: docs/measurements/077-s3b/no-fillable/gone.anthill:8:5: `provides anthill.reflect.Fillable[…]` on `gone.Colour` binds `T`, which is no parameter of `anthill.reflect.Fillable` and no operation of it or of a spec it provides, so nothing reads the binding (it declares no parameter; an operation 
+== gone2 (check)
+    error: docs/measurements/077-s3b/no-fillable/gone2.anthill:8:17: unresolved type name 'anthill.reflect.Fillable' in scope 'gone2' — not a value projection (`s.Member` off a param/local/field), not a type-parameter or sort projection (`P.Member` / `Sort.Member`), and not a resolvable qualified sort r
+    error: docs/measurements/077-s3b/no-fillable/gone2.anthill:8:17: rule-body goal `anthill.reflect.Fillable.fill` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spelling, 
+== layout-noreq (check)
+    loads
+-- cnt(?n)
+      ?n = 3
+    1 solution(s)
+-- first(?x)
+      ?x = wrap(v: red)
+    1 solution(s)
+-- all(?x)
+      ?x = wrap(v: red)
+      ?x = wrap(v: green)
+      ?x = wrap(v: blue)
+    3 solution(s)
+== layout (check)
+    loads
+-- cnt(?n)
+      ?n = 3
+    1 solution(s)
+-- first(?x)
+      ?x = wrap(v: red)
+    1 solution(s)
+-- all(?x)
+      ?x = wrap(v: red)
+      ?x = wrap(v: green)
+      ?x = wrap(v: blue)
+    3 solution(s)
+== nofill-goal (check)
+    error: docs/measurements/077-s3b/no-fillable/nofill-goal.anthill:9:17: unresolved type name 'anthill.reflect.Fillable' in scope 'v69ps.nofill.goal' — not a value projection (`s.Member` off a param/local/field), not a type-parameter or sort projection (`P.Member` / `Sort.Member`), and not a resolvabl
+    error: docs/measurements/077-s3b/no-fillable/nofill-goal.anthill:9:17: rule-body goal `anthill.reflect.Fillable.fill` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so this goal can NEVER match and the rule it is written in can never fire. Fix the spel
+== nofill-import (check)
+    error: docs/measurements/077-s3b/no-fillable/nofill-import.anthill:9:27: unresolved import 'anthill.reflect.Fillable'
+== nofill-own (check)
+    loads
+-- colours(?x)
+      ?x = red
+      ?x = green
+      ?x = blue
+    3 solution(s)
+== nofill-provides (check)
+    error: docs/measurements/077-s3b/no-fillable/nofill-provides.anthill:12:14: unresolved name 'anthill.reflect.Fillable' in scope 'v69ps.nofill.provides.Hue'
+    error: docs/measurements/077-s3b/no-fillable/nofill-provides.anthill:12:5: `provides anthill.reflect.Fillable[…]` on `v69ps.nofill.provides.Hue` binds `T`, which is no parameter of `anthill.reflect.Fillable` and no operation of it or of a spec it provides, so nothing reads the binding (it declares n
+== nofill-requires (check)
+    error: docs/measurements/077-s3b/no-fillable/nofill-requires.anthill:10:5: the `requires` clause of operation `v69ps.nofill.requires.D.at` names `anthill.reflect.Fillable`, which is declared nowhere: no rule, fact, operation, entity, const or builtin carries that name. No clause can ever match it, s
+== req-fillable (check)
+    error: docs/measurements/077-s3b/no-fillable/req-fillable.anthill:3:27: unresolved import 'anthill.reflect.Fillable'
+    error: docs/measurements/077-s3b/no-fillable/req-fillable.anthill:8:5: the `requires` clause of operation `flreq.Driver.at` names `Fillable`, which is declared nowhere: no rule, fact, operation, entity, const or builtin carries that name. No clause can ever match it, so a `requires` conjunct can nev
+== sdfill (check)
+    loads
+-- viaF(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+-- direct(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+== tuples (check)
+    loads
+-- pairs(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- isPair(?n)
+      ?n = 1
+    1 solution(s)
+-- wrapped(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- viaReq(?n)
+      ?n = 1
+    1 solution(s)
+-- direct(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- directCheck(?n)
+      ?n = 1
+    1 solution(s)
+-- directCheckNo(?n)
+      no solutions
+== tuples2 (check)
+    loads
+-- all(?x)
+      ?x = mk(f: (a: red, b: true))
+      ?x = mk(f: (a: red, b: false))
+      ?x = mk(f: (a: green, b: true))
+      ?x = mk(f: (a: green, b: false))
+    4 solution(s)
+-- nested(?x)
+      ?x = (p: (a: red, b: true), q: red)
+      ?x = (p: (a: red, b: true), q: green)
+      ?x = (p: (a: red, b: false), q: red)
+      ?x = (p: (a: red, b: false), q: green)
+      ?x = (p: (a: green, b: true), q: red)
+      ?x = (p: (a: green, b: true), q: green)
+      ?x = (p: (a: green, b: false), q: red)
+      ?x = (p: (a: green, b: false), q: green)
+    8 solution(s)
+-- elYes(?n)
+      ?n = 1
+    1 solution(s)
+-- elNo(?n)
+      no solutions
+-- cited(?n)
+      ?n = 4
+    1 solution(s)
+-- citedNested(?n)
+      ?n = 4
+    1 solution(s)

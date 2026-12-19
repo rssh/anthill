@@ -1,0 +1,11 @@
+-- queries: colours(?x)
+namespace v69ps.nofill.own
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  rule colours(?x) :- SortDomain[T = Colour].fill(?x)
+end

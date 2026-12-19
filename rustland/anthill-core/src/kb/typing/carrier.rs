@@ -4386,8 +4386,8 @@ pub(super) fn provider_spec_view_bindings(
             }
         }
     }
-    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` made at the call
-    // stand as no row: their binding is the one the stored row had ([`made_domain_view`]).
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` made at the call stands as no row:
+    // its binding is the one the stored row had ([`made_domain_view`]).
     merged.or_else(|| made_domain_view(kb, carrier_sym, spec_sort))
 }
 

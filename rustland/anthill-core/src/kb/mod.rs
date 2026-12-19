@@ -2253,8 +2253,7 @@ pub struct KnowledgeBase {
     /// `apply_member(D, spec, member, args…)` dispatches to through a dictionary of that spec
     /// whose `impl` is the provider. Keyed by the member SYMBOL, never its short name (077 S1
     /// (c): a short name collides with an operation's), and by the spec, so a relation that
-    /// reads one spec's dictionary is never handed another's, laid out otherwise (a
-    /// `Fillable` dictionary has no `SortDomain` chain slot). Filed by
+    /// reads one spec's dictionary is never handed another's, laid out otherwise. Filed by
     /// [`load::file_block_members`] for every rule a provision's `where` block writes for a
     /// member of its spec, and by [`load::file_line_members`] for the provider's own rule of
     /// each member's name, where the provision is a `provides` line with no block

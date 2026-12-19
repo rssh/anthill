@@ -20114,8 +20114,8 @@ fn load_phase_inner(
     // decide what each typed head generates, and the partial load path must leave the
     // same KB behind.
     all_errors.extend(derive_sort_domains(kb));
-    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` made at the call are
-    // laid out from its domain (`typing::domain_made_at_the_call`), which the pass above records
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` made at the call is laid out from
+    // its domain (`typing::domain_made_at_the_call`), which the pass above records
     // (`KnowledgeBase::record_sort_domain`, its one writer): a layout cached before it would be
     // stale. No pass lays one out before it today, so no test fails without this; it is the
     // cache's contract with the table it reads, as the rows the pass below stored until that
@@ -20143,7 +20143,7 @@ fn load_phase_inner(
     mark!("expand_rule_head_bound_type_params");
     // WI-20260911-5G28A S3; 077 S3b — the one layout of every `SortDomain` dictionary, checked
     // after the derivation above and before the typer. No row is stored: a sort's `SortDomain`
-    // and `Fillable` are made at the call (`typing::domain_made_at_the_call`).
+    // is made at the call (`typing::domain_made_at_the_call`).
     all_errors.extend(super::sort_domain_derive::run(kb));
     mark!("sort_domain_derive::run");
     // WI-352/WI-353: derive `flow(kind, from, to)` facts from operation bodies
@@ -23756,22 +23756,6 @@ pub(crate) fn file_block_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             }
             continue;
         }
-        // `Fillable`'s `fill` is the sort's domain (`SortDomain provides Fillable[T = T]`), read
-        // through `apply_domain`, and `fill` under a `Fillable` requirement is not dispatched: a
-        // block of `Fillable` would be read by nothing. Refused, loudly (MEASURED before: the
-        // block loaded, and the sort's derived domain answered in its place).
-        if super::typing::is_domain_spec(kb, job.spec) {
-            refuse_block(
-                kb,
-                &mut errors,
-                &job,
-                &relations,
-                "`Fillable`'s `fill` is the sort's domain, and nothing reads a `Fillable` block — \
-                 write the rules in a `SortDomain` block"
-                    .to_string(),
-            );
-            continue;
-        }
         let members = spec_rule_members(kb, job.spec);
         // Each member, the relation that answers it and where that is written; a refusal, the
         // first fault.
@@ -23995,10 +23979,8 @@ fn provides_sort_domain_on_a_line(kb: &KnowledgeBase, sort: Symbol) -> bool {
 /// stand in.
 ///
 /// Not read here: a line of `SortDomain`, whose `fill` and `check` are the sort's domain
-/// ([`derive_sort_domains`]). A line of `Fillable` is not refused without an own `fill`: the
-/// sort's domain answers `Fillable`; with one, it is refused, since nothing would read it. And a
-/// FORWARDING owes nothing (`Mid provides Pick[T = T]`, `SortDomain provides Fillable[T = T]`):
-/// its values are its providers', and they answer the members.
+/// ([`derive_sort_domains`]). And a FORWARDING owes nothing (`Mid provides Pick[T = T]`): its
+/// values are its providers', and they answer the members.
 ///
 /// At the drain, after every file's clauses are asserted, as [`file_block_members`] is.
 pub(crate) fn file_line_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
@@ -24067,19 +24049,8 @@ pub(crate) fn file_line_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             });
             continue;
         }
-        let fillable = super::typing::is_domain_spec(kb, spec);
         for (short, member) in &members {
             match own_rule_of(kb, &provider_qn, short) {
-                // `Fillable`'s `fill` is the sort's domain, and `fill` under a `Fillable`
-                // requirement is not dispatched: the sort's own `fill` would be read by nothing.
-                // Refused, loudly (MEASURED before: it loaded, and the derived domain answered).
-                Some(_) if fillable => errors.push(LoadError::Other {
-                    message: format!(
-                        "the provision at {at}: `{provider_qn}` writes `{short}` and provides \
-                         `{spec_name}`, whose `fill` is the sort's domain: nothing reads it there — \
-                         write `provides SortDomain` instead, which takes the sort's own `fill`"
-                    ),
-                }),
                 Some(relation) => match member_arity_misfit(kb, *member, relation) {
                     Some((written, declared)) => errors.push(LoadError::Other {
                         message: format!(
@@ -24093,8 +24064,6 @@ pub(crate) fn file_line_members(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                         kb.record_rule_member(provider, spec, *member, relation, crate::kb::WrittenIn::Sort);
                     }
                 },
-                // `Fillable`'s `fill`, where the provider writes none: the sort's domain.
-                None if fillable => {}
                 None if in_block => errors.push(LoadError::Other {
                     message: format!(
                         "the `where` block of the provision at {at}: `{spec_name}` declares the rule \
@@ -24139,8 +24108,8 @@ fn member_arity_misfit(kb: &KnowledgeBase, member: Symbol, relation: Symbol) -> 
 }
 
 /// Proposal 077 S2c — the RULE MEMBERS `spec` declares, by short name: each predicate DECLARED
-/// in its scope, or in the scope of a spec it provides (`SortDomain`'s `fill` is `Fillable`'s),
-/// that no clause of its own answers — `rule pick(?x)`. In name order.
+/// in its scope, or in the scope of a spec it provides (`Mid`'s `pick` is `Pick`'s where `Mid
+/// provides Pick[T = T]`), that no clause of its own answers — `rule pick(?x)`. In name order.
 pub(crate) fn spec_rule_members(kb: &KnowledgeBase, spec: Symbol) -> Vec<(String, Symbol)> {
     let mut out: Vec<(String, Symbol)> = Vec::new();
     let mut seen: HashSet<crate::intern::ScopeId> = HashSet::new();

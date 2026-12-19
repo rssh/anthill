@@ -35,7 +35,7 @@ const BLOCK_CONDITION_PASS: &str = "anthill.kb.passes.block_condition_goals";
 /// The symbols a lowered clause is spelled with — `None` in a KB that never loaded them, where
 /// no block has conditions to read.
 struct BlockSyms {
-    /// `Fillable.fill` and `SortDomain`, canonical: the member and spec `apply_domain` reads.
+    /// `SortDomain.fill` and `SortDomain`, canonical: the member and spec `apply_domain` reads.
     fill_member: Option<Symbol>,
     sort_domain: Option<Symbol>,
     /// `SortDomain.check`, canonical: the member `apply_check` reads (077 S3b).
@@ -52,7 +52,7 @@ impl BlockSyms {
     fn resolve(kb: &mut KnowledgeBase) -> Option<Self> {
         Some(Self {
             fill_member: kb
-                .try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"))
+                .try_resolve_symbol(SORT_DOMAIN_FILL)
                 .map(|f| kb.canonical_sym(f)),
             sort_domain: kb
                 .try_resolve_symbol(SORT_DOMAIN_SPEC)
@@ -503,7 +503,7 @@ pub(super) const RULE_MEMBER_WEAVE_PASS: &str = "anthill.kb.passes.rule_member_w
 /// Proposal 077 S2c (WI-20261127-V69PS) — the spec whose RULE MEMBER `rule` is: a predicate
 /// DECLARED in a SPEC — a sort that may be provided (one with no constructors, kernel-language
 /// §5.1) and has a type parameter to be provided at — with no clause of its own: what only a
-/// provider's relation answers (`Fillable.fill`, `Pick.pick`). `None` for any other symbol. A
+/// provider's relation answers (`SortDomain.fill`, `Pick.pick`). `None` for any other symbol. A
 /// sort with no type parameter is no spec here: a relation it declares may take its rows from a
 /// later load, as a namespace's does (proposal 061, guardians' `in_org`).
 pub(crate) fn rule_member_spec(kb: &KnowledgeBase, rule: Symbol) -> Option<Symbol> {
@@ -569,8 +569,12 @@ pub(super) fn collect_covered_member_goals(
 /// Proposal 077 S2c — how a member goal a requirement of `spec` covers is woven: `apply_member(D,
 /// Spec, member, args…)`, or `apply_domain(D, x)` for `fill` under `SortDomain` — `apply_domain`
 /// is that member's dispatch, reading a `SortDomain` dictionary. `fill` under any other
-/// requirement (`Fillable[T = A]`) is refused: a `Fillable` dictionary has no `SortDomain` chain
-/// slot, so a `fill` relation would read its conditions one slot off.
+/// requirement — a spec that provides `SortDomain` — is refused, as `check` is: that spec's
+/// dictionary is laid out otherwise, so a `fill` relation would read its conditions in the wrong
+/// place. Met only beside the refusal of that spec's own `provides SortDomain`, which is written
+/// on no carrier (`typing::sort_domain_off_its_carrier`; MEASURED 2026-12-19, two errors). Before
+/// `Fillable` was removed (2026-12-19), `fill` was its member, and this refused `fill` under a
+/// `Fillable` requirement, which nothing dispatched.
 pub(super) fn member_weave(
     kb: &mut KnowledgeBase,
     spec: Symbol,
@@ -578,7 +582,7 @@ pub(super) fn member_weave(
     pass: crate::kb::occurrence::PassId,
 ) -> Result<Weave, String> {
     let fill = kb
-        .try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"))
+        .try_resolve_symbol(SORT_DOMAIN_FILL)
         .map(|f| kb.canonical_sym(f));
     if fill == Some(kb.canonical_sym(member)) {
         let sort_domain = kb
@@ -586,7 +590,7 @@ pub(super) fn member_weave(
             .map(|s| kb.canonical_sort_sym(s));
         if sort_domain != Some(spec) {
             return Err(format!(
-                "`fill` under a `{}` requirement is not dispatched yet (proposal 077): a `fill` \
+                "`fill` under a `{}` requirement is not dispatched (proposal 077 §9): a `fill` \
                  relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
                 kb.local_name_of(spec),
             ));

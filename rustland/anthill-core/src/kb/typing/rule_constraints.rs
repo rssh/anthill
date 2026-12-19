@@ -2636,8 +2636,7 @@ fn constrain_check_test(
     ) else {
         return;
     };
-    // `SortDomain`'s `fill` is `Fillable`'s, which `SortDomain` provides.
-    let fill = kb.try_resolve_symbol(&format!("{FILLABLE_SPEC}.fill"));
+    let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL);
     let member = kb.canonical_sym(*functor);
     let is_check = member == kb.canonical_sym(check);
     let is_fill = fill.is_some_and(|f| member == kb.canonical_sym(f));

@@ -1,6 +1,8 @@
 # 067: `Fillable` — a type whose logical variables can be filled, through a dictionary
 
-## Status: Draft (2026-09-25). Decided in discussion while designing WI-20260911-5G28A's S3b (`docs/design/060-implementation.md` §7.3). The names are the user's. §6 step 1 DELIVERED (WI-20260925-SHED7): the spec, `SortDomain provides Fillable`, `fill` found through the provider's `SortDomain` entry, a sort's derived `fill` and a primitive's (060-implementation §7.3, "DELIVERED 2026-09-25"). Steps 2 and 3 wait on §5.
+## Status: `Fillable` WITHDRAWN (user, 2026-12-19, "we should remove Fillable"): `sort Fillable` is deleted, and `SortDomain` declares `fill` itself (`docs/design/077-s3b-check-member.md`, "`Fillable` removed"). A call through a `Fillable` requirement was never dispatched, and every type's `Fillable` was its own domain. A generator supplied from outside a type is a rule of a spec its author declares (proposal 077). §4's solver stands, without `Fillable` (WI-20260925-SHED7). What follows is the draft as it was.
+
+Draft (2026-09-25). Decided in discussion while designing WI-20260911-5G28A's S3b (`docs/design/060-implementation.md` §7.3). The names are the user's. §6 step 1 DELIVERED (WI-20260925-SHED7): the spec, `SortDomain provides Fillable`, `fill` found through the provider's `SortDomain` entry, a sort's derived `fill` and a primitive's (060-implementation §7.3, "DELIVERED 2026-09-25"). Steps 2 and 3 wait on §5.
 
 ## Relates to: [060](060-clause-level-requirements-and-typed-heads.md) §2.2–§2.3 (a sort's domain — an implementation of `Fillable`), [`060-typedomains-implementation.md`](../design/060-typedomains-implementation.md) (the requirement channel), [058](058-modular-instances.md) (dictionaries; §3.8 conditional provisions), [052](052-rules-as-stream-valued-operations.md) (`Relation`), [056](056-variadic-argument-capture.md) (the `...` spelling).
 

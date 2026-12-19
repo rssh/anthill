@@ -1398,11 +1398,10 @@ pub(crate) fn spec_has_any_providers(kb: &KnowledgeBase, spec_sort: Symbol) -> b
     if super::synth::provided_by_every_sort(kb, spec_sort) {
         return true;
     }
-    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` are made at the call
-    // from its domain where it writes none (`domain_made_at_the_call`), and stored as no row. So
-    // where any sort has a domain, the two specs have providers, as the rows stored for every
-    // such sort said before.
-    if super::rules::is_domain_spec(kb, spec_sort) && !kb.sort_domains.is_empty() {
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` is made at the call from its domain
+    // where it writes none (`domain_made_at_the_call`), and stored as no row. So where any sort
+    // has a domain, the spec has providers, as the rows stored for every such sort said before.
+    if super::rules::is_sort_domain_spec(kb, spec_sort) && !kb.sort_domains.is_empty() {
         return true;
     }
     // WI-660: "any provider of this spec?" is a non-empty spec-base bucket of the provider

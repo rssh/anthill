@@ -242,7 +242,7 @@ pub(crate) struct SortDomainEntry {
     /// case a round of generation pays for? `false` for a written or primitive domain.
     pub(crate) fielded: bool,
     /// 077 S3b, the `SortDomain` step — the sort's own type, `S[P = P, …]` (`S` where it has no
-    /// parameter): the type its `SortDomain` and `Fillable` made at the call are at
+    /// parameter): the type its `SortDomain` made at the call is at
     /// (`typing::made_domain_view`), as the row stored for it until that step was
     /// (`eq_derive::carrier_at_own_params`).
     pub(crate) own_type: TermId,
@@ -311,8 +311,8 @@ pub(crate) fn run(
         }
         if let Some(WrittenDomain { fill, check, conditions, written_in }) = written {
             // A WRITTEN domain is the sort's `fill` as it stands, read at the conditions it
-            // writes — where the typer lays them out, after `SortDomain`'s own chain and the
-            // sort's sort-level `requires`, as for a derived one.
+            // writes — where the typer lays them out, after the sort's sort-level `requires`, as
+            // for a derived one.
             let sub_offset = if conditions.is_empty() {
                 0
             } else {
@@ -1112,12 +1112,11 @@ enum Evidence {
     Type(TermId),
     /// `Dictionary(subs…, impl: H)` for a type `H[args]` mentioning the sort's parameters.
     Dict(Symbol, Vec<Evidence>),
-    /// A tuple mentioning the sort's parameters: its `SortDomain` dictionary, which holds its
-    /// `Fillable`, `Dictionary(subs…, impl: NamedTuple, labels: (…))`, one sub per component,
-    /// and its labels.
+    /// A tuple mentioning the sort's parameters: its `SortDomain` dictionary, `Dictionary(subs…,
+    /// impl: NamedTuple, labels: (…))`, one sub per component, and its labels.
     Tuple(Vec<Symbol>, Vec<Evidence>),
-    /// A slot of the layout no `fill` reads — `SortDomain`'s own chain, a sort-level
-    /// `requires` — in a dictionary built here.
+    /// A slot of the layout no `fill` reads — a sort-level `requires` — in a dictionary built
+    /// here.
     Placeholder,
 }
 
@@ -1466,15 +1465,14 @@ fn evidence_term(kb: &mut KnowledgeBase, syms: &ClauseSyms, ev: Evidence, self_v
                 .expect("a tuple field is filled only where the prelude declares `NamedTuple`");
             // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
             kb.intern_positional_labels(labels.len());
-            let fillable = crate::kb::typing::labelled_dictionary_term(
+            crate::kb::typing::labelled_dictionary_term(
                 kb,
                 (reads.dict_ctor, reads.dict_impl),
                 named_tuple,
                 &subs,
                 &labels,
             )
-            .expect("a tuple's dictionary is built only where `Dictionary.labels` is declared");
-            crate::kb::typing::dictionary_term(kb, (reads.dict_ctor, reads.dict_impl), named_tuple, &[fillable])
+            .expect("a tuple's dictionary is built only where `Dictionary.labels` is declared")
         }
     }
 }
@@ -1706,7 +1704,7 @@ fn wait_in_written_check(kb: &mut KnowledgeBase, fill: Symbol, written: Symbol, 
     }
 }
 
-/// What a copied clause's goal of `Fillable.fill` becomes: `SortDomain.check`, where the goal is
+/// What a copied clause's goal of `SortDomain.fill` becomes: `SortDomain.check`, where the goal is
 /// `SortDomain`'s — at a `SortDomain` bracket, or at a requirement, with none.
 #[derive(Clone, Copy)]
 struct MemberRename {
@@ -1722,7 +1720,7 @@ impl MemberRename {
     fn resolve(kb: &mut KnowledgeBase) -> Self {
         MemberRename {
             fill: kb
-                .try_resolve_symbol(&format!("{}.fill", crate::kb::typing::FILLABLE_SPEC))
+                .try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_FILL)
                 .map(|f| kb.canonical_sym(f)),
             check: kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_CHECK),
             sort_domain: kb

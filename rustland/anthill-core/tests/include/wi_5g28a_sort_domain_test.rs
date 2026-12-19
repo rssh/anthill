@@ -213,11 +213,10 @@ fn every_sort_with_a_domain_has_one_made_at_the_call() {
         (asked.to_string(), vec!["wi5g28a.s3m.Colour", "wi5g28a.s3m.Wrap"]),
     ] {
         let rows = crate::common::sort_provisions_all(&crate::common::load_kb_with(&src));
-        for spec in ["anthill.reflect.SortDomain", "anthill.reflect.Fillable"] {
-            for carrier in &carriers {
-                if rows.iter().any(|(c, s)| c == carrier && s == spec) {
-                    stored.push(format!("{carrier} | {spec}"));
-                }
+        let spec = "anthill.reflect.SortDomain";
+        for carrier in &carriers {
+            if rows.iter().any(|(c, s)| c == carrier && s == spec) {
+                stored.push(format!("{carrier} | {spec}"));
             }
         }
     }

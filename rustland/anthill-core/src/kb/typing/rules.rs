@@ -914,8 +914,8 @@ pub(crate) const APPLY_DOMAIN_GOAL: &str = "anthill.kernel.apply_domain";
 /// [`crate::kb::resolve::BuiltinTag::ApplyCheck`].
 pub(crate) const APPLY_CHECK_GOAL: &str = "anthill.kernel.apply_check";
 
-/// Proposal 077 §9, S3b — `SortDomain`'s own rule member, declared in
-/// `anthill/reflect/reflect.anthill` beside the `fill` it provides through `Fillable`.
+/// Proposal 077 §9, S3b — `SortDomain`'s rule member `check`, declared in
+/// `anthill/reflect/reflect.anthill` beside its `fill` ([`SORT_DOMAIN_FILL`]).
 pub(crate) const SORT_DOMAIN_CHECK: &str = "anthill.reflect.SortDomain.check";
 
 /// Proposal 077 S3b.6b++ — `__has_domain(?d)`: does the evidence `?d` name a domain? What a spec
@@ -942,13 +942,14 @@ pub(crate) const APPLY_MEMBER_GOAL: &str = "anthill.kernel.apply_member";
 /// a sort writes its provision, or has it made at the call ([`domain_made_at_the_call`]).
 pub(crate) const SORT_DOMAIN_SPEC: &str = "anthill.reflect.SortDomain";
 
-/// WI-20260925-SHED7 (proposal 067) — the interface `SortDomain` provides: one rule,
-/// `fill(?x)`. Declared in `anthill/reflect/reflect.anthill`.
-pub(crate) const FILLABLE_SPEC: &str = "anthill.reflect.Fillable";
+/// `SortDomain`'s rule `fill(?x)`, which a provider's domain answers (proposal 060 §2.3). It was
+/// the member of `Fillable`, which `SortDomain` provided (proposal 067), until `Fillable` was
+/// removed (user, 2026-12-19).
+pub(crate) const SORT_DOMAIN_FILL: &str = "anthill.reflect.SortDomain.fill";
 
 /// WI-20260925-SHED7 — where a `SortDomain` dictionary provided by `sort` holds its FIRST
-/// CONDITION: the typer lays such a dictionary out as `SortDomain`'s own chain (the
-/// `Fillable` it provides, a conversion filed where a `requires` goes), then `sort`'s
+/// CONDITION: the typer lays such a dictionary out as `SortDomain`'s own chain (empty: it
+/// provides no spec and requires none, since `Fillable` was removed, 2026-12-19), then `sort`'s
 /// sort-level `requires`, then the provision's conditions ([`dict_layout`]). The derived
 /// `fill` clauses read condition `k` at this offset plus `k`, and a dictionary the resolver
 /// builds from a type is padded to it, so every `SortDomain` dictionary — built by the
@@ -961,8 +962,8 @@ pub(crate) fn sort_domain_sub_offset(kb: &mut KnowledgeBase, sort: Symbol) -> us
 }
 
 /// 077 S3b, the `SortDomain` step (decided with the user 2026-12-16, "One domain per sort") — is
-/// `sort`'s provision of `spec` MADE AT THE CALL? It is where `spec` is `SortDomain` or `Fillable`,
-/// `sort` has a domain, and no provision of `spec` stands on `sort` — written by the program, or
+/// `sort`'s provision of `spec` MADE AT THE CALL? It is where `spec` is `SortDomain`, `sort` has a
+/// domain, and no provision of `spec` stands on `sort` — written by the program, or
 /// forwarded from a written `SortDomain` — which then answers as any provision does: the domain
 /// written on the sort first. Made, it is `sort` providing `spec` at its own type, held where the
 /// `SortDomain` of each parameter its domain reads holds ([`made_domain_conditions`]): what
@@ -970,7 +971,7 @@ pub(crate) fn sort_domain_sub_offset(kb: &mut KnowledgeBase, sort: Symbol) -> us
 /// needs it ([`super::synth`]'s `sort_domain_instance`) and laid out from the domain
 /// ([`super::requires::provider_dict_chain`]).
 pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Symbol) -> bool {
-    if !is_domain_spec(kb, spec) || kb.sort_domain(sort).is_none() {
+    if !is_sort_domain_spec(kb, spec) || kb.sort_domain(sort).is_none() {
         return false;
     }
     // A provision of `spec` the sort writes answers, and none is made beside it: the domain
@@ -982,25 +983,7 @@ pub(crate) fn domain_made_at_the_call(kb: &KnowledgeBase, sort: Symbol, spec: Sy
         .any(|row| kb.canonical_sort_sym(row.spec_base) == spec_canon)
 }
 
-/// Is `spec` `SortDomain` or `Fillable`: a MEMBERSHIP TEST of its type (`SortDomain`'s `check` asks
-/// whether a value is of the type, and its `fill` makes one; `Fillable`'s makes one), and the two
-/// specs a sort's domain answers ([`domain_made_at_the_call`])?
-///
-/// Asked by `sort_provides` and `provider_spec_view_bindings` where no row answers, so the SHORT
-/// name screens first, as in [`is_sort_domain_spec`], and the qualified names resolve only for a
-/// spec spelled so.
-pub(crate) fn is_domain_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
-    let canon = kb.canonical_sort_sym(spec);
-    let qualified = match kb.local_name_of(canon) {
-        "SortDomain" => SORT_DOMAIN_SPEC,
-        "Fillable" => FILLABLE_SPEC,
-        _ => return false,
-    };
-    kb.try_resolve_symbol(qualified)
-        .is_some_and(|s| kb.canonical_sort_sym(s) == canon)
-}
-
-/// The binding of `sort`'s `SortDomain` or `Fillable` made at the call
+/// The binding of `sort`'s `SortDomain` made at the call
 /// ([`domain_made_at_the_call`]): the spec's `T` at the sort's own type, `S[P = P, …]`
 /// (`SortDomainEntry::own_type`), as the row stored for it until the `SortDomain` step bound it.
 /// `None` where none is made.
@@ -1010,8 +993,8 @@ pub(crate) fn is_domain_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
 /// with a domain is a `SortDomain` value, as it was: `SortDomain` has no dictionary, and a value
 /// typed at it is a value of one of its providers. MEASURED without it: `f(red)` for `f(x:
 /// SortDomain)`, at `SortDomain[T = Colour]`, at `SortDomain[T = Wrap[T = Colour]]` for
-/// `wrap(v: red)`, an entity field, a list element, a rule head `?x: SortDomain` and a `Fillable`
-/// argument were each refused, "expected SortDomain, got Colour", where each loaded with the rows
+/// `wrap(v: red)`, an entity field, a list element, a rule head `?x: SortDomain` and an argument
+/// of `Fillable` (a spec since removed) were each refused, "expected SortDomain, got Colour", where each loaded with the rows
 /// stored.
 pub(crate) fn made_domain_view(
     kb: &KnowledgeBase,
@@ -1025,14 +1008,14 @@ pub(crate) fn made_domain_view(
     let param = *kb
         .type_param_syms_of(spec)
         .first()
-        .expect("`SortDomain` and `Fillable` each declare `T`");
+        .expect("`SortDomain` declares `T`");
     let key = kb
         .lookup_symbol(short_name_of(kb.local_name_of(param)))
         .expect("a spec's parameter name is interned where the spec is declared");
     Some(SmallVec::from_elem((key, Value::term(own_type)), 1))
 }
 
-/// The conditions of `sort`'s provision of `SortDomain` or `Fillable` made at the call
+/// The conditions of `sort`'s provision of `SortDomain` made at the call
 /// ([`domain_made_at_the_call`]): `SortDomain[T = P]` for each parameter `P` its domain reads, in
 /// the domain's order (`SortDomainEntry::conditions`) — the order its `fill` reads them in, at
 /// `sub_offset + k`. Built as `sort_domain_derive` built a stored row's, so a dictionary laid out
@@ -1492,14 +1475,7 @@ pub(super) fn domain_dictionary_over(
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
         // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
         kb.intern_positional_labels(labels.len());
-        let fillable = labelled_dictionary_term(
-            kb,
-            (syms.dict_ctor, syms.dict_impl),
-            named_tuple,
-            &subs,
-            &labels,
-        )?;
-        return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
+        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels);
     }
     // 077 S3b.6b++ — an arrow's provider is `Function`'s at the application it is, and a closed
     // effect row's holds one provider per label ([`sort_domain_route`]).

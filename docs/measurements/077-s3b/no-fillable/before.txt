@@ -1,0 +1,121 @@
+== dom2 (check)
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:10:5: 'dom2.Dom2' writes `provides anthill.reflect.SortDomain[T = T]`, but a `SortDomain` is written only on its carrier, the sort the type is (proposal 077 §5.1). A type has one domain, and this clause would give `T` a second one. Write the 
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:12:36: type mismatch in fill.body (rule): expected a `fill` read through a `SortDomain` requirement, got `fill` under a `Dom2` requirement is not dispatched yet (proposal 077): a `fill` relation reads a `SortDomain` dictionary — state `SortDo
+    error: docs/measurements/077-s3b/no-fillable/dom2.anthill:13:36: type mismatch in check.body (rule): expected a `fill` read through a `SortDomain` requirement, got `check` under a `Dom2` requirement is not dispatched (proposal 077 §9): a `check` relation reads a `SortDomain` dictionary — state `Sort
+== gone (check)
+    error: the provision at docs/measurements/077-s3b/no-fillable/gone.anthill:8:5: `gone.Colour` writes `fill` and provides `Fillable`, whose `fill` is the sort's domain: nothing reads it there — write `provides SortDomain` instead, which takes the sort's own `fill`
+== gone2 (check)
+    error: docs/measurements/077-s3b/no-fillable/gone2.anthill:8:17: type mismatch in fill.body (rule): expected a `Fillable` the provisions build at the goal's bracket, `Fillable[T = Colour]`, got `fill` under a `Fillable` requirement is not dispatched yet (proposal 077): a `fill` relation reads a `Sor
+== layout-noreq (check)
+    loads
+-- cnt(?n)
+      ?n = 3
+    1 solution(s)
+-- first(?x)
+      ?x = wrap(v: red)
+    1 solution(s)
+-- all(?x)
+      ?x = wrap(v: red)
+      ?x = wrap(v: green)
+      ?x = wrap(v: blue)
+    3 solution(s)
+== layout (check)
+    loads
+-- cnt(?n)
+      ?n = 3
+    1 solution(s)
+-- first(?x)
+      ?x = wrap(v: red)
+    1 solution(s)
+-- all(?x)
+      ?x = wrap(v: red)
+      ?x = wrap(v: green)
+      ?x = wrap(v: blue)
+    3 solution(s)
+== nofill-goal (check)
+    error: docs/measurements/077-s3b/no-fillable/nofill-goal.anthill:9:17: type mismatch in fill.body (rule): expected a `Fillable` the provisions build at the goal's bracket, `Fillable[T = Colour]`, got `fill` under a `Fillable` requirement is not dispatched yet (proposal 077): a `fill` relation reads 
+== nofill-import (check)
+    loads
+== nofill-own (check)
+    loads
+-- colours(?x)
+      ?x = red
+      ?x = green
+      ?x = blue
+    3 solution(s)
+== nofill-provides (check)
+    error: the provision at docs/measurements/077-s3b/no-fillable/nofill-provides.anthill:12:5: `v69ps.nofill.provides.Hue` writes `fill` and provides `Fillable`, whose `fill` is the sort's domain: nothing reads it there — write `provides SortDomain` instead, which takes the sort's own `fill`
+== nofill-requires (check)
+    loads
+== req-fillable (check)
+    loads
+== sdfill (check)
+    loads
+-- viaF(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+-- direct(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+== tuples (check)
+    loads
+-- pairs(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- isPair(?n)
+      ?n = 1
+    1 solution(s)
+-- wrapped(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- viaReq(?n)
+      ?n = 1
+    1 solution(s)
+-- direct(?x)
+      ?x = (a: red, b: true)
+      ?x = (a: red, b: false)
+      ?x = (a: green, b: true)
+      ?x = (a: green, b: false)
+    4 solution(s)
+-- directCheck(?n)
+      ?n = 1
+    1 solution(s)
+-- directCheckNo(?n)
+      no solutions
+== tuples2 (check)
+    loads
+-- all(?x)
+      ?x = mk(f: (a: red, b: true))
+      ?x = mk(f: (a: red, b: false))
+      ?x = mk(f: (a: green, b: true))
+      ?x = mk(f: (a: green, b: false))
+    4 solution(s)
+-- nested(?x)
+      ?x = (p: (a: red, b: true), q: red)
+      ?x = (p: (a: red, b: true), q: green)
+      ?x = (p: (a: red, b: false), q: red)
+      ?x = (p: (a: red, b: false), q: green)
+      ?x = (p: (a: green, b: true), q: red)
+      ?x = (p: (a: green, b: true), q: green)
+      ?x = (p: (a: green, b: false), q: red)
+      ?x = (p: (a: green, b: false), q: green)
+    8 solution(s)
+-- elYes(?n)
+      ?n = 1
+    1 solution(s)
+-- elNo(?n)
+      no solutions
+-- cited(?n)
+      ?n = 4
+    1 solution(s)
+-- citedNested(?n)
+      ?n = 4
+    1 solution(s)

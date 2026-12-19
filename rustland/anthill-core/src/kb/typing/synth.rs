@@ -275,7 +275,7 @@ pub enum ResolvedRequiresNode {
         spec_sort: Symbol,
         bindings: SmallVec<[(Symbol, Value); 2]>,
         sub_resolutions: Vec<ResolvedRequiresNode>,
-        /// A tuple's `TypeValue` or `Fillable` instance's labels, in the tuple type's order, or
+        /// A tuple's `TypeValue` or `SortDomain` instance's labels, in the tuple type's order, or
         /// its `PartialEq` instance's, in its components' order — one per sub-resolution
         /// ([`tuple_instance`]); `None` for every other instance.
         labels: Option<Rc<[Symbol]>>,
@@ -1261,18 +1261,16 @@ fn unwritten_parameter_of_a_type(
         return None;
     };
     // 077 S3b.6b++ — `SortDomain` at a parameter a type leaves unwritten is answered so too,
-    // beneath a goal of its own spec or of `Fillable`, the conversion made beside it
-    // ([`sort_domain_instance`]): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
+    // beneath a goal of its own spec ([`sort_domain_instance`]): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
     // its `T` unwritten, and the type read off it is `Option` (decided with the user 2026-12-13,
     // "Hold F's provider").
     let type_value = type_value_spec_sym(kb)?;
     let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC);
-    let fillable = kb.try_resolve_symbol(FILLABLE_SPEC);
     let is = |kb: &KnowledgeBase, s: Symbol, spec: Option<Symbol>| spec.is_some_and(|x| same_sort_canonical(kb, s, x));
     let parents: &[Option<Symbol>] = if same_sort_canonical(kb, goal.spec_sort, type_value) {
         &[Some(type_value)]
     } else if is(kb, goal.spec_sort, sort_domain) {
-        &[sort_domain, fillable]
+        &[sort_domain]
     } else {
         return None;
     };
@@ -1341,7 +1339,6 @@ pub(super) enum TupleSpec {
     Hash,
     TypeValue,
     SortDomain,
-    Fillable,
 }
 
 /// A goal of a spec a tuple provides ([`TupleSpec`]) at a tuple type: the spec and the tuple's
@@ -1364,7 +1361,6 @@ pub(super) fn tuple_spec_of(kb: &KnowledgeBase, spec: Symbol) -> Option<TupleSpe
         "Hash" => (TupleSpec::Hash, "anthill.prelude.Hash"),
         "TypeValue" => (TupleSpec::TypeValue, "anthill.reflect.TypeValue"),
         "SortDomain" => (TupleSpec::SortDomain, SORT_DOMAIN_SPEC),
-        "Fillable" => (TupleSpec::Fillable, FILLABLE_SPEC),
         _ => return None,
     };
     kb.try_resolve_symbol(name)
@@ -1376,11 +1372,8 @@ pub(super) fn tuple_spec_of(kb: &KnowledgeBase, spec: Symbol) -> Option<TupleSpe
 /// instances: `NamedTuple`'s, whose dictionary holds one sub-dictionary per component.
 /// `PartialEq`'s and `Eq`'s list them in [`KnowledgeBase::tuple_component_order`], the order
 /// their member compares in; `TypeValue`'s in the type's own order, beside the labels, which
-/// its answer is read from. `Fillable`'s holds each component's `SortDomain` in the type's
-/// order, beside the labels its fill builds the tuple with; `SortDomain`'s is laid out as
-/// every `SortDomain` dictionary is, its chain's `Fillable` slot first, which here is the
-/// tuple's own and holds the components. `None` for any other goal; the failure of a
-/// component's goal is the tuple's.
+/// its answer is read from; `SortDomain`'s so too, beside the labels its fill builds the tuple
+/// with. `None` for any other goal; the failure of a component's goal is the tuple's.
 fn tuple_instance(
     kb: &mut KnowledgeBase,
     goal: &SortGoal,
@@ -1399,12 +1392,10 @@ fn tuple_instance(
             forwarded: false,
         });
     }
-    // `TypeValue` and `Fillable` hold one instance per component in the type's order, and the
-    // labels: `TypeValue`'s each component's own, `Fillable`'s each component's `SortDomain`
-    // (`List provides Fillable[T = List[T = T]] :- SortDomain[T = T]`).
+    // `TypeValue` and `SortDomain` hold one instance of their own spec per component, in the
+    // type's order, and the labels.
     let labelled_component_spec = match tuple_spec {
-        TupleSpec::TypeValue => Some(goal.spec_sort),
-        TupleSpec::Fillable => Some(kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?),
+        TupleSpec::TypeValue | TupleSpec::SortDomain => Some(goal.spec_sort),
         _ => None,
     };
     if let Some(component_spec) = labelled_component_spec {
@@ -1413,36 +1404,6 @@ fn tuple_instance(
             labelled_tuple_instance(kb, goal, named_tuple, component_spec, &fields, scope, stack, rung);
         stack.pop();
         return Some(resolved);
-    }
-    // `SortDomain`'s chain is one slot, the `Fillable` it provides, and the tuple's is its own.
-    if tuple_spec == TupleSpec::SortDomain {
-        let fillable = kb.try_resolve_symbol(FILLABLE_SPEC)?;
-        let ty = goal.bindings.first().map(|(_, t)| t.clone())?;
-        let chain = direct_requires(kb, goal.spec_sort);
-        if !matches!(chain.as_slice(), [slot] if kb.canonical_sort_sym(slot.required_sort) == kb.canonical_sort_sym(fillable))
-        {
-            return Some(tuple_chain_refusal(kb, goal, fillable, chain.len()));
-        }
-        let Some(at_fillable) = spec_goal_at(kb, fillable, &ty) else {
-            return Some(component_goal_unbuilt(kb, goal, fillable, &ty));
-        };
-        let sort_domain = goal.spec_sort;
-        stack.push(goal.clone());
-        let resolved =
-            labelled_tuple_instance(kb, &at_fillable, named_tuple, sort_domain, &fields, scope, stack, rung);
-        stack.pop();
-        return Some(match resolved {
-            ResolutionResult::Resolved(fillable_node) => {
-                ResolutionResult::Resolved(ResolvedRequiresNode::Conditional {
-                    impl_sort: named_tuple,
-                    spec_sort: goal.spec_sort,
-                    bindings: goal.bindings.clone(),
-                    sub_resolutions: vec![fillable_node],
-                    labels: None,
-                })
-            }
-            failure => failure,
-        });
     }
     // A PROVISION WRITTEN AT THIS TUPLE TYPE ANSWERS in place of the derived instance, as a
     // sort's written equality does in place of its derived one: `W provides PartialEq[T =
@@ -1586,7 +1547,7 @@ fn tuple_instance(
 
 /// The instance of `goal`'s spec at a tuple whose components are `fields`, holding one
 /// instance of `component_spec` per component, in the type's order, and the tuple's labels: a
-/// tuple's `TypeValue` (its components' own) and its `Fillable` (its components' `SortDomain`).
+/// tuple's `TypeValue` and its `SortDomain`, each holding its components' own.
 /// The caller holds `goal` on `stack`.
 #[allow(clippy::too_many_arguments)]
 fn labelled_tuple_instance(
@@ -1785,16 +1746,11 @@ fn sort_type_value_instance(
     }))
 }
 
-/// The sort whose `SortDomain` or `Fillable` `goal` asks, with the type it asks it at, where
-/// [`sort_domain_instance`] makes it ([`domain_made_at_the_call`]): a goal of either spec at a
-/// sort's type, an arrow read as its `Function` application (kernel-language §4.4), `Nothing` as
-/// its sort. `None` for any other goal — a type parameter's, which has no domain of its own, and a
-/// sort's that writes its domain, which a provision answers.
-/// The sort a `SortDomain` / `Fillable` goal asks at, and the reason the derivation recorded
-/// for giving it no domain ([`KnowledgeBase::sort_domain_decline_reason`]); `None` for another
-/// spec, a binding that names no sort, or a sort that was not declined.
+/// The sort a `SortDomain` goal asks at, and the reason the derivation recorded for giving it no
+/// domain ([`KnowledgeBase::sort_domain_decline_reason`]); `None` for another spec, a binding
+/// that names no sort, or a sort that was not declined.
 fn declined_domain_of<'k>(kb: &'k KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, &'k str)> {
-    if !is_domain_spec(kb, goal.spec_sort) {
+    if !is_sort_domain_spec(kb, goal.spec_sort) {
         return None;
     }
     let [(_, written)] = goal.bindings.as_slice() else {
@@ -1807,8 +1763,13 @@ fn declined_domain_of<'k>(kb: &'k KnowledgeBase, goal: &SortGoal) -> Option<(Sym
     Some((sort, kb.sort_domain_decline_reason(sort)?))
 }
 
+/// The sort whose `SortDomain` `goal` asks, with the type it asks it at, where
+/// [`sort_domain_instance`] makes it ([`domain_made_at_the_call`]): a goal at a sort's type, an
+/// arrow read as its `Function` application (kernel-language §4.4), `Nothing` as its sort. `None`
+/// for any other goal — a type parameter's, which has no domain of its own, and a sort's that
+/// writes its domain, which a provision answers.
 fn domain_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)> {
-    if !is_domain_spec(kb, goal.spec_sort) {
+    if !is_sort_domain_spec(kb, goal.spec_sort) {
         return None;
     }
     let [(_, written)] = goal.bindings.as_slice() else {
@@ -1824,8 +1785,8 @@ fn domain_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)
 }
 
 /// 077 S3b, the `SortDomain` step (decided with the user 2026-12-16, "One domain per sort") — a
-/// sort's `SortDomain` and `Fillable` ARE MADE AT THE CALL, here, where a call needs them and the
-/// sort writes no provision of them ([`domain_made_at_the_call`]): the sort, holding what its
+/// sort's `SortDomain` IS MADE AT THE CALL, here, where a call needs it and the sort writes no
+/// provision of it ([`domain_made_at_the_call`]): the sort, holding what its
 /// dictionary lays out — `SortDomain`'s own chain, the sort's `requires`, then the `SortDomain` of
 /// each parameter its domain reads ([`made_domain_conditions`]) — each slot found as a stored
 /// row's is ([`resolve_dictionary_slot`]). The sort's parameters are what the asked type binds
@@ -2192,8 +2153,8 @@ fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &
 /// ([`sort_type_value_instance`]), at an effect row ([`row_type_value_instance`]) or at the type
 /// not known ([`open_slot_type_value`], `TypeValue.type_value[?]()`)? A dispatch that finds no
 /// row asks the resolver for it, and does not leave the call to the run time. Not a sort's
-/// `SortDomain` or `Fillable` made at the call ([`sort_domain_instance`]): a dispatch is of an
-/// operation's call, and neither spec declares an operation.
+/// `SortDomain` made at the call ([`sort_domain_instance`]): a dispatch is of an operation's
+/// call, and `SortDomain` declares none.
 pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal) -> bool {
     if tuple_instance_goal(kb, goal).is_some() || type_value_sort_of(kb, goal).is_some() {
         return true;
@@ -2206,7 +2167,7 @@ pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal
 }
 
 /// The refusal of a tuple's instance of a spec laid out over one slot of its chain, `slot`
-/// (`Eq` over `PartialEq`, `SortDomain` over `Fillable`), where the spec's chain is another.
+/// (`Eq` over `PartialEq`, `Hash` over `Eq`), where the spec's chain is another.
 fn tuple_chain_refusal(kb: &KnowledgeBase, goal: &SortGoal, slot: Symbol, chain_len: usize) -> ResolutionResult {
     ResolutionResult::NoMatch {
         goal_text: format_goal(kb, goal),
@@ -2573,8 +2534,8 @@ pub(super) fn resolve_inner<'a>(
     if let Some(answer) = sort_type_value_instance(kb, goal, scope, stack, rung, report) {
         return answer;
     }
-    // A sort's `SortDomain` and `Fillable` are made at the call from its one domain, where it
-    // writes none ([`sort_domain_instance`]): no provision stands for them.
+    // A sort's `SortDomain` is made at the call from its one domain, where it writes none
+    // ([`sort_domain_instance`]): no provision stands for it.
     if let Some(answer) = sort_domain_instance(kb, goal, scope, stack, rung, report) {
         return answer;
     }
@@ -2931,7 +2892,7 @@ pub(super) fn resolve_inner<'a>(
                     kb.qualified_name_of(goal.spec_sort),
                 )
             }
-            // 077 S3b — a `SortDomain` (or `Fillable`) asked at a sort the derivation DECLINED:
+            // 077 S3b — a `SortDomain` asked at a sort the derivation DECLINED:
             // the sort has no domain, and the reason was recorded where it was declined (a field
             // whose type has none, `fill_derive`). Saying it here is the only place it is said
             // since the value face `<Sort>.domain`, which carried it, was removed; the advice

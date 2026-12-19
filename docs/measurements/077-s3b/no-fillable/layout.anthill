@@ -1,0 +1,30 @@
+-- queries: cnt(?n) first(?x) all(?x)
+namespace shed7q
+  import anthill.prelude.{Int64, Error, EmptyStream, PartialEq}
+  import anthill.reflect.SortDomain
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Wrap[T]
+    requires PartialEq[T = T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X], PartialEq[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation firstAt[X]() -> X effects {Error, Error[EmptyStream]} requires SortDomain[T = X], PartialEq[T = X] =
+      Wrap[T = X].el.head.x
+    operation wrapped() -> Int64 effects {Error} = countAt[X = Wrap[T = Colour]]()
+    operation firstWrapped() -> Wrap[T = Colour] effects {Error, Error[EmptyStream]} =
+      firstAt[X = Wrap[T = Colour]]()
+  end
+  rule all(?x) :- Wrap[T = Wrap[T = Colour]].el(?x)
+  rule cnt(?n) :- ?n <=> Driver.wrapped()
+  rule first(?x) :- ?x <=> Driver.firstWrapped()
+end

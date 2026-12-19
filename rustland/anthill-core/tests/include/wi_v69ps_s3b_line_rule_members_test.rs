@@ -43,8 +43,12 @@
 //!    does not write;
 //!  * [M] `load::derive_sort_domains` does not refuse a block's `fill` beside the sort's `check`;
 //!  * [F] `load::file_line_members` holds a forwarding (`typing::written_provision_forwards`
-//!    answers false);
-//!  * [P] `load::file_block_members` reads a `Fillable` block as any other spec's.
+//!    answers false).
+//!
+//! Two rows went with `Fillable` (removed 2026-12-19, `wi_v69ps_s3b_no_fillable_test`): a line
+//! of `Fillable` beside the sort's own `fill` (`fillable_line`, failing under [L]) and a
+//! `Fillable` block (`fillable_block`, failing under [P], `load::file_block_members` reading it
+//! as any other spec's block). Their refusals were removed with them.
 //!
 //! PASSING EITHER WAY, BY DESIGN: how a dispatch treats the sort's own rule
 //! (`crate::kb::WrittenIn::Sort`). `lower_apply_member` and `fill_goal` hand it no dictionary,
@@ -376,7 +380,7 @@ fn program(ns: &str, colour_body: &str) -> String {
     format!(
         "namespace s3b.line.{ns}
   import anthill.prelude.{{Int64, Error}}
-  import anthill.reflect.{{SortDomain, Fillable}}
+  import anthill.reflect.{{SortDomain}}
   sort Pick
     sort T = ?
     operation size(x: T) -> Int64
@@ -393,10 +397,10 @@ end
 }
 
 /// EACH PROGRAM IS REFUSED AT LOAD, with one error that says why. Under a back-out these load,
-/// or say another thing: [L] `no_own_rule`, `operations_alone`, `arity`, `block_and_line` and
-/// `fillable_line` (`block_and_line` loaded before the step, and the block's `pick` answered); [B]
-/// `both` and `both_fill`; [A] `arity` and `block_arity`; [M] `mixed` and `check_arity`; [D]
-/// `own_check_alone`; [P] `fillable_block`. Before the step each loaded, and a dispatch to its
+/// or say another thing: [L] `no_own_rule`, `operations_alone`, `arity` and `block_and_line`
+/// (`block_and_line` loaded before the step, and the block's `pick` answered); [B] `both` and
+/// `both_fill`; [A] `arity` and `block_arity`; [M] `mixed` and `check_arity`; [D]
+/// `own_check_alone`. Before the step each loaded, and a dispatch to its
 /// member answered nothing, or the block's rule, or a domain that left the written rule out.
 /// `block_no_rule` is refused either way, by design: it was before the step, with a sentence that
 /// did not name the sort.
@@ -457,16 +461,6 @@ fn a_member_neither_writes_or_writes_twice_is_refused() {
             "check_arity",
             "    rule check(?a, ?b) :- true\n    provides SortDomain[T = Colour] where\n      rule fill(red) :- true\n    end\n",
             "writes a rule `check` that takes 2 argument(s): `check` is `SortDomain`'s member",
-        ),
-        (
-            "fillable_line",
-            "    rule fill(red) :- true\n    provides Fillable[T = Colour]\n",
-            "`s3b.line.fillable_line.Colour` writes `fill` and provides `Fillable`, whose `fill` is the sort's domain",
-        ),
-        (
-            "fillable_block",
-            "    provides Fillable[T = Colour] where\n      rule fill(red) :- true\n    end\n",
-            "nothing reads a `Fillable` block",
         ),
     ];
     let wrong: Vec<String> = cases

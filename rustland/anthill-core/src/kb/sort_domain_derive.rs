@@ -2,21 +2,20 @@
 //! step — the ONE LAYOUT of a sort's `SortDomain` dictionary, checked once the domains are
 //! recorded.
 //!
-//! A sort with a domain provides `SortDomain` and `Fillable` at its own type, conditional on the
-//! `SortDomain` of each parameter its domain reads:
+//! A sort with a domain provides `SortDomain` at its own type, conditional on the `SortDomain` of
+//! each parameter its domain reads:
 //!
 //! ```text
 //! List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]
-//! List provides Fillable[T = List[T = T]]   :- SortDomain[T = T]
 //! ```
 //!
 //! **MADE AT THE CALL, STORED AS NO ROW** (077 S3b, decided with the user 2026-12-16, "One
 //! domain per sort"). Where the sort writes no `SortDomain` provision, the provider search builds
-//! the two where a goal asks for them (`typing::domain_made_at_the_call`,
+//! it where a goal asks for it (`typing::domain_made_at_the_call`,
 //! `synth::sort_domain_instance`), and a reader that asks whether a sort provides a spec, and at
 //! which binding, reads the made one where no row stands (`typing::made_domain_view`). A sort
-//! that writes its domain has the row it writes. From 077 S3.1 to that step this pass stored the
-//! two rows for every sort with a domain, about 5% of a load (077 S1 (a), the release CLI: the
+//! that writes its domain has the row it writes. From 077 S3.1 to that step this pass stored two
+//! rows, `SortDomain`'s and `Fillable`'s (a spec since removed), for every sort with a domain, about 5% of a load (077 S1 (a), the release CLI: the
 //! stdlib's 370.8 ms to 390.1 ms); a demand gate before that had stored none until a written
 //! requirement named `SortDomain`, and a rule's guard (`declaredSD[A = Colour](?w)`) was refused.
 //!
@@ -35,10 +34,6 @@
 //! and `Ph[P = String]` are two types. The one exception is a parameter a named requirement
 //! introduces (`SortedSet`'s `O`, by `requires O: WeakOrd[T]`), whose provider the requirement's
 //! own slot holds (decided with the user 2026-12-13, "Hold O's provider").
-//!
-//! `Fillable` is made beside `SortDomain`, with the same conditions: `SortDomain provides
-//! Fillable` is a conversion every carrier owes, and the pass that materializes conversions
-//! derives nothing for a conditional provision.
 
 
 use crate::intern::Symbol;

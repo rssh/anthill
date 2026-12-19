@@ -10,10 +10,11 @@
 //! `countAt[X = Inside[T = Bool]]()` at load.
 //!
 //! A domain the sort does not write is MADE AT THE CALL (`typing::domain_made_at_the_call`,
-//! `synth::sort_domain_instance`): the provider search builds the sort's `SortDomain` and
-//! `Fillable` where a goal asks for them, holding the sort's `requires` and the `SortDomain` of
-//! each parameter its domain reads, laid out as the stored row was. No row of either is stored,
-//! where every sort with a domain stored two from 077 S3.1 (about 5% of a load, 077 S1 (a)).
+//! `synth::sort_domain_instance`): the provider search builds the sort's `SortDomain` where a goal
+//! asks for it, holding the sort's `requires` and the `SortDomain` of each parameter its domain
+//! reads, laid out as the stored row was. No row is stored, where every sort with a domain stored
+//! two from 077 S3.1, `SortDomain`'s and `Fillable`'s (about 5% of a load, 077 S1 (a)); `Fillable`
+//! was removed since (2026-12-19).
 //!
 //! ── WHICH TESTS FAIL WHEN EACH PART IS BACKED OUT ──────────────────────────────────
 //!
@@ -164,7 +165,7 @@ fn a_domain_written_for_its_own_type_answers_at_every_type() {
 const MADE: &str = r#"
 namespace test.odps.made
   import anthill.prelude.{Int64, Error}
-  import anthill.reflect.{SortDomain, Fillable}
+  import anthill.reflect.{SortDomain}
   sort Colour
     entity red
     entity green
@@ -183,8 +184,8 @@ namespace test.odps.made
       countAt[X = Plain[T = Y]]()
     operation direct() -> Int64 effects {Error} = countAt[X = Plain[T = Colour]]()
     operation generic() -> Int64 effects {Error} = viaGeneric[Y = Colour]()
-    operation fillableAt[X](x: X) -> Int64 requires Fillable[T = X] = 1
-    operation fillable() -> Int64 = fillableAt(plain(v: Colour.red))
+    operation sdAt[X](x: X) -> Int64 requires SortDomain[T = X] = 1
+    operation sdOf() -> Int64 = sdAt(plain(v: Colour.red))
   end
   rule plains(?x) :- SortDomain[T = Plain[T = Colour]].fill(?x)
 end
@@ -192,19 +193,21 @@ end
 
 /// A SORT THAT WRITES NO DOMAIN HAS ONE, MADE AT THE CALL: `Plain[T = Colour]`'s answers two values
 /// called directly, through a generic operation that holds `SortDomain[T = Y]`, and through a rule
-/// body; its `Fillable` answers too. No row of either spec is stored for `Plain` or `Colour`.
+/// body, and at an operation that reads nothing of it (`sdAt`; it was `fillableAt`, under
+/// `requires Fillable[T = X]`, until `Fillable` was removed, 2026-12-19). No row of `SortDomain`
+/// is stored for `Plain` or `Colour`.
 #[test]
 fn a_sort_that_writes_no_domain_has_one_made_at_the_call() {
     assert_eq!(int_of(MADE, "test.odps.made.Driver.direct"), 2, "called directly");
     assert_eq!(int_of(MADE, "test.odps.made.Driver.generic"), 2, "through `viaGeneric[Y = Colour]`");
-    assert_eq!(int_of(MADE, "test.odps.made.Driver.fillable"), 1, "`Fillable[T = Plain[T = Colour]]`");
+    assert_eq!(int_of(MADE, "test.odps.made.Driver.sdOf"), 1, "`sdAt` at `Plain[T = Colour]`");
     let mut kb = load_kb_with(MADE);
     assert_eq!(definite_unary(&mut kb, "test.odps.made.plains").len(), 2, "through a rule body");
     let stored: Vec<(String, String)> = sort_provisions_all(&kb)
         .into_iter()
         .filter(|(c, s)| {
             c.starts_with("test.odps.made.")
-                && matches!(s.as_str(), "anthill.reflect.SortDomain" | "anthill.reflect.Fillable")
+                && s == "anthill.reflect.SortDomain"
         })
         .collect();
     assert_eq!(stored, Vec::<(String, String)>::new(), "made at the call, stored as no row");
@@ -213,7 +216,7 @@ fn a_sort_that_writes_no_domain_has_one_made_at_the_call() {
 const VALUE: &str = r#"
 namespace test.odps.value
   import anthill.prelude.{Int64, List}
-  import anthill.reflect.{SortDomain, Fillable}
+  import anthill.reflect.{SortDomain}
   sort Colour
     entity red
   end
@@ -227,13 +230,13 @@ namespace test.odps.value
     operation f(x: SortDomain) -> Int64 = 1
     operation fC(x: SortDomain[T = Colour]) -> Int64 = 2
     operation fW(x: SortDomain[T = Wrap[T = Colour]]) -> Int64 = 3
-    operation fF(x: Fillable) -> Int64 = 4
+    operation fWAny(x: SortDomain) -> Int64 = 4
     operation size(h: Holder) -> Int64 = 5
     operation count(xs: List[T = SortDomain]) -> Int64 = 6
     operation viaArg() -> Int64 = f(red)
     operation viaColour() -> Int64 = fC(red)
     operation viaWrap() -> Int64 = fW(wrap(v: red))
-    operation viaFillable() -> Int64 = fF(wrap(v: red))
+    operation viaWrapAny() -> Int64 = fWAny(wrap(v: red))
     operation viaField() -> Int64 = size(holder(d: red))
     operation viaList() -> Int64 = count([red])
   end
@@ -245,7 +248,8 @@ end
 /// was stored: `SortDomain` has no dictionary, and a value typed at it is a value of one of its
 /// providers (`typing::made_domain_view`). `red` is passed at `SortDomain`, at `SortDomain[T =
 /// Colour]`, in an entity field and in a list; `wrap(v: red)` at `SortDomain[T = Wrap[T = Colour]]`
-/// and at `Fillable`; and the rule head `?x: SortDomain` takes `red` (the program loads). A result
+/// and at `SortDomain` (it was at `Fillable`, until `Fillable` was removed, 2026-12-19); and the
+/// rule head `?x: SortDomain` takes `red` (the program loads). A result
 /// typed `SortDomain` is refused by the return rule, as with the rows stored. FAILS with the made
 /// binding backed out (`made_domain_view` answering nothing): each is refused, "expected
 /// SortDomain, got Colour", MEASURED, seven refusals and the return's.
@@ -255,7 +259,7 @@ fn a_value_of_a_sort_with_a_domain_is_a_sortdomain_value() {
         ("viaArg", 1),
         ("viaColour", 2),
         ("viaWrap", 3),
-        ("viaFillable", 4),
+        ("viaWrapAny", 4),
         ("viaField", 5),
         ("viaList", 6),
     ] {

@@ -1,0 +1,10 @@
+namespace gone
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    rule fill(red) :- true
+    provides anthill.reflect.Fillable[T = Colour]
+  end
+end

@@ -204,32 +204,17 @@ namespace anthill.reflect
     operation type_value() -> Type @[host_implemented]
   end
 
-  {< Fillable[T]: a logical variable of type `T` can be FILLED with a value of `T`
-     (proposal 067; WI-20260925-SHED7). The interface a solver requires, reached through
-     the dictionary its caller hands in, as `Eq` is for equality.
-
-     ONE RULE, `fill(?x)`: it fills `?x` with a value of `T` in mode (out) — one answer
-     per value, fresh variables minted by opening its clauses — and checks `?x` in mode
-     (in). A RULE, not an operation: it has many answers, and a function returns one.
-
-     `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
-     head whose generated goal runs `fill` itself (060-typedomains §0). >}
-  sort Fillable
-    sort T = ?
-    rule fill(?x)
-  end
-
   {< SortDomain[T]: evidence that `T` HAS A DOMAIN — the relation listing its values
      (proposal 060 §2.2–§2.3; WI-20260911-5G28A, WI-20260925-SHED7).
 
-     `SortDomain provides Fillable`: its `fill` IS the sort's domain, and a typed head
-     `rule p(?x: T) :- body` means `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY
-     type has one (user, 2026-09-25). The loader derives it for a sort with
-     constructors, per entity and per field — conditional on the parameters a field
-     fills (`List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]`) — and an
-     infinite primitive's `fill` is the waiting type check: it leaves the variable free
-     and decides once something binds it. `Bool`, whose values are finitely many, is
-     derived a clause per literal, `fill(true)` and `fill(false)` (WI-20260911-5TK6B).
+     Its `fill` IS the sort's domain, and a typed head `rule p(?x: T) :- body` means
+     `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY type has one (user, 2026-09-25).
+     The loader derives it for a sort with constructors, per entity and per field —
+     conditional on the parameters a field fills (`List provides SortDomain[T = List[T =
+     T]] :- SortDomain[T = T]`) — and an infinite primitive's `fill` is the waiting type
+     check: it leaves the variable free and decides once something binds it. `Bool`, whose
+     values are finitely many, is derived a clause per literal, `fill(true)` and
+     `fill(false)` (WI-20260911-5TK6B).
      A sort with no constructors and no type parameter, with no operation declared on it
      or on a sort it requires (`sort Base end`, whose values are those of the sorts that
      require it), gets the waiting type check too (proposal 077 question 9), a provision at
@@ -244,7 +229,18 @@ namespace anthill.reflect
      `impl` (`SortDomain[Colour].fill(?x)` answers `red`, `green`, `blue`). >}
   sort SortDomain
     sort T = ?
-    provides Fillable[T = T]
+    {< `fill(?x)` fills `?x` with a value of `T` in mode (out) — one answer per value, fresh
+       variables minted by opening its clauses — and checks `?x` in mode (in). A RULE, not an
+       operation: it has many answers, and a function returns one.
+
+       `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
+       head whose generated goal runs `fill` itself (060-typedomains §0).
+
+       It was the member of `Fillable` (proposal 067), which `SortDomain` provided, until
+       `Fillable` was removed (user, 2026-12-19): a call through a `Fillable` requirement was
+       never dispatched, and every type's `Fillable` was its own domain. A generator supplied
+       from outside the type is a rule of a spec its author declares (proposal 077). >}
+    rule fill(?x)
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
        constructor, and an unbound part is waited on — `check` generates nothing. Its one
        clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,

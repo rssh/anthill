@@ -7435,4 +7435,157 @@ The two controls (MEASURED 2026-12-18, the same tree):
 
 **Not settled with the user.** The spec text for the block's fallback, the arity rule, where a
 domain's `check` is written and the `Fillable` refusal (offered, not applied); whether the
-both-check covers a block's helpers, as the approved text's "a name" does today.
+both-check covers a block's helpers, as the approved text's "a name" does today. (2026-12-19: the
+first three are applied, "Apply as shown" — "The spec text (applied 2026-12-19 …)" below; the
+`Fillable` refusal went with `Fillable`. The question about a block's helpers is still open.)
+
+### `Fillable` removed (built 2026-12-19)
+
+Decided with the user (2026-12-19): "In such case, we should remove Fillable", after "better
+remove Fillable at all" and "The idea was, that Fillable will be an interface, but looks its
+failed." Why it failed: a call through a `Fillable` requirement was never dispatched. Since 077
+S2c (2026-12-03) a goal of its `fill` was refused at load, "not dispatched yet", because a
+`Fillable` dictionary had no `SortDomain` chain slot and a domain's `fill` would read its parts one
+slot off. And every type's `Fillable` was its own domain, through `SortDomain provides Fillable[T =
+T]`. A generator supplied from outside the type works through any spec's rule today:
+
+```anthill
+sort Pick
+  sort T = ?
+  rule pick(?x)
+end
+sort OnlyRed
+  provides Pick[T = Colour] where
+    rule pick(red) :- true
+  end
+end
+rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+```
+
+cited at `Colour`, answers `red` alone (MEASURED 2026-12-18).
+
+**What changed.**
+
+- The library: `sort Fillable` is deleted. `SortDomain` provides nothing and declares its own
+  `rule fill(?x)`, with the doc `Fillable` had (mode out and in; a rule, not an operation;
+  declared untyped).
+- The member is `anthill.reflect.SortDomain.fill` (`typing::SORT_DOMAIN_FILL`), where it was
+  `anthill.reflect.Fillable.fill`. The test "is this `SortDomain` or `Fillable`"
+  (`is_domain_spec`) is gone; its callers ask `is_sort_domain_spec`.
+- A tuple's `SortDomain` dictionary is ONE level: `Dictionary(c₁ … cₙ, impl: NamedTuple,
+  labels: (l₁, …, lₙ))`, one component's `SortDomain` per sub. It was `Dictionary(‹its
+  Fillable›, impl: NamedTuple)`, the labelled one inside. The five builders (the resolver's
+  `tuple_domain_evidence`, the derived fill's `Evidence::Tuple`, the typer's
+  `domain_dictionary_over` and `sort_domain_route`, the provider search's `tuple_instance`) and
+  the three readers (`tuple_fill_goal`, `provider_type`, `tuple_component_dictionaries`) changed
+  together. `tuple_fillable_dictionary`, which unwrapped the inner one, is deleted.
+- Deleted with `Fillable`: the refusal of a goal of `fill` under a `Fillable` requirement, and
+  the two refusals the rule-member step added for a `Fillable` line beside the sort's own `fill`
+  and for a `Fillable` block. `member_weave` still refuses `fill` under a spec other than
+  `SortDomain`; that is reachable only beside the refusal of that spec's own `provides
+  SortDomain` (MEASURED, `dom2.anthill`).
+- `sort_domain_sub_offset` is unchanged code: `SortDomain`'s chain is now empty, so a domain's
+  offset is what the sort's named requirements put there.
+
+**Measured** (`docs/measurements/077-s3b/no-fillable/`, `run.sh` on the build before the step
+and after it, `before.txt` / `after.txt`). Every program that names `SortDomain` answers the
+same on both builds:
+
+| program | before | after |
+|---|---|---|
+| a tuple's domain by a typed column, `pairs(?x: (a: Colour, b: Bool))` | 4 | 4 |
+| `(b: false, a: green())` checked by label | 1 | 1 |
+| at a sort's parameter, `Wrap[T = (a: Colour, b: Bool)].el(?x)` | 4 | 4 |
+| through `requires SortDomain[T = X]` at a tuple | 1 | 1 |
+| `SortDomain[T = (a: Colour, b: Bool)].fill` / `.check` (good, bad) | 4 / 1, none | 4 / 1, none |
+| a sort's tuple field, `Pair2[T = Colour]`; a nested tuple | 4; 8 | 4; 8 |
+| a clause's type variable read off a cited tuple's dictionary | 4, 4 | 4, 4 |
+| `SortDomain[T = Colour].fill(?x)`, by name and through a requirement | 3, 3 | 3, 3 |
+
+The programs that name `Fillable` say another thing:
+
+| program | before | after |
+|---|---|---|
+| `import anthill.reflect.{Fillable}` | loads | "unresolved import 'anthill.reflect.Fillable'" |
+| `requires anthill.reflect.Fillable[T = X]` | loads | "names `anthill.reflect.Fillable`, which is declared nowhere" |
+| `rule fill(h) :- true` beside `provides anthill.reflect.Fillable[T = Hue]` | "writes `fill` and provides `Fillable` … nothing reads it there" | "unresolved name 'anthill.reflect.Fillable'" (and a second error on the binding) |
+| `anthill.reflect.Fillable[T = Colour].fill(?x)` | "not dispatched yet" | "unresolved type name 'anthill.reflect.Fillable'" (and "names nothing") |
+
+**Tests.** New: `wi_v69ps_s3b_no_fillable_test` (2 tests). Moved off `Fillable`:
+`wi_hwd8a_tuple_domain_and_pattern_test` (`fillableAt` became `sdAt`, under `requires
+SortDomain[T = X]`), `wi_v69ps_s3b_one_domain_per_sort_test` (`fillableAt` became `sdAt`; `fF(x:
+Fillable)` became `fWAny(x: SortDomain)`), `wi_5g28a_sort_domain_test`, `wi860…`, `wi862…` (the
+filtered spec list). Deleted rows: the `Fillable` goal in `wi_v69ps_s3_domain_by_head_test` and
+`wi_v69ps_provision_rule_members_test`, and `fillable_line` / `fillable_block` in
+`wi_v69ps_s3b_line_rule_members_test`. The rule-member step's measurement
+(`rule-member/after.txt`) is that step's build. On this step's build
+(`rule-member/after-no-fillable.txt`) three of its programs answer otherwise: `fillable-line` and
+`fillable-block` are refused for the unresolved name, and `sd-cond`'s refusal names
+`anthill.reflect.SortDomain.fill` where it named `anthill.reflect.Fillable.fill` (the same
+refusal). The other 26 answer as they did.
+
+**Back-outs, MEASURED** (temporary switches, since removed; 0 left):
+
+- [S] the library's `sort Fillable` put back (`T` and `rule fill(?x)`): both new tests fail (the
+  import loads clean; `Fillable` resolves). 51 other domain rows pass.
+- [L] a derived domain's offset forced to 0 and the layout check off: of 348 domain rows, exactly
+  `wi_v69ps_s3b6pp_provider_chains_test::a_named_requirements_parameter_is_read_off_its_own_slot`
+  fails. `wi_shed7_fillable_test::a_dictionary_the_typer_builds_is_read_at_its_layout`, which [L]
+  reddened while `Fillable` held the first slot, passes by design now: `Wrap`'s offset is 0. A
+  plain `requires PartialEq[T = T]` on `Wrap` puts no slot there either (the program passes under
+  [L]; `layout.anthill`).
+- The whole step: the build before it, on the same programs (the tables above).
+
+**Not changed, for the user.** `docs/kernel-language.md` §5.3 said the member is a sort's `fill`
+"(through `Fillable`, proposal 067)": the words are deleted since, "Apply as shown" (below).
+Proposal 076 Stage D decided `@[fair]` on `Fillable.fill` (2026-11-28); that member is
+`SortDomain.fill` now, the earlier wording there, and 076 says so since (user, 2026-12-19, "let
+fix proposal").
+
+**Review** (/code-review high): six findings. Fixed: a library doc line rejoined to 127
+characters; `member_weave`'s doc now says its kept `fill` refusal is met only beside the refusal
+of a spec's own `provides SortDomain`; the rule-member measurement's `fillable-*` rows are noted
+above as that step's build. Left for the user: the §5.3 spec sentence and proposal 076 Stage D
+(both above), and the layout offset, guarded now by the one named-requirement row ([L]).
+
+**Gate** (MEASURED 2026-12-19, on the tree with the three earlier uncommitted steps):
+`scripts/test.sh` 13 705 / 0 / 26, 36 binaries (13 703 + the 2 new); `scripts/families.sh` green,
+no verdict moved; the provision oracle under the two-step load (`ANTHILL_PROVISION_ORACLE=1
+ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`) 12 609 / 0 / 9,
+oracle OBSERVED ON. The library and two comments changed after the gate, comments only.
+
+### The spec text (applied 2026-12-19, "Apply as shown")
+
+kernel-language.md, two places:
+- §5.3, a domain at a type variable: "(through `Fillable`, proposal 067)" deleted. The sentence
+  reads: "a `SortDomain[T = T]` dictionary, where `anthill.reflect.SortDomain` is the kernel spec
+  whose member is a sort's `fill` and whose instances the loader derives for every sort with one."
+- §8.7, after "If there is none, the `provides` line is refused at load.", three paragraphs:
+
+  > If the `where` block does not write a rule that the spec declares, the sort's own rule of
+  > that name is used. For example, `Pick` declares `rule pick(?x)` and `rule spare(?x)`.
+  > `Colour` writes `rule pick(green) :- true` in its body, and its block writes only `rule
+  > spare(red) :- true`. Then `Pick[Colour].pick(?x)` answers `green`, and
+  > `Pick[Colour].spare(?x)` answers `red`.
+  >
+  > A rule written for the spec, in the sort's body or in the block, takes as many arguments as
+  > the spec's rule of that name. If `Pick` declares `rule pick(?x)` and `Colour` writes `rule
+  > pick(red, red) :- true`, then `provides Pick[Colour]` is refused at load.
+  >
+  > If a sort writes `SortDomain`'s `check`, it writes `fill` in the same place: both in the
+  > `where` block, or both in the sort's body. If `Hue` writes `rule check(hr) :- true` and
+  > `provides SortDomain[Hue]`, and no `fill`, the load is refused.
+
+  The sentence that followed in the same paragraph, "A block is admitted in a sort or enum body
+  only, and `where` with no `:- goals` is legal.", is its own paragraph now, after the three, its
+  words unchanged. The fourth sentence offered with these, that a sort writes no `fill` for
+  `Fillable`, went with `Fillable`.
+
+The examples, MEASURED on the build of this tree (2026-12-19,
+`rule-member/after-no-fillable.txt`): `block-own` answers `green` for `pick` and `red` for
+`spare`; `rule-arity` is refused, "`rmarity.Colour`'s rule `pick` takes 2 argument(s), and `Pick`
+declares `pick` with 1", and `block-arity` the same for a block; `sd-owncheck` is refused,
+"writes its own `check` … for its `provides SortDomain` line, and no `fill`", and `sd-mixed` (the
+block writes `fill`, the sort its own `check`) is refused too.
+
+Decided with the user (2026-12-19): "Apply as shown".

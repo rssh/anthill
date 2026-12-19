@@ -2497,8 +2497,8 @@ pub(crate) fn sort_provides(kb: &KnowledgeBase, carrier: Symbol, spec: Symbol) -
     // relation holds no row for it, so the walk below would answer no.
     carrier_canon == spec_canon
         || provides_reaches(kb, carrier_canon, spec_canon)
-        // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` made at the call
-        // stand as no row ([`made_domain_view`]).
+        // 077 S3b, the `SortDomain` step — a sort's `SortDomain` made at the call stands as no
+        // row ([`made_domain_view`]).
         || made_domain_view(kb, carrier_canon, spec_canon).is_some()
 }
 

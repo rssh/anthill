@@ -6459,7 +6459,7 @@ fn refuse_unread_brackets(
         let name = kb.qualified_name_of(relation).to_string();
         let actual = if goal {
             // A spec's rule: what answers it is a provider's clause, and a goal reaches none.
-            let fill = kb.try_resolve_symbol("anthill.reflect.Fillable.fill");
+            let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL);
             let is_fill = fill.map(|f| kb.canonical_sym(f)) == Some(kb.canonical_sym(relation));
             // At a type parameter (`SortDomain[T = B]`), what reads its domain is a condition of
             // the sort's `SortDomain` block, which hands its `fill` that domain (proposal 077 S2b).

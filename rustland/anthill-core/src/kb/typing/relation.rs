@@ -4173,12 +4173,11 @@ fn op_slot_route(
 /// a search among providers is exactly what `SortDomain[?]` must never get (its wildcard
 /// matches every candidate — X9PB4). The construction is laid out as the typer lays every
 /// `SortDomain` dictionary out (`sort_domain_sub_offset`): the slots no `fill` reads — the
-/// `Fillable` conversion, the sort's sort-level `requires` — hold an empty bundle, and each
-/// condition holds the route of the argument at it. So a citation needs no provision row.
+/// sort's sort-level `requires` — hold an empty bundle, and each condition holds the route of
+/// the argument at it. So a citation needs no provision row.
 ///
-/// A TUPLE's holds its `Fillable` in that slot, `Dictionary(r₁ … rₙ, impl: NamedTuple, labels:
-/// (l₁, …, lₙ))`, each component's route in the type's order, and the labels its fill builds
-/// the tuple with.
+/// A TUPLE's is `Dictionary(r₁ … rₙ, impl: NamedTuple, labels: (l₁, …, lₙ))`, each component's
+/// route in the type's order, and the labels its fill builds the tuple with.
 ///
 /// A TYPE WITH NO ENTRY — a caller's RIGID `X` — is the caller's own evidence, resolved
 /// against its frame chain: the one way a rigid's domain reaches a clause (§7.3). `None`
@@ -4244,14 +4243,7 @@ pub(super) fn sort_domain_route(
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
         // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
         kb.intern_positional_labels(labels.len());
-        let fillable = labelled_dictionary_term(
-            kb,
-            (syms.dict_ctor, syms.dict_impl),
-            named_tuple,
-            &subs,
-            &labels,
-        )?;
-        return Some(build_dictionary_term(kb, syms, named_tuple, &[fillable]));
+        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels);
     }
     let head = match ty.head(kb) {
         ViewHead::Functor {
