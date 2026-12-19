@@ -2296,8 +2296,13 @@ pub(super) fn fetch_built_dictionary(
 /// The dictionary of a resolved instance, as a fetch answers it.
 pub(super) fn fetched_dictionary_of_tree(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> FindDictFetch {
     match dictionary_of_tree(kb, tree) {
-        Some(d) => FindDictFetch::Fetched(d.into_value()),
-        None => FindDictFetch::Undecided {
+        Ok(d) => FindDictFetch::Fetched(d.into_value()),
+        // WI-20261216-P0R3N — a provider giving an operation no single implementation: the
+        // dictionary is refused where it is built, here when the clause runs.
+        Err(miss @ TreeDictionaryMiss::Refused { .. }) => FindDictFetch::Undecided {
+            detail: miss.refusal(kb).expect("a refusal says why"),
+        },
+        Err(TreeDictionaryMiss::Unbuildable) => FindDictFetch::Undecided {
             detail: "cannot build a dictionary value here: either the resolved tree \
                      names a caller slot (a rule clause has none, and this \
                      resolution ran with an empty scope, so `FromScope` should be \
@@ -2808,20 +2813,25 @@ pub(super) struct WitnessGoal {
 /// (WI-20260925-4ZZKZ), and a value-only route refuses the call it cannot build one for
 /// (`BridgeRequirements::Refused`, WI-20261216-N0XG2).
 ///
-/// `None` when the tree names a caller slot — `FromScope` cannot arise from the
-/// empty-scope resolution this is called on, and answering `None` rather than
-/// inventing a slot name keeps that true — or when the KB has no
-/// `anthill.realization.runtime.Dictionary` to name.
+/// `Err(Unbuildable)` when the tree names a caller slot — `FromScope` cannot arise from the
+/// empty-scope resolution this is called on, and answering so rather than inventing a slot name
+/// keeps that true — or when the KB has no `anthill.realization.runtime.Dictionary` to name;
+/// `Err(Refused)` where a provider in it gives an operation of its spec no single implementation
+/// (WI-20261216-P0R3N): the dictionary would hold one of each, so none is built.
 pub(crate) fn dictionary_of_tree(
     kb: &mut KnowledgeBase,
     tree: &ResolvedRequiresNode,
-) -> Option<Dictionary> {
+) -> Result<Dictionary, TreeDictionaryMiss> {
     // WI-865: `&mut`, because the marker is now minted PER ABSENCE — the one thing a
     // single hoisted marker symbol could not express. Same walk, same shape; the
     // symbol in a marker slot is the one `emit_tree_as_projection` mints for the same
     // node, so the two producers still spell one tree one way.
-    fn build(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> Option<Dictionary> {
+    fn build(kb: &mut KnowledgeBase, tree: &ResolvedRequiresNode) -> Result<Dictionary, TreeDictionaryMiss> {
         let at = dictionary_application_view(kb, tree);
+        // WI-20261216-P0R3N — what the dictionary runs, chosen here.
+        let provider = tree.impl_sort().ok_or(TreeDictionaryMiss::Unbuildable)?;
+        let ops = dictionary_operations(kb, provider, tree.spec_sort(), at)
+            .map_err(|(op, why)| TreeDictionaryMiss::Refused { op, why })?;
         let (impl_sort, subs, labels): (Symbol, Vec<Dictionary>, Option<&[Symbol]>) = match tree {
             ResolvedRequiresNode::Leaf { impl_sort, .. } => (*impl_sort, Vec::new(), None),
             ResolvedRequiresNode::Conditional {
@@ -2834,14 +2844,33 @@ pub(crate) fn dictionary_of_tree(
                 sub_resolutions
                     .iter()
                     .map(|s| build(kb, s))
-                    .collect::<Option<Vec<_>>>()?,
+                    .collect::<Result<Vec<_>, _>>()?,
                 labels.as_deref(),
             ),
-            ResolvedRequiresNode::FromScope { .. } => return None,
+            ResolvedRequiresNode::FromScope { .. } => return Err(TreeDictionaryMiss::Unbuildable),
         };
-        Dictionary::build_at(kb, impl_sort, subs, labels, at)
+        Dictionary::build_at(kb, impl_sort, subs, labels, at, ops).ok_or(TreeDictionaryMiss::Unbuildable)
     }
     build(kb, tree)
+}
+
+/// Why [`dictionary_of_tree`] builds no dictionary.
+pub(crate) enum TreeDictionaryMiss {
+    /// The tree names a caller slot, or the knowledge base never loaded the runtime `Dictionary`.
+    Unbuildable,
+    /// A provider in the tree gives the operation `op` of its spec no single implementation
+    /// (WI-20261216-P0R3N): a dictionary holds one of each of its operations.
+    Refused { op: Symbol, why: UnsuppliedDispatch },
+}
+
+impl TreeDictionaryMiss {
+    /// The refusal as the load would say it, where the miss is one.
+    pub(crate) fn refusal(&self, kb: &KnowledgeBase) -> Option<String> {
+        match self {
+            TreeDictionaryMiss::Unbuildable => None,
+            TreeDictionaryMiss::Refused { op, why } => Some(why.clone().type_error(*op, None, None).format(kb)),
+        }
+    }
 }
 
 /// How [`typed_pattern_bounds_hold`] reads a bound whose variable the match left UNFILLED: a

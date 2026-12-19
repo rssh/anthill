@@ -937,7 +937,7 @@ fn h5_an_unwritten_parameters_dictionary_keeps_the_shape() {
         "h5dict",
         "",
         "  operation d() -> TypeValue[T = Option] = Dictionary.instance[TypeValue[T = Option]]()",
-        &[("d", "Dictionary(Dictionary(impl: Unwritten), impl: Option)")],
+        &[("d", "Dictionary(Dictionary(impl: Unwritten, ops: (_1: (type_value, type_value))), impl: Option, ops: (_1: (type_value, type_value)))")],
     );
 }
 

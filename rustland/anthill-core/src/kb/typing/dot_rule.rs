@@ -283,8 +283,7 @@ pub(super) fn dot_method_operation(
 /// call rides the normal spec-op dispatch + `req_insertion` — the requirement
 /// (`Ord[Int]`) is threaded by that machinery, not re-implemented here.
 ///
-/// Walks `SortProvidesInfo` for the specs `recv_sort` provides (mirroring
-/// `build_sort_ops_table`'s pass-2 snapshot) and resolves `member` within each
+/// Walks `SortProvidesInfo` for the specs `recv_sort` provides and resolves `member` within each
 /// spec's scope via `find_operation_in_scope`. First match wins (a member name
 /// shared across two provided specs is left for a later disambiguation pass).
 pub(super) fn find_spec_op_for_provided_sort(

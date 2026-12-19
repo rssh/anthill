@@ -574,16 +574,6 @@ fn unsatisfied_member_requires_message(
             provision_clause_note(spec, clause),
         );
     }
-    if kind == BoundMemberKind::SpecBody {
-        return format!(
-            "'{carrier}' provides '{spec}' and writes no `{op}` of its own, so `{member}` runs \
-             the body written in '{spec}', which requires '{required}', {}{}, or write `{op}` \
-             for '{carrier}'{}",
-            requirement_failure_clause(carrier, required, failure),
-            requirement_failure_repair(required, failure),
-            provision_clause_note(spec, clause),
-        );
-    }
     format!(
         "'{carrier}' provides '{spec}' with `{op} = {member}`, whose sort requires \
          '{required}', {}{}{}",
@@ -17855,7 +17845,7 @@ pub struct LoadOptions {
     /// loaded-but-untyped KB for a caller that will drive the typer itself.
     ///
     /// STOPPING HERE AND NOT EARLIER IS THE POINT. Everything the typer reads is built by
-    /// then — the sort-ops table, the provider/requires indexes, `derive_forwarded_provisions`
+    /// then — the equality index, the provider/requires indexes, `derive_forwarded_provisions`
     /// and `eq_derive::derive_conditional_eq` — so a hand-driven
     /// `type_check_sorts(kb, result.loaded())` sees the same KB this function's own call
     /// would, and is handed the same work list: the sorts this load defined and the
@@ -19586,8 +19576,8 @@ fn load_derived_eq_members(
     }
     kb.symbols.set_asking_file(None);
     // A secondary entry's operations join its sort's `SortInfo` here, as the load's own
-    // entries joined theirs in `resolve_instantiations`, which has run: the sort-ops
-    // table is built off that record.
+    // entries joined theirs in `resolve_instantiations`, which has run: the equality index's
+    // carrier domain is read off that record.
     merge_secondary_entry_operations(kb);
     let members = carriers
         .iter()
@@ -19635,6 +19625,11 @@ fn load_phase_inner(
     // The rewrite limit this load's typing reads, kept for the resolver's after it.
     kb.simp_limit = options.simp_limit;
     kb.sort_alias_index = None;
+    // WI-20261216-P0R3N — the operations an earlier load's dictionaries were built with were
+    // chosen from what it declared; this load may add a member, a binding or a host mapping a
+    // later choice reads, and not every such door asserts a provision (which forgets the memo
+    // with the requires chain). Chosen again here, from this load's declarations.
+    kb.dictionary_ops_cache.borrow_mut().clear();
     // WI-1049 — same reset, and it is what makes the duplicate-operation refusal
     // mean anything: the log takes one entry per `Item::Operation` THIS phase
     // converts, and `check_duplicate_operation_declarations` reads its COUNT. Carry
@@ -19862,8 +19857,7 @@ fn load_phase_inner(
     register_specialization_witnesses(kb);
     mark!("register_specialization_witnesses");
     // WI-20261121-DBR8V — the forwarded rows of the WRITTEN provisions, before the first
-    // reader of the relation as it will stand: the sort-operations table and the judgement of
-    // which members supply nothing, which the eq-dispatch index, the equality classification
+    // reader of the relation as it will stand: the judgement of which members supply nothing, which the equality index, the equality classification
     // and the derivation read. A witness that writes `Eq` alone supplies `PartialEq.eq`
     // through the `PartialEq` row `Eq provides PartialEq[T = T]` forwards. With that row
     // written below the derivation, `W.eq` was judged at `W` (`eq(a: W, b: W)`, which it does
@@ -19880,21 +19874,16 @@ fn load_phase_inner(
     super::typing::derive_forwarded_provisions(kb);
     kb.invalidate_requires_chain_cache();
     mark!("derive_forwarded_provisions (written)");
-    // WI-240 — precompute the per-impl-sort operations table before
-    // typing, so the typer's spec-op dispatch reads it via
-    // `kb.sort_ops_lookup` instead of the string-concat fallback.
-    build_sort_ops_table(kb);
-    mark!("build_sort_ops_table");
-    // WI-20261020-NNQ1S — which of the table's own members supply nothing to a same-named
-    // spec operation, before any reader of a carrier's own member runs (the eq-dispatch
-    // index below is the first).
+    // WI-20261020-NNQ1S — which of the providers' own members supply nothing to a same-named
+    // spec operation, before any reader of a carrier's own member runs (the equality index
+    // below is the first).
     super::typing::record_members_that_supply_nothing(kb);
     mark!("record_members_that_supply_nothing");
     // WI-876 — the set of operations a binding block gave a HOST implementation.
-    // After `build_sort_ops_table` because it is read alongside it (the
-    // carrier-override resolution asks "can the interpreter run this member?", and
-    // a host-mapped member is one it can), and after every file's items are loaded
-    // so the mapped operation's own declaration is resolvable.
+    // Before the equality index, which reads it (the carrier-override resolution asks
+    // "can the interpreter run this member?", and a host-mapped member is one it can),
+    // and after every file's items are loaded so the mapped operation's own declaration
+    // is resolvable.
     all_errors.extend(build_host_op_mappings(kb));
     mark!("build_host_op_mappings");
     // WI-20260922-BRT4Y — the `@[host_implemented]` claim against the mappings just
@@ -19914,15 +19903,14 @@ fn load_phase_inner(
     // WI-20260923-9R5HN — one member, two mappings in one language: after BOTH caches.
     all_errors.extend(check_host_mapping_duplicates(kb, phase_first_rule));
     mark!("check_host_mapping_duplicates");
-    // WI-616 — the semantic-eq dispatch index, off the table just built. WI-837:
-    // it refuses two distinct `eq` impls for one carrier, because it has no later
-    // site to complain from — equality dispatches from unification (058 §4.9).
-    // Load-blocking.
-    let eq_index_refusals = build_eq_dispatch_index(kb);
+    // WI-616 — the equality index: each carrier's `eq`. WI-837: it refuses two distinct
+    // `eq` impls for one carrier, because it has no later site to complain from —
+    // equality dispatches from unification (058 §4.9). Load-blocking.
+    let eq_index_refusals = build_equality_index(kb);
     // What the rebuild over the derived members must say again (see below).
     let eq_index_said: Vec<String> = eq_index_refusals.iter().map(|e| e.to_string()).collect();
     all_errors.extend(eq_index_refusals);
-    mark!("build_eq_dispatch_index");
+    mark!("build_equality_index");
     // WI-20260909-M8QWJ — a body-less operation nothing can ever run, at its declaration.
     // After the host mappings and the `eq` dispatch index, two of the routes it reads, and
     // above the `run_typer` gate for the reason the `@[host_implemented]` claim check is:
@@ -19931,15 +19919,15 @@ fn load_phase_inner(
     mark!("check_operations_have_a_definition");
     // WI-20261006-SZKV7 — before this load derives anything: a composite whose equality
     // no longer matches what the last load recorded is a load error. A VERDICT, not an
-    // unwinding: the sources are in, and the eq-dispatch index built above already
+    // unwinding: the sources are in, and the equality index built above already
     // answers by them — which is why the carriers it names stay held in the record.
     let (equality_refusals, equality_held) = super::eq_derive::later_equality_refusals(kb);
     all_errors.extend(equality_refusals);
     mark!("eq_derive::later_equality_refusals");
     // WI-664/WI-1098: classify every composite carrier as lawful-`Eq` (Total) or
     // `NonEq` (Partial). HERE, because every input the fixpoint reads is final by this
-    // line — the entity field-type registry, the sort-ops table, the eq-dispatch index
-    // built immediately above, and the source-level provision facts — and because the
+    // line — the entity field-type registry, the members that supply nothing, the
+    // equality index built immediately above, and the source-level provision facts — and because the
     // TOTAL half must be ASSERTED before the typer runs. A provision reaches a call
     // site only through the typer's `CallClass` tagging and `req_insertion`'s rewrite,
     // so a derived `Eq` asserted after them exists but is read by nobody: MEASURED,
@@ -20002,7 +19990,8 @@ fn load_phase_inner(
     mark!("type_value_derive::run");
     // WI-1109 — materialize forwarded provision rows (`Ord provides WeakOrd[T = T]` ⇒
     // every `Ord` carrier gets a `WeakOrd` row at its own bindings). The written rows were
-    // forwarded above the sort-operations table (WI-20261121-DBR8V); this run forwards the
+    // forwarded above the judgement of which members supply nothing (WI-20261121-DBR8V); this
+    // run forwards the
     // rows the derivations just asserted. HERE, beside the
     // TOTAL eq derivation, for the reason its comment above states and this pass
     // rediscovered the hard way: "a provision reaches a call site only through the
@@ -20013,9 +20002,9 @@ fn load_phase_inner(
     // ByLength "provides no instance at these bindings" for a `WeakOrd` row it demonstrably
     // had. The pass both READS the relation (to skip a carrier that already provides the
     // floor) and ASSERTS into it; the provider index was dropped around it for that, and
-    // takes each row as it is asserted since WI-20261010-ANK4X. `build_sort_ops_table`
-    // below then inherits the forwarded spec's operations onto every carrier that gained
-    // a row, which is the read that makes `WeakOrd.compare` dispatch on them.
+    // takes each row as it is asserted since WI-20261010-ANK4X. The supplier walk reads
+    // the rows it adds as it reads a written one, which is what makes `WeakOrd.compare`
+    // dispatch on a carrier that wrote only `provides Ord`.
     // WI-1110 — the requires chain now READS provisions (`self_supplied_entries`), so
     // a pass that asserts provisions invalidates it.
     //
@@ -20033,47 +20022,25 @@ fn load_phase_inner(
     super::typing::derive_forwarded_provisions(kb);
     kb.invalidate_requires_chain_cache();
     mark!("derive_forwarded_provisions");
-    // A provision is read by the sort-ops table too, and that is not a second place
-    // to remember — it is the read that DECIDES the derivation. `build_sort_ops_table`'s
-    // pass 2 inherits the spec's operations onto each providing carrier, so
-    // `Colour.eq ↦ PartialEq.eq` exists only if `Colour provides PartialEq` did when
-    // the table was built (and the table is built ABOVE this line, because the
-    // eq-dispatch index the classification reads is built off it); without
-    // it `dispatch_spec_op_cached` resolves the provision, asks `sort_ops_lookup(Colour,
-    // eq)`, gets `None`, and answers `NoMatch` — MEASURED as `type mismatch in
-    // PartialEq.eq.dispatch: no impl matches` on EVERY derived carrier, including the
-    // three wi664 fixtures that had loaded clean for a year. The hand-written
-    // `provides PartialEq[T = Colour]` differs in nothing but being visible here, which
-    // is what made the two spellings diverge.
-    // Idempotent by construction — pass 1 rewrites identical rows and pass 2 fills only
-    // what `sort_ops_lookup` answers `None` for — so this is a DELTA, not a rebuild that
-    // could displace an override. The eq-dispatch index above needs no such refresh: its
-    // own-member route is `carrier_own_op`, which filters the spec op itself, so the rows
-    // added here are invisible to it and the classification stays what it was computed on.
-    //
-    // The DEFAULTS substrate needs none either, and for the opposite reason: both of its
-    // builds (`seed_default_provider_index` below, `build_default_provider_index` after
-    // `eq_derive::run`) are downstream of this line, so unlike the derived `NonEq` rows —
-    // which land BETWEEN the two, which is why there are two — these are in the relation
-    // before either reads it.
-    build_sort_ops_table(kb);
-    // Its OWN bucket: this is a full sort-ops pass, and folding it into the derivation's
-    // mark would attribute the table build to the classification.
-    mark!("build_sort_ops_table (derived-provision delta)");
+    // No operation table is refreshed over the derived rows (WI-20261216-70TBJ): a
+    // provider's implementation of a spec operation is the supplier walk's answer, read off
+    // the provision relation as it stands, and a derived row is in it from here on. It was a
+    // short-name table whose pass 2 copied a spec's operations onto each providing carrier,
+    // and a derived provision reached a call only once that table was rebuilt here.
     // Again, over the derived rows: a derived provision is a binding a member is compared at.
     super::typing::record_members_that_supply_nothing(kb);
     mark!("record_members_that_supply_nothing (derived-provision delta)");
     // The derived `eq` members (`load_derived_eq_members`) are their carriers' own `eq`s,
-    // in the table since the delta above: the index the classification read was built
+    // declared in their carriers' scopes: the index the classification read was built
     // before they were loaded. A derived member is the `eq` of a carrier that had none and
     // adds no refusal; the passes between the builds may have added a supplier (a forwarded
     // provision), and what the rebuild refuses that the first did not is reported here.
     all_errors.extend(
-        build_eq_dispatch_index(kb)
+        build_equality_index(kb)
             .into_iter()
             .filter(|e| !eq_index_said.contains(&e.to_string())),
     );
-    mark!("build_eq_dispatch_index (derived members)");
+    mark!("build_equality_index (derived members)");
     // WI-20261121-TV0PA — a composite whose equality is provided and answered by no `eq`, read
     // off the index just rebuilt: the forwarded rows and the derived members are both in. Over a
     // load with no refusal yet, as the members are loaded only over one (above), and a
@@ -20085,8 +20052,7 @@ fn load_phase_inner(
     // WI-879 — the RESOLVER's builtin registry, derived from the `operation_map` facts.
     // HERE and not beside `build_host_op_mappings`: the derivation reads DIRECT provision
     // rows, and `Int64 provides Divisible` / `EuclideanDomain` exists only once
-    // `derive_forwarded_provisions` above has materialized the forwarded row and the
-    // sort-ops delta on the line above has inherited the spec's operations onto it. Still
+    // `derive_forwarded_provisions` above has materialized the forwarded row. Still
     // ABOVE the typer, whose `is_builtin` readers must see the derived tags.
     // WI-20260919-HXGXF — tag `TypeValue.type_value` HERE, not in `register_builtin_tags`.
     // That bootstrap runs before any stdlib file is read, and it can only name symbols the
@@ -20315,8 +20281,6 @@ fn load_phase_inner(
     // the satisfaction fact unsound (calls resolve to nothing at runtime).
     // Load-blocking.
     all_errors.extend(super::typing::check_provider_operations(kb));
-    // WI-20261217-R4G9V — a member a spec's provision passes over, refused until P0R3N.
-    all_errors.extend(super::typing::check_members_a_spec_provision_passes_over(kb));
     mark!("check_provider_operations");
     // WI-20260913-KXNEX: a written `provides` clause must NAME A CARRIER — bind the
     // spec's carrier parameter (§5.1). The clause that does not loaded clean and died
@@ -20393,7 +20357,18 @@ fn load_phase_inner(
     // checks below — and the runtime, `sort_provides` from the resolver's simp guard —
     // read the index the pass leaves. `constant` (WI-665) forbids only EVAL-time
     // mutation; this LOAD-time derivation is legitimate.
+    // WI-20261216-P0R3N — the dictionaries the typer built above hold their operations, chosen
+    // then; `eq_derive` is the one pass to assert provisions after the typer. What it asserts —
+    // a composite's derived `NonEq`, which binds nothing — changes the implementation of no
+    // operation a dictionary built above holds: no call could build a dictionary of `NonEq` at a
+    // composite before the row existed, and a provision binding nothing supplies no other spec's
+    // operation. Held to that in a build with debug assertions: every dictionary's operations
+    // chosen before the pass are chosen again after it and compared.
+    #[cfg(debug_assertions)]
+    let operations_before = super::typing::dictionary_operations_chosen(kb);
     super::eq_derive::run(kb, &eq_classification);
+    #[cfg(debug_assertions)]
+    super::typing::assert_dictionary_operations_unchanged(kb, operations_before, "`eq_derive::run`");
     // THE REBUILD THAT STOOD HERE, KEPT AS A CHECK. `eq_derive` is the last pass of a
     // load to assert a provision, and this is where the index was last built from the
     // relation. In a build with debug assertions — the test gate's — the index every
@@ -21566,9 +21541,10 @@ pub fn resolve_instantiations(kb: &mut KnowledgeBase) {
 /// `read_operations` — answered `Rec` for BOTH placements too; `SortInfo.operations`
 /// alone was main-entry-only.
 ///
-/// EVERYTHING THAT DISPATCHES READ THE SORTINFO ONE. [`build_sort_ops_table`] fills
-/// `sort_ops` from it (via [`sorts_and_own_ops`]), and when the carrier has no entry
-/// of its own its pass 2 substitutes the SPEC's body-less declaration — so a generic
+/// EVERYTHING THAT DISPATCHED READ THE SORTINFO ONE. The short-name table (deleted by
+/// WI-20261216-70TBJ: the walk now reads the carrier's scope) was filled from it, and when
+/// the carrier had no entry of its own its pass 2 substituted the SPEC's body-less
+/// declaration — so a generic
 /// caller reaching the carrier through `requires Spec[T = X]` resolved to the spec op
 /// and died `OperationBodyMissing` on a program that loaded clean, which is the
 /// WI-818 failure mode in the placement 059 R2 makes the point of the mechanism.
@@ -22801,79 +22777,6 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
     }
 }
 
-/// WI-240 — build the per-sort operations table: each sort symbol
-/// carries a `op_short → impl_op_symbol` map of the operations it can
-/// dispatch (docs/design/operation-call-model.md §"Sort symbols carry
-/// their own operations table").
-///
-/// Two passes:
-///   1. **Own ops.** For every sort `S`, record `S.<op> → S.<op>` for
-///      each op `S` itself declares. A direct/concrete impl thus
-///      resolves its own ops without any spec involvement.
-///   2. **Inherited spec ops.** For every impl sort `S` with a
-///      `fact Spec[bindings]`, walk `Spec`'s declared operations. For
-///      each op `S` does *not* declare itself (pass 1 already recorded
-///      the ones it does), record the spec op `Spec.<op>` — its body
-///      comes from the spec's rewrite rule or a registered builtin,
-///      resolved at runtime. This mirrors the old dispatch fallback
-///      (`impl.<op>` if the impl declares it, else `spec.<op>`); the
-///      separate decision of whether to *rewrite* a spec-op call to a
-///      runnable impl op stays in the typer (`op_has_runnable_body`).
-///
-/// This precomputes (once, at load time) the decision the dispatch
-/// fallback used to make per-call via
-/// `try_resolve_symbol("{impl_qn}.{op}").or_else(spec_qn)`. Consumers
-/// read it via `kb.sort_ops_lookup(impl_kind, op_short)` — a direct
-/// table lookup. Idempotent: re-running overwrites with equal values.
-///
-/// The semantic-equality dispatch index is built by its own pass,
-/// [`build_eq_dispatch_index`], which must run right after this one (it reads the
-/// table this fills). It used to be a third pass inside this function, on the
-/// grounds of sharing the `SortInfo` scan — but it builds a DIFFERENT index and,
-/// since WI-837, can REFUSE the load, and neither belongs behind a name that says
-/// "the per-impl-sort operations table".
-pub fn build_sort_ops_table(kb: &mut KnowledgeBase) {
-    // One `SortInfo` scan shared by both passes: pass 1 records each
-    // sort's own ops, pass 2 reads the spec sort's ops from the same
-    // map. Scanning per sort via `operations_of_sort` would be
-    // O(sorts²). Snapshot before inserting: interning short names
-    // mutates `kb`, which can't overlap the `rules_by_functor` walk.
-    let sort_ops: HashMap<Symbol, Vec<Symbol>> = sorts_and_own_ops(kb).into_iter().collect();
-
-    // ── Pass 1: every sort's own declared operations. ──────────────
-    for (sort_sym, ops) in &sort_ops {
-        for &op_sym in ops {
-            let short_sym = intern_op_short(kb, op_sym);
-            kb.insert_sort_op(*sort_sym, short_sym, op_sym);
-        }
-    }
-
-    // ── Pass 2: inherited spec ops for `fact Spec[bindings]` impls. ─
-    // Snapshot (impl_kind, spec_sort) pairs first — populating the
-    // table interns short names (mutating `kb`), which can't overlap
-    // the relation's borrow walk. Through the relation's one row decoder, so a
-    // provision on any carrier hands its spec's operations on.
-    let pairs: Vec<(Symbol, Symbol)> = super::typing::all_provisions(kb)
-        .into_iter()
-        .map(|row| (row.provider, row.spec))
-        .collect();
-
-    for (impl_sym, spec_sym) in pairs {
-        let Some(spec_ops) = sort_ops.get(&spec_sym) else {
-            continue;
-        };
-        for &spec_op_sym in spec_ops {
-            let short_sym = intern_op_short(kb, spec_op_sym);
-            // Pass 1 already recorded the impl's own override (if it
-            // declares this op). Only fill the inherited spec default
-            // when the impl doesn't declare the op itself.
-            if kb.sort_ops_lookup(impl_sym, short_sym).is_none() {
-                kb.insert_sort_op(impl_sym, short_sym, spec_op_sym);
-            }
-        }
-    }
-}
-
 /// WI-876 — one `operation_map` entry as the KB records it: the operation being
 /// realized (`<carrier>.<operation>`, resolved and by name), the host runtime's key
 /// for the function realizing it, and the host language it is written in.
@@ -23323,7 +23226,7 @@ pub(crate) fn operation_route(
     // not a redex of the member. It was skipped here as a route of its own, clauses or
     // not, and loaded clean to die at the first comparison (WI-1092's fixture).
     let carrier_eq =
-        matches!(owner, UnprovidableOwner::HostValued(_)) || kb.is_eq_dispatch_target(op);
+        matches!(owner, UnprovidableOwner::HostValued(_)) || kb.is_carrier_eq_member(op);
     let census = super::simp_rewrite::equation_clause_census(kb, canon);
     if census.simp_tagged > 0 && !carrier_eq {
         return OperationRoute::SimpEquations;
@@ -24852,7 +24755,7 @@ fn fresh_global(kb: &mut KnowledgeBase, name: &str) -> TermId {
 /// that reaches it. Whoever needs either: this paragraph is the comparison.
 ///
 /// WHERE IT RUNS is a decision, and it is AFTER `derive_forwarded_provisions` +
-/// the second `build_sort_ops_table`, not next to `build_host_op_mappings`. Condition 3
+/// the derived-row pass, not next to `build_host_op_mappings`. Condition 3
 /// reads DIRECT provision rows, and the tower `Int64 provides EuclideanDomain[T = Int64]`
 /// → `EuclideanDomain provides Divisible[T = T]` only reaches `Int64 provides Divisible`
 /// once WI-1109's pass has materialized it. Placed at the mappings instead, `Int64.div`
@@ -24862,13 +24765,12 @@ fn fresh_global(kb: &mut KnowledgeBase, name: &str) -> TermId {
 #[must_use = "an ambiguous mirror is load-blocking and must be merged"]
 pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // Snapshot: the registration below takes `&mut kb`, while the walk borrows the
-    // mapping cache and the provides / sort-ops tables.
+    // mapping cache and the provider index.
     let mapped: Vec<Symbol> = kb.host_op_mappings().iter().filter_map(|m| m.op).collect();
     let mut errors: Vec<LoadError> = Vec::new();
     // Keyed by the member, so the SAME tag reached through two of the carrier's specs
-    // collapses instead of registering twice — the common case, not an edge one:
-    // `Int64 provides Numeric` and `Int64 provides Additive` both lead to `Additive.add`,
-    // because pass 2 of `build_sort_ops_table` inherits the spec op onto `Numeric` too.
+    // collapses instead of registering twice: `Float provides Numeric` and `Float provides
+    // Ring` both forward to `Additive`, and the derived row is one.
     let mut derived: HashMap<Symbol, BuiltinTag> = HashMap::new();
     for op in mapped {
         // The DECLARING sort. `impl_parent_of_op` splits the operation's own canonical
@@ -24878,63 +24780,76 @@ pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             continue;
         };
         let short = intern_op_short(kb, op);
+        let name = kb.local_name_of(short).to_string();
         for spec in super::typing::directly_provided_specs(kb, carrier) {
-            // The spec's own member for this short name, and the tag it carries.
-            // `sort_ops_lookup` on the SPEC answers with the spec op itself (pass 1 of
-            // `build_sort_ops_table` records `Spec.n ↦ Spec.n`).
-            let Some(spec_op) = kb.sort_ops_lookup(spec, short) else {
-                continue;
-            };
-            // The primitive first: `PartialEq.eq` is a builtin (`SemEq`, for a goal no type
-            // reaches) and has a primitive (`ScalarEq`), which is what its members run.
-            let Some(tag) = kb.spec_op_primitive_of(spec_op).or_else(|| kb.builtin_of(spec_op))
-            else {
-                continue;
-            };
-            // Condition 4: `op` must be the carrier's OWN member of this spec op — not
-            // the spec op it merely inherits, and not another spec's same-short-name
-            // default the carrier also inherits.
-            //
-            // Its LIVE content is the case where `carrier` is itself a SPEC: a mapping may
-            // be written on a spec's OWN member (§10a — the polymorphic host
-            // implementation, `Store.retract` and its two neighbours), and then the walk
-            // above is over what THAT spec provides. The check is what stops the mirror
-            // reaching down a provision chain and tagging a spec op that has nothing to do
-            // with the mapped member.
-            //
-            // CANONICAL identity, not raw: one qualified name can be interned under
-            // several `Symbol`s, and a raw `!=` here would SKIP a genuine override whose
-            // sort-ops entry happens to carry the other spelling — a silent drop, in a
-            // pass whose whole point is that nothing goes untagged in silence.
-            match super::typing::carrier_own_op(kb, carrier, spec_op, short) {
-                Some(own) if kb.canonical_sym(own) == kb.canonical_sym(op) => {}
-                _ => continue,
+            // The spec's own operation of this short name, read from the spec's scope, and
+            // the tag it carries. A spec that declares none has it through a spec it provides
+            // (`Numeric provides Additive`): that spec's, one provision down, whether or not
+            // the carrier has a derived row of it — a conditional forwarder derives none. Every
+            // one found is judged; one primitive per member is required below.
+            let mut spec_ops: SmallVec<[Symbol; 2]> =
+                kb.operation_declared_in(spec, &name).into_iter().collect();
+            if spec_ops.is_empty() {
+                for below in super::typing::directly_provided_specs(kb, spec) {
+                    if let Some(op) = kb.operation_declared_in(below, &name) {
+                        if !spec_ops.iter().any(|o| kb.canonical_sym(*o) == kb.canonical_sym(op)) {
+                            spec_ops.push(op);
+                        }
+                    }
+                }
             }
-            // TWO DIFFERENT PRIMITIVES FOR ONE MEMBER is refused, not resolved by
-            // iteration order. It takes a carrier providing two specs that both declare
-            // the short name and whose spec ops carry DIFFERENT tags, which nothing in
-            // the tree does today — refused anyway, for `build_eq_dispatch_index`'s
-            // reason (WI-837): nothing downstream can complain about it, and picking one
-            // silently decides which primitive the goal runs.
-            match derived.entry(op) {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(tag);
+            for spec_op in spec_ops {
+                // The primitive first: `PartialEq.eq` is a builtin (`SemEq`, for a goal no type
+                // reaches) and has a primitive (`ScalarEq`), which is what its members run.
+                let Some(tag) = kb.spec_op_primitive_of(spec_op).or_else(|| kb.builtin_of(spec_op))
+                else {
+                    continue;
+                };
+                // Condition 4: `op` must be the carrier's OWN member of this spec op — not
+                // the spec op it merely inherits, and not another spec's same-short-name
+                // default the carrier also inherits.
+                //
+                // Its LIVE content is the case where `carrier` is itself a SPEC: a mapping may
+                // be written on a spec's OWN member (§10a — the polymorphic host
+                // implementation, `Store.retract` and its two neighbours), and then the walk
+                // above is over what THAT spec provides. The check is what stops the mirror
+                // reaching down a provision chain and tagging a spec op that has nothing to do
+                // with the mapped member.
+                //
+                // CANONICAL identity, not raw: one qualified name can be interned under
+                // several `Symbol`s, and a raw `!=` here would SKIP a genuine override whose
+                // scope entry happens to carry the other spelling — a silent drop, in a
+                // pass whose whole point is that nothing goes untagged in silence.
+                match super::typing::carrier_own_op(kb, carrier, spec_op, short) {
+                    Some(own) if kb.canonical_sym(own) == kb.canonical_sym(op) => {}
+                    _ => continue,
                 }
-                std::collections::hash_map::Entry::Occupied(o) if *o.get() != tag => {
-                    let qn = kb.qualified_name_of(op).to_string();
-                    errors.push(LoadError::Other {
-                        message: format!(
-                            "`{qn}` is host-mapped and overrides two spec operations \
-                             backed by DIFFERENT resolver primitives ({:?} and {tag:?}); \
-                             the `operation_map` entry cannot say which one a rule-body \
-                             goal on `{qn}` should run",
-                            o.get()
-                        ),
-                    });
+                // TWO DIFFERENT PRIMITIVES FOR ONE MEMBER is refused, not resolved by
+                // iteration order. It takes a carrier providing two specs that both declare
+                // the short name and whose spec ops carry DIFFERENT tags, which nothing in
+                // the tree does today — refused anyway, for `build_equality_index`'s
+                // reason (WI-837): nothing downstream can complain about it, and picking one
+                // silently decides which primitive the goal runs.
+                match derived.entry(op) {
+                    std::collections::hash_map::Entry::Vacant(v) => {
+                        v.insert(tag);
+                    }
+                    std::collections::hash_map::Entry::Occupied(o) if *o.get() != tag => {
+                        let qn = kb.qualified_name_of(op).to_string();
+                        errors.push(LoadError::Other {
+                            message: format!(
+                                "`{qn}` is host-mapped and overrides two spec operations \
+                                 backed by DIFFERENT resolver primitives ({:?} and {tag:?}); \
+                                 the `operation_map` entry cannot say which one a rule-body \
+                                 goal on `{qn}` should run",
+                                o.get()
+                            ),
+                        });
+                    }
+                    // The same tag through a second spec of the carrier's: `Int64 provides
+                    // Numeric` and `Int64 provides Additive` both lead to `Additive.add`.
+                    std::collections::hash_map::Entry::Occupied(_) => {}
                 }
-                // The same tag through a second spec of the carrier's: `Int64 provides
-                // Numeric` and `Int64 provides Additive` both lead to `Additive.add`.
-                std::collections::hash_map::Entry::Occupied(_) => {}
             }
         }
     }
@@ -25171,14 +25086,11 @@ impl EqProviders {
     }
 }
 
-/// WI-616 — build the semantic-equality dispatch index. Must run right AFTER
-/// [`build_sort_ops_table`], whose table it reads.
-///
-/// For every sort with an `eq` override, key that target under the shapes the sort's
-/// VALUES are headed by: its entity constructors and its SELF-RETURNING ops
-/// (`Set.insert`/`Set.empty`; `Map.get` returns an Option, not a Map, and must not
-/// key Map dispatch). The resolver's `eq` builtin probes this per
-/// structurally-unequal goal — precomputing here keeps that path to one hash lookup.
+/// WI-616 — build the equality index: each carrier's `eq`, and where the law `eq_refl`
+/// decides a call of it on identical operands (operation-call-model.md §5.4). It keys no
+/// value's head (WI-20261216-70TBJ): a typed comparison carries its implementation, and
+/// "is this operation some carrier's `eq`?" is asked of the members it records
+/// ([`KnowledgeBase::is_carrier_eq_member`]).
 ///
 /// WHICH sorts are walked is [`eq_dispatch_carrier_domain`] — the `SortInfo` sorts
 /// UNION WI-664's composite carriers, the latter being the only route to a
@@ -25196,23 +25108,30 @@ impl EqProviders {
 /// WI-1125 adds the sibling refusal in the same return value: a carrier supplying its
 /// own **`neq`** is a load-blocking [`LoadError::CarrierSuppliesNeq`]
 /// ([`neq_supplier_refusals`]). It belongs to this pass and not beside it, because the
-/// reason it is refused is exactly the sentence above — this index keys `eq` suppliers,
-/// nothing keys a `neq`, and there is no later site to complain from.
+/// reason it is refused is exactly the sentence above — this index records `eq` suppliers,
+/// nothing records a `neq`, and there is no later site to complain from.
 #[must_use = "the equality refusals are load-blocking and must be merged"]
-pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
-    // Its own `SortInfo` scan rather than a threaded-in map, so this pass is callable
-    // on its own (it is `pub`, and it is what a driver must call to get a KB whose
-    // `eq` dispatches). The duplicate scan is MEASURED, not assumed: this whole pass
-    // is 0.23–0.32 ms on the stdlib against `build_sort_ops_table`'s 0.20–0.24 ms for
-    // the same scan plus two table passes, so the scan is a fraction of a fraction of
-    // a ~135 ms load — and both passes read a KB that asserts nothing in between, so
-    // the two snapshots are equal by construction.
-    let sort_ops: HashMap<Symbol, Vec<Symbol>> = sorts_and_own_ops(kb).into_iter().collect();
+pub fn build_equality_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let mut sorts: Vec<Symbol> = sorts_and_own_ops(kb).into_iter().map(|(sort, _)| sort).collect();
     let Some(eq_index) = EqDispatchIndex::build(kb) else {
         return Vec::new();
     };
+    // And every provider of `PartialEq` with a provision of it: a sort with no `SortInfo`
+    // record (an opaque `sort Handle = ?` with a `namespace Handle` entry) has its members in
+    // its scope, where the supplier walk reads them (WI-20261216-70TBJ), so its own `eq` — and
+    // its `neq`, which is refused — is read here as well.
+    if let Some(partial_eq) = kb.try_resolve_symbol("anthill.prelude.PartialEq") {
+        let mut seen: HashSet<Symbol> = sorts.iter().map(|&s| kb.canonical_sort_sym(s)).collect();
+        for row in super::typing::all_provisions(kb) {
+            if kb.canonical_sort_sym(row.spec) == kb.canonical_sort_sym(partial_eq)
+                && seen.insert(kb.canonical_sort_sym(row.provider))
+            {
+                sorts.push(row.provider);
+            }
+        }
+    }
     kb.clear_eq_members();
-    let carriers = eq_dispatch_carrier_domain(kb, sort_ops.keys().copied());
+    let carriers = eq_dispatch_carrier_domain(kb, sorts.into_iter());
     // WI-1125 — the SIBLING refusal, over the same carrier domain and the same three
     // supply routes, one member over. Collected first so it is reported even when a
     // carrier is also ambiguous in its `eq`.
@@ -25223,7 +25142,6 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // where the member is entered, from the operands alone: at `Option[T = Float]` it does
     // not hold, and `eq(some(nan), some(nan))` is the member's `false`.
     let eq_providers = EqProviders::of(kb);
-    let mut entries: Vec<(Symbol, Symbol)> = Vec::new();
     // Collected rather than built into `LoadError`s as we go: `carriers` comes from
     // two `HashMap` walks, so this loop visits carriers in an arbitrary order, and a
     // program with two erroring carriers must report them the same way on every load. Sorted
@@ -25256,11 +25174,6 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 continue;
             }
         };
-        // `field_constructors_of_sort`, not `constructors_of_sort`: a NAMESPACE-LEVEL
-        // entity IS its own constructor and has no variants, so the variant-only
-        // reader returns nothing for it and its values would be headed by a functor
-        // the index never keyed (WI-856). For a `sort … end` carrier the two agree —
-        // the sort symbol itself carries no field schema.
         let partial = carrier_eq != Some(CarrierEq::Unconditional);
         // The law decides a call of the member on identical operands only where the member
         // is typed at this carrier: an operation with type parameters of its own, bound as the
@@ -25280,43 +25193,6 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
                 super::EqLaw::Always
             },
         );
-        for ctor in kb.field_constructors_of_sort(sort_sym) {
-            entries.push((ctor, target));
-        }
-        // An `eq` the host implements (`Int64.eq`) compares the host's values, which no
-        // operation heads: a term headed by `Int64.add` is a call or a quoted term, never an
-        // `Int64`, and keyed here it would send an untyped comparison of two quoted terms to
-        // `Int64.eq`. Its law is noted above.
-        if kb.is_host_mapped_op(target) {
-            continue;
-        }
-        let sort_canon = kb.canonical_sort_sym(sort_sym);
-        for &op_sym in sort_ops.get(&sort_sym).into_iter().flatten() {
-            // No OperationInfo ⇒ not a classifiable value shape (e.g. the
-            // auto-bound short-name ops a `provides` block registers) — such a
-            // symbol never heads a constructed value, so skipping it cannot
-            // hide a dispatchable shape.
-            let Some(rec) = super::op_info::lookup_operation_info(kb, op_sym) else {
-                continue;
-            };
-            let self_returning = super::typing::sort_functor_of_view(kb, &rec.return_type)
-                .map(|h| kb.canonical_sort_sym(h) == sort_canon)
-                .unwrap_or(false);
-            if self_returning {
-                entries.push((op_sym, target));
-            }
-        }
-    }
-    // Key each entry under BOTH the raw symbol and its canonical copy: one qualified name can
-    // be interned under several Symbols. No run-time reader asks by key (WI-20261105-CBRD2):
-    // the index answers which operations are a carrier's `eq` (`is_eq_dispatch_target`) and
-    // the load's own checks.
-    for (functor, target) in entries {
-        let canon = kb.canonical_sym(functor);
-        kb.insert_eq_dispatch(functor, target);
-        if canon != functor {
-            kb.insert_eq_dispatch(canon, target);
-        }
     }
     ambiguous.sort_by(|(a, _), (b, _)| a.cmp(b));
     refusals.extend(
@@ -25330,7 +25206,7 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// WI-1125 — refuse every carrier that supplies its own **`neq`**. See
 /// [`LoadError::CarrierSuppliesNeq`] for WHY it is refused rather than dispatched;
 /// this is the detection, and it is deliberately built the way
-/// [`build_eq_dispatch_index`] builds its own, over the same carrier DOMAIN and the
+/// [`build_equality_index`] builds its own, over the same carrier DOMAIN and the
 /// same three supply ROUTES ([`EqDispatchIndex::build_neq`]).
 ///
 /// WHICH CANDIDATES SURVIVE is [`neq_supplier_is_the_carriers`], and its per-route
@@ -25353,7 +25229,7 @@ pub fn build_eq_dispatch_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// COST, measured rather than inherited from WI-837's number for the `eq` half:
 /// release CLI, stdlib + an empty namespace, `ANTHILL_LOAD_TIMING=1`, min of 9 with
 /// this call and min of 9 without it (the pass is the only thing that changes), the
-/// whole `build_eq_dispatch_index` mark goes 228 µs → 446 µs — so this sweep is
+/// whole `build_equality_index` mark goes 228 µs → 446 µs — so this sweep is
 /// ~218 µs against a ~109 ms load, 0.2%. It is a second whole-KB provision walk plus
 /// one `carrier_own_op` table hit per carrier, which is the `eq` index's own shape,
 /// and that is why it is affordable to ask the question the same way twice rather
@@ -25476,7 +25352,7 @@ fn neq_supplier_is_the_carriers(
 ///
 /// The criterion is NOT whether the carrier SELF-PROVIDES `Eq`/`PartialEq` (the
 /// exclusion WI-650's comparison check used, removed by WI-20261201-TX62Q). That
-/// question cannot be asked here: [`build_eq_dispatch_index`] runs BEFORE WI-1098's `Eq` derivation,
+/// question cannot be asked here: [`build_equality_index`] runs BEFORE WI-1098's `Eq` derivation,
 /// so a total composite that will provide `PartialEq` a few lines later still
 /// provides nothing at this point — and that composite (`sort C { entity c(n: Int64);
 /// operation neq(…) }`) is precisely the shape WI-1098's own row is about. A
@@ -25525,12 +25401,11 @@ fn carrier_supplies_neq_message(
     }
 }
 
-/// WI-856 — the eq-dispatch index's carrier DOMAIN: every sort whose values can head
+/// WI-856 — the equality index's carrier DOMAIN: every sort whose values can head
 /// an equality goal. Two sources, unioned because neither subsumes the other:
 ///
 /// * `sort_infos`, the `SortInfo`-derived sorts — every `sort … end`, including
-///   the constructor-LESS carriers whose values are headed by their SELF-RETURNING
-///   OPS (`Set.insert`) rather than by any entity constructor;
+///   the constructor-LESS carriers (`Set`, a host type);
 /// * [`super::eq_derive::composite_sorts`] — every composite carrier, and (until
 ///   WI-928) the ONLY route to a NAMESPACE-LEVEL `entity binding(…)`: such an
 ///   entity is its own carrier, and `emit_sort_info` used to have exactly one
@@ -25544,17 +25419,12 @@ fn carrier_supplies_neq_message(
 /// entity registry here — is what gives the DOMAIN one owner, as [`EqDispatchIndex`]
 /// already gives the PREDICATE one. Before this, a namespace-level entity could be a
 /// lawful-Eq BOUNDARY for the classifier (which reaches it) while its `eq` supplier
-/// never keyed the index at all (which did not): the safe direction — structural
+/// never reached the index at all (which did not): the safe direction — structural
 /// equality, no falsely derived `NonEq` — but a SILENT one, and a written
 /// `fact PartialEq[T = binding, eq = bindEq]` simply did nothing.
 ///
 /// Seeded from the `SortInfo` half VERBATIM and deduplicated only on the composite
-/// side — deliberately asymmetric, not an oversight to tidy into one uniform
-/// `chain().filter(seen.insert(canon))`. The caller looks a carrier's self-returning
-/// ops up as `sort_ops.get(&sort_sym)`, a RAW-symbol read, so when both halves spell
-/// one canonical sort the `SortInfo` spelling must be the copy that survives; the
-/// composite copy would find no ops and silently drop them from the index. The
-/// dedup itself is CANONICAL because one qualified name can be interned under several
+/// side. The dedup is CANONICAL because one qualified name can be interned under several
 /// Symbols, and a carrier visited twice reports its ambiguity twice.
 fn eq_dispatch_carrier_domain(
     kb: &KnowledgeBase,
@@ -25571,7 +25441,7 @@ fn eq_dispatch_carrier_domain(
 }
 
 /// WI-837 — the one owner of "what supplies this carrier's `eq`" AT LOAD TIME, read
-/// by the two passes that must agree about it: [`build_eq_dispatch_index`] and
+/// by the two passes that must agree about it: [`build_equality_index`] and
 /// WI-664's lawful-Eq boundary classifier ([`super::eq_derive`]'s `is_eq_boundary`),
 /// whose doc has always *claimed* to use the index's check. Before WI-837 each
 /// spelled the criterion itself and that claim held by hand; adding the witness route
@@ -25696,17 +25566,15 @@ impl EqDispatchIndex {
     }
 }
 
-/// Intern the short name of an operation symbol (`Spec.lt` → `lt`) —
-/// the `sort_ops` inner key. Borrows the QN, slices, then interns the
-/// slice (no intermediate `String`).
+/// Intern the short name of an operation symbol (`Spec.lt` → `lt`). Borrows the QN,
+/// slices, then interns the slice.
 fn intern_op_short(kb: &mut KnowledgeBase, op_sym: Symbol) -> Symbol {
     let short = last_segment(kb.qualified_name_of(op_sym)).to_string();
     kb.intern(&short)
 }
 
 /// Walk `SortInfo` facts once, returning each sort symbol paired with
-/// the operation symbols it declares. `build_sort_ops_table` collects
-/// this into a map both passes share — a single scan instead of one
+/// the operation symbols it declares — a single scan instead of one
 /// `SortInfo` walk per sort.
 pub(crate) fn sorts_and_own_ops(kb: &KnowledgeBase) -> Vec<(Symbol, Vec<Symbol>)> {
     let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {

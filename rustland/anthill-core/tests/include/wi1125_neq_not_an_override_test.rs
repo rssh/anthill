@@ -8,7 +8,7 @@
 //! with the verdict inverted, `eval::builtins`' `builtin_neq` is `!semantic_equal`,
 //! and the C++ codegen maps `PartialEq.neq` to `!=`. So the declaration was accepted,
 //! documented as an override (WI-1098/WI-999), and honoured nowhere. WI-1125 makes it
-//! a LOAD ERROR (`LoadError::CarrierSuppliesNeq`, raised by `build_eq_dispatch_index`
+//! a LOAD ERROR (`LoadError::CarrierSuppliesNeq`, raised by `build_equality_index`
 //! via `neq_supplier_refusals`) rather than teaching four evaluators to dispatch a
 //! member the language defines as derived.
 //!
@@ -33,7 +33,7 @@
 //!      — which is why the refusal is total and not narrowed to the neq-only shape.
 //!
 //! CONTROLS. MEASURED, not predicted — back the refusal out by MUTATION rather than
-//! deletion (leave the `neq_supplier_refusals` call in `build_eq_dispatch_index`,
+//! deletion (leave the `neq_supplier_refusals` call in `build_equality_index`,
 //! discard its result), so the sweep still runs and only the verdict changes, and run
 //! all 3042 `anthill-core` tests. EXACTLY SEVEN fail and nothing else:
 //!
@@ -430,7 +430,7 @@ fn a_carrier_that_claims_no_equality_is_refused_too() {
     // FINDING 3, answered rather than excused. Review proposed gating the refusal on
     // the carrier SELF-PROVIDING `Eq`/`PartialEq`, the way WI-650's comparison check
     // (removed by WI-20261201-TX62Q) gated its own `eq` probe. That gate
-    // cannot be asked here and must not be: `build_eq_dispatch_index` runs BEFORE
+    // cannot be asked here and must not be: `build_equality_index` runs BEFORE
     // WI-1098's `Eq` derivation, so a total composite provides nothing YET — and
     // this fixture is `wi1098_derive_eq_total_test`'s own shape with different names.
     // Gating on provisions would have excused the ticket's headline case by an

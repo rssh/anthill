@@ -1549,6 +1549,10 @@ pub enum UnavailableWhy {
 /// recursively emits sub-projections and wraps them in a
 /// `Dictionary(<subs …>, impl: impl)`. `caller_sort` is the
 /// enclosing op's parent sort, used to name `FromScope` chain slots.
+///
+/// WI-20261216-P0R3N — `None` too where a provider in the tree gives an operation of its spec no
+/// single implementation ([`dictionary_operations`]): such a dictionary is not built. A caller
+/// that can report the refusal asks [`instance_supplier_tie`] first, which names the operation.
 pub(super) fn emit_tree_as_projection(
     kb: &mut KnowledgeBase,
     // WI-1033: the caller's `DictChain`, not its Symbol. `FromScope`'s `scope_index`
@@ -1574,11 +1578,15 @@ pub(super) fn emit_tree_as_projection(
             Some(t)
         }
         // WI-20261122-CXR5B — the application the dictionary is for, where its provider
-        // provides the spec at more than one ([`dictionary_application_view`]).
-        ResolvedRequiresNode::Leaf { impl_sort, .. } => match dictionary_application_view(kb, tree) {
-            None => Some(build_empty_bundle(kb, syms, *impl_sort)),
-            at @ Some(_) => dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), *impl_sort, &[], None, at),
-        },
+        // provides the spec at more than one ([`dictionary_application_view`]); WI-20261216-P0R3N
+        // — and what it runs for each operation of its spec, chosen here. A provider giving one
+        // no single implementation builds none: the call building it is refused before this
+        // ([`instance_supplier_tie`]).
+        ResolvedRequiresNode::Leaf { impl_sort, .. } => {
+            let at = dictionary_application_view(kb, tree);
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
+            dictionary_term_at(kb, (syms.dict_ctor, syms.dict_impl), *impl_sort, &[], None, at, &ops)
+        }
         ResolvedRequiresNode::Conditional {
             impl_sort,
             sub_resolutions,
@@ -1590,17 +1598,16 @@ pub(super) fn emit_tree_as_projection(
                 sub_terms.push(emit_tree_as_projection(kb, caller, sub, syms)?);
             }
             let at = dictionary_application_view(kb, tree);
-            match (labels, at) {
-                (None, None) => Some(build_dictionary_term(kb, syms, *impl_sort, &sub_terms)),
-                (labels, at) => dictionary_term_at(
-                    kb,
-                    (syms.dict_ctor, syms.dict_impl),
-                    *impl_sort,
-                    &sub_terms,
-                    labels.as_deref(),
-                    at,
-                ),
-            }
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
+            dictionary_term_at(
+                kb,
+                (syms.dict_ctor, syms.dict_impl),
+                *impl_sort,
+                &sub_terms,
+                labels.as_deref(),
+                at,
+                &ops,
+            )
         }
     }
 }
@@ -1639,13 +1646,23 @@ pub(super) fn build_req_at_sort(
     })
 }
 
-/// Build `Dictionary(impl: <Ref(functor)>)` — a dictionary bundling nothing, a `Leaf`
-/// resolution's. One owner, so the spelling of a childless dictionary has one definition.
-fn build_empty_bundle(kb: &mut KnowledgeBase, syms: &ProjectionSyms, functor: Symbol) -> TermId {
-    build_dictionary_term(kb, syms, functor, &[])
+/// WI-20261216-P0R3N — the operations of a dictionary of `spec` over `provider` built as
+/// EVIDENCE — a `SortDomain` or `TypeValue` dictionary — where the walk has nothing to refuse:
+/// `SortDomain` declares no operation, and `TypeValue.type_value` answers from its
+/// dictionary at every provider ([`answered_by_its_dictionary`]). A refusal is an evaluator
+/// invariant broken, not a program's error, and is not turned into a missing dictionary.
+pub(crate) fn evidence_ops(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> DictionaryOps {
+    dictionary_operations(kb, provider, spec, None).unwrap_or_else(|(op, why)| {
+        panic!(
+            "the evidence dictionary of `{}` over `{}` has no single implementation of `{}`: {why:?}",
+            kb.qualified_name_of(spec),
+            kb.qualified_name_of(provider),
+            kb.qualified_name_of(op),
+        )
+    })
 }
 
-/// Build the IR construction node `Dictionary(sub₀ … subₙ₋₁, impl = <Ref(impl)>)`.
+/// Build the IR construction node `Dictionary(sub₀ … subₙ₋₁, impl = <Ref(impl)>, ops = …)`.
 ///
 /// WI-1045 — ONE SPELLING. This term's functor and key set are the DICTIONARY's,
 /// not a second constructor's: the sub-dictionaries are POSITIONAL children (slot
@@ -1655,13 +1672,17 @@ fn build_empty_bundle(kb: &mut KnowledgeBase, syms: &ProjectionSyms, functor: Sy
 /// It used to be `construct_requirement(impl_functor =, requirements = <cons
 /// spine>)` — a different functor, different key names, and a list where the value
 /// had positional children, for one thing.
+///
+/// `ops` — what the dictionary runs for each operation of its spec
+/// ([`dictionary_operations`], WI-20261216-P0R3N).
 pub(super) fn build_dictionary_term(
     kb: &mut KnowledgeBase,
     syms: &ProjectionSyms,
     impl_sym: Symbol,
     subs: &[TermId],
+    ops: &DictionaryOps,
 ) -> TermId {
-    dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), impl_sym, subs)
+    dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), impl_sym, subs, ops)
 }
 
 /// [`build_dictionary_term`] for a producer holding only the dictionary's constructor and
@@ -1669,16 +1690,13 @@ pub(super) fn build_dictionary_term(
 /// (`kb::fill_derive`), which build one where a field's type mentions the sort's parameters.
 pub(crate) fn dictionary_term(
     kb: &mut KnowledgeBase,
-    (ctor, impl_key): (Symbol, Symbol),
+    ctor_and_impl_key: (Symbol, Symbol),
     impl_sym: Symbol,
     subs: &[TermId],
+    ops: &DictionaryOps,
 ) -> TermId {
-    let impl_ref = kb.alloc(Term::Ref(impl_sym));
-    kb.alloc(Term::Fn {
-        functor: ctor,
-        pos_args: SmallVec::from_slice(subs),
-        named_args: SmallVec::from_slice(&[(impl_key, impl_ref)]),
-    })
+    dictionary_term_at(kb, ctor_and_impl_key, impl_sym, subs, None, None, ops)
+        .expect("a dictionary with operations is built in a KB that declares `Dictionary.ops`")
 }
 
 /// [`dictionary_term`] for a tuple's `TypeValue`, `SortDomain` or `PartialEq` instance, which holds its labels
@@ -1691,14 +1709,15 @@ pub(crate) fn labelled_dictionary_term(
     impl_sym: Symbol,
     subs: &[TermId],
     labels: &[Symbol],
+    ops: &DictionaryOps,
 ) -> Option<TermId> {
-    dictionary_term_at(kb, ctor_and_impl_key, impl_sym, subs, Some(labels), None)
+    dictionary_term_at(kb, ctor_and_impl_key, impl_sym, subs, Some(labels), None, ops)
 }
 
-/// [`dictionary_term`] with a tuple's `labels` ([`labelled_dictionary_term`]) and the
+/// [`dictionary_term`] with a tuple's `labels` ([`labelled_dictionary_term`]), the
 /// application the dictionary is for, `at` ([`dictionary_application_view`]), each where there
-/// is one: the term twin of `eval::dictionary::Dictionary::build_at`. `None` in a KB that
-/// declares no key a child needs.
+/// is one, and the spec's `ops` where it has operations: the term twin of
+/// `eval::dictionary::Dictionary::build_at`. `None` in a KB that declares no key a child needs.
 pub(crate) fn dictionary_term_at(
     kb: &mut KnowledgeBase,
     (ctor, impl_key): (Symbol, Symbol),
@@ -1706,6 +1725,7 @@ pub(crate) fn dictionary_term_at(
     subs: &[TermId],
     labels: Option<&[Symbol]>,
     at: Option<TermId>,
+    ops: &DictionaryOps,
 ) -> Option<TermId> {
     let impl_ref = kb.alloc(Term::Ref(impl_sym));
     let mut named_args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::from_slice(&[(impl_key, impl_ref)]);
@@ -1717,6 +1737,11 @@ pub(crate) fn dictionary_term_at(
     }
     if let Some(at) = at {
         named_args.push((crate::kb::term_view::dictionary_at_key(kb)?, at));
+    }
+    if !ops.is_empty() {
+        let ops_key = crate::kb::term_view::dictionary_ops_key(kb)?;
+        let ops_term = crate::kb::node_occurrence::value_to_term(kb, ops.as_value()).ok()?;
+        named_args.push((ops_key, ops_term));
     }
     if named_args.len() > 1 {
         kb.canonicalize_record_named_args(ctor, &mut named_args);

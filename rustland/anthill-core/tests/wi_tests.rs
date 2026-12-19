@@ -2497,6 +2497,10 @@ mod wi_cxr5b_witness_backing_test;
 mod wi_cxr5b_order_swap_test;
 #[path = "include/wi_cxr5b_dictionary_application_test.rs"]
 mod wi_cxr5b_dictionary_application_test;
+#[path = "include/wi_p0r3n_dictionary_holds_its_operations_test.rs"]
+mod wi_p0r3n_dictionary_holds_its_operations_test;
+#[path = "include/wi_70tbj_no_short_name_table_test.rs"]
+mod wi_70tbj_no_short_name_table_test;
 #[path = "include/wi_cxr5b_own_two_applications_test.rs"]
 mod wi_cxr5b_own_two_applications_test;
 #[path = "include/wi_cxr5b_guard_core_test.rs"]

@@ -222,6 +222,62 @@ pub(super) fn install_rule_provider_dictionaries(
                 anchor.owner,
             ));
         }
+        // WI-20261216-P0R3N — a covered call's own `requires`, met by the clause as its dictionary
+        // is: carried after it ([`own_conditions_of_dispatched_call`]), the written guards its
+        // guards.
+        let written: Vec<ClauseGuard> = kb
+            .rule_provider_requirements(rid)
+            .to_vec()
+            .into_iter()
+            .filter_map(|r| {
+                Some(ClauseGuard {
+                    spec: sort_functor_of_view(kb, &Value::term(r.instance))?,
+                    carrier: r.carrier,
+                    out: NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(r.dictionary)), anchor.span, anchor.owner),
+                    instance: Value::term(r.instance),
+                })
+            })
+            .collect();
+        let (mut sort_held, mut sort_reads, mut picked_reads, mut own_reads) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut kept: Vec<WeaveTarget> = Vec::with_capacity(targets.len());
+        for (call, mut carried, weave) in targets {
+            if matches!(weave, Weave::Within(None)) && call.call_requirements().is_some() {
+                let functor = call_functor(&call).unwrap_or_else(|| kb.rule_domain(rid));
+                let args = match (call.as_expr(), crate::kb::op_info::lookup_operation_info(kb, functor)) {
+                    (Some(Expr::Apply { pos_args, named_args, .. }), Some(rec)) => {
+                        align_call_args_to_params(kb, &rec.params, pos_args, named_args).unwrap_or_default()
+                    }
+                    _ => Vec::new(),
+                };
+                let demand_call = DemandCall { call: Rc::clone(&call), functor, args };
+                match own_conditions_of_dispatched_call(
+                    kb,
+                    rid,
+                    fd,
+                    equation,
+                    equation,
+                    &written,
+                    &mut OwnConditionReads {
+                        sort_held: &mut sort_held,
+                        sort_reads: &mut sort_reads,
+                        picked_reads: &mut picked_reads,
+                        reads: &mut own_reads,
+                    },
+                    &demand_call,
+                    None,
+                ) {
+                    Ok(OwnConditions::Met(own)) => carried.extend(own),
+                    Ok(OwnConditions::Unmet(refusal)) | Err(refusal) => {
+                        errors.push(refusal);
+                        continue;
+                    }
+                }
+            }
+            kept.push((call, carried, weave));
+        }
+        let targets = kept;
+        goals.extend(sort_reads);
+        goals.extend(own_reads);
         let mut reached = vec![false; targets.len()];
         let body: Vec<_> = body
             .iter()
@@ -523,7 +579,9 @@ pub(super) fn infer_rule_body_requirements(
         // A clause whose guard the loader refused is refused for it, and what it lacks follows.
         let refused_load = kb.has_a_refused_guard(rid);
         let mut guarded: Vec<WeaveTarget> = Vec::new();
-        let mut groups: Vec<(usize, SpecDemand, Vec<Rc<NodeOccurrence>>)> = Vec::new();
+        // Per group, each call with its own conditions after the shared read.
+        #[allow(clippy::type_complexity)]
+        let mut groups: Vec<(usize, SpecDemand, Vec<(Rc<NodeOccurrence>, Vec<Rc<NodeOccurrence>>)>)> = Vec::new();
         let mut reads_before: Vec<Vec<Rc<NodeOccurrence>>> = vec![Vec::new(); sites.len()];
         // The clause's reads of its sort's requirements for its calls, and those to place.
         let mut sort_held: Vec<(ClauseGuard, Option<Rc<NodeOccurrence>>)> = Vec::new();
@@ -531,8 +589,49 @@ pub(super) fn infer_rule_body_requirements(
         // The reads of the sort's requirements a call's bracket picked, by spec and instance.
         let mut picked_reads: Vec<(Symbol, TermId, Rc<NodeOccurrence>)> = Vec::new();
         for (gi, demand) in demands {
+            // WI-20261216-P0R3N — the call's own `requires`, met by the clause as the call's
+            // dictionary is: carried after it ([`own_conditions_of_dispatched_call`]).
+            let own = match own_conditions_of_dispatched_call(
+                kb,
+                rid,
+                fd_sym,
+                equation,
+                false,
+                &guards,
+                &mut OwnConditionReads {
+                    sort_held: &mut sort_held,
+                    sort_reads: &mut sort_reads,
+                    picked_reads: &mut picked_reads,
+                    reads: &mut reads_before[gi],
+                },
+                &demand.call,
+                demand.of_the_sort.then_some(demand.spec),
+            ) {
+                Ok(own) => own,
+                Err(refusal) => {
+                    if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
+                        refused.push(refusal);
+                    }
+                    continue;
+                }
+            };
+            // An equation's call whose own `requires` its guards do not meet is refused where a
+            // guard would weave it; left as written, it owes nothing here.
+            let (own, unmet) = match own {
+                OwnConditions::Met(own) => (own, None),
+                OwnConditions::Unmet(refusal) => (Vec::new(), Some(refusal)),
+            };
+            let mut unmet = unmet.filter(|_| !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)));
+            let with_own = |dict: Rc<NodeOccurrence>| {
+                let mut carried = vec![dict];
+                carried.extend(own.iter().cloned());
+                carried
+            };
             if let Some(out) = declared_guard_of(kb, rid, &guards, &demand) {
-                guarded.push((demand.call.call, vec![out], Weave::Within(None)));
+                match unmet.take() {
+                    Some(refusal) => refused.push(refusal),
+                    None => guarded.push((demand.call.call, with_own(out), Weave::Within(None))),
+                }
                 continue;
             }
             // At an instance a provision builds from the guards (`Box[T = A]` under
@@ -544,8 +643,13 @@ pub(super) fn infer_rule_body_requirements(
                 if let Some(dict) =
                     composed_from_guards(kb, rid, &guards, demand.spec, &at, &demand.call.call, &mut reads)
                 {
-                    reads_before[gi].extend(reads);
-                    guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
+                    match unmet.take() {
+                        Some(refusal) => refused.push(refusal),
+                        None => {
+                            reads_before[gi].extend(reads);
+                            guarded.push((demand.call.call, with_own(dict), Weave::Within(None)));
+                        }
+                    }
                     continue;
                 }
             }
@@ -571,13 +675,13 @@ pub(super) fn infer_rule_body_requirements(
                     match sort_requirement_for_call(kb, rid, demand.spec, slot, bracket.as_ref()) {
                         SortCallRequirement::Two(first, second) => {
                             if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
-                                refused.push(two_sort_requirements_fit(kb, rid, &demand, &first, &second));
+                                refused.push(two_sort_requirements_fit(kb, rid, &demand.call, demand.spec, &first, &second));
                             }
                             continue;
                         }
                         SortCallRequirement::Named(first, second) => {
                             if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
-                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand, first, second));
+                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand.call, demand.spec, first, second));
                             }
                             continue;
                         }
@@ -603,7 +707,7 @@ pub(super) fn infer_rule_body_requirements(
                                     out
                                 }
                             };
-                            guarded.push((demand.call.call, vec![out], Weave::Within(None)));
+                            guarded.push((demand.call.call, with_own(out), Weave::Within(None)));
                             continue;
                         }
                         SortCallRequirement::Unpicked => {}
@@ -631,12 +735,12 @@ pub(super) fn infer_rule_body_requirements(
                         Ok(Some(dict)) => {
                             sort_reads.extend(placed);
                             reads_before[gi].extend(reads);
-                            guarded.push((demand.call.call, vec![dict], Weave::Within(None)));
+                            guarded.push((demand.call.call, with_own(dict), Weave::Within(None)));
                             continue;
                         }
                         Err((first, second)) => {
                             if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
-                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand, first, second));
+                                refused.push(two_named_sort_requirements_fit(kb, rid, &demand.call, demand.spec, first, second));
                             }
                             continue;
                         }
@@ -659,7 +763,7 @@ pub(super) fn infer_rule_body_requirements(
                     Ok(dict) => {
                         let call = &demand.call.call;
                         let built = NodeOccurrence::new_expr(Expr::Spliced(dict), call.span, call.owner);
-                        guarded.push((Rc::clone(call), vec![built], Weave::Within(None)));
+                        guarded.push((Rc::clone(call), with_own(built), Weave::Within(None)));
                     }
                     Err(why) => {
                         if !refused_load && !refused_calls.contains(&(rid, demand.call.call.span.span)) {
@@ -716,11 +820,11 @@ pub(super) fn infer_rule_body_requirements(
             match same {
                 Some((_, w, calls)) => {
                     w.in_form &= demand.in_form;
-                    calls.push(demand.call.call)
+                    calls.push((demand.call.call, own))
                 }
                 None => {
                     let call = Rc::clone(&demand.call.call);
-                    groups.push((gi, demand, vec![call]));
+                    groups.push((gi, demand, vec![(call, own)]));
                 }
             }
         }
@@ -738,8 +842,10 @@ pub(super) fn infer_rule_body_requirements(
                 witness.in_form,
             );
             reads_before[gi].push(read);
-            for call in calls {
-                targets.push((call, vec![Rc::clone(&out)], Weave::Within(None)));
+            for (call, own) in calls {
+                let mut carried = vec![Rc::clone(&out)];
+                carried.extend(own);
+                targets.push((call, carried, Weave::Within(None)));
             }
         }
         // A SLOT demand gets one read per slot of the callee's chain, and the call carries
@@ -1056,17 +1162,18 @@ fn undeclared_requirement(
 fn two_sort_requirements_fit(
     kb: &KnowledgeBase,
     rid: RuleId,
-    demand: &SpecDemand,
+    call: &DemandCall,
+    spec: Symbol,
     first: &str,
     second: &str,
 ) -> (TypeError, Option<crate::span::SourceId>) {
-    let spec_name = short_name_of(kb.qualified_name_of(demand.spec)).to_owned();
-    let member = short_name_of(kb.qualified_name_of(demand.call.functor)).to_owned();
+    let spec_name = short_name_of(kb.qualified_name_of(spec)).to_owned();
+    let member = short_name_of(kb.qualified_name_of(call.functor)).to_owned();
     call_requirement_refusal(
         kb,
         rid,
-        &demand.call,
-        demand.spec,
+        call,
+        spec,
         format!("one requirement of `{spec_name}` the clause's sort states, at the type the call of `{member}` is at"),
         format!(
             "the sort states two with no name the call fits, `{first}` and `{second}` — two \
@@ -1091,18 +1198,19 @@ fn two_sort_requirements_fit(
 fn two_named_sort_requirements_fit(
     kb: &KnowledgeBase,
     rid: RuleId,
-    demand: &SpecDemand,
+    call: &DemandCall,
+    spec: Symbol,
     first: Symbol,
     second: Symbol,
 ) -> (TypeError, Option<crate::span::SourceId>) {
-    let spec_name = short_name_of(kb.qualified_name_of(demand.spec)).to_owned();
-    let member = short_name_of(kb.qualified_name_of(demand.call.functor)).to_owned();
+    let spec_name = short_name_of(kb.qualified_name_of(spec)).to_owned();
+    let member = short_name_of(kb.qualified_name_of(call.functor)).to_owned();
     let (first, second) = (kb.local_name_of(first).to_owned(), kb.local_name_of(second).to_owned());
     call_requirement_refusal(
         kb,
         rid,
-        &demand.call,
-        demand.spec,
+        call,
+        spec,
         format!("one requirement of `{spec_name}` the clause's sort states, at the type the call of `{member}` is at"),
         format!(
             "the sort's requirements hold two under two names the call needs, `{first}` and \
@@ -1747,12 +1855,17 @@ fn composed_dictionary_node(
             }
             Some(dict)
         }
-        ResolvedRequiresNode::Leaf { impl_sort, .. } => Some(node(Expr::Dictionary {
-            impl_sort: *impl_sort,
-            subs: Vec::new(),
-            labels: None,
-            at: dictionary_application_view(kb, tree),
-        })),
+        ResolvedRequiresNode::Leaf { impl_sort, .. } => {
+            let at = dictionary_application_view(kb, tree);
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
+            Some(node(Expr::Dictionary {
+                impl_sort: *impl_sort,
+                subs: Vec::new(),
+                labels: None,
+                at,
+                ops,
+            }))
+        }
         ResolvedRequiresNode::Conditional {
             impl_sort,
             sub_resolutions,
@@ -1763,11 +1876,14 @@ fn composed_dictionary_node(
                 .iter()
                 .map(|sub| composed_dictionary_node(kb, rid, sub, held, site, reads))
                 .collect::<Option<Vec<_>>>()?;
+            let at = dictionary_application_view(kb, tree);
+            let ops = dictionary_operations(kb, *impl_sort, tree.spec_sort(), at).ok()?;
             Some(node(Expr::Dictionary {
                 impl_sort: *impl_sort,
                 subs,
                 labels: labels.clone(),
-                at: dictionary_application_view(kb, tree),
+                at,
+                ops,
             }))
         }
     }
@@ -1810,6 +1926,351 @@ fn type_global_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<VarId
         }
         _ => {}
     }
+}
+
+/// Where [`own_conditions_of_dispatched_call`] puts the reads it takes: the clause's reads of
+/// its sort's requirements (held, to place, and those a requirement picked), and the reads to
+/// place before the call's goal.
+struct OwnConditionReads<'a> {
+    sort_held: &'a mut Vec<(ClauseGuard, Option<Rc<NodeOccurrence>>)>,
+    sort_reads: &'a mut Vec<Rc<NodeOccurrence>>,
+    picked_reads: &'a mut Vec<(Symbol, TermId, Rc<NodeOccurrence>)>,
+    reads: &'a mut Vec<Rc<NodeOccurrence>>,
+}
+
+/// WI-20261216-P0R3N — the clause's condition for each of the own `requires` of `call`, a call it
+/// dispatches through a dictionary, in the callee's chain order: a `requires` on an operation is
+/// a condition every call meets, a call through a dictionary of its spec included
+/// (kernel-language §8.7). `Show.show(?a, ?r)` under `rule r[A](?a: A, ?r) :- Show[T = A],
+/// Pretty[T = A]` carries the clause's `Pretty` after its `Show`; `Pc2.both()` in a rule of
+/// `GSat[C, E] requires Pc2[C = C, Element = E], Unit[T = E]` carries the sort's `Unit`, which
+/// the citation fills.
+///
+/// Each requirement, at the call's σ ([`NodeOccurrence::call_requirements`]), is met as the
+/// clause meets a call's dictionary: by a guard the clause declares at the type, by the
+/// dictionary a provision builds from its guards or from its sort's requirements, by the sort's
+/// requirement at its parameter, or, at a concrete type, by the dictionary the provisions build
+/// there now. Refused where none meets it, as the call's own dictionary would be. In an equation
+/// only a guard of it, a dictionary built from its guards, or a concrete type meets one — nothing
+/// cites an equation — and one none meets is [`OwnConditions::Unmet`], refused by the caller
+/// where it weaves the call through a guard (a call it leaves as written owes nothing here). In
+/// an equation's right-hand side no read is placed (`rhs`): a dictionary built from the guards
+/// that needs one is unmet too. Empty for a callee that requires nothing of its own.
+///
+/// Until P0R3N such a call carried its dictionary alone, and the interpreter resolved the
+/// requirements of a default body where it entered it, off the provider's provision
+/// (`push_spec_body_slots`).
+fn own_conditions_of_dispatched_call(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    fd_sym: Symbol,
+    equation: bool,
+    // The call is in an equation's right-hand side, where no read is placed.
+    rhs: bool,
+    guards: &[ClauseGuard],
+    held: &mut OwnConditionReads<'_>,
+    call: &DemandCall,
+    // The spec whose requirement the clause's sort states the call is read at, for a call read
+    // so (`SpecDemand::of_the_sort`).
+    of_the_sort: Option<Symbol>,
+) -> Result<OwnConditions, (TypeError, Option<crate::span::SourceId>)> {
+    let Some(requirements) = call.call.call_requirements() else {
+        return Ok(OwnConditions::Met(Vec::new()));
+    };
+    let domain = kb.rule_domain(rid);
+    let mut conditions = Vec::with_capacity(requirements.len());
+    for requirement in requirements.iter() {
+        // A call read at its sort's requirement of the spec has its parameters at what that
+        // requirement writes (`Element` at `E` under `requires Pc2[C = C, Element = E]`), which
+        // the call's typing leaves open in a rule: its parameters are no rigid there.
+        let requirement = &match of_the_sort {
+            Some(spec) => at_the_sorts_requirement(kb, domain, spec, requirement),
+            None => requirement.clone(),
+        };
+        // And at what the call's arguments are typed at, where a parameter's type names the
+        // callee's parameters (`Pretty[T]` at `A` for `Show.show(?a)`, `?a: A`): the clause's
+        // typing gives the arguments their types after the call's own was typed.
+        let requirement = &at_the_calls_arguments(kb, call, requirement);
+        let Some(spec) = sort_functor_of_view(kb, requirement) else {
+            return Err(call_requirement_refusal(
+                kb,
+                rid,
+                call,
+                call.functor,
+                format!("a requirement of `{}` at a sort", kb.qualified_name_of(call.functor)),
+                format!("its requirement reads `{}` at this call", type_display_name_value(kb, requirement)),
+            ));
+        };
+        let at = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec))
+            .and_then(|key| spec_binding_value(kb, requirement, kb.local_name_of(key)));
+        let Some(at) = at else {
+            return Err(open_call_requirement(kb, rid, call, spec, false));
+        };
+        if instance_is_concrete(kb, requirement) {
+            match fetch_at_goal(kb, requirement, &at) {
+                Ok(dict) => {
+                    conditions.push(NodeOccurrence::new_expr(Expr::Spliced(dict), call.call.span, call.call.owner));
+                    continue;
+                }
+                Err(why) => {
+                    return Err(call_requirement_refusal(
+                        kb,
+                        rid,
+                        call,
+                        spec,
+                        format!(
+                            "a `{}` the provisions build at `{}`, which `{}` requires",
+                            short_name_of(kb.qualified_name_of(spec)),
+                            type_display_name_value(kb, requirement),
+                            kb.qualified_name_of(call.functor),
+                        ),
+                        why,
+                    ));
+                }
+            }
+        }
+        if let Some(param) = caller_param_at(kb, rid, &at) {
+            if let Some(g) = guards
+                .iter()
+                .find(|g| g.carrier == param && same_sort_canonical(kb, g.spec, spec))
+            {
+                conditions.push(Rc::clone(&g.out));
+                continue;
+            }
+        }
+        let mut reads = Vec::new();
+        if let Some(dict) = composed_from_guards(kb, rid, guards, spec, &at, &call.call, &mut reads) {
+            if !(rhs && !reads.is_empty()) {
+                held.reads.extend(reads);
+                conditions.push(dict);
+                continue;
+            }
+        }
+        if equation {
+            return Ok(OwnConditions::Unmet(equation_call_requirement(kb, rid, call, spec, requirement)));
+        }
+        // A parameter of the clause's sort no column carries is put in its frame, where a
+        // citation fixes it by its bracket, as for a spec goal at it (`lower_own_parameter_spec_goals`).
+        if clause_sort_supplies(kb, rid, spec) {
+            if let Ok(at_term) = crate::kb::node_occurrence::value_to_term(kb, &at) {
+                for g in own_sort_param_vars_in(kb, rid, at_term) {
+                    if frame_slot_of(kb.rule_globals(rid), g).is_none() {
+                        let bounds = kb.rule_type_bounds(rid).to_vec();
+                        kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
+                    }
+                }
+            }
+        }
+        let slots = sort_param_slots(kb, rid);
+        let slot = (!slots.is_empty() && clause_sort_supplies(kb, rid, spec))
+            .then(|| caller_slot_at(kb, rid, &at, &slots))
+            .flatten();
+        if let Some(slot) = slot {
+            match sort_requirement_stated(kb, rid, spec, slot, Some(requirement), true) {
+                SortCallRequirement::Picked(stated) => {
+                    let shared = held
+                        .picked_reads
+                        .iter()
+                        .find(|(s, at, _)| *s == spec && *at == stated)
+                        .map(|(_, _, out)| Rc::clone(out));
+                    let out = match shared {
+                        Some(out) => out,
+                        None => {
+                            let (out, read) = sort_requirement_read_of(kb, rid, fd_sym, spec, slot, stated, &call.call);
+                            held.sort_reads.extend(read);
+                            held.picked_reads.push((spec, stated, Rc::clone(&out)));
+                            out
+                        }
+                    };
+                    conditions.push(out);
+                    continue;
+                }
+                SortCallRequirement::Two(first, second) => {
+                    return Err(two_sort_requirements_fit(kb, rid, call, spec, &first, &second));
+                }
+                SortCallRequirement::Named(first, second) => {
+                    return Err(two_named_sort_requirements_fit(kb, rid, call, spec, first, second));
+                }
+                SortCallRequirement::Unpicked => {}
+            }
+        }
+        let mut reads = Vec::new();
+        let mut placed = Vec::new();
+        match composed_from_sort_requirements(
+            kb,
+            rid,
+            fd_sym,
+            held.sort_held,
+            spec,
+            &at,
+            &call.call,
+            &call.call,
+            &mut reads,
+            &mut placed,
+        ) {
+            Ok(Some(dict)) => {
+                held.sort_reads.extend(placed);
+                held.reads.extend(reads);
+                conditions.push(dict);
+                continue;
+            }
+            Err((first, second)) => {
+                return Err(two_named_sort_requirements_fit(kb, rid, call, spec, first, second));
+            }
+            Ok(None) => {}
+        }
+        let sort_param = match at.head(kb) {
+            ViewHead::Var(Var::Global(g)) => kb.type_param_of_canonical_var(g).filter(|p| sort_encloses(kb, domain, *p)),
+            _ => None,
+        };
+        return Err(match sort_param {
+            Some(param) => sort_states_no_requirement(kb, rid, call, spec, domain, param, requirement),
+            None if type_reaches_the_head(kb, rid, &at) => undeclared_requirement(kb, rid, call, spec),
+            None => open_call_requirement(kb, rid, call, spec, true),
+        });
+    }
+    Ok(OwnConditions::Met(conditions))
+}
+
+/// What [`own_conditions_of_dispatched_call`] found for a call's own `requires`.
+enum OwnConditions {
+    /// One condition of the clause per own `requires`, in the callee's chain order.
+    Met(Vec<Rc<NodeOccurrence>>),
+    /// An equation's call one of whose own `requires` no guard of the equation meets: its refusal,
+    /// for the caller to raise where the call is woven through a guard.
+    Unmet((TypeError, Option<crate::span::SourceId>)),
+}
+
+/// The refusal of an equation's `call` whose own `requirement` of `spec` no guard of the equation
+/// meets, nor a dictionary built from them, nor a concrete type: nothing cites an equation, so its
+/// guards are all a call in it can be given (kernel-language §8.7).
+fn equation_call_requirement(
+    kb: &KnowledgeBase,
+    rid: RuleId,
+    call: &DemandCall,
+    spec: Symbol,
+    requirement: &Value,
+) -> (TypeError, Option<crate::span::SourceId>) {
+    let shown = type_display_name_value(kb, requirement);
+    call_requirement_refusal(
+        kb,
+        rid,
+        call,
+        spec,
+        format!(
+            "a guard of the equation meeting `{shown}`, which `{}` requires",
+            kb.qualified_name_of(call.functor),
+        ),
+        format!("the equation declares none: add the guard `{shown}` to it"),
+    )
+}
+
+/// `requirement`, an own `requires` of `call`, with each type parameter of the callee — its own or
+/// its sort's — that a parameter's declared type names at what the call's argument there is
+/// typed at, as [`slot_route`] reads a slot's instance off the arguments.
+fn at_the_calls_arguments(kb: &mut KnowledgeBase, call: &DemandCall, requirement: &Value) -> Value {
+    let Some(rec) = crate::kb::op_info::lookup_operation_info(kb, call.functor) else {
+        return requirement.clone();
+    };
+    let as_var = |kb: &KnowledgeBase, leaf: &Value| -> Option<VarId> {
+        match leaf.head(kb) {
+            ViewHead::Var(Var::Global(var)) => Some(var),
+            _ => type_param_global_var(kb, ref_or_nullary_name_view(kb, leaf)?),
+        }
+    };
+    // Each parameter opened at a fresh variable, one per parameter across the call, which the
+    // argument types pin (a parameter's own variable is no variable a pin binds).
+    let opened: std::cell::RefCell<Vec<(VarId, VarId)>> = std::cell::RefCell::new(Vec::new());
+    let open = |kb: &mut KnowledgeBase, param: VarId| -> VarId {
+        if let Some((_, fresh)) = opened.borrow().iter().find(|(p, _)| *p == param) {
+            return *fresh;
+        }
+        let name = kb.intern("call_param");
+        let fresh = kb.fresh_var(name);
+        opened.borrow_mut().push((param, fresh));
+        fresh
+    };
+    let mut pins = Substitution::new();
+    for ((_, ty), arg) in rec.params.iter().zip(&call.args) {
+        let Some(arg_ty) = arg.inferred_type() else {
+            continue;
+        };
+        let pattern = rewrite_type_leaves(kb, ty, &|kb, leaf| {
+            let param = as_var(kb, leaf)?;
+            Some(Value::Var(Var::Global(open(kb, param))))
+        })
+        .unwrap_or_else(|| ty.clone());
+        let mut trial = pins.clone();
+        if pin_type_vars(kb, &mut trial, &arg_ty, &pattern) {
+            pins = trial;
+        }
+    }
+    rewrite_type_leaves(kb, requirement, &|kb, leaf| {
+        let param = as_var(kb, leaf)?;
+        let fresh = opened.borrow().iter().find(|(p, _)| *p == param).map(|(_, f)| *f)?;
+        let there = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(fresh)));
+        (!matches!(&there, Value::Var(Var::Global(v)) if *v == fresh)).then_some(there)
+    })
+    .unwrap_or_else(|| requirement.clone())
+}
+
+/// `requirement`, an own `requires` of a call read at the requirement of `spec` its clause's sort
+/// `domain` states, with each parameter of `spec` at what that requirement writes for it, each
+/// parameter of the sort named there at its variable. As it was where the sort states none, or
+/// two.
+fn at_the_sorts_requirement(kb: &mut KnowledgeBase, domain: Symbol, spec: Symbol, requirement: &Value) -> Value {
+    let Some(goal) = the_one_requirement_of(kb, domain, spec) else {
+        return requirement.clone();
+    };
+    let params = spec_param_vars(kb, goal.spec_sort);
+    rewrite_type_leaves(kb, requirement, &|kb, leaf| {
+        let var = match leaf.head(kb) {
+            ViewHead::Var(Var::Global(var)) => var,
+            _ => type_param_global_var(kb, ref_or_nullary_name_view(kb, leaf)?)?,
+        };
+        let (param, _) = params.iter().find(|(_, v)| *v == var)?;
+        let written = goal_binding_value(kb, &goal, *param)?.clone();
+        Some(
+            rewrite_type_leaves(kb, &written, &|kb, l| {
+                let sym = ref_or_nullary_name_view(kb, l)?;
+                type_param_global_var(kb, sym).map(|g| Value::Var(Var::Global(g)))
+            })
+            .unwrap_or(written),
+        )
+    })
+    .unwrap_or_else(|| requirement.clone())
+}
+
+/// The refusal of `call`'s own `requirement` of `spec` at `param`, a parameter of the clause's
+/// sort `domain` that states no requirement of `spec` there: the sort's rule holds the
+/// requirements its sort states (kernel-language §5.3), and the call meets its operation's own
+/// (§8.7).
+fn sort_states_no_requirement(
+    kb: &KnowledgeBase,
+    rid: RuleId,
+    call: &DemandCall,
+    spec: Symbol,
+    domain: Symbol,
+    param: Symbol,
+    requirement: &Value,
+) -> (TypeError, Option<crate::span::SourceId>) {
+    let shown = type_display_name_value(kb, requirement);
+    call_requirement_refusal(
+        kb,
+        rid,
+        call,
+        spec,
+        format!(
+            "a requirement of `{}` the clause's sort states, which `{}` requires: `{shown}`",
+            short_name_of(kb.qualified_name_of(spec)),
+            kb.qualified_name_of(call.functor),
+        ),
+        format!(
+            "`{}` states none at its parameter `{}`: declare `requires {shown}` on it",
+            kb.qualified_name_of(domain),
+            kb.local_name_of(param),
+        ),
+    )
 }
 
 /// The dictionary of the guard of clause `rid` that `demand`'s call is at: the type the

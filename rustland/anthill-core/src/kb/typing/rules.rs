@@ -1475,7 +1475,8 @@ pub(super) fn domain_dictionary_over(
         let labels: Vec<Symbol> = fields.iter().map(|(label, _)| *label).collect();
         // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
         kb.intern_positional_labels(labels.len());
-        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels);
+        let ops = evidence_ops(kb, named_tuple, spec);
+        return labelled_dictionary_term(kb, (syms.dict_ctor, syms.dict_impl), named_tuple, &subs, &labels, &ops);
     }
     // 077 S3b.6b++ — an arrow's provider is `Function`'s at the application it is, and a closed
     // effect row's holds one provider per label ([`sort_domain_route`]).
@@ -1493,7 +1494,8 @@ pub(super) fn domain_dictionary_over(
                 let label = crate::kb::node_occurrence::value_to_term(kb, label).ok()?;
                 subs.push(domain_dictionary_over(kb, syms, spec, label, at_var, at_ground)?);
             }
-            return Some(build_dictionary_term(kb, syms, rows, &subs));
+            let ops = evidence_ops(kb, rows, spec);
+            return Some(build_dictionary_term(kb, syms, rows, &subs, &ops));
         }
         // A row that is one row variable is that variable.
         Some(EffectRow::Tail(var)) => return domain_dictionary_over(kb, syms, spec, var, at_var, at_ground),
@@ -1513,8 +1515,9 @@ pub(super) fn domain_dictionary_over(
         };
     };
     let head = kb.canonical_sort_sym(head);
+    // PADDING, as [`sort_domain_route`]'s: no claim about a spec, so no operations.
     let mut subs: Vec<TermId> = (0..entry.sub_offset)
-        .map(|_| build_dictionary_term(kb, syms, head, &[]))
+        .map(|_| build_dictionary_term(kb, syms, head, &[], &DictionaryOps::none()))
         .collect();
     // 077 S3b.6b++ — a named requirement's slot holds the provider its binder names
     // ([`named_requirement_route`]), pinned with nothing held: this type has a variable, and one
@@ -1529,7 +1532,7 @@ pub(super) fn domain_dictionary_over(
             .is_some_and(|a| term_mentions_var(kb, a));
         subs[slot] = if open {
             let unwritten = kb.type_value_unwritten();
-            build_dictionary_term(kb, syms, unwritten, &[])
+            build_dictionary_term(kb, syms, unwritten, &[], &DictionaryOps::none())
         } else {
             let mut misfits = Vec::new();
             named_requirement_route(
@@ -1550,12 +1553,13 @@ pub(super) fn domain_dictionary_over(
         // 077 S3b.6b++ — an unwritten parameter holds the unwritten mark ([`sort_domain_route`]).
         let Some(arg) = crate::kb::fill_derive::condition_arg_term(kb, ty, &entry.params[j]) else {
             let unwritten = kb.type_value_unwritten();
-            subs.push(build_dictionary_term(kb, syms, unwritten, &[]));
+            subs.push(build_dictionary_term(kb, syms, unwritten, &[], &DictionaryOps::none()));
             continue;
         };
         subs.push(domain_dictionary_over(kb, syms, spec, arg, at_var, at_ground)?);
     }
-    Some(build_dictionary_term(kb, syms, head, &subs))
+    let ops = evidence_ops(kb, head, spec);
+    Some(build_dictionary_term(kb, syms, head, &subs, &ops))
 }
 
 /// Proposal 077 S3.3 — clause `rid`'s PARAMETER READ of `SortDomain` at its type variable `p`:

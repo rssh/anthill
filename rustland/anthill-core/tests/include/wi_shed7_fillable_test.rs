@@ -589,32 +589,30 @@ end
     }
 }
 
-/// A provider's `fill` is found through its `SortDomain` entry, so its OPERATION table holds
-/// operations only: `Dictionary.ops` over an `Int64` dictionary lists no `Int64.__fill`, a
-/// relation that cannot be applied. FAILS with the `(S, fill) ↦ S.domain` rows recorded again.
+/// A provider's `fill` is found through its `SortDomain` entry, and no operation of the
+/// provider stands for its domain relation: `Int64`'s scope, which the supplier walk reads a
+/// provider's own member from, holds no operation named `fill`, `__fill` or `domain`. It was
+/// the operation table's `(S, fill) ↦ S.domain` rows that made the relation a provider's
+/// `fill`; since WI-20261216-70TBJ no table maps a short name to an operation, and the
+/// behaviour is driven by `a_later_phases_fill_operation_is_not_shadowed`. The control: the
+/// same reader answers `Int64`'s own `add`.
 #[test]
-fn a_domain_relation_is_no_row_of_the_operation_table() {
-    let mut interp = crate::common::interp_for(PROGRAM);
-    let int64 = interp.kb().resolve_symbol("anthill.prelude.Int64");
-    let dict = crate::common::dict(&interp, int64, []).into_value();
-    let ops = interp
-        .call("anthill.realization.runtime.Dictionary.ops", &anthill_core::eval::HostValue::all(&[dict])).map(|h| h.value)
-        .expect("`Dictionary.ops` answers");
-    // A `FiniteStream` instance, as a body holds it: the list is its carrier's value.
-    let ops = interp.carried(ops);
-    let listed: Vec<String> = crate::common::list_heads(&ops)
-        .iter()
-        .map(|r| match r {
-            Value::OpRef { op, .. } => interp.kb().qualified_name_of(*op).to_string(),
-            other => panic!("`Dictionary.ops` lists OpRefs, got {other:?}"),
-        })
-        .collect();
-    assert!(!listed.is_empty(), "`Int64`'s dictionary lists its operations");
-    let relations: Vec<&String> = listed
-        .iter()
-        .filter(|qn| qn.ends_with(".domain") || qn.ends_with(".__fill"))
-        .collect();
-    assert!(relations.is_empty(), "no domain relation among `Int64`'s operations: {relations:?}");
+fn a_domain_relation_is_no_operation_of_its_provider() {
+    let interp = crate::common::interp_for(PROGRAM);
+    let kb = interp.kb();
+    let int64 = kb.resolve_symbol("anthill.prelude.Int64");
+    for name in ["fill", "__fill", "domain"] {
+        assert_eq!(
+            kb.operation_declared_in(int64, name).map(|op| kb.qualified_name_of(op).to_string()),
+            None,
+            "no operation of `Int64` is named `{name}`",
+        );
+    }
+    assert_eq!(
+        kb.operation_declared_in(int64, "add").map(|op| kb.qualified_name_of(op).to_string()),
+        Some("anthill.prelude.Int64.add".to_string()),
+        "the control: `Int64` declares its own `add`",
+    );
 }
 
 /// A sort from an EARLIER load phase that a later phase makes provide a spec with an

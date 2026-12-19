@@ -262,6 +262,34 @@ fn a_clause_dictionary_whose_provider_supplies_twice_is_refused_where_the_goal_b
     );
 }
 
+/// The same refusal where an OPERATION CITES the clause (WI-20261216-P0R3N): `n()`'s citation of
+/// `via` at `Foo` passes `Desc[T = Foo]`'s dictionary, which is refused where the route builds it,
+/// naming the tie. Found by /code-review: once a dictionary's operations were chosen where it is
+/// built, a refused one made the citation's route answer nothing, and nothing said why.
+/// MEASURED 2026-12-18: with `relation::supplier_tie_misfit` answering nothing, it loads clean.
+#[test]
+fn a_citations_dictionary_whose_provider_supplies_twice_is_refused() {
+    let ns = "test.wims797.citation.tie";
+    let provs = "    provides Desc[T = Foo, describe = W.dFoo]\n    \
+                 operation dFoo(x: Foo) -> Int64 = 7\n    operation describe(x: Foo) -> Int64 = 5";
+    let mut src = clause_program(ns, "operation describe(x: T) -> Int64", provs, &[]);
+    // Before the namespace's own `end`, its last.
+    let at = src.rfind("end\n").expect("the namespace ends");
+    src.insert_str(
+        at,
+        "  import anthill.prelude.Error\n  operation n() -> Int64 effects {Error} = via(foo()).takeN(5).length()\n",
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&src),
+        &[
+            &format!("ambiguous dispatch of `{ns}.Desc.describe` on carrier `{ns}.Foo`"),
+            &format!("supplying '{ns}.W.describe'"),
+            &format!("supplying '{ns}.W.dFoo'"),
+        ],
+        "a citation's dictionary whose provider supplies `describe` twice",
+    );
+}
+
 /// THE DICTIONARY IS REFUSED, NOT THE OPERATION THE CLAUSE CALLS — the clause twin of
 /// `wi_7k84m…::the_dictionary_is_refused_whichever_operation_its_callee_dispatches`. `via` calls
 /// `tag`, which `W` supplies once at `Foo`, and `describe`, which it supplies twice, is no call

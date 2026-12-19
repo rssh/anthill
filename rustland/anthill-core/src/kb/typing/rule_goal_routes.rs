@@ -4493,7 +4493,7 @@ fn lower_own_parameter_spec_goals(
             };
             // Each parameter of the sort the goal names, in the clause's frame, where no column
             // or read put it there already: a citation fixes it there, by its bracket.
-            for g in own_sort_params_in(kb, rid, instance) {
+            for g in own_sort_param_vars_in(kb, rid, instance) {
                 if frame_slot_of(kb.rule_globals(rid), g).is_none() {
                     let bounds = kb.rule_type_bounds(rid).to_vec();
                     kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
@@ -4604,7 +4604,7 @@ fn own_parameter_spec_goal(kb: &mut KnowledgeBase, rid: RuleId, site: &Rc<NodeOc
     let carrier = spec_carrier_param_or_sole(kb, spec)?;
     let instance = crate::kb::node_occurrence::value_to_term(kb, &Value::Node(Rc::clone(site))).ok()?;
     let at = carrier_binding(kb, spec, instance)?;
-    (!own_sort_params_in(kb, rid, at).is_empty()).then_some((spec, carrier, instance))
+    (!own_sort_param_vars_in(kb, rid, at).is_empty()).then_some((spec, carrier, instance))
 }
 
 /// The type `instance`, an application of `spec`, binds at `spec`'s carrier parameter.
@@ -4635,7 +4635,7 @@ fn framed_written(kb: &mut KnowledgeBase, rid: RuleId, framed: TermId) -> TermId
 
 /// The canonical variables of the parameters of clause `rid`'s sort — its own, or an enclosing
 /// sort's — that `ty` names, by variable or by name, each once, in the order met.
-fn own_sort_params_in(kb: &KnowledgeBase, rid: RuleId, ty: TermId) -> Vec<VarId> {
+pub(super) fn own_sort_param_vars_in(kb: &KnowledgeBase, rid: RuleId, ty: TermId) -> Vec<VarId> {
     let domain = kb.rule_domain(rid);
     let mut found: Vec<VarId> = Vec::new();
     let mut stack = vec![ty];
@@ -6142,6 +6142,21 @@ pub(super) fn sort_requirement_for_call(
     slot: u32,
     bracket: Option<&Value>,
 ) -> SortCallRequirement {
+    sort_requirement_stated(kb, rid, spec, slot, bracket, false)
+}
+
+/// [`sort_requirement_for_call`], and where `whole` the one requirement the sort states at the
+/// instance is `Picked` whether or not the bracket writes more than the carrier: `bracket` is
+/// then the instance itself, a call's own `requires` at its σ (WI-20261216-P0R3N), which reads
+/// the sort's requirement as it stands rather than leaving it to the citation's route.
+pub(super) fn sort_requirement_stated(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    spec: Symbol,
+    slot: u32,
+    bracket: Option<&Value>,
+    whole: bool,
+) -> SortCallRequirement {
     let Some(carrier_key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
         return SortCallRequirement::Unpicked;
     };
@@ -6169,7 +6184,7 @@ pub(super) fn sort_requirement_for_call(
     match sort_states_requirement(kb, rid, spec, &Value::term(asked)) {
         SortStates::TwoInstances(first, second) => SortCallRequirement::Two(first, second),
         SortStates::Twice(first, second) => SortCallRequirement::Named(first, second),
-        SortStates::Once(stated) if written => SortCallRequirement::Picked(stated),
+        SortStates::Once(stated) if written || whole => SortCallRequirement::Picked(stated),
         _ => SortCallRequirement::Unpicked,
     }
 }

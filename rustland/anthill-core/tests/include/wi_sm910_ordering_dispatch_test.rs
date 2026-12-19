@@ -12,9 +12,11 @@
 //! (`KnowledgeBase::spec_op_primitive_of`); (2) a goal reads the typer's pin
 //! (`KnowledgeBase::goal_builtin_tag`), and one nothing typed is read at the type its
 //! arguments carry; (3) the `requires` of a body written in the spec over the spec's own
-//! parameters is owed by each provision that takes the body, and a call through a
-//! dictionary of the spec its caller holds owes it nothing (decided with the user
-//! 2026-11-08; kernel-language §8.7); (4) `eq`'s handler reads the pin before its value
+//! parameters was owed by each provision that takes the body, and a call through a
+//! dictionary of the spec its caller holds owed it nothing (decided with the user
+//! 2026-11-08) — replaced by WI-20261216-P0R3N: a `requires` on an operation is a condition
+//! every call meets, a call through a dictionary included (decided with the user 2026-12-17,
+//! kernel-language §8.7); (4) `eq`'s handler reads the pin before its value
 //! index, and both families read their result column at three arguments; (5) an `eq` a
 //! binding supplies is the call's member as an own member is (`resolve_at_goal`, decided
 //! with the user 2026-11-08), so a recursive binding compares at any depth; (6) the `eq` of
@@ -26,7 +28,9 @@
 //! are written from its own `partialCompare`, and `WeakOrd provides PartialOrd` binds that to
 //! `some(compare(a, b))`, where `PartialOrd.gt` required `WeakOrd[T]`. The rows keep their
 //! answers; the fixtures' `provides PartialOrd` bind `partialCompare` to `WeakOrd`'s, and
-//! (3) is driven on a user spec (`a_provision_taking_the_body_owes_its_requires`).
+//! (3) is driven on a user spec (`the_requires_of_a_spec_body_is_its_calls`,
+//! `a_call_through_a_dictionary_meets_the_requires_of_the_operation`, rewritten by P0R3N to
+//! the rule that replaced it).
 //!
 //! ## Back-out
 //!
@@ -34,15 +38,13 @@
 //!   `register_spec_op_primitive` in `KnowledgeBase::register_builtin_tags`):
 //!   `the_carriers_own_member_answers_every_spelling`,
 //!   `a_carrier_writing_compare_alone_takes_the_spec_body` and
-//!   `a_caller_holding_the_spec_owes_the_body_nothing` fail, and so do wi1036's two rows,
+//!   `a_caller_holding_the_spec_calls_through_it` fail, and so do wi1036's two rows,
 //!   wi879's own-`gt` and `Bool` rows, wi1102's and wi642's comparison refusals and
 //!   ckd4j's nothing-in-scope row;
-//! - the provision's spec-body requirements out (`spec_body_requirements_of_row`
-//!   answering nothing): `a_provision_taking_the_body_owes_its_requires` loads clean, and
-//!   so does wi_d5wfq's `PBox` written without its condition;
-//! - the caller's park kept (`call_park_site` answering `OpSlotParkSite::for_call`):
-//!   `a_caller_holding_the_spec_owes_the_body_nothing` is refused naming
-//!   `WeakOrd[T = A]`, and wi_d5wfq's `NoUnit` / `viaNo` naming `Unit`;
+//! - (3)'s two rows are P0R3N's, whose exemption is deleted and not switchable: measured on
+//!   the tree before it (ef36334bb), `a_call_through_a_dictionary_meets_the_requires_of_the_
+//!   operation`'s unmet program LOADED, and `the_requires_of_a_spec_body_is_its_calls`' program
+//!   without the call was REFUSED at the provision;
 //! - the result column out of `sem_eq_core` (`pos_arity < 3` read as a test):
 //!   `equality_reads_its_result_column` answers with `?r` free;
 //! - `no_typed_caller` off in `check_apply_call`: the row that held an untyped comparison
@@ -176,17 +178,21 @@ fn a_carrier_writing_compare_alone_takes_the_spec_body() {
     assert!(wrong.is_empty(), "every spelling answers `compare`'s `true`; got {got:?}");
 }
 
-/// A body written in a spec that `requires` something (`Shape.area requires Sized[T]`): a
-/// provision taking it owes that at its own type, and is refused where it does not hold, with
-/// no call anywhere. The advised repairs answer: providing `Sized`, or writing `area`. Fails
-/// with `spec_body_requirements_of_row` answering nothing: it loads clean.
-///
-/// WRITTEN ON `PartialOrd.gt`'s `requires WeakOrd[T]` until WI-20261217-R4G9V, which wrote
-/// `PartialOrd`'s defaults from its own `partialCompare`, so no stdlib default requires another
-/// spec now. The rule this pins is WI-20261216-P0R3N's to replace (kernel-language §8.7).
+/// A body written in a spec that `requires` something (`Shape.area requires Sized[T]`): the
+/// `requires` is the operation's, and its call meets it (WI-20261216-P0R3N, kernel-language
+/// §8.7, decided with the user 2026-12-17). `Blob` providing `Shape` without `Sized` loads — the
+/// provision owes nothing — and the call `Shape.area(blob(2))` at `Blob` is refused, naming
+/// `Sized`. The repairs answer: providing `Sized`, or writing `area`, whose own member has no
+/// such `requires`. Until P0R3N the PROVISION was refused, with no call anywhere
+/// (`spec_body_requirements_of_row`, gone).
 #[test]
-fn a_provision_taking_the_body_owes_its_requires() {
-    let program = |members: &str| {
+fn the_requires_of_a_spec_body_is_its_calls() {
+    let program = |members: &str, call: bool| {
+        let call = if call {
+            "  operation probe() -> Int64 = Shape.area(blob(2))\n  rule answer(?r) :- unify(?r, probe())\n"
+        } else {
+            ""
+        };
         format!(
             r#"namespace sm910.order
   import anthill.prelude.{{Int64, Bool}}
@@ -204,26 +210,21 @@ fn a_provision_taking_the_body_owes_its_requires() {
     entity blob(v: Int64)
     provides Shape[T = Blob]
 {members}  end
-  operation probe() -> Int64 = Shape.area(blob(2))
-  rule answer(?r) :- unify(?r, probe())
-end
+{call}end
 "#
         )
     };
-    let errors = crate::common::load_errors_of(&program(""));
+    let _ = crate::common::load_kb_with(&program("", false));
     crate::common::assert_refused_naming(
-        &errors,
-        &[
-            "'sm910.order.Blob' provides 'sm910.order.Shape' and writes no `area` of its own",
-            "'sm910.order.Blob' does not provide 'sm910.order.Sized'",
-        ],
-        "`Blob` taking `Shape.area`'s body without `Sized`",
+        &crate::common::load_errors_of(&program("", true)),
+        &["sm910.order.Sized[T = sm910.order.Blob]"],
+        "`Shape.area` called at `Blob`, which does not provide `Sized`",
     );
     let sized = "    provides Sized[T = Blob]\n    \
                  operation size(x: Blob) -> Int64 = match x\n      case blob(v) -> v\n";
     let own = "    operation area(x: Blob) -> Int64 = 7\n";
     for (repair, members, want) in [("Sized", sized, 4), ("its own member", own, 7)] {
-        let mut kb = crate::common::load_kb_with(&program(members));
+        let mut kb = crate::common::load_kb_with(&program(members, true));
         let rows = crate::common::query_unary(&mut kb, "sm910.order.answer");
         assert!(
             matches!(rows.as_slice(), [(Value::Int(n), true)] if *n == want),
@@ -233,17 +234,13 @@ end
 }
 
 /// A generic caller holding `PartialOrd[T = A]` calls `PartialOrd.gt` through that
-/// dictionary (whose body owed `WeakOrd[T = A]` until WI-20261217-R4G9V, and owes nothing
-/// now): it loads, and answers at each
-/// carrier its own way — `Int64`'s primitive, `Float`'s IEEE order, a carrier's own `gt`,
-/// a carrier's `compare` through the body. A caller holding nothing of the spec owes the
-/// instance the call is at, as a call of a body-less spec operation does (proposal 073
-/// §6.2): refused naming `PartialOrd[T = …]`. It named the body's `WeakOrd[T = A]` while a
-/// call of a default at a type parameter was the default's own call; a caller holding that
-/// one loads too, and answers as through `PartialOrd`. Fails with the caller's park kept
-/// (`call_park_site` answering `for_call`): refused naming `WeakOrd[T = A]`.
+/// dictionary, and answers at each carrier its own way — `Int64`'s primitive, `Float`'s IEEE
+/// order, a carrier's own `gt`, a carrier's `compare` through the body. A caller holding nothing
+/// of the spec owes the instance the call is at, as a call of a body-less spec operation does
+/// (proposal 073 §6.2): refused naming `PartialOrd[T = …]`. `PartialOrd.gt` has no `requires`
+/// of its own since WI-20261217-R4G9V, so this caller owes nothing more.
 #[test]
-fn a_caller_holding_the_spec_owes_the_body_nothing() {
+fn a_caller_holding_the_spec_calls_through_it() {
     let tail = "  operation bigger[A](a: A, b: A) -> Bool requires PartialOrd[T = A] = PartialOrd.gt(a, b)\n  \
                 operation i() -> Bool = bigger(3, 1)\n  \
                 operation f() -> Bool = bigger(1.5, 2.5)\n  \
@@ -268,6 +265,81 @@ fn a_caller_holding_the_spec_owes_the_body_nothing() {
         &["missing `requires PartialOrd[T = …]` on `sm910.gen.none.bare`"],
         "a caller holding nothing of `PartialOrd`",
     );
+}
+
+/// WI-20261216-P0R3N — A `requires` ON AN OPERATION IS A CONDITION EVERY CALL MEETS (kernel-language
+/// §8.7, decided with the user 2026-12-17): a spec operation's default body is that operation's
+/// body, so `Show.show`'s `requires Pretty[T]` is met by a call that reaches it through a
+/// dictionary as by one that names it. `viaShow[A] requires Show[T = A]` calling `Show.show` is a
+/// load error until it also declares `requires Pretty[T = A]`, and then fills both at `Box`. A
+/// rule is held to the same (077 S3.4): a clause guarding `Show[T = A]` alone is refused, and
+/// one guarding `Pretty[T = A]` too carries it after `Show`'s dictionary — at goal position and
+/// under an `if` the evaluator runs whole (`own_conditions_of_dispatched_call`).
+/// WI-20260909-SM910 exempted the call through the dictionary: the program loaded, and the
+/// interpreter resolved the default's `requires` each time it entered it
+/// (`Interpreter::push_spec_body_slots`), at run time.
+#[test]
+fn a_call_through_a_dictionary_meets_the_requires_of_the_operation() {
+    let program = |ns: &str, extra: &str, rules: &str| {
+        format!(
+            r#"
+namespace {ns}
+  import anthill.prelude.{{Int64, String}}
+  sort Pretty
+    sort T = ?
+    operation pretty(x: T) -> String
+  end
+  sort Show
+    sort T = ?
+    operation show(x: T) -> String requires Pretty[T] = Pretty.pretty(x)
+  end
+  sort Box
+    import anthill.prelude.{{Int64, String}}
+    entity box(n: Int64)
+    provides Pretty[T = Box]
+    provides Show[T = Box]
+    operation pretty(x: Box) -> String = "box"
+  end
+  operation viaShow[A](a: A) -> String requires Show[T = A]{extra} = Show.show(a)
+  operation go() -> String = viaShow(box(n: 1))
+  operation direct() -> String = Show.show(box(n: 1))
+{rules}end
+"#,
+            rules = rules,
+        )
+    };
+    let rules_met = "  rule shown[A](?a: A, ?r) :- Show[T = A], Pretty[T = A], Show.show(?a, ?r)\n  \
+                     rule goal(?r) :- shown(box(n: 1), ?r)\n  \
+                     rule shownIf[A](?a: A, ?r) :- Show[T = A], Pretty[T = A], ?r <=> (if true then Show.show(?a) else \"no\")\n  \
+                     rule goalIf(?r) :- shownIf(box(n: 1), ?r)\n";
+    let rule_unmet = "  rule shown[A](?a: A, ?r) :- Show[T = A], Show.show(?a, ?r)\n";
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program("sm910.show.unmet", "", "")),
+        &["Pretty", "sm910.show.unmet.viaShow"],
+        "a call through `Show[T = A]` that cannot meet `Show.show`'s `requires Pretty[T]`",
+    );
+    crate::common::assert_refused_naming(
+        &crate::common::load_errors_of(&program("sm910.show.rule", ", Pretty[T = A]", rule_unmet)),
+        &["a requirement of `Pretty`", "sm910.show.rule.Show.show"],
+        "a rule's call through its guard `Show[T = A]` that cannot meet `requires Pretty[T]`",
+    );
+    let src = program("sm910.show.met", ", Pretty[T = A]", rules_met);
+    let mut interp = crate::common::interp_for(&src);
+    for entry in ["go", "direct"] {
+        let got = interp.call(&format!("sm910.show.met.{entry}"), &anthill_core::eval::HostValue::all(&[])).map(|h| h.value);
+        assert!(
+            matches!(&got, Ok(Value::Str(s)) if s == "box"),
+            "`{entry}` fills `Pretty[T = Box]` and answers \"box\"; got {got:?}"
+        );
+    }
+    let mut kb = crate::common::load_kb_with(&src);
+    for goal in ["goal", "goalIf"] {
+        let rows = crate::common::query_unary(&mut kb, &format!("sm910.show.met.{goal}"));
+        assert!(
+            matches!(rows.as_slice(), [(Value::Str(s), true)] if s == "box"),
+            "`{goal}` carries the clause's `Pretty` and answers \"box\", definite; got {rows:?}"
+        );
+    }
 }
 
 /// `Pt`'s own `eq` (equal when `x` agrees) answers every spelling of an equality at `Pt`: the

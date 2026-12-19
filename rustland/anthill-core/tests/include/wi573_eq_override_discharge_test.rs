@@ -363,7 +363,7 @@ end
 // ── The `neq`-only carrier: WI-755's residual floor, and its removal ─────────
 // Found by review of WI-755, then measured. WI-573's gate detected an own `eq` OR
 // an own `neq`; the resolver's replacement sees only `eq`, because
-// `build_eq_dispatch_index` keys `PartialEq.eq` suppliers alone. So a carrier
+// `build_equality_index` keys `PartialEq.eq` suppliers alone. So a carrier
 // declaring `operation neq` and no `eq` keyed nothing and was decided STRUCTURALLY
 // — against its own inequality. WI-755 kept a narrowed typer gate for exactly that
 // shape (`guard_conjunct_reaches_undispatchable_neq`) and this file carried three

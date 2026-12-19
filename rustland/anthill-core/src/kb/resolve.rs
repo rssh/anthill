@@ -2810,6 +2810,11 @@ enum WovenDispatch {
         spec_op: Symbol,
         dict: crate::eval::value::Dictionary,
         stamps: SmallVec<[Option<TermId>; 2]>,
+        /// WI-20261216-P0R3N — the clause's conditions for `spec_op`'s own `requires`, in its
+        /// chain order ([`KnowledgeBase::own_conditions_of_woven_call`]): what the call meets
+        /// them with, placed at the member's slots where the bridge enters it. Empty for a
+        /// call that carries none.
+        own: Vec<crate::eval::value::Dictionary>,
     },
     /// WI-20260925-P7VP4 — an ordinary operation's call carrying the clause's conditions
     /// for its dictionary chain, one per slot in chain order: `Some` where the slot's read
@@ -10767,7 +10772,10 @@ impl KnowledgeBase {
             return DomainEvidence::NoDomain("a value in a type's bracket is no term".to_string());
         };
         let mark = self.one_value_provider();
-        match crate::eval::dictionary::Dictionary::build_at(self, mark, Vec::new(), None, Some(at)) {
+        let Some(ops) = super::typing::one_value_provider_ops(self, mark) else {
+            return DomainEvidence::NoDomain("this KB declares no `SortDomain`".to_string());
+        };
+        match crate::eval::dictionary::Dictionary::build_at(self, mark, Vec::new(), None, Some(at), ops) {
             Some(dict) => DomainEvidence::Dict {
                 impl_sort: mark,
                 value: dict.into_value(),
@@ -12030,10 +12038,9 @@ impl KnowledgeBase {
     ///    exactly the pre-WI-616 answer). NOT for an operand of a carrier whose own
     ///    `eq` provides no `Eq` (WI-20261025-TSYS6): that `eq` decides identical
     ///    operands too, and the call goes to dispatch.
-    /// 2. **Dispatch** — an operand whose head functor keys the load-time
-    ///    eq-dispatch index ([`KnowledgeBase::eq_dispatch_target`]: the carrier
-    ///    sort declares its OWN `eq` override — `Set.eq`/`Map.eq`, the
-    ///    WI-350/WI-444 short-name convention): prove `<carrier>.eq(a, b)` by a
+    /// 2. **Dispatch** — an operand of a carrier whose `eq` the load-time equality
+    ///    index records ([`KnowledgeBase::carrier_eq_member`]: the carrier supplies its
+    ///    OWN `eq` — `Set.eq`/`Map.eq`): prove `<carrier>.eq(a, b)` by a
     ///    bounded SUB-RESOLUTION ([`Self::sem_eq_dispatch`]). Only GROUND
     ///    operand pairs dispatch — `=` is a TEST and must never bind
     ///    (kernel-language.md §8.3), and a sub-proof over non-ground operands
@@ -12281,7 +12288,7 @@ impl KnowledgeBase {
         let mut pins = Vec::with_capacity(pos_args.len());
         for (k, sub) in pos_args.into_iter().enumerate() {
             let d = whole.sub(k)?;
-            let member = super::typing::resolve_dictionary_op(self, &d, eq).ok()?;
+            let member = super::typing::dictionary_implementation(self, &d, eq).ok()?;
             pins.push(PinnedEq {
                 member,
                 entry: Some((spec_op, sub)),
@@ -12436,24 +12443,17 @@ impl KnowledgeBase {
         })
     }
 
-    /// The term carrier of `dict`: the dictionary's functor, its sub-dictionaries positional
-    /// and its provider at `impl` (`requirement-channel.md` §9). `None` for a tuple's labelled
-    /// dictionary.
+    /// The term carrier of `dict` (`requirement-channel.md` §9): the same dictionary, every key
+    /// of it — the `at` it is for and the `ops` it runs (WI-20261216-P0R3N) as well as its
+    /// provider and sub-dictionaries. `None` for a tuple's labelled dictionary, at any depth.
     fn dictionary_term(&mut self, dict: &crate::eval::value::Dictionary) -> Option<TermId> {
-        if dict.labels().is_some() {
+        fn labelled(dict: &crate::eval::value::Dictionary) -> bool {
+            dict.labels().is_some() || (0..dict.arity()).any(|k| dict.sub(k).is_some_and(|s| labelled(&s)))
+        }
+        if labelled(dict) {
             return None;
         }
-        let (ctor, impl_key) = super::term_view::dictionary_view_syms(self)?;
-        let mut subs: SmallVec<[TermId; 4]> = SmallVec::new();
-        for k in 0..dict.arity() {
-            subs.push(self.dictionary_term(&dict.sub(k)?)?);
-        }
-        let provider = self.alloc(Term::Ref(dict.impl_sort()));
-        Some(self.alloc(Term::Fn {
-            functor: ctor,
-            pos_args: subs,
-            named_args: SmallVec::from_elem((impl_key, provider), 1),
-        }))
+        crate::kb::node_occurrence::value_to_term(self, dict.as_value()).ok()
     }
 
     /// WI-616 — prove the dispatched carrier equality `target(a, b)` by a
@@ -13146,8 +13146,11 @@ impl KnowledgeBase {
             BridgeRequirements::Resolved(_, slots) => match slots.get(slot) {
                 Some((_, BridgeSlot::Resolved(tree))) => {
                     match super::typing::dictionary_of_tree(self, tree) {
-                        Some(dict) => dict,
-                        None => return BuiltinResult::delay(),
+                        Ok(dict) => dict,
+                        Err(miss) => match miss.refusal(self) {
+                            Some(refused) => return BuiltinResult::Error(ResolveError::new(refused)),
+                            None => return BuiltinResult::delay(),
+                        },
                     }
                 }
                 Some((_, BridgeSlot::Supplied(dict))) => dict.clone(),
@@ -15491,6 +15494,11 @@ impl KnowledgeBase {
                 else {
                     return OpReduction::Value(v);
                 };
+                // Its own `requires`, met by the clause: a call waits for an unbound one, as for
+                // its dictionary.
+                let Some(own) = self.own_conditions_of_woven_call(&requirements[1..], subst) else {
+                    return OpReduction::Value(v);
+                };
                 // WI-20260909-NAR1X — DOES THE SELECTED IMPL NEED THE DICTIONARY ITSELF?
                 //
                 // The re-stamp below says the callee is decided, and for a leaf impl
@@ -15515,6 +15523,7 @@ impl KnowledgeBase {
                             target,
                             &occ.op_dicts(),
                         ),
+                        own,
                     })
                 });
                 let (pos_args, named_args) = self.woven_args_at_member(*functor, args, named_args);
@@ -15804,7 +15813,16 @@ impl KnowledgeBase {
         let mut slots: Vec<Option<crate::eval::value::Dictionary>> = Vec::with_capacity(names.len());
         for name in names.iter() {
             let dict = match trees.iter().find(|(n, _)| n == name).map(|(_, slot)| slot) {
-                Some(BridgeSlot::Resolved(tree)) => super::typing::dictionary_of_tree(self, tree),
+                Some(BridgeSlot::Resolved(tree)) => match super::typing::dictionary_of_tree(self, tree) {
+                    Ok(dict) => Some(dict),
+                    Err(miss) => {
+                        if let Some(refused) = miss.refusal(self) {
+                            faults.fault(refused);
+                            return Err(());
+                        }
+                        None
+                    }
+                },
                 Some(BridgeSlot::Supplied(dict)) => Some(dict.clone()),
                 None => None,
             };
@@ -15845,35 +15863,48 @@ impl KnowledgeBase {
             }
             DictionaryOwed::Nothing => false,
         };
-        (covered
-            && self
-                .member_through(crate::eval::value::Dictionary::from_view(self, &dict).as_ref(), provider, op)
-                .is_ok_and(|entered| entered == op))
-        .then_some((spec_op, dict))
+        (covered && self.member_through(&Value::term(dict), spec_op) == Some(op)).then_some((spec_op, dict))
     }
 
-    /// WI-20261025-MS797 — the member eval enters for `spec_op` through `dict`, whose provider is
-    /// `provider`: resolved at the application the dictionary carries, as eval's dispatch
-    /// resolves it ([`super::typing::resolve_dictionary_op`]), so a provider supplying `spec_op`
-    /// apart at the applications it provides the spec at answers at the one this dictionary is
-    /// for. Read at `provider` alone, such a call through a clause's dictionary, and a call the
-    /// typer classified with one, were refused and left unreduced. A dictionary the view does not
-    /// read is resolved at `provider`, the `impl` it names, which is all that is read of it.
-    fn member_through(
-        &self,
-        dict: Option<&crate::eval::value::Dictionary>,
-        provider: Symbol,
-        spec_op: Symbol,
-    ) -> Result<Symbol, super::typing::ProviderSupplyRefusal> {
-        match dict {
-            Some(dict) => super::typing::resolve_dictionary_op(self, dict, spec_op),
-            None => super::typing::resolve_op_target(self, provider, spec_op),
-        }
+    /// WI-20261216-P0R3N — the member eval enters for `spec_op` through `dict`: the entry its
+    /// `ops` holds, chosen where it was built, as eval's dispatch reads it
+    /// ([`super::typing::dictionary_implementation`]). Read off the `ops` key through the view,
+    /// on whichever carrier the dictionary rides, so a dictionary whose sub-dictionaries the
+    /// view cannot read as dictionaries still answers which member it runs. `None` where it
+    /// holds no entry for `spec_op`: the call is left unreduced.
+    fn member_through(&self, dict: &Value, spec_op: Symbol) -> Option<Symbol> {
+        self.member_through_bound(dict, spec_op, &Substitution::new())
+    }
+
+    /// [`Self::member_through`] for a dictionary bound in σ, its `ops` child read through `subst`
+    /// as its `impl` child is ([`Self::dictionary_dispatch_target`]).
+    fn member_through_bound(&self, dict: &Value, spec_op: Symbol, subst: &Substitution) -> Option<Symbol> {
+        let ops = match super::term_view::dictionary_ops_key(self).and_then(|key| dict.named_arg(self, key)) {
+            None => crate::eval::dictionary::DictionaryOps::none(),
+            Some(child) => {
+                let child = self.walk_arg(Some(child), subst)?;
+                crate::eval::dictionary::DictionaryOps::of_view(self, &child)?
+            }
+        };
+        ops.implementation_of(spec_op)
+            .or_else(|| ops.implementation_of(self.canonical_sym(spec_op)))
     }
 
     /// WI-20260925-P7VP4 — the dictionary a woven call's requirement variable is BOUND to in
     /// σ ([`Self::dictionary_of_binding`]), or `None` while it is unbound (or not a
     /// dictionary a frame can take).
+    /// WI-20261216-P0R3N — the clause's conditions a woven dispatch carries after its dictionary,
+    /// for its operation's own `requires` (`own_conditions_of_dispatched_call`), each read as
+    /// the dictionary it is bound to. `None` while one is unbound or reads as no dictionary: the
+    /// call waits, as for its dictionary, and is never run without what it owes.
+    fn own_conditions_of_woven_call(
+        &mut self,
+        own: &[Rc<NodeOccurrence>],
+        subst: &Substitution,
+    ) -> Option<Vec<crate::eval::value::Dictionary>> {
+        own.iter().map(|r| self.supplied_dictionary(r, subst)).collect()
+    }
+
     fn supplied_dictionary(
         &mut self,
         req: &Rc<NodeOccurrence>,
@@ -15893,26 +15924,18 @@ impl KnowledgeBase {
     /// `find_dictionary` goal bound; σ-walked it is the dictionary
     /// `Dictionary(sub₀ … subₙ₋₁, impl: S)` — the ONE shape WI-1019's view also
     /// announces for an eval handle, read here through the ordinary `impl` accessor
-    /// so this site does not care which side built it. `S` names
-    /// the impl, and [`super::typing::resolve_op_target`] maps `(S, spec op)`
-    /// to the member — the SAME `(impl_sort, op_short)` table eval's
-    /// `dispatch_via_sort_ops_table` reads, so the two crossings cannot pick
-    /// different members for one dictionary. A dictionary always names a provider
+    /// so this site does not care which side built it. The member is the entry the
+    /// dictionary's `ops` holds for the spec op ([`Self::member_through`],
+    /// WI-20261216-P0R3N) — the entry eval's dispatch reads, so the two crossings cannot
+    /// pick different members for one dictionary. A dictionary always names a provider
     /// (WI-20261216-N0XG2).
     ///
     /// `None` — the caller leaves the call un-reduced — when the variable is still
-    /// unbound, when the channel is not a single dictionary, or when the table has
-    /// no member. Never a fallback to the spec op itself: that is the wrong answer.
-    /// And when the dictionary's provider gives the operation no single implementation: the
-    /// call is unreduced as value direction leaves one it refuses
-    /// (`UnstampedDispatch::Refused`), this function having no error channel to raise it on,
-    /// and the clause reaches no definite answer. WI-20261025-MS797 took the two refusals a
-    /// program met here to where they are decided. A provider supplying the operation apart
-    /// at the applications it provides the spec at is resolved at the one the dictionary
-    /// carries (`at`, WI-20261122-CXR5B), as eval resolves it; and two suppliers in a clause's
-    /// dictionary are refused at load where the goal builds it (`fetch_at_goal`), as at an
-    /// operation's call (WI-20261025-7K84M). What is left is a dictionary carrying no `at`, or
-    /// one fetched when the clause runs.
+    /// unbound, when the channel is not a single dictionary, or when the dictionary holds no
+    /// entry for the operation. Never a fallback to the spec op itself: that is the wrong
+    /// answer. A provider that gives an operation no single implementation builds no
+    /// dictionary — refused at load where a goal builds one (`fetch_at_goal`), as at an
+    /// operation's call (WI-20261025-7K84M) — so nothing is left to refuse here.
     ///
     /// **THE PAIR'S SECOND HALF IS ITS OWN `Option`, and the nesting is the point**
     /// (WI-20260909-NAR1X). The MEMBER is what this function has always answered, off
@@ -15932,29 +15955,25 @@ impl KnowledgeBase {
         requirements: &[Rc<NodeOccurrence>],
         subst: &Substitution,
     ) -> Option<(Symbol, Option<crate::eval::value::Dictionary>)> {
-        let [dict_occ] = requirements else {
-            return None;
-        };
+        // The dictionary first; a call whose own `requires` the clause meets carries them after it
+        // (WI-20261216-P0R3N, [`Self::own_conditions_of_woven_call`]).
+        let dict_occ = requirements.first()?;
         let dict = self.walk_arg(Some(ViewItem::Node(Rc::clone(dict_occ))), subst)?;
         // Read through the ORDINARY view — the same `impl` accessor WI-1019 answers
         // for an eval handle, so this reader does not care which side built the
         // dictionary. That is the point of one representation: there is no carrier
         // test here to get wrong.
+        // A dictionary names a provider (WI-20261216-N0XG2): a binding with no `impl` symbol is
+        // no dictionary, and the call stays unreduced.
         let (_ctor, impl_key) = super::term_view::dictionary_view_syms(self)?;
-        let impl_sym = match self
-            .walk_arg(dict.named_arg(self, impl_key), subst)?
-            .head(self)
-        {
-            ViewHead::Ident(s) => s,
-            ViewHead::Functor {
-                functor: s,
-                pos_arity: 0,
-                ..
-            } => s,
-            _ => return None,
-        };
+        if !matches!(
+            self.walk_arg(dict.named_arg(self, impl_key), subst)?.head(self),
+            ViewHead::Ident(_) | ViewHead::Functor { pos_arity: 0, .. }
+        ) {
+            return None;
+        }
         let handle = self.dictionary_of_binding(&dict);
-        let target = self.member_through(handle.as_ref(), impl_sym, spec_op).ok()?;
+        let target = self.member_through_bound(&dict, spec_op, subst)?;
         // WI-20260909-NAR1X — THE DICTIONARY COMES BACK BESIDE THE MEMBER IT SELECTED,
         // read CARRIER-NEUTRALLY, and it is an `Option` of its own.
         //
@@ -16306,7 +16325,8 @@ impl KnowledgeBase {
                     spec_op,
                     dict,
                     stamps,
-                }) => interp.call_op_bridged_stamped(op, &args, Some((*spec_op, dict)), stamps),
+                    own,
+                }) => interp.call_op_bridged_dispatched(op, &args, *spec_op, dict, stamps, own),
                 Some(WovenDispatch::Slots(slots)) => interp.call_op_bridged(op, &args, None, slots),
                 Some(WovenDispatch::Stamped(stamps)) => {
                     interp.call_op_bridged_stamped(op, &args, None, stamps)
@@ -16498,8 +16518,7 @@ impl KnowledgeBase {
         let spec_op = self.try_resolve_symbol("anthill.prelude.Hash.hash").ok_or_else(|| {
             EvalError::Internal("a hash through a dictionary, in a KB that declares no `Hash`".to_string())
         })?;
-        let member = super::typing::resolve_dictionary_op(self, dict, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, refusal))?;
+        let member = super::typing::dictionary_implementation(self, dict, spec_op).map_err(EvalError::Internal)?;
         let Some(outcome) = self.run_in_bridge_interp(|interp| {
             interp.call_op_bridged(member, &[x], Some((spec_op, dict)), &[])
         }) else {
@@ -16526,8 +16545,7 @@ impl KnowledgeBase {
         b: Value,
     ) -> Result<BridgeEqOutcome, EvalError> {
         let spec_op = self.eq_functor();
-        let member = super::typing::resolve_dictionary_op(self, dict, spec_op)
-            .map_err(|refusal| EvalError::dispatch_refused(self, spec_op, refusal))?;
+        let member = super::typing::dictionary_implementation(self, dict, spec_op).map_err(EvalError::Internal)?;
         let Some(outcome) = self.run_in_bridge_interp(|interp| {
             interp.call_op_bridged(member, &[a, b], Some((spec_op, dict)), &[])
         }) else {
@@ -17899,7 +17917,7 @@ impl KnowledgeBase {
     /// is decided where the call reduces, as for that view. The return is read before the
     /// dispatch lookup, which is the expensive leg.
     ///
-    /// Not the `eq` a carrier's equality dispatches to ([`Self::is_eq_dispatch_target`]): a call
+    /// Not the `eq` a carrier's equality dispatches to ([`Self::is_carrier_eq_member`]): a call
     /// of that one is run by proving this very goal (eval's `eq_bridge_target`, through
     /// [`Self::prove_rule_predicate`]), so its goal is its clauses. Read as the call, the proof
     /// re-entered the bridge: a witness `ColorEq.eq` whose one equation is inert came back an
@@ -17910,7 +17928,7 @@ impl KnowledgeBase {
             .and_then(|r| r.signature.as_ref())
             .is_some_and(|sig| self.signature_returns_bool(sig))
             && self.body_less_relation_arity(f).is_some()
-            && !self.is_eq_dispatch_target(f)
+            && !self.is_carrier_eq_member(f)
     }
 
     /// Does `sig` return `Bool` — a sort head read as [`Self::sort_sym_is_bool`] reads it? The
@@ -18069,6 +18087,7 @@ impl KnowledgeBase {
                 subs,
                 labels,
                 at,
+                ops,
             }) => {
                 let mut built = Vec::with_capacity(subs.len());
                 for sub in subs {
@@ -18077,7 +18096,7 @@ impl KnowledgeBase {
                         _ => return UnfoldSlot::Unknown,
                     }
                 }
-                Dictionary::build_at(self, *impl_sort, built, labels.as_deref(), *at)
+                Dictionary::build_at(self, *impl_sort, built, labels.as_deref(), *at, ops.clone())
                     .map_or(UnfoldSlot::Unknown, UnfoldSlot::Supplied)
             }
             Some(Expr::RequirementAtSort { chain, slot }) => match self.stamp_slot(chain, frame) {
@@ -21540,7 +21559,7 @@ mod tests {
 
         // A rule-backed carrier `eq` that self-loops: `myeq(?a, ?b) :- myeq(?a, ?b)`
         // — a non-terminating sub-proof that TRUNCATES at SEM_EQ_SUB_DEPTH, never
-        // refutes. `box` is its dispatch head (a `box(_)` operand routes eq→myeq).
+        // refutes, recorded as `box`'s `eq` in the equality index.
         let myeq = kb.intern("myeq");
         // Declared: the raw door types the goal as a rule body is (077 S3.5c item 6), and a
         // data term whose functor names nothing is refused there (WI-1058).
@@ -21563,7 +21582,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         kb.assert_rule(myeq_head, vec![myeq_body], sort, domain, None, ClauseLabel::Runtime);
-        kb.insert_eq_dispatch(box_sym, myeq);
+        kb.note_eq_member(box_sym, myeq, crate::kb::EqLaw::Never);
 
         // `eq(box(1), box(2))` — two DISTINCT ground `box` operands (no reflexivity
         // shortcut), so dispatch fires `myeq(box(1), box(2))`, which truncates.
@@ -21613,7 +21632,7 @@ mod tests {
         let myeq0 = kb.intern("myeq0");
         // Declared, as `box` is above.
         let box0_sym = kb.define_symbol("box0", "box0", crate::intern::SymbolKind::Entity, scope);
-        kb.insert_eq_dispatch(box0_sym, myeq0);
+        kb.note_eq_member(box0_sym, myeq0, crate::kb::EqLaw::Never);
         let mk_box0 = |kb: &mut KnowledgeBase, n: i64| {
             let lit = kb.alloc(Term::Const(Literal::Int(n)));
             kb.alloc(Term::Fn {
@@ -21757,7 +21776,7 @@ mod tests {
             named_args: SmallVec::new(),
         });
         kb.assert_rule(head, vec![body_eq], sort, domain, None, ClauseLabel::Runtime);
-        kb.insert_eq_dispatch(box_f, myeq_f);
+        kb.note_eq_member(box_f, myeq_f, crate::kb::EqLaw::Never);
 
         let mk_box = |kb: &mut KnowledgeBase, n: i64| {
             let lit = kb.alloc(Term::Const(Literal::Int(n)));

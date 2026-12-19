@@ -567,6 +567,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span,
             owner,
@@ -677,6 +678,7 @@ impl NodeOccurrence {
                     instance_conversion: RefCell::new(None),
                     call_params: RefCell::new(None),
                     instance_binders: RefCell::new(None),
+                    call_requirements: RefCell::new(None),
                 },
                 span: self.span,
                 owner: self.owner,
@@ -846,6 +848,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span: self.span,
             owner,
@@ -882,6 +885,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span: at.span,
             owner: at.owner,
@@ -983,6 +987,7 @@ impl NodeOccurrence {
                 instance_conversion: dst_conv,
                 call_params: dst_params,
                 instance_binders: dst_binders,
+                call_requirements: dst_requirements,
             },
             NodeKind::Expr {
                 expr: _,
@@ -1001,6 +1006,7 @@ impl NodeOccurrence {
                 instance_conversion: src_conv,
                 call_params: src_params,
                 instance_binders: src_binders,
+                call_requirements: src_requirements,
             },
         ) = (&self.kind, &src.kind)
         else {
@@ -1039,6 +1045,9 @@ impl NodeOccurrence {
         }
         if let Some(binders) = src_binders.borrow().as_ref() {
             *dst_binders.borrow_mut() = Some(Rc::clone(binders));
+        }
+        if let Some(requirements) = src_requirements.borrow().as_ref() {
+            *dst_requirements.borrow_mut() = Some(Rc::clone(requirements));
         }
     }
 
@@ -1115,6 +1124,7 @@ impl NodeOccurrence {
                 instance_conversion: RefCell::new(None),
                 call_params: RefCell::new(None),
                 instance_binders: RefCell::new(None),
+                call_requirements: RefCell::new(None),
             },
             span,
             owner,
@@ -1383,6 +1393,22 @@ impl NodeOccurrence {
         } = &self.kind
         {
             *instance_binders.borrow_mut() = binders;
+        }
+    }
+
+    /// WI-20261216-P0R3N — record a rule body's call's own `requires` at its σ (see the
+    /// `call_requirements` field). One writer, the typer. No-op on non-Expr kinds.
+    pub fn set_call_requirements(&self, requirements: Rc<[crate::eval::value::Value]>) {
+        if let NodeKind::Expr { call_requirements, .. } = &self.kind {
+            *call_requirements.borrow_mut() = Some(requirements);
+        }
+    }
+
+    /// The requirements [`Self::set_call_requirements`] recorded, or `None`.
+    pub fn call_requirements(&self) -> Option<Rc<[crate::eval::value::Value]>> {
+        match &self.kind {
+            NodeKind::Expr { call_requirements, .. } => call_requirements.borrow().clone(),
+            _ => None,
         }
     }
 
@@ -1874,6 +1900,14 @@ pub enum NodeKind {
         /// fills where the lambda is applied: the body's calls at `x.T` read that slot. Written
         /// by the typer's lambda arm; `None` on every other node.
         instance_binders: RefCell<Option<Rc<[(Symbol, Symbol)]>>>,
+        /// WI-20261216-P0R3N — on a rule body's call, its operation's own `requires` at the
+        /// call's σ, one per op-scoped slot in chain order: `Unit[T = E]` for `Pc2.both()`'s
+        /// `requires Unit[T = Element]` under a requirement writing `Element = E`. What the
+        /// weave routes to a condition of the clause where the call is dispatched through the
+        /// clause's dictionary (`infer_rule_body_requirements`): the call meets them as any
+        /// call does (kernel-language §8.7). Written by the typer where it types a rule body's
+        /// call with an own half; `None` on every other node.
+        call_requirements: RefCell<Option<Rc<[crate::eval::value::Value]>>>,
     },
     /// Rule head — positional wrapper around a Term-shaped head pattern.
     /// Args are `TermId` (KB-position content); the wrap exists for span
@@ -2240,6 +2274,10 @@ pub enum Expr {
         /// provider provides the spec at more than one (`eval::dictionary::Dictionary::
         /// build_at`); `None` for every other.
         at: Option<TermId>,
+        /// What the dictionary runs for each operation of its spec, chosen where the node was
+        /// built (`typing::dictionary_operations`, WI-20261216-P0R3N); none for a spec with no
+        /// operation. The value it evaluates to holds the same value.
+        ops: crate::eval::dictionary::DictionaryOps,
     },
     /// `var_ref(name)` — a body reading a `__req_*` requirement param.
     VarRef {
@@ -5461,8 +5499,9 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
             subs,
             labels,
             at,
+            ops,
         }) => {
-            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_view_syms};
+            use super::term_view::{dictionary_at_key, dictionary_labels_key, dictionary_ops_key, dictionary_view_syms};
             // A knowledge base that never loaded `Dictionary` builds none: no term form.
             let (functor, impl_key) = dictionary_view_syms(kb)?;
             let mut pos: smallvec::SmallVec<[TermId; 4]> = smallvec::SmallVec::new();
@@ -5477,6 +5516,9 @@ pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) 
             }
             if let Some(at) = at {
                 named.push((dictionary_at_key(kb)?, *at));
+            }
+            if !ops.is_empty() {
+                named.push((dictionary_ops_key(kb)?, value_to_term(kb, ops.as_value()).ok()?));
             }
             kb.canonicalize_record_named_args(functor, &mut named);
             kb.alloc(Term::Fn {
@@ -8520,6 +8562,7 @@ pub(crate) enum BuildFrame {
         sub_count: usize,
         labels: Option<Rc<[Symbol]>>,
         at: Option<TermId>,
+        ops: crate::eval::dictionary::DictionaryOps,
     },
     ListLit {
         span: SourceSpan,
@@ -8933,6 +8976,8 @@ fn visit_fn(
                 .expect("is_dictionary_src just read `impl` off this node");
             let labels = dictionary_src_labels(kb, src).map(Rc::from);
             let at = dictionary_src_at(kb, src);
+            let ops = dictionary_src_ops(kb, src)
+                .expect("is_dictionary_src just read the `ops` this node holds, or none");
             let visits: Vec<WorkOp> = src.pos_args(kb).into_iter().map(WorkOp::Visit).collect();
             work.push(WorkOp::Build(BuildFrame::Dictionary {
                 span,
@@ -8940,6 +8985,7 @@ fn visit_fn(
                 sub_count: visits.len(),
                 labels,
                 at,
+                ops,
             }));
             for v in visits.into_iter().rev() {
                 work.push(v);
@@ -9474,6 +9520,7 @@ pub(crate) fn build_frame(
             sub_count,
             labels,
             at,
+            ops,
         } => {
             let mut subs: Vec<Rc<NodeOccurrence>> = Vec::with_capacity(sub_count);
             for _ in 0..sub_count {
@@ -9485,6 +9532,7 @@ pub(crate) fn build_frame(
                 subs,
                 labels,
                 at,
+                ops,
             };
             results.push(NodeOccurrence::new_expr(expr, span, None));
         }
@@ -9747,14 +9795,29 @@ fn is_dictionary_src(kb: &KnowledgeBase, functor: Symbol, src: &Src) -> bool {
         && src.field(kb, "impl").and_then(|v| v.symbol(kb)).is_some()
         && match src.named_keys(kb).len() {
             1 => true,
-            // Every key beside `impl` a tuple's `labels` or an application's `at`.
-            n @ (2 | 3) => {
+            // Every key beside `impl` a tuple's `labels`, an application's `at` or the spec's
+            // `ops`.
+            n @ (2..=4) => {
                 1 + usize::from(dictionary_src_labels(kb, src).is_some())
                     + usize::from(dictionary_src_at(kb, src).is_some())
+                    + usize::from(dictionary_src_ops(kb, src).is_some_and(|ops| !ops.is_empty()))
                     == n
             }
             _ => false,
         }
+}
+
+/// What a dictionary construction runs for each operation of its spec, under its `ops` key
+/// (`eval::dictionary::DictionaryOps`); none where it holds no key, and `None` where the key
+/// holds something else.
+fn dictionary_src_ops(kb: &KnowledgeBase, src: &Src) -> Option<crate::eval::dictionary::DictionaryOps> {
+    let Some(ops) = super::term_view::dictionary_ops_key(kb).and_then(|key| src.named_arg(kb, key)) else {
+        return Some(crate::eval::dictionary::DictionaryOps::none());
+    };
+    match &ops {
+        Src::Term(t) => crate::eval::dictionary::DictionaryOps::of_view(kb, t),
+        Src::Node(n) => crate::eval::dictionary::DictionaryOps::of_view(kb, n),
+    }
 }
 
 /// The application a dictionary construction is for, the spec view under its `at` key

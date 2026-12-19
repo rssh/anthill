@@ -32,7 +32,7 @@ namespace anthill.prelude.algebra
   -- "member of sorts Numeric, Ring, not in scope as a bare name here" — resolved only
   -- because the implicit tier deterministically answered `Numeric.add`. Worse, the
   -- additive identity had two NAMES (`Ring.zero` and `Numeric.zero-val`), which do not
-  -- collide, so a carrier providing both specs got two `sort_ops` entries for one
+  -- collide, so a carrier providing both specs had two operations for one
   -- concept and nothing complained. One declaration per short name is the fix, and
   -- `provides` is how this sort reaches it (`arithmetic.anthill`'s header, and the
   -- `Eq provides PartialEq` precedent WI-1110 measured).

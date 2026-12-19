@@ -275,7 +275,7 @@ fn a_pair_no_place_types_is_refused() {
     let why = refusal(&mut kb, &q);
     assert_refused_naming(
         &[why],
-        &["Instance.place", "Instance(Dictionary(impl: Car), car(n: 1))", "no type", "`?x: Sp`"],
+        &["Instance.place", "Instance(Dictionary(impl: Car, ops: (_1: (size, size))), car(n: 1))", "no type", "`?x: Sp`"],
         "a bare pair under `eq`",
     );
 }

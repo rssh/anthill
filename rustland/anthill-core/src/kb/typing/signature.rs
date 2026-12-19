@@ -3177,7 +3177,7 @@ fn static_override_refused(
 /// WI-20261020-NNQ1S / WI-20260930-FB53M — WHICH OF A CARRIER'S MEMBERS SUPPLY NOTHING: the
 /// `(carrier, spec operation)` pairs where the carrier's own member of the operation's short
 /// name does not fit an operation that has an implementation of its own (a body, a builtin),
-/// filed on the sort-operations table for [`carrier_own_op`] to pass over (decided with the
+/// recorded for [`carrier_own_op`] to pass over (decided with the
 /// user 2026-11-21, kernel-language.md *Backing conformance*).
 ///
 /// Such a member is not compared at the provision ([`check_member_signature`]'s gate): beside
@@ -3199,7 +3199,7 @@ fn static_override_refused(
 ///
 /// A PAIR A SEAL HOLDS KEEPS ITS VERDICT: the carrier, its member and the spec operation each a
 /// sealed load's, and no provision of a later load dispatching to the carrier — what the verdict
-/// is read off cannot have changed, and the table as the sealed load left it says it. Judged
+/// is read off cannot have changed, and the record as the sealed load left it says it. Judged
 /// again at every later load it was 17 ms of each (two passes of 8.5 ms over the standard
 /// library's pairs, MEASURED in a release build, 2026-11-21), where a later load is about 65.
 pub(crate) fn record_members_that_supply_nothing(kb: &mut KnowledgeBase) {
@@ -3230,24 +3230,37 @@ pub(crate) fn record_members_that_supply_nothing(kb: &mut KnowledgeBase) {
         {
             continue;
         }
-        // Keyed as the table is (`load::intern_op_short`): the INTERNED short name. Looked up
-        // by `lookup_symbol` it was another symbol for `eq` in a load that holds the standard
-        // library and a program at once, and no carrier's `eq` was judged there (MEASURED, the
-        // fresh-load recipe).
+        // Keyed by the INTERNED short name, which the members below are looked up by.
         let short = kb.intern(&short_name_of(kb.qualified_name_of(op)).to_string());
         let entry = by_short.entry(short).or_default();
         if !entry.iter().any(|&(o, _)| kb.canonical_sym(o) == kb.canonical_sym(op)) {
             entry.push((op, spec));
         }
     }
+    // Every member a sort declares, as the sort's scope holds it: the operation `carrier`
+    // declares under `short` ([`KnowledgeBase::operation_declared_in`]), which the walk reads.
+    let mut members: Vec<(Symbol, Symbol, Symbol)> = Vec::new();
+    for member in crate::kb::op_info::all_operation_symbols(kb) {
+        // A member of a SORT: a free operation is declared in a namespace, which provides
+        // nothing.
+        let Some(carrier) = impl_parent_sort_of_op(kb, member) else {
+            continue;
+        };
+        let name = short_name_of(kb.qualified_name_of(member)).to_string();
+        let declared = kb
+            .operation_declared_in(carrier, &name)
+            .is_some_and(|declared| kb.canonical_sym(declared) == kb.canonical_sym(member));
+        let short = kb.intern(&name);
+        if declared && by_short.contains_key(&short) {
+            members.push((carrier, short, member));
+        }
+    }
     let mut unfit: HashSet<(Symbol, Symbol)> = HashSet::new();
-    for (carrier, short, member) in kb.sort_ops_rows() {
+    for (carrier, short, member) in members {
         let Some(spec_ops) = by_short.get(&short) else {
             continue;
         };
-        if !impl_parent_of_op(kb, member).is_some_and(|p| same_sort_canonical(kb, p, carrier))
-            || kb.is_derived_member(member)
-        {
+        if kb.is_derived_member(member) {
             continue;
         }
         for &(spec_op, spec) in spec_ops {
@@ -3301,11 +3314,7 @@ pub(crate) fn record_members_that_supply_nothing(kb: &mut KnowledgeBase) {
             continue;
         };
         for (short, spec_op) in ops {
-            let Some(member) = kb
-                .sort_ops_lookup(provider, short)
-                .filter(|&m| kb.canonical_sym(m) != kb.canonical_sym(spec_op))
-                .filter(|&m| impl_parent_of_op(kb, m).is_some_and(|p| same_sort_canonical(kb, p, provider)))
-            else {
+            let Some(member) = member_declared_under(kb, provider, spec_op, short) else {
                 continue;
             };
             // A side with no signature to compare fits, as at the provider ([`member_fits_spec_op`]).
@@ -3378,7 +3387,7 @@ fn member_fits_spec_op(
     }
     // NONE: compared at the carrier itself, its spec parameter bound to the carrier at its own
     // parameters. Equality is asked of any type: a sort's own `eq` is its equality with no
-    // provision written (WI-616, the eq-dispatch index's domain), and the load passes before the
+    // provision written (WI-616, the equality index's domain), and the load passes before the
     // derivation read it so — MEASURED, read as supplying nothing here, six rows fail
     // (`wi1125`'s, `wi885`'s, `wi1098`'s, `algebra_spec`'s, `wi1102`'s, `wi_szkv7`'s refusals and
     // answers). A composite's derived provision is compared at its row once it is asserted.

@@ -591,8 +591,8 @@ pub enum TypeError {
     /// WI-20261025-ZAWX9 — a call of the defaulted operation `op` whose instance's
     /// dictionary cannot answer it: its provider supplies `op` differently at the sorts it
     /// provides the spec at and the dictionary names no sort (`detail` is
-    /// [`per_application_supply`]'s sentence, which `EvalError::UndeterminedDictionaryDispatch`
-    /// quotes too), or what it supplies reads requirements that dictionary carries no slot for.
+    /// [`per_application_supply`]'s sentence), or what it supplies reads requirements that
+    /// dictionary carries no slot for.
     DictionaryCannotAnswer {
         span: Option<Span>,
         op: Symbol,

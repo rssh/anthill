@@ -1101,7 +1101,7 @@ pub(super) fn var_ref_name_symbol(kb: &KnowledgeBase, named_args: &[(Symbol, Ter
 ///
 /// WATCH — WI-648 (scoped / non-canonical instances). A refutation now depends on
 /// WHICH `eq` is the carrier's, which today is a global fact: instance coherence
-/// gives exactly one provider per (spec, carrier), so the eq-dispatch index has one
+/// gives exactly one provider per (spec, carrier), so the equality index has one
 /// answer and a guarded effect's presence is a property of the program. Under
 /// non-canonical instances it would become a property of the SCOPE the call sits
 /// in, and an effect row inferred here is read by callers in other scopes — so

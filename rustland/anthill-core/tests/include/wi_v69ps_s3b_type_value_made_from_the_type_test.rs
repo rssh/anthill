@@ -608,15 +608,15 @@ fn opaque_ticker(handle: &str) -> String {
 
 /// An opaque provider has no provider of its own — its values are the host's — and implements an
 /// operation directly or not at all: `Handle` with no `now` is refused at load, and with a `now`
-/// in its secondary entry `tick()` answers 7. The operation table a member is found in is built
-/// from `SortInfo` facts, and an opaque sort has one since 077 S3b, a `SortInfo` for every sort
-/// (decided with the user 2026-12-17). Until then the `now` was not seen either, and was refused
-/// as the one left out is (this row at e3415920c). FAILS with no `SortInfo` written for an opaque
-/// sort (`load_abstract_sort`): the `now` written is refused again (not measured; the back-out is
-/// measured on `wi_5cdn5_raise_carries_its_type_test::a_raised_term_is_caught_at_its_type`).
-/// FAILS with the refusal of a provider that leaves a member out backed out: `Handle` with no
-/// `now` loads, and `tick` answers nothing (MEASURED, `leaves-out-opaque`). The control, `Clock`,
-/// which implements `now`: 42, by design either way.
+/// in its secondary entry `tick()` answers that member's 7. The supplier walk reads a provider's
+/// own member from its scope, which holds every name the sort declares (WI-20261216-70TBJ); it
+/// read an operation table built from `SortInfo` facts, which an opaque sort had none of until 077
+/// S3b wrote one for every sort (decided with the user 2026-12-17). Each change alone lets the
+/// member be seen (each branch's run of this row); before both, it was refused as the one left
+/// out is (this row at e3415920c). FAILS with the refusal of a provider that leaves a member out
+/// backed out: `Handle` with no `now` loads, and `tick` answers nothing (MEASURED before the
+/// merge, `leaves-out-opaque`). The control, `Clock`, which implements `now`: 42, by design either
+/// way.
 #[test]
 fn an_opaque_provider_implements_an_operation_directly_or_not_at_all() {
     assert_refused_naming(

@@ -609,33 +609,34 @@ fn the_inherited_comparison_surface_works_from_compare_alone() {
 }
 
 /// …and the ONE-ness is asserted STRUCTURALLY, not inferred from the arms above: only
-/// `compare` and `eq` resolve to a member of `Pair`; every other name in the surface
-/// resolves to the SPEC's own operation. A later "fix" that wrote the six one-liners
+/// `compare` and `eq` are members `Pair` declares; every other name in the surface is the
+/// SPEC's own operation, which `Pair` declares nothing under (read from `Pair`'s scope, as
+/// the supplier walk reads a provider's own member, WI-20261216-70TBJ). A later "fix" that wrote the six one-liners
 /// back into `pair.anthill` would pass the behavioural arms and fail here.
 #[test]
 fn pair_supplies_only_compare_and_eq() {
-    let mut kb = crate::common::load_stdlib_kb();
+    let kb = crate::common::load_stdlib_kb();
     let pair = kb
         .try_resolve_symbol("anthill.prelude.Pair")
         .expect("Pair must exist");
     for (short, expected) in [
-        ("compare", "anthill.prelude.Pair.compare"),
-        ("eq", "anthill.prelude.Pair.eq"),
-        ("gt", "anthill.prelude.PartialOrd.gt"),
-        ("gte", "anthill.prelude.PartialOrd.gte"),
-        ("lt", "anthill.prelude.PartialOrd.lt"),
-        ("lte", "anthill.prelude.PartialOrd.lte"),
-        ("max", "anthill.prelude.WeakOrd.max"),
-        ("min", "anthill.prelude.WeakOrd.min"),
+        ("compare", Some("anthill.prelude.Pair.compare")),
+        ("eq", Some("anthill.prelude.Pair.eq")),
+        ("gt", None),
+        ("gte", None),
+        ("lt", None),
+        ("lte", None),
+        ("max", None),
+        ("min", None),
     ] {
-        let short_sym = kb.intern(short);
         let got = kb
-            .sort_ops_lookup(pair, short_sym)
+            .operation_declared_in(pair, short)
             .map(|o| kb.qualified_name_of(o).to_string());
         assert_eq!(
             got.as_deref(),
-            Some(expected),
-            "`Pair`'s `{short}` must resolve to `{expected}`",
+            expected,
+            "`Pair` must declare {} `{short}` of its own",
+            if expected.is_some() { "a" } else { "no" },
         );
     }
 }

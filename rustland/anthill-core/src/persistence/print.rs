@@ -162,21 +162,23 @@ pub trait PrintView: TermSource {
 /// `Dictionary(impl: Int64)`, its sub-dictionaries positional before `impl` — where the
 /// type's bracket made it `Dictionary[impl = Int64]`, the type of a sort applied. Told
 /// apart by the `impl` key, which the type has not; a tuple's `TypeValue` instance holds its
-/// `labels` beside it, and a dictionary whose provider provides its spec at more than one
-/// application its `at`.
+/// `labels` beside it, a dictionary whose provider provides its spec at more than one
+/// application its `at`, and a dictionary of a spec with operations its `ops`.
 fn is_dictionary_value(kb: &KnowledgeBase, item: &ViewItem<'static>, sym: Symbol) -> bool {
     crate::kb::term_view::dictionary_view_syms(kb).is_some_and(|(ctor, impl_key)| {
         ctor == sym
             && match item.named_keys(kb).as_slice() {
                 [k] => *k == impl_key,
-                keys @ ([_, _] | [_, _, _]) => {
+                keys @ ([_, _] | [_, _, _] | [_, _, _, _]) => {
                     let labels_key = crate::kb::term_view::dictionary_labels_key(kb);
                     let at_key = crate::kb::term_view::dictionary_at_key(kb);
+                    let ops_key = crate::kb::term_view::dictionary_ops_key(kb);
                     let count = |key: Option<Symbol>| keys.iter().filter(|k| Some(**k) == key).count();
                     count(Some(impl_key)) == 1
                         && count(labels_key) <= 1
                         && count(at_key) <= 1
-                        && count(Some(impl_key)) + count(labels_key) + count(at_key) == keys.len()
+                        && count(ops_key) <= 1
+                        && count(Some(impl_key)) + count(labels_key) + count(at_key) + count(ops_key) == keys.len()
                 }
                 _ => false,
             }
@@ -949,6 +951,7 @@ impl<'a> TermPrinter<'a, KnowledgeBase> {
                 subs,
                 labels,
                 at,
+                ops,
             } => {
                 buf.push_str("Dictionary(");
                 for sub in subs.iter() {
@@ -972,6 +975,19 @@ impl<'a> TermPrinter<'a, KnowledgeBase> {
                 if let Some(at) = at {
                     buf.push_str(", at: ");
                     self.write_item(&ViewItem::Term(*at), buf);
+                }
+                // As the value prints its `ops`: a tuple of `(op, implementation)` pairs.
+                if !ops.is_empty() {
+                    let pairs: Vec<String> = ops
+                        .pairs()
+                        .map(|(op, implementation)| {
+                            format!("({}, {})", self.view.sym_name(op), self.view.sym_name(implementation))
+                        })
+                        .collect();
+                    match pairs.as_slice() {
+                        [only] => buf.push_str(&format!(", ops: ({}: {only})", crate::intern::positional_label(0))),
+                        _ => buf.push_str(&format!(", ops: ({})", pairs.join(", "))),
+                    }
                 }
                 buf.push(')');
             }

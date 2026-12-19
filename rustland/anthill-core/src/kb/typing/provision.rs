@@ -1542,13 +1542,13 @@ impl SupplyRoute {
     /// about the syntax each route is written in:
     ///
     ///   * [`Self::Witness`] — TRUE. The provision is a candidate, and
-    ///     `resolve_at_goal`'s `sort_ops_lookup(impl_sort, op_short)` projects it to the
-    ///     witness's own member, which IS this supplier. Nothing is lost, so tier 1,
+    ///     `resolve_at_goal`'s supplier walk projects it to the witness's own member,
+    ///     which IS this supplier. Nothing is lost, so tier 1,
     ///     tier 2 and `DispatchOutcome::Ambiguous` all see it.
     ///   * [`Self::Own`] — FALSE. It contributes no provision at all
-    ///     (`build_sort_ops_table` pass 1 records the carrier's member whatever the
-    ///     provisions say), so it is never a distinguishable candidate. It can still WIN,
-    ///     by being what the lookup returns when the chosen provision is carrier-keyed —
+    ///     (the carrier's scope holds its member whatever the provisions say), so it is
+    ///     never a distinguishable candidate. It can still WIN, by being what the walk
+    ///     answers when the chosen provision is carrier-keyed —
     ///     winning without ever having been weighed is exactly the defect.
     ///   * [`Self::Fact`] — TRUE since WI-20261025-7K84M. The provision is weighed, and
     ///     the projection now reads what its provider supplies ([`resolve_op_target_at`],
@@ -1638,9 +1638,9 @@ impl SpecOpSupplier {
 /// classification but not the bucketing, and refuses at the READ.
 ///
 /// The witness leg reads the provider's own member through [`carrier_own_op`], NOT
-/// the deleted `witness_op_for_carrier`'s bare `sort_ops_lookup`: pass 2 of the sort-ops build
-/// records the SPEC op itself under the short name for every provision that does not
-/// override it, so a witness which merely INHERITS a defaulted `eq` would otherwise
+/// the deleted `witness_op_for_carrier`'s bare read of the deleted short-name table: its pass 2
+/// recorded the SPEC op itself under the short name for every provision that did not
+/// override it, so a witness which merely INHERITS a defaulted `eq` would
 /// report `PartialEq.eq` as its impl — and keying the eq index to the `SemEq` builtin
 /// is an unbounded regress, not a dispatch. Filtering it agrees with the value-directed
 /// route rather than diverging from it: a witness with no own member leaves the index
@@ -2058,25 +2058,26 @@ pub(super) fn op_backed(
     carrier: Symbol,
     carrier_qn: &str,
     spec_op: Symbol,
+    application: Option<&SpecApplication>,
     op_short: &str,
     host_realized: bool,
 ) -> bool {
-    // Candidate definition symbols: the spec op itself, the carrier's resolved
-    // op (own override or inherited spec default, via `sort_ops`), and the
-    // carrier's own op by QN. NO namespace-level candidate: that leg existed
+    // Candidate definition symbols: the spec op itself, what the supplier walk answers at
+    // the provision's application (the carrier's own member, a binding, a witness's member,
+    // a member the derivation supplies, or the spec's default), and the carrier's own op by
+    // QN. A WALK THAT REFUSES backs the provision as far as this check goes: two
+    // implementations are a tie, refused where the dictionary is built and by the derivation
+    // check, and "backs no operation" would be the wrong refusal. NO namespace-level
+    // candidate: that leg existed
     // for the relational-rule shape (head functor `{namespace}.op`), which
     // WI-818 made non-backing — and a namespace-level operation BODY at
-    // `{ns}.{op_short}` must not count either, because no dispatch table
-    // (`sort_ops`, instance-fact binding, witness sort) can ever route a
+    // `{ns}.{op_short}` must not count either, because no dispatch route
+    // (the walk, an instance-fact binding, a witness sort) can ever route a
     // spec-op call to it: counting it certified programs that loaded clean and
     // died at run time with `OperationBodyMissing` (measured; the review probe
     // is pinned as `ns_level_body_is_not_backing`).
     let mut cands: SmallVec<[Symbol; 4]> = SmallVec::new();
     cands.push(spec_op);
-    let short_sym = kb.intern(op_short);
-    if let Some(t) = kb.sort_ops_lookup(carrier, short_sym) {
-        cands.push(t);
-    }
     if let Some(s) = kb.try_resolve_symbol(&format!("{carrier_qn}.{op_short}")) {
         cands.push(s);
     }
@@ -2101,9 +2102,9 @@ pub(super) fn op_backed(
     // `entity ZzNotAStore(v: Int64)` claiming `fact NonMonotonicStore[ZzNotAStore]`
     // LOADED CLEAN, as did a reinstated `SqlStore` that no host implements.
     //
-    // Keyed on the SYMBOL, not on which slot it arrived in: `sort_ops_lookup`'s
-    // inherited-default leg returns the spec's own member for a carrier that
-    // overrides nothing, so the spec op reaches the carrier slot too and a
+    // Keyed on the SYMBOL, not on which slot it arrived in: the walk answers the
+    // spec's own member for a carrier that overrides nothing, so the spec op reaches
+    // the carrier slot too and a
     // position-based test would be bypassed by the very case it exists to catch
     // (measured — the first fix was position-based and changed nothing).
     //
@@ -2112,14 +2113,23 @@ pub(super) fn op_backed(
     // `anthill.realization.Implementation` fact, which
     // [`check_provider_operations`] consults before it ever reaches this function.
     let spec_op_canon = kb.canonical_sym(spec_op);
-    if cands.iter().any(|&c| {
+    let backs = |c: Symbol| {
         if kb.canonical_sym(c) == spec_op_canon {
             kb.is_builtin(c) || op_has_runnable_body(kb, c)
         } else {
             op_is_executable(kb, c)
         }
-    }) {
+    };
+    // The two candidates read off the declarations first: they back nearly every provision
+    // of every load, and the walk is the expensive leg (`check_provider_operations` reads every
+    // provision at every load).
+    if cands.iter().any(|&c| backs(c)) {
         return true;
+    }
+    match resolve_op_target_at(kb, carrier, spec_op, application) {
+        Ok(t) if backs(t) => return true,
+        Ok(_) => {}
+        Err(_) => return true,
     }
     // WI-880 — the SPEC-LEVEL mapping, admitted for a HOST-REALIZED carrier and for
     // no other. It is the leg the paragraph above refuses in general, and the two
@@ -2188,7 +2198,7 @@ pub(super) fn defined_by_simp_alone(
         return false;
     }
     // Both spellings: the side tables are keyed by the symbol a declaration landed on,
-    // and a binding or a sort-ops lookup may hand back another interning of it.
+    // and a binding or the supplier walk may hand back another interning of it.
     let backed_or_refused = |s: Symbol| {
         kb.op_body_node(s).is_some()
             || kb.op_bodies_refused.contains(&s)
@@ -2205,7 +2215,7 @@ pub(super) fn defined_by_simp_alone(
     if declared_in_this_load && crate::kb::load::host_valued_carrier_of_eq(kb, op).is_some() {
         return false;
     }
-    if kb.is_eq_dispatch_target(op) {
+    if kb.is_carrier_eq_member(op) {
         let clauses = kb.has_clauses_under(op) || kb.has_clauses_under(canon);
         if clauses || (declared_in_this_load && spec_op_parent_sort(kb, op).is_none()) {
             return false;

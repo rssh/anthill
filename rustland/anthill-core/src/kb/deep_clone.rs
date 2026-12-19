@@ -424,6 +424,7 @@ impl Copier {
                 instance_conversion,
                 call_params,
                 instance_binders,
+                call_requirements,
             } => {
                 receiver = lowered_receiver.borrow().as_ref().map(Weak::upgrade);
                 NodeKind::Expr {
@@ -474,6 +475,12 @@ impl Copier {
                                 .collect()
                         },
                     )),
+                    call_requirements: RefCell::new(
+                        call_requirements
+                            .borrow()
+                            .as_ref()
+                            .map(|requirements| requirements.iter().map(|r| self.value(r)).collect()),
+                    ),
                 }
             }
             NodeKind::RuleHead {
@@ -694,11 +701,13 @@ impl Copier {
                 subs,
                 labels,
                 at,
+                ops,
             } => Expr::Dictionary {
                 impl_sort: plain(impl_sort),
                 subs: self.nodes(subs),
                 labels: labels.as_deref().map(std::rc::Rc::from),
                 at: plain(at),
+                ops: ops.deep_clone_with(self),
             },
             Expr::VarRef { name } => Expr::VarRef { name: plain(name) },
             Expr::Var(var) => Expr::Var(plain(var)),
@@ -885,9 +894,11 @@ impl Copier {
             CallClass::OnInstance {
                 spec_op_sym,
                 abstract_sort,
+                member,
             } => CallClass::OnInstance {
                 spec_op_sym: plain(spec_op_sym),
                 abstract_sort: plain(abstract_sort),
+                member: plain(member),
             },
             CallClass::EtaOpRef {
                 dict,
@@ -1369,6 +1380,7 @@ impl KnowledgeBase {
             op_dict_chain_cache: RefCell::new(HashMap::new()),
             op_frame_names_cache: RefCell::new(HashMap::new()),
             member_slots_at_spec_op_cache: RefCell::new(HashMap::new()),
+            dictionary_ops_cache: RefCell::new(HashMap::new()),
             provider_dict_chain_cache: RefCell::new(HashMap::new()),
             provider_dispatch_chain_cache: RefCell::new(HashMap::new()),
             provision_layout_key_cache: plain(&self.provision_layout_key_cache),
@@ -1384,7 +1396,8 @@ impl KnowledgeBase {
             rule_goal_cycle_memo: RefCell::new(HashMap::new()),
             typed_query_cache: RefCell::new(HashMap::new()),
             rule_goal_columns_in_flight: RefCell::new(HashSet::new()),
-            sort_ops: plain(&self.sort_ops),
+            equality: plain(&self.equality),
+            supplies_nothing: plain(&self.supplies_nothing),
             host_mapped_ops: plain(&self.host_mapped_ops),
             interpreter_mapped_ops: plain(&self.interpreter_mapped_ops),
             host_op_mappings: plain(&self.host_op_mappings),

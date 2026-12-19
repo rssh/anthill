@@ -313,51 +313,47 @@ end
 }
 
 /// THE TWO REFLECT FACES AGREE on shape (3) (shape (2)'s receiver-less operation is a static one,
-/// WI-20261105-CBRD2): `Dictionary.resolveOp(d, Desc.describe)` and the element of
-/// `Dictionary.ops(d)` for `describe` both resolve to the binding. `ops` enumerates the
-/// provider's table, whose row for `name` is the clause-defined member; asked by that row it
-/// handed the member back while `resolveOp` answered the binding.
+/// WI-20261105-CBRD2): `Dictionary.resolveOp(d, Desc.describe)` and the entry of
+/// `Dictionary.ops(d)` for `describe` both name the binding. `ops` enumerated the provider's
+/// table, whose row for `name` is the clause-defined member, and handed that member back while
+/// `resolveOp` answered the binding; both read the dictionary's `ops` now (WI-20261216-P0R3N).
 #[test]
 fn dictionary_ops_and_resolve_op_agree() {
     const DICT: &str = "anthill.realization.runtime.Dictionary";
     let ns = "test.zawx9.reflect";
     let src = program(ns, true, clause_defined_member(true), binding(true), true);
     let mut interp = crate::common::interp_for(&src);
-    let leaf = interp
-        .kb()
-        .try_resolve_symbol(&format!("{ns}.Leaf"))
-        .expect("Leaf");
-    let d = crate::common::dict(&interp, leaf, []).into_value();
-    let spec_op = crate::common::symbol_term(&mut interp, &format!("{ns}.Desc.describe"));
-    let op_of = |interp: &anthill_core::eval::Interpreter, v: &Value| match v {
-        Value::OpRef { op, .. } => interp.kb().qualified_name_of(*op).to_string(),
-        other => panic!("expected an OpRef, got {other:?}"),
+    let sym = |interp: &anthill_core::eval::Interpreter, qn: &str| {
+        interp.kb().try_resolve_symbol(qn).unwrap_or_else(|| panic!("{qn}"))
     };
+    let (leaf, desc) = (sym(&interp, &format!("{ns}.Leaf")), sym(&interp, &format!("{ns}.Desc")));
+    let d = crate::common::spec_dict(&interp, desc, leaf, []).into_value();
+    let spec_op = crate::common::symbol_term(&mut interp, &format!("{ns}.Desc.describe"));
     let resolved = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[d.clone(), spec_op])).map(|h| h.value)
         .expect("resolveOp");
-    assert_eq!(op_of(&interp, &resolved), format!("{ns}.otherDescribe"));
+    match &resolved {
+        Value::OpRef { op, .. } => assert_eq!(interp.kb().qualified_name_of(*op), format!("{ns}.otherDescribe")),
+        other => panic!("expected an OpRef, got {other:?}"),
+    }
 
     let list = interp.call(&format!("{DICT}.ops"), &anthill_core::eval::HostValue::all(&[d])).map(|h| h.value).expect("ops");
-    // A `FiniteStream` instance, as a body holds it: the list is its carrier's value.
-    let mut list = interp.carried(list);
-    let mut ops: Vec<String> = Vec::new();
-    while let Value::Entity { named, .. } = &list {
-        let field = |short: &str| {
-            named
-                .iter()
-                .find(|(k, _)| interp.kb().local_name_of(*k).ends_with(short))
-                .map(|(_, v)| v.clone())
-        };
-        let (Some(head), Some(tail)) = (field("head"), field("tail")) else {
-            break;
-        };
-        ops.push(op_of(&interp, &head));
-        list = tail;
-    }
+    let entry = |row: &Value, key: &str| match row {
+        Value::Tuple { named, .. } => named
+            .iter()
+            .find(|(k, _)| interp.kb().local_name_of(*k) == key)
+            .and_then(|(_, v)| interp.kb().value_symbol(v))
+            .map(|s| interp.kb().qualified_name_of(s).to_string())
+            .unwrap_or_else(|| panic!("an entry holds `{key}`: {row:?}")),
+        other => panic!("an entry is an `(op, implementation)` tuple, got {other:?}"),
+    };
+    let rows: Vec<(String, String)> = crate::common::list_heads(&list)
+        .iter()
+        .map(|row| (entry(row, "op"), entry(row, "implementation")))
+        .collect();
     assert!(
-        ops.contains(&format!("{ns}.otherDescribe")) && !ops.contains(&format!("{ns}.Leaf.describe")),
-        "`ops` answers what `resolveOp` answers for the operation its row backs: {ops:?}",
+        rows.contains(&(format!("{ns}.Desc.describe"), format!("{ns}.otherDescribe"))),
+        "`ops` holds what `resolveOp` answers for `describe`: {rows:?}",
     );
 }
 
@@ -496,7 +492,8 @@ end
 /// them only, is refused at load: a static operation with a body is the spec's own, and no
 /// provider binds it (WI-20261105-CBRD2, decided with the user 2026-11-14). It loaded, the call
 /// by name answering the binding's 7 at `A` and the default's 1 at `B`, and the dictionary, which
-/// names neither sort, refused at the call (`UndeterminedDictionaryDispatch`).
+/// names neither sort, refused at the call (`UndeterminedDictionaryDispatch`, gone with
+/// WI-20261216-P0R3N: a dispatch has nothing left to refuse).
 #[test]
 fn a_witness_supplying_differently_at_two_sorts_is_refused_through_the_dictionary() {
     let ns = "test.zawx9.perapp";

@@ -1452,7 +1452,8 @@ fn evidence_term(kb: &mut KnowledgeBase, syms: &ClauseSyms, ev: Evidence, self_v
                 .map(|s| evidence_term(kb, syms, s, self_var))
                 .collect();
             let reads = syms.reads();
-            crate::kb::typing::dictionary_term(kb, (reads.dict_ctor, reads.dict_impl), head, &subs)
+            let ops = crate::kb::typing::evidence_ops(kb, head, sort_domain_spec(kb));
+            crate::kb::typing::dictionary_term(kb, (reads.dict_ctor, reads.dict_impl), head, &subs, &ops)
         }
         Evidence::Tuple(labels, subs) => {
             let subs: SmallVec<[TermId; 4]> = subs
@@ -1465,16 +1466,24 @@ fn evidence_term(kb: &mut KnowledgeBase, syms: &ClauseSyms, ev: Evidence, self_v
                 .expect("a tuple field is filled only where the prelude declares `NamedTuple`");
             // The labels' tuple is viewed by `_N` keys (`term_view::labels_of_view`).
             kb.intern_positional_labels(labels.len());
+            let ops = crate::kb::typing::evidence_ops(kb, named_tuple, sort_domain_spec(kb));
             crate::kb::typing::labelled_dictionary_term(
                 kb,
                 (reads.dict_ctor, reads.dict_impl),
                 named_tuple,
                 &subs,
                 &labels,
+                &ops,
             )
             .expect("a tuple's dictionary is built only where `Dictionary.labels` is declared")
         }
     }
+}
+
+/// `anthill.reflect.SortDomain`, whose evidence a derived `fill` clause builds.
+fn sort_domain_spec(kb: &KnowledgeBase) -> Symbol {
+    kb.try_resolve_symbol(crate::kb::typing::SORT_DOMAIN_SPEC)
+        .expect("a domain is filled only where `SortDomain` is declared")
 }
 
 /// The components of the tuple type `t`, label and type, in the type's order; `None` where `t`

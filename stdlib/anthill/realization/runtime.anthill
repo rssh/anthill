@@ -12,7 +12,8 @@
 -- A pure structural VIEW, not new storage. WI-1045 went further and removed
 -- the storage entirely: a dictionary IS an ordinary value in this shape --
 -- `Dictionary(sub0 .. subN, impl: S)`, positional sub-dictionaries and one
--- named `impl` (and a tuple's `TypeValue` instance's `labels`, and the application `at`, beside it) -- carried by sigma, by an eval frame and by a closure alike,
+-- named `impl` (and a tuple's `TypeValue` instance's `labels`, the application `at`, and
+-- the spec's `ops`, beside it) -- carried by sigma, by an eval frame and by a closure alike,
 -- with no arena behind it and no conversion at a crossing. Each operation
 -- below is a native Rust builtin reading that value's own children. No
 -- pattern-match face (anthill has no user-defined extractors) — the accessor
@@ -25,7 +26,7 @@
 -- (two-type split). WI-577.
 namespace anthill.realization.runtime
   import anthill.reflect.{Symbol, Term}
-  import anthill.prelude.{Option, Int64, FiniteStream, List}
+  import anthill.prelude.{Option, Int64, List}
 
   -- The runtime requirement dictionary: a resolved spec impl, materialized as
   -- `Dictionary(sub0 .. subN, impl: S)` — an ordinary first-order value.
@@ -91,18 +92,26 @@ namespace anthill.realization.runtime
     -- this instance, WI-1082; the declaration says what is meant.)
     operation sub(d: Self, i: Int64) -> Dictionary[S = ?] @[host_implemented]
 
-    -- RESOLVE a spec operation against this dict's impl sort, as a callable
-    -- handle: the impl op plus this dict as its dispatch environment. Keyed by
-    -- the SPEC OP SYMBOL (e.g. `Eq.eq`) — the same key the interpreter
-    -- dispatches on. The reflect face of `dispatch_via_sort_ops_table`.
+    -- The implementation this dict holds for a spec operation, as a callable
+    -- handle: the implementation plus this dict as its dispatch environment.
+    -- Keyed by the SPEC OP SYMBOL (e.g. `Eq.eq`) — the same key a dispatch
+    -- through the dict reads its `ops` by. Applying it runs what such a dispatch
+    -- runs: where the provider reaches the operation only through another spec's
+    -- provision, the entry read again in that spec's instance the dict carries
+    -- (the type's own member, where it writes one).
     operation resolveOp(d: Self, specOp: Symbol) -> OpRef @[host_implemented]
 
-    -- BULK view: all this dict's operations as a finite iterable of callable
-    -- OpRefs (over the impl's SortOpsTable slice) — the enumeration face to
-    -- resolveOp's keyed-lookup face. Each is resolved the same way resolveOp
-    -- resolves one. (The runtime backs this with an eager List today; a lazy
-    -- carrier is a follow-on.)
-    operation ops(d: Self) -> FiniteStream[T = OpRef] @[host_implemented]
+    -- The dict's operations as DATA: its `ops` key, one pair per operation of its
+    -- spec, in the order the spec declares them, then one per operation of each spec
+    -- its spec provides at the same types (a `WeakOrd` dict holds `PartialOrd.gt`)
+    -- — the spec operation, and the entry the dict holds for it (the provider's own
+    -- member, a provision's binding, a witness sort's member, or the spec operation
+    -- itself, whose default or builtin answers). Chosen where the dict was built
+    -- (docs/design/operation-call-model.md §2.1, §5.2); a dispatch reads an entry
+    -- the provider passes over again in the instance the dict carries, as
+    -- `resolveOp`'s handle does when applied. A provider's other specs are not
+    -- listed: `WT`'s `Tag` dict holds `Tag`'s operations only.
+    operation ops(d: Self) -> List[T = (op: Symbol, implementation: Symbol)] @[host_implemented]
   end
 
   -- A value of an abstract type (proposal 073 §2): the dictionary of the instance it is,

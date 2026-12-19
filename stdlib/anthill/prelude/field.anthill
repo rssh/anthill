@@ -114,8 +114,8 @@
 -- WI-20260824-VT8CF — `div` IS NOT DECLARED HERE ANY MORE. It is
 -- `Divisible.div`, and this sort reaches it by `provides` rather than by a second
 -- declaration. Two specs declaring one short name is what `ordered.anthill` refuses for
--- `gt`/`lt` (a carrier providing both would get two `sort_ops` entries and
--- HashMap-iteration order would pick), and here it would also leave the implicit tier
+-- `gt`/`lt` (two operations of one name, which a bare `gt` in scope of both cannot
+-- name), and here it would also leave the implicit tier
 -- with two candidates for the bare `div` that `/` mints — the carrier-dependent name
 -- resolution the base spec exists to remove. What is genuinely Field's is `recip` and
 -- the inverse law, and those are what remain.

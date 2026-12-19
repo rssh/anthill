@@ -1113,14 +1113,16 @@ fn named_type_param(kb: &KnowledgeBase, v: &Value) -> Option<Symbol> {
 /// type parameter is `Dictionary(impl: sort)`, whatever the sort requires. `None` where
 /// `sort` has a type parameter, where it has no `TypeValue` (an abstract `sort T = ?`,
 /// [`super::synth::type_value_is_made_for`]), or where no `TypeValue` is loaded, which the
-/// caller reports as a library its evaluator was not written for.
+/// caller reports as a library its evaluator was not written for — and where its dictionary is
+/// refused (a supplier tie).
 pub(crate) fn account_type_value_evidence(
     kb: &mut KnowledgeBase,
     sort: Symbol,
 ) -> Option<crate::eval::value::Dictionary> {
-    kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
+    let type_value = kb.try_resolve_symbol("anthill.reflect.TypeValue")?;
     if !kb.type_param_syms_of(sort).is_empty() || !super::synth::type_value_is_made_for(kb, sort) {
         return None;
     }
-    crate::eval::value::Dictionary::build(kb, sort, [])
+    let ops = dictionary_operations(kb, sort, type_value, None).ok()?;
+    crate::eval::value::Dictionary::build(kb, sort, [], ops)
 }

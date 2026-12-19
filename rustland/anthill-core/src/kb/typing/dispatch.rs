@@ -976,15 +976,15 @@ pub(super) fn statically_pinned_carrier(
 ///     refusing it here would overturn a delivered decision as a side effect.
 ///
 /// **SO THE CONDITION IS WHAT THE ARBITRATION COULD NOT WEIGH.** `resolve_inner` weighs
-/// PROVISIONS and projects each to an operation through `sort_ops_lookup(impl_sort,
-/// op_short)`. A WITNESS provision survives that projection intact — its supplier IS the
-/// lookup's answer — so a tie among witnesses is broken by tier 1 or tier 2, or raised as
+/// PROVISIONS and projects each to an operation through the supplier walk
+/// ([`resolve_op_target_at`]). A WITNESS provision survives that projection intact — its
+/// supplier IS the walk's answer — so a tie among witnesses is broken by tier 1 or tier 2, or raised as
 /// `Ambiguous`, all before this runs. The other two routes do not:
 ///
 ///   * [`SupplyRoute::Own`] contributes NO provision, so it is never a distinguishable
 ///     candidate — the arbitration can never compare it against a rival. Note this does
 ///     NOT mean it cannot win: when the chosen provision is carrier-keyed its `impl_sort`
-///     IS the carrier, so `sort_ops_lookup` returns the carrier's own member and route 1
+///     IS the carrier, so the walk answers the carrier's own member and route 1
 ///     wins by riding on someone else's provision, never having been weighed. That is
 ///     fixture 2 below answering 7.
 ///   * [`SupplyRoute::Fact`] IS weighed as a provision, and since WI-20261025-7K84M its
@@ -1031,7 +1031,7 @@ pub(super) fn statically_pinned_carrier(
 ///
 ///   * the default is the CARRIER (its own provision, inferred). The carrier self-provides,
 ///     so it contributes a provision; a rival provision makes `resolve_inner` tie and
-///     [`silence_chooses`] takes the carrier, whose `sort_ops_lookup` answer is
+///     [`silence_chooses`] takes the carrier, whose walk answers
 ///     the `Own` member — this very supplier. With no rival provision the outcome is
 ///     `Unique(carrier)` already, and the surviving tie is `Own`-vs-`Fact`, one provider
 ///     twice, which the rung declines (see [`SpecOpSupplier::provider`]).
@@ -1266,8 +1266,8 @@ pub(super) enum DotMember {
 /// A DRIVEN CLAUSE: at THIS site the shared guard's route clause is not known to be
 /// reachable — this function runs only on an own-member hit, and an `Own` candidate is
 /// never `weighed_by_provision_arbitration`, so the clause is satisfied whenever the count
-/// is. It is not PROVABLY inert ([`carrier_own_op`] reads `sort_ops_lookup` while the dot
-/// reads `find_operation_in_scope`, and WI-616's doc records a shape where those differ),
+/// is. It is not PROVABLY inert ([`carrier_own_op`] reads the carrier's scope while the dot
+/// reads `find_operation_in_scope`'s `OperationInfo` walk, two readers of one declaration),
 /// and delegating keeps ONE owner for the condition either way — but no test here drives
 /// it, and this paragraph is instead of a control that would only look like one.
 ///
@@ -1348,8 +1348,8 @@ pub(super) fn dot_member_dispatch_decision(
     // Driven by `an_abstract_spec_receiver_with_one_supplier_still_reaches_it`.
     if carrier_is_abstract_spec(kb, carrier) {
         // Is `own_member` the LANGUAGE's backing for `spec_op` on this carrier, and not
-        // merely a same-named member? [`carrier_own_op`] is that relation (`sort_ops_lookup`
-        // narrowed to a member the carrier itself declares) and the one
+        // merely a same-named member? [`carrier_own_op`] is that relation (the member the
+        // carrier declares under the name, read from its scope) and the one
         // [`resolve_op_target`] dispatches through, so agreeing with it is what makes the
         // reroute mean "the same implementation, chosen by the value". Where they DISAGREE
         // the dot found something the supplier set does not contain, and nothing may act as
@@ -1360,8 +1360,9 @@ pub(super) fn dot_member_dispatch_decision(
         // AND WHAT `false` LEAVES, so this reads as a bound and not as completeness: the
         // dot then keeps the member and answers where the qualified spelling would refuse
         // — the pre-WI-1038 behaviour, for the one shape where the two lookups disagree
-        // (WI-616 records `sort_ops_lookup` returning one arbitrarily when a carrier
-        // provides two specs with the same short name). Answering wrongly on a name
+        // (WI-616 recorded the deleted short-name table returning one arbitrarily when a
+        // carrier provided two specs with the same short name; since WI-20261216-70TBJ the
+        // carrier's own member is read from its scope, and none is inherited by name). Answering wrongly on a name
         // coincidence would be worse than answering as before, so the fallback is `Take`.
         // WI-616 is DELIVERED and owns only that RECORD; the residual gap — the two
         // spellings still disagreeing on such a carrier — is **owned by WI-1042** until

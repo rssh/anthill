@@ -79,9 +79,11 @@ end
         .try_resolve_symbol("anthill.reflect.Expr.apply_within")
         .unwrap();
 
-    // requirements = [Dictionary(impl: SomeImpl)]
+    // requirements = [Dictionary(impl: SomeImpl, ops: ((produce, produce)))] — a call through a
+    // dictionary runs the implementation it holds for the operation (WI-20261216-P0R3N), and
+    // this one names `produce` itself, as a sort's own dictionary does for its operations.
     let reqs_field = kb.intern("requirements");
-    let cr = crate::common::dict_term(&mut kb, impl_sym, &[]);
+    let cr = crate::common::dict_term_with_ops(&mut kb, impl_sym, &[], &[(target_sym, target_sym)]);
     let cr_list = make_singleton(&mut kb, cr);
 
     // apply_within(fn = produce, args = [], requirements = [cr])
@@ -145,8 +147,13 @@ end
     let foo_spec_qn = "test.wi223.dispatch_form.Spec.foo";
     let foo_spec_sym = kb.intern(foo_spec_qn);
 
-    // Build the dispatching dict expression: Dictionary(impl: IntFooImpl).
-    let dict_expr = crate::common::dict_term(&mut kb, int_impl, &[]);
+    // Build the dispatching dict expression: Dictionary(impl: IntFooImpl, ops: ((Spec.foo,
+    // IntFooImpl.foo))) — a dispatch reads the implementation the dictionary holds for the
+    // operation (WI-20261216-P0R3N); it used to append the short name to the dictionary's impl.
+    let int_foo = kb
+        .try_resolve_symbol("test.wi223.dispatch_form.IntFooImpl.foo")
+        .expect("IntFooImpl.foo registered");
+    let dict_expr = crate::common::dict_term_with_ops(&mut kb, int_impl, &[], &[(foo_spec_sym, int_foo)]);
     let dict_list = make_singleton(&mut kb, dict_expr);
 
     // apply_within(fn = Ref(foo_spec_sym), args = [], requirements = [<dict>])
@@ -228,9 +235,11 @@ end
     );
     kb.set_op_body_node(target_sym, body_node);
 
-    // requirements = [Dictionary(impl: MyImpl)]
+    // requirements = [Dictionary(impl: MyImpl, ops: ((read_my_req, read_my_req)))] — the
+    // implementation the dictionary holds for the operation it is called through
+    // (WI-20261216-P0R3N).
     let reqs_field = kb.intern("requirements");
-    let cr = crate::common::dict_term(&mut kb, impl_sym, &[]);
+    let cr = crate::common::dict_term_with_ops(&mut kb, impl_sym, &[], &[(target_sym, target_sym)]);
     let cr_list = make_singleton(&mut kb, cr);
 
     // apply_within(fn = read_my_req, args = [], requirements = [cr])
