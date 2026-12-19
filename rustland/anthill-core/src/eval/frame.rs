@@ -22,7 +22,7 @@ use super::value::Value;
 // grounding it against the calling frame. Proposal 065 §1 answers that question through
 // the REQUIREMENT channel instead: a value read of a rigid dispatches through its
 // `TypeValue` slot (WI-20260919-N31XX), and the reify boundary takes the pattern it
-// catches by out of the dictionary `Error.reify requires TypePattern[T = T1]` puts in the
+// catches by out of the dictionary `Error.reify requires TypeValue[T = T1]` puts in the
 // call's requirement channel. With both migrated the channel had no readers — only its own
 // maintenance and a test that asserted it got filled.
 
@@ -235,10 +235,11 @@ pub enum AwaitState {
     /// `UnhandledEffect` and the rest pass through: a reify boundary handles the
     /// `Error` EFFECT, not interpreter faults.
     ReifyBoundary {
-        /// The PATTERN this boundary catches by — what answers `TypePattern.admits` for the
-        /// dictionary of `TypePattern[T = T1]` that `Error.reify`'s own `requires` puts in
-        /// the requirement channel (proposal 071 §1.4). A raise is caught where it answers
-        /// yes for the raised type (`Interpreter::boundary_admits`).
+        /// The PATTERN this boundary catches by — the type the dictionary of `TypeValue[T =
+        /// T1]` names, which `Error.reify`'s own `requires` puts in the requirement channel
+        /// (proposal 071 §1.4; 077 S3b, one `TypeValue`). A raise is caught where
+        /// `type_admits` answers yes for it and the raised type
+        /// (`Interpreter::boundary_admits`).
         ///
         /// CARRIED BECAUSE THE TYPE SYSTEM ALREADY DRAWS THIS LINE AND THE RUNTIME MUST
         /// TOO. `reify`'s row shares its tail: a body raising `{Error[Boom],
@@ -250,37 +251,33 @@ pub enum AwaitState {
         /// legally be there. Measured, before this: `caughtBoom(7)` answered
         /// `match_failed(scrutinee: other(n: 7))`.
         ///
-        /// THE API OF THE DICTIONARY, NOT A SORT READ OUT OF IT: the boundary calls what it
-        /// requires. Until WI-20261016-YM8HD it read the payload sort out of `ErrorTag`'s
-        /// evidence, a sub-dictionary by position, and any other row of that spec put
-        /// another sort there (071 §"The problem", finding F1).
+        /// THE TYPE THE DICTIONARY NAMES, NOT A SORT READ OUT OF IT BY POSITION. Until
+        /// WI-20261016-YM8HD it read the payload sort out of `ErrorTag`'s evidence, a
+        /// sub-dictionary by position, and any other row of that spec put another sort there
+        /// (071 §"The problem", finding F1). A `TypeValue` cannot be provided, so no row a
+        /// program wrote can name another type.
         ///
         /// NOT AN `Option`: EVERY BOUNDARY IS NARROWED. A boundary that could not be
         /// narrowed used to catch WIDE, on the reading that the row guarantees what it may
         /// catch — MEASURED false for a thunk whose row holds a second `Error` label, whose
         /// raise the wide boundary took from the caller it was left to. The shapes that
         /// reached it are refused instead: a `T1` with no evidence at load, in an operation
-        /// body (a generic caller is told the `requires TypePattern[T = P]` to add) and in a
-        /// rule body; a TUPLE or arrow payload at load, since a structural former has no
-        /// `TypePattern` row; and evidence that is no `TypePattern` instance, or none, when
-        /// the boundary is entered (`Interpreter::enter_reify_boundary`) — an absence
-        /// marker, a host entry's stand-in, a host entry or a call from argument values that
-        /// hands none (user, 2026-10-16, WI-20260908-9WVT7).
+        /// body (a generic caller is told the `requires TypeValue[T = P]` to add) and in a
+        /// rule body; and no evidence, or evidence that names no type, when the boundary is
+        /// entered (`Interpreter::enter_reify_boundary`) — a host entry or a call from
+        /// argument values that hands none (user, 2026-10-16, WI-20260908-9WVT7).
         pattern: BoundaryPattern,
     },
 }
 
-/// What a reify boundary catches by: the member that answers `TypePattern.admits` for the
-/// pattern the boundary was handed, and the frame that member is entered with. RESOLVED
-/// ONCE, where the boundary is installed (`Interpreter::enter_reify_boundary`), by the
-/// dispatch a body's `TypePattern.admits[T = T1](t)` makes — so the check made there and the
-/// call a raise makes are one resolution, and a raise pays for neither.
+/// What a reify boundary catches by: the type its `TypeValue` evidence names, READ ONCE, where
+/// the boundary is installed (`Interpreter::enter_reify_boundary`), so a raise pays only for
+/// the test (`type_admits`).
 #[derive(Debug, Clone)]
 pub struct BoundaryPattern {
-    /// The member: `TypeValuePattern`'s `admits`, the one row's.
-    pub admits: Symbol,
-    /// Its frame's requirement channel, expanded from the pattern's dictionary.
-    pub requirements: SmallVec<[(Symbol, crate::eval::value::Dictionary); 2]>,
+    /// The type, with the parts the call left open: an unwritten parameter, or the type not
+    /// known (`KnowledgeBase::run_time_pattern_slot`).
+    pub pattern: crate::eval::value::Value,
 }
 
 /// A single activation.
@@ -598,8 +595,7 @@ mod tests {
     /// A boundary's pattern for a test of the stack alone, which only carries one.
     fn test_pattern() -> BoundaryPattern {
         BoundaryPattern {
-            admits: Symbol::from_raw(1),
-            requirements: SmallVec::new(),
+            pattern: crate::eval::value::Value::Int(0),
         }
     }
 

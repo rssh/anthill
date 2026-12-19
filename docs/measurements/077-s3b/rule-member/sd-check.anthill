@@ -1,0 +1,15 @@
+-- A one-line `SortDomain`: the carrier writes `fill` and `check` in its body.
+namespace rmsdcheck
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    rule fill(hr) :- true
+    rule fill(hg) :- true
+    rule check(hr) :- true
+    provides SortDomain[Hue]
+  end
+  rule q(?x) :- ?x <=> Hue.hg(), SortDomain[Hue].check(?x)
+end

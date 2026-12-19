@@ -594,7 +594,7 @@ fn a_residual_goal_prints_as_written() {
 
 const PATTERN: &str = r#"
 namespace atvc1.pat
-  import anthill.reflect.{TypeValue, TypePattern, SortDomain}
+  import anthill.reflect.{TypeValue, SortDomain}
   import anthill.prelude.{Int64, String, List, Error, Result}
 
   -- `Base` declares no constructor: a `requires` naming one is refused (proposal 074 stage 5).
@@ -618,16 +618,16 @@ namespace atvc1.pat
     if n < 0 then Error.raise(p) else Error.raise(other(n))
 
   operation catchP[P](p: P, n: Int64) -> Result[E = P, T = Int64] effects {Error[Other]}
-      requires TypeValue[T = P], TypePattern[T = P] =
+      requires TypeValue[T = P] =
     Error.reify[T1 = P](lambda () -> raiseEither(p, n))
 
-  rule either[P](?p: P, ?n, ?r) :- TypeValue[T = P], TypePattern[T = P], catchP(?p, ?n, ?r)
-  rule outer[P](?p: P, ?n, ?r) :- TypeValue[T = P], TypePattern[T = P], either(?p, ?n, ?r)
+  rule either[P](?p: P, ?n, ?r) :- TypeValue[T = P], catchP(?p, ?n, ?r)
+  rule outer[P](?p: P, ?n, ?r) :- TypeValue[T = P], either(?p, ?n, ?r)
 
   operation viaEither[P](p: P, n: Int64) -> Int64 effects {Error}
-      requires TypeValue[T = P], TypePattern[T = P], SortDomain[T = P] = either(p, n).takeN(5).length()
+      requires TypeValue[T = P], SortDomain[T = P] = either(p, n).takeN(5).length()
   operation viaOuter[P](p: P, n: Int64) -> Int64 effects {Error}
-      requires TypeValue[T = P], TypePattern[T = P], SortDomain[T = P] = outer(p, n).takeN(5).length()
+      requires TypeValue[T = P], SortDomain[T = P] = outer(p, n).takeN(5).length()
 
   operation directCaught() -> Int64 effects {Error} = viaEither[P = List[T = Int64]]([], 0 - 1)
   operation outerCaught() -> Int64 effects {Error} = viaOuter[P = List[T = Int64]]([], 0 - 1)
@@ -639,9 +639,10 @@ namespace atvc1.pat
 end
 "#;
 
-/// THE PATTERN EVIDENCE: a caller's `TypePattern` reaches an `Error.reify` two rules down. The
+/// THE PATTERN EVIDENCE: a caller's `TypeValue` reaches an `Error.reify` two rules down (its
+/// `TypePattern` until 077 S3b made the one spec `TypeValue`). The
 /// reify is in `catchP`, which `either` cites and `outer` reaches through `either`; the payload
-/// `[]` carries no element type, so the clause cannot build `TypePattern[T = List[T = Int64]]`
+/// `[]` carries no element type, so the clause cannot build `TypeValue[T = List[T = Int64]]`
 /// from the value, and only the operation's `requires` has it. Raised at `n < 0`, the `[]` is
 /// caught: one answer, cited directly and through `outer`. Raised at `n = 7`, `other(n: 7)` is
 /// outside `reify[T1 = P]` and is not caught, through `outer` too. FAILS under [P] and [D]:

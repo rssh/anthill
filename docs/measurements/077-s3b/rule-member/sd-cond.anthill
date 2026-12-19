@@ -1,0 +1,16 @@
+-- A conditional one-line `SortDomain` whose carrier's own `fill` reads the element's domain.
+namespace rmsdcond
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+  end
+  sort Box[T]
+    entity box(v: T)
+    entity empty
+    rule fill(box(v: ?v)) :- SortDomain[T].fill(?v)
+    provides SortDomain[Box[T]] :- SortDomain[T]
+  end
+  rule q(?x) :- SortDomain[Box[Hue]].fill(?x)
+end

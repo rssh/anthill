@@ -435,8 +435,7 @@ pub(crate) enum FrameReqFailure {
 
 /// Proposal 027.4 — the `Error` monad layer: the `reify` operation the dispatch arms
 /// intercept, the two `Result` constructors its boundary delivers, and what the boundary
-/// catches by (proposal 071 §1.4) — the slot its `requires TypePattern[T = T1]` fills, the
-/// spec operation `admits`, and the one row's provider and member.
+/// catches by (proposal 071 §1.4) — the slot its `requires TypeValue[T = T1]` fills.
 ///
 /// Resolved once at construction, like [`ReflectSymbols`], for both of the
 /// reasons that pattern exists: an operation's meaning is its `Symbol` and never
@@ -449,7 +448,7 @@ pub(crate) enum FrameReqFailure {
 /// delivery does a missing `Result` constructor surface — discarding the `Raised` payload
 /// on the way out. A KB without the prelude declares no `reify`, and the layer is `None`.
 /// One that declares it and disagrees with this layer about the rest — a `Result`
-/// constructor, `TypePattern`'s operation or row, the clause `reify` requires — is a
+/// constructor, the clause `reify` requires — is a
 /// standard library this evaluator was not written for, and constructing an interpreter
 /// over it PANICS, naming what is missing: as `None`, `Error.reify` would be a body-less
 /// operation, which the SLD bridge reads as a goal not decided yet, in silence (found by
@@ -458,10 +457,10 @@ pub(crate) struct ErrorLayer {
     pub reify: Symbol,
     pub result_ok: Symbol,
     pub result_err: Symbol,
-    /// The FRAME SLOT NAME `Error.reify`'s own `requires TypePattern[T = T1]` fills
+    /// The FRAME SLOT NAME `Error.reify`'s own `requires TypeValue[T = T1]` fills
     /// (proposal 071 §1.4; WI-20260921-28TAT put the boundary's evidence on the
-    /// requirement channel). The boundary takes the pattern it catches by out of THAT
-    /// dictionary.
+    /// requirement channel). The boundary reads the type it catches by off THAT
+    /// dictionary (077 S3b, one `TypeValue`: `TypePattern` is gone).
     ///
     /// RESOLVED HERE rather than spelled at the boundary: the slot name is DERIVED from
     /// the required spec's name (`op_dict_entries(reify).names()`), so it changes if the
@@ -469,21 +468,6 @@ pub(crate) struct ErrorLayer {
     /// `stdlib/anthill/prelude/effects.anthill` would make every boundary in the program
     /// refuse to run, naming its caller for evidence the caller was never asked for.
     pub reify_payload_slot: Symbol,
-    /// `anthill.reflect.TypePattern.admits`, the API of what the boundary requires: a raise
-    /// is caught where the boundary's dictionary answers it yes for the raised type
-    /// ([`Interpreter::boundary_admits`]).
-    pub admits: Symbol,
-    /// `anthill.reflect.TypeValuePattern`, the provider of `TypePattern`'s ONE row. No other
-    /// row of the spec may be written (071 §1.2), so a dictionary is a `TypePattern`
-    /// instance exactly when this is its `impl` (`Interpreter::enter_reify_boundary`). A
-    /// transitive "provides `TypePattern`" is not that: a sort that writes `provides
-    /// TypeValuePattern[T = P]` provides `TypePattern` through it, and its own `admits`
-    /// would have decided every catch (found by /code-review).
-    pub pattern_provider: Symbol,
-    /// The row's member that answers `admits` — the dispatch a body's
-    /// `TypePattern.admits[T = T1](t)` makes through the row's dictionary
-    /// (`resolve_op_target`), made once here: every boundary's dictionary has this `impl`.
-    pub admits_member: Symbol,
     /// The `TypeValue` evidence of the payload sorts the RUNTIME raises a value of with no
     /// operation behind the raise to thread one (proposal 071 §1.3; user, 2026-10-24): a
     /// pattern that fails (`MatchFailed`), a relation drain that stayed undecided
@@ -493,8 +477,8 @@ pub(crate) struct ErrorLayer {
     pub match_failed_type: crate::eval::value::Dictionary,
     pub relation_floundered_type: crate::eval::value::Dictionary,
     pub resolve_stream_failure_type: crate::eval::value::Dictionary,
-    /// The type a raise of the unknown type is asked about, and the type a pattern's open slot
-    /// names at run time (`KnowledgeBase::run_time_pattern_slot`).
+    /// The type a raise of the unknown type is asked about, and the type an open slot names at
+    /// run time (`KnowledgeBase::run_time_pattern_slot`): the type not known.
     pub open_slot: crate::kb::term::TermId,
 }
 
@@ -517,22 +501,20 @@ impl ErrorLayer {
         };
         let result_ok = r(kb, "anthill.prelude.Result.ok");
         let result_err = r(kb, "anthill.prelude.Result.err");
-        let pattern = r(kb, "anthill.reflect.TypePattern");
-        let admits = r(kb, "anthill.reflect.TypePattern.admits");
-        let pattern_provider = r(kb, "anthill.reflect.TypeValuePattern");
+        let type_value = r(kb, "anthill.reflect.TypeValue");
         // The op half's SOLE slot. `op_entries()` is `reify`'s own `requires` chain; exactly
         // one clause is declared, and taking it positionally rather than by spelling the
         // `__req_*` name keeps this in step with whatever `op_dict_entries` names it. Its
-        // spec is checked: a clause rewritten to another spec would hand `admits` a
-        // dictionary of something else.
+        // spec is checked: a clause rewritten to another spec would hand the boundary a
+        // dictionary of something else to read a type off.
         let reify_payload_slot = {
             let chain = crate::kb::typing::op_dict_entries(kb, reify);
             let sort_len = chain.sort_len();
             let [entry] = chain.op_entries() else {
-                disagree("a `requires` other than the one clause `TypePattern[T = T1]`")
+                disagree("a `requires` other than the one clause `TypeValue[T = T1]`")
             };
-            if kb.canonical_sort_sym(entry.required_sort) != kb.canonical_sort_sym(pattern) {
-                disagree("a `requires` of a spec other than `anthill.reflect.TypePattern`")
+            if kb.canonical_sort_sym(entry.required_sort) != kb.canonical_sort_sym(type_value) {
+                disagree("a `requires` of a spec other than `anthill.reflect.TypeValue`")
             }
             chain
                 .names(kb)
@@ -552,21 +534,11 @@ impl ErrorLayer {
         let match_failed_type = account(kb, "anthill.prelude.MatchFailed");
         let relation_floundered_type = account(kb, "anthill.prelude.RelationFloundered");
         let resolve_stream_failure_type = account(kb, "anthill.reflect.ResolveStreamFailure");
-        let admits_member = crate::kb::typing::resolve_op_target(kb, pattern_provider, admits)
-            .unwrap_or_else(|_| {
-                disagree("no single member of `anthill.reflect.TypeValuePattern` that answers `admits`")
-            });
-        if admits_member == admits {
-            disagree("no member of `anthill.reflect.TypeValuePattern` that answers `admits`");
-        }
         Some(Self {
             reify,
             result_ok,
             result_err,
             reify_payload_slot,
-            admits,
-            pattern_provider,
-            admits_member,
             match_failed_type,
             relation_floundered_type,
             resolve_stream_failure_type,

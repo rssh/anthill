@@ -15,6 +15,14 @@
 //! were re-pointed from `ErrorTag` to `TypePattern` with their verdicts unchanged; the rows
 //! here are this stage's own.
 //!
+//! SINCE 077 S3b (one `TypeValue`) the boundary requires `TypeValue[T = T1]` and asks
+//! `type_admits` of it: `TypePattern` and `TypeValuePattern` are gone, a `TypeValue` holds a type
+//! with parts left out as a `TypePattern` did, and no row of `TypeValue` may be written. The rows
+//! here are respelled with their verdicts unchanged, but one: a forged `admits` beside the one
+//! row (`TypeValuePattern.admits` overridden) has no spec left to be written against, and its row
+//! is gone with it. A forged row of `TypeValue` itself is refused at load
+//! ([`f1s_rows_spelled_type_value_are_refused_at_load`]).
+//!
 //! ── WHICH ROWS FAIL WHEN EACH PART IS BACKED OUT ──────────────────────────────────
 //!
 //! * The stdlib's `ErrorTag` put back (the sort and `Error`'s row): `error_tag_is_an_ordinary_unresolved_name`.
@@ -24,7 +32,7 @@
 //!   control `narrowOther`.
 //! * `boundary_admits` answering `false`: every row of those files in which a boundary
 //!   catches, and both rows of `a_boundary_reads_the_type_the_raise_carries`.
-//! * The install-time check that the dictionary is a `TypePattern` instance
+//! * The install-time check that the dictionary is a `TypeValue` (a `TypePattern` until 077 S3b)
 //!   (`Interpreter::enter_reify_boundary`): no row since the host's untyped entry went
 //!   (WI-20261113-S4D63); `a_host_call_of_a_catcher_builds_the_pattern` keeps its measurements.
 //! * The frames of a raise discarded before a boundary is asked
@@ -120,33 +128,40 @@ fn error_tag_is_an_ordinary_unresolved_name() {
 }
 
 /// F1'S ROWS SPELLED WITH THE SPEC THE BOUNDARY NOW REQUIRES ARE REFUSED AT LOAD: no row of
-/// `TypePattern` may be written (stage (b)'s `written_type_pattern_provisions`), so neither
-/// program reaches a boundary through a written row.
+/// `TypeValue` may be written, every type's `TypeValue` being made from the type, so neither
+/// program reaches a boundary through a written row. (The spec was `TypePattern` until 077 S3b,
+/// refused as `written_type_pattern_provisions` refused it: "a `provides
+/// anthill.reflect.TypePattern[…]` is written for …".)
 ///
-/// PASSES EITHER WAY BY DESIGN against this stage's own change: the refusal is stage (b)'s.
+/// PASSES EITHER WAY BY DESIGN against this stage's own change: the refusal is the spec's.
 /// What this stage adds is that the boundary requires the spec the refusal protects — the row
 /// beside it, `f1s_first_program_without_its_row_answers_through_the_one_row`, is the
 /// boundary reading that spec.
 #[test]
-fn f1s_rows_spelled_type_pattern_are_refused_at_load() {
-    for (shape, src) in f1_programs("TypePattern", "import anthill.reflect.{TypePattern}") {
+fn f1s_rows_spelled_type_value_are_refused_at_load() {
+    for (shape, src) in f1_programs("TypeValue", "import anthill.reflect.{TypeValue}") {
         let errs = crate::common::load_errors_of(&src);
         crate::common::assert_refused_naming(
             &errs,
-            &["a `provides anthill.reflect.TypePattern[…]` is written for 'test.ym8hd."],
+            &[
+                "'test.ym8hd.",
+                "writes `provides anthill.reflect.TypeValue[…]`, but `TypeValue` cannot be provided: every type's `TypeValue` is made from the type",
+            ],
             shape,
         );
     }
 }
 
 /// THE CONTROL OF THE TWO ROWS ABOVE: F1's first program without its written row loads, and
-/// the boundary at `Boom` catches through `TypePattern`'s one row — the value `22` is the
-/// `err` arm. (The second program without its row is refused at load, a tuple having no
-/// `TypePattern` instance: `wi_n31xx_type_value_read_rule_test::a_body_less_callee_is_held_to_the_former_refusal`.)
+/// the boundary at `Boom` catches through the `TypeValue` made from `Boom` — the value `22` is
+/// the `err` arm. (The second program without its row is refused at load, its `tupOp` naming no
+/// `T1` over a thunk that raises a tuple and an `Other`, which no one sort heads: "say which
+/// `reify` catches". MEASURED the same at e3415920c, where this doc gave another reason, a tuple
+/// having no `TypePattern`, out of date since WI-20261116-HWD8A.)
 #[test]
 fn f1s_first_program_without_its_row_answers_through_the_one_row() {
-    let [(_, src), _] = f1_programs("TypePattern", "import anthill.reflect.{TypePattern}");
-    let src = crate::common::replace_in_fixture(&src, "    provides TypePattern[T = Boom]\n", "");
+    let [(_, src), _] = f1_programs("TypeValue", "import anthill.reflect.{TypeValue}");
+    let src = crate::common::replace_in_fixture(&src, "    provides TypeValue[T = Boom]\n", "");
     assert_eq!(crate::common::run_int64(&src, "test.ym8hd.f1a.caught"), Ok(22));
 }
 
@@ -224,7 +239,7 @@ const STAND_IN_PROGRAM: &str = r#"
 namespace test.ym8hd.standin
   import anthill.prelude.{Int64, String, Error, Result, Type, Bool}
   import anthill.prelude.Result.{ok, err}
-  import anthill.reflect.{TypePattern}
+  import anthill.reflect.{TypeValue}
   sort Boom
     entity boom(why: String)
   end
@@ -241,15 +256,17 @@ namespace test.ym8hd.standin
   end
   sort Catcher
     sort P = ?
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
     entity catcher(n: Int64)
     operation catchIt(c: Catcher[P = P], body: () -> Int64 @ {Error[P]}) -> Result[E = P, T = Int64] =
       Error.reify(body)
   end
-  -- The same, with an `admits` of its own that answers yes for every type.
+  -- The same, with an `admits` of its own that answers yes for every type: an operation of
+  -- the sort alone. The boundary asks `type_admits` of the `TypeValue` it is handed (the
+  -- `admits` of its `TypePattern` until 077 S3b), never an operation of the catcher.
   sort OwnCatcher
     sort P = ?
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
     entity ownCatcher(n: Int64)
     operation admits(t: Type) -> Bool = true
     operation catchIt(c: OwnCatcher[P = P], body: () -> Int64 @ {Error[P]}) -> Result[E = P, T = Int64] =
@@ -266,35 +283,7 @@ namespace test.ym8hd.standin
 end
 "#;
 
-/// A FORGED `admits` — a sort providing `TypeValuePattern` and writing its own — is refused at
-/// load: `TypeValuePattern.admits` is a static operation with a body, which no provider overrides
-/// (WI-20261105-CBRD2), and the answer stays the subtype test's fact, not a claim.
-#[test]
-fn a_forged_admits_beside_the_one_row_is_refused_at_load() {
-    let src = r#"namespace test.ym8hd.forged
-  import anthill.prelude.{Int64, Bool, Type}
-  import anthill.reflect.{TypePattern, TypeValuePattern}
-  sort RowCatcher
-    import anthill.reflect.{TypeValuePattern}
-    sort P = ?
-    requires TypePattern[T = P]
-    provides TypeValuePattern[T = P]
-    entity rowCatcher(n: Int64)
-    operation admits(t: Type) -> Bool = true
-  end
-end
-"#;
-    crate::common::assert_refused_naming(
-        &crate::common::load_errors_of(src),
-        &[
-            "`test.ym8hd.forged.RowCatcher.admits` overrides `anthill.reflect.TypeValuePattern.admits`",
-            "a static operation with a body",
-        ],
-        "a forged `admits`",
-    );
-}
-
-/// A HOST CALL OF A CATCHER BUILDS THE `TypePattern` EVIDENCE AT `Boom` FROM THE THUNK'S ARROW,
+/// A HOST CALL OF A CATCHER BUILDS THE `TypeValue` EVIDENCE AT `Boom` FROM THE THUNK'S ARROW,
 /// as `viaOp`'s body does, and catches: `catchIt(c, mayFail)` from the host answers the `err`
 /// arm, the thunk run once, through `Catcher` and through `OwnCatcher`, whose own `admits`
 /// answers yes. FAILS, measured, with the thunk typed against no expected arrow: `mayFail`'s
@@ -310,10 +299,10 @@ end
 /// anthill.reflect.TypePattern.admits`; through `OwnCatcher` the boundary caught every payload.
 /// A third stand-in, `RowCatcher` (`provides TypeValuePattern[T = P]` with its own `admits`),
 /// passed a check that the `impl` provides `TypePattern`, so the check is that the `impl` is
-/// the one row's provider; it cannot be written since WI-20261105-CBRD2
-/// ([`a_forged_admits_beside_the_one_row_is_refused_at_load`]). The untyped entry is gone
-/// (WI-20261113-S4D63): a host's dictionaries are built by the typer, and no row drives the
-/// check.
+/// the one row's provider; it could not be written from WI-20261105-CBRD2, its `admits`
+/// refused as overriding a static operation with a body, and its spec is gone since 077 S3b. The
+/// untyped entry is gone (WI-20261113-S4D63): a host's dictionaries are built by the typer, and
+/// no row drives the check.
 #[test]
 fn a_host_call_of_a_catcher_builds_the_pattern() {
     use std::sync::atomic::Ordering;

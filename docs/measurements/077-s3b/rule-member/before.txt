@@ -1,0 +1,182 @@
+== op-oneline (check)
+    loads
+-- q(?x)
+      ?x = 7
+    1 solution(s)
+== op-noline (check)
+    error: docs/measurements/077-s3b/rule-member/op-noline.anthill:9:35: type mismatch in anthill.prelude.PartialEq.eq.requires: expected a requirement suppliable at this call site, got requirement `anthill.prelude.PartialEq[T = rmnoline.Pt]` cannot be supplied for call to `anthill.prelude.PartialEq.eq`
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/op-noline.anthill:9:35: type mismatch in anthill.prelude.PartialEq.eq.requires: expected a requirement suppliable at this call site, got requirement `anthill.prelude.PartialEq[T = rmnoline.Pt]` cannot be supplied for call to `anthill.prelude.PartialEq.eq`
+== op-both (check)
+    error: operation 'rmboth.Colour.name' is declared more than once in its scope (2 declarations): `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:11:5, `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:13:7 — Anthill has no signature-keyed overloading. A scope m
+-- q(?x)
+    error: operation 'rmboth.Colour.name' is declared more than once in its scope (2 declarations): `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:11:5, `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:13:7 — Anthill has no signature-keyed overloading. A scope m
+== rule-oneline (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmrule.Colour` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: Colour), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== rule-block (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== sd-oneline (check)
+    loads
+-- q(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+== rule-noown (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmnoown.Colour` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: Colour), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== rule-both (check)
+    loads
+-- q(?x)
+      ?x = green
+    1 solution(s)
+== sd-both (check)
+    loads
+-- q(?x)
+      ?x = hg
+    1 solution(s)
+== rule-req (check)
+    loads
+-- q(?x)
+    warning: `rmreq.Driver.colourPicks` could not be evaluated by the resolver: raised evaluation_failure(goals: cons(head: apply_member(Dictionary(impl: Colour), Pick, pick, red), tail: nil), reason: "apply_member: `rmreq.Colour` implements no rule `pick` of `Pick`", at: some(value: apply_member(Dictio
+      ?x = ?_
+        residual: unify(?_, colourPicks)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== rule-cond (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond.anthill:16:30: type mismatch in pick.rule (rule): expected the relation written without the bracket, `rmcond.Pick.pick(…)`, got a sort's type bracket on `rmcond.Pick.pick` in a rule body is not read — `rmcond.Pick.pick` has no clause of its own,
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond.anthill:16:30: type mismatch in pick.rule (rule): expected the relation written without the bracket, `rmcond.Pick.pick(…)`, got a sort's type bracket on `rmcond.Pick.pick` in a rule body is not read — `rmcond.Pick.pick` has no clause of its own,
+== sd-cond (check)
+    error: docs/measurements/077-s3b/rule-member/sd-cond.anthill:12:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.Fillable.fill(…)`, got a sort's type bracket on `anthill.reflect.Fillable.fill` in a rule body is not read — `anthill.reflect.Fil
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/sd-cond.anthill:12:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.Fillable.fill(…)`, got a sort's type bracket on `anthill.reflect.Fillable.fill` in a rule body is not read — `anthill.reflect.Fil
+== sd-check (check)
+    loads
+-- q(?x)
+      ?x = hg
+    1 solution(s)
+== spec-forward (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== rule-cond2 (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:43: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `rmcond2.Pick.pick` is a rule member of `Pick`, answered by a provider's relation throu
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:30: type mismatch in pick.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type parameter of its own an
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:43: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `rmcond2.Pick.pick` is a rule member of `Pick`, answered by a provider's relation throu
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:30: type mismatch in pick.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type parameter of its own an
+== rule-cond3 (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:17:5: the unguarded rule head `pick` in 'rmcond3.Box' joins predicate 'rmcond3.Pick.pick' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another p
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:20:17: type mismatch in pick.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `rmcond3.Pick.pick`)
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:17:5: the unguarded rule head `pick` in 'rmcond3.Box' joins predicate 'rmcond3.Pick.pick' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another p
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:20:17: type mismatch in pick.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `rmcond3.Pick.pick`)
+== block-own (check)
+    error: the `where` block of the provision at docs/measurements/077-s3b/rule-member/block-own.anthill:14:7: `Pick2` declares the rule `pick`, and the block writes no rule `pick` — a provision implements every member of its spec
+-- q(?x)
+    error: the `where` block of the provision at docs/measurements/077-s3b/rule-member/block-own.anthill:14:7: `Pick2` declares the rule `pick`, and the block writes no rule `pick` — a provision implements every member of its spec
+-- s(?x)
+    error: the `where` block of the provision at docs/measurements/077-s3b/rule-member/block-own.anthill:14:7: `Pick2` declares the rule `pick`, and the block writes no rule `pick` — a provision implements every member of its spec
+== op-block-own (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmopblock.Colour` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: Colour), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== rule-arity (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmarity.Colour` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: Colour), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== block-arity (check)
+    loads
+-- q(?x)
+      no solutions
+== witness (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmwit.W` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: W), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== sd-mixed (check)
+    loads
+-- q(?x)
+      ?x = hg
+    1 solution(s)
+== sd-owncheck (check)
+    loads
+-- q(?x)
+      ?x = hg
+    1 solution(s)
+== cond-line (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmcondline.Box` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(Dictionary(impl: Letter), impl: Box), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+-- direct(?x)
+      ?x = box(v: a)
+    1 solution(s)
+== own-reads (check)
+    loads
+-- q(?x)
+    warning: apply_member: `rmownreads.Colour` implements no rule `pick` of `Pick`
+      ?x = ?_
+        residual: apply_member(Dictionary(impl: Colour), Pick, pick, ?_)
+    1 solution(s), 1 conditional (residual goals undischarged)
+    note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+-- direct(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+== sd-own-reads (check)
+    loads
+-- q(?x)
+      ?x = hr
+      ?x = hg
+      ?x = hb
+    3 solution(s)
+-- n(?x)
+      ?x = 3
+    1 solution(s)
+== fillable-line (check)
+    loads
+-- q(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+== fillable-block (check)
+    loads
+-- q(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+== block-and-line (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)

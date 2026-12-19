@@ -1,0 +1,15 @@
+namespace wo
+  import anthill.prelude.{Int64, Type, Error, Result}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{TypeValue}
+
+  operation tvr[B]() -> Type requires TypeValue[B] = TypeValue.type_value[B]()
+  -- Written `?`, at the spec's call and at a generic one.
+  operation direct() -> Type = TypeValue.type_value[?]()
+  operation viaTvr() -> Type = tvr[B = ?]()
+  -- A boundary whose thunk raises nothing, its `T1` written `?`.
+  operation reifyOpen() -> Int64 =
+    match Error.reify[T1 = ?](lambda () -> 0)
+      case ok(n) -> n
+      case err(_) -> 1
+end

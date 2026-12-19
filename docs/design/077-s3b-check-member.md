@@ -6768,3 +6768,1231 @@ first.
 Reviewed (`/code-review high`, 2026-12-18): five findings. Fixed: two in comments and this record.
 Left: the silent route's rule and the no-`V` call by name (both above, for the user), and the
 sentence's fallback where no spec is known, which `per_application_supply` shares. Gate, on 7b4d8592b (MEASURED 2026-12-18): scripts/test.sh 13 700 / 0 / 26, 36 binaries (13 693 + the 7 new); scripts/families.sh green, no verdict moved; the provision oracle on the shared base and two-step, 12 604 / 0 each, observed ON. No stdlib file changed.
+
+### One spec, `TypeValue` — the plan (2026-12-18)
+
+The step decided on 2026-12-17 ("Yes, remove TypePattern"). MEASURED at e3415920c, the debug CLI
+(`docs/measurements/077-s3b/one-tv/`):
+
+| program | today |
+|---|---|
+| `boom` (`tv/made/`): `type_value[Boom[String]]()`, `type_value[Boom]()` | `Boom[Reason = String]`, `Boom` |
+| `boom`: `TypePattern.admits[Boom](Boom[String])`, `[Boom](Boom[Int64])`, `[Boom[String]](Boom[String])`, `[Boom[String]](Boom[Int64])` | true, true, true, false |
+| `reraise`: a caught `Boom` (`Error.reify[T1 = Boom]`), its reason a type not known, raised again | loads; a boundary at `Boom[Reason = String]` lets it pass, one at `Boom` catches it |
+| `term-raise`: `type_value[Term]()`; `Error.raise(t)` over `t: Term` | both refused at load ("no `TypeValue` can be made") |
+| `whole-open`: `type_value[?]()` | refused: "expected `requires TypeValue[…]` covering abstract type parameter" |
+| `whole-open`: `tvr[B = ?]()`, `Error.reify[T1 = ?](lambda () -> 0)` | refused: "expected a type for 'B', got unconstrained — use `tvr[B = …](…)`" |
+| `tv/made/tv3-unfixed`: `tvr()` | refused, the same |
+
+**What the code holds.** `TypePattern` is read in four places: the stdlib (`reflect.anthill`,
+`TypePattern` and `TypeValuePattern`; `effects.anthill`, `Error.reify requires TypePattern[T = T1]`),
+the run time (`enter_reify_boundary` takes the `TypePattern` dictionary and dispatches its `admits`),
+the typer, and the refusals of a written row. In the typer:
+- `slots.rs`: a call of an op that `requires TypePattern[T = X]` is a BOUNDARY. Its `X` is read off what
+  the thunk raises, at the least type that admits every label (`fix_boundary_patterns`: `Boom` over
+  `Boom[Reason = String]` and `Boom[Reason = Int64]`, `?` over a bare `Error`). A slot of `X` the call
+  leaves open is closed there, as a type not known (`open_pattern_slots`), so a later use of the result
+  does not narrow it (`wi_bdvyw::a_brackets_open_slot_is_closed_at_the_call`: left open, the reason is
+  read as a `String` and the run dies on an `Int64`).
+- `synth.rs`: `TypeValue` at such a closed slot is answered by the slot itself, but only beneath a
+  `TypePattern` goal (`open_slot_beneath_pattern`); a `TypePattern` goal that leaves a slot out is
+  opened (`pattern_goal_opened`).
+The typer's discharge of an `Error` label does not read `TypePattern`: it reads the callback's
+declared `Error[X]` label (`effects.rs`, `error_labels_discharged`).
+
+**Two kinds of open part stay two.** A part inference leaves free, or a sort's parameter left
+unwritten, is answered UNWRITTEN (074 H5): `type_value[Option]()` is `Option`, and `type_admits`
+admits it on either side, since the value is of every such type (`none`). A slot a boundary closes is
+a type NOT KNOWN: `type_admits` admits it only where the pattern is open there. That is what keeps
+`reraise` sound: the raise again carries `Boom[Reason = ?]`, and `Boom[Reason = String]` does not
+catch a reason that was an `Int64`. So the step does not merge them. It removes `TypePattern`, and
+`TypeValue` answers at a closed slot wherever it is asked.
+
+**The plan.**
+1. `SortInfo` for every sort, an opaque one included (the user, 2026-12-17: "SortInfo should show all
+   sorts"). Then `Term`, `Symbol`, `FactRef`, `SourceId`, `NodeOccurrence`, `ConstraintId` and `Type`
+   get a `TypeValue`, and `term-raise` loads. It also lets the operation table see an opaque sort's
+   own operations (`opaque/opaque-implements`, "Left" above). The 13 tests that pin the refusal at
+   `Term` move.
+2. `TypePattern` and `TypeValuePattern` removed. `Error.reify requires TypeValue[T = T1]`; a generic
+   boundary writes `requires TypeValue[T = P]`. The run time reads the dictionary's `type_value()` and
+   asks `type_admits`, as a host raise point already does (`effects.rs`, `raise_point_admits`). A
+   boundary is still told by its signature: a `requires TypeValue[T = X]` whose `X` a callback's
+   declared `Error` label names. `TypeValue` at a closed slot is answered everywhere. A program's
+   `TypePattern.admits[T = X](t)` is written `type_admits(X, t)`.
+3. A whole `?` (the question below).
+4. §5.4's text: `TypePattern`'s paragraph goes; `TypeValue`'s says what a part left open is; §5.5's
+   `Error.reify` paragraph reads `TypeValue`. Shown to the user before it is applied.
+
+**Decided: a type nothing says is `?` where its `TypeValue` is needed** (the user, 2026-12-18). Asked
+whether `tvr[B = ?]()` and `tvr()` differ: they do not, as a `Type` or to the typer (a `?` in a bracket
+leaves the type to the arguments, as no bracket does). The user: "we should [not] have rules which
+reflect heuristic. It should be technical and deterministic … add extra complexity - better not",
+then "All answer ?". So `TypeValue.type_value[?]()`, `tvr[B = ?]()` and `tvr()` each answer `?`, the
+type not known, and `Error.reify(lambda () -> 0)` loads at `T1 = ?`. Where no `TypeValue` is needed,
+a type nothing says is refused as before (WI-270).
+
+### One spec, `TypeValue` — built (2026-12-18)
+
+**What changed.**
+1. Every sort has a `SortInfo`, an opaque one included (`kb/load.rs`): kind "abstract", no
+   constructor, no parameter. So an opaque sort (`sort Term = ?` in a namespace) has a `TypeValue`,
+   and its own operations are in its operation table.
+2. `TypePattern` and `TypeValuePattern` are gone (`reflect.anthill`). `Error.reify` requires
+   `TypeValue[T = T1]` (`effects.anthill`). The boundary reads the type its `TypeValue` evidence
+   names and asks `type_pattern_admits`, the test a host raise point asks (`eval/eval.rs`,
+   `enter_reify_boundary`, `boundary_admits`). It dispatched `TypePattern.admits` before.
+   `TypeValue` at an open slot is answered wherever it is asked (`synth.rs`,
+   `open_slot_type_value`), where it was answered only beneath a `TypePattern` goal. The refusal of
+   a written `provides TypePattern[…]` (`LoadError::HandWrittenTypePattern`) went with the spec. A
+   written `provides TypeValue[…]` is refused as before.
+3. In an operation body, a type a `TypeValue` is needed of, which nothing says, is `?`
+   (`slots.rs`, `open_types_a_type_value_needs`, called from `check_apply_call` after the call's
+   own inference and its defaults).
+
+**Measured, the `anthill` CLI** (`docs/measurements/077-s3b/one-tv/`), at e3415920c and now. The
+CLI shows the type not known as `!?`.
+
+| program | e3415920c | now |
+|---|---|---|
+| `term-raise`: `type_value[Term]()`; `Error.raise(t)` over `t: Term` | both refused at load | loads |
+| `whole-open`: `type_value[?]()`, `tvr[B = ?]()`, `Error.reify[T1 = ?](lambda () -> 0)` | three refusals | loads |
+| `not-known`: `type_value[?]()`, `tvr[B = ?]()`, `tvr()`, `Holder.tv(0)`, each in an operation, read from a rule | five refusals, the file not loaded | `!?` each |
+| `not-known`: `tvr[B = Int64]()`; `Error.reify(lambda () -> 7)` | (the file not loaded) | `Int64`; 7 |
+| `rule-body`: `?x <=> tvr()`; `Error.reify(lambda () -> pure(1), ?r)`, in rule bodies | refused at load, "nothing in the clause determines which … instance it means" | the same, naming `TypeValue` where it named `TypePattern` |
+| `reraise`: a caught `Boom` raised again | loads | loads |
+
+`reraise`'s value, "caught at Boom", is the row
+`wi_v69ps_s3b_type_not_known_test::a_payload_caught_at_a_pattern_is_raised_again_at_the_type_it_was_caught_at`.
+`TypeValue` is now both the type a raise carries and the pattern a boundary asks. The two
+readings of `?` stay apart: a pattern's `?` admits every type there, and a carried type's `?` is
+admitted only by a pattern's.
+
+**What the `?` rule leaves free.** A first version bound every free type a `TypeValue` clause
+names. Two tests broke, and each is now a case the rule leaves alone:
+- A parameter of the callee's sort that the call's result holds. `Bx.mk()` in `if c then
+  Bx.mk() else fill(Bx.mk())` was refused, "expected Bx[T = ?], got Bx[T = Int64]"
+  (`held_call_slot_said_test`). The call waits, and the other arm says `Int64`.
+- A boundary over a callback whose effect row has a tail. `g[R](f: () -> Int64 @ {R})` with
+  `Error.reify(f)` loaded at `?`, where e3415920c refused it. A boundary at `?` would catch
+  what the row leaves to `g`'s caller. It is refused as before, with `[T1 = ?]` written too.
+
+**A rule body says its types itself.** Three versions were measured:
+1. The rule run in rule bodies too. `raiseEither(?p, ?n)` had its `P` bound to `?`, where the
+   value of `?p` says it. The generic catcher cited from a rule loaded, its pattern `?`
+   (`wi_9wvt7_reify_rule_body_test::a_generic_catcher_cited_from_a_rule_is_refused_at_load`).
+2. The rule skipping a type held by the rule variables handed to the call. Those tests passed
+   again. But `rule pureThunk(?r) :- Error.reify(lambda () -> pure(1), ?r)` loaded, and its
+   column was refused where a goal cites it, "nothing fixes its `E`". The clause's own typing
+   (`opened_for_the_clause`) reads the `?` as an unknown foreign to the clause, and reads the call
+   at its declared result.
+3. That reader told the `?` is no unknown. `pureThunk` answered `ok(value: 2)`. But two programs
+   that loaded at e3415920c were refused, "expected Result[E = Shape[T = ?], T = Int64], got
+   Result[E = Shape[T = ?], T = Int64] … two different unknowns"
+   (`a_spec_as_the_payload_is_caught_in_a_rule_body`,
+   `a_rule_body_boundary_infers_a_tuple_pattern`). The boundary's inference makes its own `?`
+   for a part the labels leave open, before the clause's type is read.
+
+So the rule is an operation body's. A clause's calls take their dictionaries from the clause's
+values when it runs. A type nothing in the clause says has no value to take one from, and the
+rule-body gate refuses it at load, as at e3415920c
+(`wi_v69ps_s3b_type_not_known_test::a_rule_body_says_its_types_itself`).
+
+**Older, found on the way, not changed.**
+- `rule viaHolder(?x) :- ?x <=> Holder.tv(0)`, where `Holder.tv` requires `TypeValue` at its
+  sort's `V`, loads. Its query panics, "requirement param `__req_typevalue` not bound in caller
+  frame". The same at e3415920c. The rule-body gate does not refuse a requirement an operation
+  writes at a parameter of its sort that nothing in the clause fixes. In an operation body the
+  call was refused at e3415920c, and is `?` now.
+- `operation bareRaise() -> Int64 effects {Error} = 1` with `rule bareThunk(?r) :-
+  Error.reify(lambda () -> bareRaise(), ?r)` loads, and a query of `bareThunk` is refused, "the
+  type of `bareThunk`'s column `_1` is left open at this goal … nothing fixes its `E`". The same
+  at e3415920c.
+- `TypeValue.type_value()`, with no bracket, is refused at load, "a call of
+  `anthill.reflect.TypeValue.type_value` that names no instance of `anthill.reflect.TypeValue`".
+  The same at e3415920c. It is the bracket-less rule's (`receiver_less_call_names_no_instance`,
+  decided 2026-10-17), which runs before the `?` rule. `TypeValue.type_value[?]()` answers `?`.
+
+**Tests moved.** A test that pinned a refusal at `Term` moved to `s.V`, the slot a parameter's
+type leaves unwritten (`sort Src { sort V = ?; entity src(v: V) }`, `s: Src`), which has no
+`TypeValue`. Beside it a row over `Term` now drives `Term`'s `TypeValue`. Replaced:
+`evidence_that_names_no_payload_sort_is_refused` by
+`a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known`;
+`a_part_with_no_instance_beside_the_callers_parameter_is_its_refusal` by
+`a_part_beside_the_callers_parameter_leaves_the_clause_as_what_the_call_lacks`;
+`a_raised_term_is_refused_at_load` by `a_raised_term_is_caught_at_its_type`. Deleted:
+`a_forged_admits_beside_the_one_row_is_refused_at_load`, since `TypePattern`'s written row is
+gone. New: `a_component_of_an_opaque_sort_has_an_instance`, and the file
+`wi_v69ps_s3b_type_not_known_test.rs`.
+
+### Back-outs (MEASURED 2026-12-18)
+
+Temporary switches in `open_types_a_type_value_needs` and at its call, removed after. A
+selected run over the 24 files around the change, 375 tests; with the change, 375 / 0.
+
+| backed out | fail |
+|---|---|
+| the rule binding nothing | 4: `a_type_value_nothing_says_is_the_type_not_known`, `a_boundary_over_a_closed_row_catches_at_the_type_not_known`, `wi_sqzpq …::a_parameter_left_unbound_is_the_type_not_known`, `wi_9wvt7_error_reify …::a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known` |
+| a parameter of the callee's sort that the result holds, bound too | 1: `held_call_slot_said_test::a_type_value_an_arm_leaves_open_is_answered_at_the_join` |
+| a boundary over an open row, bound too | 1: `a_boundary_over_an_open_row_is_refused` |
+| the rule run in a rule body too | 3: `a_rule_body_says_its_types_itself`, `wi_9wvt7_reify_rule_body …::an_unfilled_pattern_slot_is_refused_where_it_is_written`, `…::a_generic_catcher_cited_from_a_rule_is_refused_at_load` |
+
+### The review (/code-review high, 2026-12-18)
+
+Six findings. Two fixed, with a row each; the rest left, for the user or as they are.
+- Fixed: a generic boundary written `requires TypeValue[P]` was no boundary, where `requires
+  TypeValue[T = P]` is one (`pattern_vars` read the named spelling alone). Its call over two
+  `Boom` labels was refused; it answers 9 now, as the named spelling does
+  (`a_generic_boundary_is_told_by_either_spelling_of_its_clause`).
+- Fixed: the open-row case read every callback's row. Now it reads only a callback whose declared
+  row holds a label the boundary catches by. `catch2[P, R](f: () -> Int64 @ {Error[P]}, g: () ->
+  Int64 @ {R})`, handed a thunk that raises nothing as `f`, answers 8; e3415920c refused it
+  (`another_callbacks_open_row_leaves_the_boundary_at_the_type_not_known`).
+- Left, for the user: an operation's OWN type parameter that its result holds is made `?` at
+  once. `tyOf(if c then mk() else some(5))`, over `mk[B]() -> Option[T = B] requires
+  TypeValue[B]`, is refused, "expected Option[T = ?], got Option[T = Int64]". The other arm says
+  `Int64`. At e3415920c it was refused too, "expected a type for 'B', got unconstrained". A sort's
+  parameter waits for the join (`HeldCall`); an own parameter is refused before any call is held
+  (WI-270), so making it wait is a change to the held-call path.
+- Left, for the user: `TypeValue.type_value()` with no bracket (above, "Older").
+- Older, left: the rule-body `Holder.tv(0)` panic (above, "Older").
+- Left as it is: the boundary no longer checks which provider its evidence came from. A sort's own
+  dictionary would be read as that sort's type. No entry hands one since the untyped host entry
+  went (WI-20261113-S4D63).
+
+### The gate (MEASURED 2026-12-18)
+
+`scripts/test.sh`: 13 705 / 0 / 26, 36 binaries. `ANTHILL_TEST_OPT=2 scripts/test.sh -p
+anthill-core`, before the review's two fixes: 12 607 / 0. `scripts/families.sh` green, no verdict
+moved. scaland `sbt testFull`: 872, 0 failed (`BootstrapTest` parses `effects.anthill`). Not run:
+the node-carrier control, which has 29 older failures of its own (carried, not this step's).
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md, in these places:
+- §5.4, `TypeValue` cannot be provided. A free parameter nothing fixes is `?`, the type not known,
+  in an operation body; a rule body refuses the call at load. `sort Term = ?` written directly in
+  a namespace is the exception: there `?` does not mean the type not known, and the line declares
+  an opaque sort, which has a `TypeValue`: `type_value[Term]()` is `Term`. The examples of a type
+  with no `TypeValue` moved from `Term` to `s.V`.
+- §5.4, a new paragraph: a type a `TypeValue` is needed of, which nothing says, is `?`. Two types
+  are not made `?`: a parameter of the callee's sort that the result holds, and a boundary's
+  pattern over a callback whose effect row has a tail. A rule body says its types itself. H5's
+  sentence follows it.
+- §5.4, the pattern paragraph: a `TypeValue` is also a pattern; `TypePattern` and its one row are
+  gone; the test is `anthill.reflect.type_admits`.
+- §5.7, `Error.reify`: `requires TypeValue[T = T1]`; over a thunk that raises no `Error` label it
+  is `?` in an operation body where the row has no tail, and refused over a row with a tail. The
+  raise paragraph names a type parameter or an unwritten slot as the type with no `TypeValue`.
+- §8.7, the rule-body reify paragraph, its last sentence, and the `ErrorTag` history.
+- §5.3, the `SortDomain` line: `(Term) -> Int64` has none since `Term` has none.
+- §5.2, the unspecified sort: inside a sort body a type parameter; directly in a namespace the
+  exception, an opaque sort (proposal 074 §2). *Not yet:* an opaque sort has no declaration of
+  its own. The user, 2026-12-18: "we can say exception (? in namespace, which is now opaque). I
+  think later we change syntax to have opaque own declaration". No ticket filed for the syntax.
+- §8.7, namespaces, and §5.1, where a provision is written: two sentences that said `sort T = ?`
+  never stands directly in a namespace, or called it an alias. Both were older than this step:
+  the loader has read it as an opaque sort since proposal 074 §2.
+
+### One domain per sort, made at the call — built (2026-12-18)
+
+The step decided 2026-12-16 ("One domain per sort"; "`SortDomain` made at the call, a written one
+first — analysis", above).
+
+**What changed.**
+1. A domain written for one type of its sort only is refused at load
+   (`LoadError::SortDomainOffItsCarrier`, `DomainOffItsCarrier::OneTypeOnly`;
+   `typing::sort_domain_off_its_carrier`, `binds_its_own_parameters`). A binding is the sort's own
+   type where each parameter is bound to itself, by name (`Inside[T = T]`) or by position
+   (`Inside[T]`), or left out. A parameter left out (`Inside`, `Inside[T = ?]`) passes this check,
+   but the provision then does not say that the `T` its condition `SortDomain[T = T]` reads is
+   the type's: it is refused at load anyway, "`Inside` provides `SortDomain`, which requires
+   `Fillable`, but `Inside` does not provide `Fillable`", and at each call, "provides it but
+   leaves `T` open" (MEASURED 2026-12-18; `Inside[T = T]`, `Inside[T]` and `SortDomain[Inside[T]]
+   :- SortDomain[T]` load and count 2 at `Colour` and at `Bool`). The refusal names the own type to write it for: "Write it for
+   `Inside[T = T]`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` reads;
+   or delete this clause, and the sort has the domain its constructors make". `Duo[A = A, B = A]`
+   is refused too; its own type is `Duo[A = A, B = B]`.
+2. A sort's `SortDomain` and `Fillable` are made at the call where the sort writes no provision of
+   them (`typing::domain_made_at_the_call`). The provider search builds them before it asks any
+   provision (`synth::sort_domain_instance`, beside `sort_type_value_instance`): the sort, holding
+   `SortDomain`'s own chain, the sort's `requires`, and the `SortDomain` of each parameter its
+   domain reads (`typing::made_domain_conditions`), each slot found as a stored row's was
+   (`resolve_dictionary_slot`). The layout reads the same conditions (`provision_layout_key`,
+   `provider_dict_chain`), so `sort_domain_derive`'s layout check holds unchanged.
+3. No row of either is stored. `sort_domain_derive::run` keeps only its layout check;
+   `eq_derive::assert_derived_provision` had no other caller and went.
+4. An arrow is read as its `Function` application, and `Nothing` as its sort
+   (`synth::domain_sort_of`), as `TypeValue`'s builder reads them. `Function`'s stored row had
+   matched an arrow.
+5. The dispatch gate (`carrier::resolve_at_goal`, `synth::instance_built_by_the_resolver`) does NOT
+   count a made domain. It was added, and backed out failed nothing: the gate is asked of an
+   operation's call, and neither `SortDomain` nor `Fillable` declares an operation. It went; the
+   gate's doc says why.
+6. Tests: `common::sort_provisions_outside_domain` went. No domain row is derived, so a row of it
+   in a listing is one a fixture wrote.
+7. A value of a sort with a domain is a `SortDomain` value, as with the rows stored. `SortDomain`
+   has no dictionary, so a value typed at it is a value of one of its providers. The readers that
+   ask whether a sort provides a spec (`sort_provides`), and at which binding
+   (`provider_spec_view_bindings`), read the made provision where no row stands
+   (`typing::made_domain_view`): `T` at the sort's own type, `S[P = P, …]`, which the domain entry
+   now holds (`SortDomainEntry::own_type`, built as the stored row's head was). Found by probing
+   after the suite passed: no test held it.
+8. Where `SortDomain` or `Fillable` has any provider (`spec_has_any_providers`), a sort with a
+   domain counts: the stored rows made it true wherever any sort had a domain.
+9. The layout caches are cleared once the domains are recorded (`load_phase_inner`, after
+   `derive_sort_domains`): the made layout reads `kb.sort_domains`. The pass that stored the rows
+   cleared them before.
+
+**A value where a `SortDomain` is expected** (`docs/measurements/077-s3b/sd/value.anthill`,
+`value-ret.anthill`; the debug CLI's `check`):
+
+| spelling | rows stored | made, before item 7 | made |
+|---|---|---|---|
+| `f(red)`, `f(x: SortDomain)` | loads | refused: "expected SortDomain, got Colour" | loads |
+| `fC(red)`, `fC(x: SortDomain[T = Colour])` | loads | refused | loads |
+| `fW(wrap(v: red))`, `fW(x: SortDomain[T = Wrap[T = Colour]])` | loads | refused | loads |
+| `fF(wrap(v: red))`, `fF(x: Fillable)` | loads | refused | loads |
+| `holder(d: red)`, `entity holder(d: SortDomain)` | loads | refused | loads |
+| `count([red])`, `count(xs: List[T = SortDomain])` | loads | refused | loads |
+| `rule r(?x: SortDomain) :- ?x = red` | loads | refused | loads |
+| `g() -> SortDomain = red` | refused: "an abstracting return" | refused: "expected SortDomain, got Colour" | refused: "an abstracting return" |
+
+`r(?x)` answers one conditional solution either way, its residual `domain(?_, SortDomain), eq(?_,
+red)`: a spec has no domain. Older, not changed.
+
+**Checked, no change.** `Dictionary.instance[SortDomain[T = Colour]]()` is refused either way before
+any provider is asked: "nothing in `SortDomain`'s chain declares an operation, so it has no
+dictionary". So the reader that falls back to a spec as its own provider when no row stands
+(`instances.rs`, `dictionary_instance_call`) is not reached. The readers that list every provider
+of a spec (`provides_rows_of_spec`) now see written domains only. One is reached with `SortDomain`,
+the refusal of a domain written at a tuple, which asks about written rows. The others serve
+operation calls, witness provisions or type-constructor inference; no program measured reaches
+them with `SortDomain` or `Fillable`, which declare no operation.
+
+**Measured, the debug CLI** (`docs/measurements/077-s3b/sd/run.sh`), made at the call and with the
+rows stored again by a temporary switch (`ANTHILL_SD_STORED=1`, which also makes nothing at the
+call): every program answers the same, 69 lines alike. With the one-type refusal, `inside`,
+`inside-bool` and `generic-inside` are each refused with one error, the new sentence; at 9637f3be6
+they loaded, and `inside`'s `colIB` answered nothing, silently, while the search refused
+`countAt[X = Inside[T = Bool]]`. New programs:
+
+| program | answer (either way) |
+|---|---|
+| `fillable`: `Fillable` at `Plain` (no domain written), `Inside` (its own conditional one), `V` (an unconditional one), `Colour` | 1 each |
+| `open`: `countAt()` with nothing saying `X`; a guard `declaredSD(?w)` with nothing saying `A` | refused before the search: "expected a type for 'X', got unconstrained"; "the clause declares none, and a rule takes no dictionary it does not declare" |
+| `requires`: `Hue requires Base2`, nothing providing it | refused, `check`: "no provider answers `sdr.Base2`"; `countAt`: "a provision answers it, but `sdr.Base2` beneath it does not hold" |
+
+So a goal whose type is open does not reach the search in these spellings, and the made domain
+holds the sort's `requires` as the row did.
+
+**Older, found on the way, not changed.** A written domain's `fill` head is not typed at the
+provision's type (since S2b, 2026-12-03).
+- `own-narrowfill`: `provides SortDomain[T = Inside[T = T]] where rule fill(inside(v: red)) :- true
+  end` loads. `countAt[X = Inside[T = Bool]]` answers 1: it counts `inside(v: red)` as an
+  `Inside[T = Bool]`. Unsound. `colIB` answers nothing.
+- `foreign-fill`: `Hue`'s written `fill(red)`, `red` a `Colour`, loads. `colH` answers nothing;
+  `countAt[X = Hue]` answers 0.
+
+**Tests moved.**
+- `wi_hwd8a …::a_written_sort_domain_at_a_tuple_is_refused`: its control wrote `Inside`'s domain
+  for `Inside[T = (Colour, Colour)]` alone, which loaded. It is refused now by the one-domain
+  rule, with one error. The control writes `Inside[T = T] :- SortDomain[T = T]`, and
+  `countAt[X = Inside[T = (Colour, Colour)]]` answers 9.
+- `wi_5g28a …::every_sort_with_a_domain_gets_its_rows` became
+  `every_sort_with_a_domain_has_one_made_at_the_call`: no row is stored, and `Colour`'s and
+  `Wrap[T = Colour]`'s domains answer 3 each through a rule body.
+- `wi_je2mt …::a_sort_no_provision_speaks_for_derives_its_own_domain` became
+  `…_has_its_own_domain`: three colours, and no row.
+- `wi869 …::a_conditional_provisions_goals_answer_a_reflect_query`: 12 rows, where 16 counted
+  `Pair`'s two derived domain rows.
+- New: `wi_v69ps_s3b_one_domain_per_sort_test.rs`. Beside the tests of the one-type refusal and of the
+  made domain: `a_value_of_a_sort_with_a_domain_is_a_sortdomain_value` (item 7) and
+  `a_rule_passes_on_no_sortdomain_it_does_not_declare` (item 8: `rule open(?x, ?n) :- ?n <=>
+  D.tag(?x)`, `tag` requiring `SortDomain[T = X]`, is refused at load; with item 8 backed out it
+  loads, and `open(green, ?n)` answers 1).
+
+**Back-outs** (MEASURED 2026-12-18, temporary switches since removed; the 67 test files that use a
+domain, 910 tests, optimized):
+
+| backed out | fail |
+|---|---|
+| nothing | 0 |
+| nothing made at the call, no row stored | 224, in 47 files |
+| an arrow read as its `Function` application (item 4) | 13 (`s3b6b` 3, `s3b6pp_check_at_load` 4, `s3b6pp_provider_chains` 4, `s3b6p` 1, `hwd8a` 1) |
+| the one-type refusal (item 1) | 2 (the new test; `hwd8a`'s tuple refusal) |
+| the made binding (item 7) | 1, the new value test |
+| `spec_has_any_providers` (item 8) | 0 of the 910; the new rule test, written for it, fails |
+| the rows stored again (`ANTHILL_SD_STORED=1`) | 15: 4 assert no row stands, 11 list a sort's provisions exactly; every answer the same |
+| a written row answering in place of a made one | 0, by design: a block's conditions are the domain's (S2b), so the two are one dictionary. A one-line provision is the exception, below |
+| the layout caches cleared (item 9) | 0, by design: no pass lays a domain's dictionary out before `derive_sort_domains` |
+
+**Load cost** (the release CLI, `docs/measurements/077-s3b/sd/empty.anthill`, the stdlib's sealed
+load; minimum of 11 runs each, made and stored interleaved): made 431.2 ms, stored 456.6 ms, 5.6%
+less; `sort_domain_derive::run` 0.69 ms, where it was 1.32 ms. A first run, not interleaved, gave
+427.5 ms and 457.0 ms.
+
+**Older, found on the way, NOT CHANGED: a one-line written `SortDomain` provision is not checked
+like a block.** A block's conditions must be `SortDomain` at the sort's parameters (S2b). A
+one-line provision's are not checked, and the derived `fill` reads its dictionary by position. The
+layout check counts the slots; it does not see what they hold. Same made and stored.
+- `Box provides SortDomain[T = Box[T = T]] :- Tagged[T = T]`, where a witness `W provides
+  Tagged[T = Colour]`: `SortDomain[T = Box[T = Colour]].fill(?x)` answers `box(v: w1)`,
+  `box(v: w2)`, `box(v: w3)`, `W`'s values in a `Box[T = Colour]`; `countAt[X = Box[T = Colour]]`
+  answers 3. Unsound.
+- `Pair provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = B], SortDomain[T = A]`, the
+  order swapped: `fill` at `Pair[A = Colour, B = Bool]` answers `pair(a: true, b: red)`, … (6).
+  Unsound.
+- The typed columns answer right: they build the provider from the type.
+- And such a sort's `Fillable` is made from its constructors' domain, beside the written
+  `SortDomain` (review finding): the two read different dictionaries where the conditions differ.
+- `Box provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]`, the domain's own condition,
+  answers right: `box(v: red)`, `box(v: green)`; 2.
+
+**The review** (/code-review high, 2026-12-18), six findings:
+1. The one-line provision, above: pre-existing, for the user.
+2. `Fillable` made beside a written one-line `SortDomain`: the same hole, for the user.
+3. `sort_provides` reaching `SortDomain` through another sort: not reachable. A data sort cannot
+   be provided ("declares constructors, which makes it a DATA sort"), and a spec has no domain
+   (`requires SortDomain[T = Sp1]` is refused at its call).
+4. A binding with one variable in two slots (`Pair[A = ?x, B = ?x]`): refused at load already, by
+   the `Fillable` requirement.
+5. `made_domain_conditions`' empty answers, which its callers rule out: made `expect`s.
+6. The written-row answer has no test: by design, as above, until the one-line provision is
+   decided.
+
+**The provision oracle** (MEASURED 2026-12-18, `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2
+scripts/test.sh -p anthill-core`): on the shared base, 10 934 / 0 / 7 in `wi_tests`, the oracle
+observed ON; with `ANTHILL_TEST_TWO_STEP_LOAD=1`, the same, the recipe observed TWO-STEP.
+`scripts/families.sh`: green, no verdict moved.
+
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with this step): `scripts/test.sh` 13 711 / 0 / 26,
+36 binaries. No stdlib file changed.
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md §5.3, after the paragraph that defines `Wrap` and `countAt` ("How `fill` is
+threaded"): **A sort has one domain**. Shaped with the user: a full program first, then its point;
+positional type arguments throughout; `Inside` written out in the text, so every name it uses is
+defined there. Its programs are in `docs/measurements/077-s3b/sd/` and `run.sh` runs them:
+`one-type.anthill` (refused at load), `every-type.anthill` (3 at `Inside[Colour]`, 2 at
+`Inside[Bool]`), `bare-tag.anthill` (1 and 1), `bare-inside.anthill` (refused at load).
+
+Asked by the user on the way, and answered with those programs:
+- Why a domain written for `Inside[Colour]` only is refused. It gives `Inside[Bool]` no values,
+  and giving `Inside[Bool]` the constructors' values instead gives `Inside[Colour]` two lists of
+  values (the analysis of 2026-12-16, above).
+- Whether `T = ?`, or the bare `Inside`, says "every type". Both do, and neither is `T`: in
+  `sort Inside[T]` the bare `Inside` is `Inside[?]`, a logical variable other than `T` (§5.3, "the
+  sort's bare name there is another instance, its slots at `?`"). So it serves where nothing reads
+  `T` (`Tag[T]` with `entity tag`), and is refused where a condition reads `T`
+  (`SortDomain[Inside] :- SortDomain[T]`). That refusal names `Fillable` ("`Inside` provides
+  `SortDomain`, which requires `Fillable`, but `Inside` does not provide `Fillable`"), not its
+  cause; offered to the user, not asked for, left as it is.
+- `Self` in the binding. `provides SortDomain[T = Self] :- SortDomain[T = T]` loads on one line
+  and counts 2 and 2; with a block whose `fill` calls `SortDomain[T = T].fill(?x)`, or
+  `SortDomain[T].fill(?x)`, it is refused, "a companion receiver's type bracket is not read
+  here", where the same block under `Inside[T]` loads. Older, not changed.
+
+Decided with the user (2026-12-18): "So, if Inside have type-param T, then domain should be for
+Inside[T]. (or Inside. Note, that type-parameters are synomim to ligical type-vars)"; then the text,
+"Apply as shown".
+
+### The old domain spellings, removed (built 2026-12-18)
+
+Decided with the user (2026-12-18): "but we removed domain ? Where it left - it need to be
+removed"; "as the next step"; then "we can not bother. Just delete all special handling of
+domain".
+
+**What was removed.** Two spellings that read or wrote a sort's domain outside `SortDomain`:
+- The derived VALUE FACE `<Sort>.domain` (WI-20260911-WT8WG). Before, this loaded:
+  ```anthill
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  rule viaGoal(?x) :- Colour.domain(?x)
+  sort Driver
+    operation qFace() -> Int64 effects {Error} = Colour.domain.takeN(5).length()
+    operation qList() -> Int64 effects {Error} = List[T = Colour].domain.takeN(5).length()
+  end
+  ```
+  `viaGoal` answered `red`, `green`, `blue`; `qFace` 3; `qList` 5. Now the loader mints no
+  `.domain` name, so each of the three is refused at load as an unknown name is ("names
+  nothing", "unknown functor"). A domain wanted as a value is a typed rule cited by name:
+  `rule colours(?c: Colour) :- true`, `colours.takeN(5)` is 3.
+- A sort's own `rule domain(?x)`, which REPLACED the sort's derived domain. Before,
+  `sort Hue { entity hr; entity hg; rule domain(?x) :- ?x <=> hr() }` gave `?x: Hue` and
+  `SortDomain[Hue].fill` the one value `hr`. Now it is an ordinary rule: the column and `fill`
+  give `hr`, `hg`, and `Hue.domain(?x)` gives `hr`.
+- With them, three refusals: a 2-ary `domain` in a sort ("has a 2-ary clause"), a `domain` rule
+  beside a `SortDomain` block ("writes its domain twice"), and a `domain` rule in a sort with type
+  parameters (WI-743). Each refused a spelling that no longer means anything special.
+
+The programs are in `docs/measurements/077-s3b/old-domain/` (`face.anthill`, `body.anthill`);
+`run.sh` runs them through the CLI, `before.txt` on 9637f3be6 with the `SortDomain` step and
+`after.txt` with this one.
+
+**Sites.** `kb/load.rs`: `mint_domain_value_face_name`, `DefinePass::exit_scope` and the
+free-standing `entity E`'s mint removed; `derive_sort_domains` reads a `SortDomain` block only.
+`kb/fill_derive.rs`: `value_face_symbol`, `emit_value_face`, `is_finite_primitive_qn` removed; an
+infinite primitive's `fill` is the internal `<P>.__fill` (it was `Int64.domain`), as every derived
+sort's is. `kb/mod.rs`, `layer.rs`, `deep_clone.rs`: the `domain_value_face_declined` record
+removed. `kb/typing/relation.rs`, `rule_dispatch.rs`: `domain_value_face_refusal` removed. The
+labels of a derived domain's cases are unchanged (`IntList.domain-i_cons`).
+
+**Where a sort has no domain, the refusal says why.** The value face carried the reason the
+derivation recorded (`KnowledgeBase::sort_domain_decline_reason`): `Hs.domain(?x)`, over
+`sort Hs[T] { entity hs(m: Map[K = T, V = Unit]) }`, was refused naming the field. With the face
+gone nothing read the record, and `SortDomain[Hs[T = Int64]].fill(?x)` was refused "no impl
+provides `SortDomain`; declare `provides …` on the carrier or on a witness sort", advice that
+cannot repair a field (review finding). Now: "`Hs` has no domain, so no provider answers
+`SortDomain` at it: field `m` of constructor `Hs.hs` has a type with no `SortDomain`"
+(`typing::synth::declined_domain_of`).
+
+**Tests.** `wi_v69ps_s3b_old_domain_spellings_test` (new, 4 rows): the face names nothing, with
+the control `colours` (3); a rule named `domain` is ordinary (2, 2, 1); a second load does not
+double the domain (3 clauses); a sort with no domain says why, with the control `Hs` over a
+`Bool` field (2). `wi_wt8wg_domain_value_face_test` deleted (17 rows, all of the face; its
+kernel-test row is held by `wi_dapcn_s35e_no_type_off_a_value_test` and others). Moved to the new
+spellings: `wi743` (the narrowing written in a `SortDomain` block; the explicit member goal on
+`Colour.__fill`; the 2-ary refusal's row deleted), `wi_5tk6b` (`Int64.domain` names nothing),
+`wi_shed7` (`List[T = Letter]`'s domain cited through a typed rule), `wi_g8e02` (the face's label
+row taken out), `wi_v69ps_s3b6pp` (the face-refusal row deleted), `wi_v69ps_s3b_check_member`
+(`Pal` writes a block), `wi_v69ps_provision_rule_members` (the "twice" row deleted), and the
+docs of `wi_5g28a`, `wi_yr3n7`, `wi_9wvt7`. The example `classic-mini/map-colouring` counts its
+colours with `colours.takeN(9)` (README too): 6 and 3, as before.
+
+**Back-outs** (MEASURED 2026-12-18). The removal: `before.txt` against `after.txt`, above —
+`the_value_face_names_nothing` and `a_rule_named_domain_is_an_ordinary_rule` fail on the build
+before. The reason: `declined_domain_of` answering `None`, `a_sort_with_no_domain_says_why` fails
+and the three other rows pass.
+
+**The review** (/code-review high, 2026-12-18), four findings: the reason nothing showed (fixed,
+above); a leftover alias in `derive_sort_domains` (fixed); kernel-language.md still describing
+`<Sort>.domain` (applied, below); WI-20260911-WT8WG open for a feature now removed (asked of the
+user).
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with the `SortDomain` step and this one):
+`scripts/test.sh` 13 696 / 0 / 26, 36 binaries (13 711 − 17 − 2 deleted + 4 new).
+`scripts/families.sh`: green, no verdict moved. One stdlib file changed, a comment
+(`reflect.anthill`).
+
+**Measured for the next step.** `docs/measurements/077-s3b/rule-member/` (`run.sh`,
+`before.txt`): a one-line `provides` of a spec with an operation member takes the sort's own
+operation (`op-oneline`, 7); one of a spec with a rule member does not take the sort's own rule
+(`rule-oneline` warns at run time, "implements no rule `pick`"; `sd-oneline` ignores the sort's
+own `fill`). The user (2026-12-18): "It should be the same." The spec text for it is shown, not
+applied.
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md, four places:
+- The labels of derived clauses (§1, "A clause the loader derives has a label too"): the clause
+  "and a sort domain's own clause `<Sort>.domain`: the principle's and the domain's own names"
+  deleted. The next sentence was kept as shown: "A domain's case for a constructor is labeled with
+  the domain's name, `-` and the constructor's (`IntList.domain-i_cons`)". It now says "the
+  domain's name" where §5.3 says a sort's domain has no name; a wording without it was offered to
+  the user.
+- §5.1, the derived members of a closed sort: the `<Sort>.domain` bullet deleted.
+- §5.3, the heading "A closed sort defines its DOMAIN": "; the value face, WI-20260911-WT8WG"
+  dropped.
+- §5.3, the three paragraphs "`<Sort>.domain` is the VALUE face …", "`<Sort>.domain` is superseded
+  by `SortDomain[T].fill` …" and "Any sort may write its own `domain` …" replaced by: "A domain
+  wanted as a value is a typed rule cited by name. `rule colours(?x: Colour) :- true` holds every
+  `Colour`. `colours.takeN(5)` gives three rows. A sort's domain has no name of its own:
+  `Colour.domain` names nothing. A rule named `domain` in a sort's body is an ordinary rule." What
+  the third paragraph said that still holds, that a written domain refutes a value of its sort it
+  does not list, is said where a written domain's `check` is (§5.3, "A written domain's `check` is
+  derived from its `fill`"; and "A written domain may list fewer values than its sort has").
+
+Decided with the user (2026-12-18): "Apply as shown".
+
+### A `provides` line takes the sort's own rules (built 2026-12-18)
+
+Decided with the user (2026-12-18): "It should be the same." — a rule member is taken as an
+operation member is. The spec text (kernel-language §8.7), "Apply as shown": "A `provides` line
+with no block uses the sort's own operations and rules of the names the spec declares; its
+conditions reach no body. A rule written inside a `where` block belongs to the block only. A name
+written both in the sort and in its block is refused at load. If neither writes a name, the
+spec's default or the derived one is used. If there is none, the `provides` line is refused at
+load."
+
+The program it is about:
+
+```anthill
+namespace demo
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[T = Colour]
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end
+```
+
+Before, `q` warned at run time, "`Colour` implements no rule `pick` of `Pick`", and answered
+nothing. Now it answers `red`.
+
+**What was built.**
+- The parse IR says whether a `provides` clause has a block, and the names of the rules it writes
+  (`ProvidesClause::block_rules`); the loader keeps them on `WrittenProvidesClause`.
+- `load::file_line_members`, at the drain after `file_block_members`: for a clause with no block,
+  or a block of operations alone, each rule member the spec declares is the provider's own rule
+  of that name (`load::own_rule_of`). It is filed as written in the sort
+  (`kb::WrittenIn::Sort`). A provider that writes none is refused. A forwarding (`Mid provides
+  Pick[T = T]`) owes nothing (`typing::written_provision_forwards`).
+- `load::file_block_members`: a member a block does not write is the provider's own rule of that
+  name, as an operation the block does not write is the provider's own (MEASURED for operations,
+  before the step: a block that writes `b` beside a sort's own `a` answers 1 for `a` and 2 for
+  `b`). Where neither writes it, the block is refused, and the sentence now names the sort.
+- `load::derive_sort_domains`: a `provides SortDomain` line takes the sort's own `fill` as its
+  domain, and its own `check` beside it. With no own `fill`, the domain is derived, as before.
+- Refused at load, new: a name written in the sort and in its block (`Loader::admit_block_rule`);
+  a member rule that takes another number of arguments than the spec declares
+  (`load::member_arity_misfit`), in a block too — before, a block's `pick(red, red)` for `rule
+  pick(?x)` loaded and the dispatch answered nothing; a block's `fill` beside the sort's own
+  `check`, and a sort's own `check` on a line with no own `fill` (not built: a domain's `fill`
+  and `check` are read in one place); a written `fill` on a `Fillable` provision, in a line or a
+  block — `Fillable`'s `fill` is the sort's domain and `fill` under a `Fillable` requirement is
+  not dispatched, so it was read by nothing, and before it loaded and the derived domain
+  answered; and a line beside an unconditional block of the same spec at the same sort, which
+  §8.7 already forbids ("a spec provided in two clauses may not carry a block yet"), and which
+  loaded before with the block's rule answering. Beside a conditional block, the block's own
+  refusal ("in another clause too") is the one report, and the line adds none.
+- The dispatch reads the sort's own rule as an ordinary rule: `WrittenIn` is on the rule-member
+  table and on `SortDomainKind::Written`. `lower_apply_member` and `fill_goal` hand it no
+  dictionary; the waiting clause in front of its `check` hands its cases nothing; the weave of a
+  conditional block's reads skips it; a copy of its `fill` in a derived `check` is not read as a
+  block's clause (`KnowledgeBase::is_clause_of_a_block`). No program that loads tells these apart
+  today: a sort's own rule that reads its spec at its own parameter is refused at load
+  (`rule-cond`, `rule-cond2`, `rule-cond3`, `sd-cond`), so a dictionary has nothing to reach.
+
+**Measured.** `docs/measurements/077-s3b/rule-member/` — `run.sh`, 29 programs; `before.txt` on
+the build before the step, `after.txt` on the build after. The build before was made in the
+scratchpad from 9637f3be6 with the saved `SortDomain` step and the removal step's diff applied,
+without that step's two review fixes, which touch no rule member; on the six programs measured
+earlier on the real build, it printed the same, but for the paths. What moved:
+
+| program | before | after |
+|---|---|---|
+| `rule-oneline`, `rule-req`, `witness`, `cond-line`, `own-reads`, `op-block-own` | run-time "implements no rule `pick`" | `red`; 1; `green`; `box(v: a)`; `red`, `green`; `red` |
+| `sd-oneline` | `hr`, `hg` | `hr` |
+| `sd-check` | `hg` holds | `hg` refuted (the sort's own `check`) |
+| `sd-own-reads` | `hr`, `hg`, `hb`; 3 | `hr`, `hg`; 2 |
+| `block-own` | refused: the block writes no `pick` | `pick` `green` (the sort's), `spare` `red` (the block's) |
+| `rule-noown`, `rule-arity` | loaded; run-time "implements no rule" | refused at load |
+| `rule-both`, `sd-both` | loaded; the block's rule answered | refused at load |
+| `block-arity` | loaded; no answer | refused at load |
+| `sd-mixed`, `sd-owncheck` | loaded; the derived `check` answered | refused at load |
+| `fillable-line`, `fillable-block` | loaded; the derived domain answered | refused at load |
+| `block-and-line` | loaded; the block's `pick` answered, `red` | refused at load: "provides `Pick` in another clause too, which has a `where` block" |
+
+Unchanged, by design: `op-*`, `rule-block`, `spec-forward` (`red`), and the four `*-cond*`
+refusals.
+
+**Tests.** `wi_v69ps_s3b_line_rule_members_test` (new, 7 tests). Back-outs, MEASURED one at a
+time with temporary switches, each named at its test: the line's filing (5 tests fail), the
+`SortDomain` line (2), the both-check (1), the arity check (1), the block's own fallback (1), the
+mixed refusal (1), the forwarding guard (1), the `Fillable` block refusal (1). The five dispatch
+branches above, backed out one at a time, fail nothing, as said.
+
+**Moved.** `wi_v69ps_provision_rule_members_test`'s `DOMAINS` wrote a rule of `Colour`'s own
+named `fill` beside its `SortDomain` block (decided 2026-12-03: "a head in a block always names
+the block's own rule", so the two stood apart). §8.7 now refuses the pair; the row keeps the
+block's domain and `Nat`'s recursion, and the pair's refusal is `both_fill` in the new test.
+
+**The review** (/code-review high, 2026-12-18), six findings. Fixed: a `Fillable` line's own
+`fill` filed and read by nothing (now refused, line and block); an unrelated rule `check` of two
+arguments refused with the wrong sentence (it now names the arity); alternatives of one spec
+refused once per clause (now once); this record's word on how `before.txt` was made. Left for the
+user: kernel-language §8.7 does not yet state the block's fallback, the arity rule, and the two
+`fill`/`check` refusals; and the both-check covers a block's helpers as well as its members,
+which the approved text says ("a name") and proposal 077 §2 had said never collide.
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with the `SortDomain` step, the removal step and
+this one): `scripts/test.sh` 13 703 / 0 / 26, 36 binaries (13 696 + the 7 new).
+`scripts/families.sh`: green, no verdict moved. A first run failed two rows of
+`wi_v69ps_provision_rule_members_test`: `DOMAINS`' own `fill` beside its block (moved, above), and
+a conditional block beside a line of the same spec, refused twice where the row pins one refusal
+(the line now stands aside there, above). No stdlib file changed in this step.
+
+The two controls (MEASURED 2026-12-18, the same tree):
+- `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p
+  anthill-core`: 12 607 / 0 / 9, the oracle observed ON.
+- `ANTHILL_TEST_OPT=2 ANTHILL_TEST_FRESH_LOAD=1 scripts/test.sh -p anthill-core`: 12 606 / 1 / 9.
+  The one is `wi_64272`'s `a_later_load_may_not_make_a_sealed_specs_member_a_row`, with the two
+  `Monad` refusals (`provides Monad[M = Option]` at 33:3, and `Result`'s) that WI-20261205-ZJNDG
+  records under this recipe since 2026-11-26: its subject is a later load, which the one-call
+  recipe has none of. Not this step's. The ticket's five other rows under this recipe pass now.
+
+**Not settled with the user.** The spec text for the block's fallback, the arity rule, where a
+domain's `check` is written and the `Fillable` refusal (offered, not applied); whether the
+both-check covers a block's helpers, as the approved text's "a name" does today. (2026-12-19: the
+first three are applied, "Apply as shown" — "The spec text (applied 2026-12-19 …)" below; the
+`Fillable` refusal went with `Fillable`. A block's helpers: refused as built, "refuse for now"
+(user, 2026-12-19), in "A block's helper and a rule of the sort, of one name" below.)
+
+### `Fillable` removed (built 2026-12-19)
+
+Decided with the user (2026-12-19): "In such case, we should remove Fillable", after "better
+remove Fillable at all" and "The idea was, that Fillable will be an interface, but looks its
+failed." Why it failed: a call through a `Fillable` requirement was never dispatched. Since 077
+S2c (2026-12-03) a goal of its `fill` was refused at load, "not dispatched yet", because a
+`Fillable` dictionary had no `SortDomain` chain slot and a domain's `fill` would read its parts one
+slot off. And every type's `Fillable` was its own domain, through `SortDomain provides Fillable[T =
+T]`. A generator supplied from outside the type works through any spec's rule today:
+
+```anthill
+sort Pick
+  sort T = ?
+  rule pick(?x)
+end
+sort OnlyRed
+  provides Pick[T = Colour] where
+    rule pick(red) :- true
+  end
+end
+rule picks[A](?x: A) :- Pick[T = A], Pick.pick(?x)
+```
+
+cited at `Colour`, answers `red` alone (MEASURED 2026-12-18).
+
+**What changed.**
+
+- The library: `sort Fillable` is deleted. `SortDomain` provides nothing and declares its own
+  `rule fill(?x)`, with the doc `Fillable` had (mode out and in; a rule, not an operation;
+  declared untyped).
+- The member is `anthill.reflect.SortDomain.fill` (`typing::SORT_DOMAIN_FILL`), where it was
+  `anthill.reflect.Fillable.fill`. The test "is this `SortDomain` or `Fillable`"
+  (`is_domain_spec`) is gone; its callers ask `is_sort_domain_spec`.
+- A tuple's `SortDomain` dictionary is ONE level: `Dictionary(c₁ … cₙ, impl: NamedTuple,
+  labels: (l₁, …, lₙ))`, one component's `SortDomain` per sub. It was `Dictionary(‹its
+  Fillable›, impl: NamedTuple)`, the labelled one inside. The five builders (the resolver's
+  `tuple_domain_evidence`, the derived fill's `Evidence::Tuple`, the typer's
+  `domain_dictionary_over` and `sort_domain_route`, the provider search's `tuple_instance`) and
+  the three readers (`tuple_fill_goal`, `provider_type`, `tuple_component_dictionaries`) changed
+  together. `tuple_fillable_dictionary`, which unwrapped the inner one, is deleted.
+- Deleted with `Fillable`: the refusal of a goal of `fill` under a `Fillable` requirement, and
+  the two refusals the rule-member step added for a `Fillable` line beside the sort's own `fill`
+  and for a `Fillable` block. `member_weave` still refuses `fill` under a spec other than
+  `SortDomain`; that is reachable only beside the refusal of that spec's own `provides
+  SortDomain` (MEASURED, `dom2.anthill`).
+- `sort_domain_sub_offset` is unchanged code: `SortDomain`'s chain is now empty, so a domain's
+  offset is what the sort's named requirements put there.
+
+**Measured** (`docs/measurements/077-s3b/no-fillable/`, `run.sh` on the build before the step
+and after it, `before.txt` / `after.txt`). Every program that names `SortDomain` answers the
+same on both builds:
+
+| program | before | after |
+|---|---|---|
+| a tuple's domain by a typed column, `pairs(?x: (a: Colour, b: Bool))` | 4 | 4 |
+| `(b: false, a: green())` checked by label | 1 | 1 |
+| at a sort's parameter, `Wrap[T = (a: Colour, b: Bool)].el(?x)` | 4 | 4 |
+| through `requires SortDomain[T = X]` at a tuple | 1 | 1 |
+| `SortDomain[T = (a: Colour, b: Bool)].fill` / `.check` (good, bad) | 4 / 1, none | 4 / 1, none |
+| a sort's tuple field, `Pair2[T = Colour]`; a nested tuple | 4; 8 | 4; 8 |
+| a clause's type variable read off a cited tuple's dictionary | 4, 4 | 4, 4 |
+| `SortDomain[T = Colour].fill(?x)`, by name and through a requirement | 3, 3 | 3, 3 |
+
+The programs that name `Fillable` say another thing:
+
+| program | before | after |
+|---|---|---|
+| `import anthill.reflect.{Fillable}` | loads | "unresolved import 'anthill.reflect.Fillable'" |
+| `requires anthill.reflect.Fillable[T = X]` | loads | "names `anthill.reflect.Fillable`, which is declared nowhere" |
+| `rule fill(h) :- true` beside `provides anthill.reflect.Fillable[T = Hue]` | "writes `fill` and provides `Fillable` … nothing reads it there" | "unresolved name 'anthill.reflect.Fillable'" (and a second error on the binding) |
+| `anthill.reflect.Fillable[T = Colour].fill(?x)` | "not dispatched yet" | "unresolved type name 'anthill.reflect.Fillable'" (and "names nothing") |
+
+**Tests.** New: `wi_v69ps_s3b_no_fillable_test` (2 tests). Moved off `Fillable`:
+`wi_hwd8a_tuple_domain_and_pattern_test` (`fillableAt` became `sdAt`, under `requires
+SortDomain[T = X]`), `wi_v69ps_s3b_one_domain_per_sort_test` (`fillableAt` became `sdAt`; `fF(x:
+Fillable)` became `fWAny(x: SortDomain)`), `wi_5g28a_sort_domain_test`, `wi860…`, `wi862…` (the
+filtered spec list). Deleted rows: the `Fillable` goal in `wi_v69ps_s3_domain_by_head_test` and
+`wi_v69ps_provision_rule_members_test`, and `fillable_line` / `fillable_block` in
+`wi_v69ps_s3b_line_rule_members_test`. The rule-member step's measurement
+(`rule-member/after.txt`) is that step's build. On this step's build
+(`rule-member/after-no-fillable.txt`) three of its programs answer otherwise: `fillable-line` and
+`fillable-block` are refused for the unresolved name, and `sd-cond`'s refusal names
+`anthill.reflect.SortDomain.fill` where it named `anthill.reflect.Fillable.fill` (the same
+refusal). The other 26 answer as they did.
+
+**Back-outs, MEASURED** (temporary switches, since removed; 0 left):
+
+- [S] the library's `sort Fillable` put back (`T` and `rule fill(?x)`): both new tests fail (the
+  import loads clean; `Fillable` resolves). 51 other domain rows pass.
+- [L] a derived domain's offset forced to 0 and the layout check off: of 348 domain rows, exactly
+  `wi_v69ps_s3b6pp_provider_chains_test::a_named_requirements_parameter_is_read_off_its_own_slot`
+  fails. `wi_shed7_fillable_test::a_dictionary_the_typer_builds_is_read_at_its_layout`, which [L]
+  reddened while `Fillable` held the first slot, passes by design now: `Wrap`'s offset is 0. A
+  plain `requires PartialEq[T = T]` on `Wrap` puts no slot there either (the program passes under
+  [L]; `layout.anthill`).
+- The whole step: the build before it, on the same programs (the tables above).
+
+**Not changed, for the user.** `docs/kernel-language.md` §5.3 said the member is a sort's `fill`
+"(through `Fillable`, proposal 067)": the words are deleted since, "Apply as shown" (below).
+Proposal 076 Stage D decided `@[fair]` on `Fillable.fill` (2026-11-28); that member is
+`SortDomain.fill` now, the earlier wording there, and 076 says so since (user, 2026-12-19, "let
+fix proposal").
+
+**Review** (/code-review high): six findings. Fixed: a library doc line rejoined to 127
+characters; `member_weave`'s doc now says its kept `fill` refusal is met only beside the refusal
+of a spec's own `provides SortDomain`; the rule-member measurement's `fillable-*` rows are noted
+above as that step's build. Left for the user: the §5.3 spec sentence and proposal 076 Stage D
+(both above), and the layout offset, guarded now by the one named-requirement row ([L]).
+
+**Gate** (MEASURED 2026-12-19, on the tree with the three earlier uncommitted steps):
+`scripts/test.sh` 13 705 / 0 / 26, 36 binaries (13 703 + the 2 new); `scripts/families.sh` green,
+no verdict moved; the provision oracle under the two-step load (`ANTHILL_PROVISION_ORACLE=1
+ANTHILL_TEST_OPT=2 ANTHILL_TEST_TWO_STEP_LOAD=1 scripts/test.sh -p anthill-core`) 12 609 / 0 / 9,
+oracle OBSERVED ON. The library and two comments changed after the gate, comments only.
+
+### The spec text (applied 2026-12-19, "Apply as shown")
+
+kernel-language.md, two places:
+- §5.3, a domain at a type variable: "(through `Fillable`, proposal 067)" deleted. The sentence
+  reads: "a `SortDomain[T = T]` dictionary, where `anthill.reflect.SortDomain` is the kernel spec
+  whose member is a sort's `fill` and whose instances the loader derives for every sort with one."
+- §8.7, after "If there is none, the `provides` line is refused at load.", three paragraphs:
+
+  > If the `where` block does not write a rule that the spec declares, the sort's own rule of
+  > that name is used. For example, `Pick` declares `rule pick(?x)` and `rule spare(?x)`.
+  > `Colour` writes `rule pick(green) :- true` in its body, and its block writes only `rule
+  > spare(red) :- true`. Then `Pick[Colour].pick(?x)` answers `green`, and
+  > `Pick[Colour].spare(?x)` answers `red`.
+  >
+  > A rule written for the spec, in the sort's body or in the block, takes as many arguments as
+  > the spec's rule of that name. If `Pick` declares `rule pick(?x)` and `Colour` writes `rule
+  > pick(red, red) :- true`, then `provides Pick[Colour]` is refused at load.
+  >
+  > If a sort writes `SortDomain`'s `check`, it writes `fill` in the same place: both in the
+  > `where` block, or both in the sort's body. If `Hue` writes `rule check(hr) :- true` and
+  > `provides SortDomain[Hue]`, and no `fill`, the load is refused.
+
+  The sentence that followed in the same paragraph, "A block is admitted in a sort or enum body
+  only, and `where` with no `:- goals` is legal.", is its own paragraph now, after the three, its
+  words unchanged. The fourth sentence offered with these, that a sort writes no `fill` for
+  `Fillable`, went with `Fillable`.
+
+The examples, MEASURED on the build of this tree (2026-12-19,
+`rule-member/after-no-fillable.txt`): `block-own` answers `green` for `pick` and `red` for
+`spare`; `rule-arity` is refused, "`rmarity.Colour`'s rule `pick` takes 2 argument(s), and `Pick`
+declares `pick` with 1", and `block-arity` the same for a block; `sd-owncheck` is refused,
+"writes its own `check` … for its `provides SortDomain` line, and no `fill`", and `sd-mixed` (the
+block writes `fill`, the sort its own `check`) is refused too.
+
+Decided with the user (2026-12-19): "Apply as shown".
+
+### A block's helper and a rule of the sort, of one name (decided 2026-12-19)
+
+Decided with the user (2026-12-19): "so, refuse for now". A rule that a `where` block writes and
+its spec does not declare (a HELPER) may not share a name with a rule the sort writes in its
+body, as a member may not (kernel-language §8.7: "A name written both in the sort and in its block
+is refused at load"). `Loader::admit_block_rule` has refused it since the rule-member step; proposal
+077 §2 had said a block's rules collide with nothing, and now says this.
+
+```anthill
+namespace helpers
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule near(green) :- true
+    provides Pick[Colour] where
+      rule near(red) :- true
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+  rule s(?x) :- Colour.near(?x)
+end
+```
+
+Refused at load: "`near` is written both in `helpers.Colour` and in this block — a name is written
+once: in the block, or in the sort with a `provides` line that has no block (kernel-language
+§8.7)". With the check backed out ([B]) it loads, and `near` has two meanings in one sort: `q`
+answers the block's `red`, `s` the sort's `green`. With the sort's rule named `close`, it loads:
+`q` `red`, `s` `green` (MEASURED 2026-12-19; `docs/measurements/077-s3b/block-helpers/`).
+
+Pinned by `wi_v69ps_s3b_line_rule_members_test::a_blocks_helper_may_not_share_a_name_with_the_sorts_rule`
+(new). Under [B] it fails, with `a_member_neither_writes_or_writes_twice_is_refused`; the file's six
+other tests pass (MEASURED).
+
+**For now: the question behind it is open.** A block treats operations and rules differently
+(MEASURED on the merge, df64891b3):
+- An operation the spec declares, written in a block, is the sort's own: `Colour.name(red())`
+  answers 6, as `Named.name(red())` does. A helper operation in a block is refused at load:
+  "`Named` declares no operation `helper`. A provision's block holds that spec's own members
+  (proposal 066); write a helper outside it, with its own `requires`" — proposal 066 §5 question 2,
+  decided 2026-09-19, which records the reason: a helper's own `requires` already answered the
+  cases at hand.
+- A rule written in a block is given a name of its own at parse time (`pick#Pick`,
+  `parse/convert.rs`, `block_rule_names`), and is reached only through the provision:
+  `Colour.pick` and `Colour.near` name nothing. A helper rule in a block is allowed (proposal 077
+  §2).
+
+Two ways to make them one were shown to the user, not decided: helpers outside the block for
+rules as for operations (a block holds its spec's members, which are the sort's own; the names of
+a block's own go); or local helpers in a block for operations as for rules (reverses 066's
+decision; a local operation is not built: a helper operation in a block has been refused at load
+since 066 was built, 30bf7f8c9). 066 records no reason but that a helper's own `requires` covered
+the cases at hand; hidden names were not the obstacle, since 066 gives a block's operations none.
+
+Decided with the user (2026-12-19): local helpers may be added later, if a program needs them, and
+then for operations and rules together, under one rule ("they can be added if needed later, and
+that this should be done for both rules and operations"). Recorded in proposal 066 §5, question 2.
+
+**What a helper can reach today** (MEASURED 2026-12-19 on df64891b3's build; the programs are in
+`docs/measurements/077-s3b/block-helpers/`, `run.sh` and `after.txt`). `Box[T]` provides
+`Pick[Box[T]] :- Pick[T]` in a block, and `q(?x) :- Pick[Box[Letter]].pick(?x)`:
+- At an unconditional block a helper rule works in the block (`helper-apart`: `q` answers `red`)
+  and in the sort (`helper-in-sort`: `q` answers `red`).
+- At a conditional block only a MEMBER reads the condition: `rule pick(?x) :- Pick[T].pick(?y),
+  ?x <=> box(v: ?y)` answers `box(v: b)` (`cond-member-reads`). Without the bracket it is refused,
+  "no requirement of the clause covers this goal".
+- A helper reads it nowhere. In the block, `rule inner(?y: T) :- Pick[T].pick(?y)` is refused, "a
+  sort's type bracket on `Pick.pick` in a rule body is not read", and without the bracket as the
+  member is. In the sort, the same two refusals, with a guard `Pick[T = T]` or without. As a generic
+  rule outside the sort, `rule inner[A](?y: A) :- Pick[T = A], Pick.pick(?y)`, the member's call
+  `inner(?y)` is refused, "the clause declares none, and a rule takes no dictionary it does not
+  declare", with a guard `Pick[T = T]` in the member's body or without.
+- An operation has no such gap: a helper operation outside the block states its own `requires`,
+  and a member's call fills it (066 §5, question 2).
+- A `SortDomain` condition is read no better. `step` in `wi_v69ps_s3b_check_member_test`, a helper
+  of a conditional `SortDomain` block, `rule step(?v, ?n) :- SortDomain[T].fill(?v), fill(?n)`,
+  was refused at load: for calling `fill` with no dictionary, and since the refusal below for
+  being a helper; with that refusal backed out, the typer refuses its goal, "a sort's type bracket
+  on `anthill.reflect.SortDomain.fill` in a rule body is not read" (MEASURED). (Corrected
+  2026-12-19: this line said `SortDomain[T].fill` works in a helper anywhere, citing `step`; it
+  never loaded. Every helper rule written in a block in the suite was in a refused program.)
+- `internal rule near(red) :- true` in a sort body is a syntax error, so a helper rule written in
+  the sort cannot be hidden (`internal-rule`).
+
+So a block's helper rule gives a hidden name, and nothing more. What a helper of either kind would
+need, local or not, is the block's condition passed to it; for a rule that is not built.
+
+**Seen on the way, not looked into:** `cond-member-reads` answers `box(v: b)` CONDITIONALLY, on a
+leftover `apply_domain(?_, box(v: b), Box[T = ?_], Dictionary(?_, impl: Box))`, with the warning
+"the type `Box[T = ?_]` of a typed column is open where its value `box(v: b)` is filled: no citation
+passed it, and nothing in the clause fixed it". The member's column is at `Box[T]`, and the dispatch
+at `Box[Letter]` does not pass `T`. The same warning is recorded for a column at a parameter's type
+that no citation passed (S3b.6b+, `d25`, `d37`); this case, a member of a conditional block, is not.
+
+**Found since (2026-12-19), and built:** not a conditional block's case alone. Any rule member — a
+block's rule, or the sort's own rule a `provides` line takes, conditional or not — whose typed
+column's type names a type variable got that warning at a call through the spec. Here the column's
+type is worked out from the body as `Box[T = ?]`, with a variable of `pick`'s own. It is refused at
+load now, and `cond-body-fixed` in `open-column-type/` is the program written as the refusal
+advises; see "A rule member's domain, through the spec" below.
+
+### A helper rule in a block, refused (built 2026-12-19)
+
+Decided with the user (2026-12-19): "Refuse them now", to the question "Should a helper rule
+written inside a block be refused at load now, as a helper operation is?". A `where` block holds
+its spec's members only, for a rule as for an operation (proposal 066 §5 question 2). A rule the
+block's spec does not declare is refused at load, and is written in the sort's body:
+
+```anthill
+namespace helpers
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    provides Pick[Colour] where
+      rule near(red) :- true
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+end
+```
+
+Refused: "the `where` block of the provision at …: `Pick` declares no rule `near`. A provision's
+block holds that spec's own members (proposal 066); write a helper outside it, in the sort's
+body". It loaded before, and `q` answered `red`. With `rule near(red) :- true` written in
+`Colour`'s body instead, `q` answers `red` (`helper-in-sort`).
+
+**Where it is asked.** A `SortDomain` block's members are known when the block is admitted:
+`fill` and `check`. `Loader::block_refusal` refuses any other name there, before the domain is
+derived. Another spec's members are known only at the drain, once every file is in: a spec may be
+declared in a later file. `load::file_block_members` refuses a name the spec does not declare
+there, before it reads the members. The check of a name written both in the sort and in the block
+moved with it, for another spec's block: it is asked at the drain, of a member, after the helper
+check. So a helper named like a rule of the sort is refused for being a helper: `helper-both`, the
+program of "A block's helper and a rule of the sort, of one name" above, said "`near` is written
+both in `helpers.Colour` and in this block", and now says "`Pick` declares no rule `near`". A
+`SortDomain` block keeps that check where it is admitted (`both_fill`).
+
+**What went with it.** The refusal of a conditional block's helper that calls a member
+(`helper_reaching_a_member`, 077 S2c) is unreachable, and is deleted; so are the taking out of a
+refused `SortDomain` block's derived `check` (`take_out_derived_check`), which served only that
+refusal, and `KnowledgeBase::written_check_copies_of`, which served only it. A `SortDomain` block
+is no job of the drain any more: it had one only for that refusal (`BlockJob`'s doc already said
+so). `refuse_block` returns nothing. The comment at `fill_derive::emit_written_check_waits` named
+the deleted path, and is reworded.
+
+**Found while building it: a refused block's rules were reported again.** Three sweeps report
+what no lowering read: a call's bracket (`check_unconsumed_call_type_args`), a receiver's bracket
+(`check_unconsumed_recv_types`) and a `require` goal (`check_unread_require_goals`). A block
+refused where it is admitted is never lowered, so each sweep reported what its rules write, a
+second error beside the block's refusal. MEASURED with the `refused-rs-*` programs: a helper
+calling `anyOf[A = Colour](?x)` drew "call-site type arguments `anyOf[…](…)` are not supported
+here"; one reading `SortDomain[T = Colour].fill(?x)`, "a companion receiver's type bracket is not
+read here"; one with `require SortDomain[T = Colour]`, "`require` at … states a requirement of a
+rule, and is read only as a goal of a rule's body". The fault is older than this step:
+`refused-rs-second`, a second `SortDomain` block of one sort, refused for that since 077 S2, drew
+the call's error too. Now `Loader::load_rule` records the span of a rule its block's admission
+refused, and the three sweeps skip a node inside one (`Loader::in_a_refused_block`).
+
+**Tests.** `wi_v69ps_s3b_line_rule_members_test`: `a_helper_rule_is_written_outside_the_block`
+(new; it replaces `a_blocks_helper_may_not_share_a_name_with_the_sorts_rule`, written earlier on
+2026-12-19 for the name alone) and `a_refused_blocks_rules_are_not_reported_again` (new).
+`wi_v69ps_s3b_check_member_test`: `a_refused_blocks_check_is_taken_out_with_it` becomes
+`a_blocks_helper_is_refused_before_its_domain_is_derived`, the same program, one error naming
+`step`. `wi_v69ps_provision_rule_members_test`: the rows `L2`, `rest` and `down` name the helper.
+`L2`'s block writes only `rule helper(?x) :- true`; it said "the block writes no rule `pick`",
+since the helper is asked first. A block that writes `Pick`'s other rules and not `pick` is
+`block_no_rule` of the line test.
+
+**Back-outs** (MEASURED 2026-12-19, the 167 tests of `wi_v69ps`, one temporary switch at a time):
+- [HR] no helper refused, at either site: 4 tests fail — `a_helper_rule_is_written_outside_the_block`
+  (both programs load; `q` answers the block's `red`, and beside the sort's `near` `Colour.near`
+  answers `green`: two meanings for one name), `a_refused_blocks_rules_are_not_reported_again`
+  (the call and receiver blocks load clean; the `require` one is refused for its `require` alone),
+  `a_blocks_helper_is_refused_before_its_domain_is_derived` (refused by the typer at `step`'s
+  goal) and `a_block_this_stage_does_not_load_is_refused` (`L2` names `pick`).
+- [B] the check of a name written both, off at both sites: 1 test fails,
+  `a_member_neither_writes_or_writes_twice_is_refused`, its rows `both` (now asked at the drain)
+  and `both_fill` (where the block is admitted), each loading clean.
+- [RS] the sweeps read a refused block's rules: 3 tests fail —
+  `a_refused_blocks_rules_are_not_reported_again`, `a_blocks_helper_is_refused_before_its_domain_is_derived`
+  and `a_block_this_stage_does_not_load_is_refused` (`rest`), each with a second error.
+
+The programs: `docs/measurements/077-s3b/block-helpers/`, `after.txt` (df64891b3, before this step)
+and `after-refuse.txt` (after it). Five programs differ: `helper-both`, `helper-apart`,
+`rule-outside`, `cond-helper-in-block` and `cond-helper-in-block-nobracket`, each refused now for
+its helper, where it loaded or was refused by the typer. The `refused-rs-*` programs are new with
+this step.
+
+**Not changed.** A block's member rules keep their own names (`pick#Pick`), reached only through
+the provision. A helper rule written in the sort cannot be hidden: `internal rule` in a sort body
+is a syntax error. A helper rule cannot be handed a block's condition: only a member reads it.
+These are the two things a helper rule would need, outside a block as in it.
+
+**Reviewed** (/code-review high, three findings, all nits). Fixed: the refusal advised writing a
+helper in the sort's body, which a helper reading the block's conditions cannot follow; it now
+adds "A goal that reads the block's conditions is written in a member's own clause: no helper rule
+is handed them". §8.7 was not yet in step: applied since (below). Left: a helper of another
+spec's block is refused at the drain, after its rules were lowered, so a fault found while
+lowering it is reported beside the refusal, where a `SortDomain` block's helper says one thing.
+
+**Gate** (MEASURED 2026-12-19, on this tree before the review's message fix): `scripts/test.sh`
+13 717 / 0 / 26, 36 binaries (13 715 and the 2 new tests); after the fix, the 167 tests of
+`wi_v69ps` pass, and `scripts/families.sh` is green.
+
+**The spec text (applied 2026-12-19, "Apply as shown").** Kernel-language §8.7 said: "A rule is a
+rule member the spec declares, as `SortDomain`'s `fill` (§5.3), or a helper the block's rules call
+(proposal 077)." It now says: "A rule is a rule member the spec declares, as `SortDomain`'s `fill`
+(§5.3). A rule the spec does not declare is refused at load, as an operation is. A helper is
+written outside the block, in the sort's body. For example, `Pick` declares only `rule
+pick(?x)`. If `Colour`'s block writes `rule near(red) :- true` and `rule pick(?x) :- near(?x)`,
+the load is refused. If `Colour`'s body writes `rule near(red) :- true`, the block's `pick` calls
+it, and `Pick[Colour].pick(?x)` answers `red`." The sentence after it, "Every rule of the block is
+the block's own: no name outside the block reaches it.", is kept. The example is `helper-apart`
+(refused) and `helper-in-sort` (`q` answers `red`) in `after-refuse.txt`.
+
+The measurements' `after-refuse.txt` was made again after the review's fix to the message.
+
+### A rule member's domain, through the spec (built 2026-12-19)
+
+Decided with the user (2026-12-19). To "Should a rule called through its spec get `T`'s domain
+from a written or a hidden slot?": "A written condition". Asked whether `SortDomain` becomes
+implicit once every type has one (proposal 077 question 9): it does not — an operation writes
+`requires SortDomain[T = X]` (kernel-language §5.3), and a typed column of a rule "IS the
+declaration of its requirement" (077 §5) — and the user: "ok, so continue writing in signature".
+Then, to "Should the load refuse the program above, and ask for `rule pick(?x: Box[T])` in
+`pick`'s head? Or keep loading it, with the conditional answer and run-time warning it gives
+today?": "Refuse at load". Beside both: "We should not have runtime check for existence of
+SortDomain" — the domain is decided at load.
+
+**The defect.** A call through a spec hands the member the provider's dictionary and nothing
+else. A typed column of the member at a type naming the provider's parameter reads that
+parameter's `SortDomain`, which a call BY NAME fills from its bracket. Through the spec nothing
+filled it:
+
+```anthill
+namespace lv
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    rule pick(?x: Box[T]) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]] :- SortDomain[T = T]
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+end
+```
+
+`q(?x)` answered `nobox` CONDITIONALLY, `residual: apply_domain(?_, nobox, Box[T = ?_],
+Dictionary(?_, impl: Box))`, with the warning "the type `Box[T = ?_]` of a typed column is open
+where its value `nobox` is filled: no citation passed it" — in a block's rule and in the sort's own
+rule a `provides` line takes, on a conditional provision or not, concrete at the call or through a
+requirement (`picks[A]`). The condition `SortDomain[T = T]`, written, changed nothing. It answers
+`nobox` now, definitely.
+
+Where the head writes no type, `rule pick(?x) :- ?x <=> nobox`, the column's type is worked out
+from the body (0RRQP) as `Box[T = ?]`: `nobox` is a `Box` of any kind, and its `?` is a type
+variable of `pick`'s own, not `Box`'s `T` — the rule reads as `rule pick[U](?x: Box[T = U])` does
+(MEASURED, `line-own-param`: the two behave alike). No condition at `Box`'s `T` can reach it, and
+no bracket either: `rule direct(?x) :- Box[T = Letter].pick(?x)` was refused as a query, "it is
+`Box[T = ?U]`, and nothing fixes its `T`". Such a provision is refused at load now.
+
+**Built.**
+
+- `typing::route_member_reads` (`typing/block_members.rs`), at every load, after the routing —
+  the last pass that adds a read to a clause: for each rule member
+  (`KnowledgeBase::rule_members`), what each requirement read of its relation is handed at a call
+  through the spec, in the flat layout `requirement_read_specs` reads, recorded in
+  `KnowledgeBase::member_reads` (`MemberRead::Spec`, `Condition(sub)`, `Unrouted`), keyed by the
+  member's key (a sort's own rule may answer two specs). A `SortDomain` read at a type over the
+  provider's parameters — a typed column's, at its parameter (`domain_param_read_slot`), or the
+  clause's implicit read of a type its goals need (`domain_type_read_type`, kernel-language
+  §5.3) — is the provision's `SortDomain` condition at that type, compared structurally with each
+  condition's (`sort_domain_conditions`): the provider's dictionary's sub at that condition's
+  slot (`block_layout`). A block's read of the spec is the provider's dictionary, as before; any
+  other read, nothing, as before.
+- Refused at load, at the member's head, as `TypeError::Other`: a read at a type the provision
+  states no `SortDomain` condition at — a column's ("… its column `?x` is typed at `Box`'s
+  parameter `T`. A call through `Pick` hands it the `SortDomain` at `T` only from the provision's
+  condition: write `:- SortDomain[T = T]` on the provision") or a goal's ("… and a goal of it
+  needs the `SortDomain` at `T`. …", the same line to write; at `Option[T = T]` for a written
+  goal `SortDomain[T = Option[T = T]]`, whose domain the rule takes whole, and the line is `:-
+  SortDomain[T = Option[T = T]]`); a column whose type has a type variable of the member's own
+  ("… has a type variable of `pick`'s own. A call through `Pick` fixes `Box`'s parameters and no
+  other type, so nothing hands that variable a `SortDomain`: write the column's type in the head
+  with `Box`'s parameters, as `?x: Box[T]`"). A goal's read at a type variable of the member's own
+  has its message too, and no program reaches it: such a variable is introduced only in a column's
+  type, and the column is refused first (`rule pick[U](?x) :- Wrap[T = U].el(?x)` is "unresolved
+  name 'U'"). Not for a clause a sealed load typed or a refused load asserted.
+- `KnowledgeBase::lower_apply_member` hands each read what was decided. The sort's own rule
+  (`WrittenIn::Sort`) is handed its column's domain; it was handed nothing. A layout that does not
+  match the decisions is an error at the dispatch, not a skip.
+- `block_members::lowered_goal`: a block's rule whose typed column names the parameter holds the
+  parameter at a slot of its frame, and its bracket goal `Pick[T].pick(?y)` names the slot. It was
+  not read through the provision's condition, and the program was refused, "a sort's type bracket
+  on `lv.Pick.pick` in a rule body is not read" (the `written` program of the investigation). It
+  is matched at the slot now (`cond-body-fixed`: `box(v: b)`), so the repair the refusal advises
+  loads.
+
+**Measured** (`docs/measurements/077-s3b/open-column-type/`, 35 programs, both files recorded
+whole: `before.txt` on ec6afc62f, `after.txt` on this tree). On ec6afc62f every call through the
+spec below answered CONDITIONALLY. Now:
+- refused, a column with a type variable of the rule's own: `cond-body`, `cond-body-named`,
+  `cond-body-eqfirst`, `cond-body-not`, `plain-body`, `with-condition`, `generic`, `line`,
+  `no-domain`, `line-inferred`, `line-inferred-cond`, `line-own-param`;
+- refused, no condition at the column's or the goal's type: `written-plain`, `line-typed`,
+  `goal-param-nocond`, `goal-sd-nocond`, `goal-sd-built` (`direct`, by name, answered in each
+  before; the program is refused whole now);
+- definite: `line-typed-cond` (`nobox`), `written-plain-fixed` (`nobox`), `cond-body-fixed`
+  (`box(v: b)`; refused on ec6afc62f for its bracket at a frame slot), `goal-param` (`box(v: a)`,
+  `box(v: b)`, where it was `box(v: ?_)`), `goal-sd-built-cond` (`nobox`), `sortreq-line` and
+  `sortreq-block` (`nobox`, `box(v: a)`, `box(v: b)`, where it was one unbound `?_`).
+Unchanged: the value in the head (`cond-head`, `plain-head`), a sort with no type parameter
+(`no-param`), the calls by name and the threading of an unknown `T` (`thread`, `unknown-t`,
+`op-with`), and the refusals of `unknown-t-bare`, `op-without` and `no-domain-sd`. Still
+conditional, as before, and not this step's: a column at `Box[Hidden]` (`thread`'s `hiddenBoxes`
+and `viaMidHidden`, `typed-head`'s `t`), where `Hidden`, an operation and no constructor, has no
+domain — 077 question 9, not built.
+
+**Found on the way, built in the same step** (both the same defect as the column's): a goal's
+implicit read — `rule pick(?x) :- Wrap[T = T].el(?y), ?x <=> box(v: ?y)` takes `T`'s domain with
+no line written, `find_dictionary(SortDomain[T = ?#2], SortDomain, out: ?#3, domain_type: true)`
+as `--mode functor` lists the clause — and a sort-level `requires SortDomain[T = T]`, which
+conditions every provision (§8.7) and sits in the provider's dictionary after the spec's own
+chain. Through the spec neither was read.
+
+The suite on the change, before its tests were added: `anthill-core` 12 621 / 0 / 9, 13 binaries
+(`ANTHILL_TEST_OPT=2`), and with the goal's read 12 627 / 0 / 9 (the 6 tests then written). No test
+needed a change.
+
+**Tests**: `wi_v69ps_s3b_member_domain_test`, seven — the sort's own rule and a block's rule
+generate every `Box` of the type the call fixes, from the condition's domain (`Letter`'s at
+`Box[Letter]`, `Bool`'s at `Box[Bool]`, and through a requirement), every answer definite; a
+block's rule reading its `Pick` condition with a typed column; a goal's domain read from the
+condition (`Bin`, at `T`; `Jar`, a written `SortDomain[T = Option[T = T]]` at a condition at that
+type); a sort-level `requires`, on a line and in a block; the refusals — a column with no condition, on a line and in a block; a goal with no
+condition, three forms; a column with a type variable of the rule's own, three forms. Back-outs
+(MEASURED 2026-12-19, the 174 tests of `wi_v69ps`, one temporary switch at a time): a
+`Condition` read handed nothing fails the four answering tests (an answer, conditional and
+unbound); the sort-level `requires` not read fails its test (refused at load); the goal's implicit read not read (handed nothing, refused nowhere) fails the two goal
+tests; no own-variable refusal fails its test; no missing-condition refusal fails the column's
+and the goal's; no bracket match at a frame slot fails the block's test (the program is refused).
+The test `wi_v69ps_s3b_line_rule_members_test` says what the sort's own rule is handed now.
+
+**Not changed.**
+- A member's reads of other specs than `SortDomain` are handed what they were: a block's read of
+  its own spec, the provider's dictionary; any other — a guard's, or a read of a sort-level
+  `requires` in the sort's own rule — nothing. Not looked into: no program measured has one.
+- A call by name at a type with no domain still passes the type itself (077 question 9, step 6f).
+- The spec's own column is not typed: `rule pick(?x: T)` in `Pick`, which would give each
+  provider's column its type from the provision, is refused as a declaration ("the declaration
+  reading … is undelivered"). Discussed with the user, not chosen now: a spec whose `pick` is
+  untyped would still need the refusal above.
+
+**Reviewed** (/code-review high, six findings): the layout's slot assumed for a provider with two
+clauses of the spec — now none is assumed, and the refusal names the provider; the doc of
+`MemberRead::Condition` and the refusal's text for a line's member — fixed; the goal arm no program
+reaches — said at the arm. Left: a dispatch is an error, not a skip, where a relation's reads
+outgrow what the load laid out (a clause with reads asserted after the typer ran; none in the
+suite); and a member's reads of specs other than `SortDomain` still handed nothing (older than
+this step).
+
+**Gate**, on this tree (MEASURED 2026-12-19): scripts/test.sh 13 724 / 0 / 26, 36 binaries
+(13 717 and the 7 new tests); scripts/families.sh green, no verdict moved. No stdlib file changed.
+
+**The spec text (applied 2026-12-19; the user: "Apply as shown").** §8.7, after the paragraph
+"A rule written for the spec … takes as many arguments as the spec's rule of that name":
+
+> A call through the spec fixes the provider sort's parameters, and no other type. So a rule
+> member's typed column may have no type variable of the rule's own. If it has one, the load is
+> refused. The type may be written in the head, as in `rule pick[U](?x: Box[T = U])`. It may also
+> be inferred from the body: `rule pick(?x) :- ?x <=> nobox` gives `?x` the type `Box[T = ?]`,
+> and that `?` is `pick`'s own. The refusal asks for the type written with the sort's
+> parameters, `?x: Box[T]`.
+>
+> A rule reads the `SortDomain` of its sort's parameter for a typed column, and for a goal that
+> needs it (§5.3). A call through the spec reads it from the provision's `SortDomain` condition
+> at that parameter. For example, `sort Box[T]` has `entity nobox` and `entity box(v: T)`. It
+> writes `rule pick(?x: Box[T]) :- true` and `provides Pick[T = Box[T = T]] :- SortDomain[T =
+> T]`. `Letter` has `entity a` and `entity b`. Then `Pick[Box[Letter]].pick(?x)` answers
+> `nobox`, `box(v: a)` and `box(v: b)`. If the provision states no such condition, the load is
+> refused. A sort-level `requires SortDomain[T = T]` serves as that condition. A goal
+> `SortDomain[T = Option[T = T]]` written in the rule reads a condition written at that same
+> type, `:- SortDomain[T = Option[T = T]]`.
+
+§5.3, after "This is a hidden column of the rule: each citation fills it at the type it fixes
+there.":
+
+> A call through a spec fills it from the provision's `SortDomain` condition (§8.7).

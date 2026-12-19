@@ -1,0 +1,29 @@
+-- A generic call at a sort's type: `Plain`, which writes no domain, and `Inside`, which writes one
+-- for `Inside[T = Colour]` only.
+namespace sdg
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Plain[T]
+    entity plain(v: T)
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation viaGenericPlain[Y]() -> Int64 effects {Error} requires SortDomain[T = Y] =
+      countAt[X = Plain[T = Y]]()
+    operation plainDirect() -> Int64 effects {Error} = countAt[X = Plain[T = Colour]]()
+    operation plainGeneric() -> Int64 effects {Error} = viaGenericPlain[Y = Colour]()
+  end
+  rule qPlainDirect(?n) :- ?n <=> Driver.plainDirect()
+  rule qPlainGeneric(?n) :- ?n <=> Driver.plainGeneric()
+end

@@ -6,8 +6,9 @@
 //! condition's sub), at a citation (`typing::sort_domain_route`), in a sort's derived `fill`
 //! for a field of tuple type (`kb::fill_derive`), and as the instance a written `requires
 //! SortDomain[T = X]` is handed (`typing::synth`'s `tuple_instance`). Its dictionary is
-//! `NamedTuple`'s: its `Fillable` holds each component's `SortDomain` and the tuple's labels,
-//! and its `SortDomain` holds that `Fillable` in its chain's slot. A type pattern at a tuple
+//! `NamedTuple`'s, holding each component's `SortDomain` and the tuple's labels (until
+//! `Fillable` was removed, 2026-12-19, those were its `Fillable`'s, which its `SortDomain` held in
+//! its chain's slot). A type pattern at a tuple
 //! admits a type as every pattern does, where the type is a subtype of an instance of it, and
 //! `<:` at a tuple is by label with width and permutation (kernel-language §4.5).
 //!
@@ -44,6 +45,7 @@
 //!   [`a_sort_with_a_tuple_field_has_a_domain`], `Pair[V = Colour]` floundering.
 //! * A tuple's `SortDomain` dictionary not unwrapped to its `Fillable`
 //!   (`tuple_fillable_dictionary`): [`a_requirement_at_a_tuple_is_answered`], the count raising.
+//!   That reader went with `Fillable` (2026-12-19): the dictionary is one level since.
 //! * A tuple bound not fillable in the typer (`rules::bound_is_fillable`): the typed head, the
 //!   typed query variable and the clause citing `any` answer one conditional row.
 //! * A tuple field not fillable in the derivation (`fill_derive::field_fillable`), or filled
@@ -52,11 +54,13 @@
 //!   tuple left unfilled.
 //! * No route at a tuple (`typing::sort_domain_route`): [`a_citation_routes_a_tuples_domain`],
 //!   `Wrap[T = (Colour, Size)].el` raising where it is counted.
-//! * No `SortDomain` or `Fillable` instance at a tuple (`tuple_instance`):
-//!   [`a_requirement_at_a_tuple_is_answered`] refused at load as a structural former (with the
-//!   `Fillable` instance alone taken out, at `fillableAt`'s call), and
+//! * No `SortDomain` instance at a tuple (`tuple_instance`):
+//!   [`a_requirement_at_a_tuple_is_answered`] refused at load as a structural former (measured
+//!   with `Fillable`'s instance too, at a `fillableAt` the test had until `Fillable` was removed,
+//!   2026-12-19; `sdAt` stands in its place), and
 //!   [`a_tuple_holding_an_arrow_with_no_instance_is_refused`] refused without naming the arrow.
-//! * `TypePattern` not read through tuples in the former refusal (`dict::reads_through_tuples`):
+//! * `TypeValue` (`TypePattern` until 077 S3b) not read through tuples in the former refusal
+//!   (`dict::reads_through_tuples`):
 //!   `wi_n31xx_type_value_read_rule_test`'s `Option` holding an arrow is told of "a tuple or an
 //!   arrow".
 //!
@@ -66,8 +70,11 @@
 //! [`a_tuple_holding_an_arrow_with_no_instance_is_refused`] is refused under every switch, by
 //! design: the arrow has no instance before or after; what moves is the text, which names it.
 //! (Every arrow had none until 077 S3b step 6b; one whose parts have a `TypeValue` has one since,
-//! a `TypePattern` and a `SortDomain`, and [`a_pattern_at_a_tuple_holding_an_arrow_admits_its_type`]
-//! drives the first; that row's arrow takes a `Term`.)
+//! a `TypeValue` (a `TypePattern` too, until 077 S3b made them one spec) and a `SortDomain`, and
+//! [`a_pattern_at_a_tuple_holding_an_arrow_admits_its_type`] drives the first. That row's pattern
+//! is at an arrow over `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type: over
+//! `Term` until 077 S3b gave every sort a `TypeValue`, an opaque one included. Its `SortDomain`
+//! row is still at `Term`, which has no `SortDomain`.)
 
 use anthill_core::eval::{Interpreter, Value};
 
@@ -78,7 +85,7 @@ fn src(ns: &str, body: &str) -> String {
         r#"
 namespace {ns}
   import anthill.prelude.{{Int64, Bool, String, Option, List, Error, EmptyStream, Result}}
-  import anthill.reflect.{{TypeValue, TypePattern, SortDomain, Fillable, type_admits, Term}}
+  import anthill.reflect.{{TypeValue, SortDomain, type_admits, Term}}
   sort Colour
     entity red
     entity green
@@ -194,7 +201,7 @@ fn a_pattern_with_other_labels_lets_the_raise_pass() {
     }
 }
 
-/// `TypePattern.admits` at a tuple, and the reflect test it runs (`type_admits`): width and
+/// `type_admits` at a tuple (the reflect test `TypePattern.admits` ran until 077 S3b): width and
 /// permutation admit, other labels do not, and an open slot inside a tuple admits every type
 /// there. Under an invariant parameter (`Box`'s `V`, no variance fact) two tuples are equal
 /// only as one type: the same labels in the same order.
@@ -203,11 +210,11 @@ fn a_tuple_pattern_admits_by_label() {
     let ns = "test.hwd8a.p6";
     let program = src(
         ns,
-        "  operation width() -> Bool = TypePattern.admits[T = (a: Int64)](TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
-         operation positional() -> Bool = TypePattern.admits[T = (Int64, String)](TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
-         operation openSlot() -> Bool = TypePattern.admits[T = (a: Option)](TypeValue.type_value[T = (a: Option[T = Int64])]())\n  \
-         operation otherComponent() -> Bool = TypePattern.admits[T = (a: String)](TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
-         operation insideSort() -> Bool = TypePattern.admits[T = List[T = (a: Int64)]](TypeValue.type_value[T = List[T = (b: String, a: Int64)]]())\n  \
+        "  operation width() -> Bool = type_admits(TypeValue.type_value[T = (a: Int64)](), TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
+         operation positional() -> Bool = type_admits(TypeValue.type_value[T = (Int64, String)](), TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
+         operation openSlot() -> Bool = type_admits(TypeValue.type_value[T = (a: Option)](), TypeValue.type_value[T = (a: Option[T = Int64])]())\n  \
+         operation otherComponent() -> Bool = type_admits(TypeValue.type_value[T = (a: String)](), TypeValue.type_value[T = (a: Int64, b: String)]())\n  \
+         operation insideSort() -> Bool = type_admits(TypeValue.type_value[T = List[T = (a: Int64)]](), TypeValue.type_value[T = List[T = (b: String, a: Int64)]]())\n  \
          operation sameInBox() -> Bool = type_admits(Box[V = (a: Int64, b: String)], Box[V = (a: Int64, b: String)])\n  \
          operation reorderedInBox() -> Bool = type_admits(Box[V = (a: Int64, b: String)], Box[V = (b: String, a: Int64)])\n  \
          operation widerInBox() -> Bool = type_admits(Box[V = (a: Int64)], Box[V = (a: Int64, b: String)])\n  \
@@ -273,16 +280,16 @@ fn a_rule_body_boundary_infers_a_tuple_pattern() {
 /// What WI-20261116-411A7 refused, as "a tuple has no type pattern", answers: `admits` at a tuple
 /// and at a sort holding one asked of `Int64` (no tuple is a sort), through a generic caller at
 /// `(E, Int64)`, a rule-body boundary over a positional tuple payload, and a rule body's goal of
-/// `TypePattern` at a tuple. A pattern at a sort whose own `requires` asks a tuple's `TypeValue`
-/// answers as before.
+/// `TypeValue` at a tuple (of `TypePattern` until 077 S3b made the two one spec). A pattern at a
+/// sort whose own `requires` asks a tuple's `TypeValue` answers as before.
 #[test]
 fn what_was_refused_as_no_tuple_pattern_answers() {
     let ns = "test.hwd8a.t6";
     let program = src(
         ns,
-        "  operation atTuple() -> Bool = TypePattern.admits[T = (Int64, Int64)](TypeValue.type_value[T = Int64]())
-           operation inList() -> Bool = TypePattern.admits[T = List[T = (Int64, Int64)]](TypeValue.type_value[T = Int64]())
-           operation g[E](x: E) -> Bool requires TypeValue[T = E] = TypePattern.admits[T = (E, Int64)](TypeValue.type_value[T = (E, Int64)]())
+        "  operation atTuple() -> Bool = type_admits(TypeValue.type_value[T = (Int64, Int64)](), TypeValue.type_value[T = Int64]())
+           operation inList() -> Bool = type_admits(TypeValue.type_value[T = List[T = (Int64, Int64)]](), TypeValue.type_value[T = Int64]())
+           operation g[E](x: E) -> Bool requires TypeValue[T = E] = type_admits(TypeValue.type_value[T = (E, Int64)](), TypeValue.type_value[T = (E, Int64)]())
            operation generic() -> Bool = g(true)
            operation boomPair() -> Int64 effects Error[T = (Int64, Int64)] = Error.raise((1, 2))
            rule caught(?x) :- Error.reify(lambda () -> boomPair(), ?x)
@@ -295,9 +302,9 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
     requires TypeValue[T = (V, Int64)]
     entity bar(v: V)
   end
-           operation atFoo() -> Bool = TypePattern.admits[T = Foo](TypeValue.type_value[T = Foo]())
-           operation atBar() -> Bool = TypePattern.admits[T = Bar[V = Bool]](TypeValue.type_value[T = Bar[V = Bool]]())
-           rule pattern() :- TypePattern[T = (Int64, Int64)]
+           operation atFoo() -> Bool = type_admits(TypeValue.type_value[T = Foo](), TypeValue.type_value[T = Foo]())
+           operation atBar() -> Bool = type_admits(TypeValue.type_value[T = Bar[V = Bool]](), TypeValue.type_value[T = Bar[V = Bool]]())
+           rule pattern() :- TypeValue[T = (Int64, Int64)]
 ",
     );
     let mut interp = interp_for(&program);
@@ -316,25 +323,31 @@ fn what_was_refused_as_no_tuple_pattern_answers() {
     }
 }
 
-/// A tuple with an arrow component that has no instance has none: a pattern or a `SortDomain` at
-/// one whose arrow takes a `Term`, which has no `TypeValue`, is refused at load naming `Term`
-/// (WI-20261021-VF8GT). Fails under 077 S3b step 6b's back-out `a`: the pattern's dispatch names
-/// the arrow, which then has no instance, and not `Term`; under its [Q] and [U], where the arrow has
-/// no `SortDomain` and the refusal names the arrow; and under its [T], where it names
+/// A tuple with an arrow component that has no instance has none: a pattern at one whose arrow
+/// takes `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type, which has no
+/// `TypeValue`, is refused at load naming `s.V`, and a `SortDomain` at one whose arrow takes
+/// `Term`, which has no `SortDomain`, naming `Term` (WI-20261021-VF8GT). The pattern's row was at
+/// `Term` too until 077 S3b gave every sort a `TypeValue`, an opaque one included: it answers now,
+/// in [`a_pattern_at_a_tuple_holding_an_arrow_admits_its_type`].
+///
+/// Fails under 077 S3b step 6b's back-out `a`: the pattern's dispatch names the arrow, which then
+/// has no instance, and not its part (measured over `Term`); under its [Q] and [U], where the
+/// arrow has no `SortDomain` and the refusal names the arrow; and under its [T], where it names
 /// `SortDomain[T = Term]`. An arrow whose parts have a `TypeValue` has
 /// a `SortDomain` since step 6b, the whole-type test: `wi_v69ps_s3b6b_whole_type_test_test` drives
 /// a requirement at a tuple holding one. Since step 6b++ the arrow's provider is built from
 /// `SortDomain` at its parts, so the `SortDomain` refusal names `SortDomain[T = Term]` beneath it
-/// (`wi_v69ps_s3b6pp_provider_chains_test`); the pattern's still names `TypeValue[T = Term]`.
+/// (`wi_v69ps_s3b6pp_provider_chains_test`); the pattern's names `TypeValue[T = s.V]`.
 #[test]
 fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
     let ns = "test.hwd8a.arrow";
+    let src_sort = "  sort Src\n    sort V = ?\n    entity src(v: V)\n  end\n";
     for (body, tokens) in [
         (
-            "  operation g() -> Bool = TypePattern.admits[T = (Int64, (Term) -> Int64)](TypeValue.type_value[T = Int64]())\n",
+            "  operation g(s: Src) -> Bool = type_admits(TypeValue.type_value[T = (Int64, (s.V) -> Int64)](), TypeValue.type_value[T = Int64]())\n",
             &[
-                "anthill.reflect.TypePattern.admits.dispatch",
-                "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
+                "anthill.reflect.TypeValue.type_value.dispatch",
+                "unresolved: anthill.reflect.TypeValue[T = s.V]",
             ][..],
         ),
         (
@@ -346,29 +359,39 @@ fn a_tuple_holding_an_arrow_with_no_instance_is_refused() {
             ][..],
         ),
     ] {
-        let errs = load_errors_of(&src(ns, body));
+        let errs = load_errors_of(&src(ns, &format!("{src_sort}{body}")));
         assert_refused_naming(&errs, tokens, body);
     }
 }
 
 /// 077 S3b step 6b — A PATTERN AT A TUPLE HOLDING AN ARROW ADMITS ITS TYPE. An arrow is the
 /// `Function` application it is (kernel-language §4.4), whose `TypeValue` holds where each of its
-/// parts has one, so the tuple has a `TypePattern` too: at `(Int64, (Int64) -> Int64)` it admits
-/// that type, and neither `Int64` nor the tuple whose arrow takes a `String`.
+/// parts has one, so the tuple has one too: at `(Int64, (Int64) -> Int64)` it admits that type,
+/// and neither `Int64` nor the tuple whose arrow takes a `String`. The same at an arrow over the
+/// opaque `Term` (`termSame`, `termOther`), which has a `TypeValue` since 077 S3b, as every sort
+/// has: refused at load until then, naming `TypeValue[T = Term]` (e3415920c).
 ///
-/// Fails with the arrow not read as the `Function` it is (the temporary back-out `a`): the three
-/// calls are refused at load, the arrow having no `TypeValue`.
+/// Fails with the arrow not read as the `Function` it is (the temporary back-out `a`): the
+/// calls are refused at load, the arrow having no `TypeValue` (measured for the first three).
 #[test]
 fn a_pattern_at_a_tuple_holding_an_arrow_admits_its_type() {
     let ns = "test.hwd8a.arrowok";
     let program = src(
         ns,
-        "  operation same() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = (Int64, (Int64) -> Int64)]())\n  \
-         operation other() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = Int64]())\n  \
-         operation otherArrow() -> Bool = TypePattern.admits[T = (Int64, (Int64) -> Int64)](TypeValue.type_value[T = (Int64, (String) -> Int64)]())\n",
+        "  operation same() -> Bool = type_admits(TypeValue.type_value[T = (Int64, (Int64) -> Int64)](), TypeValue.type_value[T = (Int64, (Int64) -> Int64)]())\n  \
+         operation other() -> Bool = type_admits(TypeValue.type_value[T = (Int64, (Int64) -> Int64)](), TypeValue.type_value[T = Int64]())\n  \
+         operation otherArrow() -> Bool = type_admits(TypeValue.type_value[T = (Int64, (Int64) -> Int64)](), TypeValue.type_value[T = (Int64, (String) -> Int64)]())\n  \
+         operation termSame() -> Bool = type_admits(TypeValue.type_value[T = (Int64, (Term) -> Int64)](), TypeValue.type_value[T = (Int64, (Term) -> Int64)]())\n  \
+         operation termOther() -> Bool = type_admits(TypeValue.type_value[T = (Int64, (Term) -> Int64)](), TypeValue.type_value[T = (Int64, (String) -> Int64)]())\n",
     );
     let mut interp = interp_for(&program);
-    for (entry, want) in [("same", true), ("other", false), ("otherArrow", false)] {
+    for (entry, want) in [
+        ("same", true),
+        ("other", false),
+        ("otherArrow", false),
+        ("termSame", true),
+        ("termOther", false),
+    ] {
         assert_eq!(bool_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }
 }
@@ -506,11 +529,11 @@ fn a_citation_routes_a_tuples_domain() {
 }
 
 /// A written `requires SortDomain[T = X]` is answered at a tuple: `countAt[X = (Colour, Size)]`
-/// counts six, through `NamedTuple`'s dictionary, which `Wrap`'s `el` reads through its chain's
-/// `Fillable` slot; inside `Option` seven, a labelled tuple holding an `Option` nine, nested
-/// twelve, `()` one, inside `Wrap` six. A `requires Fillable[T = X]` at a tuple is answered too:
-/// nothing reads a `Fillable` dictionary but a fill, so the row drives its resolution, the call
-/// that needs it running.
+/// counts six, through `NamedTuple`'s dictionary, which `Wrap`'s `el` reads, one level deep;
+/// inside `Option` seven, a labelled tuple holding an `Option` nine, nested twelve, `()` one,
+/// inside `Wrap` six. At an operation that reads nothing of its requirement (`sdAt`), the row
+/// drives the requirement's resolution alone, the call that needs it running. It was
+/// `fillableAt`, under `requires Fillable[T = X]`, until `Fillable` was removed (2026-12-19).
 #[test]
 fn a_requirement_at_a_tuple_is_answered() {
     let ns = "test.hwd8a.s5";
@@ -524,8 +547,8 @@ fn a_requirement_at_a_tuple_is_answered() {
          operation nested() -> Int64 effects {Error} = countAt[X = (Colour, (Size, Size))]()\n  \
          operation unit() -> Int64 effects {Error} = countAt[X = ()]()\n  \
          operation wrapped() -> Int64 effects {Error} = countAt[X = Wrap[T = (Colour, Size)]]()\n  \
-         operation fillableAt[X](x: X) -> Int64 requires Fillable[T = X] = 1\n  \
-         operation fillablePair() -> Int64 = fillableAt((Colour.red, Size.small))\n",
+         operation sdAt[X](x: X) -> Int64 requires SortDomain[T = X] = 1\n  \
+         operation sdPair() -> Int64 = sdAt((Colour.red, Size.small))\n",
     );
     let mut interp = interp_for(&program);
     for (entry, want) in [
@@ -535,7 +558,7 @@ fn a_requirement_at_a_tuple_is_answered() {
         ("nested", 12),
         ("unit", 1),
         ("wrapped", 6),
-        ("fillablePair", 1),
+        ("sdPair", 1),
     ] {
         assert_eq!(int_of(&mut interp, &format!("{ns}.{entry}")), want, "`{entry}`");
     }
@@ -544,10 +567,13 @@ fn a_requirement_at_a_tuple_is_answered() {
 /// No `SortDomain` may be written at a tuple type (user, 2026-11-17): the derived instance answers
 /// there, and a written one would never be read. Refused at load, one error per provider and
 /// type — at a tuple, at an alias of one, at a labelled tuple, and on a conditional row over a
-/// parameter. A `SortDomain` written at a sort loads as before, a sort holding a tuple among its
-/// arguments included; that control passes either way by design. Each is written on its
-/// carrier since proposal 077 S3.1 refused a `SortDomain` written at another sort (question 5):
-/// `V` and `Inside` wrote `Colour`'s and `Option[T = (Colour, Colour)]`'s before.
+/// parameter. A `SortDomain` written at a sort's own type loads as before, and `Inside`'s answers
+/// at a tuple among its arguments: 9 values at `Inside[T = (Colour, Colour)]`. That control passes
+/// either way by design. Each is written on its carrier since proposal 077 S3.1 refused a
+/// `SortDomain` written at another sort (question 5): `V` and `Inside` wrote `Colour`'s and
+/// `Option[T = (Colour, Colour)]`'s before. `Inside`'s written for `Inside[T = (Colour, Colour)]`
+/// alone loaded until 077 S3b's `SortDomain` step, and is refused now by the rule of one domain per
+/// sort, not by the tuple rule; FAILS with that refusal backed out (the program loads).
 #[test]
 fn a_written_sort_domain_at_a_tuple_is_refused() {
     let ns = "test.hwd8a.w";
@@ -569,7 +595,21 @@ fn a_written_sort_domain_at_a_tuple_is_refused() {
     let at_sorts = src(
         ns,
         "  sort V\n    entity v\n    provides SortDomain[T = V] where\n      rule fill(v) :- true\n    end\n  end\n  \
-         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
+         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = T]] :- SortDomain[T = T] where\n      rule fill(inside(v: ?x)) :- SortDomain[T = T].fill(?x)\n    end\n  end\n  \
+         operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(20).length()\n  \
+         operation atPair() -> Int64 effects {Error} = countAt[X = Inside[T = (Colour, Colour)]]()\n",
     );
-    assert_eq!(load_errors_of(&at_sorts), Vec::<String>::new(), "a SortDomain at a sort loads");
+    let mut interp = interp_for(&at_sorts);
+    assert_eq!(int_of(&mut interp, &format!("{ns}.atPair")), 9, "`Inside`'s domain at a tuple among its arguments");
+    let at_one_type = src(
+        ns,
+        "  sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
+    );
+    let errs = load_errors_of(&at_one_type);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(
+        errs[0].contains(&format!("'{ns}.Inside' writes `provides anthill.reflect.SortDomain[T = Inside[T = (_1: Colour, _2: Colour)]]`"))
+            && errs[0].contains("a sort has one domain, for every type of it"),
+        "{errs:#?}"
+    );
 }

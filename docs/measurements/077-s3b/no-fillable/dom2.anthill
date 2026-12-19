@@ -1,0 +1,14 @@
+namespace dom2
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Dom2
+    sort T = ?
+    provides SortDomain[T = T]
+  end
+  rule f[A](?x: A) :- Dom2[T = A], Dom2.fill(?x)
+  rule g[A](?x: A) :- Dom2[T = A], Dom2.check(?x)
+end

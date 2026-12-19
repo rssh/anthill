@@ -123,6 +123,10 @@ end
 /// The same at a `TypeValue` requirement: `Bx.mk()` in the first arm fixes nothing of `T`,
 /// the second arm says `Int64`, and the first arm's value is a box at `Int64`. Refused before,
 /// the element unconstrained at the call.
+///
+/// FAILS with `open_types_a_type_value_needs` (077 S3b, one `TypeValue`) binding to `?` a
+/// parameter of the callee's sort that the call's result holds: refused, "expected Bx[T = ?], got
+/// Bx[T = Int64]" (MEASURED). The call waits for its context instead.
 #[test]
 fn a_type_value_an_arm_leaves_open_is_answered_at_the_join() {
     let src = r#"

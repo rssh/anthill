@@ -1,0 +1,23 @@
+namespace lv
+  import anthill.reflect.{SortDomain}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+  end
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    requires SortDomain[T = T]
+    provides Pick[T = Box[T = T]] where
+      rule pick(?x: Box[T]) :- true
+    end
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+end

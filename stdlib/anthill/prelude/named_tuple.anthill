@@ -15,8 +15,8 @@
 --
 -- Its `SortDomain` is derived where every component's type has one: its domain is the tuples
 -- of the components' domains, in the type's order, and none may be written at a tuple type.
--- Its `Fillable` dictionary holds each component's `SortDomain` and the labels, which the fill
--- builds the tuple with; its `SortDomain` dictionary holds that `Fillable` in its chain's slot.
+-- Its `SortDomain` dictionary holds each component's `SortDomain` and the labels, which the
+-- fill builds the tuple with.
 sort anthill.prelude.NamedTuple
   operation namedTupleEq(a: NamedTuple, b: NamedTuple) -> Bool @[host_implemented]
   provides anthill.prelude.PartialEq[T = NamedTuple, eq = namedTupleEq]

@@ -5382,9 +5382,9 @@ fn solve_slot_rows(kb: &mut KnowledgeBase, subst: &mut Substitution, slot_rows: 
 }
 
 /// Proposal 071 §1.6, §7 Q1 (decided with the user 2026-10-27) — A BOUNDARY'S PATTERN IS THE
-/// LEAST PATTERN THAT ADMITS WHAT ITS ARGUMENT RAISES. A callee that requires `TypePattern[T =
-/// X]` catches by `X`, and an `Error` label of a callback slot naming a variable of `X` is
-/// what it catches there — `Error.reify`'s `@ {Error[T1], Rho}`. Each such variable the call
+/// LEAST PATTERN THAT ADMITS WHAT ITS ARGUMENT RAISES. A boundary catches by `X` ([`pattern_vars`]:
+/// its `requires TypeValue[T = X]`), and an `Error` label of a callback slot naming a variable of
+/// `X` is what it catches there — `Error.reify`'s `@ {Error[T1], Rho}`. Each such variable the call
 /// leaves free is fixed here, before the slot's row is solved, at the least pattern
 /// ([`least_pattern`]) of what the argument's `Error` labels that the slot admits give it:
 /// every label where the variable is the whole payload (`T1` unwritten), and those of the
@@ -5601,52 +5601,98 @@ fn read_at_variables(kb: &mut KnowledgeBase, x: &Value, least: &Value, at: &mut 
     }
 }
 
-/// Does `op` require a `TypePattern` — is it a boundary, which catches by it?
-fn requires_a_pattern(kb: &KnowledgeBase, op: &OperationInfoFull) -> bool {
-    kb.type_pattern_sym().is_some_and(|tp| {
-        op.requires
-            .iter()
-            .any(|r| sort_functor_of_view(kb, r).is_some_and(|s| same_sort_canonical(kb, s, tp)))
-    })
+/// Is `op` a boundary — does it catch by a type ([`pattern_vars`])?
+fn is_a_boundary(kb: &mut KnowledgeBase, subst: &Substitution, op: &OperationInfoFull) -> bool {
+    !pattern_vars(kb, subst, op).is_empty()
 }
 
-/// Each parameter of `op` a `requires TypePattern[T = X]` clause names inside `X`, beside what
-/// it stands for under σ.
+/// Each parameter of `op` the op CATCHES BY, beside what it stands for under σ (proposal 071
+/// §1.4; 077 S3b, one `TypeValue`). Told by the DECLARED signature alone, whatever the call
+/// bound: a parameter a `requires TypeValue[T = X]` clause names inside `X`, which the payload
+/// of an `Error` label of a callback's declared row names too, and no `Error` label of the
+/// op's own row names — the op takes the label off the callback's row, by the type its
+/// `TypeValue` evidence names. `Error.reify[Rho, X, T1](body: () -> X @ {Error[T1], Rho}) …
+/// effects {Rho} requires TypeValue[T = T1]` catches by `T1`; a generic boundary `catchAt[P](f:
+/// () -> Int64 @ {Error[P]}) … requires TypeValue[T = P]` by `P`. An operation that raises the
+/// label on (`effects {Error[P]}`) catches nothing, and `tyOf[B](x: B) requires TypeValue[T =
+/// B]` has no callback. Until `TypePattern` went, the spec required was what told a boundary.
 fn pattern_vars(kb: &mut KnowledgeBase, subst: &Substitution, op: &OperationInfoFull) -> Vec<(Symbol, Value)> {
-    let Some(type_pattern) = kb.type_pattern_sym() else {
+    let Some(type_value) = type_value_spec_sym(kb) else {
         return Vec::new();
     };
+    // Either spelling of the clause, `[T = P]` or `[P]` ([`type_value_clause_binding`]). MEASURED,
+    // the named one alone read: `catchAt[P](f: () -> Int64 @ {Error[P]}) … requires TypeValue[P]`
+    // was no boundary, and its call over two `Boom` labels was refused where `[T = P]` caught at
+    // `Boom`.
+    let named: Vec<Value> = op
+        .requires
+        .iter()
+        .filter_map(|r| type_value_clause_binding(kb, r, type_value))
+        .collect();
+    if named.is_empty() {
+        return Vec::new();
+    }
+    let Some(error) = kb.error_sort_sym else {
+        return Vec::new();
+    };
+    let caught = callback_error_payloads(kb, op, error);
+    if caught.is_empty() {
+        return Vec::new();
+    }
+    let raised_on: Vec<Value> = op
+        .effects
+        .iter()
+        .filter_map(|label| error_payload(kb, label, error).flatten())
+        .collect();
     let mut out: Vec<(Symbol, Value)> = Vec::new();
-    for r in &op.requires {
-        if !sort_functor_of_view(kb, r).is_some_and(|s| same_sort_canonical(kb, s, type_pattern)) {
-            continue;
-        }
-        let Some(binding) = extract_type_param(kb, r, "T") else {
+    for (name, var) in &op.type_params {
+        let Var::Global(vid) = var else {
             continue;
         };
-        for (name, var) in &op.type_params {
-            let Var::Global(vid) = var else {
-                continue;
-            };
-            if out.iter().any(|(n, _)| n == name) || !type_mentions_op_tp(kb, &binding, &[*vid]) {
-                continue;
-            }
-            let var_term = Value::term(type_param_var_term(kb, *var));
-            let walked = walk_type_deep_value(kb, subst, &var_term);
-            out.push((*name, walked));
+        let tp = [*vid];
+        if out.iter().any(|(n, _)| n == name)
+            || !named.iter().any(|b| type_mentions_op_tp(kb, b, &tp))
+            || !caught.iter().any(|p| type_mentions_op_tp(kb, p, &tp))
+            || raised_on.iter().any(|p| type_mentions_op_tp(kb, p, &tp))
+        {
+            continue;
         }
+        let var_term = Value::term(type_param_var_term(kb, *var));
+        let walked = walk_type_deep_value(kb, subst, &var_term);
+        out.push((*name, walked));
     }
     out
 }
 
-/// Proposal 071 §1.6 — A SLOT A CALL LEAVES OPEN IN A TYPE PATTERN IS OPEN. A variable that a
-/// parameter of a `requires TypePattern[T = X]` clause holds once the call's arguments are
-/// typed — a bracket's slot nothing binds, `admitsAt[P = Boom](t)`, `Error.reify[T1 =
-/// Boom](lambda () -> 0)` — is bound to an open slot of the pattern
-/// ([`KnowledgeBase::pattern_slot`]): the call's evidence is built there, admitting every type
-/// at the slot, and no later use narrows the pattern the call was typed at. A parameter that is
-/// itself free is left to be refused as unconstrained. Before, no row answered the requirement
-/// and the call was refused at load.
+/// The payload of each `Error` label a callback of `op` declares in its row — a parameter that
+/// is an arrow, or holds one ([`map_held_arrows`]) — read as declared, through no σ. The bare
+/// `Error` names no payload.
+fn callback_error_payloads(kb: &mut KnowledgeBase, op: &OperationInfoFull, error: Symbol) -> Vec<Value> {
+    let declared = Substitution::new();
+    let mut out: Vec<Value> = Vec::new();
+    for (_, ty) in &op.params {
+        map_held_arrows(kb, &declared, ty, None, true, &mut |kb, d, _| {
+            if let Some((_, _, Some(eff))) = arrow_parts(kb, d) {
+                let row = canonical_effects_row(kb, &eff);
+                if let Some((present, _, _)) = decompose_effect_row(kb, &declared, &row) {
+                    out.extend(present.iter().filter_map(|label| error_payload(kb, label, error).flatten()));
+                }
+            }
+            None
+        });
+    }
+    out
+}
+
+/// Proposal 071 §1.6 — A SLOT A BOUNDARY LEAVES OPEN IS OPEN. A variable that a parameter the
+/// boundary catches by ([`pattern_vars`]) holds once the call's arguments are typed — a
+/// bracket's slot nothing binds, `Error.reify[T1 = Boom](lambda () -> 0)` — is bound to an open
+/// slot ([`KnowledgeBase::pattern_slot`]), the type not known: the call's evidence is built
+/// there, admitting every type at the slot, and no later use narrows the type the call was
+/// typed at (`wi_bdvyw::a_brackets_open_slot_is_closed_at_the_call`). A parameter that is
+/// itself free is left to the rule for a type nothing says ([`open_types_a_type_value_needs`]).
+/// Only at a boundary: elsewhere a slot left free is unwritten, as `TypeValue` reads it (074
+/// H5), and a later use may narrow it.
 pub(super) fn open_pattern_slots(kb: &mut KnowledgeBase, subst: &mut Substitution, op: &OperationInfoFull) {
     for (_, walked) in pattern_vars(kb, subst, op) {
         if matches!(type_head(kb, &walked), TypeHead::FlexVar(_)) {
@@ -5956,7 +6002,7 @@ fn slot_row(
     // binds — `catchAt[P](f: () -> Int64 @ {Error[P]})`, its pattern read off what `f` raises
     // ([`fix_boundary_patterns`]): unified by the argument loops, one label after another fixed
     // `P` and the next was refused at the slot. Another callee's closed row is the loops' still.
-    if tails.is_empty() && !requires_a_pattern(kb, op) {
+    if tails.is_empty() && !is_a_boundary(kb, subst, op) {
         return None;
     }
     if tails.is_empty() {
@@ -6118,6 +6164,159 @@ pub(super) fn install_type_param_defaults(
     op: &OperationInfoFull,
 ) {
     install_type_param_defaults_of(kb, subst, &op.type_params);
+}
+
+/// 077 S3b, one `TypeValue` (decided with the user, 2026-12-18: "All answer ?") — A TYPE NOTHING
+/// SAYS IS `?` WHERE ITS `TypeValue` IS NEEDED. A type the call needs the `TypeValue` of as a
+/// whole — a type parameter of `op` that a `requires TypeValue[T = B]` clause names, and the
+/// carrier `T` of a call of `TypeValue`'s own member — and that the bracket, the arguments, the
+/// expected result and a default all left free, is bound to the type not known
+/// ([`KnowledgeBase::pattern_slot`]). So `tvr[B = ?]()` and `tvr()` answer `?`, as
+/// `TypeValue.type_value[?]()` does, and `Error.reify(lambda () -> 0)` is typed at `T1 = ?`: it
+/// catches nothing, since nothing is raised. The typer cannot tell a written `?` from a type
+/// left unwritten, so the two spellings get one rule.
+///
+/// Called after [`install_type_param_defaults`]: a default fills silence first. Where no
+/// `TypeValue` is needed, a parameter nothing says is refused as before (WI-270,
+/// [`first_unconstrained_type_param`]). A parameter a clause names only inside a type
+/// (`requires TypeValue[T = Option[T = B]]`) is not this rule's: it is refused there too.
+///
+/// NOTHING SAYS IT: the type is free after the call's own inference, and the call's result does
+/// not hold it as a parameter of the callee's sort. Such a call waits for what its value meets
+/// ([`HeldCall`]): `Bx.mk()` in `if c then Bx.mk() else fill(Bx.mk())` is at `Int64`, the type the
+/// other arm says. MEASURED, with the result not read: the join was refused, "expected Bx[T = ?],
+/// got Bx[T = Int64]"
+/// (`held_call_slot_said_test::a_type_value_an_arm_leaves_open_is_answered_at_the_join`).
+///
+/// AN OPERATION BODY'S RULE, NOT A RULE BODY'S: [`check_apply_call`] does not call this in a rule
+/// body. A clause's calls take their dictionaries from the clause's values when it runs, and a
+/// type nothing in the clause says has no value to take one from: there the rule-body gate refuses
+/// it at load, as before (WI-20260922-0DK3H). MEASURED with the rule in rule bodies too:
+/// `?x <=> Holder.tv(0)` over a `Holder.tv` that requires `TypeValue` at its sort's `V` loaded,
+/// and the query panicked, "requirement param `__req_typevalue` not bound in caller frame"; `rule
+/// pureThunk(?r) :- Error.reify(lambda () -> pure(1), ?r)` loaded and its column was refused where
+/// a goal cites it, "nothing fixes its `E`", the clause's typing reading a `?` the call's typing
+/// minted as an unknown of its own ([`opened_for_the_clause`]); and `raiseEither(?p, ?n)`, whose
+/// `P` a rule variable's value says, was bound to `?`, a generic catcher cited from a rule loading
+/// with its pattern `?` (`wi_9wvt7_reify_rule_body_test`; each row
+/// `wi_v69ps_s3b_type_not_known_test::a_rule_body_says_its_types_itself` names).
+///
+/// A BOUNDARY'S PATTERN IS `?` ONLY OVER CLOSED ROWS. A boundary ([`pattern_vars`]) catches at
+/// run time what its pattern admits, and `?` admits every type. Where each callback it is handed
+/// has a closed row, every `Error` label the callback can raise is in that row, the pattern was
+/// inferred from them ([`fix_boundary_patterns`]), and a pattern still free means the callback
+/// raises none: the boundary at `?` catches nothing. A row with a tail can carry labels the load
+/// never sees, and the boundary at `?` would catch them where the caller's row says they pass:
+/// there the pattern is left free, and the call is refused as before (WI-270). MEASURED: `g[R](f:
+/// () -> Int64 @ {R}) -> Int64 effects {R}` reifying `f` loaded, its boundary at `?`, without
+/// this; it was refused at e3415920c, "expected a type for 'T1', got unconstrained", and is
+/// refused so again.
+pub(super) fn open_types_a_type_value_needs(
+    kb: &mut KnowledgeBase,
+    subst: &mut Substitution,
+    op: &OperationInfoFull,
+    callee_parent_sort: Option<Symbol>,
+    return_type: &Value,
+    supplied: &[(Symbol, Value, Value)],
+) {
+    let Some(type_value) = type_value_spec_sym(kb) else {
+        return;
+    };
+    let mut needed: SmallVec<[Value; 2]> = op
+        .requires
+        .iter()
+        .filter_map(|r| type_value_clause_binding(kb, r, type_value))
+        .collect();
+    if callee_parent_sort.is_some_and(|p| same_sort_canonical(kb, p, type_value)) {
+        for (_, vid) in spec_param_vars(kb, type_value) {
+            needed.push(Value::term(type_param_var_term(kb, Var::Global(vid))));
+        }
+    }
+    let resolved_result = resolve_type_deep_value(kb, subst, return_type);
+    let in_result = kb.collect_vars(&resolved_result);
+    let catches_by: Vec<Var> = pattern_vars(kb, subst, op)
+        .iter()
+        .filter_map(|(name, _)| op.type_params.iter().find(|(n, _)| n == name).map(|(_, v)| *v))
+        .collect();
+    // Only a callback whose declared row holds a label the boundary catches by can raise what the
+    // pattern would take: another callback's open row is not the boundary's.
+    let caught_vids: Vec<VarId> = catches_by
+        .iter()
+        .filter_map(|v| match v {
+            Var::Global(vid) => Some(*vid),
+            _ => None,
+        })
+        .collect();
+    let mut a_callback_row_is_open = false;
+    if let (false, Some(error)) = (caught_vids.is_empty(), kb.error_sort_sym) {
+        for (_, declared, actual) in supplied {
+            let mut held: Vec<(Value, Value)> = Vec::new();
+            nested_callable_pairs(kb, subst, declared, actual, true, &mut held);
+            for (declared_arrow, callback) in &held {
+                if !declared_row_names_a_caught_label(kb, declared_arrow, error, &caught_vids) {
+                    continue;
+                }
+                let open = match arrow_parts(kb, callback) {
+                    Some((_, _, Some(row))) => {
+                        decompose_effect_row(kb, subst, &row).is_none_or(|(_, tails, _)| !tails.is_empty())
+                    }
+                    Some((_, _, None)) => false,
+                    None => true,
+                };
+                a_callback_row_is_open |= open;
+            }
+        }
+    }
+    for whole in needed {
+        // A parameter as a clause spells it — its variable, or its name ([`elem_var_step`]),
+        // which no walk through σ reaches — read as its variable, through σ.
+        let Some((vid, false)) = elem_var_step(kb, &whole) else {
+            continue;
+        };
+        let own = op.type_params.iter().any(|(_, v)| *v == Var::Global(vid));
+        let var_term = Value::term(type_param_var_term(kb, Var::Global(vid)));
+        let walked = walk_type_deep_value(kb, subst, &var_term);
+        if let TypeHead::FlexVar(v) = type_head(kb, &walked) {
+            if (!own && in_result.contains(&v)) || (a_callback_row_is_open && catches_by.contains(&Var::Global(vid))) {
+                continue;
+            }
+            let slot = kb.pattern_slot();
+            subst.bind_term(kb, v, slot);
+        }
+    }
+}
+
+/// Does the declared arrow `declared` hold, in its row, an `Error` label whose payload names one of
+/// `by` — a parameter a boundary catches by ([`pattern_vars`])? Read as declared, through no σ.
+fn declared_row_names_a_caught_label(kb: &mut KnowledgeBase, declared: &Value, error: Symbol, by: &[VarId]) -> bool {
+    let Some((_, _, Some(eff))) = arrow_parts(kb, declared) else {
+        return false;
+    };
+    let row = canonical_effects_row(kb, &eff);
+    let Some((present, _, _)) = decompose_effect_row(kb, &Substitution::new(), &row) else {
+        return false;
+    };
+    present
+        .iter()
+        .filter_map(|label| error_payload(kb, label, error).flatten())
+        .any(|payload| type_mentions_op_tp(kb, &payload, by))
+}
+
+/// The type a `requires TypeValue[…]` clause of an operation's signature names, as the clause is
+/// held there: `TypeValue(T: B)` where it was written `[T = B]`, `TypeValue(B)` where it was
+/// written positionally (`[B]`, the spec's one parameter). `None` for a clause of another spec.
+/// Read through the view, on every carrier.
+fn type_value_clause_binding(kb: &KnowledgeBase, clause: &Value, type_value: Symbol) -> Option<Value> {
+    let ViewHead::Functor { functor, pos_arity, .. } = clause.head(kb) else {
+        return None;
+    };
+    if !same_sort_canonical(kb, functor, type_value) {
+        return None;
+    }
+    if pos_arity == 1 {
+        return clause.pos_arg(kb, 0).map(|item| item.to_value());
+    }
+    extract_type_param(kb, clause, "T")
 }
 
 /// [`install_type_param_defaults`] for the parameters `params` alone, in their order — the

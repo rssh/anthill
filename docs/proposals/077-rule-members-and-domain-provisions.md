@@ -156,9 +156,17 @@ providing sort (`List.fill`, which an earlier draft of this section said) nor an
   rule for operations. They are those rules' declared requirements (060.1), supplied by whoever
   dispatches to them.
 - **A block may hold a rule that is no member of the spec**, as a sort holds any rule (§9's
-  `checkCase`).
+  `checkCase`). **Superseded (user, 2026-12-19, "Refuse them now"; proposal 066 §5 question 2):**
+  a block holds its spec's rule members only, as it holds its spec's operations only. A helper
+  rule written in it is refused at load, and is written in the sort's body. (`checkCase` is the
+  derivation's own relation of `check`'s cases, not a rule a block writes.)
 - **It takes no name in the providing sort.** `List` has no `fill` of its own; a rule `fill` written
   in `sort List` is unrelated to the provision's, and nothing collides (open question 7, withdrawn).
+  **Superseded (user, 2026-12-18: "It should be the same."; kernel-language §8.7):** a `provides`
+  line with no block takes the sort's own rules of the names its spec declares, as it takes the
+  sort's own operations, and a block takes them for a member it does not write. A name written
+  both in the sort and in its block is refused at load. A helper is refused in a block whatever
+  its name (2026-12-19, the bullet above).
 - **It is reached through the dictionary**: a goal at the spec's member with a dictionary `D` runs
   the rules of the provision `D` names (§3) — today identified by its providing sort and spec, as 066
   identifies a block (its rule 5 refuses a second block of one spec). A domain wanted as a value
@@ -211,6 +219,11 @@ is resolved by `B`'s head — a lookup — and never by `sort_goal_with_wildcard
 question 5, decided 2026-11-28; an earlier wording here made the witness "an ordinary provision,
 and the one source for `Colour` on every path"). The property is `SortDomain`'s alone (open
 question 3) — `TypeValue` has it already, being derived-only.
+**Refined (user, 2026-12-16): "One domain per sort".** A sort writes its domain for its own type
+(`SortDomain[T = Inside[T = T]] :- SortDomain[T = T]`), or writes none and has the one its
+constructors make. One written for one type of the sort only (`SortDomain[T = Inside[T =
+Colour]]`) is refused at load: the sort's other types would have none. A written domain that
+matches is chosen, and a failure beneath it is an error, not a fall to the derived one.
 
 **5.2 Open conditions.** *SUPERSEDED, if [060.1](060.1-written-rule-requirements.md) §9 (draft,
 2026-11-27) is approved: a rule's types are known at load, so no dictionary holds an open condition
@@ -230,6 +243,10 @@ possible because §5.1 makes the lookup a function of the head.
 **DECIDED (user, 2026-12-02): eagerly, for every sort.** S1 measured the rows at ~5% of a load on
 the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), and the demand gate's
 own cost goes with them; nothing is filed lazily.
+**Superseded (user, 2026-12-16; built in S3b's `SortDomain` step): made at the call.** No row is
+stored. The provider search makes a sort's `SortDomain` and `Fillable` from its domain where a goal
+asks for them, as a `TypeValue` is made from the type; the domain itself, `fill` and `check`, is
+still the sort's code, made once at load.
 
 ## 6. What goes
 

@@ -1,0 +1,11 @@
+-- A one-line `Fillable` provision: the carrier writes `fill` in its body.
+namespace rmflline
+  import anthill.reflect.{SortDomain, Fillable}
+  sort Hue
+    entity hr
+    entity hg
+    rule fill(hr) :- true
+    provides Fillable[Hue]
+  end
+  rule q(?x) :- SortDomain[Hue].fill(?x)
+end

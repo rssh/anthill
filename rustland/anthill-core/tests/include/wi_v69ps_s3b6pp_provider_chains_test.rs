@@ -14,7 +14,8 @@
 //! (`resolve::provider_type`). Two more parts of the step: a spec goal at a sort's own parameter
 //! holds by the requirement the sort states, `SortDomain` there by the domain the rule takes with
 //! no line written, and is refused where the sort states nothing; and a goal on the `.domain` of a
-//! sort with no domain is refused, with the reason.
+//! sort with no domain was refused, with the reason (077 S3b removed the `.domain` name: such a
+//! goal names nothing, `wi_v69ps_s3b_old_domain_spellings_test`).
 //!
 //! BACK-OUTS, measured at these rows (2026-12-13; one build, a switch per part, removed after:
 //! `docs/measurements/077-s3b/s3b6pp-backouts.py`, run by `s3b6pp-backouts.sh`;
@@ -25,7 +26,8 @@
 //! introduces asked for its `SortDomain`; [1] no one-value provider; [E] no effect provider;
 //! [R] a row that is one row variable read as open; [X] an effect that leaves its payload open
 //! given a provider; [G] a spec goal at a sort's own parameter not lowered; [H] `__has_domain`
-//! holding whatever the evidence; [D] a `.domain` goal of a sort with no domain not refused;
+//! holding whatever the evidence; [D] a `.domain` goal of a sort with no domain not refused (its
+//! row went with the `.domain` name);
 //! [P] the whole-type test reading the provider's sort alone; [W] a read at `Marker[T = A]`
 //! taken whole, which fails no row since the rows moved to function types (below). [P] and [E]
 //! fail rows of the earlier steps too, which their files name. [O] fails
@@ -41,7 +43,7 @@
 //! the operation's reference at the arrow. Each row was measured at the marker before (the runs in
 //! the design doc), and again at the arrow (2026-12-15, "S3b.6b++ — the rows rewritten").
 
-use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, shown_rows, try_query_unary};
+use crate::common::{assert_refused_naming, load_errors_of, load_kb_with, shown_rows};
 
 /// A rule written once for every type, `el`. Each row loads this base with its own
 /// part ([`program`]), so a back-out that refuses one part fails the row that loads it, and no
@@ -404,32 +406,3 @@ fn a_spec_goal_the_sort_does_not_state_is_refused() {
     }
 }
 
-/// A GOAL ON THE `.domain` OF A SORT WITH NO DOMAIN IS REFUSED, WITH THE REASON, in a rule body,
-/// under a `not`, and in a query. `Hs[T]`'s field holds a `Map`, which has no domain. Before, the
-/// goal loaded and answered nothing, and under a `not` it held. In a bare `or` branch it is not
-/// refused, as a goal that names nothing is not.
-///
-/// FAILS under [D], at each of the three (the query answers nothing, with no word); the bare `or`
-/// branch passes it by design.
-#[test]
-fn a_domain_goal_of_a_sort_with_no_domain_is_refused() {
-    let sort = "  import anthill.prelude.{Map, Unit}\n  sort Hs[T]\n    entity hs(m: Map[K = T, V = Unit])\n  end\n";
-    let reason = "sort `s3b6pp.Hs` has no derived domain, so no `.domain` to cite: field `m` of constructor \
-                  `s3b6pp.Hs.hs` has a type with no `SortDomain`";
-    for (label, rule) in [
-        ("a rule body", "  rule r(?x) :- Hs.domain(?x)\n"),
-        ("a `not`", "  rule r(?x: Int64) :- ?x <=> 5, not(Hs.domain(?x))\n"),
-    ] {
-        let errs = load_errors_of(&program(&format!("{sort}{rule}")));
-        assert_eq!(errs.len(), 1, "{label}: one refusal, got {errs:?}");
-        assert_refused_naming(&errs, &[reason], label);
-    }
-    let mut kb = load_kb_with(&program(&format!(
-        "{sort}  rule alt(?x: Int64) :- ?x <=> 5, (Hs.domain(?x) | ?x <=> 5)\n"
-    )));
-    assert_eq!(answers_in(&mut kb, "alt"), ["5"], "a bare `or` branch");
-    let refused = try_query_unary(&mut kb, "s3b6pp.Hs.domain")
-        .map(|rows| rows.len())
-        .expect_err("the query is refused");
-    assert!(refused.to_string().contains(reason), "{refused}");
-}

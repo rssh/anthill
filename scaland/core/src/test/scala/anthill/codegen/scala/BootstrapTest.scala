@@ -3548,7 +3548,8 @@ class BootstrapTest extends munit.FunSuite:
     // NINE since WI-200 retired `ModifyRuntime` (it was twelve sorts and ten emitted).
     // TEN, NOT NINE, then, since WI-20260921-28TAT added `ErrorTag` — the evidence a reify
     // boundary discharged its payload sort with — and NINE again since WI-20261016-YM8HD
-    // retired it (proposal 071: `Error.reify` requires `anthill.reflect.TypePattern`).
+    // retired it (proposal 071: `Error.reify` requires `anthill.reflect.TypePattern`, and
+    // `anthill.reflect.TypeValue` since proposal 077 S3b removed `TypePattern`).
     // That `Error` still emits is the measurement that matters here: what names
     // `anthill.reflect` in it is an operation's `requires` clause, and that is not a field
     // type. Each move was by exactly one, and the one is the sort added or removed: a

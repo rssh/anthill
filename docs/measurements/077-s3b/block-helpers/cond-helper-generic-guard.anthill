@@ -1,0 +1,21 @@
+namespace hp6
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  rule inner[A](?y: A) :- Pick[T = A], Pick.pick(?y)
+  sort Box[T]
+    entity box(v: T)
+    provides Pick[T = Box[T = T]] :- Pick[T = T] where
+      rule pick(?x) :- Pick[T = T], inner(?y), ?x <=> box(v: ?y)
+    end
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+end

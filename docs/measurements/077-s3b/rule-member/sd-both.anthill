@@ -1,0 +1,14 @@
+-- The carrier writes `fill` in its body AND in its `SortDomain` block.
+namespace rmsdboth
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    rule fill(hr) :- true
+    provides SortDomain[Hue] where
+      rule fill(hg) :- true
+    end
+  end
+  rule q(?x) :- SortDomain[Hue].fill(?x)
+end

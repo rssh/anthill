@@ -1,0 +1,14 @@
+namespace lv
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(?x) :- ?x <=> b
+    end
+  end
+  rule q(?x) :- Pick[Letter].pick(?x)
+end

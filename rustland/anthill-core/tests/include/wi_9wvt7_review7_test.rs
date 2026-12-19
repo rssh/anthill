@@ -89,19 +89,25 @@ namespace test.r7.forge
       case some(e) -> Error.raise(e)
       case none -> 0
   rule byEntity(?n) :- ?n <=> viaEntity()
+  operation viaTerm() -> Int64 effects {Error[Term]} =
+    Error.raise(make_fn("anthill.prelude.RelationFloundered.relation_floundered", cons(make_fn("anthill.prelude.List.nil", nil()), nil())))
+  rule byTerm(?n) :- ?n <=> viaTerm()
 end
 "#;
 
 /// AN ACCOUNT BUILT THROUGH REFLECTION FAULTS. `make_fn` named `relation_floundered`, turned into
 /// the entity and raised: the bridge took the raise for the runtime's own account of a drain
-/// that did not decide, and the goal answered a silent residual. The term itself raised is
-/// refused at load since proposal 071 stage (d): a raise carries the `TypeValue` of its
-/// payload's type, and `Term` has none (`a_raised_term_is_refused_at_load`).
+/// that did not decide, and the goal answered a silent residual. The term itself raised
+/// (`byTerm`) was refused at load from proposal 071 stage (d), a raise carrying the `TypeValue`
+/// of its payload's type, until 077 S3b gave `Term` one
+/// (`wi_5cdn5_raise_carries_its_type_test::a_raised_term_is_caught_at_its_type`): it loads, and
+/// faults at `make_fn`, which constructs no account.
 ///
-/// FAILS with the builders constructing an account: no fault is reported.
+/// FAILS with the builders constructing an account: no fault is reported (measured for
+/// `byEntity`; `byTerm` not measured).
 #[test]
 fn an_account_built_through_reflection_faults() {
-    for goal in ["test.r7.forge.byEntity(?n)"] {
+    for goal in ["test.r7.forge.byEntity(?n)", "test.r7.forge.byTerm(?n)"] {
         let messages = fault_messages(FORGED, goal);
         assert!(
             messages.iter().any(|m| m.contains("expected a functor a program may construct")),

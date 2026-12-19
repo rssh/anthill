@@ -212,11 +212,10 @@ pub(crate) struct ProvidesIndex {
     /// economy: every `ProvidesConditionInfo` fact is written beside the
     /// `SortProvidesInfo` fact it conditions — by the loader (`load_provides_conditions`,
     /// from a `provides … :- …` clause) or by `eq_derive::record_derived_conditions`
-    /// (reached through `assert_derived_provision`, and from `eq_derive::run`'s `NonEq`
-    /// mirror) — and a reader of a provision reads its conditions in the same breath
-    /// (`provision_is_conditional`). WI-20261010-ANK4X: it has no producers to enumerate
-    /// any more, those two or a third — the fact is filed where it is stored
-    /// ([`file_provision_fact`]), whoever asserts it.
+    /// (from `eq_derive::run`'s equality rows and its `NonEq` mirror) — and a reader of a
+    /// provision reads its conditions in the same breath (`provision_is_conditional`).
+    /// WI-20261010-ANK4X: it has no producers to enumerate any more, those two or a third — the
+    /// fact is filed where it is stored ([`file_provision_fact`]), whoever asserts it.
     conditions_by_carrier: SymbolKeyedFactIndex,
     /// WI-20260925-YNCY3 — [`carrier_provided_by_witness`]' question per spec, memoized: the
     /// canonical carriers the spec's WITNESS provisions dispatch at (`witness_dispatch_carrier`
@@ -1399,6 +1398,12 @@ pub(crate) fn spec_has_any_providers(kb: &KnowledgeBase, spec_sort: Symbol) -> b
     if super::synth::provided_by_every_sort(kb, spec_sort) {
         return true;
     }
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` is made at the call from its domain
+    // where it writes none (`domain_made_at_the_call`), and stored as no row. So where any sort
+    // has a domain, the spec has providers, as the rows stored for every such sort said before.
+    if super::rules::is_sort_domain_spec(kb, spec_sort) && !kb.sort_domains.is_empty() {
+        return true;
+    }
     // WI-660: "any provider of this spec?" is a non-empty spec-base bucket of the provider
     // index — keyed on the `canonical_sort_sym(base)` this asks with, and holding live
     // facts only (WI-20261010-ANK4X: a retract takes its fact out). Asked of the bucket
@@ -1663,6 +1668,20 @@ pub(super) fn is_param_forwarding<V: TermView>(
         && bindings
             .iter()
             .all(|(_, value)| type_param_local_name(kb, value).is_some())
+}
+
+/// Kernel-language §8.7 — is a written provision of `spec` by `provider`, whose spec view is
+/// `spec_view`, a FORWARDING of the provider's own type parameters (`Mid provides Pick[T = T]`):
+/// a sub-interface whose values are its providers', which leaves the spec's members to them? Read
+/// by `load::file_line_members`, which holds every other provision to the rule members of its
+/// spec.
+pub(crate) fn written_provision_forwards(
+    kb: &KnowledgeBase,
+    provider: Symbol,
+    spec: Symbol,
+    spec_view: &Value,
+) -> bool {
+    is_param_forwarding(kb, provider, spec, &spec_view_bindings_value(kb, spec_view))
 }
 
 /// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Named apart from

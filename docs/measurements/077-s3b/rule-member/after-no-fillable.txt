@@ -1,0 +1,153 @@
+== op-oneline (check)
+    loads
+-- q(?x)
+      ?x = 7
+    1 solution(s)
+== op-noline (check)
+    error: docs/measurements/077-s3b/rule-member/op-noline.anthill:9:35: type mismatch in anthill.prelude.PartialEq.eq.requires: expected a requirement suppliable at this call site, got requirement `anthill.prelude.PartialEq[T = rmnoline.Pt]` cannot be supplied for call to `anthill.prelude.PartialEq.eq`
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/op-noline.anthill:9:35: type mismatch in anthill.prelude.PartialEq.eq.requires: expected a requirement suppliable at this call site, got requirement `anthill.prelude.PartialEq[T = rmnoline.Pt]` cannot be supplied for call to `anthill.prelude.PartialEq.eq`
+== op-both (check)
+    error: operation 'rmboth.Colour.name' is declared more than once in its scope (2 declarations): `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:11:5, `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:13:7 — Anthill has no signature-keyed overloading. A scope m
+-- q(?x)
+    error: operation 'rmboth.Colour.name' is declared more than once in its scope (2 declarations): `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:11:5, `operation` at docs/measurements/077-s3b/rule-member/op-both.anthill:13:7 — Anthill has no signature-keyed overloading. A scope m
+== rule-oneline (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== rule-block (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== sd-oneline (check)
+    loads
+-- q(?x)
+      ?x = hr
+    1 solution(s)
+== rule-noown (check)
+    error: the provision at docs/measurements/077-s3b/rule-member/rule-noown.anthill:11:5: `rmnoown.Colour` provides `Pick` and writes no rule `pick` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+-- q(?x)
+    error: the provision at docs/measurements/077-s3b/rule-member/rule-noown.anthill:11:5: `rmnoown.Colour` provides `Pick` and writes no rule `pick` — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+== rule-both (check)
+    error: docs/measurements/077-s3b/rule-member/rule-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/rule-both.anthill:13:7: `pick` is written both in `rmrboth.Colour` and in this block — a name is written once: in the block, or in the sort with a `provides` li
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/rule-both.anthill:13:7: `pick` is written both in `rmrboth.Colour` and in this block — a name is written once: in the block, or in the sort with a `provides` li
+== sd-both (check)
+    error: docs/measurements/077-s3b/rule-member/sd-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/sd-both.anthill:10:7: `fill` is written both in `rmsdboth.Hue` and in this block — a name is written once: in the block, or in the sort with a `provides` line tha
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/sd-both.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/sd-both.anthill:10:7: `fill` is written both in `rmsdboth.Hue` and in this block — a name is written once: in the block, or in the sort with a `provides` line tha
+== rule-req (check)
+    loads
+-- q(?x)
+      ?x = 1
+    1 solution(s)
+== rule-cond (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond.anthill:16:30: type mismatch in pick.rule (rule): expected the relation written without the bracket, `rmcond.Pick.pick(…)`, got a sort's type bracket on `rmcond.Pick.pick` in a rule body is not read — `rmcond.Pick.pick` has no clause of its own,
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond.anthill:16:30: type mismatch in pick.rule (rule): expected the relation written without the bracket, `rmcond.Pick.pick(…)`, got a sort's type bracket on `rmcond.Pick.pick` in a rule body is not read — `rmcond.Pick.pick` has no clause of its own,
+== sd-cond (check)
+    error: docs/measurements/077-s3b/rule-member/sd-cond.anthill:12:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/sd-cond.anthill:12:30: type mismatch in fill.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.fill(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.fill` in a rule body is not read — `anthill.reflect
+== sd-check (check)
+    loads
+-- q(?x)
+      no solutions
+== spec-forward (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== rule-cond2 (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:43: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `rmcond2.Pick.pick` is a rule member of `Pick`, answered by a provider's relation throu
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:30: type mismatch in pick.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type parameter of its own an
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:43: type mismatch in pick.body (rule): expected a requirement of `Pick` the clause states, `:- Pick[T = …]`, its dictionary reading the goal, got `rmcond2.Pick.pick` is a rule member of `Pick`, answered by a provider's relation throu
+    error: docs/measurements/077-s3b/rule-member/rule-cond2.anthill:16:30: type mismatch in pick.body (rule): expected a requirement `Box` states, for the goal `Pick[T = T]` at its parameter, got `Box` states none: write `requires Pick[T = T]` on the sort, or give the rule a type parameter of its own an
+== rule-cond3 (check)
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:17:5: the unguarded rule head `pick` in 'rmcond3.Box' joins predicate 'rmcond3.Pick.pick' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another p
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:20:17: type mismatch in pick.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `rmcond3.Pick.pick`)
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:17:5: the unguarded rule head `pick` in 'rmcond3.Box' joins predicate 'rmcond3.Pick.pick' through a non-enclosing scope edge. `requires`, `provides`, and a wildcard import expose a whole scope; they do not opt this clause into another p
+    error: docs/measurements/077-s3b/rule-member/rule-cond3.anthill:20:17: type mismatch in pick.rule (rule): expected a relation with a uniform, simple-variable head interface, got a compound head argument (e.g. `some(?x)`) is not yet supported (rule `rmcond3.Pick.pick`)
+== block-own (check)
+    loads
+-- q(?x)
+      ?x = green
+    1 solution(s)
+-- s(?x)
+      ?x = red
+    1 solution(s)
+== op-block-own (check)
+    loads
+-- q(?x)
+      ?x = red
+    1 solution(s)
+== rule-arity (check)
+    error: the provision at docs/measurements/077-s3b/rule-member/rule-arity.anthill:12:5: `rmarity.Colour`'s rule `pick` takes 2 argument(s), and `Pick` declares `pick` with 1 — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+-- q(?x)
+    error: the provision at docs/measurements/077-s3b/rule-member/rule-arity.anthill:12:5: `rmarity.Colour`'s rule `pick` takes 2 argument(s), and `Pick` declares `pick` with 1 — a `provides` line with no `where` block takes the sort's own rule of each name its spec declares (kernel-language §8.7)
+== block-arity (check)
+    error: the `where` block of the provision at docs/measurements/077-s3b/rule-member/block-arity.anthill:12:7: its rule `pick` takes 2 argument(s), and `Pick` declares `pick` with 1
+-- q(?x)
+    error: the `where` block of the provision at docs/measurements/077-s3b/rule-member/block-arity.anthill:12:7: its rule `pick` takes 2 argument(s), and `Pick` declares `pick` with 1
+== witness (check)
+    loads
+-- q(?x)
+      ?x = green
+    1 solution(s)
+== sd-mixed (check)
+    error: `rmsdmixed.Hue`'s `SortDomain` block writes `fill`, and `rmsdmixed.Hue` writes its own `check`: a domain's `fill` and `check` are written in one place — both in the block, or both in the sort with a `provides SortDomain` line that has no block (kernel-language §8.7)
+-- q(?x)
+    error: `rmsdmixed.Hue`'s `SortDomain` block writes `fill`, and `rmsdmixed.Hue` writes its own `check`: a domain's `fill` and `check` are written in one place — both in the block, or both in the sort with a `provides SortDomain` line that has no block (kernel-language §8.7)
+== sd-owncheck (check)
+    error: `rmsdowncheck.Hue` writes its own `check` (at docs/measurements/077-s3b/rule-member/sd-owncheck.anthill:8:10) for its `provides SortDomain` line, and no `fill`: a written domain's `check` stands beside its written `fill` — write `fill` in `rmsdowncheck.Hue` too
+-- q(?x)
+    error: `rmsdowncheck.Hue` writes its own `check` (at docs/measurements/077-s3b/rule-member/sd-owncheck.anthill:8:10) for its `provides SortDomain` line, and no `fill`: a written domain's `check` stands beside its written `fill` — write `fill` in `rmsdowncheck.Hue` too
+== cond-line (check)
+    loads
+-- q(?x)
+      ?x = box(v: a)
+    1 solution(s)
+-- direct(?x)
+      ?x = box(v: a)
+    1 solution(s)
+== own-reads (check)
+    loads
+-- q(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+-- direct(?x)
+      ?x = red
+      ?x = green
+    2 solution(s)
+== sd-own-reads (check)
+    loads
+-- q(?x)
+      ?x = hr
+      ?x = hg
+    2 solution(s)
+-- n(?x)
+      ?x = 2
+    1 solution(s)
+== fillable-line (check)
+    error: docs/measurements/077-s3b/rule-member/fillable-line.anthill:3:39: unresolved import 'anthill.reflect.Fillable'
+    error: docs/measurements/077-s3b/rule-member/fillable-line.anthill:8:14: unresolved name 'Fillable' in scope 'rmflline.Hue'
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/fillable-line.anthill:3:39: unresolved import 'anthill.reflect.Fillable'
+    error: docs/measurements/077-s3b/rule-member/fillable-line.anthill:8:14: unresolved name 'Fillable' in scope 'rmflline.Hue'
+== fillable-block (check)
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill:3:39: unresolved import 'anthill.reflect.Fillable'
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill:7:14: unresolved name 'Fillable' in scope 'rmflblock.Hue'
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/fillable-block.anthill:8:7: `Fillable` names no spec, so the block's rules implement nothing
+-- q(?x)
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill:3:39: unresolved import 'anthill.reflect.Fillable'
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill:7:14: unresolved name 'Fillable' in scope 'rmflblock.Hue'
+    error: docs/measurements/077-s3b/rule-member/fillable-block.anthill: the `where` block of the provision at docs/measurements/077-s3b/rule-member/fillable-block.anthill:8:7: `Fillable` names no spec, so the block's rules implement nothing
+== block-and-line (check)
+    error: the provision at docs/measurements/077-s3b/rule-member/block-and-line.anthill:14:5: `rmblkline.Colour` provides `Pick` in another clause too, which has a `where` block — a spec provided in two clauses may not carry a block yet (kernel-language §8.7)
+-- q(?x)
+    error: the provision at docs/measurements/077-s3b/rule-member/block-and-line.anthill:14:5: `rmblkline.Colour` provides `Pick` in another clause too, which has a `where` block — a spec provided in two clauses may not carry a block yet (kernel-language §8.7)

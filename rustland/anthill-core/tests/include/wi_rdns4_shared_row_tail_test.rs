@@ -100,7 +100,7 @@ namespace {ns}
   import anthill.prelude.{{Int64, Unit, String, Cell, Modify, Error, Result, Function, Clock, Option, Effect}}
   import anthill.prelude.Result.{{ok, err}}
   import anthill.prelude.Option.{{some, none}}
-  import anthill.reflect.{{TypePattern}}
+  import anthill.reflect.{{TypeValue}}
 
   operation put(c: Cell[V = Int64], n: Int64) -> Int64 effects Modify[c] =
     let _ = Cell.set(c, n)
@@ -138,7 +138,7 @@ namespace {ns}
 
   operation guard[E, Rho](f: () -> Int64 @ {{Error[E], Rho}}) -> Int64
     effects {{Rho}}
-    requires TypePattern[T = E]
+    requires TypeValue[T = E]
   =
     match Error.reify(f)
       case ok(v) -> v
@@ -146,7 +146,7 @@ namespace {ns}
 
   operation two_e[E, Rho](a: () -> Int64 @ {{Error[E], Rho}}, b: () -> Int64 @ {{Error[E], Rho}}) -> Int64
     effects {{Rho}}
-    requires TypePattern[T = E]
+    requires TypeValue[T = E]
   = guard(a) * 10 + guard(b)
 
   operation boomOrI(n: Int64) -> Int64 effects {{Error[Boom], Error[Int64]}} =
@@ -188,17 +188,17 @@ namespace {ns}
 
   operation mix[P, E, X](a: () -> Int64 @ {{Error[P], E, X}}, b: () -> Int64 @ {{Error[P], X}}) -> Int64
     effects {{E, X}}
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
   = guard(a) * 10 + guard(b)
 
   operation three_p[P, E, EffP](a: () -> Int64 @ {{Error[P], E, EffP}}, b: () -> Int64 @ {{EffP}}, c: () -> Int64 @ {{E}}) -> Int64
     effects {{E, EffP}}
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
   = guard(a) * 100 + b() * 10 + c()
 
   operation dflt[P, E = {{}}, X = {{}}](a: () -> Int64 @ {{Error[P], E, X}}) -> Int64
     effects {{E, X}}
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
   = guard(a)
 
   sort Log
@@ -210,12 +210,12 @@ namespace {ns}
   operation two_l[E, Rho](a: () -> Int64 @ {{Log[E], Rho}}, b: () -> Int64 @ {{Log[E], Rho}}) -> Int64 effects {{Rho}} = 7
   operation two_le[E, Rho](a: () -> Int64 @ {{Log[E], Rho}}, b: () -> Int64 @ {{Error[E], Rho}}) -> Int64
     effects {{Rho}}
-    requires TypePattern[T = E]
+    requires TypeValue[T = E]
   = guard(b)
 
   operation try_catch[Rho, P](body: () -> Int64 @ {{Error[P], Rho}}, recover: (e: P) -> Int64 @ {{Rho}}) -> Int64
     effects {{Rho}}
-    requires TypePattern[T = P]
+    requires TypeValue[T = P]
   =
     match Error.reify(body)
       case ok(v) -> v

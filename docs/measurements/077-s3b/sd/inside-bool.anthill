@@ -1,0 +1,27 @@
+-- `Inside` at a type its written domain is not for: the search, and a check.
+namespace sdib
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Inside[T]
+    entity inside(v: T)
+    provides SortDomain[T = Inside[T = Colour]] where
+      rule fill(inside(v: red)) :- true
+    end
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation insideBool() -> Int64 effects {Error} = countAt[X = Inside[T = Bool]]()
+  end
+  rule qInsideBool(?n) :- ?n <=> Driver.insideBool()
+end

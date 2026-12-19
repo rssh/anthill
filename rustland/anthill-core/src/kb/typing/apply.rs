@@ -2555,7 +2555,13 @@ fn check_apply_call(
         // check, which then refuses only a parameter with no default. In a rule body too
         // (user, 2026-10-24).
         install_type_param_defaults(kb, &mut subst, &op);
-        let left_open = supplied_arg_pairs(kb, &written_params, &pos_call_params, pos_results, named_args, named_results)
+        // 077 S3b, one `TypeValue` — and in an operation body, a type a `TypeValue` is needed
+        // of, which nothing said, is `?`, the type not known ([`open_types_a_type_value_needs`]).
+        let supplied = supplied_arg_pairs(kb, &written_params, &pos_call_params, pos_results, named_args, named_results);
+        if !env.in_rule_body() {
+            open_types_a_type_value_needs(kb, &mut subst, &op, callee_parent_sort, &proj_return_type, &supplied);
+        }
+        let left_open = supplied
             .into_iter()
             .map(|(p, declared, actual)| (p, effective_param_types.get(&p).cloned().unwrap_or(declared), actual))
             .collect();
@@ -3162,8 +3168,8 @@ fn check_apply_call(
         // it recorded — what each of the callee's `[T_i]` resolves to at THIS call — is
         // now carried by the requirement channel wherever it is still needed: a value
         // read of a rigid dispatches through its `TypeValue` slot (WI-20260919-N31XX),
-        // and the reify boundary asks the `admits` of the dictionary
-        // `Error.reify requires TypePattern[T = T1]` supplies (proposal 071).
+        // and the reify boundary reads the type the dictionary
+        // `Error.reify requires TypeValue[T = T1]` supplies names (proposal 071).
 
         // WI-844 (058 §5.3 / §4.7): a NAMED requirement slot IS a type parameter, so
         // the chosen provider rides in the TYPE — and an argument carrying that type
@@ -6359,8 +6365,11 @@ fn check_apply_call(
                                 // spec (measured). A projection is not concrete: it is the
                                 // OTHER spelling of "still abstract", so it demands a
                                 // `requires` exactly as the bare param does.
+                                // The type not known (077 S3b, one `TypeValue`) is a
+                                // rigid, and no parameter: it is the type the call states
+                                // ([`open_types_a_type_value_needs`]).
                                 Some(bound) => {
-                                    is_type_param_view(kb, &bound)
+                                    (is_type_param_view(kb, &bound) && !is_pattern_slot(kb, &bound))
                                         || matches!(
                                             type_head(kb, &bound),
                                             TypeHead::ExprCarried | TypeHead::RigidProjection

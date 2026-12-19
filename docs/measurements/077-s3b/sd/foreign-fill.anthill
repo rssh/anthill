@@ -1,0 +1,27 @@
+-- A domain written on its own sort whose `fill` writes another sort's value.
+namespace sdff
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Hue
+    entity hr
+    entity hg
+    provides SortDomain[T = Hue] where
+      rule fill(red) :- true
+    end
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation hues() -> Int64 effects {Error} = countAt[X = Hue]()
+  end
+  rule colH(?x: Hue) :- true
+  rule qHues(?n) :- ?n <=> Driver.hues()
+end

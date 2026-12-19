@@ -1,5 +1,6 @@
 //! Type patterns (proposal 071 §1.1, §1.5): whether a type is admitted by a type that may
-//! have open slots. The one subtype test `TypePattern.admits` runs, through the reflect
+//! have open slots. The one subtype test a reify boundary runs, on the type its `TypeValue`
+//! evidence names (`Interpreter::boundary_admits`; 077 S3b, one `TypeValue`), and the reflect
 //! operation `type_admits` (`stdlib/anthill/reflect/reflect.anthill`).
 //!
 //! A pattern `P` admits `t` when `t` is a subtype of an instance of `P`. An open slot — an
@@ -21,8 +22,7 @@
 //! another as one type, the same labels in the same order. No sort is a tuple. The provider leg the typer's
 //! `bare_sort_compatible` adds (`List` where `Stream` is expected) is not one of them: the
 //! run-time boundary never read it (`payload_matches` was `sort_sym_compatible` on the head
-//! until WI-20261016-YM8HD made the boundary ask `TypePattern.admits`, which runs this
-//! test).
+//! until WI-20261016-YM8HD made the boundary run this test).
 //!
 //! ONE WALK FOR THE RUN AND FOR THE TYPER'S DISCHARGE (071 §1.5). The typer discharges an
 //! `Error` label at a boundary where the pattern admits its payload ([`pattern_discharges`]),
@@ -49,9 +49,8 @@
 //! WHAT IT DOES NOT JUDGE IS AN ERROR ([`UnjudgedType`]), never an answer: two effect rows
 //! that are not one row, an effect row beside anything else, a type
 //! variable, a polymorphic type, a type read off a value, and a data value standing where a
-//! type is asked for. [`form`] is the list. The pattern `TypePattern`'s one row answers
-//! (`TypeValuePattern`'s, at a type with a `TypeValue`) holds none of them, a former having
-//! no `TypeValue` instance and a sort holding one among its arguments none either.
+//! type is asked for. [`form`] is the list. The pattern a boundary reads off its `TypeValue`
+//! evidence holds none of them: a `TypeValue` is made from a type, which is none of them.
 //!
 //! AN ANSWER DECIDED BY ONE ARGUMENT IS NOT UNDONE BY ANOTHER THAT IS NOT JUDGED: an
 //! argument that is not below its pattern makes the whole `false`, whatever the others
@@ -629,8 +628,8 @@ fn tuple_below(
 ///
 /// THE EMPTY ROW HAS TWO SPELLINGS beside a row: `{}` as written, and `Nothing`, where a
 /// `TypeValue` reports it — `Function[A = Int64, B = Int64, E = {}]`'s instance answers
-/// `Function(A: Int64, B: Int64, E: Nothing)` (MEASURED), and a pattern read through
-/// `TypePattern`'s row is that answer.
+/// `Function(A: Int64, B: Int64, E: Nothing)` (MEASURED), and a boundary's pattern read off
+/// its `TypeValue` evidence is that answer.
 fn two_rows<A: TermView, B: TermView>(
     kb: &KnowledgeBase,
     a: &A,
@@ -983,47 +982,6 @@ fn value_of<V: TermView>(v: &V) -> Value {
             unreachable!("a concrete type view cannot be an unresolved extraction path")
         }
     }
-}
-
-/// Proposal 071 §1.2 — every `TypePattern` provision but its one row, `TypeValuePattern`'s,
-/// as a load error ([`LoadError::HandWrittenTypePattern`]), one per provider, in name order.
-///
-/// THE ONE ROW IS KNOWN BY ITS CONTENT, not by the load that brought it. The stdlib and a
-/// program are one load under one recipe and two under another, and the verdict must not
-/// follow the recipe. `provides TypePattern[T = T] :- TypeValue[T = T]` is the only row
-/// whose provider is `TypeValuePattern` and whose `T` is that sort's own parameter. A
-/// program can name `TypeValuePattern` as a provider — a `namespace
-/// anthill.reflect.TypeValuePattern` block — but it writes that row only as the row itself,
-/// which is the same fact; at another binding it writes a row of its own, refused here. A
-/// second CLAUSE of the row, another `:-` alternative or one with no condition, is not
-/// refused here: the row's `where` block refuses it in any load (proposal 066 §7.5, a block
-/// member backs only its own clause), and a later load's clause is a clause written into a
-/// sealed provision as well (`typing::sealed`).
-pub(crate) fn written_type_pattern_provisions(kb: &KnowledgeBase) -> Vec<LoadError> {
-    let (Some(pattern), Some(row_sort)) = (
-        kb.try_resolve_symbol("anthill.reflect.TypePattern"),
-        kb.try_resolve_symbol("anthill.reflect.TypeValuePattern"),
-    ) else {
-        return Vec::new();
-    };
-    let row_params = kb.type_param_syms_of(row_sort);
-    let mut providers: Vec<String> = provides_rows_of_spec(kb, pattern)
-        .filter(|row| {
-            let own = same_sort_canonical(kb, row.provider, row_sort)
-                && matches!(
-                    row.bindings(kb).as_slice(),
-                    [(_, t)] if impl_param_ref(kb, t, row_params).is_some()
-                );
-            !own
-        })
-        .map(|row| kb.qualified_name_of(row.provider).to_string())
-        .collect();
-    providers.sort();
-    providers.dedup();
-    providers
-        .into_iter()
-        .map(|provider| LoadError::HandWrittenTypePattern { provider })
-        .collect()
 }
 
 /// Proposal 071 §1.3 — where a host operation's raise takes its type from. An operation

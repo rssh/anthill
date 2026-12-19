@@ -26,7 +26,8 @@
 //! copy's own fault, so reported. [A] fails four rows of `wi_v69ps_provision_rule_members_test`
 //! and `wi_dapcn_s33_column_domain_test` the same way, and [L] three. The fourth,
 //! `a_block_this_stage_does_not_load_is_refused`'s block refused for a helper that calls `fill`,
-//! failed under [L] until a refused block's `check` was taken out with it ([TC]).
+//! failed under [L] until a refused block's `check` was taken out with it ([TC]). Since 2026-12-19
+//! that helper is refused before its domain is derived, and the taking out went with it.
 //!  * [D] no `check` cases derived beside `fill`'s (constructors, `Bool`);
 //!  * [W] the waiting clause asks no `nonvar` first;
 //!  * [H] the waiting clause hands the cases no dictionary;
@@ -44,7 +45,8 @@
 //!    `fill_derive::tests::a_copied_case_keeps_its_clauses_bound`);
 //!  * [WC] a block's own `check` dispatched as written, with no waiting clause in front;
 //!  * [WR] a block's own `check`'s calls of itself left calls of it, not of the waiting clause;
-//!  * [TC] a refused block's derived `check` left in when the block is taken out;
+//!  * [TC] a refused block's derived `check` left in when the block is taken out (gone 2026-12-19,
+//!    with the refusal at the drain it served);
 //!  * [N] the derivation's `check` relations printed by their internal names;
 //!
 //!  * [G] the waiting clause's case goal written plain, where the cases read no dictionary: this
@@ -90,12 +92,15 @@ namespace s3b1
     end
   end
 
-  -- The older spelling: a `domain` rule in the sort's body.
+  -- A block whose `fill` is one clause with a body (until 077 S3b, the older spelling: a
+  -- `domain` rule in the sort's body).
   sort Pal
     entity pr
     entity pg
     entity pb
-    rule domain(?x) :- ?x <=> pr() | ?x <=> pg()
+    provides SortDomain[Pal] where
+      rule fill(?x) :- ?x <=> pr() | ?x <=> pg()
+    end
   end
 
   -- An unconditional block with its own recursion; `w` is no value of its domain.
@@ -236,8 +241,8 @@ fn a_conditions_check_reads_the_dictionary_the_cases_are_handed() {
 }
 
 /// A WRITTEN DOMAIN'S `check` IS DERIVED FROM ITS `fill` (decision (A)): `Hue`'s block lists `hr`
-/// and `hg`, so `check(hb)` is false though `hb` is a `Hue`, and `check(?x)` waits; the older
-/// spelling, a `domain` rule (`Pal`), alike. FAILS under [W] (`?x` is two definite answers) and
+/// and `hg`, so `check(hb)` is false though `hb` is a `Hue`, and `check(?x)` waits; a block whose
+/// `fill` is one clause with a body (`Pal`), alike. FAILS under [W] (`?x` is two definite answers) and
 /// [V].
 #[test]
 fn a_written_domains_check_agrees_with_its_fill() {
@@ -368,13 +373,16 @@ fn a_conditional_blocks_own_check_waits_too() {
     assert_eq!(counts(&mut kb, "s3b1g.chkWg(?x)"), (0, 1), "waits whole");
 }
 
-/// A REFUSED BLOCK TAKES THE `check` DERIVED FROM IT OUT WITH IT: a conditional block whose helper
-/// calls `fill` is refused once, for the helper, and nothing is said of the `check` its domain
-/// derived before the refusal. FAILS under [TC]: the helper's copy is routed alone, its clause gone,
-/// and refused again, "type mismatch in check.rule … `anthill.reflect.SortDomain.check(…)`", at the
-/// `fill` the program wrote.
+/// A HELPER RULE IN A `SortDomain` BLOCK IS REFUSED WHERE THE BLOCK IS ADMITTED, before its domain
+/// is derived (proposal 066 §5 question 2, for a rule; user, 2026-12-19, "Refuse them now"): once,
+/// and nothing is said of a `check`, since none was derived. Until then this conditional block was
+/// refused at the drain, for a helper that calls `fill`, and the `check` its domain had derived was
+/// taken out with it ([TC]). FAILS under [HR] of `wi_v69ps_s3b_line_rule_members_test`: it is
+/// refused all the same, by the typer, at `step`'s goal: "a sort's type bracket on
+/// `anthill.reflect.SortDomain.fill` in a rule body is not read". And under its [RS]: a second
+/// error, the same bracket "not read here" (MEASURED).
 #[test]
-fn a_refused_blocks_check_is_taken_out_with_it() {
+fn a_blocks_helper_is_refused_before_its_domain_is_derived() {
     let program = "namespace s3b1h
   import anthill.reflect.{SortDomain}
                      sort Ch[T]
@@ -390,7 +398,7 @@ end
 ";
     let errors = crate::common::load_errors_of(program);
     assert_eq!(errors.len(), 1, "one fault, one refusal: {errors:#?}");
-    assert!(errors[0].contains("its helper rule `step` calls `fill`"), "{errors:?}");
+    assert!(errors[0].contains("`SortDomain` declares no rule `step`"), "{errors:?}");
 }
 
 /// A WAITING `check`'S ANSWER NAMES ITS CASES AS §5.3 WRITES THE CLAUSE, `nonvar(?x), checkCase(?x)`:

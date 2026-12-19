@@ -847,8 +847,9 @@ end
 /// §2's derivation was SORTS ONLY: a tuple or an arrow has no sort to carry a `provides`
 /// row, so no `TypeValue` instance named one. (A tuple's instance is its components' since
 /// WI-20261116-411A7, and an arrow's its parts' since 077 S3b step 6b: the row is now at an
-/// arrow over `Term`, which has no `TypeValue`, and [`a_plain_arrow_is_handed_its_dictionary`]
-/// runs the arrow it was.) 065 predicted this shape needed "either an
+/// arrow over `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type, which has no
+/// `TypeValue` — over `Term` until 077 S3b gave every sort one — and
+/// [`a_plain_arrow_is_handed_its_dictionary`] runs the arrow it was.) 065 predicted this shape needed "either an
 /// effect-row analogue or a refusal" and proposed refusing. What actually happened was
 /// neither. MEASURED before the fix, and it is why this is a defect and not a deferral:
 ///
@@ -872,20 +873,25 @@ end
 ///
 /// BACK-OUT: delete the `former_carrier` arm in `build_op_scoped_dicts` and this row is
 /// red BY PANIC, not by a wrong message — the abort is the pre-fix behaviour (measured at a
-/// plain arrow, before 077 S3b step 6b; not measured again over `Term`). Red too under that
-/// step's back-out `p`, the part finder reading only a former: the program loads, and run, dies
-/// as above (MEASURED).
+/// plain arrow, before 077 S3b step 6b; not measured again over `Term` or `s.V`). Red too under
+/// that step's back-out `p`, the part finder reading only a former: the program loads, and run,
+/// dies as above (MEASURED over `Term`).
 #[test]
 fn a_requirement_at_a_former_is_refused_rather_than_aborting() {
     let errs = load_errors(
         r#"
 namespace test.n31xx.former
   import anthill.prelude.{Cell, Int64, Type}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.reflect.{TypeValue}
+
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = Cell[V = B]
 
-  operation ask() -> Type = tyOf(lambda (x: Term) -> 1)
+  operation ask(s: Src) -> Type = tyOf(lambda (x: s.V) -> 1)
 end
 "#,
     );
@@ -894,14 +900,14 @@ end
     for want in [
         "anthill.reflect.TypeValue",
         "test.n31xx.former.tyOf",
-        "its carrier `Term -> Int64` is an arrow",
+        "its carrier `s.V -> Int64` is an arrow",
         // THE REASON, not just the verdict: what the refusal says is that NOTHING
         // PROVIDES the spec at this former's part — not that a former is unprovidable,
         // which /code-review measured to be false (see
         // [`control_a_former_carrier_with_a_provision_loads`]). A row asserting only
         // "refused" would keep passing against a refusal that blamed the wrong thing,
         // and these two strings are exactly what the first cut got wrong.
-        "nothing provides it at its part `anthill.reflect.Term`",
+        "nothing provides it at its part `s.V`",
         // AND THE REPAIR THAT WORKS for `TypeValue`, which cannot be provided.
         "Pass a value whose type has a `TypeValue` at each of its parts: every type's \
          `TypeValue` is made from the type",
@@ -912,10 +918,10 @@ end
         !e.contains("Give some sort the row"),
         "a `TypeValue` row would be refused in turn; got {e:?}"
     );
-    // AT THE CALL (the fixture's eighth line), not at `tyOf`'s declaration on the sixth:
+    // AT THE CALL (the fixture's thirteenth line), not at `tyOf`'s declaration on the eleventh:
     // `tyOf` is well-formed and it is this argument that cannot supply its clause.
     assert!(
-        e.starts_with("8:"),
+        e.starts_with("13:"),
         "the refusal belongs at the call that passes the former; got {e:?}"
     );
 
@@ -1000,15 +1006,20 @@ end
 /// The op half is best-effort and PER-SLOT — a discharged dep leaves its own slot empty
 /// and its siblings supplied — which is exactly how one unfillable slot could stay
 /// silent. This row is GREEN EITHER WAY BY DESIGN; it fails only if the fix widened into
-/// the sort half and changed a verdict that was already right. (At an arrow over `Term` since
-/// 077 S3b step 6b, which gave a plain arrow the instance its parts have.)
+/// the sort half and changed a verdict that was already right. (At an arrow over `s.V` since 077
+/// S3b, which gave `Term` a `TypeValue`; over `Term` since step 6b, which gave a plain arrow the
+/// instance its parts have.)
 #[test]
 fn control_a_former_under_a_sort_level_clause_was_already_refused() {
     let errs = load_errors(
         r#"
 namespace test.n31xx.formersort
   import anthill.prelude.{Cell, Int64, Type}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   sort Holder[U]
     import anthill.prelude.Type
@@ -1018,7 +1029,7 @@ namespace test.n31xx.formersort
     operation tyb() -> Type = Cell[V = U]
   end
 
-  operation ask() -> Type = Holder[U = (Term) -> Int64].tyb()
+  operation ask(s: Src) -> Type = Holder[U = (s.V) -> Int64].tyb()
 end
 "#,
     );
@@ -1098,17 +1109,20 @@ end
 
 /// A BODY-LESS CALLEE IS HELD TO THE REFUSAL TOO (user, 2026-10-16).
 ///
-/// `Error.reify` declares `requires TypePattern[T = T1]` (`ErrorTag[T = T1]` until
-/// WI-20261016-YM8HD) and has NO anthill body on purpose: the boundary is a frame the
-/// interpreter installs by symbol. It was exempt, its host catching WIDE where the evidence
-/// was missing, on the reading that the row guarantees what it may catch. MEASURED false for
-/// a row holding a second `Error` label: `tupOp(7)`, then over a tuple, caught `other(n: 7)`
-/// as the tuple's `err`, past a boundary at `Other` around it. So a reify at a payload with no
-/// pattern is refused at the call, as a requirement at any former is, and the repair it names
-/// is a type with a `TypeValue` at each of its parts: no row of `TypePattern` may be written. A
-/// tuple has a pattern since WI-20261116-HWD8A, and an arrow whose parts have a `TypeValue`
-/// since 077 S3b step 6b ([`a_boundary_at_an_arrow_lets_another_label_pass`]); the rows are
-/// written at an arrow over `Term`, which has none.
+/// `Error.reify` declares `requires TypeValue[T = T1]` (`TypePattern[T = T1]` from
+/// WI-20261016-YM8HD until 077 S3b, `ErrorTag[T = T1]` before) and has NO anthill body on purpose:
+/// the boundary is a frame the interpreter installs by symbol. It was exempt, its host catching
+/// WIDE where the evidence was missing, on the reading that the row guarantees what it may catch.
+/// MEASURED false for a row holding a second `Error` label: `tupOp(7)`, then over a tuple, caught
+/// `other(n: 7)` as the tuple's `err`, past a boundary at `Other` around it. So a reify at a
+/// payload with no `TypeValue` is refused at the call, as a requirement at any former is, and the
+/// repair it names is a type with a `TypeValue` at each of its parts: no row of `TypeValue` may be
+/// written. A tuple has one since WI-20261116-HWD8A, and an arrow whose parts have one since 077
+/// S3b step 6b ([`a_boundary_at_an_arrow_lets_another_label_pass`]); the rows are written at an
+/// arrow over `s.V`, the slot `Src`'s type leaves unwritten in a parameter's type, which has
+/// none. They were written over `Term` until 077 S3b gave every sort a `TypeValue`, and their
+/// repair was `TypePattern`'s, "Name a type that has a `TypeValue` at each of its parts — for an
+/// `Error.reify`, raise a value of one in the thunk"; it is `TypeValue`'s now, as at any call.
 ///
 /// The thunks DECLARE the arrow label and raise none: since proposal 071 stage (d) a raise
 /// at such an arrow is refused at the raise (`wi_5cdn5_raise_carries_its_type_test`), and this
@@ -1116,8 +1130,8 @@ end
 ///
 /// BACK-OUT: `former_carrier`'s `op_body_node` guard put back, and both programs load
 /// clean — the exemption this row was the control of, inverted (measured at a plain arrow,
-/// before 077 S3b step 6b; not measured again over `Term`). Fails under that step's back-out
-/// `p`, the part finder reading only a former: both load (MEASURED).
+/// before 077 S3b step 6b; not measured again over `Term` or `s.V`). Fails under that step's
+/// back-out `p`, the part finder reading only a former: both load (MEASURED over `Term`).
 #[test]
 fn a_body_less_callee_is_held_to_the_former_refusal() {
     for (shape, src) in [
@@ -1126,14 +1140,17 @@ fn a_body_less_callee_is_held_to_the_former_refusal() {
             r#"
 namespace test.n31xx.formerhost
   import anthill.prelude.{Error, Int64, Result, String}
-  import anthill.reflect.{Term}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   -- DECLARES the arrow label and raises nothing: a raise at this arrow is refused at the
   -- raise since proposal 071 stage (d), and this row is about the boundary.
-  operation raisesArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64]} = n
+  operation raisesArrow(s: Src, n: Int64) -> Int64 effects {Error[(s.V) -> Int64]} = n
 
-  operation caughtArrow() -> Result[E = (Term) -> Int64, T = Int64] =
-    Error.reify(lambda () -> raisesArrow(0 - 1))
+  operation caughtArrow(s: Src) -> Result[E = (s.V) -> Int64, T = Int64] =
+    Error.reify(lambda () -> raisesArrow(s, 0 - 1))
 end
 "#,
         ),
@@ -1142,18 +1159,21 @@ end
             r#"
 namespace test.n31xx.formerhost2
   import anthill.prelude.{Error, Int64, Result, String}
-  import anthill.reflect.{Term}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   sort Other
     entity other(n: Int64)
   end
 
-  operation raiseArrow(n: Int64) -> Int64 effects {Error[(Term) -> Int64], Error[Other]} =
+  operation raiseArrow(s: Src, n: Int64) -> Int64 effects {Error[(s.V) -> Int64], Error[Other]} =
     Error.raise(other(n))
 
-  operation arrowOp(n: Int64) -> Result[E = (Term) -> Int64, T = Int64]
+  operation arrowOp(s: Src, n: Int64) -> Result[E = (s.V) -> Int64, T = Int64]
       effects {Error[Other]} =
-    Error.reify[T1 = (Term) -> Int64](lambda () -> raiseArrow(n))
+    Error.reify[T1 = (s.V) -> Int64](lambda () -> raiseArrow(s, n))
 end
 "#,
         ),
@@ -1161,11 +1181,10 @@ end
         let errs = load_errors(src);
         assert_eq!(errs.len(), 1, "{shape}: exactly one refusal, got {errs:#?}");
         for want in [
-            "anthill.reflect.TypePattern[T = Term -> Int64]",
-            "its carrier `Term -> Int64` is an arrow",
-            "nothing provides it at its part `anthill.reflect.Term`",
-            "Name a type that has a `TypeValue` at each of its parts — for an `Error.reify`, \
-             raise a value of one in the thunk",
+            "anthill.reflect.TypeValue[T = s.V -> Int64]",
+            "its carrier `s.V -> Int64` is an arrow",
+            "nothing provides it at its part `s.V`",
+            "Pass a value whose type has a `TypeValue` at each of its parts",
         ] {
             assert!(errs[0].contains(want), "{shape}: expected {want:?}; got {:?}", errs[0]);
         }
@@ -1212,13 +1231,19 @@ end
     assert_eq!(crate::common::scalar_str(interp.kb(), &v).as_deref(), Some("outer"));
 }
 
-/// A REQUIREMENT OF THE LIBRARY'S TWO SPECS AT A SORT HOLDING A FORMER WITH NO INSTANCE is
-/// refused naming a value. A sort's `TypeValue` instance holds only where each of its type
-/// arguments has one, so `Option[T = (Term) -> Int64]` has none, `Term` having none, and
-/// `TypePattern`'s one row, conditioned on it, does not answer there. The
-/// refusal advised a `provides TypeValue[…]` row, which is refused at load, and (when the
-/// boundary required `ErrorTag`, before WI-20261016-YM8HD) a `provides ErrorTag[…]` row,
-/// which loaded and which no boundary read.
+/// A REQUIREMENT OF THE LIBRARY'S SPEC AT A SORT HOLDING A FORMER WITH NO INSTANCE is refused
+/// naming a value. A sort's `TypeValue` holds only where each of its type arguments has one, so
+/// `Option[T = (s.V) -> Int64]` has none, `s.V` having none — the slot `Src`'s type leaves
+/// unwritten in a parameter's type — and the refusal advised a `provides TypeValue[…]` row, which
+/// is refused at load, and (when the boundary required `ErrorTag`, before WI-20261016-YM8HD) a
+/// `provides ErrorTag[…]` row, which loaded and which no boundary read.
+///
+/// The requirement is a sort's (`Holder requires TypeValue[T = U]`), at `Holder[U = Option[T =
+/// (s.V) -> Int64]]`. At an operation's own `requires` (`tyOf(some(lambda (x: s.V) -> 1))`) the
+/// refusal is the caller's: `s.V` is a slot of the caller's parameter, and the account says to
+/// declare `requires TypeValue[T = s.V]` on the caller, which covers it. The type was
+/// `Option[T = (Term) -> Int64]` until 077 S3b gave every sort a `TypeValue`, an opaque one
+/// included; a second row, the boundary's, was `TypePattern`'s, gone with that spec.
 ///
 /// Until 077 S3b step 6b the row was at `Option[T = (Int64) -> Int64]`, refused as a sort
 /// holding a former (`FormerCarrier::Within`: "has a STRUCTURAL FORMER — an arrow — among its
@@ -1226,57 +1251,43 @@ end
 /// where its parts do, so that walk is gone: a sort holding an arrow over a type with no
 /// instance is refused as at any type argument with none, by the library's no-row text.
 ///
-/// BACK-OUT: that text taken out, and both carry the row advice again (measured with the walk
-/// before the step; not measured again). Passes under each of step 6b's back-outs, by design.
+/// BACK-OUT: that text taken out, and the refusal carries the row advice again (measured with the
+/// walk before the step; not measured again). Passes under each of step 6b's back-outs, by design.
 #[test]
 fn a_library_spec_at_a_former_inside_a_sort_is_refused_naming_a_value() {
-    for (shape, src, kind, repair) in [
-        (
-            "TypeValue",
-            r#"
+    let errs = load_errors(
+        r#"
 namespace test.n31xx.within
-  import anthill.prelude.{Int64, Option, Type}
-  import anthill.prelude.Option.{some}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.prelude.{Cell, Int64, Option, Type}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
+  sort Holder[U]
+    import anthill.prelude.Type
+    import anthill.reflect.{TypeValue}
+    requires TypeValue[T = U]
+    entity hold(u: U)
+    operation tyb() -> Type = Cell[V = U]
+  end
 
-  operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
-
-  operation ask() -> Type = tyOf(some(lambda (x: Term) -> 1))
+  operation ask(s: Src) -> Type = Holder[U = Option[T = (s.V) -> Int64]].tyb()
 end
 "#,
-            "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
-            "Pass a value whose type is such a type, every type argument of it written",
-        ),
-        (
-            "TypePattern",
-            r#"
-namespace test.n31xx.withintag
-  import anthill.prelude.{Error, Int64, Option, Result, String}
-  import anthill.prelude.Option.{some}
-  import anthill.reflect.{Term}
-
-  operation raisesOpt() -> Int64 effects {Error[Option[T = (Term) -> Int64]]} = 1
-
-  operation caught() -> Result[E = Option[T = (Term) -> Int64], T = Int64] =
-    Error.reify(lambda () -> raisesOpt())
-end
-"#,
-            "no row of `anthill.reflect.TypePattern` answers here, and none may be written",
-            "Name such a type, every type argument of it written — for an `Error.reify`, raise a \
-             value of one in the thunk",
-        ),
+    );
+    assert_eq!(errs.len(), 1, "exactly one refusal, got {errs:#?}");
+    for want in [
+        "`anthill.reflect.TypeValue[T = anthill.prelude.Option[T = s.V -> Int64]]` of `test.n31xx.within.Holder`",
+        "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
     ] {
-        let errs = load_errors(src);
-        assert_eq!(errs.len(), 1, "{shape}: exactly one refusal, got {errs:#?}");
-        for want in [kind, repair] {
-            assert!(errs[0].contains(want), "{shape}: expected {want:?}; got {:?}", errs[0]);
-        }
-        assert_names_no_row_advice(shape, &errs[0]);
+        assert!(errs[0].contains(want), "expected {want:?}; got {:?}", errs[0]);
     }
+    assert_names_no_row_advice("a sort's requirement", &errs[0]);
 }
 
 /// The advice a library spec's refusal must not give: a written row, which is refused at
-/// load (`TypeValue`, `TypePattern`), and a `requires` in scope, which
+/// load (`TypeValue`), and a `requires` in scope, which
 /// hands the same refusal to the caller, every element being written.
 const ROW_ADVICE: [&str; 3] = [
     "declare `provides",
@@ -1325,59 +1336,97 @@ end
 }
 
 /// A LIBRARY SPEC WITH NO ROW THAT ANSWERS, AND NO FORMER IN SIGHT, gets the same kind of
-/// repair: a value. Two shapes, at an abstract sort (`anthill.reflect.Term`, declared `sort Term =
-/// ?`), which has no `TypeValue`: as the carrier, and as a raised payload. They advised a written
-/// row — "declare `provides …`", or "… needs a row at this instantiation" — and a `requires` in
-/// scope. A spec was the example until 077 S3b (the step after 6b++); every sort has a
-/// `TypeValue` now, made from its type, and a raised spec is caught (`caught()` answers 1). A third, a type argument nothing writes (`tyOf(none())`), is answered since proposal
-/// 074 stage 8 (H5): the argument left unwritten, the type is `Option`.
+/// repair: a value. Two shapes, at `Option[T = s.V]`, `s.V` being the slot `Src`'s type leaves
+/// unwritten in a parameter's type, which has no `TypeValue`: through a sort's requirement at a
+/// call (`Holder[U = …].tyb()`), and at a construction (`box(some(k))`). Neither advises a written
+/// row — "declare `provides …`", or "… needs a row at this instantiation" — nor a `requires` in
+/// scope.
 ///
-/// BACK-OUT: the library arm of `RequirementRefusal::render` taken out, and all three carry
-/// the row advice again.
+/// The shapes were at an abstract sort (`anthill.reflect.Term`, declared `sort Term = ?`) until
+/// 077 S3b gave every sort a `TypeValue`, an opaque one included: as the carrier of
+/// `tyOf(t)`, which now answers `Term`, and as a declared payload, now caught (`caughtTerm`
+/// answers 1). A spec was the example before that step (the step after 6b++), and a raised
+/// spec is caught (`caught()` answers 1). A type argument nothing writes (`tyOf(none())`) is
+/// answered since proposal 074 stage 8 (H5): the argument left unwritten, the type is `Option`.
+///
+/// BACK-OUT: the library arm of `RequirementRefusal::render` taken out, and the shapes carry the
+/// row advice again (measured over `Term`; not measured again over `s.V`).
 #[test]
 fn a_library_spec_with_no_answering_row_is_refused_naming_a_value() {
     let type_value = "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot \
                       be provided";
-    for (shape, src, want) in [
-        (
-            "an abstract sort as the carrier",
-            r#"
+    let errs = load_errors(
+        r#"
 namespace test.n31xx.libspec
-  import anthill.prelude.{Int64, Type}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.prelude.{Cell, Int64, Option, Type}
+  import anthill.prelude.Option.{some}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
+
+  sort Holder[U]
+    import anthill.prelude.Type
+    import anthill.reflect.{TypeValue}
+    requires TypeValue[T = U]
+    entity hold(u: U)
+    operation tyb() -> Type = Cell[V = U]
+  end
+
+  sort Box
+    import anthill.prelude.Type
+    import anthill.reflect.{TypeValue}
+    sort T = ?
+    requires TypeValue[T = T]
+    entity box(v: T)
+    operation tyOf(b: Self) -> Type = TypeValue.type_value[T = T]()
+  end
+
+  operation atCall(s: Src) -> Type = Holder[U = Option[T = s.V]].tyb()
+  operation atConstruction(s: Src, k: s.V) -> Type = Box.tyOf(box(some(k)))
+end
+"#,
+    );
+    assert_eq!(errs.len(), 2, "one refusal per shape, got {errs:#?}");
+    for (shape, at) in [("a sort's requirement at a call", "test.n31xx.libspec.Holder.tyb"), ("a construction", "test.n31xx.libspec.Box.box")] {
+        let err = errs
+            .iter()
+            .find(|e| e.contains(&format!("`{at}`")))
+            .unwrap_or_else(|| panic!("{shape}: a refusal naming `{at}`; got {errs:#?}"));
+        assert!(err.contains("`anthill.reflect.TypeValue[T = anthill.prelude.Option[T = s.V]]`"), "{shape}: {err}");
+        assert!(err.contains(type_value), "{shape}: {err}");
+        assert_names_no_row_advice(shape, err);
+    }
+    let mut term = interp_for(
+        r#"
+namespace test.n31xx.libterm
+  import anthill.prelude.{Bool, Error, Int64, PartialEq, Type}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{TypeValue, Term, as_term}
 
   operation tyOf[B](x: B) -> Type requires TypeValue[T = B] = TypeValue.type_value[T = B]()
 
   operation ask(t: Term) -> Type = tyOf(t)
-end
-"#,
-            type_value,
-        ),
-        (
-            "an abstract sort as a raised payload",
-            r#"
-namespace test.n31xx.libtag
-  import anthill.prelude.{Error, Int64}
-  import anthill.prelude.Result.{ok, err}
-  import anthill.reflect.{Term}
+  operation askIsTerm() -> Bool = PartialEq.eq(ask(as_term(1)), Term)
 
   operation declaresTerm() -> Int64 effects {Error[Term]} = 1
 
-  operation caught() -> Int64 =
+  operation caughtTerm() -> Int64 =
     match Error.reify(lambda () -> declaresTerm())
       case ok(n) -> n
       case err(_) -> 0
 end
 "#,
-            "every type argument of it written — for an `Error.reify`, raise a value of one in \
-             the thunk",
-        ),
-    ] {
-        let errs = load_errors(src);
-        assert_eq!(errs.len(), 1, "{shape}: exactly one refusal, got {errs:#?}");
-        assert!(errs[0].contains(want), "{shape}: expected {want:?}; got {:?}", errs[0]);
-        assert_names_no_row_advice(shape, &errs[0]);
-    }
+    );
+    let v = term
+        .call("test.n31xx.libterm.askIsTerm", &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value);
+    assert!(matches!(v, Ok(Value::Bool(true))), "`tyOf(t)` over `t: Term` answers `Term`: {v:?}");
+    let v = term
+        .call("test.n31xx.libterm.caughtTerm", &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value);
+    assert!(matches!(v, Ok(Value::Int(1))), "a declared `Term` payload is a boundary's: {v:?}");
     let mut spec_payload = interp_for(
         r#"
 namespace test.n31xx.specpayload
@@ -1432,8 +1481,9 @@ end
 /// built at a sort holding a former with no instance, or at a bare one, is refused naming a
 /// value — and the bare one naming its part with none. Inside a sort it was given the row
 /// advice, and the bare former was told to declare a requirement slot for it, which hands the
-/// refusal to the caller. The formers are arrows over `Term`, which has no `TypeValue`; at a
-/// plain arrow both constructions run since 077 S3b step 6b
+/// refusal to the caller. The formers are arrows over `s.V`, the slot `Src`'s type leaves
+/// unwritten in a parameter's type, which has no `TypeValue` (over `Term` until 077 S3b gave
+/// every sort one); at a plain arrow both constructions run since 077 S3b step 6b
 /// ([`a_construction_at_a_plain_arrow_runs`]).
 ///
 /// BACK-OUT: the former check in the construction path's plain no-route arm taken out, and the
@@ -1442,7 +1492,8 @@ end
 /// that shape (measured at a plain arrow, before step 6b; not measured again). The second check,
 /// beside `unprovided_provision`, refused a sort holding a former (`FormerCarrier::Within`); it
 /// is gone with step 6b, and the `Option` is the library's no-row text's. Fails under step 6b's
-/// back-out `p`, the part finder reading only a former: the bare arrow over `Term` loads.
+/// back-out `p`, the part finder reading only a former: the bare arrow over `Term` loaded
+/// (measured before 077 S3b; not measured again over `s.V`).
 #[test]
 fn a_construction_at_a_former_is_refused_as_a_call_is() {
     let errs = load_errors(
@@ -1450,7 +1501,11 @@ fn a_construction_at_a_former_is_refused_as_a_call_is() {
 namespace test.n31xx.construct
   import anthill.prelude.{Int64, Option, Type}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   sort Box
     import anthill.prelude.Type
@@ -1461,8 +1516,8 @@ namespace test.n31xx.construct
     operation tyOf(b: Self) -> Type = TypeValue.type_value[T = T]()
   end
 
-  operation inside() -> Type = Box.tyOf(box(some(lambda (x: Term) -> 1)))
-  operation bare() -> Type = Box.tyOf(box(lambda (x: Term) -> 1))
+  operation inside(s: Src) -> Type = Box.tyOf(box(some(lambda (x: s.V) -> 1)))
+  operation bare(s: Src) -> Type = Box.tyOf(box(lambda (x: s.V) -> 1))
 end
 "#,
     );
@@ -1470,14 +1525,14 @@ end
     for (shape, want, repair) in [
         (
             "within a sort",
-            "`anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]`",
+            "`anthill.reflect.TypeValue[T = anthill.prelude.Option[T = s.V -> Int64]]`",
             "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided",
         ),
         (
             "a bare former",
-            "its carrier `Term -> Int64` is an arrow, which provides `anthill.reflect.TypeValue` \
+            "its carrier `s.V -> Int64` is an arrow, which provides `anthill.reflect.TypeValue` \
              where each of its parts does, as the `Function` application it is, and nothing \
-             provides it at its part `anthill.reflect.Term`",
+             provides it at its part `s.V`",
             "Pass a value whose type has a `TypeValue` at each of its parts",
         ),
     ] {
@@ -1533,27 +1588,63 @@ end
     }
 }
 
-/// THE SEARCH'S OWN ACCOUNT ADVISES NO `TypeValue` ROW EITHER. A provision whose contract asks
-/// for `TypeValue` where none holds — `W provides Desc[T = Option[T = (Term) -> Int64]]`, `Desc`
-/// requiring `TypeValue[T = T]` (at `(Int64) -> Int64` until 077 S3b step 6b, where the arrow got
-/// the instance its parts have and the contract holds) — is refused naming the part beneath that
-/// fails, `TypeValue[T = Term]`, and saying the instances are made from the type, where it was
-/// told to declare `provides TypeValue[…]` on the carrier, which is refused at load, and then
-/// to add `requires TypeValue[…]` in scope, which a ground goal has no caller to take from:
-/// written on `W`, the provision loaded and could never answer.
+/// THE SEARCH'S OWN ACCOUNT ADVISES NO `TypeValue` ROW EITHER. A `TypeValue` the search cannot
+/// make — `TypeValue.type_value[T = (Int64, s.V)]()`, `s.V` being the slot `Src`'s type leaves
+/// unwritten in a parameter's type — is refused naming the part beneath that fails,
+/// `TypeValue[T = s.V]`, and saying the instances are made from the type, where it was told to
+/// declare `provides TypeValue[…]` on the carrier, which is refused at load, and then to add
+/// `requires TypeValue[…]` in scope, which a goal at no caller's parameter has no caller to take
+/// from.
+///
+/// Until 077 S3b the row was a provision's contract, `W provides Desc[T = Option[T = (Term) ->
+/// Int64]]` with `Desc requires TypeValue[T = T]` (at `(Int64) -> Int64` until step 6b): `Term`
+/// had no `TypeValue`. Every sort has one now, an opaque one included, so the contract holds, and
+/// the provision answers through `Desc`'s dictionary (`viaW`); a provision names no value whose
+/// type could leave a slot unwritten, so no ground contract of `TypeValue` fails any more.
 ///
 /// BACK-OUT: the `TypeValue` arm of the resolver's no-provider hint taken out, and this fails
-/// on the row advice; its `requires` tail given at a ground goal again, and it fails on that.
-/// Passes under each of step 6b's back-outs, by design. Since 077 S3b (the step after 6b++) no
-/// row of `TypeValue` is stored, and the instance made from the type reports the part that
-/// failed (`sort_type_value_instance`'s `TopFailure`): without the report the refusal said only
-/// "nothing provides `anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> Int64]]`".
+/// on the row advice; its `requires` tail given at a ground goal again, and it fails on that
+/// (measured over the provision's contract; not measured again at the bracket). Since 077 S3b
+/// (the step after 6b++) no row of `TypeValue` is stored, and the instance made from the type
+/// reports the part that failed (`sort_type_value_instance`'s `TopFailure`): without the report
+/// the refusal said only "nothing provides `anthill.reflect.TypeValue[T = anthill.prelude.Option[T
+/// = Term -> Int64]]`".
 #[test]
-fn a_provision_contract_at_no_type_value_names_no_row() {
+fn a_type_value_the_search_cannot_make_names_no_row() {
     let errs = load_errors(
         r#"
 namespace test.n31xx.contract
-  import anthill.prelude.{Int64, Option, Type}
+  import anthill.prelude.{Int64, Type}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
+
+  operation pj(s: Src) -> Type = TypeValue.type_value[T = (Int64, s.V)]()
+end
+"#,
+    );
+    assert_eq!(errs.len(), 1, "exactly one refusal, got {errs:#?}");
+    assert!(
+        errs[0].contains(
+            "unresolved: anthill.reflect.TypeValue[T = s.V] (no `anthill.reflect.TypeValue` can be \
+             made here, and `TypeValue` cannot be provided: every type's `TypeValue` is made from \
+             the type, but a type parameter's, which a generic operation is handed by its callers \
+             through `requires TypeValue[T = P]`; a parametric sort's, a tuple's or an arrow's is \
+             made where each type argument, component or part has one)"
+        ),
+        "the account names the part and says why: {:?}",
+        errs[0]
+    );
+    // Nor a `requires` in scope: the goal holds no parameter of the caller.
+    assert_names_no_row_advice("a `TypeValue` the search cannot make", &errs[0]);
+
+    let mut interp = interp_for(
+        r#"
+namespace test.n31xx.contractok
+  import anthill.prelude.{Bool, Int64, Option, PartialEq, Type}
+  import anthill.prelude.Option.{some}
   import anthill.reflect.{TypeValue, Term}
 
   sort Desc
@@ -1568,39 +1659,33 @@ namespace test.n31xx.contract
     import anthill.prelude.{Int64, Option, Type}
     import anthill.reflect.{TypeValue, Term}
     provides Desc[T = Option[T = (Term) -> Int64]]
-    operation d() -> Type = TypeValue.type_value()
+    operation d() -> Type = TypeValue.type_value[T = Option[T = (Term) -> Int64]]()
   end
+
+  operation dOf[B](x: B) -> Type requires Desc[T = B] = Desc.d[T = B]()
+
+  operation viaW() -> Bool =
+    PartialEq.eq(dOf(some(lambda (x: Term) -> 1)), TypeValue.type_value[T = Option[T = (Term) -> Int64]]())
 end
 "#,
     );
-    let contract = errs
-        .iter()
-        .find(|e| e.contains("'test.n31xx.contract.W' provides 'test.n31xx.contract.Desc'"))
-        .unwrap_or_else(|| panic!("the provision's contract is refused, got {errs:#?}"));
-    assert!(
-        contract.contains(
-            "`anthill.reflect.TypeValue[T = anthill.reflect.Term]` beneath it does not hold: no \
-             `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be provided: \
-             every type's `TypeValue` is made from the type, for every sort but an abstract one \
-             (`sort T = ?`), and for a parametric sort, a tuple or an arrow only where each type \
-             argument, component or part has one"
-        ),
-        "the account names the part and says why: {contract}"
-    );
-    // Nor a `requires` in scope: the goal is ground, and there is no caller to take it from.
-    assert_names_no_row_advice("a provision's contract", contract);
+    let v = interp
+        .call("test.n31xx.contractok.viaW", &anthill_core::eval::HostValue::all(&[]))
+        .map(|h| h.value);
+    assert!(matches!(v, Ok(Value::Bool(true))), "the provision over `Term` answers: {v:?}");
 }
 
 /// A SPEC OF THE PROGRAM'S OWN WHOSE CONTRACT HOLDS NOWHERE AT THE CALL is not advised a row
-/// either: `Desc requires TypeValue[T = T]`, and at `Option[T = (Term) -> Int64]` a row of
+/// either: `Desc requires TypeValue[T = T]`, and at `Option[T = (s.V) -> Int64]` a row of
 /// `Desc` would be refused for `TypeValue[T = Option[T = (…)]]`, as a provision's contract is
 /// checked. It was told to declare `provides Desc[T = Option[T = (…)]]`, which is then
 /// refused; the refusal names the contract and the library's repair. (At `(Int64) -> Int64`
-/// until 077 S3b step 6b, where the contract holds and the row advice is right.)
+/// until 077 S3b step 6b, where the contract holds and the row advice is right; over `Term`
+/// until 077 S3b gave every sort a `TypeValue`.)
 ///
 /// BACK-OUT: the contract check of `unprovided_provision` (`library_contract_unheld`)
-/// answering `None`, and this fails on the row advice. The row below is the control. Passes
-/// under each of step 6b's back-outs, by design.
+/// answering `None`, and this fails on the row advice (measured over `Term`). The row below is
+/// the control. Passes under each of step 6b's back-outs, by design.
 #[test]
 fn a_users_spec_whose_library_contract_holds_nowhere_is_given_its_repair() {
     let errs = load_errors(
@@ -1608,7 +1693,11 @@ fn a_users_spec_whose_library_contract_holds_nowhere_is_given_its_repair() {
 namespace test.n31xx.contract2
   import anthill.prelude.{Int64, Option, Type}
   import anthill.prelude.Option.{some}
-  import anthill.reflect.{TypeValue, Term}
+  import anthill.reflect.{TypeValue}
+  sort Src
+    sort V = ?
+    entity src(v: V)
+  end
 
   sort Desc
     import anthill.prelude.Type
@@ -1620,7 +1709,7 @@ namespace test.n31xx.contract2
 
   operation dOf[B](x: B) -> Type requires Desc[T = B] = Desc.d()
 
-  operation ask() -> Type = dOf(some(lambda (x: Term) -> 1))
+  operation ask(s: Src) -> Type = dOf(some(lambda (x: s.V) -> 1))
 end
 "#,
     );
@@ -1628,7 +1717,7 @@ end
     assert!(
         errs[0].contains(
             "no row of `test.n31xx.contract2.Desc` at these bindings can answer, its own \
-             contract asking `anthill.reflect.TypeValue[T = anthill.prelude.Option[T = Term -> \
+             contract asking `anthill.reflect.TypeValue[T = anthill.prelude.Option[T = s.V -> \
              Int64]]`: no `anthill.reflect.TypeValue` can be made here, and `TypeValue` \
              cannot be provided"
         ),

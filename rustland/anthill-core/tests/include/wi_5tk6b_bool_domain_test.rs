@@ -6,10 +6,10 @@
 //! an unbound `?x` answered one undecided row. `Int64` and `String` keep that check — they are
 //! INFINITE, the line `Bool` sits on the other side of (`fill_derive::FINITE_PRIMITIVES`).
 //!
-//! NO `Bool.domain` (user, 2026-11-27). The value face is superseded by `SortDomain[T].fill`, and
-//! every fill reaches `Bool.__fill` through `apply_domain`; the loader mints `<Sort>.domain` only
-//! for a face's citation, so it mints none for `Bool`, and a goal or a citation of it names
-//! nothing — refused at load. Minted with no clause, it would have answered nothing in silence.
+//! NO `Bool.domain` (user, 2026-11-27), and since 077 S3b no `.domain` for any sort: the value
+//! face is removed, every fill reaches `Bool.__fill` through `apply_domain`, and a goal or a
+//! citation of `Bool.domain` names nothing — refused at load. Minted with no clause, it would have
+//! answered nothing in silence.
 //!
 //! BACK-OUT, measured 2026-11-27, each axis a temporary mutation in one build, over this file
 //! and `wi743` (30 rows):
@@ -20,7 +20,7 @@
 //!  * [V] each literal's clause with a VARIABLE head, `__fill(?x) :- unify(?x, true)` (the shape
 //!    that proposes each literal to a bound value in turn) — `a_bound_bool_selects_its_one_clause`
 //!    alone: the answers are the same, and the `false` clause is asked after the `true` one;
-//!  * [M] `Bool.domain` minted as before, and left with no clause — `bool_has_no_value_face`
+//!  * [M] `Bool.domain` minted as before, and left with no clause — `a_primitive_has_no_value_face`
 //!    alone: its goal loads clean and answers nothing.
 //!
 //! `infinite_primitives_keep_the_waiting_check` and `tiny_sat_over_facts_answers_its_two_models`
@@ -210,11 +210,11 @@ fn infinite_primitives_keep_the_waiting_check() {
     }
 }
 
-/// `Bool.domain` NAMES NOTHING: a goal of it and a citation of it are refused at load. Its
-/// control, `Int64.domain` — an infinite primitive keeps its face until WT8WG retires the
-/// faces — still loads.
+/// `Bool.domain` NAMES NOTHING: a goal of it and a citation of it are refused at load, and so is a
+/// goal of `Int64.domain`, which was an infinite primitive's `fill` until 077 S3b removed the value
+/// faces. CONTROL: the domain they would have named answers through `SortDomain[Bool].fill`.
 #[test]
-fn bool_has_no_value_face() {
+fn a_primitive_has_no_value_face() {
     let goal = load_errors_of(
         "namespace t5tk6b.face\n\
          \x20 import anthill.prelude.{Bool}\n\
@@ -237,11 +237,27 @@ fn bool_has_no_value_face() {
         &["Bool.domain.takeN"],
         "a citation of `Bool.domain` names nothing",
     );
-    let control = load_errors_of(
+    let int_goal = load_errors_of(
         "namespace t5tk6b.intface\n\
          \x20 import anthill.prelude.{Int64}\n\
          \x20 rule viaFace(?x) :- anthill.prelude.Int64.domain(?x)\n\
          end\n",
     );
-    assert!(control.is_empty(), "`Int64.domain` keeps its face: {control:#?}");
+    assert_refused_naming(
+        &int_goal,
+        &["anthill.prelude.Int64.domain", "names nothing"],
+        "a goal of `Int64.domain` names nothing",
+    );
+    let mut kb = load_kb_with(
+        "namespace t5tk6b.fill\n\
+         \x20 import anthill.prelude.{Bool}\n\
+         \x20 import anthill.reflect.{SortDomain}\n\
+         \x20 rule viaFill(?x) :- SortDomain[Bool].fill(?x)\n\
+         end\n",
+    );
+    assert_eq!(
+        definite_unary(&mut kb, "t5tk6b.fill.viaFill").len(),
+        2,
+        "CONTROL: `Bool`'s domain answers `true` and `false` through its `SortDomain`"
+    );
 }

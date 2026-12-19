@@ -608,13 +608,15 @@ fn opaque_ticker(handle: &str) -> String {
 
 /// An opaque provider has no provider of its own — its values are the host's — and implements an
 /// operation directly or not at all: `Handle` with no `now` is refused at load, and with a `now`
-/// in its secondary entry `tick` answers that member's 7. The supplier walk reads a provider's own
-/// member from its scope, which holds every name the sort declares (WI-20261216-70TBJ). It read
-/// an operation table built from `SortInfo` facts, which an opaque sort has none of, so the member
-/// was not seen and the provision was refused as if `Handle` wrote nothing: with the table's
-/// reader put back (`member_declared_under` reading `SortInfo`), the second program is refused
-/// "supplies no `now` that runs" (MEASURED). Before WI-20261216-V69PS each loaded and `tick`
-/// answered nothing. The control, `Clock`, which implements `now`: 42, by design either way.
+/// in its secondary entry `tick()` answers that member's 7. The supplier walk reads a provider's
+/// own member from its scope, which holds every name the sort declares (WI-20261216-70TBJ); it
+/// read an operation table built from `SortInfo` facts, which an opaque sort had none of until 077
+/// S3b wrote one for every sort (decided with the user 2026-12-17). Each change alone lets the
+/// member be seen (each branch's run of this row); before both, it was refused as the one left
+/// out is (this row at e3415920c). FAILS with the refusal of a provider that leaves a member out
+/// backed out: `Handle` with no `now` loads, and `tick` answers nothing (MEASURED before the
+/// merge, `leaves-out-opaque`). The control, `Clock`, which implements `now`: 42, by design either
+/// way.
 #[test]
 fn an_opaque_provider_implements_an_operation_directly_or_not_at_all() {
     assert_refused_naming(
@@ -622,11 +624,9 @@ fn an_opaque_provider_implements_an_operation_directly_or_not_at_all() {
         &["its provider `tvmade.opq.Handle` supplies no `now` that runs"],
         "`Handle` with no `now`",
     );
-    assert_eq!(
-        run_int64(&opaque_ticker("    operation now() -> Int64 = 7\n"), "tvmade.opq.tick"),
-        Ok(7),
-        "`Handle`'s own `now`, written in its secondary entry",
-    );
+    let implements = opaque_ticker("    operation now() -> Int64 = 7\n");
+    assert_eq!(run_int64(&implements, "tvmade.opq.tick"), Ok(7), "`Handle` with its own `now`");
+    assert_eq!(run_int64(&implements, "tvmade.opq.tock"), Ok(42));
     let clock_only = opaque_ticker("").replace(
         "  operation tick() -> Int64 = Ticker.now[Ticker = Handle]()\n",
         "",

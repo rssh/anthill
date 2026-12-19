@@ -1,0 +1,21 @@
+-- As rule-cond2, the carrier stating `requires Pick[T]` too.
+namespace rmcond3
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    provides Pick[Colour]
+  end
+  sort Box[T]
+    requires Pick[T]
+    entity box(v: T)
+    rule pick(box(v: ?v)) :- Pick[T = T], Pick.pick(?v)
+    provides Pick[Box[T]] :- Pick[T]
+  end
+  rule q(?x) :- Pick[Box[Colour]].pick(?x)
+end

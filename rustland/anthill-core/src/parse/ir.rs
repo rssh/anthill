@@ -1416,6 +1416,11 @@ pub struct ProvidesClause {
     /// fallback; the carrier is not written here because 058 §3.6 derives it from the
     /// provision itself, which is precisely this clause.
     pub is_default: bool,
+    /// Proposal 077 (kernel-language §8.7) — the clause's `where` block, by the names of the
+    /// rules it writes (`fill`, a helper's), as written: `None` for a `provides` line with no
+    /// block, which takes the sort's own rules of the names its spec declares; `Some` for a
+    /// clause written with one, empty where the block writes operations alone.
+    pub block_rules: Option<Vec<Symbol>>,
     pub span: Span,
 }
 

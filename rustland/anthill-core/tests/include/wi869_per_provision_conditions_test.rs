@@ -808,15 +808,20 @@ fn a_conditional_provisions_goals_answer_a_reflect_query() {
     // `TypeValue` conditions are gone from the relation this query reads (decided with the
     // user 2026-12-15: "TypeValue is not a provision").
     //
+    // TWELVE since 077 S3b's `SortDomain` step: a sort's `SortDomain` and `Fillable` are made
+    // at the call from its domain, and no row of either is stored (decided with the user
+    // 2026-12-16, "One domain per sort"), so `Pair`'s four domain conditions are gone from the
+    // relation too. Sixteen with the rows stored again (a temporary switch of the step,
+    // `ANTHILL_SD_STORED=1`, MEASURED).
+    //
     // Still asserted as a COUNT and not `!is_empty()`, for the original reason: a rule
     // that dropped the `provided` join would still answer, and would answer the same
     // rows for every spec.
     assert_eq!(
         solutions.len(),
-        16,
+        12,
         "`provides_when(Pair, ?spec, ?cond)` must answer once per condition of each of \
-         `Pair`'s six written provisions PLUS its derived `SortDomain` and \
-         `Fillable` ones",
+         `Pair`'s six written provisions",
     );
 }
 

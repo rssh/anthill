@@ -1,0 +1,33 @@
+-- queries: all(?x) nested(?x) elYes(?n) elNo(?n) cited(?n) citedNested(?n)
+namespace fltup2
+  import anthill.prelude.{Int64, Bool, Error, List}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  import fltup2.Colour.{red, green}
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  -- a field whose tuple type mentions the sort's parameter: the derived fill builds the
+  -- tuple's dictionary from the parameter's
+  sort Pair2[T]
+    entity mk(f: (a: T, b: Bool))
+  end
+  rule all(?x: Pair2[T = Colour]) :- true
+  -- a tuple inside a tuple
+  rule nested(?x: (p: (a: Colour, b: Bool), q: Colour)) :- true
+  -- the whole-type test at a parameter bound to a tuple type
+  rule elYes(?n) :- Wrap[T = (a: Colour, b: Bool)].el((a: red(), b: true)), ?n <=> 1
+  rule elNo(?n) :- Wrap[T = (a: Colour, b: Bool)].el((a: red(), b: 7)), ?n <=> 1
+  -- a clause's type variable read off the dictionary a citation passes
+  rule anyOf[A](?x: A) :- true
+  sort Driver
+    operation count() -> Int64 effects Error = anyOf[A = (a: Colour, b: Bool)]().takeN(10).collect().length()
+    operation countNested() -> Int64 effects Error = anyOf[A = Wrap[T = (a: Colour, b: Bool)]]().takeN(10).collect().length()
+  end
+  rule cited(?n) :- ?n <=> Driver.count()
+  rule citedNested(?n) :- ?n <=> Driver.countNested()
+end

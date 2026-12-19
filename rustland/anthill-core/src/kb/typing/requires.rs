@@ -555,7 +555,13 @@ pub(crate) fn provision_layout_key(
     if let Some(hit) = kb.provision_layout_key_cache.borrow().get(&(sort, p)) {
         return *hit;
     }
-    let key = if kb.provides_clause_count(sort, p) > 1 {
+    // 077 S3b, the `SortDomain` step — a provision made at the call has no clause: it is laid out
+    // by the conditions its domain reads ([`made_domain_conditions`]).
+    let key = if domain_made_at_the_call(kb, sort, p) {
+        kb.sort_domain(sort)
+            .is_some_and(|e| !e.conditions.is_empty())
+            .then(|| kb.canonical_sort_sym(p))
+    } else if kb.provides_clause_count(sort, p) > 1 {
         None
     } else {
         let p_canon = kb.canonical_sort_sym(p);
@@ -595,6 +601,15 @@ pub(super) fn provider_dict_chain(
         return cached.clone();
     }
     let mut entries: Vec<RequiresEntry> = (*base).clone();
+    // 077 S3b, the `SortDomain` step — a provision made at the call is laid out by the conditions
+    // its domain reads, as the row stored for it was.
+    if domain_made_at_the_call(kb, sort_sym, p) {
+        for condition in &made_domain_conditions(kb, sort_sym) {
+            if let Some(entry) = condition_requires_entry(kb, sort_sym, condition, &entries) {
+                entries.push(entry);
+            }
+        }
+    }
     for prov in provision_conditions(kb, sort_sym) {
         if !same_sort_canonical(kb, prov.provided, p) {
             continue;

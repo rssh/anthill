@@ -1,0 +1,24 @@
+-- The carrier's own `pick`, taken by a one-line provision, reads `Pick` at another type.
+namespace rmownreads
+  import anthill.prelude.{Int64, Error}
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+    provides Pick[T = Letter] where
+      rule pick(b) :- true
+    end
+  end
+  sort Colour
+    entity red
+    entity green
+    rule pick(red) :- true
+    rule pick(?x) :- Pick[Letter].pick(?y), ?x <=> green()
+    provides Pick[T = Colour]
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+  rule direct(?x) :- Colour.pick(?x)
+end

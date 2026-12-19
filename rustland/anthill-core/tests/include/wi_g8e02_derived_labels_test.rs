@@ -197,8 +197,7 @@ fn case_constructor(kb: &KnowledgeBase, rid: RuleId) -> String {
 }
 
 /// A sort's domain is one clause of `fill` per constructor, each labeled by the domain
-/// and the constructor (`IntList.domain-i_cons`), and its value face is one clause
-/// labeled by its own name. Each label cites its case and no other. A minted label is
+/// and the constructor (`IntList.domain-i_cons`). Each label cites its case and no other. A minted label is
 /// listed in no name table (`SymbolTable::define_unlisted`): no name resolves to it, and
 /// the label cites its clause through its symbol.
 ///
@@ -240,11 +239,6 @@ fn each_case_of_a_sort_domain_is_labeled_by_its_constructor() {
         );
     }
 
-    let face = kb.resolve_symbol("g8e02.IntList.domain");
-    let faces = kb.rules_by_functor(face);
-    assert_eq!(faces.len(), 1, "{faces:?}");
-    assert_eq!(kb.rule_label(faces[0]), Some(face));
-
     // The labeled cases are the domain's: a member is checked through them.
     let i_nil = kb.resolve_symbol("g8e02.IntList.i_nil");
     let i_cons = kb.resolve_symbol("g8e02.IntList.i_cons");
@@ -257,13 +251,13 @@ fn each_case_of_a_sort_domain_is_labeled_by_its_constructor() {
         SmallVec::from_slice(&[(head, three), (tail, nil)]),
     );
     let goal = kb.alloc(Term::Fn {
-        functor: face,
+        functor: fill,
         pos_args: SmallVec::from_elem(list, 1),
         named_args: SmallVec::new(),
     });
     assert!(
         !kb.resolve(&[goal], &ResolveConfig::default()).expect("the query types").is_empty(),
-        "`IntList.domain(i_cons(head: 3, tail: i_nil))` holds through the labeled cases",
+        "`IntList.__fill(i_cons(head: 3, tail: i_nil))` holds through the labeled cases",
     );
 }
 

@@ -1,0 +1,16 @@
+-- The derived value face `<Sort>.domain`, cited.
+namespace odface
+  import anthill.prelude.{Int64, Error, List}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort Driver
+    operation viaFace() -> Int64 effects {Error} = Colour.domain.takeN(5).length()
+    operation viaList() -> Int64 effects {Error} = List[T = Colour].domain.takeN(5).length()
+  end
+  rule viaGoal(?x) :- Colour.domain(?x)
+  rule qFace(?n) :- ?n <=> Driver.viaFace()
+  rule qList(?n) :- ?n <=> Driver.viaList()
+end

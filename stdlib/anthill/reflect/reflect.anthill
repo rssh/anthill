@@ -150,32 +150,42 @@ namespace anthill.reflect
   -- source span and owner (not hash-consed), and the subject of typing
   -- judgments. (WI-252: merges the former duplicate sorts `Occurrence` and
   -- `ExprOccurrence`.)
-  {< TypeValue[T]: evidence that the rigid type `T` may be READ AS A VALUE
-     (proposal 065 §2; WI-20260919-HXGXF).
+  {< TypeValue[T]: evidence that the type `T` may be READ AS A VALUE
+     (proposal 065 §2; WI-20260919-HXGXF; 077 S3b).
 
      `type_value[X]()` answers the type `X`. The call names its instance in its bracket,
      `[T = X]` or `[X]`, and a call that names none is refused at load: a
      `requires TypeValue[T = X]` in scope supplies the evidence for the instance a call
-     names, and does not stand in for the bracket. Every instance is derived by the
-     loader, and a user-written `provides TypeValue[…]` is a load error.
-     That is not a style rule. A forgeable instance
-     makes every type read a CLAIM instead of a fact: `Boom provides TypeValue[T =
-     Boom]` with a `type_value` answering `Int64` would route a boundary, a
+     names, and does not stand in for the bracket.
+
+     Every type has one, made from the type where a call needs it: a sort's, an opaque
+     sort's (`sort Term = ?`), a tuple's and an arrow's, each from its parts'. A type may
+     leave parts out. A parameter left unwritten is open: `type_value[Option]()` is
+     `Option`. The type not known, `?`, is open as a whole: `type_value[?]()` is `?`, and so
+     is a type nothing says where its `TypeValue` is needed.
+
+     A type parameter of a generic operation has none of its own. The operation writes
+     `requires TypeValue[T = P]`, and each call fills it. That is also how it gets the
+     `TypeValue` of a type built over its parameters (`Option[T = P]`).
+
+     A user-written `provides TypeValue[…]` is a load error. That is not a style rule. A
+     forgeable instance makes every type read a CLAIM instead of a fact: `Boom provides
+     TypeValue[T = Boom]` with a `type_value` answering `Int64` would route a boundary, a
      `facts_of`, or an error tag to the wrong sort, silently. GHC made `Typeable`
      derived-only for the same reason.
 
-     A CONCRETE sort gets an unconditional instance; a PARAMETRIC one gets a
-     conditional instance over its parameters (`Box provides TypeValue[T = Box[V =
-     V]] :- TypeValue[T = V]`), which is `Typeable a => Typeable (Box a)` and is the
-     same derivation shape `eq_derive` runs for `Eq` (WI-20260918-CKD4J).
+     A TYPE IS A PATTERN. The type a `TypeValue` names, open parts and all, is what a
+     reify boundary catches by (`Error.reify … requires TypeValue[T = T1]`). It admits a
+     raised type `t` where `type_admits(T, t)`: where `t` is a subtype of an instance of
+     `T`. At `Boom[Reason = String]` it admits that type and not `Boom[Reason = Int64]`. At
+     `Boom` it admits both. At a sort it admits a sort that refines it (`sort FileNotFound
+     requires IoError`: at `IoError` it admits `FileNotFound`). At `?` it admits every
+     type. A tuple admits by label, with width and permutation, as `<:` reads a tuple:
+     `(a: Int64)` admits `(a: Int64, b: String)`, and `(Int64, String)` does not.
 
      NO OPERATION RECEIVES ON `T`, so the carrier parameter is decided by rung 2 of
      `spec_carrier_param_or_sole` — the SOLE type parameter, which is the carrier by
-     construction. `Eq` and `NonEq` are the same shape and reach the same rung.
-
-     A tuple's instance is `NamedTuple`'s, derived where each component's type has one,
-     no row standing for it: its dictionary holds one sub-dictionary per component, in
-     the type's order, and the labels beside them. An arrow has none yet. >}
+     construction. `Eq` and `NonEq` are the same shape and reach the same rung. >}
   sort TypeValue
     sort T = ?
     {< Body-less, and backed by a builtin on this spec operation.
@@ -194,70 +204,17 @@ namespace anthill.reflect
     operation type_value() -> Type @[host_implemented]
   end
 
-  {< TypePattern[T]: the type `T`, which may have open slots, read as the types it admits.
-
-     `admits(t)` answers whether `t` fits the pattern: whether `t` is a subtype of an
-     instance of `T`. A pattern at `Boom[Reason = String]` admits that type and not
-     `Boom[Reason = Int64]`; a pattern at `Boom[Reason = ?]` admits both; a pattern at a
-     sort admits a sort that refines it (`sort FileNotFound requires IoError`: a pattern at
-     `IoError` admits `FileNotFound`). The test is `type_admits`.
-
-     Its one row is `TypeValuePattern`'s, over the instances of `TypeValue`. A slot a call
-     leaves open in `T` is open: the typer builds that evidence, the slot a wildcard, so
-     `TypePattern.admits[T = Boom](t)` admits every `Boom`. A written `provides
-     TypePattern[…]` is a load error, as a written `provides TypeValue[…]` is. A forged
-     `admits` would make the answer a claim instead of a fact.
-
-     No argument or result of `admits` stands at `T`, so a call names its instance in its
-     bracket: `TypePattern.admits[T = X](t)`.
-
-     A tuple pattern admits by label, with width and permutation, as `<:` reads a tuple:
-     `(a: Int64)` admits `(a: Int64, b: String)`, and `(Int64, String)` does not. >}
-  sort TypePattern
-    sort T = ?
-    operation admits(t: Type) -> Bool
-  end
-
-  {< TypeValuePattern: the one row of `TypePattern`. A type with no open slot is a pattern
-     that admits its subtypes: wherever `T` has a `TypeValue` instance, `admits` reads `T`
-     as a value under the row's own condition, which the `where` block puts in its scope,
-     and asks the one subtype test, `type_admits`; at an open slot the condition's evidence
-     is the typer's, and `T` read there holds the slot. The row is written on a sort of its
-     own rather than on `TypeValue`, which every sort provides. >}
-  sort TypeValuePattern
-    sort T = ?
-    provides TypePattern[T = T] :- TypeValue[T = T] where
-      operation admits(t: Type) -> Bool = type_admits(T, t)
-    end
-  end
-
-
-  {< Fillable[T]: a logical variable of type `T` can be FILLED with a value of `T`
-     (proposal 067; WI-20260925-SHED7). The interface a solver requires, reached through
-     the dictionary its caller hands in, as `Eq` is for equality.
-
-     ONE RULE, `fill(?x)`: it fills `?x` with a value of `T` in mode (out) — one answer
-     per value, fresh variables minted by opening its clauses — and checks `?x` in mode
-     (in). A RULE, not an operation: it has many answers, and a function returns one.
-
-     `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
-     head whose generated goal runs `fill` itself (060-typedomains §0). >}
-  sort Fillable
-    sort T = ?
-    rule fill(?x)
-  end
-
   {< SortDomain[T]: evidence that `T` HAS A DOMAIN — the relation listing its values
      (proposal 060 §2.2–§2.3; WI-20260911-5G28A, WI-20260925-SHED7).
 
-     `SortDomain provides Fillable`: its `fill` IS the sort's domain, and a typed head
-     `rule p(?x: T) :- body` means `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY
-     type has one (user, 2026-09-25). The loader derives it for a sort with
-     constructors, per entity and per field — conditional on the parameters a field
-     fills (`List provides SortDomain[T = List[T = T]] :- SortDomain[T = T]`) — and an
-     infinite primitive's `fill` is the waiting type check: it leaves the variable free
-     and decides once something binds it. `Bool`, whose values are finitely many, is
-     derived a clause per literal, `fill(true)` and `fill(false)` (WI-20260911-5TK6B).
+     Its `fill` IS the sort's domain, and a typed head `rule p(?x: T) :- body` means
+     `rule p(?x) :- body, SortDomain[T].fill(?x)`. EVERY type has one (user, 2026-09-25).
+     The loader derives it for a sort with constructors, per entity and per field —
+     conditional on the parameters a field fills (`List provides SortDomain[T = List[T =
+     T]] :- SortDomain[T = T]`) — and an infinite primitive's `fill` is the waiting type
+     check: it leaves the variable free and decides once something binds it. `Bool`, whose
+     values are finitely many, is derived a clause per literal, `fill(true)` and
+     `fill(false)` (WI-20260911-5TK6B).
      A sort with no constructors and no type parameter, with no operation declared on it
      or on a sort it requires (`sort Base end`, whose values are those of the sorts that
      require it), gets the waiting type check too (proposal 077 question 9), a provision at
@@ -267,12 +224,23 @@ namespace anthill.reflect
 
      The relation a provider's `fill` runs is derived beside the sort, a clause per
      constructor — the constructor in its head, so a bound value selects one clause and an
-     unbound one is generated in clause order — or written in it as `domain`; the loader
-     records it as the provider's `SortDomain` entry, so a dictionary finds it by its
-     `impl` (`Colour.domain`, the derived value face, answers `red`, `green`, `blue`). >}
+     unbound one is generated in clause order — or written in its `SortDomain` block; the
+     loader records it as the provider's `SortDomain` entry, so a dictionary finds it by its
+     `impl` (`SortDomain[Colour].fill(?x)` answers `red`, `green`, `blue`). >}
   sort SortDomain
     sort T = ?
-    provides Fillable[T = T]
+    {< `fill(?x)` fills `?x` with a value of `T` in mode (out) — one answer per value, fresh
+       variables minted by opening its clauses — and checks `?x` in mode (in). A RULE, not an
+       operation: it has many answers, and a function returns one.
+
+       `fill` is DECLARED UNTYPED, and that is a soundness rule: typed, it would be a typed
+       head whose generated goal runs `fill` itself (060-typedomains §0).
+
+       It was the member of `Fillable` (proposal 067), which `SortDomain` provided, until
+       `Fillable` was removed (user, 2026-12-19): a call through a `Fillable` requirement was
+       never dispatched, and every type's `Fillable` was its own domain. A generator supplied
+       from outside the type is a rule of a spec its author declares (proposal 077). >}
+    rule fill(?x)
     {< `?x` is a `T` (proposal 077 §9): a bound value is walked, constructor by
        constructor, and an unbound part is waited on — `check` generates nothing. Its one
        clause waits, `check(?x) :- nonvar(?x), checkCase(?x)`, and its cases are `fill`'s,
@@ -572,8 +540,8 @@ namespace anthill.reflect
   -- resources in scope.
   operation is_modifiable(t: Type) -> Bool @[host_implemented]
 
-  -- Whether the type `t` is a subtype of an instance of the type `pattern`: the test
-  -- `TypePattern.admits` runs. An open slot, a type argument left out, admits every type,
+  -- Whether the type `t` is a subtype of an instance of the type `pattern`: the test a
+  -- reify boundary runs. An open slot, a type argument left out, admits every type,
   -- on either side. Two applications of one sort are compared argument by argument, by the
   -- variance the `Covariant` and `Contravariant` facts of `anthill.reflect.typing` declare
   -- for the parameter: covariant, the argument is admitted by the pattern's; contravariant,

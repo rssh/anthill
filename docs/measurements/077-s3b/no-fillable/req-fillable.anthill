@@ -1,0 +1,10 @@
+namespace flreq
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{Fillable}
+  sort Colour
+    entity red
+  end
+  sort Driver
+    operation at[X](x: X) -> Int64 requires Fillable[T = X] = 1
+  end
+end

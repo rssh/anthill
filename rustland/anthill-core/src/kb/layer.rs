@@ -197,9 +197,10 @@ kb_scoped_fields!(
     domain_jobs,
     // Proposal 077 S2c — a layer's blocks file their members beside its domains.
     rule_members,
+    // Proposal 077 S3b — and its typer what each member's reads are handed.
+    member_reads,
     block_jobs,
     sort_domain_declined,
-    domain_value_face_declined,
     const_types,
     const_bodies,
     // WI-20261001-KDMQS — a layer's const declarations record value sources beside the
@@ -252,7 +253,6 @@ kb_scoped_fields!(
     and_connective_sym,
     reify_operation_sym,
     error_sort_sym,
-    type_pattern_sym,
     sort_goal_info_sym,
     runtime_account_syms,
     induction_axioms,
@@ -519,9 +519,9 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         written_check_copies: _,
         domain_jobs: _,
         rule_members: _,
+        member_reads: _,
         block_jobs: _,
         sort_domain_declined: _,
-        domain_value_face_declined: _,
         const_types: _,
         const_bodies: _,
         const_sources: _,
@@ -581,7 +581,6 @@ fn classify_every_field_for_layering(kb: &KnowledgeBase) {
         and_connective_sym: _,
         reify_operation_sym: _,
         error_sort_sym: _,
-        type_pattern_sym: _,
         sort_goal_info_sym: _,
         runtime_account_syms: _,
         induction_axioms: _,

@@ -9,7 +9,7 @@
 //! are retired. The back-out axes below name the WI-743 build — its functions, by the names
 //! they had then — and are kept as its record; SHED7's own axes are in
 //! `wi_shed7_fillable_test`. Three rows moved with the design, each saying so at its
-//! site: the explicit member goal is `Colour.domain(?x)`, `Bool` has a primitive domain
+//! site: the explicit member goal is the derived `Colour.__fill(?x)`, `Bool` has a primitive domain
 //! (the waiting check — since WI-20260911-5TK6B a clause per literal, so it enumerates), and
 //! a bare `?w: List` fills to skeletons — `[]` definitely.
 //!
@@ -86,8 +86,9 @@
 //!    caller's instantiation: a spec has no domain, so the bound keeps WI-742's delay —
 //!    pinned by `an_introducer_bound_still_delays`. A caller's instantiation reaches a
 //!    TYPE-VARIABLE bound through a `SortDomain` dictionary (5G28A S3a, SHED7).
-//!  * The VALUE face, `Colour.domain` cited as a relation value — WT8WG's suite, and since
-//!    SHED7 the parameterised one too (`wi_shed7_fillable_test`).
+//!  * The VALUE face, `Colour.domain` cited as a relation value — delivered by WT8WG, and
+//!    removed by 077 S3b: a domain wanted as a value is a typed rule cited by name
+//!    (`wi_v69ps_s3b_old_domain_spellings_test`).
 //!  * `Bool` ENUMERATING: delivered by WI-20260911-5TK6B, a clause per literal —
 //!    `bool_has_a_derived_domain_and_enumerates` here, and `wi_5tk6b_bool_domain_test`.
 
@@ -338,20 +339,21 @@ fn a_leaf_element_type_is_answered_exactly_once() {
 const NARROW_SRC: &str = r#"
 namespace test.wi743.narrow
   import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
 
-  -- §2.2: today's wrapper pattern IS a hand-written `domain` the language gave no
-  -- name. Written inside the sort, it SUPPRESSES the derivation for that sort, and it
-  -- is DOMAIN-DEFINING: both modes read it, so a conforming NON-MEMBER is refuted.
-  --
-  -- 1-ARY since WI-20260911-WT8WG: `Palette.domain` is now also the sort's VALUE face,
-  -- and the kernel's 2-ary `domain_member(?x, Palette)` FORWARDS to it. The 2-ary
-  -- spelling this fixture used to write is a load error naming this one
-  -- (`a_two_ary_hand_written_domain_names_the_one_ary_spelling`).
+  -- §2.2: today's wrapper pattern IS a written domain the language gave no name.
+  -- Written in the sort's `SortDomain` block, it SUPPRESSES the derivation for that
+  -- sort, and it is DOMAIN-DEFINING: both modes read it, so a conforming NON-MEMBER is
+  -- refuted. (A `rule domain(?x)` in the sort's body wrote it until 077 S3b; it is an
+  -- ordinary rule now.)
   sort Palette
     entity red
     entity green
     entity blue
-    rule domain(?x) :- ?x <=> red() | ?x <=> green()
+    provides SortDomain[Palette] where
+      rule fill(red) :- true
+      rule fill(green) :- true
+    end
   end
 
   rule pick(?x: Palette) :- true
@@ -360,9 +362,9 @@ end
 "#;
 
 #[test]
-fn a_hand_written_domain_narrows_the_sort() {
+fn a_written_domain_narrows_the_sort() {
     let mut kb = crate::common::load_kb_with(NARROW_SRC);
-    // MODE (out): two rows, not three and not five — the hand-written clause REPLACES
+    // MODE (out): two rows, not three and not five — the written domain REPLACES
     // the derivation, it is never unioned with it.
     assert_eq!(definite_answers(&mut kb, "test.wi743.narrow.pick(?x)"), 2);
     // MODE (in): `blue()` CONFORMS to `Palette` and is not a MEMBER of its domain, and
@@ -432,16 +434,15 @@ end
 fn an_explicit_member_goal_answers_what_the_typed_head_does() {
     // §2.2 makes the implicit typed head and the explicit relation ONE thing, so pin
     // both spellings against each other. Since WI-20260925-SHED7 the explicit relation is
-    // the sort's own `fill`, `Colour.domain` — the kernel `domain_member` is retired — and
-    // the typed head calls it by name; built here from its symbol, as the typed head
-    // reaches it.
+    // the sort's own derived `fill`, `Colour.__fill` since 077 S3b removed its `.domain` —
+    // the kernel `domain_member` is retired; built here from its symbol.
     //
     // MEASURES THE LOADER ALONE: this row still passes with the typer's appended goal
     // deleted, which is what separates the two axes.
     let mut kb = crate::common::load_kb_with(COLOUR_SRC);
     let member = kb
-        .try_resolve_symbol("test.wi743.colour.Colour.domain")
-        .expect("the loader derives the sort's `fill` under its `.domain`");
+        .try_resolve_symbol("test.wi743.colour.Colour.__fill")
+        .expect("the loader derives the sort's `fill`");
     let x = fresh_var(&mut kb, "x");
     let goal: TermId = kb.alloc(Term::Fn {
         functor: member,
@@ -836,48 +837,6 @@ fn a_bare_parameterised_bound_still_answers_its_bound_value() {
         definite_answers(&mut kb, "test.wi743.indeterminate.untyped(?w)"),
         1
     );
-}
-
-/// WI-20260911-WT8WG — THE 2-ARY WRITTEN SPELLING IS RETIRED, and every reading of its
-/// second argument with it.
-///
-/// WI-743 admitted three: the sort's own name, a variable (`domain(?x, ?t)`, "for any
-/// ascription"), and a REFUSAL for anything else. All three are gone, because the second
-/// argument is: `Palette.domain` is now the sort's VALUE FACE — a 1-ary relation cited as
-/// `Palette.domain.takeN(5)` — and a sort holding BOTH arities under one name would let
-/// load order decide which one a citation answers through (a citation's query is built
-/// from the FIRST clause's head shape, `eval::build_relation_value`).
-///
-/// BOTH of the old admitted spellings are checked here, so neither slips through as a
-/// silent second definition; the previously-refused third is the same message now.
-#[test]
-fn a_two_ary_hand_written_domain_names_the_one_ary_spelling() {
-    for second in ["Palette", "?t", "Other"] {
-        let src = format!(
-            r#"
-namespace test.wi743.twoary
-  import anthill.prelude.{{Int64}}
-  sort Other
-    entity o
-  end
-  sort Palette
-    entity red
-    entity green
-    entity blue
-    rule domain(?x, {second}) :- ?x <=> red()
-  end
-end
-"#
-        );
-        let errs = crate::common::try_load_kb_with(&src)
-            .err()
-            .unwrap_or_else(|| panic!("a 2-ary `domain(?x, {second})` must be refused"));
-        crate::common::assert_refused_naming(
-            &errs,
-            &["has a 2-ary clause", "1-ARY"],
-            "the migration message must name the 1-ary spelling to move to",
-        );
-    }
 }
 
 #[test]

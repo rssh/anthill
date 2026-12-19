@@ -1,0 +1,13 @@
+-- A sort's own `rule domain(?x)`, written in its body.
+namespace odbody
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    rule domain(?x) :- ?x <=> hr()
+  end
+  rule colH(?x: Hue) :- true
+  rule viaFill(?x) :- SortDomain[Hue].fill(?x)
+  rule viaRule(?x) :- Hue.domain(?x)
+end

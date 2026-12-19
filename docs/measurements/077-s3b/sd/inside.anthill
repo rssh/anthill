@@ -1,0 +1,38 @@
+-- A domain written for one type of a sort only: `Inside[T = Colour]`.
+namespace sdi
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Inside[T]
+    entity inside(v: T)
+    provides SortDomain[T = Inside[T = Colour]] where
+      rule fill(inside(v: red)) :- true
+    end
+  end
+  sort Plain[T]
+    entity plain(v: T)
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation insideColour() -> Int64 effects {Error} = countAt[X = Inside[T = Colour]]()
+    operation plainColour() -> Int64 effects {Error} = countAt[X = Plain[T = Colour]]()
+    operation plainBool() -> Int64 effects {Error} = countAt[X = Plain[T = Bool]]()
+  end
+
+  rule colIC(?x: Inside[T = Colour]) :- true
+  rule colIB(?x: Inside[T = Bool]) :- true
+  rule colPB(?x: Plain[T = Bool]) :- true
+  rule qInsideColour(?n) :- ?n <=> Driver.insideColour()
+  rule qPlainColour(?n) :- ?n <=> Driver.plainColour()
+  rule qPlainBool(?n) :- ?n <=> Driver.plainBool()
+end

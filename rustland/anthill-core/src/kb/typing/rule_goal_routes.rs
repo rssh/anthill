@@ -118,8 +118,9 @@ pub(super) fn route_rule_goal_requirements(
         let mut own = Vec::new();
         if !kb.is_clause_of_a_refused_load(rid) {
             let written: Vec<Rc<NodeOccurrence>> = kb.rule_body_nodes(rid).to_vec();
-            // A written domain's `check` copied from its `fill` is of the block `fill` is written in.
-            let of_a_block = kb.is_block_rule(relation) || kb.written_check_copy_of(rid).is_some();
+            // A written domain's `check` copied from its `fill` is of the block `fill` is written in,
+            // and of no block where `fill` is the sort's own (kernel-language §8.7).
+            let of_a_block = kb.is_clause_of_a_block(rid);
             let at = WrittenIn::Clause { of_a_block };
             refuse_unread_brackets(kb, &written, &goal_sites(kb, rid), true, at, &mut own);
         }
@@ -3784,7 +3785,7 @@ fn stamped_type_route(
 /// `at` as a refusal shows it to the clause's author: a parameter of a sort by the name its
 /// declaration wrote (`Marker[T = A]`), not by the variable the typing holds for it, which has
 /// none (`Marker[T = ?_]`).
-fn type_display_at_sort_params(kb: &mut KnowledgeBase, at: &Value) -> String {
+pub(super) fn type_display_at_sort_params(kb: &mut KnowledgeBase, at: &Value) -> String {
     let named = rewrite_type_leaves(kb, at, &|kb, leaf| match leaf.head(kb) {
         ViewHead::Var(Var::Global(v)) => {
             let param = kb.type_param_of_canonical_var(v)?;
@@ -4482,7 +4483,7 @@ fn lower_own_parameter_spec_goals(
         let Some(relation) = relation else {
             continue;
         };
-        if kb.is_block_rule(relation) || kb.written_check_copy_of(rid).is_some() {
+        if kb.is_clause_of_a_block(rid) {
             continue;
         }
         let mut wraps: Vec<(Rc<NodeOccurrence>, Rc<NodeOccurrence>)> = Vec::new();
@@ -5778,7 +5779,7 @@ fn type_depth(kb: &KnowledgeBase, ty: &Value) -> usize {
 }
 
 /// Each variable the type `ty` holds, once, in the order it holds them.
-fn type_vars_of(kb: &KnowledgeBase, ty: &Value) -> Vec<Var> {
+pub(super) fn type_vars_of(kb: &KnowledgeBase, ty: &Value) -> Vec<Var> {
     fn collect<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Var>) {
         match ty.head(kb) {
             ViewHead::Var(v) => {
@@ -5980,7 +5981,7 @@ fn callers_domain_type_read_in_frame(
 
 /// `ty` with each type parameter it names by its name (`B`, as a bracket writes it) at its
 /// canonical variable, as the typing names it.
-fn type_params_as_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
+pub(super) fn type_params_as_vars(kb: &mut KnowledgeBase, ty: &Value) -> Value {
     rewrite_type_leaves(kb, ty, &|kb, leaf| {
         let name = ref_or_nullary_name_view(kb, leaf)?;
         type_param_global_var(kb, name).map(|g| Value::Var(Var::Global(g)))
@@ -6473,7 +6474,7 @@ fn refuse_unread_brackets(
         let name = kb.qualified_name_of(relation).to_string();
         let actual = if goal {
             // A spec's rule: what answers it is a provider's clause, and a goal reaches none.
-            let fill = kb.try_resolve_symbol("anthill.reflect.Fillable.fill");
+            let fill = kb.try_resolve_symbol(SORT_DOMAIN_FILL);
             let is_fill = fill.map(|f| kb.canonical_sym(f)) == Some(kb.canonical_sym(relation));
             // At a type parameter (`SortDomain[T = B]`), what reads its domain is a condition of
             // the sort's `SortDomain` block, which hands its `fill` that domain (proposal 077 S2b).

@@ -1647,8 +1647,8 @@ pub(super) fn build_req_at_sort(
 }
 
 /// WI-20261216-P0R3N — the operations of a dictionary of `spec` over `provider` built as
-/// EVIDENCE — a `SortDomain`, `Fillable` or `TypeValue` dictionary — where the walk has nothing
-/// to refuse: the first two declare no operation, and `TypeValue.type_value` answers from its
+/// EVIDENCE — a `SortDomain` or `TypeValue` dictionary — where the walk has nothing to refuse:
+/// `SortDomain` declares no operation, and `TypeValue.type_value` answers from its
 /// dictionary at every provider ([`answered_by_its_dictionary`]). A refusal is an evaluator
 /// invariant broken, not a program's error, and is not turned into a missing dictionary.
 pub(crate) fn evidence_ops(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> DictionaryOps {
@@ -1660,12 +1660,6 @@ pub(crate) fn evidence_ops(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -
             kb.qualified_name_of(op),
         )
     })
-}
-
-/// The `Fillable` spec a `SortDomain` provides (`anthill.reflect.Fillable`), whose dictionary a
-/// tuple's domain holds under its labels.
-pub(crate) fn fillable_spec(kb: &KnowledgeBase) -> Option<Symbol> {
-    kb.try_resolve_symbol(FILLABLE_SPEC)
 }
 
 /// Build the IR construction node `Dictionary(sub₀ … subₙ₋₁, impl = <Ref(impl)>, ops = …)`.
@@ -1705,7 +1699,7 @@ pub(crate) fn dictionary_term(
         .expect("a dictionary with operations is built in a KB that declares `Dictionary.ops`")
 }
 
-/// [`dictionary_term`] for a tuple's `TypeValue`, `Fillable` or `PartialEq` instance, which holds its labels
+/// [`dictionary_term`] for a tuple's `TypeValue`, `SortDomain` or `PartialEq` instance, which holds its labels
 /// beside `impl` (`eval::dictionary::Dictionary::build_labelled`): `Dictionary(subs…, impl:
 /// NamedTuple, labels: (a, b))`, the labels the term a tuple of symbols is. `None` in a KB
 /// with no `Dictionary.labels`.

@@ -1,6 +1,7 @@
 //! WI-20261127-V69PS S3.1 (proposal 077 §5.1, §5.3, question 5; with WI-20261127-DAPCN, the plan
 //! `docs/design/077-s3-domains-by-head-and-typed-facts.md`) — ONE DOMAIN PER CARRIER, READ ON EVERY
-//! PATH. Every sort with a domain has its `SortDomain` and `Fillable` rows, whatever the program
+//! PATH. Every sort with a domain has its `SortDomain` row (and had a `Fillable` one, until
+//! `Fillable` was removed, 2026-12-19), whatever the program
 //! asks (decided 2026-12-02: eagerly; `wi_5g28a_sort_domain_test::every_sort_with_a_domain_gets_its_rows`).
 //! A `SortDomain` is written on its carrier, and one written at another sort's type is refused. A
 //! rule's guard `SortDomain[T = A]` is built at load where a goal's bracket fixes `A`; a spec's rule
@@ -208,7 +209,7 @@ fn program(body: &str) -> String {
     format!(
         "namespace v69ps.s3w
   import anthill.prelude.{{Int64}}
-  import anthill.reflect.{{SortDomain, Fillable}}
+  import anthill.reflect.{{SortDomain}}
   sort Colour
     entity red
     entity green
@@ -281,10 +282,10 @@ fn a_sort_domain_written_off_its_carrier_is_refused() {
 }
 
 /// A member goal at a concrete bracket where the provisions build no dictionary is refused at
-/// load, ONE error each, located at the goal. The two: `Pick` at `Colour`, which provides none;
-/// and `fill` under `Fillable`, whose dictionary has no `SortDomain` slot for a `fill` relation to
-/// read (as under a requirement, S2c). FAILS under [M]: both load clean (measured). Under [M+]
-/// each is refused as an unread bracket, with no word of why.
+/// load, ONE error, located at the goal: `Pick` at `Colour`, which provides none. FAILS under [M]:
+/// it loads clean (measured). Under [M+] it is refused as an unread bracket, with no word of why.
+/// The second form, `fill` under `Fillable` ("not dispatched yet"), went with `Fillable`
+/// (2026-12-19): the name is declared nowhere since.
 #[test]
 fn a_member_goal_at_a_bracket_nothing_provides_is_refused() {
     let forms = [
@@ -292,14 +293,10 @@ fn a_member_goal_at_a_bracket_nothing_provides_is_refused() {
             "  rule noPick(?x) :- Pick[T = Colour].pick(?x)\n",
             "a `Pick` the provisions build at the goal's bracket, `Pick[T = Colour]`, got no provider answers",
         ),
-        (
-            "  rule viaFillable(?x) :- Fillable[T = Colour].fill(?x)\n",
-            "`fill` under a `Fillable` requirement is not dispatched yet",
-        ),
     ];
     let got: Vec<Vec<String>> = forms.iter().map(|(body, _)| crate::common::load_errors_of(&program(body))).collect();
     let counts: Vec<usize> = got.iter().map(Vec::len).collect();
-    assert_eq!(counts, [1; 2], "one refusal each, in the order written: {got:#?}");
+    assert_eq!(counts, [1; 1], "one refusal each, in the order written: {got:#?}");
     for (&(body, said), errs) in forms.iter().zip(&got) {
         crate::common::assert_refused_naming(errs, &[said], body);
     }

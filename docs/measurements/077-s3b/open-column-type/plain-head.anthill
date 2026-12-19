@@ -1,0 +1,18 @@
+namespace lv
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Letter
+    entity a
+    entity b
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    provides Pick[T = Box[T = T]] where
+      rule pick(nobox) :- true
+    end
+  end
+  rule q(?x) :- Pick[Box[Letter]].pick(?x)
+end

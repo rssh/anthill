@@ -1080,8 +1080,8 @@ pub(crate) fn routes_supply(
 /// provider. Its instances are the loader's, none may be written (065 §2), and a carrier's
 /// own operation of the same name is no member of one: taken here, `sort Boom { … operation
 /// type_value() -> Type = Other }` answered `TypeValue.type_value[T = Boom]()` with `Other`,
-/// and a `TypePattern` at `Boom` admitted what it named (MEASURED), and one of another
-/// signature died at the call.
+/// and a boundary at `Boom` admitted what it named (MEASURED), and one of another signature
+/// died at the call.
 ///
 /// WI-20261025-ZAWX9 — A DEFAULTED `spec_op` IS RESOLVED AS ITS CALL BY NAME IS: the
 /// suppliers the provider writes, narrowed to what the interpreter can run

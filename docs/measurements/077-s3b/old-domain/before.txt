@@ -1,0 +1,24 @@
+face.anthill  (check)
+    loads
+face.anthill  viaGoal(?x)
+      ?x = red
+      ?x = green
+      ?x = blue
+    3 solution(s)
+face.anthill  qFace(?n)
+      ?n = 3
+    1 solution(s)
+face.anthill  qList(?n)
+      ?n = 5
+    1 solution(s)
+body.anthill  (check)
+    loads
+body.anthill  colH(?x)
+      ?x = hr
+    1 solution(s)
+body.anthill  viaFill(?x)
+      ?x = hr
+    1 solution(s)
+body.anthill  viaRule(?x)
+      ?x = hr
+    1 solution(s)

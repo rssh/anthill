@@ -1,0 +1,8 @@
+namespace tr
+  import anthill.prelude.{Int64, String, Error, Result, Type}
+  import anthill.prelude.Result.{ok, err}
+  import anthill.reflect.{Term, TypeValue}
+
+  operation tvTerm() -> Type = TypeValue.type_value[Term]()
+  operation raiseTerm(t: Term) -> Int64 effects {Error[Term]} = Error.raise(t)
+end

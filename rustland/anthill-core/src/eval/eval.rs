@@ -5292,8 +5292,8 @@ impl Interpreter {
     /// WHAT IS DELIBERATELY DROPPED: the call's `requirements`. The channel is keyed by
     /// `Error.reify`'s own op-scoped symbols and the thunk is a separate operation with its
     /// own, so FORWARDING it to the thunk would install the wrong parameters. Its one slot,
-    /// `requires TypePattern[T = T1]`, is KEPT on the boundary instead — it is the pattern
-    /// the boundary catches by.
+    /// `requires TypeValue[T = T1]`, is READ for the boundary instead — the type it names is
+    /// the pattern the boundary catches by.
     fn enter_reify_boundary(
         &mut self,
         arg_values: &[Value],
@@ -5320,34 +5320,27 @@ impl Interpreter {
                 got: body.type_name().to_string(),
             });
         }
-        // THE PATTERN THIS BOUNDARY CATCHES BY — the DICTIONARY `Error.reify`'s own
-        // `requires TypePattern[T = T1]` put in this call's requirement channel (proposal
-        // 071 §1.4). No grounding walk and no per-frame type-argument channel: the evidence
-        // travels the way every other requirement does, which is what lets it cross a
-        // GENERIC caller — `catchIt[P]` declares `requires TypePattern[T = P]` and its own
-        // call sites fill that slot, one hop per level. It is KEPT, not read: a raise asks
-        // its `admits` ([`Self::boundary_admits`]), the API of the spec the boundary
-        // requires, so no sub-dictionary is read by position and whichever row of
-        // `TypePattern` the dictionary is answers for itself.
+        // THE PATTERN THIS BOUNDARY CATCHES BY — the type the DICTIONARY `Error.reify`'s own
+        // `requires TypeValue[T = T1]` put in this call's requirement channel names (proposal
+        // 071 §1.4; 077 S3b, one `TypeValue`). No grounding walk and no per-frame type-argument
+        // channel: the evidence travels the way every other requirement does, which is what
+        // lets it cross a GENERIC caller — `catchIt[P]` declares `requires TypeValue[T = P]`
+        // and its own call sites fill that slot, one hop per level. A raise asks `type_admits`
+        // of that type and the one it carries ([`Self::boundary_admits`]), as a host raise
+        // point asks of its own (`throw_admitted`).
         //
         // KEYED BY THE SLOT THE LAYER RESOLVED ONCE (`reify_payload_slot`), never by
-        // spelling `__req_typepattern` or `0` here. Read by name or position, a clause
+        // spelling a `__req_*` name or `0` here. Read by name or position, a clause
         // renamed in `effects.anthill` would read as a call that handed no evidence, and
         // every boundary in the program would refuse to run naming its caller. Resolved at
         // layer construction it is a missing symbol, the layer is `None`, and `Error.reify`
         // fails loudly as a body-less operation instead.
         //
-        // A TYPED CALL ARRIVES WITH ITS EVIDENCE: a `reify` whose `T1` has no `TypePattern`
+        // A TYPED CALL ARRIVES WITH ITS EVIDENCE: a `reify` whose `T1` has no `TypeValue`
         // evidence is a LOAD ERROR naming the clause to add — in an operation body, and in a
-        // rule body (`build_op_scoped_dicts`, whose rule-body gate refuses a slot of a spec
-        // with an abstract member that the provider facts do not determine); and a tuple or
-        // arrow payload, which has no instance, is refused at the call in both
-        // (`former_carrier`). What is refused below is evidence no typer built.
-        let Some((slot, admits, pattern_provider, target)) = self
-            .error_layer
-            .as_ref()
-            .map(|l| (l.reify_payload_slot, l.admits, l.pattern_provider, l.admits_member))
-        else {
+        // rule body (`build_op_scoped_dicts`). What is refused below is evidence no typer
+        // built.
+        let Some(slot) = self.error_layer.as_ref().map(|l| l.reify_payload_slot) else {
             return Err(EvalError::Internal(
                 "enter_reify_boundary: entered with no error layer".into(),
             ));
@@ -5362,9 +5355,9 @@ impl Interpreter {
         // nothing derived the slot and the catcher forwarded none. (Until WI-20261016-YM8HD
         // the bridge kept that slot as an absence marker, read by a gate keyed on the spec
         // `ErrorTag`; the boundary's own refusal is what remains.)
-        let Some((_, pattern)) = requirements.iter().find(|(n, _)| *n == slot) else {
+        let Some((_, evidence)) = requirements.iter().find(|(n, _)| *n == slot) else {
             return Err(EvalError::ReifyPayloadUnread {
-                detail: "`anthill.prelude.Error.reify` was entered with no `TypePattern` \
+                detail: "`anthill.prelude.Error.reify` was entered with no `TypeValue` \
                          evidence of the payload type it catches: its caller had none to \
                          hand — a host entry, or a call whose arguments do not pin the \
                          payload. Call it from an operation, or with arguments that pin the \
@@ -5372,46 +5365,14 @@ impl Interpreter {
                     .to_owned(),
             });
         };
-        // THE EVIDENCE MUST BE A `TypePattern` INSTANCE, and that is asked HERE, before the
-        // thunk runs: asked only at the first raise, the refusal would come after the thunk
-        // had done its work.
-        //
-        // The `impl` is asked: the one row's provider, `TypeValuePattern`, for no other row of
-        // `TypePattern` may be written (071 §1.2). (A dictionary always names a provider,
-        // WI-20261216-N0XG2: no marker is asked about first.) MEASURED, two things that are
-        // not: a host entry into an operation of a sort that declares `requires TypePattern[T =
-        // P]` handed the sort's own dictionary for the sort's chain (then a stand-in), and the
-        // raise died `OperationBodyMissing: anthill.reflect.TypePattern.admits` past
-        // a thunk that had run; and where that sort also writes `provides
-        // TypeValuePattern[T = P]`, so that it provides `TypePattern` through it, its own
-        // `admits` was dispatched to and decided every catch (found by /code-review). The
-        // member the row's dictionary dispatches `admits` to is the layer's, resolved once.
-        //
-        // WHAT IS NOT ASKED HERE is the evidence beneath the `impl` — the `TypeValue` of `T`
-        // the row's member reads. It is read when a raise asks.
-        let provider = pattern.impl_sort();
-        if self.kb.canonical_sort_sym(provider) != self.kb.canonical_sort_sym(pattern_provider) {
-            return Err(EvalError::ReifyPayloadUnread {
-                detail: format!(
-                    "`anthill.prelude.Error.reify` was handed `{}`'s dictionary as its \
-                     `TypePattern` evidence, which is no instance of `TypePattern`, so it is no \
-                     pattern to catch by — the sort's own dictionary a host entry hands for a \
-                     sort-level `requires`. Call it from an operation, which hands the evidence \
-                     its caller built",
-                    self.kb.qualified_name_of(provider),
-                ),
-            });
-        }
-        if self.builtins.contains_key(&target) || self.cached_operation_body(target).is_none() {
-            return Err(EvalError::Internal(format!(
-                "enter_reify_boundary: `{}` answers `TypePattern.admits` with no anthill body; \
-                 the boundary enters it as an operation",
-                self.kb.qualified_name_of(target)
-            )));
-        }
+        // THE TYPE IS READ HERE, before the thunk runs: read only at the first raise, a
+        // dictionary that names no type would be refused after the thunk had done its work.
+        // What it can be handed that names no type — the sort's own dictionary a host entry
+        // hands for a sort-level `requires` (`impl` a sort with no parameter reads as that
+        // sort, a type like any other) — is not told apart here: a `TypeValue` cannot be
+        // provided, so the dictionary in this slot is one a `TypeValue` was made into.
         let pattern = super::frame::BoundaryPattern {
-            admits: target,
-            requirements: self.expand_dispatching_dict(admits, target, pattern)?,
+            pattern: self.raised_type_value(&super::RaisedType::Evidence(evidence.clone()))?,
         };
 
         // The profiler counts this the way `enter_operation` counts an ordinary
@@ -5558,9 +5519,9 @@ impl Interpreter {
                 )));
             };
             // The frames above this boundary are the raise's, dead whichever boundary takes
-            // it; they go before the question, which runs anthill code on this stack.
+            // it; they go before the question.
             self.stack.discard_above_boundary(idx);
-            if self.boundary_admits(pattern, &raised_type)? {
+            if self.boundary_admits(&pattern, &raised_type)? {
                 accepted = Some(idx);
                 break;
             }
@@ -5573,13 +5534,10 @@ impl Interpreter {
         Ok(caught)
     }
 
-    /// Does the boundary whose pattern is `pattern` admit `raised_type`? Proposal 071 §1.4:
-    /// the boundary asks `TypePattern.admits` of the dictionary it requires — the member and
-    /// frame resolved from it where the boundary was installed
-    /// (`Interpreter::enter_reify_boundary`), the dispatch a body's
-    /// `TypePattern.admits[T = T1](t)` makes — so the answer is the API's, and no
-    /// sub-dictionary is read by position. `TypePattern`'s one row is `TypeValuePattern`'s,
-    /// whose `admits` asks `anthill.reflect.type_admits` with `T` read as a value.
+    /// Does the boundary whose pattern is `pattern` admit `raised_type`? Proposal 071 §1.4, 077
+    /// S3b (one `TypeValue`): `anthill.reflect.type_admits` of the type the boundary's
+    /// `TypeValue` evidence names and the type the raise carries — the test a host raise point
+    /// runs (`throw_admitted`), and the typer's discharge (`pattern_discharges`), one walk.
     ///
     /// A WIDER BOUNDARY ADMITS A NARROWER RAISE: `type_admits` climbs what a sort refines
     /// through `requires`, which is the direction `labels_match_by_subsumption` applies to
@@ -5587,26 +5545,15 @@ impl Interpreter {
     /// If the runtime declined such a raise it would escape an operation the typer has
     /// already typed effect-free.
     ///
-    /// An `admits` that does not answer — a pair `type_admits` does not judge — is that
-    /// error, propagated: a raise that no boundary can be asked about is not one a boundary
-    /// declined.
+    /// A pair `type_admits` does not judge is that error, propagated: a raise that no boundary
+    /// can be asked about is not one a boundary declined.
     fn boundary_admits(
         &mut self,
-        pattern: super::frame::BoundaryPattern,
+        pattern: &super::frame::BoundaryPattern,
         raised_type: &Value,
     ) -> Result<bool, EvalError> {
-        let answer = self.invoke_op_with_requirements(
-            pattern.admits,
-            std::slice::from_ref(raised_type),
-            pattern.requirements,
-        )?;
-        crate::kb::term_view::TermView::literal_bool(&answer, &self.kb).ok_or_else(|| {
-            EvalError::Internal(format!(
-                "boundary_admits: `{}` answered `{}`, not a Bool",
-                self.kb.qualified_name_of(pattern.admits),
-                answer.type_name(),
-            ))
-        })
+        crate::kb::typing::type_pattern_admits(&self.kb, &pattern.pattern, raised_type)
+            .map_err(|u| EvalError::TypeAdmitsUnjudged { detail: u.detail(&self.kb) })
     }
 
     /// [`match_pattern`] with 068 §2's third answer: a pattern that would TEST one of the

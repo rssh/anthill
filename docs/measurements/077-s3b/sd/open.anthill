@@ -1,0 +1,29 @@
+-- A `SortDomain` goal whose type nothing says, beside one sort that writes its domain (`V`).
+namespace sdo
+  import anthill.prelude.{Int64, Error, Bool, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort V
+    entity v
+    provides SortDomain[T = V] where
+      rule fill(v) :- true
+    end
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation unsaid() -> Int64 effects {Error} = countAt()
+  end
+  rule declaredSD[A](?w: List[T = A]) :- SortDomain[T = A], ?w <=> [?]
+  rule atColour(?w) :- declaredSD[A = Colour](?w)
+  rule unsaidGuard(?w) :- declaredSD(?w)
+  rule qUnsaid(?n) :- ?n <=> Driver.unsaid()
+end

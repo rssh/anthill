@@ -1,0 +1,17 @@
+namespace lv
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Hidden
+    operation make() -> Hidden
+  end
+  sort Box[T]
+    entity nobox
+    entity box(v: T)
+    rule pick(?x) :- ?x <=> nobox
+    provides Pick[T = Box[T = T]]
+  end
+  rule q(?x) :- Pick[Box[Hidden]].pick(?x)
+  rule direct(?x: Box[T = Hidden]) :- Box[T = Hidden].pick(?x)
+end

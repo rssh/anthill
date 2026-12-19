@@ -486,14 +486,10 @@ pub(super) fn row_provides_at_itself(kb: &KnowledgeBase, sort: Symbol, row: &Pro
 }
 
 /// Is `spec` one whose every instance the loader derives, and none an author writes —
-/// `TypeValue` (proposal 065 §2) and `TypePattern` (071 §1.2)? Every sort has a
-/// `TypeValue[T = Self]` row, which says the TYPE may be read as a value, and makes no sort
-/// the carrier of values of its own.
+/// `TypeValue` (proposal 065 §2)? Every type has a `TypeValue`, which says the TYPE may be
+/// read as a value, and makes no sort the carrier of values of its own.
 fn is_derived_only_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
-    matches!(
-        kb.qualified_name_of(kb.canonical_sort_sym(spec)),
-        "anthill.reflect.TypeValue" | "anthill.reflect.TypePattern"
-    )
+    kb.qualified_name_of(kb.canonical_sort_sym(spec)) == "anthill.reflect.TypeValue"
 }
 
 /// Does `sort`'s chain declare an operation: its own, or one of a sort its `requires` and

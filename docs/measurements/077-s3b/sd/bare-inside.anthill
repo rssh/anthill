@@ -1,0 +1,11 @@
+-- `Inside` writes its domain at the bare `Inside`, with a condition that reads `T`, and no call.
+namespace sdbarenc
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Inside[T]
+    entity inside(v: T)
+    provides SortDomain[Inside] :- SortDomain[T] where
+      rule fill(inside(v: ?x)) :- SortDomain[T].fill(?x)
+    end
+  end
+end

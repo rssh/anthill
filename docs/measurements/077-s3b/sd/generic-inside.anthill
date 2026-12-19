@@ -1,0 +1,31 @@
+-- The generic call at `Inside[T = Y]`, whose sort writes a domain for `Inside[T = Colour]` only.
+namespace sdgi
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Inside[T]
+    entity inside(v: T)
+    provides SortDomain[T = Inside[T = Colour]] where
+      rule fill(inside(v: red)) :- true
+    end
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation viaGeneric[Y]() -> Int64 effects {Error} requires SortDomain[T = Y] =
+      countAt[X = Inside[T = Y]]()
+    operation insideDirect() -> Int64 effects {Error} = countAt[X = Inside[T = Colour]]()
+    operation insideGeneric() -> Int64 effects {Error} = viaGeneric[Y = Colour]()
+  end
+  rule qInsideDirect(?n) :- ?n <=> Driver.insideDirect()
+  rule qInsideGeneric(?n) :- ?n <=> Driver.insideGeneric()
+end

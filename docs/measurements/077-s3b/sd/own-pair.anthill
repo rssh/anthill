@@ -1,0 +1,25 @@
+-- A domain written for the pairs whose two parts are of one type only.
+namespace sdopair
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Duo[A, B]
+    entity duo(a: A, b: B)
+    provides SortDomain[T = Duo[A = A, B = A]] :- SortDomain[T = A] where
+      rule fill(duo(a: ?x, b: ?y)) :- SortDomain[T = A].fill(?x), SortDomain[T = A].fill(?y)
+    end
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation atColour() -> Int64 effects {Error} = countAt[X = Duo[A = Colour, B = Colour]]()
+  end
+  rule qAtColour(?n) :- ?n <=> Driver.atColour()
+end

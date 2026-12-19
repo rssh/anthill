@@ -2150,35 +2150,19 @@ pub fn sort_provisions_all(kb: &KnowledgeBase) -> Vec<(String, String)> {
     out
 }
 
-/// [`sort_provisions`] without the DOMAIN family (`SortDomain` / `Fillable`) — for a suite whose
-/// question is what a carrier provides of some OTHER spec.
-///
-/// Proposal 077 S3.1 (WI-20261127-V69PS; §5.3, decided 2026-12-02): every sort with a domain
-/// derives its `SortDomain` row and its `Fillable` row beside it, whatever the program asks. A
-/// demand gate derived none until a written requirement named one, so a fixture listing its
-/// carriers' provisions exactly read a population that grew under it when the gate went. A
-/// filter by SPEC, as [`sort_provisions_outside_derived`]'s; a suite asking about domains reads
-/// [`sort_provisions`] and names the rows it expects.
-#[allow(dead_code)]
-pub fn sort_provisions_outside_domain(kb: &KnowledgeBase) -> Vec<(String, String)> {
-    sort_provisions(kb)
-        .into_iter()
-        .filter(|(_, spec)| !matches!(spec.as_str(), "anthill.reflect.SortDomain" | "anthill.reflect.Fillable"))
-        .collect()
-}
-
-/// [`sort_provisions`] without the families derived for every carrier — the EQUALITY family
-/// (`PartialEq` / `Eq` / `NonEq` / `Hash`) and the DOMAIN family
-/// ([`sort_provisions_outside_domain`]) — for a suite whose question is "what does this carrier
-/// provide" about some OTHER spec. `Hash` is derived wherever `Eq` is (library proposal 001-map).
+/// [`sort_provisions`] without the family derived for every carrier — the EQUALITY family
+/// (`PartialEq` / `Eq` / `NonEq` / `Hash`) — for a suite whose question is "what does this
+/// carrier provide" about some OTHER spec. `Hash` is derived wherever `Eq` is (library proposal
+/// 001-map). The DOMAIN family (`SortDomain` / `Fillable`) was filtered too while every sort with a
+/// domain stored its rows (proposal 077 S3.1); since 077 S3b's `SortDomain` step a sort's domain is
+/// made at the call and no row of it is stored, so a row of it here is one a fixture wrote.
 ///
 /// WI-1098: those three are no longer a property of what a fixture WROTE. Every
 /// composite carrier now derives one of the two classifications — `PartialEq`+`Eq`
 /// when its fields are all lawful, `PartialEq`+`NonEq` when one reaches an IEEE
 /// `Float` — so a two-field entity that says nothing about equality still contributes
 /// two rows, and a fixture asserting an exact provision set for its own carrier was
-/// reading a population that grew under it. Proposal 077 S3.1 did the same for the domain
-/// family.
+/// reading a population that grew under it.
 ///
 /// A filter by SPEC, not by provenance, and that is not a shortcut: a hand-written
 /// `provides Eq[T = X]` is indistinguishable from a derived one at the fact layer —
@@ -2187,7 +2171,7 @@ pub fn sort_provisions_outside_domain(kb: &KnowledgeBase) -> Vec<(String, String
 /// [`sort_provisions`] and name the rows it expects.
 #[allow(dead_code)]
 pub fn sort_provisions_outside_derived(kb: &KnowledgeBase) -> Vec<(String, String)> {
-    sort_provisions_outside_domain(kb)
+    sort_provisions(kb)
         .into_iter()
         .filter(|(_, spec)| {
             !matches!(

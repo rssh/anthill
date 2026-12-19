@@ -44,7 +44,8 @@
 //! separately, by making the boundary's test answer `true` unconditionally (the old
 //! carrier-only rule, "is this a raise"). The test was `payload_matches` and is
 //! `Interpreter::boundary_admits` since WI-20261016-YM8HD, the boundary asking the
-//! `TypePattern` it requires. The rows that go red are exactly the ones about
+//! `TypePattern` it required, and `type_admits` of the `TypeValue` it requires since 077 S3b
+//! (one `TypeValue`; not measured again). The rows that go red are exactly the ones about
 //! a boundary NOT catching something:
 //! `a_boundary_declines_a_payload_it_is_not_typed_at`,
 //! `each_raise_reaches_the_boundary_typed_at_it`,
@@ -72,7 +73,7 @@ namespace test.reify
   import anthill.prelude.Time.{Clock}
   import anthill.prelude.List.{cons, nil}
   import anthill.reflect.{KB, LoadFailed}
-  import anthill.reflect.{TypePattern}
+  import anthill.reflect.{TypeValue}
 
   sort Boom
     entity boom(why: String)
@@ -244,9 +245,9 @@ namespace test.reify
 
   -- A GENERIC boundary. `catchIt` reifies at ITS OWN type parameter, so at the reify
   -- call site `T1` is the skolem `P` and only the CALL to `catchIt` says what `P` is.
-  -- Its `requires TypePattern[T = P]` is filled there, and forwarded to the reify.
+  -- Its `requires TypeValue[T = P]` is filled there, and forwarded to the reify.
   operation catchIt[P](body: () -> Int64 @ {Error[P]}) -> Result[E = P, T = Int64]
-      requires TypePattern[T = P] =
+      requires TypeValue[T = P] =
     Error.reify(body)
 
   operation viaGeneric() -> Result[E = Boom, T = Int64] =
@@ -261,7 +262,7 @@ namespace test.reify
   -- swallow the `Other`.
   operation catchItEsc[P](body: () -> Int64 @ {Error[P], Error[Other]})
       -> Result[E = P, T = Int64] effects {Error[Other]}
-      requires TypePattern[T = P] =
+      requires TypeValue[T = P] =
     Error.reify[T1 = P](body)
 
   operation genericDeclines() -> Result[E = Boom, T = Int64] effects {Error[Other]} =
@@ -279,7 +280,7 @@ namespace test.reify
   operation clockInnerAtBoom(n: Int64) -> Result[E = Boom, T = String] effects {Clock} =
     Error.reify[T1 = Boom](lambda () -> boomOrClock(n))
 
-  -- The generic boundary reached through a RULE BODY: `catchIt`'s `requires TypePattern[T = P]`
+  -- The generic boundary reached through a RULE BODY: `catchIt`'s `requires TypeValue[T = P]`
   -- is filled at the rule's call, `P` being the payload of the thunk's row.
   -- `viaPlainRule` is the same call at a concrete payload.
   rule viaGenericRule(?r) :- catchIt(lambda () -> mayFail(0 - 1), ?r)
@@ -808,7 +809,7 @@ fn a_declined_raise_leaves_the_interpreter_usable() {
     assert_eq!(int_of(&interp, &field(&interp, &again, "value", 0)), 42);
 }
 
-/// THE GENERIC BOUNDARY THROUGH A RULE BODY. `catchIt`'s `requires TypePattern[T = P]` is
+/// THE GENERIC BOUNDARY THROUGH A RULE BODY. `catchIt`'s `requires TypeValue[T = P]` is
 /// filled at the rule's call, `P` being the payload of the thunk's row, so the boundary is
 /// typed at `Boom` there as in an operation body.
 ///
@@ -903,26 +904,31 @@ fn a_clock_handler_s_throw_is_refused_where_now_declares_no_error() {
     assert_eq!(err_why(&interp, &own), "neg");
 }
 
-/// NO EVIDENCE IS REFUSED where the boundary would be installed, and never read as "cannot
-/// narrow": a boundary that catches every payload takes a label the thunk's row leaves to
-/// the caller. MEASURED with the wide catch: `tupOp(7)` over a thunk raising
-/// `{Error[(a: Int64, b: String)], Error[Other]}` answered `err(other(n: 7))`, an `Other`
-/// delivered as the tuple's `err`.
+/// A BOUNDARY OVER A THUNK THAT RAISES NOTHING IS AT `?`, the type not known, at the host's call
+/// as in an operation body (077 S3b, one `TypeValue`; decided with the user 2026-12-18, "All
+/// answer ?"): `returned`'s row raises nothing, so nothing says `T1`, and `Error.reify(returned)`
+/// answers `ok` holding `returned`'s own value, `ok(value: 42)`. The row is closed, so the
+/// boundary at `?` has nothing to catch; over a row with a tail `T1` is left free and the call is
+/// refused, as before (`open_types_a_type_value_needs`). Until 077 S3b the call was refused where
+/// it is typed, naming `T1`, "expected a type for 'T1', got unconstrained" (this row at
+/// e3415920c).
 ///
-/// `returned`'s row raises nothing, so `Error.reify(returned)` leaves `T1`, the payload sort
-/// whose `TypePattern` the boundary owes, to nothing: the host call is refused where it is
-/// typed, naming `T1`, as the same call in an operation body is, before a boundary is
-/// installed. The host's
-/// untyped entry handed no evidence and was refused by the boundary itself
-/// (`ReifyPayloadUnread`, "with no `TypePattern` evidence"); that entry is gone
-/// (WI-20261113-S4D63).
+/// NO EVIDENCE IS STILL REFUSED where the boundary would be installed (`ReifyPayloadUnread`), and
+/// never read as "cannot narrow": a boundary that catches every payload takes a label the
+/// thunk's row leaves to the caller. MEASURED with the wide catch: `tupOp(7)` over a thunk raising
+/// `{Error[(a: Int64, b: String)], Error[Other]}` answered `err(other(n: 7))`, an `Other`
+/// delivered as the tuple's `err`. No entry reaches that refusal untyped now: the host's untyped
+/// entry, refused by the boundary itself, is gone (WI-20261113-S4D63).
 ///
 /// A WRITTEN ROW WAS THE OTHER ROUTE while the boundary required `ErrorTag`, which took one:
 /// a `provides ErrorTag[…]` carried no `TypeValue`, and the boundary refused to run on it.
-/// `TypePattern` takes none, and `ErrorTag` is gone (WI-20261016-YM8HD,
+/// `TypeValue` takes none, and `ErrorTag` is gone (WI-20261016-YM8HD,
 /// `wi_ym8hd_reify_type_pattern_test`).
+///
+/// FAILS with `open_types_a_type_value_needs` binding nothing: the call is refused, as it was,
+/// "expected a type for 'T1', got unconstrained" (MEASURED).
 #[test]
-fn evidence_that_names_no_payload_sort_is_refused() {
+fn a_boundary_over_a_thunk_that_raises_nothing_answers_at_the_type_not_known() {
     let mut interp = interp();
     let op = interp
         .kb()
@@ -935,13 +941,15 @@ fn evidence_that_names_no_payload_sort_is_refused() {
         spread_labels: None,
         op_reqs: None,
     };
-    match interp.call("anthill.prelude.Error.reify", &anthill_core::eval::HostValue::all(&[thunk])) {
-        Err(EvalError::HostCallRefused { detail, .. }) => {
-            assert!(detail.contains("expected a type for 'T1', got unconstrained"), "{detail}")
-        }
-        other => panic!("a boundary over a row that names no payload is refused, got {other:?}"),
-    }
-    assert_eq!(interp.activation_depth(), 0, "the refused call leaves no frame");
+    let v = interp
+        .call("anthill.prelude.Error.reify", &anthill_core::eval::HostValue::all(&[thunk]))
+        .map(|h| h.value)
+        .unwrap_or_else(|e| panic!("a boundary over a row that raises nothing answers, got {e:?}"));
+    assert_eq!(short_name(&interp, &v), "ok");
+    let inner = field(&interp, &v, "value", 0);
+    assert_eq!(short_name(&interp, &inner), "ok");
+    assert_eq!(int_of(&interp, &field(&interp, &inner, "value", 0)), 42);
+    assert_eq!(interp.activation_depth(), 0, "the call leaves no frame");
 }
 
 /// A WIDER BOUNDARY ADMITS A NARROWER RAISE, because the ROW already does.
@@ -951,8 +959,9 @@ fn evidence_that_names_no_payload_sort_is_refused() {
 /// boundary would therefore be unsound rather than merely strict: the raise would
 /// escape an operation the typer has already typed effect-free.
 ///
-/// It is `TypePattern.admits` that answers (WI-20261016-YM8HD; `sort_sym_compatible` before
-/// it): the one row's `type_admits`, which climbs what a sort refines through `requires`.
+/// It is `type_admits` that answers, which climbs what a sort refines through `requires`: asked
+/// of the `TypeValue` the boundary requires since 077 S3b, through `TypePattern.admits` before
+/// (WI-20261016-YM8HD), `sort_sym_compatible` before that.
 ///
 /// THE FIRST ROW IS THE ONLY ONE THAT DRIVES IT, and the second says why. `T1` is
 /// INFERRED from the body's row unless written, so a plain `Error.reify(…)` around a body

@@ -2105,8 +2105,6 @@ mod wi_fdpj8_apply_within_shape_test;
 #[path = "include/wi_7tn1q_occurs_check_sort_alias_test.rs"]
 mod wi_7tn1q_occurs_check_sort_alias_test;
 
-#[path = "include/wi_wt8wg_domain_value_face_test.rs"]
-mod wi_wt8wg_domain_value_face_test;
 
 #[path = "include/wi_3g1yt_scope_contract_discharge_test.rs"]
 mod wi_3g1yt_scope_contract_discharge_test;
@@ -2835,6 +2833,18 @@ mod wi_v69ps_s3b6p_implicit_domain_test;
 mod wi_v69ps_s3b6pp_check_at_load_test;
 #[path = "include/wi_v69ps_s3b_type_value_made_from_the_type_test.rs"]
 mod wi_v69ps_s3b_type_value_made_from_the_type_test;
+#[path = "include/wi_v69ps_s3b_type_not_known_test.rs"]
+mod wi_v69ps_s3b_type_not_known_test;
+#[path = "include/wi_v69ps_s3b_one_domain_per_sort_test.rs"]
+mod wi_v69ps_s3b_one_domain_per_sort_test;
+#[path = "include/wi_v69ps_s3b_old_domain_spellings_test.rs"]
+mod wi_v69ps_s3b_old_domain_spellings_test;
+#[path = "include/wi_v69ps_s3b_line_rule_members_test.rs"]
+mod wi_v69ps_s3b_line_rule_members_test;
+#[path = "include/wi_v69ps_s3b_member_domain_test.rs"]
+mod wi_v69ps_s3b_member_domain_test;
+#[path = "include/wi_v69ps_s3b_no_fillable_test.rs"]
+mod wi_v69ps_s3b_no_fillable_test;
 #[path = "include/wi_v69ps_s3b6pp_provider_chains_test.rs"]
 mod wi_v69ps_s3b6pp_provider_chains_test;
 #[path = "include/wi_v69ps_s3b6pp_typer_only_test.rs"]

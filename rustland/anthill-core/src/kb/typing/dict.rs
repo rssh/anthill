@@ -2205,7 +2205,7 @@ pub(super) fn own_requirements_carried_by_arguments(kb: &mut KnowledgeBase, call
 }
 
 /// Can something supply an instance of `spec` where a clause runs: a sort that provides it, or
-/// the library, whose instances of `TypeValue` and `TypePattern` are built for the type at hand.
+/// the library, whose instances of `TypeValue` are made from the type at hand.
 fn spec_is_supplied(kb: &KnowledgeBase, spec: Symbol) -> bool {
     spec_has_any_providers(kb, spec) || library_instances(kb, spec).is_some()
 }
@@ -3354,8 +3354,8 @@ pub(super) fn build_op_scoped_dicts(
                             // answered: one that leaves the slot open answers it, and one at an
                             // instance of the sort does not (§8.1). Silent, the slot stayed empty
                             // and the callee's read died at run time, "requirement param not
-                            // bound in caller frame" (MEASURED, `requires TypeValue[T = P]`,
-                            // `requires TypePattern[T = P]` and a program's own spec alike).
+                            // bound in caller frame" (MEASURED, `requires TypeValue[T = P]` and a
+                            // program's own spec alike).
                             //
                             // THE ACCOUNT IS THE ONE THE SLOT GETS LEFT OUT, inferred
                             // (`tvOf(none())` asks `TypeValue[T = Option]`): of the sort the type
@@ -4259,7 +4259,7 @@ pub(super) fn held_spec_views(kb: &KnowledgeBase, env: &TypingEnv) -> Vec<HeldSp
 /// `eval_test::m3_float_comparison_and_max` on an `Eq[T = Float]` that `Float provides Eq`
 /// answers. `anthill.prelude.Eq` declares only `sort T = ?` (eq/neq live on `PartialEq`,
 /// WI-644) and `anthill.prelude.ErrorTag` declared nothing at all. (`ErrorTag` is retired
-/// since WI-20261016-YM8HD: the boundary requires `TypePattern`, which declares `admits`
+/// since WI-20261016-YM8HD: the boundary requires `TypeValue`, which declares `type_value`
 /// and so is no marker — an unfilled slot of it in a rule body is refused by the gate this
 /// exempts from.)
 ///
@@ -5707,13 +5707,12 @@ enum FormerCarrier {
     },
 }
 
-/// The specs whose instances only the library supplies: `TypeValue`, derived for every
-/// sort and refused when written; and `TypePattern`, whose one row is `TypeValuePattern`'s
-/// and every other refused when written.
+/// The specs whose instances only the library supplies: `TypeValue`, made from every type
+/// and refused when written. (`TypePattern`, whose one row was `TypeValuePattern`'s, was the
+/// other until 077 S3b made the one spec `TypeValue`.)
 #[derive(Clone, Copy, Debug)]
 pub(super) enum LibraryInstances {
     TypeValue,
-    TypePattern,
 }
 
 impl LibraryInstances {
@@ -5723,27 +5722,17 @@ impl LibraryInstances {
         match self {
             LibraryInstances::TypeValue => {
                 "no `anthill.reflect.TypeValue` can be made here, and `TypeValue` cannot be \
-                 provided: every type's `TypeValue` is made from the type, for every sort but an \
-                 abstract one (`sort T = ?`), and for a parametric sort, a tuple or an arrow only \
-                 where each of its type arguments, components or parts has one. Pass a value \
-                 whose type is such a type, every type argument of it written"
-            }
-            LibraryInstances::TypePattern => {
-                "no row of `anthill.reflect.TypePattern` answers here, and none may be \
-                 written: its one row is `TypeValuePattern`'s, which answers wherever the type has \
-                 a `TypeValue`, one made for every sort but an abstract one (`sort T = ?`), for a \
-                 parametric sort, a tuple or an arrow only where each of its type arguments, \
-                 components or parts has one. Name such a type, every type argument of it \
-                 written — for an `Error.reify`, raise a value of one in the thunk"
+                 provided: every type's `TypeValue` is made from the type, but a type \
+                 parameter's, which a generic operation is handed by its callers through \
+                 `requires TypeValue[T = P]`; a parametric sort's, a tuple's or an arrow's is \
+                 made where each of its type arguments, components or parts has one. Pass a \
+                 value whose type is such a type"
             }
         }
     }
 
     /// The structural-former refusal's repair at a call of this spec's own member: the call
-    /// names a sort, since no row works. Only `TypeValue`'s member is refused here, where no
-    /// candidate answers: `TypePattern`'s one row, at its own `T`, is a candidate at every
-    /// goal, so a call of `TypePattern.admits` at a former fails beneath it, at the row's
-    /// condition.
+    /// names a sort, since no row works.
     fn former_repair_at_call(self) -> &'static str {
         match self {
             LibraryInstances::TypeValue => {
@@ -5751,7 +5740,6 @@ impl LibraryInstances {
                  type's `TypeValue` is made from the type, for a sort, a tuple or an arrow, and \
                  `TypeValue` cannot be provided"
             }
-            LibraryInstances::TypePattern => self.former_repair(),
         }
     }
 
@@ -5762,27 +5750,15 @@ impl LibraryInstances {
                 "Pass a value whose type has a `TypeValue` at each of its parts: every type's \
                  `TypeValue` is made from the type, and `TypeValue` cannot be provided"
             }
-            LibraryInstances::TypePattern => {
-                "Name a type that has a `TypeValue` at each of its parts — for an \
-                 `Error.reify`, raise a value of one in the thunk: the one `TypePattern` row is \
-                 `TypeValuePattern`'s, and none may be written"
-            }
         }
     }
 }
 
 pub(super) fn library_instances(kb: &KnowledgeBase, spec: Symbol) -> Option<LibraryInstances> {
     let canon = kb.canonical_sort_sym(spec);
-    if type_value_spec_sym(kb).is_some_and(|tv| kb.canonical_sort_sym(tv) == canon) {
-        Some(LibraryInstances::TypeValue)
-    } else if kb
-        .try_resolve_symbol("anthill.reflect.TypePattern")
-        .is_some_and(|tp| kb.canonical_sort_sym(tp) == canon)
-    {
-        Some(LibraryInstances::TypePattern)
-    } else {
-        None
-    }
+    type_value_spec_sym(kb)
+        .is_some_and(|tv| kb.canonical_sort_sym(tv) == canon)
+        .then_some(LibraryInstances::TypeValue)
 }
 
 /// The repair the structural-former refusal names: a sort's row that names the former, as
@@ -5817,18 +5793,15 @@ pub(super) fn derived_instances_cover(kb: &KnowledgeBase, spec: Symbol) -> &'sta
 
 /// Is `spec`'s instance at an arrow its parts': one of the library's specs ([`library_instances`]).
 /// An arrow is the `Function` application it is (kernel-language §4.4), and `TypeValue`'s instance
-/// of `Function` is derived, conditioned on each part's; `TypePattern`'s one row asks the arrow's
-/// `TypeValue` (077 S3b step 6b). Any other spec is provided at an arrow only by a row that names
-/// it, which a former's refusal advises.
+/// of `Function` is made from each part's (077 S3b step 6b). Any other spec is provided at an
+/// arrow only by a row that names it, which a former's refusal advises.
 pub(super) fn reads_through_arrows(kb: &KnowledgeBase, spec: Symbol) -> bool {
     library_instances(kb, spec).is_some()
 }
 
-/// Is `spec`'s instance at a tuple its components': a spec a tuple provides ([`tuple_spec_of`]),
-/// or `TypePattern`, whose one row asks the tuple's `TypeValue`?
+/// Is `spec`'s instance at a tuple its components': a spec a tuple provides ([`tuple_spec_of`])?
 pub(super) fn reads_through_tuples(kb: &KnowledgeBase, spec: Symbol) -> bool {
     tuple_spec_of(kb, spec).is_some()
-        || matches!(library_instances(kb, spec), Some(LibraryInstances::TypePattern))
 }
 
 /// A tuple or an arrow, by its head and whatever stands inside it: a type no `provides`

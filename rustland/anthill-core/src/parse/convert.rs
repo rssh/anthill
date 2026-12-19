@@ -6350,12 +6350,13 @@ impl<'a> Converter<'a> {
     /// ([`Operation::provision`]). Admitted in a sort or enum body only: a member is an
     /// operation OF THE CARRIER, and a namespace body has none to own it.
     fn convert_provides_clause_items(&mut self, node: Node, owner: ItemOwner) -> Vec<Item> {
-        let Some(pc) = self.convert_provides_clause(node) else {
+        let Some(mut pc) = self.convert_provides_clause(node) else {
             return Vec::new();
         };
         let Some(members) = self.field(node, "members") else {
             return vec![Item::ProvidesClause(pc)];
         };
+        pc.block_rules = Some(Vec::new());
         if matches!(owner, ItemOwner::NotASort) {
             self.err(
                 "a provision's `where` member block is admitted only in a sort or enum \
@@ -6367,6 +6368,7 @@ impl<'a> Converter<'a> {
         }
         let mut items = Vec::new();
         let names = self.block_rule_names_of(members, &pc.spec);
+        pc.block_rules = Some(names.iter().map(|(original, _)| *original).collect());
         let saved_names = std::mem::replace(&mut self.block_rule_names, names);
         let mut cursor = members.walk();
         for child in members.named_children(&mut cursor) {
@@ -6530,6 +6532,8 @@ impl<'a> Converter<'a> {
             spec,
             conditions,
             is_default,
+            // A `where` block is read by `convert_provides_clause_items`, which says so.
+            block_rules: None,
             span,
         })
     }

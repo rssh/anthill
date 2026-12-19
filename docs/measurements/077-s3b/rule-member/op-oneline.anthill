@@ -1,0 +1,18 @@
+-- A one-line provision of a spec with an OPERATION member: the carrier writes `name` in its body.
+namespace rmop
+  import anthill.prelude.{Int64, Error}
+  sort Named
+    sort T = ?
+    operation name(x: T) -> Int64
+  end
+  sort Colour
+    entity red
+    entity green
+    operation name(x: Colour) -> Int64 = 7
+    provides Named[Colour]
+  end
+  sort Driver
+    operation viaSpec() -> Int64 = Named[Colour].name(red())
+  end
+  rule q(?n) :- ?n <=> Driver.viaSpec()
+end

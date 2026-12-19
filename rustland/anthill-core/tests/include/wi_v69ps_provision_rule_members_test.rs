@@ -95,7 +95,7 @@ fn a_where_blocks_rules_are_the_blocks_own() {
 }
 
 /// The program of the rows below: `Colour`'s domain written in its block as `red` and `green`,
-/// a rule of the carrier's own named `fill` beside it, and `Nat`'s recursive block.
+/// and `Nat`'s recursive block.
 const DOMAINS: &str = "namespace v69ps.s2b
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
   import anthill.reflect.{SortDomain}
@@ -107,7 +107,6 @@ const DOMAINS: &str = "namespace v69ps.s2b
       rule fill(red) :- true
       rule fill(green) :- true
     end
-    rule fill(?x) :- ?x <=> green()
   end
   import v69ps.s2b.Colour.{red, green, blue}
   rule all(?x: Colour) :- true
@@ -125,14 +124,14 @@ end
 ";
 
 /// A `SortDomain` BLOCK'S `fill` IS ITS CARRIER'S DOMAIN (077 §1): a column typed `Colour` answers
-/// the block's `red` and `green`, not the three values the derivation gives; the carrier's own rule
-/// `fill` takes none of the block's clauses and answers `green` alone (077 §2: a head in a block
-/// names the block's own rule). It answered `blue` until 077 S3b step 5, since which its typing
-/// types `?x` at `Colour`, a check-only column, whose check refuses the `blue` the block's domain
-/// leaves out; `green` is in it, so the row passes under every switch of that step, by design; and a block's rule calls its sibling, `fill(?p)` in `Nat`'s, so the
-/// domain answers `z`, `s(z)`, `s(s(z))` in order. FAILS with `derive_sort_domains` not reading
-/// the block (the column answers 3), and with the converter not naming the block's rules its own
-/// (the carrier's `fill` answers the block's values too).
+/// the block's `red` and `green`, not the three values the derivation gives; and a block's rule
+/// calls its sibling, `fill(?p)` in `Nat`'s, so the domain answers `z`, `s(z)`, `s(s(z))` in order.
+/// FAILS with `derive_sort_domains` not reading the block (the column answers 3).
+///
+/// The program also wrote a rule of `Colour`'s own named `fill` beside the block, which took none
+/// of the block's clauses (077 §2: a head in a block names the block's own rule) and answered
+/// `green`. Since kernel-language §8.7 (2026-12-18), a name written both in the sort and in its
+/// block is refused at load: `wi_v69ps_s3b_line_rule_members_test`, `both_fill`.
 #[test]
 fn a_sortdomain_blocks_fill_is_its_carriers_domain() {
     let mut kb = crate::common::load_kb_with(DOMAINS);
@@ -148,9 +147,6 @@ fn a_sortdomain_blocks_fill_is_its_carriers_domain() {
     let colours = shown(&mut kb, "v69ps.s2b.all");
     assert_eq!(colours.len(), 2, "the block's two values: {colours:?}");
     assert!(colours.iter().any(|c| c.ends_with("red")) && colours.iter().any(|c| c.ends_with("green")), "{colours:?}");
-    let own = shown(&mut kb, "v69ps.s2b.Colour.fill");
-    assert_eq!(own.len(), 1, "the carrier's own `fill`: {own:?}");
-    assert!(own[0].ends_with("green"), "{own:?}");
     let first: Vec<String> = shown_n(&mut kb, "v69ps.s2b.nats", 3);
     assert!(first[0].ends_with("z") && first[1].contains("s(p: ") && first[2].contains("s(p: s(p: "), "{first:?}");
 }
@@ -304,7 +300,7 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 
 /// A BLOCK THIS STAGE DOES NOT LOAD IS REFUSED BY NAME, its rules loading nothing: a `SortDomain`
 /// block on another sort than its carrier (077 open question 5), one with no `fill`; a sort writing its
-/// domain twice, a `domain` rule and a block, or two blocks (077 §5.1); a block rule with a label
+/// domain twice, in two blocks (077 §5.1); a block rule with a label
 /// or a head the block does not rename, whose name would reach outside the block (077 §2). Before
 /// the review, the label and the nullary `flag` loaded, reachable from outside, and the two
 /// blocks' clauses joined. A conditional block is refused where a condition is not `SortDomain` at
@@ -314,8 +310,9 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// provision takes no condition at is refused as unread, as a spec's rule goal is outside a block.
 /// S2c's: a block of another spec that leaves a member of its spec unwritten, or a second block
 /// of one spec at a provider (its clauses would join the first's); a member goal no requirement
-/// of the clause covers (it loaded and answered nothing before S2c), or two do; `fill` under a
-/// `Fillable` requirement, whose dictionary a `fill` relation reads one slot off. Measured with
+/// of the clause covers (it loaded and answered nothing before S2c), or two do. (A third, `fill`
+/// under a `Fillable` requirement, whose dictionary a `fill` relation read one slot off, went with
+/// `Fillable`, removed 2026-12-19: `wi_v69ps_s3b_no_fillable_test`.) Measured with
 /// each check off (2026-12-03): the uncovered goal loads with `typing::refuse_uncovered_member_goals`
 /// off; the second block with `Loader::admit_block_rule`'s one-block check off; the two
 /// requirements and the `Fillable` one are refused no longer as such with the member weave off
@@ -325,19 +322,25 @@ fn a_conditional_blocks_fill_reads_its_conditions() {
 /// Since 077 S3.1: the `Pair` block FAILS with `sort_domain_derive`'s `already` answering nothing
 /// (measured, two refusals: a derived row stands beside the block's, and each goal is refused as
 /// unread). A witness's block FAILS with the witness refusal off (`typing::
-/// sort_domain_off_its_carrier` answering `None`: a clean load).
+/// sort_domain_off_its_carrier` answering `None`: a clean load). Since 2026-12-19 a rule a block's
+/// spec does not declare is refused (`L2`, `rest`, `down`): they FAIL under [HR] of
+/// `wi_v69ps_s3b_line_rule_members_test` (`L2` says the block writes no rule `pick`), and `rest`
+/// under its [RS] as well, a second error for the bracket its refused rules write (MEASURED).
 #[test]
 fn a_block_this_stage_does_not_load_is_refused() {
     let program = |body: &str| format!(
-        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain, Fillable}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
+        "namespace v69ps.s2b.refused\n  import anthill.prelude.{{Int64, String}}\n  import anthill.reflect.{{SortDomain}}\n  sort Named\n    sort T = ?\n    operation name(x: T) -> String\n  end\n  sort Pick\n    sort T = ?\n    rule pick(?x)\n  end\n{body}end\n"
     );
     for (body, said) in [
         // S2c: a block of another spec implements every rule member its spec declares, once at a
         // provider; a member goal is read through a requirement the clause states, one, and
         // `fill` through a `SortDomain` one.
+        // A rule its spec does not declare is refused first (user, 2026-12-19, "Refuse them
+        // now"). A block that writes `Pick`'s other rules and not `pick` is
+        // `wi_v69ps_s3b_line_rule_members_test`'s `block_no_rule`.
         (
             "  sort L2\n    entity c\n    provides Pick[T = L2] where\n      rule helper(?x) :- true\n    end\n  end\n",
-            "`Pick` declares the rule `pick`, and the block writes no rule `pick`",
+            "`Pick` declares no rule `helper`",
         ),
         (
             "  sort L3\n    entity c\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n    provides Pick[T = L3] where\n      rule pick(c) :- true\n    end\n  end\n",
@@ -347,10 +350,6 @@ fn a_block_this_stage_does_not_load_is_refused() {
         (
             "  rule two[A, B](?x: A, ?y: B) :- Pick[T = A], Pick[T = B], Pick.pick(?x)\n",
             "covered by distinct carrier requirements",
-        ),
-        (
-            "  rule f[A](?x: A) :- Fillable[T = A], Fillable.fill(?x)\n",
-            "`fill` under a `Fillable` requirement is not dispatched yet",
         ),
         // S2c's conditional slice: a goal at a parameter the provision takes no condition at is
         // read by no one; a provider that provides the spec in another clause too has no slot
@@ -364,14 +363,15 @@ fn a_block_this_stage_does_not_load_is_refused() {
             "provides `Pick` in another clause too",
         ),
         // Found building S2c's second slice: a helper of a conditional block that calls a member
-        // relation calls it with no dictionary.
+        // relation calls it with no dictionary. Refused for that until 2026-12-19; since, every
+        // rule a block's spec does not declare is (user, "Refuse them now").
         (
             "  sort L[T]\n    entity lnil\n    entity lcons(h: T, t: L[T = T])\n    provides SortDomain[T = L[T = T]] :- SortDomain[T = T] where\n      rule fill(lnil) :- true\n      rule fill(lcons(h: ?h, t: ?t)) :- SortDomain[T = T].fill(?h), rest(?t)\n      rule rest(?t) :- fill(?t)\n    end\n  end\n",
-            "its helper rule `rest` calls `fill`",
+            "`SortDomain` declares no rule `rest`",
         ),
         (
             "  sort Tr[T]\n    entity leaf(v: T)\n    entity node(l: Tr[T = T])\n    provides Pick[T = Tr[T = T]] :- Pick[T = T] where\n      rule pick(leaf(v: ?v)) :- Pick[T = T].pick(?v)\n      rule pick(node(l: ?l)) :- down(?l)\n      rule down(?l) :- pick(?l)\n    end\n  end\n",
-            "its helper rule `down` calls `pick`",
+            "`Pick` declares no rule `down`",
         ),
         // Found by the review of S2c's first slice: a block of a spec with no type parameter wrote
         // rules no requirement could read; a member goal in a directional equation's right side
@@ -397,10 +397,6 @@ fn a_block_this_stage_does_not_load_is_refused() {
         (
             "  sort Colour\n    entity red\n    provides SortDomain[T = Colour] where\n      rule helper(?x) :- true\n    end\n  end\n",
             "writes no rule `fill`",
-        ),
-        (
-            "  sort Colour\n    entity red\n    entity green\n    rule domain(?x) :- ?x <=> red()\n    provides SortDomain[T = Colour] where\n      rule fill(green) :- true\n    end\n  end\n",
-            "writes its domain twice",
         ),
         // Found by the review: a block rule's name must be the block's alone — no label, no head
         // the block does not rename — and a carrier has one block.

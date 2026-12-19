@@ -207,37 +207,49 @@ const DESC_AT: &str = "  sort Desc\n    sort T = ?\n    operation d(x: T) -> Typ
                        Box) -> Type = TypeValue.type_value[T = {at}]()\n  end\n  operation dOf[X](x: \
                        X) -> Type requires Desc[T = X] = Desc.d(x)\n";
 
-/// AN ARROW OVER A TYPE WITH NO INSTANCE HAS NONE, so `type_value` at one is refused at load, in
-/// a free operation and in a provision's member alike, naming the part that has none (`Term`).
-/// The builtin's `@[host_implemented]` claim exempted the call from the refusal a callee nobody
-/// implements gets; the call loaded with no dictionary to hand it, and in `Box.d`, entered
-/// through `Desc`, it answered `Box`, through the dictionary `d`'s own frame was entered
-/// with. A sort at the same place runs, and so does a tuple, whose instance is its
-/// components' (WI-20261116-411A7), and an arrow whose parts have one, whose instance is its
-/// parts' (077 S3b step 6b): `dOf(box(1))` is the arrow's type, and not `Box`.
+/// AN ARROW OVER A TYPE WITH NO INSTANCE HAS NONE, so `type_value` at one is refused at load,
+/// naming the part that has none: `s.V`, the slot `Src`'s type leaves unwritten in a parameter's
+/// type. The builtin's `@[host_implemented]` claim exempted the call from the refusal a callee
+/// nobody implements gets; the call loaded with no dictionary to hand it, and in `Box.d`, entered
+/// through `Desc`, it answered `Box`, through the dictionary `d`'s own frame was entered with. A
+/// sort at the same place runs, and so does a tuple, whose instance is its components'
+/// (WI-20261116-411A7), and an arrow whose parts have one, whose instance is its parts' (077 S3b
+/// step 6b): `dOf(box(1))` is the arrow's type, and not `Box`.
 ///
-/// Until that step every arrow was refused here. FAILS with the builtin counted as serving every
-/// carrier: the two calls load, and `dOf(box(1))` answers `Box` (measured at a plain arrow before
-/// the step). FAILS with the arrow not read as the `Function` it is (the temporary back-out `a`):
-/// the arrow over `Term` is refused as a former, naming the arrow, and the plain arrow's `Box.d`
-/// is refused at load.
+/// The part was `Term` until 077 S3b gave every sort a `TypeValue`, an opaque one included, and
+/// the provision's member `Box.d` was refused beside the free operation (this row at e3415920c,
+/// two refusals). A provision's member names no parameter whose type could leave a slot
+/// unwritten, so it answers now: `dOf(box(1))` at `(x: Term) -> Int64` is that arrow's type.
+///
+/// Until step 6b every arrow was refused here. FAILS with the builtin counted as serving every
+/// carrier: the call loads (measured at a plain arrow before the step). FAILS with the arrow not
+/// read as the `Function` it is (the temporary back-out `a`): the arrow over `Term` is refused as
+/// a former, naming the arrow, and the plain arrow's `Box.d` is refused at load (measured before
+/// 077 S3b).
 #[test]
 fn an_arrow_over_a_type_with_no_instance_has_none() {
-    let decls = format!(
-        "  operation arr() -> Type = TypeValue.type_value[T = (x: Term) -> Int64]()\n{}",
-        DESC_AT.replace("{at}", "(x: Term) -> Int64")
-    );
-    let errs = load_errors_of(&program("tvformer", &decls, "0"));
+    let decls = "  sort Src\n    sort V = ?\n    entity src(v: V)\n  end\n  \
+                 operation arr(s: Src) -> Type = TypeValue.type_value[T = (x: s.V) -> Int64]()\n";
+    let errs = load_errors_of(&program("tvformer", decls, "0"));
     assert_refused_naming(
         &errs,
         &[
             "anthill.reflect.TypeValue.type_value.dispatch",
-            "unresolved: anthill.reflect.TypeValue[T = anthill.reflect.Term]",
-            "a tuple or an arrow only where each type argument, component or part has one",
+            "unresolved: anthill.reflect.TypeValue[T = s.V]",
+            "a tuple's or an arrow's is made where each type argument, component or part has one",
         ],
-        "a type-argument at an arrow over `Term`",
+        "a type-argument at an arrow over `s.V`",
     );
-    assert_eq!(errs.len(), 2, "one refusal per call: {errs:#?}");
+    assert_eq!(errs.len(), 1, "one refusal: {errs:#?}");
+    assert_eq!(
+        run(
+            "tvformerterm",
+            &DESC_AT.replace("{at}", "(x: Term) -> Int64"),
+            "bit(PartialEq.eq(dOf(box(1)), TypeValue.type_value[T = (x: Term) -> Int64]())) + 2 * \
+             bit(PartialEq.eq(dOf(box(1)), Box))"
+        ),
+        Ok(1)
+    );
     assert_eq!(
         run(
             "tvformerarrow",

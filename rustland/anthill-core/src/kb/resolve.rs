@@ -474,7 +474,7 @@ pub enum BuiltinTag {
     TypeApplication,
     /// WI-742 (proposal 060 §2) — `anthill.kernel.domain(?x, T)`: the CONFORMANCE check.
     /// Two things are spelled with it since WI-20260925-SHED7: a PRIMITIVE's `fill` — the
-    /// waiting type check, `Int64.domain(?x) :- domain(?x, Int64)` (`kb::fill_derive`) —
+    /// waiting type check, `Int64.__fill(?x) :- domain(?x, Int64)` (`kb::fill_derive`) —
     /// and the whole of a typed head whose type has NO domain (a function type, a tuple, a
     /// spec, an abstract sort; `typing::install_typed_head_domain_goals`). Writable under
     /// `import anthill.kernel.*`.
@@ -10021,7 +10021,7 @@ impl KnowledgeBase {
                 crate::persistence::print::TermPrinter::new(self).print_value(&d),
             ));
         };
-        let Some(relation) = self.rule_member(provider, spec, member) else {
+        let Some(filed) = self.rule_member(provider, spec, member) else {
             return ApplyDomainLowering::Error(format!(
                 "apply_member: `{}` implements no rule `{}` of `{}`",
                 self.qualified_name_of(provider),
@@ -10029,23 +10029,53 @@ impl KnowledgeBase {
                 self.local_name_of(spec),
             ));
         };
+        let relation = filed.relation;
         let args: Vec<Value> = (3..pos_arity)
             .filter_map(|i| goal.pos_arg(self, i).map(|a| a.to_value()))
             .collect();
         let call = self.make_goal_value(relation, args);
-        // The relation's reads of the spec are handed the dictionary, as a `SortDomain` block's
-        // `fill` is handed its own (`fill_goal`'s Written arm); any other read is the routing's.
-        let spec_canon = self.canonical_sort_sym(spec);
-        let dicts: Vec<Value> = super::typing::requirement_read_specs(self, relation)
-            .into_iter()
-            .map(|s| {
-                if s.is_some_and(|s| self.canonical_sort_sym(s) == spec_canon) {
-                    d.clone()
-                } else {
-                    unrouted_read(self)
-                }
-            })
-            .collect();
+        // What each read of the relation is handed, decided at load (`typing::route_member_reads`,
+        // 077 S3b): a block's reads of the spec, the dictionary, as a `SortDomain` block's `fill`
+        // is handed its own (`fill_goal`'s Written arm); a `SortDomain` read at a type over the
+        // provider's parameters — a typed column's, or one a goal needs (kernel-language §5.3) —
+        // the dictionary the provision's condition holds at that type, a sub of this one, in a
+        // block's rule and in the provider's own rule a `provides` line takes (§8.7); any other
+        // read, nothing.
+        let laid_out = super::typing::requirement_read_specs(self, relation).len();
+        let routes: Vec<super::MemberRead> = match self.member_reads_of(provider, spec, member) {
+            Some(routes) if routes.len() == laid_out => routes.to_vec(),
+            None if laid_out == 0 => Vec::new(),
+            routes => {
+                return ApplyDomainLowering::Error(format!(
+                    "apply_member: `{}`'s {laid_out} requirement read(s) are laid out at load for {} \
+                     (`typing::route_member_reads`)",
+                    self.qualified_name_of(relation),
+                    match routes {
+                        Some(routes) => format!("{} read(s)", routes.len()),
+                        None => "no call through its spec".to_string(),
+                    },
+                ));
+            }
+        };
+        let mut dicts: Vec<Value> = Vec::with_capacity(routes.len());
+        for route in routes {
+            dicts.push(match route {
+                super::MemberRead::Spec => d.clone(),
+                super::MemberRead::Condition(sub) => match self.walk_arg(d.pos_arg(self, sub), subst) {
+                    Some(held) if self.value_is_unbound_var(&held) => return ApplyDomainLowering::NotYet,
+                    Some(held) => held.carried().clone(),
+                    None => {
+                        return ApplyDomainLowering::Error(format!(
+                            "apply_member: the dictionary of `{}` handed to `{}` has no sub-dictionary \
+                             {sub}, where its provision's `SortDomain` condition is laid out",
+                            self.local_name_of(spec),
+                            self.qualified_name_of(relation),
+                        ));
+                    }
+                },
+                super::MemberRead::Unrouted => unrouted_read(self),
+            });
+        }
         let goal = if dicts.iter().any(|x| !is_unrouted_read(self, x)) {
             within_requirements_goal(self, call, relation, dicts)
         } else {
@@ -10223,7 +10253,7 @@ impl KnowledgeBase {
                         "apply_domain: the goal carries no value operand".to_string(),
                     );
                 };
-                match self.tuple_fill_goal(x_now, value, scratch, member) {
+                match self.tuple_fill_goal(x_now, value, member) {
                     // A component's fill may generate: the components share the round. Asked of
                     // every tuple, a tuple of primitives too, which pays the round's constant
                     // (a frame, the end, the pop) for nothing: which components can generate is
@@ -10423,7 +10453,13 @@ impl KnowledgeBase {
         dict: Value,
     ) -> Value {
         let goal = self.make_goal_value(fill, vec![x]);
-        if kind != super::fill_derive::SortDomainKind::Written {
+        // The sort's own `fill`, which a `provides SortDomain` line with no block takes
+        // (kernel-language §8.7): an ordinary rule of the sort, called as by name, its reads its
+        // own (`WrittenIn::Sort`).
+        if kind == super::fill_derive::SortDomainKind::Written(crate::kb::WrittenIn::Sort) {
+            return goal;
+        }
+        if !matches!(kind, super::fill_derive::SortDomainKind::Written(_)) {
             return if reads > 0 {
                 within_requirements_goal(self, goal, fill, vec![dict; reads])
             } else {
@@ -10561,7 +10597,7 @@ impl KnowledgeBase {
             SortDomainKind::TypeTest => Some(true),
             SortDomainKind::Effect => Some(false),
             SortDomainKind::Derived
-            | SortDomainKind::Written
+            | SortDomainKind::Written(_)
             | SortDomainKind::OuterTypeTest
             | SortDomainKind::TyperOnly => None,
         }
@@ -10606,20 +10642,13 @@ impl KnowledgeBase {
             };
         }
         let mut parts: Vec<TermId> = Vec::new();
-        // A tuple's: `Dictionary(‹its Fillable›, impl: NamedTuple)`, whose one sub holds a
-        // provider per component and their labels.
+        // A tuple's: `Dictionary(T₁ … Tₙ, impl: NamedTuple, labels: (l₁, …, lₙ))`, a provider per
+        // component and their labels.
         if self.is_named_tuple_sort(impl_sort) {
             let Some(labels_key) = crate::kb::term_view::dictionary_labels_key(self) else {
                 return ProviderType::Fault("this KB never loaded the runtime `Dictionary`'s `labels`".to_string());
             };
-            let holder = match v.named_arg(self, labels_key) {
-                Some(_) => v.clone(),
-                None => match self.walk_arg(v.pos_arg(self, 0), subst) {
-                    Some(h) => self.normalize_domain_sub(h, subst),
-                    None => return ProviderType::Fault("a tuple's provider holds no component's".to_string()),
-                },
-            };
-            let Some(labels) = holder
+            let Some(labels) = v
                 .named_arg(self, labels_key)
                 .and_then(|l| crate::kb::term_view::labels_of_view(self, &l))
             else {
@@ -10627,7 +10656,7 @@ impl KnowledgeBase {
             };
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(labels.len());
             for (i, label) in labels.into_iter().enumerate() {
-                match self.provider_part(&holder, i, subst, || format!("the tuple's component {i}")) {
+                match self.provider_part(&v, i, subst, || format!("the tuple's component {i}")) {
                     Ok(ty) => fields.push((label, ty)),
                     Err(e) => return e.unwritten_is_a_fault(),
                 }
@@ -10933,11 +10962,10 @@ impl KnowledgeBase {
         }
     }
 
-    /// The `SortDomain` evidence of a tuple type whose components are `fields`, one level deep,
-    /// laid out as every `SortDomain` dictionary is: `Dictionary(‹its Fillable›, impl:
-    /// NamedTuple)`, the `Fillable` `Dictionary(T₁ … Tₙ, impl: NamedTuple, labels: (l₁, …, lₙ))`,
-    /// one sub per component in the type's order — a type, whose own dictionary is built when
-    /// the fill reads it — and the labels the fill builds the tuple with.
+    /// The `SortDomain` evidence of a tuple type whose components are `fields`, one level deep:
+    /// `Dictionary(T₁ … Tₙ, impl: NamedTuple, labels: (l₁, …, lₙ))`, one sub per component in
+    /// the type's order — a type, whose own dictionary is built when the fill reads it — and the
+    /// labels the fill builds the tuple with.
     fn tuple_domain_evidence(&mut self, fields: &[(Symbol, Value)]) -> DomainEvidence {
         let (Some(named_tuple), Some((ctor, impl_key)), Some(labels_key)) = (
             self.named_tuple_sort(),
@@ -10959,25 +10987,19 @@ impl KnowledgeBase {
             (labels_key, crate::eval::dictionary::labels_value(&labels)),
         ];
         self.canonicalize_record_named_args(ctor, &mut named);
-        let fillable = Value::Entity {
-            functor: ctor,
-            pos: fields.iter().map(|(_, t)| t.clone()).collect(),
-            named: named.into(),
-        };
         DomainEvidence::Dict {
             impl_sort,
             value: Value::Entity {
                 functor: ctor,
-                pos: vec![fillable].into(),
-                named: vec![(impl_key, Value::SymbolRef(impl_sort))].into(),
+                pos: fields.iter().map(|(_, t)| t.clone()).collect(),
+                named: named.into(),
             },
         }
     }
 
     /// The fill of `x` at a tuple, through `dict`, a `NamedTuple` dictionary: the tuples of its
-    /// components' domains. A tuple's `SortDomain` dictionary holds its `Fillable` in its chain's
-    /// slot, as every `SortDomain` dictionary does, and the components and their labels are that
-    /// one's ([`Self::tuple_fillable_dictionary`]).
+    /// components' domains. A tuple's `SortDomain` dictionary holds its components' and their
+    /// labels.
     ///
     /// An unbound `x` is the tuple of fresh components in the type's order, each filled in turn.
     /// A bound one is read BY LABEL, as a tuple is read (`kernel-language.md` §4.5): a value of
@@ -10991,16 +11013,11 @@ impl KnowledgeBase {
         &mut self,
         x: Value,
         dict: Value,
-        subst: &Substitution,
         member: super::fill_derive::DomainMember,
     ) -> TupleFill {
         if member == super::fill_derive::DomainMember::Check && self.value_is_unbound_var(&x) {
             return TupleFill::NotYet;
         }
-        let dict = match self.tuple_fillable_dictionary(dict, subst) {
-            Ok(dict) => dict,
-            Err(why) => return TupleFill::Error(why),
-        };
         let Some(labels) = crate::kb::term_view::dictionary_labels_key(self)
             .and_then(|key| dict.named_arg(self, key))
             .and_then(|labels| match labels.to_value() {
@@ -11084,28 +11101,6 @@ impl KnowledgeBase {
         }
     }
 
-    /// The `Fillable` dictionary of a tuple, the one holding its components and labels, out of
-    /// `dict`: its one sub where `dict` is a tuple's `SortDomain` dictionary, which holds its
-    /// `Fillable` there, its chain's slot; `dict` itself where it is that `Fillable`.
-    fn tuple_fillable_dictionary(&mut self, dict: Value, subst: &Substitution) -> Result<Value, String> {
-        let labels_key = crate::kb::term_view::dictionary_labels_key(self)
-            .ok_or_else(|| "this KB has no `Dictionary.labels`".to_string())?;
-        if dict.named_arg(self, labels_key).is_some() {
-            return Ok(dict);
-        }
-        let Some(chain) = self.walk_arg(dict.pos_arg(self, 0), subst) else {
-            return Err("a tuple's `SortDomain` dictionary holds no `Fillable`".to_string());
-        };
-        match self.domain_evidence(chain, subst) {
-            DomainEvidence::Dict { impl_sort, value }
-                if self.is_named_tuple_sort(impl_sort) && value.named_arg(self, labels_key).is_some() =>
-            {
-                Ok(value)
-            }
-            _ => Err("a tuple's `SortDomain` dictionary holds no tuple's `Fillable` in its chain's slot".to_string()),
-        }
-    }
-
     /// The `SortDomain` dictionary for the TYPE `ty`, one level deep.
     fn domain_evidence_of_type(&mut self, ty: Value, subst: &Substitution) -> DomainEvidence {
         // 077 S3b.6b++ — a VALUE written in a type's bracket (`3` in `Vec[T = Int64, N = 3]`, the
@@ -11151,8 +11146,7 @@ impl KnowledgeBase {
             );
         };
         // THE TYPER'S LAYOUT (`typing::sort_domain_sub_offset`): the slots before the
-        // conditions — `SortDomain`'s own chain, the sort's sort-level `requires` — are never
-        // read by a `fill`, so a dictionary built here holds a placeholder there; a named
+        // conditions — the sort's sort-level `requires` — are never read by a `fill`, so a dictionary built here holds a placeholder there; a named
         // requirement's holds the type its binder names, or the unwritten mark where the type
         // leaves it unwritten (077 S3b.6b++, read by `provider_type`).
         let mut subs: Vec<Value> = vec![Value::Unit; entry.sub_offset];
@@ -13273,7 +13267,7 @@ impl KnowledgeBase {
         // one domain. So a dictionary that arrives filled — `apply_domain` handing a
         // provider's `fill` clause its own, or a citation's route — is TRUSTED rather than
         // checked, and `fill` itself refuses a value the dictionary does not describe
-        // (`Colour.domain(7)` has no case). An unfilled read builds the dictionary from the
+        // (`Colour`'s `fill` has no case for `7`). An unfilled read builds the dictionary from the
         // witness's type, ONE LEVEL deep, its conditions pending until `fill` reads them —
         // never by a search among providers, where `SortDomain[?]`'s wildcard would match
         // every candidate (060 §2.3, X9PB4). A witness with no type head yet waits.

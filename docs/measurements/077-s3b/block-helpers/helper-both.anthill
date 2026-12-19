@@ -1,0 +1,17 @@
+namespace helpers
+  sort Pick
+    sort T = ?
+    rule pick(?x)
+  end
+  sort Colour
+    entity red
+    entity green
+    rule near(green) :- true
+    provides Pick[Colour] where
+      rule near(red) :- true
+      rule pick(?x) :- near(?x)
+    end
+  end
+  rule q(?x) :- Pick[Colour].pick(?x)
+  rule s(?x) :- Colour.near(?x)
+end

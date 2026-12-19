@@ -2241,8 +2241,8 @@ pub(super) fn lower_param_read_to_slot(
     // names its instance in its bracket, and a body typed a second time — a later load
     // types every body when nothing is sealed, a `@[simp]` rewrite types what it rewrote —
     // types this node as written. Bracket-less, it was refused there, "names no instance"
-    // (MEASURED: `TypeValuePattern.admits`'s `type_admits(T, t)`, typed again by an
-    // unsealed later load).
+    // (MEASURED, before 077 S3b removed it: `TypeValuePattern.admits`'s `type_admits(T, t)`,
+    // typed again by an unsealed later load).
     //
     // KEYED AS A WRITTEN BRACKET IS: by the parameter's bare name, and the clause's type
     // parameters alone. The clause holds its key as its spelling left it — bare where it
