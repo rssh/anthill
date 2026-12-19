@@ -3,9 +3,9 @@
 - id: WI-20261124-H31PJ-a-binding-at-a-higher-kinded
 - created: 2026-11-24T04:08:26Z
 
-- status: Claimed
+- status: Delivered
 - status_agent: claude
-- status_at: 2026-12-18T22:22:05Z
+- status_at: 2026-12-19T13:46:52Z
 
 - acceptance: cargo-test
 
@@ -28,3 +28,10 @@ ALREADY DELIVERED by WI-20261113-64272 (proposal 074 stage 8, d9f5f26a9), by ord
 MEASURED on b6b97b482, each loading clean: `requires Mon[M = Int64]` (sort and operation); `x: OptionT[F = Int64, T = Int64]` in a signature, a field, an annotation; `sort Bad = OptionT[F = Int64]` with `f(optT(run: 5))` LOADING; `m: Mon[M = Int64]`; `requires Mon[M = X]` with `X` a type; `UseM2[F[A, B]] requires Mon[M = F]`; `Wrap[F = Result]` over `Wrap[F[T]]` in a field, `Result` leaving `E` open too (`anthill-cpp-gen`'s k6wfs test, which now writes it at `F[E, T]`); `requires Sp[Q = Int64]` (a label the spec does not declare); `g(5)` over `g[X](a: X) -> Eff[E = X]` and `g(5, e)` over `g[X](a: X, b: Eff[E = X])` (the anchor never checked at a call).
 
 ACCEPTANCE (cargo-test via rustland/scripts/test.sh): §5.2 written as above; each measured row refused, naming the parameter, each DRIVEN with its well-kinded twin loading AND running (`Car provides Lift[C = Self, F = Option]`, `OptionT[F = List]`, `requires Mon[M = F]` over `F[T]`, `Option[List]`, `Option[T = E]` over a row, `g[X = Error[T = String]]()`); the empty-row reading's two programs refused; each back-out measured; the full gate; families green.
+
+## Changes
+
+### 2026-12-19T13:46:49Z — feedback — user
+
+DELIVERED in bc654336e (the CLAUDE.md proposal rule agreed on the way: 88f202e63). Rows: wi_h31pj_binding_kind_test (13), each refusal with a twin that loads and runs; back-outs at the file's end. Fallout: 8 fixtures (gjw9z 6, wi411 1, wi_skwth 1) write requires EffectsRuntime[Effects = R]; anthill-cpp-gen k6wfs moved bare Result from F[T] to F[E, T]. Gate: scripts/test.sh 13 724 / 0 / 26; families green, no verdict moved; node carrier 29, the rows 26d9adef8 recorded (wi839 1, scpw9 15, zy2bq 13). The node-carrier wi_tests run once died with WI-20261104-5AZBW's malloc SIGABRT and ran to the end on the rerun.
+
