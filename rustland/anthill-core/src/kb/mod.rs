@@ -2158,8 +2158,9 @@ pub struct KnowledgeBase {
     /// LOADER derives each sort's `fill` clause against it (a field of a parametric type is
     /// filled through the sub-dictionary this layout places), the RESOLVER builds a
     /// dictionary one level at a time from a TYPE against it (`apply_domain` with no
-    /// caller), and the provision rows `kb::sort_domain_derive` asserts carry its conditions
-    /// in its order — so a dictionary built by any of the three is read the same way.
+    /// caller), and the TYPER lays out the provider it makes at the call
+    /// (`typing::domain_made_at_the_call`) with its conditions in its order — so a dictionary
+    /// built by any of the three is read the same way.
     pub(crate) sort_domains: HashMap<Decl, fill_derive::SortDomainEntry>,
 
     /// Proposal 077 S3b.6b++ (decided with the user 2026-12-14, "Yes, at the citation") — for a

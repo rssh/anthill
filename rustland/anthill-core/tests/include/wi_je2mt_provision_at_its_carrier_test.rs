@@ -119,10 +119,8 @@ fn a_witness_of_sort_domain_is_refused() {
 
 /// b1 at the carrier: `Colour` writes its domain in a block, and a call at `Colour` reads it,
 /// `red` alone; one `SortDomain` row stands at `Colour`, its own. The control of
-/// [`a_witness_of_sort_domain_is_refused`]. Passes with `sort_domain_derive`'s `already`
-/// answering nothing (measured, 077 S3.1): one row stands either way. What `already` keeps out
-/// is a derived row beside a CONDITIONAL block, which is another fact: S2's conditional-block rows
-/// fail without it (`wi_v69ps_provision_rule_members_test`).
+/// [`a_witness_of_sort_domain_is_refused`]. The written row is the only one: a domain is made at
+/// the call only where the sort writes none (`typing::domain_made_at_the_call`, 077 S3b).
 #[test]
 fn a_domain_written_at_its_carrier_is_the_one_read() {
     let ns = "wije2mt.carrier";
@@ -139,14 +137,16 @@ fn a_domain_written_at_its_carrier_is_the_one_read() {
     assert_eq!(rows, 1, "one `SortDomain` row at `Colour`, its own");
 }
 
-/// The control: with nothing at `Colour`'s carrier, `Colour` derives its own domain, and the
-/// call answers all three.
+/// The control: with nothing at `Colour`'s carrier, `Colour` has the domain its constructors make,
+/// and the call answers all three. It is made at the call, and no row of it stands (077 S3b, the
+/// `SortDomain` step); with the rows stored again (a temporary switch of the step,
+/// `ANTHILL_SD_STORED=1`) one stood here, its derived row (MEASURED).
 #[test]
-fn a_sort_no_provision_speaks_for_derives_its_own_domain() {
+fn a_sort_no_provision_speaks_for_has_its_own_domain() {
     let ns = "wije2mt.own";
     let src = domain_program(ns, "", "");
     assert_eq!(colours(&src, ns), 3);
-    assert!(provides_sort_domain(&src, &format!("{ns}.Colour")));
+    assert!(!provides_sort_domain(&src, &format!("{ns}.Colour")), "made at the call, stored as no row");
 }
 
 /// A provision that leaves its spec's one type-var out is refused (`ProvisionNamesNoCarrier`),

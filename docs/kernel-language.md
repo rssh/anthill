@@ -3599,6 +3599,47 @@ parameter. So `countAt[X = Wrap[T = Colour]]()` counts three, `wrap(red)`,
 through `Colour`'s dictionary, `Wrap`'s condition (proposal 060 §2.3, "How `fill`
 is threaded").
 
+**A sort has one domain** (proposal 077 §5.1; user, 2026-12-16).
+
+```
+sort Colour
+  entity red
+  entity green
+  entity blue
+end
+sort Inside[T]
+  entity inside(v: T)
+  provides SortDomain[Inside[T]] :- SortDomain[T] where
+    rule fill(inside(v: ?x)) :- SortDomain[T].fill(?x)
+  end
+end
+sort Wrap[T]
+  entity wrap(v: T)
+  rule el(?x: T) :- true
+end
+sort Driver
+  operation countAt[X]() -> Int64 effects {Error} requires SortDomain[X] =
+    Wrap[X].el.takeN(5).length()
+end
+```
+
+`Inside` writes its domain: its values at each type `T`.
+`countAt[Inside[Colour]]()` counts 3, and `countAt[Inside[Bool]]()` counts 2.
+A written domain is the sort's domain at every type.
+So it is written at `Inside[T]`, or at the bare `Inside`: a type parameter is a logical variable, and a parameter left out is one too.
+They are two variables: the bare `Inside` does not name `T`.
+So a condition that reads `T` needs `Inside[T]`: `provides SortDomain[Inside] :- SortDomain[T]` is refused at load.
+Where nothing reads the parameter, the bare name serves: `sort Tag[T]` with `entity tag` writes `provides SortDomain[Tag] where rule fill(tag) :- true end`.
+The constructors' domain is not used for a sort that writes its domain.
+A sort that writes no domain has the one its constructors make.
+
+A domain written for one type only is refused at load.
+In the program above, `provides SortDomain[Inside[Colour]] where rule fill(inside(v: red)) :- true end` is refused.
+It gives no values for `Inside[Bool]`.
+And `Inside[Bool]` cannot take the constructors' values instead: then `Inside[Colour]` would have two lists of values, `inside(v: red)` and the constructors' three.
+
+A domain is written in its own sort: `sort W provides SortDomain[Colour]` is refused at load.
+
 **Each variable of a typed column's bound is a domain parameter** (proposal 060.1 §9
 items 4 and 6). A typed column fills through the `SortDomain` of each type variable
 its bound names. That is a declared parameter, a slot the bound leaves to its

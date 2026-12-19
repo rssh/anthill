@@ -1,0 +1,35 @@
+namespace sdoneline.witness
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort Tagged
+    sort T = ?
+    operation tagOf() -> Int64
+  end
+  sort Colour
+    entity red
+    entity green
+  end
+  sort W
+    entity w1
+    entity w2
+    entity w3
+    provides Tagged[T = Colour, tagOf = W.seven]
+    operation seven() -> Int64 = 7
+  end
+  sort Box[T]
+    entity box(v: T)
+    provides SortDomain[T = Box[T = T]] :- Tagged[T = T]
+  end
+  rule colB(?x: Box[T = Colour]) :- true
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(20).length()
+    operation n() -> Int64 effects {Error} = countAt[X = Box[T = Colour]]()
+  end
+  rule viaBody(?x) :- SortDomain[T = Box[T = Colour]].fill(?x)
+  rule qn(?n) :- ?n <=> Driver.n()
+end

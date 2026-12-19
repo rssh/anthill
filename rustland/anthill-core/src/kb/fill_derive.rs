@@ -113,7 +113,8 @@ pub(crate) enum SortDomainKind {
     /// Proposal 077 S3b step 6b — the WHOLE-TYPE TEST of `Function` ([`derive_type_test`]): its
     /// values are function values, whose type the test reads (step 6a). Its dictionary holds the
     /// `SortDomain` provider of each of `A`, `B` and `E` (`Function provides SortDomain[T =
-    /// Function[A = A, B = B, E = E]] :- SortDomain[T = A], …`, `sort_domain_derive`; S3b.6b++,
+    /// Function[A = A, B = B, E = E]] :- SortDomain[T = A], …`, made at the call,
+    /// `typing::domain_made_at_the_call`; S3b.6b++,
     /// decided with the user 2026-12-13: "WE CAN CHAIN IMPLICITS WITHOUT TYPEVALUE"), and
     /// `apply_domain` and `apply_check` read the type off them and test a bound value against it,
     /// waiting on an unbound one (`resolve`'s `lower_apply_domain`). No relation runs it: `fill`
@@ -254,6 +255,11 @@ pub(crate) struct SortDomainEntry {
     /// WI-20260911-09E6M — does a DERIVED `fill` have a case whose constructor has fields, a
     /// case a round of generation pays for? `false` for a written or primitive domain.
     pub(crate) fielded: bool,
+    /// 077 S3b, the `SortDomain` step — the sort's own type, `S[P = P, …]` (`S` where it has no
+    /// parameter): the type its `SortDomain` and `Fillable` made at the call are at
+    /// (`typing::made_domain_view`), as the row stored for it until that step was
+    /// (`eq_derive::carrier_at_own_params`).
+    pub(crate) own_type: TermId,
 }
 
 impl SortDomainEntry {
@@ -334,6 +340,7 @@ pub(crate) fn run(
                 None => check_case_symbol(kb, job.sort),
             };
             let unconditional = conditions.is_empty();
+            let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
             let entry = SortDomainEntry {
                 fill,
                 check: check_rel,
@@ -346,6 +353,7 @@ pub(crate) fn run(
                 kind: SortDomainKind::Written,
                 reads: 0,
                 fielded: false,
+                own_type,
             };
             kb.record_sort_domain(job.sort, entry.clone());
             match check {
@@ -471,6 +479,7 @@ pub(crate) fn run(
         } else {
             crate::kb::typing::sort_domain_sub_offset(kb, c.job.sort)
         };
+        let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, c.job.sort);
         kb.record_sort_domain(
             c.job.sort,
             SortDomainEntry {
@@ -486,6 +495,7 @@ pub(crate) fn run(
                 // Counted as the clauses are emitted, below.
                 reads: 0,
                 fielded: c.fields.iter().any(|fs| !fs.is_empty()),
+                own_type,
             },
         );
     }
@@ -654,6 +664,7 @@ fn derive_no_constructors(kb: &mut KnowledgeBase, job: &DomainJob) {
 /// with no `:- SortDomain[T = T]` (the user: "Why SortDomain[Marker[T]].check should ask T ?").
 fn derive_typer_only(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) {
     let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, job.sort);
+    let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
     kb.record_sort_domain(
         job.sort,
         SortDomainEntry {
@@ -667,6 +678,7 @@ fn derive_typer_only(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol) {
             kind: SortDomainKind::TyperOnly,
             reads: 0,
             fielded: false,
+            own_type,
         },
     );
 }
@@ -688,7 +700,8 @@ pub(crate) fn tests_the_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
 /// Proposal 077 S3b step 6b — the `SortDomain` of `Function`: the WHOLE-TYPE TEST
 /// ([`SortDomainKind::TypeTest`]); and (S3b.6b++) of an effect kind with no constructors
 /// ([`SortDomainKind::Effect`]). Its conditions are every parameter, in declaration
-/// order, each its argument's `SortDomain` provider (`sort_domain_derive`): the test reads the
+/// order, each its argument's `SortDomain` provider (made at the call,
+/// `typing::domain_made_at_the_call`): the test reads the
 /// argument, as a type, off the provider held there, and compares it with what the value's sort
 /// declares — a `tag` holds no `T` value. The layout is the typer's
 /// (`typing::sort_domain_sub_offset`), as for every `SortDomain` dictionary. No clause is
@@ -696,6 +709,7 @@ pub(crate) fn tests_the_whole_type(kb: &KnowledgeBase, sort: Symbol) -> bool {
 fn derive_type_test(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol, kind: SortDomainKind) {
     let sub_offset = crate::kb::typing::sort_domain_sub_offset(kb, job.sort);
     let conditions = condition_params(kb, job.sort, &job.params).into_iter().collect();
+    let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, job.sort);
     kb.record_sort_domain(
         job.sort,
         SortDomainEntry {
@@ -709,6 +723,7 @@ fn derive_type_test(kb: &mut KnowledgeBase, job: &DomainJob, fill: Symbol, kind:
             kind,
             reads: 0,
             fielded: false,
+            own_type,
         },
     );
 }
@@ -890,6 +905,7 @@ fn derive_outer_type_test(
         ClauseLabel::Derived(fill),
     );
     kb.install_rule_type_bounds(rid, &[(x_var, crate::eval::value::Value::term(self_type))]);
+    let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, sort);
     kb.record_sort_domain(
         sort,
         SortDomainEntry {
@@ -905,6 +921,7 @@ fn derive_outer_type_test(
             kind: SortDomainKind::OuterTypeTest,
             reads: 0,
             fielded: false,
+            own_type,
         },
     );
     true
@@ -932,6 +949,7 @@ fn derive_literal_cases(
 ) {
     let fill = internal_fill_symbol(kb, sort);
     let (check, cases) = (check_symbol(kb, sort), check_case_symbol(kb, sort));
+    let own_type = crate::kb::eq_derive::carrier_at_own_params(kb, sort);
     let entry = SortDomainEntry {
         fill,
         check,
@@ -943,6 +961,7 @@ fn derive_literal_cases(
         kind: SortDomainKind::Derived,
         reads: 0,
         fielded: false,
+        own_type,
     };
     kb.record_sort_domain(sort, entry.clone());
     for (name, lit) in literals {

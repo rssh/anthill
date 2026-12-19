@@ -1209,7 +1209,10 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
 /// A TYPE PARAMETER declared as a sort (`Spec[F[E]]`'s `F`) stays bare: applied at its own
 /// parameters it is `F[E = E]`, an application of a variable, which meets any type of the
 /// kind — a sealed `List`'s conditional rows among them (MEASURED).
-fn carrier_at_own_params(kb: &mut KnowledgeBase, carrier: Symbol) -> crate::kb::term::TermId {
+pub(crate) fn carrier_at_own_params(
+    kb: &mut KnowledgeBase,
+    carrier: Symbol,
+) -> crate::kb::term::TermId {
     let base = kb.make_sort_ref(carrier);
     let params = kb.type_param_syms_of(carrier).to_vec();
     if params.is_empty() || kb.canonical_type_param_var(carrier).is_some() {
@@ -1222,7 +1225,11 @@ fn carrier_at_own_params(kb: &mut KnowledgeBase, carrier: Symbol) -> crate::kb::
 
 /// `SortView(spec, <spec's carrier param> = binding)` — the view shape of a provision's
 /// spec and of each of its conditions (see [`assert_provides`]).
-fn spec_view(kb: &mut KnowledgeBase, spec: Symbol, binding: crate::kb::term::TermId) -> crate::kb::term::TermId {
+pub(crate) fn spec_view(
+    kb: &mut KnowledgeBase,
+    spec: Symbol,
+    binding: crate::kb::term::TermId,
+) -> crate::kb::term::TermId {
     let sort_view_sym = kb.resolve_symbol("anthill.reflect.SortView");
     let t_param = {
         let name = kb
@@ -1766,23 +1773,6 @@ fn describe_equality_change(
     out
 }
 
-/// WI-20260919-HXGXF — assert `carrier provides spec` with `conds` as its ONE clause's
-/// conditions, and hand back nothing: the shared spelling of what this module has always
-/// done inline, so `type_value_derive` files its rows exactly as the equality derivations
-/// file theirs (same provision fact, same `ProvidesConditionInfo` rows, same clause
-/// numbering) rather than growing a second, subtly different writer.
-///
-/// An EMPTY `conds` is an unconditional row, which is the concrete-sort case and not a
-/// degenerate one — `record_derived_conditions` files the clause and no condition facts.
-pub(crate) fn assert_derived_provision(
-    kb: &mut KnowledgeBase,
-    carrier: Symbol,
-    spec: Symbol,
-    conds: &[Condition],
-) {
-    assert_provides(kb, carrier, spec);
-    record_derived_conditions(kb, carrier, spec, conds);
-}
 
 /// WI-20260919-9KYPA — the CONDITIONAL `NonEq` mirror of [`derive_conditional_eq`]:
 /// `provides NonEq[List] :- NonEq[T]`, so `List[T = Float]` is a WITNESSED `NonEq`

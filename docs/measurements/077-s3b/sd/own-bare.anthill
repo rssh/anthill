@@ -1,0 +1,28 @@
+-- `Inside`'s domain written for its own type: the spelling "bare".
+namespace sdobare
+  import anthill.prelude.{Int64, Error, Bool}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Inside[T]
+    entity inside(v: T)
+    provides SortDomain[T = Inside] :- SortDomain[T = T] where
+      rule fill(inside(v: ?x)) :- SortDomain[T = T].fill(?x)
+    end
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation atColour() -> Int64 effects {Error} = countAt[X = Inside[T = Colour]]()
+    operation atBool() -> Int64 effects {Error} = countAt[X = Inside[T = Bool]]()
+  end
+  rule colIB(?x: Inside[T = Bool]) :- true
+  rule qAtColour(?n) :- ?n <=> Driver.atColour()
+  rule qAtBool(?n) :- ?n <=> Driver.atBool()
+end

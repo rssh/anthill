@@ -1,0 +1,25 @@
+namespace sdoneline.swap
+  import anthill.prelude.{Int64, Bool, Error}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort Pair[A, B]
+    entity pair(a: A, b: B)
+    provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = B], SortDomain[T = A]
+  end
+  rule colP(?x: Pair[A = Colour, B = Bool]) :- true
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(20).length()
+    operation n() -> Int64 effects {Error} = countAt[X = Pair[A = Colour, B = Bool]]()
+  end
+  rule viaBody(?x) :- SortDomain[T = Pair[A = Colour, B = Bool]].fill(?x)
+  rule qn(?n) :- ?n <=> Driver.n()
+end

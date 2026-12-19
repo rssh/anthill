@@ -212,11 +212,10 @@ pub(crate) struct ProvidesIndex {
     /// economy: every `ProvidesConditionInfo` fact is written beside the
     /// `SortProvidesInfo` fact it conditions — by the loader (`load_provides_conditions`,
     /// from a `provides … :- …` clause) or by `eq_derive::record_derived_conditions`
-    /// (reached through `assert_derived_provision`, and from `eq_derive::run`'s `NonEq`
-    /// mirror) — and a reader of a provision reads its conditions in the same breath
-    /// (`provision_is_conditional`). WI-20261010-ANK4X: it has no producers to enumerate
-    /// any more, those two or a third — the fact is filed where it is stored
-    /// ([`file_provision_fact`]), whoever asserts it.
+    /// (from `eq_derive::run`'s equality rows and its `NonEq` mirror) — and a reader of a
+    /// provision reads its conditions in the same breath (`provision_is_conditional`).
+    /// WI-20261010-ANK4X: it has no producers to enumerate any more, those two or a third — the
+    /// fact is filed where it is stored ([`file_provision_fact`]), whoever asserts it.
     conditions_by_carrier: SymbolKeyedFactIndex,
     /// WI-20260925-YNCY3 — [`carrier_provided_by_witness`]' question per spec, memoized: the
     /// canonical carriers the spec's WITNESS provisions dispatch at (`witness_dispatch_carrier`
@@ -1397,6 +1396,13 @@ pub(crate) fn spec_has_any_providers(kb: &KnowledgeBase, spec_sort: Symbol) -> b
     // uncovered parameter ("covering abstract type parameter") and loaded (MEASURED:
     // `wi_9wvt7_type_value_bracket_test::a_type_argument_nothing_supplies_is_refused_at_load`).
     if super::synth::provided_by_every_sort(kb, spec_sort) {
+        return true;
+    }
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` are made at the call
+    // from its domain where it writes none (`domain_made_at_the_call`), and stored as no row. So
+    // where any sort has a domain, the two specs have providers, as the rows stored for every
+    // such sort said before.
+    if super::rules::is_domain_spec(kb, spec_sort) && !kb.sort_domains.is_empty() {
         return true;
     }
     // WI-660: "any provider of this spec?" is a non-empty spec-base bucket of the provider

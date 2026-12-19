@@ -1,0 +1,40 @@
+-- `Inside` writes its domain for every type of it, `Inside[T]`.
+namespace sdeverytype
+  import anthill.prelude.{Int64, Bool, Error}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+
+  sort Inside[T]
+    entity inside(v: T)
+    -- (1) the values of `Inside[T]`, for every `T`: `inside(v: x)` for each value `x` of `T`
+    provides SortDomain[Inside[T]] :- SortDomain[T] where
+      rule fill(inside(v: ?x)) :- SortDomain[T].fill(?x)
+    end
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+
+  sort Driver
+    -- counts the values of `X`
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[X] =
+      Wrap[X].el.takeN(5).length()
+    -- (2)
+    operation atColour() -> Int64 effects {Error} = countAt[Inside[Colour]]()
+    -- (3)
+    operation atBool() -> Int64 effects {Error} = countAt[Inside[Bool]]()
+  end
+
+  -- (4) the values of `Inside[Bool]`
+  rule colIB(?x: Inside[Bool]) :- true
+
+  rule qAtColour(?n) :- ?n <=> Driver.atColour()
+  rule qAtBool(?n) :- ?n <=> Driver.atBool()
+end

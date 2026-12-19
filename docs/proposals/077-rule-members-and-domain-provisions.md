@@ -211,6 +211,11 @@ is resolved by `B`'s head — a lookup — and never by `sort_goal_with_wildcard
 question 5, decided 2026-11-28; an earlier wording here made the witness "an ordinary provision,
 and the one source for `Colour` on every path"). The property is `SortDomain`'s alone (open
 question 3) — `TypeValue` has it already, being derived-only.
+**Refined (user, 2026-12-16): "One domain per sort".** A sort writes its domain for its own type
+(`SortDomain[T = Inside[T = T]] :- SortDomain[T = T]`), or writes none and has the one its
+constructors make. One written for one type of the sort only (`SortDomain[T = Inside[T =
+Colour]]`) is refused at load: the sort's other types would have none. A written domain that
+matches is chosen, and a failure beneath it is an error, not a fall to the derived one.
 
 **5.2 Open conditions.** *SUPERSEDED, if [060.1](060.1-written-rule-requirements.md) §9 (draft,
 2026-11-27) is approved: a rule's types are known at load, so no dictionary holds an open condition
@@ -230,6 +235,10 @@ possible because §5.1 makes the lookup a function of the head.
 **DECIDED (user, 2026-12-02): eagerly, for every sort.** S1 measured the rows at ~5% of a load on
 the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), and the demand gate's
 own cost goes with them; nothing is filed lazily.
+**Superseded (user, 2026-12-16; built in S3b's `SortDomain` step): made at the call.** No row is
+stored. The provider search makes a sort's `SortDomain` and `Fillable` from its domain where a goal
+asks for them, as a `TypeValue` is made from the type; the domain itself, `fill` and `check`, is
+still the sort's code, made once at load.
 
 ## 6. What goes
 

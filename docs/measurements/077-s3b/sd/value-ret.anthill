@@ -1,0 +1,12 @@
+-- 077 S3b, the `SortDomain` step: a result typed `SortDomain` is refused by the return rule, as
+-- with the rows stored ("an abstracting return"); without `typing::made_domain_view` it was
+-- refused as no `SortDomain` value, "expected SortDomain, got Colour".
+namespace sdvret
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+  end
+  sort D
+    operation g() -> SortDomain = red
+  end
+end

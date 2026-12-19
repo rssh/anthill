@@ -1261,8 +1261,8 @@ fn unwritten_parameter_of_a_type(
         return None;
     };
     // 077 S3b.6b++ — `SortDomain` at a parameter a type leaves unwritten is answered so too,
-    // beneath a goal of its own spec or of `Fillable`, the conversion its provisions are filed
-    // under (`sort_domain_derive`): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
+    // beneath a goal of its own spec or of `Fillable`, the conversion made beside it
+    // ([`sort_domain_instance`]): `SortDomain[T = HK[F = Option]]` holds `Option`'s provider,
     // its `T` unwritten, and the type read off it is `Option` (decided with the user 2026-12-13,
     // "Hold F's provider").
     let type_value = type_value_spec_sym(kb)?;
@@ -1785,6 +1785,124 @@ fn sort_type_value_instance(
     }))
 }
 
+/// The sort whose `SortDomain` or `Fillable` `goal` asks, with the type it asks it at, where
+/// [`sort_domain_instance`] makes it ([`domain_made_at_the_call`]): a goal of either spec at a
+/// sort's type, an arrow read as its `Function` application (kernel-language §4.4), `Nothing` as
+/// its sort. `None` for any other goal — a type parameter's, which has no domain of its own, and a
+/// sort's that writes its domain, which a provision answers.
+fn domain_sort_of(kb: &KnowledgeBase, goal: &SortGoal) -> Option<(Symbol, Value)> {
+    if !is_domain_spec(kb, goal.spec_sort) {
+        return None;
+    }
+    let [(_, written)] = goal.bindings.as_slice() else {
+        return None;
+    };
+    let ty = super::type_pattern::arrow_as_function(kb, written).unwrap_or_else(|| written.clone());
+    let sort = match extract_type(kb, &ty) {
+        TypeExtractor::SortRef(s) | TypeExtractor::Parameterized { base: s, .. } => s,
+        TypeExtractor::Nothing => kb.try_resolve_symbol("anthill.prelude.Nothing")?,
+        _ => return None,
+    };
+    domain_made_at_the_call(kb, sort, goal.spec_sort).then_some((sort, ty))
+}
+
+/// 077 S3b, the `SortDomain` step (decided with the user 2026-12-16, "One domain per sort") — a
+/// sort's `SortDomain` and `Fillable` ARE MADE AT THE CALL, here, where a call needs them and the
+/// sort writes no provision of them ([`domain_made_at_the_call`]): the sort, holding what its
+/// dictionary lays out — `SortDomain`'s own chain, the sort's `requires`, then the `SortDomain` of
+/// each parameter its domain reads ([`made_domain_conditions`]) — each slot found as a stored
+/// row's is ([`resolve_dictionary_slot`]). The sort's parameters are what the asked type binds
+/// them to; one it leaves out stays the parameter, which its slot reads as unwritten
+/// ([`unwritten_parameter_of_a_type`]).
+///
+/// The domain is the sort's code, made once when it loads (`fill_derive`); what the call makes is
+/// the provider, as `TypeValue`'s is ([`sort_type_value_instance`]). MEASURED before: the loader
+/// stored `S provides SortDomain[T = S[…]] :- SortDomain[T = p]…` and its `Fillable` twin for every
+/// sort with a domain (`sort_domain_derive`), about 5% of a load (077 S1 (a)), where the typed
+/// column (`relation::sort_domain_route`) and the run time (`KnowledgeBase::domain_evidence`)
+/// already built the provider from the domain.
+fn sort_domain_instance(
+    kb: &mut KnowledgeBase,
+    goal: &SortGoal,
+    scope: &ResolutionScope<'_>,
+    stack: &mut Vec<SortGoal>,
+    rung: DefaultRung,
+    report: &mut Option<TopFailure>,
+) -> Option<ResolutionResult> {
+    let (sort, ty) = domain_sort_of(kb, goal)?;
+    let at_call_goal = stack.is_empty();
+    if stack.iter().any(|g| goals_equal(kb, g, goal)) {
+        let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
+        path.push(format_goal(kb, goal));
+        return Some(ResolutionResult::Cyclic {
+            path,
+            spec: goal.spec_sort,
+            forwarded: false,
+        });
+    }
+    // Each parameter the sort declares, at what the type binds it to: the match of the head the
+    // stored row had, `S[P = P, …]`, against the type.
+    let params: Vec<Symbol> = kb.type_param_syms_of(sort).to_vec();
+    let impl_subst: Vec<(Symbol, Value)> = params
+        .into_iter()
+        .filter_map(|p| {
+            ty.named_field(kb, kb.local_name_of(p))
+                .map(|arg| (p, arg.to_value()))
+        })
+        .collect();
+    let bindings = goal.bindings.clone();
+    stack.push(goal.clone());
+    let sub_goals = dict_sub_goals(
+        kb,
+        goal,
+        sort,
+        &impl_subst,
+        &bindings,
+        scope.sigma.map_or(&[], |s| s.param_rigids),
+    );
+    let at = DictionaryAt {
+        impl_sort: sort,
+        impl_subst: &impl_subst,
+        bindings: &bindings,
+        sub_goals: &sub_goals,
+        written_slots: &[],
+        written_source: SlotPinSource::Bracket,
+    };
+    let mut sub_resolutions: Vec<ResolvedRequiresNode> = Vec::with_capacity(sub_goals.goals.len());
+    for i in 0..sub_goals.goals.len() {
+        match resolve_dictionary_slot(kb, scope, stack, &at, i, rung) {
+            Ok(node) => sub_resolutions.push(node),
+            Err(failure) => {
+                stack.pop();
+                let (result, failed_at) = failure.refusal(kb, goal, &sub_goals, i);
+                if at_call_goal {
+                    *report = Some(TopFailure {
+                        provider: sort,
+                        at: failed_at,
+                    });
+                }
+                return Some(result);
+            }
+        }
+    }
+    stack.pop();
+    Some(ResolutionResult::Resolved(if sub_resolutions.is_empty() {
+        ResolvedRequiresNode::Leaf {
+            impl_sort: sort,
+            spec_sort: goal.spec_sort,
+            bindings,
+        }
+    } else {
+        ResolvedRequiresNode::Conditional {
+            impl_sort: sort,
+            spec_sort: goal.spec_sort,
+            bindings,
+            sub_resolutions,
+            labels: None,
+        }
+    }))
+}
+
 /// Is `spec` `TypeValue`, which every declared sort provides ([`type_value_is_made_for`]), made
 /// from its type where a call needs it and stored as no row? A reader that asks the stored rows
 /// whether the spec is provided, or by whom, asks this first: the rows hold none of it.
@@ -1793,11 +1911,10 @@ pub(crate) fn provided_by_every_sort(kb: &KnowledgeBase, spec: Symbol) -> bool {
 }
 
 /// Is `sort` one whose `TypeValue` is made from its type ([`sort_type_value_instance`])? Every
-/// sort the loader declared — one with a `SortInfo` fact, a spec among them — and nothing else:
-/// not a type parameter, a sort's (`T` of `Box[T]`) or an operation's (`B` of `tv[B]`), whose
-/// instance a requirement in scope supplies, and not a sort declared abstract at namespace level
-/// (`sort Term = ?`), which had none before either. The set the loader's derivation stored a row
-/// for, and a spec, which it left out. MEASURED with a spec left out again: 38 tests of
+/// sort the loader declared — one with a `SortInfo` fact, a spec and an opaque sort (`sort Term =
+/// ?` written directly in a namespace) among them — and nothing else: not a type parameter, a
+/// sort's (`T` of `Box[T]`) or an operation's (`B` of `tv[B]`), whose instance a requirement in
+/// scope supplies. MEASURED with a spec left out again: 38 tests of
 /// `wi_tests` fail, the error boundaries and type patterns at a spec (`wi_9wvt7_error_reify` 20,
 /// `wi_bdvyw_boundary_pattern` 7, `wi_rdns4_shared_row_tail` 3, …).
 pub(super) fn type_value_is_made_for(kb: &KnowledgeBase, sort: Symbol) -> bool {
@@ -2057,7 +2174,9 @@ fn type_embeds<A: TermView, B: TermView>(kb: &KnowledgeBase, small: &A, large: &
 /// ([`tuple_instance_goal`]), or a `TypeValue` made from the type, at a sort
 /// ([`sort_type_value_instance`]), at an effect row ([`row_type_value_instance`]) or at the type
 /// not known ([`open_slot_type_value`], `TypeValue.type_value[?]()`)? A dispatch that finds no
-/// row asks the resolver for it, and does not leave the call to the run time.
+/// row asks the resolver for it, and does not leave the call to the run time. Not a sort's
+/// `SortDomain` or `Fillable` made at the call ([`sort_domain_instance`]): a dispatch is of an
+/// operation's call, and neither spec declares an operation.
 pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal) -> bool {
     if tuple_instance_goal(kb, goal).is_some() || type_value_sort_of(kb, goal).is_some() {
         return true;
@@ -2435,6 +2554,11 @@ pub(super) fn resolve_inner<'a>(
     // A sort's type provides `TypeValue` where each of its type arguments does, made from the type
     // too ([`sort_type_value_instance`]): no provision stands for it.
     if let Some(answer) = sort_type_value_instance(kb, goal, scope, stack, rung, report) {
+        return answer;
+    }
+    // A sort's `SortDomain` and `Fillable` are made at the call from its one domain, where it
+    // writes none ([`sort_domain_instance`]): no provision stands for them.
+    if let Some(answer) = sort_domain_instance(kb, goal, scope, stack, rung, report) {
         return answer;
     }
 

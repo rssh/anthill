@@ -6993,3 +6993,208 @@ kernel-language.md, in these places:
 - §8.7, namespaces, and §5.1, where a provision is written: two sentences that said `sort T = ?`
   never stands directly in a namespace, or called it an alias. Both were older than this step:
   the loader has read it as an opaque sort since proposal 074 §2.
+
+### One domain per sort, made at the call — built (2026-12-18)
+
+The step decided 2026-12-16 ("One domain per sort"; "`SortDomain` made at the call, a written one
+first — analysis", above).
+
+**What changed.**
+1. A domain written for one type of its sort only is refused at load
+   (`LoadError::SortDomainOffItsCarrier`, `DomainOffItsCarrier::OneTypeOnly`;
+   `typing::sort_domain_off_its_carrier`, `binds_its_own_parameters`). A binding is the sort's own
+   type where each parameter is bound to itself, by name (`Inside[T = T]`) or by position
+   (`Inside[T]`), or left out. A parameter left out (`Inside`, `Inside[T = ?]`) passes this check,
+   but the provision then does not say that the `T` its condition `SortDomain[T = T]` reads is
+   the type's: it is refused at load anyway, "`Inside` provides `SortDomain`, which requires
+   `Fillable`, but `Inside` does not provide `Fillable`", and at each call, "provides it but
+   leaves `T` open" (MEASURED 2026-12-18; `Inside[T = T]`, `Inside[T]` and `SortDomain[Inside[T]]
+   :- SortDomain[T]` load and count 2 at `Colour` and at `Bool`). The refusal names the own type to write it for: "Write it for
+   `Inside[T = T]`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` reads;
+   or delete this clause, and the sort has the domain its constructors make". `Duo[A = A, B = A]`
+   is refused too; its own type is `Duo[A = A, B = B]`.
+2. A sort's `SortDomain` and `Fillable` are made at the call where the sort writes no provision of
+   them (`typing::domain_made_at_the_call`). The provider search builds them before it asks any
+   provision (`synth::sort_domain_instance`, beside `sort_type_value_instance`): the sort, holding
+   `SortDomain`'s own chain, the sort's `requires`, and the `SortDomain` of each parameter its
+   domain reads (`typing::made_domain_conditions`), each slot found as a stored row's was
+   (`resolve_dictionary_slot`). The layout reads the same conditions (`provision_layout_key`,
+   `provider_dict_chain`), so `sort_domain_derive`'s layout check holds unchanged.
+3. No row of either is stored. `sort_domain_derive::run` keeps only its layout check;
+   `eq_derive::assert_derived_provision` had no other caller and went.
+4. An arrow is read as its `Function` application, and `Nothing` as its sort
+   (`synth::domain_sort_of`), as `TypeValue`'s builder reads them. `Function`'s stored row had
+   matched an arrow.
+5. The dispatch gate (`carrier::resolve_at_goal`, `synth::instance_built_by_the_resolver`) does NOT
+   count a made domain. It was added, and backed out failed nothing: the gate is asked of an
+   operation's call, and neither `SortDomain` nor `Fillable` declares an operation. It went; the
+   gate's doc says why.
+6. Tests: `common::sort_provisions_outside_domain` went. No domain row is derived, so a row of it
+   in a listing is one a fixture wrote.
+7. A value of a sort with a domain is a `SortDomain` value, as with the rows stored. `SortDomain`
+   has no dictionary, so a value typed at it is a value of one of its providers. The readers that
+   ask whether a sort provides a spec (`sort_provides`), and at which binding
+   (`provider_spec_view_bindings`), read the made provision where no row stands
+   (`typing::made_domain_view`): `T` at the sort's own type, `S[P = P, …]`, which the domain entry
+   now holds (`SortDomainEntry::own_type`, built as the stored row's head was). Found by probing
+   after the suite passed: no test held it.
+8. Where `SortDomain` or `Fillable` has any provider (`spec_has_any_providers`), a sort with a
+   domain counts: the stored rows made it true wherever any sort had a domain.
+9. The layout caches are cleared once the domains are recorded (`load_phase_inner`, after
+   `derive_sort_domains`): the made layout reads `kb.sort_domains`. The pass that stored the rows
+   cleared them before.
+
+**A value where a `SortDomain` is expected** (`docs/measurements/077-s3b/sd/value.anthill`,
+`value-ret.anthill`; the debug CLI's `check`):
+
+| spelling | rows stored | made, before item 7 | made |
+|---|---|---|---|
+| `f(red)`, `f(x: SortDomain)` | loads | refused: "expected SortDomain, got Colour" | loads |
+| `fC(red)`, `fC(x: SortDomain[T = Colour])` | loads | refused | loads |
+| `fW(wrap(v: red))`, `fW(x: SortDomain[T = Wrap[T = Colour]])` | loads | refused | loads |
+| `fF(wrap(v: red))`, `fF(x: Fillable)` | loads | refused | loads |
+| `holder(d: red)`, `entity holder(d: SortDomain)` | loads | refused | loads |
+| `count([red])`, `count(xs: List[T = SortDomain])` | loads | refused | loads |
+| `rule r(?x: SortDomain) :- ?x = red` | loads | refused | loads |
+| `g() -> SortDomain = red` | refused: "an abstracting return" | refused: "expected SortDomain, got Colour" | refused: "an abstracting return" |
+
+`r(?x)` answers one conditional solution either way, its residual `domain(?_, SortDomain), eq(?_,
+red)`: a spec has no domain. Older, not changed.
+
+**Checked, no change.** `Dictionary.instance[SortDomain[T = Colour]]()` is refused either way before
+any provider is asked: "nothing in `SortDomain`'s chain declares an operation, so it has no
+dictionary". So the reader that falls back to a spec as its own provider when no row stands
+(`instances.rs`, `dictionary_instance_call`) is not reached. The readers that list every provider
+of a spec (`provides_rows_of_spec`) now see written domains only. One is reached with `SortDomain`,
+the refusal of a domain written at a tuple, which asks about written rows. The others serve
+operation calls, witness provisions or type-constructor inference; no program measured reaches
+them with `SortDomain` or `Fillable`, which declare no operation.
+
+**Measured, the debug CLI** (`docs/measurements/077-s3b/sd/run.sh`), made at the call and with the
+rows stored again by a temporary switch (`ANTHILL_SD_STORED=1`, which also makes nothing at the
+call): every program answers the same, 69 lines alike. With the one-type refusal, `inside`,
+`inside-bool` and `generic-inside` are each refused with one error, the new sentence; at 9637f3be6
+they loaded, and `inside`'s `colIB` answered nothing, silently, while the search refused
+`countAt[X = Inside[T = Bool]]`. New programs:
+
+| program | answer (either way) |
+|---|---|
+| `fillable`: `Fillable` at `Plain` (no domain written), `Inside` (its own conditional one), `V` (an unconditional one), `Colour` | 1 each |
+| `open`: `countAt()` with nothing saying `X`; a guard `declaredSD(?w)` with nothing saying `A` | refused before the search: "expected a type for 'X', got unconstrained"; "the clause declares none, and a rule takes no dictionary it does not declare" |
+| `requires`: `Hue requires Base2`, nothing providing it | refused, `check`: "no provider answers `sdr.Base2`"; `countAt`: "a provision answers it, but `sdr.Base2` beneath it does not hold" |
+
+So a goal whose type is open does not reach the search in these spellings, and the made domain
+holds the sort's `requires` as the row did.
+
+**Older, found on the way, not changed.** A written domain's `fill` head is not typed at the
+provision's type (since S2b, 2026-12-03).
+- `own-narrowfill`: `provides SortDomain[T = Inside[T = T]] where rule fill(inside(v: red)) :- true
+  end` loads. `countAt[X = Inside[T = Bool]]` answers 1: it counts `inside(v: red)` as an
+  `Inside[T = Bool]`. Unsound. `colIB` answers nothing.
+- `foreign-fill`: `Hue`'s written `fill(red)`, `red` a `Colour`, loads. `colH` answers nothing;
+  `countAt[X = Hue]` answers 0.
+
+**Tests moved.**
+- `wi_hwd8a …::a_written_sort_domain_at_a_tuple_is_refused`: its control wrote `Inside`'s domain
+  for `Inside[T = (Colour, Colour)]` alone, which loaded. It is refused now by the one-domain
+  rule, with one error. The control writes `Inside[T = T] :- SortDomain[T = T]`, and
+  `countAt[X = Inside[T = (Colour, Colour)]]` answers 9.
+- `wi_5g28a …::every_sort_with_a_domain_gets_its_rows` became
+  `every_sort_with_a_domain_has_one_made_at_the_call`: no row is stored, and `Colour`'s and
+  `Wrap[T = Colour]`'s domains answer 3 each through a rule body.
+- `wi_je2mt …::a_sort_no_provision_speaks_for_derives_its_own_domain` became
+  `…_has_its_own_domain`: three colours, and no row.
+- `wi869 …::a_conditional_provisions_goals_answer_a_reflect_query`: 12 rows, where 16 counted
+  `Pair`'s two derived domain rows.
+- New: `wi_v69ps_s3b_one_domain_per_sort_test.rs`. Beside the tests of the one-type refusal and of the
+  made domain: `a_value_of_a_sort_with_a_domain_is_a_sortdomain_value` (item 7) and
+  `a_rule_passes_on_no_sortdomain_it_does_not_declare` (item 8: `rule open(?x, ?n) :- ?n <=>
+  D.tag(?x)`, `tag` requiring `SortDomain[T = X]`, is refused at load; with item 8 backed out it
+  loads, and `open(green, ?n)` answers 1).
+
+**Back-outs** (MEASURED 2026-12-18, temporary switches since removed; the 67 test files that use a
+domain, 910 tests, optimized):
+
+| backed out | fail |
+|---|---|
+| nothing | 0 |
+| nothing made at the call, no row stored | 224, in 47 files |
+| an arrow read as its `Function` application (item 4) | 13 (`s3b6b` 3, `s3b6pp_check_at_load` 4, `s3b6pp_provider_chains` 4, `s3b6p` 1, `hwd8a` 1) |
+| the one-type refusal (item 1) | 2 (the new test; `hwd8a`'s tuple refusal) |
+| the made binding (item 7) | 1, the new value test |
+| `spec_has_any_providers` (item 8) | 0 of the 910; the new rule test, written for it, fails |
+| the rows stored again (`ANTHILL_SD_STORED=1`) | 15: 4 assert no row stands, 11 list a sort's provisions exactly; every answer the same |
+| a written row answering in place of a made one | 0, by design: a block's conditions are the domain's (S2b), so the two are one dictionary. A one-line provision is the exception, below |
+| the layout caches cleared (item 9) | 0, by design: no pass lays a domain's dictionary out before `derive_sort_domains` |
+
+**Load cost** (the release CLI, `docs/measurements/077-s3b/sd/empty.anthill`, the stdlib's sealed
+load; minimum of 11 runs each, made and stored interleaved): made 431.2 ms, stored 456.6 ms, 5.6%
+less; `sort_domain_derive::run` 0.69 ms, where it was 1.32 ms. A first run, not interleaved, gave
+427.5 ms and 457.0 ms.
+
+**Older, found on the way, NOT CHANGED: a one-line written `SortDomain` provision is not checked
+like a block.** A block's conditions must be `SortDomain` at the sort's parameters (S2b). A
+one-line provision's are not checked, and the derived `fill` reads its dictionary by position. The
+layout check counts the slots; it does not see what they hold. Same made and stored.
+- `Box provides SortDomain[T = Box[T = T]] :- Tagged[T = T]`, where a witness `W provides
+  Tagged[T = Colour]`: `SortDomain[T = Box[T = Colour]].fill(?x)` answers `box(v: w1)`,
+  `box(v: w2)`, `box(v: w3)`, `W`'s values in a `Box[T = Colour]`; `countAt[X = Box[T = Colour]]`
+  answers 3. Unsound.
+- `Pair provides SortDomain[T = Pair[A = A, B = B]] :- SortDomain[T = B], SortDomain[T = A]`, the
+  order swapped: `fill` at `Pair[A = Colour, B = Bool]` answers `pair(a: true, b: red)`, … (6).
+  Unsound.
+- The typed columns answer right: they build the provider from the type.
+- And such a sort's `Fillable` is made from its constructors' domain, beside the written
+  `SortDomain` (review finding): the two read different dictionaries where the conditions differ.
+- `Box provides SortDomain[T = Box[T = T]] :- SortDomain[T = T]`, the domain's own condition,
+  answers right: `box(v: red)`, `box(v: green)`; 2.
+
+**The review** (/code-review high, 2026-12-18), six findings:
+1. The one-line provision, above: pre-existing, for the user.
+2. `Fillable` made beside a written one-line `SortDomain`: the same hole, for the user.
+3. `sort_provides` reaching `SortDomain` through another sort: not reachable. A data sort cannot
+   be provided ("declares constructors, which makes it a DATA sort"), and a spec has no domain
+   (`requires SortDomain[T = Sp1]` is refused at its call).
+4. A binding with one variable in two slots (`Pair[A = ?x, B = ?x]`): refused at load already, by
+   the `Fillable` requirement.
+5. `made_domain_conditions`' empty answers, which its callers rule out: made `expect`s.
+6. The written-row answer has no test: by design, as above, until the one-line provision is
+   decided.
+
+**The provision oracle** (MEASURED 2026-12-18, `ANTHILL_PROVISION_ORACLE=1 ANTHILL_TEST_OPT=2
+scripts/test.sh -p anthill-core`): on the shared base, 10 934 / 0 / 7 in `wi_tests`, the oracle
+observed ON; with `ANTHILL_TEST_TWO_STEP_LOAD=1`, the same, the recipe observed TWO-STEP.
+`scripts/families.sh`: green, no verdict moved.
+
+
+**The gate** (MEASURED 2026-12-18, on 9637f3be6 with this step): `scripts/test.sh` 13 711 / 0 / 26,
+36 binaries. No stdlib file changed.
+
+### The spec text (applied 2026-12-18, "Apply as shown")
+
+kernel-language.md §5.3, after the paragraph that defines `Wrap` and `countAt` ("How `fill` is
+threaded"): **A sort has one domain**. Shaped with the user: a full program first, then its point;
+positional type arguments throughout; `Inside` written out in the text, so every name it uses is
+defined there. Its programs are in `docs/measurements/077-s3b/sd/` and `run.sh` runs them:
+`one-type.anthill` (refused at load), `every-type.anthill` (3 at `Inside[Colour]`, 2 at
+`Inside[Bool]`), `bare-tag.anthill` (1 and 1), `bare-inside.anthill` (refused at load).
+
+Asked by the user on the way, and answered with those programs:
+- Why a domain written for `Inside[Colour]` only is refused. It gives `Inside[Bool]` no values,
+  and giving `Inside[Bool]` the constructors' values instead gives `Inside[Colour]` two lists of
+  values (the analysis of 2026-12-16, above).
+- Whether `T = ?`, or the bare `Inside`, says "every type". Both do, and neither is `T`: in
+  `sort Inside[T]` the bare `Inside` is `Inside[?]`, a logical variable other than `T` (§5.3, "the
+  sort's bare name there is another instance, its slots at `?`"). So it serves where nothing reads
+  `T` (`Tag[T]` with `entity tag`), and is refused where a condition reads `T`
+  (`SortDomain[Inside] :- SortDomain[T]`). That refusal names `Fillable` ("`Inside` provides
+  `SortDomain`, which requires `Fillable`, but `Inside` does not provide `Fillable`"), not its
+  cause; offered to the user, not asked for, left as it is.
+- `Self` in the binding. `provides SortDomain[T = Self] :- SortDomain[T = T]` loads on one line
+  and counts 2 and 2; with a block whose `fill` calls `SortDomain[T = T].fill(?x)`, or
+  `SortDomain[T].fill(?x)`, it is refused, "a companion receiver's type bracket is not read
+  here", where the same block under `Inside[T]` loads. Older, not changed.
+
+Decided with the user (2026-12-18): "So, if Inside have type-param T, then domain should be for
+Inside[T]. (or Inside. Note, that type-parameters are synomim to ligical type-vars)"; then the text,
+"Apply as shown".

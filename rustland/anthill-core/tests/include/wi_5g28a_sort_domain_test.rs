@@ -30,8 +30,9 @@
 //!  * [G] (RETIRED by WI-20260925-SHED7) the derivation gate's type-variable arm. A
 //!    `SortDomain` read is now built from a type — at run time by the resolver, at a
 //!    citation by the typer — and never from a provision row, so the arm is gone. The
-//!    narrower gate went with proposal 077 S3.1: every sort with a domain gets its rows
-//!    (`every_sort_with_a_domain_gets_its_rows`).
+//!    narrower gate went with proposal 077 S3.1, when every sort with a domain got its rows,
+//!    and the rows went with 077 S3b's `SortDomain` step: a domain is made at the call
+//!    (`every_sort_with_a_domain_has_one_made_at_the_call`).
 //!  * [S] (RETIRED by WI-20260925-SHED7) the ground bound's static `S.domain(?x)`, which
 //!    backed out to `domain_member(?x, S)` — a relation SHED7 deleted, so there is nothing
 //!    left to back out to: `S.domain` IS the sort's derived `fill` now, not a call into
@@ -114,8 +115,9 @@ fn uncited(extra: &str) -> String {
 
 /// MODE (in) NEEDS NO CALLER: with `?x` bound, the implicit read DERIVES the dictionary
 /// from the value's carried type, as any anchored `require` does, and `apply_domain` checks
-/// membership through it. That derivation reads the `SortDomain` rows, which this program
-/// never asks for by name — every sort with a domain has them (proposal 077 S3.1).
+/// membership through it. That derivation makes `Colour`'s `SortDomain` from its domain, which
+/// this program never asks for by name — every sort with a domain has one, made at the call (077
+/// S3b, the `SortDomain` step).
 #[test]
 fn a_bound_value_is_read_through_its_carried_type() {
     let mut kb =
@@ -171,37 +173,60 @@ fn a_bound_that_names_its_sort_enumerates_as_before() {
     assert_eq!(crate::common::definite_unary(&mut kb, "wi5g28a.s3u.pick").len(), 3);
 }
 
-/// EVERY SORT WITH A DOMAIN GETS ITS ROWS (proposal 077 §5.3, decided 2026-12-02: eagerly;
-/// WI-20261127-V69PS S3.1). A demand gate derived them only where a written requirement named
-/// `SortDomain` or `Fillable`: a bound that names its sort read none, nor a type-variable bound,
-/// nor a rule's guard — which is how 077's row 2 was refused, "no impl provides `SortDomain`".
-/// Each program below gets each sort's `SortDomain` row and its `Fillable` row beside it,
-/// whatever it asks. The rows cost about 5% of a load (077 S1 (a), the release CLI). FAILS with
-/// the gate put back (`sort_domain_derive::run` deriving nothing where no requirement names
-/// either spec), measured: the first two programs list neither row. The third lists both either
-/// way, because its `countAt` states `requires SortDomain[T = X]`.
+/// EVERY SORT WITH A DOMAIN HAS ONE, MADE AT THE CALL (077 S3b, the `SortDomain` step; decided with
+/// the user 2026-12-16, "One domain per sort"). From 077 S3.1 every sort with a domain stored a
+/// `SortDomain` row and a `Fillable` row beside it, whatever the program asked (§5.3, decided
+/// 2026-12-02: eagerly), about 5% of a load (077 S1 (a)). Before that, a demand gate stored none
+/// until a written requirement named one, and a rule's guard was refused, "no impl provides
+/// `SortDomain`". Now no row of either is stored: the provider search makes a sort's domain where a
+/// goal asks for it (`synth::sort_domain_instance`). The last program asks `Colour`'s and
+/// `Wrap[T = Colour]`'s through a rule body, and each answers its values; no program stores a row.
+/// The rows' absence FAILS with them stored again (a temporary switch of the step,
+/// `ANTHILL_SD_STORED=1`, MEASURED); the answers pass either way, by design — both ways answer
+/// them.
 #[test]
-fn every_sort_with_a_domain_gets_its_rows() {
+fn every_sort_with_a_domain_has_one_made_at_the_call() {
     let named = "namespace wi5g28a.s3g\n\
          \x20 sort Colour\n\
          \x20   entity red\n\
          \x20 end\n\
          \x20 rule pick(?x: Colour) :- true\n\
          end\n";
-    let mut missing: Vec<String> = Vec::new();
+    let asked = "namespace wi5g28a.s3m\n\
+         \x20 import anthill.reflect.SortDomain\n\
+         \x20 sort Colour\n\
+         \x20   entity red\n\
+         \x20   entity green\n\
+         \x20   entity blue\n\
+         \x20 end\n\
+         \x20 sort Wrap[T]\n\
+         \x20   entity wrap(v: T)\n\
+         \x20 end\n\
+         \x20 rule colours(?x) :- SortDomain[T = Colour].fill(?x)\n\
+         \x20 rule wraps(?w) :- SortDomain[T = Wrap[T = Colour]].fill(?w)\n\
+         end\n";
+    let mut stored: Vec<String> = Vec::new();
     for (src, carriers) in [
         (named.to_string(), vec!["wi5g28a.s3g.Colour"]),
         (uncited(""), vec!["wi5g28a.s3u.Colour", "wi5g28a.s3u.Wrap"]),
         (PROGRAM.to_string(), vec!["wi5g28a.s3.Colour", "wi5g28a.s3.Wrap"]),
+        (asked.to_string(), vec!["wi5g28a.s3m.Colour", "wi5g28a.s3m.Wrap"]),
     ] {
         let rows = crate::common::sort_provisions_all(&crate::common::load_kb_with(&src));
         for spec in ["anthill.reflect.SortDomain", "anthill.reflect.Fillable"] {
             for carrier in &carriers {
-                if !rows.iter().any(|(c, s)| c == carrier && s == spec) {
-                    missing.push(format!("{carrier} | {spec}"));
+                if rows.iter().any(|(c, s)| c == carrier && s == spec) {
+                    stored.push(format!("{carrier} | {spec}"));
                 }
             }
         }
     }
-    assert_eq!(missing, Vec::<String>::new(), "each sort has both rows");
+    assert_eq!(stored, Vec::<String>::new(), "no sort's domain is a stored row");
+    let mut kb = crate::common::load_kb_with(asked);
+    assert_eq!(crate::common::definite_unary(&mut kb, "wi5g28a.s3m.colours").len(), 3, "`Colour`'s three values");
+    assert_eq!(
+        crate::common::definite_unary(&mut kb, "wi5g28a.s3m.wraps").len(),
+        3,
+        "`Wrap[T = Colour]`'s three values, `Colour`'s domain held beneath it",
+    );
 }

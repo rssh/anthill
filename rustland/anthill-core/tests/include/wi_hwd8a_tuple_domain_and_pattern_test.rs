@@ -564,10 +564,13 @@ fn a_requirement_at_a_tuple_is_answered() {
 /// No `SortDomain` may be written at a tuple type (user, 2026-11-17): the derived instance answers
 /// there, and a written one would never be read. Refused at load, one error per provider and
 /// type — at a tuple, at an alias of one, at a labelled tuple, and on a conditional row over a
-/// parameter. A `SortDomain` written at a sort loads as before, a sort holding a tuple among its
-/// arguments included; that control passes either way by design. Each is written on its
-/// carrier since proposal 077 S3.1 refused a `SortDomain` written at another sort (question 5):
-/// `V` and `Inside` wrote `Colour`'s and `Option[T = (Colour, Colour)]`'s before.
+/// parameter. A `SortDomain` written at a sort's own type loads as before, and `Inside`'s answers
+/// at a tuple among its arguments: 9 values at `Inside[T = (Colour, Colour)]`. That control passes
+/// either way by design. Each is written on its carrier since proposal 077 S3.1 refused a
+/// `SortDomain` written at another sort (question 5): `V` and `Inside` wrote `Colour`'s and
+/// `Option[T = (Colour, Colour)]`'s before. `Inside`'s written for `Inside[T = (Colour, Colour)]`
+/// alone loaded until 077 S3b's `SortDomain` step, and is refused now by the rule of one domain per
+/// sort, not by the tuple rule; FAILS with that refusal backed out (the program loads).
 #[test]
 fn a_written_sort_domain_at_a_tuple_is_refused() {
     let ns = "test.hwd8a.w";
@@ -589,7 +592,21 @@ fn a_written_sort_domain_at_a_tuple_is_refused() {
     let at_sorts = src(
         ns,
         "  sort V\n    entity v\n    provides SortDomain[T = V] where\n      rule fill(v) :- true\n    end\n  end\n  \
-         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
+         sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = T]] :- SortDomain[T = T] where\n      rule fill(inside(v: ?x)) :- SortDomain[T = T].fill(?x)\n    end\n  end\n  \
+         operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] = Wrap[T = X].el.takeN(20).length()\n  \
+         operation atPair() -> Int64 effects {Error} = countAt[X = Inside[T = (Colour, Colour)]]()\n",
     );
-    assert_eq!(load_errors_of(&at_sorts), Vec::<String>::new(), "a SortDomain at a sort loads");
+    let mut interp = interp_for(&at_sorts);
+    assert_eq!(int_of(&mut interp, &format!("{ns}.atPair")), 9, "`Inside`'s domain at a tuple among its arguments");
+    let at_one_type = src(
+        ns,
+        "  sort Inside[T]\n    entity inside(v: T)\n    provides SortDomain[T = Inside[T = (Colour, Colour)]] where\n      rule fill(inside(v: (red, red))) :- true\n    end\n  end\n",
+    );
+    let errs = load_errors_of(&at_one_type);
+    assert_eq!(errs.len(), 1, "{errs:#?}");
+    assert!(
+        errs[0].contains(&format!("'{ns}.Inside' writes `provides anthill.reflect.SortDomain[T = Inside[T = (_1: Colour, _2: Colour)]]`"))
+            && errs[0].contains("a sort has one domain, for every type of it"),
+        "{errs:#?}"
+    );
 }

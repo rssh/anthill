@@ -793,14 +793,6 @@ fn written_slots(
     (written, names)
 }
 
-/// 077 S3b.6b++ — is `spec` a MEMBERSHIP TEST of its type: `SortDomain`, whose `check` asks
-/// whether a value is of the type and whose `fill` makes one, or `Fillable`, which makes one?
-fn is_membership_spec(kb: &KnowledgeBase, spec: Symbol) -> bool {
-    [SORT_DOMAIN_SPEC, FILLABLE_SPEC]
-        .iter()
-        .any(|q| kb.try_resolve_symbol(q).is_some_and(|s| same_sort_canonical(kb, spec, s)))
-}
-
 /// 077 S3b.6b++ — A MEMBERSHIP TEST IS ITS TYPE'S OWN. A provision answers `SortDomain[T = Tag]`
 /// (or `Fillable[T = Tag]`) only where it is written at `Tag`'s sort: one written at a sort
 /// `Tag` requires or provides tests the wider type, which holds of values that are no `Tag`.
@@ -862,7 +854,9 @@ fn candidates_at(
     // The column whose instance grounds a provider's own parameters ([`MatchAt::of_column`]).
     let carrier_column = spec_carrier_param_or_sole(kb, goal.spec_sort);
     // A membership test is answered at its type's own sort ([`written_at_the_asked_sort`]).
-    let membership = is_membership_spec(kb, goal.spec_sort);
+    // 077 S3b.6b++ — a MEMBERSHIP TEST of its type: `SortDomain`, whose `check` asks whether a
+    // value is of the type and whose `fill` makes one, or `Fillable`, which makes one.
+    let membership = is_domain_spec(kb, goal.spec_sort);
 
     let mut out: Vec<Candidate> = Vec::new();
     for row in candidates {

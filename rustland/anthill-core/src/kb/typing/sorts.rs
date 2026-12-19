@@ -2495,7 +2495,11 @@ pub(crate) fn sort_provides(kb: &KnowledgeBase, carrier: Symbol, spec: Symbol) -
     let (carrier_canon, spec_canon) = (kb.canonical_sort_sym(carrier), kb.canonical_sort_sym(spec));
     // A sort provides itself, by its own operations (kernel-language.md §5.3). The
     // relation holds no row for it, so the walk below would answer no.
-    carrier_canon == spec_canon || provides_reaches(kb, carrier_canon, spec_canon)
+    carrier_canon == spec_canon
+        || provides_reaches(kb, carrier_canon, spec_canon)
+        // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` made at the call
+        // stand as no row ([`made_domain_view`]).
+        || made_domain_view(kb, carrier_canon, spec_canon).is_some()
 }
 
 /// Does `carrier` provide `spec` for its OWN values — through a provision of its own that

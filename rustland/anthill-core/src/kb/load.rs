@@ -687,6 +687,21 @@ pub struct ArityGroup {
     pub first_clause_at: Option<String>,
 }
 
+/// Proposal 077 §5.1 — how a written `provides anthill.reflect.SortDomain[T = …]` misses its
+/// carrier ([`LoadError::SortDomainOffItsCarrier`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DomainOffItsCarrier {
+    /// Written on another sort than the one the type is: a witness, which would give the type a
+    /// second domain.
+    Witness,
+    /// Written at an arrow type, which is no sort.
+    Arrow,
+    /// Written on its own sort, for one type of it only (`Inside[T = Colour]`). A sort has one
+    /// domain, for every type of it (077 S3b, decided with the user 2026-12-16, "One domain per
+    /// sort"). `own` is the sort's own type, displayed (`Inside[T = T]`).
+    OneTypeOnly { own: String },
+}
+
 #[derive(Clone, Debug)]
 pub enum LoadError {
     /// A name that resolves to nothing — a typo, or a reference to something
@@ -1366,16 +1381,18 @@ pub enum LoadError {
         tuple: String,
     },
     /// Proposal 077 §5.1, its question 5 — a `provides anthill.reflect.SortDomain[T = …]` whose
-    /// `T` is not headed by the sort that writes it (`typing::sort_domain_off_its_carrier`, asked
-    /// where the clause is loaded, which then files nothing of it): a type's domain is written on
-    /// its carrier, the sort the type is, and a witness would give the type a second one.
+    /// `T` is not the type of the sort that writes it (`typing::sort_domain_off_its_carrier`,
+    /// asked where the clause is loaded, which then files nothing of it): a type's domain is
+    /// written on its carrier, the sort the type is, and a witness would give the type a second
+    /// one. A sort writes its domain for every type of it, or none (077 S3b, the `SortDomain`
+    /// step): one written for one type only left the sort's other types with no domain.
     SortDomainOffItsCarrier {
         /// The sort the provision is written on, qualified.
         provider: String,
         /// The type it is written at, displayed.
         at: String,
-        /// Whether that type is an arrow's, which has no sort to write a domain in.
-        arrow: bool,
+        /// How the type misses the sort that writes it.
+        how: DomainOffItsCarrier,
         /// The `provides` clause.
         span: Span,
     },
@@ -4367,8 +4384,9 @@ impl LoadError {
             LoadError::SortDomainWrittenAtTuple { provider, tuple } => {
                 format!("'{provider}' writes `provides anthill.reflect.SortDomain[T = {tuple}]`, but a tuple's `SortDomain` is derived from its components' and none may be written at a tuple type: the derived one answers there, and a written one would never be read. Delete the clause.")
             }
-            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
-                format!("{}: {}", loc.format_start(*span), sort_domain_off_its_carrier_message(provider, at, *arrow))
+            LoadError::SortDomainOffItsCarrier { provider, at, how, span } => {
+                let message = sort_domain_off_its_carrier_message(provider, at, how);
+                format!("{}: {message}", loc.format_start(*span))
             }
             LoadError::KeyWithoutEq {
                 container,
@@ -7184,11 +7202,11 @@ impl std::fmt::Display for LoadError {
                      be written at a tuple type",
                 )
             }
-            LoadError::SortDomainOffItsCarrier { provider, at, arrow, span } => {
+            LoadError::SortDomainOffItsCarrier { provider, at, how, span } => {
                 write!(
                     f,
                     "{} at {}..{}",
-                    sort_domain_off_its_carrier_message(provider, at, *arrow),
+                    sort_domain_off_its_carrier_message(provider, at, how),
                     span.start,
                     span.end
                 )
@@ -10569,15 +10587,31 @@ fn provided_spec_symbol(
 
 /// Proposal 077 §5.1, question 5 — the sentence for [`LoadError::SortDomainOffItsCarrier`], one
 /// owner for its two rendering paths.
-fn sort_domain_off_its_carrier_message(provider: &str, at: &str, arrow: bool) -> String {
-    if arrow {
+fn sort_domain_off_its_carrier_message(
+    provider: &str,
+    at: &str,
+    how: &DomainOffItsCarrier,
+) -> String {
+    match how {
+        DomainOffItsCarrier::Witness => {}
         // An arrow is no sort: the advice to write the domain in the type's own sort would send
         // the author nowhere (077 S3.1 review).
-        return format!(
-            "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but an arrow \
-             type is no sort, and no `SortDomain` is written for it (proposal 077 §5.1). Delete \
-             this clause."
-        );
+        DomainOffItsCarrier::Arrow => {
+            return format!(
+                "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but an arrow \
+                 type is no sort, and no `SortDomain` is written for it (proposal 077 §5.1). \
+                 Delete this clause."
+            );
+        }
+        DomainOffItsCarrier::OneTypeOnly { own } => {
+            return format!(
+                "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but a sort \
+                 has one domain, for every type of it (proposal 077 §5.1). This clause writes it \
+                 for `{at}` only, and the sort's other types would have none. Write it for \
+                 `{own}`, with a condition `SortDomain[T = P]` for each parameter `P` its `fill` \
+                 reads; or delete this clause, and the sort has the domain its constructors make."
+            );
+        }
     }
     format!(
         "'{provider}' writes `provides anthill.reflect.SortDomain[T = {at}]`, but a `SortDomain` is \
@@ -20176,6 +20210,13 @@ fn load_phase_inner(
     // decide what each typed head generates, and the partial load path must leave the
     // same KB behind.
     all_errors.extend(derive_sort_domains(kb));
+    // 077 S3b, the `SortDomain` step — a sort's `SortDomain` and `Fillable` made at the call are
+    // laid out from its domain (`typing::domain_made_at_the_call`), which the pass above records
+    // (`KnowledgeBase::record_sort_domain`, its one writer): a layout cached before it would be
+    // stale. No pass lays one out before it today, so no test fails without this; it is the
+    // cache's contract with the table it reads, as the rows the pass below stored until that
+    // step were followed by the same call.
+    kb.invalidate_requires_chain_cache();
     mark!("derive_sort_domains");
     // Proposal 077 S2c — every provision block's rule members, filed for `apply_member`: after
     // every file's clauses are asserted, as a spec's members are read off its declarations.
@@ -20194,9 +20235,9 @@ fn load_phase_inner(
     // gets a generator at all.
     all_errors.extend(expand_rule_head_bound_type_params(kb));
     mark!("expand_rule_head_bound_type_params");
-    // WI-20260911-5G28A S3 — `SortDomain` rows for every sort that now HAS a domain, so
-    // after the derivation above and before the typer. The pass owns the provision
-    // relation's obligations itself, and only when its gate lets it assert anything.
+    // WI-20260911-5G28A S3; 077 S3b — the one layout of every `SortDomain` dictionary, checked
+    // after the derivation above and before the typer. No row is stored: a sort's `SortDomain`
+    // and `Fillable` are made at the call (`typing::domain_made_at_the_call`).
     all_errors.extend(super::sort_domain_derive::run(kb));
     mark!("sort_domain_derive::run");
     // WI-352/WI-353: derive `flow(kind, from, to)` facts from operation bodies
@@ -55977,11 +56018,13 @@ impl<'a> Loader<'a> {
         // W[A] … provides SortDomain[T = A]`, a row at every type, gave three errors beside its
         // refusal (the domain layout check; two cyclic `Fillable` resolutions, through the row
         // the forwarding had made of it).
-        if let Some((at, arrow)) = super::typing::sort_domain_off_its_carrier(self.kb, domain, &spec_value) {
+        if let Some((at, how)) =
+            super::typing::sort_domain_off_its_carrier(self.kb, domain, &spec_value)
+        {
             self.errors.push(LoadError::SortDomainOffItsCarrier {
                 provider: self.kb.qualified_name_of(domain).to_string(),
                 at,
-                arrow,
+                how,
                 span: pc.span,
             });
             return;

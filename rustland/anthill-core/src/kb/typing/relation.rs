@@ -4247,7 +4247,8 @@ pub(super) fn sort_domain_route(
     }
     // 077 S3b.6b++ — an ARROW's provider is `Function`'s at the application it is: one provider
     // per argument, as every sort's (`Function provides SortDomain[T = Function[A = A, B = B, E =
-    // E]] :- SortDomain[T = A], SortDomain[T = B], SortDomain[T = E]`, `sort_domain_derive`).
+    // E]] :- SortDomain[T = A], SortDomain[T = B], SortDomain[T = E]`, made at the call,
+    // `domain_made_at_the_call`).
     let ty = arrow_as_function(kb, &ty).unwrap_or(ty);
     // 077 S3b.6b++ — a CLOSED EFFECT ROW's provider holds one provider per label, under the row's
     // head; an open one names no one type, and has none.

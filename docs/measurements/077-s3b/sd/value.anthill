@@ -1,0 +1,31 @@
+-- 077 S3b, the `SortDomain` step: a value of a sort with a domain where a `SortDomain` or a
+-- `Fillable` is expected. Each loaded with the rows stored, and each was refused made at the call
+-- until `typing::made_domain_view`, "expected SortDomain, got Colour".
+namespace sdvalue
+  import anthill.prelude.{Int64, List}
+  import anthill.reflect.{SortDomain, Fillable}
+  sort Colour
+    entity red
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+  sort Holder
+    entity holder(d: SortDomain)
+  end
+  sort D
+    operation f(x: SortDomain) -> Int64 = 1
+    operation fC(x: SortDomain[T = Colour]) -> Int64 = 2
+    operation fW(x: SortDomain[T = Wrap[T = Colour]]) -> Int64 = 3
+    operation fF(x: Fillable) -> Int64 = 4
+    operation size(h: Holder) -> Int64 = 5
+    operation count(xs: List[T = SortDomain]) -> Int64 = 6
+    operation viaArg() -> Int64 = f(red)
+    operation viaColour() -> Int64 = fC(red)
+    operation viaWrap() -> Int64 = fW(wrap(v: red))
+    operation viaFillable() -> Int64 = fF(wrap(v: red))
+    operation viaField() -> Int64 = size(holder(d: red))
+    operation viaList() -> Int64 = count([red])
+  end
+  rule r(?x: SortDomain) :- ?x = red
+end

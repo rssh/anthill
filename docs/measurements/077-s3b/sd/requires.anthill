@@ -1,0 +1,26 @@
+-- 077 S3b, the `SortDomain` step: a sort whose `requires` nothing provides.
+namespace sdr
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+
+  sort Base2 end
+  sort Hue
+    requires Base2
+    entity hr
+    entity hg
+  end
+
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[T = X] =
+      Wrap[T = X].el.takeN(9).length()
+    operation hues() -> Int64 effects {Error} = countAt[X = Hue]()
+  end
+
+  rule colH(?x: Hue) :- true
+  rule chkH(?x) :- SortDomain[T = Hue].check(?x)
+  rule qHues(?n) :- ?n <=> Driver.hues()
+end

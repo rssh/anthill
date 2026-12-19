@@ -1,0 +1,28 @@
+-- `Tag` writes its domain at the bare `Tag`: no condition reads `T`.
+namespace sdbaretag
+  import anthill.prelude.{Int64, Bool, Error}
+  import anthill.reflect.{SortDomain}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  sort Tag[T]
+    entity tag
+    provides SortDomain[Tag] where
+      rule fill(tag) :- true
+    end
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+    rule el(?x: T) :- true
+  end
+  sort Driver
+    operation countAt[X]() -> Int64 effects {Error} requires SortDomain[X] =
+      Wrap[X].el.takeN(5).length()
+    operation atColour() -> Int64 effects {Error} = countAt[Tag[Colour]]()
+    operation atBool() -> Int64 effects {Error} = countAt[Tag[Bool]]()
+  end
+  rule qAtColour(?n) :- ?n <=> Driver.atColour()
+  rule qAtBool(?n) :- ?n <=> Driver.atBool()
+end

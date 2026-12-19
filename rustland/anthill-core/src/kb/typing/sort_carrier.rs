@@ -625,30 +625,89 @@ fn carrier_binding(kb: &KnowledgeBase, tv: Symbol, spec_view: &Value) -> Option<
 }
 
 /// Proposal 077 §5.1, its question 5 (WI-20261127-V69PS S3.1) — is `provider`'s provision of
-/// `spec_view` a `SortDomain` written OFF ITS CARRIER? The type it is written at, displayed, where
-/// it is; `None` for any other provision. A type has one domain, its carrier's — the sort the type
-/// is — and a WITNESS (`sort W … provides SortDomain[T = Colour]`) would give `Colour` a second
-/// one; so would a sort that writes its parameter's domain (`sort W[A] … provides SortDomain[T =
-/// A]`), at every type.
+/// `spec_view` a `SortDomain` written OFF ITS CARRIER? The type it is written at, displayed, and
+/// how it misses, where it does; `None` for any other provision. A type has one domain, its
+/// carrier's — the sort the type is — and a WITNESS (`sort W … provides SortDomain[T = Colour]`)
+/// would give `Colour` a second one; so would a sort that writes its parameter's domain (`sort
+/// W[A] … provides SortDomain[T = A]`), at every type.
+///
+/// And a sort has ONE domain, for every type of it (077 S3b, the `SortDomain` step; decided with
+/// the user 2026-12-16, "One domain per sort"): written on its own sort, the type is the sort's
+/// own ([`binds_its_own_parameters`]). One written for one type only (`sort Inside[T] …
+/// provides SortDomain[T = Inside[T = Colour]]`) is refused. MEASURED before
+/// (`docs/measurements/077-s3b/sd/`, at 9637f3be6): it loaded, and a typed column at
+/// `Inside[T = Bool]` ran the domain written for `Inside[T = Colour]` and answered nothing,
+/// silently, where a call's search refused `SortDomain[T = Inside[T = Bool]]` at load.
 ///
 /// The carrier is read as the derivations read it ([`dictionary_carrier_bucket`]): the binding's
 /// head, or the provider where the provision binds nothing. A tuple is no sort's and has its own
-/// refusal ([`written_tuple_provisions`]): `None` here, so a provision is refused once. Beside
-/// the type, whether it is an arrow's, which has no sort to write a domain in.
+/// refusal ([`written_tuple_provisions`]): `None` here, so a provision is refused once.
 pub(crate) fn sort_domain_off_its_carrier(
     kb: &KnowledgeBase,
     provider: Symbol,
     spec_view: &Value,
-) -> Option<(String, bool)> {
+) -> Option<(String, crate::kb::load::DomainOffItsCarrier)> {
+    use crate::kb::load::DomainOffItsCarrier;
     let sort_domain = kb.canonical_sort_sym(kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?);
     if spec_base_functor(kb, spec_view).map(|s| kb.canonical_sort_sym(s)) != Some(sort_domain) {
         return None;
     }
     let &tv = sort_carrier(kb, sort_domain).type_vars.first()?;
     let binding = carrier_binding(kb, tv, spec_view)?;
-    match carrier_view_bucket(kb, &binding) {
-        Some(CarrierBucket::Tuple) => None,
-        Some(CarrierBucket::Sort(s)) if s == kb.canonical_sort_sym(provider) => None,
-        bucket => Some((type_display_name_value(kb, &binding), bucket == Some(CarrierBucket::Arrow))),
+    let how = match carrier_view_bucket(kb, &binding) {
+        Some(CarrierBucket::Tuple) => return None,
+        Some(CarrierBucket::Sort(s)) if s == kb.canonical_sort_sym(provider) => {
+            if binds_its_own_parameters(kb, provider, &binding) {
+                return None;
+            }
+            DomainOffItsCarrier::OneTypeOnly { own: own_type_display(kb, provider) }
+        }
+        Some(CarrierBucket::Arrow) => DomainOffItsCarrier::Arrow,
+        _ => DomainOffItsCarrier::Witness,
+    };
+    Some((type_display_name_value(kb, &binding), how))
+}
+
+/// Is `binding`, a type headed by `sort`, the sort's OWN type: each of its parameters bound to
+/// itself (`Inside[T = T]`) or left out, which is open at every type (kernel-language §6.3)? A
+/// parameter bound to anything else — a type (`Inside[T = Colour]`), another of the sort's
+/// parameters (`Pair[A = A, B = A]`) — names some of the sort's types only.
+///
+/// A sort's own parameter reads as the parameter's symbol, or as the variable that stands for it
+/// ([`KnowledgeBase::type_param_of_canonical_var`]); a variable that stands for no parameter is a
+/// slot left open, as [`super::synth`]'s unwritten-parameter reader tells them apart.
+fn binds_its_own_parameters(kb: &KnowledgeBase, sort: Symbol, binding: &Value) -> bool {
+    kb.type_param_syms_of(sort).iter().all(|&p| {
+        let Some(arg) = binding.named_field(kb, kb.local_name_of(p)).map(|a| a.to_value()) else {
+            return true;
+        };
+        let is_p = |q: Symbol| kb.canonical_sym(q) == kb.canonical_sym(p);
+        match extract_type(kb, &arg) {
+            TypeExtractor::SortRef(q) => is_p(q),
+            TypeExtractor::FlexVar { .. } => match kb.value_global_var(&arg) {
+                Some(vid) => kb.type_param_of_canonical_var(vid).is_none_or(is_p),
+                None => true,
+            },
+            _ => false,
+        }
+    })
+}
+
+/// `sort`'s own type, displayed for a refusal: `Inside[T = T]`, each parameter bound to itself;
+/// the sort's name alone where it has none.
+fn own_type_display(kb: &KnowledgeBase, sort: Symbol) -> String {
+    let name = short_name_of(kb.local_name_of(sort)).to_string();
+    let params: Vec<String> = kb
+        .type_param_syms_of(sort)
+        .iter()
+        .map(|&p| {
+            let short = short_name_of(kb.local_name_of(p));
+            format!("{short} = {short}")
+        })
+        .collect();
+    if params.is_empty() {
+        name
+    } else {
+        format!("{name}[{}]", params.join(", "))
     }
 }
