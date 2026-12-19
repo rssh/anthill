@@ -117,6 +117,193 @@ pub(super) fn check_apply_iter(
     spec_row.settle(env, result)
 }
 
+/// What every outcome of [`check_apply_call`] reads of the call once its held views are
+/// known (`held_views` there): the call, where it is, the operation it names, and what the
+/// call supplies. Nothing of it changes from that point on, so each outcome reads it here
+/// rather than restating it.
+struct ThisCall<'a> {
+    env: &'a TypingEnv,
+    flow: &'a FlowEnv,
+    occ: &'a Rc<NodeOccurrence>,
+    fn_sym: Symbol,
+    op: &'a OperationInfoFull,
+    pos_call_params: &'a [Option<usize>],
+    named_args: &'a [(Symbol, Rc<NodeOccurrence>)],
+    pos_results: &'a [Result<TypeResult, TypeError>],
+    named_results: &'a [Result<TypeResult, TypeError>],
+    call_view: &'a CallToOverride<'a>,
+    arg_effects: &'a [Value],
+    selections: &'a [InstanceSelection],
+    projection_receivers: &'a HashMap<Symbol, Value>,
+    held_views: &'a [HeldSpecView],
+    span: Option<Span>,
+}
+
+impl ThisCall<'_> {
+    /// The call's result: `ty`, with `effects`, at its node in its env.
+    fn done(&self, ty: Value, effects: Vec<Value>) -> Result<TypeResult, TypeError> {
+        Ok(TypeResult {
+            ty,
+            env: self.env.clone(),
+            effects,
+            node: Rc::clone(self.occ),
+        })
+    }
+
+    /// [`stamp_spec_op_supply`] for this call at `subst`.
+    fn stamp(&self, kb: &mut KnowledgeBase, subst: &Substitution) -> Result<(), TypeError> {
+        stamp_spec_op_supply(
+            kb,
+            self.env,
+            self.occ,
+            self.fn_sym,
+            subst,
+            self.selections,
+            self.projection_receivers,
+            self.held_views,
+            self.span,
+        )
+    }
+
+    /// The [`OpSupplyCtx`] of this call at `subst`.
+    fn supply<'s>(&'s self, subst: &'s Substitution) -> OpSupplyCtx<'s> {
+        OpSupplyCtx {
+            subst,
+            caller_requires: self.env.enclosing_frame_chain(),
+            param_rigids: self.env.param_rigids(),
+            selected: self.selections,
+            enclosing_op: self.env.enclosing_op(),
+            param_arg_types: self.projection_receivers,
+            held: self.held_views,
+        }
+    }
+
+    /// [`classify_pin_or_apply_within`]: this call pinned to `target`, entered with `tree`
+    /// where there is one, at `subst`.
+    fn pin(
+        &self,
+        kb: &mut KnowledgeBase,
+        target: Symbol,
+        tree: Option<ResolvedRequiresNode>,
+        subst: &Substitution,
+    ) -> Result<(), TypeError> {
+        classify_pin_or_apply_within(
+            kb,
+            self.occ,
+            self.fn_sym,
+            target,
+            self.env.enclosing_sort(),
+            tree,
+            Some(&self.supply(subst)),
+        )
+    }
+
+    /// This call pinned to `target` — a member, or the operation itself, whose default body
+    /// runs — and entered with `tree` where there is one: the effects the pinned operation
+    /// charges, its classification ([`Self::pin`]), and the call's result `ty`.
+    #[allow(clippy::too_many_arguments)]
+    fn pinned(
+        &self,
+        kb: &mut KnowledgeBase,
+        target: Symbol,
+        tree: Option<ResolvedRequiresNode>,
+        subst: &Substitution,
+        spec_row: &mut SpecRowVerdict,
+        ty: Value,
+        mut effects: Vec<Value>,
+    ) -> Result<TypeResult, TypeError> {
+        if target != self.fn_sym {
+            effects = self.pinned_effects(kb, target, None, subst, spec_row, effects)?;
+        }
+        self.pin(kb, target, tree, subst)?;
+        self.done(ty, effects)
+    }
+
+    /// This call classified as `class`, its supply stamped ([`Self::stamp`]), and its
+    /// result `ty`.
+    fn classified(
+        &self,
+        kb: &mut KnowledgeBase,
+        class: CallClass,
+        subst: &Substitution,
+        ty: Value,
+        effects: Vec<Value>,
+    ) -> Result<TypeResult, TypeError> {
+        self.occ.set_classification(class);
+        self.stamp(kb, subst)?;
+        self.done(ty, effects)
+    }
+
+    /// Proposal 073 §2 — a call on a value of an abstract type runs the member the value's
+    /// instance holds ([`instance_receiver_sort`], [`instance_member`]): the call's class.
+    fn on_instance(&self, kb: &KnowledgeBase, spec_sort: Symbol) -> Option<CallClass> {
+        let abstract_sort = instance_receiver_sort(
+            kb,
+            self.op,
+            spec_sort,
+            self.pos_call_params,
+            self.named_args,
+            self.pos_results,
+            self.named_results,
+        )?;
+        let member = instance_member(kb, abstract_sort, self.fn_sym)?;
+        Some(CallClass::OnInstance {
+            spec_op_sym: self.fn_sym,
+            abstract_sort,
+            member,
+        })
+    }
+
+    /// [`call_at_own_instance`] for this call at `subst`.
+    fn at_own_instance(
+        &self,
+        kb: &mut KnowledgeBase,
+        subst: &Substitution,
+        spec_sort: Symbol,
+    ) -> Option<CallClass> {
+        call_at_own_instance(
+            kb,
+            self.env,
+            subst,
+            self.op,
+            self.fn_sym,
+            spec_sort,
+            self.pos_call_params,
+            self.named_args,
+            self.pos_results,
+            self.named_results,
+        )
+    }
+
+    /// [`effects_of_pinned_call`] for this call pinned to `target` (`impl_op` its info,
+    /// where the caller has it), the row starting from `before`.
+    fn pinned_effects(
+        &self,
+        kb: &mut KnowledgeBase,
+        target: Symbol,
+        impl_op: Option<&OperationInfoFull>,
+        subst: &Substitution,
+        spec_row: &mut SpecRowVerdict,
+        before: Vec<Value>,
+    ) -> Result<Vec<Value>, TypeError> {
+        effects_of_pinned_call(
+            kb,
+            self.flow,
+            target,
+            impl_op,
+            self.op,
+            self.call_view,
+            subst,
+            self.span,
+            RowAtPin {
+                arg_effects: self.arg_effects,
+                spec_row,
+                before,
+            },
+        )
+    }
+}
+
 fn check_apply_call(
     kb: &mut KnowledgeBase,
     env: &TypingEnv,
@@ -1037,9 +1224,9 @@ fn check_apply_call(
             fill_open_spec_params(kb, &mut subst, sort, &refs);
         }
 
-        // WI-379: synthesize from the ARGUMENTS first (the two loops below);
+        // WI-379: synthesize from the ARGUMENTS first (the loop below);
         // the caller-side `expected` is consulted only AFTER (moved below the
-        // arg loops), so it fills still-free type params without overriding any
+        // argument loop), so it fills still-free type params without overriding any
         // that an argument pinned.
         let mut arg_effects: Vec<Value> = Vec::new();
         // WI-506 / WI-20260823-4GBQV: each argument by the parameter it binds, as [`arg_place`]
@@ -1067,8 +1254,8 @@ fn check_apply_call(
         // Populated only when the op has a projection.
         let mut param_to_arg_type: HashMap<Symbol, Value> = HashMap::new();
         // WI-329: (callback parameter, its declared type, actual argument type) per callable
-        // parameter — the input to `infer_discharged_row_tails`, which runs after BOTH
-        // arg loops because a row tail's lower bound is the UNION over every parameter
+        // parameter — the input to `infer_discharged_row_tails`, which runs after the
+        // argument loop because a row tail's lower bound is the UNION over every parameter
         // naming it. Empty for an op with no type parameters (the gate at each push).
         let mut callback_pairs: Vec<(Symbol, Value, Value)> = Vec::new();
         // WI-20261124-H31PJ: (declared, actual) per argument of an operation with a
@@ -1107,19 +1294,35 @@ fn check_apply_call(
         // still a variable when their turn came, met after every other argument.
         let mut written_at: Vec<Option<Value>> = vec![None; pos_args.len() + named_args.len()];
         let mut waiting: Vec<(usize, Symbol, Value)> = Vec::new();
-        for (i, arg_occ) in pos_args.iter().enumerate() {
-            let call_param = pos_call_params[i].and_then(|p| op.params.get(p));
-            if let Some((param_sym, _)) = call_param {
+        // Each argument at the parameter it binds, positional then named, indexed as
+        // `written_at` is. WI-426: a label is matched to its parameter by name, and every
+        // per-call map is keyed by the PARAM symbol (not the use-site label symbol), so this
+        // loop, the projection eliminator and `places` agree on one key. Matched before the
+        // loop: what a label names does not change as the arguments unify.
+        let mut at_params: Vec<_> = pos_args
+            .iter()
+            .enumerate()
+            .map(|(i, arg_occ)| {
+                let param = pos_call_params[i].and_then(|p| op.params.get(p));
+                (param.map(|(s, t)| (*s, t.clone())), arg_occ, &pos_results[i], &bind_pos[i])
+            })
+            .collect();
+        at_params.extend(named_args.iter().enumerate().map(|(i, (arg_name, arg_occ))| {
+            let param = match_named_arg_param(kb, &op.params, *arg_name);
+            (param.map(|(s, t)| (*s, t.clone())), arg_occ, &named_results[i], &bind_named[i])
+        }));
+        for (at, (call_param, arg_occ, result, bind)) in at_params.into_iter().enumerate() {
+            if let Some((param_sym, _)) = &call_param {
                 // WI-506 / WI-20260823-4GBQV: a variable re-keys everything; a field path's
                 // head or a nullary-constructor place only the effects; a placeless argument
                 // nothing, and the EFFECT re-key must not mint a label the DECLARATION cannot
                 // spell. [`ArgPlaces`] decides, of the argument as the call's typing left it.
-                places.record(kb, *param_sym, typed_arg(arg_occ, pos_results[i].as_ref().ok()));
+                places.record(kb, *param_sym, typed_arg(arg_occ, result.as_ref().ok()));
             }
-            if let Ok(ref arg_result) = pos_results[i] {
+            if let Ok(arg_result) = result {
                 // WI-341 Stage A: the param type is `Value` (`Value::TermView`),
                 // unified carrier-agnostically — no `TermIdView` wrap.
-                if let Some((param_sym, param_type)) = call_param {
+                if let Some((param_sym, param_type)) = &call_param {
                     // WI-398: a param whose declared type IS / CONTAINS a projection
                     // (`k: s.cell.T`) cannot be unified against its raw `ExprCarried` —
                     // the receiver param's type-args are not yet projected, and an
@@ -1146,24 +1349,24 @@ fn check_apply_call(
                     };
                     let waits = matches!(written, WrittenAtSlot::Waits);
                     if waits {
-                        waiting.push((i, *param_sym, param_type.clone()));
+                        waiting.push((at, *param_sym, param_type.clone()));
                     }
                     if let WrittenAtSlot::At(ty) = written {
-                        written_at[i] = Some(ty);
+                        written_at[at] = Some(ty);
                     }
-                    let own_ty = written_at[i].as_ref().unwrap_or(&arg_result.ty).clone();
+                    let own_ty = written_at[at].as_ref().unwrap_or(&arg_result.ty).clone();
                     // A callback as its slot reads it: its own parameters in the slot's
                     // names, and none of them a label the slot's row variable takes.
                     let at_slot = if deferred || waits {
                         None
                     } else {
                         callback_at_slot(kb, env, &mut subst, *param_sym, param_type, &own_ty)
-                            .or_else(|| written_at[i].clone())
+                            .or_else(|| written_at[at].clone())
                     };
                     if !deferred && !waits {
                         // A constructed argument binds at its opened type ([`CallOpening`]).
                         let arg_ty = at_slot.as_ref().unwrap_or(&arg_result.ty);
-                        let arg_ty = match (&at_slot, &bind_pos[i]) {
+                        let arg_ty = match (&at_slot, bind) {
                             (None, Ok(bound)) => &bound.ty,
                             _ => arg_ty,
                         };
@@ -1199,7 +1402,7 @@ fn check_apply_call(
                         constructor_args.push((param_type.clone(), arg_result.ty.clone()));
                     }
                     // WI-329: the (declared, actual) pairs the discharge inference reads
-                    // after BOTH loops ([`callback_pair_recorded`]).
+                    // after this loop ([`callback_pair_recorded`]).
                     if callback_pair_recorded(kb, &op, param_type) {
                         callback_pairs.push((
                             *param_sym,
@@ -1211,96 +1414,6 @@ fn check_apply_call(
                 merge_effects_into(kb, &mut arg_effects, &arg_result.effects);
             }
         }
-
-        for (i, (arg_name, arg_occ)) in named_args.iter().enumerate() {
-            // WI-426: match the label to its param by name, then key the per-call
-            // maps by the PARAM symbol (not the use-site label symbol) so the
-            // positional loop above, the projection eliminator, and `places`
-            // all agree on one key.
-            let matched =
-                match_named_arg_param(kb, &op.params, *arg_name).map(|(s, t)| (*s, t.clone()));
-            if let Some((param_sym, _)) = &matched {
-                // See the positional loop.
-                places.record(kb, *param_sym, typed_arg(arg_occ, named_results[i].as_ref().ok()));
-            }
-            if let Ok(ref arg_result) = named_results[i] {
-                if let Some((param_sym, param_type)) = &matched {
-                    // WI-398: defer a projection param's unify (see the positional loop).
-                    let deferred = op_has_projection && value_contains_projection(kb, param_type);
-                    // See the positional loop.
-                    let coerced = (!deferred)
-                        .then(|| some_coerced_slot(kb, &subst, param_type, &arg_result.ty))
-                        .flatten();
-                    let param_type = coerced.as_ref().unwrap_or(param_type);
-                    let before = (!deferred && solving.is_some()).then(|| subst.clone());
-                    let written = if deferred {
-                        WrittenAtSlot::NotWritten
-                    } else {
-                        callable_written_at_slot(kb, &mut subst, arg_result, param_type)
-                    };
-                    let waits = matches!(written, WrittenAtSlot::Waits);
-                    let at = pos_args.len() + i;
-                    if waits {
-                        waiting.push((at, *param_sym, (*param_type).clone()));
-                    }
-                    if let WrittenAtSlot::At(ty) = written {
-                        written_at[at] = Some(ty);
-                    }
-                    let own_ty = written_at[at].as_ref().unwrap_or(&arg_result.ty).clone();
-                    let at_slot = if deferred || waits {
-                        None
-                    } else {
-                        callback_at_slot(kb, env, &mut subst, *param_sym, param_type, &own_ty)
-                            .or_else(|| written_at[at].clone())
-                    };
-                    if !deferred && !waits {
-                        let arg_ty = at_slot.as_ref().unwrap_or(&arg_result.ty);
-                        // See the positional loop.
-                        let arg_ty = match (&at_slot, &bind_named[i]) {
-                            (None, Ok(bound)) => &bound.ty,
-                            _ => arg_ty,
-                        };
-                        let slot =
-                            slot_at_argument_row(kb, &subst, &op, *param_sym, param_type, arg_ty);
-                        let refused_from = subst.occurs_refusals.len();
-                        let unified = unify_arg_with_param(
-                            kb,
-                            &mut subst,
-                            arg_ty,
-                            slot.as_ref().unwrap_or(param_type),
-                            receiverless_sort,
-                        );
-                        refuse_no_finite_type(kb, &subst, unified, refused_from, fn_sym, *param_sym, span)?;
-                        // WI-20260904-50B2K part (c) — REPORT HERE, not at a return.
-                        // `check_apply_iter` has 22 exits and an argument's solving is
-                        // complete the moment its unification is: reporting at one exit
-                        // measured EMPTY at the reader, because `twice(v)` leaves by a
-                        // different one. This is also the exact site the probe saw
-                        // `?param` bound at, so it is where the population lives rather
-                        // than merely where a `defer` would have run.
-                        if let Some(before) = &before {
-                            report_walk_solutions(kb, solving.as_deref_mut(), before, &mut subst, unified, ShapeSite { fn_sym, param: Some(*param_sym), span })?;
-                        }
-                    }
-                    if needs_param_arg_types {
-                        param_to_arg_type.insert(*param_sym, arg_result.ty.clone());
-                    }
-                    if constructor_param {
-                        constructor_args.push((param_type.clone(), arg_result.ty.clone()));
-                    }
-                    // WI-329 — see the positional loop.
-                    if callback_pair_recorded(kb, &op, param_type) {
-                        callback_pairs.push((
-                            *param_sym,
-                            (*param_type).clone(),
-                            at_slot.unwrap_or_else(|| arg_result.ty.clone()),
-                        ));
-                    }
-                }
-                merge_effects_into(kb, &mut arg_effects, &arg_result.effects);
-            }
-        }
-
         // The callables whose slot `A` waited: the other arguments have pinned what they pin.
         // A slot still undecided takes the callable's own tuple (`A := (a: Int64, b: Int64)`
         // for `two`), which is then the tuple it was minted at.
@@ -1658,12 +1771,25 @@ fn check_apply_call(
         // (aggregating sibling mismatches) rather than building its return type.
         let mut arg_type_errors: Vec<TypeError> = Vec::new();
         // WI-408: bare-`T`-vs-`Option[T]` args accepted via some-coercion —
-        // (child-index, declared Option type), materialized after the loops.
+        // (child-index, declared Option type), materialized after the loop.
         let mut some_wraps: Vec<(usize, Value)> = Vec::new();
         // The parameters whose argument it wraps, for the second look ([`recheck_arguments_left_open`]).
         let mut wrapped_params: Vec<Symbol> = Vec::new();
-        for (i, _) in pos_args.iter().enumerate() {
-            if let Ok(ref arg_result) = pos_results[i] {
+        // Each argument at the parameter it binds AS WRITTEN, positional then named, indexed
+        // as `some_wraps` is — WI-426: a label is matched to its parameter by name, not by
+        // symbol identity.
+        let mut at_written: Vec<_> = pos_args
+            .iter()
+            .enumerate()
+            .map(|(i, arg_occ)| {
+                (pos_call_params[i].and_then(|p| written_params.get(p)), arg_occ, &pos_results[i])
+            })
+            .collect();
+        at_written.extend(named_args.iter().enumerate().map(|(i, (arg_name, arg_occ))| {
+            (match_named_arg_param(kb, &written_params, *arg_name), arg_occ, &named_results[i])
+        }));
+        for (at, (written, arg_occ, result)) in at_written.into_iter().enumerate() {
+            if let Ok(arg_result) = result {
                 // WI-374: validate against the param AS WRITTEN, not the
                 // inference-expanded copy (see `written_params` above).
                 // WI-1100: a `None` here is a SURPLUS argument — one that fills no
@@ -1676,9 +1802,7 @@ fn check_apply_call(
                 // rather than any parameter. Checked below beside the arity verdict that
                 // admits it ([`relational_result_column`]), not here, because this loop
                 // pairs arguments to PARAMETERS and that column fills none.
-                if let Some((param_sym, param_type)) =
-                    pos_call_params[i].and_then(|p| written_params.get(p))
-                {
+                if let Some((param_sym, param_type)) = written {
                     // WI-398: validate against the ELIMINATED type for a projection param
                     // (`s.cell.T` → `String`); the raw type for a non-projection param.
                     let param_type = effective_param_types.get(param_sym).unwrap_or(param_type);
@@ -1688,52 +1812,6 @@ fn check_apply_call(
                     // would reject (e.g. a ground `@ {}` arrow), this one names
                     // the offending effect label, where the generic mismatch
                     // prints two identically-displayed arrow types.
-                    if let Some(err) = validate_callback_effect_row(
-                        kb,
-                        env,
-                        &subst,
-                        fn_sym,
-                        *param_sym,
-                        param_type,
-                        &pos_args[i],
-                        &arg_result.ty,
-                        span,
-                    ) {
-                        arg_type_errors.push(err);
-                    } else {
-                        match validate_arg_against_param(
-                            kb,
-                            &mut subst,
-                            &arg_result.ty,
-                            param_type,
-                            span,
-                            TypeErrorContext::OperationArgument {
-                                op_name: fn_sym,
-                                param: *param_sym,
-                            },
-                            Some(&arg_result.node),
-                        ) {
-                            ArgValidation::Ok => {}
-                            ArgValidation::WrapSome { declared } => {
-                                some_wraps.push((i, declared));
-                                wrapped_params.push(*param_sym);
-                            }
-                            ArgValidation::Fail(err) => arg_type_errors.push(err),
-                        }
-                    }
-                }
-            }
-        }
-        for (i, (arg_name, arg_occ)) in named_args.iter().enumerate() {
-            if let Ok(ref arg_result) = named_results[i] {
-                // WI-374: validate against the param AS WRITTEN (see above).
-                // WI-426: match the label to its param by name (not symbol identity).
-                if let Some((param_sym, param_type)) =
-                    match_named_arg_param(kb, &written_params, *arg_name)
-                {
-                    // WI-398: validate against the eliminated projection type (above).
-                    let param_type = effective_param_types.get(param_sym).unwrap_or(param_type);
-                    // WI-440: callback row check first — see the positional loop.
                     if let Some(err) = validate_callback_effect_row(
                         kb,
                         env,
@@ -1761,7 +1839,7 @@ fn check_apply_call(
                         ) {
                             ArgValidation::Ok => {}
                             ArgValidation::WrapSome { declared } => {
-                                some_wraps.push((pos_args.len() + i, declared));
+                                some_wraps.push((at, declared));
                                 wrapped_params.push(*param_sym);
                             }
                             ArgValidation::Fail(err) => arg_type_errors.push(err),
@@ -3201,6 +3279,25 @@ fn check_apply_call(
         // through [`OpSupplyCtx::held`].
         let held_views = held_spec_views(kb, env);
 
+        // What every outcome below reads of the call, fixed from here on ([`ThisCall`]).
+        let this_call = ThisCall {
+            env,
+            flow,
+            occ,
+            fn_sym,
+            op: &op,
+            pos_call_params: &pos_call_params,
+            named_args,
+            pos_results,
+            named_results,
+            call_view: &call_view,
+            arg_effects: &arg_effects,
+            selections: &selections,
+            projection_receivers: &projection_receivers,
+            held_views: &held_views,
+            span,
+        };
+
         // WI-841 (058 §4.4 check 1, binding-precise half): judge every selection
         // against the GOAL it will be applied to, now that argument unification has
         // filled `subst`.
@@ -3321,23 +3418,8 @@ fn check_apply_call(
             // member of the dictionary's own provider where it has one, and this body
             // where it has not, entered with that dictionary either way.
             if read_requirement_by_name(kb, env, occ, &subst, spec_sort, fn_sym, &selections, span)? {
-                stamp_spec_op_supply(
-                    kb,
-                    env,
-                    occ,
-                    fn_sym,
-                    &subst,
-                    &selections,
-                    &projection_receivers,
-                    &held_views,
-                    span,
-                )?;
-                return Ok(TypeResult {
-                    ty: resolved_ret,
-                    env: env.clone(),
-                    effects,
-                    node: Rc::clone(occ),
-                });
+                this_call.stamp(kb, &subst)?;
+                return this_call.done(resolved_ret, effects);
             }
             // WI-1027 moved the two-shape rule (and WI-608's abstract-spec exclusion)
             // into [`statically_pinned_carrier`], shared with the body-less guard.
@@ -3419,86 +3501,23 @@ fn check_apply_call(
                 // supplier the carrier finds is, with its own sort's dictionary.
                 let (target, with_instance) =
                     defaulted_call_target(kb, spec_sort, fn_sym, &tree, span)?.unwrap_or((target, false));
-                if target != fn_sym {
-                    effects = effects_of_pinned_call(
-                        kb,
-                        flow,
-                        target,
-                        None,
-                        &op,
-                        &call_view,
-                        &subst,
-                        span,
-                        RowAtPin {
-                            arg_effects: &arg_effects,
-                            spec_row: &mut *spec_row,
-                            before: effects,
-                        },
-                    )?;
-                }
-                classify_pin_or_apply_within(
+                return this_call.pinned(
                     kb,
-                    occ,
-                    fn_sym,
                     target,
-                    env.enclosing_sort(),
                     with_instance.then_some(tree),
-                    Some(&OpSupplyCtx {
-                        subst: &subst,
-                        caller_requires: env.enclosing_frame_chain(),
-                        param_rigids: env.param_rigids(),
-                        selected: &selections,
-                        enclosing_op: env.enclosing_op(),
-                        param_arg_types: &projection_receivers,
-                        held: &held_views,
-                    }),
-                )?;
-                return Ok(TypeResult {
-                    ty: resolved_ret,
-                    env: env.clone(),
+                    &subst,
+                    spec_row,
+                    resolved_ret,
                     effects,
-                    node: Rc::clone(occ),
-                });
+                );
             }
             // Proposal 073 §2 — a defaulted operation called on a value of an abstract type runs
             // the receiver instance's operation, its member or this body, as the call runs.
             if matches!(recv_carrier, ReceiverCarrier::Abstract | ReceiverCarrier::NotApplicable)
                 && env.in_evaluated_body()
             {
-                if let Some(abstract_sort) = instance_receiver_sort(
-                    kb,
-                    &op,
-                    spec_sort,
-                    &pos_call_params,
-                    named_args,
-                    pos_results,
-                    named_results,
-                )
-                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
-                {
-                    let (abstract_sort, member) = abstract_sort;
-                    occ.set_classification(CallClass::OnInstance {
-                        spec_op_sym: fn_sym,
-                        abstract_sort,
-                        member,
-                    });
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret,
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                if let Some(class) = this_call.on_instance(kb, spec_sort) {
+                    return this_call.classified(kb, class, &subst, resolved_ret, effects);
                 }
             }
             // Where the arguments are silent, what the call's own bracket or expected type
@@ -3723,20 +3742,13 @@ fn check_apply_call(
                 // fill — fall through and run the spec's default body.
                 if let Some(only) = chosen {
                     let impl_op = only.target;
-                    effects = effects_of_pinned_call(
+                    effects = this_call.pinned_effects(
                         kb,
-                        flow,
                         impl_op,
                         None,
-                        &op,
-                        &call_view,
                         &subst,
-                        span,
-                        RowAtPin {
-                            arg_effects: &arg_effects,
-                            spec_row: &mut *spec_row,
-                            before: effects,
-                        },
+                        spec_row,
+                        effects,
                     )?;
                     // WI-1093: RESOLVE THE SPEC AT THE PINNED CARRIER and hand the tree to
                     // the shared tail, which emits it as the callee's `dispatch_dict`
@@ -3837,29 +3849,8 @@ fn check_apply_call(
                         &selections,
                         env.sub_goal_requires(),
                     );
-                    classify_pin_or_apply_within(
-                        kb,
-                        occ,
-                        fn_sym,
-                        impl_op,
-                        env.enclosing_sort(),
-                        resolved_tree,
-                        Some(&OpSupplyCtx {
-                            subst: &subst,
-                            caller_requires: env.enclosing_frame_chain(),
-                            param_rigids: env.param_rigids(),
-                            selected: &selections,
-                            enclosing_op: env.enclosing_op(),
-                            param_arg_types: &projection_receivers,
-                            held: &held_views,
-                        }),
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret,
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    this_call.pin(kb, impl_op, resolved_tree, &subst)?;
+                    return this_call.done(resolved_ret, effects);
                 }
                 // NO SUPPLIER AT THE CARRIER: the default runs at the carrier's instance, the
                 // dictionary its provision gives, which the default's own calls read
@@ -3897,29 +3888,8 @@ fn check_apply_call(
                         if kb.canonical_sym(*target) == kb.canonical_sym(fn_sym)
                             && tree.impl_sort().is_some_and(|p| !same_sort_canonical(kb, p, spec_sort))
                         {
-                            classify_pin_or_apply_within(
-                                kb,
-                                occ,
-                                fn_sym,
-                                fn_sym,
-                                env.enclosing_sort(),
-                                Some(tree),
-                                Some(&OpSupplyCtx {
-                                    subst: &subst,
-                                    caller_requires: env.enclosing_frame_chain(),
-                                    param_rigids: env.param_rigids(),
-                                    selected: &selections,
-                                    enclosing_op: env.enclosing_op(),
-                                    param_arg_types: &projection_receivers,
-                                    held: &held_views,
-                                }),
-                            )?;
-                            return Ok(TypeResult {
-                                ty: resolved_ret,
-                                env: env.clone(),
-                                effects,
-                                node: Rc::clone(occ),
-                            });
+                            this_call.pin(kb, fn_sym, Some(tree), &subst)?;
+                            return this_call.done(resolved_ret, effects);
                         }
                     }
                 }
@@ -4064,46 +4034,15 @@ fn check_apply_call(
                     if let Some((target, with_instance)) =
                         defaulted_call_target(kb, spec_sort, fn_sym, &tree, span)?
                     {
-                        if target != fn_sym {
-                            effects = effects_of_pinned_call(
-                                kb,
-                                flow,
-                                target,
-                                None,
-                                &op,
-                                &call_view,
-                                &subst,
-                                span,
-                                RowAtPin {
-                                    arg_effects: &arg_effects,
-                                    spec_row: &mut *spec_row,
-                                    before: effects,
-                                },
-                            )?;
-                        }
-                        classify_pin_or_apply_within(
+                        return this_call.pinned(
                             kb,
-                            occ,
-                            fn_sym,
                             target,
-                            env.enclosing_sort(),
                             with_instance.then_some(tree),
-                            Some(&OpSupplyCtx {
-                                subst: &subst,
-                                caller_requires: env.enclosing_frame_chain(),
-                                param_rigids: env.param_rigids(),
-                                selected: &selections,
-                                enclosing_op: env.enclosing_op(),
-                                param_arg_types: &projection_receivers,
-                                held: &held_views,
-                            }),
-                        )?;
-                        return Ok(TypeResult {
-                            ty: resolved_ret,
-                            env: env.clone(),
+                            &subst,
+                            spec_row,
+                            resolved_ret,
                             effects,
-                            node: Rc::clone(occ),
-                        });
+                        );
                     }
                 }
             }
@@ -4279,46 +4218,15 @@ fn check_apply_call(
                             None
                         };
                         if let Some((target, with_instance)) = target {
-                            if target != fn_sym {
-                                effects = effects_of_pinned_call(
-                                    kb,
-                                    flow,
-                                    target,
-                                    None,
-                                    &op,
-                                    &call_view,
-                                    &subst,
-                                    span,
-                                    RowAtPin {
-                                        arg_effects: &arg_effects,
-                                        spec_row: &mut *spec_row,
-                                        before: effects,
-                                    },
-                                )?;
-                            }
-                            classify_pin_or_apply_within(
+                            return this_call.pinned(
                                 kb,
-                                occ,
-                                fn_sym,
                                 target,
-                                env.enclosing_sort(),
                                 with_instance.then_some(tree),
-                                Some(&OpSupplyCtx {
-                                    subst: &subst,
-                                    caller_requires: env.enclosing_frame_chain(),
-                                    param_rigids: env.param_rigids(),
-                                    selected: &selections,
-                                    enclosing_op: env.enclosing_op(),
-                                    param_arg_types: &projection_receivers,
-                                    held: &held_views,
-                                }),
-                            )?;
-                            return Ok(TypeResult {
-                                ty: resolved_ret,
-                                env: env.clone(),
+                                &subst,
+                                spec_row,
+                                resolved_ret,
                                 effects,
-                                node: Rc::clone(occ),
-                            });
+                            );
                         }
                     }
                 }
@@ -4407,23 +4315,8 @@ fn check_apply_call(
                         span,
                         solving.as_deref_mut(),
                     );
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret,
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    this_call.stamp(kb, &subst)?;
+                    return this_call.done(resolved_ret, effects);
                 }
             }
             // Proposal 073 §6.2 — A DEFAULTED OPERATION AT A TYPE PARAMETER owes that type's
@@ -4465,19 +4358,7 @@ fn check_apply_call(
                     // a type parameter. A requirement at that projection — written, or the
                     // instance a parameter typed at the spec is (073 §2) — answers as it does
                     // for a body-less operation.
-                    let own_or_required = call_at_own_instance(
-                        kb,
-                        env,
-                        &subst,
-                        &op,
-                        fn_sym,
-                        spec_sort,
-                        &pos_call_params,
-                        named_args,
-                        pos_results,
-                        named_results,
-                    )
-                    .or_else(|| {
+                    let own_or_required = this_call.at_own_instance(kb, &subst, spec_sort).or_else(|| {
                         // At a type parameter the licence above has read every clause already.
                         if !at_projection {
                             return None;
@@ -4509,31 +4390,11 @@ fn check_apply_call(
                                 span,
                                 solving.as_deref_mut(),
                             );
-                            stamp_spec_op_supply(
-                                kb,
-                                env,
-                                occ,
-                                fn_sym,
-                                &subst,
-                                &selections,
-                                &projection_receivers,
-                                &held_views,
-                                span,
-                            )?;
+                            this_call.stamp(kb, &subst)?;
                         }
                         Some(class) => {
                             occ.set_classification(class);
-                            stamp_spec_op_supply(
-                                kb,
-                                env,
-                                occ,
-                                fn_sym,
-                                &subst,
-                                &selections,
-                                &projection_receivers,
-                                &held_views,
-                                span,
-                            )?;
+                            this_call.stamp(kb, &subst)?;
                         }
                         None => {
                             if let Some(elsewhere) =
@@ -4573,46 +4434,15 @@ fn check_apply_call(
                                 if let Some((target, with_instance)) =
                                     defaulted_call_target(kb, spec_sort, fn_sym, &tree, span)?
                                 {
-                                    if target != fn_sym {
-                                        effects = effects_of_pinned_call(
-                                            kb,
-                                            flow,
-                                            target,
-                                            None,
-                                            &op,
-                                            &call_view,
-                                            &subst,
-                                            span,
-                                            RowAtPin {
-                                                arg_effects: &arg_effects,
-                                                spec_row: &mut *spec_row,
-                                                before: effects,
-                                            },
-                                        )?;
-                                    }
-                                    classify_pin_or_apply_within(
+                                    return this_call.pinned(
                                         kb,
-                                        occ,
-                                        fn_sym,
                                         target,
-                                        env.enclosing_sort(),
                                         with_instance.then_some(tree),
-                                        Some(&OpSupplyCtx {
-                                            subst: &subst,
-                                            caller_requires: env.enclosing_frame_chain(),
-                                            param_rigids: env.param_rigids(),
-                                            selected: &selections,
-                                            enclosing_op: env.enclosing_op(),
-                                            param_arg_types: &projection_receivers,
-                                            held: &held_views,
-                                        }),
-                                    )?;
-                                    return Ok(TypeResult {
-                                        ty: resolved_ret,
-                                        env: env.clone(),
+                                        &subst,
+                                        spec_row,
+                                        resolved_ret,
                                         effects,
-                                        node: Rc::clone(occ),
-                                    });
+                                    );
                                 }
                             }
                             occ.set_classification(CallClass::UnresolvedSpecOp {
@@ -4624,12 +4454,7 @@ fn check_apply_call(
                             })
                         }
                     }
-                    return Ok(TypeResult {
-                        ty: resolved_ret,
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    return this_call.done(resolved_ret, effects);
                 }
             }
         }
@@ -4774,12 +4599,7 @@ fn check_apply_call(
                             unmet: None,
                         });
                     }
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    return this_call.done(resolved_ret.clone(), effects);
                 }
                 // DISPATCH to the instance's bound impl (`unit ↦ optionUnit`). The
                 // result-carrier `unit` has no carrier VALUE to value-direct on (F is
@@ -4795,20 +4615,13 @@ fn check_apply_call(
                     // effects — the instance signature validator checks arity/param/return
                     // but NOT effects, so an effectful impl bound to a pure-declared spec
                     // op would otherwise mask its effect at the consumption site.
-                    effects = effects_of_pinned_call(
+                    effects = this_call.pinned_effects(
                         kb,
-                        flow,
                         impl_op,
                         None,
-                        &op,
-                        &call_view,
                         &subst,
-                        span,
-                        RowAtPin {
-                            arg_effects: &arg_effects,
-                            spec_row: &mut *spec_row,
-                            before: effects,
-                        },
+                        spec_row,
+                        effects,
                     )?;
                     // PinNow, or ConcreteApplyWithin when the impl's OWN sort declares
                     // `requires` (so its dict threads) — the Unique-arm discipline. Only
@@ -4820,31 +4633,10 @@ fn check_apply_call(
                     // `wi_c6gk8_known_type_call_test::a_higher_kinded_members_host_
                     // implementation_is_pinned`).
                     if op_is_interpretable(kb, impl_op) || pins_an_equality_member(kb, fn_sym, impl_op) {
-                        classify_pin_or_apply_within(
-                            kb,
-                            occ,
-                            fn_sym,
-                            impl_op,
-                            enclosing_sort,
-                            None,
-                            Some(&OpSupplyCtx {
-                                subst: &subst,
-                                caller_requires: env.enclosing_frame_chain(),
-                                param_rigids: env.param_rigids(),
-                                selected: &selections,
-                                enclosing_op: env.enclosing_op(),
-                                param_arg_types: &projection_receivers,
-                                held: &held_views,
-                            }),
-                        )?;
+                        this_call.pin(kb, impl_op, None, &subst)?;
                     }
                 }
-                return Ok(TypeResult {
-                    ty: resolved_ret.clone(),
-                    env: env.clone(),
-                    effects,
-                    node: Rc::clone(occ),
-                });
+                return this_call.done(resolved_ret.clone(), effects);
             }
             let carrier = receiver_carrier(
                 kb,
@@ -5067,23 +4859,8 @@ fn check_apply_call(
             // and one that does not say, where two cover it under two names, is refused
             // ([`read_requirement_by_name`]).
             if read_requirement_by_name(kb, env, occ, &subst, spec_sort, fn_sym, &selections, span)? {
-                stamp_spec_op_supply(
-                    kb,
-                    env,
-                    occ,
-                    fn_sym,
-                    &subst,
-                    &selections,
-                    &projection_receivers,
-                    &held_views,
-                    span,
-                )?;
-                return Ok(TypeResult {
-                    ty: resolved_ret.clone(),
-                    env: env.clone(),
-                    effects,
-                    node: Rc::clone(occ),
-                });
+                this_call.stamp(kb, &subst)?;
+                return this_call.done(resolved_ret.clone(), effects);
             }
             let pinned_spec = pinned_witness_for(kb, &selections, spec_sort).is_some();
             //
@@ -5141,23 +4918,8 @@ fn check_apply_call(
                     span,
                     solving.as_deref_mut(),
                 );
-                stamp_spec_op_supply(
-                    kb,
-                    env,
-                    occ,
-                    fn_sym,
-                    &subst,
-                    &selections,
-                    &projection_receivers,
-                    &held_views,
-                    span,
-                )?;
-                return Ok(TypeResult {
-                    ty: resolved_ret.clone(),
-                    env: env.clone(),
-                    effects,
-                    node: Rc::clone(occ),
-                });
+                this_call.stamp(kb, &subst)?;
+                return this_call.done(resolved_ret.clone(), effects);
             }
             // Proposal 074 stage 3: a sort with no parameter that nothing in scope hands a
             // provider of has its provider chosen at load, and the call runs through it.
@@ -5165,24 +4927,7 @@ fn check_apply_call(
                 if let Some(class) =
                     parameterless_provider_call(kb, env, spec_sort, fn_sym, op_short_sym, span)?
                 {
-                    classify(kb, occ, class);
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }
             }
 
@@ -5199,40 +4944,8 @@ fn check_apply_call(
             // value's instance holds: the receiver is a pair, and its dictionary names the
             // member where the call runs. Nothing is left to choose from the value.
             if carrier == ReceiverCarrier::Abstract && env.in_evaluated_body() {
-                if let Some(abstract_sort) = instance_receiver_sort(
-                    kb,
-                    &op,
-                    spec_sort,
-                    &pos_call_params,
-                    named_args,
-                    pos_results,
-                    named_results,
-                )
-                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
-                {
-                    let (abstract_sort, member) = abstract_sort;
-                    occ.set_classification(CallClass::OnInstance {
-                        spec_op_sym: fn_sym,
-                        abstract_sort,
-                        member,
-                    });
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                if let Some(class) = this_call.on_instance(kb, spec_sort) {
+                    return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }
             }
             if carrier == ReceiverCarrier::Abstract {
@@ -5253,23 +4966,8 @@ fn check_apply_call(
                     if env.clause_supplies_requirements(pos_args, named_args) {
                         dispatch_to_the_clause(kb, env, occ, fn_sym, spec_sort, span)?;
                     }
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                    this_call.stamp(kb, &subst)?;
+                    return this_call.done(resolved_ret.clone(), effects);
                 }
             }
             // WI-598: a CARRIER-PARAM spec op whose receiver is typed at an ABSTRACT SPEC — a
@@ -5305,73 +5003,13 @@ fn check_apply_call(
             // `collect(fs())` over an `fs()` typed `FiniteStream` runs the member the
             // instance holds (this was WI-598's deferral to the value).
             if carrier_param_sym.is_some() && env.in_evaluated_body() {
-                if let Some(abstract_sort) = instance_receiver_sort(
-                    kb,
-                    &op,
-                    spec_sort,
-                    &pos_call_params,
-                    named_args,
-                    pos_results,
-                    named_results,
-                )
-                .and_then(|abstract_sort| Some((abstract_sort, instance_member(kb, abstract_sort, fn_sym)?)))
-                {
-                    let (abstract_sort, member) = abstract_sort;
-                    occ.set_classification(CallClass::OnInstance {
-                        spec_op_sym: fn_sym,
-                        abstract_sort,
-                        member,
-                    });
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                if let Some(class) = this_call.on_instance(kb, spec_sort) {
+                    return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }
             }
             if carrier_param_sym.is_some() && pinned_carrier.is_none() && env.in_evaluated_body() {
-                if let Some(class) = call_at_own_instance(
-                    kb,
-                    env,
-                    &subst,
-                    &op,
-                    fn_sym,
-                    spec_sort,
-                    &pos_call_params,
-                    named_args,
-                    pos_results,
-                    named_results,
-                ) {
-                    occ.set_classification(class);
-                    stamp_spec_op_supply(
-                        kb,
-                        env,
-                        occ,
-                        fn_sym,
-                        &subst,
-                        &selections,
-                        &projection_receivers,
-                        &held_views,
-                        span,
-                    )?;
-                    return Ok(TypeResult {
-                        ty: resolved_ret.clone(),
-                        env: env.clone(),
-                        effects,
-                        node: Rc::clone(occ),
-                    });
+                if let Some(class) = this_call.at_own_instance(kb, &subst, spec_sort) {
+                    return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }
             }
             if carrier_param_sym.is_some() && pinned_carrier.is_none() {
@@ -5379,23 +5017,8 @@ fn check_apply_call(
                 if env.clause_supplies_requirements(pos_args, named_args) {
                     dispatch_to_the_clause(kb, env, occ, fn_sym, spec_sort, span)?;
                 }
-                stamp_spec_op_supply(
-                    kb,
-                    env,
-                    occ,
-                    fn_sym,
-                    &subst,
-                    &selections,
-                    &projection_receivers,
-                    &held_views,
-                    span,
-                )?;
-                return Ok(TypeResult {
-                    ty: resolved_ret.clone(),
-                    env: env.clone(),
-                    effects,
-                    node: Rc::clone(occ),
-                });
+                this_call.stamp(kb, &subst)?;
+                return this_call.done(resolved_ret.clone(), effects);
             }
 
             // WI-829: thread the call-site σ into the dispatch defer trigger so a
@@ -5757,44 +5380,16 @@ fn check_apply_call(
                             )
                         })
                     {
-                        effects = effects_of_pinned_call(
+                        effects = this_call.pinned_effects(
                             kb,
-                            flow,
                             impl_op,
                             Some(&impl_info),
-                            &op,
-                            &call_view,
                             &subst,
-                            span,
-                            RowAtPin {
-                                arg_effects: &arg_effects,
-                                spec_row: &mut *spec_row,
-                                before: effects,
-                            },
-                        )?;
-                        classify_pin_or_apply_within(
-                            kb,
-                            occ,
-                            fn_sym,
-                            impl_op,
-                            enclosing_sort,
-                            None,
-                            Some(&OpSupplyCtx {
-                                subst: &subst,
-                                caller_requires: env.enclosing_frame_chain(),
-                                param_rigids: env.param_rigids(),
-                                selected: &selections,
-                                enclosing_op: env.enclosing_op(),
-                                param_arg_types: &projection_receivers,
-                                held: &held_views,
-                            }),
-                        )?;
-                        return Ok(TypeResult {
-                            ty: resolved_ret.clone(),
-                            env: env.clone(),
+                            spec_row,
                             effects,
-                            node: Rc::clone(occ),
-                        });
+                        )?;
+                        this_call.pin(kb, impl_op, None, &subst)?;
+                        return this_call.done(resolved_ret.clone(), effects);
                     }
                     // WI-883 — A CALL THAT NAMES A CARRIER WITH NO CANDIDATE: the carrier
                     // provides no such spec, and the call is refused here rather than
@@ -5972,29 +5567,8 @@ fn check_apply_call(
                         );
                         match outcome {
                             DispatchOutcome::Unique(target) if tree.is_some() => {
-                                classify_pin_or_apply_within(
-                                    kb,
-                                    occ,
-                                    fn_sym,
-                                    target,
-                                    enclosing_sort,
-                                    tree,
-                                    Some(&OpSupplyCtx {
-                                        subst: &subst,
-                                        caller_requires: env.enclosing_frame_chain(),
-                                        param_rigids: env.param_rigids(),
-                                        selected: &selections,
-                                        enclosing_op: env.enclosing_op(),
-                                        param_arg_types: &projection_receivers,
-                                        held: &held_views,
-                                    }),
-                                )?;
-                                return Ok(TypeResult {
-                                    ty: resolved_ret.clone(),
-                                    env: env.clone(),
-                                    effects,
-                                    node: Rc::clone(occ),
-                                });
+                                this_call.pin(kb, target, tree, &subst)?;
+                                return this_call.done(resolved_ret.clone(), effects);
                             }
                             // A goal no sort heads, all of it values (`Sized[N = 4]`), is
                             // refused naming the goal itself, where it fixes every parameter;
@@ -6053,12 +5627,7 @@ fn check_apply_call(
                                 if held_instance_reads_carrierless_call(
                                     kb, env, &held_views, fn_sym, spec_sort,
                                 ) {
-                                    return Ok(TypeResult {
-                                        ty: resolved_ret.clone(),
-                                        env: env.clone(),
-                                        effects,
-                                        node: Rc::clone(occ),
-                                    });
+                                    return this_call.done(resolved_ret.clone(), effects);
                                 }
                                 return Err(TypeError::DispatchAmbiguous {
                                     span,
@@ -6136,36 +5705,8 @@ fn check_apply_call(
                     // own carrier takes the instance the body runs at (`collect(c)` in
                     // `FiniteCollection.size`), before any licence leaves it unclassified.
                     if env.in_evaluated_body() {
-                        if let Some(class) = call_at_own_instance(
-                            kb,
-                            env,
-                            &subst,
-                            &op,
-                            fn_sym,
-                            spec_sort,
-                            &pos_call_params,
-                            named_args,
-                            pos_results,
-                            named_results,
-                        ) {
-                            occ.set_classification(class);
-                            stamp_spec_op_supply(
-                                kb,
-                                env,
-                                occ,
-                                fn_sym,
-                                &subst,
-                                &selections,
-                                &projection_receivers,
-                                &held_views,
-                                span,
-                            )?;
-                            return Ok(TypeResult {
-                                ty: resolved_ret.clone(),
-                                env: env.clone(),
-                                effects,
-                                node: Rc::clone(occ),
-                            });
+                        if let Some(class) = this_call.at_own_instance(kb, &subst, spec_sort) {
+                            return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                         }
                     }
                     if op_requires_covers_call(kb, env, &subst, spec_sort) {
@@ -6441,36 +5982,8 @@ fn check_apply_call(
                         // Proposal 073 §3 — in the spec's own default body, a call at the
                         // body's own carrier takes the instance the body runs at.
                         if !abstract_params.is_empty() && env.in_evaluated_body() {
-                            if let Some(class) = call_at_own_instance(
-                                kb,
-                                env,
-                                &subst,
-                                &op,
-                                fn_sym,
-                                spec_sort,
-                                &pos_call_params,
-                                named_args,
-                                pos_results,
-                                named_results,
-                            ) {
-                                occ.set_classification(class);
-                                stamp_spec_op_supply(
-                                    kb,
-                                    env,
-                                    occ,
-                                    fn_sym,
-                                    &subst,
-                                    &selections,
-                                    &projection_receivers,
-                                    &held_views,
-                                    span,
-                                )?;
-                                return Ok(TypeResult {
-                                    ty: resolved_ret.clone(),
-                                    env: env.clone(),
-                                    effects,
-                                    node: Rc::clone(occ),
-                                });
+                            if let Some(class) = this_call.at_own_instance(kb, &subst, spec_sort) {
+                                return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                             }
                         }
                         if !abstract_params.is_empty() {
@@ -6599,25 +6112,18 @@ fn check_apply_call(
                         // every site that pins a call to an override
                         // ([`effects_of_pinned_call`]); where the impl's row is not
                         // read whole, the closed spec row below is kept beside it.
-                        effects = effects_of_pinned_call(
+                        effects = this_call.pinned_effects(
                             kb,
-                            flow,
                             impl_op_sym,
                             None,
-                            &op,
-                            &call_view,
                             &subst,
-                            span,
-                            RowAtPin {
-                                arg_effects: &arg_effects,
-                                spec_row: &mut *spec_row,
-                                before: closed_op_row(
+                            spec_row,
+                            closed_op_row(
                                     kb,
                                     env.param_rigids(),
                                     &substituted_op_effects,
                                     &[],
-                                ),
-                            },
+                            ),
                         )?;
                     }
                     // WI-231: tag the call site. The requirement-
@@ -6724,15 +6230,7 @@ fn check_apply_call(
                             impl_op_sym,
                             enclosing_sort,
                             resolved_tree.clone(),
-                            Some(&OpSupplyCtx {
-                                subst: subst_at,
-                                caller_requires: env.enclosing_frame_chain(),
-                                param_rigids: env.param_rigids(),
-                                selected: &selections,
-                                enclosing_op: env.enclosing_op(),
-                                param_arg_types: &projection_receivers,
-                                held: &held_views,
-                            }),
+                            Some(&this_call.supply(subst_at)),
                         )?;
                     }
                     // WI-20261204-41GH9 (078 §3) — a call typed at the PROVIDER its dispatch
@@ -6779,36 +6277,8 @@ fn check_apply_call(
                     // `partialCompare(a, b)` found `WeakOrd provides PartialOrd[…] :-
                     // WeakOrd[T]`, whose `Eq[T]` nothing gives at an open `T`, and was refused).
                     if env.in_evaluated_body() {
-                        if let Some(class) = call_at_own_instance(
-                            kb,
-                            env,
-                            &subst,
-                            &op,
-                            fn_sym,
-                            spec_sort,
-                            &pos_call_params,
-                            named_args,
-                            pos_results,
-                            named_results,
-                        ) {
-                            occ.set_classification(class);
-                            stamp_spec_op_supply(
-                                kb,
-                                env,
-                                occ,
-                                fn_sym,
-                                &subst,
-                                &selections,
-                                &projection_receivers,
-                                &held_views,
-                                span,
-                            )?;
-                            return Ok(TypeResult {
-                                ty: resolved_ret.clone(),
-                                env: env.clone(),
-                                effects,
-                                node: Rc::clone(occ),
-                            });
+                        if let Some(class) = this_call.at_own_instance(kb, &subst, spec_sort) {
+                            return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                         }
                     }
                     if op_requires_covers_call(kb, env, &subst, spec_sort)
@@ -6836,12 +6306,7 @@ fn check_apply_call(
                                 pinned_spec,
                             );
                         }
-                        return Ok(TypeResult {
-                            ty: resolved_ret.clone(),
-                            env: env.clone(),
-                            effects,
-                            node: Rc::clone(occ),
-                        });
+                        return this_call.done(resolved_ret.clone(), effects);
                     }
                     // A RULE-BODY GOAL WHOSE TYPE IS STILL OPEN IS NOT REFUSED HERE: a
                     // provision's condition over the open part (`Option` providing
@@ -6864,12 +6329,7 @@ fn check_apply_call(
                             if env.clause_supplies_requirements(pos_args, named_args) {
                                 dispatch_to_the_clause(kb, env, occ, fn_sym, spec_sort, span)?;
                             }
-                            return Ok(TypeResult {
-                                ty: resolved_ret.clone(),
-                                env: env.clone(),
-                                effects,
-                                node: Rc::clone(occ),
-                            });
+                            return this_call.done(resolved_ret.clone(), effects);
                         }
                     }
                     return Err(TypeError::DispatchNoMatch {
@@ -6914,12 +6374,7 @@ fn check_apply_call(
                         op_short_sym,
                         pinned_spec,
                     ) {
-                        return Ok(TypeResult {
-                            ty: resolved_ret.clone(),
-                            env: env.clone(),
-                            effects,
-                            node: Rc::clone(occ),
-                        });
+                        return this_call.done(resolved_ret.clone(), effects);
                     }
                     // WI-20261117-V0RPW — A RULE BODY'S TWIN of that deferral: a call no argument
                     // directs (`zero() -> T`), of a spec the clause HOLDS one instance of (its
@@ -6930,12 +6385,7 @@ fn check_apply_call(
                     // guard is not, so it is not deferred there. `neq(?b, zero)` in a law over `A`
                     // was refused as an ambiguous dispatch among every provider of `Additive`.
                     if held_instance_reads_carrierless_call(kb, env, &held_views, fn_sym, spec_sort) {
-                        return Ok(TypeResult {
-                            ty: resolved_ret.clone(),
-                            env: env.clone(),
-                            effects,
-                            node: Rc::clone(occ),
-                        });
+                        return this_call.done(resolved_ret.clone(), effects);
                     }
                     return Err(TypeError::DispatchAmbiguous {
                         span,
@@ -7033,17 +6483,7 @@ fn check_apply_call(
             // reaches them with a spec operation that states a requirement: the two
             // instance-fact returns, and the no-match licence.
             if env.in_evaluated_body() {
-                stamp_spec_op_supply(
-                    kb,
-                    env,
-                    occ,
-                    fn_sym,
-                    &subst,
-                    &selections,
-                    &projection_receivers,
-                    &held_views,
-                    span,
-                )?;
+                this_call.stamp(kb, &subst)?;
             } else if occ.classification_is_none()
                 && !op_dict_entries(kb, fn_sym).op_entries().is_empty()
             {
@@ -7429,12 +6869,7 @@ fn check_apply_call(
             }
         }
 
-        return Ok(TypeResult {
-            ty: resolved_ret,
-            env: env.clone(),
-            effects,
-            node: Rc::clone(occ),
-        });
+        return this_call.done(resolved_ret, effects);
     }
 
     // Path 2: variable with arrow type. WI-341 Stage A: the env carries `Value`.
