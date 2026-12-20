@@ -74,7 +74,6 @@ use crate::eval::value::Value;
 use crate::intern::Symbol;
 use crate::kb::term::Term;
 use crate::kb::term_view::{TermView, ViewHead};
-use crate::kb::{ClauseKind, ClauseLabel};
 use crate::kb::KnowledgeBase;
 use crate::kb::RuleId;
 
@@ -1153,41 +1152,22 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
     let provided = spec_view(kb, spec, carrier_ref);
     let mut lowered: Vec<crate::kb::ProvisionCondition> = Vec::with_capacity(conds.len());
     if !conds.is_empty() {
-        let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-        let sort_ref_sym = kb.intern("sort_ref");
-        let provided_sym = kb.intern("provided");
-        let condition_sym = kb.intern("condition");
-        let clause_sym = kb.intern("clause");
-        let slot_sym = kb.intern("slot");
-        kb.register_entity_fields(
-            cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-        );
+        let writer = super::typing::ConditionFactWriter::resolve(kb);
         let scope = kb.symbols.scope_id(carrier);
         let clause = kb.next_provides_clause_index(scope);
-        let clause_term = kb.alloc(Term::Const(crate::kb::term::Literal::Int(clause as i64)));
-        let carrier_term = kb.make_name_term_from_sym(carrier);
         for &(cspec, p) in conds {
             let param_ref = kb.make_sort_ref(p);
             let cv = Value::term(spec_view(kb, cspec, param_ref));
-            lowered.push(crate::kb::ProvisionCondition::Spec(cv.clone()));
             // A derived condition is over a parameter, never a named slot's provider.
-            let no_slot = crate::kb::load::build_none(kb);
-            kb.assert_fact_carrier(
-                cond_sym,
-                Vec::new(),
-                vec![
-                    (sort_ref_sym, Value::term(carrier_term)),
-                    (provided_sym, Value::term(provided)),
-                    (condition_sym, cv),
-                    (clause_sym, Value::term(clause_term)),
-                    (slot_sym, Value::term(no_slot)),
-                ],
-                ClauseKind::Requirement,
+            let condition = crate::kb::ProvisionCondition::Spec(cv);
+            writer.assert_derived(
+                kb,
                 carrier,
-                None,
-                ClauseLabel::Content(carrier),
+                Value::term(provided),
+                &condition,
+                clause as i64,
             );
+            lowered.push(condition);
         }
     }
     kb.record_provides_clause(carrier, spec, Value::term(provided), lowered, None);
@@ -2018,10 +1998,8 @@ fn push_type_sorts<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Symbol
 /// [`derive_conditional_eq`] asserts through this same function and its rows are held to
 /// provider coverage.
 pub(crate) fn assert_provides(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symbol) -> RuleId {
-    let provides_sym = kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
+    let writer = super::typing::ProvidesFactWriter::resolve(kb);
     let sort_view_sym = kb.resolve_symbol("anthill.reflect.SortView");
-    let sort_ref_key = kb.intern("sort_ref");
-    let spec_key = kb.intern("spec");
     // The spec's carrier parameter name (`T` for `PartialEq`/`NonEq`); cosmetic to
     // the exclusion check (which keys on the carrier), but kept faithful.
     let t_param = {
@@ -2044,21 +2022,7 @@ pub(crate) fn assert_provides(kb: &mut KnowledgeBase, carrier: Symbol, spec: Sym
         pos_args: SmallVec::from_elem(spec_name, 1),
         named_args: SmallVec::from_elem((t_param, carrier_binding), 1),
     });
-    let sort_ref_term = kb.make_name_term_from_sym(carrier);
-    kb.register_entity_fields(provides_sym, vec![sort_ref_key, spec_key]);
-    let provides_sort = ClauseKind::Requirement;
-    kb.assert_fact_carrier(
-        provides_sym,
-        Vec::new(),
-        vec![
-            (sort_ref_key, Value::term(sort_ref_term)),
-            (spec_key, Value::term(spec_view)),
-        ],
-        provides_sort,
-        carrier, // domain = the carrier
-        None,
-        ClauseLabel::Content(carrier),
-    )
+    writer.assert_derived(kb, carrier, Value::term(spec_view))
 }
 
 /// Two operands of `=` that are both tuples ([`KnowledgeBase::tuple_component_pairs`]).

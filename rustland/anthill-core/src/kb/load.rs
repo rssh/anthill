@@ -53270,7 +53270,6 @@ impl<'a> Loader<'a> {
         // The spec on the carrier its fact holds it on, as a requirement's is
         // ([`Self::clause_spec_to_store`]): a term where it is one, and the value itself
         // where a binding was written through a type alias.
-        use crate::eval::value::Value;
         let spec_value = self.clause_spec_to_store(spec_value, "provides", &pc.spec);
         // Proposal 077 §5.1, its question 5 (S3.1) — a `SortDomain` is written on its carrier: a
         // witness is refused, and nothing of it is filed — no row, no condition, no default —
@@ -53297,13 +53296,7 @@ impl<'a> Loader<'a> {
         if pc.is_default {
             self.emit_default_provider_row(domain, named_spec);
         }
-        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let spec_sym = self.kb.intern("spec");
-        self.kb
-            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
-        // `sort_ref` is the providing sort as a term; the domain is its name.
-        let domain_term = self.kb.make_name_term_from_sym(domain);
+        let writer = super::typing::ProvidesFactWriter::resolve(self.kb);
         // WI-869 (058 §3.8) / WI-1033 — the `:- goals` tail, emitted BEFORE the
         // provision's own assert moves `spec_value` into the fact. One
         // `ProvidesConditionInfo` fact per goal, joined to the provision by the very
@@ -53322,7 +53315,7 @@ impl<'a> Loader<'a> {
         let conditions = if pc.conditions.is_empty() {
             Vec::new()
         } else {
-            self.load_provides_conditions(pc, domain, clause, domain_term, &spec_value)
+            self.load_provides_conditions(pc, domain, clause, &spec_value)
         };
         // Proposal 066 §7.5 — the clause, by CONTENT, for `provides_clause_count`.
         if let Some(spec_sym) = named_spec {
@@ -53356,13 +53349,11 @@ impl<'a> Loader<'a> {
                 Some(SourceSpan::from_span(self.source_id, pc.span)),
             );
         }
+        let args = writer.args(self.kb, domain, spec_value);
         self.kb.assert_metadata_fact_carrier(
-            provides_sym,
+            writer.functor,
             Vec::new(),
-            vec![
-                (sort_ref_sym, Value::term(domain_term)),
-                (spec_sym, spec_value),
-            ],
+            args,
             provides_sort,
             domain,
             None,
@@ -53752,10 +53743,8 @@ impl<'a> Loader<'a> {
         pc: &ProvidesClause,
         domain: Symbol,
         clause: usize,
-        domain_term: crate::kb::term::TermId,
         provided: &crate::eval::value::Value,
     ) -> Vec<crate::kb::ProvisionCondition> {
-        use crate::eval::value::Value;
         use crate::kb::ProvisionCondition;
         let mut lowered: Vec<ProvisionCondition> = Vec::with_capacity(pc.conditions.len());
         // LOUD, not a silent drop: the conditions were written and would otherwise
@@ -53772,23 +53761,7 @@ impl<'a> Loader<'a> {
             });
             return lowered;
         };
-        let cond_sym = self
-            .kb
-            .resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let provided_sym = self.kb.intern("provided");
-        let condition_sym = self.kb.intern("condition");
-        let clause_sym = self.kb.intern("clause");
-        let slot_sym = self.kb.intern("slot");
-        self.kb.register_entity_fields(
-            cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-        );
-        let clause_term =
-            self.kb
-                .alloc(crate::kb::term::Term::Const(crate::kb::term::Literal::Int(
-                    clause as i64,
-                )));
+        let writer = super::typing::ConditionFactWriter::resolve(self.kb);
         for c in &pc.conditions {
             let v = self.sort_inst_to_value(&c.spec);
             let v = self.lower_value_or_gate(v, "provides condition", &c.spec);
@@ -53838,17 +53811,11 @@ impl<'a> Loader<'a> {
                     }
                 }
             };
-            let slot_term = crate::kb::load::condition_slot_term(self.kb, &condition);
+            let args = writer.args(self.kb, domain, provided.clone(), &condition, clause as i64);
             self.kb.assert_metadata_fact_carrier(
-                cond_sym,
+                writer.functor,
                 Vec::new(),
-                vec![
-                    (sort_ref_sym, Value::term(domain_term)),
-                    (provided_sym, provided.clone()),
-                    (condition_sym, condition.spec().clone()),
-                    (clause_sym, Value::term(clause_term)),
-                    (slot_sym, Value::term(slot_term)),
-                ],
+                args,
                 ClauseKind::Requirement,
                 domain,
                 None,
