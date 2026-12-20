@@ -2867,3 +2867,7 @@ mod wi_7g384_rigid_goal_test;
 mod wi_ms797_dictionary_application_readers_test;
 #[path = "include/wi_6gmcn_written_order_test.rs"]
 mod wi_6gmcn_written_order_test;
+#[path = "include/wi_zjndg_dictionary_ops_labels_test.rs"]
+mod wi_zjndg_dictionary_ops_labels_test;
+#[path = "include/wi_zjndg_body_typed_again_test.rs"]
+mod wi_zjndg_body_typed_again_test;

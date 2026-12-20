@@ -3413,7 +3413,7 @@ pub fn dict(
 /// each of its operations: a dispatch through it reads the implementation as one through a
 /// typer-built dictionary does. [`dict`]'s is a dictionary of no spec, which dispatches nothing.
 pub fn spec_dict(
-    interp: &Interpreter,
+    interp: &mut Interpreter,
     spec: anthill_core::intern::Symbol,
     impl_sym: anthill_core::intern::Symbol,
     subs: impl IntoIterator<Item = eval::value::Dictionary>,

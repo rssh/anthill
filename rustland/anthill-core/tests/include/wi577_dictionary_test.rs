@@ -148,7 +148,7 @@ fn resolve_op_real_impl_yields_callable_opref() {
     // which holds what `eq` runs there (WI-20261216-P0R3N).
     let partial_eq = resolve(&interp, "anthill.prelude.PartialEq");
     let eq_eq = sym_val(&mut interp, "anthill.prelude.PartialEq.eq");
-    let dict = crate::common::spec_dict(&interp, partial_eq, int64, []).into_value();
+    let dict = crate::common::spec_dict(&mut interp, partial_eq, int64, []).into_value();
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, eq_eq])).map(|h| h.value)
         .unwrap();
@@ -203,7 +203,7 @@ fn resolve_op_no_table_row_falls_back_to_spec_op() {
     let add = sym_val(&mut interp, "anthill.prelude.Additive.add");
     // A dictionary of `Additive` over `Bool`, made by hand: its `ops` hold `add` itself, the
     // walk's answer where the provider writes nothing (WI-20261216-P0R3N).
-    let dict = crate::common::spec_dict(&interp, additive, bool_sym, []).into_value();
+    let dict = crate::common::spec_dict(&mut interp, additive, bool_sym, []).into_value();
 
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, add])).map(|h| h.value)
@@ -224,7 +224,7 @@ fn ops_lists_the_dictionarys_operations_as_data() {
     let mut interp = interp();
     let int64 = resolve(&interp, "anthill.prelude.Int64");
     let additive = resolve(&interp, "anthill.prelude.Additive");
-    let dict = crate::common::spec_dict(&interp, additive, int64, []).into_value();
+    let dict = crate::common::spec_dict(&mut interp, additive, int64, []).into_value();
     let list = interp
         .call(&format!("{DICT}.ops"), &anthill_core::eval::HostValue::all(&[dict.clone()]))
         .map(|h| h.value)
@@ -352,7 +352,7 @@ fn resolve_op_remembers_the_named_spec_op() {
     // `compare` is `WeakOrd`'s operation, so the dictionary it is dispatched through is one of
     // `WeakOrd`, whose `ops` hold `Descending.compare` for it (WI-20261216-P0R3N).
     let weak_ord = resolve(&interp, "anthill.prelude.WeakOrd");
-    let dict = crate::common::spec_dict(&interp, weak_ord, desc, subs).into_value();
+    let dict = crate::common::spec_dict(&mut interp, weak_ord, desc, subs).into_value();
     let cmp = sym_val(&mut interp, "anthill.prelude.WeakOrd.compare");
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, cmp])).map(|h| h.value)
@@ -443,7 +443,7 @@ fn opref_named_reads_the_spec_op_through_the_accessor() {
     // `compare` is `WeakOrd`'s operation, so the dictionary it is dispatched through is one of
     // `WeakOrd`, whose `ops` hold `Descending.compare` for it (WI-20261216-P0R3N).
     let weak_ord = resolve(&interp, "anthill.prelude.WeakOrd");
-    let dict = crate::common::spec_dict(&interp, weak_ord, desc, subs).into_value();
+    let dict = crate::common::spec_dict(&mut interp, weak_ord, desc, subs).into_value();
     let cmp = sym_val(&mut interp, "anthill.prelude.WeakOrd.compare");
     let opref = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[dict, cmp])).map(|h| h.value)

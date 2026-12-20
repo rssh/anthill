@@ -104,6 +104,19 @@ const WAYS_OUT: &[&str] = &[
 /// also at the site.
 const PINNED: &[(&str, usize, &str)] = &[
     (
+        "include/wi_64272_constructor_slot_test.rs",
+        1,
+        "one row's refusal is of a later load over a sealed one; one call over the library and \
+         the program is the library's own load, where nothing is sealed",
+    ),
+    (
+        "include/wi_zjndg_dictionary_ops_labels_test.rs",
+        1,
+        "one row reads the library's own `Stream` dictionary in one call over the library and \
+         the program, which types the program before anything interns a label past `_3`; a \
+         later load reads it after the library interned `_33`",
+    ),
+    (
         "include/wi_6gmcn_written_order_test.rs",
         2,
         "loads the same sources fresh, eight times: a copy of the shared base repeats one load's hash order, which is what it pins the absence of",

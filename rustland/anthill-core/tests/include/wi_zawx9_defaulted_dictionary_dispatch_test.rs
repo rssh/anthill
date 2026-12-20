@@ -327,7 +327,7 @@ fn dictionary_ops_and_resolve_op_agree() {
         interp.kb().try_resolve_symbol(qn).unwrap_or_else(|| panic!("{qn}"))
     };
     let (leaf, desc) = (sym(&interp, &format!("{ns}.Leaf")), sym(&interp, &format!("{ns}.Desc")));
-    let d = crate::common::spec_dict(&interp, desc, leaf, []).into_value();
+    let d = crate::common::spec_dict(&mut interp, desc, leaf, []).into_value();
     let spec_op = crate::common::symbol_term(&mut interp, &format!("{ns}.Desc.describe"));
     let resolved = interp
         .call(&format!("{DICT}.resolveOp"), &anthill_core::eval::HostValue::all(&[d.clone(), spec_op])).map(|h| h.value)

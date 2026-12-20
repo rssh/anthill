@@ -1651,7 +1651,11 @@ pub(super) fn build_req_at_sort(
 /// `SortDomain` declares no operation, and `TypeValue.type_value` answers from its
 /// dictionary at every provider ([`answered_by_its_dictionary`]). A refusal is an evaluator
 /// invariant broken, not a program's error, and is not turned into a missing dictionary.
-pub(crate) fn evidence_ops(kb: &KnowledgeBase, provider: Symbol, spec: Symbol) -> DictionaryOps {
+pub(crate) fn evidence_ops(
+    kb: &mut KnowledgeBase,
+    provider: Symbol,
+    spec: Symbol,
+) -> DictionaryOps {
     dictionary_operations(kb, provider, spec, None).unwrap_or_else(|(op, why)| {
         panic!(
             "the evidence dictionary of `{}` over `{}` has no single implementation of `{}`: {why:?}",

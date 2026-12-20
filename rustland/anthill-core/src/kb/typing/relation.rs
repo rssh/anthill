@@ -4357,7 +4357,10 @@ pub(super) fn one_value_provider_term(kb: &mut KnowledgeBase, syms: &ProjectionS
 
 /// The operations of a one-value provider's dictionary ([`one_value_provider_term`]): `SortDomain`
 /// evidence, so `SortDomain`'s ([`evidence_ops`]). `None` in a KB with no `SortDomain`.
-pub(crate) fn one_value_provider_ops(kb: &KnowledgeBase, mark: Symbol) -> Option<DictionaryOps> {
+pub(crate) fn one_value_provider_ops(
+    kb: &mut KnowledgeBase,
+    mark: Symbol,
+) -> Option<DictionaryOps> {
     let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     Some(evidence_ops(kb, mark, sort_domain))
 }

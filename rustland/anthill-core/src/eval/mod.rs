@@ -2256,7 +2256,7 @@ impl Interpreter {
                 own.len(),
             ));
         };
-        let ops = crate::kb::typing::dictionary_operations(&self.kb, parent, parent, None).map_err(|(op, why)| {
+        let ops = crate::kb::typing::dictionary_operations(&mut self.kb, parent, parent, None).map_err(|(op, why)| {
             format!(
                 "the dictionary of `{}` at itself has no single implementation of `{}`: {why:?}",
                 self.kb.qualified_name_of(parent),
@@ -2355,12 +2355,12 @@ impl Interpreter {
     /// implementation as one through a typer-built dictionary does. Still unchecked against the
     /// layout. `Err` where the provider gives an operation of `spec` no single implementation.
     pub fn alloc_spec_dictionary_unchecked(
-        &self,
+        &mut self,
         spec: Symbol,
         functor: Symbol,
         requirements: impl IntoIterator<Item = value::Dictionary>,
     ) -> Result<value::Dictionary, String> {
-        let ops = crate::kb::typing::dictionary_operations(&self.kb, functor, spec, None).map_err(|(op, why)| {
+        let ops = crate::kb::typing::dictionary_operations(&mut self.kb, functor, spec, None).map_err(|(op, why)| {
             format!(
                 "`{}` gives `{}` no single implementation: {why:?}",
                 self.kb.qualified_name_of(functor),
