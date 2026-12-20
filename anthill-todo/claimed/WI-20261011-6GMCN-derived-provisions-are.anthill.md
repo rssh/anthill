@@ -3,9 +3,9 @@
 - id: WI-20261011-6GMCN-derived-provisions-are
 - created: 2026-10-11T05:08:21Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-10-11T05:08:21Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-20T12:55:57Z
 
 - acceptance: cargo-test
 
