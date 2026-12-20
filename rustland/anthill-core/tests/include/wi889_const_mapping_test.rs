@@ -68,7 +68,7 @@ fn stdlib_float_const_map_lands_as_facts() {
     let host_fn = |const_qn: &str| -> String {
         kb.host_const_mappings()
             .iter()
-            .find(|m| m.const_qn == const_qn && m.lang == "rust")
+            .find(|m| m.member_qn == const_qn && m.lang == "rust")
             .unwrap_or_else(|| panic!("no rust const mapping for {const_qn}"))
             .host_fn
             .clone()

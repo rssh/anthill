@@ -352,7 +352,7 @@ fn the_arithmetic_is_mapped_per_carrier_and_the_spec_ops_are_not() {
     let host_fn = |op_qn: &str| -> String {
         kb.host_op_mappings()
             .iter()
-            .find(|m| m.op_qn == op_qn && m.lang == "rust")
+            .find(|m| m.member_qn == op_qn && m.lang == "rust")
             .unwrap_or_else(|| panic!("no rust mapping for {op_qn}"))
             .host_fn
             .clone()

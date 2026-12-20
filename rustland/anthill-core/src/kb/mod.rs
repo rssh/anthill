@@ -3325,7 +3325,7 @@ pub struct KnowledgeBase {
     // and `is_interpreter_mapped_op` for why the indexes differ.
     host_mapped_ops: std::collections::HashSet<Symbol>,
     interpreter_mapped_ops: std::collections::HashSet<Symbol>,
-    host_op_mappings: Vec<load::HostOperationMapping>,
+    host_op_mappings: Vec<load::HostMapping>,
     // WI-880 — the VALIDATED registration list derived from `host_op_mappings`: each
     // mapping's `host_fn` key already resolved to its function and its arity already
     // checked against the declaration, under BOTH spellings of the operation's symbol.
@@ -3353,7 +3353,7 @@ pub struct KnowledgeBase {
     // (`const_map`). Written by `load::build_host_const_mappings`. No membership
     // index alongside it, unlike `host_op_mappings`: a const is a value source read
     // by `force_const`, not a dispatch target the typer routes on.
-    host_const_mappings: Vec<load::HostConstMapping>,
+    host_const_mappings: Vec<load::HostMapping>,
     // WI-860 (058 §3.6) — the materialized `default_provider` relation. Written by
     // `defaults::build_default_provider_index` once every `SortProvidesInfo` fact is
     // asserted. `None` on a KB that never ran that pass, which is NOT the same as an
@@ -15735,7 +15735,7 @@ impl KnowledgeBase {
     /// WI-876 — the cached `operation_map` entries, in load order. Read by the host
     /// runtime's builtin registration, which needs the host function name as well
     /// as the operation. See `load::build_host_op_mappings` for why it is cached.
-    pub fn host_op_mappings(&self) -> &[load::HostOperationMapping] {
+    pub fn host_op_mappings(&self) -> &[load::HostMapping] {
         &self.host_op_mappings
     }
 
@@ -15763,14 +15763,14 @@ impl KnowledgeBase {
     /// runtime's `register_const_mappings` (which registers the `lang == "rust"`
     /// value sources) and by cpp-gen's `HostConstTable` (which keeps the `lang ==
     /// "cpp"` expressions). See `load::build_host_const_mappings` for why it is cached.
-    pub fn host_const_mappings(&self) -> &[load::HostConstMapping] {
+    pub fn host_const_mappings(&self) -> &[load::HostMapping] {
         &self.host_const_mappings
     }
 
     /// Replace the const-mapping cache. Sole caller: `load::build_host_const_mappings`.
     /// No membership index to rebuild — a const is a `force_const` value source, not a
     /// dispatch target — so this is a plain store, unlike `set_host_op_mappings`.
-    pub(crate) fn set_host_const_mappings(&mut self, mappings: Vec<load::HostConstMapping>) {
+    pub(crate) fn set_host_const_mappings(&mut self, mappings: Vec<load::HostMapping>) {
         self.host_const_mappings = mappings;
     }
 
@@ -15792,7 +15792,7 @@ impl KnowledgeBase {
     /// WI-886 — and for the same reason the LANGUAGE must split them: the interpreter
     /// registers `lang == "rust"` entries only, so a cpp mapping belongs in the
     /// program-wide index and NOT in the interpreter's.
-    pub(crate) fn set_host_op_mappings(&mut self, mappings: Vec<load::HostOperationMapping>) {
+    pub(crate) fn set_host_op_mappings(&mut self, mappings: Vec<load::HostMapping>) {
         // WI-880 — the validated registration list is derived from these, so it dies
         // with them. `OnceCell::take` rather than a field assignment so that adding a
         // field to this struct cannot silently skip the invalidation.
@@ -15805,7 +15805,7 @@ impl KnowledgeBase {
         let mut index = std::collections::HashSet::new();
         let mut interp_index = std::collections::HashSet::new();
         for m in &mappings {
-            let Some(sym) = m.op else { continue };
+            let Some(sym) = m.member else { continue };
             let canon = self.canonical_sym(sym);
             index.insert(sym);
             index.insert(canon);

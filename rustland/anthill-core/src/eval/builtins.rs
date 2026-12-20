@@ -597,7 +597,7 @@ fn build_host_op_registrations(
 /// symbol; `None` for another language's entry and for one the loader refused.
 fn host_op_registration(
     kb: &crate::kb::KnowledgeBase,
-    m: &crate::kb::load::HostOperationMapping,
+    m: &crate::kb::load::HostMapping,
 ) -> Option<(crate::intern::Symbol, HostRegistration)> {
     // WI-886 — the SAME constant `KnowledgeBase::is_interpreter_mapped_op`'s index
     // is built from. That predicate promises this pass registered the operation, so
@@ -605,13 +605,13 @@ fn host_op_registration(
     if m.lang != crate::kb::load::INTERPRETER_LANG {
         return None;
     }
-    // `op` is `None` only when the loader already refused this mapping (the
+    // `member` is `None` only when the loader already refused this mapping (the
     // operation is undeclared, or is not an operation at all), so the load errored
     // and nothing should be registered against it.
-    let sym = m.op?;
+    let sym = m.member?;
     let unrunnable = |why| {
         Arc::new(UnrunnableHostBinding {
-            mapped: m.op_qn.clone(),
+            mapped: m.member_qn.clone(),
             key: m.host_fn.clone(),
             why,
         })
@@ -648,20 +648,20 @@ fn host_op_registration(
 /// of [`host_op_registration`].
 fn host_const_registration(
     kb: &crate::kb::KnowledgeBase,
-    m: &crate::kb::load::HostConstMapping,
+    m: &crate::kb::load::HostMapping,
 ) -> Option<(crate::intern::Symbol, HostRegistration)> {
     // Only this runtime's language: a cpp `const_map` names a C++ expression, which
     // this runtime is right not to know. Same split as the operation peer.
     if m.lang != crate::kb::load::INTERPRETER_LANG {
         return None;
     }
-    // `const_sym` is `None` only when the loader already refused this mapping (the
+    // `member` is `None` only when the loader already refused this mapping (the
     // const is undeclared, or is not a const at all), so the load errored and
     // nothing should be registered against it.
-    let sym = m.const_sym?;
+    let sym = m.member?;
     let registration = const_value_source(kb, &m.host_fn).map_err(|refusal| {
         Arc::new(UnrunnableHostBinding {
-            mapped: m.const_qn.clone(),
+            mapped: m.member_qn.clone(),
             key: m.host_fn.clone(),
             why: match refusal {
                 ConstValueSourceRefusal::UnknownKey => UnrunnableHostBindingWhy::UnknownValue,

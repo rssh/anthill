@@ -217,8 +217,8 @@ fn a_binding_blocks_operation_map_lands_as_facts() {
         let prefix = format!("anthill.prelude.{carrier}.");
         let mut v: Vec<String> = mappings
             .iter()
-            .filter(|m| m.lang == "rust" && m.op_qn.starts_with(&prefix))
-            .map(|m| m.op_qn[prefix.len()..].to_string())
+            .filter(|m| m.lang == "rust" && m.member_qn.starts_with(&prefix))
+            .map(|m| m.member_qn[prefix.len()..].to_string())
             .collect();
         v.sort();
         v
@@ -251,7 +251,7 @@ fn a_binding_blocks_operation_map_lands_as_facts() {
     let host_fn = |op_qn: &str| -> String {
         mappings
             .iter()
-            .find(|m| m.op_qn == op_qn && m.lang == "rust")
+            .find(|m| m.member_qn == op_qn && m.lang == "rust")
             .unwrap_or_else(|| panic!("no mapping for {op_qn}"))
             .host_fn
             .clone()

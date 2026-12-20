@@ -20253,23 +20253,26 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
     assert_derived_records(kb, new_records);
 }
 
-/// WI-876 — one `operation_map` entry as the KB records it: the operation being
-/// realized (`<carrier>.<operation>`, resolved and by name), the host runtime's key
-/// for the function realizing it, and the host language it is written in.
+/// WI-876 / WI-889 — one `operation_map` or `const_map` entry as the KB records it: the
+/// member of the carrier it realizes (`<carrier>.<member>`, resolved and by name) — an
+/// operation, or a `const` — the host runtime's key for what realizes it (a host
+/// function, a host value source), and the host language that is written in. Which
+/// clause it came from is which list holds it: [`KnowledgeBase::host_op_mappings`] or
+/// [`KnowledgeBase::host_const_mappings`].
 ///
-/// `op` is `None` when the qualified name resolves to nothing — the carrier named an
-/// operation it does not DECLARE. Kept rather than dropped, because that is a
-/// broken binding somebody must hear about, and the reader that can say so is the
-/// host runtime's registration pass, not this one.
+/// `member` is `None` when the qualified name resolves to nothing of the clause's kind —
+/// the carrier named a member it does not DECLARE as one. Kept rather than dropped,
+/// because that is a broken binding somebody must hear about, and the reader that can
+/// say so is the host runtime's registration pass, not this one.
 #[derive(Debug, Clone)]
-pub struct HostOperationMapping {
-    pub op: Option<Symbol>,
-    pub op_qn: String,
+pub struct HostMapping {
+    pub member: Option<Symbol>,
+    pub member_qn: String,
     pub host_fn: String,
     pub lang: String,
-    /// The `OperationMapping` fact this entry was read from. WI-20260922-BRT4Y — the
-    /// drift check's phase scope: a fact at or past the phase's first rule is one this
-    /// phase asserted.
+    /// The fact this entry was read from. WI-20260922-BRT4Y — the drift check's and the
+    /// duplicate check's phase scope: a fact at or past the phase's first rule is one
+    /// this phase asserted.
     pub fact: super::RuleId,
 }
 
@@ -20332,73 +20335,181 @@ pub const INTERPRETER_LANG: &str = "rust";
 /// cannot run it.
 #[must_use = "the undeclared-operation refusals are load-blocking and must be merged"]
 pub fn build_host_op_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let (mappings, errors) = read_host_mapping_facts(kb, HostMapClause::Operation);
+    kb.set_host_op_mappings(mappings);
+    errors
+}
+
+/// WI-876 / WI-889 — the two clauses of a binding block that name what realizes one
+/// member of the block's carrier: `operation_map` an operation's host function,
+/// `const_map` a const's host value source. One producer of their facts
+/// (`Loader::emit_host_mapping_facts`), one reader ([`read_host_mapping_facts`]) and
+/// one duplicate check ([`check_host_mapping_duplicates`]) serve both; what differs
+/// between the two is here.
+#[derive(Clone, Copy)]
+enum HostMapClause {
+    Operation,
+    Const,
+}
+
+impl HostMapClause {
+    /// The clause, as a binding block writes it.
+    fn clause(self) -> &'static str {
+        match self {
+            Self::Operation => "operation_map",
+            Self::Const => "const_map",
+        }
+    }
+
+    /// The entity its entries are asserted as.
+    fn entity(self) -> &'static str {
+        match self {
+            Self::Operation => "anthill.realization.OperationMapping",
+            Self::Const => "anthill.realization.ConstMapping",
+        }
+    }
+
+    /// The field of that entity naming the member mapped.
+    fn member_field(self) -> &'static str {
+        match self {
+            Self::Operation => "operation",
+            Self::Const => "const_name",
+        }
+    }
+
+    /// What the member must be declared as.
+    fn kind(self) -> SymbolKind {
+        match self {
+            Self::Operation => SymbolKind::Operation,
+            Self::Const => SymbolKind::Const,
+        }
+    }
+
+    /// What the host key names.
+    fn host_what(self) -> &'static str {
+        match self {
+            Self::Operation => "host function",
+            Self::Const => "host value",
+        }
+    }
+
+    /// The clause's entries in `item`, each member's short name and its host key, in
+    /// source order; `None` when `item` is not this clause.
+    fn entries(self, item: &ProvidesItem) -> Option<Vec<(Symbol, ParseTermId)>> {
+        match (self, item) {
+            (Self::Operation, ProvidesItem::OperationMap(es)) => {
+                Some(es.iter().map(|e| (e.operation, e.host_fn)).collect())
+            }
+            (Self::Const, ProvidesItem::ConstMap(es)) => {
+                Some(es.iter().map(|e| (e.const_name, e.host_fn)).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// The refusal of a mapping of `member` whose qualified name resolves to `found`, a
+    /// symbol of another kind, or to nothing.
+    fn misnamed(
+        self,
+        found: Option<Symbol>,
+        member_qn: &str,
+        host_fn: &str,
+        member: &str,
+        carrier: &str,
+    ) -> String {
+        let head = format!(
+            "{} maps `{member_qn}` to {} {host_fn:?}, but",
+            self.clause(),
+            self.host_what()
+        );
+        match (self, found) {
+            (Self::Operation, Some(_)) => format!(
+                "{head} `{member}` is not an OPERATION of `{carrier}` — a host function may \
+                 only realize an operation"
+            ),
+            (Self::Const, Some(_)) => format!(
+                "{head} `{member}` is not a `const` of `{carrier}` — a host value source may \
+                 only realize a const (an operation uses `operation_map`)"
+            ),
+            (Self::Operation, None) => format!(
+                "{head} `{carrier}` declares no operation `{member}` — the clause says what \
+                 BACKS an operation, it does not declare one"
+            ),
+            (Self::Const, None) => format!(
+                "{head} `{carrier}` declares no const `{member}` — the clause says what BACKS \
+                 a const, it does not declare one"
+            ),
+        }
+    }
+}
+
+/// WI-876 / WI-889 — read every fact `clause`'s entries are asserted as, resolving each
+/// mapped member once: THE ONE READER of both relations' shape, under
+/// [`build_host_op_mappings`] and [`build_host_const_mappings`]. A malformed fact is
+/// refused and dropped; a mapping of a member the carrier does not declare, or declares
+/// as another kind, is refused and kept, its `member` `None`.
+fn read_host_mapping_facts(
+    kb: &mut KnowledgeBase,
+    clause: HostMapClause,
+) -> (Vec<HostMapping>, Vec<LoadError>) {
     use super::typing::get_named_string_arg as field;
-    let Some(om_sym) = kb.try_resolve_symbol("anthill.realization.OperationMapping") else {
-        kb.set_host_op_mappings(Vec::new());
-        return Vec::new();
-    };
-    let mut out: Vec<HostOperationMapping> = Vec::new();
+    let mut out: Vec<HostMapping> = Vec::new();
     let mut errors: Vec<LoadError> = Vec::new();
-    for rid in kb.rules_by_functor_iter(om_sym) {
+    let Some(entity) = kb.try_resolve_symbol(clause.entity()) else {
+        return (out, errors);
+    };
+    for rid in kb.rules_by_functor_iter(entity) {
         if !kb.is_fact(rid) {
             continue;
         }
         let Some(named) = kb.fact_head_named_args(rid) else {
             continue;
         };
-        let (Some(carrier), Some(op), Some(host_fn), Some(lang)) = (
+        let (Some(carrier), Some(member), Some(host_fn), Some(lang)) = (
             field(kb, &named, "carrier"),
-            field(kb, &named, "operation"),
+            field(kb, &named, clause.member_field()),
             field(kb, &named, "host_fn"),
             field(kb, &named, "lang"),
         ) else {
             errors.push(LoadError::Other {
-                message: "an `anthill.realization.OperationMapping` fact needs \
-                          `carrier`, `operation`, `host_fn` and `lang`, each a STRING. \
-                          (A binding block's `operation_map` clause always writes all \
-                          four, so this is a hand-written fact.)"
-                    .to_string(),
+                message: format!(
+                    "an `{}` fact needs `carrier`, `{}`, `host_fn` and `lang`, each a \
+                     STRING. (A binding block's `{}` clause always writes all four, so \
+                     this is a hand-written fact.)",
+                    clause.entity(),
+                    clause.member_field(),
+                    clause.clause()
+                ),
             });
             continue;
         };
-        let op_qn = format!("{carrier}.{op}");
-        // The name must resolve AND be an OPERATION. Resolving alone is far too weak:
-        // an entity constructor is a qualified `<ns>.<Sort>.<entity>` name and a `const`
-        // is too, so `operation_map { pt: "ordered_compare" }` over `entity pt(…)`
-        // resolved, registered, and made the CONSTRUCTOR run a comparison — MEASURED.
-        // Every builtin lookup (`call_op_sym`, the const fetch, `dispatch_resolved_
-        // operation`) consults the builtin map FIRST, so a mis-keyed registration wins
-        // over the real thing.
-        let sym = match kb.try_resolve_symbol(&op_qn) {
-            Some(s) if kb.has_kind(s, SymbolKind::Operation) => Some(s),
+        let member_qn = format!("{carrier}.{member}");
+        // The name must resolve AND be of the clause's kind. Resolving alone is far too
+        // weak: an entity constructor is a qualified `<ns>.<Sort>.<entity>` name, and an
+        // operation and a `const` are too, so `operation_map { pt: "ordered_compare" }`
+        // over `entity pt(…)` resolved, registered, and made the CONSTRUCTOR run a
+        // comparison — MEASURED; a `const_map` over an entity would register a value
+        // source against it alike. Every builtin lookup (`call_op_sym`, the const fetch,
+        // `dispatch_resolved_operation`) consults the builtin map FIRST, so a mis-keyed
+        // registration wins over the real thing.
+        let sym = match kb.try_resolve_symbol(&member_qn) {
+            Some(s) if kb.has_kind(s, clause.kind()) => Some(s),
             found => {
                 errors.push(LoadError::Other {
-                    message: match found {
-                        Some(_) => format!(
-                            "operation_map maps `{op_qn}` to host function {host_fn:?}, but \
-                             `{op}` is not an OPERATION of `{carrier}` — a host function \
-                             may only realize an operation"
-                        ),
-                        None => format!(
-                            "operation_map maps `{op_qn}` to host function {host_fn:?}, but \
-                             `{carrier}` declares no operation `{op}` — the clause says what \
-                             BACKS an operation, it does not declare one"
-                        ),
-                    },
+                    message: clause.misnamed(found, &member_qn, &host_fn, &member, &carrier),
                 });
                 None
             }
         };
-        out.push(HostOperationMapping {
-            op: sym,
-            op_qn,
+        out.push(HostMapping {
+            member: sym,
+            member_qn,
             host_fn,
             lang,
             fact: rid,
         });
     }
-    kb.set_host_op_mappings(out);
-    errors
+    (out, errors)
 }
 
 /// WI-20260922-BRT4Y — the attribute that DECLARES an operation body-less BY DESIGN:
@@ -20528,7 +20639,7 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
     for m in kb.host_op_mappings() {
         // `None` is an operation the mapping names but no declaration supplies, which
         // `build_host_op_mappings` has already refused.
-        let Some(op) = m.op else { continue };
+        let Some(op) = m.member else { continue };
         let canon = kb.canonical_sym(op);
         let site = site_of.get(&canon).copied();
         if m.fact.index() < phase_first_rule && site.is_none() {
@@ -20542,14 +20653,14 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
         // an operation the anthill side already defines, and says so.
         let error = if kb.op_body_node(op).is_some() {
             LoadError::HostMappingOnBodiedOperation {
-                op: m.op_qn.clone(),
+                op: m.member_qn.clone(),
                 host_fn: m.host_fn.clone(),
                 lang: m.lang.clone(),
                 span: site.map(|s| s.span),
             }
         } else {
             LoadError::HostMappingUnclaimed {
-                op: m.op_qn.clone(),
+                op: m.member_qn.clone(),
                 host_fn: m.host_fn.clone(),
                 lang: m.lang.clone(),
                 span: site.map(|s| s.span),
@@ -20745,52 +20856,40 @@ fn check_host_mapping_duplicates(kb: &KnowledgeBase, phase_first_rule: usize) ->
         .op_decl_sites_iter()
         .map(|(s, site)| (kb.canonical_sym(s), site))
         .collect();
-    let mut first_op: std::collections::HashMap<(Symbol, &str), &HostOperationMapping> =
-        std::collections::HashMap::new();
-    for m in kb.host_op_mappings() {
-        let Some(op) = m.op else { continue };
-        let canon = kb.canonical_sym(op);
-        let Some(first) = first_op.get(&(canon, m.lang.as_str())).copied() else {
-            first_op.insert((canon, m.lang.as_str()), m);
-            continue;
-        };
-        let site = op_sites.get(&canon).copied();
-        if m.fact.index() < phase_first_rule && site.is_none() {
-            continue;
+    for (clause, mappings) in [
+        (HostMapClause::Operation, kb.host_op_mappings()),
+        (HostMapClause::Const, kb.host_const_mappings()),
+    ] {
+        let mut first: std::collections::HashMap<(Symbol, &str), &HostMapping> =
+            std::collections::HashMap::new();
+        for m in mappings {
+            let Some(member) = m.member else { continue };
+            let canon = kb.canonical_sym(member);
+            let Some(earlier) = first.get(&(canon, m.lang.as_str())).copied() else {
+                first.insert((canon, m.lang.as_str()), m);
+                continue;
+            };
+            // Only an operation's declaration has a site to report at.
+            let site = match clause {
+                HostMapClause::Operation => op_sites.get(&canon).copied(),
+                HostMapClause::Const => None,
+            };
+            if m.fact.index() < phase_first_rule && site.is_none() {
+                continue;
+            }
+            let error = LoadError::HostMappingDuplicate {
+                member: m.member_qn.clone(),
+                clause: clause.clause(),
+                lang: m.lang.clone(),
+                first: earlier.host_fn.clone(),
+                second: m.host_fn.clone(),
+                span: site.map(|s| s.span),
+            };
+            errors.push(match site {
+                Some(s) => error.located_in_kb_source(kb, s.source),
+                None => error,
+            });
         }
-        let error = LoadError::HostMappingDuplicate {
-            member: m.op_qn.clone(),
-            clause: "operation_map",
-            lang: m.lang.clone(),
-            first: first.host_fn.clone(),
-            second: m.host_fn.clone(),
-            span: site.map(|s| s.span),
-        };
-        errors.push(match site {
-            Some(s) => error.located_in_kb_source(kb, s.source),
-            None => error,
-        });
-    }
-    let mut first_const: std::collections::HashMap<(Symbol, &str), &HostConstMapping> =
-        std::collections::HashMap::new();
-    for m in kb.host_const_mappings() {
-        let Some(c) = m.const_sym else { continue };
-        let canon = kb.canonical_sym(c);
-        let Some(first) = first_const.get(&(canon, m.lang.as_str())).copied() else {
-            first_const.insert((canon, m.lang.as_str()), m);
-            continue;
-        };
-        if m.fact.index() < phase_first_rule {
-            continue;
-        }
-        errors.push(LoadError::HostMappingDuplicate {
-            member: m.const_qn.clone(),
-            clause: "const_map",
-            lang: m.lang.clone(),
-            first: first.host_fn.clone(),
-            second: m.host_fn.clone(),
-            span: None,
-        });
     }
     errors
 }
@@ -22165,7 +22264,11 @@ fn fresh_global(kb: &mut KnowledgeBase, name: &str) -> TermId {
 pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // Snapshot: the registration below takes `&mut kb`, while the walk borrows the
     // mapping cache and the provider index.
-    let mapped: Vec<Symbol> = kb.host_op_mappings().iter().filter_map(|m| m.op).collect();
+    let mapped: Vec<Symbol> = kb
+        .host_op_mappings()
+        .iter()
+        .filter_map(|m| m.member)
+        .collect();
     let mut errors: Vec<LoadError> = Vec::new();
     // Keyed by the member, so the SAME tag reached through two of the carrier's specs
     // collapses instead of registering twice: `Float provides Numeric` and `Float provides
@@ -22258,30 +22361,11 @@ pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     errors
 }
 
-/// WI-889 — one `const_map` entry as the KB records it: the `const` being realized
-/// (`<carrier>.<const>`, resolved and by name), the host runtime's key for its value
-/// source, and the host language. The const-level peer of [`HostOperationMapping`].
-///
-/// `const_sym` is `None` when the qualified name resolves to nothing — the carrier
-/// named a const it does not DECLARE. Kept rather than dropped, for the same reason
-/// the operation peer keeps its `None`: it is a broken binding the host runtime's
-/// registration pass must hear about.
-#[derive(Debug, Clone)]
-pub struct HostConstMapping {
-    pub const_sym: Option<Symbol>,
-    pub const_qn: String,
-    pub host_fn: String,
-    pub lang: String,
-    /// The `ConstMapping` fact this entry was read from — the duplicate check's phase
-    /// scope, as [`HostOperationMapping::fact`] is the drift check's.
-    pub fact: super::RuleId,
-}
-
 /// WI-889 — read every `anthill.realization.ConstMapping` fact and cache the result on
 /// the KB, resolving each mapped const's symbol once. The exact peer of
-/// [`build_host_op_mappings`], and it exists for the same reasons: ONE reader of these
-/// facts' shape and one resolution of their names, CACHED because the evaluator's
-/// registration pass runs once per fresh interpreter.
+/// [`build_host_op_mappings`], through the same reader ([`read_host_mapping_facts`]), and
+/// CACHED for the same reason: the evaluator's registration pass runs once per fresh
+/// interpreter.
 ///
 /// THE KIND CHECK IS THE WHOLE POINT, and it is the MIRROR of the one
 /// `build_host_op_mappings` draws: there the name must resolve AND be an OPERATION;
@@ -22298,70 +22382,8 @@ pub struct HostConstMapping {
 /// shape WI-889 exists to remove.
 #[must_use = "the undeclared-const refusals are load-blocking and must be merged"]
 pub fn build_host_const_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
-    use super::typing::get_named_string_arg as field;
-    let Some(cm_sym) = kb.try_resolve_symbol("anthill.realization.ConstMapping") else {
-        kb.set_host_const_mappings(Vec::new());
-        return Vec::new();
-    };
-    let mut out: Vec<HostConstMapping> = Vec::new();
-    let mut errors: Vec<LoadError> = Vec::new();
-    for rid in kb.rules_by_functor_iter(cm_sym) {
-        if !kb.is_fact(rid) {
-            continue;
-        }
-        let Some(named) = kb.fact_head_named_args(rid) else {
-            continue;
-        };
-        let (Some(carrier), Some(const_name), Some(host_fn), Some(lang)) = (
-            field(kb, &named, "carrier"),
-            field(kb, &named, "const_name"),
-            field(kb, &named, "host_fn"),
-            field(kb, &named, "lang"),
-        ) else {
-            errors.push(LoadError::Other {
-                message: "an `anthill.realization.ConstMapping` fact needs \
-                          `carrier`, `const_name`, `host_fn` and `lang`, each a STRING. \
-                          (A binding block's `const_map` clause always writes all four, \
-                          so this is a hand-written fact.)"
-                    .to_string(),
-            });
-            continue;
-        };
-        let const_qn = format!("{carrier}.{const_name}");
-        // The name must resolve AND be a `const`. The MIRROR of the operation peer's
-        // kind check (WI-876): an entity constructor and a const are both qualified
-        // `<ns>.<Sort>.<member>` names, so a bare resolve is too weak — `const_map`
-        // over an entity would register a value source against the CONSTRUCTOR.
-        let const_sym = match kb.try_resolve_symbol(&const_qn) {
-            Some(s) if kb.has_kind(s, SymbolKind::Const) => Some(s),
-            found => {
-                errors.push(LoadError::Other {
-                    message: match found {
-                        Some(_) => format!(
-                            "const_map maps `{const_qn}` to host value {host_fn:?}, but \
-                             `{const_name}` is not a `const` of `{carrier}` — a host value \
-                             source may only realize a const (an operation uses \
-                             `operation_map`)"
-                        ),
-                        None => format!(
-                            "const_map maps `{const_qn}` to host value {host_fn:?}, but \
-                             `{carrier}` declares no const `{const_name}` — the clause says \
-                             what BACKS a const, it does not declare one"
-                        ),
-                    },
-                });
-                None
-            }
-        };
-        out.push(HostConstMapping {
-            const_sym,
-            const_qn,
-            host_fn,
-            lang,
-            fact: rid,
-        });
-    }
-    kb.set_host_const_mappings(out);
+    let (mappings, errors) = read_host_mapping_facts(kb, HostMapClause::Const);
+    kb.set_host_const_mappings(mappings);
     errors
 }
 
@@ -22378,22 +22400,16 @@ pub fn build_host_const_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// refuses it already, and comparing either entry here would add a second, misleading
 /// "internal" error to the same load.
 fn check_const_sources_agree(kb: &KnowledgeBase) -> Vec<LoadError> {
-    let interpreter: Vec<&HostConstMapping> = kb
+    let interpreter: Vec<&HostMapping> = kb
         .host_const_mappings()
         .iter()
         .filter(|m| m.lang == INTERPRETER_LANG)
         .collect();
     interpreter
         .iter()
-        .filter(|m| {
-            interpreter
-                .iter()
-                .filter(|o| o.const_sym == m.const_sym)
-                .count()
-                == 1
-        })
+        .filter(|m| interpreter.iter().filter(|o| o.member == m.member).count() == 1)
         .filter_map(|m| {
-            let sym = m.const_sym?;
+            let sym = m.member?;
             match kb.const_sources.get(&sym) {
                 Some(const_value::ConstSource::Host(key)) if *key == m.host_fn => None,
                 recorded => Some(LoadError::Other {
@@ -22402,7 +22418,7 @@ fn check_const_sources_agree(kb: &KnowledgeBase) -> Vec<LoadError> {
                          declaration pass recorded {:?} as its value source, so a data slot \
                          naming it may have folded a value the interpreter does not give it \
                          (WI-20261001-KDMQS)",
-                        m.const_qn, m.host_fn, recorded,
+                        m.member_qn, m.host_fn, recorded,
                     ),
                 }),
             }
@@ -23788,7 +23804,7 @@ fn check_operation_body_and_clauses(kb: &KnowledgeBase) -> Vec<LoadError> {
         if m.lang != INTERPRETER_LANG {
             continue;
         }
-        let Some(op) = m.op else { continue };
+        let Some(op) = m.member else { continue };
         if kb.op_body_node(op).is_some() || kb.builtin_of(op).is_some() {
             continue;
         }
@@ -54012,8 +54028,8 @@ impl<'a> Loader<'a> {
 
         if self.parsed.symbols.local_name(pb.language) != "anthill" {
             self.emit_implementation_fact(pb, spec_term, spec_domain);
-            self.emit_operation_mapping_facts(pb, spec_term, spec_domain);
-            self.emit_const_mapping_facts(pb, spec_term, spec_domain);
+            self.emit_host_mapping_facts(pb, spec_term, spec_domain, HostMapClause::Operation);
+            self.emit_host_mapping_facts(pb, spec_term, spec_domain, HostMapClause::Const);
         } else if let Some(clause) = pb.items.iter().find_map(|i| match i {
             // WI-876 / WI-889: `language anthill` means "the implementation is in
             // anthill", so there is no host function/expression for `operation_map` /
@@ -54075,8 +54091,9 @@ impl<'a> Loader<'a> {
         Some((qn, self.parsed.symbols.local_name(pb.language).to_string()))
     }
 
-    /// WI-876 — assert one `anthill.realization.OperationMapping` fact per
-    /// `operation_map { compare: "ordered_compare" }` entry.
+    /// WI-876 / WI-889 — assert one fact per entry of the block's `clause`: an
+    /// `anthill.realization.OperationMapping` per `operation_map { compare:
+    /// "ordered_compare" }` entry, a `ConstMapping` per `const_map { infinity: "…" }` one.
     ///
     /// FLAT and TOP-LEVEL, deliberately, rather than a list field on the
     /// `Implementation` fact `emit_implementation_fact` builds: that is the shape
@@ -54084,179 +54101,83 @@ impl<'a> Loader<'a> {
     /// unchanged — a flat keyed fact is read by an ORDINARY query over the
     /// discrimination tree, where a nested cons-list needs a list walk. The
     /// runtime's builtin registry is exactly such a reader.
-    fn emit_operation_mapping_facts(
+    fn emit_host_mapping_facts(
         &mut self,
         pb: &ProvidesBlock,
         spec_term: TermId,
         spec_domain: Symbol,
+        clause: HostMapClause,
     ) {
-        // Nothing to emit for a block with no `operation_map` — which is every
-        // binding block but four. Checked before the setup below, which interns
-        // five symbols and allocates two literal terms per call.
-        if !pb
+        // Nothing to emit for a block without the clause — which is every binding block
+        // but four for `operation_map`, and but the two Float bindings for `const_map`.
+        // Read before the setup below, which interns five symbols and allocates two
+        // literal terms per call.
+        let entries: Vec<(Symbol, ParseTermId)> = pb
             .items
             .iter()
-            .any(|i| matches!(i, ProvidesItem::OperationMap(_)))
-        {
+            .filter_map(|i| clause.entries(i))
+            .flatten()
+            .collect();
+        if entries.is_empty() {
             return;
         }
         // The block's spec sort IS the carrier being realized (`provides Int64
         // language rust`). Read through the SAME helper `emit_implementation_fact`
-        // reads its `target` with, so the two facts cannot disagree about who the
-        // block is about — an invariant that was maintained by hand and by comment.
+        // reads its `target` with, so the facts cannot disagree about who the block is
+        // about — an invariant that was maintained by hand and by comment.
         let Some((carrier_qn, language_str)) = self.provides_block_identity(pb, spec_term) else {
             return;
         };
-        let carrier_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            carrier_qn.clone(),
-        )));
-        let language_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            language_str.clone(),
-        )));
+        let carrier_term = string_value(self.kb, carrier_qn.clone());
+        let language_term = string_value(self.kb, language_str.clone());
 
-        let om_sym = self
-            .kb
-            .resolve_symbol("anthill.realization.OperationMapping");
-        let om_kind = ClauseKind::Fact;
+        let entity = self.kb.resolve_symbol(clause.entity());
         let carrier_arg = self.kb.intern("carrier");
-        let operation_arg = self.kb.intern("operation");
+        let member_arg = self.kb.intern(clause.member_field());
         let host_fn_arg = self.kb.intern("host_fn");
         let lang_arg = self.kb.intern("lang");
 
-        for item in &pb.items {
-            let ProvidesItem::OperationMap(entries) = item else {
-                continue;
+        for (member, host_fn) in entries {
+            let name = self.parsed.symbols.local_name(member).to_string();
+            // The host key must be a STRING LITERAL, refused HERE — at the producer — so
+            // the fact this emits is always well-shaped and its readers need no
+            // "malformed?" arm to skip on. MEASURED: without this, `operation_map {
+            // squish: no_such_host_function }` (unquoted, which `bindings` accepts and
+            // which `carrier { T: i64 }` in the grammar's own doc comment teaches)
+            // produced a fact whose `host_fn` was not a string, the shape reader dropped
+            // it, and the mapping VANISHED — loading clean, running clean, registering
+            // nothing, with no layer ever mentioning it. A quoted key that the runtime
+            // does not know is a different question, answered by the runtime.
+            let host_fn_tid = self.host_type_to_string_term(host_fn);
+            let host_fn_str = match self.kb.get_term(host_fn_tid) {
+                Term::Const(Literal::String(s)) => s.clone(),
+                _ => {
+                    self.errors.push(LoadError::Other {
+                        message: format!(
+                            "{} entry `{name}` in `provides {carrier_qn} language \
+                             {language_str}` must name its {} as a STRING (`{name}: \
+                             \"host_fn\"`)",
+                            clause.clause(),
+                            clause.host_what()
+                        ),
+                    });
+                    continue;
+                }
             };
-            for e in entries {
-                let op_name = self.parsed.symbols.local_name(e.operation).to_string();
-                // The host function must be a STRING LITERAL, refused HERE — at the
-                // producer — so the fact this emits is always well-shaped and its
-                // readers need no "malformed?" arm to skip on. MEASURED: without
-                // this, `operation_map { squish: no_such_host_function }` (unquoted,
-                // which `bindings` accepts and which `carrier { T: i64 }` in the
-                // grammar's own doc comment teaches) produced a fact whose `host_fn`
-                // was not a string, the shape reader dropped it, and the mapping
-                // VANISHED — loading clean, running clean, registering nothing, with
-                // no layer ever mentioning it. A quoted key that the runtime does not
-                // know is a different question, answered by the runtime.
-                let host_fn_tid = self.host_type_to_string_term(e.host_fn);
-                let host_fn_str = match self.kb.get_term(host_fn_tid) {
-                    Term::Const(super::term::Literal::String(s)) => s.clone(),
-                    _ => {
-                        self.errors.push(LoadError::Other {
-                            message: format!(
-                                "operation_map entry `{op_name}` in `provides {carrier_qn} \
-                                 language {language_str}` must name its host function as a \
-                                 STRING (`{op_name}: \"host_fn\"`)"
-                            ),
-                        });
-                        continue;
-                    }
-                };
-                let op_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(op_name)));
-                let host_fn_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(host_fn_str)));
-                let fact = self.kb.alloc(Term::Fn {
-                    functor: om_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::from_slice(&[
-                        (carrier_arg, carrier_term),
-                        (operation_arg, op_term),
-                        (host_fn_arg, host_fn_term),
-                        (lang_arg, language_term),
-                    ]),
-                });
-                self.kb
-                    .assert_metadata_fact(fact, om_kind, spec_domain, None, spec_domain);
-            }
-        }
-    }
-
-    /// WI-889 — assert one `anthill.realization.ConstMapping` fact per
-    /// `const_map { infinity: "…" }` entry. The exact peer of
-    /// [`emit_operation_mapping_facts`]; FLAT and TOP-LEVEL for the same reason (a
-    /// keyed fact is read by an ordinary discrimination-tree query).
-    fn emit_const_mapping_facts(
-        &mut self,
-        pb: &ProvidesBlock,
-        spec_term: TermId,
-        spec_domain: Symbol,
-    ) {
-        // Nothing to emit for a block with no `const_map` — which is every binding
-        // block but the two Float bindings.
-        if !pb
-            .items
-            .iter()
-            .any(|i| matches!(i, ProvidesItem::ConstMap(_)))
-        {
-            return;
-        }
-        // The block's spec sort IS the carrier being realized — read through the SAME
-        // helper the operation and implementation emitters read, so the three facts
-        // cannot disagree about who the block is about.
-        let Some((carrier_qn, language_str)) = self.provides_block_identity(pb, spec_term) else {
-            return;
-        };
-        let carrier_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            carrier_qn.clone(),
-        )));
-        let language_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            language_str.clone(),
-        )));
-
-        let cm_sym = self.kb.resolve_symbol("anthill.realization.ConstMapping");
-        let cm_kind = ClauseKind::Fact;
-        let carrier_arg = self.kb.intern("carrier");
-        let const_name_arg = self.kb.intern("const_name");
-        let host_fn_arg = self.kb.intern("host_fn");
-        let lang_arg = self.kb.intern("lang");
-
-        for item in &pb.items {
-            let ProvidesItem::ConstMap(entries) = item else {
-                continue;
-            };
-            for e in entries {
-                let const_name = self.parsed.symbols.local_name(e.const_name).to_string();
-                // The host value source must be a STRING LITERAL, refused HERE at the
-                // producer — the same guard the operation emitter draws, for the same
-                // reason: an unquoted key produces a non-string `host_fn` the shape
-                // reader would drop, and the mapping would VANISH silently.
-                let host_fn_tid = self.host_type_to_string_term(e.host_fn);
-                let host_fn_str = match self.kb.get_term(host_fn_tid) {
-                    Term::Const(super::term::Literal::String(s)) => s.clone(),
-                    _ => {
-                        self.errors.push(LoadError::Other {
-                            message: format!(
-                                "const_map entry `{const_name}` in `provides {carrier_qn} \
-                                 language {language_str}` must name its host value as a \
-                                 STRING (`{const_name}: \"host_fn\"`)"
-                            ),
-                        });
-                        continue;
-                    }
-                };
-                let const_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(const_name)));
-                let host_fn_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(host_fn_str)));
-                let fact = self.kb.alloc(Term::Fn {
-                    functor: cm_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::from_slice(&[
-                        (carrier_arg, carrier_term),
-                        (const_name_arg, const_term),
-                        (host_fn_arg, host_fn_term),
-                        (lang_arg, language_term),
-                    ]),
-                });
-                self.kb
-                    .assert_metadata_fact(fact, cm_kind, spec_domain, None, spec_domain);
-            }
+            let member_term = string_value(self.kb, name);
+            let host_fn_term = string_value(self.kb, host_fn_str);
+            let fact = self.kb.alloc(Term::Fn {
+                functor: entity,
+                pos_args: SmallVec::new(),
+                named_args: SmallVec::from_slice(&[
+                    (carrier_arg, carrier_term),
+                    (member_arg, member_term),
+                    (host_fn_arg, host_fn_term),
+                    (lang_arg, language_term),
+                ]),
+            });
+            self.kb
+                .assert_metadata_fact(fact, ClauseKind::Fact, spec_domain, None, spec_domain);
         }
     }
 
