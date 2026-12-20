@@ -480,20 +480,18 @@ fn lower_clause(
     let witness = crate::kb::node_occurrence::materialize_at(kb, witness, span);
     // The clause's own dictionary: a new clause variable, appended to the frame as the
     // typed-head pass appends its own (`implicit_domain_goals`).
-    let self_index = kb.rule_globals(rid).len() as u32;
     let self_name = kb.intern("self");
     let self_var = kb.fresh_var(self_name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[self_var], bounds);
+    let self_index = kb.prepend_rule_frame_var(rid, self_var);
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: syms.find_dictionary,
-            pos_args: vec![node(Expr::Ref(block.spec)), node(Expr::Ref(block.spec)), witness],
-            named_args: vec![(syms.out_label, node(Expr::Var(Var::DeBruijn(self_index))))],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        syms.find_dictionary,
+        vec![
+            node(Expr::Ref(block.spec)),
+            node(Expr::Ref(block.spec)),
+            witness,
+        ],
+        vec![(syms.out_label, node(Expr::Var(Var::DeBruijn(self_index))))],
         Rc::clone(&anchor),
         pass,
         owner,
@@ -1139,16 +1137,7 @@ pub(super) fn lower_concrete_member_goals(
         if wraps.is_empty() {
             continue;
         }
-        let body: Vec<Rc<NodeOccurrence>> = kb
-            .rule_body_nodes(rid)
-            .to_vec()
-            .iter()
-            .map(|goal| {
-                map_proved_goals(kb, goal, &|_, n| {
-                    wraps.iter().find(|(site, _)| Rc::ptr_eq(site, n)).map(|(_, w)| Rc::clone(w))
-                })
-            })
-            .collect();
+        let body = sites_replaced(kb, kb.rule_body_nodes(rid), &wraps);
         kb.set_rule_body_nodes(rid, body);
     }
     refused
@@ -1235,11 +1224,7 @@ fn lower_parameter_check_goal(
             let p = match frame_slot_of(kb.rule_globals(rid), param_var) {
                 Some(p) => p,
                 None => {
-                    // Prepended, so its index is the frame's old length.
-                    let p = kb.rule_globals(rid).len() as u32;
-                    let bounds = kb.rule_type_bounds(rid).to_vec();
-                    kb.extend_rule_frame_with_bounds(rid, &[param_var], bounds);
-                    p
+                    kb.prepend_rule_frame_var(rid, param_var)
                 }
             };
             let pass = typed_head_domain_pass(kb);
@@ -1254,17 +1239,13 @@ fn lower_parameter_check_goal(
     };
     let apply = kb.try_resolve_symbol(APPLY_CHECK_GOAL)?;
     let pass = kb.register_pass(RULE_MEMBER_WEAVE_PASS);
-    Some(NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: apply,
-            pos_args: vec![
-                NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(d)), site.span, site.owner),
-                Rc::clone(&pos_args[0]),
-            ],
-            named_args: Vec::new(),
-            type_args: Vec::new(),
-        },
+    Some(NodeOccurrence::synthesized_call(
+        apply,
+        vec![
+            NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(d)), site.span, site.owner),
+            Rc::clone(&pos_args[0]),
+        ],
+        Vec::new(),
         Rc::clone(site),
         pass,
         site.owner,
@@ -1358,14 +1339,10 @@ pub(super) fn lower_concrete_member_goal(
         operands.push(leaf(Expr::Ref(member)));
     }
     operands.extend(pos_args.iter().cloned());
-    Some(Ok(NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: apply,
-            pos_args: operands,
-            named_args: Vec::new(),
-            type_args: Vec::new(),
-        },
+    Some(Ok(NodeOccurrence::synthesized_call(
+        apply,
+        operands,
+        Vec::new(),
         Rc::clone(site),
         pass,
         site.owner,

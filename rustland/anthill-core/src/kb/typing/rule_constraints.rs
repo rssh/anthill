@@ -5912,8 +5912,7 @@ fn meet_guard_elements(
             if requirements.is_empty() {
                 continue;
             }
-            let frame_len = (kb.rule_arity(crid) as usize).max(kb.rule_globals(crid).len());
-            let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+            let fresh = kb.fresh_rule_frame(crid, name);
             let slots = rule_head_var_slots(kb, crid);
             // The clause's typed head columns, opened, each beside the goal's column there.
             let mut pins = Substitution::new();

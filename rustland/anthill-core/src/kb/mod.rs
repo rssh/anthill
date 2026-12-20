@@ -12298,6 +12298,23 @@ impl KnowledgeBase {
         );
     }
 
+    /// Prepend `var` to `id`'s frame, its bounds kept ([`Self::extend_rule_frame_with_bounds`]):
+    /// the De Bruijn index `var` takes, the frame's old length.
+    pub(crate) fn prepend_rule_frame_var(&mut self, id: RuleId, var: VarId) -> u32 {
+        let index = self.rule_globals(id).len() as u32;
+        let bounds = self.rule_type_bounds(id).to_vec();
+        self.extend_rule_frame_with_bounds(id, &[var], bounds);
+        index
+    }
+
+    /// A fresh variable named `name` for each De Bruijn index of `id` — its frame's length,
+    /// or its arity where that is larger — the `i`-th for index `i`: what its terms are
+    /// opened with to be read at a goal.
+    pub(crate) fn fresh_rule_frame(&mut self, id: RuleId, name: Symbol) -> Vec<VarId> {
+        let frame_len = (self.rule_arity(id) as usize).max(self.rule_globals(id).len());
+        (0..frame_len).map(|_| self.fresh_var(name)).collect()
+    }
+
     /// WI-20260903-FCZ3N — install this equation's WRITTEN RHS occurrence (see the
     /// `rhs_node` field), closing its Global vars to De Bruijn against the rule's own
     /// `globals` so the stored occurrence is indexed exactly as the head term beside it

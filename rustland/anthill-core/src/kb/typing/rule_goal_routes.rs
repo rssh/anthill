@@ -474,17 +474,7 @@ fn route_goals(
         });
         return Err(refused);
     }
-    Ok(walked
-        .iter()
-        .map(|goal| {
-            map_proved_goals(kb, goal, &|_, n| {
-                wraps
-                    .iter()
-                    .find(|(site, _)| Rc::ptr_eq(site, n))
-                    .map(|(_, marker)| Rc::clone(marker))
-            })
-        })
-        .collect())
+    Ok(sites_replaced(kb, &walked, &wraps))
 }
 
 /// The query's `goals` with each spec's rule member at a concrete bracket lowered, at any depth
@@ -510,14 +500,7 @@ fn lower_query_member_goals(
     if wraps.is_empty() {
         return goals;
     }
-    goals
-        .iter()
-        .map(|goal| {
-            map_proved_goals(kb, goal, &|_, n| {
-                wraps.iter().find(|(site, _)| Rc::ptr_eq(site, n)).map(|(_, w)| Rc::clone(w))
-            })
-        })
-        .collect()
+    sites_replaced(kb, &goals, &wraps)
 }
 
 /// 077 S3.5c item 6 — THE QUERY'S GOALS WALKED AS A RULE BODY'S ARE ([`dispatch_calls_in_occ`]),
@@ -1839,18 +1822,7 @@ fn route_clause_goals(
     if wraps.is_empty() {
         return;
     }
-    let body: Vec<Rc<NodeOccurrence>> = kb
-        .rule_body_nodes(rid)
-        .iter()
-        .map(|g| {
-            map_proved_goals(kb, g, &|_, n| {
-                wraps
-                    .iter()
-                    .find(|(site, _)| Rc::ptr_eq(site, n))
-                    .map(|(_, marker)| Rc::clone(marker))
-            })
-        })
-        .collect();
+    let body = sites_replaced(kb, kb.rule_body_nodes(rid), &wraps);
     kb.set_rule_body_nodes(rid, body);
 }
 
@@ -1932,14 +1904,10 @@ fn write_fact_type(
         }
         None => {
             let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-            let marker = NodeOccurrence::synthesized_expr(
-                Expr::Apply {
-                    recv_type: None,
-                    functor: routing.syms.within,
-                    pos_args: vec![with_type_args(&site, Vec::new()), node(Expr::Ref(functor))],
-                    named_args: vec![entry],
-                    type_args: Vec::new(),
-                },
+            let marker = NodeOccurrence::synthesized_call(
+                routing.syms.within,
+                vec![with_type_args(&site, Vec::new()), node(Expr::Ref(functor))],
+                vec![entry],
                 Rc::clone(&site),
                 routing.syms.marker_pass,
                 owner,
@@ -2887,8 +2855,7 @@ fn dictionary_at_goal(
     sort_params: &[CitedParam],
 ) -> Result<Value, GoalDictMiss> {
     let name = kb.intern("goal_instance");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let mut pins = Substitution::new();
     pins.bind_value(kb, fresh[carrier as usize], at.clone());
     let instance_term = instance.expect_term();
@@ -3365,6 +3332,23 @@ fn checked_column_at_param(
     })
 }
 
+/// The argument a goal writes at its callee's column `key`: a positional one by its place, a
+/// named one by its label's local name.
+fn goal_arg_by_key<'a>(
+    kb: &KnowledgeBase,
+    goal_pos: &'a [Rc<NodeOccurrence>],
+    goal_named: &'a [(Symbol, Rc<NodeOccurrence>)],
+    key: SlotKey,
+) -> Option<&'a Rc<NodeOccurrence>> {
+    match key {
+        SlotKey::Pos(i) => goal_pos.get(i),
+        SlotKey::Named(k) => goal_named
+            .iter()
+            .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(k))
+            .map(|(_, a)| a),
+    }
+}
+
 /// The head column of clause `caller` that goal `site` passes whole at the callee's column `key`
 /// — the column's own variable as the argument — or `None`.
 fn head_column_passed_at(kb: &KnowledgeBase, caller: RuleId, site: &Rc<NodeOccurrence>, key: SlotKey) -> Option<Symbol> {
@@ -3376,13 +3360,7 @@ fn head_column_passed_at(kb: &KnowledgeBase, caller: RuleId, site: &Rc<NodeOccur
     else {
         return None;
     };
-    let arg = match key {
-        SlotKey::Pos(i) => goal_pos.get(i),
-        SlotKey::Named(k) => goal_named
-            .iter()
-            .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(k))
-            .map(|(_, a)| a),
-    }?;
+    let arg = goal_arg_by_key(kb, goal_pos, goal_named, key)?;
     let Some(Expr::Var(Var::DeBruijn(d))) = arg.as_expr() else {
         return None;
     };
@@ -3533,8 +3511,7 @@ pub(super) fn column_bound_at_goal(
     let vars = debruijn_vars(kb, term);
     let any = fact_key_any(kb);
     let name = kb.intern("column_at_goal");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let mut at_goal = Substitution::new();
     for p in vars {
         let StampedAt::At(at) = stamped_param_at(kb, site, callee_clause, p) else {
@@ -3774,8 +3751,7 @@ fn stamped_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_cl
     };
     let stamp = Value::term(stamp.columns);
     let name = kb.intern("stamped_route");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let slots = rule_head_var_slots(kb, callee_clause);
     let bounds = kb.rule_type_bounds(callee_clause).to_vec();
     let keys = stamp.named_keys(kb);
@@ -4177,8 +4153,7 @@ fn fixed_at_every_instance(
         return false;
     };
     let name = kb.intern("every_instance");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let slots = rule_head_var_slots(kb, callee_clause);
     let mut any = false;
     for (column, bound) in kb.rule_type_bounds(callee_clause).to_vec() {
@@ -4188,13 +4163,7 @@ fn fixed_at_every_instance(
         let Some((key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
             return false;
         };
-        let arg = match key {
-            SlotKey::Pos(i) => goal_pos.get(*i),
-            SlotKey::Named(k) => goal_named
-                .iter()
-                .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
-                .map(|(_, a)| a),
-        };
+        let arg = goal_arg_by_key(kb, goal_pos, goal_named, *key);
         let Some(arg) = arg else {
             return false;
         };
@@ -4241,8 +4210,7 @@ fn guard_carrier_at_goal(
         return None;
     };
     let name = kb.intern("declared_route");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let slots = rule_head_var_slots(kb, callee_clause);
     // A column whose argument is an untyped variable puts the carrier at a variable, or at its
     // placeholder (`TypeVar(?logical_var)`), which fixes nothing: another column's type is read
@@ -4255,13 +4223,7 @@ fn guard_carrier_at_goal(
         let Some((key, _, _)) = slots.iter().find(|(_, _, d)| *d == column) else {
             continue;
         };
-        let arg = match key {
-            SlotKey::Pos(i) => goal_pos.get(*i),
-            SlotKey::Named(k) => goal_named
-                .iter()
-                .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
-                .map(|(_, a)| a),
-        };
+        let arg = goal_arg_by_key(kb, goal_pos, goal_named, *key);
         // A construction is at what its fields write even where that leaves a parameter open, as
         // `[]` is at `List[T = ?]`: `ok(value: 5)` is at `Result[T = Int64, E = ?]`, so it puts
         // `T` at `Int64`, and `E` at the placeholder below. Read through `goal_arg_type` alone,
@@ -4656,8 +4618,7 @@ fn lower_own_parameter_spec_goals(
             // or read put it there already: a citation fixes it there, by its bracket.
             for g in own_sort_param_vars_in(kb, rid, instance) {
                 if frame_slot_of(kb.rule_globals(rid), g).is_none() {
-                    let bounds = kb.rule_type_bounds(rid).to_vec();
-                    kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
+                    kb.prepend_rule_frame_var(rid, g);
                 }
             }
             let decided = match type_in_clause_frame(kb, rid, instance) {
@@ -4696,16 +4657,7 @@ fn lower_own_parameter_spec_goals(
         if wraps.is_empty() {
             continue;
         }
-        let body: Vec<Rc<NodeOccurrence>> = kb
-            .rule_body_nodes(rid)
-            .to_vec()
-            .iter()
-            .map(|goal| {
-                map_proved_goals(kb, goal, &|_, n| {
-                    wraps.iter().find(|(site, _)| Rc::ptr_eq(site, n)).map(|(_, w)| Rc::clone(w))
-                })
-            })
-            .collect();
+        let body = sites_replaced(kb, kb.rule_body_nodes(rid), &wraps);
         kb.set_rule_body_nodes(rid, body);
     }
 }
@@ -5264,8 +5216,7 @@ fn take_guard_parameter_into_frame(
         .type_param_of_canonical_var(g)
         .is_some_and(|param| sort_encloses(kb, kb.rule_domain(rid), param));
     if ours && frame_slot_of(kb.rule_globals(rid), g).is_none() {
-        let bounds = kb.rule_type_bounds(rid).to_vec();
-        kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
+        kb.prepend_rule_frame_var(rid, g);
     }
 }
 
@@ -5455,13 +5406,7 @@ fn call_read_at_goal(
         .into_iter()
         .find(|(_, _, d)| *d == witness)
         .map(|(key, _, _)| key)?;
-    let arg = match column {
-        SlotKey::Pos(i) => goal_pos.get(i),
-        SlotKey::Named(k) => goal_named
-            .iter()
-            .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(k))
-            .map(|(_, a)| a),
-    }
+    let arg = goal_arg_by_key(kb, goal_pos, goal_named, column)
     .cloned()?;
     let at = goal_arg_type(kb, &arg)?;
     let carrier = caller_slot_at(kb, rid, &at, slots)?;
@@ -6054,8 +5999,7 @@ fn add_domain_type_read(
             .type_param_of_canonical_var(g)
             .is_some_and(|param| sort_encloses(kb, kb.rule_domain(rid), param));
         if ours && frame_slot_of(kb.rule_globals(rid), g).is_none() {
-            let bounds = kb.rule_type_bounds(rid).to_vec();
-            kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
+            kb.prepend_rule_frame_var(rid, g);
         }
     }
     let need = crate::kb::node_occurrence::value_to_term(kb, need).expect("a type a goal needs is a type, which has a term");
@@ -6067,26 +6011,23 @@ fn add_domain_type_read(
     }
     let anchor = Rc::clone(kb.rule_body_nodes(rid).first().expect("a clause with a goal has a body"));
     let instance = instance_term(kb, spec, vec![(key, tau)]);
-    let d_index = kb.rule_globals(rid).len() as u32;
     let name = kb.intern("domain");
     let d = kb.fresh_var(name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let d_index = kb.prepend_rule_frame_var(rid, d);
     let (span, owner) = (anchor.span, anchor.owner);
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
     let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
     let type_label = kb.intern(REQUIREMENT_DOMAIN_TYPE_LABEL);
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: vec![node(Expr::Spliced(Value::term(instance))), node(Expr::Ref(spec))],
-            named_args: vec![
-                (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
-                (type_label, node(Expr::Const(Literal::Bool(true)))),
-            ],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        vec![
+            node(Expr::Spliced(Value::term(instance))),
+            node(Expr::Ref(spec)),
+        ],
+        vec![
+            (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
+            (type_label, node(Expr::Const(Literal::Bool(true)))),
+        ],
         Rc::clone(&anchor),
         pass,
         owner,
@@ -6209,8 +6150,7 @@ fn domain_type_at_goal(
     tau: &Value,
 ) -> Result<Option<Value>, DomainTypeMiss> {
     let name = kb.intern("domain_type_at_goal");
-    let frame_len = (kb.rule_arity(callee_clause) as usize).max(kb.rule_globals(callee_clause).len());
-    let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+    let fresh = kb.fresh_rule_frame(callee_clause, name);
     let mut pins = Substitution::new();
     let mut params: Option<Vec<CitedParam>> = None;
     let tau_term = crate::kb::node_occurrence::value_to_term(kb, tau).expect("an implicit read's type is a type");
@@ -6272,11 +6212,9 @@ fn sort_requirement_read_node(
             instance,
         },
     } = *handed;
-    let d_index = kb.rule_globals(rid).len() as u32;
     let dict_name = kb.intern("dict");
     let d = kb.fresh_var(dict_name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let d_index = kb.prepend_rule_frame_var(rid, d);
     let (span, owner) = (anchor.span, anchor.owner);
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
     let spec_ref = Value::term(kb.alloc(Term::Ref(spec)));
@@ -6287,21 +6225,17 @@ fn sort_requirement_read_node(
         (out_label, Rc::clone(&out)),
         (carrier_label, node(Expr::Const(Literal::Bool(true)))),
     ];
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: [
-                node(Expr::Spliced(Value::term(instance))),
-                node(Expr::Spliced(spec_ref)),
-                node(Expr::Var(Var::DeBruijn(carrier))),
-            ]
-            .into_iter()
-            .chain(elements.iter().map(|e| node(Expr::Var(Var::DeBruijn(*e)))))
-            .collect(),
-            named_args,
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        [
+            node(Expr::Spliced(Value::term(instance))),
+            node(Expr::Spliced(spec_ref)),
+            node(Expr::Var(Var::DeBruijn(carrier))),
+        ]
+        .into_iter()
+        .chain(elements.iter().map(|e| node(Expr::Var(Var::DeBruijn(*e)))))
+        .collect(),
+        named_args,
         Rc::clone(anchor),
         pass,
         owner,

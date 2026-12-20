@@ -187,24 +187,20 @@ pub(super) fn install_rule_provider_dictionaries(
                     .into_iter()
                     .map(|v| NodeOccurrence::new_expr(Expr::Var(Var::DeBruijn(v)), anchor.span, anchor.owner)),
             );
-            goals.push(NodeOccurrence::synthesized_expr(
-                Expr::Apply {
-                    recv_type: None,
-                    functor: fd,
-                    pos_args: read_args,
-                    named_args: vec![
-                        (out_label, out),
-                        (
-                            carrier_label,
-                            NodeOccurrence::new_expr(
-                                Expr::Const(Literal::Bool(true)),
-                                anchor.span,
-                                anchor.owner,
-                            ),
+            goals.push(NodeOccurrence::synthesized_call(
+                fd,
+                read_args,
+                vec![
+                    (out_label, out),
+                    (
+                        carrier_label,
+                        NodeOccurrence::new_expr(
+                            Expr::Const(Literal::Bool(true)),
+                            anchor.span,
+                            anchor.owner,
                         ),
-                    ],
-                    type_args: Vec::new(),
-                },
+                    ),
+                ],
                 anchor.clone(),
                 pass,
                 anchor.owner,
@@ -1034,14 +1030,10 @@ pub(super) fn weave_query_instance_reads(
                 let out = node(Expr::Var(Var::Global(kb.fresh_var(dict_label))));
                 let mut read_args = vec![node(Expr::Ref(demand.spec)), node(Expr::Ref(*functor))];
                 read_args.extend(args.iter().cloned());
-                reads.push(NodeOccurrence::synthesized_expr(
-                    Expr::Apply {
-                        recv_type: None,
-                        functor: fd_sym,
-                        pos_args: read_args,
-                        named_args: vec![(out_label, Rc::clone(&out))],
-                        type_args: Vec::new(),
-                    },
+                reads.push(NodeOccurrence::synthesized_call(
+                    fd_sym,
+                    read_args,
+                    vec![(out_label, Rc::clone(&out))],
                     Rc::clone(call),
                     pass,
                     call.owner,
@@ -1062,14 +1054,10 @@ pub(super) fn weave_query_instance_reads(
         .expect("a query whose goal takes a read has the kernel's `and`");
     let conjunction_pass = kb.register_pass(INFERRED_CONJUNCTION_PASS);
     reads.into_iter().rev().fold(woven, |rest, read| {
-        NodeOccurrence::synthesized_expr(
-            Expr::Apply {
-                recv_type: None,
-                functor: and_sym,
-                pos_args: vec![read, rest],
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
+        NodeOccurrence::synthesized_call(
+            and_sym,
+            vec![read, rest],
+            Vec::new(),
             Rc::clone(goal),
             conjunction_pass,
             goal.owner,
@@ -1332,19 +1320,35 @@ fn place_reads_at(
     let (_, reads) = nested.iter().find(|(site, _)| Rc::ptr_eq(site, goal))?;
     let inner = map_proved_children(kb, goal, &|kb, n| place_reads_at(kb, n, nested, and_sym, pass));
     Some(reads.iter().rev().fold(inner, |rest, read| {
-        NodeOccurrence::synthesized_expr(
-            Expr::Apply {
-                recv_type: None,
-                functor: and_sym,
-                pos_args: vec![Rc::clone(read), rest],
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
+        NodeOccurrence::synthesized_call(
+            and_sym,
+            vec![Rc::clone(read), rest],
+            Vec::new(),
             Rc::clone(goal),
             pass,
             goal.owner,
         )
     }))
+}
+
+/// `goals` with each proved goal that is one of `wraps`' sites — the same occurrence, by
+/// pointer — replaced by the occurrence it is paired with ([`map_proved_goals`]).
+pub(super) fn sites_replaced(
+    kb: &KnowledgeBase,
+    goals: &[Rc<NodeOccurrence>],
+    wraps: &[(Rc<NodeOccurrence>, Rc<NodeOccurrence>)],
+) -> Vec<Rc<NodeOccurrence>> {
+    goals
+        .iter()
+        .map(|goal| {
+            map_proved_goals(kb, goal, &|_, n| {
+                wraps
+                    .iter()
+                    .find(|(site, _)| Rc::ptr_eq(site, n))
+                    .map(|(_, w)| Rc::clone(w))
+            })
+        })
+        .collect()
 }
 
 /// `goal` with every goal `f` answers for replaced by its answer, descending through the
@@ -1823,11 +1827,9 @@ fn composed_dictionary_node(
             let mut dict = Rc::clone(&held.get(*scope_index)?.out);
             for &k in projection {
                 let sub = kb.try_resolve_symbol("anthill.realization.runtime.Dictionary.sub")?;
-                let index = kb.rule_globals(rid).len() as u32;
                 let name = kb.intern("dict");
                 let var = kb.fresh_var(name);
-                let bounds = kb.rule_type_bounds(rid).to_vec();
-                kb.extend_rule_frame_with_bounds(rid, &[var], bounds);
+                let index = kb.prepend_rule_frame_var(rid, var);
                 let out = node(Expr::Var(Var::DeBruijn(index)));
                 reads.push(node(Expr::Apply {
                     recv_type: None,
@@ -2040,8 +2042,7 @@ fn own_conditions_of_dispatched_call(
             if let Ok(at_term) = crate::kb::node_occurrence::value_to_term(kb, &at) {
                 for g in own_sort_param_vars_in(kb, rid, at_term) {
                     if frame_slot_of(kb.rule_globals(rid), g).is_none() {
-                        let bounds = kb.rule_type_bounds(rid).to_vec();
-                        kb.extend_rule_frame_with_bounds(rid, &[g], bounds);
+                        kb.prepend_rule_frame_var(rid, g);
                     }
                 }
             }
@@ -2482,10 +2483,8 @@ fn inferred_read(
         functor,
         args,
     } = witness;
-    let d_index = kb.rule_globals(rid).len() as u32;
     let d = kb.fresh_var(labels.dict);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let d_index = kb.prepend_rule_frame_var(rid, d);
     let span = witness.span;
     let owner = witness.owner;
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
@@ -2500,14 +2499,10 @@ fn inferred_read(
         read_named.push((labels.in_form, node(Expr::Const(Literal::Bool(true)))));
     }
     read_named.push((labels.out, Rc::clone(&out)));
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd_sym,
-            pos_args: read_args,
-            named_args: read_named,
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd_sym,
+        read_args,
+        read_named,
         Rc::clone(witness),
         pass,
         owner,

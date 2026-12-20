@@ -1257,14 +1257,10 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 NodeOccurrence::new_expr(Expr::Spliced(Value::term(bound_tid)), anchor.span, owner)
             };
             let goal = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
-                NodeOccurrence::synthesized_expr(
-                    Expr::Apply {
-                        recv_type: None,
-                        functor,
-                        pos_args,
-                        named_args: Vec::new(),
-                        type_args: Vec::new(),
-                    },
+                NodeOccurrence::synthesized_call(
+                    functor,
+                    pos_args,
+                    Vec::new(),
                     Rc::clone(&anchor),
                     pass,
                     owner,
@@ -1574,29 +1570,22 @@ pub(super) fn domain_param_read(
     let instance = carrier_instance(kb, spec, p)?;
     let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
     let param_label = kb.intern(REQUIREMENT_DOMAIN_PARAM_LABEL);
-    // The new clause variable: prepended, so its index is the frame's old length.
-    let d_index = kb.rule_globals(rid).len() as u32;
     let name = kb.intern("domain");
     let d = kb.fresh_var(name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let d_index = kb.prepend_rule_frame_var(rid, d);
     let span = anchor.span;
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: vec![
-                node(Expr::Spliced(Value::term(instance))),
-                node(Expr::Ref(spec)),
-                node(Expr::Var(Var::DeBruijn(p))),
-            ],
-            named_args: vec![
-                (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
-                (param_label, node(Expr::Const(Literal::Bool(true)))),
-            ],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        vec![
+            node(Expr::Spliced(Value::term(instance))),
+            node(Expr::Ref(spec)),
+            node(Expr::Var(Var::DeBruijn(p))),
+        ],
+        vec![
+            (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
+            (param_label, node(Expr::Const(Literal::Bool(true)))),
+        ],
         Rc::clone(anchor),
         pass,
         owner,
@@ -1767,14 +1756,10 @@ pub(crate) fn typed_query_variable_goals(
     let var_occ = || NodeOccurrence::new_expr(Expr::Var(Var::Global(var)), span, None);
     let ty = || NodeOccurrence::new_expr(Expr::Spliced(Value::term(bound)), span, None);
     let goal = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
-        NodeOccurrence::synthesized_expr(
-            Expr::Apply {
-                recv_type: None,
-                functor,
-                pos_args,
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
+        NodeOccurrence::synthesized_call(
+            functor,
+            pos_args,
+            Vec::new(),
             Rc::clone(from),
             pass,
             None,
@@ -2122,46 +2107,35 @@ fn implicit_domain_goals(
     let apply = kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?;
     let fd = find_dictionary_symbol(kb)?;
     let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
-    // The new clause variable: prepended, so its index is the frame's old length.
-    let xd_index = kb.rule_globals(rid).len() as u32;
     let xd_name = kb.intern("domain");
     let xd = kb.fresh_var(xd_name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[xd], bounds);
+    let xd_index = kb.prepend_rule_frame_var(rid, xd);
 
     let span = anchor.span;
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let run = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: apply,
-            pos_args: [
-                node(Expr::Var(Var::DeBruijn(xd_index))),
-                node(Expr::Var(Var::DeBruijn(db_index))),
-                node(Expr::Spliced(Value::term(bound_tid))),
-            ]
-            .into_iter()
-            .chain(built.map(|d| node(Expr::Spliced(Value::term(d)))))
-            .collect(),
-            named_args: Vec::new(),
-            type_args: Vec::new(),
-        },
+    let run = NodeOccurrence::synthesized_call(
+        apply,
+        [
+            node(Expr::Var(Var::DeBruijn(xd_index))),
+            node(Expr::Var(Var::DeBruijn(db_index))),
+            node(Expr::Spliced(Value::term(bound_tid))),
+        ]
+        .into_iter()
+        .chain(built.map(|d| node(Expr::Spliced(Value::term(d)))))
+        .collect(),
+        Vec::new(),
         Rc::clone(anchor),
         pass,
         owner,
     );
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: vec![
-                node(Expr::Ref(spec)),
-                node(Expr::Ref(spec)),
-                node(Expr::Var(Var::DeBruijn(db_index))),
-            ],
-            named_args: vec![(out_label, node(Expr::Var(Var::DeBruijn(xd_index))))],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        vec![
+            node(Expr::Ref(spec)),
+            node(Expr::Ref(spec)),
+            node(Expr::Var(Var::DeBruijn(db_index))),
+        ],
+        vec![(out_label, node(Expr::Var(Var::DeBruijn(xd_index))))],
         Rc::clone(anchor),
         pass,
         owner,
