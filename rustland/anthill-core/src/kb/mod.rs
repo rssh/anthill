@@ -1708,7 +1708,12 @@ pub struct KnowledgeBase {
     // Entity-of indexes: entity → parent sort (1-level, non-transitive).
     // Materialized indexes for EntityOf(entity, parent) facts.
     sort_entities: HashMap<Decl, Vec<Symbol>>, // sort → its entity constructors (WI-697 finished: by SYMBOL)
-    entity_parent: HashMap<Decl, Symbol>, // entity ctor SYMBOL → its parent sort NAME (WI-697, both halves)
+    // entity ctor SYMBOL → its parent sort NAME (WI-697, both halves). In the order the
+    // constructors are registered, which is the order they are written: a sort's as its body
+    // loads, item by item, file by file; the prelude's `nil`, `cons`, `none`, `some` at the
+    // bootstrap, as their files write them (WI-20261011-6GMCN). Nothing removes an entry, and a
+    // constructor registered again keeps its place.
+    entity_parent: indexmap::IndexMap<Decl, Symbol>,
     sort_info: HashMap<Decl, SortKind>,
 
     // Discrimination tree index for structural term matching
@@ -3667,7 +3672,7 @@ impl KnowledgeBase {
             loaded_rule_frontier: None,
             by_domain: HashMap::new(),
             sort_entities: HashMap::new(),
-            entity_parent: HashMap::new(),
+            entity_parent: indexmap::IndexMap::new(),
             sort_info: HashMap::new(),
             discrim: SubstTree::new(),
             fact_dedup: HashMap::new(),
@@ -9378,8 +9383,16 @@ impl KnowledgeBase {
             .filter(|&p| p != functor.plain())
     }
 
+    /// Every registered constructor, in the order they are written (`entity_parent`'s order)
+    /// — free-standing entities, each its own sort, among them.
+    pub(crate) fn constructors_in_written_order(&self) -> impl Iterator<Item = Symbol> + '_ {
+        self.entity_parent.keys().map(|d| d.sym())
+    }
+
     /// All entity-constructor functor symbols whose parent sort is `sort_sym`
-    /// (WI-397). Enumerated from the entity→parent index, which holds every
+    /// (WI-397), in the order they are written (WI-20261011-6GMCN): `Result`'s are `[ok,
+    /// err]`, and a derivation that walks them files its conditions in that order. Enumerated
+    /// from the entity→parent index, which holds every
     /// registered entity; the returned symbols are exactly the
     /// [`Self::entity_field_types`] keys (both the index key and the field-types
     /// key come from `remap_name(entity.name)` — `name_to_sort_term` builds the

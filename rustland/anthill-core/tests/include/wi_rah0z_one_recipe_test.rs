@@ -104,6 +104,11 @@ const WAYS_OUT: &[&str] = &[
 /// also at the site.
 const PINNED: &[(&str, usize, &str)] = &[
     (
+        "include/wi_6gmcn_written_order_test.rs",
+        2,
+        "loads the same sources fresh, eight times: a copy of the shared base repeats one load's hash order, which is what it pins the absence of",
+    ),
+    (
         "include/induction_axiom_witness_test.rs",
         2,
         "presents every loaded file to the KB again: a registration is not made twice — on a KB nothing sealed, built by name",

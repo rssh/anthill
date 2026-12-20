@@ -2865,3 +2865,5 @@ mod wi_aezr4_choice_at_receiver_test;
 mod wi_7g384_rigid_goal_test;
 #[path = "include/wi_ms797_dictionary_application_readers_test.rs"]
 mod wi_ms797_dictionary_application_readers_test;
+#[path = "include/wi_6gmcn_written_order_test.rs"]
+mod wi_6gmcn_written_order_test;

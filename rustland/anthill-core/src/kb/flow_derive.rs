@@ -84,9 +84,21 @@ struct Edge {
 /// WI-352 entry point: derive + assert `flow` facts for every operation body,
 /// and a `traced` fact for each place whose feeds they cover in full.
 pub fn run(kb: &mut KnowledgeBase) {
-    // Collect bodies first (release the `op_bodies` borrow before mutating).
-    let bodies: Vec<(Symbol, Rc<NodeOccurrence>)> =
+    // Collect bodies first (release the `op_bodies` borrow before mutating). In the order the
+    // operations are written — by where each is declared, file by file — so the `flow` and
+    // `traced` facts get their rule ids in the author's order on every load: the record table
+    // is a hash map, and walked as it stood no two loads asserted them alike
+    // (WI-20261011-6GMCN). An operation with no declaration site, one a pass made, comes after
+    // them, in interning order.
+    let sites: HashMap<Symbol, crate::span::SourceSpan> = kb.op_decl_sites_iter().collect();
+    let mut bodies: Vec<(Symbol, Rc<NodeOccurrence>)> =
         kb.op_bodies_iter().map(|(s, b)| (s, b.clone())).collect();
+    bodies.sort_by_key(|(op, _)| {
+        let written = sites
+            .get(op)
+            .map(|site| (site.source.raw(), site.span.start, site.span.end));
+        (written.is_none(), written, op.to_bits())
+    });
 
     let mut edges: Vec<Edge> = Vec::new();
     // Each traced place with the operation it is a place of.

@@ -1775,8 +1775,11 @@ fn describe_equality_change(
 /// [`derive_conditional_eq`] — which is why the parameters have to be carried across on
 /// the KB rather than recomputed here.
 fn derive_conditional_noneq(kb: &mut KnowledgeBase, noneq: Symbol, partial_eq: Symbol, eq: Symbol) {
-    // Registration order, so the clause indices a program gets do not depend on a hash
-    // iteration order (they appear in `ProvidesConditionInfo` facts a test can read).
+    // The composites in the order their constructors are written, and a carrier's parameters
+    // in the order its constructors' fields name them ([`composite_sorts`],
+    // `conditional_rows`), so the clause indices a program gets are the ones its sources say
+    // (they appear in `ProvidesConditionInfo` facts a test can read): `Result`'s clause at `T`
+    // before its clause at `E`, as `ok(value: T)` is written before `err(error: E)`.
     let carriers: Vec<(Symbol, Vec<Symbol>, Vec<Condition>)> = composite_sorts(kb)
         .into_iter()
         .filter_map(|s| {
@@ -1855,10 +1858,27 @@ fn derive_conditional_noneq(kb: &mut KnowledgeBase, noneq: Symbol, partial_eq: S
 /// WI-856 — the ONE owner of "which composite carriers exist", shared with
 /// [`super::load::eq_dispatch_carrier_domain`], which unions it into the eq index's
 /// `SortInfo` walk to reach a NAMESPACE-LEVEL entity; that function carries the why.
+///
+/// WI-20261011-6GMCN — IN THE ORDER THE CONSTRUCTORS ARE WRITTEN, a sort where its first
+/// constructor is ([`KnowledgeBase::constructors_in_written_order`]): every derivation of
+/// this module asserts its rows in this order, so their rule ids and clause numbers are the
+/// author's to read and to change. It was the field-type registry's key order, a hash map's,
+/// which no two loads shared. A constructor with a field schema and no registered parent
+/// comes after, in interning order — none of the standard library's does.
 pub(crate) fn composite_sorts(kb: &KnowledgeBase) -> Vec<Symbol> {
     let mut sorts: Vec<Symbol> = Vec::new();
     let mut seen: HashSet<Symbol> = HashSet::new();
-    let ctor_functors: Vec<Symbol> = kb.entity_field_type_functors().collect();
+    let mut ctor_functors: Vec<Symbol> = kb
+        .constructors_in_written_order()
+        .filter(|&c| kb.entity_field_types(c).is_some())
+        .collect();
+    let registered: HashSet<Symbol> = ctor_functors.iter().copied().collect();
+    let mut unregistered: Vec<Symbol> = kb
+        .entity_field_type_functors()
+        .filter(|c| !registered.contains(c))
+        .collect();
+    unregistered.sort_by_key(|c| c.to_bits());
+    ctor_functors.extend(unregistered);
     for ctor in ctor_functors {
         // A variant maps to its parent sort; a free-standing / eponymous entity IS
         // its own sort. WI-946: that reflexive case is what `sort_of_constructor`
