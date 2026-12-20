@@ -41,7 +41,9 @@ use anthill_core::kb::KnowledgeBase;
 
 /// The operations the rows name, a column at each function type, and `named`, whose second
 /// column holds three operations of three types: no type is shared by its clauses. Each row loads
-/// this base with its own part ([`program`]).
+/// this base with its own part ([`program`]). Since 077 S3b ("Refuse go2 too") a clause proves a
+/// value of `named` at its parameter: `Fwd`'s `go` declares `?f: (A) -> Int64` in its head (a
+/// `check` at a type built of `A` is not lowered), `Fwd3`'s `go3` writes its `check` at `C`.
 const BASE: &str = r#"
 namespace s3b6c
   import anthill.prelude.{Int64, String, List, Error, EmptyStream}
@@ -99,13 +101,13 @@ namespace s3b6c
   fact named("ms", ms)
   fact named("fb", fb)
   sort Fwd[A]
-    rule go(?t) :- named(?t, ?f), Wrap[(A) -> Int64].el(?f)
+    rule go(?f: (A) -> Int64, ?t) :- named(?t, ?f), Wrap[(A) -> Int64].el(?f)
   end
   sort Fwd2[B]
-    rule go2(?t) :- Fwd[List[B]].go(?t)
+    rule go2(?t) :- Fwd[List[B]].go(?, ?t)
   end
   sort Fwd3[C]
-    rule go3(?t) :- named(?t, ?f), Wrap[C].el(?f)
+    rule go3(?t) :- named(?t, ?f), SortDomain[C].check(?f), Wrap[C].el(?f)
   end
   operation cnt[X]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] = Fwd[X].go.takeN(5).length()
   operation cntC[X]() -> Int64 effects {Error, Error[EmptyStream]} requires SortDomain[X] = Fwd3[X].go3.takeN(5).length()
@@ -448,7 +450,7 @@ fn a_value_of_some_type_at_a_function_type_with_a_marker_part_is_refused() {
         some("  rule p(?t, ?f: (Marker[Int64]) -> Int64) :- named(?t, ?f)", "p.f (rule-bound)"),
         some("  rule p(?t) :- named(?t, ?f), Wrap[(Marker[Int64]) -> Int64].el(?f)", "el._1 (rule-column)"),
         some("  rule p(?t) :- named(?t, ?f), colM(?f)", "colM._1 (rule-column)"),
-        cited("  rule p(?t) :- Fwd[Marker[Int64]].go(?t)", "Fwd", "A", "go"),
+        cited("  rule p(?t) :- Fwd[Marker[Int64]].go(?, ?t)", "Fwd", "A", "go"),
         cited("  rule p(?t) :- Fwd2[Marker[Int64]].go2(?t)", "Fwd2", "B", "go2"),
         cited("  rule p(?t) :- Fwd3[(Marker[Int64]) -> Int64].go3(?t)", "Fwd3", "C", "go3"),
         called(&format!("  {OP}cnt[Marker[Int64]]()\n  rule p(?n) :- ?n <=> o()"), "cnt"),
@@ -471,7 +473,7 @@ fn a_sort_with_no_parameters_is_told_apart_by_its_name_in_a_function_type() {
     all_hold([
         fb("rule p(?t) :- named(?t, ?f), Wrap[(Base) -> Int64].el(?f)"),
         fb("rule p(?t) :- named(?t, ?f), SortDomain[(Base) -> Int64].check(?f)"),
-        fb("rule p(?t) :- Fwd[Base].go(?t)"),
+        fb("rule p(?t) :- Fwd[Base].go(?, ?t)"),
         fb("rule p(?t) :- Fwd3[(Base) -> Int64].go3(?t)"),
         loads_and(&format!("  {OP}cnt[Base]()\n  rule p(?n) :- ?n <=> o()"), |kb| answers(kb, "p", &["1"])),
         loads_and(&format!("  {OP}cntC[(Base) -> Int64]()\n  rule p(?n) :- ?n <=> o()"), |kb| answers(kb, "p", &["1"])),

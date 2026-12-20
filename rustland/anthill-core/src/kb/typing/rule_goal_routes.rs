@@ -2882,6 +2882,10 @@ enum UnheldGoal {
     OpenColumn(Symbol),
     /// A parameter of the sort the clause is written in, which no column of it carries.
     SortParam(Symbol),
+    /// 077 S3b (`d29`) — a type parameter the clause's head introduces, which a goal's bracket
+    /// names and no column of it carries: a citation fixes it by its bracket and passes no
+    /// `SortDomain` there.
+    OwnParam(Symbol),
     /// A type nothing in the clause fixes: one a variable of its body is of some type at, or one
     /// only a scope gives. The type variable it holds.
     Unfixed(Var),
@@ -3156,22 +3160,59 @@ fn domain_param_route(
         };
         every_instance_refusal_text(kb, callee, &open, false)
     };
+    // The route at the type `at` the goal puts the variable at.
+    let at_type = |kb: &mut KnowledgeBase, at: Value| -> GuardRoute {
+        let route = stamped_type_route(kb, fd, caller, &at, &every_instance);
+        if let (GuardRoute::NoGuard, Some(rid)) = (&route, caller) {
+            // 077 S3b.6b+ — the `SortDomain` of the type the caller took implicitly.
+            if let Some(out) = callers_domain_type_read(kb, fd, rid, &at) {
+                return GuardRoute::Declared(out);
+            }
+            // 077 S3.5d — a variable of the caller's it holds no `SortDomain` at.
+            if let Some(unheld) = unheld_at_goal(kb, fd, rid, site, callee_clause, Some(p), &at) {
+                return GuardRoute::Unheld(unheld);
+            }
+        }
+        route
+    };
     match param_at_goal(kb, caller, site, callee_clause, p) {
-        StampedAt::At(at) => {
-            let route = stamped_type_route(kb, fd, caller, &at, &every_instance);
-            if let (GuardRoute::NoGuard, Some(rid)) = (&route, caller) {
-                // 077 S3b.6b+ — the `SortDomain` of the type the caller took implicitly.
-                if let Some(out) = callers_domain_type_read(kb, fd, rid, &at) {
-                    return GuardRoute::Declared(out);
-                }
-                // 077 S3.5d — a variable of the caller's it holds no `SortDomain` at.
-                if let Some(unheld) = unheld_at_goal(kb, fd, rid, site, callee_clause, Some(p), &at) {
-                    return GuardRoute::Unheld(unheld);
+        StampedAt::At(at) => return at_type(kb, at),
+        // 077 S3b — a parameter of the callee's sort that no written bound names, which a written
+        // `SortDomain[T = A].check(?x)` took into its frame (`block_members::
+        // lower_parameter_check_goal`). Where a column of the relation has a type that names it
+        // — `isT`'s, which `rule isT(?x) :- SortDomain[T = T].check(?x)` narrows to `T` — the goal
+        // puts it where its column types put that column, as a written bound is read
+        // ([`column_param_at`]): `Wrap.isT(true)` at `Bool`, and `Wrap.isT(?v)`, `?v` of some
+        // type, at a type it leaves open, refused as `Wrap.el(?v)` over `rule el(?x: T)` is
+        // ([`unheld_at_goal`]). Where none does, a goal with no bracket fixes nothing for it,
+        // and is refused, as for the implicit read ([`domain_type_at_goal`]). A bracket's
+        // citation refuses it there (`relation::domain_param_citation_route`): one fault, one
+        // refusal. MEASURED before (2026-12-19, and on e262e1a28): over `rule go(?t) :- vals(?t,
+        // ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)` in `sort Fwd[A]`, `rule bare(?t)
+        // :- Fwd.go(?t)` loaded, and answered each value of `vals` conditionally, "the type of a
+        // typed column is open where its value `1` is checked: no citation passed it"; over
+        // `fact holds(true)` and `fact holds(5)`, `rule viaHolds(?v) :- holds(?v), Wrap.isT(?v)`
+        // loaded, and answered `true` and `5`, the check reading each value's own type.
+        StampedAt::Open => {
+            let bracketed = call_recv_type_of(site).is_some() || call_type_args_of(site).is_some();
+            if !bracketed && !a_column_names_slot(kb, callee_clause, p) {
+                if let Some(param) = callee_sort_param_at(kb, callee_clause, p) {
+                    return match column_param_at(kb, site, callee, param) {
+                        ColumnParamAt::At(at) => at_type(kb, at),
+                        // The goal's argument there does not meet the column, which its typing
+                        // refused: one fault, one refusal.
+                        ColumnParamAt::Unsaid if site.column_types().is_some_and(|stamp| stamp.refused) => {
+                            GuardRoute::NoGuard
+                        }
+                        // Nothing at the goal fixes the parameter: refused, never passed nothing.
+                        ColumnParamAt::NoColumn | ColumnParamAt::Unsaid => GuardRoute::UnfixedType(
+                            nothing_at_the_goal_fixes(kb, callee, callee_clause, param, UnfixedRead::AtParam),
+                        ),
+                    };
                 }
             }
-            return route;
+            return GuardRoute::NoGuard;
         }
-        StampedAt::Open => return GuardRoute::NoGuard,
         // The clause never answers the goal, so it is passed nothing.
         StampedAt::NotItsHead => return GuardRoute::NoGuard,
         StampedAt::Unstamped => {}
@@ -3306,6 +3347,13 @@ fn unheld_at_goal(
     {
         return Some(UnheldGoal::SortParam(param));
     }
+    // A type parameter the caller's head introduces, which only a goal's bracket names
+    // (`rule goJ[B](?t) :- vals(?t, ?x), Wrap[T = B].el(?x)`).
+    if let Some(slot) = caller_param_at(kb, caller, &Value::Var(unread)) {
+        if let Some(&(param, _)) = kb.rule_type_params(caller).iter().find(|(_, d)| *d == slot) {
+            return Some(UnheldGoal::OwnParam(param));
+        }
+    }
     Some(UnheldGoal::Unfixed(unread))
 }
 
@@ -3319,6 +3367,46 @@ fn head_column_at_param(
     callee_clause: RuleId,
     p: u32,
 ) -> Option<Symbol> {
+    let callee_slots = rule_head_var_slots(kb, callee_clause);
+    kb.rule_type_bounds(callee_clause).iter().find_map(|(column, bound)| {
+        if !kb.mentions_var(bound, &|v| v == Var::DeBruijn(p)) {
+            return None;
+        }
+        let (key, _, _) = callee_slots.iter().find(|(_, _, d)| d == column)?;
+        head_column_passed_at(kb, caller, site, *key)
+    })
+}
+
+/// 077 S3b — [`head_column_at_param`] where no written bound of `callee_clause` names `p`: the
+/// head column of clause `caller` that goal `site` passes whole at a column of the relation whose
+/// type, as the typer gives it, names the callee's sort parameter at `p` — `isT`'s, which `rule
+/// isT(?x) :- SortDomain[T = T].check(?x)` narrows to `T`, read as a written bound
+/// ([`column_param_at`]). So `not(Chk.isT(?v))`, `?v` a head column of some type, is refused
+/// naming `?v`, as `not(Chk.el(?v))` over `rule el(?x: T) :- true` is. MEASURED before
+/// (2026-12-19): it was refused as at a type nothing in the clause fixes.
+fn checked_column_at_param(
+    kb: &mut KnowledgeBase,
+    caller: RuleId,
+    site: &Rc<NodeOccurrence>,
+    callee_clause: RuleId,
+    p: u32,
+) -> Option<Symbol> {
+    let param = callee_sort_param_at(kb, callee_clause, p)?;
+    let g = type_param_global_var(kb, param)?;
+    // The relation's clauses are filed under their head's functor (`rules_by_functor`).
+    let functor = kb.rule_head_value(callee_clause).head(kb).functor_sym()?;
+    let columns = rule_goal_columns_unopened(kb, functor)?;
+    columns.iter().find_map(|(key, ty)| match ty {
+        ColumnType::Of(ty) if kb.mentions_var(ty, &|v| v == Var::Global(g)) => {
+            head_column_passed_at(kb, caller, site, *key)
+        }
+        _ => None,
+    })
+}
+
+/// The head column of clause `caller` that goal `site` passes whole at the callee's column `key`
+/// — the column's own variable as the argument — or `None`.
+fn head_column_passed_at(kb: &KnowledgeBase, caller: RuleId, site: &Rc<NodeOccurrence>, key: SlotKey) -> Option<Symbol> {
     let Some(Expr::Apply {
         pos_args: goal_pos,
         named_args: goal_named,
@@ -3327,25 +3415,20 @@ fn head_column_at_param(
     else {
         return None;
     };
-    let callee_slots = rule_head_var_slots(kb, callee_clause);
-    let caller_slots = rule_head_var_slots(kb, caller);
-    kb.rule_type_bounds(callee_clause).iter().find_map(|(column, bound)| {
-        if !kb.mentions_var(bound, &|v| v == Var::DeBruijn(p)) {
-            return None;
-        }
-        let (key, _, _) = callee_slots.iter().find(|(_, _, d)| d == column)?;
-        let arg = match key {
-            SlotKey::Pos(i) => goal_pos.get(*i),
-            SlotKey::Named(k) => goal_named
-                .iter()
-                .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(*k))
-                .map(|(_, a)| a),
-        }?;
-        let Some(Expr::Var(Var::DeBruijn(d))) = arg.as_expr() else {
-            return None;
-        };
-        caller_slots.iter().find(|(_, _, c)| c == d).map(|(_, name, _)| *name)
-    })
+    let arg = match key {
+        SlotKey::Pos(i) => goal_pos.get(i),
+        SlotKey::Named(k) => goal_named
+            .iter()
+            .find(|(n, _)| kb.local_name_of(*n) == kb.local_name_of(k))
+            .map(|(_, a)| a),
+    }?;
+    let Some(Expr::Var(Var::DeBruijn(d))) = arg.as_expr() else {
+        return None;
+    };
+    rule_head_var_slots(kb, caller)
+        .iter()
+        .find(|(_, _, c)| c == d)
+        .map(|(_, name, _)| *name)
 }
 
 /// The parameter of the sort `callee_clause` is written in that its frame slot `p` stands for
@@ -3424,6 +3507,16 @@ fn unheld_goal_refusal(
                      citation of `{caller}` passes a `SortDomain` there"
                 ),
                 format!("type a column of `{caller}` at `{param}`, or cite `{callee_short}` at a closed type"),
+            )
+        }
+        UnheldGoal::OwnParam(param) => {
+            let param = kb.local_name_of(*param);
+            (
+                format!(
+                    "its type parameter `{param}`, which no column of `{caller}` carries, so no \
+                     citation of `{caller}` passes a `SortDomain` there"
+                ),
+                format!("type a column of `{caller}` at `{param}` (`?x: {param}`)"),
             )
         }
         UnheldGoal::Grows(Some(bracket)) => (
@@ -3518,7 +3611,8 @@ enum StampedAt {
 
 /// 077 S3b.6b+ — the type goal `site` puts `callee_clause`'s type variable `p` at, for a read of
 /// the `SortDomain` there: [`stamped_param_at`], except at a goal that stands at its clause's
-/// instance ([`sibling_param_at`]).
+/// instance ([`sibling_param_at`]), and at a parameter of the callee's sort that no column of it
+/// carries, which the goal's bracket writes ([`bracket_param_at`]).
 fn param_at_goal(
     kb: &mut KnowledgeBase,
     caller: Option<RuleId>,
@@ -3527,6 +3621,11 @@ fn param_at_goal(
     p: u32,
 ) -> StampedAt {
     let stamped = stamped_param_at(kb, site, callee_clause, p);
+    if matches!(stamped, StampedAt::Open) {
+        if let Some(at) = bracket_param_at(kb, site, callee_clause, p) {
+            return StampedAt::At(at);
+        }
+    }
     let Some(caller) = caller else {
         return stamped;
     };
@@ -3542,6 +3641,24 @@ fn param_at_goal(
         Some(at) => StampedAt::At(at),
         None => stamped,
     }
+}
+
+/// 077 S3b (decided with the user 2026-12-19, "Refuse go2 too") — the type goal `site`'s bracket
+/// writes for `callee_clause`'s sort parameter at frame slot `p`, where no column of the callee
+/// carries it, so no column type stamped on the goal says it: the slot a written `SortDomain[T =
+/// A].check(?x)` takes into the clause's frame (`block_members::lower_parameter_check_goal`).
+/// `Fwd[A = Option[T = A]].go(?t)` puts `go`'s `A` at `Option[T = A]`, in the caller's terms.
+/// `None` where the goal has no bracket ([`sibling_param_at`] reads that one) or does not write
+/// the parameter.
+///
+/// MEASURED before (2026-12-19, and on e262e1a28): over `go(?t) :- opts(?t, ?x), SortDomain[T =
+/// A].check(?x)` in `sort Fwd` with `A`, and `goN(?t) :- Fwd[A = Option[T = A]].go(?t)`,
+/// `Fwd[A = Int64].goN(?t)` answered every value of `opts`, `1` and `some(value: "a")` among
+/// them: the read was passed nothing, and the check read a type its frame left open.
+fn bracket_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_clause: RuleId, p: u32) -> Option<Value> {
+    call_recv_type_of(site)?;
+    callee_sort_param_at(kb, callee_clause, p)?;
+    sort_param_at_goal(kb, site, callee_clause, p)
 }
 
 /// 077 S3b.6b+ — a goal with no bracket on a relation of a sort that encloses its clause stands at
@@ -3581,7 +3698,9 @@ fn sibling_param_at(
 /// 077 S3.5d — the head column of clause `caller` whose type holds `unread`, a variable of its
 /// typing: an untyped column, or one of some type (a typed one holds its read); or a column passed
 /// whole where the callee's bound names `p`, its type given in a scope alone (a branch's goal types
-/// it for the branch, `(tagV(?y), …) | false`).
+/// it for the branch, `(tagV(?y), …) | false`). 077 S3b: where no bound of the callee names `p`,
+/// a column the typer types with the callee's sort parameter there stands in for one
+/// ([`checked_column_at_param`]).
 fn open_column_of(
     kb: &mut KnowledgeBase,
     caller: RuleId,
@@ -3598,7 +3717,87 @@ fn open_column_of(
     {
         return Some(column);
     }
-    p.and_then(|p| head_column_at_param(kb, caller, site, callee_clause, p))
+    let p = p?;
+    if let Some(column) = head_column_at_param(kb, caller, site, callee_clause, p) {
+        return Some(column);
+    }
+    if a_column_names_slot(kb, callee_clause, p) {
+        return None;
+    }
+    checked_column_at_param(kb, caller, site, callee_clause, p)
+}
+
+/// What the columns of a relation the typer types with no bound written say of the type a goal
+/// puts its sort's parameter at ([`column_param_at`]).
+enum ColumnParamAt {
+    /// No column of the relation has a type that names the parameter.
+    NoColumn,
+    /// The type the goal's column types put it at.
+    At(Value),
+    /// A column names it, and the goal's column types fix nothing there: its argument there does
+    /// not meet the column, or the goal carries no column types.
+    Unsaid,
+}
+
+/// 077 S3b — the type goal `site` puts `param`, a parameter of its callee's sort, at, read off
+/// the columns of the relation `callee` whose type, as the typer gives it with no bound written,
+/// names it ([`rule_goal_columns_unopened`]): `isT`'s in `rule isT(?x) :- SortDomain[T =
+/// T].check(?x)`, which the check narrows to `T` (kernel-language §5.3, "there, `isT`'s column
+/// is `T`"). Each such column's type, the parameter opened fresh, is met with the type the goal's
+/// column types put there, as [`stamped_param_at`] meets a written bound. A relation whose columns
+/// are not read has none: its goals carry no column types, and where one did, its bracket is the
+/// repair it is refused for.
+fn column_param_at(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee: Symbol, param: Symbol) -> ColumnParamAt {
+    let Some(g) = type_param_global_var(kb, param) else {
+        return ColumnParamAt::NoColumn;
+    };
+    let Some(columns) = rule_goal_columns_unopened(kb, callee) else {
+        return ColumnParamAt::NoColumn;
+    };
+    let naming: Vec<(SlotKey, Value)> = columns
+        .iter()
+        .filter_map(|(slot, ty)| match ty {
+            ColumnType::Of(ty) if kb.mentions_var(ty, &|v| v == Var::Global(g)) => Some((*slot, ty.clone())),
+            _ => None,
+        })
+        .collect();
+    if naming.is_empty() {
+        return ColumnParamAt::NoColumn;
+    }
+    let Some(stamp) = site.column_types() else {
+        return ColumnParamAt::Unsaid;
+    };
+    let stamp = Value::term(stamp.columns);
+    let keys = stamp.named_keys(kb);
+    let name = kb.intern("column_param_at");
+    let fresh = kb.fresh_var(name);
+    let mut open = Substitution::new();
+    let fresh_term = kb.alloc(Term::Var(Var::Global(fresh)));
+    open.bind_term(kb, g, fresh_term);
+    let mut pins = Substitution::new();
+    for (slot, ty) in naming {
+        let at = match slot {
+            SlotKey::Pos(i) => stamp.pos_arg(kb, i),
+            SlotKey::Named(k) => keys
+                .iter()
+                .find(|n| kb.local_name_of(**n) == kb.local_name_of(k))
+                .and_then(|n| stamp.named_arg(kb, *n)),
+        };
+        let Some(at) = at.map(|a| a.to_value()) else {
+            continue;
+        };
+        let opened = walk_type_deep_value(kb, &open, &ty);
+        let mut trial = pins.clone();
+        if pin_type_vars(kb, &mut trial, &at, &opened) {
+            pins = trial;
+        }
+    }
+    let at = walk_type_deep_value(kb, &pins, &Value::Var(Var::Global(fresh)));
+    // A variable the goal's column types do not hold is the parameter's own: nothing fixed it.
+    match at.head(kb) {
+        ViewHead::Var(v) if !kb.mentions_var(&stamp, &|w| w == v) => ColumnParamAt::Unsaid,
+        _ => ColumnParamAt::At(at),
+    }
 }
 
 /// 077 S3.5b — the type goal `site` puts `callee_clause`'s type variable `p` at, as the column
@@ -4384,15 +4583,19 @@ pub(super) fn caller_param_at(kb: &mut KnowledgeBase, rid: RuleId, at: &Value) -
 /// `A`'s `SortDomain` at `?a`'s read and passes it to `el` (kernel-language §5.3, "A rule holds
 /// the `SortDomain` of each type variable its typed columns name"), where it was refused for a
 /// column of `goOther` at `A` it said was not there (proposal 077 S3b.6b+).
+///
+/// So is a type parameter the clause's HEAD introduces, where a goal's bracket names it: the
+/// bracket writes the frame's own variable for it. So `rule goH[B](?b: B, ?t) :- vals(?t, ?x),
+/// el2[T = B](?x)` holds `B`'s `SortDomain` at `?b`'s read and passes it to `el2`, where it was
+/// refused, "a type nothing in it fixes", for `?b`, which the body never uses, has no stamp
+/// (077 S3b, `d29`). A typing's variable for the parameter is still told by a stamp, below.
 pub(super) fn caller_slot_at(kb: &mut KnowledgeBase, rid: RuleId, at: &Value, params: &[u32]) -> Option<u32> {
     let crate::kb::term_view::ViewHead::Var(target) = crate::kb::term_view::TermView::head(at, kb) else {
         return None;
     };
     if let Var::Global(v) = target {
-        if kb.type_param_of_canonical_var(v).is_some() {
-            if let Some(slot) = frame_slot_of(kb.rule_globals(rid), v).filter(|slot| params.contains(slot)) {
-                return Some(slot);
-            }
+        if let Some(slot) = frame_slot_of(kb.rule_globals(rid), v).filter(|slot| params.contains(slot)) {
+            return Some(slot);
         }
     }
     let stamps = clause_var_stamps(kb, rid);
@@ -5819,7 +6022,18 @@ fn citation_fixes(kb: &mut KnowledgeBase, rid: RuleId, v: Var) -> bool {
             return true;
         }
     }
-    caller_param_at(kb, rid, &Value::Var(v)).is_some()
+    // A type parameter the head introduces is fixed by the argument at a column whose type
+    // names it. One only a goal's bracket names is fixed by the citation's bracket, which passes
+    // no `SortDomain` for it: no implicit read is taken there, and the goal is refused
+    // ([`UnheldGoal::OwnParam`]).
+    caller_param_at(kb, rid, &Value::Var(v)).is_some_and(|slot| a_column_names_slot(kb, rid, slot))
+}
+
+/// Does a head column's type bound of clause `rid` name its frame slot `slot`?
+pub(super) fn a_column_names_slot(kb: &KnowledgeBase, rid: RuleId, slot: u32) -> bool {
+    kb.rule_type_bounds(rid)
+        .iter()
+        .any(|(_, bound)| type_vars_of(kb, bound).contains(&Var::DeBruijn(slot)))
 }
 
 /// `ty`, a type of clause `rid`'s typing, in its frame: each parameter of the clause's sort at
@@ -5997,6 +6211,38 @@ enum DomainTypeMiss {
     Unread(TypeError),
 }
 
+/// Which `SortDomain` read of a callee a goal fixes nothing for ([`nothing_at_the_goal_fixes`]).
+#[derive(Clone, Copy)]
+enum UnfixedRead {
+    /// The read at its sort's parameter itself: the frame slot a written `SortDomain[T =
+    /// A].check(?x)` takes ([`domain_param_route`]).
+    AtParam,
+    /// Its implicit read of a type that names the parameter ([`domain_type_at_goal`]).
+    OfAType,
+}
+
+/// Why a goal passes `callee_clause`'s `SortDomain` read nothing, where the read is `read` of its
+/// sort's parameter `param` and the goal fixes nothing for it: the bracket to write.
+fn nothing_at_the_goal_fixes(
+    kb: &KnowledgeBase,
+    callee: Symbol,
+    callee_clause: RuleId,
+    param: Symbol,
+    read: UnfixedRead,
+) -> String {
+    let sort = kb.local_name_of(kb.rule_domain(callee_clause));
+    let param = kb.local_name_of(param);
+    let callee = kb.local_name_of(callee);
+    let read = match read {
+        UnfixedRead::AtParam => "at",
+        UnfixedRead::OfAType => "of a type that names",
+    };
+    format!(
+        "`{callee}` takes the `SortDomain` {read} `{sort}`'s `{param}`, and nothing at the goal fixes \
+         it: write it in the goal's bracket, `{sort}[{param} = …].{callee}(…)`"
+    )
+}
+
 /// 077 S3b.6b+ — the type goal `site` of clause `caller` (`None` for a query's) puts `tau` at, a
 /// type in `callee_clause`'s frame that its implicit `SortDomain` read is of: each type parameter
 /// a column of the callee carries at the type the goal's column types put it at
@@ -6041,14 +6287,12 @@ fn domain_type_at_goal(
                 // names it.
                 let written = written.map(|w| type_params_as_vars(kb, &w));
                 let Some(written) = written else {
-                    let sort = kb.local_name_of(kb.rule_domain(callee_clause)).to_owned();
-                    let param = kb.local_name_of(param).to_owned();
-                    return Err(DomainTypeMiss::Unfixed(format!(
-                        "`{}` takes the `SortDomain` of a type that names `{sort}`'s `{param}`, and \
-                         nothing at the goal fixes it: write it in the goal's bracket, \
-                         `{sort}[{param} = …].{}(…)`",
-                        kb.local_name_of(callee),
-                        kb.local_name_of(callee),
+                    return Err(DomainTypeMiss::Unfixed(nothing_at_the_goal_fixes(
+                        kb,
+                        callee,
+                        callee_clause,
+                        param,
+                        UnfixedRead::OfAType,
                     )));
                 };
                 written

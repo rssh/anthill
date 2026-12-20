@@ -60,6 +60,12 @@ pub(super) struct ClauseConstraints {
     /// tests that narrow it, and the positions at a type checked only at load, which do not.
     /// Read on a variable of some type ([`judge_some_type_value`]).
     pub(super) value_reads: Vec<(u32, ValueRead)>,
+    /// 077 S3b — the type of the clause's one `SortDomain` requirement, which a bare
+    /// `SortDomain.check(?x)` in its body tests ([`clause_domain_guard`]).
+    pub(super) domain_guard: Option<Value>,
+    /// 077 S3b — the clause's frame as its typing opens it ([`clause_type_frame`]): what a
+    /// check's bracket at a frame slot reads ([`constrain_check_test`]). Empty for a query.
+    pub(super) type_frame: Vec<VarId>,
     /// 077 S3b.6b++ — the parameters of the clause's sort a value of some type is narrowed at
     /// alone, each with the depth the test reads it at ([`SomeTypeVerdict::ReliesOn`]), which the
     /// clause's typing writes on the KB ([`KnowledgeBase::typer_only_reliance`]).
@@ -150,6 +156,10 @@ pub(super) struct ScopedGoals {
     /// checked only at load: the scope's index, `v`, `X`, and the demand `v` is held to
     /// ([`constrain_check_test`], read in [`settle_scoped_goals`]).
     typer_only_tests: Vec<(usize, Rc<NodeOccurrence>, Value, Demand)>,
+    /// 077 S3b — each `SortDomain[T = X].check(?v)` in a scope: the scope's index, `?v`'s and the
+    /// test, the scope's own ([`TestBy::Check`]), read in [`settle_scoped_goals`]: `not(SortDomain[T
+    /// = A].check(?x), Wrap[T = A].el(?x))` proves `?x` there ([`unproved_at_clause_param`]).
+    checks: Vec<(usize, u32, Demand)>,
 }
 
 impl ClauseConstraints {
@@ -167,6 +177,8 @@ impl ClauseConstraints {
             some_args: Vec::new(),
             some_typed: HashMap::new(),
             value_reads: Vec::new(),
+            domain_guard: None,
+            type_frame: Vec::new(),
             relies_on: Vec::new(),
             at: None,
             placeholder_clashes: Vec::new(),
@@ -202,6 +214,8 @@ impl ClauseConstraints {
             some_args: self.some_args.clone(),
             some_typed: self.some_typed.clone(),
             value_reads: self.value_reads.clone(),
+            domain_guard: self.domain_guard.clone(),
+            type_frame: self.type_frame.clone(),
             relies_on: self.relies_on.clone(),
             at: self.at,
             checks_constructions: self.checks_constructions,
@@ -245,9 +259,13 @@ impl ClauseConstraints {
         self.every_instance = trial.every_instance;
         self.fact_goals.extend(trial.fact_goals);
         self.lifted.extend(trial.lifted);
-        let ScopedGoals { scopes, goals, fact_goals, typer_only_tests } = trial.scoped;
+        let ScopedGoals { scopes, goals, fact_goals, typer_only_tests, checks } = trial.scoped;
         assert!(
-            scopes.is_empty() && goals.is_empty() && fact_goals.is_empty() && typer_only_tests.is_empty(),
+            scopes.is_empty()
+                && goals.is_empty()
+                && fact_goals.is_empty()
+                && typer_only_tests.is_empty()
+                && checks.is_empty(),
             "a trial reads values, which hold no goal of a scope"
         );
     }
@@ -317,6 +335,14 @@ enum LatePosition {
     RuleGoal {
         functor: Symbol,
         goal: Rc<NodeOccurrence>,
+    },
+    /// 077 S3b — a committed check at a type parameter of the clause, `SortDomain[T = A].check(v)`
+    /// or a bare `SortDomain.check(v)` under the clause's guard: `v` at the parameter,
+    /// `demand.expected`, read with the clause's parameters rigid, as a goal's column is
+    /// ([`record_check_test`]).
+    CheckArg {
+        value: Rc<NodeOccurrence>,
+        demand: Demand,
     },
     /// WI-20261124-YFD7F S0 — a committed `<=>`, `===` or `!==` goal of a rule: its two sides
     /// are at one `T` (`operation unify[T](a: T, b: T)`, `struct_eq` and `struct_neq` alike),
@@ -431,6 +457,16 @@ pub(super) enum Misfit {
     /// column, as relation and label.
     SomeType {
         expected: Option<Value>,
+        var: Symbol,
+        column: (Symbol, Symbol),
+    },
+    /// 077 S3b — a value a rule goal's column of some type gives, at a type that names a type
+    /// parameter of the clause, which nothing the clause writes reads there
+    /// ([`unproved_at_clause_param`]): `expected` is the type, `var` the variable and `column` the
+    /// column of some type, as relation and label; `proof`, what the clause can write.
+    Unproved {
+        expected: Value,
+        proof: ProofToWrite,
         var: Symbol,
         column: (Symbol, Symbol),
     },
@@ -558,6 +594,12 @@ impl ClauseDisagreement {
                 let named = parameters_named(kb, &walked);
                 *ty = rule_parameters_named(kb, rigids, &named);
             }
+            Misfit::Unproved { expected, .. } => {
+                let walked = walk_type_deep_value(kb, subst, expected);
+                let walked = unrigidify_clause_types(kb, rigids, &walked);
+                let named = parameters_named(kb, &walked);
+                *expected = rule_parameters_named(kb, rigids, &named);
+            }
             _ => {}
         }
         self
@@ -618,6 +660,36 @@ impl ClauseDisagreement {
                 },
                 site: TypeError::here(),
             },
+            Misfit::Unproved {
+                expected,
+                proof,
+                var,
+                column: (relation, label),
+            } => {
+                let expected = type_display_name_value(kb, expected);
+                let var = format!("?{}", kb.local_name_of(*var));
+                let head = format!("declare it in the head, `{var}: {expected}`");
+                let proof = match proof {
+                    ProofToWrite::Check => {
+                        format!("check it first, `SortDomain[T = {expected}].check({var})`, or {head}")
+                    }
+                    ProofToWrite::GuardCheck => format!("check it first, `SortDomain.check({var})`, or {head}"),
+                    ProofToWrite::HeadBound => head,
+                };
+                TypeError::Other {
+                    span,
+                    context: self.context.clone(),
+                    actual: format!(
+                        "a value of some type: `{}.{}` has no type its clauses share, and nothing the \
+                         clause writes proves `{var}` has type `{expected}`: a goal's column there \
+                         tests it only when the clause runs. To give it the type, {proof}",
+                        kb.local_name_of(*relation),
+                        kb.local_name_of(*label),
+                    ),
+                    expected,
+                    site: TypeError::here(),
+                }
+            }
             Misfit::SortGoal { error } => error.clone(),
             Misfit::Unfixed { ty, slot, parameter } => {
                 let TypeErrorContext::RuleColumn { relation, column } = &self.context else {
@@ -679,14 +751,33 @@ pub(super) struct SomeTypeArg {
 #[derive(Clone)]
 pub(super) enum ValueRead {
     /// A test the run time makes at the position's type: a relation's column at a type, a
-    /// head's bound, `SortDomain[T = X].check`.
-    Test(Demand),
+    /// head's bound, `SortDomain[T = X].check` — `by` says which.
+    Test { demand: Demand, by: TestBy },
     /// `<=>` or `===` against a side that is no variable — a construction, a literal, a call —:
     /// a test at that side's type, read once the clause is typed.
     Side(Rc<NodeOccurrence>),
     /// A position at a type checked only at load ([`constrain_var_demanded`]): nothing reads
     /// the value there at run time. Kept to say where the clause put the value at the type.
     TyperOnly(Demand),
+    /// `<=>` or `===` against another variable, by its De Bruijn index: the two hold one value,
+    /// so a test the clause writes on either reads it ([`unproved_at_clause_param`]).
+    Alias(u32),
+    /// A goal's column the value did not fit: the clause is refused there, and nothing more is
+    /// said of the value ([`judge_some_type_value`]), one fault, one refusal.
+    Misfit,
+}
+
+/// What makes a [`ValueRead::Test`]: a test the clause writes, or the column of a goal it cites.
+/// At a type parameter of the clause, only the first two prove a value of some type is of it
+/// ([`unproved_at_clause_param`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum TestBy {
+    /// `SortDomain[T = X].check(?v)`, written in the body.
+    Check,
+    /// A bound of the clause's own head (`?x: A`).
+    HeadBound,
+    /// A goal's column at the type (`Wrap[T = A].el(?x)`): the callee's test.
+    Column,
 }
 
 /// One clause's typing: each variable's type by De Bruijn index, whether the walk found
@@ -1362,8 +1453,10 @@ fn walk_occurrence_type_constraints(
                     Some(crate::kb::resolve::BuiltinTag::Unify | crate::kb::resolve::BuiltinTag::StructEq)
                 ) {
                     for (side, other) in [(a, b), (b, a)] {
-                        if let (Some(d), None) = (side.var_key(kb), other.var_key(kb)) {
-                            st.value_reads.push((d, ValueRead::Side(Rc::clone(other))));
+                        match (side.var_key(kb), other.var_key(kb)) {
+                            (Some(d), None) => st.value_reads.push((d, ValueRead::Side(Rc::clone(other)))),
+                            (Some(d), Some(e)) if d != e => st.value_reads.push((d, ValueRead::Alias(e))),
+                            _ => {}
                         }
                     }
                 }
@@ -2616,6 +2709,35 @@ fn constrain_check_test(
     committed: bool,
     st: &mut ClauseConstraints,
 ) {
+    // 077 S3b — a bare `SortDomain.check(?x)` under the clause's one `SortDomain` requirement
+    // reads the requirement's dictionary (kernel-language §5.3): a test at its type, as the
+    // bracketed check at a parameter is. `rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x),
+    // SortDomain.check(?x), Wrap[T = B].el(?x)` proves `?x` at `B` ([`unproved_at_clause_param`]).
+    if let Expr::Apply {
+        recv_type: None,
+        functor,
+        pos_args,
+        named_args,
+        type_args,
+    } = expr
+    {
+        let is_check = kb
+            .try_resolve_symbol(SORT_DOMAIN_CHECK)
+            .is_some_and(|check| kb.canonical_sym(*functor) == kb.canonical_sym(check));
+        // At a guard's parameter alone: a guard at a closed type gives the bare check nothing to
+        // prove, and typing it there could meet a value of another type in the walk, where a
+        // contradiction drops the clause's typing whole ([`constrain_vid`]).
+        if let ([value], true, true, true, Some(ty)) = (
+            pos_args.as_slice(),
+            named_args.is_empty(),
+            type_args.is_empty(),
+            is_check,
+            st.domain_guard.clone().filter(|ty| matches!(ty.head(kb), ViewHead::Var(Var::Global(_)))),
+        ) {
+            record_check_test(kb, *functor, value, ty, committed, st);
+        }
+        return;
+    }
     let Expr::Apply {
         recv_type: Some(recv),
         functor,
@@ -2646,7 +2768,16 @@ fn constrain_check_test(
     {
         return;
     }
-    let Some(ty) = recv.named_field(kb, "T").map(|t| t.to_value()) else { return };
+    let Some(mut ty) = recv.named_field(kb, "T").map(|t| t.to_value()) else { return };
+    // 077 S3b — in a clause whose frame holds the parameter (a head column at it, `?a: A`), the
+    // bracket reads the frame's slot: the parameter's canonical variable there ([`clause_type_frame`]).
+    // MEASURED before (2026-12-19): `rule goA(?a: A, ?t) :- vals(?t, ?x), SortDomain[T =
+    // A].check(?x), …` read no test of `?x` here.
+    if let ViewHead::Var(Var::DeBruijn(k)) = ty.head(kb) {
+        if let Some(&v) = st.type_frame.get(k as usize) {
+            ty = Value::term(kb.alloc(Term::Var(Var::Global(v))));
+        }
+    }
     // At the enclosing sort's parameter the bracket reads the parameter's canonical variable,
     // the type a head's bound `?x: T` gives its column; the citation fixes it (row 2).
     let at_parameter = matches!(
@@ -2706,22 +2837,111 @@ fn constrain_check_test(
         });
         return;
     }
-    if !is_check || !committed {
+    if is_check {
+        record_check_test(kb, *functor, value, ty, committed, st);
+    }
+}
+
+/// A `check`'s test of `value` at `ty` ([`constrain_check_test`]): the variable typed there and
+/// read as tested ([`TestBy::Check`]); in a scope, the scope's own, read with its typing.
+///
+/// 077 S3b (decided with the user 2026-12-19, "A") — AT A TYPE PARAMETER OF THE CLAUSE, THE
+/// CHECK'S VALUE IS OF THE PARAMETER, as a goal's column's is there: read where the goals' columns
+/// are, with the parameter rigid ([`LatePosition::CheckArg`]), so a value the clause gives a type
+/// of its own is refused ("expected A, got Tag"). At a closed type a check is a test of any value,
+/// which holds of none of another type (`SortDomain[T = Int64].check("a")` has no answer), and is
+/// typed here, as before. MEASURED before: typed here at the parameter's own variable, which the
+/// body could bind, `rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)` in
+/// `sort Fwd[A]`, `colT` at `Tag`, loaded (and on e262e1a28), and `Fwd[A = Marker[T =
+/// Int64]].go(?t)` answered `"tag"`: at a type with no domain a check holds of any value (6b++).
+fn record_check_test(
+    kb: &mut KnowledgeBase,
+    functor: Symbol,
+    value: &Rc<NodeOccurrence>,
+    ty: Value,
+    committed: bool,
+    st: &mut ClauseConstraints,
+) {
+    let demand = Demand {
+        context: TypeErrorContext::RuleColumn {
+            relation: functor,
+            column: kb.intern(&crate::intern::positional_label(0)),
+        },
+        expected: ty,
+        span: Some(value.span),
+    };
+    if !committed {
+        let Some(d) = value.var_key(kb) else { return };
+        let scope = st.goal_scope();
+        st.scoped.checks.push((scope, d, demand));
+        return;
+    }
+    // The type a check at a parameter is read at is the parameter's variable alone
+    // ([`constrain_check_test`]: a type built of one is not lowered).
+    if matches!(demand.expected.head(kb), ViewHead::Var(Var::Global(_))) {
+        st.late.push(LatePosition::CheckArg {
+            value: Rc::clone(value),
+            demand,
+        });
         return;
     }
     let Some(d) = value.var_key(kb) else { return };
-    constrain_vid(kb, d, &ty, false, None, st);
-    st.value_reads.push((
-        d,
-        ValueRead::Test(Demand {
-            context: TypeErrorContext::RuleColumn {
-                relation: *functor,
-                column: kb.intern(&crate::intern::positional_label(0)),
-            },
-            expected: ty,
-            span: Some(value.span),
-        }),
-    ));
+    constrain_vid(kb, d, &demand.expected, false, None, st);
+    st.value_reads.push((d, ValueRead::Test { demand, by: TestBy::Check }));
+}
+
+/// `ty` with each parameter the clause holds rigid ([`settle_head_bounds`]) at its rigid, as a
+/// goal's columns are read ([`in_the_clause_terms`]).
+fn at_the_rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -> Value {
+    let rigidify = rigid_parameters(kb, rigids);
+    walk_type_deep_value(kb, &rigidify, ty)
+}
+
+/// A value that does not fit `expected`, at its own span: `expected` read through `at` (the
+/// substitution the fit was tried on) against the type the rest of the clause, `st`, gives the
+/// value — a goal's column, a check's parameter, a test at a type checked only at load.
+fn value_misfit(
+    kb: &mut KnowledgeBase,
+    st: &ClauseConstraints,
+    value: &Rc<NodeOccurrence>,
+    context: TypeErrorContext,
+    at: &Substitution,
+    expected: &Value,
+) -> ClauseDisagreement {
+    let actual = argument_type(kb, st, value);
+    let actual = walk_type_deep_value(kb, &st.subst, &actual);
+    ClauseDisagreement {
+        span: Some(value.span),
+        context,
+        misfit: Misfit::types(kb, at, expected, &actual),
+    }
+}
+
+/// The substitution that puts each parameter the clause holds rigid at its rigid.
+fn rigid_parameters(kb: &mut KnowledgeBase, rigids: &[(VarId, VarId)]) -> Substitution {
+    let mut rigidify = Substitution::new();
+    for &(rigid, param) in rigids {
+        let term = kb.alloc(Term::Var(Var::Rigid(rigid)));
+        rigidify.bind_term(kb, param, term);
+    }
+    rigidify
+}
+
+/// 077 S3b — the type of clause `rid`'s one `SortDomain` requirement (`rule goG[B](?t) :-
+/// SortDomain[T = B], …`), in its typing's terms ([`clause_type_frame`]): what a bare
+/// `SortDomain.check(?x)` in its body tests (kernel-language §5.3, "reads the requirement's").
+/// `None` with no such requirement, or with two, which the bare check names neither of.
+pub(super) fn clause_domain_guard(kb: &mut KnowledgeBase, rid: RuleId, frame: &[VarId]) -> Option<Value> {
+    let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
+    let spec = kb.canonical_sort_sym(spec);
+    let instances: Vec<TermId> = kb.rule_provider_requirements(rid).iter().map(|r| r.instance).collect();
+    let at: Vec<TermId> = instances
+        .into_iter()
+        .filter(|&i| sort_functor_of_view(kb, &Value::term(i)).map(|s| kb.canonical_sort_sym(s)) == Some(spec))
+        .collect();
+    let [instance] = at.as_slice() else { return None };
+    let opened = kb.term_from_debruijn(*instance, frame);
+    Value::term(opened).named_field(kb, "T").map(|t| t.to_value())
 }
 
 /// `found` with each place's disagreement of one kind once: a late position reads an
@@ -3245,6 +3465,9 @@ pub(super) fn settle_late_positions(
                         );
                     }
                     Err((label, arg, column)) => {
+                        if let Some(d) = arg.var_key(kb) {
+                            st.value_reads.push((d, ValueRead::Misfit));
+                        }
                         let fixed = fits_once_parameters_vary(kb, st, &rigids, |kb, varying| {
                             constrain_goal_at_columns(kb, varying, *functor, goal, &columns)
                                 .is_ok()
@@ -3255,22 +3478,44 @@ pub(super) fn settle_late_positions(
                                 let owner = site.parameter_owner(kb);
                                 fixed.disagreement(kb, owner, span)
                             }
-                            None => {
-                                // The column as the goal's other arguments left it, against
-                                // what the rest of the clause gives the argument.
-                                let actual = argument_type(kb, st, &arg);
-                                let actual = walk_type_deep_value(kb, &st.subst, &actual);
-                                ClauseDisagreement {
-                                    span,
-                                    context: TypeErrorContext::RuleColumn {
-                                        relation: *functor,
-                                        column: label,
-                                    },
-                                    misfit: Misfit::types(kb, &trial.subst, &column, &actual),
-                                }
-                            }
+                            // The column as the goal's other arguments left it, against what
+                            // the rest of the clause gives the argument.
+                            None => value_misfit(
+                                kb,
+                                st,
+                                &arg,
+                                TypeErrorContext::RuleColumn {
+                                    relation: *functor,
+                                    column: label,
+                                },
+                                &trial.subst,
+                                &column,
+                            ),
                         });
                     }
+                }
+                continue;
+            }
+            // A check at a type parameter of the clause ([`record_check_test`]): its value at the
+            // rigid parameter, refused where it does not fit, as at a goal's column.
+            if let LatePosition::CheckArg { value, demand } = &late {
+                let ty = at_the_rigid_parameters(kb, &rigids, &demand.expected);
+                let mut trial = st.trial();
+                if constrain_occurrence_at(kb, &mut trial, value, &ty) {
+                    if let Some(d) = value.var_key(kb) {
+                        let demand = Demand {
+                            expected: ty,
+                            ..demand.clone()
+                        };
+                        trial.value_reads.push((d, ValueRead::Test { demand, by: TestBy::Check }));
+                    }
+                    st.commit(trial);
+                } else {
+                    if let Some(d) = value.var_key(kb) {
+                        st.value_reads.push((d, ValueRead::Misfit));
+                    }
+                    let subst = st.subst.clone();
+                    disagreements.push(value_misfit(kb, st, value, demand.context.clone(), &subst, &ty));
                 }
                 continue;
             }
@@ -3306,7 +3551,9 @@ pub(super) fn settle_late_positions(
                 | LatePosition::LambdaArg { .. }
                 | LatePosition::Element { .. } => true,
                 LatePosition::RuleGoal { .. } => false,
-                LatePosition::EqualitySides { .. } => unreachable!("set aside above"),
+                LatePosition::EqualitySides { .. } | LatePosition::CheckArg { .. } => {
+                    unreachable!("set aside above")
+                }
                 LatePosition::ConstructedValue { .. }
                 | LatePosition::CalledValue { .. }
                 | LatePosition::CalledPattern { .. } => {
@@ -3492,16 +3739,20 @@ pub(super) fn settle_late_positions(
                     // §5.3, §6.2): an argument that does not fit is refused, in the words a
                     // rule's misfit gets.
                     Err((label, arg, column)) => {
-                        let actual = argument_type(kb, &copy, &arg);
-                        let actual = walk_type_deep_value(kb, &copy.subst, &actual);
-                        disagreements.push(ClauseDisagreement {
-                            span: Some(arg.span),
-                            context: TypeErrorContext::RuleColumn {
+                        if let Some(d) = arg.var_key(kb) {
+                            copy.value_reads.push((d, ValueRead::Misfit));
+                        }
+                        disagreements.push(value_misfit(
+                            kb,
+                            &copy,
+                            &arg,
+                            TypeErrorContext::RuleColumn {
                                 relation: functor,
                                 column: label,
                             },
-                            misfit: Misfit::types(kb, &trial.subst, &column, &actual),
-                        });
+                            &trial.subst,
+                            &column,
+                        ));
                     }
                 }
             }
@@ -3602,6 +3853,7 @@ fn settle_scoped_goals(
         goals,
         fact_goals,
         typer_only_tests,
+        checks,
     } = scoped;
     let mut keys: Vec<FactGoalKey> = Vec::new();
     let mut column_types: Vec<GoalColumnTypes> = Vec::new();
@@ -3642,16 +3894,20 @@ fn settle_scoped_goals(
                             Err((label, arg, column)) => {
                                 let walked = walk_type_deep_value(kb, &trial.subst, &column);
                                 if typer_only_type(kb, &walked) {
-                                    let actual = argument_type(kb, &scope, &arg);
-                                    let actual = walk_type_deep_value(kb, &scope.subst, &actual);
-                                    disagreements.push(ClauseDisagreement {
-                                        span: Some(arg.span),
-                                        context: TypeErrorContext::RuleColumn {
+                                    if let Some(d) = arg.var_key(kb) {
+                                        scope.value_reads.push((d, ValueRead::Misfit));
+                                    }
+                                    disagreements.push(value_misfit(
+                                        kb,
+                                        &scope,
+                                        &arg,
+                                        TypeErrorContext::RuleColumn {
                                             relation: *functor,
                                             column: label,
                                         },
-                                        misfit: Misfit::types(kb, &trial.subst, &column, &actual),
-                                    });
+                                        &trial.subst,
+                                        &column,
+                                    ));
                                 }
                             }
                         }
@@ -3682,13 +3938,23 @@ fn settle_scoped_goals(
             if constrain_typer_only_at(kb, &mut trial, value, ty, demand.clone()) {
                 scope.commit(trial);
             } else {
-                let actual = argument_type(kb, &scope, value);
-                let actual = walk_type_deep_value(kb, &scope.subst, &actual);
-                disagreements.push(ClauseDisagreement {
-                    span: Some(value.span),
-                    context: demand.context.clone(),
-                    misfit: Misfit::types(kb, &scope.subst, ty, &actual),
-                });
+                let subst = scope.subst.clone();
+                disagreements.push(value_misfit(kb, &scope, value, demand.context.clone(), &subst, ty));
+            }
+        }
+        // A scope's check, at the clause's rigid parameters as in the body
+        // ([`LatePosition::CheckArg`]); a value that does not fit fixes nothing, as at a goal's
+        // column (above): the check fails when it runs.
+        for (_, d, demand) in checks.iter().filter(|(s, ..)| *s == n) {
+            let ty = at_the_rigid_parameters(kb, rigids, &demand.expected);
+            let mut trial = scope.trial();
+            if constrain_var_at(kb, &mut trial, *d, &ty) {
+                let demand = Demand {
+                    expected: ty,
+                    ..demand.clone()
+                };
+                trial.value_reads.push((*d, ValueRead::Test { demand, by: TestBy::Check }));
+                scope.commit(trial);
             }
         }
         let (found, at_params) = typer_only_at_some_type(kb, site, &scope, rigids);
@@ -3965,11 +4231,7 @@ fn in_the_clause_terms(
     columns: Vec<(SlotKey, ColumnType)>,
     fact_slots: &[Value],
 ) -> (Vec<(SlotKey, ColumnType)>, Vec<Value>) {
-    let mut rigidify = Substitution::new();
-    for &(rigid, param) in rigids {
-        let term = kb.alloc(Term::Var(Var::Rigid(rigid)));
-        rigidify.bind_term(kb, param, term);
-    }
+    let rigidify = rigid_parameters(kb, rigids);
     let read = |kb: &mut KnowledgeBase, ty: &Value| {
         let opened = if frame.is_empty() {
             ty.clone()
@@ -4087,18 +4349,17 @@ fn refuse_unfixed_cycle_goals(
                         let owner = site.parameter_owner(kb);
                         fixed.disagreement(kb, owner, span)
                     }
-                    None => {
-                        let actual = argument_type(kb, &copy, &arg);
-                        let actual = walk_type_deep_value(kb, &copy.subst, &actual);
-                        ClauseDisagreement {
-                            span,
-                            context: TypeErrorContext::RuleColumn {
-                                relation: functor,
-                                column: label,
-                            },
-                            misfit: Misfit::types(kb, &trial.subst, &column, &actual),
-                        }
-                    }
+                    None => value_misfit(
+                        kb,
+                        &copy,
+                        &arg,
+                        TypeErrorContext::RuleColumn {
+                            relation: functor,
+                            column: label,
+                        },
+                        &trial.subst,
+                        &column,
+                    ),
                 });
             }
         }
@@ -4387,6 +4648,7 @@ fn settle_typed_position(
             (SlotOf::Arg(binder), ty, context, binder.span)
         }
         LatePosition::RuleGoal { .. } => unreachable!("a rule goal is read by its columns"),
+        LatePosition::CheckArg { .. } => unreachable!("a check's value is read at its parameter"),
         LatePosition::EqualitySides { .. } => {
             unreachable!("a `<=>` / `===` goal's sides are read after every other position")
         }
@@ -5057,7 +5319,7 @@ fn carriers_member_result(
 /// The head's written bounds, each opened per collection — a variable the bound writes is
 /// fresh, as a citation opens it — with the enclosing sort's parameters it names made rigid,
 /// and unified with what the body says of its variable. Answers the `(rigid, parameter)`
-/// pairs.
+/// pairs: those, and every other type parameter the clause holds ([`unnamed_clause_params`]).
 fn settle_head_bounds(
     kb: &mut KnowledgeBase,
     rid: RuleId,
@@ -5068,9 +5330,6 @@ fn settle_head_bounds(
     frame: &[VarId],
 ) -> Vec<(VarId, VarId)> {
     let stored = kb.rule_type_bounds(rid).to_vec();
-    if stored.is_empty() {
-        return Vec::new();
-    }
     // 060.1 §9 item 2 — a type parameter the clause declares is rigid in the body as the
     // enclosing sort's parameter is: the clause holds at every instance of it, so its body may not
     // fix it (`rule pinned[T](?x: Wrap[T = T]) :- ?x <=> wrap(v: 5)`, "expected T, got Int64").
@@ -5150,14 +5409,17 @@ fn settle_head_bounds(
             let fits = constrain_var_at(kb, &mut trial, d, &rigid_bound);
             trial.value_reads.push((
                 d,
-                ValueRead::Test(Demand {
-                    context: TypeErrorContext::RuleBound {
-                        rule: reported_owner(kb, rid, own).unwrap_or_else(|| kb.rule_domain(rid)),
-                        var: clause_var_name(kb, rid, d),
+                ValueRead::Test {
+                    demand: Demand {
+                        context: TypeErrorContext::RuleBound {
+                            rule: reported_owner(kb, rid, own).unwrap_or_else(|| kb.rule_domain(rid)),
+                            var: clause_var_name(kb, rid, d),
+                        },
+                        expected: rigid_bound.clone(),
+                        span,
                     },
-                    expected: rigid_bound.clone(),
-                    span,
-                }),
+                    by: TestBy::HeadBound,
+                },
             ));
             fits
         };
@@ -5192,7 +5454,38 @@ fn settle_head_bounds(
             }
         });
     }
+    // 077 S3b (`spec/one`, `d29`) — a parameter no bound names is rigid too: the clause holds at
+    // every instance of it all the same, each citation fixing it by its bracket. Read as an
+    // ordinary variable, `rule go(?t) :- opts(?t, ?x), Wrap[T = A].el(?x)` in `sort Fwd[A]`, over
+    // `fact opts("o", some(value: 1))`, bound `A` to `Option[T = Int64]`, and every citation
+    // answered `"o"` at that type, `Fwd[A = Int64].go(?t)` too; with a column at `A` the same body
+    // was refused, "expected A, got Option[T = Int64]", as it is now.
+    for v in unnamed_clause_params(kb, rid, &declared) {
+        if !rigids.iter().any(|(_, p)| *p == v) {
+            let r = kb.fresh_var(v.name());
+            rigids.push((r, v));
+        }
+    }
     rigids
+}
+
+/// The type parameters clause `rid` holds whatever its bounds name: each parameter of the sort
+/// it is written in and of the sorts that sort is declared in, by its canonical variable, and
+/// `declared`, the ones its head introduces that [`settle_head_bounds`] holds rigid.
+fn unnamed_clause_params(kb: &KnowledgeBase, rid: RuleId, declared: &[VarId]) -> Vec<VarId> {
+    let mut params: Vec<VarId> = declared.to_vec();
+    let mut at = Some(kb.rule_domain(rid)).filter(|s| kb.has_kind(*s, crate::intern::SymbolKind::Sort));
+    while let Some(sort) = at {
+        for &param in kb.type_param_syms_of(sort) {
+            if let Some(v) = type_param_global_var(kb, param) {
+                if !params.contains(&v) {
+                    params.push(v);
+                }
+            }
+        }
+        at = impl_parent_sort_of_op(kb, sort);
+    }
+    params
 }
 
 /// 077 S3.5c — a constraint's variables' written types (`?a: T`), each its bound as a rule
@@ -5471,11 +5764,14 @@ fn constrain_goal_at_columns(
             if !is_open_type_variable(kb, &walked) && !says_nothing_of_a_value(kb, &walked) {
                 st.value_reads.push((
                     d,
-                    ValueRead::Test(Demand {
-                        context: TypeErrorContext::RuleColumn { relation, column: label },
-                        expected: ty.clone(),
-                        span: Some(arg.span),
-                    }),
+                    ValueRead::Test {
+                        demand: Demand {
+                            context: TypeErrorContext::RuleColumn { relation, column: label },
+                            expected: ty.clone(),
+                            span: Some(arg.span),
+                        },
+                        by: TestBy::Column,
+                    },
                 ));
             }
         }
@@ -5824,6 +6120,18 @@ fn demands_on_some_type(
     }
 }
 
+/// What [`Misfit::Unproved`] advises a clause to write ([`unproved_at_clause_param`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ProofToWrite {
+    /// `SortDomain[T = A].check(?x)`, `A` its sort's parameter, or the head's `?x: A`.
+    Check,
+    /// `SortDomain.check(?x)` under the clause's `SortDomain` guard at the parameter, or the
+    /// head's `?x: B`.
+    GuardCheck,
+    /// The head's `?x: τ` alone: a check at `τ` is not lowered.
+    HeadBound,
+}
+
 /// What [`judge_some_type_value`] finds of a variable of some type.
 pub(super) enum SomeTypeVerdict {
     /// A test reads its value at a type with no part checked only at load, or nothing needs it
@@ -5879,13 +6187,19 @@ fn judge_some_type_value(
         return SomeTypeVerdict::Narrowed;
     };
     let ty = walk_type_deep_value(kb, &st.subst, ty);
+    if st.value_reads.iter().any(|(v, read)| *v == d && matches!(read, ValueRead::Misfit)) {
+        return SomeTypeVerdict::Narrowed;
+    }
+    if let Some(refused) = unproved_at_clause_param(kb, site, st, rigids, d, arg, column, &ty) {
+        return SomeTypeVerdict::Refused(refused);
+    }
     let domain = site.domain(kb);
     let mut short: Option<&Demand> = None;
     let mut typer_only: Option<&Demand> = None;
     let mut at_params: Vec<(Symbol, TestDepth)> = Vec::new();
     for (_, read) in st.value_reads.iter().filter(|(v, _)| *v == d) {
         let (tested, at) = match read {
-            ValueRead::Test(demand) => (walk_type_deep_value(kb, &st.subst, &demand.expected), Some(demand)),
+            ValueRead::Test { demand, .. } => (walk_type_deep_value(kb, &st.subst, &demand.expected), Some(demand)),
             ValueRead::Side(other) => {
                 let t = argument_type(kb, st, other);
                 (walk_type_deep_value(kb, &st.subst, &t), None)
@@ -5894,6 +6208,8 @@ fn judge_some_type_value(
                 typer_only.get_or_insert(demand);
                 continue;
             }
+            // The value's other name: its type is the value's own, read below.
+            ValueRead::Alias(_) | ValueRead::Misfit => continue,
         };
         if typer_only_part(kb, &tested).is_some() {
             short = short.or(at);
@@ -5938,6 +6254,136 @@ fn judge_some_type_value(
             column,
         },
     })
+}
+
+/// 077 S3b (decided with the user 2026-12-19, "Refuse go2 too": "we have no proof that x:A") — A
+/// VALUE OF SOME TYPE AT A TYPE PARAMETER OF THE CLAUSE NEEDS A PROOF THE CLAUSE WRITES. `?d` is a
+/// variable a column of some type gives a value, and the clause leaves it at `ty`, a type that
+/// names a parameter it holds rigid ([`settle_head_bounds`]): its sort's (`A` of `sort Fwd[A]`) or
+/// its head's (`B` of `rule goB[B](…)`). A goal's column there is the callee's test, which the
+/// dictionary a citation passes answers when the clause runs; at load it proves nothing. So the
+/// value is refused unless the clause reads it at the parameter itself: `SortDomain[T =
+/// A].check(?x)` ([`TestBy::Check`]) or a bound of its own head (`?x: A`, [`TestBy::HeadBound`]).
+/// Refused at the first goal's column that reads it there, else at the column of some type. A
+/// variable `<=>` makes the value's is its name too: `vals(?t, ?x), ?y <=> ?x, SortDomain[T =
+/// A].check(?y)` proves it. A test at a type that names no parameter (`colT(?x)` at `Tag`) types
+/// the value as before, and a column at `A` beside it is the unification's mismatch, not this.
+///
+/// Over `fact vals("v", 1)` and `fact vals("s", "a")`, in `sort Fwd[A]`, `rule go2(?t) :- vals(?t,
+/// ?x), Wrap[T = A].el(?x)` is refused; with `SortDomain[T = A].check(?x)` among its goals, or
+/// written `rule go2(?x: A, ?t) :- …`, it loads. MEASURED before: it loaded, and `Fwd[A =
+/// Int64].go2(?t)` answered `"v"`, `el`'s column testing the value with the citation's
+/// `SortDomain` (077 S3b.6b++). A column of a type the clause does not hold (`colT(?x)` at `Tag`)
+/// narrows the value as before.
+#[allow(clippy::too_many_arguments)]
+fn unproved_at_clause_param(
+    kb: &mut KnowledgeBase,
+    site: ClauseSite<'_>,
+    st: &ClauseConstraints,
+    rigids: &[(VarId, VarId)],
+    d: u32,
+    arg: &Rc<NodeOccurrence>,
+    column: (Symbol, Symbol),
+    ty: &Value,
+) -> Option<ClauseDisagreement> {
+    clause_params_in(kb, rigids, ty).first()?;
+    // The value's names: `?d`, and each variable a `<=>` makes it ([`ValueRead::Alias`]).
+    let mut names: Vec<u32> = vec![d];
+    let mut at = 0;
+    while let Some(&v) = names.get(at) {
+        at += 1;
+        for (_, read) in st.value_reads.iter().filter(|(w, _)| *w == v) {
+            if let ValueRead::Alias(e) = read {
+                if !names.contains(e) {
+                    names.push(*e);
+                }
+            }
+        }
+    }
+    let mut at_column: Option<(Demand, Value)> = None;
+    for (_, read) in st.value_reads.iter().filter(|(v, _)| names.contains(v)) {
+        let (tested, test) = match read {
+            ValueRead::Test { demand, by } => (walk_type_deep_value(kb, &st.subst, &demand.expected), Some((demand, *by))),
+            ValueRead::Side(other) => {
+                let t = argument_type(kb, st, other);
+                (walk_type_deep_value(kb, &st.subst, &t), None)
+            }
+            ValueRead::TyperOnly(_) | ValueRead::Alias(_) | ValueRead::Misfit => continue,
+        };
+        // A test at a type that names no parameter of the clause (`colT(?x)` at `Tag`, `?x <=>
+        // 5`) types the value there: a column at the parameter is then a mismatch the clause's
+        // unification reports ("expected A, got Tag"), one refusal for the one fault.
+        if clause_params_in(kb, rigids, &tested).is_empty() {
+            return None;
+        }
+        // A check and a head's bound are read at the rigid parameter ([`record_check_test`],
+        // [`settle_head_bounds`]): one at another parameter than the column's is the unification's
+        // mismatch, and marks the value ([`ValueRead::Misfit`]).
+        match test {
+            Some((_, TestBy::Check | TestBy::HeadBound)) => return None,
+            Some((demand, TestBy::Column)) => {
+                at_column.get_or_insert((demand.clone(), tested));
+            }
+            None => {}
+        }
+    }
+    let (span, context, expected) = match at_column {
+        Some((demand, tested)) => (demand.span.or(Some(arg.span)), demand.context, tested),
+        None => (
+            Some(arg.span),
+            TypeErrorContext::RuleColumn {
+                relation: column.0,
+                column: column.1,
+            },
+            ty.clone(),
+        ),
+    };
+    // A check is read at a parameter itself alone: its sort's, through a bracket
+    // (`block_members::lower_parameter_check_goal`), or the one the clause's `SortDomain` guard
+    // is at, bare ([`clause_domain_guard`]); not at a type built of it.
+    let param = match expected.head(kb) {
+        ViewHead::Var(_) => clause_params_in(kb, rigids, &expected).first().map(|&(_, param)| param),
+        _ => None,
+    };
+    let guarded = |kb: &KnowledgeBase, param: VarId| {
+        st.domain_guard
+            .as_ref()
+            .is_some_and(|guard| matches!(guard.head(kb), ViewHead::Var(Var::Global(g)) if g == param))
+    };
+    let proof = match param {
+        Some(param) if guarded(kb, param) => ProofToWrite::GuardCheck,
+        Some(param) if kb.is_canonical_type_param_var(param) => ProofToWrite::Check,
+        _ => ProofToWrite::HeadBound,
+    };
+    Some(ClauseDisagreement {
+        span,
+        context,
+        misfit: Misfit::Unproved {
+            expected,
+            proof,
+            var: occurrence_var_name(kb, site, arg),
+            column,
+        },
+    })
+}
+
+/// The type parameters of a clause `ty` names: each `(rigid, parameter)` of `rigids`
+/// ([`settle_head_bounds`]) whose rigid or variable it holds, once each, in the order met.
+fn clause_params_in(kb: &KnowledgeBase, rigids: &[(VarId, VarId)], ty: &Value) -> Vec<(VarId, VarId)> {
+    let mut out: Vec<(VarId, VarId)> = Vec::new();
+    params_in_type(kb, ty, TestDepth::Value, &mut |_, var, _| {
+        let pair = match var {
+            Var::Rigid(r) => rigids.iter().find(|(x, _)| x.raw() == r.raw()),
+            Var::Global(g) => rigids.iter().find(|(_, p)| p.raw() == g.raw()),
+            _ => None,
+        };
+        if let Some(&pair) = pair {
+            if !out.iter().any(|(x, _)| x.raw() == pair.0.raw()) {
+                out.push(pair);
+            }
+        }
+    });
+    out
 }
 
 /// `params` added to `into`, each once, at the stricter of the depths it is read at

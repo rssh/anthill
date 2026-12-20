@@ -7996,3 +7996,239 @@ this step).
 there.":
 
 > A call through a spec fills it from the provision's `SortDomain` condition (§8.7).
+
+### A clause's own type parameters (built 2026-12-19)
+
+The step decided 2026-12-13 ("Own step, before 6c"): the two older findings `d29`/`d54` and
+`spec/one`, measured above ("The older findings of "S3b.6b+ — after the gate", re-measured").
+Programs: `docs/measurements/077-s3b/clause-params/` (33 programs, `run.sh`; `before.txt` on
+e262e1a28, `after.txt` on this tree). Over `fact vals("i", 1)` and `fact vals("s", "a")`,
+`sort Wrap[T] { rule el(?x: T) :- true }` and `rule el2[T](?x: T) :- true`:
+
+1. **A rule's own parameter in a goal's bracket** (`d29`, `d54`). `rule goB[B](?x: B, ?t) :-
+   vals(?t, ?x), Wrap[T = B].el(?x)` was refused at load, "unresolved name 'B'", and the
+   relation's own bracket, `el2[T = B](?x)`, "a type nothing in it fixes". Now the bracket reads
+   the clause's `B` (`Loader`'s rule-body `Expr::Apply` sets `in_goal_receiver_bracket`;
+   `typing::caller_slot_at` reads a head-introduced parameter off the frame), and
+   `goB[B = Int64](?, ?t)` answers `"i"`. A parameter no column carries, named only by a
+   bracket, is refused: no citation passes a `SortDomain` there (`UnheldGoal::OwnParam`, "which
+   no column of `goJ` carries … type a column of `goJ` at `B`").
+2. **A parameter the body fixes** (`spec/one`). In `sort Fwd[A]`, over `fact opts("o",
+   some(value: 1))`, `rule go(?t) :- opts(?t, ?x), Wrap[T = A].el(?x)` read `A` as an ordinary
+   variable, bound it to `Option[T = Int64]`, and every citation answered `"o"`,
+   `Fwd[A = Int64].go(?t)` too. Every parameter of the clause is rigid now, named by a head
+   bound or not (`settle_head_bounds`, `unnamed_clause_params`): refused, "expected A, got
+   Option[T = Int64]", as the same body with a column at `A` was.
+
+**The rule fixing 2 led to (decided with the user 2026-12-19).** With `A` rigid, `rule go2(?t)
+:- vals(?t, ?x), Wrap[T = A].el(?x)` still loaded: `vals`'s column holds an `Int64` and a
+`String`, a value of some type, and `el`'s column at `A` tested it when the clause ran (6b++).
+Asked about it, the user: "go() - is untyped, so Wrap[A].el(?x). should raise compile-time
+error, that ?x is untyped pass to typed Wrap[A].el(?x:A)"; "i.e. we have no proof that x:A";
+and, of the same body under another name, "Refuse go2 too". So a value of some type reaches a
+goal's column at a type that names a type parameter of the clause only with a proof the clause
+writes (`typing::unproved_at_clause_param`, `Misfit::Unproved`):
+
+| proof | where | example |
+|---|---|---|
+| a written check | a sort's parameter | `SortDomain[T = A].check(?x)` |
+| a bare check under the guard | a rule's own, guarded | `rule goG[B](?t) :- SortDomain[T = B], vals(?t, ?x), SortDomain.check(?x), …` |
+| the head's bound | either, and a type built of one | `rule go3(?x: A, ?t) :- …`, `?x: Option[T = A]` |
+
+The check proves the value under another name too (`?y <=> ?x`, `ValueRead::Alias`), and in a
+negation (`ScopedGoals::checks`). A value a goal's column at another type also reads is refused
+once, for the mismatch (`ValueRead::Misfit`). A column at a type that names no parameter
+narrows the value as before (`Wrap[T = Int64].el(?x)` answers `"i"`). The refusal names the
+proof to write: "nothing the clause writes proves `?x` has type `A`: a goal's column there tests
+it only when the clause runs. To give it the type, check it first, `SortDomain[T = A].check(?x)`,
+or declare it in the head, `?x: A`" — the bare check under a guard, the head's bound alone at a
+rule's own parameter and at a built type, where a written check is not lowered (an older limit:
+"a sort's type bracket … in a rule body is not read").
+
+**Older bugs found on the way, fixed.**
+
+- A written check reached through a citation at a larger type was handed no domain and held of
+  every value: `rule goN(?t) :- Fwd[A = Option[T = A]].go(?t)` over `rule go(?t) :- optsTwo(?t,
+  ?x), SortDomain[T = A].check(?x)` answered `"o"`, `"so"` and `"i"` at `Fwd[A = Int64]` (and on
+  e262e1a28); `"o"` now (`typing::bracket_param_at`). The recursion `poly` of
+  `wi_v69ps_s3b6p_implicit_domain_test` answered all four at depth 1.
+- A written check beside a head column at the parameter was refused: `rule goA(?a: A, ?t) :-
+  vals(?t, ?x), SortDomain[T = A].check(?x)`, "a sort's type bracket on `…SortDomain.check` in
+  a rule body is not read" (and on e262e1a28): the bracket held the parameter at a frame slot,
+  which `block_members::lower_parameter_check_goal` did not read, nor the typer
+  (`constrain_check_test`). It answers `"s"` at `Fwd[A = String].goA("z", ?t)` now.
+- A citation that writes no bracket for a parameter only a written check reads named `Wrap`'s `T`
+  at `el`'s goal: "type parameter 'T' of `Wrap` is not determined". It names `Fwd`'s `A` now
+  (`CarriedMisfit::Unfixed` in `domain_param_citation_route`).
+
+**A check at a parameter takes a value of it (decided with the user 2026-12-19, "A": "refuse go
+at load, \"expected A, got Tag\"").** Found while probing. In `sort Fwd[A]`, over `fact
+mixed("tag", tag(n: 1))` and `fact mixed("one", 1)`, with `rule colT(?x: Tag) :- true` and a
+`sort Marker[T]` with no constructor:
+
+```anthill
+rule go(?t) :- mixed(?t, ?x), SortDomain[T = A].check(?x), colT(?x)
+rule atM(?t) :- Fwd[A = Marker[T = Int64]].go(?t)
+```
+
+loaded, and `atM` answered `"tag"`, though `Marker[T = Int64]` has no values (and on
+e262e1a28). The check was typed in the walk, at the parameter's own variable, before the
+clause's parameters are rigid, and the body bound `A` to `Tag` with no refusal; at a type with
+no domain a check holds of any value (6b++), and the citation was not refused, `?x` being no
+value of some type. A first cut typed every check where the goals' columns are typed, at the
+rigid parameters, and refused `SortDomain[T = Int64].check("a")` too, which
+`wi_v69ps_s3b2_written_type_test_test` and `wi_v69ps_s3b6pp_typer_only_test` hold to be a test
+that answers nothing at another type; backed out, and the user asked. Option A, built: a check
+AT A PARAMETER OF THE CLAUSE is read where the goals' columns are, at the rigid parameter
+(`LatePosition::CheckArg`, `record_check_test`), and a value the clause gives a type of its own
+is refused, as at a goal's column — `go` above, "Fwd.A (sort-parameter): expected A, got Tag";
+`rule go(?x: Tag, ?t) :- SortDomain[T = A].check(?x), …` and `SortDomain[T = A].check(1)`,
+"check._1 (rule-column): expected A, got …"; a bare check under the guard `SortDomain[T = B]`
+of a value `?x <=> 1` gives, "expected B, got Int64". At a closed type a check is still a test of
+any value (`SortDomain[T = Int64].check("a")` answers nothing), and in a negation a value that
+does not fit fixes nothing, as at a goal's column there: `not(SortDomain[T = A].check(?x))` with
+`colT(?x)` answers `"tag"` at `Fwd[A = Int64]`, nothing at `Fwd[A = Tag]`. Measured:
+`check-other-type` and its control in `docs/measurements/077-s3b/clause-params/`. Test:
+`a_check_at_a_parameter_takes_a_value_of_it`; FAILS under [C] (the check typed in the walk, as
+before): the first four rows load, and the fifth is refused at `el`'s column.
+
+**Removed:** the "one fault, one refusal" guard on a clause's reliance (`settle_late_positions`),
+added earlier in the step for `Fwd15` (`vals(?t, ?x), Wrap[A].el(?x), colT(?x)`, refused for
+fixing `A` and its `Marker` citation refused again). The `Misfit` mark covers that case; with the
+guard off, every test passes and no program measured differs.
+
+**Tests:** `wi_v69ps_s3b_clause_params_test` (8); the clauses of
+`wi_v69ps_s3b6pp_check_at_load_test`, `…_typer_only_test`, `…_provider_chains_test` and
+`wi_v69ps_s3b6p_implicit_domain_test` that passed a value of some type to a column at a parameter
+write their proof (a check, or the head's bound); `Fwd15`, refused now, is gone from
+`…_typer_only_test`. **Back-outs** (MEASURED 2026-12-19, one temporary switch at a time, the 61
+tests of the step's seven files):
+
+| switch | fails |
+|---|---|
+| [L] the loader reads no rule's own parameter in a goal's bracket | 6 |
+| [F] `caller_slot_at` reads no head-introduced parameter | 2 |
+| [O] a parameter no column names counts as fixed at a citation | 1 |
+| [P] no parameter held rigid that no head bound names | 4 |
+| [U] every value proved | 2 |
+| [A] no `<=>` between variables followed | 2 |
+| [M] no mark where a value did not fit a column | 1 |
+| [S] a scope's check not carried into its typing | 1 |
+| [G] no guard read for a bare check | 1 |
+| [K] the typer reads no check's bracket at a frame slot | 1 |
+| [D] the lowering reads no check's bracket at a frame slot | 1 |
+| [B] `bracket_param_at` off | 5 |
+| [N] no `Unfixed` for a check's parameter | 1 |
+| [C] a check at a parameter typed in the walk (measured after "A", the ticket's 183 tests) | 1 |
+| [E] a goal with no bracket passed nothing for a checked parameter (the ticket's 184 tests) | 1 |
+| [H] a column a check narrows not read as a written bound (the ticket's 185 tests) | 1 |
+| [W] a refusal not finding the caller's column passed at such a column (the ticket's 185 tests) | 1 |
+
+**Reviewed** (/code-review high, eight findings). Fixed: a check at one parameter was taken as
+the proof at another — in `sort Fwd[A]`, `rule go[B](?b: B, ?t) :- vals(?t, ?x), SortDomain[T =
+A].check(?x), Wrap[T = B].el(?x)` loaded, the body binding the check's `A` to `B`, and `Fwd[A =
+Int64].go[B = Marker[T = Int64]](?, ?t)` answered `"i"`. First fixed in the proof's judge (a
+check proving the value at the parameters written in it alone); then "A" (above) typed the check
+at the rigid `A`, which refuses the program as the mismatch it is, "expected A, got B" (a row of
+`a_check_at_a_parameter_takes_a_value_of_it`), and the judge's comparison, with no test failing
+without it, was removed. Fixed: a bare check reads the guard at a
+parameter alone — at a closed type typing it could meet a value of another type in the walk,
+where a contradiction drops the clause's typing whole. Fixed: the bracket's read computed only
+where the goal's stamp is open; a comment rewrapped. Fixed by "A": the check of a value the
+clause types otherwise (above). Left: a citation's open slot that is no unwritten sort parameter
+still routed nowhere (older); `<=>` in a negation carries no alias, so a check on the other
+name there proves nothing (a refusal, not a wrong answer); `walk_clause` builds the frame, with
+fresh variables at its non-parameter slots, at each walk.
+
+**Gate**, on this tree (MEASURED 2026-12-19): scripts/test.sh 13 746 / 0 / 26, 36 binaries;
+scripts/families.sh green, no verdict moved. No stdlib file changed. Before "A".
+
+**Gate after "A"**, on this tree (MEASURED 2026-12-19): scripts/test.sh 13 747 / 0 / 26, 36
+binaries (13 746 and the new `a_check_at_a_parameter_takes_a_value_of_it`); scripts/families.sh
+green, no verdict moved. Reviewed (/code-review high, four findings): fixed — a row for a check
+in a negation, at `A`, of a value met at `B`, refused; the misfit report written once
+(`value_misfit`); no change needed — a value checked at a parameter keeps its type through `<=>`
+and a list (measured: `?y <=> ?x, Wrap[T = A].el(?y)` answers `"i"`), and the label "Fwd.A
+(sort-parameter)" at `colT(?x)` is HEAD's own for a value at a parameter (`rule go(?x: A, ?t) :-
+colT(?x)` reads the same on e262e1a28).
+
+**A rule's goal that fixes nothing for a checked parameter is refused** (found 2026-12-19, while
+running the examples of the spec text below on the CLI). The spec's hidden-column example writes
+the check now, `rule go(?t) :- vals(?t, ?x), SortDomain[T = A].check(?x), Wrap[T = A].el(?x)`,
+and its next sentence says a citation that fixes nothing for `A` is refused, `rule bare(?t) :-
+Fwd.go(?t)`. It loaded (and on e262e1a28), and answered each value of `vals` conditionally, "the
+type of a typed column is open where its value `1` is checked: no citation passed it". Without
+the check, `go` read `A` by its implicit read, and `bare` was refused; with it, the check's slot
+(no column carries it) was passed nothing by a goal with no bracket (`domain_param_route`'s
+`StampedAt::Open`). An operation's citation was refused already ([N]), and so was a goal with a
+bracket. Now refused, in the implicit read's words (`nothing_at_the_goal_fixes`): "`go` takes the
+`SortDomain` at `Fwd`'s `A`, and nothing at the goal fixes it: write it in the goal's bracket,
+`Fwd[A = …].go(…)`" — in a negation too, and as a query. Not where a column of the relation names
+the parameter, the typer's type included: `Wrap.isT(true)` over `rule isT(?x) :- SortDomain[T =
+T].check(?x)`, whose check narrows `?x` to `T`, fixes `T` by its argument and answers, as
+`wi_v69ps_s3b2_written_type_test_test` holds; a first cut that read the written bounds alone
+refused it (MEASURED). Such a column is read as a written bound (below). Measured: `check-unfixed` and its control in
+`docs/measurements/077-s3b/clause-params/`. Test: `a_goal_that_fixes_nothing_for_a_checked_
+parameter_is_refused`; FAILS under [E] (the refusal switched off), the only one of the ticket's 184.
+Reviewed (/code-review high, five findings): fixed — the relation's columns read through the
+memoized reader (`rule_goal_columns_unopened`, once per typer run), not walked again at each
+goal; a relation whose columns are not read names nothing, so its goal is refused, not passed
+nothing in silence (its bracket is the repair either way); the read's kind an enum
+(`UnfixedRead`), not words. Fixed by the user's decision (below): the exemption was the
+relation's, not the goal's (`viaHolds`). Left: "a sort rule's bracket" in the spec text reads two
+ways (approved as shown). Gate on the tree before the review's fixes (MEASURED 2026-12-19): scripts/test.sh
+13 748 / 0 / 26, 36 binaries; scripts/families.sh green, no verdict moved.
+
+**A column a check narrows is read as a written bound** (decided with the user 2026-12-19,
+"Refuse it too"; kernel-language §5.3, "there, `isT`'s column is `T`", and "The clause never
+reads the type off the value"). Over `fact holds(true)` and `fact holds(5)`, `rule viaHolds(?v)
+:- holds(?v), Wrap.isT(?v)` answered `true` and `5` (and on e262e1a28): the argument is of some
+type, so the goal fixed no `T`, the routing passed the check nothing, and the check read each
+value's own type when it ran, holding of every value. A goal with no bracket now puts the
+parameter where its column types put the column the check narrows (`column_param_at`, the
+column's type from the relation's columns, `rule_goal_columns_unopened`, met with the goal's
+stamp as `stamped_param_at` meets a written bound), and the route is the one a written bound's
+is (`domain_param_route`'s `at_type`): `Wrap.isT(true)` at `Bool`, passed `Bool`'s dictionary;
+`Wrap.isT(?v)`, `?v` of some type or a head column left open, refused as `Wrap.el(?v)` over
+`rule el(?x: T) :- true` is, in its words: "`viaHolds` cites `…Wrap.isT` at the type of its
+column `?v`, which it leaves open, and holds no `SortDomain` there. A relation reads no type off
+a value (proposal 060.1 §9): write the type of `?v` in `viaHolds`'s head". In a negation it is
+refused too, in the same words (`checked_column_at_param` finds the column passed at such a column,
+as `head_column_at_param` finds one passed at a written bound); a query's goal is left
+as it was (`Wrap.isT(?v)` answers conditionally, as `Wrap.el(?v)` does). The spec text says it
+already. Measured: `check-narrowed` and its control in `docs/measurements/077-s3b/clause-params/`.
+Test: `a_column_a_check_narrows_is_read_as_a_written_bound`; FAILS under [H] (the column not read
+as a bound), the only one of the ticket's 185. Reviewed (/code-review high, four findings). Fixed:
+where a column names the parameter and the goal's column types pin nothing there, the goal was
+passed nothing on the word of a comment that its typing had refused it; it is refused unless its
+stamp says so (no program found that reaches it). Added: a column at a type built of the parameter
+(`rule isW(?w) :- ?w <=> wrap(v: ?x), SortDomain[T = T].check(?x)`): `Chk.isW(wrap(v: 5))`
+answers, `Chk.isW(wrap(v: ?v))`, `?v` of some type, is refused. Measured, no change needed: a
+second clause beside the check (`rule isT(5)`) does not hide the column, `Chk.isT(true)` still
+answers; `rule wOpen(?w) :- Chk.isW(?w)` loads, generic in `T`, as it does over a declared
+`rule elW(?w: Chk[T])`, on HEAD too, and a query of it is refused. Fixed after the review: in a
+negation the refusal named no column (a type nothing in the clause fixes) where `el`'s names it.
+Gate, on this tree with the review's fixes (MEASURED 2026-12-19): scripts/test.sh 13 749 / 0 /
+26, 36 binaries (13 748 and the new test); scripts/families.sh green, no verdict moved.
+
+**Spec text** (kernel-language §5.3; the user, 2026-12-19, "Apply as shown", with A's two
+changes). Five passages, each example run on the CLI of this tree before it was written:
+1. After "…or a head's bound." in the paragraph on a column of some type: a goal's column at a
+   type parameter of the clause is a demand; the clause proves the type with a check at the
+   parameter or with the head's bound (`go` refused, its check and head-bound forms answering
+   `"i"`); a rule's own `B` by `?x: B`, or the bare `SortDomain.check(?x)` under the guard
+   `SortDomain[T = B]`; a type built of a parameter by the head's bound alone; "A value checked
+   at one parameter cannot go to a column at another: that is a type mismatch, refused at load";
+   a column at a type with no parameter narrows the value (`goI` answers `"i"`).
+2. After "`check` narrows its value, as every test does": at a type parameter of the clause, the
+   check is the proof a goal's column there needs; its value must then have that type (`go`
+   over `mixed` and `colT` refused, "expected A, got Tag"); at a closed type `check` is a test
+   of any value, and holds of no value of another type (`SortDomain[T = Int64].check("a")`
+   answers nothing).
+3. The hidden-column example's rule writes the check: `rule go(?t) :- vals(?t, ?x),
+   SortDomain[T = A].check(?x), Wrap[T = A].el(?x)` (its `bare` refused: above).
+4. After the `pinned` example: the parameter "is rigid where no column names it too" (`go[B]`
+   over `opts`, "expected B, got Option[T = Int64]").
+5. After "A goal's bracket may name the clause's own parameter…": a sort rule's bracket may name
+   it too (`goB[B = Int64](?, ?t)` answers `"i"`); with no column carrying it and no guard
+   bounding it, such a goal is refused (`goJ`), "write a column at `B`".

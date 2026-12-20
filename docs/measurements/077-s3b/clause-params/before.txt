@@ -1,0 +1,105 @@
+== own-bracket
+  refused at 18:52: unresolved name 'B' in scope 'm'
+  refused at 18:58: type mismatch in goB.B (rule-type-parameter): expected B, got B (these render alike but are not the same type — the difference is in a component this diagnostic does not print; please report it)
+== own-positional
+  refused at 18:48: unresolved name 'B' in scope 'm'
+  refused at 18:54: type mismatch in goP.B (rule-type-parameter): expected B, got B (these render alike but are not the same type — the difference is in a component this diagnostic does not print; please report it)
+== own-relation
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== own-option
+  refused at 18:87: unresolved name 'B' in scope 'm'
+  refused at 18:94: type mismatch in goO.B (rule-type-parameter): expected B, got B (these render alike but are not the same type — the difference is in a component this diagnostic does not print; please report it)
+== own-sort-rule
+  refused at 19:60: unresolved name 'B' in scope 'm.Fwd'
+  refused at 19:66: type mismatch in go.B (rule-type-parameter): expected B, got B (these render alike but are not the same type — the difference is in a component this diagnostic does not print; please report it)
+== own-guarded
+  refused at 18:64: unresolved name 'B' in scope 'm'
+  refused at  rule type-variable `B` is the type of no head column (the rule at own-guarded.anthill:18:8), so its guard requires a spec at a type no value of the clause has; write it in a column's type (`?x: B`, `?l: List[T = B]`)
+  refused at 19:21: type mismatch in m.goG.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+  refused at 20:21: type mismatch in m.goG.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+== own-negated
+  refused at 18:56: unresolved name 'B' in scope 'm'
+== own-nocol
+  refused at 18:45: unresolved name 'B' in scope 'm'
+  refused at  rule type parameter `B` is the type of no head column (the rule at own-nocol.anthill:18:8); write it in a column's type (`?x: B`, `?l: List[T = B]`), or leave it out
+  refused at 19:21: type mismatch in m.goJ.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+  refused at 20:21: type mismatch in m.goJ.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+== own-nocol-relation
+  refused at 18:36: type mismatch in goJ.body (rule): expected a `SortDomain` `goJ` holds at the type the goal of `m.el2` is at, got `goJ` cites `m.el2` at a type nothing in it fixes, and holds no `SortDomain` there. A relation reads no type off a value (proposal 060.1 §9): write the type in the goal's bracket, or give the argument there a type, by a value of it or a goal the clause commits to
+== own-check
+  refused at 18:58: unresolved name 'B' in scope 'm'
+  refused at 18:43: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = B]`, got no provider answers `anthill.reflect.SortDomain[T = B]` (no impl provides anthill.reflect.SortDomain; declare `provides anthill.reflect.SortDomain[…]` on the carrier or on a witness sort)
+== sort-param-control
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== one-fact
+-- atInt(?t): ?t = "o" 1 solution(s)
+-- atStr(?t): ?t = "o" 1 solution(s)
+-- atOpt(?t): ?t = "o" 1 solution(s)
+== one-fact-column
+  refused at 19:56: type mismatch in el._1 (rule-column): expected A, got Option[T = Int64]
+== two-facts
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== construction
+-- atInt(?t): ?t = "k" 1 solution(s)
+-- atOpt(?t): ?t = "k" 1 solution(s)
+== one-fact-own
+  refused at 18:44: unresolved name 'B' in scope 'm'
+  refused at  rule type parameter `B` is the type of no head column (the rule at one-fact-own.anthill:18:8); write it in a column's type (`?x: B`, `?l: List[T = B]`), or leave it out
+  refused at 18:50: type mismatch in el._1 (rule-column): expected B, got Option[T = Int64]
+  refused at 19:21: type mismatch in m.g6.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+  refused at 20:21: type mismatch in m.g6.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+== one-fact-own-relation
+-- atInt(?t): no solutions
+-- atOpt(?t): no solutions
+== tested-twice
+-- atInt(?t): ?t = "tag" 1 solution(s)
+-- atTag(?t): ?t = "tag" 1 solution(s)
+== tested-twice-column
+  refused at 19:67: type mismatch in Fwd.A (sort-parameter): expected A, got Tag
+== proof-check
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-head
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-alias
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atStr(?t): ?t = "s" 1 solution(s)
+== proof-negated
+-- atInt(?t): ?t = "s" 1 solution(s)
+-- atStr(?t): ?t = "i" 1 solution(s)
+== proof-guard
+  refused at 18:86: unresolved name 'B' in scope 'm'
+  refused at  rule type-variable `B` is the type of no head column (the rule at proof-guard.anthill:18:8), so its guard requires a spec at a type no value of the clause has; write it in a column's type (`?x: B`, `?l: List[T = B]`)
+  refused at 18:55: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket)
+  refused at 19:21: type mismatch in m.goG.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+  refused at 20:21: type mismatch in m.goG.type_arg: expected an operation, which declares the type parameters a call-site `[…]` bracket binds, got a callee with no type-parameter list (a function value, an applied rule, a constructor)
+== check-beside-column
+  refused at 19:42: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+== check-larger
+-- atInt(?t): ?t = "o" ?t = "so" ?t = "i" 3 solution(s)
+== check-recursion
+-- atZero(?t): ?t = "i" 1 solution(s)
+-- atOne(?t): ?t = "o" ?t = "so" ?t = "i" 3 solution(s)
+== check-other-type
+-- atMarker(?t): ?t = "tag" 1 solution(s)
+-- atTag(?t): ?t = "tag" 1 solution(s)
+== check-other-type-control
+-- atInt(?t): ?t = "tag" 1 solution(s)
+-- atTag(?t): no solutions
+-- atClosed(?t): no solutions
+== check-unfixed
+-- atBare(?t): warning: apply_check: the type of a typed column is open where its value `1` is checked: no citation passed it, and nothing in the clause fixed it warning: apply_check: the type of a typed column is open where its value `"a"` is checked: no citation passed it, and nothing in the clause fixed it ?t = "i" residual: apply_check(?_, 1, ?_, ?_) ?t = "s" residual: apply_check(?_, "a", ?_, ?_) 2 solution(s), 2 conditional (residual goals undischarged) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+== check-unfixed-control
+-- atInt(?t): ?t = "i" 1 solution(s)
+-- atSib(?t): ?t = "s" 1 solution(s)
+-- atIsT(?t): ?t = "k" 1 solution(s)
+== check-narrowed
+-- atHolds(?t): ?t = "a" ?t = 5 2 solution(s)
+== check-narrowed-control
+-- atFive(?t): ?t = 1 1 solution(s)
+-- atInt(?t): ?t = 5 1 solution(s)
+-- atNotInt(?t): ?t = "a" 1 solution(s)

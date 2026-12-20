@@ -2620,7 +2620,24 @@ fn domain_param_citation_route(
     if carrier_subst.is_contradiction() {
         return None;
     }
-    let at = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned()?;
+    let Some(at) = carrier_subst.resolve_as_value(*fresh.get(p as usize)?).cloned() else {
+        // 077 S3b — a parameter of the clause's sort that no column carries, which a written
+        // `SortDomain[T = A].check(?x)` took into its frame (`block_members::
+        // lower_parameter_check_goal`): a citation that writes nothing for it is refused, as for
+        // the implicit read ([`domain_type_citation_route`]). MEASURED before (2026-12-19):
+        // `Fwd.go` from an operation, over `rule go(?t) :- vals(?t, ?x), SortDomain[T =
+        // A].check(?x), Wrap[T = A].el(?x)`, was refused for `Wrap`'s `T` at `el`'s goal, the
+        // fault being `Fwd`'s `A`, which the citation writes nothing for.
+        if let Some(param) = callee_sort_param_at(kb, rid, p).filter(|_| !a_column_names_slot(kb, rid, p)) {
+            if cited_param_written(&cited_param_values(kb, pending), param).is_none() {
+                misfits.push(CarriedMisfit::Unfixed {
+                    param,
+                    sort: kb.rule_domain(rid),
+                });
+            }
+        }
+        return None;
+    };
     let at = walk_type_deep_value(kb, carrier_subst, &at);
     domain_route_at(kb, pending, at, &|kb| every_instance_slot(kb, rid, p), misfits)
 }
