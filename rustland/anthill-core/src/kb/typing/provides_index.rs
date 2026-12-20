@@ -977,18 +977,18 @@ pub(super) fn provides_reaches(kb: &KnowledgeBase, carrier_canon: Symbol, spec_c
 /// whose parameter is called `name` read as that parameter's value, where two dispatch
 /// readers took the bare head — it reads the head now).
 #[derive(Clone, Debug)]
-pub(super) struct ProvidesRow {
-    pub(super) rid: crate::kb::RuleId,
+pub(crate) struct ProvidesRow {
+    pub(crate) rid: crate::kb::RuleId,
     /// The `sort_ref`, RAW: the providing sort for a `provides` clause, the DERIVED carrier
     /// for a namespace-level instance fact. The PROVIDER, not the dispatch carrier — a
     /// witness names its carrier in the spec's bindings ([`witness_dispatch_carrier`]),
     /// though the index calls this key `carrier` ([`provides_rids_by_carrier_canon`]).
-    pub(super) provider: Symbol,
+    pub(crate) provider: Symbol,
     /// The `spec` field as the fact holds it: the full `SortView`, or a bare spec
     /// reference — a term, or a value where a binding rides an occurrence.
-    pub(super) spec_view: Value,
+    pub(crate) spec_view: Value,
     /// The spec's base sort, RAW.
-    pub(super) spec_base: Symbol,
+    pub(crate) spec_base: Symbol,
 }
 
 impl ProvidesRow {
@@ -1684,9 +1684,9 @@ pub(crate) fn written_provision_forwards(
     is_param_forwarding(kb, provider, spec, &spec_view_bindings_value(kb, spec_view))
 }
 
-/// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Named apart from
-/// the module's existing `ProvisionRow` (which carries a provider and a spec VIEW) —
-/// this one is the raw (carrier, spec base, bindings) triple the pass indexes on.
+/// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Apart from
+/// [`ProvidesRow`] (which carries the provider and the spec VIEW) — this one is the raw
+/// (carrier, spec base, bindings) triple the pass indexes on, its bindings decoded once.
 struct DecodedProvision {
     pub(super) rid: crate::kb::RuleId,
     pub(super) carrier: Symbol,

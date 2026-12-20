@@ -22599,7 +22599,7 @@ pub fn build_equality_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     if let Some(partial_eq) = kb.try_resolve_symbol("anthill.prelude.PartialEq") {
         let mut seen: HashSet<Symbol> = sorts.iter().map(|&s| kb.canonical_sort_sym(s)).collect();
         for row in super::typing::all_provisions(kb) {
-            if kb.canonical_sort_sym(row.spec) == kb.canonical_sort_sym(partial_eq)
+            if kb.canonical_sort_sym(row.spec_base) == kb.canonical_sort_sym(partial_eq)
                 && seen.insert(kb.canonical_sort_sym(row.provider))
             {
                 sorts.push(row.provider);

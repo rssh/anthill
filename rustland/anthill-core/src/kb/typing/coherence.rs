@@ -1827,9 +1827,9 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
     let concrete = crate::kb::load::sorts_with_constructors(kb);
 
     // Snapshot the provisions before the per-op walk (which interns short names,
-    // mutating `kb` — can't overlap the `rules_by_functor` borrow). See
-    // [`Provision`] for what each field is.
-    let provisions = collect_provisions(kb);
+    // mutating `kb` — can't overlap the `rules_by_functor` borrow). [`ProvidesRow`] says
+    // what each field is: `provider` is the `sort_ref`, not the dispatch carrier.
+    let provisions = all_provisions(kb);
 
     let mut errors = Vec::new();
     check_member_blocks_have_one_clause(kb, &mut errors);
@@ -1840,7 +1840,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
     let mut host_claimed: Option<std::collections::HashSet<Symbol>> = None;
     let mut simp_refused: std::collections::HashSet<Symbol> = std::collections::HashSet::new();
     for p in &provisions {
-        if Some(p.spec) == effects_runtime {
+        if Some(p.spec_base) == effects_runtime {
             continue;
         }
         // WI-1103 — a row `eq_derive::run` DERIVED. Its `NonEq` witness `nonEqRefl` is
@@ -1862,22 +1862,22 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
         }
         // A `provides NamedTuple` is refused whole (`written_tuple_provisions`); an
         // operation advised for it would be a repair for a clause that may not be written.
-        if kb.is_named_tuple_sort(p.spec) {
+        if kb.is_named_tuple_sort(p.spec_base) {
             continue;
         }
         // WHO OWES THE OPERATIONS. A provider with constructors (the runtime witnesses), a
         // host-realized carrier and a WITNESS provision (WI-20260909-M8QWJ) — see
         // [`provider_owes_operations`]. Any other provider is a sub-interface whose ops may
         // stay primitives for ITS providers to supply.
-        let host_realized = host_targets.contains(kb.qualified_name_of(p.carrier));
-        if !provider_owes_operations(kb, p, concrete.contains(&p.carrier), host_realized) {
+        let host_realized = host_targets.contains(kb.qualified_name_of(p.provider));
+        if !provider_owes_operations(kb, p, concrete.contains(&p.provider), host_realized) {
             continue;
         }
-        let carrier_qn = kb.qualified_name_of(p.carrier).to_string();
-        let Some(spec_ops) = own_ops.get(&p.spec) else {
+        let carrier_qn = kb.qualified_name_of(p.provider).to_string();
+        let Some(spec_ops) = own_ops.get(&p.spec_base) else {
             continue;
         };
-        let bindings = merged_provision_bindings(kb, p.carrier, p.spec, p.rid, &p.spec_view);
+        let bindings = merged_provision_bindings(kb, p.provider, p.spec_base, p.rid, &p.spec_view);
         for &spec_op in spec_ops {
             // An operation answered from its dictionary is backed by no carrier's member
             // ([`answered_by_its_dictionary`]), so a carrier's operation of its name is no
@@ -1902,7 +1902,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
             // provision's `op_short`. Refused rather than skipped to a default: the
             // carrier op of that name is what a dispatch by name would reach, with a
             // dictionary laid out for a provision it does not belong to.
-            if let Some(foreign) = foreign_block_member(kb, &carrier_qn, &op_short, p.spec) {
+            if let Some(foreign) = foreign_block_member(kb, &carrier_qn, &op_short, p.spec_base) {
                 errors.push(LoadError::Other {
                     message: format!(
                         "`provides {spec}[…]` on `{carrier_qn}` has no `{op_short}`: \
@@ -1910,7 +1910,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                          `provides {owner}[…]`, and a block member backs only its own \
                          provision (proposal 066 §7). Give `{spec}` its own `{op_short}` \
                          in a `where` block of its provision",
-                        spec = kb.qualified_name_of(p.spec),
+                        spec = kb.qualified_name_of(p.spec_base),
                         owner = kb.qualified_name_of(foreign),
                     ),
                 });
@@ -1931,8 +1931,8 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
             let op_short_sym = kb.intern(&op_short);
             // A witness provision's member is the witness's as it supplies the carrier named
             // (WI-20261126-DHB0C, [`provision_own_op`]).
-            let witnessed = witness_dispatch_carrier(kb, p.spec, p.carrier, &p.spec_view);
-            let own = provision_own_op(kb, p.carrier, witnessed.map(|_| p.rid), spec_op, op_short_sym);
+            let witnessed = witness_dispatch_carrier(kb, p.spec_base, p.provider, &p.spec_view);
+            let own = provision_own_op(kb, p.provider, witnessed.map(|_| p.rid), spec_op, op_short_sym);
             let bound = instance_fact_op_in_bindings(kb, &bindings, &op_short);
             let own_canon = own.map(|o| kb.canonical_sym(o));
             let simp_alone: SmallVec<[Symbol; 2]> = own
@@ -1961,7 +1961,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                     let error = LoadError::SimpDefinedProviderOperation {
                         member: kb.qualified_name_of(member).to_string(),
                         provider: carrier_qn.clone(),
-                        spec: kb.qualified_name_of(p.spec).to_string(),
+                        spec: kb.qualified_name_of(p.spec_base).to_string(),
                         op: op_short.clone(),
                         spec_default,
                         carrier_eq: kb.is_carrier_eq_member(member),
@@ -1975,10 +1975,10 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                 }
                 continue;
             }
-            let application = SpecApplication::of_view(kb, p.spec, &p.spec_view);
+            let application = SpecApplication::of_view(kb, p.spec_base, &p.spec_view);
             if op_backed(
                 kb,
-                p.carrier,
+                p.provider,
                 &carrier_qn,
                 spec_op,
                 Some(&application),
@@ -2005,7 +2005,7 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
             }
             errors.push(LoadError::UnbackedProviderOperation {
                 carrier: carrier_qn.clone(),
-                spec: kb.qualified_name_of(p.spec).to_string(),
+                spec: kb.qualified_name_of(p.spec_base).to_string(),
                 op: op_short,
                 // WI-1109: a row this loader DERIVED must not be reported as if the
                 // author wrote it. The refusal itself stands — a concrete carrier owes
@@ -2173,35 +2173,35 @@ pub fn check_provider_operations(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
 /// that implemented no `name` loaded, `Mid.other(v())` answering nothing when it ran.
 fn check_operations_left_to_providers(
     kb: &mut KnowledgeBase,
-    provisions: &[Provision],
+    provisions: &[ProvidesRow],
     concrete: &std::collections::HashSet<Symbol>,
     host_targets: &std::collections::HashSet<String>,
     effects_runtime: Option<Symbol>,
     errors: &mut Vec<crate::kb::load::LoadError>,
 ) {
-    let mut by_provider: HashMap<Symbol, Vec<&Provision>> = HashMap::new();
+    let mut by_provider: HashMap<Symbol, Vec<&ProvidesRow>> = HashMap::new();
     for p in provisions {
-        by_provider.entry(kb.canonical_sort_sym(p.carrier)).or_default().push(p);
+        by_provider.entry(kb.canonical_sort_sym(p.provider)).or_default().push(p);
     }
-    let owes = |kb: &KnowledgeBase, p: &Provision| {
-        let host_realized = host_targets.contains(kb.qualified_name_of(p.carrier));
-        provider_owes_operations(kb, p, concrete.contains(&p.carrier), host_realized)
+    let owes = |kb: &KnowledgeBase, p: &ProvidesRow| {
+        let host_realized = host_targets.contains(kb.qualified_name_of(p.provider));
+        provider_owes_operations(kb, p, concrete.contains(&p.provider), host_realized)
     };
     let mut refused: std::collections::HashSet<(Symbol, Symbol)> = std::collections::HashSet::new();
     // What each provided sort reaches, walked once: it does not depend on the provider.
     let mut reach_of: HashMap<Symbol, Vec<(Symbol, Vec<Symbol>)>> = HashMap::new();
     for p in provisions {
-        if Some(p.spec) == effects_runtime
+        if Some(p.spec_base) == effects_runtime
             || kb.is_unbacked_derived_provision(p.rid)
-            || kb.is_named_tuple_sort(p.spec)
+            || kb.is_named_tuple_sort(p.spec_base)
         {
             continue;
         }
-        let provider = kb.canonical_sort_sym(p.carrier);
+        let provider = kb.canonical_sort_sym(p.provider);
         if !owes(kb, p) && !kb.opaque_sorts.contains(&provider) {
             continue;
         }
-        let provided = kb.canonical_sort_sym(p.spec);
+        let provided = kb.canonical_sort_sym(p.spec_base);
         let reached = reach_of
             .entry(provided)
             .or_insert_with(|| {
@@ -2215,10 +2215,10 @@ fn check_operations_left_to_providers(
         let written_as = kb
             .derived_provision_origin_of(p.rid)
             .map(|origin| kb.qualified_name_of(origin).to_string())
-            .unwrap_or_else(|| kb.qualified_name_of(p.spec).to_string());
+            .unwrap_or_else(|| kb.qualified_name_of(p.spec_base).to_string());
         let written: Vec<Symbol> = by_provider[&provider]
             .iter()
-            .map(|row| kb.canonical_sort_sym(row.spec))
+            .map(|row| kb.canonical_sort_sym(row.spec_base))
             .collect();
         for (spec, way) in reached {
             if written.contains(&spec) {
@@ -2258,8 +2258,8 @@ fn check_operations_left_to_providers(
 /// way a value of the provider takes; a cycle of provisions is walked once.
 fn specs_left_to_providers(
     kb: &KnowledgeBase,
-    by_provider: &HashMap<Symbol, Vec<&Provision>>,
-    owes: &dyn Fn(&KnowledgeBase, &Provision) -> bool,
+    by_provider: &HashMap<Symbol, Vec<&ProvidesRow>>,
+    owes: &dyn Fn(&KnowledgeBase, &ProvidesRow) -> bool,
     path: &mut Vec<Symbol>,
     reached: &mut Vec<(Symbol, Vec<Symbol>)>,
 ) {
@@ -2271,7 +2271,7 @@ fn specs_left_to_providers(
         if owes(kb, row) {
             continue;
         }
-        let spec = kb.canonical_sort_sym(row.spec);
+        let spec = kb.canonical_sort_sym(row.spec_base);
         if path.contains(&spec) {
             continue;
         }
@@ -2325,18 +2325,18 @@ fn specs_left_to_providers(
 /// standing as `Set`'s symbolic algebra (kernel-language.md §8.3).
 fn provider_owes_operations(
     kb: &KnowledgeBase,
-    p: &Provision,
+    p: &ProvidesRow,
     concrete: bool,
     host_realized: bool,
 ) -> bool {
     if concrete {
         return true;
     }
-    if same_sort_canonical(kb, p.carrier, p.spec) {
+    if same_sort_canonical(kb, p.provider, p.spec_base) {
         return false;
     }
     let bindings = spec_view_bindings_value(kb, &p.spec_view);
-    (host_realized && !is_param_forwarding(kb, p.carrier, p.spec, &bindings))
+    (host_realized && !is_param_forwarding(kb, p.provider, p.spec_base, &bindings))
         || is_witness_provision(kb, p, &bindings)
 }
 
@@ -2360,13 +2360,13 @@ fn provider_owes_operations(
 /// died at eval).
 fn is_witness_provision(
     kb: &KnowledgeBase,
-    p: &Provision,
+    p: &ProvidesRow,
     bindings: &[(Symbol, Value)],
 ) -> bool {
     let names_another_type = |value: &Value| {
         type_param_local_name(kb, value).is_none()
             && !carrier_sort_of_value(kb, value)
-                .is_some_and(|s| same_sort_canonical(kb, s, p.carrier))
+                .is_some_and(|s| same_sort_canonical(kb, s, p.provider))
     };
     // WI-20261122-CXR5B (decision 6 of `docs/design/spec-carrier-set.md`) — a witness is a
     // provision that is NOT its provider's own (`SpecApplication::is_own_of`: the provider heads
@@ -2376,20 +2376,8 @@ fn is_witness_provision(
     // constructor-less `MyBag provides Bag2[T = Int64, C = Self]` over `put(c: C, x: T)` was a
     // witness at `Int64`, refused "backs no operation", with `T` declared first, and its own
     // provision, which may leave `put` to its providers, with `C` first (MEASURED).
-    !SpecApplication::of_view(kb, p.spec, &p.spec_view).is_own_of(kb, p.carrier)
+    !SpecApplication::of_view(kb, p.spec_base, &p.spec_view).is_own_of(kb, p.provider)
         && bindings.iter().any(|(_, value)| names_another_type(value))
-}
-
-/// Every `anthill.reflect.SortProvidesInfo` fact, as [`Provision`] rows.
-fn collect_provisions(kb: &KnowledgeBase) -> Vec<Provision> {
-    provides_rows(kb)
-        .map(|row| Provision {
-            carrier: row.provider,
-            spec: row.spec_base,
-            spec_view: row.spec_view,
-            rid: row.rid,
-        })
-        .collect()
 }
 
 /// One coherence group: everything that supplies a dictionary for one
@@ -2433,7 +2421,7 @@ pub fn provider_coherence_candidates(
     let own_ops: HashMap<Symbol, Vec<Symbol>> =
         crate::kb::load::sorts_and_own_ops(kb).into_iter().collect();
     let concrete = crate::kb::load::sorts_with_constructors(kb);
-    let groups = provider_coherence_groups_with(kb, &collect_provisions(kb), &own_ops, &concrete);
+    let groups = provider_coherence_groups_with(kb, &all_provisions(kb), &own_ops, &concrete);
     groups
         .iter()
         .find(|g| {
@@ -2483,7 +2471,7 @@ pub fn provider_coherence_candidates(
 /// (`cross_namespace_identical_instances_*`).
 fn provider_coherence_groups_with(
     kb: &KnowledgeBase,
-    provisions: &[Provision],
+    provisions: &[ProvidesRow],
     own_ops: &HashMap<Symbol, Vec<Symbol>>,
     concrete: &std::collections::HashSet<Symbol>,
 ) -> Vec<ProviderGroup> {
@@ -2508,7 +2496,7 @@ fn provider_coherence_groups_with(
         }),
     };
     for p in provisions {
-        let spec_canon = kb.canonical_sort_sym(p.spec);
+        let spec_canon = kb.canonical_sort_sym(p.spec_base);
         let binds_op = provision_binds_any_op(kb, &p.spec_view);
         // KIND 1 — INSTANCE FACT: the provision itself BINDS an op, and that
         // op-valued binding IS the dictionary entry. A type-only provision
@@ -2521,13 +2509,13 @@ fn provider_coherence_groups_with(
         if binds_op {
             record(
                 spec_canon,
-                kb.canonical_sort_sym(p.carrier),
+                kb.canonical_sort_sym(p.provider),
                 Provider::Fact {
                     identity: match kb.value_fact_dedup_key(&p.spec_view) {
                         Some(application) => InstanceIdentity::Application(application),
                         None => InstanceIdentity::OwnFact(p.rid),
                     },
-                    at: SpecApplication::of_view(kb, p.spec, &p.spec_view),
+                    at: SpecApplication::of_view(kb, p.spec_base, &p.spec_view),
                 },
             );
         }
@@ -2541,7 +2529,7 @@ fn provider_coherence_groups_with(
         // witnesses of it do not. Pre-existing, left as found — lifting `own_ops` to
         // the group would change the fact rule in that corner and needs its own
         // measurement.
-        let spec_has_ops = own_ops.get(&p.spec).is_some_and(|ops| !ops.is_empty());
+        let spec_has_ops = own_ops.get(&p.spec_base).is_some_and(|ops| !ops.is_empty());
         if !spec_has_ops {
             continue;
         }
@@ -2552,7 +2540,7 @@ fn provider_coherence_groups_with(
         // the two kinds cannot both claim one provision, nor both miss it: missing it
         // is exactly what WI-859 fixes, and claiming it twice would make ONE
         // provision a group of two.
-        match witness_dispatch_carrier(kb, p.spec, p.carrier, &p.spec_view) {
+        match witness_dispatch_carrier(kb, p.spec_base, p.provider, &p.spec_view) {
             // KIND 2 — WITNESS SORT, under an exemption that is POLICY, not
             // classification, and so is applied here rather than hidden inside the
             // classifier: a CONCRETE provider (with constructors) is a backend whose
@@ -2568,10 +2556,10 @@ fn provider_coherence_groups_with(
             // `concrete_witness_beside_a_fact_stays_exempt`; WI-838's scope was the
             // cross-kind BLIND SPOT, not the exemption's criterion, and widening it is
             // a design increment of its own.
-            Some(carrier_canon) if !concrete.contains(&p.carrier) => record(
+            Some(carrier_canon) if !concrete.contains(&p.provider) => record(
                 spec_canon,
                 carrier_canon,
-                Provider::Witness(kb.canonical_sort_sym(p.carrier)),
+                Provider::Witness(kb.canonical_sort_sym(p.provider)),
             ),
             Some(_) => {}
             // KIND 3 — SELF-PROVIDER (WI-859, the prerequisite of 058 §3.6's
@@ -2596,7 +2584,7 @@ fn provider_coherence_groups_with(
             // would exempt nearly every real carrier and leave the kind empty —
             // WI-855's `Leaf` is concrete.
             None if !binds_op => {
-                let carrier_canon = kb.canonical_sort_sym(p.carrier);
+                let carrier_canon = kb.canonical_sort_sym(p.provider);
                 record(
                     spec_canon,
                     carrier_canon,
@@ -2715,7 +2703,7 @@ fn fact_beside_self_provider_is_one_carrier(candidates: &[Provider]) -> bool {
 /// two equivalent ways reads as a conflict rather than being waved through.
 pub(super) fn check_provision_binding_agreement(
     kb: &KnowledgeBase,
-    provisions: &[Provision],
+    provisions: &[ProvidesRow],
 ) -> Vec<LoadError> {
     // (carrier, spec base) → the provisions' bindings, in source order so the
     // diagnostic lists the conflicting types the way the author wrote them.
@@ -2728,7 +2716,7 @@ pub(super) fn check_provision_binding_agreement(
             continue;
         };
         let key = (
-            kb.canonical_sort_sym(p.carrier),
+            kb.canonical_sort_sym(p.provider),
             kb.canonical_sort_sym(base),
         );
         let app = SpecApplication::of_view(kb, base, &p.spec_view);
@@ -2847,25 +2835,6 @@ pub(crate) fn provision_bindings_agree<A: TermView, B: TermView>(
         (TypeHead::SortRef(x), TypeHead::SortRef(y)) => same_sort_canonical(kb, x, y),
         _ => false,
     }
-}
-
-/// One `anthill.reflect.SortProvidesInfo` fact, snapshotted before
-/// [`check_provider_operations`]'s per-op walk (which interns short names,
-/// mutating `kb` — it can't overlap the `rules_by_functor` borrow). `carrier` is
-/// the provision's `sort_ref`: the PROVIDER sort for a `provides` block, and the
-/// DERIVED carrier for a namespace-level instance fact. `spec_view` is the full
-/// `SortView` as the fact holds it, on whichever carrier, kept so the op-coverage check
-/// can read an INSTANCE FACT's op-valued bindings (`pure = optionPure`) — the dictionary
-/// entries that back a spec op without the carrier owning it (WI-431).
-pub(super) struct Provision {
-    pub(super) carrier: Symbol,
-    pub(super) spec: Symbol,
-    pub(super) spec_view: Value,
-    /// WI-1103 — the row's own fact, so the op-backing walk can ask whether it was
-    /// DERIVED (`KnowledgeBase::is_unbacked_derived_provision`). Only that walk asks:
-    /// coherence and binding agreement are about what the relation SAYS, and a
-    /// derived row says it as loudly as a written one.
-    pub(super) rid: RuleId,
 }
 
 /// What tells one instance of a spec from another in a coherence group.
@@ -3045,21 +3014,6 @@ fn witness_at_param(
     let carrier_canon = kb.canonical_sort_sym(base);
     // Provider IS the carrier ⇒ a fact / normal self-provider, not a witness.
     (kb.canonical_sort_sym(provider) != carrier_canon).then_some((view, carrier_canon))
-}
-
-/// WI-860 — one `anthill.reflect.SortProvidesInfo` fact as 058 §3.6's defaults substrate
-/// reads it. NAMED rather than a triple, because [`Provision`]'s own `carrier` field
-/// holds the `sort_ref` — i.e. the PROVIDER — and handing that misnomer out, or handing
-/// out an unlabelled `(Symbol, Symbol, TermId)`, would leave the pairing to a doc comment
-/// (WI-869's lesson: type the pairing).
-pub(crate) struct ProvisionRow {
-    /// The `sort_ref`: the providing sort for a `provides` clause, the DERIVED carrier
-    /// for a namespace-level instance fact.
-    pub provider: Symbol,
-    /// The spec's base sort.
-    pub spec: Symbol,
-    /// The full `SortView` the provision carries, on whichever carrier its fact holds it.
-    pub spec_view: Value,
 }
 
 /// WI-860 (058 §3.6) — do two carrier views describe any carrier IN COMMON? The
@@ -3255,17 +3209,9 @@ pub(crate) fn provisions_of_spec(kb: &KnowledgeBase, spec: Symbol) -> Vec<(Symbo
         .collect()
 }
 
-/// WI-860 — every provision, as [`ProvisionRow`]s.
-///
-/// A thin wrapper over [`collect_provisions`] so the defaults pass walks the provision
-/// relation through THIS module's decoder rather than spelling a fourth one.
-pub(crate) fn all_provisions(kb: &KnowledgeBase) -> Vec<ProvisionRow> {
-    collect_provisions(kb)
-        .into_iter()
-        .map(|p| ProvisionRow {
-            provider: p.carrier,
-            spec: p.spec,
-            spec_view: p.spec_view,
-        })
-        .collect()
+/// WI-860 — every provision, as the provider index decodes it ([`ProvidesRow`]): the one
+/// decoder of the relation, for the coherence checks here and for the defaults pass, so
+/// neither spells another.
+pub(crate) fn all_provisions(kb: &KnowledgeBase) -> Vec<ProvidesRow> {
+    provides_rows(kb).collect()
 }
