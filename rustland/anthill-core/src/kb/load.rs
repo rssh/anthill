@@ -19715,6 +19715,171 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     errors
 }
 
+/// Proposal 030 — the words a `ProofRecord` the loader writes is spelled with: the entity
+/// and its nine fields, and what a record nothing has discharged yet holds — its `result`
+/// `Pending`, its `dependencies` and `parametric_context` `nil`, and, for a record the
+/// loader derives, no strategy (`ProofStrategyOpen`), no body (`ProofBodyNone`) and
+/// nothing used (`nil`). Looked up once a pass by the three passes that derive records —
+/// [`register_requires_axiom_witnesses`], [`register_induction_axiom_witnesses`],
+/// [`register_specialization_witnesses`] — and by `Loader::load_proof`, which lowers a
+/// written `proof`; each spelled the lookups and the record's literal itself before.
+struct ProofRecordWords {
+    record: Symbol,
+    pending: Symbol,
+    strategy_open: Symbol,
+    body_none: Symbol,
+    nil: Symbol,
+    rule: Symbol,
+    strategy: Symbol,
+    body: Symbol,
+    result: Symbol,
+    dependencies: Symbol,
+    using: Symbol,
+    witness: Symbol,
+    state_hash: Symbol,
+    parametric_context: Symbol,
+}
+
+/// What one `ProofRecord` says that another may not: the rest is
+/// [`ProofRecordWords::pending_record`]'s.
+struct ProofRecordFields {
+    rule: String,
+    strategy: TermId,
+    body: TermId,
+    using: TermId,
+    witness: TermId,
+    state_hash: &'static str,
+}
+
+impl ProofRecordWords {
+    /// `None` when the KB has no `anthill.realization` record vocabulary or no prelude
+    /// `List`: a KB loaded without the standard library, which is owed no record.
+    fn resolve(kb: &mut KnowledgeBase) -> Option<Self> {
+        let record = kb.try_resolve_symbol("anthill.realization.ProofRecord")?;
+        let pending = kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending")?;
+        let strategy_open = kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen")?;
+        let body_none = kb.try_resolve_symbol("anthill.realization.ProofBodyNone")?;
+        let nil = kb.try_resolve_symbol("anthill.prelude.List.nil")?;
+        Some(Self {
+            record,
+            pending,
+            strategy_open,
+            body_none,
+            nil,
+            rule: kb.intern("rule"),
+            strategy: kb.intern("strategy"),
+            body: kb.intern("body"),
+            result: kb.intern("result"),
+            dependencies: kb.intern("dependencies"),
+            using: kb.intern("using"),
+            witness: kb.intern("witness"),
+            state_hash: kb.intern("state_hash"),
+            parametric_context: kb.intern("parametric_context"),
+        })
+    }
+
+    /// The record `f` describes, not discharged yet: `Pending`, depending on nothing, in
+    /// no parametric context.
+    fn pending_record(&self, kb: &mut KnowledgeBase, f: ProofRecordFields) -> TermId {
+        let pending = nullary_value(kb, self.pending);
+        let nil = nullary_value(kb, self.nil);
+        let rule = string_value(kb, f.rule);
+        let state_hash = string_value(kb, f.state_hash.to_owned());
+        kb.alloc(Term::Fn {
+            functor: self.record,
+            pos_args: SmallVec::new(),
+            named_args: SmallVec::from_slice(&[
+                (self.rule, rule),
+                (self.strategy, f.strategy),
+                (self.body, f.body),
+                (self.result, pending),
+                (self.dependencies, nil),
+                (self.using, f.using),
+                (self.witness, f.witness),
+                (self.state_hash, state_hash),
+                (self.parametric_context, nil),
+            ]),
+        })
+    }
+
+    /// A record the loader derives: no strategy, no body, nothing used — `witness` says
+    /// why it holds.
+    fn derived_record(
+        &self,
+        kb: &mut KnowledgeBase,
+        rule: String,
+        witness: TermId,
+        state_hash: &'static str,
+    ) -> TermId {
+        let strategy = nullary_value(kb, self.strategy_open);
+        let body = nullary_value(kb, self.body_none);
+        let using = nullary_value(kb, self.nil);
+        self.pending_record(
+            kb,
+            ProofRecordFields {
+                rule,
+                strategy,
+                body,
+                using,
+                witness,
+                state_hash,
+            },
+        )
+    }
+}
+
+/// `functor` applied to nothing, as the KB stores it (the nullary canon included).
+fn nullary_value(kb: &mut KnowledgeBase, functor: Symbol) -> TermId {
+    kb.alloc(Term::Fn {
+        functor,
+        pos_args: SmallVec::new(),
+        named_args: SmallVec::new(),
+    })
+}
+
+fn string_value(kb: &mut KnowledgeBase, s: String) -> TermId {
+    kb.alloc(Term::Const(Literal::String(s)))
+}
+
+/// α.6 / α.7 — the record `rule` of a law the sort `scope_qn` holds by its own
+/// declaration: witnessed `ScopeAxiom(scope_kind: "sort", scope_qn, aspect)`, which the
+/// check confirms by re-reading the declaration, and with no SLD/SMT slice to hash
+/// (`state_hash` `"scope-axiom"`).
+fn scope_axiom_record(
+    kb: &mut KnowledgeBase,
+    words: &ProofRecordWords,
+    scope_axiom: Symbol,
+    rule: String,
+    scope_qn: String,
+    aspect: String,
+) -> TermId {
+    let scope_kind_arg = kb.intern("scope_kind");
+    let scope_qn_arg = kb.intern("scope_qn");
+    let aspect_arg = kb.intern("aspect");
+    let scope_kind = string_value(kb, "sort".to_string());
+    let scope_qn = string_value(kb, scope_qn);
+    let aspect = string_value(kb, aspect);
+    let witness = kb.alloc(Term::Fn {
+        functor: scope_axiom,
+        pos_args: SmallVec::new(),
+        named_args: SmallVec::from_slice(&[
+            (scope_kind_arg, scope_kind),
+            (scope_qn_arg, scope_qn),
+            (aspect_arg, aspect),
+        ]),
+    });
+    words.derived_record(kb, rule, witness, "scope-axiom")
+}
+
+/// Assert the records a pass derived, each a metadata fact of the global scope about the
+/// declaration it is paired with. WI-922: a metadata fact's KIND is Fact.
+fn assert_derived_records(kb: &mut KnowledgeBase, records: Vec<(TermId, Symbol)>) {
+    let global_domain = kb.global_scope().owner();
+    for (rec, about) in records {
+        kb.assert_metadata_fact(rec, ClauseKind::Fact, global_domain, None, about);
+    }
+}
+
 /// Proposal 030 phase α.6: emit a synthetic `ProofRecord` fact for
 /// every `requires <SE>` clause in a sort or operation declaration.
 /// The witness is `ScopeAxiom(scope_kind, scope_qn, aspect)` —
@@ -19741,50 +19906,19 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// exists in the KB (e.g. a previous load_phase already registered
 /// it), the auto-registration is skipped to avoid duplicate facts.
 fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
-    let requires_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(requires_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
-    };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let scope_axiom_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom") {
-            Some(s) => s,
-            None => return,
-        };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(scope_axiom_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom")
+    else {
+        return;
     };
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
-    let scope_kind_arg = kb.intern("scope_kind");
-    let scope_qn_arg = kb.intern("scope_qn");
-    let aspect_arg = kb.intern("aspect");
-
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     let requires_rids = kb.rules_by_functor(requires_info_sym);
     // Each record with the declaration it is about: the one the row it is derived from
     // is about (WI-20261121-G8E02).
@@ -19820,68 +19954,17 @@ fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
             continue;
         }
 
-        let scope_kind_term = kb.alloc(Term::Const(Literal::String("sort".to_string())));
-        let scope_qn_term = kb.alloc(Term::Const(Literal::String(scope_qn.clone())));
-        let aspect_term = kb.alloc(Term::Const(Literal::String(aspect_text)));
-        let witness_term = kb.alloc(Term::Fn {
-            functor: scope_axiom_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (scope_kind_arg, scope_kind_term),
-                (scope_qn_arg, scope_qn_term),
-                (aspect_arg, aspect_term),
-            ]),
-        });
-        let strategy_term = kb.alloc(Term::Fn {
-            functor: strategy_open_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let body_term = kb.alloc(Term::Fn {
-            functor: body_none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let pending_term = kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_term = kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-        let state_hash_term = kb.alloc(Term::Const(Literal::String("scope-axiom".to_string())));
-
-        let record_term = kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_text_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, nil_term),
-                (witness_arg, witness_term),
-                (state_hash_arg, state_hash_term),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        new_records.push((record_term, requirer));
+        let record = scope_axiom_record(
+            kb,
+            &words,
+            scope_axiom_sym,
+            rule_qn_text,
+            scope_qn,
+            aspect_text,
+        );
+        new_records.push((record, requirer));
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
 /// Proposal 030 phase α.7: emit a synthetic `ProofRecord` fact for
@@ -19908,50 +19991,19 @@ fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
 /// Idempotent across loads via the same `existing_rule_qns` guard
 /// as α.6.
 fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
-    };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let scope_axiom_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom") {
-            Some(s) => s,
-            None => return,
-        };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(scope_axiom_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom")
+    else {
+        return;
     };
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
-    let scope_kind_arg = kb.intern("scope_kind");
-    let scope_qn_arg = kb.intern("scope_qn");
-    let aspect_arg = kb.intern("aspect");
-
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     let sort_info_rids = kb.rules_by_functor(sort_info_sym);
     // Each record with the declaration it is about: the one the row it is derived from
     // is about (WI-20261121-G8E02).
@@ -19984,68 +20036,17 @@ fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
             continue;
         }
 
-        let scope_kind_term = kb.alloc(Term::Const(Literal::String("sort".to_string())));
-        let scope_qn_term = kb.alloc(Term::Const(Literal::String(sort_qn)));
-        let aspect_term = kb.alloc(Term::Const(Literal::String("induction".to_string())));
-        let witness_term = kb.alloc(Term::Fn {
-            functor: scope_axiom_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (scope_kind_arg, scope_kind_term),
-                (scope_qn_arg, scope_qn_term),
-                (aspect_arg, aspect_term),
-            ]),
-        });
-        let strategy_term = kb.alloc(Term::Fn {
-            functor: strategy_open_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let body_term = kb.alloc(Term::Fn {
-            functor: body_none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let pending_term = kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_term = kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-        let state_hash_term = kb.alloc(Term::Const(Literal::String("scope-axiom".to_string())));
-
-        let record_term = kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_text_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, nil_term),
-                (witness_arg, witness_term),
-                (state_hash_arg, state_hash_term),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        new_records.push((record_term, sort));
+        let record = scope_axiom_record(
+            kb,
+            &words,
+            scope_axiom_sym,
+            rule_qn_text,
+            sort_qn,
+            "induction".to_string(),
+        );
+        new_records.push((record, sort));
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
 /// Proposal 030 phase α.8 / WI-119 Variant 3 / WI-120 — emit
@@ -20110,38 +20111,20 @@ fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
 /// order, which is another one in every process: six runs of one load printed six
 /// listings of the same record set.
 fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
-    let provides_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortProvidesInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(provides_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortProvidesInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
+    let Some(specialization_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.Specialization")
+    else {
+        return;
     };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let specialization_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.Specialization") {
-            Some(s) => s,
-            None => return,
-        };
-    let sort_binding_sym = match kb.try_resolve_symbol("anthill.realization.witness.SortBinding") {
-        Some(s) => s,
-        None => return,
-    };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(sort_binding_sym) = kb.try_resolve_symbol("anthill.realization.witness.SortBinding")
+    else {
+        return;
     };
     // The `cons` guard STAYS even though nothing below binds the symbol: the list is
     // built by `KnowledgeBase::build_list`, which resolves `cons` itself and PANICS on
@@ -20151,25 +20134,16 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
         return;
     }
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
     let parametric_arg = kb.intern("parametric");
     let substitution_arg = kb.intern("substitution");
     let instances_arg = kb.intern("instances");
     let abstract_param_arg = kb.intern("abstract_param");
     let concrete_sort_arg = kb.intern("concrete_sort");
 
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     // Each spec's `(<A-qn>.requires.<SE>, <SE>)` records, by the spec's qualified name.
     // A lookup table only: nothing walks it, so its order reaches no record.
-    let laws_by_scope = requires_laws_by_scope(kb, record_sym);
+    let laws_by_scope = requires_laws_by_scope(kb, words.record);
 
     // Snapshot first — each provision that is owed a record, as its bindings and the
     // `(<A-qn>.requires.<SE>, <X-qn>.provides.<PE>.<SE>)` of each record it is owed
@@ -20261,11 +20235,7 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
                 })
                 .collect();
             let substitution_list = kb.build_list(&binding_terms);
-            let instances_list = kb.alloc(Term::Fn {
-                functor: nil_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let instances_list = nullary_value(kb, words.nil);
 
             let witness_term = kb.alloc(Term::Fn {
                 functor: specialization_sym,
@@ -20276,58 +20246,11 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
                     (instances_arg, instances_list),
                 ]),
             });
-            let strategy_term = kb.alloc(Term::Fn {
-                functor: strategy_open_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let body_term = kb.alloc(Term::Fn {
-                functor: body_none_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let pending_term = kb.alloc(Term::Fn {
-                functor: pending_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let nil_term = kb.alloc(Term::Fn {
-                functor: nil_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-            let state_hash_term =
-                kb.alloc(Term::Const(Literal::String("specialization".to_string())));
-
-            let record_term = kb.alloc(Term::Fn {
-                functor: record_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::from_slice(&[
-                    (rule_arg, rule_text_term),
-                    (strategy_arg, strategy_term),
-                    (body_arg, body_term),
-                    (result_arg, pending_term),
-                    (deps_arg, nil_term),
-                    (using_arg, nil_term),
-                    (witness_arg, witness_term),
-                    (state_hash_arg, state_hash_term),
-                    (parametric_context_arg, nil_term),
-                ]),
-            });
-            new_records.push((record_term, about));
+            let record = words.derived_record(kb, rule_qn_text, witness_term, "specialization");
+            new_records.push((record, about));
         }
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
 /// WI-876 — one `operation_map` entry as the KB records it: the operation being
@@ -53117,30 +53040,23 @@ impl<'a> Loader<'a> {
             Some(qn) => self.kb.symbols.intern(&qn),
             None => self.remap_name(&p.target),
         };
+        let Some(words) = ProofRecordWords::resolve(self.kb) else {
+            panic!(
+                "a `proof` is lowered to a `ProofRecord`: the standard library's \
+                 `anthill.realization` and `anthill.prelude.List` must be loaded"
+            );
+        };
+        // The qualified name of the rule being proved: the record's `rule`, and the
+        // parent of a structured body's step labels.
+        let rule_qn = self.kb.qualified_name_of(target_sym).to_owned();
 
         let strategy_term = match &p.strategy {
-            None => {
-                let open_sym = self
-                    .kb
-                    .resolve_symbol("anthill.realization.ProofStrategyOpen");
-                self.kb.alloc(Term::Fn {
-                    functor: open_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                })
-            }
+            None => nullary_value(self.kb, words.strategy_open),
             Some(s) => self.encode_strategy(s),
         };
 
         let body_term = match &p.body {
-            None => {
-                let none_sym = self.kb.resolve_symbol("anthill.realization.ProofBodyNone");
-                self.kb.alloc(Term::Fn {
-                    functor: none_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                })
-            }
+            None => nullary_value(self.kb, words.body_none),
             Some(ProofBody::Hints(hints)) => {
                 let hint_ids: Vec<TermId> = hints.iter().map(|&t| self.convert_term(t)).collect();
                 let list = self.kb.build_list(&hint_ids);
@@ -53155,17 +53071,8 @@ impl<'a> Loader<'a> {
             Some(ProofBody::Structured { steps, conclude }) => {
                 // Collect step labels first so step-internal cites
                 // (`using h1, h2, ...` referencing other steps in
-                // this same body) resolve to `<parent_proof_qn>.<label>`
-                // rather than going through scope-aware lookup. The
-                // parent_proof_qn is the qualified name of the rule
-                // being proved (`rule_text`, computed below before
-                // ProofRecord construction).
-                let parent_proof_qn: String = match self.kb.symbols.get(target_sym) {
-                    crate::intern::SymbolDef::Resolved { qualified_name, .. } => {
-                        qualified_name.clone()
-                    }
-                    crate::intern::SymbolDef::Unresolved { name } => name.clone(),
-                };
+                // this same body) resolve to `<rule_qn>.<label>`
+                // rather than going through scope-aware lookup.
                 let step_labels: std::collections::BTreeSet<String> = steps
                     .iter()
                     .filter_map(|s| {
@@ -53177,11 +53084,11 @@ impl<'a> Loader<'a> {
                     .collect();
                 let step_terms: Vec<TermId> = steps
                     .iter()
-                    .map(|s| self.encode_proof_step(s, &parent_proof_qn, &step_labels))
+                    .map(|s| self.encode_proof_step(s, &rule_qn, &step_labels))
                     .collect();
                 let steps_list = self.kb.build_list(&step_terms);
                 let conclude_term = match conclude {
-                    Some(c) => self.encode_proof_conclude(c, &parent_proof_qn, &step_labels),
+                    Some(c) => self.encode_proof_conclude(c, &rule_qn, &step_labels),
                     None => self.kb.alloc(Term::Bottom),
                 };
                 let s_sym = self
@@ -53203,14 +53110,7 @@ impl<'a> Loader<'a> {
                     .kb
                     .alloc(Term::Const(super::term::Literal::String(text.clone())));
                 let mapping_term = match mapping {
-                    None => {
-                        let nil_sym = self.kb.resolve_symbol("anthill.prelude.List.nil");
-                        self.kb.alloc(Term::Fn {
-                            functor: nil_sym,
-                            pos_args: SmallVec::new(),
-                            named_args: SmallVec::new(),
-                        })
-                    }
+                    None => nullary_value(self.kb, words.nil),
                     Some(mb) => {
                         let pair_sym = self.kb.resolve_symbol("anthill.realization.MappingEntry");
                         let s_arg = self.kb.symbols.intern("source");
@@ -53249,44 +53149,6 @@ impl<'a> Loader<'a> {
             }
         };
 
-        let record_sym = self.kb.resolve_symbol("anthill.realization.ProofRecord");
-        let rule_arg = self.kb.symbols.intern("rule");
-        let strategy_arg = self.kb.symbols.intern("strategy");
-        let body_arg = self.kb.symbols.intern("body");
-        let result_arg = self.kb.symbols.intern("result");
-        let deps_arg = self.kb.symbols.intern("dependencies");
-        let using_arg = self.kb.symbols.intern("using");
-        // Phase α.2 — proposal 030: witness, state_hash, parametric_context.
-        // At load time these are placeholders; the prove driver will
-        // populate them when a successful discharge produces a witness
-        // (phase α.3+). Until then a Pending record carries a
-        // TrustedAxiom placeholder so the field is always populated.
-        let witness_arg = self.kb.symbols.intern("witness");
-        let state_hash_arg = self.kb.symbols.intern("state_hash");
-        let parametric_context_arg = self.kb.symbols.intern("parametric_context");
-
-        let rule_text = match self.kb.symbols.get(target_sym) {
-            SymbolDef::Resolved { qualified_name, .. } => qualified_name.clone(),
-            SymbolDef::Unresolved { name } => name.clone(),
-        };
-        let rule_term = self
-            .kb
-            .alloc(Term::Const(super::term::Literal::String(rule_text)));
-        let pending_sym = self
-            .kb
-            .resolve_symbol("anthill.realization.ObligationStatus.Pending");
-        let pending_term = self.kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_sym = self.kb.resolve_symbol("anthill.prelude.List.nil");
-        let nil_term = self.kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-
         // `using` clause: each cited name is resolved against the
         // proof block's enclosing scope (so `using lemma_a` works
         // bare, and `using anthill.x.lemma_a` also works). Resolved
@@ -53297,17 +53159,14 @@ impl<'a> Loader<'a> {
             .iter()
             .map(|n| {
                 let sym = self.remap_name(n);
-                let qn = match self.kb.symbols.get(sym) {
-                    SymbolDef::Resolved { qualified_name, .. } => qualified_name.clone(),
-                    SymbolDef::Unresolved { name } => name.clone(),
-                };
-                self.kb.alloc(Term::Const(super::term::Literal::String(qn)))
+                let qn = self.kb.qualified_name_of(sym).to_owned();
+                string_value(self.kb, qn)
             })
             .collect();
         let using_list = self.kb.build_list(&using_qns);
 
-        // Phase α.2 placeholder values for witness, state_hash, and
-        // parametric_context. A Pending ProofRecord carries
+        // Phase α.2 — proposal 030: witness, state_hash, parametric_context are
+        // placeholders at load time. A Pending ProofRecord carries
         // TrustedAxiom(reason: "pending — not yet discharged") as its
         // witness placeholder so the field is always populated. The
         // prove driver overwrites this when a tactic returns a real
@@ -53316,36 +53175,26 @@ impl<'a> Loader<'a> {
             .kb
             .resolve_symbol("anthill.realization.witness.ProofWitness.TrustedAxiom");
         let reason_arg = self.kb.symbols.intern("reason");
-        let pending_reason_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            "pending — not yet discharged".to_string(),
-        )));
+        let pending_reason_term = string_value(self.kb, "pending — not yet discharged".to_string());
         let placeholder_witness = self.kb.alloc(Term::Fn {
             functor: trusted_axiom_sym,
             pos_args: SmallVec::new(),
             named_args: SmallVec::from_slice(&[(reason_arg, pending_reason_term)]),
         });
-        let empty_state_hash = self
-            .kb
-            .alloc(Term::Const(super::term::Literal::String(String::new())));
 
-        let record_term = self.kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, using_list),
-                (witness_arg, placeholder_witness),
-                (state_hash_arg, empty_state_hash),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        let record_kind = ClauseKind::Fact;
+        let record_term = words.pending_record(
+            self.kb,
+            ProofRecordFields {
+                rule: rule_qn,
+                strategy: strategy_term,
+                body: body_term,
+                using: using_list,
+                witness: placeholder_witness,
+                state_hash: "",
+            },
+        );
         self.kb
-            .assert_metadata_fact(record_term, record_kind, domain, None, domain);
+            .assert_metadata_fact(record_term, ClauseKind::Fact, domain, None, domain);
     }
 
     /// `provides Spec[...]` inside a sort body. Emits a
