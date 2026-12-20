@@ -3,9 +3,9 @@
 - id: WI-20261205-ZJNDG-two-test-controls-fail-on-main
 - created: 2026-12-05T11:13:24Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-12-05T11:13:24Z
+- status: Claimed
+- status_agent: claude
+- status_at: 2026-12-20T18:29:23Z
 
 - acceptance: cargo-test
 
