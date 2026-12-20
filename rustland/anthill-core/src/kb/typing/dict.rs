@@ -464,20 +464,31 @@ fn row_dispatches_at(
 }
 
 impl RequirementRefusal {
-    /// A refusal whose account, `construction`, names its own repair — the shape the
-    /// condition, partly-pinned and open-slot accounts share.
-    fn carrying_its_repair(kb: &KnowledgeBase, dep: &RequiresEntry, construction: String) -> Self {
+    /// The refusal of the requirement `dep_text` whose account is `construction`, and
+    /// nothing more: no element left open, no covering entry refused, no witness pinned, no
+    /// provision missing, no forward untied, and the generic tail free to add its repair. A
+    /// refusal that says more states it beside `..RequirementRefusal::bare(…)`.
+    pub(super) fn bare(dep_text: String, construction: String) -> Self {
         RequirementRefusal {
             account_names_every_repair: false,
             no_scope_route: false,
-            construction_carries_repair: true,
-            dep_text: render_requires_entry(kb, dep),
+            construction_carries_repair: false,
+            dep_text,
             unconstrained: Vec::new(),
             refused_covers: Vec::new(),
             construction,
             pinned: None,
             unprovided: None,
             untied: None,
+        }
+    }
+
+    /// A refusal whose account, `construction`, names its own repair — the shape the
+    /// condition, partly-pinned and open-slot accounts share.
+    fn carrying_its_repair(kb: &KnowledgeBase, dep: &RequiresEntry, construction: String) -> Self {
+        RequirementRefusal {
+            construction_carries_repair: true,
+            ..RequirementRefusal::bare(render_requires_entry(kb, dep), construction)
         }
     }
 
@@ -767,15 +778,7 @@ pub(super) fn refused_by_name(
 ) -> RequirementRefusal {
     RequirementRefusal {
         account_names_every_repair: true,
-        no_scope_route: false,
-        construction_carries_repair: false,
-        dep_text: render_requires_entry(kb, dep),
-        unconstrained: Vec::new(),
-        refused_covers: Vec::new(),
-        construction: account,
-        pinned: None,
-        unprovided: None,
-        untied: None,
+        ..RequirementRefusal::bare(render_requires_entry(kb, dep), account)
     }
 }
 
@@ -1070,18 +1073,12 @@ fn explain_dep_refusal(
     // WI-841: this explainer is the σ-signature one; a PIN refusal is built by the
     // caller, which is the only place that knows a pin was in force.
     Some(RequirementRefusal {
-        account_names_every_repair: false,
-        no_scope_route: false,
-        construction_carries_repair: false,
-        dep_text,
         unconstrained,
         refused_covers,
-        construction,
-        pinned: None,
         // WI-1102's carrier signature is the COMPLEMENT of this explainer's (every
         // element determined vs. one left open) and is built where that is known.
         unprovided: None,
-        untied: None,
+        ..RequirementRefusal::bare(dep_text, construction)
     })
 }
 
@@ -1192,20 +1189,18 @@ pub(super) fn lambda_requirement_dict(
                 &ctx,
                 s3_failure.clone(),
             )
-            .unwrap_or_else(|| RequirementRefusal {
-                dep_text: render_requires_entry(kb, &dep),
-                unconstrained: unconstrained_elements(kb, &dep, &ctx),
-                refused_covers: Vec::new(),
-                construction: s3_failure
-                    .as_ref()
-                    .map(|r| describe_resolution_failure(kb, r))
-                    .unwrap_or_default(),
-                construction_carries_repair: false,
-                account_names_every_repair: false,
-                no_scope_route: false,
-                pinned: None,
-                unprovided: None,
-                untied: None,
+            .unwrap_or_else(|| {
+                let dep_text = render_requires_entry(kb, &dep);
+                RequirementRefusal {
+                    unconstrained: unconstrained_elements(kb, &dep, &ctx),
+                    ..RequirementRefusal::bare(
+                        dep_text,
+                        s3_failure
+                            .as_ref()
+                            .map(|r| describe_resolution_failure(kb, r))
+                            .unwrap_or_default(),
+                    )
+                }
             });
             DictRefusal::Unsupplied(Box::new(refusal))
         }
@@ -1354,23 +1349,15 @@ fn build_dispatching_dict_from_chain(
                 match slot_condition_selection(kb, selected, slot, dep.required_sort) {
                     Some(selection) => Some(selection),
                     None if require_complete => {
-                        return Err(Box::new(RequirementRefusal {
-                            account_names_every_repair: false,
-                            no_scope_route: false,
-                            construction_carries_repair: false,
-                            dep_text: render_requires_entry(kb, dep),
-                            unconstrained: Vec::new(),
-                            refused_covers: Vec::new(),
-                            construction: format!(
+                        return Err(Box::new(RequirementRefusal::bare(
+                            render_requires_entry(kb, dep),
+                            format!(
                                 "it is a condition on the provider the named slot `{0}` binds, \
                                  and this call binds `{0}` to no provider sort it can ask: write \
                                  the provider in the type the value is used at (`[{0} = …]`)",
                                 short_name_of(kb.local_name_of(slot)),
                             ),
-                            pinned: None,
-                            unprovided: None,
-                            untied: None,
-                        })
+                        ))
                         .into());
                     }
                     // The diagnostic-only route drops what it cannot project.
@@ -1448,23 +1435,19 @@ fn build_dispatching_dict_from_chain(
                 // the slot, so the refusal says that and not "drop the selection".
                 if let (SupplySource::SlotWitness { slot }, Some(w)) = (dep.supply, pinned_witness) {
                     return Err(Box::new(RequirementRefusal {
-                        account_names_every_repair: false,
-                        no_scope_route: false,
                         construction_carries_repair: true,
-                        dep_text: render_requires_entry(kb, dep),
-                        unconstrained: Vec::new(),
-                        refused_covers: Vec::new(),
-                        construction: format!(
-                            "it is the condition `{0}: {1}` of the provision the call reaches, \
-                             asked of the provider the type binds at the named slot `{0}`, \
-                             `{2}`, which provides no `{1}` there: bind `{0}` to a provider of it",
-                            short_name_of(kb.local_name_of(slot)),
-                            kb.qualified_name_of(dep.required_sort),
-                            kb.qualified_name_of(w),
-                        ),
-                        pinned: None,
-                        unprovided: None,
-                        untied: None,
+                        ..RequirementRefusal::bare(
+                            render_requires_entry(kb, dep),
+                            format!(
+                                "it is the condition `{0}: {1}` of the provision the call \
+                                 reaches, asked of the provider the type binds at the named slot \
+                                 `{0}`, `{2}`, which provides no `{1}` there: bind `{0}` to a \
+                                 provider of it",
+                                short_name_of(kb.local_name_of(slot)),
+                                kb.qualified_name_of(dep.required_sort),
+                                kb.qualified_name_of(w),
+                            ),
+                        )
                     })
                     .into());
                 }
@@ -1474,16 +1457,6 @@ fn build_dispatching_dict_from_chain(
                 // explicit instruction ignored on top.
                 if let Some(w) = pinned_witness {
                     return Err(Box::new(RequirementRefusal {
-                        account_names_every_repair: false,
-                        no_scope_route: false,
-                        construction_carries_repair: false,
-                        dep_text: render_requires_entry(kb, dep),
-                        unconstrained: Vec::new(),
-                        refused_covers: Vec::new(),
-                        construction: s3_failure
-                            .as_ref()
-                            .map(|r| describe_resolution_failure(kb, r))
-                            .unwrap_or_default(),
                         pinned: Some(if failure_carries_repair(s3_failure.as_ref()) {
                             PinnedWitness::TiedInside(w)
                         } else {
@@ -1492,7 +1465,13 @@ fn build_dispatching_dict_from_chain(
                         // An author who NAMED a witness is told about the witness, not
                         // sent to write a `provides` line on the carrier.
                         unprovided: None,
-                        untied: None,
+                        ..RequirementRefusal::bare(
+                            render_requires_entry(kb, dep),
+                            s3_failure
+                                .as_ref()
+                                .map(|r| describe_resolution_failure(kb, r))
+                                .unwrap_or_default(),
+                        )
                     }).into());
                 }
                 // WI-20260921-3G1YT — THE OBLIGATION IS HELD, by a requirement the clause
@@ -1658,32 +1637,22 @@ fn build_dispatching_dict_from_chain(
                     };
                     if let Some(unprovided) = unprovided_at_all {
                         *slot = Some(Box::new(RequirementRefusal {
-                            account_names_every_repair: false,
-                            no_scope_route: false,
-                            construction_carries_repair: false,
-                            dep_text: render_requires_entry(kb, dep),
-                            unconstrained: Vec::new(),
-                            refused_covers: Vec::new(),
-                            construction: String::new(),
-                            pinned: None,
                             unprovided: Some(unprovided),
-                            untied: None,
+                            ..RequirementRefusal::bare(
+                                render_requires_entry(kb, dep),
+                                String::new(),
+                            )
                         }));
                     } else if !unconstrained.is_empty() {
                         *slot = Some(Box::new(RequirementRefusal {
-                            account_names_every_repair: false,
-                            no_scope_route: false,
-                            construction_carries_repair: false,
-                            dep_text: render_requires_entry(kb, dep),
                             unconstrained,
-                            refused_covers: Vec::new(),
-                            construction: s3_failure
-                                .as_ref()
-                                .map(|r| describe_resolution_failure(kb, r))
-                                .unwrap_or_default(),
-                            pinned: None,
-                            unprovided: None,
-                            untied: None,
+                            ..RequirementRefusal::bare(
+                                render_requires_entry(kb, dep),
+                                s3_failure
+                                    .as_ref()
+                                    .map(|r| describe_resolution_failure(kb, r))
+                                    .unwrap_or_default(),
+                            )
                         }));
                     } else if let Some(nomatch @ (ResolutionResult::NoMatch { .. } | ResolutionResult::Undecided { .. })) = &s3_failure {
                         // WI-1102 — §5.2's unconstrained-element refusal and 058 §3.10's
@@ -1709,16 +1678,11 @@ fn build_dispatching_dict_from_chain(
                         {
                             let construction = describe_resolution_failure(kb, nomatch);
                             *slot = Some(Box::new(RequirementRefusal {
-                                account_names_every_repair: false,
-                                no_scope_route: false,
-                                construction_carries_repair: false,
-                                dep_text: render_requires_entry(kb, dep),
-                                unconstrained: Vec::new(),
-                                refused_covers: Vec::new(),
-                                construction,
-                                pinned: None,
                                 unprovided: Some(unprovided),
-                                untied: None,
+                                ..RequirementRefusal::bare(
+                                    render_requires_entry(kb, dep),
+                                    construction,
+                                )
                             }));
                         }
                     }
@@ -1816,13 +1780,7 @@ fn build_dispatching_dict_from_chain(
                             account_names_every_repair: apart || cyclic,
                             no_scope_route,
                             construction_carries_repair: !no_scope_route,
-                            dep_text: render_requires_entry(kb, dep),
-                            unconstrained: Vec::new(),
-                            refused_covers: Vec::new(),
-                            construction,
-                            pinned: None,
-                            unprovided: None,
-                            untied: None,
+                            ..RequirementRefusal::bare(render_requires_entry(kb, dep), construction)
                         }));
                     }
                 }
@@ -2687,14 +2645,9 @@ pub(super) fn build_op_scoped_dicts(
                     supply: entry.supply,
                     binder: entry.binder,
                 };
-                return Err(Box::new(RequirementRefusal {
-                    account_names_every_repair: false,
-                    no_scope_route: false,
-                    construction_carries_repair: false,
-                    dep_text: render_requires_entry(kb, &shown),
-                    unconstrained: Vec::new(),
-                    refused_covers: Vec::new(),
-                    construction: match &delta_error {
+                return Err(Box::new(RequirementRefusal::bare(
+                    render_requires_entry(kb, &shown),
+                    match &delta_error {
                         Some(d) => format!(
                             "its carrier is a projection that could not be eliminated \
                              here: {d}"
@@ -2705,10 +2658,8 @@ pub(super) fn build_op_scoped_dicts(
                                  pass a receiver whose member is known here"
                             .to_owned(),
                     },
-                    pinned: None,
-                    unprovided: None,
-                    untied: None,
-                }).into());
+                ))
+                .into());
             }
         }
         let dep = RequiresEntry {
@@ -2792,14 +2743,9 @@ pub(super) fn build_op_scoped_dicts(
                 // loud.
                 if !param_arg_types.contains_key(&param) {
                     kb.unsuppliable_requirements.truncate(parked_mark);
-                    return Err(Box::new(RequirementRefusal {
-                        account_names_every_repair: false,
-                        no_scope_route: false,
-                        construction_carries_repair: false,
-                        dep_text: render_requires_entry(kb, &dep),
-                        unconstrained: Vec::new(),
-                        refused_covers: Vec::new(),
-                        construction: format!(
+                    return Err(Box::new(RequirementRefusal::bare(
+                        render_requires_entry(kb, &dep),
+                        format!(
                             "it is supplied from the parameter `{}`, whose argument type \
                              this call site does not carry — so the provider the value's \
                              own construction chose cannot be read here, and constructing \
@@ -2811,10 +2757,8 @@ pub(super) fn build_op_scoped_dicts(
                             kb.local_name_of(param),
                             kb.local_name_of(binder),
                         ),
-                        pinned: None,
-                        unprovided: None,
-                        untied: None,
-                    }).into());
+                    ))
+                    .into());
                 }
                 match param_slot_witness(kb, param_arg_types, param, binder) {
                     Some((witness, witness_value)) => {
@@ -2829,22 +2773,14 @@ pub(super) fn build_op_scoped_dicts(
                             park.as_ref().and_then(|p| p.span),
                         )
                         .map_err(|e| {
-                            Box::new(RequirementRefusal {
-                                account_names_every_repair: false,
-                                no_scope_route: false,
-                                construction_carries_repair: false,
-                                dep_text: render_requires_entry(kb, &dep),
-                                unconstrained: Vec::new(),
-                                refused_covers: Vec::new(),
-                                construction: format!(
+                            Box::new(RequirementRefusal::bare(
+                                render_requires_entry(kb, &dep),
+                                format!(
                                     "the witness this parameter's own type names carries a \
                                      slot binding that does not check: {}",
                                     e.format(kb)
                                 ),
-                                pinned: None,
-                                unprovided: None,
-                                untied: None,
-                            })
+                            ))
                         })?;
                         pinned_by_arg = Some(InstanceSelection {
                             spec_sort: dep.required_sort,
@@ -2888,14 +2824,9 @@ pub(super) fn build_op_scoped_dicts(
                             None
                         } else {
                             kb.unsuppliable_requirements.truncate(parked_mark);
-                            return Err(Box::new(RequirementRefusal {
-                                account_names_every_repair: false,
-                                no_scope_route: false,
-                                construction_carries_repair: false,
-                                dep_text: render_requires_entry(kb, &dep),
-                                unconstrained: Vec::new(),
-                                refused_covers: Vec::new(),
-                                construction: format!(
+                            return Err(Box::new(RequirementRefusal::bare(
+                                render_requires_entry(kb, &dep),
+                                format!(
                                     "it is supplied from the parameter `{0}`, whose argument's \
                                      type leaves `{1}` open: the value was built with a provider \
                                      named nowhere this call can read, and constructing one would \
@@ -2905,10 +2836,7 @@ pub(super) fn build_op_scoped_dicts(
                                     kb.local_name_of(param),
                                     kb.local_name_of(binder),
                                 ),
-                                pinned: None,
-                                unprovided: None,
-                                untied: None,
-                            })
+                            ))
                             .into());
                         }
                     }
@@ -3078,8 +3006,6 @@ pub(super) fn build_op_scoped_dicts(
                 // just below — it is not silent any more, but neither is it decided here.
                 kb.unsuppliable_requirements.truncate(parked_mark);
                 return Err(Box::new(RequirementRefusal {
-                    account_names_every_repair: false,
-                    no_scope_route: false,
                     // WI-456 — the account below carries the TIE'S OWN repair, so the
                     // generic tail must not append a second one contradicting it. This is
                     // the `pinned: None` peer of `PinnedWitness::TiedInside`: the sort half
@@ -3091,13 +3017,10 @@ pub(super) fn build_op_scoped_dicts(
                     // A cycle's account names its repair, and a pin breaks no cycle.
                     construction_carries_repair: failure_carries_repair(Some(tie))
                         || matches!(tie, ResolutionResult::Cyclic { .. }),
-                    dep_text: render_requires_entry(kb, &dep),
-                    unconstrained: Vec::new(),
-                    refused_covers: Vec::new(),
-                    construction: describe_resolution_failure(kb, tie),
-                    pinned: None,
-                    unprovided: None,
-                    untied: None,
+                    ..RequirementRefusal::bare(
+                        render_requires_entry(kb, &dep),
+                        describe_resolution_failure(kb, tie),
+                    )
                 }).into());
             }
             // TWO PARKED VERDICTS, DECIDED BY ONE `match` so a slot cannot be reported
@@ -3186,16 +3109,11 @@ pub(super) fn build_op_scoped_dicts(
                         unprovided_provision(kb, &dep, failed_spec(nomatch, dep.required_sort))
                     {
                         return Err(Box::new(RequirementRefusal {
-                            account_names_every_repair: false,
-                            no_scope_route: false,
-                            construction_carries_repair: false,
-                            dep_text: render_requires_entry(kb, &dep),
-                            unconstrained: Vec::new(),
-                            refused_covers: Vec::new(),
-                            construction: describe_resolution_failure(kb, nomatch),
-                            pinned: None,
                             unprovided: Some(unprovided),
-                            untied: None,
+                            ..RequirementRefusal::bare(
+                                render_requires_entry(kb, &dep),
+                                describe_resolution_failure(kb, nomatch),
+                            )
                         }).into());
                     }
                 }
@@ -3282,16 +3200,8 @@ pub(super) fn build_op_scoped_dicts(
                 };
                 let refusal = if contested.is_some() { contested } else { match unprovided {
                     Some((unprovided, construction)) => Some(RequirementRefusal {
-                        account_names_every_repair: false,
-                        no_scope_route: false,
-                        construction_carries_repair: false,
-                        dep_text: render_requires_entry(kb, &dep),
-                        unconstrained: Vec::new(),
-                        refused_covers: Vec::new(),
-                        construction,
-                        pinned: None,
                         unprovided: Some(unprovided),
-                        untied: None,
+                        ..RequirementRefusal::bare(render_requires_entry(kb, &dep), construction)
                     }),
                     // WI-20260927-YCPAJ — a PARTLY pinned dep that no provision row
                     // agrees with at the elements it does pin. See
@@ -3385,16 +3295,11 @@ pub(super) fn build_op_scoped_dicts(
                             {
                                 let unconstrained = unconstrained_elements(kb, &dep, &disambig);
                                 (!unconstrained.is_empty()).then(|| RequirementRefusal {
-                                    account_names_every_repair: false,
-                                    no_scope_route: false,
-                                    construction_carries_repair: false,
-                                    dep_text: render_requires_entry(kb, &dep),
                                     unconstrained,
-                                    refused_covers: Vec::new(),
-                                    construction: String::new(),
-                                    pinned: None,
-                                    unprovided: None,
-                                    untied: None,
+                                    ..RequirementRefusal::bare(
+                                        render_requires_entry(kb, &dep),
+                                        String::new(),
+                                    )
                                 })
                             }
                             // A REQUIREMENT THE CALL FIXES WHOLE, which no provision answers and
@@ -3421,16 +3326,11 @@ pub(super) fn build_op_scoped_dicts(
                                     });
                                 Some(match at_rigid {
                                     Some(unprovided) => RequirementRefusal {
-                                        account_names_every_repair: false,
-                                        no_scope_route: false,
-                                        construction_carries_repair: false,
-                                        dep_text: render_requires_entry(kb, &dep),
-                                        unconstrained: Vec::new(),
-                                        refused_covers: Vec::new(),
-                                        construction: String::new(),
-                                        pinned: None,
                                         unprovided: Some(unprovided),
-                                        untied: None,
+                                        ..RequirementRefusal::bare(
+                                            render_requires_entry(kb, &dep),
+                                            String::new(),
+                                        )
                                     },
                                     None => RequirementRefusal::carrying_its_repair(
                                         kb,
@@ -3643,18 +3543,6 @@ pub(super) fn unconstrained_for_want_of_a_provision(
         callee_sort: fn_sym,
         usage: RequirementUse::Call,
         refusal: Box::new(RequirementRefusal {
-            account_names_every_repair: false,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: format!("{spec_qn}[{carrier_short} = {carrier_text}]"),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: format!(
-                "no provision of `{spec_qn}` answers at `{carrier_text}`, so nothing says \
-                 the `{}` this requirement determines",
-                type_param_display_name(kb, name),
-            ),
-            pinned: None,
             unprovided: Some(UnprovidedProvision {
                 carrier,
                 spec,
@@ -3664,7 +3552,14 @@ pub(super) fn unconstrained_for_want_of_a_provision(
                 failed_at: spec,
                 unfixed_named: false,
             }),
-            untied: None,
+            ..RequirementRefusal::bare(
+                format!("{spec_qn}[{carrier_short} = {carrier_text}]"),
+                format!(
+                    "no provision of `{spec_qn}` answers at `{carrier_text}`, so nothing says \
+                     the `{}` this requirement determines",
+                    type_param_display_name(kb, name),
+                ),
+            )
         }),
     })
 }
@@ -3949,25 +3844,21 @@ fn unrescuable_rule_body_refusal(
     };
     RequirementRefusal {
         account_names_every_repair: true,
-        no_scope_route: false,
-        construction_carries_repair: false,
-        dep_text,
         unconstrained,
-        refused_covers: Vec::new(),
-        construction: format!(
-            "this is a RULE-body goal, and nothing in the clause determines which \
-             `{spec}` instance it means: no requirement the clause declares holds it, \
-             and this call pins no element{facts}. Taking the dictionary from the \
-             argument's RUNTIME VALUE instead would turn a load error into a run-time one \
-             — the clause would load and then report by not answering (WI-20260922-0DK3H) \
-             — so it is refused where it is written. {repairs}, or call `{callee}` from an \
-             operation that declares the matching `requires`",
-            spec = kb.qualified_name_of(dep.required_sort),
-            callee = kb.qualified_name_of(callee_op),
-        ),
-        pinned: None,
-        unprovided: None,
-        untied: None,
+        ..RequirementRefusal::bare(
+            dep_text,
+            format!(
+                "this is a RULE-body goal, and nothing in the clause determines which \
+                 `{spec}` instance it means: no requirement the clause declares holds it, \
+                 and this call pins no element{facts}. Taking the dictionary from the \
+                 argument's RUNTIME VALUE instead would turn a load error into a run-time one \
+                 — the clause would load and then report by not answering (WI-20260922-0DK3H) \
+                 — so it is refused where it is written. {repairs}, or call `{callee}` from an \
+                 operation that declares the matching `requires`",
+                spec = kb.qualified_name_of(dep.required_sort),
+                callee = kb.qualified_name_of(callee_op),
+            ),
+        )
     }
 }
 
@@ -4405,14 +4296,6 @@ fn open_slot_refusal(
         return RequirementRefusal::carrying_its_repair(kb, dep, construction);
     };
     RequirementRefusal {
-        account_names_every_repair: false,
-        no_scope_route: false,
-        construction_carries_repair: false,
-        dep_text: render_requires_entry(kb, dep),
-        unconstrained: Vec::new(),
-        refused_covers: Vec::new(),
-        construction,
-        pinned: None,
         unprovided: Some(UnprovidedProvision {
             carrier,
             spec: dep.required_sort,
@@ -4422,7 +4305,7 @@ fn open_slot_refusal(
             failed_at: failed_spec(nomatch, dep.required_sort),
             unfixed_named: false,
         }),
-        untied: None,
+        ..RequirementRefusal::bare(render_requires_entry(kb, dep), construction)
     }
 }
 
@@ -4961,16 +4844,8 @@ pub(super) fn unprovided_spec_at(
         callee_sort: callee_op,
         usage: RequirementUse::Call,
         refusal: Box::new(RequirementRefusal {
-            account_names_every_repair: false,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: format_goal_as_written(kb, goal),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: String::new(),
-            pinned: None,
             unprovided: Some(unprovided),
-            untied: None,
+            ..RequirementRefusal::bare(format_goal_as_written(kb, goal), String::new())
         }),
     }
 }
@@ -5042,15 +4917,10 @@ pub(super) fn unfixed_slot_at_call(
         usage: RequirementUse::Call,
         refusal: Box::new(RequirementRefusal {
             account_names_every_repair: true,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: format_goal_as_written(kb, goal),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: unfixed.account(kb.qualified_name_of(goal.spec_sort)),
-            pinned: None,
-            unprovided: None,
-            untied: None,
+            ..RequirementRefusal::bare(
+                format_goal_as_written(kb, goal),
+                unfixed.account(kb.qualified_name_of(goal.spec_sort)),
+            )
         }),
     })
 }
@@ -5141,33 +5011,28 @@ pub(super) fn unprovided_spec_at_former(
         callee_sort: callee_op,
         usage: RequirementUse::Call,
         refusal: Box::new(RequirementRefusal {
-            account_names_every_repair: false,
-            no_scope_route: false,
             // The account ends in its own repair: there is no `provides` to suggest on a
             // carrier that is no sort.
             construction_carries_repair: true,
-            dep_text: format_goal_as_written(kb, goal),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: format!(
-                "its carrier is `{former_text}`, a tuple or an arrow, and no provision of \
-                 `{spec}` answers at it. A tuple or an arrow carries no provision itself (a \
-                 `provides` row is written on a sort) {why}. {repair}",
-                why = if library.is_some() {
-                    format!(
-                        "and the derived instances cover {} only, so the call would load and \
-                         then have no instance to answer from",
-                        derived_instances_cover(kb, goal.spec_sort)
-                    )
-                } else {
-                    "and its value has no sort whose member could answer when the call runs, \
-                     so the call would load and then find no operation"
-                        .to_owned()
-                },
-            ),
-            pinned: None,
-            unprovided: None,
-            untied: None,
+            ..RequirementRefusal::bare(
+                format_goal_as_written(kb, goal),
+                format!(
+                    "its carrier is `{former_text}`, a tuple or an arrow, and no provision of \
+                     `{spec}` answers at it. A tuple or an arrow carries no provision itself (a \
+                     `provides` row is written on a sort) {why}. {repair}",
+                    why = if library.is_some() {
+                        format!(
+                            "and the derived instances cover {} only, so the call would load and \
+                             then have no instance to answer from",
+                            derived_instances_cover(kb, goal.spec_sort)
+                        )
+                    } else {
+                        "and its value has no sort whose member could answer when the call runs, \
+                         so the call would load and then find no operation"
+                            .to_owned()
+                    },
+                ),
+            )
         }),
     })
 }
@@ -5630,57 +5495,50 @@ fn former_refusal(
 ) -> RequirementRefusal {
     let spec = kb.qualified_name_of(dep.required_sort);
     let repair = former_repair(kb, dep.required_sort, former);
+    let construction = match former {
+        FormerCarrier::At(at) => format!(
+            "its carrier is `{at}`, a STRUCTURAL FORMER — a tuple or an arrow — and \
+             nothing provides `{spec}` at it. A former cannot CARRY a provision itself (a \
+             `provides` row is written on a sort), and the derived instances cover {covered} \
+             only, so this slot stays empty, and the program would load and then die reading \
+             a requirement the frame never bound. {repair}",
+            covered = derived_instances_cover(kb, dep.required_sort),
+        ),
+        FormerCarrier::In {
+            carrier,
+            kind,
+            part,
+            part_former,
+        } => {
+            let why = match part_former {
+                Some(former) => format!(
+                    ": {} carries no provision itself (a `provides` row is written on a \
+                     sort), and the derived instances cover {} only, so this slot stays empty",
+                    former.noun(),
+                    derived_instances_cover(kb, dep.required_sort),
+                ),
+                None => ", so this slot stays empty".to_owned(),
+            };
+            format!(
+                "its carrier `{carrier}` is {}, which provides `{spec}` where each of its {} \
+                 does{}, and nothing provides it at its {} `{part}`{why}. {repair}",
+                kind.noun(),
+                kind.parts(),
+                if *kind == FormerKind::Arrow {
+                    ", as the `Function` application it is"
+                } else {
+                    ""
+                },
+                kind.part(),
+            )
+        }
+    };
     RequirementRefusal {
-        account_names_every_repair: false,
-        no_scope_route: false,
         // THE ACCOUNT CARRIES ITS OWN REPAIR — there is no `provides` to suggest, so the
         // generic "declare it on the carrier" tail would name a declaration that cannot
         // exist. Same flag, same reason, as the tie arm of the call path.
         construction_carries_repair: true,
-        dep_text: render_requires_entry(kb, dep),
-        unconstrained: Vec::new(),
-        refused_covers: Vec::new(),
-        construction: match former {
-            FormerCarrier::At(at) => format!(
-                "its carrier is `{at}`, a STRUCTURAL FORMER — a tuple or an arrow — and \
-                 nothing provides `{spec}` at it. A former cannot CARRY a provision itself (a \
-                 `provides` row is written on a sort), and the derived instances cover {covered} \
-                 only, so this slot stays empty, and the program would load and then die reading \
-                 a requirement the frame never bound. {repair}",
-                covered = derived_instances_cover(kb, dep.required_sort),
-            ),
-            FormerCarrier::In {
-                carrier,
-                kind,
-                part,
-                part_former,
-            } => {
-                let why = match part_former {
-                    Some(former) => format!(
-                        ": {} carries no provision itself (a `provides` row is written on a \
-                         sort), and the derived instances cover {} only, so this slot stays empty",
-                        former.noun(),
-                        derived_instances_cover(kb, dep.required_sort),
-                    ),
-                    None => ", so this slot stays empty".to_owned(),
-                };
-                format!(
-                    "its carrier `{carrier}` is {}, which provides `{spec}` where each of its {} \
-                     does{}, and nothing provides it at its {} `{part}`{why}. {repair}",
-                    kind.noun(),
-                    kind.parts(),
-                    if *kind == FormerKind::Arrow {
-                        ", as the `Function` application it is"
-                    } else {
-                        ""
-                    },
-                    kind.part(),
-                )
-            }
-        },
-        pinned: None,
-        unprovided: None,
-        untied: None,
+        ..RequirementRefusal::bare(render_requires_entry(kb, dep), construction)
     }
 }
 
@@ -6029,22 +5887,14 @@ fn caller_rigid_refusal(
         }
     };
     RequirementRefusal {
-        account_names_every_repair: false,
-        // RENDERED IN THE CALLER'S SPELLING, not the callee's. A requirement entry still names
-        // the CALLEE's formal (`tyOf.B`), and an author told to declare `requires TT[T =
-        // tyOf.B]` would be copying a parameter of a declaration that is not theirs. Same rule,
-        // and the same reason, as [`build_op_scoped_dicts`]' projection arm.
-        no_scope_route: false,
         // The account names the repair; "pin the element at the call site" is advice for an
         // element left open, and this one is a parameter the caller already pinned.
         construction_carries_repair: true,
-        dep_text: requirement,
-        unconstrained: Vec::new(),
-        refused_covers: Vec::new(),
-        construction,
-        pinned: None,
-        unprovided: None,
-        untied: None,
+        // The requirement RENDERED IN THE CALLER'S SPELLING, not the callee's. A requirement
+        // entry still names the CALLEE's formal (`tyOf.B`), and an author told to declare
+        // `requires TT[T = tyOf.B]` would be copying a parameter of a declaration that is not
+        // theirs. Same rule, and the same reason, as [`build_op_scoped_dicts`]' projection arm.
+        ..RequirementRefusal::bare(requirement, construction)
     }
 }
 

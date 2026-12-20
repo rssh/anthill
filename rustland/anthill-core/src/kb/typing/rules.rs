@@ -132,10 +132,7 @@ pub(super) fn check_rule_pattern_fragment(
         errors.push(TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: head_sym,
-                field: RuleField::Head,
-            },
+            context: TypeErrorContext::rule(head_sym, RuleField::Head),
             expected: "no predicate variables in rule head".to_string(),
             actual: "ho_apply in head position".to_string(),
         });
@@ -205,10 +202,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                         errors.push(TypeError::Other {
                             site: TypeError::here(),
                             span,
-                            context: TypeErrorContext::Rule {
-                                name: rule_sym,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                             expected: "variable as predicate in ho_apply".to_string(),
                             actual: "nested ho_apply (predicate applied to predicate)".to_string(),
                         });
@@ -224,10 +218,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                         errors.push(TypeError::Other {
                             site: TypeError::here(),
                             span,
-                            context: TypeErrorContext::Rule {
-                                name: rule_sym,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                             expected: "distinct variables in ho_apply args".to_string(),
                             actual: format!("duplicate variable ?{} in predicate application", idx),
                         });
@@ -240,10 +231,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                     errors.push(TypeError::Other {
                         site: TypeError::here(),
                         span,
-                        context: TypeErrorContext::Rule {
-                            name: rule_sym,
-                            field: RuleField::Body,
-                        },
+                        context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                         expected: "first-order args in ho_apply".to_string(),
                         actual: "predicate variable as argument to predicate".to_string(),
                     });
@@ -504,10 +492,7 @@ pub(super) fn type_rule_bodies(
                 errors.push(TypeError::Other {
                     site: TypeError::here(),
                     span: head_span.map(|s| s.span),
-                    context: TypeErrorContext::Rule {
-                        name: head_sym,
-                        field: RuleField::Whole,
-                    },
+                    context: TypeErrorContext::rule(head_sym, RuleField::Whole),
                     expected: "consistent variable types".to_string(),
                     actual: "contradictory variable types".to_string(),
                 });

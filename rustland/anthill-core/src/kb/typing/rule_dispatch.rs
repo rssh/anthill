@@ -326,10 +326,7 @@ pub(super) fn dispatch_calls_in_occ(
                     &result.ty,
                     exp,
                     Some(walked.span.span),
-                    TypeErrorContext::Rule {
-                        name: rs,
-                        field: RuleField::Body,
-                    },
+                    TypeErrorContext::rule(rs, RuleField::Body),
                     Some(&result.node),
                 ) {
                     ArgValidation::Fail(e) => errors.push(e),
@@ -2007,10 +2004,7 @@ fn unmatchable_shape_error(
         // The ENCLOSING rule, not the callee: the callee is already named in the message
         // body, and this field renders as "the rule this error is in" — which is the text
         // the author must edit.
-        context: TypeErrorContext::Rule {
-            name: rule_sym.unwrap_or(*functor),
-            field: RuleField::Whole,
-        },
+        context: TypeErrorContext::rule(rule_sym.unwrap_or(*functor), RuleField::Whole),
         expected: format!(
             "a term {subject} of `{}` can match ({})",
             kb.qualified_name_of(*functor),

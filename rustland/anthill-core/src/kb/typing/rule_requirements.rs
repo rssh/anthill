@@ -88,10 +88,7 @@ pub(super) fn install_rule_provider_dictionaries(
                         TypeError::Other {
                             site: TypeError::here(),
                             span: Some(goal.span.span),
-                            context: TypeErrorContext::Rule {
-                                name: member,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(member, RuleField::Body),
                             expected: "a rule member written as a goal of the guard".into(),
                             actual: format!(
                                 "`{}` is a rule of `{}`, a goal, and an equation's side is a term \
@@ -110,10 +107,7 @@ pub(super) fn install_rule_provider_dictionaries(
                         TypeError::Other {
                             site: TypeError::here(),
                             span: Some(goal.span.span),
-                            context: TypeErrorContext::Rule {
-                                name: member,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(member, RuleField::Body),
                             expected: "a `fill` read through a `SortDomain` requirement".into(),
                             actual: why,
                         },
@@ -140,10 +134,7 @@ pub(super) fn install_rule_provider_dictionaries(
                         errors.push((TypeError::Other {
                             site: TypeError::here(),
                             span: Some(call.span.span),
-                            context: TypeErrorContext::Rule {
-                                name: spec,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(spec, RuleField::Body),
                             expected: "a call that names the requirement it reads".into(),
                             actual: format!(
                                 "two requirements of the clause cover it, `{f}` and `{s}`, and \
@@ -158,10 +149,7 @@ pub(super) fn install_rule_provider_dictionaries(
                     errors.push((TypeError::Other {
                         site: TypeError::here(),
                         span: Some(call.span.span),
-                        context: TypeErrorContext::Rule {
-                            name: spec,
-                            field: RuleField::Body,
-                        },
+                        context: TypeErrorContext::rule(spec, RuleField::Body),
                         expected: "one carrier requirement to select this call's dictionary".into(),
                         actual: {
                             let member = kb.local_name_of(call_functor(&call).unwrap_or(spec)).to_string();
@@ -1263,10 +1251,7 @@ fn call_requirement_refusal(
         TypeError::Other {
             site: TypeError::here(),
             span: Some(call.call.span.span),
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Body,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Body),
             expected,
             // An equality no type reaches is one `===` could have written.
             actual: format!("{actual}{}", structural_equality_hint(kb, call.functor)),

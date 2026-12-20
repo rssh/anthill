@@ -4476,10 +4476,7 @@ fn narrow_to_construction(
         }
         return;
     }
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     let conforms = matches!(
         validate_arg_against_param(kb, &mut st.subst.clone(), &ty, &existing, None, context, None),
         ArgValidation::Ok
@@ -4503,10 +4500,7 @@ pub(super) fn provides_the_slot(
     if abstract_carrier_of(kb, &position).is_none() {
         return false;
     }
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     matches!(
         validate_arg_against_param(kb, &mut subst.clone(), ty, &position, None, context, None),
         ArgValidation::Ok
@@ -4618,10 +4612,7 @@ fn settle_typed_position(
             let Some(ty) = got else {
                 return false;
             };
-            let context = TypeErrorContext::Rule {
-                name: site.name(kb),
-                field: RuleField::Body,
-            };
+            let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(other), ty, context, lambda.span)
         }
         LatePosition::DotResult { dot, position } => {
@@ -4641,10 +4632,7 @@ fn settle_typed_position(
             else {
                 return false;
             };
-            let context = TypeErrorContext::Rule {
-                name: site.name(kb),
-                field: RuleField::Body,
-            };
+            let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(binder), ty, context, binder.span)
         }
         LatePosition::RuleGoal { .. } => unreachable!("a rule goal is read by its columns"),
@@ -5139,10 +5127,7 @@ fn computed_result_type(
     result: &CallResult,
     at: crate::span::SourceSpan,
 ) -> Option<Value> {
-    let ctx = TypeErrorContext::Rule {
-        name: domain,
-        field: RuleField::Body,
-    };
+    let ctx = TypeErrorContext::rule(domain, RuleField::Body);
     // A PROJECTION ON A PARAMETER (`s.T`) is read off the type the argument there has, as
     // the call reads it; read as a type of its own it made `head(cons(7, nil)) = ?r`'s `?r`
     // an `s.T`, and the `eq` beside it was refused.
@@ -5619,10 +5604,7 @@ fn constrain_var_at(
     }
     // The question an operation body's argument is asked of its parameter, which admits a
     // carrier that provides the spec a parameter is written at.
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     let conforms = matches!(
         validate_arg_against_param(
             kb,

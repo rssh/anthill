@@ -14968,11 +14968,7 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
 
     // anthill.prelude.List sort
     let list_scope = define_scope_in(kb, prelude_scope, "List", SymbolKind::Sort);
-    let list_term = kb.alloc(Term::Fn {
-        functor: list_scope.owner(),
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    });
+    let list_term = nullary_value(kb, list_scope.owner());
     // WI-521: defined (registers in `by_qualified_name`) but NOT `<global>`-imported
     // — WI-909: defined so the QUALIFIED spelling resolves (and so bootstrap tag
     // registration can find them); there is no fallback rung for a bare one.
@@ -15064,11 +15060,7 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
 
     // anthill.prelude.Option sort
     let option_scope = define_scope_in(kb, prelude_scope, "Option", SymbolKind::Sort);
-    let option_term = kb.alloc(Term::Fn {
-        functor: option_scope.owner(),
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    });
+    let option_term = nullary_value(kb, option_scope.owner());
     // WI-521 / WI-909: defined but NOT `<global>`-imported. The fallback rung that
     // used to answer a bare spelling is gone; the definition serves the qualified one.
     let some_sym = define_in(kb, option_scope, "some", SymbolKind::Entity);
@@ -19336,9 +19328,8 @@ fn merge_secondary_entry_operations(kb: &mut KnowledgeBase) {
 /// The base substitution maps every slot (parameter + operation) to itself:
 /// `{T → Ref(T), combine → Ref(combine), identity → Ref(identity)}`.
 fn build_base_substitutions(kb: &mut KnowledgeBase) {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(sym) => sym,
-        None => return,
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return;
     };
 
     let rule_ids = kb.rules_by_functor(sort_info_sym);
@@ -19471,13 +19462,11 @@ fn collect_ref_list(kb: &mut KnowledgeBase, list_tid: TermId, out: &mut Vec<(Sym
 fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     use crate::eval::value::Value;
     let mut errors = Vec::new();
-    let requires_sym = match kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
-        Some(sym) => sym,
-        None => return errors,
+    let Some(requires_sym) = kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") else {
+        return errors;
     };
-    let param_type_sym = match kb.try_resolve_symbol("anthill.reflect.SortView") {
-        Some(sym) => sym,
-        None => return errors,
+    let Some(param_type_sym) = kb.try_resolve_symbol("anthill.reflect.SortView") else {
+        return errors;
     };
 
     let spec_field = kb.intern("spec");
@@ -22992,9 +22981,8 @@ fn intern_op_short(kb: &mut KnowledgeBase, op_sym: Symbol) -> Symbol {
 /// the operation symbols it declares — a single scan instead of one
 /// `SortInfo` walk per sort.
 pub(crate) fn sorts_and_own_ops(kb: &KnowledgeBase) -> Vec<(Symbol, Vec<Symbol>)> {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(s) => s,
-        None => return Vec::new(),
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return Vec::new();
     };
     let mut out: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
     for rid in kb.rules_by_functor(sort_info_sym) {
@@ -25313,11 +25301,7 @@ pub(crate) fn condition_slot_term(kb: &mut KnowledgeBase, condition: &super::Pro
 /// Build `none()` — the Option.none constructor.
 pub(crate) fn build_none(kb: &mut KnowledgeBase) -> TermId {
     let none_sym = kb.resolve_symbol("anthill.prelude.Option.none");
-    kb.alloc(Term::Fn {
-        functor: none_sym,
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    })
+    nullary_value(kb, none_sym)
 }
 
 /// Build `some(value: v)` — the Option.some constructor wrapping a value.
@@ -41858,11 +41842,7 @@ impl<'a> Loader<'a> {
     /// pattern_wildcard: no args
     fn load_pattern_wildcard(&mut self) -> TermId {
         let wildcard_sym = self.kb.resolve_symbol("anthill.reflect.Pattern.wildcard");
-        self.kb.alloc(Term::Fn {
-            functor: wildcard_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        })
+        nullary_value(self.kb, wildcard_sym)
     }
 
     /// pattern_literal: pos_args[0] = literal term
@@ -43910,11 +43890,7 @@ impl<'a> Loader<'a> {
                     carrier_scope,
                 );
                 self.kb.symbols.add_type_param(carrier_scope, &slot_short, slot_sym);
-                let slot_term = self.kb.alloc(Term::Fn {
-                    functor: slot_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                });
+                let slot_term = nullary_value(self.kb, slot_sym);
                 self.emit_type_param_backing_var(slot_term, functor);
                 let backing = super::typing::resolve_sort_alias(self.kb, slot_sym)
                     .expect("`emit_type_param_backing_var` asserts the slot's alias");
@@ -43923,11 +43899,7 @@ impl<'a> Loader<'a> {
                 };
                 self.kb.record_type_param_var(slot_sym, v);
             }
-            let carrier_term = self.kb.alloc(Term::Fn {
-                functor: carrier,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let carrier_term = nullary_value(self.kb, carrier);
             self.assert_sort_alias(carrier_term, crate::eval::value::Value::term(var), functor);
             self.kb.record_type_param_var(carrier, vid);
             self.dictionary_members
@@ -44209,11 +44181,7 @@ impl<'a> Loader<'a> {
                 .symbols
                 .define(&short, &qualified, SymbolKind::Sort, carrier_scope);
             self.kb.symbols.add_type_param(carrier_scope, &short, m_sym);
-            let m_term = self.kb.alloc(Term::Fn {
-                functor: m_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let m_term = nullary_value(self.kb, m_sym);
             self.emit_type_param_backing_var(m_term, domain);
             if let Some(t) = super::typing::resolve_sort_alias(self.kb, m_sym) {
                 if let Term::Var(Var::Global(v)) = *self.kb.get_term(t) {
@@ -44221,11 +44189,7 @@ impl<'a> Loader<'a> {
                 }
             }
         }
-        let carrier_term = self.kb.alloc(Term::Fn {
-            functor: carrier,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let carrier_term = nullary_value(self.kb, carrier);
         if !self.sort_alias_exists(carrier_term) {
             self.assert_sort_alias(carrier_term, crate::eval::value::Value::term(var), domain);
         }
@@ -50804,11 +50768,7 @@ impl<'a> Loader<'a> {
             .symbols
             .define(carrier, &qualified, SymbolKind::Sort, op_scope);
         self.kb.symbols.add_type_param(op_scope, carrier, c_sym);
-        let c_sort_term = self.kb.alloc(Term::Fn {
-            functor: c_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let c_sort_term = nullary_value(self.kb, c_sym);
         self.emit_type_param_backing_var(c_sort_term, domain);
 
         let spec_term = self.convert_term(spec_atom);
@@ -51102,11 +51062,7 @@ impl<'a> Loader<'a> {
             // applications (`F[T = Int64]` at `F := Option`), and each of its own parameters a
             // backing variable of its own.
             if let (Some(declared), false) = (declared, tp.members.is_empty()) {
-                let f_term = self.kb.alloc(Term::Fn {
-                    functor: declared,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                });
+                let f_term = nullary_value(self.kb, declared);
                 if !self.sort_alias_exists(f_term) {
                     self.assert_sort_alias(f_term, crate::eval::value::Value::term(var_tid), functor);
                 }
@@ -51118,11 +51074,7 @@ impl<'a> Loader<'a> {
                         .symbols
                         .type_param_sym(f_scope, &m_name)
                         .expect("`scan_operation_params` defines each member of a higher-kinded parameter");
-                    let m_term = self.kb.alloc(Term::Fn {
-                        functor: m_sym,
-                        pos_args: SmallVec::new(),
-                        named_args: SmallVec::new(),
-                    });
+                    let m_term = nullary_value(self.kb, m_sym);
                     self.emit_type_param_backing_var(m_term, functor);
                     if let Some(t) = super::typing::resolve_sort_alias(self.kb, m_sym) {
                         if let Term::Var(Var::Global(v)) = self.kb.get_term(t) {
@@ -52301,11 +52253,7 @@ impl<'a> Loader<'a> {
     fn build_patterns_lq(&mut self, patterns: &[ParseTermId]) -> Option<TermId> {
         if patterns.is_empty() {
             let empty = self.logical_query_ctor("empty_query")?;
-            return Some(self.kb.alloc(Term::Fn {
-                functor: empty,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            }));
+            return Some(nullary_value(self.kb, empty));
         }
         let pattern_ctor = self.logical_query_ctor("pattern_query")?;
         let conj_ctor = self.logical_query_ctor("conjunction")?;
@@ -54216,11 +54164,7 @@ impl<'a> Loader<'a> {
 
         // profile and description default to none (Option[T = String]).
         let none_sym = self.kb.resolve_symbol("anthill.prelude.Option.none");
-        let none_term = self.kb.alloc(Term::Fn {
-            functor: none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let none_term = nullary_value(self.kb, none_sym);
 
         // carrier: cons-list of CarrierBinding terms collected from each
         // `carrier` clause inside the block.
@@ -54785,11 +54729,7 @@ impl<'a> Loader<'a> {
             return self.load_meta_block(mb);
         }
         let meta_functor = self.kb.resolve_symbol("meta");
-        self.kb.alloc(Term::Fn {
-            functor: meta_functor,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        })
+        nullary_value(self.kb, meta_functor)
     }
 
     /// §7 / DV7DP: declarations publish ordinary reflection facts, so Anthill

@@ -340,10 +340,7 @@ pub(super) fn seed_rule_citation_bracket(
                 return Err(TypeError::Other {
                     site: TypeError::here(),
                     span,
-                    context: TypeErrorContext::Rule {
-                        name: relation,
-                        field: RuleField::Whole,
-                    },
+                    context: TypeErrorContext::rule(relation, RuleField::Whole),
                     expected: format!("a binding of `{name_text}` that the relation's clauses admit"),
                     actual: format!(
                         "the bracket binds `{name_text}` to {}, and a clause of `{}` fixes it to {}",
@@ -2129,16 +2126,8 @@ pub(super) fn project_forwarded_slot(
     let forward = forward_from(kb, &held, dep, caller_requires, ctx, syms);
     let untied = |kb: &mut KnowledgeBase| {
         Box::new(RequirementRefusal {
-            account_names_every_repair: false,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: render_requires_entry(kb, dep),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: String::new(),
-            pinned: None,
-            unprovided: None,
             untied: Some(UntiedForward::of(kb, owner, slot.binder, bound, ctx, &held)),
+            ..RequirementRefusal::bare(render_requires_entry(kb, dep), String::new())
         })
     };
     // No slot of the frame answers, or the one that does has no NAME — a chain that

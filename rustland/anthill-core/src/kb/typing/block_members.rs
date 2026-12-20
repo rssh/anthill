@@ -847,10 +847,7 @@ impl MemberSite {
             TypeError::Other {
                 site: TypeError::here(),
                 span: span.map(|s| s.span),
-                context: TypeErrorContext::Rule {
-                    name: self.member,
-                    field: RuleField::Head,
-                },
+                context: TypeErrorContext::rule(self.member, RuleField::Head),
                 expected,
                 actual,
             },
@@ -1061,10 +1058,7 @@ pub(super) fn refuse_uncovered_member_goals(
                 TypeError::Other {
                     site: TypeError::here(),
                     span: Some(node.span.span),
-                    context: TypeErrorContext::Rule {
-                        name: *functor,
-                        field: RuleField::Body,
-                    },
+                    context: TypeErrorContext::rule(*functor, RuleField::Body),
                     expected: format!(
                         "a requirement of `{spec}` the clause states, `:- {spec}[T = …]`, its \
                          dictionary reading the goal"
@@ -1329,10 +1323,7 @@ pub(super) fn lower_concrete_member_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: member,
-                    field: RuleField::Body,
-                },
+                context: TypeErrorContext::rule(member, RuleField::Body),
                 expected: format!(
                     "a `{spec_name}` the provisions build at the goal's bracket, `{}`",
                     type_display_name_value(kb, &bracket),

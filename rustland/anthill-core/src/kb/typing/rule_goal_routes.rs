@@ -355,10 +355,7 @@ fn route_goals(
             Some(c) => (Some(c.site), TypeErrorContext::Constraint { label: c.label }),
             None => (
                 query.first().map(|g| g.span),
-                TypeErrorContext::Rule {
-                    name: kb.intern("query"),
-                    field: RuleField::Whole,
-                },
+                TypeErrorContext::rule(kb.intern("query"), RuleField::Whole),
             ),
         };
         let error = TypeError::Other {
@@ -865,10 +862,7 @@ fn calls_left_to_a_clause(
             let (context, the, a) = match constraint {
                 Some(c) => (TypeErrorContext::Constraint { label: c.label }, "the constraint", "a constraint"),
                 None => (
-                    TypeErrorContext::Rule {
-                        name: *functor,
-                        field: RuleField::Body,
-                    },
+                    TypeErrorContext::rule(*functor, RuleField::Body),
                     "the query",
                     "a query",
                 ),
@@ -1134,10 +1128,7 @@ fn refuse_misfitting_typed_variables(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(written_in.span.span),
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Whole),
                 expected: format!(
                     "`?{}` at the type its column holds, `{column}`",
                     kb.local_name_of(var.name())
@@ -1215,10 +1206,7 @@ fn stamp_typed_variable_types(
                 TypeError::Other {
                     site: TypeError::here(),
                     span: Some(written_i.span.span),
-                    context: TypeErrorContext::Rule {
-                        name: relation,
-                        field: RuleField::Whole,
-                    },
+                    context: TypeErrorContext::rule(relation, RuleField::Whole),
                     expected: format!(
                         "`?{}` at one type where it is read",
                         kb.local_name_of(var_i.name())
@@ -1490,10 +1478,7 @@ fn pack_instance_argument(
     let refusal = |kb: &mut KnowledgeBase, why: String| TypeError::Other {
         site: TypeError::here(),
         span: Some(arg.span.span),
-        context: TypeErrorContext::Rule {
-            name: callee,
-            field: RuleField::Body,
-        },
+        context: TypeErrorContext::rule(callee, RuleField::Body),
         expected: format!(
             "a value whose sort provides `{}`, the type of the column of `{}` it is passed at",
             short_name_of(kb.qualified_name_of(sort)),
@@ -1527,10 +1512,7 @@ fn pack_instance_argument(
         );
         return Err(refusal(kb, why));
     }
-    let context = TypeErrorContext::Rule {
-        name: callee,
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(callee, RuleField::Body);
     let dict = match instance_dictionary_at_place(kb, sort, &ty, column, context) {
         Ok(dict) => dict,
         Err(why) => {
@@ -2061,10 +2043,7 @@ fn fact_goal_without_domain(
     TypeError::Other {
         site: TypeError::here(),
         span: Some(site.span.span),
-        context: TypeErrorContext::Rule {
-            name: relation,
-            field: RuleField::Body,
-        },
+        context: TypeErrorContext::rule(relation, RuleField::Body),
         expected: format!(
             "a `SortDomain` the clause holds at `{name}`, which names the type this goal over `{}`'s \
              facts selects them by when it runs",
@@ -2444,10 +2423,7 @@ fn route_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: callee,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(callee, RuleField::Whole),
                 expected: format!(
                     "one requirement of the clause for the goal of `{}`",
                     kb.qualified_name_of(callee)
@@ -2469,10 +2445,7 @@ fn route_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: callee,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(callee, RuleField::Whole),
                 expected: format!(
                     "one requirement of the clause's sort for the goal of `{}`",
                     kb.qualified_name_of(callee)
@@ -2519,10 +2492,7 @@ fn route_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Body,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Body),
                 expected,
                 actual: why,
             },
@@ -2548,10 +2518,7 @@ fn route_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Body,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Body),
                 expected: format!(
                     "a requirement of `{spec_name}` the clause declares, at the type the goal of \
                      `{callee_name}` is at",
@@ -2630,10 +2597,7 @@ fn route_goal(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(site.span.span),
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Body,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Body),
                 expected: format!("a `SortDomain` at a type the goal of `{}` fixes", kb.qualified_name_of(callee)),
                 actual: why,
             },
@@ -2817,10 +2781,7 @@ fn open_requirement_refusal(
     TypeError::Other {
         site: TypeError::here(),
         span: Some(site.span.span),
-        context: TypeErrorContext::Rule {
-            name: relation,
-            field: RuleField::Body,
-        },
+        context: TypeErrorContext::rule(relation, RuleField::Body),
         expected: format!("a requirement, {requirement}, fixed where the goal is written"),
         actual,
     }
@@ -3547,10 +3508,7 @@ fn unheld_goal_refusal(
     TypeError::Other {
         site: TypeError::here(),
         span: Some(site.span.span),
-        context: TypeErrorContext::Rule {
-            name: owner,
-            field: RuleField::Body,
-        },
+        context: TypeErrorContext::rule(owner, RuleField::Body),
         expected: format!("a `SortDomain` `{caller}` holds at the type the goal of `{callee_name}` is at"),
         actual: format!(
             "`{caller}` cites `{callee_name}` at {what}. A relation reads no type off a value \
@@ -4723,10 +4681,7 @@ fn lower_own_parameter_spec_goals(
                     TypeError::Other {
                         site: TypeError::here(),
                         span: Some(site.span.span),
-                        context: TypeErrorContext::Rule {
-                            name: relation,
-                            field: RuleField::Body,
-                        },
+                        context: TypeErrorContext::rule(relation, RuleField::Body),
                         expected: format!(
                             "a requirement `{}` states, for the goal `{}` at its parameter",
                             kb.local_name_of(kb.rule_domain(rid)),
@@ -5014,10 +4969,7 @@ fn typer_only_citation_refusal(
     Some(TypeError::Other {
         site: TypeError::here(),
         span: Some(site.span.span),
-        context: TypeErrorContext::Rule {
-            name: relation,
-            field: RuleField::Body,
-        },
+        context: TypeErrorContext::rule(relation, RuleField::Body),
         expected,
         actual,
     })
@@ -5044,10 +4996,7 @@ pub(super) fn typer_only_functional_citation(
     Err(TypeError::Other {
         site: TypeError::here(),
         span,
-        context: TypeErrorContext::Rule {
-            name: sym,
-            field: RuleField::Whole,
-        },
+        context: TypeErrorContext::rule(sym, RuleField::Whole),
         expected,
         actual,
     })
@@ -6697,10 +6646,7 @@ fn refuse_unread_brackets(
                     TypeError::Other {
                         site: TypeError::here(),
                         span: Some(node.span.span),
-                        context: TypeErrorContext::Rule {
-                            name: *functor,
-                            field: RuleField::Whole,
-                        },
+                        context: TypeErrorContext::rule(*functor, RuleField::Whole),
                         expected: format!("the relation written without the bracket, `{name}(…)`"),
                         actual: format!(
                             "a bracket on `{name}` in {place} is read where the relation is a \
@@ -6781,10 +6727,7 @@ fn refuse_unread_brackets(
             TypeError::Other {
                 site: TypeError::here(),
                 span: Some(node.span.span),
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Whole),
                 expected: format!("the relation written without the bracket, `{name}(…)`"),
                 actual,
             },
