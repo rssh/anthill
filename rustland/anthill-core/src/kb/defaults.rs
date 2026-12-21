@@ -568,8 +568,8 @@ pub fn build_default_provider_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
             let spec_view =
                 crate::kb::node_occurrence::value_to_term(kb, &p.spec_view).ok()?;
             let provider = kb.canonical_sort_sym(p.provider);
-            let spec = kb.canonical_sort_sym(p.spec);
-            let carrier = typing::provision_carrier(kb, p.spec, provider, spec_view);
+            let spec = kb.canonical_sort_sym(p.spec_base);
+            let carrier = typing::provision_carrier(kb, p.spec_base, provider, spec_view);
             Some(Provision {
                 provider,
                 provider_name: kb.make_name_term_from_sym(provider),

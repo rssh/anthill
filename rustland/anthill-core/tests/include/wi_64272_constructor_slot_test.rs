@@ -1315,15 +1315,27 @@ fn a_row_parameter_where_the_spec_uses_a_type_is_refused_where_it_is_applied() {
 /// a row where the sealed spec already has one changes nothing and loads: `DelayMonad`'s `E`.
 /// Found by part 6's /code-review; MEASURED before the fix: `weird` loaded, `Monad`'s `T` a row
 /// for every later reading.
+///
+/// NOT THE RECIPE, BY NAME (WI-20261205-ZJNDG): `LoadRecipe::TwoStep`, the library's load and then
+/// the program's — the refusal is of a LATER load over a sealed one. One call over the library and
+/// the program is the library's own load, where `weird` is one more member of `Monad` and nothing
+/// is sealed: MEASURED under `ANTHILL_TEST_FRESH_LOAD=1`, no refusal at all.
 #[test]
 fn a_later_load_may_not_make_a_sealed_specs_member_a_row() {
-    let errors = load_errors_of(
-        "namespace anthill.prelude.Monad
+    let errors = crate::common::recipe_load(
+        &["namespace anthill.prelude.Monad
   import anthill.prelude.{Int64}
   operation weird[A](m: M[T = {}]) -> Int64 = 0
 end
-",
-    );
+"],
+        None,
+        anthill_core::kb::load::LoadOptions::default(),
+        crate::common::LoadRecipe::TwoStep,
+        |_| {},
+    )
+    .err()
+    .map(crate::common::rendered_load_errors)
+    .unwrap_or_default();
     assert_eq!(errors.len(), 1, "{errors:?}");
     assert!(
         errors[0].contains(

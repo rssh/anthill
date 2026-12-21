@@ -441,7 +441,7 @@ fn a_dictionary_of_a_bodyless_tie_is_not_built() {
         ),
         "throughDictionary",
     );
-    let interp = crate::common::interp_for(&src);
+    let mut interp = crate::common::interp_for(&src);
     let sym = |qn: &str| interp.kb().try_resolve_symbol(qn).unwrap_or_else(|| panic!("{qn}"));
     let (leaf, desc) = (sym(&format!("{ns}.Leaf")), sym(&format!("{ns}.Desc")));
     let refused = interp

@@ -104,6 +104,30 @@ const WAYS_OUT: &[&str] = &[
 /// also at the site.
 const PINNED: &[(&str, usize, &str)] = &[
     (
+        "include/wi_zjndg_default_body_own_instance_test.rs",
+        1,
+        "one row types the library's `Additive.sub` beside the program's witness at every \
+         type, which only one call over the library and the program does",
+    ),
+    (
+        "include/wi_64272_constructor_slot_test.rs",
+        1,
+        "one row's refusal is of a later load over a sealed one; one call over the library and \
+         the program is the library's own load, where nothing is sealed",
+    ),
+    (
+        "include/wi_zjndg_dictionary_ops_labels_test.rs",
+        1,
+        "one row reads the library's own `Stream` dictionary in one call over the library and \
+         the program, which types the program before anything interns a label past `_3`; a \
+         later load reads it after the library interned `_33`",
+    ),
+    (
+        "include/wi_6gmcn_written_order_test.rs",
+        2,
+        "loads the same sources fresh, eight times: a copy of the shared base repeats one load's hash order, which is what it pins the absence of",
+    ),
+    (
         "include/induction_axiom_witness_test.rs",
         2,
         "presents every loaded file to the KB again: a registration is not made twice — on a KB nothing sealed, built by name",

@@ -521,6 +521,140 @@ impl ProvisionRelation {
     }
 }
 
+/// `SortProvidesInfo`'s head and fields, the fields registered: what a writer of a provision
+/// asserts it with — the loader (`Loader::load_provides_clause`), a pass deriving a row
+/// (`eq_derive::assert_provides`), and the forwarding of one ([`assert_forwarded_provides`]).
+pub(crate) struct ProvidesFactWriter {
+    pub(crate) functor: Symbol,
+    sort_ref: Symbol,
+    spec: Symbol,
+}
+
+impl ProvidesFactWriter {
+    pub(crate) fn resolve(kb: &mut KnowledgeBase) -> Self {
+        let functor = kb.resolve_symbol(ProvisionRelation::Provides.qualified_name());
+        let sort_ref = kb.intern("sort_ref");
+        let spec = kb.intern("spec");
+        kb.register_entity_fields(functor, vec![sort_ref, spec]);
+        ProvidesFactWriter {
+            functor,
+            sort_ref,
+            spec,
+        }
+    }
+
+    /// The fields of `provider`'s provision of `spec_view`.
+    pub(crate) fn args(
+        &self,
+        kb: &mut KnowledgeBase,
+        provider: Symbol,
+        spec_view: Value,
+    ) -> Vec<(Symbol, Value)> {
+        let sort_ref = kb.make_name_term_from_sym(provider);
+        vec![
+            (self.sort_ref, Value::term(sort_ref)),
+            (self.spec, spec_view),
+        ]
+    }
+
+    /// Assert `provider`'s provision of `spec_view` as a row a pass derives: a requirement
+    /// clause of the provider, about it.
+    pub(crate) fn assert_derived(
+        &self,
+        kb: &mut KnowledgeBase,
+        provider: Symbol,
+        spec_view: Value,
+    ) -> RuleId {
+        let args = self.args(kb, provider, spec_view);
+        kb.assert_fact_carrier(
+            self.functor,
+            Vec::new(),
+            args,
+            crate::kb::ClauseKind::Requirement,
+            provider,
+            None,
+            crate::kb::ClauseLabel::Content(provider),
+        )
+    }
+}
+
+/// `ProvidesConditionInfo`'s head and fields, the fields registered: what a writer of a
+/// provision's `:- goals` tail asserts each condition with — the loader
+/// (`Loader::load_provides_conditions`), a pass deriving a row
+/// (`eq_derive::record_derived_conditions`), and the forwarding of one
+/// ([`assert_forwarded_conditions`], [`assert_provision_condition`]).
+pub(crate) struct ConditionFactWriter {
+    pub(crate) functor: Symbol,
+    sort_ref: Symbol,
+    provided: Symbol,
+    condition: Symbol,
+    clause: Symbol,
+    slot: Symbol,
+}
+
+impl ConditionFactWriter {
+    pub(crate) fn resolve(kb: &mut KnowledgeBase) -> Self {
+        let functor = kb.resolve_symbol(ProvisionRelation::Condition.qualified_name());
+        let sort_ref = kb.intern("sort_ref");
+        let provided = kb.intern("provided");
+        let condition = kb.intern("condition");
+        let clause = kb.intern("clause");
+        let slot = kb.intern("slot");
+        kb.register_entity_fields(functor, vec![sort_ref, provided, condition, clause, slot]);
+        ConditionFactWriter {
+            functor,
+            sort_ref,
+            provided,
+            condition,
+            clause,
+            slot,
+        }
+    }
+
+    /// The fields of `condition`, on clause `clause` of `carrier`'s provision `provided`, its
+    /// slot as [`crate::kb::load::condition_slot_term`] writes it.
+    pub(crate) fn args(
+        &self,
+        kb: &mut KnowledgeBase,
+        carrier: Symbol,
+        provided: Value,
+        condition: &ProvisionCondition,
+        clause: i64,
+    ) -> Vec<(Symbol, Value)> {
+        let carrier_term = kb.make_name_term_from_sym(carrier);
+        let clause_term = kb.alloc(Term::Const(Literal::Int(clause)));
+        let slot_term = crate::kb::load::condition_slot_term(kb, condition);
+        vec![
+            (self.sort_ref, Value::term(carrier_term)),
+            (self.provided, provided),
+            (self.condition, condition.spec().clone()),
+            (self.clause, Value::term(clause_term)),
+            (self.slot, Value::term(slot_term)),
+        ]
+    }
+
+    /// Assert `condition` as a row a pass derives: a requirement clause of `carrier`, about it.
+    pub(crate) fn assert_derived(
+        &self,
+        kb: &mut KnowledgeBase,
+        carrier: Symbol,
+        provided: Value,
+        condition: &ProvisionCondition,
+        clause: i64,
+    ) -> RuleId {
+        let args = self.args(kb, carrier, provided, condition, clause);
+        kb.assert_fact_carrier(
+            self.functor,
+            Vec::new(),
+            args,
+            crate::kb::ClauseKind::Requirement,
+            carrier,
+            None,
+            crate::kb::ClauseLabel::Content(carrier),
+        )
+    }
+}
+
 /// WI-20261010-ANK4X — THE ASSERT PATH'S HOOK: a fact of one of the two relations has
 /// been stored as `rid`, and is filed. Called by `KnowledgeBase::push_value_head_entry`,
 /// the one place a clause is stored, and by nothing else.
@@ -977,18 +1111,18 @@ pub(super) fn provides_reaches(kb: &KnowledgeBase, carrier_canon: Symbol, spec_c
 /// whose parameter is called `name` read as that parameter's value, where two dispatch
 /// readers took the bare head — it reads the head now).
 #[derive(Clone, Debug)]
-pub(super) struct ProvidesRow {
-    pub(super) rid: crate::kb::RuleId,
+pub(crate) struct ProvidesRow {
+    pub(crate) rid: crate::kb::RuleId,
     /// The `sort_ref`, RAW: the providing sort for a `provides` clause, the DERIVED carrier
     /// for a namespace-level instance fact. The PROVIDER, not the dispatch carrier — a
     /// witness names its carrier in the spec's bindings ([`witness_dispatch_carrier`]),
     /// though the index calls this key `carrier` ([`provides_rids_by_carrier_canon`]).
-    pub(super) provider: Symbol,
+    pub(crate) provider: Symbol,
     /// The `spec` field as the fact holds it: the full `SortView`, or a bare spec
     /// reference — a term, or a value where a binding rides an occurrence.
-    pub(super) spec_view: Value,
+    pub(crate) spec_view: Value,
     /// The spec's base sort, RAW.
-    pub(super) spec_base: Symbol,
+    pub(crate) spec_base: Symbol,
 }
 
 impl ProvidesRow {
@@ -1684,9 +1818,9 @@ pub(crate) fn written_provision_forwards(
     is_param_forwarding(kb, provider, spec, &spec_view_bindings_value(kb, spec_view))
 }
 
-/// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Named apart from
-/// the module's existing `ProvisionRow` (which carries a provider and a spec VIEW) —
-/// this one is the raw (carrier, spec base, bindings) triple the pass indexes on.
+/// One decoded `SortProvidesInfo` row, for WI-1109's derivation pass. Apart from
+/// [`ProvidesRow`] (which carries the provider and the spec VIEW) — this one is the raw
+/// (carrier, spec base, bindings) triple the pass indexes on, its bindings decoded once.
 struct DecodedProvision {
     pub(super) rid: crate::kb::RuleId,
     pub(super) carrier: Symbol,
@@ -1728,34 +1862,10 @@ fn decoded_provision_rows(kb: &KnowledgeBase) -> Vec<DecodedProvision> {
 /// outright. Read off the row's view and not off its (provider, spec) pair, so a provider
 /// that writes one spec at two applications, one of them conditioned, gives each its own.
 fn clauses_at_row(kb: &KnowledgeBase, row: &DecodedProvision) -> Vec<Vec<ProvisionCondition>> {
-    let mut out: Vec<(i64, Vec<ProvisionCondition>)> = Vec::new();
-    for rid in condition_rids_by_carrier(kb, row.carrier) {
-        let Some((owner, base, condition)) = decoded_condition_row(kb, rid) else {
-            continue;
-        };
-        if kb.canonical_sort_sym(owner) != row.carrier || kb.canonical_sort_sym(base) != row.base {
-            continue;
-        }
-        let head = kb.rule_head_value(rid);
-        let at_row = crate::kb::op_info::head_field_value(kb, head, "provided")
-            .is_some_and(|provided| {
-                crate::kb::term_view::views_structurally_equal(kb, &provided, &row.spec_view)
-            });
-        if !at_row {
-            continue;
-        }
-        let clause = crate::kb::op_info::head_field_term(kb, head, "clause")
-            .and_then(|t| match kb.get_term(t) {
-                Term::Const(Literal::Int(n)) => Some(*n),
-                _ => None,
-            })
-            .unwrap_or(-1);
-        match out.iter_mut().find(|(c, _)| *c == clause) {
-            Some((_, conditions)) => conditions.push(condition),
-            None => out.push((clause, vec![condition])),
-        }
-    }
-    out.into_iter().map(|(_, conditions)| conditions).collect()
+    clause_groups_at_row(kb, row)
+        .into_iter()
+        .map(|(_, conditions)| conditions)
+        .collect()
 }
 
 /// The (carrier, provided-spec) pairs whose provision carries a `:- goals` tail, from ONE
@@ -2115,33 +2225,12 @@ fn assert_provision_condition(
     clause: i64,
     condition: &ProvisionCondition,
 ) {
-    let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-    let sort_ref_sym = kb.intern("sort_ref");
-    let provided_sym = kb.intern("provided");
-    let condition_sym = kb.intern("condition");
-    let clause_sym = kb.intern("clause");
-    let slot_sym = kb.intern("slot");
-    kb.register_entity_fields(
-        cond_sym,
-        vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-    );
-    let carrier_term = kb.make_name_term_from_sym(row.carrier);
-    let clause_term = kb.alloc(Term::Const(Literal::Int(clause)));
-    let slot_term = crate::kb::load::condition_slot_term(kb, condition);
-    kb.assert_fact_carrier(
-        cond_sym,
-        Vec::new(),
-        vec![
-            (sort_ref_sym, Value::term(carrier_term)),
-            (provided_sym, row.spec_view.clone()),
-            (condition_sym, condition.spec().clone()),
-            (clause_sym, Value::term(clause_term)),
-            (slot_sym, Value::term(slot_term)),
-        ],
-        crate::kb::ClauseKind::Requirement,
+    ConditionFactWriter::resolve(kb).assert_derived(
+        kb,
         row.carrier,
-        None,
-        crate::kb::ClauseLabel::Content(row.carrier),
+        row.spec_view.clone(),
+        condition,
+        clause,
     );
 }
 
@@ -2405,40 +2494,14 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> ForwardedRows {
 /// `provides_clause_count` — so dispatch reads the derived provision's clauses as it reads
 /// the source's ([`provision_conditions`], `alternative_condition_goals`).
 fn assert_forwarded_conditions(kb: &mut KnowledgeBase, row: &ForwardedRow, view: Value) {
-    let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-    let sort_ref_sym = kb.intern("sort_ref");
-    let provided_sym = kb.intern("provided");
-    let condition_sym = kb.intern("condition");
-    let clause_sym = kb.intern("clause");
-    let slot_sym = kb.intern("slot");
-    kb.register_entity_fields(
-        cond_sym,
-        vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-    );
-    let carrier_term = kb.make_name_term_from_sym(row.carrier);
+    let writer = ConditionFactWriter::resolve(kb);
     let scope = kb.symbols.scope_id(row.carrier);
     for conditions in &row.clauses {
         let clause = kb.next_provides_clause_index(scope);
-        let clause_term = kb.alloc(Term::Const(Literal::Int(clause as i64)));
         for condition in conditions {
             // WI-20261130-C77F3 — a slot condition keeps its slot: the forwarded row is the
             // same carrier's, so its named slot is the one the source's condition reads.
-            let slot_term = crate::kb::load::condition_slot_term(kb, condition);
-            kb.assert_fact_carrier(
-                cond_sym,
-                Vec::new(),
-                vec![
-                    (sort_ref_sym, Value::term(carrier_term)),
-                    (provided_sym, view.clone()),
-                    (condition_sym, condition.spec().clone()),
-                    (clause_sym, Value::term(clause_term)),
-                    (slot_sym, Value::term(slot_term)),
-                ],
-                crate::kb::ClauseKind::Requirement,
-                row.carrier,
-                None,
-                crate::kb::ClauseLabel::Content(row.carrier),
-            );
+            writer.assert_derived(kb, row.carrier, view.clone(), condition, clause as i64);
         }
         kb.record_provides_clause(row.carrier, row.target, view.clone(), conditions.clone(), None);
     }
@@ -2459,10 +2522,8 @@ fn assert_forwarded_provides(
     bindings: &[(String, Value)],
     operations: &[(String, Value)],
 ) -> (RuleId, Value) {
-    let provides_sym = kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
+    let writer = ProvidesFactWriter::resolve(kb);
     let sort_view_sym = kb.resolve_symbol("anthill.reflect.SortView");
-    let sort_ref_key = kb.intern("sort_ref");
-    let spec_key = kb.intern("spec");
     let spec_name = kb.make_name_term_from_sym(target);
     // TAKE THE KEYS FROM THE TARGET, NOT FROM THE SOURCE — the `eq_derive::assert_provides`
     // discipline, which reads `type_params_of_sort(spec)`. Two things go wrong otherwise,
@@ -2497,19 +2558,6 @@ fn assert_forwarded_provides(
     // The view over the source row's bindings as they are: the term a stored view is
     // while each binding is one.
     let spec_view = kb.fn_value(sort_view_sym, vec![Value::term(spec_name)], named_args);
-    let sort_ref_term = kb.make_name_term_from_sym(carrier);
-    kb.register_entity_fields(provides_sym, vec![sort_ref_key, spec_key]);
-    let rid = kb.assert_fact_carrier(
-        provides_sym,
-        Vec::new(),
-        vec![
-            (sort_ref_key, Value::term(sort_ref_term)),
-            (spec_key, spec_view.clone()),
-        ],
-        crate::kb::ClauseKind::Requirement,
-        carrier,
-        None,
-        crate::kb::ClauseLabel::Content(carrier),
-    );
+    let rid = writer.assert_derived(kb, carrier, spec_view.clone());
     (rid, spec_view)
 }

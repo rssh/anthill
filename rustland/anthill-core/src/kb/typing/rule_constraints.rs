@@ -4120,18 +4120,14 @@ fn quantified_bound_vars(kb: &mut KnowledgeBase, rid: RuleId) -> HashMap<u32, St
     if bounds.is_empty() {
         return out;
     }
-    let mut columns: Vec<u32> = Vec::new();
     let head = kb.rule_head_value(rid).clone();
     let head = crate::kb::node_occurrence::value_to_term(kb, &head).expect("a bounded rule's head has a term");
-    debruijn_indices(kb, head, &mut columns);
+    let columns = debruijn_vars(kb, head);
     let from_caller: Vec<u32> = if is_equation(kb, rid) {
         let Term::Fn { pos_args, .. } = kb.get_term(head) else {
             unreachable!("an equation's head holds its two sides")
         };
-        let left = pos_args[0];
-        let mut left_vars = Vec::new();
-        debruijn_indices(kb, left, &mut left_vars);
-        left_vars
+        debruijn_vars(kb, pos_args[0])
     } else {
         columns.clone()
     };
@@ -4142,7 +4138,7 @@ fn quantified_bound_vars(kb: &mut KnowledgeBase, rid: RuleId) -> HashMap<u32, St
         }
         let t = crate::kb::node_occurrence::value_to_term(kb, bound)
             .expect("a rule head's bound is a type, which has a term");
-        debruijn_indices(kb, t, &mut in_bounds);
+        add_debruijn_vars(kb, t, &mut in_bounds);
     }
     let declared: Vec<u32> = kb.rule_type_params(rid).iter().map(|&(_, d)| d).collect();
     let globals = kb.rule_globals(rid);
@@ -4195,25 +4191,6 @@ pub(super) fn reported_owner(kb: &mut KnowledgeBase, rid: RuleId, own: Option<Sy
         crate::kb::simp_rewrite::stored_lhs_functor(kb, rid).or(own)
     } else {
         own
-    }
-}
-
-/// The De Bruijn indices `t` holds, each once, added to `out`.
-fn debruijn_indices(kb: &KnowledgeBase, t: TermId, out: &mut Vec<u32>) {
-    match kb.get_term(t) {
-        Term::Var(Var::DeBruijn(d)) => {
-            if !out.contains(d) {
-                out.push(*d);
-            }
-        }
-        Term::Fn {
-            pos_args, named_args, ..
-        } => {
-            for &c in pos_args.iter().chain(named_args.iter().map(|(_, c)| c)) {
-                debruijn_indices(kb, c, out);
-            }
-        }
-        _ => {}
     }
 }
 
@@ -4476,10 +4453,7 @@ fn narrow_to_construction(
         }
         return;
     }
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     let conforms = matches!(
         validate_arg_against_param(kb, &mut st.subst.clone(), &ty, &existing, None, context, None),
         ArgValidation::Ok
@@ -4503,10 +4477,7 @@ pub(super) fn provides_the_slot(
     if abstract_carrier_of(kb, &position).is_none() {
         return false;
     }
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     matches!(
         validate_arg_against_param(kb, &mut subst.clone(), ty, &position, None, context, None),
         ArgValidation::Ok
@@ -4618,10 +4589,7 @@ fn settle_typed_position(
             let Some(ty) = got else {
                 return false;
             };
-            let context = TypeErrorContext::Rule {
-                name: site.name(kb),
-                field: RuleField::Body,
-            };
+            let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(other), ty, context, lambda.span)
         }
         LatePosition::DotResult { dot, position } => {
@@ -4641,10 +4609,7 @@ fn settle_typed_position(
             else {
                 return false;
             };
-            let context = TypeErrorContext::Rule {
-                name: site.name(kb),
-                field: RuleField::Body,
-            };
+            let context = TypeErrorContext::rule(site.name(kb), RuleField::Body);
             (SlotOf::Arg(binder), ty, context, binder.span)
         }
         LatePosition::RuleGoal { .. } => unreachable!("a rule goal is read by its columns"),
@@ -5139,10 +5104,7 @@ fn computed_result_type(
     result: &CallResult,
     at: crate::span::SourceSpan,
 ) -> Option<Value> {
-    let ctx = TypeErrorContext::Rule {
-        name: domain,
-        field: RuleField::Body,
-    };
+    let ctx = TypeErrorContext::rule(domain, RuleField::Body);
     // A PROJECTION ON A PARAMETER (`s.T`) is read off the type the argument there has, as
     // the call reads it; read as a type of its own it made `head(cons(7, nil)) = ?r`'s `?r`
     // an `s.T`, and the `eq` beside it was refused.
@@ -5619,10 +5581,7 @@ fn constrain_var_at(
     }
     // The question an operation body's argument is asked of its parameter, which admits a
     // carrier that provides the spec a parameter is written at.
-    let context = TypeErrorContext::Rule {
-        name: kb.intern("clause"),
-        field: RuleField::Body,
-    };
+    let context = TypeErrorContext::rule(kb.intern("clause"), RuleField::Body);
     let conforms = matches!(
         validate_arg_against_param(
             kb,
@@ -5930,8 +5889,7 @@ fn meet_guard_elements(
             if requirements.is_empty() {
                 continue;
             }
-            let frame_len = (kb.rule_arity(crid) as usize).max(kb.rule_globals(crid).len());
-            let fresh: Vec<VarId> = (0..frame_len).map(|_| kb.fresh_var(name)).collect();
+            let fresh = kb.fresh_rule_frame(crid, name);
             let slots = rule_head_var_slots(kb, crid);
             // The clause's typed head columns, opened, each beside the goal's column there.
             let mut pins = Substitution::new();
@@ -6624,29 +6582,10 @@ fn refuse_unfixed_relation_goals(
         return;
     }
     let reached = head_reached(kb, site, st);
-    // The types the clause gives its variables: a construction's open slot that one of them is
-    // at holds that variable's value, which is no value at every instance. Not a variable a
-    // `<=>` makes the value of something other than a variable (`?l` of `?l <=> []`): its value
-    // is that side's, whose own variables are the clause's, read here in their turn.
+    let every = every_instance_vars(kb, site, st);
+    // The variables a `<=>` makes the value of something other than a variable (`?l` of `?l <=>
+    // []`): an argument that is one fixes the column it is at, and is named after a free one.
     let defined = defined_by_a_value(kb, site);
-    let mut held: Vec<VarId> = Vec::new();
-    let mut seen_held = HashSet::new();
-    let typed: Vec<Value> = st
-        .var_types
-        .iter()
-        .filter(|(d, _)| !defined.contains(*d))
-        .map(|(_, ty)| ty.clone())
-        .collect();
-    for ty in typed {
-        let ty = walk_type_deep_value(kb, &st.subst, &ty);
-        crate::kb::node_occurrence::collect_value_type(kb, &ty, &mut held, &mut seen_held);
-    }
-    let every: Vec<VarId> = st
-        .every_instance
-        .iter()
-        .filter_map(|v| walked_var(kb, &st.subst, *v))
-        .filter(|v| !held.iter().any(|h| h.raw() == v.raw()))
-        .collect();
     for CitedGoal {
         functor,
         goal,

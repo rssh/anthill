@@ -289,7 +289,7 @@ fn every_operation_the_interpreter_registers_is_interpreter_mapped() {
         .host_op_mappings()
         .iter()
         .filter(|m| m.lang == INTERPRETER_LANG)
-        .filter_map(|m| m.op)
+        .filter_map(|m| m.member)
         .collect();
     for qn in MIGRATED {
         let sym = kb

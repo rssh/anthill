@@ -444,21 +444,21 @@ impl HostOpTable {
     pub fn from_kb(kb: &KnowledgeBase) -> Result<Self, CppCodegenError> {
         let mut by_op = HashMap::new();
         for m in kb.host_op_mappings().iter().filter(|m| m.lang == CPP_LANG) {
-            // `op` is `None` only when the loader already refused this mapping (the
+            // `member` is `None` only when the loader already refused this mapping (the
             // carrier declares no such operation, or the name is not an operation),
             // so the load errored and there is nothing to key. Same reasoning as
             // `register_operation_mappings`.
-            let Some(sym) = m.op else { continue };
+            let Some(sym) = m.member else { continue };
             let subject = format!(
                 "operation_map maps `{}` to the C++ template {:?}",
-                m.op_qn, m.host_fn
+                m.member_qn, m.host_fn
             );
             let arity = anthill_core::kb::op_info::declared_arity(kb, sym).ok_or_else(|| {
                 CppCodegenError {
                     message: format!(
                         "{subject}, but `{}` has no recorded signature — cpp-gen cannot check \
                          the template against an arity it does not know",
-                        m.op_qn
+                        m.member_qn
                     ),
                 }
             })?;
@@ -497,7 +497,7 @@ impl HostOpTable {
                         "{subject}, but `{}` takes {arity} argument(s) and the template uses \
                          {rendered_slots}. Each argument must appear EXACTLY ONCE as \
                          `$1`..`${arity}`",
-                        m.op_qn
+                        m.member_qn
                     ),
                 });
             }
@@ -552,10 +552,10 @@ impl HostConstTable {
             .iter()
             .filter(|m| m.lang == CPP_LANG)
         {
-            // `const_sym` is `None` only when the loader already refused this mapping
+            // `member` is `None` only when the loader already refused this mapping
             // (the carrier declares no such const, or the name is not a const), so the
             // load errored and there is nothing to key. Same reasoning as `HostOpTable`.
-            let Some(sym) = m.const_sym else { continue };
+            let Some(sym) = m.member else { continue };
             by_const.insert(sym, m.host_fn.clone());
         }
         Self { by_const }

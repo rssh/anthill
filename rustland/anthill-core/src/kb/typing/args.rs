@@ -1004,6 +1004,16 @@ pub(super) fn gather_args_into_tuple(
         .map(|((label, _), (_, ty))| (*label, ty.clone()))
         .collect();
     let a_positional = named_tuple_value(kb, &positional, occ.span, occ.owner);
+    if let Some(tupled) = tupled_form_spread_into(kb, occ, &components) {
+        // Typed at this typing's `A`, as the tuple built below would be. A typing stamps every
+        // node it hands back, the ones it reuses as they are included (`TypeBuildFrame::Stamp`),
+        // and the call above it is stamped next; the tuple is reused without being visited, so it
+        // is stamped here, or it would hold an earlier typing's type under this one's call.
+        if let Some(Expr::Apply { pos_args, .. }) = tupled.as_expr() {
+            pos_args[0].set_inferred_type(a_positional);
+        }
+        return Some(tupled);
+    }
     let tuple_node = synthesize_named_tuple_literal(kb, occ, components, a_positional);
     let pass = crate::kb::simp_rewrite::simp_pass(kb);
     Some(NodeOccurrence::synthesized_expr(
@@ -1018,6 +1028,65 @@ pub(super) fn gather_args_into_tuple(
         pass,
         occ.owner,
     ))
+}
+
+/// The tupled form `occ` was spread from, where it is the one [`gather_args_into_tuple`] is about
+/// to build: a call of a function value TYPED AGAIN — a sealed body under the typer oracle, every
+/// body of a load nothing seals — comes in tupled, `f((_1: x, _2: y))`, is spread to `f(x, y)`
+/// ([`spread_one_tuple_argument`], which spreads every one tuple of a function value at a tuple
+/// `A`) and gathered here once more. Where the callee, the labels and the component nodes are
+/// the ones the tupled call holds, that call IS the result, and is handed back as it is rather
+/// than copied: a copy is a new tree wrapping the old one's provenance, so a body grew at every
+/// typing and the oracle read each sealed body that applies a function value as REWRITTEN.
+/// WI-20261205-ZJNDG; MEASURED before: `Delay.delayForce` (`t()`), `List.foldLeft` and
+/// `List.foldRight` (`f(…)`) came back from a second typing as new trees, 445 → 991, 1 295 →
+/// 2 615 and 1 795 → 4 615 lines of `Debug`, the same once provenance and the fresh skolems of
+/// the typing were set aside. `None` wherever it differs, and gather builds as before.
+fn tupled_form_spread_into(
+    kb: &mut KnowledgeBase,
+    occ: &Rc<NodeOccurrence>,
+    components: &[(Symbol, Rc<NodeOccurrence>)],
+) -> Option<Rc<NodeOccurrence>> {
+    let spread = kb.register_pass("anthill.typer.one_tuple_argument_list");
+    if occ.synthesized_by() != Some(spread) {
+        return None;
+    }
+    let tupled = occ.synthesized_from()?;
+    let unadorned = |e: &Expr| match e {
+        Expr::Apply {
+            functor,
+            named_args,
+            type_args,
+            recv_type,
+            ..
+        } if named_args.is_empty() && type_args.is_empty() && recv_type.is_none() => Some(*functor),
+        _ => None,
+    };
+    let (Some(Expr::Apply { pos_args, .. }), Some(functor)) =
+        (tupled.as_expr(), tupled.as_expr().and_then(unadorned))
+    else {
+        return None;
+    };
+    if occ.as_expr().and_then(unadorned) != Some(functor) || pos_args.len() != 1 {
+        return None;
+    }
+    let Some(Expr::Constructor {
+        name,
+        pos_args: none,
+        named_args: held,
+        ..
+    }) = pos_args[0].as_expr()
+    else {
+        return None;
+    };
+    let same = Some(*name) == kb.tuple_literal_sym
+        && none.is_empty()
+        && held.len() == components.len()
+        && held
+            .iter()
+            .zip(components)
+            .all(|((l0, c0), (l, c))| l0 == l && Rc::ptr_eq(c0, c));
+    same.then(|| Rc::clone(tupled))
 }
 
 /// ONE TUPLE IS ALWAYS THE ARGUMENT LIST (kernel-language §4.4): `f(t)`, for any one argument

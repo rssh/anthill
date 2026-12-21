@@ -276,10 +276,7 @@ fn seed_citation_params(
             return Err(TypeError::Other {
                 site: TypeError::here(),
                 span,
-                context: TypeErrorContext::Rule {
-                    name: sym,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(sym, RuleField::Whole),
                 expected: format!(
                     "a receiver bracket on `{}`, the sort that declares `{}`",
                     kb.qualified_name_of(owner),
@@ -956,10 +953,7 @@ pub(super) fn relation_reference_type_applied(
     let arg_err = |kb: &KnowledgeBase, msg: String| TypeError::Other {
         site: TypeError::here(),
         span,
-        context: TypeErrorContext::Rule {
-            name: sym,
-            field: RuleField::Whole,
-        },
+        context: TypeErrorContext::rule(sym, RuleField::Whole),
         expected: "supplied arguments that bind the relation's free columns".to_string(),
         actual: format!("{} (relation `{}`)", msg, kb.qualified_name_of(sym)),
     };
@@ -1679,10 +1673,7 @@ pub(super) fn citation_misfit_error(
         let error = TypeError::Other {
             site: TypeError::here(),
             span: Some(at.span),
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: format!("one requirement of the citing declaration for `{requirement}`"),
             actual: format!(
                 "the citation of `{}` needs `{requirement}`, which two requirements of the citing \
@@ -1704,10 +1695,7 @@ pub(super) fn citation_misfit_error(
         let error = TypeError::Other {
             site: TypeError::here(),
             span: Some(at.span),
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: format!("a type for '{}' at this citation", kb.local_name_of(*param)),
             actual: unfixed_at_goal_text(kb, relation, *clause_relation, *callee, *sort, *param, columns),
         };
@@ -1727,20 +1715,14 @@ pub(super) fn citation_misfit_error(
         CarriedMisfit::SupplierTie { why } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: "a dictionary the provisions build for this citation".to_string(),
             actual: why,
         },
         CarriedMisfit::EveryInstance { open } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: "a type this citation fixes for each `SortDomain` its columns read".to_string(),
             actual: every_instance_refusal_text(kb, relation, &open, true),
         },
@@ -1767,10 +1749,7 @@ pub(super) fn citation_misfit_error(
             TypeError::Other {
                 site: TypeError::here(),
                 span,
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Whole),
                 expected: format!("a `{requirement}` the citing operation holds"),
                 actual: format!(
                     "{citer} cites `{}` at {whose}, and holds no `SortDomain` there. A relation \
@@ -1786,10 +1765,7 @@ pub(super) fn citation_misfit_error(
         } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: "a requirement suppliable at this citation".to_string(),
             actual: format!(
                 "requirement `{requirement}` of `{}` cannot be supplied for the citation \
@@ -1806,10 +1782,7 @@ pub(super) fn citation_misfit_error(
             TypeError::Other {
                 site: TypeError::here(),
                 span,
-                context: TypeErrorContext::Rule {
-                    name: relation,
-                    field: RuleField::Whole,
-                },
+                context: TypeErrorContext::rule(relation, RuleField::Whole),
                 expected: format!(
                     "a supplied `{binder_name}: {}` slot (write it in the type, or declare it)",
                     kb.qualified_name_of(spec),
@@ -1839,10 +1812,7 @@ pub(super) fn citation_misfit_error(
         } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: format!(
                 "one provider of `{}` for a read of the clause",
                 kb.qualified_name_of(spec)
@@ -1859,10 +1829,7 @@ pub(super) fn citation_misfit_error(
         } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: format!(
                 "the caller's slot `{}.{}`, whose requirement a read of the clause is",
                 kb.local_name_of(param),
@@ -1897,10 +1864,7 @@ pub(super) fn citation_misfit_error(
         } => TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: relation,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(relation, RuleField::Whole),
             expected: "one slot of the caller's frame for a read of the clause"
                 .to_string(),
             actual: contested_account(kb, param, binder, other),
@@ -2512,10 +2476,7 @@ fn goal_edge_citation(
         TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: callee,
-                field: RuleField::Whole,
-            },
+            context: TypeErrorContext::rule(callee, RuleField::Whole),
             expected: "a goal whose arguments bind the relation's columns".to_string(),
             actual: format!("{} (relation `{}`)", e.message(kb), kb.qualified_name_of(callee)),
         }
@@ -3407,19 +3368,7 @@ fn carried_slot_reading(
             if !a_variable && !written_witness {
                 continue;
             }
-            // [`carried_slot`]'s invariant: the declaration order and the chain's agree, and
-            // pinning by either where they do not would answer a real goal with a wrong
-            // provider.
-            let entry = dict_chain_index(kb, base, &slot)
-                .and_then(|i| entries.entries().get(i).cloned())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "named slot `{}` of `{}` has no dictionary position demanding its \
-                         spec — declaration and dictionary-chain order have drifted",
-                        kb.local_name_of(slot.binder),
-                        kb.qualified_name_of(base),
-                    )
-                });
+            let entry = named_slot_chain_entry(kb, base, &slot, &entries);
             let Some(spec) = slot_spec_at_bindings(kb, base, &entry.spec, &bindings) else {
                 continue;
             };
@@ -4396,7 +4345,10 @@ pub(super) fn one_value_provider_term(kb: &mut KnowledgeBase, syms: &ProjectionS
 
 /// The operations of a one-value provider's dictionary ([`one_value_provider_term`]): `SortDomain`
 /// evidence, so `SortDomain`'s ([`evidence_ops`]). `None` in a KB with no `SortDomain`.
-pub(crate) fn one_value_provider_ops(kb: &KnowledgeBase, mark: Symbol) -> Option<DictionaryOps> {
+pub(crate) fn one_value_provider_ops(
+    kb: &mut KnowledgeBase,
+    mark: Symbol,
+) -> Option<DictionaryOps> {
     let sort_domain = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     Some(evidence_ops(kb, mark, sort_domain))
 }
@@ -4511,10 +4463,7 @@ fn relation_columns_and_params(
     let head_err = |kb: &KnowledgeBase, msg: &str| TypeError::Other {
         site: TypeError::here(),
         span,
-        context: TypeErrorContext::Rule {
-            name: sym,
-            field: RuleField::Whole,
-        },
+        context: TypeErrorContext::rule(sym, RuleField::Whole),
         expected: "a relation with a uniform, simple-variable head interface".to_string(),
         actual: format!("{} (rule `{}`)", msg, kb.qualified_name_of(sym)),
     };

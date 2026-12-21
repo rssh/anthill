@@ -1819,6 +1819,11 @@ pub enum ElementTypeSource {
 }
 
 impl TypeErrorContext {
+    /// A clause of the relation `name`, at `field`.
+    pub fn rule(name: Symbol, field: RuleField) -> Self {
+        TypeErrorContext::Rule { name, field }
+    }
+
     pub fn entity_name(&self, kb: &KnowledgeBase) -> String {
         match self {
             TypeErrorContext::EntityField { entity, .. } => kb.local_name_of(*entity).to_string(),

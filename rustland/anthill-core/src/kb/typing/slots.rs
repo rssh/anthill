@@ -340,10 +340,7 @@ pub(super) fn seed_rule_citation_bracket(
                 return Err(TypeError::Other {
                     site: TypeError::here(),
                     span,
-                    context: TypeErrorContext::Rule {
-                        name: relation,
-                        field: RuleField::Whole,
-                    },
+                    context: TypeErrorContext::rule(relation, RuleField::Whole),
                     expected: format!("a binding of `{name_text}` that the relation's clauses admit"),
                     actual: format!(
                         "the bracket binds `{name_text}` to {}, and a clause of `{}` fixes it to {}",
@@ -2129,16 +2126,8 @@ pub(super) fn project_forwarded_slot(
     let forward = forward_from(kb, &held, dep, caller_requires, ctx, syms);
     let untied = |kb: &mut KnowledgeBase| {
         Box::new(RequirementRefusal {
-            account_names_every_repair: false,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: render_requires_entry(kb, dep),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: String::new(),
-            pinned: None,
-            unprovided: None,
             untied: Some(UntiedForward::of(kb, owner, slot.binder, bound, ctx, &held)),
+            ..RequirementRefusal::bare(render_requires_entry(kb, dep), String::new())
         })
     };
     // No slot of the frame answers, or the one that does has no NAME — a chain that
@@ -2615,6 +2604,28 @@ pub(super) fn dict_chain_index(
         (Some(d), Some(s)) if same_sort_canonical(kb, d, s) => Some(slot.slot),
         _ => None,
     }
+}
+
+/// The entry of `chain`, `owner`'s dictionary chain, that named slot `slot` sits at
+/// ([`dict_chain_index`]). [`carried_slot`]'s invariant: the declaration order and the chain's
+/// agree, and pinning by either where they do not would answer a real goal with a wrong
+/// provider — a panic, not a verdict about the program.
+pub(super) fn named_slot_chain_entry(
+    kb: &mut KnowledgeBase,
+    owner: Symbol,
+    slot: &crate::kb::NamedRequirementSlot,
+    chain: &DictChain,
+) -> RequiresEntry {
+    dict_chain_index(kb, owner, slot)
+        .and_then(|i| chain.entries().get(i).cloned())
+        .unwrap_or_else(|| {
+            panic!(
+                "named slot `{}` of `{}` has no dictionary position demanding its spec — \
+                 declaration and dictionary-chain order have drifted",
+                kb.local_name_of(slot.binder),
+                kb.qualified_name_of(owner),
+            )
+        })
 }
 
 /// WI-841/WI-844 — add one selection, upholding the invariant EVERY producer shares: at

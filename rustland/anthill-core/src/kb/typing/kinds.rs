@@ -458,15 +458,10 @@ pub(super) fn check_call_effect_rows(
         };
         let refusal = RequirementRefusal {
             account_names_every_repair: true,
-            no_scope_route: false,
-            construction_carries_repair: false,
-            dep_text: format!("anthill.prelude.EffectsRuntime[Effects = {shown}]"),
-            unconstrained: Vec::new(),
-            refused_covers: Vec::new(),
-            construction: account,
-            pinned: None,
-            unprovided: None,
-            untied: None,
+            ..RequirementRefusal::bare(
+                format!("anthill.prelude.EffectsRuntime[Effects = {shown}]"),
+                account,
+            )
         };
         return Err(TypeError::UnsatisfiableRequirement {
             span,

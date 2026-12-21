@@ -1863,10 +1863,7 @@ pub(super) fn compute_branch_join_type(
 ) -> Result<Value, TypeError> {
     // Intern once up front so the type-lattice borrows below can take
     // `kb` immutably without colliding with a deferred `kb.intern`.
-    let branch_ctx = TypeErrorContext::Rule {
-        name: kb.intern(construct),
-        field: RuleField::Whole,
-    };
+    let branch_ctx = TypeErrorContext::rule(kb.intern(construct), RuleField::Whole);
     // WI-342: branch types are carrier-agnostic `Value`s (a branch may be a
     // `Value::Node` lambda arrow). The join returns one of them — no
     // re-grounding. `TypeError` fields are `Value` (S2), so the branch carrier

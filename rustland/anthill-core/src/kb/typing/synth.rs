@@ -409,6 +409,27 @@ pub enum ResolutionResult {
 }
 
 impl ResolutionResult {
+    /// No provider answers `goal`, the goal its caller asked about: `hint` says why.
+    pub(super) fn no_match(kb: &KnowledgeBase, goal: &SortGoal, hint: String) -> Self {
+        ResolutionResult::NoMatch {
+            goal_text: format_goal(kb, goal),
+            hint,
+            spec: goal.spec_sort,
+            forwarded: false,
+        }
+    }
+
+    /// What is in scope does not decide `goal`, the goal its caller asked about: `hint` says
+    /// why.
+    pub(super) fn undecided(kb: &KnowledgeBase, goal: &SortGoal, hint: String) -> Self {
+        ResolutionResult::Undecided {
+            goal_text: format_goal(kb, goal),
+            hint,
+            spec: goal.spec_sort,
+            forwarded: false,
+        }
+    }
+
     /// WI-865 — mark a FAILURE as being about a goal BELOW the one its receiver asked
     /// for, and answer that question back.
     ///
@@ -740,12 +761,7 @@ fn own_dictionary_of_unprovided_sort(
     if !own || provides_rows_of_spec(kb, spec).next().is_some() {
         return None;
     }
-    let refuse = |kb: &KnowledgeBase, hint: String| ResolutionResult::NoMatch {
-        goal_text: format_goal(kb, goal),
-        hint,
-        spec: goal.spec_sort,
-        forwarded: false,
-    };
+    let refuse = |kb: &KnowledgeBase, hint: String| ResolutionResult::no_match(kb, goal, hint);
     if let Some(op) = crate::kb::op_requirements::operations_of_sort(kb, spec)
         .into_iter()
         .find(|&op| {
@@ -998,16 +1014,15 @@ pub(super) fn contested_slot_refusal(
     else {
         return None;
     };
-    Some(ResolutionResult::Undecided {
-        goal_text: format_goal(kb, goal),
-        hint: format!(
+    Some(ResolutionResult::undecided(
+        kb,
+        goal,
+        format!(
             "the frame's slots for `{}`: {}",
             format_goal(kb, goal),
             contested_account(kb, param, binder, other)
         ),
-        spec: goal.spec_sort,
-        forwarded: false,
-    })
+    ))
 }
 
 pub(super) fn scope_chain_cover(
@@ -1473,16 +1488,15 @@ fn tuple_instance(
     if tuple_spec == TupleSpec::Eq {
         if let Some(at_partial) = spec_goal_at(kb, partial_eq, &ty) {
             if written_at_tuple(kb, &at_partial, scope) {
-                return Some(ResolutionResult::NoMatch {
-                    goal_text: format_goal(kb, goal),
-                    hint: format!(
+                return Some(ResolutionResult::no_match(
+                    kb,
+                    goal,
+                    format!(
                         "the tuple's `PartialEq` is a written provision, {}, so its `Eq` is not \
                          derived: write `provides anthill.prelude.Eq[…]` at the tuple beside it",
                         format_goal(kb, &at_partial)
                     ),
-                    spec: goal.spec_sort,
-                    forwarded: false,
-                });
+                ));
             }
         }
     }
@@ -1611,12 +1625,11 @@ fn row_type_value_instance(
         return None;
     }
     let rows = kb.try_resolve_symbol("anthill.prelude.TypeExtractor.EffectsRows")?;
-    let refused = |kb: &KnowledgeBase, why: &str| ResolutionResult::NoMatch {
-        goal_text: format_goal(kb, goal),
-        hint: why.to_string(),
-        spec: goal.spec_sort,
-        forwarded: false,
-    };
+    let refused = |kb: &KnowledgeBase, why: &str| ResolutionResult::no_match(
+        kb,
+        goal,
+        why.to_string(),
+    );
     let ty = ty.clone();
     let Some((present, tails, absent)) = decompose_effect_row_raw(kb, &Substitution::new(), &ty) else {
         return Some(refused(kb, "the effect row is not one the typer reads"));
@@ -1701,18 +1714,17 @@ fn sort_type_value_instance(
                 // tuple's, which speaks of components.
                 let Some(sub) = spec_goal_at(kb, goal.spec_sort, &arg) else {
                     stack.pop();
-                    return Some(ResolutionResult::NoMatch {
-                        goal_text: format_goal(kb, goal),
-                        hint: format!(
+                    return Some(ResolutionResult::no_match(
+                        kb,
+                        goal,
+                        format!(
                             "a sort's `{0}` is made from its type arguments', and no goal of `{0}` \
                              can be built at its argument `{1} = {2}`: `{0}` names no parameter",
                             kb.qualified_name_of(goal.spec_sort),
                             kb.local_name_of(p),
                             format_value_for_goal(kb, &arg),
                         ),
-                        spec: goal.spec_sort,
-                        forwarded: false,
-                    });
+                    ));
                 };
                 match resolve_inner(kb, &sub, scope, stack, None, None, rung, &mut None) {
                     ResolutionResult::Resolved(node) => node,
@@ -2021,16 +2033,15 @@ fn unmet_requirement_of_a_named_type(
             // refused": the test is the types' shape, so the asking MAY never end — one that
             // would stop a turn later is refused too.
             let (was, now) = (format_value_for_goal(kb, &earlier), format_value_for_goal(kb, &ty));
-            let refusal = ResolutionResult::NoMatch {
-                goal_text: format_goal(kb, goal),
-                hint: format!(
+            let refusal = ResolutionResult::no_match(
+                kb,
+                goal,
+                format!(
                     "asking the `requires` of `{was}` asks those of `{now}`, which is `{was}` \
                      with parts added: a type asked again with parts added is refused, as such \
                      asking may never end"
                 ),
-                spec: goal.spec_sort,
-                forwarded: false,
-            };
+            );
             let top = TopFailure {
                 provider: sort,
                 at: FailedAt::OfType { goal: goal.clone() },
@@ -2169,18 +2180,17 @@ pub(super) fn instance_built_by_the_resolver(kb: &KnowledgeBase, goal: &SortGoal
 /// The refusal of a tuple's instance of a spec laid out over one slot of its chain, `slot`
 /// (`Eq` over `PartialEq`, `Hash` over `Eq`), where the spec's chain is another.
 fn tuple_chain_refusal(kb: &KnowledgeBase, goal: &SortGoal, slot: Symbol, chain_len: usize) -> ResolutionResult {
-    ResolutionResult::NoMatch {
-        goal_text: format_goal(kb, goal),
-        hint: format!(
+    ResolutionResult::no_match(
+        kb,
+        goal,
+        format!(
             "a tuple's `{}` is laid out as `{}`'s slot, and `{}`'s chain holds {chain_len} specs, \
              not that one alone",
             kb.qualified_name_of(goal.spec_sort),
             kb.qualified_name_of(slot),
             kb.qualified_name_of(goal.spec_sort),
         ),
-        spec: goal.spec_sort,
-        forwarded: false,
-    }
+    )
 }
 
 /// The provisions no program may write about tuples (proposal 004's extension): a `provides
@@ -2260,17 +2270,16 @@ fn component_goal_unbuilt(
     spec: Symbol,
     component: &Value,
 ) -> ResolutionResult {
-    ResolutionResult::NoMatch {
-        goal_text: format_goal(kb, goal),
-        hint: format!(
+    ResolutionResult::no_match(
+        kb,
+        goal,
+        format!(
             "a tuple's `{}` is its components', and no goal of `{}` can be built at its component `{}`",
             kb.qualified_name_of(goal.spec_sort),
             kb.qualified_name_of(spec),
             format_value_for_goal(kb, component)
         ),
-        spec: goal.spec_sort,
-        forwarded: false,
-    }
+    )
 }
 
 pub(super) fn resolve_inner<'a>(
@@ -2425,9 +2434,10 @@ pub(super) fn resolve_inner<'a>(
     // provision whose condition this is must not be taken out of the candidates for it.
     if pinned.is_none() {
         if let Some((first, second)) = scope_requirement_tie(kb, scope, goal, at_call_goal) {
-            return ResolutionResult::Undecided {
-                goal_text: format_goal(kb, goal),
-                hint: format!(
+            return ResolutionResult::undecided(
+                kb,
+                goal,
+                format!(
                     "the enclosing declaration states two requirements that answer `{}`, \
                      `{}` and `{}` — one sort at one type under two names — and nothing \
                      where it is needed says which",
@@ -2435,9 +2445,7 @@ pub(super) fn resolve_inner<'a>(
                     kb.local_name_of(first),
                     kb.local_name_of(second),
                 ),
-                spec: goal.spec_sort,
-                forwarded: false,
-            };
+            );
         }
     }
     for (i, ar) in scope_entries.iter().enumerate() {
@@ -2544,16 +2552,15 @@ pub(super) fn resolve_inner<'a>(
     // each answer would ask again at a larger type, a goal no stack holds twice, so the walk
     // did not end. Its declaration is refused for it (`load_phase_inner`).
     if let Some(requirement) = growing_self_requirement(kb, goal.spec_sort) {
-        return ResolutionResult::NoMatch {
-            goal_text: format_goal(kb, goal),
-            hint: format!(
+        return ResolutionResult::no_match(
+            kb,
+            goal,
+            format!(
                 "the contract of `{}` asks for it again at a larger type, {requirement}, so no \
                  resolution of it ends",
                 kb.qualified_name_of(goal.spec_sort)
             ),
-            spec: goal.spec_sort,
-            forwarded: false,
-        };
+        );
     }
     if stack.iter().any(|g| goals_equal(kb, g, goal)) {
         let mut path: Vec<String> = stack.iter().map(|g| format_goal(kb, g)).collect();
@@ -2730,9 +2737,10 @@ pub(super) fn resolve_inner<'a>(
         // must not be taken out of the candidates for.
         if let Some((sym, written, bound)) = conflict {
             stack.pop();
-            return ResolutionResult::Undecided {
-                goal_text: format_goal(kb, goal),
-                hint: format!(
+            return ResolutionResult::undecided(
+                kb,
+                goal,
+                format!(
                     "the call selected `{w}` for {spec} with `{p} = {written}`, where the goal \
                      fixes its `{p}` at `{bound}`",
                     w = kb.local_name_of(witness),
@@ -2741,9 +2749,7 @@ pub(super) fn resolve_inner<'a>(
                     written = type_display_name_value(kb, &written),
                     bound = type_display_name_value(kb, &bound),
                 ),
-                spec: goal.spec_sort,
-                forwarded: false,
-            };
+            );
         }
         if let Some(open) = candidates
             .first()
@@ -2751,9 +2757,10 @@ pub(super) fn resolve_inner<'a>(
             .filter(|open| !open.is_empty())
         {
             stack.pop();
-            return ResolutionResult::Undecided {
-                goal_text: format_goal(kb, goal),
-                hint: format!(
+            return ResolutionResult::undecided(
+                kb,
+                goal,
+                format!(
                     "the call selected `{w}` for {spec}, and nothing fixes its {params}, \
                      which its `requires` read and the goal does not give: write {them} in the \
                      bracket, `{spec_short} = {w}[{written}]`",
@@ -2764,9 +2771,7 @@ pub(super) fn resolve_inner<'a>(
                     spec_short = short_name_of(kb.qualified_name_of(goal.spec_sort)),
                     written = open.iter().map(|p| format!("{p} = …")).collect::<Vec<_>>().join(", "),
                 ),
-                spec: goal.spec_sort,
-                forwarded: false,
-            };
+            );
         }
     }
 
@@ -2821,12 +2826,11 @@ pub(super) fn resolve_inner<'a>(
                 )
             })
             .collect();
-        return ResolutionResult::NoMatch {
-            goal_text: format_goal(kb, goal),
-            hint: format!("no provider is chosen here: {}", named.join("; ")),
-            spec: goal.spec_sort,
-            forwarded: false,
-        };
+        return ResolutionResult::no_match(
+            kb,
+            goal,
+            format!("no provider is chosen here: {}", named.join("; ")),
+        );
     }
 
     if candidates.is_empty() {
@@ -3066,9 +3070,10 @@ pub(super) fn resolve_inner<'a>(
     // read as absent, the provision whose condition this is would be taken out for a rival.
     if let Some(op) = unsupplied_operation(kb, goal.spec_sort, chosen_impl_sort) {
         stack.pop();
-        return ResolutionResult::Undecided {
-            goal_text: format_goal(kb, goal),
-            hint: format!(
+        return ResolutionResult::undecided(
+            kb,
+            goal,
+            format!(
                 "its provider `{}` supplies no `{}` that runs, and `{}` has no body: give \
                  `{}` a member `{}`",
                 kb.qualified_name_of(chosen_impl_sort),
@@ -3077,9 +3082,7 @@ pub(super) fn resolve_inner<'a>(
                 kb.qualified_name_of(chosen_impl_sort),
                 short_name_of(kb.qualified_name_of(op)),
             ),
-            spec: goal.spec_sort,
-            forwarded: false,
-        };
+        );
     }
 
     let (sub_goals, provider_half, written_slots, written_source) = match admission {
@@ -3516,17 +3519,16 @@ fn cyclic_specificity(
         .map(|&i| format!("`{}`", kb.qualified_name_of(candidates[i].impl_sort)))
         .collect();
     AdmissionRefusal {
-        result: ResolutionResult::Undecided {
-            goal_text: format_goal(kb, goal),
-            hint: format!(
+        result: ResolutionResult::undecided(
+            kb,
+            goal,
+            format!(
                 "the provisions of `{}` by {} each have another more specific than it, so \
                  none is asked first: the specificity order among their heads is cyclic",
                 kb.qualified_name_of(goal.spec_sort),
                 names.join(", "),
             ),
-            spec: goal.spec_sort,
-            forwarded: false,
-        },
+        ),
         report: None,
     }
 }
@@ -3549,12 +3551,7 @@ fn undecided_beside_others(kb: &KnowledgeBase, goal: &SortGoal, u: Unmet) -> Adm
         account_of_unmet(kb, &u.failure),
     );
     AdmissionRefusal {
-        result: ResolutionResult::Undecided {
-            goal_text: format_goal(kb, goal),
-            hint,
-            spec: goal.spec_sort,
-            forwarded: false,
-        },
+        result: ResolutionResult::undecided(kb, goal, hint),
         report: Some(TopFailure {
             provider: u.provider,
             at: u.at,
@@ -4283,12 +4280,7 @@ impl SlotFailure {
             // serve here, which is no absence — read as one, a provision whose condition this
             // is would be taken out of the candidates for a rival to answer.
             SlotFailure::Refused(hint) => (
-                ResolutionResult::Undecided {
-                    goal_text: format_goal(kb, goal),
-                    hint,
-                    spec: goal.spec_sort,
-                    forwarded: false,
-                },
+                ResolutionResult::undecided(kb, goal, hint),
                 FailedAt::Refused,
             ),
             SlotFailure::Beneath(failure) => (

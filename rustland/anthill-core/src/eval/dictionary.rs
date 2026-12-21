@@ -564,7 +564,28 @@ impl DictionaryOps {
     }
 
     /// The operations `pairs` names, `(spec op, implementation)`, in the order given.
-    pub(crate) fn from_pairs(pairs: &[(Symbol, Symbol)]) -> DictionaryOps {
+    ///
+    /// WI-20261205-ZJNDG — the value is a positional tuple, one component per operation and
+    /// two per pair, and a tuple is read by its `_N` labels (`term_view`'s
+    /// `tuple_positional_key`, which panics on a label never interned). Eval interns the
+    /// labels of a tuple it builds, and the typer and the loader those of a tuple they type;
+    /// this one is built by hand, its width the spec's operation count, which no tuple of the
+    /// program need reach. So it interns them here, where the width is known. MEASURED before:
+    /// the standard library's load leaves `_1` … `_33` interned, a later load whose guarded
+    /// call packs a value of a sort with 43 operations panicked at `_34`; and one call over the
+    /// library and a program (`ANTHILL_TEST_FRESH_LOAD=1`) types the program before anything
+    /// interns `_4`, so `head(cons(7, nil))`'s guard, over `List`'s 17-wide `Stream`
+    /// dictionary, panicked at `_4`.
+    pub(crate) fn from_pairs(kb: &mut KnowledgeBase, pairs: &[(Symbol, Symbol)]) -> DictionaryOps {
+        if !pairs.is_empty() {
+            kb.intern_positional_labels(pairs.len().max(2));
+        }
+        Self::of_pairs(pairs)
+    }
+
+    /// [`Self::from_pairs`] where the labels are already interned: `pairs` were read off a tuple
+    /// of that width ([`Self::of_view`]), whose view read them.
+    fn of_pairs(pairs: &[(Symbol, Symbol)]) -> DictionaryOps {
         if pairs.is_empty() {
             return DictionaryOps::none();
         }
@@ -649,7 +670,7 @@ impl DictionaryOps {
             };
             pairs.push((symbol(&op)?, symbol(&implementation)?));
         }
-        Some(DictionaryOps::from_pairs(&pairs))
+        Some(DictionaryOps::of_pairs(&pairs))
     }
 }
 

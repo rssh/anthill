@@ -1708,7 +1708,12 @@ pub struct KnowledgeBase {
     // Entity-of indexes: entity → parent sort (1-level, non-transitive).
     // Materialized indexes for EntityOf(entity, parent) facts.
     sort_entities: HashMap<Decl, Vec<Symbol>>, // sort → its entity constructors (WI-697 finished: by SYMBOL)
-    entity_parent: HashMap<Decl, Symbol>, // entity ctor SYMBOL → its parent sort NAME (WI-697, both halves)
+    // entity ctor SYMBOL → its parent sort NAME (WI-697, both halves). In the order the
+    // constructors are registered, which is the order they are written: a sort's as its body
+    // loads, item by item, file by file; the prelude's `nil`, `cons`, `none`, `some` at the
+    // bootstrap, as their files write them (WI-20261011-6GMCN). Nothing removes an entry, and a
+    // constructor registered again keeps its place.
+    entity_parent: indexmap::IndexMap<Decl, Symbol>,
     sort_info: HashMap<Decl, SortKind>,
 
     // Discrimination tree index for structural term matching
@@ -3325,7 +3330,7 @@ pub struct KnowledgeBase {
     // and `is_interpreter_mapped_op` for why the indexes differ.
     host_mapped_ops: std::collections::HashSet<Symbol>,
     interpreter_mapped_ops: std::collections::HashSet<Symbol>,
-    host_op_mappings: Vec<load::HostOperationMapping>,
+    host_op_mappings: Vec<load::HostMapping>,
     // WI-880 — the VALIDATED registration list derived from `host_op_mappings`: each
     // mapping's `host_fn` key already resolved to its function and its arity already
     // checked against the declaration, under BOTH spellings of the operation's symbol.
@@ -3353,7 +3358,7 @@ pub struct KnowledgeBase {
     // (`const_map`). Written by `load::build_host_const_mappings`. No membership
     // index alongside it, unlike `host_op_mappings`: a const is a value source read
     // by `force_const`, not a dispatch target the typer routes on.
-    host_const_mappings: Vec<load::HostConstMapping>,
+    host_const_mappings: Vec<load::HostMapping>,
     // WI-860 (058 §3.6) — the materialized `default_provider` relation. Written by
     // `defaults::build_default_provider_index` once every `SortProvidesInfo` fact is
     // asserted. `None` on a KB that never ran that pass, which is NOT the same as an
@@ -3667,7 +3672,7 @@ impl KnowledgeBase {
             loaded_rule_frontier: None,
             by_domain: HashMap::new(),
             sort_entities: HashMap::new(),
-            entity_parent: HashMap::new(),
+            entity_parent: indexmap::IndexMap::new(),
             sort_info: HashMap::new(),
             discrim: SubstTree::new(),
             fact_dedup: HashMap::new(),
@@ -9378,8 +9383,16 @@ impl KnowledgeBase {
             .filter(|&p| p != functor.plain())
     }
 
+    /// Every registered constructor, in the order they are written (`entity_parent`'s order)
+    /// — free-standing entities, each its own sort, among them.
+    pub(crate) fn constructors_in_written_order(&self) -> impl Iterator<Item = Symbol> + '_ {
+        self.entity_parent.keys().map(|d| d.sym())
+    }
+
     /// All entity-constructor functor symbols whose parent sort is `sort_sym`
-    /// (WI-397). Enumerated from the entity→parent index, which holds every
+    /// (WI-397), in the order they are written (WI-20261011-6GMCN): `Result`'s are `[ok,
+    /// err]`, and a derivation that walks them files its conditions in that order. Enumerated
+    /// from the entity→parent index, which holds every
     /// registered entity; the returned symbols are exactly the
     /// [`Self::entity_field_types`] keys (both the index key and the field-types
     /// key come from `remap_name(entity.name)` — `name_to_sort_term` builds the
@@ -12296,6 +12309,23 @@ impl KnowledgeBase {
             entry.check_only_bounds.iter().all(|d| entry.type_bounds.iter().any(|(b, _)| b == d)),
             "a writer of a clause's bounds keeps its check-only columns' bounds",
         );
+    }
+
+    /// Prepend `var` to `id`'s frame, its bounds kept ([`Self::extend_rule_frame_with_bounds`]):
+    /// the De Bruijn index `var` takes, the frame's old length.
+    pub(crate) fn prepend_rule_frame_var(&mut self, id: RuleId, var: VarId) -> u32 {
+        let index = self.rule_globals(id).len() as u32;
+        let bounds = self.rule_type_bounds(id).to_vec();
+        self.extend_rule_frame_with_bounds(id, &[var], bounds);
+        index
+    }
+
+    /// A fresh variable named `name` for each De Bruijn index of `id` — its frame's length,
+    /// or its arity where that is larger — the `i`-th for index `i`: what its terms are
+    /// opened with to be read at a goal.
+    pub(crate) fn fresh_rule_frame(&mut self, id: RuleId, name: Symbol) -> Vec<VarId> {
+        let frame_len = (self.rule_arity(id) as usize).max(self.rule_globals(id).len());
+        (0..frame_len).map(|_| self.fresh_var(name)).collect()
     }
 
     /// WI-20260903-FCZ3N — install this equation's WRITTEN RHS occurrence (see the
@@ -15735,7 +15765,7 @@ impl KnowledgeBase {
     /// WI-876 — the cached `operation_map` entries, in load order. Read by the host
     /// runtime's builtin registration, which needs the host function name as well
     /// as the operation. See `load::build_host_op_mappings` for why it is cached.
-    pub fn host_op_mappings(&self) -> &[load::HostOperationMapping] {
+    pub fn host_op_mappings(&self) -> &[load::HostMapping] {
         &self.host_op_mappings
     }
 
@@ -15763,14 +15793,14 @@ impl KnowledgeBase {
     /// runtime's `register_const_mappings` (which registers the `lang == "rust"`
     /// value sources) and by cpp-gen's `HostConstTable` (which keeps the `lang ==
     /// "cpp"` expressions). See `load::build_host_const_mappings` for why it is cached.
-    pub fn host_const_mappings(&self) -> &[load::HostConstMapping] {
+    pub fn host_const_mappings(&self) -> &[load::HostMapping] {
         &self.host_const_mappings
     }
 
     /// Replace the const-mapping cache. Sole caller: `load::build_host_const_mappings`.
     /// No membership index to rebuild — a const is a `force_const` value source, not a
     /// dispatch target — so this is a plain store, unlike `set_host_op_mappings`.
-    pub(crate) fn set_host_const_mappings(&mut self, mappings: Vec<load::HostConstMapping>) {
+    pub(crate) fn set_host_const_mappings(&mut self, mappings: Vec<load::HostMapping>) {
         self.host_const_mappings = mappings;
     }
 
@@ -15792,7 +15822,7 @@ impl KnowledgeBase {
     /// WI-886 — and for the same reason the LANGUAGE must split them: the interpreter
     /// registers `lang == "rust"` entries only, so a cpp mapping belongs in the
     /// program-wide index and NOT in the interpreter's.
-    pub(crate) fn set_host_op_mappings(&mut self, mappings: Vec<load::HostOperationMapping>) {
+    pub(crate) fn set_host_op_mappings(&mut self, mappings: Vec<load::HostMapping>) {
         // WI-880 — the validated registration list is derived from these, so it dies
         // with them. `OnceCell::take` rather than a field assignment so that adding a
         // field to this struct cannot silently skip the invalidation.
@@ -15805,7 +15835,7 @@ impl KnowledgeBase {
         let mut index = std::collections::HashSet::new();
         let mut interp_index = std::collections::HashSet::new();
         for m in &mappings {
-            let Some(sym) = m.op else { continue };
+            let Some(sym) = m.member else { continue };
             let canon = self.canonical_sym(sym);
             index.insert(sym);
             index.insert(canon);

@@ -1724,7 +1724,7 @@ pub(crate) struct DispatchEntry {
 /// Memoized per key ([`KnowledgeBase::dictionary_ops_cache`]): a dictionary is built for every
 /// call the typer types through one.
 pub(crate) fn dictionary_operations(
-    kb: &KnowledgeBase,
+    kb: &mut KnowledgeBase,
     provider: Symbol,
     spec: Symbol,
     at: Option<TermId>,
@@ -1760,7 +1760,7 @@ pub(crate) fn dictionary_operations(
             Err(_) => {}
         }
     }
-    let built = answer.map(|()| crate::eval::dictionary::DictionaryOps::from_pairs(&pairs));
+    let built = answer.map(|()| crate::eval::dictionary::DictionaryOps::from_pairs(kb, &pairs));
     kb.dictionary_ops_cache.borrow_mut().insert(key, built.clone());
     built
 }
@@ -1788,7 +1788,11 @@ pub(crate) fn dictionary_operations_chosen(kb: &KnowledgeBase) -> ChosenOperatio
 /// declares now, and must answer what it answered. Panics naming the first that differs, and
 /// `after` (the pass).
 #[cfg(debug_assertions)]
-pub(crate) fn assert_dictionary_operations_unchanged(kb: &KnowledgeBase, before: ChosenOperations, after: &str) {
+pub(crate) fn assert_dictionary_operations_unchanged(
+    kb: &mut KnowledgeBase,
+    before: ChosenOperations,
+    after: &str,
+) {
     kb.dictionary_ops_cache.borrow_mut().clear();
     for ((provider, spec, at), was) in before {
         let now = dictionary_operations(kb, provider, spec, at);

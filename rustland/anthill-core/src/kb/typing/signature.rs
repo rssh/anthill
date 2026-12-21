@@ -6273,7 +6273,7 @@ fn registered_effect_kinds(
 ) -> HashSet<Symbol> {
     let mut out: HashSet<Symbol> = HashSet::new();
     for row in all_provisions(kb) {
-        if kb.canonical_sort_sym(row.spec) != kb.canonical_sort_sym(effect_sym) {
+        if kb.canonical_sort_sym(row.spec_base) != kb.canonical_sort_sym(effect_sym) {
             continue;
         }
         let Some((_, bindings)) = unwrap_spec_view_value(kb, &row.spec_view) else {

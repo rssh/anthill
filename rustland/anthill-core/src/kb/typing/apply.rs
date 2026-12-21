@@ -5007,7 +5007,17 @@ fn check_apply_call(
                     return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }
             }
-            if carrier_param_sym.is_some() && pinned_carrier.is_none() && env.in_evaluated_body() {
+            // Proposal 073 §3, kernel-language §5 (WI-20260921-R10KC) — in a spec's own default
+            // body, a call of a sibling at the body's own carrier takes its target from the
+            // instance the body was entered with, whatever else provides the spec there: asked
+            // BEFORE the dispatch below, for every carrier shape. Asked only where the dispatch
+            // found nothing (its `NoCandidates` arm), a provider at every type answered first:
+            // with `AnyAdd provides Additive[T = E]` in one load with the library,
+            // `Additive.sub`'s `add(a, neg(b))` was pinned to `AnyAdd`'s members, and `Money(5) -
+            // Money(3)` through `sub` answered 5 where the carrier's own `add` and `neg` answer 2
+            // — as they did with the library sealed first (WI-20261205-ZJNDG, MEASURED; the
+            // typer oracle's finding on `wi_05zqe`).
+            if pinned_carrier.is_none() && env.in_evaluated_body() {
                 if let Some(class) = this_call.at_own_instance(kb, &subst, spec_sort) {
                     return this_call.classified(kb, class, &subst, resolved_ret.clone(), effects);
                 }

@@ -75,9 +75,9 @@ fn cpp_templates(op_qns: &[&str]) -> std::collections::BTreeMap<String, String> 
             let m = kb
                 .host_op_mappings()
                 .iter()
-                .find(|m| m.lang == "cpp" && m.op_qn == *qn)
+                .find(|m| m.lang == "cpp" && m.member_qn == *qn)
                 .unwrap_or_else(|| panic!("{qn} must have a cpp mapping"));
-            (m.op_qn.clone(), m.host_fn.clone())
+            (m.member_qn.clone(), m.host_fn.clone())
         })
         .collect()
 }
@@ -417,7 +417,7 @@ fn every_rust_realized_primitive_operation_is_realized_in_cpp() {
         kb.host_op_mappings()
             .iter()
             .filter(|m| m.lang == lang)
-            .map(|m| m.op_qn.clone())
+            .map(|m| m.member_qn.clone())
             .collect()
     };
     let rust = of_lang("rust");
@@ -514,7 +514,7 @@ fn every_host_spelling_a_cpp_mapping_emits_has_an_include_probe() {
     for m in kb.host_op_mappings().iter().filter(|m| m.lang == "cpp") {
         for spelling in probed_spellings(&m.host_fn) {
             if !probes.iter().any(|p| spelling.contains(p.as_str())) {
-                unprobed.push(format!("{} -> {spelling}", m.op_qn));
+                unprobed.push(format!("{} -> {spelling}", m.member_qn));
             }
         }
     }

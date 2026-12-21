@@ -1062,6 +1062,31 @@ impl NodeOccurrence {
         Self::synthesized_expr_written(expr, from, by, owner, false)
     }
 
+    /// [`Self::synthesized_expr`] of a call of `functor` at `pos_args` and `named_args`, with
+    /// no receiver type and no type arguments — the shape of every read and marker a pass
+    /// weaves into a body.
+    pub fn synthesized_call(
+        functor: Symbol,
+        pos_args: Vec<Rc<NodeOccurrence>>,
+        named_args: Vec<(Symbol, Rc<NodeOccurrence>)>,
+        from: Rc<NodeOccurrence>,
+        by: PassId,
+        owner: Option<Symbol>,
+    ) -> Rc<Self> {
+        Self::synthesized_expr(
+            Expr::Apply {
+                recv_type: None,
+                functor,
+                pos_args,
+                named_args,
+                type_args: Vec::new(),
+            },
+            from,
+            by,
+            owner,
+        )
+    }
+
     /// [`Self::synthesized_expr`] for a call that stands for one written without
     /// parentheses (see the `paren_less` field): the call a dot on a sort-denoting
     /// receiver makes, which reads as the dot was written.

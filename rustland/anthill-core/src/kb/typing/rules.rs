@@ -132,10 +132,7 @@ pub(super) fn check_rule_pattern_fragment(
         errors.push(TypeError::Other {
             site: TypeError::here(),
             span,
-            context: TypeErrorContext::Rule {
-                name: head_sym,
-                field: RuleField::Head,
-            },
+            context: TypeErrorContext::rule(head_sym, RuleField::Head),
             expected: "no predicate variables in rule head".to_string(),
             actual: "ho_apply in head position".to_string(),
         });
@@ -205,10 +202,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                         errors.push(TypeError::Other {
                             site: TypeError::here(),
                             span,
-                            context: TypeErrorContext::Rule {
-                                name: rule_sym,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                             expected: "variable as predicate in ho_apply".to_string(),
                             actual: "nested ho_apply (predicate applied to predicate)".to_string(),
                         });
@@ -224,10 +218,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                         errors.push(TypeError::Other {
                             site: TypeError::here(),
                             span,
-                            context: TypeErrorContext::Rule {
-                                name: rule_sym,
-                                field: RuleField::Body,
-                            },
+                            context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                             expected: "distinct variables in ho_apply args".to_string(),
                             actual: format!("duplicate variable ?{} in predicate application", idx),
                         });
@@ -240,10 +231,7 @@ pub(super) fn check_ho_apply_pattern_occ(
                     errors.push(TypeError::Other {
                         site: TypeError::here(),
                         span,
-                        context: TypeErrorContext::Rule {
-                            name: rule_sym,
-                            field: RuleField::Body,
-                        },
+                        context: TypeErrorContext::rule(rule_sym, RuleField::Body),
                         expected: "first-order args in ho_apply".to_string(),
                         actual: "predicate variable as argument to predicate".to_string(),
                     });
@@ -504,10 +492,7 @@ pub(super) fn type_rule_bodies(
                 errors.push(TypeError::Other {
                     site: TypeError::here(),
                     span: head_span.map(|s| s.span),
-                    context: TypeErrorContext::Rule {
-                        name: head_sym,
-                        field: RuleField::Whole,
-                    },
+                    context: TypeErrorContext::rule(head_sym, RuleField::Whole),
                     expected: "consistent variable types".to_string(),
                     actual: "contradictory variable types".to_string(),
                 });
@@ -1272,14 +1257,10 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
                 NodeOccurrence::new_expr(Expr::Spliced(Value::term(bound_tid)), anchor.span, owner)
             };
             let goal = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
-                NodeOccurrence::synthesized_expr(
-                    Expr::Apply {
-                        recv_type: None,
-                        functor,
-                        pos_args,
-                        named_args: Vec::new(),
-                        type_args: Vec::new(),
-                    },
+                NodeOccurrence::synthesized_call(
+                    functor,
+                    pos_args,
+                    Vec::new(),
                     Rc::clone(&anchor),
                     pass,
                     owner,
@@ -1429,6 +1410,18 @@ fn column_domain_dictionary(
 /// The `SortDomain` dictionary of a GROUND part of a bound, as a citation's at that type is built
 /// ([`sort_domain_route`]); `None` where it has none.
 pub(super) fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSyms, spec: Symbol, ty: TermId) -> Option<TermId> {
+    let (dict, misfits) = ground_sort_domain_route(kb, syms, spec, ty);
+    dict.filter(|_| misfits == 0)
+}
+
+/// [`sort_domain_route`] at the GROUND type `ty`, as it is built at load — no frame chain, no
+/// rigids, no σ: what it builds, and how many misfits it met.
+fn ground_sort_domain_route(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    spec: Symbol,
+    ty: TermId,
+) -> (Option<TermId>, usize) {
     let mut misfits = Vec::new();
     let dict = sort_domain_route(
         kb,
@@ -1440,7 +1433,7 @@ pub(super) fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSy
         syms,
         &mut misfits,
     );
-    dict.filter(|_| misfits.is_empty())
+    (dict, misfits.len())
 }
 
 /// Proposal 077 S3.3 — the `SortDomain` dictionary of the type `ty`, built as a citation's at a
@@ -1589,29 +1582,22 @@ pub(super) fn domain_param_read(
     let instance = carrier_instance(kb, spec, p)?;
     let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
     let param_label = kb.intern(REQUIREMENT_DOMAIN_PARAM_LABEL);
-    // The new clause variable: prepended, so its index is the frame's old length.
-    let d_index = kb.rule_globals(rid).len() as u32;
     let name = kb.intern("domain");
     let d = kb.fresh_var(name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[d], bounds);
+    let d_index = kb.prepend_rule_frame_var(rid, d);
     let span = anchor.span;
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: vec![
-                node(Expr::Spliced(Value::term(instance))),
-                node(Expr::Ref(spec)),
-                node(Expr::Var(Var::DeBruijn(p))),
-            ],
-            named_args: vec![
-                (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
-                (param_label, node(Expr::Const(Literal::Bool(true)))),
-            ],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        vec![
+            node(Expr::Spliced(Value::term(instance))),
+            node(Expr::Ref(spec)),
+            node(Expr::Var(Var::DeBruijn(p))),
+        ],
+        vec![
+            (out_label, node(Expr::Var(Var::DeBruijn(d_index)))),
+            (param_label, node(Expr::Const(Literal::Bool(true)))),
+        ],
         Rc::clone(anchor),
         pass,
         owner,
@@ -1700,18 +1686,8 @@ pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) ->
 fn ground_domain_route(kb: &mut KnowledgeBase, bound: TermId) -> Option<Result<TermId, usize>> {
     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     let syms = ProjectionSyms::resolve(kb)?;
-    let mut misfits = Vec::new();
-    let dict = sort_domain_route(
-        kb,
-        &DictChain::empty(),
-        &[],
-        &Substitution::new(),
-        spec,
-        &Value::term(bound),
-        &syms,
-        &mut misfits,
-    );
-    Some(dict.ok_or(misfits.len()))
+    let (dict, misfits) = ground_sort_domain_route(kb, &syms, spec, bound);
+    Some(dict.ok_or(misfits))
 }
 
 /// The goals a query's typed variable `?x: T` adds (proposal 010.1 §3.1): the ones a typed rule
@@ -1782,14 +1758,10 @@ pub(crate) fn typed_query_variable_goals(
     let var_occ = || NodeOccurrence::new_expr(Expr::Var(Var::Global(var)), span, None);
     let ty = || NodeOccurrence::new_expr(Expr::Spliced(Value::term(bound)), span, None);
     let goal = |functor: Symbol, pos_args: Vec<Rc<NodeOccurrence>>| {
-        NodeOccurrence::synthesized_expr(
-            Expr::Apply {
-                recv_type: None,
-                functor,
-                pos_args,
-                named_args: Vec::new(),
-                type_args: Vec::new(),
-            },
+        NodeOccurrence::synthesized_call(
+            functor,
+            pos_args,
+            Vec::new(),
             Rc::clone(from),
             pass,
             None,
@@ -2137,46 +2109,35 @@ fn implicit_domain_goals(
     let apply = kb.try_resolve_symbol(APPLY_DOMAIN_GOAL)?;
     let fd = find_dictionary_symbol(kb)?;
     let out_label = kb.intern(REQUIREMENT_OUT_LABEL);
-    // The new clause variable: prepended, so its index is the frame's old length.
-    let xd_index = kb.rule_globals(rid).len() as u32;
     let xd_name = kb.intern("domain");
     let xd = kb.fresh_var(xd_name);
-    let bounds = kb.rule_type_bounds(rid).to_vec();
-    kb.extend_rule_frame_with_bounds(rid, &[xd], bounds);
+    let xd_index = kb.prepend_rule_frame_var(rid, xd);
 
     let span = anchor.span;
     let node = |e: Expr| NodeOccurrence::new_expr(e, span, owner);
-    let run = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: apply,
-            pos_args: [
-                node(Expr::Var(Var::DeBruijn(xd_index))),
-                node(Expr::Var(Var::DeBruijn(db_index))),
-                node(Expr::Spliced(Value::term(bound_tid))),
-            ]
-            .into_iter()
-            .chain(built.map(|d| node(Expr::Spliced(Value::term(d)))))
-            .collect(),
-            named_args: Vec::new(),
-            type_args: Vec::new(),
-        },
+    let run = NodeOccurrence::synthesized_call(
+        apply,
+        [
+            node(Expr::Var(Var::DeBruijn(xd_index))),
+            node(Expr::Var(Var::DeBruijn(db_index))),
+            node(Expr::Spliced(Value::term(bound_tid))),
+        ]
+        .into_iter()
+        .chain(built.map(|d| node(Expr::Spliced(Value::term(d)))))
+        .collect(),
+        Vec::new(),
         Rc::clone(anchor),
         pass,
         owner,
     );
-    let read = NodeOccurrence::synthesized_expr(
-        Expr::Apply {
-            recv_type: None,
-            functor: fd,
-            pos_args: vec![
-                node(Expr::Ref(spec)),
-                node(Expr::Ref(spec)),
-                node(Expr::Var(Var::DeBruijn(db_index))),
-            ],
-            named_args: vec![(out_label, node(Expr::Var(Var::DeBruijn(xd_index))))],
-            type_args: Vec::new(),
-        },
+    let read = NodeOccurrence::synthesized_call(
+        fd,
+        vec![
+            node(Expr::Ref(spec)),
+            node(Expr::Ref(spec)),
+            node(Expr::Var(Var::DeBruijn(db_index))),
+        ],
+        vec![(out_label, node(Expr::Var(Var::DeBruijn(xd_index))))],
         Rc::clone(anchor),
         pass,
         owner,

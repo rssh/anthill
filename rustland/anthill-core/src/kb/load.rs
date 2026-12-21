@@ -9457,6 +9457,25 @@ fn seal_declarations_where(kb: &mut KnowledgeBase, of_the_library: impl Fn(Sourc
 /// refusal, across the two loads, naming the sealed sites and then every one of this
 /// scan's. Reads [`KnowledgeBase::scan_type_decls`], so it runs after the scan's own
 /// ledger was stored there.
+/// WI-20261205-ZJNDG — does the load in flight declare AGAIN a name a sealed load declared: a
+/// type, an operation or a const? The loader refuses each (`sealed_type_redeclarations`,
+/// [`check_duplicate_operation_declarations`], [`check_duplicate_const_declarations`]); this
+/// asks the same of the ledgers they read, for the typer oracle, which sees the typer's errors
+/// and not the loader's (`typing::sealed::oracle_verdict`).
+pub(crate) fn declares_a_sealed_name_again(kb: &KnowledgeBase) -> bool {
+    kb.scan_type_decls
+        .iter()
+        .any(|(key, ..)| kb.sealed.types.contains_key(key))
+        || kb
+            .op_decl_sites
+            .keys()
+            .any(|op| kb.sealed.ops.contains_key(op))
+        || kb
+            .decl_sites
+            .iter()
+            .any(|d| d.category == DeclCategory::Const && kb.sealed.consts.contains_key(&d.sym))
+}
+
 fn sealed_type_redeclarations(kb: &KnowledgeBase) -> Vec<LoadError> {
     if kb.sealed.types.is_empty() {
         return Vec::new(); // the universal case: nothing sealed, nothing read
@@ -14968,11 +14987,7 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
 
     // anthill.prelude.List sort
     let list_scope = define_scope_in(kb, prelude_scope, "List", SymbolKind::Sort);
-    let list_term = kb.alloc(Term::Fn {
-        functor: list_scope.owner(),
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    });
+    let list_term = nullary_value(kb, list_scope.owner());
     // WI-521: defined (registers in `by_qualified_name`) but NOT `<global>`-imported
     // — WI-909: defined so the QUALIFIED spelling resolves (and so bootstrap tag
     // registration can find them); there is no fallback rung for a bare one.
@@ -15064,11 +15079,7 @@ fn register_stdlib_scopes(kb: &mut KnowledgeBase, global_scope: ScopeId) {
 
     // anthill.prelude.Option sort
     let option_scope = define_scope_in(kb, prelude_scope, "Option", SymbolKind::Sort);
-    let option_term = kb.alloc(Term::Fn {
-        functor: option_scope.owner(),
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    });
+    let option_term = nullary_value(kb, option_scope.owner());
     // WI-521 / WI-909: defined but NOT `<global>`-imported. The fallback rung that
     // used to answer a bare spelling is gone; the definition serves the qualified one.
     let some_sym = define_in(kb, option_scope, "some", SymbolKind::Entity);
@@ -19336,9 +19347,8 @@ fn merge_secondary_entry_operations(kb: &mut KnowledgeBase) {
 /// The base substitution maps every slot (parameter + operation) to itself:
 /// `{T → Ref(T), combine → Ref(combine), identity → Ref(identity)}`.
 fn build_base_substitutions(kb: &mut KnowledgeBase) {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(sym) => sym,
-        None => return,
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return;
     };
 
     let rule_ids = kb.rules_by_functor(sort_info_sym);
@@ -19471,13 +19481,11 @@ fn collect_ref_list(kb: &mut KnowledgeBase, list_tid: TermId, out: &mut Vec<(Sym
 fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     use crate::eval::value::Value;
     let mut errors = Vec::new();
-    let requires_sym = match kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
-        Some(sym) => sym,
-        None => return errors,
+    let Some(requires_sym) = kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") else {
+        return errors;
     };
-    let param_type_sym = match kb.try_resolve_symbol("anthill.reflect.SortView") {
-        Some(sym) => sym,
-        None => return errors,
+    let Some(param_type_sym) = kb.try_resolve_symbol("anthill.reflect.SortView") else {
+        return errors;
     };
 
     let spec_field = kb.intern("spec");
@@ -19715,6 +19723,171 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     errors
 }
 
+/// Proposal 030 — the words a `ProofRecord` the loader writes is spelled with: the entity
+/// and its nine fields, and what a record nothing has discharged yet holds — its `result`
+/// `Pending`, its `dependencies` and `parametric_context` `nil`, and, for a record the
+/// loader derives, no strategy (`ProofStrategyOpen`), no body (`ProofBodyNone`) and
+/// nothing used (`nil`). Looked up once a pass by the three passes that derive records —
+/// [`register_requires_axiom_witnesses`], [`register_induction_axiom_witnesses`],
+/// [`register_specialization_witnesses`] — and by `Loader::load_proof`, which lowers a
+/// written `proof`; each spelled the lookups and the record's literal itself before.
+struct ProofRecordWords {
+    record: Symbol,
+    pending: Symbol,
+    strategy_open: Symbol,
+    body_none: Symbol,
+    nil: Symbol,
+    rule: Symbol,
+    strategy: Symbol,
+    body: Symbol,
+    result: Symbol,
+    dependencies: Symbol,
+    using: Symbol,
+    witness: Symbol,
+    state_hash: Symbol,
+    parametric_context: Symbol,
+}
+
+/// What one `ProofRecord` says that another may not: the rest is
+/// [`ProofRecordWords::pending_record`]'s.
+struct ProofRecordFields {
+    rule: String,
+    strategy: TermId,
+    body: TermId,
+    using: TermId,
+    witness: TermId,
+    state_hash: &'static str,
+}
+
+impl ProofRecordWords {
+    /// `None` when the KB has no `anthill.realization` record vocabulary or no prelude
+    /// `List`: a KB loaded without the standard library, which is owed no record.
+    fn resolve(kb: &mut KnowledgeBase) -> Option<Self> {
+        let record = kb.try_resolve_symbol("anthill.realization.ProofRecord")?;
+        let pending = kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending")?;
+        let strategy_open = kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen")?;
+        let body_none = kb.try_resolve_symbol("anthill.realization.ProofBodyNone")?;
+        let nil = kb.try_resolve_symbol("anthill.prelude.List.nil")?;
+        Some(Self {
+            record,
+            pending,
+            strategy_open,
+            body_none,
+            nil,
+            rule: kb.intern("rule"),
+            strategy: kb.intern("strategy"),
+            body: kb.intern("body"),
+            result: kb.intern("result"),
+            dependencies: kb.intern("dependencies"),
+            using: kb.intern("using"),
+            witness: kb.intern("witness"),
+            state_hash: kb.intern("state_hash"),
+            parametric_context: kb.intern("parametric_context"),
+        })
+    }
+
+    /// The record `f` describes, not discharged yet: `Pending`, depending on nothing, in
+    /// no parametric context.
+    fn pending_record(&self, kb: &mut KnowledgeBase, f: ProofRecordFields) -> TermId {
+        let pending = nullary_value(kb, self.pending);
+        let nil = nullary_value(kb, self.nil);
+        let rule = string_value(kb, f.rule);
+        let state_hash = string_value(kb, f.state_hash.to_owned());
+        kb.alloc(Term::Fn {
+            functor: self.record,
+            pos_args: SmallVec::new(),
+            named_args: SmallVec::from_slice(&[
+                (self.rule, rule),
+                (self.strategy, f.strategy),
+                (self.body, f.body),
+                (self.result, pending),
+                (self.dependencies, nil),
+                (self.using, f.using),
+                (self.witness, f.witness),
+                (self.state_hash, state_hash),
+                (self.parametric_context, nil),
+            ]),
+        })
+    }
+
+    /// A record the loader derives: no strategy, no body, nothing used — `witness` says
+    /// why it holds.
+    fn derived_record(
+        &self,
+        kb: &mut KnowledgeBase,
+        rule: String,
+        witness: TermId,
+        state_hash: &'static str,
+    ) -> TermId {
+        let strategy = nullary_value(kb, self.strategy_open);
+        let body = nullary_value(kb, self.body_none);
+        let using = nullary_value(kb, self.nil);
+        self.pending_record(
+            kb,
+            ProofRecordFields {
+                rule,
+                strategy,
+                body,
+                using,
+                witness,
+                state_hash,
+            },
+        )
+    }
+}
+
+/// `functor` applied to nothing, as the KB stores it (the nullary canon included).
+fn nullary_value(kb: &mut KnowledgeBase, functor: Symbol) -> TermId {
+    kb.alloc(Term::Fn {
+        functor,
+        pos_args: SmallVec::new(),
+        named_args: SmallVec::new(),
+    })
+}
+
+fn string_value(kb: &mut KnowledgeBase, s: String) -> TermId {
+    kb.alloc(Term::Const(Literal::String(s)))
+}
+
+/// α.6 / α.7 — the record `rule` of a law the sort `scope_qn` holds by its own
+/// declaration: witnessed `ScopeAxiom(scope_kind: "sort", scope_qn, aspect)`, which the
+/// check confirms by re-reading the declaration, and with no SLD/SMT slice to hash
+/// (`state_hash` `"scope-axiom"`).
+fn scope_axiom_record(
+    kb: &mut KnowledgeBase,
+    words: &ProofRecordWords,
+    scope_axiom: Symbol,
+    rule: String,
+    scope_qn: String,
+    aspect: String,
+) -> TermId {
+    let scope_kind_arg = kb.intern("scope_kind");
+    let scope_qn_arg = kb.intern("scope_qn");
+    let aspect_arg = kb.intern("aspect");
+    let scope_kind = string_value(kb, "sort".to_string());
+    let scope_qn = string_value(kb, scope_qn);
+    let aspect = string_value(kb, aspect);
+    let witness = kb.alloc(Term::Fn {
+        functor: scope_axiom,
+        pos_args: SmallVec::new(),
+        named_args: SmallVec::from_slice(&[
+            (scope_kind_arg, scope_kind),
+            (scope_qn_arg, scope_qn),
+            (aspect_arg, aspect),
+        ]),
+    });
+    words.derived_record(kb, rule, witness, "scope-axiom")
+}
+
+/// Assert the records a pass derived, each a metadata fact of the global scope about the
+/// declaration it is paired with. WI-922: a metadata fact's KIND is Fact.
+fn assert_derived_records(kb: &mut KnowledgeBase, records: Vec<(TermId, Symbol)>) {
+    let global_domain = kb.global_scope().owner();
+    for (rec, about) in records {
+        kb.assert_metadata_fact(rec, ClauseKind::Fact, global_domain, None, about);
+    }
+}
+
 /// Proposal 030 phase α.6: emit a synthetic `ProofRecord` fact for
 /// every `requires <SE>` clause in a sort or operation declaration.
 /// The witness is `ScopeAxiom(scope_kind, scope_qn, aspect)` —
@@ -19741,50 +19914,19 @@ fn resolve_requires_bindings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// exists in the KB (e.g. a previous load_phase already registered
 /// it), the auto-registration is skipped to avoid duplicate facts.
 fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
-    let requires_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(requires_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortRequiresInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
-    };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let scope_axiom_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom") {
-            Some(s) => s,
-            None => return,
-        };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(scope_axiom_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom")
+    else {
+        return;
     };
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
-    let scope_kind_arg = kb.intern("scope_kind");
-    let scope_qn_arg = kb.intern("scope_qn");
-    let aspect_arg = kb.intern("aspect");
-
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     let requires_rids = kb.rules_by_functor(requires_info_sym);
     // Each record with the declaration it is about: the one the row it is derived from
     // is about (WI-20261121-G8E02).
@@ -19820,68 +19962,17 @@ fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
             continue;
         }
 
-        let scope_kind_term = kb.alloc(Term::Const(Literal::String("sort".to_string())));
-        let scope_qn_term = kb.alloc(Term::Const(Literal::String(scope_qn.clone())));
-        let aspect_term = kb.alloc(Term::Const(Literal::String(aspect_text)));
-        let witness_term = kb.alloc(Term::Fn {
-            functor: scope_axiom_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (scope_kind_arg, scope_kind_term),
-                (scope_qn_arg, scope_qn_term),
-                (aspect_arg, aspect_term),
-            ]),
-        });
-        let strategy_term = kb.alloc(Term::Fn {
-            functor: strategy_open_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let body_term = kb.alloc(Term::Fn {
-            functor: body_none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let pending_term = kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_term = kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-        let state_hash_term = kb.alloc(Term::Const(Literal::String("scope-axiom".to_string())));
-
-        let record_term = kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_text_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, nil_term),
-                (witness_arg, witness_term),
-                (state_hash_arg, state_hash_term),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        new_records.push((record_term, requirer));
+        let record = scope_axiom_record(
+            kb,
+            &words,
+            scope_axiom_sym,
+            rule_qn_text,
+            scope_qn,
+            aspect_text,
+        );
+        new_records.push((record, requirer));
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
 /// Proposal 030 phase α.7: emit a synthetic `ProofRecord` fact for
@@ -19908,50 +19999,19 @@ fn register_requires_axiom_witnesses(kb: &mut KnowledgeBase) {
 /// Idempotent across loads via the same `existing_rule_qns` guard
 /// as α.6.
 fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
-    };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let scope_axiom_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom") {
-            Some(s) => s,
-            None => return,
-        };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(scope_axiom_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.ScopeAxiom")
+    else {
+        return;
     };
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
-    let scope_kind_arg = kb.intern("scope_kind");
-    let scope_qn_arg = kb.intern("scope_qn");
-    let aspect_arg = kb.intern("aspect");
-
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     let sort_info_rids = kb.rules_by_functor(sort_info_sym);
     // Each record with the declaration it is about: the one the row it is derived from
     // is about (WI-20261121-G8E02).
@@ -19984,68 +20044,17 @@ fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
             continue;
         }
 
-        let scope_kind_term = kb.alloc(Term::Const(Literal::String("sort".to_string())));
-        let scope_qn_term = kb.alloc(Term::Const(Literal::String(sort_qn)));
-        let aspect_term = kb.alloc(Term::Const(Literal::String("induction".to_string())));
-        let witness_term = kb.alloc(Term::Fn {
-            functor: scope_axiom_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (scope_kind_arg, scope_kind_term),
-                (scope_qn_arg, scope_qn_term),
-                (aspect_arg, aspect_term),
-            ]),
-        });
-        let strategy_term = kb.alloc(Term::Fn {
-            functor: strategy_open_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let body_term = kb.alloc(Term::Fn {
-            functor: body_none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let pending_term = kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_term = kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-        let state_hash_term = kb.alloc(Term::Const(Literal::String("scope-axiom".to_string())));
-
-        let record_term = kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_text_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, nil_term),
-                (witness_arg, witness_term),
-                (state_hash_arg, state_hash_term),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        new_records.push((record_term, sort));
+        let record = scope_axiom_record(
+            kb,
+            &words,
+            scope_axiom_sym,
+            rule_qn_text,
+            sort_qn,
+            "induction".to_string(),
+        );
+        new_records.push((record, sort));
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
 /// Proposal 030 phase α.8 / WI-119 Variant 3 / WI-120 — emit
@@ -20110,38 +20119,20 @@ fn register_induction_axiom_witnesses(kb: &mut KnowledgeBase) {
 /// order, which is another one in every process: six runs of one load printed six
 /// listings of the same record set.
 fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
-    let provides_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortProvidesInfo") {
-        Some(s) => s,
-        None => return,
+    let Some(provides_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortProvidesInfo") else {
+        return;
     };
-    let record_sym = match kb.try_resolve_symbol("anthill.realization.ProofRecord") {
-        Some(s) => s,
-        None => return,
+    let Some(words) = ProofRecordWords::resolve(kb) else {
+        return;
     };
-    let pending_sym = match kb.try_resolve_symbol("anthill.realization.ObligationStatus.Pending") {
-        Some(s) => s,
-        None => return,
+    let Some(specialization_sym) =
+        kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.Specialization")
+    else {
+        return;
     };
-    let strategy_open_sym = match kb.try_resolve_symbol("anthill.realization.ProofStrategyOpen") {
-        Some(s) => s,
-        None => return,
-    };
-    let body_none_sym = match kb.try_resolve_symbol("anthill.realization.ProofBodyNone") {
-        Some(s) => s,
-        None => return,
-    };
-    let specialization_sym =
-        match kb.try_resolve_symbol("anthill.realization.witness.ProofWitness.Specialization") {
-            Some(s) => s,
-            None => return,
-        };
-    let sort_binding_sym = match kb.try_resolve_symbol("anthill.realization.witness.SortBinding") {
-        Some(s) => s,
-        None => return,
-    };
-    let nil_sym = match kb.try_resolve_symbol("anthill.prelude.List.nil") {
-        Some(s) => s,
-        None => return,
+    let Some(sort_binding_sym) = kb.try_resolve_symbol("anthill.realization.witness.SortBinding")
+    else {
+        return;
     };
     // The `cons` guard STAYS even though nothing below binds the symbol: the list is
     // built by `KnowledgeBase::build_list`, which resolves `cons` itself and PANICS on
@@ -20151,25 +20142,16 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
         return;
     }
 
-    let rule_arg = kb.intern("rule");
-    let strategy_arg = kb.intern("strategy");
-    let body_arg = kb.intern("body");
-    let result_arg = kb.intern("result");
-    let deps_arg = kb.intern("dependencies");
-    let using_arg = kb.intern("using");
-    let witness_arg = kb.intern("witness");
-    let state_hash_arg = kb.intern("state_hash");
-    let parametric_context_arg = kb.intern("parametric_context");
     let parametric_arg = kb.intern("parametric");
     let substitution_arg = kb.intern("substitution");
     let instances_arg = kb.intern("instances");
     let abstract_param_arg = kb.intern("abstract_param");
     let concrete_sort_arg = kb.intern("concrete_sort");
 
-    let existing_rule_qns = collect_existing_proof_record_qns(kb, record_sym);
+    let existing_rule_qns = collect_existing_proof_record_qns(kb, words.record);
     // Each spec's `(<A-qn>.requires.<SE>, <SE>)` records, by the spec's qualified name.
     // A lookup table only: nothing walks it, so its order reaches no record.
-    let laws_by_scope = requires_laws_by_scope(kb, record_sym);
+    let laws_by_scope = requires_laws_by_scope(kb, words.record);
 
     // Snapshot first — each provision that is owed a record, as its bindings and the
     // `(<A-qn>.requires.<SE>, <X-qn>.provides.<PE>.<SE>)` of each record it is owed
@@ -20261,11 +20243,7 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
                 })
                 .collect();
             let substitution_list = kb.build_list(&binding_terms);
-            let instances_list = kb.alloc(Term::Fn {
-                functor: nil_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let instances_list = nullary_value(kb, words.nil);
 
             let witness_term = kb.alloc(Term::Fn {
                 functor: specialization_sym,
@@ -20276,77 +20254,33 @@ fn register_specialization_witnesses(kb: &mut KnowledgeBase) {
                     (instances_arg, instances_list),
                 ]),
             });
-            let strategy_term = kb.alloc(Term::Fn {
-                functor: strategy_open_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let body_term = kb.alloc(Term::Fn {
-                functor: body_none_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let pending_term = kb.alloc(Term::Fn {
-                functor: pending_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let nil_term = kb.alloc(Term::Fn {
-                functor: nil_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
-            let rule_text_term = kb.alloc(Term::Const(Literal::String(rule_qn_text)));
-            let state_hash_term =
-                kb.alloc(Term::Const(Literal::String("specialization".to_string())));
-
-            let record_term = kb.alloc(Term::Fn {
-                functor: record_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::from_slice(&[
-                    (rule_arg, rule_text_term),
-                    (strategy_arg, strategy_term),
-                    (body_arg, body_term),
-                    (result_arg, pending_term),
-                    (deps_arg, nil_term),
-                    (using_arg, nil_term),
-                    (witness_arg, witness_term),
-                    (state_hash_arg, state_hash_term),
-                    (parametric_context_arg, nil_term),
-                ]),
-            });
-            new_records.push((record_term, about));
+            let record = words.derived_record(kb, rule_qn_text, witness_term, "specialization");
+            new_records.push((record, about));
         }
     }
-
-    if new_records.is_empty() {
-        return;
-    }
-    // WI-922: a metadata fact's KIND is Fact; the sort it is ABOUT is its head functor.
-    let record_kind = ClauseKind::Fact;
-    let global_domain = kb.global_scope().owner();
-    for (rec, about) in new_records {
-        kb.assert_metadata_fact(rec, record_kind, global_domain, None, about);
-    }
+    assert_derived_records(kb, new_records);
 }
 
-/// WI-876 — one `operation_map` entry as the KB records it: the operation being
-/// realized (`<carrier>.<operation>`, resolved and by name), the host runtime's key
-/// for the function realizing it, and the host language it is written in.
+/// WI-876 / WI-889 — one `operation_map` or `const_map` entry as the KB records it: the
+/// member of the carrier it realizes (`<carrier>.<member>`, resolved and by name) — an
+/// operation, or a `const` — the host runtime's key for what realizes it (a host
+/// function, a host value source), and the host language that is written in. Which
+/// clause it came from is which list holds it: [`KnowledgeBase::host_op_mappings`] or
+/// [`KnowledgeBase::host_const_mappings`].
 ///
-/// `op` is `None` when the qualified name resolves to nothing — the carrier named an
-/// operation it does not DECLARE. Kept rather than dropped, because that is a
-/// broken binding somebody must hear about, and the reader that can say so is the
-/// host runtime's registration pass, not this one.
+/// `member` is `None` when the qualified name resolves to nothing of the clause's kind —
+/// the carrier named a member it does not DECLARE as one. Kept rather than dropped,
+/// because that is a broken binding somebody must hear about, and the reader that can
+/// say so is the host runtime's registration pass, not this one.
 #[derive(Debug, Clone)]
-pub struct HostOperationMapping {
-    pub op: Option<Symbol>,
-    pub op_qn: String,
+pub struct HostMapping {
+    pub member: Option<Symbol>,
+    pub member_qn: String,
     pub host_fn: String,
     pub lang: String,
-    /// The `OperationMapping` fact this entry was read from. WI-20260922-BRT4Y — the
-    /// drift check's phase scope: a fact at or past the phase's first rule is one this
-    /// phase asserted.
+    /// The fact this entry was read from. WI-20260922-BRT4Y — the drift check's and the
+    /// duplicate check's phase scope: a fact at or past the phase's first rule is one
+    /// this phase asserted.
     pub fact: super::RuleId,
 }
 
@@ -20409,73 +20343,181 @@ pub const INTERPRETER_LANG: &str = "rust";
 /// cannot run it.
 #[must_use = "the undeclared-operation refusals are load-blocking and must be merged"]
 pub fn build_host_op_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
+    let (mappings, errors) = read_host_mapping_facts(kb, HostMapClause::Operation);
+    kb.set_host_op_mappings(mappings);
+    errors
+}
+
+/// WI-876 / WI-889 — the two clauses of a binding block that name what realizes one
+/// member of the block's carrier: `operation_map` an operation's host function,
+/// `const_map` a const's host value source. One producer of their facts
+/// (`Loader::emit_host_mapping_facts`), one reader ([`read_host_mapping_facts`]) and
+/// one duplicate check ([`check_host_mapping_duplicates`]) serve both; what differs
+/// between the two is here.
+#[derive(Clone, Copy)]
+enum HostMapClause {
+    Operation,
+    Const,
+}
+
+impl HostMapClause {
+    /// The clause, as a binding block writes it.
+    fn clause(self) -> &'static str {
+        match self {
+            Self::Operation => "operation_map",
+            Self::Const => "const_map",
+        }
+    }
+
+    /// The entity its entries are asserted as.
+    fn entity(self) -> &'static str {
+        match self {
+            Self::Operation => "anthill.realization.OperationMapping",
+            Self::Const => "anthill.realization.ConstMapping",
+        }
+    }
+
+    /// The field of that entity naming the member mapped.
+    fn member_field(self) -> &'static str {
+        match self {
+            Self::Operation => "operation",
+            Self::Const => "const_name",
+        }
+    }
+
+    /// What the member must be declared as.
+    fn kind(self) -> SymbolKind {
+        match self {
+            Self::Operation => SymbolKind::Operation,
+            Self::Const => SymbolKind::Const,
+        }
+    }
+
+    /// What the host key names.
+    fn host_what(self) -> &'static str {
+        match self {
+            Self::Operation => "host function",
+            Self::Const => "host value",
+        }
+    }
+
+    /// The clause's entries in `item`, each member's short name and its host key, in
+    /// source order; `None` when `item` is not this clause.
+    fn entries(self, item: &ProvidesItem) -> Option<Vec<(Symbol, ParseTermId)>> {
+        match (self, item) {
+            (Self::Operation, ProvidesItem::OperationMap(es)) => {
+                Some(es.iter().map(|e| (e.operation, e.host_fn)).collect())
+            }
+            (Self::Const, ProvidesItem::ConstMap(es)) => {
+                Some(es.iter().map(|e| (e.const_name, e.host_fn)).collect())
+            }
+            _ => None,
+        }
+    }
+
+    /// The refusal of a mapping of `member` whose qualified name resolves to `found`, a
+    /// symbol of another kind, or to nothing.
+    fn misnamed(
+        self,
+        found: Option<Symbol>,
+        member_qn: &str,
+        host_fn: &str,
+        member: &str,
+        carrier: &str,
+    ) -> String {
+        let head = format!(
+            "{} maps `{member_qn}` to {} {host_fn:?}, but",
+            self.clause(),
+            self.host_what()
+        );
+        match (self, found) {
+            (Self::Operation, Some(_)) => format!(
+                "{head} `{member}` is not an OPERATION of `{carrier}` — a host function may \
+                 only realize an operation"
+            ),
+            (Self::Const, Some(_)) => format!(
+                "{head} `{member}` is not a `const` of `{carrier}` — a host value source may \
+                 only realize a const (an operation uses `operation_map`)"
+            ),
+            (Self::Operation, None) => format!(
+                "{head} `{carrier}` declares no operation `{member}` — the clause says what \
+                 BACKS an operation, it does not declare one"
+            ),
+            (Self::Const, None) => format!(
+                "{head} `{carrier}` declares no const `{member}` — the clause says what BACKS \
+                 a const, it does not declare one"
+            ),
+        }
+    }
+}
+
+/// WI-876 / WI-889 — read every fact `clause`'s entries are asserted as, resolving each
+/// mapped member once: THE ONE READER of both relations' shape, under
+/// [`build_host_op_mappings`] and [`build_host_const_mappings`]. A malformed fact is
+/// refused and dropped; a mapping of a member the carrier does not declare, or declares
+/// as another kind, is refused and kept, its `member` `None`.
+fn read_host_mapping_facts(
+    kb: &mut KnowledgeBase,
+    clause: HostMapClause,
+) -> (Vec<HostMapping>, Vec<LoadError>) {
     use super::typing::get_named_string_arg as field;
-    let Some(om_sym) = kb.try_resolve_symbol("anthill.realization.OperationMapping") else {
-        kb.set_host_op_mappings(Vec::new());
-        return Vec::new();
-    };
-    let mut out: Vec<HostOperationMapping> = Vec::new();
+    let mut out: Vec<HostMapping> = Vec::new();
     let mut errors: Vec<LoadError> = Vec::new();
-    for rid in kb.rules_by_functor_iter(om_sym) {
+    let Some(entity) = kb.try_resolve_symbol(clause.entity()) else {
+        return (out, errors);
+    };
+    for rid in kb.rules_by_functor_iter(entity) {
         if !kb.is_fact(rid) {
             continue;
         }
         let Some(named) = kb.fact_head_named_args(rid) else {
             continue;
         };
-        let (Some(carrier), Some(op), Some(host_fn), Some(lang)) = (
+        let (Some(carrier), Some(member), Some(host_fn), Some(lang)) = (
             field(kb, &named, "carrier"),
-            field(kb, &named, "operation"),
+            field(kb, &named, clause.member_field()),
             field(kb, &named, "host_fn"),
             field(kb, &named, "lang"),
         ) else {
             errors.push(LoadError::Other {
-                message: "an `anthill.realization.OperationMapping` fact needs \
-                          `carrier`, `operation`, `host_fn` and `lang`, each a STRING. \
-                          (A binding block's `operation_map` clause always writes all \
-                          four, so this is a hand-written fact.)"
-                    .to_string(),
+                message: format!(
+                    "an `{}` fact needs `carrier`, `{}`, `host_fn` and `lang`, each a \
+                     STRING. (A binding block's `{}` clause always writes all four, so \
+                     this is a hand-written fact.)",
+                    clause.entity(),
+                    clause.member_field(),
+                    clause.clause()
+                ),
             });
             continue;
         };
-        let op_qn = format!("{carrier}.{op}");
-        // The name must resolve AND be an OPERATION. Resolving alone is far too weak:
-        // an entity constructor is a qualified `<ns>.<Sort>.<entity>` name and a `const`
-        // is too, so `operation_map { pt: "ordered_compare" }` over `entity pt(…)`
-        // resolved, registered, and made the CONSTRUCTOR run a comparison — MEASURED.
-        // Every builtin lookup (`call_op_sym`, the const fetch, `dispatch_resolved_
-        // operation`) consults the builtin map FIRST, so a mis-keyed registration wins
-        // over the real thing.
-        let sym = match kb.try_resolve_symbol(&op_qn) {
-            Some(s) if kb.has_kind(s, SymbolKind::Operation) => Some(s),
+        let member_qn = format!("{carrier}.{member}");
+        // The name must resolve AND be of the clause's kind. Resolving alone is far too
+        // weak: an entity constructor is a qualified `<ns>.<Sort>.<entity>` name, and an
+        // operation and a `const` are too, so `operation_map { pt: "ordered_compare" }`
+        // over `entity pt(…)` resolved, registered, and made the CONSTRUCTOR run a
+        // comparison — MEASURED; a `const_map` over an entity would register a value
+        // source against it alike. Every builtin lookup (`call_op_sym`, the const fetch,
+        // `dispatch_resolved_operation`) consults the builtin map FIRST, so a mis-keyed
+        // registration wins over the real thing.
+        let sym = match kb.try_resolve_symbol(&member_qn) {
+            Some(s) if kb.has_kind(s, clause.kind()) => Some(s),
             found => {
                 errors.push(LoadError::Other {
-                    message: match found {
-                        Some(_) => format!(
-                            "operation_map maps `{op_qn}` to host function {host_fn:?}, but \
-                             `{op}` is not an OPERATION of `{carrier}` — a host function \
-                             may only realize an operation"
-                        ),
-                        None => format!(
-                            "operation_map maps `{op_qn}` to host function {host_fn:?}, but \
-                             `{carrier}` declares no operation `{op}` — the clause says what \
-                             BACKS an operation, it does not declare one"
-                        ),
-                    },
+                    message: clause.misnamed(found, &member_qn, &host_fn, &member, &carrier),
                 });
                 None
             }
         };
-        out.push(HostOperationMapping {
-            op: sym,
-            op_qn,
+        out.push(HostMapping {
+            member: sym,
+            member_qn,
             host_fn,
             lang,
             fact: rid,
         });
     }
-    kb.set_host_op_mappings(out);
-    errors
+    (out, errors)
 }
 
 /// WI-20260922-BRT4Y — the attribute that DECLARES an operation body-less BY DESIGN:
@@ -20605,7 +20647,7 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
     for m in kb.host_op_mappings() {
         // `None` is an operation the mapping names but no declaration supplies, which
         // `build_host_op_mappings` has already refused.
-        let Some(op) = m.op else { continue };
+        let Some(op) = m.member else { continue };
         let canon = kb.canonical_sym(op);
         let site = site_of.get(&canon).copied();
         if m.fact.index() < phase_first_rule && site.is_none() {
@@ -20619,14 +20661,14 @@ fn check_host_implemented_claims(kb: &KnowledgeBase, phase_first_rule: usize) ->
         // an operation the anthill side already defines, and says so.
         let error = if kb.op_body_node(op).is_some() {
             LoadError::HostMappingOnBodiedOperation {
-                op: m.op_qn.clone(),
+                op: m.member_qn.clone(),
                 host_fn: m.host_fn.clone(),
                 lang: m.lang.clone(),
                 span: site.map(|s| s.span),
             }
         } else {
             LoadError::HostMappingUnclaimed {
-                op: m.op_qn.clone(),
+                op: m.member_qn.clone(),
                 host_fn: m.host_fn.clone(),
                 lang: m.lang.clone(),
                 span: site.map(|s| s.span),
@@ -20822,52 +20864,40 @@ fn check_host_mapping_duplicates(kb: &KnowledgeBase, phase_first_rule: usize) ->
         .op_decl_sites_iter()
         .map(|(s, site)| (kb.canonical_sym(s), site))
         .collect();
-    let mut first_op: std::collections::HashMap<(Symbol, &str), &HostOperationMapping> =
-        std::collections::HashMap::new();
-    for m in kb.host_op_mappings() {
-        let Some(op) = m.op else { continue };
-        let canon = kb.canonical_sym(op);
-        let Some(first) = first_op.get(&(canon, m.lang.as_str())).copied() else {
-            first_op.insert((canon, m.lang.as_str()), m);
-            continue;
-        };
-        let site = op_sites.get(&canon).copied();
-        if m.fact.index() < phase_first_rule && site.is_none() {
-            continue;
+    for (clause, mappings) in [
+        (HostMapClause::Operation, kb.host_op_mappings()),
+        (HostMapClause::Const, kb.host_const_mappings()),
+    ] {
+        let mut first: std::collections::HashMap<(Symbol, &str), &HostMapping> =
+            std::collections::HashMap::new();
+        for m in mappings {
+            let Some(member) = m.member else { continue };
+            let canon = kb.canonical_sym(member);
+            let Some(earlier) = first.get(&(canon, m.lang.as_str())).copied() else {
+                first.insert((canon, m.lang.as_str()), m);
+                continue;
+            };
+            // Only an operation's declaration has a site to report at.
+            let site = match clause {
+                HostMapClause::Operation => op_sites.get(&canon).copied(),
+                HostMapClause::Const => None,
+            };
+            if m.fact.index() < phase_first_rule && site.is_none() {
+                continue;
+            }
+            let error = LoadError::HostMappingDuplicate {
+                member: m.member_qn.clone(),
+                clause: clause.clause(),
+                lang: m.lang.clone(),
+                first: earlier.host_fn.clone(),
+                second: m.host_fn.clone(),
+                span: site.map(|s| s.span),
+            };
+            errors.push(match site {
+                Some(s) => error.located_in_kb_source(kb, s.source),
+                None => error,
+            });
         }
-        let error = LoadError::HostMappingDuplicate {
-            member: m.op_qn.clone(),
-            clause: "operation_map",
-            lang: m.lang.clone(),
-            first: first.host_fn.clone(),
-            second: m.host_fn.clone(),
-            span: site.map(|s| s.span),
-        };
-        errors.push(match site {
-            Some(s) => error.located_in_kb_source(kb, s.source),
-            None => error,
-        });
-    }
-    let mut first_const: std::collections::HashMap<(Symbol, &str), &HostConstMapping> =
-        std::collections::HashMap::new();
-    for m in kb.host_const_mappings() {
-        let Some(c) = m.const_sym else { continue };
-        let canon = kb.canonical_sym(c);
-        let Some(first) = first_const.get(&(canon, m.lang.as_str())).copied() else {
-            first_const.insert((canon, m.lang.as_str()), m);
-            continue;
-        };
-        if m.fact.index() < phase_first_rule {
-            continue;
-        }
-        errors.push(LoadError::HostMappingDuplicate {
-            member: m.const_qn.clone(),
-            clause: "const_map",
-            lang: m.lang.clone(),
-            first: first.host_fn.clone(),
-            second: m.host_fn.clone(),
-            span: None,
-        });
     }
     errors
 }
@@ -22242,7 +22272,11 @@ fn fresh_global(kb: &mut KnowledgeBase, name: &str) -> TermId {
 pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     // Snapshot: the registration below takes `&mut kb`, while the walk borrows the
     // mapping cache and the provider index.
-    let mapped: Vec<Symbol> = kb.host_op_mappings().iter().filter_map(|m| m.op).collect();
+    let mapped: Vec<Symbol> = kb
+        .host_op_mappings()
+        .iter()
+        .filter_map(|m| m.member)
+        .collect();
     let mut errors: Vec<LoadError> = Vec::new();
     // Keyed by the member, so the SAME tag reached through two of the carrier's specs
     // collapses instead of registering twice: `Float provides Numeric` and `Float provides
@@ -22335,30 +22369,11 @@ pub fn derive_carrier_builtin_tags(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     errors
 }
 
-/// WI-889 — one `const_map` entry as the KB records it: the `const` being realized
-/// (`<carrier>.<const>`, resolved and by name), the host runtime's key for its value
-/// source, and the host language. The const-level peer of [`HostOperationMapping`].
-///
-/// `const_sym` is `None` when the qualified name resolves to nothing — the carrier
-/// named a const it does not DECLARE. Kept rather than dropped, for the same reason
-/// the operation peer keeps its `None`: it is a broken binding the host runtime's
-/// registration pass must hear about.
-#[derive(Debug, Clone)]
-pub struct HostConstMapping {
-    pub const_sym: Option<Symbol>,
-    pub const_qn: String,
-    pub host_fn: String,
-    pub lang: String,
-    /// The `ConstMapping` fact this entry was read from — the duplicate check's phase
-    /// scope, as [`HostOperationMapping::fact`] is the drift check's.
-    pub fact: super::RuleId,
-}
-
 /// WI-889 — read every `anthill.realization.ConstMapping` fact and cache the result on
 /// the KB, resolving each mapped const's symbol once. The exact peer of
-/// [`build_host_op_mappings`], and it exists for the same reasons: ONE reader of these
-/// facts' shape and one resolution of their names, CACHED because the evaluator's
-/// registration pass runs once per fresh interpreter.
+/// [`build_host_op_mappings`], through the same reader ([`read_host_mapping_facts`]), and
+/// CACHED for the same reason: the evaluator's registration pass runs once per fresh
+/// interpreter.
 ///
 /// THE KIND CHECK IS THE WHOLE POINT, and it is the MIRROR of the one
 /// `build_host_op_mappings` draws: there the name must resolve AND be an OPERATION;
@@ -22375,70 +22390,8 @@ pub struct HostConstMapping {
 /// shape WI-889 exists to remove.
 #[must_use = "the undeclared-const refusals are load-blocking and must be merged"]
 pub fn build_host_const_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
-    use super::typing::get_named_string_arg as field;
-    let Some(cm_sym) = kb.try_resolve_symbol("anthill.realization.ConstMapping") else {
-        kb.set_host_const_mappings(Vec::new());
-        return Vec::new();
-    };
-    let mut out: Vec<HostConstMapping> = Vec::new();
-    let mut errors: Vec<LoadError> = Vec::new();
-    for rid in kb.rules_by_functor_iter(cm_sym) {
-        if !kb.is_fact(rid) {
-            continue;
-        }
-        let Some(named) = kb.fact_head_named_args(rid) else {
-            continue;
-        };
-        let (Some(carrier), Some(const_name), Some(host_fn), Some(lang)) = (
-            field(kb, &named, "carrier"),
-            field(kb, &named, "const_name"),
-            field(kb, &named, "host_fn"),
-            field(kb, &named, "lang"),
-        ) else {
-            errors.push(LoadError::Other {
-                message: "an `anthill.realization.ConstMapping` fact needs \
-                          `carrier`, `const_name`, `host_fn` and `lang`, each a STRING. \
-                          (A binding block's `const_map` clause always writes all four, \
-                          so this is a hand-written fact.)"
-                    .to_string(),
-            });
-            continue;
-        };
-        let const_qn = format!("{carrier}.{const_name}");
-        // The name must resolve AND be a `const`. The MIRROR of the operation peer's
-        // kind check (WI-876): an entity constructor and a const are both qualified
-        // `<ns>.<Sort>.<member>` names, so a bare resolve is too weak — `const_map`
-        // over an entity would register a value source against the CONSTRUCTOR.
-        let const_sym = match kb.try_resolve_symbol(&const_qn) {
-            Some(s) if kb.has_kind(s, SymbolKind::Const) => Some(s),
-            found => {
-                errors.push(LoadError::Other {
-                    message: match found {
-                        Some(_) => format!(
-                            "const_map maps `{const_qn}` to host value {host_fn:?}, but \
-                             `{const_name}` is not a `const` of `{carrier}` — a host value \
-                             source may only realize a const (an operation uses \
-                             `operation_map`)"
-                        ),
-                        None => format!(
-                            "const_map maps `{const_qn}` to host value {host_fn:?}, but \
-                             `{carrier}` declares no const `{const_name}` — the clause says \
-                             what BACKS a const, it does not declare one"
-                        ),
-                    },
-                });
-                None
-            }
-        };
-        out.push(HostConstMapping {
-            const_sym,
-            const_qn,
-            host_fn,
-            lang,
-            fact: rid,
-        });
-    }
-    kb.set_host_const_mappings(out);
+    let (mappings, errors) = read_host_mapping_facts(kb, HostMapClause::Const);
+    kb.set_host_const_mappings(mappings);
     errors
 }
 
@@ -22455,22 +22408,16 @@ pub fn build_host_const_mappings(kb: &mut KnowledgeBase) -> Vec<LoadError> {
 /// refuses it already, and comparing either entry here would add a second, misleading
 /// "internal" error to the same load.
 fn check_const_sources_agree(kb: &KnowledgeBase) -> Vec<LoadError> {
-    let interpreter: Vec<&HostConstMapping> = kb
+    let interpreter: Vec<&HostMapping> = kb
         .host_const_mappings()
         .iter()
         .filter(|m| m.lang == INTERPRETER_LANG)
         .collect();
     interpreter
         .iter()
-        .filter(|m| {
-            interpreter
-                .iter()
-                .filter(|o| o.const_sym == m.const_sym)
-                .count()
-                == 1
-        })
+        .filter(|m| interpreter.iter().filter(|o| o.member == m.member).count() == 1)
         .filter_map(|m| {
-            let sym = m.const_sym?;
+            let sym = m.member?;
             match kb.const_sources.get(&sym) {
                 Some(const_value::ConstSource::Host(key)) if *key == m.host_fn => None,
                 recorded => Some(LoadError::Other {
@@ -22479,7 +22426,7 @@ fn check_const_sources_agree(kb: &KnowledgeBase) -> Vec<LoadError> {
                          declaration pass recorded {:?} as its value source, so a data slot \
                          naming it may have folded a value the interpreter does not give it \
                          (WI-20261001-KDMQS)",
-                        m.const_qn, m.host_fn, recorded,
+                        m.member_qn, m.host_fn, recorded,
                     ),
                 }),
             }
@@ -22599,7 +22546,7 @@ pub fn build_equality_index(kb: &mut KnowledgeBase) -> Vec<LoadError> {
     if let Some(partial_eq) = kb.try_resolve_symbol("anthill.prelude.PartialEq") {
         let mut seen: HashSet<Symbol> = sorts.iter().map(|&s| kb.canonical_sort_sym(s)).collect();
         for row in super::typing::all_provisions(kb) {
-            if kb.canonical_sort_sym(row.spec) == kb.canonical_sort_sym(partial_eq)
+            if kb.canonical_sort_sym(row.spec_base) == kb.canonical_sort_sym(partial_eq)
                 && seen.insert(kb.canonical_sort_sym(row.provider))
             {
                 sorts.push(row.provider);
@@ -23053,9 +23000,8 @@ fn intern_op_short(kb: &mut KnowledgeBase, op_sym: Symbol) -> Symbol {
 /// the operation symbols it declares — a single scan instead of one
 /// `SortInfo` walk per sort.
 pub(crate) fn sorts_and_own_ops(kb: &KnowledgeBase) -> Vec<(Symbol, Vec<Symbol>)> {
-    let sort_info_sym = match kb.try_resolve_symbol("anthill.reflect.SortInfo") {
-        Some(s) => s,
-        None => return Vec::new(),
+    let Some(sort_info_sym) = kb.try_resolve_symbol("anthill.reflect.SortInfo") else {
+        return Vec::new();
     };
     let mut out: Vec<(Symbol, Vec<Symbol>)> = Vec::new();
     for rid in kb.rules_by_functor(sort_info_sym) {
@@ -23865,7 +23811,7 @@ fn check_operation_body_and_clauses(kb: &KnowledgeBase) -> Vec<LoadError> {
         if m.lang != INTERPRETER_LANG {
             continue;
         }
-        let Some(op) = m.op else { continue };
+        let Some(op) = m.member else { continue };
         if kb.op_body_node(op).is_some() || kb.builtin_of(op).is_some() {
             continue;
         }
@@ -25374,11 +25320,7 @@ pub(crate) fn condition_slot_term(kb: &mut KnowledgeBase, condition: &super::Pro
 /// Build `none()` — the Option.none constructor.
 pub(crate) fn build_none(kb: &mut KnowledgeBase) -> TermId {
     let none_sym = kb.resolve_symbol("anthill.prelude.Option.none");
-    kb.alloc(Term::Fn {
-        functor: none_sym,
-        pos_args: SmallVec::new(),
-        named_args: SmallVec::new(),
-    })
+    nullary_value(kb, none_sym)
 }
 
 /// Build `some(value: v)` — the Option.some constructor wrapping a value.
@@ -41919,11 +41861,7 @@ impl<'a> Loader<'a> {
     /// pattern_wildcard: no args
     fn load_pattern_wildcard(&mut self) -> TermId {
         let wildcard_sym = self.kb.resolve_symbol("anthill.reflect.Pattern.wildcard");
-        self.kb.alloc(Term::Fn {
-            functor: wildcard_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        })
+        nullary_value(self.kb, wildcard_sym)
     }
 
     /// pattern_literal: pos_args[0] = literal term
@@ -43971,11 +43909,7 @@ impl<'a> Loader<'a> {
                     carrier_scope,
                 );
                 self.kb.symbols.add_type_param(carrier_scope, &slot_short, slot_sym);
-                let slot_term = self.kb.alloc(Term::Fn {
-                    functor: slot_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                });
+                let slot_term = nullary_value(self.kb, slot_sym);
                 self.emit_type_param_backing_var(slot_term, functor);
                 let backing = super::typing::resolve_sort_alias(self.kb, slot_sym)
                     .expect("`emit_type_param_backing_var` asserts the slot's alias");
@@ -43984,11 +43918,7 @@ impl<'a> Loader<'a> {
                 };
                 self.kb.record_type_param_var(slot_sym, v);
             }
-            let carrier_term = self.kb.alloc(Term::Fn {
-                functor: carrier,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let carrier_term = nullary_value(self.kb, carrier);
             self.assert_sort_alias(carrier_term, crate::eval::value::Value::term(var), functor);
             self.kb.record_type_param_var(carrier, vid);
             self.dictionary_members
@@ -44270,11 +44200,7 @@ impl<'a> Loader<'a> {
                 .symbols
                 .define(&short, &qualified, SymbolKind::Sort, carrier_scope);
             self.kb.symbols.add_type_param(carrier_scope, &short, m_sym);
-            let m_term = self.kb.alloc(Term::Fn {
-                functor: m_sym,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            });
+            let m_term = nullary_value(self.kb, m_sym);
             self.emit_type_param_backing_var(m_term, domain);
             if let Some(t) = super::typing::resolve_sort_alias(self.kb, m_sym) {
                 if let Term::Var(Var::Global(v)) = *self.kb.get_term(t) {
@@ -44282,11 +44208,7 @@ impl<'a> Loader<'a> {
                 }
             }
         }
-        let carrier_term = self.kb.alloc(Term::Fn {
-            functor: carrier,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let carrier_term = nullary_value(self.kb, carrier);
         if !self.sort_alias_exists(carrier_term) {
             self.assert_sort_alias(carrier_term, crate::eval::value::Value::term(var), domain);
         }
@@ -50865,11 +50787,7 @@ impl<'a> Loader<'a> {
             .symbols
             .define(carrier, &qualified, SymbolKind::Sort, op_scope);
         self.kb.symbols.add_type_param(op_scope, carrier, c_sym);
-        let c_sort_term = self.kb.alloc(Term::Fn {
-            functor: c_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let c_sort_term = nullary_value(self.kb, c_sym);
         self.emit_type_param_backing_var(c_sort_term, domain);
 
         let spec_term = self.convert_term(spec_atom);
@@ -51163,11 +51081,7 @@ impl<'a> Loader<'a> {
             // applications (`F[T = Int64]` at `F := Option`), and each of its own parameters a
             // backing variable of its own.
             if let (Some(declared), false) = (declared, tp.members.is_empty()) {
-                let f_term = self.kb.alloc(Term::Fn {
-                    functor: declared,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                });
+                let f_term = nullary_value(self.kb, declared);
                 if !self.sort_alias_exists(f_term) {
                     self.assert_sort_alias(f_term, crate::eval::value::Value::term(var_tid), functor);
                 }
@@ -51179,11 +51093,7 @@ impl<'a> Loader<'a> {
                         .symbols
                         .type_param_sym(f_scope, &m_name)
                         .expect("`scan_operation_params` defines each member of a higher-kinded parameter");
-                    let m_term = self.kb.alloc(Term::Fn {
-                        functor: m_sym,
-                        pos_args: SmallVec::new(),
-                        named_args: SmallVec::new(),
-                    });
+                    let m_term = nullary_value(self.kb, m_sym);
                     self.emit_type_param_backing_var(m_term, functor);
                     if let Some(t) = super::typing::resolve_sort_alias(self.kb, m_sym) {
                         if let Term::Var(Var::Global(v)) = self.kb.get_term(t) {
@@ -52362,11 +52272,7 @@ impl<'a> Loader<'a> {
     fn build_patterns_lq(&mut self, patterns: &[ParseTermId]) -> Option<TermId> {
         if patterns.is_empty() {
             let empty = self.logical_query_ctor("empty_query")?;
-            return Some(self.kb.alloc(Term::Fn {
-                functor: empty,
-                pos_args: SmallVec::new(),
-                named_args: SmallVec::new(),
-            }));
+            return Some(nullary_value(self.kb, empty));
         }
         let pattern_ctor = self.logical_query_ctor("pattern_query")?;
         let conj_ctor = self.logical_query_ctor("conjunction")?;
@@ -53117,30 +53023,23 @@ impl<'a> Loader<'a> {
             Some(qn) => self.kb.symbols.intern(&qn),
             None => self.remap_name(&p.target),
         };
+        let Some(words) = ProofRecordWords::resolve(self.kb) else {
+            panic!(
+                "a `proof` is lowered to a `ProofRecord`: the standard library's \
+                 `anthill.realization` and `anthill.prelude.List` must be loaded"
+            );
+        };
+        // The qualified name of the rule being proved: the record's `rule`, and the
+        // parent of a structured body's step labels.
+        let rule_qn = self.kb.qualified_name_of(target_sym).to_owned();
 
         let strategy_term = match &p.strategy {
-            None => {
-                let open_sym = self
-                    .kb
-                    .resolve_symbol("anthill.realization.ProofStrategyOpen");
-                self.kb.alloc(Term::Fn {
-                    functor: open_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                })
-            }
+            None => nullary_value(self.kb, words.strategy_open),
             Some(s) => self.encode_strategy(s),
         };
 
         let body_term = match &p.body {
-            None => {
-                let none_sym = self.kb.resolve_symbol("anthill.realization.ProofBodyNone");
-                self.kb.alloc(Term::Fn {
-                    functor: none_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::new(),
-                })
-            }
+            None => nullary_value(self.kb, words.body_none),
             Some(ProofBody::Hints(hints)) => {
                 let hint_ids: Vec<TermId> = hints.iter().map(|&t| self.convert_term(t)).collect();
                 let list = self.kb.build_list(&hint_ids);
@@ -53155,17 +53054,8 @@ impl<'a> Loader<'a> {
             Some(ProofBody::Structured { steps, conclude }) => {
                 // Collect step labels first so step-internal cites
                 // (`using h1, h2, ...` referencing other steps in
-                // this same body) resolve to `<parent_proof_qn>.<label>`
-                // rather than going through scope-aware lookup. The
-                // parent_proof_qn is the qualified name of the rule
-                // being proved (`rule_text`, computed below before
-                // ProofRecord construction).
-                let parent_proof_qn: String = match self.kb.symbols.get(target_sym) {
-                    crate::intern::SymbolDef::Resolved { qualified_name, .. } => {
-                        qualified_name.clone()
-                    }
-                    crate::intern::SymbolDef::Unresolved { name } => name.clone(),
-                };
+                // this same body) resolve to `<rule_qn>.<label>`
+                // rather than going through scope-aware lookup.
                 let step_labels: std::collections::BTreeSet<String> = steps
                     .iter()
                     .filter_map(|s| {
@@ -53177,11 +53067,11 @@ impl<'a> Loader<'a> {
                     .collect();
                 let step_terms: Vec<TermId> = steps
                     .iter()
-                    .map(|s| self.encode_proof_step(s, &parent_proof_qn, &step_labels))
+                    .map(|s| self.encode_proof_step(s, &rule_qn, &step_labels))
                     .collect();
                 let steps_list = self.kb.build_list(&step_terms);
                 let conclude_term = match conclude {
-                    Some(c) => self.encode_proof_conclude(c, &parent_proof_qn, &step_labels),
+                    Some(c) => self.encode_proof_conclude(c, &rule_qn, &step_labels),
                     None => self.kb.alloc(Term::Bottom),
                 };
                 let s_sym = self
@@ -53203,14 +53093,7 @@ impl<'a> Loader<'a> {
                     .kb
                     .alloc(Term::Const(super::term::Literal::String(text.clone())));
                 let mapping_term = match mapping {
-                    None => {
-                        let nil_sym = self.kb.resolve_symbol("anthill.prelude.List.nil");
-                        self.kb.alloc(Term::Fn {
-                            functor: nil_sym,
-                            pos_args: SmallVec::new(),
-                            named_args: SmallVec::new(),
-                        })
-                    }
+                    None => nullary_value(self.kb, words.nil),
                     Some(mb) => {
                         let pair_sym = self.kb.resolve_symbol("anthill.realization.MappingEntry");
                         let s_arg = self.kb.symbols.intern("source");
@@ -53249,44 +53132,6 @@ impl<'a> Loader<'a> {
             }
         };
 
-        let record_sym = self.kb.resolve_symbol("anthill.realization.ProofRecord");
-        let rule_arg = self.kb.symbols.intern("rule");
-        let strategy_arg = self.kb.symbols.intern("strategy");
-        let body_arg = self.kb.symbols.intern("body");
-        let result_arg = self.kb.symbols.intern("result");
-        let deps_arg = self.kb.symbols.intern("dependencies");
-        let using_arg = self.kb.symbols.intern("using");
-        // Phase α.2 — proposal 030: witness, state_hash, parametric_context.
-        // At load time these are placeholders; the prove driver will
-        // populate them when a successful discharge produces a witness
-        // (phase α.3+). Until then a Pending record carries a
-        // TrustedAxiom placeholder so the field is always populated.
-        let witness_arg = self.kb.symbols.intern("witness");
-        let state_hash_arg = self.kb.symbols.intern("state_hash");
-        let parametric_context_arg = self.kb.symbols.intern("parametric_context");
-
-        let rule_text = match self.kb.symbols.get(target_sym) {
-            SymbolDef::Resolved { qualified_name, .. } => qualified_name.clone(),
-            SymbolDef::Unresolved { name } => name.clone(),
-        };
-        let rule_term = self
-            .kb
-            .alloc(Term::Const(super::term::Literal::String(rule_text)));
-        let pending_sym = self
-            .kb
-            .resolve_symbol("anthill.realization.ObligationStatus.Pending");
-        let pending_term = self.kb.alloc(Term::Fn {
-            functor: pending_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-        let nil_sym = self.kb.resolve_symbol("anthill.prelude.List.nil");
-        let nil_term = self.kb.alloc(Term::Fn {
-            functor: nil_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
-
         // `using` clause: each cited name is resolved against the
         // proof block's enclosing scope (so `using lemma_a` works
         // bare, and `using anthill.x.lemma_a` also works). Resolved
@@ -53297,17 +53142,14 @@ impl<'a> Loader<'a> {
             .iter()
             .map(|n| {
                 let sym = self.remap_name(n);
-                let qn = match self.kb.symbols.get(sym) {
-                    SymbolDef::Resolved { qualified_name, .. } => qualified_name.clone(),
-                    SymbolDef::Unresolved { name } => name.clone(),
-                };
-                self.kb.alloc(Term::Const(super::term::Literal::String(qn)))
+                let qn = self.kb.qualified_name_of(sym).to_owned();
+                string_value(self.kb, qn)
             })
             .collect();
         let using_list = self.kb.build_list(&using_qns);
 
-        // Phase α.2 placeholder values for witness, state_hash, and
-        // parametric_context. A Pending ProofRecord carries
+        // Phase α.2 — proposal 030: witness, state_hash, parametric_context are
+        // placeholders at load time. A Pending ProofRecord carries
         // TrustedAxiom(reason: "pending — not yet discharged") as its
         // witness placeholder so the field is always populated. The
         // prove driver overwrites this when a tactic returns a real
@@ -53316,36 +53158,26 @@ impl<'a> Loader<'a> {
             .kb
             .resolve_symbol("anthill.realization.witness.ProofWitness.TrustedAxiom");
         let reason_arg = self.kb.symbols.intern("reason");
-        let pending_reason_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            "pending — not yet discharged".to_string(),
-        )));
+        let pending_reason_term = string_value(self.kb, "pending — not yet discharged".to_string());
         let placeholder_witness = self.kb.alloc(Term::Fn {
             functor: trusted_axiom_sym,
             pos_args: SmallVec::new(),
             named_args: SmallVec::from_slice(&[(reason_arg, pending_reason_term)]),
         });
-        let empty_state_hash = self
-            .kb
-            .alloc(Term::Const(super::term::Literal::String(String::new())));
 
-        let record_term = self.kb.alloc(Term::Fn {
-            functor: record_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::from_slice(&[
-                (rule_arg, rule_term),
-                (strategy_arg, strategy_term),
-                (body_arg, body_term),
-                (result_arg, pending_term),
-                (deps_arg, nil_term),
-                (using_arg, using_list),
-                (witness_arg, placeholder_witness),
-                (state_hash_arg, empty_state_hash),
-                (parametric_context_arg, nil_term),
-            ]),
-        });
-        let record_kind = ClauseKind::Fact;
+        let record_term = words.pending_record(
+            self.kb,
+            ProofRecordFields {
+                rule: rule_qn,
+                strategy: strategy_term,
+                body: body_term,
+                using: using_list,
+                witness: placeholder_witness,
+                state_hash: "",
+            },
+        );
         self.kb
-            .assert_metadata_fact(record_term, record_kind, domain, None, domain);
+            .assert_metadata_fact(record_term, ClauseKind::Fact, domain, None, domain);
     }
 
     /// `provides Spec[...]` inside a sort body. Emits a
@@ -53457,7 +53289,6 @@ impl<'a> Loader<'a> {
         // The spec on the carrier its fact holds it on, as a requirement's is
         // ([`Self::clause_spec_to_store`]): a term where it is one, and the value itself
         // where a binding was written through a type alias.
-        use crate::eval::value::Value;
         let spec_value = self.clause_spec_to_store(spec_value, "provides", &pc.spec);
         // Proposal 077 §5.1, its question 5 (S3.1) — a `SortDomain` is written on its carrier: a
         // witness is refused, and nothing of it is filed — no row, no condition, no default —
@@ -53484,13 +53315,7 @@ impl<'a> Loader<'a> {
         if pc.is_default {
             self.emit_default_provider_row(domain, named_spec);
         }
-        let provides_sym = self.kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let spec_sym = self.kb.intern("spec");
-        self.kb
-            .register_entity_fields(provides_sym, vec![sort_ref_sym, spec_sym]);
-        // `sort_ref` is the providing sort as a term; the domain is its name.
-        let domain_term = self.kb.make_name_term_from_sym(domain);
+        let writer = super::typing::ProvidesFactWriter::resolve(self.kb);
         // WI-869 (058 §3.8) / WI-1033 — the `:- goals` tail, emitted BEFORE the
         // provision's own assert moves `spec_value` into the fact. One
         // `ProvidesConditionInfo` fact per goal, joined to the provision by the very
@@ -53509,7 +53334,7 @@ impl<'a> Loader<'a> {
         let conditions = if pc.conditions.is_empty() {
             Vec::new()
         } else {
-            self.load_provides_conditions(pc, domain, clause, domain_term, &spec_value)
+            self.load_provides_conditions(pc, domain, clause, &spec_value)
         };
         // Proposal 066 §7.5 — the clause, by CONTENT, for `provides_clause_count`.
         if let Some(spec_sym) = named_spec {
@@ -53543,13 +53368,11 @@ impl<'a> Loader<'a> {
                 Some(SourceSpan::from_span(self.source_id, pc.span)),
             );
         }
+        let args = writer.args(self.kb, domain, spec_value);
         self.kb.assert_metadata_fact_carrier(
-            provides_sym,
+            writer.functor,
             Vec::new(),
-            vec![
-                (sort_ref_sym, Value::term(domain_term)),
-                (spec_sym, spec_value),
-            ],
+            args,
             provides_sort,
             domain,
             None,
@@ -53939,10 +53762,8 @@ impl<'a> Loader<'a> {
         pc: &ProvidesClause,
         domain: Symbol,
         clause: usize,
-        domain_term: crate::kb::term::TermId,
         provided: &crate::eval::value::Value,
     ) -> Vec<crate::kb::ProvisionCondition> {
-        use crate::eval::value::Value;
         use crate::kb::ProvisionCondition;
         let mut lowered: Vec<ProvisionCondition> = Vec::with_capacity(pc.conditions.len());
         // LOUD, not a silent drop: the conditions were written and would otherwise
@@ -53959,23 +53780,7 @@ impl<'a> Loader<'a> {
             });
             return lowered;
         };
-        let cond_sym = self
-            .kb
-            .resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-        let sort_ref_sym = self.kb.intern("sort_ref");
-        let provided_sym = self.kb.intern("provided");
-        let condition_sym = self.kb.intern("condition");
-        let clause_sym = self.kb.intern("clause");
-        let slot_sym = self.kb.intern("slot");
-        self.kb.register_entity_fields(
-            cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-        );
-        let clause_term =
-            self.kb
-                .alloc(crate::kb::term::Term::Const(crate::kb::term::Literal::Int(
-                    clause as i64,
-                )));
+        let writer = super::typing::ConditionFactWriter::resolve(self.kb);
         for c in &pc.conditions {
             let v = self.sort_inst_to_value(&c.spec);
             let v = self.lower_value_or_gate(v, "provides condition", &c.spec);
@@ -54025,17 +53830,11 @@ impl<'a> Loader<'a> {
                     }
                 }
             };
-            let slot_term = crate::kb::load::condition_slot_term(self.kb, &condition);
+            let args = writer.args(self.kb, domain, provided.clone(), &condition, clause as i64);
             self.kb.assert_metadata_fact_carrier(
-                cond_sym,
+                writer.functor,
                 Vec::new(),
-                vec![
-                    (sort_ref_sym, Value::term(domain_term)),
-                    (provided_sym, provided.clone()),
-                    (condition_sym, condition.spec().clone()),
-                    (clause_sym, Value::term(clause_term)),
-                    (slot_sym, Value::term(slot_term)),
-                ],
+                args,
                 ClauseKind::Requirement,
                 domain,
                 None,
@@ -54163,8 +53962,8 @@ impl<'a> Loader<'a> {
 
         if self.parsed.symbols.local_name(pb.language) != "anthill" {
             self.emit_implementation_fact(pb, spec_term, spec_domain);
-            self.emit_operation_mapping_facts(pb, spec_term, spec_domain);
-            self.emit_const_mapping_facts(pb, spec_term, spec_domain);
+            self.emit_host_mapping_facts(pb, spec_term, spec_domain, HostMapClause::Operation);
+            self.emit_host_mapping_facts(pb, spec_term, spec_domain, HostMapClause::Const);
         } else if let Some(clause) = pb.items.iter().find_map(|i| match i {
             // WI-876 / WI-889: `language anthill` means "the implementation is in
             // anthill", so there is no host function/expression for `operation_map` /
@@ -54226,8 +54025,9 @@ impl<'a> Loader<'a> {
         Some((qn, self.parsed.symbols.local_name(pb.language).to_string()))
     }
 
-    /// WI-876 — assert one `anthill.realization.OperationMapping` fact per
-    /// `operation_map { compare: "ordered_compare" }` entry.
+    /// WI-876 / WI-889 — assert one fact per entry of the block's `clause`: an
+    /// `anthill.realization.OperationMapping` per `operation_map { compare:
+    /// "ordered_compare" }` entry, a `ConstMapping` per `const_map { infinity: "…" }` one.
     ///
     /// FLAT and TOP-LEVEL, deliberately, rather than a list field on the
     /// `Implementation` fact `emit_implementation_fact` builds: that is the shape
@@ -54235,179 +54035,83 @@ impl<'a> Loader<'a> {
     /// unchanged — a flat keyed fact is read by an ORDINARY query over the
     /// discrimination tree, where a nested cons-list needs a list walk. The
     /// runtime's builtin registry is exactly such a reader.
-    fn emit_operation_mapping_facts(
+    fn emit_host_mapping_facts(
         &mut self,
         pb: &ProvidesBlock,
         spec_term: TermId,
         spec_domain: Symbol,
+        clause: HostMapClause,
     ) {
-        // Nothing to emit for a block with no `operation_map` — which is every
-        // binding block but four. Checked before the setup below, which interns
-        // five symbols and allocates two literal terms per call.
-        if !pb
+        // Nothing to emit for a block without the clause — which is every binding block
+        // but four for `operation_map`, and but the two Float bindings for `const_map`.
+        // Read before the setup below, which interns five symbols and allocates two
+        // literal terms per call.
+        let entries: Vec<(Symbol, ParseTermId)> = pb
             .items
             .iter()
-            .any(|i| matches!(i, ProvidesItem::OperationMap(_)))
-        {
+            .filter_map(|i| clause.entries(i))
+            .flatten()
+            .collect();
+        if entries.is_empty() {
             return;
         }
         // The block's spec sort IS the carrier being realized (`provides Int64
         // language rust`). Read through the SAME helper `emit_implementation_fact`
-        // reads its `target` with, so the two facts cannot disagree about who the
-        // block is about — an invariant that was maintained by hand and by comment.
+        // reads its `target` with, so the facts cannot disagree about who the block is
+        // about — an invariant that was maintained by hand and by comment.
         let Some((carrier_qn, language_str)) = self.provides_block_identity(pb, spec_term) else {
             return;
         };
-        let carrier_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            carrier_qn.clone(),
-        )));
-        let language_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            language_str.clone(),
-        )));
+        let carrier_term = string_value(self.kb, carrier_qn.clone());
+        let language_term = string_value(self.kb, language_str.clone());
 
-        let om_sym = self
-            .kb
-            .resolve_symbol("anthill.realization.OperationMapping");
-        let om_kind = ClauseKind::Fact;
+        let entity = self.kb.resolve_symbol(clause.entity());
         let carrier_arg = self.kb.intern("carrier");
-        let operation_arg = self.kb.intern("operation");
+        let member_arg = self.kb.intern(clause.member_field());
         let host_fn_arg = self.kb.intern("host_fn");
         let lang_arg = self.kb.intern("lang");
 
-        for item in &pb.items {
-            let ProvidesItem::OperationMap(entries) = item else {
-                continue;
+        for (member, host_fn) in entries {
+            let name = self.parsed.symbols.local_name(member).to_string();
+            // The host key must be a STRING LITERAL, refused HERE — at the producer — so
+            // the fact this emits is always well-shaped and its readers need no
+            // "malformed?" arm to skip on. MEASURED: without this, `operation_map {
+            // squish: no_such_host_function }` (unquoted, which `bindings` accepts and
+            // which `carrier { T: i64 }` in the grammar's own doc comment teaches)
+            // produced a fact whose `host_fn` was not a string, the shape reader dropped
+            // it, and the mapping VANISHED — loading clean, running clean, registering
+            // nothing, with no layer ever mentioning it. A quoted key that the runtime
+            // does not know is a different question, answered by the runtime.
+            let host_fn_tid = self.host_type_to_string_term(host_fn);
+            let host_fn_str = match self.kb.get_term(host_fn_tid) {
+                Term::Const(Literal::String(s)) => s.clone(),
+                _ => {
+                    self.errors.push(LoadError::Other {
+                        message: format!(
+                            "{} entry `{name}` in `provides {carrier_qn} language \
+                             {language_str}` must name its {} as a STRING (`{name}: \
+                             \"host_fn\"`)",
+                            clause.clause(),
+                            clause.host_what()
+                        ),
+                    });
+                    continue;
+                }
             };
-            for e in entries {
-                let op_name = self.parsed.symbols.local_name(e.operation).to_string();
-                // The host function must be a STRING LITERAL, refused HERE — at the
-                // producer — so the fact this emits is always well-shaped and its
-                // readers need no "malformed?" arm to skip on. MEASURED: without
-                // this, `operation_map { squish: no_such_host_function }` (unquoted,
-                // which `bindings` accepts and which `carrier { T: i64 }` in the
-                // grammar's own doc comment teaches) produced a fact whose `host_fn`
-                // was not a string, the shape reader dropped it, and the mapping
-                // VANISHED — loading clean, running clean, registering nothing, with
-                // no layer ever mentioning it. A quoted key that the runtime does not
-                // know is a different question, answered by the runtime.
-                let host_fn_tid = self.host_type_to_string_term(e.host_fn);
-                let host_fn_str = match self.kb.get_term(host_fn_tid) {
-                    Term::Const(super::term::Literal::String(s)) => s.clone(),
-                    _ => {
-                        self.errors.push(LoadError::Other {
-                            message: format!(
-                                "operation_map entry `{op_name}` in `provides {carrier_qn} \
-                                 language {language_str}` must name its host function as a \
-                                 STRING (`{op_name}: \"host_fn\"`)"
-                            ),
-                        });
-                        continue;
-                    }
-                };
-                let op_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(op_name)));
-                let host_fn_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(host_fn_str)));
-                let fact = self.kb.alloc(Term::Fn {
-                    functor: om_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::from_slice(&[
-                        (carrier_arg, carrier_term),
-                        (operation_arg, op_term),
-                        (host_fn_arg, host_fn_term),
-                        (lang_arg, language_term),
-                    ]),
-                });
-                self.kb
-                    .assert_metadata_fact(fact, om_kind, spec_domain, None, spec_domain);
-            }
-        }
-    }
-
-    /// WI-889 — assert one `anthill.realization.ConstMapping` fact per
-    /// `const_map { infinity: "…" }` entry. The exact peer of
-    /// [`emit_operation_mapping_facts`]; FLAT and TOP-LEVEL for the same reason (a
-    /// keyed fact is read by an ordinary discrimination-tree query).
-    fn emit_const_mapping_facts(
-        &mut self,
-        pb: &ProvidesBlock,
-        spec_term: TermId,
-        spec_domain: Symbol,
-    ) {
-        // Nothing to emit for a block with no `const_map` — which is every binding
-        // block but the two Float bindings.
-        if !pb
-            .items
-            .iter()
-            .any(|i| matches!(i, ProvidesItem::ConstMap(_)))
-        {
-            return;
-        }
-        // The block's spec sort IS the carrier being realized — read through the SAME
-        // helper the operation and implementation emitters read, so the three facts
-        // cannot disagree about who the block is about.
-        let Some((carrier_qn, language_str)) = self.provides_block_identity(pb, spec_term) else {
-            return;
-        };
-        let carrier_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            carrier_qn.clone(),
-        )));
-        let language_term = self.kb.alloc(Term::Const(super::term::Literal::String(
-            language_str.clone(),
-        )));
-
-        let cm_sym = self.kb.resolve_symbol("anthill.realization.ConstMapping");
-        let cm_kind = ClauseKind::Fact;
-        let carrier_arg = self.kb.intern("carrier");
-        let const_name_arg = self.kb.intern("const_name");
-        let host_fn_arg = self.kb.intern("host_fn");
-        let lang_arg = self.kb.intern("lang");
-
-        for item in &pb.items {
-            let ProvidesItem::ConstMap(entries) = item else {
-                continue;
-            };
-            for e in entries {
-                let const_name = self.parsed.symbols.local_name(e.const_name).to_string();
-                // The host value source must be a STRING LITERAL, refused HERE at the
-                // producer — the same guard the operation emitter draws, for the same
-                // reason: an unquoted key produces a non-string `host_fn` the shape
-                // reader would drop, and the mapping would VANISH silently.
-                let host_fn_tid = self.host_type_to_string_term(e.host_fn);
-                let host_fn_str = match self.kb.get_term(host_fn_tid) {
-                    Term::Const(super::term::Literal::String(s)) => s.clone(),
-                    _ => {
-                        self.errors.push(LoadError::Other {
-                            message: format!(
-                                "const_map entry `{const_name}` in `provides {carrier_qn} \
-                                 language {language_str}` must name its host value as a \
-                                 STRING (`{const_name}: \"host_fn\"`)"
-                            ),
-                        });
-                        continue;
-                    }
-                };
-                let const_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(const_name)));
-                let host_fn_term = self
-                    .kb
-                    .alloc(Term::Const(super::term::Literal::String(host_fn_str)));
-                let fact = self.kb.alloc(Term::Fn {
-                    functor: cm_sym,
-                    pos_args: SmallVec::new(),
-                    named_args: SmallVec::from_slice(&[
-                        (carrier_arg, carrier_term),
-                        (const_name_arg, const_term),
-                        (host_fn_arg, host_fn_term),
-                        (lang_arg, language_term),
-                    ]),
-                });
-                self.kb
-                    .assert_metadata_fact(fact, cm_kind, spec_domain, None, spec_domain);
-            }
+            let member_term = string_value(self.kb, name);
+            let host_fn_term = string_value(self.kb, host_fn_str);
+            let fact = self.kb.alloc(Term::Fn {
+                functor: entity,
+                pos_args: SmallVec::new(),
+                named_args: SmallVec::from_slice(&[
+                    (carrier_arg, carrier_term),
+                    (member_arg, member_term),
+                    (host_fn_arg, host_fn_term),
+                    (lang_arg, language_term),
+                ]),
+            });
+            self.kb
+                .assert_metadata_fact(fact, ClauseKind::Fact, spec_domain, None, spec_domain);
         }
     }
 
@@ -54446,11 +54150,7 @@ impl<'a> Loader<'a> {
 
         // profile and description default to none (Option[T = String]).
         let none_sym = self.kb.resolve_symbol("anthill.prelude.Option.none");
-        let none_term = self.kb.alloc(Term::Fn {
-            functor: none_sym,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        });
+        let none_term = nullary_value(self.kb, none_sym);
 
         // carrier: cons-list of CarrierBinding terms collected from each
         // `carrier` clause inside the block.
@@ -55015,11 +54715,7 @@ impl<'a> Loader<'a> {
             return self.load_meta_block(mb);
         }
         let meta_functor = self.kb.resolve_symbol("meta");
-        self.kb.alloc(Term::Fn {
-            functor: meta_functor,
-            pos_args: SmallVec::new(),
-            named_args: SmallVec::new(),
-        })
+        nullary_value(self.kb, meta_functor)
     }
 
     /// §7 / DV7DP: declarations publish ordinary reflection facts, so Anthill

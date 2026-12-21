@@ -628,16 +628,8 @@ fn unsaid_requirements(kb: &mut KnowledgeBase, held: &HeldCall) -> Vec<Unsupplia
             callee_sort: held.fn_sym,
             usage: RequirementUse::Call,
             refusal: Box::new(RequirementRefusal {
-                account_names_every_repair: false,
-                no_scope_route: false,
-                construction_carries_repair: false,
-                dep_text: render_requires_entry(kb, dep),
                 unconstrained,
-                refused_covers: Vec::new(),
-                construction: String::new(),
-                pinned: None,
-                unprovided: None,
-                untied: None,
+                ..RequirementRefusal::bare(render_requires_entry(kb, dep), String::new())
             }),
         });
     }

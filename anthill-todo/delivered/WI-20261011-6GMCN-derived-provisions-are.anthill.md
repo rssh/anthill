@@ -3,9 +3,9 @@
 - id: WI-20261011-6GMCN-derived-provisions-are
 - created: 2026-10-11T05:08:21Z
 
-- status: Open
-- status_agent: user
-- status_at: 2026-10-11T05:08:21Z
+- status: Delivered
+- status_agent: claude
+- status_at: 2026-12-20T18:28:52Z
 
 - acceptance: cargo-test
 
@@ -26,4 +26,10 @@ WHAT TO BUILD. Both orders made a function of the sources. For (b), a sort's con
 THE CONTROL. Each `HashMap` takes a seed of its own, so two loads in ONE process already disagree — one run of the example made three loads and the four listings came from the pairs among them. So a test can load the same sources N times in a process and require ONE listing, rule ids and clause numbers in: for (a) that fails with near certainty when the fix is backed out (dozens of derived rows in a hash order); for (b) it is a coin a load, so N is chosen and said at the site (eight loads miss a back-out once in 128). Beside it a unit row that does not depend on luck once the fix is in: `Result`'s derived `NonEq` clause for `T` is the lower-numbered one, as its constructors are declared — a back-out fails it half the time, which is why it stands beside the N-load row and not instead of it. Across PROCESSES is the full statement, and what a dump is compared by; if the N-load row leaves doubt, the listing run from a spawned binary N times, as the CLI suites spawn theirs. Say at each row's site what fails when (a) and when (b) is backed out, measured over enough runs to say it.
 
 DONE WHEN: the listing is the same on every load and every run, rule ids and clause numbers in, for the stdlib's own load, a later load that derives, and a one-call load; the survey of order-reaching-an-assert walks is written down with its verdict for each; the controls and their measured back-outs are in; the comment at `derive_conditional_noneq` says what the code does; the gate is green under all three recipes.
+
+## Changes
+
+### 2026-12-20T18:28:49Z — feedback — claude
+
+DELIVERED in 55ac19365. Decided with the user 2026-12-20: derived output follows the order the author WRITES — constructors as declared — not interning order (the bootstrap mints `cons` before `nil`, `some` before `none`) and not a hash order. Three walks took their order from a hash map: (a) `eq_derive::composite_sorts`, (b) `KnowledgeBase::constructors_of_sort` over `entity_parent`, and (c), not in this ticket, the flow pass's walk of the operation records (`flow_derive::run`). Now `entity_parent` is an `IndexMap` in registration (= written) order; (a) walks `constructors_in_written_order`; (c) reads bodies by declaration site (file, offset). SURVEY (MEASURED, a temporary test: every live clause after fresh loads in one process, rule ids in): before, of 94 relations after the library's load and 96 after a later load that derives, exactly SortProvidesInfo, ProvidesConditionInfo, flow and traced differed between loads; after, none differs over 8. The ticket's other passes, read: no hash order reaches what they assert. ROWS: wi_6gmcn_written_order_test, 4 (two whole-KB listings over 8 fresh loads, constructors in written order for Result/List/Option, Result's NonEq clause at T numbered before E); pinned in wi_rah0z. BACK-OUTS (MEASURED): (a) fails both listing rows 6/6, the order rows pass 6/6; (b) fails both listings 8/8, the constructor row 6/8, the Result row 3/8; (c) as (a). /code-review high: no findings. families.sh green. Gates: scripts/test.sh 13 754 / 0 / 26 (36 binaries); anthill-core TWO_STEP_LOAD 12 658 / 0 / 9; FRESH_LOAD 12 655 / 3 / 9, the three failing on 53344b6d5 alike (noted on WI-20261205-ZJNDG).
 

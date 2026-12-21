@@ -74,7 +74,6 @@ use crate::eval::value::Value;
 use crate::intern::Symbol;
 use crate::kb::term::Term;
 use crate::kb::term_view::{TermView, ViewHead};
-use crate::kb::{ClauseKind, ClauseLabel};
 use crate::kb::KnowledgeBase;
 use crate::kb::RuleId;
 
@@ -1153,41 +1152,22 @@ fn record_derived_conditions(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symb
     let provided = spec_view(kb, spec, carrier_ref);
     let mut lowered: Vec<crate::kb::ProvisionCondition> = Vec::with_capacity(conds.len());
     if !conds.is_empty() {
-        let cond_sym = kb.resolve_symbol("anthill.reflect.ProvidesConditionInfo");
-        let sort_ref_sym = kb.intern("sort_ref");
-        let provided_sym = kb.intern("provided");
-        let condition_sym = kb.intern("condition");
-        let clause_sym = kb.intern("clause");
-        let slot_sym = kb.intern("slot");
-        kb.register_entity_fields(
-            cond_sym,
-            vec![sort_ref_sym, provided_sym, condition_sym, clause_sym, slot_sym],
-        );
+        let writer = super::typing::ConditionFactWriter::resolve(kb);
         let scope = kb.symbols.scope_id(carrier);
         let clause = kb.next_provides_clause_index(scope);
-        let clause_term = kb.alloc(Term::Const(crate::kb::term::Literal::Int(clause as i64)));
-        let carrier_term = kb.make_name_term_from_sym(carrier);
         for &(cspec, p) in conds {
             let param_ref = kb.make_sort_ref(p);
             let cv = Value::term(spec_view(kb, cspec, param_ref));
-            lowered.push(crate::kb::ProvisionCondition::Spec(cv.clone()));
             // A derived condition is over a parameter, never a named slot's provider.
-            let no_slot = crate::kb::load::build_none(kb);
-            kb.assert_fact_carrier(
-                cond_sym,
-                Vec::new(),
-                vec![
-                    (sort_ref_sym, Value::term(carrier_term)),
-                    (provided_sym, Value::term(provided)),
-                    (condition_sym, cv),
-                    (clause_sym, Value::term(clause_term)),
-                    (slot_sym, Value::term(no_slot)),
-                ],
-                ClauseKind::Requirement,
+            let condition = crate::kb::ProvisionCondition::Spec(cv);
+            writer.assert_derived(
+                kb,
                 carrier,
-                None,
-                ClauseLabel::Content(carrier),
+                Value::term(provided),
+                &condition,
+                clause as i64,
             );
+            lowered.push(condition);
         }
     }
     kb.record_provides_clause(carrier, spec, Value::term(provided), lowered, None);
@@ -1795,8 +1775,11 @@ fn describe_equality_change(
 /// [`derive_conditional_eq`] — which is why the parameters have to be carried across on
 /// the KB rather than recomputed here.
 fn derive_conditional_noneq(kb: &mut KnowledgeBase, noneq: Symbol, partial_eq: Symbol, eq: Symbol) {
-    // Registration order, so the clause indices a program gets do not depend on a hash
-    // iteration order (they appear in `ProvidesConditionInfo` facts a test can read).
+    // The composites in the order their constructors are written, and a carrier's parameters
+    // in the order its constructors' fields name them ([`composite_sorts`],
+    // `conditional_rows`), so the clause indices a program gets are the ones its sources say
+    // (they appear in `ProvidesConditionInfo` facts a test can read): `Result`'s clause at `T`
+    // before its clause at `E`, as `ok(value: T)` is written before `err(error: E)`.
     let carriers: Vec<(Symbol, Vec<Symbol>, Vec<Condition>)> = composite_sorts(kb)
         .into_iter()
         .filter_map(|s| {
@@ -1875,10 +1858,27 @@ fn derive_conditional_noneq(kb: &mut KnowledgeBase, noneq: Symbol, partial_eq: S
 /// WI-856 — the ONE owner of "which composite carriers exist", shared with
 /// [`super::load::eq_dispatch_carrier_domain`], which unions it into the eq index's
 /// `SortInfo` walk to reach a NAMESPACE-LEVEL entity; that function carries the why.
+///
+/// WI-20261011-6GMCN — IN THE ORDER THE CONSTRUCTORS ARE WRITTEN, a sort where its first
+/// constructor is ([`KnowledgeBase::constructors_in_written_order`]): every derivation of
+/// this module asserts its rows in this order, so their rule ids and clause numbers are the
+/// author's to read and to change. It was the field-type registry's key order, a hash map's,
+/// which no two loads shared. A constructor with a field schema and no registered parent
+/// comes after, in interning order — none of the standard library's does.
 pub(crate) fn composite_sorts(kb: &KnowledgeBase) -> Vec<Symbol> {
     let mut sorts: Vec<Symbol> = Vec::new();
     let mut seen: HashSet<Symbol> = HashSet::new();
-    let ctor_functors: Vec<Symbol> = kb.entity_field_type_functors().collect();
+    let mut ctor_functors: Vec<Symbol> = kb
+        .constructors_in_written_order()
+        .filter(|&c| kb.entity_field_types(c).is_some())
+        .collect();
+    let registered: HashSet<Symbol> = ctor_functors.iter().copied().collect();
+    let mut unregistered: Vec<Symbol> = kb
+        .entity_field_type_functors()
+        .filter(|c| !registered.contains(c))
+        .collect();
+    unregistered.sort_by_key(|c| c.to_bits());
+    ctor_functors.extend(unregistered);
     for ctor in ctor_functors {
         // A variant maps to its parent sort; a free-standing / eponymous entity IS
         // its own sort. WI-946: that reflexive case is what `sort_of_constructor`
@@ -2018,10 +2018,8 @@ fn push_type_sorts<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Symbol
 /// [`derive_conditional_eq`] asserts through this same function and its rows are held to
 /// provider coverage.
 pub(crate) fn assert_provides(kb: &mut KnowledgeBase, carrier: Symbol, spec: Symbol) -> RuleId {
-    let provides_sym = kb.resolve_symbol("anthill.reflect.SortProvidesInfo");
+    let writer = super::typing::ProvidesFactWriter::resolve(kb);
     let sort_view_sym = kb.resolve_symbol("anthill.reflect.SortView");
-    let sort_ref_key = kb.intern("sort_ref");
-    let spec_key = kb.intern("spec");
     // The spec's carrier parameter name (`T` for `PartialEq`/`NonEq`); cosmetic to
     // the exclusion check (which keys on the carrier), but kept faithful.
     let t_param = {
@@ -2044,21 +2042,7 @@ pub(crate) fn assert_provides(kb: &mut KnowledgeBase, carrier: Symbol, spec: Sym
         pos_args: SmallVec::from_elem(spec_name, 1),
         named_args: SmallVec::from_elem((t_param, carrier_binding), 1),
     });
-    let sort_ref_term = kb.make_name_term_from_sym(carrier);
-    kb.register_entity_fields(provides_sym, vec![sort_ref_key, spec_key]);
-    let provides_sort = ClauseKind::Requirement;
-    kb.assert_fact_carrier(
-        provides_sym,
-        Vec::new(),
-        vec![
-            (sort_ref_key, Value::term(sort_ref_term)),
-            (spec_key, Value::term(spec_view)),
-        ],
-        provides_sort,
-        carrier, // domain = the carrier
-        None,
-        ClauseLabel::Content(carrier),
-    )
+    writer.assert_derived(kb, carrier, Value::term(spec_view))
 }
 
 /// Two operands of `=` that are both tuples ([`KnowledgeBase::tuple_component_pairs`]).
