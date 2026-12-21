@@ -1,0 +1,23 @@
+## Attributes
+
+- id: WI-20261221-0H36M-debug-only-fallbacks-64-sites
+- created: 2026-12-21T11:47:16Z
+
+- status: Open
+- status_agent: claude
+- status_at: 2026-12-21T11:47:16Z
+
+- acceptance: cargo-test
+
+- tags: typing
+
+## Description
+
+DEBUG-ONLY FALLBACKS: 64 sites in anthill-core's `src/kb/` and `src/eval/` write `debug_assert!(false, …)` and then fall back — return `None`, an empty value, or a guess — so a debug build panics where a release build goes on with a silent wrong answer. The development principles say avoid fallbacks, and prefer a loud error over a silent skip. Filed with the user 2026-12-21, from the code-size survey's flagged `requirement_goal` (`kb/typing/provision.rs`): its fallback was a goal with no bindings at a guessed dictionary slot. MEASURED that day unreached by the suite (which runs with debug assertions on) and by a program's own `SortRequiresInfo` rows of six spec shapes, and made a panic in every build, with its twin in `kb/typing/requires.rs` (a provision condition with no readable spec head).
+
+BY FILE (2026-12-21, after that change): resolve.rs 10, load.rs 8, node_occurrence.rs 7, mod.rs 5, persist_subst.rs 3, value_type.rs 3, value.rs 2, defaults.rs 2, extent.rs 2, term_view.rs 2, effects.rs 2, provides_index.rs 2, requires.rs 2, and one each in eval.rs, pattern.rs, proof_verify.rs, simp_rewrite.rs, apply.rs, callable.rs, candidates.rs, elaborate.rs, relation.rs, result.rs, rules.rs, signature.rs, type_preds.rs, unify.rs. Counted by `debug_assert!\(\s*false` over the files.
+
+PER SITE, decided and said at the site: (a) an internal invariant no program reaches — a panic in every build, naming the invariant and how it was measured unreached (a green gate measures what the suite reaches; a site a program could reach needs the program tried, as `requirement_goal`'s was); (b) a state a program can reach — a load error or a typed diagnostic where it is met, with a test that drives it and its back-out; (c) a deliberate degrade — its reason stated at the site and the assertion removed, so the two builds agree.
+
+ACCEPTANCE (cargo-test via rustland/scripts/test.sh): no `debug_assert!(false, …)` followed by a fallback remains in anthill-core's `src/`; each site is (a), (b) or (c) with its reason at its site; a site moved to (b) has its test; scripts/test.sh and scripts/families.sh green.
+
