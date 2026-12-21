@@ -1,0 +1,15 @@
+-- 060 rewrite, design file §2.20: a refined type. `OddInt` is the odd `Int64`s: a sort with no
+-- constructors of its own, whose domain is written by hand over `Int64`.
+namespace m
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort OddInt requires Int64
+    provides anthill.reflect.SortDomain[T = OddInt] where
+      rule fill(?n) :- SortDomain[T = Int64].fill(?n), Int64.mod(?n, 2, 1)
+    end
+  end
+  rule isOdd(?n: OddInt) :- true
+  fact seed(3)
+  fact seed(4)
+  rule up(?n: OddInt, ?m) :- Int64.add(?n, 1, ?m)
+end

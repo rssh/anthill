@@ -1,0 +1,47 @@
+-- 060 rewrite, design file §2.19: a written domain that is no list of constants.
+-- `Pair`'s constructor builds nine pairs. The domain `Pair` writes lists the six pairs of two
+-- different colours.
+namespace m
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+
+  sort Pair
+    entity pair(a: Colour, b: Colour)
+    provides anthill.reflect.SortDomain[T = Pair] where
+      rule fill(pair(a: ?a, b: ?b))
+        :- SortDomain[T = Colour].fill(?a), SortDomain[T = Colour].fill(?b), ?a != ?b
+    end
+  end
+  import m.Pair.{pair}
+
+  rule isPair(?p: Pair) :- true
+
+  -- a value with no variable in it
+  rule litSame() :- isPair(pair(a: red, b: red))
+  rule litDiff() :- isPair(pair(a: red, b: green))
+
+  -- a value with a variable in it: whether it is in the domain depends on ?c
+  rule withRed(?c: Colour) :- isPair(pair(a: red, b: ?c))
+
+  -- the same, with the check written
+  rule withRedC(?c: Colour)
+    :- SortDomain[T = Pair].check(pair(a: red, b: ?c)), isPair(pair(a: red, b: ?c))
+
+  -- the value built into the clause's OWN typed column: its fill tests it after the body
+  rule mkPair(?c: Colour, ?p: Pair) :- ?p <=> pair(a: red, b: ?c)
+
+  -- the subset written as a rule, over a sort whose domain the load derives
+  sort Duo
+    entity duo(a: Colour, b: Colour)
+  end
+  import m.Duo.{duo}
+  rule isDuo(?d: Duo) :- true
+  rule distinct(?d: Duo) :- ?d <=> duo(a: ?a, b: ?b), ?a != ?b
+  rule duoWithRed(?c: Colour) :- distinct(duo(a: red, b: ?c))
+end

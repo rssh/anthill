@@ -1,0 +1,15 @@
+-- 060 rewrite, a shorter spelling of a written check (design file §2.24): a relation that routes to the check at its type parameter, the SortDomain written as a requirement.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  rule isA[T](?x) :- SortDomain[T], SortDomain.check(?x)
+
+  rule via() :- src(?l), isA[List[Int64]](?l), isInts(?l)
+  rule got(?l) :- src(?l), isA[List[Int64]](?l)
+end

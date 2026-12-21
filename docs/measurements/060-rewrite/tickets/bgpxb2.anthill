@@ -1,0 +1,10 @@
+-- Ticket review 2026-12-21: WI-20261207-BGPXB's control, a literal of another type at the column.
+namespace m
+  import anthill.prelude.{Int64}
+
+  sort Base
+    entity base
+  end
+  rule allBase(?x: Base) :- true
+  rule lit() :- allBase(3)
+end

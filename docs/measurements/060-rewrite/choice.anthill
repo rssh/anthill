@@ -1,0 +1,18 @@
+-- 060 rewritten, §2.6: which clause a call takes, when one relation's clauses take a column at two
+-- types (the user, 2026-12-20: "let add example with compile-time choosing to tests").
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+  rule q(?y) :- p(5, ?y)                                 -- the load knows: an Int64
+  rule qs(?y) :- p("a", ?y)                              -- the load knows: a String
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), p(?v, ?y)              -- only the value decides
+  rule viaN(?n: Int64, ?y) :- p(?n, ?y)                  -- the load knows, the value may be unbound
+  rule len(?x: Int64, ?n) :- ?n <=> 0
+  rule len(?x: List[T = Int64], ?n) :- List.length(?x, ?n)
+  rule lenQ(?n) :- len(5, ?n)                            -- the List clause's body fails on 5
+  rule lenL(?n) :- len([1, 2], ?n)
+end

@@ -1,0 +1,19 @@
+-- 2026-12-21: wake6.anthill at Int64 again, with an operation that raises on any value but 5, so
+-- that a call with "junk" is seen. First rule: the operation in front of the typed goal (as
+-- wake5-own.anthill, at Int64). Second: the operation inside a typed rule, today form.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n: Int64) :- src2(?n)
+  rule opThenOwnI(?x) :- ?x <=> inc5(?k), ownI(?k)
+  rule ownIThenOp(?x) :- ownI(?k), ?x <=> inc5(?k)
+  rule useInt(?n: Int64, ?x) :- ?x <=> inc5(?n)
+  rule viaUseInt(?x) :- useInt(?k, ?x), ownI(?k)
+end

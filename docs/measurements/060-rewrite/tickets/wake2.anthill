@@ -1,0 +1,22 @@
+-- Ticket review 2026-12-21: the test waits for ?y, then the source binds it, then an operation
+-- takes it at once. Does the waiting test run before the operation? `src2` is a rule with an
+-- untyped column; it gives 5 and "junk". `len2` is an operation with a body of its own, which has
+-- no case for a value that is no list.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+
+  rule checkSrcAdd(?x) :- SortDomain[Int64].check(?y), src2(?y), ?x <=> Int64.add(?y, 1)
+
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+  rule checkSrcLen(?x) :- SortDomain[List[Int64]].check(?l), src3(?l), ?x <=> len2(?l)
+  rule srcCheckLen(?x) :- src3(?l), SortDomain[List[Int64]].check(?l), ?x <=> len2(?l)
+  rule lenCheckSrc(?x) :- ?x <=> len2(?l), SortDomain[List[Int64]].check(?l), src3(?l)
+end

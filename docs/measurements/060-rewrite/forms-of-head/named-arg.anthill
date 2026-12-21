@@ -1,0 +1,21 @@
+-- 060 rewritten, §2.9, variant "the type is an ordinary argument", the NAMED spelling
+-- (the user, 2026-12-20: "keep types in named arguments"). The column's type is the named
+-- argument `tx`. Written by hand, every argument is named here, and the type is written
+-- `ty(1)` / `ty(2)`: a head reads `tx: tInt`, a bare name after a colon, as a typed binder,
+-- and a head that mixes positional and named arguments as all positional
+-- (named-arg-mixed.anthill).
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Ty
+    entity ty(n: Int64)
+  end
+  rule p(x: ?x, y: ?y, tx: ty(1)) :- ?y <=> "Int"
+  rule p(x: ?x, y: ?y, tx: ty(2)) :- ?y <=> "String"
+  rule q(?y) :- p(x: 5, y: ?y, tx: ty(1))
+  rule qs(?y) :- p(x: "a", y: ?y, tx: ty(2))
+  rule viaN(?n, ?y) :- p(x: ?n, y: ?y, tx: ty(1))
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), p(x: ?v, y: ?y, tx: ?t)
+end

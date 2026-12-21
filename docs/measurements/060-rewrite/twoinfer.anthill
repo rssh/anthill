@@ -1,0 +1,11 @@
+-- 060 rewritten: two clauses of one untyped rule whose bodies give a column two types
+-- (the user, 2026-12-20: "if we have two heads with body, when inferred type is different, how it work?").
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  rule r(?x, ?y) :- ?x <=> 5, ?y <=> "int"               -- `?x` is an Int64 here
+  rule r(?x, ?y) :- ?x <=> "a", ?y <=> "str"             -- and a String here
+  rule viaR(?y) :- r(5, ?y)
+  rule s(?l, ?n) :- List.length(?l, ?n)                  -- `?l` is a List here
+  rule s(?l, ?n) :- ?l <=> 5, ?n <=> 0                   -- and an Int64 here
+end

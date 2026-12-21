@@ -1,0 +1,134 @@
+-- jta3e: passThrough(?x): error: jta3e.anthill:9:34: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:30: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:40: type mismatch in str_op.return (op-return): expected String, got Int64 error: jta3e.anthill:11:21: type mismatch in needs_int_b.n (op-arg): expected Int64, got String
+
+-- jta3e: viaCall(?x): error: jta3e.anthill:9:34: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:30: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:40: type mismatch in str_op.return (op-return): expected String, got Int64 error: jta3e.anthill:11:21: type mismatch in needs_int_b.n (op-arg): expected Int64, got String
+
+-- jta3e: viaGoal(): error: jta3e.anthill:9:34: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:30: type mismatch in needs_int.n (op-arg): expected Int64, got String error: jta3e.anthill:10:40: type mismatch in str_op.return (op-return): expected String, got Int64 error: jta3e.anthill:11:21: type mismatch in needs_int_b.n (op-arg): expected Int64, got String
+
+-- mp9c8: u(box(v: 4), ?x): ?x = box(v: 4).peek 1 solution(s)
+
+-- mp9c8: fx(box(v: 4), ?x): ?x = box(v: 4).v 1 solution(s)
+
+-- mp9c8: typed(box(v: 4), ?x): ?x = 4 1 solution(s)
+
+-- bgpxb: twin(): no solutions
+
+-- bgpxb: allBase(narrow(k: 3)): no solutions
+
+-- bgpxb: control(): true 1 solution(s)
+
+-- jta3e2: arith(?x): error: jta3e2.anthill:10:28: type mismatch in inc.n (op-arg): expected Int64, got String
+
+-- jta3e3: viaOp() = ?r: error: jta3e3.anthill:8:32: type mismatch in needs_int.n (op-arg): expected Int64, got String
+
+-- jta3e4: dataSlot(): error: jta3e4.anthill:8:28: type mismatch in needs_int.n (op-arg): expected Int64, got String
+
+-- jta3e4: dataSlotOk(): error: jta3e4.anthill:8:28: type mismatch in needs_int.n (op-arg): expected Int64, got String
+
+-- late: src(?y): error: late.anthill:12:47: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound error: late.anthill:13:37: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- late: early(?x): error: late.anthill:12:47: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound error: late.anthill:13:37: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- late: late(?x): error: late.anthill:12:47: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound error: late.anthill:13:37: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- late-rule: earlyRule(?y): ?y = 5 1 solution(s)
+
+-- late-rule: lateRule(?y): ?y = 5 1 solution(s)
+
+-- late-checked: checkedEarly(?x): ?x = 6 1 solution(s)
+
+-- late-checked: checkedLate(?x): ?x = 6 1 solution(s)
+
+-- bgpxb2: lit(): error: bgpxb2.anthill:9:25: type mismatch in allBase._1 (rule-column): expected Base, got Int64
+
+-- late-then: lateThen(?x): ?x = 6 1 solution(s)
+
+-- late-fill: lateFill(?x): error: late-fill.anthill:11:78: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- late-fill-only: lateFillOnly(?y): ?y = 5 1 solution(s)
+
+-- late-fill-only: earlyFillOnly(?y): ?y = 5 1 solution(s)
+
+-- hbmrb-holder: t1(): true 1 solution(s)
+
+-- hbmrb: tf(): error: hbmrb.anthill:22:23: type mismatch in f1.body (rule): expected a requirement `Free` states, for the goal `Marker[T = T]` at its parameter, got `Free` states none: write `requires Marker[T = T]` on the sort, or give the rule a type parameter of its own and the guard at it (`rule f1[B](?x: B, …) :- Marker[T = B], …`)
+
+-- wake: addFirst(?x): ?x = 6 1 solution(s)
+
+-- wake: checkFirst(?x): ?x = 6 1 solution(s)
+
+-- wake: srcFirst(?x): ?x = 6 1 solution(s)
+
+-- wake-control: noCheck(?x): error: wake-control.anthill:9:50: type mismatch in add.a (op-arg): expected Int64, got a value of some type: `src2._1` has no type its clauses share; a test narrows `y` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- wake2: checkSrcAdd(?x): ?x = 6 1 solution(s)
+
+-- wake2: checkSrcLen(?x): ?x = 1 1 solution(s)
+
+-- wake2: srcCheckLen(?x): ?x = 1 1 solution(s)
+
+-- wake2: lenCheckSrc(?x): warning: `m.len2` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 1 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake3: viaUseLen(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+-- wake4: viaD(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+-- wake5-own: opThenOwnT(?x): warning: `m.len2` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 1 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake5-own: ownTThenOp(?x): ?x = 1 1 solution(s)
+
+-- wake5-own-d: opThenOwnD(?x): error: wake5-own-d.anthill:14:38: type mismatch in len2.l (op-arg): expected List[T = Int64], got a value of some type: `ownD._1` has no type its clauses share; a test narrows `m` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound error: wake5-own-d.anthill:15:48: type mismatch in len2.l (op-arg): expected List[T = Int64], got a value of some type: `ownD._1` has no type its clauses share; a test narrows `m` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- wake5-own-d: ownDThenOp(?x): error: wake5-own-d.anthill:14:38: type mismatch in len2.l (op-arg): expected List[T = Int64], got a value of some type: `ownD._1` has no type its clauses share; a test narrows `m` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound error: wake5-own-d.anthill:15:48: type mismatch in len2.l (op-arg): expected List[T = Int64], got a value of some type: `ownD._1` has no type its clauses share; a test narrows `m` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- wake5-narrow: opSrcNarrow(?x): ?x = 1 1 solution(s)
+
+-- wake5-narrow: opNarrowSrc(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- wake5-narrow: narrowOpSrc(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- wake5-narrow: srcNarrowOp(?x): ?x = 1 1 solution(s)
+
+-- wake5-narrow-d: opSrcNarrowD(?x): warning: `m.len2` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 1 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake5-narrow-d: opNarrowSrcD(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- wake5-narrow-d: srcNarrowOpD(?x): ?x = 1 1 solution(s)
+
+-- wake6: viaUseInt(?x): ?x = 6 1 solution(s)
+
+-- wake6: viaUseLenOwn(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- wake6-d: viaUseIntD(?x): ?x = 6 1 solution(s)
+
+-- wake6-d-list: viaUseLenOwnD(?x): ?x = 1 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- wake7: opThenOwnI(?x): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake7: ownIThenOp(?x): ?x = 6 1 solution(s)
+
+-- wake7: viaUseInt(?x): ?x = 6 1 solution(s)
+
+-- wake7-d: viaUseIntD(?x): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake7-n: viaUseIntN(?x): ?x = 6 1 solution(s)
+
+-- wake8: viaUseInt(?x): ?x = 6 1 solution(s)
+
+-- wake8-d: viaUseInt(?x): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake8-n: viaUseInt(?x): ?x = 6 1 solution(s)
+
+-- wake8-l: viaUseInt(?x): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- wake8-l-n: viaUseInt(?x): ?x = 6 1 solution(s)
+
+-- own-after29: own(?n, ?x): ?n = 5, ?x = 6 1 solution(s)
+
+-- own-after29: ownLate(?n, ?x): ?n = 5, ?x = 6 1 solution(s)
+
+-- own-after29: viaOwn(?x): ?x = 6 1 solution(s)
+
+-- own-after29: own(5, ?x): ?x = 6 1 solution(s)
+
+-- own-list-after30: own(?l): ?l = [1, 2] 1 solution(s)
+
+-- own-list-after30: ownLate(?l): ?l = [1, 2] 1 solution(s)
+

@@ -1,0 +1,6 @@
+-- 060 rewrite, draft §7: a requirement at a rule's type parameter, written as: WeakOrd[A]
+namespace m
+  import anthill.prelude.{Int64, WeakOrd}
+
+  rule cmp[A](?a: A, ?b: A, ?c) :- WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)
+end

@@ -1,0 +1,84 @@
+-- a-two-clauses: r(5): true 1 solution(s)
+
+-- a-two-clauses: r("a"): true 1 solution(s)
+
+-- a-two-clauses: r(true): no solutions
+
+-- a-two-clauses: viaSeed(?x): ?x = 5 ?x = "a" 2 solution(s)
+
+-- b-or: r(5): true 1 solution(s)
+
+-- b-or: r("a"): true 1 solution(s)
+
+-- b-or: r(true): no solutions
+
+-- b-or: viaSeed(?x): ?x = 5 ?x = "a" 2 solution(s)
+
+-- c-in-a-row: r(5): error: c-in-a-row.anthill:12:8: type mismatch in r.rule (rule): expected consistent variable types, got contradictory variable types
+
+-- c-in-a-row: r("a"): error: c-in-a-row.anthill:12:8: type mismatch in r.rule (rule): expected consistent variable types, got contradictory variable types
+
+-- c-in-a-row: r(true): error: c-in-a-row.anthill:12:8: type mismatch in r.rule (rule): expected consistent variable types, got contradictory variable types
+
+-- c-in-a-row: viaSeed(?x): error: c-in-a-row.anthill:12:8: type mismatch in r.rule (rule): expected consistent variable types, got contradictory variable types
+
+-- d-narrow-unify: r(5): true 1 solution(s)
+
+-- d-narrow-unify: r("a"): true 1 solution(s)
+
+-- d-narrow-unify: r(true): no solutions
+
+-- d-narrow-unify: viaSeed(?x): ?x = 5 ?x = "a" 2 solution(s)
+
+-- e-narrow-req: r(5): true 1 solution(s)
+
+-- e-narrow-req: r("a"): true 1 solution(s)
+
+-- e-narrow-req: r(true): no solutions
+
+-- e-narrow-req: viaSeed(?x): ?x = 5 ?x = "a" 2 solution(s)
+
+-- f-narrow-bracket: r(5): error: f-narrow-bracket.anthill:12:32: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- f-narrow-bracket: r("a"): error: f-narrow-bracket.anthill:12:32: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- f-narrow-bracket: r(true): error: f-narrow-bracket.anthill:12:32: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- f-narrow-bracket: viaSeed(?x): error: f-narrow-bracket.anthill:12:32: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- d-narrow-unify: got(?n): ?n = 5 1 solution(s)
+
+-- e-narrow-req: got(?n): ?n = 5 1 solution(s)
+
+-- f-narrow-bracket: got(?n): error: f-narrow-bracket.anthill:12:32: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- g-narrow-built-type: via(): true 1 solution(s)
+
+-- g-narrow-built-type: got(?m): ?m = [1, 2] 1 solution(s)
+
+-- g-narrow-built-type: viaE(): true 1 solution(s)
+
+-- g-narrow-built-type: gotE(?m): ?m = [1, 2] 1 solution(s)
+
+-- g-narrow-built-type: gotS(?m): ?m = ["a"] 1 solution(s)
+
+-- h-anon-typed: hasInt(): true 1 solution(s)
+
+-- h-anon-typed: anyInt(5): true 1 solution(s)
+
+-- i-narrow-pair: stuff(?v): ?v = pair(a: 1, b: "x") ?v = pair(a: "y", b: 2) ?v = pair(a: 3, b: 4) ?v = pair(a: [1, 2], b: "z") ?v = pair(a: ["q"], b: "z") ?v = "junk" ?v = 5 7 solution(s)
+
+-- i-narrow-pair: gotWritten(?p): ?p = pair(a: 1, b: "x") 1 solution(s)
+
+-- i-narrow-pair: gotIS(?p): ?p = pair(a: 1, b: "x") 1 solution(s)
+
+-- i-narrow-pair: gotSI(?p): ?p = pair(a: "y", b: 2) 1 solution(s)
+
+-- i-narrow-pair: gotII(?p): ?p = pair(a: 3, b: 4) 1 solution(s)
+
+-- i-narrow-pair: gotDeep(?p): ?p = pair(a: [1, 2], b: "z") 1 solution(s)
+
+-- i-narrow-pair: gotSame(?p): ?p = pair(a: 3, b: 4) 1 solution(s)
+
+-- i-narrow-pair: viaIS(): true 1 solution(s)
+

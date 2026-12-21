@@ -1,0 +1,21 @@
+-- 2026-12-21, after decision 29 (a value that a typed column gets is tested at the moment it gets
+-- it): the case of decision 20. `own` has `?n` typed in its rule head, a goal of its body has `?n`
+-- at the untyped column of `src2`, and then `?n` is passed to the operation `inc5`. Every rule here
+-- is a typed program as a person writes it; nothing is lowered by hand. Today's build tests a typed
+-- column in front of the body, which is the order of decision 29.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?n) :- ?n <=> 5
+  rule src2(?n) :- ?n <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule isInt(?n: Int64) :- true
+
+  rule own(?n: Int64, ?x) :- src2(?n), ?x <=> inc5(?n)
+  rule ownLate(?n: Int64, ?x) :- ?x <=> inc5(?n), src2(?n)
+  rule viaOwn(?x) :- isInt(?n), own(?n, ?x)
+end

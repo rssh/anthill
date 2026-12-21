@@ -1,0 +1,12 @@
+-- guard: ints(?c): ?c = -1 1 solution(s)
+
+-- require: ints(?c): ?c = -1 1 solution(s)
+
+-- named: ints(?c): ?c = -1 1 solution(s)
+
+-- requires-body: ints(?c): error: requires-body.anthill:4:45: syntax error near `WeakOrd`
+
+-- requires-head: ints(?c): error: requires-head.anthill:4:33: `requires WeakOrd[T = A] :- WeakOrd.compare(?a, ?b, ?c)`: a goal after `requires` is a sort's — it constrains the sort's type parameters, and every instance of the sort must satisfy it — so it is declared in the sort's own b
+
+-- none: ints(?c): error: none.anthill:4:36: type mismatch in cmp.body (rule): expected a requirement of `WeakOrd` the clause declares, at the type the call of `anthill.prelude.WeakOrd.compare` is at, got the clause declares none, and a rule takes no dictionary it does not decl
+

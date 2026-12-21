@@ -1,0 +1,6 @@
+-- 060 rewritten: a rule's requirement, spelled named.
+namespace m
+  import anthill.prelude.{Int64, WeakOrd}
+  rule cmp[A](?a: A, ?b: A, ?c) :- require up: WeakOrd[T = A], up.compare(?a, ?b, ?c)
+  rule ints(?c) :- cmp(1, 2, ?c)
+end

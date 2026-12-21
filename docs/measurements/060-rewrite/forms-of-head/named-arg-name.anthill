@@ -1,0 +1,12 @@
+-- 060 rewritten, §2.9: the named spelling with the type written as a bare name, `tx: tInt`.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Ty
+    entity tInt
+    entity tStr
+  end
+  rule p(x: ?x, y: ?y, tx: tInt) :- ?y <=> "Int"
+  rule p(x: ?x, y: ?y, tx: tStr) :- ?y <=> "String"
+  rule q(?y) :- p(x: 5, y: ?y, tx: tInt)
+end

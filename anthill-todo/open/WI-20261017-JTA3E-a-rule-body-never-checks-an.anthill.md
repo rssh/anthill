@@ -34,3 +34,11 @@ CONTROL. One fixture per row above, each in both bodies; say at the test site wh
 
 DONE WHEN: the six rows above give the operation body's verdict in a rule body (the String passthrough refused at load); the gate is green.
 
+## Changes
+
+### 2026-12-21T08:31:06Z — feedback — claude
+
+REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §4.1): THE CASES OF THIS TICKET ARE REFUSED AT LOAD TODAY. MEASURED on the debug CLI built 2026-12-20 (docs/measurements/060-rewrite/tickets/jta3e.anthill, jta3e2, jta3e3, jta3e4, today.txt), over `operation needs_int(n: Int64) -> Int64 = n`: `rule passThrough(?x) :- ?x <=> needs_int("s")`, `rule arith(?x) :- ?x <=> inc("s")`, `rule viaGoal() :- needs_int_b("s")` and `rule viaCall(?x) :- ?x <=> needs_int(str_op())` are each refused, "type mismatch in needs_int.n (op-arg): expected Int64, got String" (`inc.n` for `arith`, `needs_int_b.n` for `viaGoal`). The point the description left to decide is answered by the build too: over `fact holds(1)`, `rule dataSlot() :- holds(needs_int("s"))` is refused with the same message, so a call written in a goal's argument is checked. Which ticket built the check was not traced. NOT RUN: the case `?x <=> needs_int(1 + "s")`.
+
+LEFT. (1) `viaCall` has one fault and gets two messages. The second has its two types the wrong way round: "type mismatch in str_op.return (op-return): expected String, got Int64". The operation body `operation viaOp() -> Int64 = needs_int(str_op())` gets one message for the same call. (2) This ticket's tests: one per case, in both bodies, each naming at its site what fails with the check backed out. Both are small: fix (1) with (2), then deliver.
+

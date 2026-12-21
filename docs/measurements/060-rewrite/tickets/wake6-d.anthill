@@ -1,0 +1,22 @@
+-- 2026-12-21: as wake6.anthill, with the rule that holds the operation in the draft form, written
+-- by hand: the body, and then the fill. No type is written on its column.
+-- NOT a program one writes. The rule in "draft form" has no type in its rule head, so under the
+-- new rules its call of the operation is a load error. It is what the draft says the load turns
+-- the typed rule into, typed in by hand, because that form is not built. It loads on today's build
+-- only (today a column with no written type still gets a type from the body).
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule useIntD(?n, ?x) :- ?x <=> Int64.add(?n, 1), SortDomain[Int64].fill(?n)
+  rule ownI(?n: Int64) :- src2(?n)
+  rule viaUseIntD(?x) :- useIntD(?k, ?x), ownI(?k)
+end

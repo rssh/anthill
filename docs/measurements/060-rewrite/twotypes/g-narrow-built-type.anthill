@@ -1,0 +1,22 @@
+-- 060 rewrite, design file §2.25: `narrow` at a built type, and cited at a type built of another
+-- rule's own parameter (`List[E]`). No requirement is written anywhere: the typed column brings
+-- the domain.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+  rule src(?l) :- ?l <=> ["a"]
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  rule via() :- src(?l), narrow[List[Int64]](?l, ?m), isInts(?m)
+  rule got(?m) :- src(?l), narrow[List[Int64]](?l, ?m)
+
+  rule listOf[E](?l, ?m: List[E]) :- narrow[List[E]](?l, ?m)
+  rule viaE() :- src(?l), listOf[Int64](?l, ?m), isInts(?m)
+  rule gotE(?m) :- src(?l), listOf[Int64](?l, ?m)
+  rule gotS(?m) :- src(?l), listOf[String](?l, ?m)
+end

@@ -1,0 +1,35 @@
+-- 060 rewritten, §1.2: what a call to a typed column runs, by its argument.
+-- "Unbound" and "bound" are about the argument's VALUE when the call runs;
+-- "typed" and "untyped" are about the column's TYPE, fixed at load.
+namespace m
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons, nil}
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+
+  rule colour(?x: Colour) :- true                      -- a typed column
+  rule twoColours(?l: List[T = Colour]) :- true        -- a typed column at a list type
+  rule outer(?x: Colour) :- colour(?x)                 -- a typed caller: ?x is its own typed column
+  rule anyC(?x) :- colour(?x)                          -- an untyped caller
+  rule gen(?c) :- ?x <=> ?c, colour(?x)                -- ?x: a body variable, no column of anyone
+
+  -- The body gives the head's typed column its value: the guard in front waits (is set
+  -- aside), the body runs, and the fill after the body tests what the body bound.
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides anthill.reflect.SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+  rule fromBody(?x: Colour) :- ?x <=> red
+  rule fromBodyHb(?h: Hue) :- ?h <=> hb
+  rule fromBodyHr(?h: Hue) :- ?h <=> hr
+end

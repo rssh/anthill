@@ -1,0 +1,30 @@
+-- 060 rewrite, design file §2.18: a written domain at a sort with NO constructors of its own, which
+-- other sorts refine. (The program of wi_v69ps_s3b3_trust_widened_test, cut down.)
+namespace m
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  -- `Shape` has no constructors. `Circle` refines it. `Shape` writes a domain that lists one circle.
+  sort Shape
+    provides anthill.reflect.SortDomain[T = Shape] where
+      rule fill(circle(r: 1)) :- true
+    end
+  end
+  enum Circle requires Shape
+    entity circle(r: Int64)
+  end
+  rule isShape(?s: Shape) :- true
+  rule isCircle(?c: Circle) :- true
+  rule litC1() :- isShape(circle(r: 1))
+  rule litC2() :- isShape(circle(r: 2))
+  rule viaCircle(?c: Circle) :- isShape(?c)
+
+  -- The same with no written domain: `Figure` has no constructors, `Square` refines it.
+  sort Figure
+  end
+  enum Square requires Figure
+    entity square(s: Int64)
+  end
+  rule isFigure(?f: Figure) :- true
+  rule litS() :- isFigure(square(s: 2))
+end

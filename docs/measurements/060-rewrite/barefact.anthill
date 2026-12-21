@@ -1,0 +1,27 @@
+-- 060 rewrite, design file §2.13: is a fact with no declared type a typed source?
+-- `seed` has no declaration: its facts hold an Int64 and a String.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+
+  fact seed(5)
+  fact seed("a")
+  rule isInt(?x: Int64) :- true
+
+  -- the untyped value goes straight to the typed rule
+  rule ints(?v) :- seed(?v), isInt(?v)
+  -- the same with a written check before the call
+  rule intsC(?v) :- seed(?v), SortDomain[T = Int64].check(?v), isInt(?v)
+  -- a typed rule over the untyped facts: its fill tests after its body
+  rule seedInt(?v: Int64) :- seed(?v)
+  rule intsT(?v) :- seedInt(?v), isInt(?v)
+
+  -- §2.14: a clause's OWN typed column, bound by an untyped goal of its body, then handed on.
+  rule own(?v: Int64) :- seed(?v), isInt(?v)
+  fact seedL(5)
+  fact seedL([1, 2])
+  rule ownLen(?l: List[T = Int64], ?n) :- seedL(?l), List.length(?l, ?n)
+  -- the same with the typed position first
+  rule ownFirst(?v: Int64) :- isInt(?v), seed(?v)
+end

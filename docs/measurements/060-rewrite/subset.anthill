@@ -1,0 +1,31 @@
+-- 060 rewrite, design file §2.17: a subset of a sort, written two ways.
+namespace m
+  import anthill.reflect.{SortDomain}
+
+  -- (1) the subset written as the sort's own domain (077 §9): `Hue`'s domain leaves out `hb`
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides anthill.reflect.SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+  rule isHue(?h: Hue) :- true
+  operation pick() -> Hue = hb
+  rule viaPick() :- isHue(pick())
+
+  -- (2) the subset written as a rule, over a sort whose domain the load derives
+  sort Tint
+    entity tr
+    entity tg
+    entity tb
+  end
+  import m.Tint.{tr, tg, tb}
+  rule isTint(?t: Tint) :- true
+  rule warm(?t: Tint) :- (?t <=> tr) | (?t <=> tg)
+  rule warmOnly(?t: Tint) :- warm(?t)
+  rule litTb() :- isTint(tb)
+end

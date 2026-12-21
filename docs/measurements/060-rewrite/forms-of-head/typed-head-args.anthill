@@ -1,0 +1,68 @@
+-- 060 rewritten, §2.9 (docs/design/060-rewrite.md): the user's form of 2026-12-20,
+--   TypedHead(relation, argument types, arguments)
+-- written by hand as an ordinary program. `relP` stands for the relation `p`. `tInt` and `tStr`
+-- stand for the types Int64 and String. No column is typed, so no check runs: only the ordinary
+-- match of a goal with a rule head chooses a clause.
+--   rule p(?x: Int64, ?y: String) :- ?y <=> "Int"       is  typedHead(relP, types(tInt, tStr), args(?x, ?y))
+--   rule p(?x: String, ?y: String) :- ?y <=> "String"   is  typedHead(relP, types(tStr, tStr), args(?x, ?y))
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+  sort Rel
+    entity relP
+    entity relU
+    entity relM
+    entity relSeed
+  end
+  sort Types1
+    entity types1(a: Ty)
+  end
+  sort Args1[X]
+    entity args1(x: X)
+  end
+  sort Ty
+    entity tInt
+    entity tStr
+  end
+  sort Types
+    entity types(a: Ty, b: Ty)
+  end
+  sort Args[X]
+    entity args(x: X, y: String)
+  end
+  rule typedHead(relP, types(tInt, tStr), args(?x, ?y)) :- ?y <=> "Int"
+  rule typedHead(relP, types(tStr, tStr), args(?x, ?y)) :- ?y <=> "String"
+  rule q(?y) :- typedHead(relP, types(tInt, ?), args(5, ?y))
+  rule qs(?y) :- typedHead(relP, types(tStr, ?), args("a", ?y))
+  rule viaN(?n, ?y) :- typedHead(relP, types(tInt, ?), args(?n, ?y))
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), typedHead(relP, types(?, ?), args(?v, ?y))
+
+  -- An untyped value becomes typed before the call: a written check stands before the goal, and
+  -- the goal then carries the type the check proves. `seed` holds an Int64 and a String.
+  rule checkedInt(?v, ?y) :- seed(?v), SortDomain[T = Int64].check(?v), typedHead(relP, types(tInt, ?), args(?v, ?y))
+  rule checkedStr(?v, ?y) :- seed(?v), SortDomain[T = String].check(?v), typedHead(relP, types(tStr, ?), args(?v, ?y))
+
+  -- An untyped column: `rule u(?x, ?y: String) :- ?y <=> "any"`. Its place in the argument types
+  -- is an unbound variable.
+  rule typedHead(relU, types(?, tStr), args(?x, ?y)) :- ?y <=> "any"
+  rule uInt(?y) :- typedHead(relU, types(tInt, ?), args(5, ?y))
+  rule uStr(?y) :- typedHead(relU, types(tStr, ?), args("a", ?y))
+  rule uOpen(?v, ?y) :- seed(?v), typedHead(relU, types(?, ?), args(?v, ?y))
+
+  -- One rule with a typed clause and an untyped clause:
+  --   rule m(?x: Int64, ?y: String) :- ?y <=> "Int"      rule m(?x, ?y: String) :- ?y <=> "any"
+  rule typedHead(relM, types(tInt, tStr), args(?x, ?y)) :- ?y <=> "Int"
+  rule typedHead(relM, types(?, tStr), args(?x, ?y)) :- ?y <=> "any"
+  rule mInt(?y) :- typedHead(relM, types(tInt, ?), args(5, ?y))
+  rule mStr(?y) :- typedHead(relM, types(tStr, ?), args("a", ?y))
+
+  -- A fact carries the types of its values (decision 14): `fact seed(5)` and `fact seed("a")` are
+  --   TypedHead(seed, types(Int64), args(5))   and   TypedHead(seed, types(String), args("a")).
+  -- In `rule which(?v, ?y) :- seed(?v), p(?v, ?y)` the variable ?v has ONE type, ?t, written in
+  -- both goals. The first goal's match binds it, and the second goal is then asked at that type.
+  fact typedHead1(relSeed, types1(tInt), args1(5))
+  fact typedHead1(relSeed, types1(tStr), args1("a"))
+  rule whichT(?v, ?y) :- typedHead1(relSeed, types1(?t), args1(?v)), typedHead(relP, types(?t, ?), args(?v, ?y))
+end

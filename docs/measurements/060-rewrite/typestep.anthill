@@ -1,0 +1,21 @@
+-- 060 rewritten, §2.7: the type step that exists today (077 S3.4), for the user (2026-12-20).
+namespace m
+  import anthill.prelude.{Int64}
+  sort Colour
+    entity red
+    entity green
+  end
+  sort Wrap[T]
+    entity wrap(v: T)
+  end
+  sort Holder[E]
+    entity holder(h: Wrap[T = E])
+  end
+  import m.Colour.{red}
+  import m.Wrap.{wrap}
+  import m.Holder.{holder}
+  fact holder(h: wrap(1))                              -- a Holder[E = Int64]
+  fact holder(h: wrap(red))                            -- a Holder[E = Colour]
+  rule intH(?w) :- Holder[E = Int64].holder(h: ?w)
+  rule colH(?w) :- Holder[E = Colour].holder(h: ?w)
+end

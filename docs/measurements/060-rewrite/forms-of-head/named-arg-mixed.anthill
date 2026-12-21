@@ -1,0 +1,12 @@
+-- 060 rewritten, §2.9: the named spelling with the written arguments left positional.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Ty
+    entity tInt
+    entity tStr
+  end
+  rule p(?x, ?y, tx: tInt) :- ?y <=> "Int"
+  rule p(?x, ?y, tx: tStr) :- ?y <=> "String"
+  rule q(?y) :- p(5, ?y, tx: tInt)
+end

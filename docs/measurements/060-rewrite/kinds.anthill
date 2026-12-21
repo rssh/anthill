@@ -1,0 +1,33 @@
+-- The list of kinds (kernel-language §5.3, "A column the clause writes no type on"):
+-- the same two values, `hr` (in Hue's domain) and `hb` (left out of it), reach a column
+-- that writes no type, at four inferred types.
+namespace m
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+
+  fact palH(hr)
+  fact palH(hb)
+  rule anyHue(?h) :- palH(?h)
+
+  fact palL([hr])
+  fact palL([hb])
+  rule anyList(?l) :- palL(?l)
+
+  fact palT((hr, 1))
+  fact palT((hb, 2))
+  rule anyPair(?p) :- palT(?p)
+
+  rule firstOf(?l, ?x) :- ?l <=> cons(head: ?x, tail: ?)
+  rule firstHue(?l, ?x) :- ?l <=> cons(head: ?x, tail: ?), palH(?x)
+end

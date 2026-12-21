@@ -241,7 +241,10 @@ deep `check` stands in front (step 4).
      at its function type. The key a fact is filed under and the key a goal looks it up by are
      built from an arrow whose parameters' names do not count (kernel-language §4.4), so `fact
      fholder(h: inc)` answers `FH[E = (Int64) -> Int64].fholder(h: ?w)` (see "K failed nothing"
-     under S3b.6b's back-outs for the measure and the cause).
+     under S3b.6b's back-outs for the measure and the cause). Built first, on its own, as 6c.1
+     (2026-12-20; "6c.1 — a fact that holds a function value, found at its function type", at
+     the end of this record). The rest of 6c waits on the revision of the hidden check
+     (2026-12-20; "Revising the hidden check", at the end of this record).
    - 6d. An opaque sort, a constructor written as a type, a projection. A spec gets none: a value
      typed at one is refused at load. ADDED (user, 2026-12-12, "Yes" to adding it here rather
      than to a ticket of its own): a column whose type is written with a type constructor
@@ -8232,3 +8235,209 @@ changes). Five passages, each example run on the CLI of this tree before it was 
 5. After "A goal's bracket may name the clause's own parameter…": a sort rule's bracket may name
    it too (`goB[B = Int64](?, ?t)` answers `"i"`); with no column carrying it and no guard
    bounding it, such a goal is refused (`goJ`), "write a column at `B`".
+
+### 6c.1 — a fact that holds a function value, found at its function type (built 2026-12-20)
+
+Step 6c's added part (user, 2026-12-12, "Add to step 6c"), built before the rest of 6c. Programs:
+`docs/measurements/077-s3b/6c/` (`run.sh`; `before.txt` on d8c265847's code, `after.txt` on this
+tree): `fn-fact`, `fn-params`, `fn-runtime`, `fn-nested`, `fn-generic`, `tuple-runtime`, and two
+older refusals, `fn-sort-guard` and `fn-row-param`. The first six programs there are 6c's other
+parts; this step changes none of their answers.
+
+**Before.** No fact that holds a function was found at a function type, written in the goal or
+named by a type parameter when the goal runs (`fn-fact`, `fn-params`, `fn-runtime`, `fn-nested`:
+every function goal answered nothing). Three causes, read off a print of the keys (temporary,
+removed):
+1. A fact's key kept its arrow's binders. `fact fholder(h: inc)`, `inc(x: Int64)`, was filed under
+   `Arrow(…, binders: [x])`; `FH[E = (Int64) -> Int64].fholder(h: ?w)` looked up an arrow with
+   none, and `FH[E = (x: Int64) -> Int64]` found nothing either.
+2. A parameter list's labels were compared as written: `add(a: Int64, b: Int64)` was filed under
+   `(a: Int64, b: Int64) -> Int64`, which `(Int64, Int64) -> Int64` does not spell, though the
+   column test admits `add` there.
+3. A goal at a type a type parameter names looked up `Function[A, B, E]`, the spelling a
+   `SortDomain` dictionary names, and every fact is filed under an `Arrow`.
+
+**The rule** (`typing::key_type_unnamed`): both keys spell a function type as the column test
+relates two function types (kernel-language §4.4), so a goal at a function type selects the
+facts whose value a column of that type admits. One arrow with no binders, for an arrow and for
+the `Function[A, B, E]` it stands for (read as the unifier reads them, `arrow_parts_extracted`);
+a part a `Function` leaves out is a wildcard. The parameters' names are no part of it; a name the
+type's own parts read (`Modify[k]`) is read as the parameter it names, by its arrow's depth and
+its position (`key_place`). A positional parameter list (`_1.._n`) has a wildcard at each label,
+so it meets any labels by position, and a list of labels meets the same labels in the same order
+(`positional_labels_wildcarded`). A goal's key is spelled at load (`goal_fact_key_term`), and when
+the goal runs it is spelled whole once its dictionaries are read (`resolve::within_fact_type`): an
+arrow the clause writes may hold a type a dictionary names (`FH[E = (A) -> Int64]`).
+
+**Found on the way, fixed.**
+- The key read when a goal runs took a tuple's dictionary for "any type" (S3.5 kept it so, "S3.4's
+  fact keys keep the wildcard", no reason given), and a clause that types no column at the tuple
+  checks nothing after the key. Over `fact pholder(h: (1, 2))`, `(1, "x")`, `(a: 1, b: 2)` and
+  `5`, `rule goR[A](?t) :- SortDomain[T = A], P[T = A].pholder(h: ?t)` answered all four at
+  `goR[A = (Int64, Int64)](?t)`, definitely, where `P[T = (Int64, Int64)].pholder(h: ?t)` answers
+  `(1, 2)` (`tuple-runtime`, before and after). With function types read, the same wildcard made
+  `goR[A = (Int64, Int64) -> Int64](?t)` answer `inc` and `dbl`. The key reads a tuple's
+  components now, as the clause's reading of the dictionary does (`dictionary_named_type`).
+- The first cut named a parameter by its position alone, at every depth. `mkW(k) -> (u) -> Unit @
+  {Modify[k]}` and `mkU(k) -> (u) -> Unit @ {Modify[u]}` were each found at both types, while the
+  column test tells them apart (`fn-nested`). A parameter is named by its arrow's depth too now.
+- Found by the review: a row written in a goal's bracket keeps its written order, and a fact's is
+  sorted. Over `two(k: Cell[V = Int64]) -> Unit effects {Error, Modify[k]}`, `FH[E = (c:
+  Cell[V = Int64]) -> Unit @ {Modify[c], Error}]` found nothing, `{Error, Modify[c]}` found `two`.
+  A key's row is put in the order a built row has (`key_row_in_order`); both find `two`.
+
+**Found, not changed** (each the same before and after).
+- A generic operation held in a fact is answered at every function type, definitely: over `fact
+  fholder(h: idf)`, `idf[T](x: T) -> T`, `FH[E = (Int64, Int64) -> Int64].fholder(h: ?w)` and
+  `FH[E = (String) -> String]` both answer `idf` (`fn-generic`). The fact is filed under an open
+  key, which every goal's key matches, and nothing after the key tests a function value.
+- A lambda written in a fact is filed at `Expr` and found at no function type: `fact fholder(h:
+  lambda (u: Int64, w: Int64) -> u + w)` (`fn-generic`).
+- A sort rule's goal over facts at the sort's parameter is refused, "the clause holds no
+  `SortDomain` there … write the guard, `:- SortDomain[T = _]`"; the guard it asks for does not
+  lift the refusal, and the parameter is printed `_` (`fn-sort-guard`: `rule go(?t) :-
+  SortDomain[T = A], FH[E = A].fholder(h: ?t)` in `sort Fwd[A]`). A head column at the parameter
+  does lift it: `rule go(?t: A) :- FH[E = A].fholder(h: ?t)` answers.
+- A column at a function type whose row names its own parameter is refused in a rule body: over
+  `rule colKJ(?f: (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}) :- true`,
+  `rule atColumn(?t) :- vals(?t, ?f), colKJ(?f)` is refused, "a function handed to `m.colKJ`,
+  which performs `Modify[T = k]`, and a rule body performs no effect" (`fn-row-param`); a relation
+  calls no value it is handed. The same words refuse such a type in a rule's bracket,
+  `goR[A = (c: Cell[V = Int64]) -> Unit @ {Modify[c]}](?t)` (measured on this tree only).
+
+**Measured** (`after.txt` against `before.txt`): 23 answers change, every one in the function and
+tuple programs. Written in the goal: `(Int64) -> Int64` finds `inc` and `dbl` (and so does `(x:
+Int64) -> Int64`); `… @ {Error}` finds `boom` alone; `(Int64, Int64) -> Int64` finds `add`, `plus`
+and `pairSum` (`pairSum(p: (Int64, Int64))`, whose one parameter is that tuple); `(a: Int64, b:
+Int64) -> Int64` finds `add` and `pairSum`; `(p: Int64, q: Int64) -> Int64` `pairSum` alone;
+`(String) -> String` nothing; `Int64` finds `7`, as before. Named by a type parameter, through a
+column at it (`go(?t: A)`), an arrow the clause writes around it (`goArrow`) or a guard with no
+column (`goR`): the same answers. `mkW` and `mkU` each at its own type; `setK(k, j)` not at `(x:
+…, y: …)`, nor at `… @ {Modify[j]}`. The two older refusals read the same before and after.
+
+**Test**: `wi_v69ps_s3b6c_function_keys_test`, 5 tests, each driving the goals above. Back-outs
+(MEASURED 2026-12-20, one temporary switch at a time, over the file): [N] a fact filed under its
+type as it stands — fails 4 (no function is found); [P] a positional list keeps its labels —
+fails 2 (`(Int64, Int64) -> Int64` finds `pairSum` alone; `pairSum` not at `(a: Int64, b: Int64)
+-> Int64` through a column); [F] a `Function[A, B, E]` spelled as it stands — fails 1
+(`Fwd[A = (Int64) -> Int64].go(?t)` finds nothing); [T] the tuple read as the wildcard — fails 2
+(the tuple test's four answers; `goR` answers `inc` and `dbl` at `(Int64, Int64) -> Int64`); [D]
+a parameter named by its position alone — fails 1 (`atW` answers `mkW` and `mkU`); [W] the key
+read when the goal runs spelled at each dictionary alone — fails 1 (`goArrow` finds `pairSum`
+alone at `A = (Int64, Int64)`); [R] a row kept in its written order — fails 1 (`{Modify[c],
+Error}` finds nothing). The switches are removed.
+
+**Reviewed** (/code-review high, six findings). Fixed: the row order (above). Recorded, older:
+the generic operation, the guard the fact-goal refusal asks for, the column at a function type
+whose row names its own parameter (above). Left: a fact's key mints a fresh variable for each
+label of a positional parameter list each time it is filed, which a load does (bounded by the
+facts the load files); each fact key is walked with a type classification at each node. A second
+round before the commit (2026-12-21, the whole uncommitted code, the row order's fix included):
+no important finding.
+
+**Gate**, on this tree (MEASURED 2026-12-20): scripts/test.sh 13 755 / 0 / 26, 36 binaries (13 750
+and the 5 new tests); scripts/families.sh green, no verdict moved. No stdlib file changed.
+
+### Revising the hidden check — a walk at a boundary is written (discussion, 2026-12-20)
+
+Raised by the user while the rest of 6c (a run-time check for `Map`) was planned: "full traverse
+is 'invisible' … if we have full traverse which are on boundary, than we should make operation
+explicit", and "077 can't list *every type*. it should be general, and describe the approach for
+any code, not for set of known sorts".
+
+**What is hidden today.** A typed column adds two goals the program does not write: the `check`
+in front of the body at a call that is not trusted (077 question 8, 2026-11-27; kernel-language
+§5.3, "A typed column's tests" and "A typed column is checked where its value enters the typed
+program"), and the `fill` after the body (060 §2, "What a typed head means", 2026-09-25). Every
+walk is the type's own `SortDomain` code, derived a clause per constructor or written in a block;
+a column only calls it. MEASURED on this tree (CLI probes, not kept):
+
+- `rule atI(?t) :- anyL(?t, ?l), isI(?l)`, over `anyL("i", [1, 2])`, `anyL("s", ["a"])` and
+  `rule isI(?l: List[T = Int64]) :- true`, answers `"i"`: the hidden `check` walked both lists.
+  With the check written, `anyL(?t, ?l), SortDomain[T = List[T = Int64]].check(?l)` answers the
+  same.
+- `rule anInt(?x: Int64) :- raw(?x)`, over `fact raw(1)` and `fact raw("a")`, answers `1`: the
+  hidden `fill` after the body tested `"a"`. `raw(?x), SortDomain[T = Int64].check(?x)` answers
+  the same; `rule anyRaw(?x) :- raw(?x)` answers both.
+- `rule anyColour(?c: Colour) :- true` answers `red`, `green`, `blue`, the hidden `fill` listing
+  them; `rule pair(?m: List[T = Bool]) :- ?m <=> [?, ?]` answers the four lists.
+
+**The rule, as restated to the user** (their direction; the text is shown before anything
+changes): the kernel adds no check. A value reaches a typed column only with a proof the load
+sees: the caller's own typed column, a part taken out of a proven value, a literal, a
+construction of proven parts, a call's declared result, a written check. Where there is none, the
+load refuses and names the check to write, `SortDomain[T = X].check(?x)`. What a check walks is
+the type's own `SortDomain`, so 077 names no types: question 9's list (a function type, a spec,
+an abstract sort, `Set`) and step 6c's (`Set`, `Stream`, `Map`) go. It is the rule of 2026-12-19
+for a clause's own type parameter, made the rule for every type.
+
+**Decided (user, 2026-12-20): "fill should list".** A typed head keeps its `fill`: where the call
+leaves the value unbound, or a part of it, the head lists the type's values after the body.
+
+Open, asked one at a time:
+1. Does the `fill` after the body also test a value the body bound (`anInt` answers `1` today), or
+   only list, so that a value the body binds needs a proof as any other (`anInt` refused at load
+   until it writes the check)? **DECIDED (user, 2026-12-20): it tests, as today** — "A, so fill do
+   also check when we have non-var. Ok, I think current behaviour is ok". MEASURED: `rule
+   anIntF(?x) :- raw(?x), SortDomain[T = Int64].fill(?x)`, the hidden goal written, answers `1`, as
+   `anInt` does. Asked next: whether "current behaviour is ok" also keeps the `check` in front of a
+   body for a value the caller passes (`atI` loads and answers `"i"`), which the revision above
+   would refuse at load.
+2. A host's result: `junk()`, declared `-> List[Int64]`, returns `cons(head: 5, tail: "junk")`.
+   Today `memX(5, junk())` is refuted by the hidden check; under the rule the declared type is the
+   proof.
+3. A written domain smaller than its type: `isHue(hb)` is refuted today though `hb` is a `Hue`;
+   under the rule the literal `hb` is a proof.
+4. What `fill` lists at an interface type (asked by the user, "Set is interface type, how
+   SortDomain for Set is generated?"). MEASURED today: none is made. A written
+   `SortDomain[T = Set[T = Int64]].check(?s)` is refused at load, "`anthill.prelude.Set` has no
+   domain … a value typed at it is its provider, which checks it — a test not built yet", and
+   `SortDomain[T = HashSet[T = Int64]].check(?s)` is refused, "field `m` of constructor
+   `anthill.prelude.HashSet.hashSet` has a type with no `SortDomain`" — `Map`'s. 077 question 9
+   (2026-12-05) checks a value at `Set[T = X]` by the domain of the sort that made it, at the type
+   its provision maps `Set[T = X]` to, and has `fill` list nothing: "a later load may add a
+   provider, and two providers hold one set in two forms". "fill should list" asks it again.
+5. How `Map`'s domain is made (asked by the user, "Why SortDomain[Map[K,V]] can't be
+   generated?"). The provider can be built from `K`'s and `V`'s, as `List`'s is from `T`'s; its
+   code cannot be derived: the derivation writes a clause per constructor, the constructor in the
+   head recognising the value and naming its parts, and a map is the host's table, shown `<Map>`
+   by the resolver, which no head matches; its parts are reached only through `Map.entries`, and
+   `Map.entries(5)` is a fault, not a "no". The refusal says so: "a sort with no constructors has
+   no domain when it declares a rule … a test not built yet". Yet `Map` half-treats `empty` and
+   `put` as constructors: its laws are written over them (`get(put(?m, ?k, ?v), ?k) <=>
+   some(?v)`), and the store writes a saved map as `Map.put(Map.put(Map.empty(), …), …)`
+   (`persistence/term_ser.rs`). Two general ways: derive it — a sort whose values the host makes
+   names its building operations and the host takes a value apart along them (empty, or the last
+   key put and the map without it), so `check` and `fill` are derived as `List`'s are (a `fill`
+   building by `put` lists a map twice where a key is put again); or write it by hand in a
+   `SortDomain` block in `map.anthill` (a host test that the value is a map, then
+   `Map.entries(m)` checked as a `List[Pair[K, V]]`).
+
+**The walk's depth** (asked by the user, "fill also do deep traverse for lists now?", and "Why
+n=100 never finished, 100 is a small number"). MEASURED with the release CLI (built 2026-12-18),
+the least `--max-steps` that answers: over `fact srcF([1, …, n])` and `fact srcF(["a"])`, `rule
+listI(?l: List[T = Int64]) :- srcF(?l)` takes 23, 30, 44, 72, 128, 240 steps at n = 1, 2, 4, 8,
+16, 32 — the typed head's `fill` walks every element, 7 steps each — and `rule listU(?l) :-
+srcF(?l)` takes 9 at every n. Each element is one search level deeper (`cons`'s clause checks the
+tail inside its own), so at the default `--max-depth` of 100 a list of 99 elements is undecided:
+"truncated at --max-depth; a missing answer is UNDECIDED". It needs no written type: `rule
+src(?l) :- ?l <=> [1, …, 100]` is truncated too, its column inferred `List[Int64]` and checked
+(kernel-language §5.3), where `fact srcF([1, …, 100])` answers. A typed rule over that `src` pays
+`src`'s walk alone (7 steps an element with the typed head or without). Raised, `--max-depth 300`
+answers n = 100 in 0.51 s and `--max-depth 3000` n = 1 000 in 0.95 s, the runs whole; at
+n = 10 000 (`--max-depth 30000`) the process aborts, "has overflowed its stack", exit 134. The
+user: "Generated List traverse should not touch stack limit"; added as feedback to the open
+WI-20261208-JPR49 (native stack per search level), 2026-12-20, with (1) a typed head's `fill`,
+(2) a column whose type the load infers, (3) a typed rule calling an untyped one, and the
+proposed acceptance: each answers at n = 100 000 under the default `--max-depth`.
+
+**Decided (user, 2026-12-20): "untyped column with no written check -- should be refused at
+load."** The user then asked for the design before any further question ("you aks a questions
+without specifying a design", "Let at first redesign, … At first - let rewrite outdated part …
+Then - what things become problematic"), and named two readings of an untyped rule in a typed
+context. The design is `docs/design/060-rewrite.md`: 060's outdated parts rewritten (§1), the rule
+the decisions give (§2), what becomes problematic (§3, twelve items, measured in
+`docs/measurements/060-rewrite/`), and what is not decided (§5).
+
+Found on the way, not part of this: a query naming nothing is not refused. `anyColour(m.nosuch)`
+answers "no solutions", and `anyThing(m.red)` answers `true` (the constructor is `m.Colour.red`).

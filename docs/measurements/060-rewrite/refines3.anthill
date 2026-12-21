@@ -1,0 +1,19 @@
+-- 060 rewrite, design file §2.21: the choice by the value, written as a pattern. Both clauses of
+-- `kindP` are at `Figure`; the second asks for the constructor `square` in its body.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  sort Figure
+  end
+  enum Square requires Figure
+    entity square(s: Int64)
+  end
+  enum Disc requires Figure
+    entity disc(r: Int64)
+  end
+
+  rule kindP(?f: Figure, ?k) :- ?k <=> "figure"
+  rule kindP(?f: Figure, ?k) :- ?f <=> square(s: ?), ?k <=> "square"
+
+  rule viaP(?f: Figure, ?k) :- kindP(?f, ?k)
+end

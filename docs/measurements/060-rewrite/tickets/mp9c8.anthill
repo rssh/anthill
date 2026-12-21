@@ -1,0 +1,13 @@
+-- Ticket review 2026-12-21: WI-20261105-MP9C8's rows, today.
+namespace m
+  import anthill.prelude.{Int64}
+
+  sort Box
+    entity box(v: Int64)
+    operation peek(b: Self) -> Int64 = b.v
+  end
+
+  rule u(?b, ?x) :- ?x <=> ?b.peek()
+  rule fx(?p, ?x) :- ?x <=> ?p.v
+  rule typed(?b: Box, ?x) :- ?x <=> ?b.peek()
+end

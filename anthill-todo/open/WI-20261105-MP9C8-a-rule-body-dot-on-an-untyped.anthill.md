@@ -48,3 +48,11 @@ ACCEPTANCE, added:
 - row 6's message no longer recommends `===`;
 - back-out: with the stopgap removed, rows 2-4 answer definitely again.
 
+### 2026-12-21T08:31:16Z — feedback — claude
+
+REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §4.3): STILL WRONG TODAY. MEASURED on the debug CLI built 2026-12-20 (docs/measurements/060-rewrite/tickets/mp9c8.anthill, today.txt): `u(box(v: 4), ?x)` answers `?x = box(v: 4).peek` and `fx(box(v: 4), ?x)` answers `?x = box(v: 4).v`, each definite, with no warning. The typed control `rule typed(?b: Box, ?x) :- ?x <=> ?b.peek()` answers `?x = 4`.
+
+THE REWRITE OF PROPOSAL 060 MAKES THIS REACH FURTHER (my reading, not run; docs/design/060-rewrite.md §2.1, decision 8: a column with no written type has no type). Today a variable often gets a type that the load finds in the body of the rule that gives it. Decision 8 removes those types. So more variables have no type, and a dot on each of them would be left as data, as `?b.peek()` is here. The refusal asked for here is then for a dot on any variable with no type: a head variable, a quantifier's variable over one (the cases of 2026-11-15 and 2026-11-21), and a variable that a goal gives at an untyped column.
+
+WI-20261221-KRBX3 (the build of the new 060) WAITS ON THIS TICKET (agreed with the user 2026-12-21).
+

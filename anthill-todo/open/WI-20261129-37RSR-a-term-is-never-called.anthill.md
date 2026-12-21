@@ -29,3 +29,11 @@ From the user (2026-11-29), continuing: 'which should run another eval for other
 
 ADDED by WI-20261128-XFD17 (MEASURED on the CLI, the XFD17 tree): with the head wrap gone a call in a head's Term field is stored as written, so it joins record r2's class: over fact Tag(n: 1, code: Int64.add(1, 2)), entity Tag(n: Int64, code: Term), the rule printed(?n, ?s) :- Tag(n: ?n, code: ?c), ?s <=> term_to_string(?c) gives "3" (record e row 73 gave "add(1, 2)" on 62973762d, through the wrap); the quoted one, Tag(n: 2, code: quoted(term: Int64.add(1, 2))), gives "add(1, 2)". ACCEPTANCE adds: that row gives "add(1, 2)". Also decided for (b): eval removes one level and does not recurse; eval[Term](quoted(term: quoted(term: e))) is quoted(term: e), and a second eval runs e.
 
+### 2026-12-21T08:31:30Z — feedback — claude
+
+REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §4.4): needed as written. TWO LINKS TO THE REWRITE OF PROPOSAL 060 (my reading; the rewrite is not approved yet; docs/design/060-rewrite.md §2.1, decision 23: a type is its check, `SortDomain[T].check(v)`, and nothing finds a type by looking at a value).
+
+(1) Part (b) here says that `eval[T](t: Term) -> T` "checks at run time that the value is a T". That test is then the type's check, and `eval` takes the `SortDomain` of `T` from its caller, as an operation at its own parameter does: `requires SortDomain[T]`.
+
+(2) 068 §7 item 4, record r2: `fact IntWrapper(x: id(7))` holds a call at a field typed `Int64`. Under the same decision the load runs the type's check on each value the program writes at a typed position. `id(7)`, a term that is not run, is no `Int64`, so the fact would be refused at load. To decide with the user when this ticket is built.
+

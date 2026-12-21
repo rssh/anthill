@@ -1,0 +1,33 @@
+-- 060 rewritten, problem 1: an infinite relation read lazily, by count, from an operation.
+namespace m
+  import anthill.cli.Main
+  import anthill.prelude.Console.{console, println, ConsoleOutput}
+  import anthill.prelude.Int64.{to_string}
+  import anthill.prelude.List.{length, nil, cons}
+  import anthill.prelude.{Int64, String, List, Bool, Error}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+  rule firstOf(?l, ?x) :- ?l <=> cons(head: ?x, tail: ?)
+  rule lensL(?l) :- firstOf(?l, hr)
+
+  sort Program
+    requires anthill.cli.Main
+    operation main(args: List[T = String]) -> Int64
+      effects {ConsoleOutput, Error}
+    =
+      let five = lensL.takeN(5)
+      let _ = println(console(), to_string(length(five)))
+      let many = lensL.takeN(3000)
+      let _ = println(console(), to_string(length(many)))
+      0
+  end
+end

@@ -1,0 +1,13 @@
+-- 060 rewrite, a shorter spelling of a written check (design file §2.24): the type on the variable, as a goal of its own.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  rule via() :- src(?l), ?l: List[Int64], isInts(?l)
+  rule got(?l) :- src(?l), ?l: List[Int64]
+end

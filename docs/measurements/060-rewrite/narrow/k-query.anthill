@@ -1,0 +1,33 @@
+-- 060 rewrite, design file §2.24, point 8: what a QUERY runs when it reads a typed variable,
+-- `palette(?x: Colour)`. `Colour` writes its domain by hand and lists two of its three entities,
+-- so a test by the written domain (red only) is told apart from a test by the constructors (red
+-- and blue). `anyOf` binds nothing, so a test that only tests (it waits) is told apart from one
+-- that also lists.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+    provides SortDomain[Colour] where
+      rule fill(red) :- true
+      rule fill(green) :- true
+    end
+  end
+
+  fact palette(red)
+  fact palette(blue)
+  fact palette(5)
+
+  rule anyOf(?c) :- true
+
+  rule byCheck(?x) :- palette(?x), SortDomain[Colour].check(?x)
+  rule byFill(?x) :- palette(?x), SortDomain[Colour].fill(?x)
+  rule checkAlone(?x) :- SortDomain[Colour].check(?x)
+  rule fillAlone(?x) :- SortDomain[Colour].fill(?x)
+
+  rule byHead(?x: Colour) :- palette(?x)
+  rule headAlone(?x: Colour) :- true
+end

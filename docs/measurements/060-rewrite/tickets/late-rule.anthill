@@ -1,0 +1,11 @@
+-- Ticket review 2026-12-21: as late.anthill, and the typed position is a RULE's typed column.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  fact src(5)
+  fact src("junk")
+
+  rule isInt(?n: Int64) :- true
+  rule earlyRule(?y) :- src(?y), isInt(?y)
+  rule lateRule(?y) :- isInt(?y), src(?y)
+end

@@ -1,0 +1,19 @@
+-- 060 rewrite, design file §2.18, point 6: `Shape` writes its domain by hand and lists one circle.
+-- `Circle` refines `Shape`. A `Circle` is passed to a column at `Shape` after a written check at
+-- `Shape`.
+namespace m
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+
+  sort Shape
+    provides anthill.reflect.SortDomain[T = Shape] where
+      rule fill(circle(r: 1)) :- true
+    end
+  end
+  enum Circle requires Shape
+    entity circle(r: Int64)
+  end
+  rule isShape(?s: Shape) :- true
+
+  rule viaCircleC(?c: Circle) :- SortDomain[T = Shape].check(?c), isShape(?c)
+end

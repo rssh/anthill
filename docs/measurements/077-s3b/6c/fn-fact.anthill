@@ -1,0 +1,14 @@
+namespace m
+  import anthill.prelude.{Int64}
+  sort FH[E]
+    entity fholder(h: E)
+  end
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation dbl(y: Int64) -> Int64 = y * 2
+  fact fholder(h: inc)
+  fact fholder(h: dbl)
+  fact fholder(h: 7)
+  rule atFn(?t) :- FH[E = (Int64) -> Int64].fholder(h: ?t)
+  rule atNamed(?t) :- FH[E = (x: Int64) -> Int64].fholder(h: ?t)
+  rule atInt(?t) :- FH[E = Int64].fholder(h: ?t)
+end

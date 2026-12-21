@@ -1,0 +1,391 @@
+-- kinds: anyHue(?h): ?h = hr 1 solution(s)
+
+-- kinds: anyList(?l): ?l = [hr] 1 solution(s)
+
+-- kinds: anyPair(?p): ?p = (hr, 1) ?p = (hb, 2) 2 solution(s)
+
+-- kinds: firstOf([hb], ?x): no solutions
+
+-- kinds: firstHue([hb], ?x): no solutions
+
+-- kinds: firstHue([hr], ?x): ?x = hr 1 solution(s)
+
+-- kinds2: anyThing(hb): true 1 solution(s)
+
+-- kinds2: firstOf([hr], ?x): ?x = hr 1 solution(s)
+
+-- kinds2: firstOf([1], ?x): ?x = 1 1 solution(s)
+
+-- kinds2: viaFact(?x): no solutions
+
+-- kinds3: g1(?t): no solutions
+
+-- kinds3: g2(?t): no solutions
+
+-- kinds4: lens(?n): ?n = 1 ?n = 2 ?n = 3 ?n = 4 ?n = 5 ?n = 6 ?n = 7 ?n = 8 ?n = 9 ?n = 10 10 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- kinds4: lensC(?n): ?n = ?_ residual: length(cons(head: hr, tail: ?_), ?_), nonvar(?_), find_dictionary(SortDomain, SortDomain, ?_, out: ?_), checkCase(?_) 1 solution(s), 1 conditional (residual goals undischarged)
+
+-- views: len([1, 2], ?n): ?n = 2 1 solution(s)
+
+-- views: lenI(?n): ?n = 0 ?n = 1 residual: __domain_guard([?_], List[T = Int64]), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64) ?n = 2 residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), __domain_guard([?_, ?_], List[T = Int64]), domain(?_, Int64) ?n = 3 residual: domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int64), domain(?_, Int
+
+-- views: viaIsI([1, 2]): true 1 solution(s)
+
+-- views: viaIsI(["a"]): error: --pattern: 1:1: type mismatch in cons.head (entity-field): expected Int64, got String
+
+-- views: atI(?t): ?t = "i" 1 solution(s)
+
+-- views: p(wrap(inner: red), ?x): ?x = wrap(inner: 1) ?x = wrap(inner: red) 2 solution(s)
+
+-- lenall: len([1], ?n): error: lenall.anthill:4:22: the type of `len`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `len`'s head
+
+-- same: p(wrap(inner: red), ?x): ?x = wrap(inner: 1) ?x = wrap(inner: red) 2 solution(s)
+
+-- same: p2(wrap(inner: red), ?x): ?x = wrap(inner: red) 1 solution(s)
+
+-- same-op: p(wrap(inner: red), ?x): ?x = wrap(inner: 1) ?x = wrap(inner: red) 2 solution(s)
+
+-- modes: colour(?x): ?x = red ?x = green ?x = blue 3 solution(s)
+
+-- modes: colour(red): true 1 solution(s)
+
+-- modes: twoColours([red, ?c]): ?c = red ?c = green ?c = blue 3 solution(s)
+
+-- modes: outer(?x): ?x = red ?x = green ?x = blue 3 solution(s)
+
+-- modes: anyC(?x): ?x = red ?x = green ?x = blue 3 solution(s)
+
+-- modes: anyC(red): true 1 solution(s)
+
+-- modes: gen(?c): ?c = red ?c = green ?c = blue 3 solution(s)
+
+-- modes: fromBody(?x): ?x = red 1 solution(s)
+
+-- modes: fromBodyHb(?h): no solutions
+
+-- modes: fromBodyHr(?h): ?h = hr 1 solution(s)
+
+-- callside: isHue(hb): no solutions
+
+-- callside: litQ(): no solutions
+
+-- callside: p(box(v: hb)): no solutions
+
+-- callside: boxQ(): no solutions
+
+-- callside: fromFact(?h): ?h = hr 1 solution(s)
+
+-- callside: orderG(?h): ?h = hr 1 solution(s)
+
+-- callside: fromFactT(?h): ?h = hr 1 solution(s)
+
+-- callside: fromFactC(?h): ?h = hr 1 solution(s)
+
+-- ops: len([1, 2], ?n): ?n = 2 1 solution(s)
+
+-- ops: len(5, ?n): error: --pattern: 1:1: type mismatch in len._1 (rule-column): expected List[T = ?T], got Int64
+
+-- ops: len(?l, ?n): error: --pattern: 1:6: the type of `len`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `len`'s head
+
+-- ops: viaLen(?n): ?n = 3 1 solution(s)
+
+-- ops: lenV(?n): warning: `anthill.prelude.List.length` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: 5). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?n = ?_ residual: length(5, ?_) ?n = 2 2 solution(s), 1 conditional (residual goals 
+
+-- ops-via: lenVia(?n): error: ops-via.anthill:10:32: the type of `len`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `len`'s head
+
+-- overload: p(5, ?y): ?y = "Int" 1 solution(s)
+
+-- overload: p("a", ?y): ?y = "String" 1 solution(s)
+
+-- overload: p(?x, ?y): ?x = ?_, ?y = "Int" residual: __domain_guard(?_, Int64), domain(?_, Int64) ?x = ?_, ?y = "String" residual: __domain_guard(?_, String), domain(?_, String) 2 solution(s), 2 conditional (residual goals undischarged)
+
+-- overload: q(?y): ?y = "Int" 1 solution(s)
+
+-- twoinfer: r(5, ?y): ?y = "int" 1 solution(s)
+
+-- twoinfer: r("a", ?y): ?y = "str" 1 solution(s)
+
+-- twoinfer: r(?x, ?y): ?x = 5, ?y = "int" ?x = "a", ?y = "str" 2 solution(s)
+
+-- twoinfer: r(true, ?y): no solutions
+
+-- twoinfer: viaR(?y): ?y = "int" 1 solution(s)
+
+-- twoinfer: s([1, 2], ?n): ?n = 2 1 solution(s)
+
+-- twoinfer: s(5, ?n): ?n = 0 1 solution(s)
+
+-- choice: q(?y): ?y = "Int" 1 solution(s)
+
+-- choice: qs(?y): ?y = "String" 1 solution(s)
+
+-- choice: which(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- choice: viaN(?n, ?y): ?n = ?_, ?y = "Int" residual: __domain_guard(?_, Int64), domain(?_, Int64) ?n = ?_, ?y = "String" residual: domain(?_, String), domain(?_, Int64), __domain_guard(?_, Int64), __domain_guard(?_, String) 2 solution(s), 2 conditional (residual goals undischarged)
+
+-- choice: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- choice: lenQ(?n): ?n = 0 1 solution(s)
+
+-- choice: lenL(?n): ?n = 2 1 solution(s)
+
+-- typestep: intH(?w): ?w = wrap(v: 1) 1 solution(s)
+
+-- typestep: colH(?w): ?w = wrap(v: red) 1 solution(s)
+
+-- typestep-open: anyH(?w): error: typestep-open.anthill:21:20: this goal over `holder`'s facts leaves its type open: it is at `Holder[E = ?_]`, and nothing fixes its `E` — not its arguments, its receiver bracket or another goal of the clause. A goal over facts selects them by their type (proposal 060.1 §9, §8.13), and reads no type off a value: write the type in the receiver bracket, `Holder[E = …].holder(…)`, or give the 
+
+-- kinds4: lens(?n) --max-results 5: ?n = 1 ?n = 2 ?n = 3 ?n = 4 ?n = 5 5 solution(s) shown — more exist, raise --max-results
+-- lazy: run (lensL.takeN(5), lensL.takeN(3000)):5 3000 
+-- barefact: ints(?v):  ?v = 5 1 solution(s)
+
+-- barefact: intsC(?v):  ?v = 5 1 solution(s)
+
+-- barefact: intsT(?v):  ?v = 5 1 solution(s)
+
+-- barefact: seedInt(?v):  ?v = 5 1 solution(s)
+
+-- barefact: own(?v):  ?v = 5 1 solution(s)
+
+-- barefact: ownLen(?l, ?n):  ?l = [1, 2], ?n = 2 1 solution(s)
+
+-- barefact: ownFirst(?v):  ?v = 5 1 solution(s)
+
+-- bridge: whichB(?v, ?y):  ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- bridge: intsB(?v):  ?v = 5 1 solution(s)
+
+-- bridge: pAny(5, ?y):  ?y = "Int" 1 solution(s)
+
+-- bridge: pAny(true, ?y):  no solutions
+
+-- owncol: own(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownBig(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownLen(?l, ?n):  ?l = [1, 2], ?n = 2 1 solution(s)
+
+-- owncol: ownC(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownBigC(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownLenC(?l, ?n):  ?l = [1, 2], ?n = 2 1 solution(s)
+
+-- owncol: ownBigT(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownBig2(?v):  ?v = 5 1 solution(s)
+
+-- owncol: ownBig3(?v):  warning: `anthill.prelude.PartialOrd.gt` compares String against Int64 — two DIFFERENT literal sorts, which have no common order, so the goal is UNDECIDED rather than false. The typer refuses this pair wherever it can see the operand types; it cannot in a goal built at run time, or at a value read through a column that says nothing of its type. ?v = 5 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- owncol: bigU(5):  true 1 solution(s)
+
+-- owncol: bigU("a"):  error: --pattern: 1:1: type mismatch in bigU._1 (rule-column): expected Int64, got String
+
+-- owncol: lenU([1, 2], ?n):  ?n = 2 1 solution(s)
+
+-- owncol: lenU(5, ?n):  error: --pattern: 1:1: type mismatch in lenU._1 (rule-column): expected List[T = ?T], got Int64
+
+-- writtendomain: isHue(?h):  ?h = hr ?h = hg 2 solution(s)
+
+-- writtendomain: isHue(hr):  true 1 solution(s)
+
+-- writtendomain: isHue(hb):  no solutions
+
+-- writtendomain: litR():  true 1 solution(s)
+
+-- writtendomain: litB():  no solutions
+
+-- writtendomain: litRC():  true 1 solution(s)
+
+-- writtendomain: litBC():  no solutions
+
+-- writtendomain: palette(main: ?h):  ?h = hr ?h = hb 2 solution(s)
+
+-- writtendomain: viaP(?h):  ?h = hr 1 solution(s)
+
+-- writtendomain: viaPC(?h):  ?h = hr 1 solution(s)
+
+-- writtendomain: SortDomain[T = Hue].check(hr):  error: --pattern: invalid type argument: a companion receiver's type bracket is not read in a query pattern — nothing lowers it on `SortDomain.check` here, so the binding would be parsed and then dropped; query `SortDomain.check` without it at 5..34
+
+-- writtendomain: SortDomain[T = Hue].check(hb):  error: --pattern: invalid type argument: a companion receiver's type bracket is not read in a query pattern — nothing lowers it on `SortDomain.check` here, so the binding would be parsed and then dropped; query `SortDomain.check` without it at 5..34
+
+-- writtendomain: SortDomain[T = Hue].fill(?h):  error: --pattern: invalid type argument: a companion receiver's type bracket is not read in a query pattern — nothing lowers it on `SortDomain.fill` here, so the binding would be parsed and then dropped; query `SortDomain.fill` without it at 5..33
+
+-- writtendomain: chkR():  true 1 solution(s)
+
+-- writtendomain: chkB():  no solutions
+
+-- writtendomain: fillH(?h):  ?h = hr ?h = hg 2 solution(s)
+
+-- subset: isHue(?h):  ?h = hr ?h = hg 2 solution(s)
+
+-- subset: isHue(hb):  no solutions
+
+-- subset: viaPick():  no solutions
+
+-- subset: isTint(?t):  ?t = tr ?t = tg ?t = tb 3 solution(s)
+
+-- subset: isTint(tb):  true 1 solution(s)
+
+-- subset: litTb():  true 1 solution(s)
+
+-- subset: warm(?t):  ?t = tr ?t = tg 2 solution(s)
+
+-- subset: warm(tb):  no solutions
+
+-- subset: warmOnly(?t):  ?t = tr ?t = tg 2 solution(s)
+
+-- subset-odd: isOdd(?o):  ?o = oa 1 solution(s)
+
+-- subset-odd: isOdd(oa):  true 1 solution(s)
+
+-- refined: isShape(?s):  ?s = circle(r: 1) 1 solution(s)
+
+-- refined: isShape(circle(r: 1)):  true 1 solution(s)
+
+-- refined: isShape(circle(r: 2)):  no solutions
+
+-- refined: isCircle(circle(r: 2)):  true 1 solution(s)
+
+-- refined: litC1():  true 1 solution(s)
+
+-- refined: litC2():  no solutions
+
+-- refined: viaCircle(circle(r: 2)):  no solutions
+
+-- refined: isFigure(?f):  ?f = ?_ 1 solution(s)
+
+-- refined: isFigure(square(s: 2)):  true 1 solution(s)
+
+-- refined: litS():  true 1 solution(s)
+
+-- pairdomain: isPair(?p):  ?p = pair(a: red, b: green) ?p = pair(a: red, b: blue) ?p = pair(a: green, b: red) ?p = pair(a: green, b: blue) ?p = pair(a: blue, b: red) ?p = pair(a: blue, b: green) 6 solution(s)
+
+-- pairdomain: litSame():  no solutions
+
+-- pairdomain: litDiff():  true 1 solution(s)
+
+-- pairdomain: withRed(?c):  ?c = green ?c = blue 2 solution(s)
+
+-- pairdomain: withRedC(?c):  ?c = green ?c = blue 2 solution(s)
+
+-- pairdomain: mkPair(?c, ?p):  ?c = green, ?p = pair(a: red, b: green) ?c = blue, ?p = pair(a: red, b: blue) 2 solution(s)
+
+-- pairdomain: isDuo(?d):  ?d = duo(a: red, b: red) ?d = duo(a: red, b: green) ?d = duo(a: red, b: blue) ?d = duo(a: green, b: red) ?d = duo(a: green, b: green) ?d = duo(a: green, b: blue) ?d = duo(a: blue, b: red) ?d = duo(a: blue, b: green) ?d = duo(a: blue, b: blue) 9 solution(s)
+
+-- pairdomain: distinct(?d):  ?d = duo(a: red, b: green) ?d = duo(a: red, b: blue) ?d = duo(a: green, b: red) ?d = duo(a: green, b: blue) ?d = duo(a: blue, b: red) ?d = duo(a: blue, b: green) 6 solution(s)
+
+-- pairdomain: duoWithRed(?c):  ?c = green ?c = blue 2 solution(s)
+
+-- refines2: isFigure(square(s: 2)):  true 1 solution(s)
+
+-- refines2: q():  true 1 solution(s)
+
+-- refines2: kind(square(s: 2), ?k):  ?k = "figure" ?k = "square" 2 solution(s)
+
+-- refines2: kind(disc(r: 1), ?k):  ?k = "figure" 1 solution(s)
+
+-- refines2: kind(?f, ?k):  ?f = ?_, ?k = "figure" ?f = square(s: ?_), ?k = "square" residual: domain(?_, Int64) 2 solution(s), 1 conditional (residual goals undischarged)
+
+-- refines2: viaFig(square(s: 2), ?k):  ?k = "figure" ?k = "square" 2 solution(s)
+
+-- refines2: viaFig(disc(r: 1), ?k):  ?k = "figure" 1 solution(s)
+
+-- refines2: viaFig(?f, ?k):  ?f = ?_, ?k = "figure" ?f = square(s: ?_), ?k = "square" residual: domain(?_, Int64) 2 solution(s), 1 conditional (residual goals undischarged)
+
+-- stream: qList():  true 1 solution(s)
+
+-- stream: isStream([1, 2]):  true 1 solution(s)
+
+-- stream: isStream(?s):  error: --pattern: 1:6: the query's goal of `m.isStream` needs a value whose sort provides `Stream`, the type of the column of `m.isStream` it is passed at, and a variable of the query, for which no caller passes an instance of `Stream`: pass a value of a sort that provides it
+-- refines3: viaP(square(s: 2), ?k):  ?k = "figure" ?k = "square" 2 solution(s)
+
+-- refines3: viaP(disc(r: 1), ?k):  ?k = "figure" 1 solution(s)
+
+-- refines3: viaP(?f, ?k):  ?f = ?_, ?k = "figure" ?f = square(s: ?_), ?k = "square" 2 solution(s)
+
+-- refines4: viaC(square(s: 2), ?k):  error: refines4.anthill:18:32: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Square]`, got no provider answers `m.Figure` (no impl provides m.Figure; declare `provides m.Figure[…]` on the carrier or on a witness sort)
+
+-- refines4: viaC(disc(r: 1), ?k):  error: refines4.anthill:18:32: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Square]`, got no provider answers `m.Figure` (no impl provides m.Figure; declare `provides m.Figure[…]` on the carrier or on a witness sort)
+
+-- refines2-control: isFigure(square(s: 2)):  error: refines2-control.anthill:16:24: type mismatch in isFigure._1 (rule-column): expected Figure, got Square error: refines2-control.anthill:23:8: type mismatch in viaFig.f (rule-bound): expected Figure, got a value of some type: `kind._1` has no type its clauses share, and `Figure` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `f` first — a head's bound, `SortDomain[T = X].check`, `<=>` against a construction
+
+-- refines2-control: isFigure(disc(r: 1)):  error: refines2-control.anthill:16:24: type mismatch in isFigure._1 (rule-column): expected Figure, got Square error: refines2-control.anthill:23:8: type mismatch in viaFig.f (rule-bound): expected Figure, got a value of some type: `kind._1` has no type its clauses share, and `Figure` is checked only at load: when the program runs, no test reads a value there; a test at a type with no such part narrows `f` first — a head's bound, `SortDomain[T = X].check`, `<=>` against a construction
+
+-- pairop: viaMkRed():  no solutions
+
+-- pairop: viaMkGreen():  true 1 solution(s)
+
+-- pairop: viaSame():  no solutions
+
+-- pairop: gotMk(?p):  no solutions
+
+-- pairop: gotSame(?p):  no solutions
+
+-- pairop: secondOfMk(?c):  ?c = red 1 solution(s)
+-- refined2: viaCircleC(circle(r: 1)):  error: refined2.anthill:18:8: type mismatch in viaCircleC.c (rule-bound): expected Circle, got Shape
+
+-- refined2: viaCircleC(circle(r: 2)):  error: refined2.anthill:18:8: type mismatch in viaCircleC.c (rule-bound): expected Circle, got Shape
+
+-- lent: lenT([1, 2], ?n):  ?n = 2 1 solution(s)
+
+-- lent: lenT(["a"], ?n):  ?n = 1 1 solution(s)
+
+-- lent: lenT(?l, ?n):  error: --pattern: 1:6: the type of `lenT`'s column `_1` is left open at this goal: it is `List[T = ?T]`, and nothing fixes its `T` — not its arguments, its bracket, another goal of the clause. A relation reads no type off a value (proposal 060.1 §9): give the argument there a type, or write the column's type in `lenT`'s head
+
+-- lent: lenT(5, ?n):  error: --pattern: 1:1: type mismatch in lenT._1 (rule-column): expected List[T = ?T], got Int64
+
+-- lent-e: lenE([1, 2], ?n):  ?n = 2 1 solution(s)
+
+-- positional: viaSrcChecked():  true 1 solution(s)
+
+-- positional: isInts([1, 2]):  true 1 solution(s)
+
+-- positional: twoColours([red, ?c]):  ?c = red ?c = green ?c = blue 3 solution(s)
+
+-- positional-provides: isPair(?p):  ?p = pair(a: red, b: green) ?p = pair(a: red, b: blue) ?p = pair(a: green, b: red) ?p = pair(a: green, b: blue) ?p = pair(a: blue, b: red) ?p = pair(a: blue, b: green) 6 solution(s)
+
+-- positional-provides: withRed(?c):  ?c = green ?c = blue 2 solution(s)
+
+
+
+
+
+
+-- req/requires_WeakOrd_A: cmp[A = Int64](1, 2, ?c):  error: req/requires_WeakOrd_A.anthill:5:36: `requires WeakOrd[A]` is no longer written: a rule declares a requirement as an operation does — a type parameter on the head's introducer and a guard naming the spec at it, `rule r[A](?x: A, …) :- Spec[T = A], …`, or with the keyword, `require Spec[T = A]`; to call through it by name
+
+-- req/require_WeakOrd_A: cmp[A = Int64](1, 2, ?c):  ?c = -1 1 solution(s)
+
+-- req/WeakOrd_A: cmp[A = Int64](1, 2, ?c):  ?c = -1 1 solution(s)
+
+-- req/requires_WeakOrd_T_A: cmp[A = Int64](1, 2, ?c):  error: req/requires_WeakOrd_T_A.anthill:5:45: syntax error near `WeakOrd`
+-- typedy: q(?y):  ?y = "Int" 1 solution(s)
+
+-- typedy: whichC(?v, ?y):  ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- typedy: cmp[A = Int64](1, 2, ?c):  ?c = -1 1 solution(s)
+-- own2: src(?l):  ?l = [1, 2] ?l = "junk" 2 solution(s)
+
+-- own2: viaSrc():  true 1 solution(s)
+
+-- own2: viaSrcChecked():  true 1 solution(s)
+
+-- own2: own(?l):  ?l = [1, 2] 1 solution(s)
+
+-- own2: own([1, 2]):  true 1 solution(s)
+
+-- own2: ownC(?l):  ?l = [1, 2] 1 solution(s)
+
+-- own2: ownC([1, 2]):  true 1 solution(s)
+
+-- own2: ownT(?l):  ?l = [1, 2] 1 solution(s)
+
+-- typedy: p(5, ?y):  ?y = "Int" 1 solution(s)
+
+-- typedy: p("a", ?y):  ?y = "String" 1 solution(s)
+
+-- typedy: p(true, ?y):  no solutions
+
+-- typedy: p(?x, ?y):  ?x = ?_, ?y = "Int" residual: __domain_guard(?_, Int64), domain(?_, Int64) ?x = ?_, ?y = "String" residual: __domain_guard(?_, String), domain(?_, String) 2 solution(s), 2 conditional (residual goals undischarged)
+

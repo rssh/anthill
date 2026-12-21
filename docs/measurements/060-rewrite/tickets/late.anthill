@@ -1,0 +1,14 @@
+-- Ticket review 2026-12-21: a typed position that WAITS for its value. `src` is a relation of
+-- facts with no declared type; it holds an Int64 and a String. `early` and `late` differ only in
+-- the order of their two goals. Found reading WI-20261207-50795 against the draft's proof rule
+-- (docs/design/060-draft.md section 3: "A variable that no earlier goal binds needs no proof").
+-- The typed position here is an OPERATION's parameter.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  fact src(5)
+  fact src("junk")
+
+  rule early(?x) :- src(?y), ?x <=> Int64.add(?y, 1)
+  rule late(?x) :- ?x <=> Int64.add(?y, 1), src(?y)
+end

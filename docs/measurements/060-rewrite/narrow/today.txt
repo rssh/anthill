@@ -1,0 +1,97 @@
+-- a-long: via(): true 1 solution(s)
+
+-- a-long: got(?l): ?l = [1, 2] 1 solution(s)
+
+-- b-import: via(): error: b-import.anthill:12:26: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket) error: b-import.anthill:13:28: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a pr
+
+-- b-import: got(?l): error: b-import.anthill:12:26: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket) error: b-import.anthill:13:28: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a pr
+
+-- c-syn: via(): error: c-syn.anthill:11:22: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- c-syn: got(?l): error: c-syn.anthill:11:22: type mismatch in check.rule (rule): expected the relation written without the bracket, `anthill.reflect.SortDomain.check(…)`, got a sort's type bracket on `anthill.reflect.SortDomain.check` in a rule body is not read — `anthill.reflect.SortDomain.check` has no clause of its own, so the goal reaches none the bracket could select; a parameter's `SortDomain` is read in its sort's `SortDomain` block, through a condition of the provision — `provides SortDomain[T = …] :- SortDomain[T = B] where …` — or, written without the bracket, through a requirement the clause states (`:- SortDomain[T = A]`)
+
+-- c2-syn-req: via(): error: c2-syn-req.anthill: rule type-variable `T` is the type of no head column (the rule at c2-syn-req.anthill:11:8), so its guard requires a spec at a type no value of the clause has; write it in a column's type (`?x: T`, `?l: List[T = T]`) error: c2-syn-req.anthill:11:37: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket) error: c2-syn-req.anthill:
+
+-- c2-syn-req: got(?l): error: c2-syn-req.anthill: rule type-variable `T` is the type of no head column (the rule at c2-syn-req.anthill:11:8), so its guard requires a spec at a type no value of the clause has; write it in a column's type (`?x: T`, `?l: List[T = T]`) error: c2-syn-req.anthill:11:37: type mismatch in check.body (rule): expected a requirement of `SortDomain` the clause states, `:- SortDomain[T = …]`, its dictionary reading the goal, got `anthill.reflect.SortDomain.check` is a rule member of `SortDomain`, answered by a provider's relation through a dictionary, and no requirement of the clause covers this goal (a goal at a requirement is written positionally, with no bracket) error: c2-syn-req.anthill:
+
+-- d-syn-typed: via(): true 1 solution(s)
+
+-- d-syn-typed: got(?l): ?l = [1, 2] 1 solution(s)
+
+-- e-syn-fixed: via(): true 1 solution(s)
+
+-- e-syn-fixed: got(?l): ?l = [1, 2] 1 solution(s)
+
+-- f-goal-arg: via(): error: f-goal-arg.anthill:11:21: rule-body term `typed_var` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so nothing can ever unify with it and no `@[simp]` rule can ever rewrite it. Fix the spelling, or import the namespace that declares `typed_var`. error: f-goal-arg.anthill:12:23: rule-body term `typed_var` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so nothing can ever unify with it and no `@[simp]` rule can ever rewrite it. Fix the spelling, or import the namespace that declares `typed_var`.
+
+-- f-goal-arg: got(?l): error: f-goal-arg.anthill:11:21: rule-body term `typed_var` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so nothing can ever unify with it and no `@[simp]` rule can ever rewrite it. Fix the spelling, or import the namespace that declares `typed_var`. error: f-goal-arg.anthill:12:23: rule-body term `typed_var` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so nothing can ever unify with it and no `@[simp]` rule can ever rewrite it. Fix the spelling, or import the namespace that declares `typed_var`.
+
+-- g-goal: via(): error: g-goal.anthill:11:26: syntax error near `?l:` error: g-goal.anthill:12:28: syntax error near `?l:`
+
+-- g-goal: got(?l): error: g-goal.anthill:11:26: syntax error near `?l:` error: g-goal.anthill:12:28: syntax error near `?l:`
+
+-- h-type-pred: via(): error: h-type-pred.anthill:11:26: `List(…)` is an application, and `List` names no constructor, predicate or operation to apply — it is a sort, and its type is written `List[…]` (kernel-language.md §4.4) error: h-type-pred.anthill:12:28: `List(…)` is an application, and `List` names no constructor, predicate or operation to apply — it is a sort, and its type is written `List[…]` (kernel-language.md §4.4) error: h-type-pred.anthill:11:26: call-site type arguments `List[…](…)` are not supported here — the binding is parsed and would then be silently dropped. The bracket is read on a call in an OPERATION BODY, on a rule-body goal of a relation that declares type parameters, on an operation's c
+
+-- h-type-pred: got(?l): error: h-type-pred.anthill:11:26: `List(…)` is an application, and `List` names no constructor, predicate or operation to apply — it is a sort, and its type is written `List[…]` (kernel-language.md §4.4) error: h-type-pred.anthill:12:28: `List(…)` is an application, and `List` names no constructor, predicate or operation to apply — it is a sort, and its type is written `List[…]` (kernel-language.md §4.4) error: h-type-pred.anthill:11:26: call-site type arguments `List[…](…)` are not supported here — the binding is parsed and would then be silently dropped. The bracket is read on a call in an OPERATION BODY, on a rule-body goal of a relation that declares type parameters, on an operation's c
+
+-- i-simp-fixed: via(): error: i-simp-fixed.anthill:13:26: `m.intList` is defined by EQUATIONS and is written here as a GOAL. An equation's clauses are indexed under the `eq`/`unify` CONNECTIVE, never under its subject (kernel-language.md §5.3), so `m.intList` owns no clause and this goal can NEVER match — however its equations are written or tagged: `@[simp]` rewrites a VALUE, and a goal is MATCHED rather than rewritten, so tagging cannot make this position answer. If the VALUE is wanted, cite `m.intList` from an OPERATION body and WRITE THE PARENTHESES (`m.intList()` at arity 0), where the equation inlines before dispatch; if a PREDICATE of this name is wanted, give it a rule with `:-` instead of an equational c
+
+-- i-simp-fixed: got(?l): error: i-simp-fixed.anthill:13:26: `m.intList` is defined by EQUATIONS and is written here as a GOAL. An equation's clauses are indexed under the `eq`/`unify` CONNECTIVE, never under its subject (kernel-language.md §5.3), so `m.intList` owns no clause and this goal can NEVER match — however its equations are written or tagged: `@[simp]` rewrites a VALUE, and a goal is MATCHED rather than rewritten, so tagging cannot make this position answer. If the VALUE is wanted, cite `m.intList` from an OPERATION body and WRITE THE PARENTHESES (`m.intList()` at arity 0), where the equation inlines before dispatch; if a PREDICATE of this name is wanted, give it a rule with `:-` instead of an equational c
+
+-- j-simp-param: via(): error: j-simp-param.anthill:11:34: unresolved name 'T' in scope 'm' error: j-simp-param.anthill: WI-582: rule type-variable `T` has no bounding guard (expected a `:- Spec[T]` clause to bound it). An equation's or a `===` law's type variable is read through its guard's spec; to TIE two of its columns to one unwritten type, write the variable in the bound itself — `?x: List[T = ?T]` (WI-20260911-5G28A) error: j-simp-param.anthill:13:26: call-site type arguments `isA[…](…)` are not supported here — the binding is parsed and would then be silently dropped. The bracket is read on a call in an OPERATION BODY, on a rule-body goal of a relation that declares type parameters, on an operation's call 
+
+-- j-simp-param: got(?l): error: j-simp-param.anthill:11:34: unresolved name 'T' in scope 'm' error: j-simp-param.anthill: WI-582: rule type-variable `T` has no bounding guard (expected a `:- Spec[T]` clause to bound it). An equation's or a `===` law's type variable is read through its guard's spec; to TIE two of its columns to one unwritten type, write the variable in the bound itself — `?x: List[T = ?T]` (WI-20260911-5G28A) error: j-simp-param.anthill:13:26: call-site type arguments `isA[…](…)` are not supported here — the binding is parsed and would then be silently dropped. The bracket is read on a call in an OPERATION BODY, on a rule-body goal of a relation that declares type parameters, on an operation's call 
+
+-- a-long: src(?l): ?l = [1, 2] ?l = "junk" 2 solution(s)
+
+-- a-long: src(?l: String): ?l = "junk" 1 solution(s)
+
+-- a-long: src(?l: List[Int64]): ?l = [1, 2] 1 solution(s)
+
+-- a-long: src(?l: Int64): no solutions
+
+-- k-query: palette(?x): ?x = red ?x = blue ?x = 5 3 solution(s)
+
+
+-- k-query: palette(?x: Colour): ?x = red 1 solution(s)
+
+
+-- k-query: byCheck(?x): ?x = red 1 solution(s)
+
+
+-- k-query: byFill(?x): ?x = red 1 solution(s)
+
+
+-- k-query: byHead(?x): ?x = red 1 solution(s)
+
+
+-- k-query: anyOf(?c: Colour): ?c = red ?c = green 2 solution(s)
+
+
+-- k-query: checkAlone(?x): ?x = ?_ residual: nonvar(?_), checkCase(?_), nonvar(?_), checkCase(?_) 1 solution(s), 1 conditional (residual goals undischarged)
+
+
+-- k-query: fillAlone(?x): ?x = red ?x = green 2 solution(s)
+
+
+-- k-query: headAlone(?x): ?x = red ?x = green 2 solution(s)
+
+
+-- k-query: anyOf(?c: Int64): ?c = ?_ residual: __domain_guard(?_, Int64), domain(?_, Int64) 1 solution(s), 1 conditional (residual goals undischarged)
+
+
+-- k-query: palette(?x: Int64): ?x = 5 1 solution(s)
+
+
+-- l-body-read: bad(): error: l-body-read.anthill:10:25: type mismatch in intList._1 (rule-column): expected List[T = Int64], got String
+
+
+-- m-body-read-control: bad(): true 1 solution(s)
+
+
+-- n-sort-member: via(): true 1 solution(s)
+
+
+-- n-sort-member: got(?l): ?l = [1, 2] 1 solution(s)
+
+

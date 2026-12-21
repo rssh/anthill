@@ -1,0 +1,24 @@
+namespace m
+  import anthill.prelude.{Int64, String, Error}
+  sort FH[E]
+    entity fholder(h: E)
+  end
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation add(a: Int64, b: Int64) -> Int64 = a + b
+  operation plus(c: Int64, d: Int64) -> Int64 = c + d
+  operation pairSum(p: (Int64, Int64)) -> Int64 = 0
+  fact fholder(h: inc)
+  fact fholder(h: boom)
+  fact fholder(h: add)
+  fact fholder(h: plus)
+  fact fholder(h: pairSum)
+  fact fholder(h: 7)
+  rule atPure(?t) :- FH[E = (Int64) -> Int64].fholder(h: ?t)
+  rule atError(?t) :- FH[E = (Int64) -> Int64 @ {Error}].fholder(h: ?t)
+  rule atTwo(?t) :- FH[E = (Int64, Int64) -> Int64].fholder(h: ?t)
+  rule atAB(?t) :- FH[E = (a: Int64, b: Int64) -> Int64].fholder(h: ?t)
+  rule atPQ(?t) :- FH[E = (p: Int64, q: Int64) -> Int64].fholder(h: ?t)
+  rule atStr(?t) :- FH[E = (String) -> String].fholder(h: ?t)
+  rule atInt(?t) :- FH[E = Int64].fholder(h: ?t)
+end

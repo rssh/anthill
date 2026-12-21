@@ -1,0 +1,9 @@
+namespace m
+  import anthill.prelude.{Map, Int64, String}
+  import anthill.reflect.{SortDomain}
+  operation mSI() -> Map[K = String, V = Int64] = Map.put(Map.put(Map.empty(), "a", 1), "b", 2)
+  operation mII() -> Map[K = Int64, V = Int64] = Map.put(Map.empty(), 1, 1)
+  rule anyMap("si", ?x) :- ?x <=> mSI()
+  rule anyMap("ii", ?x) :- ?x <=> mII()
+  rule atCheck(?t) :- anyMap(?t, ?x), SortDomain[T = Map[K = String, V = Int64]].check(?x)
+end

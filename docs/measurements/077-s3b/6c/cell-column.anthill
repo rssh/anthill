@@ -1,0 +1,9 @@
+namespace m
+  import anthill.prelude.{Cell, Int64, String}
+  operation cI() -> Cell[V = Int64] = Cell.new(1)
+  operation cS() -> Cell[V = String] = Cell.new("a")
+  rule anyCell("i", ?c) :- ?c <=> cI()
+  rule anyCell("s", ?c) :- ?c <=> cS()
+  rule inCell(?c: Cell[V = Int64]) :- true
+  rule atCell(?t) :- anyCell(?t, ?c), inCell(?c)
+end

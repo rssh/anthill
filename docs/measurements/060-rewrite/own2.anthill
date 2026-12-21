@@ -1,0 +1,18 @@
+-- 060 rewrite, draft §3: the full example of "the caller proves what it passes". `src` has an
+-- untyped column and gives two values, a list of integers and a string.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  rule viaSrc() :- src(?l), isInts(?l)
+  rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)
+
+  rule own(?l: List[Int64]) :- src(?l), isInts(?l)
+  rule ownC(?l: List[Int64]) :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)
+  rule ownT(?l: List[Int64]) :- src(?l)
+end

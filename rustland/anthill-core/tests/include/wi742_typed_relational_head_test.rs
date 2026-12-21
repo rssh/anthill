@@ -39,6 +39,11 @@
 //!    `the_parameter_spelling_earns_the_same_c666a_admission` fails at load; the sigil
 //!    spelling's admission row passes either way.
 //!
+//!  * a typed column's goals at a clause's open (`resolve::untrusted_column_drops`) —
+//!    `a_call_takes_the_clause_at_its_arguments_type`: with the guard and the `check` in front
+//!    of the body dropped and the fill kept, its answer rows pass and its fault row fails; with
+//!    every goal dropped, its first row fails.
+//!
 //! WHERE THE PARAMETER LANDS IS NOT ASKED HERE. Every §2.1 head below is ALL
 //! parameters, so its columns come out in written order whatever the rebuild does with
 //! the positional/named split. A head that MIXES a parameter with a sigil variable did
@@ -775,4 +780,85 @@ end
         ),
         &["the unguarded rule head `p` in 'test.wi742.wild.user'"],
     );
+}
+
+// ── 060 rewritten, §2.6 — which clause a call takes, at two types of one column ──
+
+/// The user's example (`docs/design/060-rewrite.md` §2.6, 2026-12-20): one relation whose two
+/// clauses take one column at two types. A call takes the clause at its argument's type: where
+/// the load knows that type (`q`, `qs`, `viaN(5, …)`), and where only the value does (`which`,
+/// over a fact that holds both). `len`'s second clause runs `List.length` on its column, so a call
+/// that opened it with `5` would fault there (`lenQ`).
+const CHOICE_SRC: &str = r#"
+namespace test.wi742.choice
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+
+  rule q(?y) :- p(5, ?y)
+  rule qs(?y) :- p("a", ?y)
+  rule viaN(?n: Int64, ?y) :- p(?n, ?y)
+
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), p(?v, ?y)
+
+  rule len(?x: Int64, ?n) :- ?n <=> 0
+  rule len(?x: List[T = Int64], ?n) :- List.length(?x, ?n)
+  rule lenQ(?n) :- len(5, ?n)
+  rule lenL(?n) :- len([1, 2], ?n)
+end
+"#;
+
+#[test]
+fn a_call_takes_the_clause_at_its_arguments_type() {
+    // Today the tests in front of each clause's body choose: the guard and the `check`
+    // (`install_typed_head_domain_goals`). The 060 rewrite takes them away and chooses at load
+    // (decision 10) or, where only the value decides, by its constructor in the index (decision
+    // 11), and builds that first: these rows are what the change must keep.
+    //
+    // BACKED OUT (MEASURED 2026-12-20: a temporary switch in the clause open of `resolve.rs`, not
+    // committed; every row through the CLI in `docs/measurements/060-rewrite/choice-backout.txt`):
+    //  * the guard and the `check` in front of the body run as no goal, the fill after it kept:
+    //    every answer row passes, since the fill refutes the other clause's answers after its body
+    //    ran. The fault row fails: `len`'s `List` clause ran `List.length` on `5`, which raised.
+    //  * every goal of a typed column runs as no goal: the first row fails, `q(?y)` answers `"Int"`
+    //    and `"String"`, and each row after it answers the other clause's value too.
+    let mut kb = crate::common::load_kb_with(CHOICE_SRC);
+    let at = |goal: &str| format!("test.wi742.choice.{goal}");
+
+    // The load knows the argument's type.
+    assert_eq!(answers(&mut kb, &at("q(?y)")), 1);
+    assert_eq!(answers(&mut kb, &at("q(\"Int\")")), 1);
+    assert_eq!(answers(&mut kb, &at("qs(?y)")), 1);
+    assert_eq!(answers(&mut kb, &at("qs(\"String\")")), 1);
+    assert_eq!(answers(&mut kb, &at("viaN(5, ?y)")), 1);
+    assert_eq!(answers(&mut kb, &at("viaN(5, \"Int\")")), 1);
+    // A query's own argument.
+    assert_eq!(answers(&mut kb, &at("p(5, ?y)")), 1);
+    assert_eq!(answers(&mut kb, &at("p(5, \"Int\")")), 1);
+    assert_eq!(answers(&mut kb, &at("p(\"a\", ?y)")), 1);
+    assert_eq!(answers(&mut kb, &at("p(\"a\", \"String\")")), 1);
+
+    // Only the value decides: `seed` holds an `Int64` and a `String`.
+    assert_eq!(answers(&mut kb, &at("which(?v, ?y)")), 2);
+    assert_eq!(answers(&mut kb, &at("which(5, \"Int\")")), 1);
+    assert_eq!(answers(&mut kb, &at("which(\"a\", \"String\")")), 1);
+
+    // A clause whose body would fault on a value of the other type is not opened with it: one
+    // definite answer, and the search noted no fault (`List.length` raises on `5`).
+    let goal = crate::common::query_pattern_term(&mut kb, &at("lenQ(?n)"));
+    let (found, stats) = kb.resolve_typed_with_stats(&goal, &ResolveConfig::default());
+    assert_eq!(found.len(), 1);
+    assert!(found[0].is_definite());
+    assert!(
+        stats.errors.is_empty() && !stats.truncated,
+        "a clause's body ran on a value of the other type: {:?}",
+        stats.errors.iter().map(|e| e.message.as_str()).collect::<Vec<_>>()
+    );
+    assert_eq!(answers(&mut kb, &at("lenQ(0)")), 1);
+    assert_eq!(answers(&mut kb, &at("lenL(?n)")), 1);
+    assert_eq!(answers(&mut kb, &at("lenL(2)")), 1);
 }

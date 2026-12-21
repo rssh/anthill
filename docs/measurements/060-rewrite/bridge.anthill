@@ -1,0 +1,26 @@
+-- 060 rewrite, design file §2.14: an explicit bridge from an untyped value to a typed rule.
+-- The bridge is written BY HAND here, as the rule `pAny`: one clause for each variant of `p`,
+-- each with the check of that variant's column type before the call.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+
+  fact seed(5)
+  fact seed("a")
+  fact seed(true)
+
+  -- the bridge over `p`, by hand
+  rule pAny(?v, ?y) :- SortDomain[T = Int64].check(?v), p(?v, ?y)
+  rule pAny(?v, ?y) :- SortDomain[T = String].check(?v), p(?v, ?y)
+
+  -- its use is written: `which` calls `pAny`, not `p`
+  rule whichB(?v, ?y) :- seed(?v), pAny(?v, ?y)
+
+  -- one variant: the bridge is the written check
+  rule isInt(?x: Int64) :- true
+  rule isIntAny(?v) :- SortDomain[T = Int64].check(?v), isInt(?v)
+  rule intsB(?v) :- seed(?v), isIntAny(?v)
+end

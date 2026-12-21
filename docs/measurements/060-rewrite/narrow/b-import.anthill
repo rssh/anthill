@@ -1,0 +1,14 @@
+-- 060 rewrite, a shorter spelling of a written check (design file §2.24): the member rule by its short name, after an import of it.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+  import anthill.reflect.SortDomain.{check}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  rule via() :- src(?l), check[List[Int64]](?l), isInts(?l)
+  rule got(?l) :- src(?l), check[List[Int64]](?l)
+end

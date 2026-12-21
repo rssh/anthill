@@ -1,0 +1,11 @@
+-- 060 rewrite, design file §2.24, point 11: does today's load use what stands in the body of a
+-- called rule? `intList`'s column has no written type; its body checks the column as a list of
+-- integers. `bad` passes it a string.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule intList(?x) :- SortDomain[List[Int64]].check(?x)
+
+  rule bad() :- intList("a")
+end

@@ -1,0 +1,15 @@
+-- 060 rewrite, design file §2.17: a written domain that lists a value its sort's constructors do
+-- not build.
+namespace m
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort Odd
+    entity oa
+    provides anthill.reflect.SortDomain[T = Odd] where
+      rule fill(oa) :- true
+      rule fill(5) :- true
+    end
+  end
+  import m.Odd.{oa}
+  rule isOdd(?o: Odd) :- true
+end

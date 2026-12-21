@@ -1,0 +1,18 @@
+-- 060 rewrite, design file §2.24, point 13: a relation that routes to the check at any type,
+-- written as a rule of a sort with a type parameter. The parameter is the sort's, not the rule's.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  sort Is[T]
+    rule a(?x) :- SortDomain[T].check(?x)
+  end
+
+  rule via() :- src(?l), Is[List[Int64]].a(?l), isInts(?l)
+  rule got(?l) :- src(?l), Is[List[Int64]].a(?l)
+end

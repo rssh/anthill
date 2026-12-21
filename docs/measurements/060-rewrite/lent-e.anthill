@@ -1,0 +1,7 @@
+-- 060 rewrite: the draft's earlier spelling of `lenT`: a type parameter for the element type, and
+-- the second column untyped.
+namespace m
+  import anthill.prelude.{Int64, List}
+
+  rule lenE[E](?l: List[T = E], ?n) :- List.length(?l, ?n)
+end

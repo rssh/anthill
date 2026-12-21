@@ -1,0 +1,25 @@
+-- Ticket review 2026-12-21: WI-20261116-HBMRB's program (measured there on 7c63d768: both rules
+-- load, and t1() and tf() answer nothing).
+namespace m
+  import anthill.prelude.{Int64}
+
+  sort Marker
+    sort T = ?
+    operation tag(x: T) -> Int64
+  end
+  sort IntMarker
+    operation tag(x: Int64) -> Int64 = 1
+    provides Marker[T = Int64]
+  end
+  sort Holder
+    sort T = ?
+    requires Marker[T = T]
+    rule g1(?x: T) :- Marker[T]
+  end
+  rule t1() :- Holder[T = Int64].g1(1)
+  sort Free
+    sort T = ?
+    rule f1(?x: T) :- Marker[T]
+  end
+  rule tf() :- Free[T = Int64].f1(1)
+end

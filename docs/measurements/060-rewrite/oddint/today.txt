@@ -1,0 +1,22 @@
+-- oddint/a-check: chk3():  true 1 solution(s)
+
+-- oddint/a-check: chk4():  no solutions
+
+-- oddint/a-check: isOdd(?n):  ?n = ?_ residual: __domain_guard(?_, OddInt), domain(?_, Int64), mod(?_, 2, 1) 1 solution(s), 1 conditional (residual goals undischarged)
+
+-- oddint/b-from-fact: oddSeeds(?n):  error: b-from-fact.anthill:14:37: type mismatch in seed._1 (rule-column): expected Int64, got OddInt
+
+-- oddint/c-literal: lit3():  error: c-literal.anthill:14:24: type mismatch in isOdd._1 (rule-column): expected OddInt, got Int64
+
+-- oddint/d-up: up(?n, ?m):  error: d-up.anthill:14:8: type mismatch in up.n (rule-bound): expected OddInt, got Int64
+
+-- oddint/e-check-then-typed: viaCheck(?n):  error: e-check-then-typed.anthill:14:29: type mismatch in seed._1 (rule-column): expected Int64, got OddInt
+
+-- oddint/f-req-from-fact: oddSeeds(?n):  no solutions
+
+-- oddint/g-req-literal: lit3():  no solutions
+
+-- oddint/h-req-up: up(?n, ?m):  error: h-req-up.anthill:14:8: type mismatch in up.n (rule-bound): expected OddInt, got Int64
+
+-- oddint/i-req-check-then-typed: viaCheck(?n):  error: i-req-check-then-typed.anthill:14:34: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = OddInt]`, got no provider answers `anthill.prelude.Int64` (no impl provides anthill.prelude.Int64; declare `provides anthill.prelude.Int64[…]` on the carrier or on a witness sort)
+

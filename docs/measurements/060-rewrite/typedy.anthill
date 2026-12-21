@@ -1,0 +1,16 @@
+-- 060 rewrite, draft §4 and §7: the examples with every column that reaches a typed position typed.
+namespace m
+  import anthill.prelude.{Int64, String, WeakOrd}
+  import anthill.reflect.{SortDomain}
+
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+  rule q(?y: String) :- p(5, ?y)
+
+  fact seed(5)
+  fact seed("a")
+  rule whichC(?v, ?y: String) :- seed(?v), SortDomain[Int64].check(?v), p(?v, ?y)
+  rule whichC(?v, ?y: String) :- seed(?v), SortDomain[String].check(?v), p(?v, ?y)
+
+  rule cmp[A](?a: A, ?b: A, ?c: Int64) :- require WeakOrd[A], WeakOrd.compare(?a, ?b, ?c)
+end

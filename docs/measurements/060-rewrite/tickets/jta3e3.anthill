@@ -1,0 +1,9 @@
+-- Ticket review 2026-12-21: WI-20261017-JTA3E. The operation-body twin of `viaCall`: how many
+-- errors does one fault give there?
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  operation needs_int(n: Int64) -> Int64 = n
+  operation str_op() -> String = "s"
+  operation viaOp() -> Int64 = needs_int(str_op())
+end

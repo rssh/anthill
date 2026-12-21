@@ -1,0 +1,22 @@
+-- 2026-12-21, after decision 28: the operation is INSIDE a typed rule (`useInt`, `useLen`), and a
+-- LATER typed goal (`ownI`, `ownT`) gives the variable from an untyped column. Every variable of the
+-- caller stands only at typed columns. Today the test of a typed column waits in front of the body.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule useInt(?n: Int64, ?x) :- ?x <=> Int64.add(?n, 1)
+  rule ownI(?n: Int64) :- src2(?n)
+  rule viaUseInt(?x) :- useInt(?k, ?x), ownI(?k)
+  rule useLen(?l: List[Int64], ?x) :- ?x <=> len2(?l)
+  rule ownT(?l: List[Int64]) :- src3(?l)
+  rule viaUseLenOwn(?x) :- useLen(?m, ?x), ownT(?m)
+end
