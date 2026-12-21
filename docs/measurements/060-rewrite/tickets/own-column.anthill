@@ -1,0 +1,22 @@
+-- 2026-12-21: the two sentences of 060-draft.md §3 that are Claude's reading (060-rewrite.md
+-- §2.30). Every rule is a program as a person writes it. The draft's rules are NOT built: what is
+-- measured here is today's build, which reads an untyped column's type off the body (060.1 §8.21).
+namespace m
+  import anthill.prelude.{List, Int64, String}
+
+  rule isInts(?l: List[Int64]) :- true
+  rule isInt(?n: Int64) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  -- sentence 1: a column of the clause's own head with no type
+  rule r(?l) :- isInts(?l)
+  rule rT(?l: List[Int64]) :- isInts(?l)
+  rule callR() :- src(?v), r(?v)
+
+  -- sentence 2: what `<=>` joins with a variable that has no proof
+  rule viaAlias() :- src(?l), ?m <=> ?l, isInts(?m)
+  rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)
+  rule viaPart() :- src(?l), ?l <=> [?h, ?k], isInt(?h)
+end

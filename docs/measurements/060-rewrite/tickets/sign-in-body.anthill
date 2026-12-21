@@ -1,0 +1,18 @@
+-- 2026-12-21: the two rules of sign-base.anthill written with the sign `?:` (060-rewrite.md
+-- §2.33). A syntax error today: the sign is not built.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule isInt(?y: Int64) :- true
+
+  -- with the sign
+  rule viaSign(?r) :- src2(?x), ?r <=> inc5(?x ?: Int64)
+  rule testSign() :- src2(?x), isInt(?x ?: Int64)
+end

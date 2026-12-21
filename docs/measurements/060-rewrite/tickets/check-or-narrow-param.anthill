@@ -1,0 +1,19 @@
+-- 2026-12-21: the same question at a type parameter of the clause, where today's build asks for a
+-- proof (kernel-language §5.3; 060-rewrite.md §2.31). Measured: today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact vals("i", 1)
+  fact vals("s", "a")
+
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  sort Fwd[E]
+    rule goCheck(?t) :- vals(?t, ?x), SortDomain[E].check(?x), Wrap[E].el(?x)
+  end
+end

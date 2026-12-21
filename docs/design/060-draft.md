@@ -5,10 +5,18 @@
 decision, with the user's words, is in [`060-rewrite.md`](060-rewrite.md) §2.1. What is not decided
 is in §10. Built today: §1, and §7 with the keyword `require`. Not built: §2 to §6, and §8.
 
-**Size.** A proposal is at most about 2 000 words. When this text is applied it becomes two files:
-060 (the rule, §1 to §3, §5, §7, §9, §10) and 060.2 (§4, §6 and §8: what the load decides, and the
-rule head as a term). `SortDomain` itself is proposal 077's. The changes to 077 that go with this
-text are listed after §10.
+**Size.** A proposal is at most about 2 000 words. This text has about 4 900 (counted 2026-12-21).
+When it is applied it becomes three files, each with its own lines of §9 and §10:
+
+| file | sections of this draft | words, about |
+|---|---|---|
+| 060 | the rule, §1, §2, §7, §8: what a type in a rule head is | 1 650 |
+| 060.2 | §3: the caller proves what it passes | 1 580 |
+| 060.3 | §4 to §6: which clause a goal takes, facts, the rule head as a term | 1 910 |
+
+The split changes no sentence of a section. It changes the section numbers, and the pointers from
+one section to another. `SortDomain` itself is proposal 077's. The changes to 077 that go with
+this text are listed after §10.
 
 **Words.** Bound, unbound, ground, column, goal, caller, callee, fill, check, walk, provider and
 refines are defined in [`docs/terms.md`](../terms.md).
@@ -27,7 +35,7 @@ refines are defined in [`docs/terms.md`](../terms.md).
 >    another type gets no answer from it. Which clauses apply to a goal is decided when the program
 >    is loaded. Where it cannot be decided then, the goal is refused.
 > 3. **A value is proven before it is passed.** A value reaches a typed column only with a proof of
->    its type. If nothing proves it, the load refuses the clause and names the check to write.
+>    its type. If nothing proves it, the load refuses the clause, and says to narrow the value (§3).
 > 4. **A type is its check.** "`v` is a `T`" means that `T`'s check holds of `v` (proposal 077). The
 >    load runs that check on each value the program writes.
 > 5. **Nothing is hidden.** While the program runs, a value is walked only where the program writes
@@ -106,38 +114,58 @@ rule lenT(l: List, n: Int64) :- List.length(l, n)       -- loads
 
 ## 3. The caller proves what it passes
 
-In a clause body, the load proves each value passed at a typed position. A value is proven if it
-is one of these:
+In a clause body, the load proves each value passed at a typed position. The proof is the typing
+of the clause. The load types a clause as it does today (kernel-language §5.3): one typing over
+the whole clause, from every position that declares a type. A value is *proven* at a type if that
+typing gives it the type.
 
-- one of the clause's own typed columns, or a part of one;
-- a value an earlier goal of the body gives at a typed column of the same type;
-- a value tested by a written check before the call: `SortDomain[X].check(?x)`;
-- a value the program writes there, if the type's check holds of it when the load runs it (§8);
-- the result of an operation with no effect, at its declared type.
+This proposal changes what the typing reads of a rule that a goal calls. It reads the types that
+the heads of the rule's clauses write, and nothing else. A column with no written type declares
+none (§2). Where the clauses write different types at a column, the goal takes the clauses that
+apply to it (§4).
+
+The rest of this section is what this proposal adds to the typing. A value the program writes is
+checked too, when the load runs (§8).
 
 **A variable at an untyped column has no proof.** If a goal of the body has a variable at an
 untyped column, that goal may give the variable any value. So the variable has no proof, wherever
-that goal is written: before the typed position or after it. The second line above does not hold
-for it. It is passed at a typed position only after a written check.
+that goal is written: before the typed position or after it. It has none even where another goal
+has it at a typed column. Its value is passed at a typed position through `narrow`, which gives it
+to a second, typed variable.
 
 The same holds for a column of the clause's own head with no type (§2): the caller may pass any
 value there. It holds too for what `<=>` joins with such a variable: another variable, a part of
-it, or a value built of it.
+it, or a value built of it. The one exception is a variable that the rule head types.
 
-**A variable that the rule head types is proven in the whole body.** That is the first line
-above. A goal of the body may have such a variable at an untyped column. Every value the variable
-gets is tested at the moment it gets it (§1), so no goal after it is given a value of another
-type.
+**A variable that the rule head types is proven in the whole body.** A goal of the body may have
+such a variable at an untyped column, and `<=>` may join it with a variable that has no proof.
+Every value the variable gets is tested at the moment it gets it (§1), so no goal after it is
+given a value of another type.
 
 A *new* variable is one that is not in the rule head and in no earlier goal of the body. Nothing
 can have given it a value. At a typed column of a rule it needs no proof, if no goal has it at an
 untyped column: the rule's fill gives it values. Over `rule hasColour() :- colour(?c)`, `colour`'s
 fill lists the colours for `?c`.
 
-An operation has no fill. A call of an operation with a variable that has no value waits until a
-goal gives the value. What the load asks of such a call is not decided (§10, point 6).
+An operation has no fill, and no test in front of its body. So a new variable is not passed to an
+operation. The load refuses the call, and says to write first the goal that gives the value.
 
-A value with none of these has no proof. The load refuses the clause and names the check to write.
+**`narrow` gives a value a type.** The standard library has this rule:
+
+```anthill
+rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+```
+
+Its first column has no type, so it takes any value. Its second column is typed. The body gives
+`?y` the value of `?x`, and the value is tested at that moment (§1). If it is not an `A`, the goal
+has no answer. After the goal, `?y` is proven an `A`: it stands at a typed column. `?x` has no
+type, as before. So no variable changes its type inside a body.
+
+A written check, `SortDomain[A].check(?x)`, is a goal that tests a value. It proves nothing to the
+load: after it, `?x` has no type, as before.
+
+A value with no proof is not passed at a typed position. The load refuses the clause, and says to
+narrow the value.
 
 ```anthill
 rule isInts(?l: List[Int64]) :- true
@@ -147,13 +175,20 @@ rule src(?l) :- ?l <=> "junk"
 
 rule viaSrc() :- src(?l), isInts(?l)                                              -- refused at load
 rule viaSrcLate() :- isInts(?l), src(?l)                                          -- refused at load
-rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)    -- loads
+rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)                             -- refused at load
+rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)    -- refused at load
+rule viaSrcNarrowed() :- src(?l), narrow[List[Int64]](?l, ?ints), isInts(?ints)   -- loads
 ```
 
 `src`'s column has no type, and `src` gives a list and a string. Nothing proves that the value it
 gives is a list of integers. `viaSrcLate` writes the two goals the other way round. `?l` still
-gets its value from `src`, so it is refused too. The written check proves the value: it looks at
-every element of a list, and it fails for `"junk"`.
+gets its value from `src`, so it is refused too. `viaAliasLate` gives the value a second name,
+`?m`, with `<=>`. `?m` is the value of `?l`, so it is refused too. `viaSrcChecked` writes a check.
+The check tests the value, and `?l` has no type after it, so that clause is refused too.
+
+`viaSrcNarrowed` passes the value through `narrow`. `?ints` gets it at a typed column, where it is
+tested: every element of the list is looked at, and `"junk"` fails. So `?ints` is proven, and
+`isInts` is passed it. `viaSrcNarrowed()` is true.
 
 A type in the rule head proves its variable in the whole body:
 
@@ -165,6 +200,28 @@ rule ownLate(?l: List[Int64]) :- isInts(?l), src(?l)    -- loads
 `src` has `?l` at an untyped column, and gives a list and a string. The rule head types `?l`, so
 each value is tested at the moment `src` gives it. `"junk"` fails that test, and `isInts` is never
 passed it. `own(?l)` and `ownLate(?l)` each answer `[1, 2]`.
+
+A new variable is not passed to an operation:
+
+```anthill
+operation inc5(n: Int64) -> Int64 = match n
+  case 5 -> 6
+
+rule src2(?n) :- ?n <=> 5                           -- an untyped column
+rule src2(?n) :- ?n <=> "junk"
+rule ownI(?n: Int64) :- src2(?n)
+rule useInt(?n: Int64, ?x) :- ?x <=> inc5(?n)
+
+rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)       -- refused at load
+rule opLast(?x) :- ownI(?n), ?x <=> inc5(?n)        -- loads
+rule opInRule(?x) :- useInt(?n, ?x), ownI(?n)       -- loads
+```
+
+In `opFirst`, `?n` is new at the call `inc5(?n)`: no goal before the call gives it a value, and
+nothing would test a value before the call gets it. In `opLast`, `ownI` gives `?n` at a typed
+column before the call. In `opInRule`, the call is inside the typed rule `useInt`. There `?n` is
+new at a typed column of a rule, and that column tests each value before the call gets it.
+`opLast(?x)` and `opInRule(?x)` each answer `6`.
 
 A host operation's result is proven at its declared type, as any operation's is. A host function
 that returns another value is a fault of the host. A debug switch, off by default, tests each host
@@ -240,15 +297,16 @@ rule which(?v, ?y: String) :- seed(?v), p(?v, ?y)        -- refused at load
 
 `?v` comes from `seed`, and `seed`'s column has no type. So nothing is known of `?v` at load: it
 may be an `Int64`, a `String`, or anything else. No clause of `p` can be chosen, and `which` is
-refused. The program says more: it writes a clause for each type, with a check.
+refused. The program says more: it writes a clause for each type, and narrows the value in each
+(§3).
 
 ```anthill
-rule whichC(?v, ?y: String) :- seed(?v), SortDomain[Int64].check(?v), p(?v, ?y)
-rule whichC(?v, ?y: String) :- seed(?v), SortDomain[String].check(?v), p(?v, ?y)
+rule whichC(?v, ?y: String) :- seed(?v), narrow[Int64](?v, ?n), p(?n, ?y)
+rule whichC(?v, ?y: String) :- seed(?v), narrow[String](?v, ?s), p(?s, ?y)
 ```
 
-After the check in the first clause, `?v` is known to be an `Int64`. So for `p(?v, ?y)` there,
-clause 1 of `p` applies. In the second clause, clause 2 applies. `whichC(?v, ?y)` answers `(5, "Int")` and
+In the first clause, `?n` is an `Int64`. So for `p(?n, ?y)` there, clause 1 of `p` applies. In the
+second clause, `?s` is a `String`, and clause 2 applies. `whichC(?v, ?y)` answers `(5, "Int")` and
 `("a", "String")`.
 
 **Case 3, second example: the argument's type is wider than the column's.**
@@ -298,7 +356,7 @@ two terms. It is not a test of a type.
 
 "Every `Square` is a `Figure`" holds because `Figure` writes no domain of its own (§8). If `Figure`
 wrote one by hand, it would not be known that every `Square` is in it. A `Square` passed at
-`Figure` would then be case 3, and need a written check, `SortDomain[Figure].check(?q)`.
+`Figure` would then be case 3. The clause narrows it: `narrow[Figure](?q, ?f)`.
 
 ## 5. Facts
 
@@ -311,15 +369,14 @@ fact seed(5)
 fact seed("a")
 rule isInt(?x: Int64) :- true
 
-rule ints(?v) :- seed(?v), isInt(?v)                                  -- refused at load
-rule intsC(?v) :- seed(?v), SortDomain[Int64].check(?v), isInt(?v)    -- loads
-rule seedInt(?v: Int64) :- seed(?v)                                   -- loads
+rule ints(?v) :- seed(?v), isInt(?v)                           -- refused at load
+rule intsC(?v) :- seed(?v), narrow[Int64](?v, ?n), isInt(?n)   -- loads
+rule seedInt(?v: Int64) :- seed(?v)                            -- loads
 ```
 
-Nothing proves that the value from `seed` is an `Int64`, so `ints` is refused. `intsC` writes the
-check. `seedInt` writes the type on its own column, and each value is tested at the moment `seed`
-gives it.
-`intsC(?v)` and `seedInt(?v)` each answer `5`.
+Nothing proves that the value from `seed` is an `Int64`, so `ints` is refused. `intsC` narrows the
+value: `?n` is an `Int64`. `seedInt` writes the type on its own column, and each value is tested
+at the moment `seed` gives it. `intsC(?v)` and `seedInt(?v)` each answer `5`.
 
 A fact of an entity has the types that its entity's fields declare. Over `entity person(name:
 String, age: Int64)` and `fact person(name: "ann", age: 30)`, the goal `person(name: ?n, age: ?a)`
@@ -404,17 +461,16 @@ The constructor builds nine pairs. `isPair(?p)` answers six: the pairs of two di
 |---|---|---|
 | `isPair(pair(a: red, b: green))` | holds | the value is proven; nothing runs later |
 | `isPair(pair(a: red, b: red))` | fails | a load error |
-| `isPair(pair(a: red, b: ?c))`, with `?c` a `Colour` | waits on `?c` | no proof: the clause writes the check before the call |
+| `isPair(pair(a: red, b: ?c))`, with `?c` a `Colour` | waits on `?c` | no proof: the clause narrows the value (§3) |
 
 ```anthill
-rule withRed(?c: Colour)
-  :- SortDomain[Pair].check(pair(a: red, b: ?c)), isPair(pair(a: red, b: ?c))
+rule withRed(?c: Colour) :- narrow[Pair](pair(a: red, b: ?c), ?p), isPair(?p)
 ```
 
 `withRed(?c)` answers `green` and `blue`. At a derived domain the check never waits once the parts
 are proven, so a construction of proven parts is always proven there.
 
-**An operation body has no place for a written check.** So a value that the load cannot prove
+**An operation body has no goals, so it cannot narrow.** So a value that the load cannot prove
 there is a load error:
 
 ```anthill
@@ -434,14 +490,26 @@ the value.
 - **The test: in the callee, or at the caller.** Before, a clause tested each value it was given,
   with tests nobody wrote. Decided: the caller proves (§3). A value a rule cannot take is then a
   load error, and not a missing answer. The cost: more is written. The order of a typed goal and
-  an untyped goal does not decide whether a clause loads (§3); a written check must still stand
-  before the call it proves a value for.
+  an untyped goal does not decide whether a clause loads (§3).
+- **What gives a value with no type a type: a written check, or a typed column.** Weighed: a check
+  proves its variable in the goals written after it. Decided: a typed column, and nothing else;
+  `narrow` is the rule that has one (§3). A variable then has one type in the whole clause, and
+  the load follows no order of goals for a check.
+- **A list, in this proposal, of what proves a value.** Weighed: §3 lists each way a value gets
+  its type. Decided: no list. How a clause is typed is written once, in kernel-language §5.3, and
+  §3 points to it.
+- **A short sign for `narrow`.** Weighed: `?x ?: A`, the value of `?x` tested as an `A`. Decided:
+  no sign. `narrow` is written by its name. `?: A` already reads as a variable with a type and no
+  name, so `?:` is not one sign.
 - **When a typed column tests a value: after the body, or at the moment its variable gets the
   value.** Decided: at that moment (§1). After the body, a goal that waits for the variable would
   be given the value before the test.
 - **A typed column of the clause that a goal of its body has at an untyped column: refused, or
   proven.** Decided: proven (§3). Its value is tested at the moment it gets it, so a refusal would
   protect nothing.
+- **An operation called with a new variable: refused at load, or a rule about the order in which
+  waiting goals run.** Decided: refused (§3). Whether a clause is sound is then decided at load,
+  and a typed rule around the call does what the refused clause wanted.
 - **An untyped rule: hidden type parameters, or no knowledge of its columns.** Decided: the second
   (§2).
 - **Clauses at different types: chosen by a test in front of each body, by a name per type, or by
@@ -477,7 +545,8 @@ an operation's `requires` stay as they are. A typed pattern on a `@[simp]` head 
 3. **How many programs these rules refuse.** Not counted. The count needs the rules built behind a
    switch: stage S1 of ticket `WI-20261221-KRBX3`.
 3a. **A goal that no clause applies to.** `p(true, ?y)`, over §4's `p`: `true` is a `Bool`. It has
-   no answer; whether the load should refuse it instead is not decided. Today it answers nothing.
+   no answer. Decided 2026-12-21: this proposal adds no refusal at load for it; what such a goal
+   answers is the search's matter. Today it answers nothing ("no solutions").
    Where all clauses of a rule have one type at the column, today such a goal is a load error if
    its argument is a literal, and it loads and answers nothing if its argument is an entity of
    another sort (ticket `WI-20261207-BGPXB`, which asks for the refusal;
@@ -485,14 +554,8 @@ an operation's `requires` stay as they are. A typed pattern on a `@[simp]` head 
 4. **An explicit bridge from an untyped value to a typed rule.** A later proposal. One goal stands
    for a check and a call for each variant of the rule: `seed(?v), untype(p)(?v, ?y)`, or
    `bridge(p, ?v, ?y)`, in place of §4's two clauses of `whichC` (`060-rewrite.md` §2.14).
-5. **A shorter spelling of a written check.** `SortDomain[T].check(?x)` is long. Weighed: the
-   type on the variable at the goal, `src(?l: List[Int64])`, as a query reads it today, or a short
-   relation of the standard library (`060-rewrite.md` §2.24). Proposed by the user: `rule
-   narrow[A](?x, ?y: A) :- ?y <=> ?x`, which gives the tested value to a second, typed variable,
-   so that no variable changes its type inside a body (`060-rewrite.md` §2.25).
-6. **A call of an operation with a new variable.** In `?x <=> inc5(?n), ownI(?n)`, the call waits
-   for `?n` before `ownI` is entered. `ownI` takes its value from an untyped column. The call is
-   given that value ahead of `ownI`'s test, today too (measured; `060-rewrite.md` §2.27, point 4).
+5. **Where `narrow` is declared.** The namespace of the standard library that declares `narrow`
+   is not chosen (`060-rewrite.md` §2.34, point 3).
 
 ---
 
@@ -510,7 +573,8 @@ shown as "077 now" (word for word), "New", and "Why". Nothing is applied yet.
   `SortDomain[T].check(v)` holds. It means the same when the program is loaded and when it
   runs. Where a program writes a value at a typed position, the load runs the check on it. If the
   check holds, the value is proven. If it fails, the load refuses the program. If it waits on a
-  variable, the program writes the check before the call (060.2, "A value the program writes")."
+  variable, the value has no proof there, and the program narrows it (060, "The caller proves what
+  it passes")."
 - *Why:* decision 23. Before, "is a `T`" had two meanings at a sort that writes its domain: the
   constructors' for the load, and the domain's for a typed column.
 
@@ -530,7 +594,8 @@ shown as "077 now" (word for word), "New", and "Why". Nothing is applied yet.
   the `check` is the one type test (amended 2026-12-14) |"
 - *New:* "| the guard `__domain_guard` in front of a body | for a value, nothing in the callee:
   the caller proves each value it passes, and a value that nothing proves is refused at load,
-  where the program writes the check (060, "The caller proves what it passes"; user, 2026-12-20).
+  where the program narrows it (060, "The caller proves what it passes"; user, 2026-12-20 and
+  2026-12-21).
   For a variable that has no value, the `check` waits in front of the body, and runs at the
   moment the variable gets a value (060, "A typed column"; user, 2026-12-21). Until that is built,
   open question 8's design is what runs |"
@@ -543,8 +608,8 @@ shown as "077 now" (word for word), "New", and "Why". Nothing is applied yet.
   runs the deep `check` in front of its body and the `fill` after it.**"
 - *New:* the same sentence, and after it: "**SUPERSEDED IN PART (user, 2026-12-20; 060, "The caller
   proves what it passes").** No check is run on a value in front of a body. A call that passes a
-  value which nothing proves is refused at load, and the program writes the check before the
-  call, `SortDomain[X].check(?x)`. A call that passes a proven value runs nothing, as a trusted
+  value which nothing proves is refused at load, and the program narrows the value,
+  `narrow[X](?x, ?y)`. A call that passes a proven value runs nothing, as a trusted
   call does. A call that passes a variable with no value sets the `check` to wait in front of the
   body, so that a value the variable gets is tested at that moment, and runs the `fill` after the
   body (user, 2026-12-21). What follows describes what is built, until the new rule is."

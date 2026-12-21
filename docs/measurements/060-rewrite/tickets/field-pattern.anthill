@@ -1,0 +1,23 @@
+-- 2026-12-21: a new variable at a typed field of a pattern, over a value with no type
+-- (060-rewrite.md §2.34, point 2). Measured: today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  sort Square
+    entity square(s: Int64)
+  end
+  import m.Square.{square}
+
+  rule src(?x) :- ?x <=> square(s: 2)
+  rule src(?x) :- ?x <=> "junk"
+
+  rule isInt(?n: Int64) :- true
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  -- a pattern over a value with no type
+  rule viaPattern() :- src(?x), ?x <=> square(s: ?n), isInt(?n)
+  rule isSq() :- src(?x), ?x <=> square(s: ?)
+
+  -- the value is narrowed first, and then taken apart
+  rule viaNarrowP() :- src(?x), narrow[Square](?x, ?y), ?y <=> square(s: ?n), isInt(?n)
+end

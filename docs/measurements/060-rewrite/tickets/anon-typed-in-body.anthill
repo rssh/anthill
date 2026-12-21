@@ -1,0 +1,8 @@
+-- 2026-12-21: `?: Int64`, an anonymous variable with a type, written at a goal of a rule body,
+-- today (060-rewrite.md §2.33).
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule two(?x, ?y: Int64) :- true
+  rule viaAnon() :- two(5, ?: Int64)
+end
