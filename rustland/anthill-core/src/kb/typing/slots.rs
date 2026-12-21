@@ -2606,6 +2606,28 @@ pub(super) fn dict_chain_index(
     }
 }
 
+/// The entry of `chain`, `owner`'s dictionary chain, that named slot `slot` sits at
+/// ([`dict_chain_index`]). [`carried_slot`]'s invariant: the declaration order and the chain's
+/// agree, and pinning by either where they do not would answer a real goal with a wrong
+/// provider — a panic, not a verdict about the program.
+pub(super) fn named_slot_chain_entry(
+    kb: &mut KnowledgeBase,
+    owner: Symbol,
+    slot: &crate::kb::NamedRequirementSlot,
+    chain: &DictChain,
+) -> RequiresEntry {
+    dict_chain_index(kb, owner, slot)
+        .and_then(|i| chain.entries().get(i).cloned())
+        .unwrap_or_else(|| {
+            panic!(
+                "named slot `{}` of `{}` has no dictionary position demanding its spec — \
+                 declaration and dictionary-chain order have drifted",
+                kb.local_name_of(slot.binder),
+                kb.qualified_name_of(owner),
+            )
+        })
+}
+
 /// WI-841/WI-844 — add one selection, upholding the invariant EVERY producer shares: at
 /// most one [`InstanceSelection`] per REQUIREMENT, and a second, DIFFERENT witness for a
 /// requirement already selected is [`TypeError::ConflictingSelection`], never a first

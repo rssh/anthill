@@ -951,48 +951,30 @@ pub(super) fn member_weave(
     member: Symbol,
     pass: crate::kb::occurrence::PassId,
 ) -> Result<Weave, String> {
-    let fill = kb
-        .try_resolve_symbol(SORT_DOMAIN_FILL)
-        .map(|f| kb.canonical_sym(f));
-    if fill == Some(kb.canonical_sym(member)) {
+    // `fill` and 077 S3b's `check`, `SortDomain`'s own members, each woven as its dispatch —
+    // `apply_domain`, `apply_check` — and under `SortDomain` alone.
+    for (own, name, apply, builtin) in [
+        (SORT_DOMAIN_FILL, "fill", APPLY_DOMAIN_GOAL, "apply_domain"),
+        (SORT_DOMAIN_CHECK, "check", APPLY_CHECK_GOAL, "apply_check"),
+    ] {
+        let own = kb.try_resolve_symbol(own).map(|o| kb.canonical_sym(o));
+        if own != Some(kb.canonical_sym(member)) {
+            continue;
+        }
         let sort_domain = kb
             .try_resolve_symbol(SORT_DOMAIN_SPEC)
             .map(|s| kb.canonical_sort_sym(s));
         if sort_domain != Some(spec) {
             return Err(format!(
-                "`fill` under a `{}` requirement is not dispatched (proposal 077 §9): a `fill` \
+                "`{name}` under a `{}` requirement is not dispatched (proposal 077 §9): a `{name}` \
                  relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
                 kb.local_name_of(spec),
             ));
         }
         return Ok(Weave::Member {
             apply: kb
-                .try_resolve_symbol(APPLY_DOMAIN_GOAL)
-                .expect("`apply_domain` is a bootstrap builtin"),
-            spec_member: None,
-            pass,
-        });
-    }
-    // 077 S3b — `check`, `SortDomain`'s own member: `apply_check(D, x)`, its dispatch, as
-    // `apply_domain` is `fill`'s, and under `SortDomain` alone for the same reason.
-    let check = kb
-        .try_resolve_symbol(SORT_DOMAIN_CHECK)
-        .map(|c| kb.canonical_sym(c));
-    if check == Some(kb.canonical_sym(member)) {
-        let sort_domain = kb
-            .try_resolve_symbol(SORT_DOMAIN_SPEC)
-            .map(|s| kb.canonical_sort_sym(s));
-        if sort_domain != Some(spec) {
-            return Err(format!(
-                "`check` under a `{}` requirement is not dispatched (proposal 077 §9): a `check` \
-                 relation reads a `SortDomain` dictionary — state `SortDomain[T = …]` instead",
-                kb.local_name_of(spec),
-            ));
-        }
-        return Ok(Weave::Member {
-            apply: kb
-                .try_resolve_symbol(APPLY_CHECK_GOAL)
-                .expect("`apply_check` is a bootstrap builtin"),
+                .try_resolve_symbol(apply)
+                .unwrap_or_else(|| panic!("`{builtin}` is a bootstrap builtin")),
             spec_member: None,
             pass,
         });

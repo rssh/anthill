@@ -393,16 +393,26 @@ fn nearest_spec_op(
     // (which provides BOTH directly, unlike a `List` where Iterable is farther).
     // A genuine ambiguity (no single tied spec requires all the others) keeps the
     // prior first-match behavior. See kernel-language.md §8.7.
-    let tied: Vec<Symbol> = nearest.iter().map(|(s, _)| *s).collect();
+    Some(refined_definer(kb, &nearest).unwrap_or(nearest[0].1))
+}
+
+/// Of `definers` — `(spec, op)` pairs tied for one operation short-name — the operation of the
+/// spec [`most_refined_spec`] picks; `Err` with the tied specs on a genuine ambiguity, which each
+/// caller settles its own way (the first match, or a refusal).
+fn refined_definer(
+    kb: &mut KnowledgeBase,
+    definers: &[(Symbol, Symbol)],
+) -> Result<Symbol, Vec<Symbol>> {
+    let tied: Vec<Symbol> = definers.iter().map(|(s, _)| *s).collect();
     if let Some(winner) = most_refined_spec(kb, &tied) {
-        if let Some((_, op)) = nearest
+        if let Some((_, op)) = definers
             .iter()
             .find(|(s, _)| same_sort_canonical(kb, *s, winner))
         {
-            return Some(*op);
+            return Ok(*op);
         }
     }
-    Some(nearest[0].1)
+    Err(tied)
 }
 
 /// Among `specs` — all at equal provision-graph distance from a carrier and all
@@ -486,16 +496,7 @@ pub(super) fn find_spec_op_for_required_sort(
         return definers.first().map(|(_, op)| *op);
     }
     // Multi-spec TIE: prefer the requires-REFINEMENT (mirrors the provides resolver).
-    let tied: Vec<Symbol> = definers.iter().map(|(s, _)| *s).collect();
-    if let Some(winner) = most_refined_spec(kb, &tied) {
-        if let Some((_, op)) = definers
-            .iter()
-            .find(|(s, _)| same_sort_canonical(kb, *s, winner))
-        {
-            return Some(*op);
-        }
-    }
-    definers.first().map(|(_, op)| *op)
+    Some(refined_definer(kb, &definers).unwrap_or(definers[0].1))
 }
 
 /// WI-1119 — is this dot receiver a TYPE PARAMETER declared in the body's scope, and if so
@@ -607,15 +608,10 @@ pub(super) fn find_spec_op_for_constrained_param(
     if definers.len() <= 1 {
         return Ok(definers.first().map(|(_, op)| *op));
     }
-    let tied: Vec<Symbol> = definers.iter().map(|(s, _)| *s).collect();
-    if let Some(winner) = most_refined_spec(kb, &tied) {
-        if let Some((_, op)) = definers
-            .iter()
-            .find(|(s, _)| same_sort_canonical(kb, *s, winner))
-        {
-            return Ok(Some(*op));
-        }
-    }
+    let tied = match refined_definer(kb, &definers) {
+        Ok(op) => return Ok(Some(op)),
+        Err(tied) => tied,
+    };
     Err(TypeError::AmbiguousConstrainedParamMember {
         span,
         member: kb.intern(short),
@@ -657,17 +653,7 @@ pub(super) fn find_spec_op_for_clause_slot(
         let chain = provider_dict_entries(kb, base, None);
         for slot in named {
             let Some(spec) = slot.spec_base else { continue };
-            // [`carried_slot`]'s invariant, as [`carried_slot_reading`] holds it.
-            let entry = dict_chain_index(kb, base, &slot)
-                .and_then(|i| chain.entries().get(i).cloned())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "named slot `{}` of `{}` has no dictionary position demanding its \
-                         spec — declaration and dictionary-chain order have drifted",
-                        kb.local_name_of(slot.binder),
-                        kb.qualified_name_of(base),
-                    )
-                });
+            let entry = named_slot_chain_entry(kb, base, &slot, &chain);
             let Some(stated) = slot_spec_at_bindings(kb, base, &entry.spec, &bindings) else {
                 continue;
             };
@@ -691,15 +677,10 @@ pub(super) fn find_spec_op_for_clause_slot(
     if definers.len() <= 1 {
         return Ok(definers.first().map(|(_, op)| *op));
     }
-    let tied: Vec<Symbol> = definers.iter().map(|(s, _)| *s).collect();
-    if let Some(winner) = most_refined_spec(kb, &tied) {
-        if let Some((_, op)) = definers
-            .iter()
-            .find(|(s, _)| same_sort_canonical(kb, *s, winner))
-        {
-            return Ok(Some(*op));
-        }
-    }
+    let tied = match refined_definer(kb, &definers) {
+        Ok(op) => return Ok(Some(op)),
+        Err(tied) => tied,
+    };
     let receiver = match recv_ty {
         Value::Term { id, .. } => type_display_name(kb, *id),
         other => format_value_for_goal(kb, other),

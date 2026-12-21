@@ -1410,6 +1410,18 @@ fn column_domain_dictionary(
 /// The `SortDomain` dictionary of a GROUND part of a bound, as a citation's at that type is built
 /// ([`sort_domain_route`]); `None` where it has none.
 pub(super) fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSyms, spec: Symbol, ty: TermId) -> Option<TermId> {
+    let (dict, misfits) = ground_sort_domain_route(kb, syms, spec, ty);
+    dict.filter(|_| misfits == 0)
+}
+
+/// [`sort_domain_route`] at the GROUND type `ty`, as it is built at load — no frame chain, no
+/// rigids, no σ: what it builds, and how many misfits it met.
+fn ground_sort_domain_route(
+    kb: &mut KnowledgeBase,
+    syms: &ProjectionSyms,
+    spec: Symbol,
+    ty: TermId,
+) -> (Option<TermId>, usize) {
     let mut misfits = Vec::new();
     let dict = sort_domain_route(
         kb,
@@ -1421,7 +1433,7 @@ pub(super) fn ground_part_dictionary(kb: &mut KnowledgeBase, syms: &ProjectionSy
         syms,
         &mut misfits,
     );
-    dict.filter(|_| misfits.is_empty())
+    (dict, misfits.len())
 }
 
 /// Proposal 077 S3.3 — the `SortDomain` dictionary of the type `ty`, built as a citation's at a
@@ -1674,18 +1686,8 @@ pub(super) fn ground_domain_dictionary(kb: &mut KnowledgeBase, bound: TermId) ->
 fn ground_domain_route(kb: &mut KnowledgeBase, bound: TermId) -> Option<Result<TermId, usize>> {
     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     let syms = ProjectionSyms::resolve(kb)?;
-    let mut misfits = Vec::new();
-    let dict = sort_domain_route(
-        kb,
-        &DictChain::empty(),
-        &[],
-        &Substitution::new(),
-        spec,
-        &Value::term(bound),
-        &syms,
-        &mut misfits,
-    );
-    Some(dict.ok_or(misfits.len()))
+    let (dict, misfits) = ground_sort_domain_route(kb, &syms, spec, bound);
+    Some(dict.ok_or(misfits))
 }
 
 /// The goals a query's typed variable `?x: T` adds (proposal 010.1 §3.1): the ones a typed rule

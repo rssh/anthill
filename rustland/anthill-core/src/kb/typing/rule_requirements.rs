@@ -473,62 +473,21 @@ pub(super) fn infer_rule_body_requirements(
         let mut demands: Vec<(usize, SpecDemand)> = Vec::new();
         let mut slot_calls: Vec<(usize, SlotDemand)> = Vec::new();
         for (gi, goal) in sites.iter().enumerate() {
-            // `(node, is it the goal itself, is it under a form)` — a call under a `let`,
-            // `match`, `if` or `lambda` is run by the evaluator inside that form, where only
-            // a slot its read has bound reaches it.
-            let mut stack: Vec<(Rc<NodeOccurrence>, bool, bool)> = vec![(Rc::clone(goal), true, false)];
             let mut found: Vec<SpecDemand> = Vec::new();
             let mut found_slots: Vec<SlotDemand> = Vec::new();
-            while let Some((o, top, in_form)) = stack.pop() {
-                let Some(expr) = o.as_expr() else { continue };
-                if top || demand_walk_enters(expr) {
-                    let under_form = in_form
-                        || matches!(
-                            expr,
-                            Expr::Let { .. } | Expr::Match { .. } | Expr::If { .. } | Expr::Lambda { .. }
-                        );
-                    let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
-                    for_each_child(expr, |c| children.push(Rc::clone(c)));
-                    let pos = if top {
-                        BodyPos::Goal(GoalCommit::Top)
-                    } else {
-                        BodyPos::Value
-                    };
-                    let positions = child_body_positions(kb, expr, pos, children.len());
-                    stack.extend(
-                        children
-                            .into_iter()
-                            .zip(positions)
-                            .filter(|(_, p)| *p == BodyPos::Value)
-                            .map(|(c, _)| (c, false, under_form)),
-                    );
-                }
-                let Expr::Apply {
-                    functor,
-                    pos_args,
-                    named_args,
-                    ..
-                } = expr
-                else {
-                    continue;
-                };
-                // A call AT GOAL POSITION is woven only where a reader reads it woven
-                // ([`woven_goal_has_reader`]).
-                if top && !woven_goal_has_reader(kb, &o, *functor, pos_args, named_args) {
-                    continue;
-                }
+            for_each_demand_call(kb, goal, |kb, o, functor, pos_args, named_args, in_form| {
                 if let Some(mut demand) =
-                    inferred_demand(kb, &o, *functor, pos_args, named_args, &written)
+                    inferred_demand(kb, o, functor, pos_args, named_args, &written)
                 {
                     demand.in_form = in_form;
                     found.push(demand);
                 } else if let Some(mut demand) =
-                    inferred_slot_demand(kb, &o, *functor, pos_args, named_args)
+                    inferred_slot_demand(kb, o, functor, pos_args, named_args)
                 {
                     demand.in_form = in_form;
                     found_slots.push(demand);
                 }
-            }
+            });
             // The walk pops children first; restore SOURCE order within the goal so the
             // witness of a shared read is the call written first.
             found.sort_by_key(|d| d.call.call.span.span.start);
@@ -952,41 +911,14 @@ pub(super) fn weave_query_instance_reads(
     let Some(fd_sym) = find_dictionary_symbol(kb) else {
         return Rc::clone(goal);
     };
-    // The walk `infer_rule_body_requirements` makes of one goal: the goal and its value
-    // positions, a form's calls apart.
+    // The rule body's demand walk of one goal, a form's calls apart.
     let mut found: Vec<SpecDemand> = Vec::new();
-    let mut stack: Vec<(Rc<NodeOccurrence>, bool, bool)> = vec![(Rc::clone(goal), true, false)];
-    while let Some((o, top, in_form)) = stack.pop() {
-        let Some(expr) = o.as_expr() else { continue };
-        if top || demand_walk_enters(expr) {
-            let under_form = in_form
-                || matches!(expr, Expr::Let { .. } | Expr::Match { .. } | Expr::If { .. } | Expr::Lambda { .. });
-            let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
-            for_each_child(expr, |c| children.push(Rc::clone(c)));
-            let pos = if top { BodyPos::Goal(GoalCommit::Top) } else { BodyPos::Value };
-            let positions = child_body_positions(kb, expr, pos, children.len());
-            stack.extend(
-                children
-                    .into_iter()
-                    .zip(positions)
-                    .filter(|(_, p)| *p == BodyPos::Value)
-                    .map(|(c, _)| (c, false, under_form)),
-            );
+    for_each_demand_call(kb, goal, |kb, o, functor, pos_args, named_args, in_form| {
+        if in_form {
+            return;
         }
-        let Expr::Apply {
-            functor,
-            pos_args,
-            named_args,
-            ..
-        } = expr
-        else {
-            continue;
-        };
-        if in_form || (top && !woven_goal_has_reader(kb, &o, *functor, pos_args, named_args)) {
-            continue;
-        }
-        let Some(demand) = inferred_demand(kb, &o, *functor, pos_args, named_args, &[]) else {
-            continue;
+        let Some(demand) = inferred_demand(kb, o, functor, pos_args, named_args, &[]) else {
+            return;
         };
         // At a carrier typed at the spec itself, as the rule body's `typed_at_the_spec`.
         let typed_at_the_spec = !demand.of_the_sort
@@ -1001,7 +933,7 @@ pub(super) fn weave_query_instance_reads(
         if typed_at_the_spec && no_undeclared_variable {
             found.push(demand);
         }
-    }
+    });
     if found.is_empty() {
         return Rc::clone(goal);
     }
@@ -1053,16 +985,7 @@ pub(super) fn weave_query_instance_reads(
         .try_resolve_symbol("anthill.kernel.and")
         .expect("a query whose goal takes a read has the kernel's `and`");
     let conjunction_pass = kb.register_pass(INFERRED_CONJUNCTION_PASS);
-    reads.into_iter().rev().fold(woven, |rest, read| {
-        NodeOccurrence::synthesized_call(
-            and_sym,
-            vec![read, rest],
-            Vec::new(),
-            Rc::clone(goal),
-            conjunction_pass,
-            goal.owner,
-        )
-    })
+    reads_before(and_sym, &reads, woven, goal, conjunction_pass)
 }
 
 /// 060.1 §8.2 and §3 — does the sort clause `rid` is written in supply `spec` with nothing
@@ -1319,16 +1242,28 @@ fn place_reads_at(
 ) -> Option<Rc<NodeOccurrence>> {
     let (_, reads) = nested.iter().find(|(site, _)| Rc::ptr_eq(site, goal))?;
     let inner = map_proved_children(kb, goal, &|kb, n| place_reads_at(kb, n, nested, and_sym, pass));
-    Some(reads.iter().rev().fold(inner, |rest, read| {
+    Some(reads_before(and_sym, reads, inner, goal, pass))
+}
+
+/// `and(read₁, and(read₂, … inner))`: `inner` with `reads` before it, in their order, each
+/// conjunction synthesized from `from` by `pass`.
+fn reads_before(
+    and_sym: Symbol,
+    reads: &[Rc<NodeOccurrence>],
+    inner: Rc<NodeOccurrence>,
+    from: &Rc<NodeOccurrence>,
+    pass: crate::kb::occurrence::PassId,
+) -> Rc<NodeOccurrence> {
+    reads.iter().rev().fold(inner, |rest, read| {
         NodeOccurrence::synthesized_call(
             and_sym,
             vec![Rc::clone(read), rest],
             Vec::new(),
-            Rc::clone(goal),
+            Rc::clone(from),
             pass,
-            goal.owner,
+            from.owner,
         )
-    }))
+    })
 }
 
 /// `goals` with each proved goal that is one of `wraps`' sites — the same occurrence, by
@@ -2667,6 +2602,67 @@ fn woven_goal_has_reader(
             .is_some_and(|sig| sig.params.len() == pos_args.len() + named_args.len());
     // The resolver reads a woven equality through its dictionary, as its own goal.
     relational || bool_view || is_semantic_equality(kb, functor)
+}
+
+/// The demand walk of one goal — [`infer_rule_body_requirements`]'s, and a query's
+/// ([`weave_query_instance_reads`]): each call in the goal's value positions, entered where
+/// [`demand_walk_enters`], and the goal itself where a reader reads it woven
+/// ([`woven_goal_has_reader`]), handed to `visit` with whether it stands under a form. A call
+/// under a `let`, `match`, `if` or `lambda` is run by the evaluator inside that form, where only
+/// a slot its read has bound reaches it. Children are pushed and popped, so the calls come
+/// last-written first: a caller that keeps an order sorts them by span.
+fn for_each_demand_call(
+    kb: &mut KnowledgeBase,
+    goal: &Rc<NodeOccurrence>,
+    mut visit: impl FnMut(
+        &mut KnowledgeBase,
+        &Rc<NodeOccurrence>,
+        Symbol,
+        &[Rc<NodeOccurrence>],
+        &[(Symbol, Rc<NodeOccurrence>)],
+        bool,
+    ),
+) {
+    // `(node, is it the goal itself, is it under a form)`.
+    let mut stack: Vec<(Rc<NodeOccurrence>, bool, bool)> = vec![(Rc::clone(goal), true, false)];
+    while let Some((o, top, in_form)) = stack.pop() {
+        let Some(expr) = o.as_expr() else { continue };
+        if top || demand_walk_enters(expr) {
+            let under_form = in_form
+                || matches!(
+                    expr,
+                    Expr::Let { .. } | Expr::Match { .. } | Expr::If { .. } | Expr::Lambda { .. }
+                );
+            let mut children: SmallVec<[Rc<NodeOccurrence>; 8]> = SmallVec::new();
+            for_each_child(expr, |c| children.push(Rc::clone(c)));
+            let pos = if top {
+                BodyPos::Goal(GoalCommit::Top)
+            } else {
+                BodyPos::Value
+            };
+            let positions = child_body_positions(kb, expr, pos, children.len());
+            stack.extend(
+                children
+                    .into_iter()
+                    .zip(positions)
+                    .filter(|(_, p)| *p == BodyPos::Value)
+                    .map(|(c, _)| (c, false, under_form)),
+            );
+        }
+        let Expr::Apply {
+            functor,
+            pos_args,
+            named_args,
+            ..
+        } = expr
+        else {
+            continue;
+        };
+        if top && !woven_goal_has_reader(kb, &o, *functor, pos_args, named_args) {
+            continue;
+        }
+        visit(kb, &o, *functor, pos_args, named_args, in_form);
+    }
 }
 
 /// Does the demand walk of [`infer_rule_body_requirements`] look inside this DATA-position

@@ -410,8 +410,11 @@ fn route_goals(
     // spec's rule member at a concrete bracket is lowered below, or refused there: one refusal.
     let mut refused = Vec::new();
     refuse_unread_brackets(kb, query, &sites, true, WrittenIn::Query, &mut refused);
-    refuse_misfitting_typed_variables(kb, query, &sites, &mut refused);
-    stamp_typed_variable_types(kb, query, &sites, &mut refused);
+    let typed = typed_query_variables(kb, query, &sites);
+    if !typed.is_empty() {
+        refuse_misfitting_typed_variables(kb, query, &typed, &mut refused);
+        stamp_typed_variable_types(kb, query, &sites, &typed, &mut refused);
+    }
     let walked = walk_query_goals(kb, site, &sites, &typing.var_types, &mut refused);
     // 077 S3b step 2 (user, 2026-12-10, "Read brackets in queries") — a spec's rule member at a
     // concrete bracket (`SortDomain[T = List[T = Letter]].check(nil())`), read through the
@@ -1055,6 +1058,67 @@ fn var_leaves<'a>(goals: impl Iterator<Item = &'a Rc<NodeOccurrence>>) -> HashMa
     leaves
 }
 
+/// A query's typed variable (proposal 010.1 §3.1), at the guard its type added (`check`), as
+/// [`typed_query_variable_of`] reads it: the variable, its type and the goal it is written in;
+/// and whether the guard stands at the query's top level, where the type reaches the whole query
+/// as a head's bound reaches the whole body.
+struct TypedQueryVariable {
+    check: Rc<NodeOccurrence>,
+    var: VarId,
+    bound: Value,
+    written_in: Rc<NodeOccurrence>,
+    at_top: bool,
+}
+
+impl TypedQueryVariable {
+    /// The relation a refusal of the variable names: the goal the type is written in names it; a
+    /// value-built one may be a connective's spine, and then the guard does, which is a call by
+    /// construction.
+    fn relation(&self) -> Symbol {
+        self.written_in
+            .as_expr()
+            .and_then(expr_call_parts)
+            .or_else(|| self.check.as_expr().and_then(expr_call_parts))
+            .map(|(functor, _, _)| functor)
+            .expect("a typed variable's guard is a call: `typed_query_variable_of` read it as one")
+    }
+}
+
+/// The typed variables of a query's `sites`, in site order ([`TypedQueryVariable`]).
+fn typed_query_variables(
+    kb: &mut KnowledgeBase,
+    query: &[Rc<NodeOccurrence>],
+    sites: &[Rc<NodeOccurrence>],
+) -> Vec<TypedQueryVariable> {
+    let typed: Vec<(Rc<NodeOccurrence>, VarId, Value, Rc<NodeOccurrence>)> = sites
+        .iter()
+        .filter_map(|site| {
+            typed_query_variable_of(kb, site)
+                .map(|(var, bound, written_in)| (Rc::clone(site), var, bound, written_in))
+        })
+        .collect();
+    if typed.is_empty() {
+        return Vec::new();
+    }
+    let mut top_level = Vec::new();
+    for goal in query {
+        conjuncts(kb, goal, &mut top_level);
+    }
+    typed
+        .into_iter()
+        .map(|(check, var, bound, written_in)| {
+            let at_top = top_level.iter().any(|g| Rc::ptr_eq(g, &check));
+            TypedQueryVariable {
+                check,
+                var,
+                bound,
+                written_in,
+                at_top,
+            }
+        })
+        .collect()
+}
+
 /// A query's typed variable (proposal 010.1 §3.1) is held to the type the query's columns give
 /// it, as a rule head's bound is held to the type its body gives (`settle_head_bounds`): one
 /// whose type does not fit is refused where the query is read, rather than answering nothing.
@@ -1064,49 +1128,35 @@ fn var_leaves<'a>(goals: impl Iterator<Item = &'a Rc<NodeOccurrence>>) -> HashMa
 fn refuse_misfitting_typed_variables(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
-    sites: &[Rc<NodeOccurrence>],
+    typed: &[TypedQueryVariable],
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
-    let typed: Vec<(Rc<NodeOccurrence>, VarId, Value, Rc<NodeOccurrence>)> = sites
-        .iter()
-        .filter_map(|site| {
-            typed_query_variable_of(kb, site)
-                .map(|(var, bound, written_in)| (Rc::clone(site), var, bound, written_in))
-        })
-        .collect();
-    if typed.is_empty() {
-        return;
-    }
-    let mut top_level = Vec::new();
-    for goal in query {
-        conjuncts(kb, goal, &mut top_level);
-    }
     // The goals' types alone: a goal left open is refused where the query is stamped.
     let whole = query_goal_var_types(kb, query);
-    for (check, var, bound, written_in) in typed {
+    for typed_var in typed {
+        let TypedQueryVariable {
+            var,
+            bound,
+            written_in,
+            at_top,
+            ..
+        } = typed_var;
         let own;
-        let columns = if top_level.iter().any(|g| Rc::ptr_eq(g, &check)) {
+        let columns = if *at_top {
             &whole
         } else {
-            own = query_goal_var_types(kb, std::slice::from_ref(&written_in));
+            own = query_goal_var_types(kb, std::slice::from_ref(written_in));
             &own
         };
         let Some(column) = columns.get(&var.raw()) else {
             continue;
         };
-        if unify_types(kb, &mut Substitution::new(), column, &bound) {
+        if unify_types(kb, &mut Substitution::new(), column, bound) {
             continue;
         }
-        // The goal the type is written in names the relation; a value-built one may be a
-        // connective's spine, and then the guard does, which is a call by construction.
-        let relation = written_in
-            .as_expr()
-            .and_then(expr_call_parts)
-            .or_else(|| check.as_expr().and_then(expr_call_parts))
-            .map(|(functor, _, _)| functor)
-            .expect("a typed variable's guard is a call: `typed_query_variable_of` read it as one");
+        let relation = typed_var.relation();
         let printer = crate::persistence::print::TermPrinter::new(kb);
-        let (column, bound) = (printer.print_value(column), printer.print_value(&bound));
+        let (column, bound) = (printer.print_value(column), printer.print_value(bound));
         refused.push((
             TypeError::Other {
                 site: TypeError::here(),
@@ -1140,28 +1190,13 @@ fn stamp_typed_variable_types(
     kb: &mut KnowledgeBase,
     query: &[Rc<NodeOccurrence>],
     sites: &[Rc<NodeOccurrence>],
+    typed: &[TypedQueryVariable],
     refused: &mut Vec<(TypeError, Option<crate::span::SourceId>)>,
 ) {
-    let typed: Vec<(Rc<NodeOccurrence>, VarId, Value, Rc<NodeOccurrence>)> = sites
-        .iter()
-        .filter_map(|site| {
-            typed_query_variable_of(kb, site)
-                .map(|(var, bound, written_in)| (Rc::clone(site), var, bound, written_in))
-        })
-        .collect();
-    if typed.is_empty() {
-        return;
-    }
-    let mut top_level = Vec::new();
-    for goal in query {
-        conjuncts(kb, goal, &mut top_level);
-    }
     // Each typed variable's scope: `None` is the whole query.
     let scopes: Vec<Option<&Rc<NodeOccurrence>>> = typed
         .iter()
-        .map(|(check, _, _, written_in)| {
-            (!top_level.iter().any(|g| Rc::ptr_eq(g, check))).then_some(written_in)
-        })
+        .map(|t| (!t.at_top).then_some(&t.written_in))
         .collect();
     let meet = |a: Option<&Rc<NodeOccurrence>>, b: Option<&Rc<NodeOccurrence>>| match (a, b) {
         (Some(a), Some(b)) => holds_node(a, b) || holds_node(b, a),
@@ -1170,19 +1205,13 @@ fn stamp_typed_variable_types(
     let mut clash = false;
     for i in 0..typed.len() {
         for j in i + 1..typed.len() {
-            let ((_, var_i, bound_i, written_i), (_, var_j, bound_j, _)) = (&typed[i], &typed[j]);
+            let (TypedQueryVariable { var: var_i, bound: bound_i, written_in: written_i, .. }, TypedQueryVariable { var: var_j, bound: bound_j, .. }) =
+                (&typed[i], &typed[j]);
             if var_i != var_j || views_structurally_equal(kb, bound_i, bound_j) || !meet(scopes[i], scopes[j]) {
                 continue;
             }
             clash = true;
-            // The goal the type is written in names the relation; a value-built one may be a
-            // connective's spine, and then the guard does, which is a call by construction.
-            let relation = written_i
-                .as_expr()
-                .and_then(expr_call_parts)
-                .or_else(|| typed[i].0.as_expr().and_then(expr_call_parts))
-                .map(|(f, _, _)| f)
-                .expect("a typed variable's guard is a call: `typed_query_variable_of` read it as one");
+            let relation = typed[i].relation();
             let printer = crate::persistence::print::TermPrinter::new(kb);
             let (first, second) = (printer.print_value(bound_i), printer.print_value(bound_j));
             refused.push((
@@ -1204,7 +1233,7 @@ fn stamp_typed_variable_types(
         return;
     }
     let pass = typed_query_variable_pass(kb);
-    for ((_, var, bound, _), scope) in typed.iter().zip(&scopes) {
+    for (TypedQueryVariable { var, bound, .. }, scope) in typed.iter().zip(&scopes) {
         // In a negand or a branch: the goal and every goal its typed variables added around it —
         // the guard and the type's `fill` — each synthesized from that goal.
         let roots: Vec<Rc<NodeOccurrence>> = match scope {
@@ -3198,18 +3227,6 @@ fn unheld_at_goal(
             return None;
         }
     }
-    fn collect<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Var>) {
-        match ty.head(kb) {
-            ViewHead::Var(v) => out.push(v),
-            ViewHead::Functor { pos_arity, .. } => {
-                view_any_child(kb, ty, pos_arity, |c| {
-                    collect(kb, c, out);
-                    false
-                });
-            }
-            _ => {}
-        }
-    }
     if type_depth(kb, at) > MAX_IMPLICIT_DOMAIN_DEPTH {
         // A citation of the clause's own relation at a bracket: a recursion at a larger
         // instance, the bracket shown. Any other goal: a type past the bound.
@@ -3224,8 +3241,7 @@ fn unheld_at_goal(
             .map(|rt| type_display_at_sort_params(kb, &rt));
         return Some(UnheldGoal::Grows(bracket));
     }
-    let mut vars: Vec<Var> = Vec::new();
-    collect(kb, at, &mut vars);
+    let vars = type_vars_of(kb, at);
     // A closed type: its `SortDomain` is built at load, or the type passes as itself
     // ([`stamped_type_route`]). Not this refusal's.
     if vars.is_empty() {
@@ -3974,18 +3990,7 @@ fn replace_subterm(kb: &mut KnowledgeBase, term: TermId, from: TermId, to: TermI
 pub(super) fn concrete_domain_or_type(kb: &mut KnowledgeBase, ty: TermId) -> Option<TermId> {
     let spec = kb.try_resolve_symbol(SORT_DOMAIN_SPEC)?;
     let syms = ProjectionSyms::resolve(kb)?;
-    let mut misfits = Vec::new();
-    let dict = sort_domain_route(
-        kb,
-        &DictChain::empty(),
-        &[],
-        &Substitution::new(),
-        spec,
-        &Value::term(ty),
-        &syms,
-        &mut misfits,
-    );
-    Some(dict.filter(|_| misfits.is_empty()).unwrap_or(ty))
+    Some(ground_part_dictionary(kb, &syms, spec, ty).unwrap_or(ty))
 }
 
 /// WI-20261216-N0XG2 (kernel-language §5.3, 060.1 §8.20) — what of clause `rid` a citation leaves
@@ -4274,20 +4279,7 @@ fn sort_param_at_goal(kb: &mut KnowledgeBase, site: &Rc<NodeOccurrence>, callee_
 /// fixed by no caller, and a requirement at it is refused (proposal 073 §6.2). A type with no
 /// variable in it reaches no head.
 pub(super) fn type_reaches_the_head(kb: &mut KnowledgeBase, rid: RuleId, ty: &Value) -> bool {
-    fn collect_vars<V: TermView>(kb: &KnowledgeBase, ty: &V, out: &mut Vec<Var>) {
-        match ty.head(kb) {
-            ViewHead::Var(v) => out.push(v),
-            ViewHead::Functor { pos_arity, .. } => {
-                view_any_child(kb, ty, pos_arity, |c| {
-                    collect_vars(kb, c, out);
-                    false
-                });
-            }
-            _ => {}
-        }
-    }
-    let mut vars = Vec::new();
-    collect_vars(kb, ty, &mut vars);
+    let vars = type_vars_of(kb, ty);
     if vars.is_empty() {
         return false;
     }
@@ -4811,12 +4803,7 @@ fn own_parameter_requirement_read(
     };
     match sort_states_requirement(kb, rid, spec, &Value::term(framed)) {
         SortStates::Once(stated) => {
-            let elements = debruijn_vars(kb, stated).into_iter().filter(|v| *v != slot).collect();
-            let at_goal = GuardAtGoal {
-                carrier: slot,
-                elements,
-                instance: stated,
-            };
+            let at_goal = GuardAtGoal::stated_at(kb, slot, stated);
             if sort_requirement_read(kb, fd, rid, spec, &at_goal).is_none() {
                 add_sort_requirement_read(kb, rid, fd, pass, &HandedOn { spec, at_goal });
             }
@@ -5181,14 +5168,9 @@ fn handed_on_requirement(
     if sort_requirement_read(kb, fd, rid, spec, &at_goal).is_some() {
         return None;
     }
-    let elements = debruijn_vars(kb, stated).into_iter().filter(|v| *v != at_goal.carrier).collect();
     Some(HandedOn {
         spec,
-        at_goal: GuardAtGoal {
-            carrier: at_goal.carrier,
-            elements,
-            instance: stated,
-        },
+        at_goal: GuardAtGoal::stated_at(kb, at_goal.carrier, stated),
     })
 }
 
@@ -5319,6 +5301,22 @@ struct GuardAtGoal {
     carrier: u32,
     elements: Vec<u32>,
     instance: TermId,
+}
+
+impl GuardAtGoal {
+    /// A requirement of the clause's sort, `stated`, as the guard it is read as with its carrier
+    /// at frame slot `carrier`: every other De Bruijn index of the instance is an element.
+    fn stated_at(kb: &KnowledgeBase, carrier: u32, stated: TermId) -> Self {
+        let elements = debruijn_vars(kb, stated)
+            .into_iter()
+            .filter(|v| *v != carrier)
+            .collect();
+        GuardAtGoal {
+            carrier,
+            elements,
+            instance: stated,
+        }
+    }
 }
 
 /// The instance `instance` of `callee_clause`'s guard at `carrier` stands at in goal `site` of
@@ -5502,26 +5500,30 @@ fn sorts_call_read_instance(kb: &mut KnowledgeBase, rid: RuleId, read: &Rc<NodeO
 
 /// The De Bruijn indices `term` names, each once, in the order met.
 pub(super) fn debruijn_vars(kb: &KnowledgeBase, term: TermId) -> Vec<u32> {
-    fn walk(kb: &KnowledgeBase, term: TermId, out: &mut Vec<u32>) {
-        match kb.get_term(term) {
-            Term::Var(Var::DeBruijn(i)) => {
-                if !out.contains(i) {
-                    out.push(*i);
-                }
-            }
-            Term::Fn {
-                pos_args, named_args, ..
-            } => {
-                for a in pos_args.iter().chain(named_args.iter().map(|(_, a)| a)) {
-                    walk(kb, *a, out);
-                }
-            }
-            _ => {}
-        }
-    }
     let mut out = Vec::new();
-    walk(kb, term, &mut out);
+    add_debruijn_vars(kb, term, &mut out);
     out
+}
+
+/// [`debruijn_vars`] of `term` added to `out`, each index `out` does not hold yet.
+pub(super) fn add_debruijn_vars(kb: &KnowledgeBase, term: TermId, out: &mut Vec<u32>) {
+    match kb.get_term(term) {
+        Term::Var(Var::DeBruijn(i)) => {
+            if !out.contains(i) {
+                out.push(*i);
+            }
+        }
+        Term::Fn {
+            pos_args,
+            named_args,
+            ..
+        } => {
+            for a in pos_args.iter().chain(named_args.iter().map(|(_, a)| a)) {
+                add_debruijn_vars(kb, *a, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// `term` with each De Bruijn index `from` of `placed` replaced by its term, all at once.
@@ -6328,14 +6330,9 @@ pub(super) fn sort_requirement_read_of(
     stated: TermId,
     anchor: &Rc<NodeOccurrence>,
 ) -> (Rc<NodeOccurrence>, Option<Rc<NodeOccurrence>>) {
-    let elements = debruijn_vars(kb, stated).into_iter().filter(|v| *v != slot).collect();
     let handed = HandedOn {
         spec,
-        at_goal: GuardAtGoal {
-            carrier: slot,
-            elements,
-            instance: stated,
-        },
+        at_goal: GuardAtGoal::stated_at(kb, slot, stated),
     };
     if let Some(var) = sort_requirement_read(kb, fd, rid, spec, &handed.at_goal) {
         return (var, None);
@@ -6354,29 +6351,8 @@ pub(super) fn sort_requirements_named_twice_at_slot(
     rid: RuleId,
     slot: u32,
 ) -> Vec<(Symbol, Value, Symbol, Symbol)> {
-    let domain = kb.rule_domain(rid);
-    let globals = kb.rule_globals(rid).to_vec();
-    let mut specs: Vec<Symbol> = Vec::new();
-    for entry in requires_chain(kb, domain) {
-        if entry.binder.is_none() || specs.iter().any(|s| same_sort_canonical(kb, *s, entry.required_sort)) {
-            continue;
-        }
-        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(entry.required_sort)) else {
-            continue;
-        };
-        let at_slot = spec_binding_value(kb, &entry.spec, kb.local_name_of(key)).is_some_and(|binding| {
-            let var = match binding.head(kb) {
-                ViewHead::Var(Var::Global(v)) => Some(v),
-                _ => ref_or_nullary_name_view(kb, &binding).and_then(|s| type_param_global_var(kb, s)),
-            };
-            var.and_then(|v| frame_slot_of(&globals, v)) == Some(slot)
-        });
-        if at_slot {
-            specs.push(entry.required_sort);
-        }
-    }
     let mut out = Vec::new();
-    for spec in specs {
+    for spec in specs_required_at_slot(kb, rid, slot, true) {
         let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
             continue;
         };
@@ -6404,12 +6380,38 @@ pub(super) fn sort_requirements_at_slot(
     slot: u32,
     anchor: &Rc<NodeOccurrence>,
 ) -> Vec<(Symbol, Value, Rc<NodeOccurrence>, Option<Rc<NodeOccurrence>>)> {
-    let pass = kb.register_pass(SORT_REQUIREMENT_READ_PASS);
+    let mut out = Vec::new();
+    for spec in specs_required_at_slot(kb, rid, slot, false) {
+        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
+            continue;
+        };
+        let at = kb.alloc(Term::Var(Var::DeBruijn(slot)));
+        let asked = instance_term(kb, spec, vec![(key, at)]);
+        let SortStates::Once(stated) = sort_states_requirement(kb, rid, spec, &Value::term(asked))
+        else {
+            continue;
+        };
+        let (var, read) = sort_requirement_read_of(kb, rid, fd, spec, slot, stated, anchor);
+        out.push((spec, Value::term(stated), var, read));
+    }
+    out
+}
+
+/// The specs of the requirements clause `rid`'s sort states at its parameter at frame slot
+/// `slot` — each spec once, in its requires chain's order: those stated under a name where
+/// `named` ([`sort_requirements_named_twice_at_slot`]), those stated with none where not
+/// ([`sort_requirements_at_slot`]).
+fn specs_required_at_slot(
+    kb: &mut KnowledgeBase,
+    rid: RuleId,
+    slot: u32,
+    named: bool,
+) -> Vec<Symbol> {
     let domain = kb.rule_domain(rid);
     let globals = kb.rule_globals(rid).to_vec();
     let mut specs: Vec<Symbol> = Vec::new();
     for entry in requires_chain(kb, domain) {
-        if entry.binder.is_some() || specs.iter().any(|s| same_sort_canonical(kb, *s, entry.required_sort)) {
+        if entry.binder.is_some() != named || specs.iter().any(|s| same_sort_canonical(kb, *s, entry.required_sort)) {
             continue;
         }
         let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(entry.required_sort)) else {
@@ -6426,34 +6428,7 @@ pub(super) fn sort_requirements_at_slot(
             specs.push(entry.required_sort);
         }
     }
-    let mut out = Vec::new();
-    for spec in specs {
-        let Some(key) = spec_carrier_param_or_sole(kb, kb.canonical_sort_sym(spec)) else {
-            continue;
-        };
-        let at = kb.alloc(Term::Var(Var::DeBruijn(slot)));
-        let asked = instance_term(kb, spec, vec![(key, at)]);
-        let SortStates::Once(stated) = sort_states_requirement(kb, rid, spec, &Value::term(asked)) else {
-            continue;
-        };
-        let elements = debruijn_vars(kb, stated).into_iter().filter(|v| *v != slot).collect();
-        let handed = HandedOn {
-            spec,
-            at_goal: GuardAtGoal {
-                carrier: slot,
-                elements,
-                instance: stated,
-            },
-        };
-        match sort_requirement_read(kb, fd, rid, spec, &handed.at_goal) {
-            Some(var) => out.push((spec, Value::term(stated), var, None)),
-            None => {
-                let (read, var) = sort_requirement_read_node(kb, rid, fd, pass, &handed, anchor);
-                out.push((spec, Value::term(stated), var, Some(read)));
-            }
-        }
-    }
-    out
+    specs
 }
 
 /// A guard's read (`find_dictionary(WeakOrd[T = ?#1], WeakOrd, ?#1, out: ?#0, carrier_type:

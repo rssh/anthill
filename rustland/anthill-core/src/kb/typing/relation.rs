@@ -3368,19 +3368,7 @@ fn carried_slot_reading(
             if !a_variable && !written_witness {
                 continue;
             }
-            // [`carried_slot`]'s invariant: the declaration order and the chain's agree, and
-            // pinning by either where they do not would answer a real goal with a wrong
-            // provider.
-            let entry = dict_chain_index(kb, base, &slot)
-                .and_then(|i| entries.entries().get(i).cloned())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "named slot `{}` of `{}` has no dictionary position demanding its \
-                         spec — declaration and dictionary-chain order have drifted",
-                        kb.local_name_of(slot.binder),
-                        kb.qualified_name_of(base),
-                    )
-                });
+            let entry = named_slot_chain_entry(kb, base, &slot, &entries);
             let Some(spec) = slot_spec_at_bindings(kb, base, &entry.spec, &bindings) else {
                 continue;
             };
