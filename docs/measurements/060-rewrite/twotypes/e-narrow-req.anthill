@@ -1,0 +1,19 @@
+-- 060 rewrite, design file §2.25: narrow, with the domain written as a requirement and a bare check.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact seed(5)
+  fact seed("a")
+
+  rule p1(?n: Int64) :- true
+  rule p2(?s: String) :- true
+
+  rule narrow[A](?x, ?y: A) :- SortDomain[A], SortDomain.check(?x), ?y <=> ?x
+
+  rule r(?x) :- narrow[Int64](?x, ?n), p1(?n)
+  rule r(?x) :- narrow[String](?x, ?s), p2(?s)
+
+  rule viaSeed(?x) :- seed(?x), r(?x)
+  rule got(?n) :- seed(?v), narrow[Int64](?v, ?n)
+end

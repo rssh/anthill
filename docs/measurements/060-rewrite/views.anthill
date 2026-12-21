@@ -1,0 +1,36 @@
+-- Untyped rules in a typed context: cases for the two readings (060 rewrite, 2026-12-20).
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Colour
+    entity red
+    entity green
+  end
+  import m.Colour.{red, green}
+  sort Wrap[T]
+    entity wrap(inner: T)
+  end
+  import m.Wrap.{wrap}
+  sort Same[T]
+    entity same(a: T, b: T)
+  end
+  import m.Same.{same}
+
+  -- an untyped rule handing its column to an operation
+  rule len(?l, ?n) :- List.length(?l, ?n)
+  rule lenI(?n) :- len(?l, ?n), isI(?l)
+
+  -- an untyped rule handing its column to a typed rule
+  rule isI(?l: List[T = Int64]) :- true
+  rule viaIsI(?l) :- isI(?l)
+
+  -- an untyped relation whose clauses hold values of two types
+  fact anyL("i", [1, 2])
+  fact anyL("s", ["a"])
+  rule atI(?t) :- anyL(?t, ?l), isI(?l)
+
+  -- kernel-language 8.1's example: the citation fixes the instance
+  fact holder(h: wrap(inner: 1))
+  fact holder(h: wrap(inner: red))
+  rule p(?w, ?x) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)
+end

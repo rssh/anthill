@@ -1,0 +1,11 @@
+-- Ticket review 2026-12-21: as late-fill.anthill, with no operation after the source.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact src(5)
+  fact src("junk")
+
+  rule lateFillOnly(?y) :- SortDomain[Int64].fill(?y), src(?y)
+  rule earlyFillOnly(?y) :- src(?y), SortDomain[Int64].fill(?y)
+end

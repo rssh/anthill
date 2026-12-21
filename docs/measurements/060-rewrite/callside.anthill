@@ -1,0 +1,33 @@
+-- 060 rewritten: the test in front of a typed column, and the caller's proof.
+-- `Hue` has three constructors; its written domain lists `hr` and `hg`, and leaves out `hb`.
+namespace m
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides anthill.reflect.SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+  sort Box[T]
+    entity box(v: T)
+  end
+  import m.Box.{box}
+
+  rule isHue(?h: Hue) :- true                       -- the typed callee
+  rule litQ() :- isHue(hb)                          -- a literal, in a clause body
+  rule p(?b: Box[T = Hue]) :- true
+  rule boxQ() :- p(box(v: hb))                      -- a construction of a literal, in a clause body
+
+  fact palH(hr)
+  fact palH(hb)
+  rule fromFact(?h) :- palH(?h), isHue(?h)          -- an untyped caller; the value comes from a fact
+  rule fromFactT(?h: Hue) :- palH(?h)               -- the type written on the caller's column
+  rule fromFactC(?h) :- palH(?h), SortDomain[T = Hue].check(?h), isHue(?h)   -- a written check
+  rule orderG(?h) :- isHue(?h), palH(?h)            -- fromFact's goals, the typed call first
+end

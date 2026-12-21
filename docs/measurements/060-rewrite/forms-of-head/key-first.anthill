@@ -1,0 +1,28 @@
+-- 060 rewritten, §2.9, variant "the key is the first argument", written by hand.
+-- What the load would write for
+--     rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+--     rule p(?x: String, ?y: String) :- ?y <=> "String"
+-- is a head with one more argument in front, the type of the column `?x`. `tInt` and `tStr`
+-- stand for the types `Int64` and `String`. No column is typed, so no check runs anywhere:
+-- only the ordinary match of the goal with the head chooses.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.reflect.{SortDomain}
+  import anthill.prelude.List.{cons, nil}
+  sort Ty
+    entity tInt
+    entity tStr
+  end
+  rule p(tInt, ?x, ?y) :- ?y <=> "Int"
+  rule p(tStr, ?x, ?y) :- ?y <=> "String"
+  rule q(?y) :- p(tInt, 5, ?y)                    -- the load knows `5` is an Int64: it writes tInt
+  rule qs(?y) :- p(tStr, "a", ?y)                 -- the load knows "a" is a String
+  rule viaN(?n, ?y) :- p(tInt, ?n, ?y)            -- the load knows `?n: Int64`; the value may be unbound
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), p(?t, ?v, ?y)   -- the load knows nothing: `?t` is unbound
+  -- the same call after a step that reads the type off the value
+  rule tyOf(?v, tInt) :- SortDomain[T = Int64].check(?v)
+  rule tyOf(?v, tStr) :- SortDomain[T = String].check(?v)
+  rule which2(?v, ?y) :- seed(?v), tyOf(?v, ?t), p(?t, ?v, ?y)
+end

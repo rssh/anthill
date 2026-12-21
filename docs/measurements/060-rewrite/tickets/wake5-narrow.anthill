@@ -1,0 +1,18 @@
+-- 2026-12-21: as wake5-own.anthill, with `narrow` at a written type. `?v` stands only at untyped
+-- columns, `?m` only at typed positions. Three orders of the goals, and the control.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule narrowT(?x, ?y: List[Int64]) :- ?y <=> ?x
+  rule opSrcNarrow(?x) :- ?x <=> len2(?m), src3(?v), narrowT(?v, ?m)
+  rule opNarrowSrc(?x) :- ?x <=> len2(?m), narrowT(?v, ?m), src3(?v)
+  rule narrowOpSrc(?x) :- narrowT(?v, ?m), ?x <=> len2(?m), src3(?v)
+  rule srcNarrowOp(?x) :- src3(?v), narrowT(?v, ?m), ?x <=> len2(?m)
+end

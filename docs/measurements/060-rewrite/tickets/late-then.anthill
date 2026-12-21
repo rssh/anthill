@@ -1,0 +1,11 @@
+-- Ticket review 2026-12-21: a typed rule column FIRST, on an unbound variable; then the untyped
+-- source binds it; then an operation takes it. Does the operation ever get "junk"?
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  fact src(5)
+  fact src("junk")
+
+  rule isInt(?n: Int64) :- true
+  rule lateThen(?x) :- isInt(?y), src(?y), ?x <=> Int64.add(?y, 1)
+end

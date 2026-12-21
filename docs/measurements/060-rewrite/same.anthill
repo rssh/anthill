@@ -1,0 +1,20 @@
+namespace m
+  import anthill.prelude.{List, Int64}
+  sort Colour
+    entity red
+    entity green
+  end
+  import m.Colour.{red, green}
+  sort Wrap[T]
+    entity wrap(inner: T)
+  end
+  import m.Wrap.{wrap}
+  sort Same[T]
+    entity same(a: T, b: T)
+  end
+  import m.Same.{same}
+  fact holder(h: wrap(inner: 1))
+  fact holder(h: wrap(inner: red))
+  rule p(?w, ?x) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)
+  rule p2(?w, ?x: Wrap[T = ?e]) :- holder(h: ?x), ?z <=> same(a: ?w, b: ?x)
+end

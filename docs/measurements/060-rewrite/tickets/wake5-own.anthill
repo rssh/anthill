@@ -1,0 +1,18 @@
+-- 2026-12-21, after decision 28: an operation written in FRONT of the typed goal that gives its
+-- argument. `?m` stands only at typed positions: the parameter of `len2`, the typed column of `ownT`.
+-- `ownT` takes its value from an untyped column of `src3`. Today the test of a typed column stands
+-- in front of the body. Control: the same two goals, the operation last.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule ownT(?l: List[Int64]) :- src3(?l)
+  rule opThenOwnT(?x) :- ?x <=> len2(?m), ownT(?m)
+  rule ownTThenOp(?x) :- ownT(?m), ?x <=> len2(?m)
+end

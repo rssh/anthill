@@ -1,0 +1,8 @@
+-- 060 rewrite, design file §2.21: a column at `Stream`, a sort with no constructors. A `List` is a
+-- `Stream` by `List provides Stream`.
+namespace m
+  import anthill.prelude.{Int64, List, Stream}
+
+  rule isStream(?s: Stream[T = Int64]) :- true
+  rule qList() :- isStream([1, 2])
+end

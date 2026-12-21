@@ -1,0 +1,7 @@
+-- 060 rewrite: the user's spelling of `lenT` (2026-12-20): bare names in the head, `List` with no
+-- element type, and both columns typed.
+namespace m
+  import anthill.prelude.{Int64, List}
+
+  rule lenT(l: List, n: Int64) :- List.length(l, n)
+end

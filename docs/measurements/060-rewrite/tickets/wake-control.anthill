@@ -1,0 +1,10 @@
+-- Ticket review 2026-12-21: the control of wake.anthill. No check at all: what does the run say
+-- when Int64.add is handed "junk"? (Loads only if the load lets it through.)
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+
+  rule noCheck(?x) :- src2(?y), ?x <=> Int64.add(?y, 1)
+end

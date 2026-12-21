@@ -1,0 +1,36 @@
+-- 060 rewrite, design file §2.25, point 8: `narrow` at a sort with two type parameters, cited at
+-- a type built of ANOTHER rule's own parameters (`Pair[A, B]`, `Pair[List[A], B]`, `Pair[X, X]`).
+-- No requirement is written anywhere.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+
+  sort Pair[A, B]
+    entity pair(a: A, b: B)
+  end
+
+  fact stuff(pair(a: 1, b: "x"))
+  fact stuff(pair(a: "y", b: 2))
+  fact stuff(pair(a: 3, b: 4))
+  fact stuff(pair(a: [1, 2], b: "z"))
+  fact stuff(pair(a: ["q"], b: "z"))
+  fact stuff("junk")
+  fact stuff(5)
+
+  rule narrow[T](?x, ?y: T) :- ?y <=> ?x
+
+  rule gotWritten(?p) :- stuff(?v), narrow[Pair[Int64, String]](?v, ?p)
+
+  rule pairOf[A, B](?v, ?p: Pair[A, B]) :- narrow[Pair[A, B]](?v, ?p)
+  rule gotIS(?p) :- stuff(?v), pairOf[Int64, String](?v, ?p)
+  rule gotSI(?p) :- stuff(?v), pairOf[String, Int64](?v, ?p)
+  rule gotII(?p) :- stuff(?v), pairOf[Int64, Int64](?v, ?p)
+
+  rule deep[A, B](?v, ?p: Pair[List[A], B]) :- narrow[Pair[List[A], B]](?v, ?p)
+  rule gotDeep(?p) :- stuff(?v), deep[Int64, String](?v, ?p)
+
+  rule same[X](?v, ?p: Pair[X, X]) :- pairOf[X, X](?v, ?p)
+  rule gotSame(?p) :- stuff(?v), same[Int64](?v, ?p)
+
+  rule isIS(?p: Pair[Int64, String]) :- true
+  rule viaIS() :- stuff(?v), pairOf[Int64, String](?v, ?p), isIS(?p)
+end

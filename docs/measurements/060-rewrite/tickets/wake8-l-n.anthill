@@ -1,0 +1,19 @@
+-- 2026-12-21: wake8.anthill with EVERY typed rule lowered by hand, in the corrected lowering
+-- ("the check, the body, then the fill"). Nothing typed is left but the parameter of the operation. NOT a
+-- program one writes: it is what would run after the type analysis of wake8.anthill has passed.
+-- Today's build still analyses it as if it were written by a person; it cannot be told otherwise.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?n) :- ?n <=> 5
+  rule src2(?n) :- ?n <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n) :- src2(?n), SortDomain[Int64].fill(?n)
+  rule useInt(?n, ?x) :- SortDomain[Int64].check(?n), ?x <=> inc5(?n), SortDomain[Int64].fill(?n)
+  rule viaUseInt(?x) :- useInt(?n, ?x), ownI(?n)
+end

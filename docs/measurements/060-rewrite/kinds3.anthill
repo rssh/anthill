@@ -1,0 +1,18 @@
+namespace m
+  import anthill.prelude.{List, Int64}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+  rule firstOf(?l, ?x) :- ?l <=> cons(head: ?x, tail: ?)
+  rule g1(?t) :- ?t <=> 1, firstOf([hb], ?)
+  rule g2(?t) :- ?t <=> 1, firstOf([hb], hb)
+end

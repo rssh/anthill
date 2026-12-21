@@ -9,7 +9,7 @@
 
 - acceptance: cargo-test, scaland-sbt-test
 
-- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is, WI-20261127-V69PS-proposal-077-a-spec-s-rule
+- depends_on: WI-20261127-AGR9S-resolver-the-continuation-is, WI-20261127-V69PS-proposal-077-a-spec-s-rule, WI-20261221-KRBX3-proposal-060-rewritten-the
 
 - tags: typing, proposal-060.1
 
@@ -118,4 +118,14 @@ S3.2 BUILT 2026-12-03 (uncommitted; 060.1 §9 item 3, docs/design/077-s3-domains
 ### 2026-12-05T19:07:13Z — feedback — user
 
 077 S3.4 built 2026-12-05 (060.1 §8.13, §9 items 4 and 6; docs/design/077-s3-domains-by-head-and-typed-facts.md, "S3.4 — built"). The facts of a parametrized relation are filed by type, and a goal selects by the type its clause fixes. A goal that fixes no type is refused (§8.13); a goal at a clause parameter no SortDomain reaches is refused (§9 item 6). A rule is held to what an operation is held to (user, 2026-12-05): a declared type parameter is rigid in the body, guarded or not, and a guard's variables are quantified (060.1's S3.4 amendment; kernel-language §5.3, §8.1). §9 item 4 gains the rule for a later load: one that changes the types an earlier load's facts are looked up by types the earlier readers again, and is refused where a reader's body was built with its providers (user, 2026-12-05). Next: S3.5 (§9 S4, item 5).
+
+### 2026-12-21T08:31:25Z — feedback — claude
+
+REVIEWED 2026-12-21 AGAINST THE REWRITE OF PROPOSAL 060 (docs/design/060-068-ticket-review.md §3.1; the rewrite is docs/design/060-draft.md, its decisions docs/design/060-rewrite.md §2.1; not approved yet). THIS TICKET NOW WAITS ON WI-20261221-KRBX3 TOO (agreed with the user 2026-12-21).
+
+WHERE IT STANDS (read). S1 measured. S2 built and pushed. S3 and S4 built in WI-20261127-V69PS, as the steps S3.1 to S3.5e of docs/design/077-s3-domains-by-head-and-typed-facts.md, each marked built there. LEFT: S5, the kernel-language text, and the two carried cases (`countAt` / `topAt`; the 0RRQP case), which this review did not run.
+
+WHAT THE REWRITE CHANGES OF §9. Item 2's "an untyped column's inferred type is the rule's signature" (§8.21, built in S2) is taken back by decision 8: a column with no written type has no type. Item 4's "each fact at its type, written or inferred alike" (built in S3.4) is changed by decision 18, a fact with no declared type is untyped, and by decision 13, the type is part of one stored term `TypedHead(relation, types(…), args(…))`. Item 6 keeps the `SortDomain` that each goal passes (decision 3), and loses the test in front of the body (decision 7). Items 1 and 3 are not touched. Item 5 stays and is made stricter: the caller proves what it passes.
+
+SO S5 WAITS. Its text would describe items 2 and 4 as they are built today. WI-20261221-KRBX3's last stage writes the text once.
 

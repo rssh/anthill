@@ -1,0 +1,24 @@
+-- 060 rewritten, §2.9, variant "the whole head is wrapped", written by hand
+-- (the user, 2026-12-20: "encode Typing over term, TypedHead(origin, variant-key)").
+-- What the load would write for `rule p(?x: Int64, ?y: String) :- …` is the head
+-- `typedHead(p(?x, ?y), kIntStr)`: the original head, then a key that names the clause's types.
+-- Here `p` is data (an entity), and the relation every typed rule shares is `typedHead`.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Key
+    entity kIntStr
+    entity kStrStr
+  end
+  sort P[X]
+    entity p(x: X, y: String)
+  end
+  rule typedHead(p(?x, ?y), kIntStr) :- ?y <=> "Int"
+  rule typedHead(p(?x, ?y), kStrStr) :- ?y <=> "String"
+  rule q(?y) :- typedHead(p(5, ?y), kIntStr)
+  rule qs(?y) :- typedHead(p("a", ?y), kStrStr)
+  rule viaN(?n, ?y) :- typedHead(p(?n, ?y), kIntStr)
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), typedHead(p(?v, ?y), ?k)
+end

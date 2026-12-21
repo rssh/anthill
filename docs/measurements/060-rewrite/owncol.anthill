@@ -1,0 +1,41 @@
+-- 060 rewrite, design file §2.15: a clause's OWN typed column that a goal of its body binds at an
+-- untyped position, and that a later goal takes at a typed position.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.prelude.PartialOrd.{gt}
+  import anthill.reflect.{SortDomain}
+
+  fact seed(5)
+  fact seed("a")
+  fact seedL(5)
+  fact seedL([1, 2])
+
+  rule isInt(?x: Int64) :- true
+
+  -- as written: the head types the column, `seed` binds it, a typed position takes it
+  rule own(?v: Int64) :- seed(?v), isInt(?v)
+  rule ownBig(?v: Int64) :- seed(?v), gt(?v, 3)
+  rule ownLen(?l: List[T = Int64], ?n) :- seedL(?l), List.length(?l, ?n)
+
+  -- way 1: the check is written after the goal that binds the column
+  rule ownC(?v: Int64) :- seed(?v), SortDomain[T = Int64].check(?v), isInt(?v)
+  rule ownBigC(?v: Int64) :- seed(?v), SortDomain[T = Int64].check(?v), gt(?v, 3)
+  rule ownLenC(?l: List[T = Int64], ?n)
+    :- seedL(?l), SortDomain[T = List[T = Int64]].check(?l), List.length(?l, ?n)
+  -- way 1, the other way to write it: a typed rule over the facts
+  rule seedInt(?v: Int64) :- seed(?v)
+  rule ownBigT(?v) :- seedInt(?v), gt(?v, 3)
+
+  -- way 2 BY HAND: the fill of the rule head's column stands right after the goal that binds it
+  rule ownBig2(?v) :- seed(?v), SortDomain[T = Int64].fill(?v), gt(?v, 3)
+
+  -- way 3 BY HAND: what the clauses are once the test in front of a body is gone (decision 7) and
+  -- the rule head's bound is taken as the proof. No typed rule head here: the fill is written
+  -- where decision 7 puts it, after the body.
+  rule ownBig3(?v) :- seed(?v), gt(?v, 3), SortDomain[T = Int64].fill(?v)
+  rule ownLen3(?l, ?n) :- seedL(?l), List.length(?l, ?n), SortDomain[T = List[T = Int64]].fill(?l)
+  -- the operations alone, on a value of another type
+  rule bigU(?v) :- gt(?v, 3)
+  rule lenU(?l, ?n) :- List.length(?l, ?n)
+end

@@ -35,3 +35,9 @@ From WI-20261016-BDVYW (2026-10-27): a rule-body Error.reify over Error labels o
 
 A ROW FROM PROPOSAL 074 (decided with the user 2026-11-13, after review of 074 §2): a dictionary is written Dictionary.instance[Additive[T = Int64]](), a call whose bracket binds the sort Dictionary's parameter S. In a rule body that bracket is refused today as every call's is, so 074 stage 1 writes its rule-body rows through an operation that returns the dictionary (intInstance() -> Additive[T = Int64] = Dictionary.instance[Additive[T = Int64]](), then ?r <=> add2(intInstance(), 2, 3) answers 5, as wi_p0qgf_spec_instance_values_test's viaRuleReturned already does). The direct spelling, rule viaRule(?r) :- ?r <=> add2(Dictionary.instance[Additive[T = Int64]](), 2, 3) answering 5, over add2(x: Additive, a: x.T, b: x.T) -> x.T = a + b, is a row of whichever of this ticket and 074 stage 1 lands second; neither waits for the other.
 
+### 2026-12-21T08:31:32Z — feedback — claude
+
+REVIEWED 2026-12-21 (docs/design/060-068-ticket-review.md §4.2): needed as written, and it can be started: the ticket it waits on, WI-20261013-RYDNV, is delivered.
+
+THE REWRITE OF PROPOSAL 060 NEEDS IT MORE (my reading, not run; docs/design/060-rewrite.md §2.1, decision 8). Today a call that leaves a type open inside a rule can load, because the rule's untyped column takes the open type as a type parameter of the rule (060.1 §8.21: `rule loads(?r) :- Error.reify(lambda () -> KB.loaded(…), ?r)`, its `T1` fixed where the rule is called). Decision 8 takes that away: a column with no written type has no type. Such a rule then writes its column's type, or writes the type in the call's bracket, `Error.reify[T1 = …](…)`, and a rule body does not read that bracket until this ticket is built. Recommended before stage S3 of WI-20261221-KRBX3.
+

@@ -1,0 +1,11 @@
+-- 060 rewrite, design file §2.25: is `?: Int64`, an anonymous variable with a type, written today?
+-- (The sign `?:` would be read next to it.)
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  fact seed(5)
+  fact seed("a")
+
+  rule anyInt(?: Int64) :- true
+  rule hasInt() :- seed(?v), anyInt(?v)
+end

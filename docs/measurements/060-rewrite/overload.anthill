@@ -1,0 +1,7 @@
+-- 060 rewritten: two clauses of one relation, at two types of one column (the user, 2026-12-20).
+namespace m
+  import anthill.prelude.{Int64, String}
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+  rule q(?y) :- p(5, ?y)                        -- a literal, in a clause body
+end

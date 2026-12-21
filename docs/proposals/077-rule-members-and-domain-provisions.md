@@ -1,6 +1,6 @@
 # 077: A spec's rule member is implemented by a provision — a sort's domain is an ordinary `SortDomain` provision
 
-## Status: Draft (2026-11-27), WAITING ON [076](076-goal-scope-in-the-search.md). Written with the user while working WI-20260911-WT8WG: the user's call, "fix the general machinery", over making the per-sort table the one source. Nothing is built. ORDER, decided with the user the same day: 076 first. Programs that lean on domains are not written today because the first attempts were too slow — a typed column generating where it should check (WI-20261115-YR3N7), then checking its whole value again at every call (WI-20261124-YFD7F: 20 s and 7.6 GB at n = 400), then the search itself (076: `2^k` after `k` ground goals, the copied resolvent) — so the machine comes before the reorganisation. 077 is designed after 076's Stage A, together with YFD7F's dictionary channel and the fairness question, now 076's Stage D (moved there from open question 2 the same day). §5's three changes to the requirement machinery are the open part and are measured before anything else (§8, S1). §9 (the type test `anthill.kernel.domain` moved into `SortDomain` as the member `check`, threaded as `fill` is) added with the user the same day; §2 corrected the same day (a provision is an anonymous sort, its rules that sort's — not the providing sort's), with §1's unconditional case and open question 7. ORDER ACROSS 060.1 §9, 076 AND 077 (from a review of the three together, 2026-11-27, written here at the user's word; each stage's own acceptance unchanged): (1) 076 Stage A; (2) 060.1 §9 S1–S2; (3) 077 S1–S2; (4) 060.1 §9 S3–S4 together with 077 S3, so §5.2 is never built; (5) 077 S3b with YFD7F's trusted slot; (6) 076 Stages B and C; (7) 076 Stage D, after A, B and C (076 open question 10, decided 2026-11-28), its declaration on `Fillable.fill` needing (3); (8) 077 S4–S5. The marks "if 060.1 §9 is approved" in §4, §5.2, §6, §7, §8 and §9 were completed in the same review.
+## Status: Draft (2026-11-27), WAITING ON [076](076-goal-scope-in-the-search.md). Written with the user while working WI-20260911-WT8WG: the user's call, "fix the general machinery", over making the per-sort table the one source. Nothing is built. ORDER, decided with the user the same day: 076 first. Programs that lean on domains are not written today because the first attempts were too slow — a typed column generating where it should check (WI-20261115-YR3N7), then checking its whole value again at every call (WI-20261124-YFD7F: 20 s and 7.6 GB at n = 400), then the search itself (076: `2^k` after `k` ground goals, the copied resolvent) — so the machine comes before the reorganisation. 077 is designed after 076's Stage A, together with YFD7F's dictionary channel and the fairness question, now 076's Stage D (moved there from open question 2 the same day). §5's three changes to the requirement machinery are the open part and are measured before anything else (§8, S1). §9 (the type test `anthill.kernel.domain` moved into `SortDomain` as the member `check`, threaded as `fill` is) added with the user the same day; §2 corrected the same day (a provision is an anonymous sort, its rules that sort's — not the providing sort's), with §1's unconditional case and open question 7. ORDER ACROSS 060.1 §9, 076 AND 077 (from a review of the three together, 2026-11-27, written here at the user's word; each stage's own acceptance unchanged): (1) 076 Stage A; (2) 060.1 §9 S1–S2; (3) 077 S1–S2; (4) 060.1 §9 S3–S4 together with 077 S3, so §5.2 is never built; (5) 077 S3b with YFD7F's trusted slot; (6) 076 Stages B and C; (7) 076 Stage D, after A, B and C (076 open question 10, decided 2026-11-28), its declaration on `SortDomain.fill` needing (3); (8) 077 S4–S5. The marks "if 060.1 §9 is approved" in §4, §5.2, §6, §7, §8 and §9 were completed in the same review.
 
 ## Tracked by: WI-20261127-V69PS, tagged `proposal-077` (stages S1–S5, S1 first); it depends on WI-20261127-AGR9S (076 Stage A) and WI-20261127-DAPCN (060.1 §9). WI-20260911-WT8WG depends on it.
 
@@ -74,7 +74,7 @@ This proposal removes the three properties and the table with them.
 ## 1. The rule
 
 **A spec may declare a RULE member, and a provision implements it with clauses written in the
-provision**, as it implements an operation member. `Fillable.fill` is already declared so
+provision**, as it implements an operation member. `SortDomain.fill` is declared so
 (`rule fill(?x)`, body-less, untyped). A goal at a spec's rule member through a dictionary is
 dispatched by the RESOLVER to the provider's clauses — in place, in the current search — handing
 the dictionary to the clauses' reads.
@@ -147,7 +147,7 @@ providing sort (`List.fill`, which an earlier draft of this section said) nor an
 - **A rule written in a provision's block is a rule of the block's sort**: written there, scoped
   there. `fill(?t)` inside it names the block's own `fill`, as a rule in a sort names its sibling.
   **DECIDED (user, 2026-12-03): a head in a block always names the block's own rule.** It is not
-  looked up outside the block, so a carrier's own `rule fill` and an imported `Fillable.fill` take
+  looked up outside the block, so a carrier's own `rule fill` takes
   none of the block's clauses. The one difference from a sort: a block's clause never adds to a
   relation outside the block. Bodies resolve names as in a sort
   (`docs/design/077-s2-rule-members.md`).
@@ -244,8 +244,8 @@ possible because §5.1 makes the lookup a function of the head.
 the release CLI (the stdlib's +19 ms of 371, anthill-todo's +27 ms of 614), and the demand gate's
 own cost goes with them; nothing is filed lazily.
 **Superseded (user, 2026-12-16; built in S3b's `SortDomain` step): made at the call.** No row is
-stored. The provider search makes a sort's `SortDomain` and `Fillable` from its domain where a goal
-asks for them, as a `TypeValue` is made from the type; the domain itself, `fill` and `check`, is
+stored. The provider search makes a sort's `SortDomain` from its domain where a goal
+asks for it, as a `TypeValue` is made from the type; the domain itself, `fill` and `check`, is
 still the sort's code, made once at load.
 
 ## 6. What goes
@@ -268,8 +268,8 @@ still the sort's code, made once at load.
 ## 7. What stays
 
 The derived cases and their order (YR3N7, WI-743's two rules), generation by size (09E6M), the type
-guard in front of the body (its form: open question 8) and the fill after it, `Fillable` as the interface (`SortDomain provides
-Fillable`), and every answer every row gives today — except, if 060.1 §9 is approved, the rows it
+guard in front of the body (its form: open question 8) and the fill after it, and every answer
+every row gives today — except, if 060.1 §9 is approved, the rows it
 moves on purpose (its *What it costs*: a citation that leaves a type for a value to decide is
 refused at load).
 
@@ -344,7 +344,7 @@ dictionary:
 ```anthill
 sort SortDomain
   sort T = ?
-  provides Fillable[T = T]
+  rule fill(?x)                  -- ?x is filled with a T: one answer per value
   rule check(?x)                 -- ?x is a T: a bound value is walked, an unbound part waited on
 end
 
@@ -387,8 +387,10 @@ end
   `?t` is then fixed at the citation — by the argument's type where the typer has one
   (`ll([[?a], [red()]])`) — and `ll([[], []])`, which fixes it by nothing, is refused at load
   (reasoned from 060.1 §9 item 2, not run).*
-- **`Fillable` is unchanged.** It is the interface a solver asks for (`fill`); `check` is
-  `SortDomain`'s.
+- **`Fillable` is removed** (user, 2026-12-19: "In such case, we should remove Fillable"). A call
+  through a `Fillable` requirement was never dispatched, and every type's `Fillable` was its own
+  domain. `fill` and `check` are both `SortDomain`'s. A generator supplied from outside the type
+  is a rule of a spec its author declares.
 - **A written domain's `check` is derived from its `fill`** (user, 2026-12-10). A written domain
   may list fewer values than its type has, and a typed column then answers only those: over
   `provides SortDomain[T = Colour] where rule fill(red) :- true  rule fill(green) :- true end`,
@@ -453,7 +455,7 @@ generates — the 33 rows the fill moved stay as they are.
    dropped, so nothing is built twice: `Nat` becomes linear (the measured table of rounds against
    depth-first moved there), each proof is found once, and the order is today's. The agenda that
    keeps deferred branches is a mechanism of its own. Generation by size is its first policy,
-   declared on the spec member `Fillable.fill` (076 open question 11), so `fill` is an ordinary rule (§2) and no sort is
+   declared on the spec member `SortDomain.fill` (076 open question 11), so `fill` is an ordinary rule (§2) and no sort is
    special. The user's objection (rounds make the fill a rule with a generation of its own) is
    answered there. So is "a general fair combinator in goal position, set aside as too large": on
    076's agenda it is a flag on a scope (076, open question 11).
@@ -506,7 +508,7 @@ generates — the 33 rows the fill moved stay as they are.
    evaluator call per dispatch through a passed dictionary. The silent empty answer is a defect
    either way.
    **SPELLING DECIDED (user, the same day): the declared rule**, "if declared rule is better to
-   maintain". It is: `Fillable.fill` is declared so already; the resolver already replaces a fill
+   maintain". It is: `SortDomain.fill` is declared so already (it was `Fillable.fill` when this was decided); the resolver already replaces a fill
    goal in place (§3), so generalising it touches one dispatch site; the operation spelling would
    need the missing direction AND an evaluator call per dispatch through a passed dictionary — an
    eval→SLD crossing on the hottest path a fill has. The equivalence stays the principle, for 052 to

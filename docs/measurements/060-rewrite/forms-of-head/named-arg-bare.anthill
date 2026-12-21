@@ -1,0 +1,11 @@
+-- 060 rewritten, §2.9: as named-arg.anthill, and one goal that writes NO type argument.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  sort Ty
+    entity ty(n: Int64)
+  end
+  rule p(x: ?x, y: ?y, tx: ty(1)) :- ?y <=> "Int"
+  rule p(x: ?x, y: ?y, tx: ty(2)) :- ?y <=> "String"
+  rule bare(?y) :- p(x: 5, y: ?y)
+end

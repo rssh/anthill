@@ -1,0 +1,9 @@
+-- The control of l-body-read: the same rule `bad`, and `intList` with no check in its body.
+namespace m
+  import anthill.prelude.{Int64, List, String}
+  import anthill.reflect.{SortDomain}
+
+  rule intList(?x) :- true
+
+  rule bad() :- intList("a")
+end

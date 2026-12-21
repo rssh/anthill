@@ -1,0 +1,11 @@
+-- Ticket review 2026-12-21: WI-20261017-JTA3E's other rows, each rule in a file of its own
+-- reading (one refusal must not hide another): this file holds the rows that are NOT the three
+-- of jta3e.anthill.
+namespace m
+  import anthill.prelude.{Int64, String, Bool}
+
+  operation needs_int(n: Int64) -> Int64 = n
+  operation inc(n: Int64) -> Int64 = n + 1
+
+  rule arith(?x) :- ?x <=> inc("s")
+end

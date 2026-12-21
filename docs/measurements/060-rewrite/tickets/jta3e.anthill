@@ -1,0 +1,12 @@
+-- Ticket review 2026-12-21 (docs/design/060-068-ticket-review.md): WI-20261017-JTA3E's rows, today.
+namespace m
+  import anthill.prelude.{Int64, String, Bool}
+
+  operation needs_int(n: Int64) -> Int64 = n
+  operation needs_int_b(n: Int64) -> Bool = true
+  operation str_op() -> String = "s"
+
+  rule passThrough(?x) :- ?x <=> needs_int("s")
+  rule viaCall(?x) :- ?x <=> needs_int(str_op())
+  rule viaGoal() :- needs_int_b("s")
+end

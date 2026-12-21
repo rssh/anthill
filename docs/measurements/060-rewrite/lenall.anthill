@@ -1,0 +1,5 @@
+namespace m
+  import anthill.prelude.{List, Int64}
+  rule len(?l, ?n) :- List.length(?l, ?n)
+  rule lenAll(?n) :- len(?l, ?n)
+end

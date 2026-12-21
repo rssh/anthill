@@ -1,0 +1,15 @@
+-- Ticket review 2026-12-21: as wake2.anthill's `lenCheckSrc`, with the operation inside a TYPED
+-- rule. Today the test of a typed column stands in front of the rule's body. `?l` is unbound when
+-- `useLen` is called; `src3` binds it afterwards.
+namespace m
+  import anthill.prelude.{Int64, String, List}
+
+  rule src3(?v) :- ?v <=> [1, 2]
+  rule src3(?v) :- ?v <=> "junk"
+  operation len2(l: List[Int64]) -> Int64 = match l
+    case nil -> 0
+    case cons(h, t) -> 1
+
+  rule useLen(?l: List[Int64], ?x) :- ?x <=> len2(?l)
+  rule viaUseLen(?x) :- useLen(?l, ?x), src3(?l)
+end

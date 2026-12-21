@@ -1,0 +1,23 @@
+-- 060 rewrite: a written domain with its type arguments written by position.
+namespace m
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+
+  sort Pair
+    entity pair(a: Colour, b: Colour)
+    provides SortDomain[Pair] where
+      rule fill(pair(a: ?a, b: ?b))
+        :- SortDomain[Colour].fill(?a), SortDomain[Colour].fill(?b), ?a != ?b
+    end
+  end
+  import m.Pair.{pair}
+  rule isPair(?p: Pair) :- true
+  rule withRed(?c: Colour)
+    :- SortDomain[Pair].check(pair(a: red, b: ?c)), isPair(pair(a: red, b: ?c))
+end

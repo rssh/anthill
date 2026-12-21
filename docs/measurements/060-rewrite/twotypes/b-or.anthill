@@ -1,0 +1,16 @@
+-- 060 rewrite, design file §2.25: one variable checked at two types, in the two sides of an "or" of one body.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+  import anthill.kernel.{or, and}
+
+  fact seed(5)
+  fact seed("a")
+
+  rule p1(?n: Int64) :- true
+  rule p2(?s: String) :- true
+
+  rule r(?x) :- or(and(SortDomain[Int64].check(?x), p1(?x)), and(SortDomain[String].check(?x), p2(?x)))
+
+  rule viaSeed(?x) :- seed(?x), r(?x)
+end

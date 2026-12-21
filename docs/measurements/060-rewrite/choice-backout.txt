@@ -1,0 +1,45 @@
+=== back-out: none
+-- q(?y): ?y = "Int" 1 solution(s)
+
+-- qs(?y): ?y = "String" 1 solution(s)
+
+-- p(5, ?y): ?y = "Int" 1 solution(s)
+
+-- viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- which(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- lenQ(?n): ?n = 0 1 solution(s)
+
+-- lenL(?n): ?n = 2 1 solution(s)
+
+=== back-out: front
+-- q(?y): ?y = "Int" 1 solution(s)
+
+-- qs(?y): ?y = "String" 1 solution(s)
+
+-- p(5, ?y): ?y = "Int" 1 solution(s)
+
+-- viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- which(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- lenQ(?n): warning: `anthill.prelude.List.length` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: 5).  ?n = 0 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated 
+
+-- lenL(?n): ?n = 2 1 solution(s)
+
+=== back-out: all
+-- q(?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- qs(?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- p(5, ?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- viaN(5, ?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- lenQ(?n): warning: `anthill.prelude.List.length` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: l), scrutinee: 5).  ?n = 0 ?n = ?_ residual: length(5, ?_) 2 solution(s), 1 conditional (residual goals 
+
+-- lenL(?n): ?n = 0 ?n = 2 2 solution(s)
+

@@ -1,0 +1,12 @@
+-- 060 rewritten, §2.9 (docs/design/060-rewrite.md): one goal that must reach facts stored at two
+-- different types. `ints` asks `vals` at List[T = Int64]. Two stored facts take that type: `[1]`,
+-- a list of Int64, and `[]`, a list of anything.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  fact vals([1])
+  fact vals(["a"])
+  fact vals([])
+  rule ints(?l: List[T = Int64]) :- vals(?l)
+  rule strs(?l: List[T = String]) :- vals(?l)
+end

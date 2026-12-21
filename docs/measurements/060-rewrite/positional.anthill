@@ -1,0 +1,18 @@
+-- 060 rewrite: type arguments written by position (the user, 2026-12-20: "in viaSrcChecked better
+-- used positional type arguments").
+namespace m
+  import anthill.prelude.{Int64, List}
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+
+  rule isInts(?l: List[Int64]) :- true
+  rule src(?l) :- ?l <=> [1, 2]
+  rule viaSrcChecked() :- src(?l), SortDomain[List[Int64]].check(?l), isInts(?l)
+  rule twoColours(?l: List[Colour]) :- true
+end

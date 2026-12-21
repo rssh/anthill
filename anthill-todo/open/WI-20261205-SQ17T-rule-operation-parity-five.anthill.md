@@ -66,3 +66,11 @@ CONTROLS. Each row fails with its fix backed out: record that measurement at the
 
 The user, 2026-12-05: kernel-language §5.3's "A guard's variables are quantified too. Its requirement fixes them at each citation" is left as written, ahead of the build, because this ticket's gap 5 makes it true. Acceptance (5) is where it must hold. If this ticket closes without gap 5, the sentence is amended instead.
 
+### 2026-12-21T08:31:18Z — feedback — claude
+
+REVIEWED 2026-12-21 AGAINST THE REWRITE OF PROPOSAL 060 (docs/design/060-068-ticket-review.md §3.2; the rewrite is docs/design/060-draft.md, its decisions docs/design/060-rewrite.md §2.1; not approved yet). Read, not run. Gaps 1, 2 and 4 are not touched by it.
+
+GAP 3 IS THE SAME ASK AS WI-20261207-BGPXB: a construction of another sort at a typed column loads, and answers nothing. Build the two together. One of gap 3's cases changes if the rewrite is approved: `rule c6() :- f6(other())` over `fact f6(leaf())`. Under its decision 18 a fact with no declared type is untyped, so `f6(other())` loads and answers nothing, as any goal that matches no fact. `c4` and `c5`, over typed rule heads, stay as asked.
+
+GAP 5'S CASE IS REWRITTEN under its decision 8 (a column with no written type has no type; my reading). `rule c2(?o) :- outs2(it(n: 1), ?o)` is then refused for another reason: `?o` is `c2`'s own untyped column, and it is passed at a typed column. Written `rule c2(?o: List[Int64]) :- outs2(it(n: 1), ?o)`, the load must know that `outs2`'s guard fixes its `?e` at `Int64`, to see that `outs2`'s clause applies to the goal. That is this gap in a new program. Acceptance (5) is driven by it once the rewrite is built (WI-20261221-KRBX3).
+

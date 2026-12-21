@@ -1,0 +1,20 @@
+-- 2026-12-21: wake8.anthill, run in the order of the draft's line "the body, then the fill".
+-- NOT a program one writes. Here `useInt` has no type in its rule head, so under the new rules
+-- `inc5(?n)` is a load error. The file only imitates an ORDER of running for the typed rule of
+-- wake8.anthill, typed in by hand, because that order is not built. It loads on today's build
+-- only (today a column with no written type still gets a type from the body).
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?n) :- ?n <=> 5
+  rule src2(?n) :- ?n <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n: Int64) :- src2(?n)
+  rule useInt(?n, ?x) :- ?x <=> inc5(?n), SortDomain[Int64].fill(?n)
+  rule viaUseInt(?x) :- useInt(?n, ?x), ownI(?n)
+end

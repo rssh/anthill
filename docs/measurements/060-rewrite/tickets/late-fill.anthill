@@ -1,0 +1,13 @@
+-- Ticket review 2026-12-21: the draft's form of a typed column is the body and then the type's
+-- fill (decision 7). Written out by hand here: a fill FIRST, on an unbound variable, then the
+-- untyped source, then an operation. Does the fill test the value when it arrives?
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact src(5)
+  fact src("junk")
+
+  rule lateFill(?x) :- SortDomain[Int64].fill(?y), src(?y), ?x <=> Int64.add(?y, 1)
+  rule lateFillOnly(?y) :- SortDomain[Int64].fill(?y), src(?y)
+end

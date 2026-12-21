@@ -1,0 +1,14 @@
+-- Ticket review 2026-12-21: two goals wait for ?y, and a third binds it. Which of the two runs
+-- first once ?y is bound? `src2` is a RULE with an untyped column (so nothing selects its
+-- clauses by type); it gives 5 and "junk".
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+
+  rule addFirst(?x) :- ?x <=> Int64.add(?y, 1), SortDomain[Int64].check(?y), src2(?y)
+  rule checkFirst(?x) :- SortDomain[Int64].check(?y), ?x <=> Int64.add(?y, 1), src2(?y)
+  rule srcFirst(?x) :- src2(?y), SortDomain[Int64].check(?y), ?x <=> Int64.add(?y, 1)
+end

@@ -1,0 +1,91 @@
+-- control: q(?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- control: qs(?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- control: viaN(5, ?y): ?y = "Int" ?y = "String" 2 solution(s)
+
+-- control: viaN(?n, ?y): ?n = ?_, ?y = "Int" ?n = ?_, ?y = "String" 2 solution(s)
+
+-- control: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- key-first: q(?y): ?y = "Int" 1 solution(s)
+
+-- key-first: qs(?y): ?y = "String" 1 solution(s)
+
+-- key-first: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- key-first: viaN(?n, ?y): ?n = ?_, ?y = "Int" 1 solution(s)
+
+-- key-first: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- key-first: which2(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- named-arg: q(?y): ?y = "Int" 1 solution(s)
+
+-- named-arg: qs(?y): ?y = "String" 1 solution(s)
+
+-- named-arg: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- named-arg: viaN(?n, ?y): ?n = ?_, ?y = "Int" 1 solution(s)
+
+-- named-arg: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- named-arg-name: q(?y): error: named-arg-name.anthill:11:17: type mismatch in q.rule (rule): expected a term a clause of `m.p` can match (1 positional + `x` + `y`), got 0 positional + `x` + `y` + `tx`
+
+-- named-arg-mixed: q(?y): error: named-arg-mixed.anthill:11:17: type mismatch in q.rule (rule): expected a term a clause of `m.p` can match (3 positional), got 2 positional + `tx`
+
+-- named-arg-bare: bare(?y): error: named-arg-bare.anthill:10:20: type mismatch in bare.rule (rule): expected a term a clause of `m.p` can match (0 positional + `x` + `y` + `tx`), got 0 positional + `x` + `y`
+
+-- wrapper: q(?y): ?y = "Int" 1 solution(s)
+
+-- wrapper: qs(?y): ?y = "String" 1 solution(s)
+
+-- wrapper: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- wrapper: viaN(?n, ?y): ?n = ?_, ?y = "Int" 1 solution(s)
+
+-- wrapper: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- typed-head: q(?y): ?y = "Int" 1 solution(s)
+
+-- typed-head: qs(?y): ?y = "String" 1 solution(s)
+
+-- typed-head: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- typed-head: viaN(?n, ?y): ?n = ?_, ?y = "Int" 1 solution(s)
+
+-- typed-head: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- open-type: ints(?l): ?l = [1] ?l = nil 2 solution(s)
+
+-- open-type: strs(?l): ?l = ["a"] ?l = nil 2 solution(s)
+
+-- open-type: vals(?l): ?l = [1] ?l = ["a"] ?l = nil 3 solution(s)
+
+-- typed-head-args: q(?y): ?y = "Int" 1 solution(s)
+
+-- typed-head-args: qs(?y): ?y = "String" 1 solution(s)
+
+-- typed-head-args: viaN(5, ?y): ?y = "Int" 1 solution(s)
+
+-- typed-head-args: viaN(?n, ?y): ?n = ?_, ?y = "Int" 1 solution(s)
+
+-- typed-head-args: which(?v, ?y): ?v = 5, ?y = "Int" ?v = 5, ?y = "String" ?v = "a", ?y = "Int" ?v = "a", ?y = "String" 4 solution(s)
+
+-- typed-head-args: checkedInt(?v, ?y): ?v = 5, ?y = "Int" 1 solution(s)
+
+-- typed-head-args: checkedStr(?v, ?y): ?v = "a", ?y = "String" 1 solution(s)
+
+-- typed-head-args: uInt(?y): ?y = "any" 1 solution(s)
+
+-- typed-head-args: uStr(?y): ?y = "any" 1 solution(s)
+
+-- typed-head-args: uOpen(?v, ?y): ?v = 5, ?y = "any" ?v = "a", ?y = "any" 2 solution(s)
+
+-- typed-head-args: mInt(?y): ?y = "Int" ?y = "any" 2 solution(s)
+
+-- typed-head-args: mStr(?y): ?y = "any" 1 solution(s)
+
+-- typed-head-args: whichT(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+

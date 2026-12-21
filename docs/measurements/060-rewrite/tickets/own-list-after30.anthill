@@ -1,0 +1,13 @@
+-- 2026-12-21, decision 30 (a variable that the rule head types is proven in the whole body): the
+-- example of 060-draft.md §3 at a list type. Every rule is a typed program as a person writes it.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+
+  rule isInts(?l: List[Int64]) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  rule own(?l: List[Int64]) :- src(?l), isInts(?l)
+  rule ownLate(?l: List[Int64]) :- isInts(?l), src(?l)
+end

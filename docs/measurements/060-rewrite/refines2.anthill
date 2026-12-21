@@ -1,0 +1,24 @@
+-- 060 rewrite, design file §2.21: a goal whose argument is at a sort that refines the clause's
+-- column type. `Figure` has no constructors; `Square` and `Disc` refine it.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  sort Figure
+  end
+  enum Square requires Figure
+    entity square(s: Int64)
+  end
+  enum Disc requires Figure
+    entity disc(r: Int64)
+  end
+
+  rule isFigure(?f: Figure) :- true
+  rule q() :- isFigure(square(s: 2))
+
+  -- one rule with a clause at `Figure` and a clause at `Square`
+  rule kind(?f: Figure, ?k) :- ?k <=> "figure"
+  rule kind(?q: Square, ?k) :- ?k <=> "square"
+
+  -- a goal that knows only the wider sort: `?f` is a `Figure`
+  rule viaFig(?f: Figure, ?k) :- kind(?f, ?k)
+end

@@ -1,0 +1,10 @@
+-- 060 rewritten, problem 3.5: an untyped rule hands a value to an operation's parameter.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  rule len(?l, ?n) :- List.length(?l, ?n)            -- an untyped column handed to `List.length`
+  rule viaLen(?n) :- len([1, 2, 3], ?n)
+  fact anyV(5)                                        -- a relation holding two types
+  fact anyV([1, 2])
+  rule lenV(?n) :- anyV(?v), List.length(?v, ?n)     -- a value of either type, to the operation
+end

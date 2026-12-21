@@ -1,0 +1,14 @@
+-- 060 rewritten, §2.9: the control. The two clauses of `p` and of `len` with NO type anywhere:
+-- no typed column, no extra argument. Nothing tells the clauses apart.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.prelude.List.{cons, nil}
+  rule p(?x, ?y) :- ?y <=> "Int"
+  rule p(?x, ?y) :- ?y <=> "String"
+  rule q(?y) :- p(5, ?y)
+  rule qs(?y) :- p("a", ?y)
+  fact seed(5)
+  fact seed("a")
+  rule which(?v, ?y) :- seed(?v), p(?v, ?y)
+  rule viaN(?n, ?y) :- p(?n, ?y)
+end

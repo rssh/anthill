@@ -1,0 +1,19 @@
+-- 060 rewrite, design file §2.21: the choice written with a check. `?f` is a `Figure`; the second
+-- clause of `viaC` checks that it is a `Square`, and then passes it to a rule at `Square`.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  sort Figure
+  end
+  enum Square requires Figure
+    entity square(s: Int64)
+  end
+  enum Disc requires Figure
+    entity disc(r: Int64)
+  end
+
+  rule kindSquare(?q: Square, ?k) :- ?k <=> "square"
+  rule viaC(?f: Figure, ?k) :- ?k <=> "figure"
+  rule viaC(?f: Figure, ?k) :- SortDomain[T = Square].check(?f), kindSquare(?f, ?k)
+end

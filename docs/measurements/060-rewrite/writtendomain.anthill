@@ -1,0 +1,40 @@
+-- 060 rewrite, design file §2.17: a value written in the program, at a sort that writes its own
+-- domain. `Hue` has three constructors; the domain it writes lists `hr` and `hg`, and leaves out `hb`.
+namespace m
+  import anthill.reflect.{SortDomain}
+  sort Hue
+    entity hr
+    entity hg
+    entity hb
+    provides anthill.reflect.SortDomain[T = Hue] where
+      rule fill(hr) :- true
+      rule fill(hg) :- true
+    end
+  end
+  import m.Hue.{hr, hg, hb}
+
+  rule isHue(?h: Hue) :- true
+
+  -- a value written in a clause
+  rule litR() :- isHue(hr)
+  rule litB() :- isHue(hb)
+
+  -- way 1: the check is written
+  rule litRC() :- SortDomain[T = Hue].check(hr), isHue(hr)
+  rule litBC() :- SortDomain[T = Hue].check(hb), isHue(hb)
+
+  -- the domain's own two rules, asked through a rule (a query pattern does not read the bracket)
+  rule chkR() :- SortDomain[T = Hue].check(hr)
+  rule chkB() :- SortDomain[T = Hue].check(hb)
+  rule fillH(?h) :- SortDomain[T = Hue].fill(?h)
+
+  -- a fact of an entity whose field is at `Hue`
+  sort Palette
+    entity palette(main: Hue)
+  end
+  import m.Palette.{palette}
+  fact palette(main: hr)
+  fact palette(main: hb)
+  rule viaP(?h) :- palette(main: ?h), isHue(?h)
+  rule viaPC(?h) :- palette(main: ?h), SortDomain[T = Hue].check(?h), isHue(?h)
+end

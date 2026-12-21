@@ -1,0 +1,42 @@
+-- 060 rewrite, design file §2.22: an operation whose body builds a value of a sort that writes
+-- its domain. `Pair`'s constructor builds nine pairs; its written domain lists the six pairs of
+-- two different colours.
+namespace m
+  import anthill.reflect.{SortDomain}
+
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+
+  sort Pair
+    entity pair(a: Colour, b: Colour)
+    provides anthill.reflect.SortDomain[T = Pair] where
+      rule fill(pair(a: ?a, b: ?b))
+        :- SortDomain[T = Colour].fill(?a), SortDomain[T = Colour].fill(?b), ?a != ?b
+    end
+  end
+  import m.Pair.{pair}
+
+  rule isPair(?p: Pair) :- true
+
+  -- the body has a variable part: whether the result is in the domain depends on `c`
+  operation mk(c: Colour) -> Pair = pair(a: red, b: c)
+  -- the body has no variable part, and its value is not in the domain
+  operation same() -> Pair = pair(a: red, b: red)
+
+  -- the results, passed to a typed column
+  rule viaMkRed() :- isPair(mk(red))
+  rule viaMkGreen() :- isPair(mk(green))
+  rule viaSame() :- isPair(same())
+
+  -- the results, taken with no typed column after them
+  rule gotMk(?p) :- ?p <=> mk(red)
+  rule gotSame(?p) :- ?p <=> same()
+
+  -- the result's field, read by an operation with a parameter at `Pair`
+  operation second(p: Pair) -> Colour = p.b
+  rule secondOfMk(?c) :- ?c <=> second(mk(red))
+end

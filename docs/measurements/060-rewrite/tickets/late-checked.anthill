@@ -1,0 +1,11 @@
+-- Ticket review 2026-12-21: as late.anthill, with the written check, in three places.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact src(5)
+  fact src("junk")
+
+  rule checkedEarly(?x) :- src(?y), SortDomain[Int64].check(?y), ?x <=> Int64.add(?y, 1)
+  rule checkedLate(?x) :- ?x <=> Int64.add(?y, 1), src(?y), SortDomain[Int64].check(?y)
+end

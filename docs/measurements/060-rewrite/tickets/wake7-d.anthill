@@ -1,0 +1,19 @@
+-- 2026-12-21: as wake7.anthill, the rule that holds the operation in the draft form, by hand.
+-- NOT a program one writes. The rule in "draft form" has no type in its rule head, so under the
+-- new rules its call of the operation is a load error. It is what the draft says the load turns
+-- the typed rule into, typed in by hand, because that form is not built. It loads on today's build
+-- only (today a column with no written type still gets a type from the body).
+namespace m
+  import anthill.prelude.{Int64, String, List}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?v) :- ?v <=> 5
+  rule src2(?v) :- ?v <=> "junk"
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n: Int64) :- src2(?n)
+  rule useIntD(?n, ?x) :- ?x <=> inc5(?n), SortDomain[Int64].fill(?n)
+  rule viaUseIntD(?x) :- useIntD(?k, ?x), ownI(?k)
+end
