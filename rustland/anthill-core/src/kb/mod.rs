@@ -9913,9 +9913,9 @@ impl KnowledgeBase {
         // WI-812: the `has_bodied_rule` gate (`bodied_rule_counts`) tracks
         // body-emptiness ONLY at assert / retract / unindex. This is a 1:1 atom
         // rewrite (dispatch never adds/removes atoms), so fact-ness must not flip —
-        // assert it loudly, else a future body-emptiness-changing caller would
-        // silently desync the gate.
-        debug_assert_eq!(
+        // asserted in every build (WI-20261221-0H36M), else a future
+        // body-emptiness-changing caller would silently desync the gate.
+        assert_eq!(
             self.rules[id.index()].body_nodes.is_empty(),
             body_nodes.is_empty(),
             "set_rule_body_nodes must not flip a rule's fact-ness (WI-812 has_bodied_rule \

@@ -3150,16 +3150,17 @@ pub(super) fn compose_reached_carrier_map(
     let mut out: SmallVec<[(Symbol, Value); 2]> = SmallVec::new();
     // A reached SORT-level requirement's `spec` is always a decodable spec application
     // (a `SortView`, or a bare `Fn`/`Ref` → empty bindings). A shape `unwrap_spec_view`
-    // cannot decode is an unexpected `SortRequiresInfo` form — surface it loudly rather
-    // than silently returning an empty (carrier-less) map that would false-reject a
-    // legitimate coverage.
+    // cannot decode is an unexpected `SortRequiresInfo` form — a panic in every build
+    // (WI-20261221-0H36M) rather than an empty (carrier-less) map that would false-reject a
+    // legitimate coverage. Unreachable by any row's writer: a reached requirement is built
+    // by `stated_sort_requires`, which skips a spec whose base `spec_base_functor` cannot
+    // read, and every spec that reader reads this one reads — the two-reader argument
+    // `requirement_goal` rests on (dc57effeb).
     let Some((base, bindings)) = unwrap_spec_view_value(kb, &reached.spec) else {
-        debug_assert!(
-            false,
+        panic!(
             "WI-653: reached requirement spec {} did not decode as a spec view",
             type_display_name_value(kb, &reached.spec),
         );
-        return out;
     };
     let base_qn = kb.qualified_name_of(base).to_string();
     for (k, v) in &bindings {

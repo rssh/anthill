@@ -5040,9 +5040,10 @@ pub(super) fn collect_occurrence_global_vars(
             // WI-378 step 2 / WI-342-P3: see the note in `occurrence_has_unbound_var`
             // — type-position vars are walked via `collect_value_type`; a type
             // occurrence reaching this no-`kb` `for_each_child` walk awaits the
-            // type-field→child migration (which must thread `kb`), so assert.
+            // type-field→child migration (which must thread `kb`), so it panics, in every
+            // build (WI-20261221-0H36M): skipping it left the child's variables unfreshened.
             NodeKind::Type(_) | NodeKind::EffectExpr(_) => {
-                debug_assert!(false, "type/effect occurrence in for_each_child var walk (type-field migration must thread kb here)");
+                panic!("type/effect occurrence in for_each_child var walk (type-field migration must thread kb here)");
             }
         }
     }
@@ -5106,9 +5107,10 @@ pub(super) fn collect_occurrence_global_vars_ordered(
         // which now descends a Type/EffectExpr occurrence (symmetric with the
         // `*_value_type` rewriters). A type occurrence reaching THIS direct
         // `for_each_child` arm awaits the type-field→child migration (which must
-        // thread `kb`); until then it would undercount arity, so assert.
+        // thread `kb`); until then it would undercount arity, so it panics, in every build
+        // (WI-20261221-0H36M).
         NodeKind::Type(_) | NodeKind::EffectExpr(_) => {
-            debug_assert!(false, "type/effect occurrence in for_each_child var walk (type-field migration must thread kb here)");
+            panic!("type/effect occurrence in for_each_child var walk (type-field migration must thread kb here)");
         }
     }
 }
@@ -7186,17 +7188,15 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
         // bind_and_label_pattern no-op without a diagnostic.
         NodeKind::Expr { .. } => return occurrence_to_term(kb, occ),
         // RuleHead in a pattern slot is genuinely unreachable — bodies
-        // are GOAL positions, never RuleHead. Surface as Bottom + assert
-        // for the caller (only fires in debug).
+        // are GOAL positions, never RuleHead: a panic in every build (WI-20261221-0H36M),
+        // where Bottom made the pattern match nothing, silently.
         NodeKind::RuleHead { .. } => {
-            debug_assert!(false, "pattern_to_term: RuleHead in pattern slot");
-            return kb.alloc(Term::Bottom);
+            panic!("pattern_to_term: RuleHead in pattern slot");
         }
         // WI-342: a Type/EffectExpr occurrence in a pattern slot is
         // unreachable (patterns never carry types). Mirror RuleHead.
         NodeKind::Type(_) | NodeKind::EffectExpr(_) => {
-            debug_assert!(false, "pattern_to_term: Type/EffectExpr in pattern slot");
-            return kb.alloc(Term::Bottom);
+            panic!("pattern_to_term: Type/EffectExpr in pattern slot");
         }
     };
     use smallvec::SmallVec;
@@ -8787,41 +8787,37 @@ fn visit_fn(
                     // different proofs, so dropping the premise set made the
                     // term an INCOMPLETE representation, and a rebuild silently
                     // returned a proof that was not the one stored.
-                    let using: Vec<Symbol> = src
+                    // A cite that is no symbol (`using: [?x]`) makes the term reflection
+                    // data, not a proof this rebuild can make: it is kept structural, as a
+                    // malformed `target` is below. Dropping the element built a proof
+                    // citing fewer premises than the one stored (WI-20261221-0H36M; it was
+                    // a debug assertion).
+                    let using: Option<Vec<Symbol>> = src
                         .field(kb, "using")
                         .map(|l| l.list(kb))
                         .unwrap_or_default()
                         .iter()
-                        .filter_map(|t| match t.symbol(kb) {
-                            Some(s) => Some(s),
-                            // A non-symbol in the cite list is a malformed term,
-                            // not a shape this rebuild understands: loud in debug,
-                            // dropped in release (the arm's own `None` fallback
-                            // for a malformed `proof_stmt` is the same shape).
-                            None => {
-                                debug_assert!(
-                                    false,
-                                    "proof_stmt rebuild: `using` element is not a \
-                                     Ref/Ident symbol",
-                                );
-                                None
-                            }
-                        })
+                        .map(|t| t.symbol(kb))
                         .collect();
-                    let conclude = src.field(kb, "conclude");
-                    let body = src.field(kb, "body");
-                    work.push(WorkOp::Build(BuildFrame::Proof {
-                        span,
-                        target,
-                        strategy,
-                        using,
-                        has_conclude: conclude.is_some(),
-                        syntax: false,
-                    }));
-                    if let Some(c) = conclude {
-                        push_visit_or_bottom(work, Some(c));
+                    match using {
+                        None => push_unknown_fn(kb, span, functor, src, dot_chain, work, results),
+                        Some(using) => {
+                            let conclude = src.field(kb, "conclude");
+                            let body = src.field(kb, "body");
+                            work.push(WorkOp::Build(BuildFrame::Proof {
+                                span,
+                                target,
+                                strategy,
+                                using,
+                                has_conclude: conclude.is_some(),
+                                syntax: false,
+                            }));
+                            if let Some(c) = conclude {
+                                push_visit_or_bottom(work, Some(c));
+                            }
+                            push_visit_or_bottom(work, body);
+                        }
                     }
-                    push_visit_or_bottom(work, body);
                 }
                 // Malformed `proof_stmt(name: ?n)` ⇒ reflection data; keep
                 // structural (mirrors the `var_ref` None arm).

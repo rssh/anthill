@@ -761,9 +761,10 @@ pub(super) fn canonical_effects_row(kb: &mut KnowledgeBase, row: &impl TermView)
                 row_holding_label(kb, &v).unwrap_or(v)
             }
         }
-        // An effects row is never carried as a deferred query path; the empty
-        // row is a safe (unreachable) fallback.
-        BindValue::Path(_) => Value::term(kb.build_canonical_effects_rows(&[])),
+        // An effects row is never carried as a deferred query path: a panic in every
+        // build (WI-20261221-0H36M), as `unify::walk_view`'s — the empty row it answered was no
+        // effect row the call incurs, but one it claimed.
+        BindValue::Path(_) => panic!("effect row read off a discrim-tree path carrier"),
     }
 }
 
@@ -855,8 +856,11 @@ fn row_present_values_by_view(kb: &mut KnowledgeBase, row: &impl TermView) -> Ve
             // A type that is no row has no labels to incur: `Int64` an inference bound at a row
             // parameter, which the call's `EffectsRuntime` requirement refuses once its type
             // arguments are fixed (WI-20261124-H31PJ, `check_call_effect_rows`). Only a row the
-            // algebra cannot read is a bug.
-            debug_assert!(!value_is_row_shaped(kb, row), "an effect row that does not decompose");
+            // algebra cannot read is a bug: a panic in every build (WI-20261221-0H36M).
+            assert!(
+                !value_is_row_shaped(kb, row),
+                "an effect row that does not decompose"
+            );
             Vec::new()
         }
     }
@@ -923,14 +927,12 @@ pub(crate) fn effects_rows_to_flat_list(kb: &KnowledgeBase, ty: TermId) -> Vec<T
         // by `effect_ctor_of` as an application is.
         let Some(ctor) = kb.effect_ctor_of(&TermIdView(node)) else {
             // Anything else inside an EffectExpression payload — a functor of no
-            // constructor, a literal — is an upstream construction bug. Surface it in dev
-            // builds; tolerate it in release (the caller decides).
-            debug_assert!(
-                false,
+            // constructor, a literal — is an upstream construction bug: a panic in every
+            // build (WI-20261221-0H36M). Skipping it under-reported the effects the call incurs.
+            panic!(
                 "unexpected term in EffectExpression walk: {:?}",
                 kb.get_term(node)
             );
-            continue;
         };
         let child = |key: &str| match kb.get_term(node) {
             Term::Fn { named_args, .. } => get_named_arg(kb, named_args, key),

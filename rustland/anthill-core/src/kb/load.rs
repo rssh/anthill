@@ -7878,15 +7878,11 @@ fn bodyless_declares_nothing_detail(
         Err(why) => why.detail(),
         // UNREACHABLE, and said rather than left as a plausible-looking sentence: the
         // caller reached this only through a `DeclaresNothing` reading, which
-        // [`rule_reading`] takes from this very call's `Err`. A `debug_assert` rather
-        // than an `unreachable!` because this is a DIAGNOSTIC path — aborting the
-        // process while rendering an error would replace a message with a crash.
+        // [`rule_reading`] takes from this very call's `Err`. No `unreachable!`, and no
+        // debug assertion either (WI-20261221-0H36M: the two builds fail alike), because this is
+        // a DIAGNOSTIC path — aborting the process while rendering an error would replace
+        // a message with a crash, and the message says what broke.
         Ok((name, _)) => {
-            debug_assert!(
-                false,
-                "`{name}` reached the detail fallthrough: rule_reading said \
-                 DeclaresNothing but rule_introduced_functor_name names it"
-            );
             format!("the loader's two readings of `{name}` disagree — please report this")
         }
     }
@@ -11828,12 +11824,6 @@ fn judge_secondary_entry_rules<'f>(
             // the census's own invariant broken, so it is said as one — and R3's default
             // is DENY, so the uncomputable verdict must not read as admitted.
             None => {
-                debug_assert!(
-                    false,
-                    "a deferred rule with {} heads recorded {} sites and no miss",
-                    er.head_count,
-                    sites.len()
-                );
                 format!(
                     "the loader recorded {} of this rule's {} heads as introducing a name \
                      and the others as neither introducing nor not — an internal \
@@ -13919,11 +13909,7 @@ impl DeferredWiring {
         let mut unminted: Vec<(&String, &Reservation)> =
             self.by_name.iter().filter(|(_, r)| !r.minted).collect();
         unminted.sort_by_key(|(q, _)| q.as_str());
-        for (qualified, r) in unminted {
-            debug_assert!(
-                false,
-                "deferred import of {qualified}: no definer minted it"
-            );
+        for (_, r) in unminted {
             for w in &r.imports {
                 errors.push(
                     LoadError::Other {
@@ -40259,17 +40245,16 @@ impl<'a> Loader<'a> {
         // built by mapping over the parse node's `pos_args` one-for-one, and the only
         // things that touch it afterwards EMPTY it (the `some` coercion pops the single
         // element; WI-433's `Assign` drains all of them). So the lowered term's
-        // positional count is either 0 or the parse node's own.
-        debug_assert!(
+        // positional count is either 0 or the parse node's own — asserted in every build
+        // (WI-20261221-0H36M): it was a debug assertion here, and the caller's
+        // `unreachable!` on the `None` this returned in release.
+        assert!(
             kb_pos.is_empty() || kb_pos.len() == parse_pos.len(),
             "entity_ctor_expr: lowered positional count {} matches neither 0 nor the \
              parse node's {}",
             kb_pos.len(),
             parse_pos.len(),
         );
-        if !kb_pos.is_empty() && kb_pos.len() != parse_pos.len() {
-            return None;
-        }
         // The `convert_term` above walked this whole subtree and emitted its inline
         // descriptions; the child walk below must not emit them a second time. See
         // [`Self::descs_emitted_by_convert`].
@@ -40336,23 +40321,22 @@ impl<'a> Loader<'a> {
         let origins = match self.entity_slot_origin.get(&parse_id) {
             Some(o) => o.clone(),
             // The conversion of THIS node did not run the `Fn` arm that writes the
-            // origins — it cannot have produced the named args we are looking at. Loud
-            // in debug here, and in release too since WI-753: the caller has no round
-            // trip left and fails with `unreachable!`.
+            // origins — it cannot have produced the named args we are looking at: none
+            // where there are none, and a panic below where there are.
             None if kb_named.is_empty() => Vec::new(),
-            // A PANIC IN DEBUG (and, via the caller, in release), deliberately; the invariant
+            // A PANIC IN EVERY BUILD, here where it fails (WI-20261221-0H36M; it was a debug
+            // assertion here, and the caller's `unreachable!` in release since WI-753),
+            // deliberately; the invariant
             // it rests on is stated at the WRITE site (`convert_term_inner`'s
             // `entity_slot_origin.insert`) and not derivable here: that site gates on the
             // UN-ROUTED functor and this one is entered on the ROUTED one. They agree only
             // because `route_body_goal_boolean` maps nothing with a field schema.
             None => {
-                debug_assert!(
-                    false,
+                panic!(
                     "entity_ctor_expr: {} named slot(s) lowered with no recorded origins \
                      — see the coupling noted at `entity_slot_origin`'s write site",
                     kb_named.len(),
                 );
-                return None;
             }
         };
         // The `origins` lookup — and so the only `return None` left — happens BEFORE any

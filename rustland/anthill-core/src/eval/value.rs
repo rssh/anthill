@@ -725,16 +725,14 @@ fn tuple_components_from_view<'a>(
     let mut pos: Vec<Value> = Vec::with_capacity(pos_arity);
     for i in 0..pos_arity {
         // A slot BELOW the arity the head announced that does not read back is a
-        // broken view, not an absent component — loud in debug, and NOT a tuple
-        // rather than a silently SHORT component list, which would slide every
-        // later component down one slot. Same stance as `constructor_sub_values`.
+        // broken view, not an absent component — a panic in every build (WI-20261221-0H36M),
+        // never a silently SHORT component list, which would slide every later component
+        // down one slot. Same stance as `constructor_sub_values`.
         let Some(arg) = value.pos_arg(kb, i) else {
-            debug_assert!(
-                false,
+            panic!(
                 "tuple_components_from_view: head announced {pos_arity} positional \
                  components but slot {i} does not read back",
             );
-            return None;
         };
         pos.push(arg.to_value());
     }
@@ -748,13 +746,11 @@ fn tuple_components_from_view<'a>(
         // → `MatchFailed` → residualize: the exact failure this function exists to
         // remove, re-introduced quietly for a `named_keys` / `named_arg` disagreement.
         let Some(arg) = value.named_arg(kb, k) else {
-            debug_assert!(
-                false,
+            panic!(
                 "tuple_components_from_view: `named_keys` yielded {} but `named_arg` \
                  does not read it back",
                 kb.local_name_of(k),
             );
-            return None;
         };
         named.push((k, arg.to_value()));
     }

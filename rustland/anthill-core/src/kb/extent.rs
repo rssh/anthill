@@ -1694,10 +1694,7 @@ impl KnowledgeBase {
                     .rules_by_functor_iter(functor)
                     .find(|&rid| !self.is_fact(rid))
                     .expect("has_bodied_rule ⇒ a bodied rule is in the bucket");
-                return Err(ExtentReadError::BodiedRule {
-                    functor: self.local_name_of(functor).to_string(),
-                    rule: crate::persistence::print::TermPrinter::new(self).print_rule(rid),
-                });
+                return Err(self.bodied_rule_refusal(functor, rid));
             }
             BodiedRulePolicy::Refuse => {}
         }
@@ -1706,26 +1703,34 @@ impl KnowledgeBase {
         // only, so the row's reference carries no durability leg.
         let mirror = self.extents.mirror_for(functor).map(str::to_owned);
 
-        Ok(self
-            .rules_by_functor_iter(functor)
-            .filter_map(|rid| {
-                if !self.is_fact(rid) {
-                    debug_assert!(
-                        false,
-                        "read_stored_facts: has_bodied_rule was false but a bodied rule slipped through"
-                    );
-                    return None;
-                }
-                let reference = match &mirror {
-                    Some(key) => FactRef::resident_mirrored(rid, key.clone()),
-                    None => FactRef::resident(rid),
-                };
-                Some(StoredRow {
-                    row: self.rule_head_value(rid).clone(),
-                    reference,
-                })
-            })
-            .collect())
+        let mut rows = Vec::new();
+        for rid in self.rules_by_functor_iter(functor) {
+            // A bodied rule the gate did not count is refused as the gate refuses one
+            // (`Refuse` is blanket): a drift in `bodied_rule_counts`, whichever writer
+            // left it, never shortens a read in silence (WI-20261221-0H36M; it was a debug
+            // assertion and, in release, a skipped row).
+            if !self.is_fact(rid) {
+                return Err(self.bodied_rule_refusal(functor, rid));
+            }
+            let reference = match &mirror {
+                Some(key) => FactRef::resident_mirrored(rid, key.clone()),
+                None => FactRef::resident(rid),
+            };
+            rows.push(StoredRow {
+                row: self.rule_head_value(rid).clone(),
+                reference,
+            });
+        }
+        Ok(rows)
+    }
+
+    /// [`ExtentReadError::BodiedRule`] for the rule `rid` under `functor`: what a facts
+    /// read under [`BodiedRulePolicy::Refuse`] answers wherever it meets one.
+    fn bodied_rule_refusal(&self, functor: Symbol, rid: RuleId) -> ExtentReadError {
+        ExtentReadError::BodiedRule {
+            functor: self.local_name_of(functor).to_string(),
+            rule: crate::persistence::print::TermPrinter::new(self).print_rule(rid),
+        }
     }
 
     /// The values-first read primitive every fact-reader migrates onto (057
@@ -1778,10 +1783,7 @@ impl KnowledgeBase {
                         .rules_by_functor_iter(functor)
                         .find(|&rid| !self.is_fact(rid))
                         .expect("has_bodied_rule ⇒ a bodied rule is in the bucket");
-                    return Err(ExtentReadError::BodiedRule {
-                        functor: self.local_name_of(functor).to_string(),
-                        rule: crate::persistence::print::TermPrinter::new(self).print_rule(rid),
-                    });
+                    return Err(self.bodied_rule_refusal(functor, rid));
                 }
             }
         }
@@ -1831,26 +1833,22 @@ impl KnowledgeBase {
             }
         }
         // Enumeration (empty selection) or a schemaless functor: scan the bucket.
-        // Keep the per-row `is_fact` filter (not merely a debug assert): the gate
-        // held so every entry SHOULD be a fact, but filtering makes the facts-only
-        // guarantee LOCAL — a `bodied_rule_counts` bug can never leak a bodied head
-        // as a "fact" even in release, matching `query_fact_heads`' own filter.
-        Ok(self
-            .rules_by_functor_iter(functor)
-            .filter_map(|rid| {
-                if !self.is_fact(rid) {
-                    debug_assert!(
-                        false,
-                        "read_facts: has_bodied_rule was false but a bodied rule under {} \
-                         slipped through (bodied_rule_counts drift)",
-                        self.local_name_of(functor),
-                    );
-                    return None;
-                }
-                let head = self.rule_head_value(rid);
-                bound_matches(self, head, &bound).then(|| head.clone())
-            })
-            .collect())
+        // Keep the per-row `is_fact` filter: the gate held so every entry SHOULD be a
+        // fact, but filtering makes the facts-only guarantee LOCAL — a
+        // `bodied_rule_counts` bug can never leak a bodied head as a "fact", matching
+        // `query_fact_heads`' own filter — and a bodied one it meets is refused as the gate
+        // refuses one, as in `read_stored_facts` (WI-20261221-0H36M).
+        let mut rows = Vec::new();
+        for rid in self.rules_by_functor_iter(functor) {
+            if !self.is_fact(rid) {
+                return Err(self.bodied_rule_refusal(functor, rid));
+            }
+            let head = self.rule_head_value(rid);
+            if bound_matches(self, head, &bound) {
+                rows.push(head.clone());
+            }
+        }
+        Ok(rows)
     }
 
     /// Count the resident FACT heads under `functor` matching `bound` by an

@@ -7252,7 +7252,6 @@ fn check_apply_call(
                     // A non-`Apply` occurrence, or an argument meeting no component — both
                     // refused above, so unreachable; loud rather than falling back to `occ`,
                     // which would hand eval the un-normalized call.
-                    debug_assert!(false, "the application's gather declined a well-formed call");
                     TypeError::Other {
                         site: TypeError::here(),
                         span,

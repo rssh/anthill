@@ -531,17 +531,12 @@ fn denoted_value_is_decidable(
             // A literal / global ref (Sort/Entity/Operation) / compound value — recurse
             // children (a field-path receiver may still reach a value-place ref).
             Some(e) => for_each_child(e, |c| stack.push(Rc::clone(c))),
-            // A denoted's value is always an `Expr` occurrence; a non-`Expr` here is a
-            // construction bug — surface it (loud) and conservatively defer, rather than
-            // silently judging it closed.
-            None => {
-                debug_assert!(
-                    false,
-                    "denoted value occurrence is not an Expr: {:?}",
-                    occ.kind
-                );
-                return false;
-            }
+            // Not an expression: `for_each_child` yields a `let`/`lambda`/`match`
+            // binder's pattern, which is binder-relative, and a type value's argument.
+            // Neither is judged closed here: deferring is the conservative answer, and
+            // the alignment-aware check and unification decide it (WI-20261221-0H36M —
+            // a debug assertion called these a construction bug, which they are not).
+            None => return false,
         }
     }
     true

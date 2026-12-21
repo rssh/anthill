@@ -928,13 +928,11 @@ fn wrapped_expr_child(
         (Expr::Match { scrutinee, .. }, "scrutinee") => Rc::clone(scrutinee),
         (Expr::Match { branches, .. }, "branches") => match_branches_child(occ, kb, branches),
         _ => {
-            debug_assert!(
-                false,
+            panic!(
                 "wrapped_expr_child: key `{name}` of {qname} has no child arm — \
                  `expr_wrapped_shape` declared a key this function does not build, \
                  which desyncs `named_keys` from the children a discrim walk reads",
             );
-            return None;
         }
     })
 }
@@ -1199,14 +1197,12 @@ fn pattern_named_child(
             synth_cons_list(occ, kb, items)
         }
         _ => {
-            debug_assert!(
-                false,
+            panic!(
                 "pattern_named_child: key `{name}` of {qname} has no child arm — \
                  `pattern_shape` declared a key this function does not build, which \
                  desyncs `named_keys` from the children a discrim walk reads, and \
                  makes the pattern compare unequal to ITSELF",
             );
-            return None;
         }
     })
 }

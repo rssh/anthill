@@ -1051,8 +1051,7 @@ pub(super) fn walk_view(kb: &KnowledgeBase, subst: &Substitution, v: &impl TermV
         BindValue::Path(_) => {
             // A discrim-tree var-path is not a type carrier — refuse rather than
             // fabricate one (`Unit` unifies with nothing meaningful here).
-            debug_assert!(false, "unify_types: Path carrier in a type position");
-            Value::Unit
+            panic!("unify_types: Path carrier in a type position");
         }
     }
 }

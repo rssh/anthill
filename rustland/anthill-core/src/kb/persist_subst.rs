@@ -92,13 +92,11 @@ pub(crate) fn extract_at_path(terms: &TermStore, fact_term: TermId, path: &VarPa
         } = terms.get(cur)
         else {
             // A recorded path must descend a term that matched the query
-            // structure; a non-Fn here is a discrim/path desync — surface it
-            // loudly in debug, fall back to the whole term in release.
-            debug_assert!(
-                false,
-                "extract_at_path: path step {step:?} into a non-Fn term"
+            // structure; a non-Fn here is a discrim/path desync — a panic in every
+            // build (WI-20261221-0H36M): the whole term it fell back to in release bound the
+            // variable to the entire head.
+            panic!("extract_at_path: path step {step:?} into a non-Fn term"
             );
-            return fact_term;
         };
         let next = match step {
             ArgPos::Positional(n) => pos_args.get(*n).copied(),
@@ -107,11 +105,8 @@ pub(crate) fn extract_at_path(terms: &TermStore, fact_term: TermId, path: &VarPa
         match next {
             Some(id) => cur = id,
             None => {
-                debug_assert!(
-                    false,
-                    "extract_at_path: no arg at {step:?} (path/fact desync)"
+                panic!("extract_at_path: no arg at {step:?} (path/fact desync)"
                 );
-                return fact_term;
             }
         }
     }
@@ -141,14 +136,11 @@ pub(crate) fn extract_value_at_path(kb: &KnowledgeBase, head: &Value, path: &Var
             Some(ViewItem::Owned(v)) => v,
             Some(ViewItem::Node(occ)) => Value::Node(occ),
             // Mirror extract_at_path: a recorded path must descend a matching
-            // head; a missing child is a path/head desync — loud in debug,
-            // whole-head fallback in release.
+            // head; a missing child is a path/head desync — a panic in every
+            // build, as there.
             None => {
-                debug_assert!(
-                    false,
-                    "extract_value_at_path: no child at {step:?} (path/head desync)"
+                panic!("extract_value_at_path: no child at {step:?} (path/head desync)"
                 );
-                return head.clone();
             }
         };
     }

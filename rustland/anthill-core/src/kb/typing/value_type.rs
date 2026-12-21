@@ -931,18 +931,15 @@ pub(super) fn child_types_pos(
         // Materialize first (drops the `&kb` read-borrow) so the recursion can take
         // `&mut kb`. `pos_arity` (from `head`) and `pos_arg(i)` are two reads of the
         // same value that MUST agree; a `None` at `i < pos_arity` is a carrier
-        // inconsistency — surface it loudly and keep a `?_` PLACEHOLDER so the result
-        // stays index-aligned with `field_types` (a silent drop-and-shift would bind
-        // every later child to the WRONG declared field — the "loud over silent" rule).
+        // inconsistency — a panic in every build (WI-20261221-0H36M). A `?_` placeholder kept
+        // the result index-aligned with `field_types` (a silent drop-and-shift would bind
+        // every later child to the WRONG declared field) but typed the value weaker.
         let child: Option<Value> = v.pos_arg(kb, i).map(|item| item.to_value());
         match child {
             Some(c) => out.push(value_type_term_d(kb, subst, &c, depth, sort_headed)),
             None => {
-                debug_assert!(
-                    false,
-                    "value_type_term: pos_arity {pos_arity} but pos_arg({i}) is None"
+                panic!("value_type_term: pos_arity {pos_arity} but pos_arg({i}) is None"
                 );
-                out.push(fresh_type_var(kb));
             }
         }
     }
@@ -966,11 +963,8 @@ fn child_types_named(
         match child {
             Some(c) => out.push((k, value_type_term_d(kb, subst, &c, depth, sort_headed))),
             None => {
-                debug_assert!(
-                    false,
-                    "value_type_term: named_keys lists a key with no named_arg"
+                panic!("value_type_term: named_keys lists a key with no named_arg"
                 );
-                out.push((k, fresh_type_var(kb)));
             }
         }
     }

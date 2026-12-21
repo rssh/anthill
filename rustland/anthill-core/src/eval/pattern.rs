@@ -412,22 +412,28 @@ fn constructor_sub_values(
     let mut all: Vec<Value> = Vec::with_capacity(pos_arity);
     for i in 0..pos_arity {
         // A positional slot BELOW the arity the head announced that does not read
-        // back is a broken view, not an absent field — loud in debug, and no match
-        // rather than a silently SHORT sub-value list (which would slide every later
-        // argument down one slot). Same stance as `materialize_entity`'s walk.
+        // back is a broken view, not an absent field — a panic in every build (WI-20261221-0H36M),
+        // never a silently SHORT sub-value list (which would slide every later argument
+        // down one slot). Same stance as `materialize_entity`'s walk.
         let Some(arg) = scrutinee.pos_arg(kb, i) else {
-            debug_assert!(
-                false,
+            panic!(
                 "constructor_sub_values: head announced {pos_arity} positional args \
                  but slot {i} does not read back",
             );
-            return None;
         };
         all.push(arg.to_value());
     }
     let mut named: Vec<(Symbol, Value)> = Vec::new();
     for k in scrutinee.named_keys(kb) {
-        let arg = scrutinee.named_arg(kb, k)?;
+        // The named twin of the positional loop above: a key the view lists and does not
+        // read back is a broken view, a panic in every build (WI-20261221-0H36M), where `?` made
+        // the arm silently not match.
+        let Some(arg) = scrutinee.named_arg(kb, k) else {
+            panic!(
+                "constructor_sub_values: named_keys lists `{}` but named_arg does not read it back",
+                kb.local_name_of(k)
+            );
+        };
         named.push((k, arg.to_value()));
     }
     // WI-20260827-1F0QP: MAKE the "in declaration order" claim above true, instead of

@@ -1214,12 +1214,12 @@ pub(super) fn install_typed_head_domain_goals(kb: &mut KnowledgeBase) {
             (None, Some(span)) => {
                 NodeOccurrence::new_expr(Expr::Bottom, span, Some(kb.rule_domain(rid)))
             }
+            // A panic in every build (WI-20261221-0H36M): a type bound is installed only
+            // by the loader, which has the clause's head span, and by `fill_derive`, which
+            // copies its source clause's (`install_rule_type_bounds` is `pub(crate)`, so no
+            // host installs one); a clause with a bound and no span is that broken.
             (None, None) => {
-                debug_assert!(
-                    false,
-                    "a type bound on a body-less clause with no source head span",
-                );
-                continue;
+                panic!("a type bound on a body-less clause with no source head span");
             }
         };
         let bounds: Vec<(u32, Value)> = kb.rule_type_bounds(rid).to_vec();

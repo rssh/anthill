@@ -162,9 +162,10 @@ pub fn make_sld_witness(kb: &mut KnowledgeBase, tree_hash: &str) -> TermId {
 /// `RuleId` (NOT the rule QN) so two `proof <same-rule>` declarations — which
 /// the loader records as two distinct `ProofRecord` facts with identical `rule`
 /// fields — each receive their own verdict, with no first-match clobbering.
-/// Returns `true` when `result` was rewritten; a malformed record (non-`Fn`
-/// head, or one missing a `result` field) is a kernel-invariant violation,
-/// surfaced loudly (`debug_assert`) rather than silently no-op'd.
+/// Returns `true` when `result` was rewritten, which every record it is given is; a
+/// malformed record (non-`Fn` head, or one missing a `result` field) is a
+/// kernel-invariant violation, a panic in every build (WI-20261221-0H36M) rather than a fact
+/// asserted again unchanged while the caller reports a flip.
 pub fn set_proof_result(kb: &mut KnowledgeBase, rid: RuleId, verdict: VerdictWrite) -> bool {
     let head = kb.rule_head(rid);
     let (functor, mut named) = match kb.get_term(head) {
@@ -174,11 +175,8 @@ pub fn set_proof_result(kb: &mut KnowledgeBase, rid: RuleId, verdict: VerdictWri
             ..
         } => (*functor, named_args.clone()),
         _ => {
-            debug_assert!(
-                false,
-                "set_proof_result: ProofRecord {rid:?} has a non-Fn head"
+            panic!("set_proof_result: ProofRecord {rid:?} has a non-Fn head"
             );
-            return false;
         }
     };
     let (result_term, witness_term) = build_verdict_terms(kb, verdict);
@@ -204,8 +202,8 @@ pub fn set_proof_result(kb: &mut KnowledgeBase, rid: RuleId, verdict: VerdictWri
     }
     // Every `ProofRecord` carries a `result` field (realization.anthill); a
     // missing one would mean asserting an unchanged fact while the caller
-    // reports a flip — surface it rather than quietly diverge.
-    debug_assert!(
+    // reports a flip — a panic in every build rather than a quiet divergence.
+    assert!(
         wrote_result,
         "set_proof_result: ProofRecord {rid:?} has no `result` field"
     );

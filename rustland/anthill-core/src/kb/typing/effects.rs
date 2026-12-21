@@ -924,18 +924,12 @@ fn substitute_ref_terms_value_rec(
                     .get(&s)
                     .map(|&t| Value::term(t))
                     .unwrap_or_else(|| v.clone()),
-                // A `var_ref`'s `name` child is always `Ref(sym)` by construction
-                // (`occ_head` exposes `Expr::Ref`); a `None` here means a malformed
-                // binder reached σ — surface it loudly, mirroring the term-side
-                // `substitute_ref_terms_rec` (repo principle: loud over silent).
-                // Release keeps the conservative `v`.
-                None => {
-                    debug_assert!(
-                        false,
-                        "substitute_ref_terms: var_ref with a non-symbol `name` child"
-                    );
-                    v.clone()
-                }
+                // A `var_ref` whose `name` child is no symbol — the loader writes
+                // `Ref(sym)`, but `entity var_ref(name: Symbol)` is reflect data a
+                // program can build with a variable there (`var_ref(name: ?s)`) — names
+                // nothing σ maps, so it is kept: the exact substitution, not a
+                // fallback (WI-20261221-0H36M; it was a debug assertion).
+                None => v.clone(),
             }
         }
         // A bare global / parameter reference: substitute if mapped, else keep.
@@ -1052,18 +1046,11 @@ fn substitute_ref_terms_rec(
             ..
         } if *functor == var_ref_sym => Some(match var_ref_name_symbol(kb, named_args) {
             Some(s) => map.get(&s).copied().unwrap_or(t),
-            // A `var_ref`'s `name` child is always `Ref(sym)` by construction
-            // ([`KnowledgeBase::make_var_ref_term`]). A `None` here means a
-            // malformed binder reached σ — surface it loudly rather than
-            // silently leaving an un-substitutable node (repo principle: loud
-            // error over silent skip). Release keeps the conservative `term`.
-            None => {
-                debug_assert!(
-                    false,
-                    "substitute_ref_terms: var_ref with a non-symbol `name` child"
-                );
-                t
-            }
+            // A `var_ref` whose `name` child is no symbol (the loader writes `Ref(sym)`,
+            // [`KnowledgeBase::make_var_ref_term`]; a program's reflect data need not)
+            // names nothing σ maps, so it is kept: the exact substitution, as in the
+            // value walk above (WI-20261221-0H36M; it was a debug assertion).
+            None => t,
         }),
         _ => None,
     })

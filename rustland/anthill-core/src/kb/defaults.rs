@@ -689,11 +689,9 @@ fn derive_rows(
             .find(|p| p.provider == provider_canon)
             .map(|p| p.provider_name)
         else {
-            debug_assert!(
-                false,
+            panic!(
                 "a declared mark passed CHECK 1 but names no provision to take its name term from"
             );
-            continue;
         };
         for (carrier, key, own) in carriers {
             push_row(

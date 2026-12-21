@@ -9715,13 +9715,11 @@ impl KnowledgeBase {
             // A generated goal always has both operands; a missing one means the
             // generator and this reader disagree about the shape.
             //
-            // BOTH, not either. The `debug_assert` keeps the debug build loud where a
-            // developer is watching; the `Error` is what makes the RELEASE build loud,
-            // which it was not — it returned `Failure`, publishing a refutation of a
-            // goal nobody evaluated. "Loud in debug, and a failure rather than a silent
-            // success in release" is what the old comment said, and a silent FAILURE is
-            // no better than a silent success when the reader is `not(…)` or a guard.
-            debug_assert!(false, "domain(?x, T): generated goal is missing an operand");
+            // The `Error` is what makes it loud, in every build: it returned `Failure`
+            // once, publishing a refutation of a goal nobody evaluated — and a silent
+            // FAILURE is no better than a silent success when the reader is `not(…)` or a
+            // guard. A debug assertion beside it made a debug build panic where a release
+            // one reported; it is gone (WI-20261221-0H36M), so the two builds fail alike.
             return BuiltinResult::Error(ResolveError::new(
                 "domain(?x, T): the generated type-bound guard is missing an \
                  operand — the loader's generator and the resolver's reader \
@@ -12778,8 +12776,7 @@ impl KnowledgeBase {
                 // silent skip. Unreachable for the stored-child carriers
                 // (Entity/Tuple/Term, whose `pos_arity` equals the stored vec len);
                 // a guard for synthetic occurrence children.
-                None => debug_assert!(
-                    false,
+                None => panic!(
                     "fold_gate_children: head reports positional child {i} the view cannot resolve"
                 ),
             }
@@ -12794,9 +12791,7 @@ impl KnowledgeBase {
                         _ => {}
                     }
                 }
-                None => debug_assert!(
-                    false,
-                    "fold_gate_children: named_keys reports a key named_arg cannot resolve"
+                None => panic!("fold_gate_children: named_keys reports a key named_arg cannot resolve"
                 ),
             }
         }
@@ -16639,14 +16634,13 @@ impl KnowledgeBase {
                 Ok(BridgeEqOutcome::Undecided { truncated })
             }
             // A non-Bool return breaks the invariant that an eq op is declared
-            // `-> Bool` (a load-time type error otherwise) — loud in debug, an
-            // honest `Internal` in release (NOT a silent structural verdict).
+            // `-> Bool` (a load-time type error otherwise) — an honest `Internal` in
+            // every build (WI-20261221-0H36M; NOT a silent structural verdict).
             Ok(other) => {
                 let detail = format!(
                     "instance-fact eq op `{}` returned a non-Bool `{other:?}`",
                     self.qualified_name_of(target),
                 );
-                debug_assert!(false, "{detail}");
                 Err(EvalError::Internal(detail))
             }
             // The op's OWN failure (raise/overflow/missing dict). Surface it: the
