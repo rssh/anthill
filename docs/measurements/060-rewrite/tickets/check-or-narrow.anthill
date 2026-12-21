@@ -1,0 +1,23 @@
+-- 2026-12-21: does a written check still prove a value, beside `narrow`? (060-rewrite.md §2.31)
+-- Every rule is a program as a person writes it. The draft's rules are NOT built: what is
+-- measured here is today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  rule viaCheck(?r) :- src2(?x), SortDomain[Int64].check(?x), ?r <=> inc5(?x)
+  rule viaNarrow(?r) :- src2(?x), narrow[Int64](?x, ?y), ?r <=> inc5(?y)
+
+  -- the check, and `narrow`, written after the call
+  rule viaCheckLate(?r) :- src2(?x), ?r <=> inc5(?x), SortDomain[Int64].check(?x)
+  rule viaNarrowLate(?r) :- src2(?x), ?r <=> inc5(?y), narrow[Int64](?x, ?y)
+end

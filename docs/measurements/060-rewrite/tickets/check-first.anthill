@@ -1,0 +1,27 @@
+-- 2026-12-21: the check, and `narrow`, written FIRST in the body (060-rewrite.md §2.31, point 9;
+-- the user: "biut when SortDomain.check is first ?", "is narrow itself will work?").
+-- Measured: today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  -- the check written first
+  rule viaCheckFirst(?r) :- SortDomain[Int64].check(?x), src2(?x), ?r <=> inc5(?x)
+  rule viaCheckFirstCall(?r) :- SortDomain[Int64].check(?x), ?r <=> inc5(?x), src2(?x)
+
+  -- `narrow` written first
+  rule viaNarrowFirst(?r) :- narrow[Int64](?x, ?y), src2(?x), ?r <=> inc5(?y)
+  rule viaNarrowFirstCall(?r) :- narrow[Int64](?x, ?y), ?r <=> inc5(?y), src2(?x)
+
+  -- `narrow` on its own
+  rule got(?y: Int64) :- src2(?x), narrow[Int64](?x, ?y)
+end

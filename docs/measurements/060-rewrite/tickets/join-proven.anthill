@@ -1,0 +1,28 @@
+-- 2026-12-21: a new variable that `<=>` joins with a proven value, and a part of a proven value
+-- (060-rewrite.md §2.34, point 1). Measured: today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  import m.Colour.{red, green}
+
+  sort Duo
+    entity duo(a: Colour, b: Colour)
+  end
+  import m.Duo.{duo}
+
+  operation inc(y: Int64) -> Int64 = y + 1
+
+  rule isColour(?c: Colour) :- true
+  rule someDuo(?d: Duo) :- ?d <=> duo(a: green, b: red)
+
+  -- a new variable that `<=>` joins with the result of an operation
+  rule twice(?n: Int64, ?z) :- ?r <=> inc(?n), ?z <=> inc(?r)
+
+  -- a part of a value that an earlier goal gives at a typed column
+  rule viaDuo() :- someDuo(?d), ?d <=> duo(a: ?a, b: ?b), isColour(?a)
+  rule firstOf(?a: Colour) :- someDuo(?d), ?d <=> duo(a: ?a, b: ?b)
+end

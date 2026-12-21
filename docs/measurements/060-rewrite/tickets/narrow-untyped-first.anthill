@@ -1,0 +1,31 @@
+-- 2026-12-21: `narrow` whose first column today's build gives NO type (060-rewrite.md §2.31,
+-- point 9). In `narrow`, today's build reads a type for the first column off the body, `?y <=> ?x`.
+-- Here the body goes through the untyped rule `same`, to see what the build then answers.
+-- Measured: today's build.
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule same(?x, ?x) :- true
+  rule narrow2[A](?x, ?y: A) :- same(?x, ?y)
+
+  rule got2(?y: Int64) :- src2(?x), narrow2[Int64](?x, ?y)
+  rule via2(?r) :- src2(?x), narrow2[Int64](?x, ?y), ?r <=> inc5(?y)
+  rule via2FirstCall(?r) :- narrow2[Int64](?x, ?y), ?r <=> inc5(?y), src2(?x)
+
+  fact vals("i", 1)
+  fact vals("s", "a")
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  sort Fwd[E]
+    rule goNarrow2(?t) :- vals(?t, ?x), narrow2[E](?x, ?y), Wrap[E].el(?y)
+  end
+end

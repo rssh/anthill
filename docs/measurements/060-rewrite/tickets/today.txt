@@ -132,3 +132,129 @@
 
 -- own-list-after30: ownLate(?l): ?l = [1, 2] 1 solution(s)
 
+-- op-first: opFirst(?x): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?x = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- op-first: opLast(?x): ?x = 6 1 solution(s)
+
+-- op-first: opInRule(?x): ?x = 6 1 solution(s)
+
+-- no-clause: p(true, ?y): no solutions
+
+-- no-clause: q(?y): no solutions
+
+-- no-clause: p(5, ?y): ?y = "Int" 1 solution(s)
+
+-- own-column: r([1, 2]): true 1 solution(s)
+
+-- own-column: r("junk"): error: --pattern: 1:1: type mismatch in r._1 (rule-column): expected List[T = Int64], got String
+
+-- own-column: callR(): true 1 solution(s)
+
+-- own-column: rT([1, 2]): true 1 solution(s)
+
+-- own-column: viaAlias(): true 1 solution(s)
+
+-- own-column: viaAliasLate(): true 1 solution(s) note: search stopped at --max-steps; a missing answer is UNDECIDED, not refuted
+
+-- own-column: viaPart(): true 1 solution(s)
+
+-- check-or-narrow-none: viaNothing(?r): error: check-or-narrow-none.anthill:18:48: type mismatch in inc5.y (op-arg): expected Int64, got a value of some type: `src2._1` has no type its clauses share; a test narrows `x` first — `SortDomain[T = X].check`, `<=>` against a construction or a literal, a head's bound
+
+-- check-or-narrow: viaCheck(?r): ?r = 6 1 solution(s)
+
+-- check-or-narrow: viaNarrow(?r): ?r = 6 1 solution(s)
+
+-- check-or-narrow: viaCheckLate(?r): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: y), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?r = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- check-or-narrow: viaNarrowLate(?r): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: y), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?r = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- check-or-narrow-param: Fwd[Int64].goCheck(?t): ?t = "i" 1 solution(s)
+
+-- check-or-narrow-param: Fwd[String].goCheck(?t): ?t = "s" 1 solution(s)
+
+-- check-or-narrow-param-narrow: Fwd[Int64].goNarrow(?t): error: check-or-narrow-param-narrow.anthill:19:50: type mismatch in narrow._1 (rule-column): expected E, got a value of some type: `vals._2` has no type its clauses share, and nothing the clause writes proves `?x` has type `E`: a goal's column there tests it only when the clause runs. To give it the type, check it first, `SortDomain[T = E].check(?x)`, or declare it in the head, `?x: E`
+
+-- check-first: viaCheckFirst(?r): ?r = 6 1 solution(s)
+
+-- check-first: viaCheckFirstCall(?r): warning: `m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: y), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?r = 6 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- check-first: viaNarrowFirst(?r): ?r = 6 1 solution(s)
+
+-- check-first: viaNarrowFirstCall(?r): ?r = 6 1 solution(s)
+
+-- check-first: got(?y): ?y = 5 1 solution(s)
+
+-- check-first: narrow[Int64](5, ?y): ?y = 5 1 solution(s)
+
+-- check-first: narrow[Int64]("junk", ?y): error: --pattern: 1:1: type mismatch in narrow._1 (rule-column): expected Int64, got String
+
+-- check-first: narrow[String]("junk", ?y): ?y = "junk" 1 solution(s)
+
+-- check-first-colour: colCheckFirst(?r): ?r = 1 1 solution(s)
+
+-- check-first-colour: colCheckFirstCall(?r): warning: `m.code` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: y), scrutinee: "junk"). An empty answer set here is NOT a refutation — the call produced no value. Handle it inside the operation — `Error.reify` turns a raise into a `Result` the rule can read. ?r = 1 1 solution(s) note: the search is INCOMPLETE — a goal could not be evaluated (see the warning(s) on stderr), and/or a branch was cut at --max-depth; a missing answer is UNDECIDED, not refuted
+
+-- check-first-colour: colNarrowFirstCall(?r): ?r = 1 1 solution(s)
+
+-- narrow-untyped-first: narrow2[Int64](5, ?y): ?y = 5 1 solution(s)
+
+-- narrow-untyped-first: narrow2[Int64]("junk", ?y): no solutions
+
+-- narrow-untyped-first: got2(?y): ?y = 5 1 solution(s)
+
+-- narrow-untyped-first: via2(?r): ?r = 6 1 solution(s)
+
+-- narrow-untyped-first: via2FirstCall(?r): ?r = 6 1 solution(s)
+
+-- narrow-untyped-first: Fwd[Int64].goNarrow2(?t): ?t = "i" 1 solution(s)
+
+-- narrow-untyped-first: Fwd[String].goNarrow2(?t): ?t = "s" 1 solution(s)
+
+-- way2-examples: viaSrcNarrowed(): true 1 solution(s)
+
+-- way2-examples: srcInts(?ints): ?ints = [1, 2] 1 solution(s)
+
+-- way2-examples: whichC(?v, ?y): ?v = 5, ?y = "Int" ?v = "a", ?y = "String" 2 solution(s)
+
+-- way2-examples: intsC(?v): ?v = 5 1 solution(s)
+
+-- way2-examples: withRed(?c): ?c = green ?c = blue 2 solution(s)
+
+-- way2-examples: withRed(green): true 1 solution(s)
+
+-- way2-examples: withRed(red): no solutions
+
+-- sign-base: viaNarrow(?r): ?r = 6 1 solution(s)
+
+-- sign-base: testNarrow(): true 1 solution(s)
+
+-- sign-base: anyInt(5): true 1 solution(s)
+
+-- sign-base: anyInt("a"): error: --pattern: 1:1: type mismatch in anyInt._1 (rule-column): expected Int64, got String
+
+-- sign-base: two(5, ?: Int64): ?_ = ?_ residual: domain(?_, Int64), domain(?_, Int64), __domain_guard(?_, Int64), __domain_guard(?_, Int64) 1 solution(s), 1 conditional (residual goals undischarged)
+
+-- sign-base: isInt(?x ?: Int64): error: --pattern: syntax error near `?`
+
+-- sign-base: src2(?x: Int64): ?x = 5 1 solution(s)
+
+-- sign-in-body: viaSign(?r): error: sign-in-body.anthill:16:48: syntax error near `?` error: sign-in-body.anthill:17:41: syntax error near `?`
+
+-- anon-typed-in-body: viaAnon(): error: anon-typed-in-body.anthill:7:28: rule-body term `typed_var` names nothing: no rule, fact, operation, entity, const or builtin is declared under that name, so nothing can ever unify with it and no `@[simp]` rule can ever rewrite it. Fix the spelling, or import the namespace that declares `typed_var`.
+
+-- join-proven: twice(5, ?z): ?z = 7 1 solution(s)
+
+-- join-proven: viaDuo(): true 1 solution(s)
+
+-- join-proven: firstOf(?a): ?a = green 1 solution(s)
+
+-- field-pattern: viaPattern(): true 1 solution(s)
+
+-- field-pattern: isSq(): true 1 solution(s)
+
+-- field-pattern: viaNarrowP(): true 1 solution(s)
+
+-- field-junk-fact: bad(?x): error: field-junk-fact.anthill:11:8: type mismatch in square.s (entity-field): expected Int64, got String
+
+-- field-junk-var: mkBad(?x): ?x = square(s: 5) 1 solution(s)
+

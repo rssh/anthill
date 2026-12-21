@@ -1,0 +1,45 @@
+-- 2026-12-21: the examples of 060-draft.md that wrote a check, in the form decision 35 gives them:
+-- with `narrow` (060-rewrite.md §2.32). Measured: today's build.
+namespace m
+  import anthill.prelude.{List, Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  -- §3 of the draft
+  rule isInts(?l: List[Int64]) :- true
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+  rule viaSrcNarrowed() :- src(?l), narrow[List[Int64]](?l, ?ints), isInts(?ints)
+  rule srcInts(?ints: List[Int64]) :- src(?l), narrow[List[Int64]](?l, ?ints)
+
+  -- §4 of the draft
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+  fact seed(5)
+  fact seed("a")
+  rule whichC(?v, ?y: String) :- seed(?v), narrow[Int64](?v, ?n), p(?n, ?y)
+  rule whichC(?v, ?y: String) :- seed(?v), narrow[String](?v, ?s), p(?s, ?y)
+
+  -- §5 of the draft
+  rule isInt(?x: Int64) :- true
+  rule intsC(?v) :- seed(?v), narrow[Int64](?v, ?n), isInt(?n)
+
+  -- §8 of the draft
+  sort Colour
+    entity red
+    entity green
+    entity blue
+  end
+  import m.Colour.{red, green, blue}
+  sort Pair
+    entity pair(a: Colour, b: Colour)
+    provides anthill.reflect.SortDomain[Pair] where
+      rule fill(pair(a: ?a, b: ?b))
+        :- SortDomain[Colour].fill(?a), SortDomain[Colour].fill(?b), ?a != ?b
+    end
+  end
+  import m.Pair.{pair}
+  rule isPair(?p: Pair) :- true
+  rule withRed(?c: Colour) :- narrow[Pair](pair(a: red, b: ?c), ?p), isPair(?p)
+end

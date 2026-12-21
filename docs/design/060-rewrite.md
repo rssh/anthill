@@ -593,7 +593,9 @@ sentence for the rewritten 060 has to say both.
     `seed(?v), isInt(?v)` is. Written into the draft's §3. Two sentences beside it there are my
     reading of what follows, and the user has not seen them as such: the clause's own untyped
     column counts as an untyped column, and what `<=>` joins with such a variable has no proof
-    either. What the rule does not cover is §2.27.
+    either. What the rule does not cover is §2.27. *Corrected 2026-12-21 (§2.30): the first of
+    the two is decision 6, which the draft's §2 says with `viaColour` and `len`. Only the second,
+    on `<=>`, is my reading; it was shown to the user in §2.30 and is confirmed: decision 34.*
 29. A value that a typed column gets is tested at the moment it gets it. Where the column has no
     value when the body ends, the fill lists (§2.27, points 3 and 6a). The user, 2026-12-21, on a
     rule that I had lowered by hand and shown as a program: "or you think, that when we do
@@ -618,6 +620,70 @@ sentence for the rewritten 060 has to say both.
     an operation that reports a wrong value) and `tickets/own-list-after30.anthill` (the draft's
     list example; `own(?l)` and `ownLate(?l)` each answer `[1, 2]`). Applied to the draft's §3
     and §9; its §10 point 7 is gone.
+31. Narrowing is `rule narrow[A](?x, ?y: A) :- ?y <=> ?x`: the tested value goes to a second,
+    typed variable. `?:` is its short sign (§2.25; both are the user's proposals). The user,
+    2026-12-21, to the row "`narrow[A](?x, ?y: A)` as the way to narrow, and a short sign for it
+    (`?:`)" of the list of open questions, which named §2.25, point 7: "2 - yes". Not covered by
+    that answer, because the row did not say it: that the draft's proof line "tested by a written
+    check" is removed (the second half of the question at point 7). A written check at a clause's
+    type parameter is a proof in today's build (077 S3b; kernel-language §5.3, "with a check at
+    the parameter, or with the head's bound"), so removing the line takes a built rule back. It
+    is asked on its own (§2.31, asked 2026-12-21). Decided there: the line is removed (decision
+    35), and `narrow` is written into the draft's §3 to §5 and §8 (§2.32). The exact reading of
+    `?x ?: A` was asked in §2.33. *The sign is dropped: decision 36.*
+32. A goal that no clause applies to is the search's matter: 060 adds no refusal at load for it
+    (the draft's §10, point 3a). The user, 2026-12-21, to the row "A goal that no clause applies
+    to, `p(true, ?y)`: no answer, or a load error?": "3 - I think it is resolver question and we
+    already have answer (something like undecided)". Measured the same day
+    (`tickets/no-clause.anthill`, over the two clauses of `p` at `Int64` and at `String`):
+    `p(true, ?y)` and `rule q(?y) :- p(true, ?y)` each print "no solutions", with no note that
+    the search is incomplete. So today's answer is "no answer", and not "undecided"; told to the
+    user. Ticket WI-20261207-BGPXB, which asks for a refusal where all clauses of a rule have one
+    type at the column, stays a ticket of its own.
+33. A new variable is not passed to an operation: the load refuses the call, and says to write
+    first the goal that gives the value (§2.29, way 1). The user, 2026-12-21: "1 - way1". `rule
+    opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)` is refused. `opLast` (the goal that gives the value
+    comes first) and `opInRule` (the call is inside a typed rule) load, and each answers `6`
+    today. It is §3's general rule with no exception at an operation: an operation has no fill,
+    and no test in front of its body. It also settles the one order of `narrow` that §2.27,
+    point 5 measured wrong: `?x <=> len2(?m), src3(?v), narrow(?v, ?m)` is refused, since `?m` is
+    new at `len2(?m)`. Applied to the draft's §3 and §9; its §10 point 6 is gone.
+34. What `<=>` joins with a variable that has no proof has no proof either: another variable, a
+    part of it, or a value built of it (§2.30, sentence [2]). The user, 2026-12-21, to "Row 5
+    (section 2.30, point 5): shall `viaAliasLate` be refused at load, as `viaSrcLate` is?":
+    "yes", and then "(its about 5)". So `rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)`
+    is refused. A variable that the rule head types stays proven, whatever `<=>` joins it with:
+    that is decision 30, and it is the body of `narrow`, `?y <=> ?x`, where `?y` is typed by the
+    rule head. The draft's §3 says both now, and has `viaAliasLate` beside `viaSrcLate`.
+35. A written check is no proof: only a typed column gives a variable a type (§2.31, way 2). The
+    user, 2026-12-21: "way 2"; then "one moment" and three questions ("biut when SortDomain.check
+    is first ?", "Now,  type of x is inferred from check", "is narrow itself will work?"; answered
+    in §2.31, point 9); then, to "Section 2.31, point 10: does "way 2" stand, so that a written
+    check is no proof and the program writes `narrow`?": "yes". So `rule viaCheck(?r) :- src2(?x),
+    SortDomain[Int64].check(?x), ?r <=> inc5(?x)` is refused at load, and the program writes
+    `rule viaNarrow(?r) :- src2(?x), narrow[Int64](?x, ?y), ?r <=> inc5(?y)`. A written check
+    stays a goal that tests. Measured beside it: a check written first does not protect a call
+    written before the goal that gives the value, and `narrow` in the same place does. Taken back
+    by it: the built rule that a written check proves a value at a type parameter of the clause
+    (077 S3b; kernel-language §5.3, "with a check at the parameter", approved 2026-12-19). That
+    file is changed when the rewrite is built. Where decisions 6, 18, 23, 24 and 26 say that the
+    program writes the check, the program narrows the value. Written into the draft: §2.32 lists
+    each passage, old and new.
+36. The sign `?:` is dropped (§2.33). The user, 2026-12-21, to "Section 2.33, point 7: is `?x ?:
+    Int64` the value of `?x` tested as an `Int64` …?": "Let drop  ?:   (I have thinking,  that ?:
+    is a lexem)". So decision 31 keeps its first half only: narrowing is `narrow[A](?x, ?y)`,
+    written by its name. My reading of the reason: the user took `?:` for one token, and it is not
+    one, because `?: Int64` is read today as a variable with a type and no name (§2.33, point 3).
+    Applied to the draft: §10's point on the sign is gone, and §9 has a line on it.
+37. The draft's §3 has no list of its own of what proves a value. It points to the typing of a
+    clause, which kernel-language §5.3 says: a value is proven at a type if that typing gives it
+    the type (§2.35, way A). The user, 2026-12-21, first: "I'm not sure, that we want to duplicate
+    type deduction here." Then, to "Section 2.35, point 9: is this what you mean — the draft's
+    section 3 has no list of its own, and points to the typing of kernel-language section 5.3?":
+    "ok". The rules that are 060's own stay in §3: decisions 6, 28, 30, 33, 34 and 35. The two
+    sentences of §2.34, point 1, are not written: the typing already gives `?r` of `twice` and
+    `?a` of `viaDuo` their types. Applied to the draft: the six passages of §2.35, point 5, and a
+    line in §9.
 
 ### 2.2 The rule they give
 
@@ -3721,7 +3787,7 @@ type. So the load learns nothing from the goal `Is[List[Int64]].a(?l)` (decision
 `intList` in point 3. Way A still needs A1 or A2.
 
 
-### 2.25 One variable with two types, and `narrow` (the user's proposal, 2026-12-21; not decided)
+### 2.25 One variable with two types, and `narrow` (the user's proposal, 2026-12-21; `narrow` decided, decision 31; a written check is no proof, decision 35, §2.31; the sign `?:` is dropped, decision 36, §2.33)
 
 The user:
 
@@ -3905,6 +3971,25 @@ So `p(?x ?: Int64)`, one argument, and `p(?x, ?: Int64)`, two arguments, would d
 **7. The question.** Shall narrowing be `narrow[A](?x, ?y: A)`, with the checked value in a second,
 typed variable, and the draft's line "tested by a written check" be removed? Then the question of
 §2.24 is answered by way A with no addition, and the sign (`?:` or another) is the next question.
+
+**8. What the user's "yes" covers, and what it does not (2026-12-21).** The list of open questions
+in the conversation had the row "`narrow[A](?x, ?y: A)` as the way to narrow, and a short sign for
+it (`?:`)", and named point 7 here. The user: "2 - yes". That is decision 31: narrowing is
+`narrow`, and `?:` is its short sign.
+
+The row did not say the second half of point 7: that the draft's proof line "tested by a written
+check" is removed (point 5, first line). So the answer is not taken to cover it. One thing about
+that half is not in point 5 and has to be shown before it is asked: a written check IS a proof in
+today's build, at a type parameter of the clause. It was built in the last step of 077 S3b
+(commit be9d9d6c0), and kernel-language §5.3 says it in a sentence the user approved on
+2026-12-19: "The clause proves the type itself: with a check at the parameter, or with the head's
+bound." Removing the proof line takes that back. The two ways to ask: a written check stays a
+proof beside `narrow`, as built; or it becomes a test that proves nothing, and `narrow` is the
+only way to give an untyped value a type. Asked 2026-12-21, with its program and what today's
+build answers, in §2.31. Decided: the second (decision 35).
+
+The reading of the sign in point 6, with the one comma between `p(?x ?: Int64)` and `p(?x, ?:
+Int64)`, is confirmed when its text is shown.
 
 
 ### 2.26 What the review of the tickets found for the draft (2026-12-21)
@@ -4361,7 +4446,7 @@ refused. So no operation waits for a variable ahead of the variable's test.
 
 **8. The questions, one at a time.** First: way 1, for the first program. Decided 2026-12-21:
 "yes" (decision 29). Then what decision 29 does to decision 20 (§2.28): decided, decision 30.
-Then the second program (point 4). Then `narrow` (§2.25, point 7).
+Then the second program (point 4): decided, decision 33 (§2.29). Then `narrow` (§2.25, point 7).
 
 
 ### 2.28 After decision 29: is a typed column of the clause still refused after an untyped goal? (asked 2026-12-21; decided the same day: no, decision 30)
@@ -4449,6 +4534,1152 @@ simpler rule.
 
 **Decided 2026-12-21: way 1** (decision 30). The user: "ok, now can commit and push,", and then
 "Are exists other open questions?".
+
+
+### 2.29 An operation called with a new variable (asked 2026-12-21; decided the same day: way 1, decision 33)
+
+**What this section is for.** A typed rule tests a value at the moment its variable gets it
+(decision 29). An operation has no such test. This section asks what the load does with a call of
+an operation whose argument is a *new variable* ([terms](../terms.md)): a variable that is not in
+the rule head and in no earlier goal of the body. It is the question of §2.27, point 4, with one
+program and one name for each variable.
+
+**1. The program** (`docs/measurements/060-rewrite/tickets/op-first.anthill`; the whole file,
+without its comment lines at the top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?n) :- ?n <=> 5
+  rule src2(?n) :- ?n <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n: Int64) :- src2(?n)
+  rule useInt(?n: Int64, ?x) :- ?x <=> inc5(?n)
+
+  rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)
+  rule opLast(?x) :- ownI(?n), ?x <=> inc5(?n)
+  rule opInRule(?x) :- useInt(?n, ?x), ownI(?n)
+end
+```
+
+Every rule is written as a person writes it. Nothing is lowered by hand. `src2` gives the number
+5 and the string `"junk"`. `inc5` reports it when it is called with a value that is not 5.
+
+**2. What the decided rules say of each rule.**
+
+| rule | under the decided rules | why |
+|---|---|---|
+| `ownI` | loads | the rule head types `?n` (decision 30) |
+| `useInt` | loads | the rule head types `?n`, so `?n` is proven at `inc5(?n)` |
+| `opLast` | loads | `?n` is new at `ownI`'s typed column; after that goal it is proven at `Int64` |
+| `opInRule` | loads | `?n` is new at `useInt`'s typed column; after that goal it is proven at `Int64` |
+| `opFirst` | not decided | `?n` is new at `inc5`'s parameter. The draft's §3: "What the load asks of such a call is not decided" |
+
+**3. Measured today** (the CLI built 2026-12-21 on the merged tree; from the file's directory,
+`anthill query --max-steps 20000 -p op-first.anthill -i "m.*" -i "anthill.prelude.*" '<goal>'`;
+the raw lines are in `tickets/today.txt`):
+
+| query | answers | is `inc5` called with `"junk"`? |
+|---|---|---|
+| `opFirst(?x)` | `?x = 6`, and the search is marked incomplete | **yes**: "`m.inc5` could not be evaluated by the resolver: raised match_failed(occurrence: var_ref(name: n), scrutinee: "junk")" |
+| `opLast(?x)` | `?x = 6` | no |
+| `opInRule(?x)` | `?x = 6` | no |
+
+**4. Why `opFirst` calls `inc5` with `"junk"`.** In steps:
+
+1. `?x <=> inc5(?n)`. `?n` has no value. The call waits for `?n`.
+2. `ownI(?n)` is entered. Its column is typed and `?n` has no value, so its test of `?n` waits for
+   `?n` too. It began to wait after the call did.
+3. `ownI`'s body runs. `src2(?n)` gives `?n` the value 5, and in its second clause `"junk"`.
+4. The goals that wait for `?n` run in the order in which they began to wait. So `inc5` is called
+   first, and `ownI`'s test runs second. With `"junk"`, `inc5("junk")` is called, and then the
+   test fails.
+
+In `opLast`, `ownI` has given and tested the value before the call is reached. In `opInRule`, the
+call is inside `useInt`, and `useInt`'s test of `?n` began to wait before the call did.
+
+**4a. Is this the question that decision 29 answered?** The user, 2026-12-21: "1 - it is not the
+same question as before?   Show me a full program". Nearly, and the program of point 1 holds
+both.
+
+| | the question before | this question |
+|---|---|---|
+| the clause | `rule opInRule(?x) :- useInt(?n, ?x), ownI(?n)` | `rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)` |
+| where the call `inc5(?n)` is written | inside the typed rule `useInt` | in the clause itself, in front of `ownI` |
+| what tests `?n` before the call | `useInt`'s typed column | nothing |
+| what was asked | where the test of a typed column waits | what the load does with the call |
+| the answer | decision 29: at the moment the variable gets a value; built so | not decided |
+| measured today | `?x = 6`, no warning | `?x = 6`, and `inc5` is called with `"junk"` |
+
+The same in both: `src2`, `ownI`, `inc5`, and the one wrong value, `"junk"`. Decision 29 does not
+reach `opFirst`, because no typed column stands between `?n` and the call there.
+
+What does reach it is the rule the user gave for decision 28: "during typing compiler will
+discover call without proof". At `inc5(?n)` nothing has proven `?n`. Way 1 below is that rule,
+with no exception for an operation. The difference from decision 28's program: there the variable
+got its value from an untyped rule; here it gets it from a typed rule, written after the call. So
+every value in `opFirst` has its type. Only the order is wrong.
+
+**5. Two ways.**
+
+- *Way 1: the load refuses `opFirst`.* A new variable is not passed to an operation.
+  - What changes in the draft, §3.
+    - *Draft now:* "An operation has no fill. A call of an operation with a variable that has no
+      value waits until a goal gives the value. What the load asks of such a call is not decided
+      (§10, point 6)."
+    - *New:* "An operation has no fill, and no test in front of its body. So a new variable is
+      not passed to an operation. The load refuses the call, and says to write first the goal
+      that gives the value."
+    - *Why:* §3's general rule already refuses a value with no proof. Its one exception is a new
+      variable at a typed column of a rule, where the rule's fill gives the values and its test
+      waits in front of the body. An operation has neither, so the exception does not hold
+      there. No new mechanism is added.
+  - What the program writes instead: `opLast` (the goal that gives the value comes first), or
+    `opInRule` (the call is inside a typed rule). Both are measured in point 3.
+  - What stays possible: to call an operation before its argument has a value, through a typed
+    rule. A test written in front of the goals that give its arguments, so that a branch stops
+    early, is written so: `rule ltT(?a: Int64, ?b: Int64) :- lt(?a, ?b)`, then `ltT(?x, ?y),
+    dom(?x), dom(?y)` (reasoned, not run).
+  - What the load could say: "`?n` has no value at `inc5(?n)`, and no earlier goal of `opFirst`
+    gives it one: write the goal that gives it before the call".
+  - Cost: a clause that calls an operation before the goal that gives its argument is reordered
+    or wrapped. How many clauses of the standard library, the examples and the tests this
+    refuses is not counted (the draft's §10, point 3).
+- *Way 2: `opFirst` loads, and the order of step 4 changes.* When a variable gets a value, the
+  tests of typed columns that wait for it run before any other goal that waits for it. With
+  `"junk"`, `ownI`'s test fails first, and `inc5` is not called. `opFirst(?x)` would answer `?x =
+  6` with no warning. Not measured: it is not built.
+  - What changes in the draft: two additions.
+    - §1, *New:* "When a variable gets a value, the tests of typed columns that wait for the
+      variable run before any other goal that waits for it."
+    - §3, a new line in the list of proofs: "a new variable at an operation's parameter, if a
+      later goal of the body has it at a typed column of the same type". Without that line
+      `rule opOnly(?x) :- ?x <=> inc5(?n)` would load, and wait without end.
+  - Cost: whether a clause is sound then depends on the order in which waiting goals run. That is
+    a property of the run, not of the load. The search has to be changed to keep that order
+    (today: the order in which the goals began to wait), and every later change of the search
+    has to keep it too.
+
+Not offered: a test that the call of the operation runs itself on its argument. Decisions 1 and 7
+exclude it: a walk of a value is written in the program, and the caller proves what it passes.
+
+**6. Recommended: way 1.** It adds no rule: it is §3's general rule, with no exception at an
+operation. Everything is decided at load (item 6 of the draft's opening rule, "Types are decided
+at load"). And nothing is lost: `opInRule` does what `opFirst` wanted.
+
+Both ways also settle the one order of `narrow` that §2.27, point 5 measured wrong, `?x <=>
+len2(?m), src3(?v), narrow(?v, ?m)`. Under way 1 it is refused at load, since `?m` is new at
+`len2(?m)`. Under way 2 `narrow`'s test runs before the call (reasoned, not run).
+
+**7. The question.** Shall the load refuse `opFirst`, because `?n` is a new variable at the call
+`inc5(?n)` (way 1)?
+
+**Decided 2026-12-21: way 1** (decision 33). The user: "1 - way1". The draft's §3 has the *New*
+text of point 5, with the three clauses of point 1 as its example.
+
+
+### 2.30 Two sentences of the draft's §3 that I called my reading (shown 2026-12-21; the first is decision 6; the second is confirmed, decision 34)
+
+**What this section is for.** When decision 28 was written into the draft's §3, two sentences
+were added beside it, and I told the user that they were my reading and not the user's words. The
+user, 2026-12-21: "5 - show mw those sentences with context". This section shows both. The first
+turns out to be decision 6, which the user made and the draft's §2 already says. Only the second
+is new.
+
+**1. Where they stand.** The draft's §3, word for word. The two sentences are marked [1] and [2]:
+
+> **A variable at an untyped column has no proof.** If a goal of the body has a variable at an
+> untyped column, that goal may give the variable any value. So the variable has no proof,
+> wherever that goal is written: before the typed position or after it. The second line above
+> does not hold for it. It is passed at a typed position only after a written check.
+>
+> [1] The same holds for a column of the clause's own head with no type (§2): the caller may pass
+> any value there. [2] It holds too for what `<=>` joins with such a variable: another variable, a
+> part of it, or a value built of it.
+>
+> **A variable that the rule head types is proven in the whole body.** …
+
+The first paragraph is decision 28. The last is decision 30.
+
+**2. The program** (`docs/measurements/060-rewrite/tickets/own-column.anthill`; the whole file,
+without its comment lines at the top):
+
+```anthill
+namespace m
+  import anthill.prelude.{List, Int64, String}
+
+  rule isInts(?l: List[Int64]) :- true
+  rule isInt(?n: Int64) :- true
+
+  rule src(?l) :- ?l <=> [1, 2]
+  rule src(?l) :- ?l <=> "junk"
+
+  -- sentence 1: a column of the clause's own head with no type
+  rule r(?l) :- isInts(?l)
+  rule rT(?l: List[Int64]) :- isInts(?l)
+  rule callR() :- src(?v), r(?v)
+
+  -- sentence 2: what `<=>` joins with a variable that has no proof
+  rule viaAlias() :- src(?l), ?m <=> ?l, isInts(?m)
+  rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)
+  rule viaPart() :- src(?l), ?l <=> [?h, ?k], isInt(?h)
+end
+```
+
+The draft's rules are not built. "Today" below is today's build, which still reads the type of an
+untyped column off the rule's body (060.1 §8.21). Decision 8 takes that back.
+
+**3. Sentence [1] is decision 6.** `rule r(?l) :- isInts(?l)`: the rule head writes no type for
+`?l`, and the body passes `?l` to `isInts`, whose column is `List[Int64]`.
+
+| | `rule r(?l) :- isInts(?l)` | `rule rT(?l: List[Int64]) :- isInts(?l)` |
+|---|---|---|
+| under the draft | refused at load: nothing proves `?l` | loads |
+| today (measured) | loads; `r([1, 2])` is true; the query `r("junk")` is refused where it is loaded, "type mismatch in r._1 (rule-column): expected List[T = Int64], got String" | loads; `rT([1, 2])` is true |
+
+This is not a new reading. It is decision 6, in the user's words: "untyped column with no written
+check -- should be refused at load". The draft's §2 says it with two examples that the user has
+read: `rule viaColour(?x) :- colour(?x)` is refused and `rule viaColourT(?x: Colour) :-
+colour(?x)` loads; `rule len(?l, ?n) :- List.length(?l, ?n)` is refused and `rule lenT(l: List, n:
+Int64) :- List.length(l, n)` loads. Sentence [1] only says in §3 what §2 says. I was wrong to list
+it as unconfirmed.
+
+Why it must be so: under decision 8 the head of `r` says nothing of its column. If `r` loaded,
+`callR` could pass it the value that `src` gave, `"junk"` too. Under decision 7 nothing would test
+that value before `isInts` gets it.
+
+**4. Sentence [2]: `<=>` makes two names one value.**
+
+| clause | under the draft | today (measured) |
+|---|---|---|
+| `rule viaAlias() :- src(?l), ?m <=> ?l, isInts(?m)` | refused: `?m` is the value of `?l`, which `src` gave at an untyped column | loads; true |
+| `rule viaAliasLate() :- isInts(?m), ?m <=> ?l, src(?l)` | refused, for the same reason | loads; true, and then the search stops at its step limit |
+| `rule viaPart() :- src(?l), ?l <=> [?h, ?k], isInt(?h)` | refused: `?h` is a part of `?l` | loads; true |
+
+What the sentence changes:
+
+- For `viaAlias` and `viaPart`, nothing. `?m` and `?h` have none of the five proofs of §3, so the
+  clauses are refused without it.
+- For `viaAliasLate`, the verdict. Without the sentence, `?m` is a new variable at `isInts`'s
+  typed column, and `?m` itself stands at no untyped column, so the clause would load. With `?l`
+  written in place of `?m` it is `rule viaSrcLate() :- isInts(?l), src(?l)`, which decision 28
+  refuses. The sentence makes the two alike: a second name given with `<=>` does not change
+  whether a clause loads.
+
+Today's build reads `<=>` in the same way where it proves: at a type parameter of the clause, a
+check of `?x` proves `?y` if the clause has `?y <=> ?x` (077 S3b, commit be9d9d6c0).
+
+**5. The question.** Is sentence [2] what you mean: `viaAliasLate` is refused at load, as
+`viaSrcLate` is?
+
+**Decided 2026-12-21: yes** (decision 34). The user: "yes", and then "(its about 5)". One thing
+is said beside it in the draft, so that the two paragraphs do not read against each other: a
+variable that the rule head types is proven in the whole body also where `<=>` joins it with a
+variable that has no proof (decision 30). `narrow`'s own body is that case.
+
+
+### 2.31 A written check beside `narrow`: does it still prove a value? (asked 2026-12-21; decided the same day: way 2, decision 35)
+
+**What this section is for.** Decision 31 makes `narrow` the way to give a value with no type a
+type. The draft's §3 still lists a second way: "a value tested by a written check before the
+call: `SortDomain[X].check(?x)`". The user's "2 - yes" did not cover whether that line stays
+(§2.25, point 8). This section asks it.
+
+**1. The program** (`docs/measurements/060-rewrite/tickets/check-or-narrow.anthill`; the whole
+file, without its comment lines at the top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  rule viaCheck(?r) :- src2(?x), SortDomain[Int64].check(?x), ?r <=> inc5(?x)
+  rule viaNarrow(?r) :- src2(?x), narrow[Int64](?x, ?y), ?r <=> inc5(?y)
+
+  -- the check, and `narrow`, written after the call
+  rule viaCheckLate(?r) :- src2(?x), ?r <=> inc5(?x), SortDomain[Int64].check(?x)
+  rule viaNarrowLate(?r) :- src2(?x), ?r <=> inc5(?y), narrow[Int64](?x, ?y)
+end
+```
+
+The names mean the same in every rule. `?x` is the value that `src2` gives: `5` or `"junk"`. It
+has no type. `?y` is the value after `narrow`: an `Int64`. `?r` is the result.
+
+- `viaCheck` has ONE variable for the value. Before the check, `?x` has no proof. After the check,
+  the same `?x` is passed to `inc5`.
+- `viaNarrow` has TWO. `?x` is never passed at a typed position. `narrow` gives the tested value
+  to `?y`, at its typed column, and `?y` is passed to `inc5`.
+
+**2. Measured today** (the build of 2026-12-21; `tickets/today.txt`).
+
+| clause | today |
+|---|---|
+| `rule viaNothing(?r) :- src2(?x), ?r <=> inc5(?x)` (in `check-or-narrow-none.anthill`) | refused at load: "expected Int64, got a value of some type … a test narrows `x` first" |
+| `viaCheck` | loads; `?r = 6` |
+| `viaNarrow` | loads; `?r = 6` |
+| `viaCheckLate` | loads; `?r = 6`, and `inc5` is called with `"junk"` |
+| `viaNarrowLate` | loads; `?r = 6`, and `inc5` is called with `"junk"` |
+
+What the table shows of the written check: today's build takes it as a proof wherever it is
+written in the clause. `viaCheckLate` writes it after the call. It loads, and the operation is
+called with `"junk"`. The draft's line says "before the call". That word is not built.
+
+**3. The same at a type parameter of the clause.** This is the one place where today's build asks
+a clause for a proof. Kernel-language §5.3: "The clause proves the type itself: with a check at
+the parameter, or with the head's bound." It was built in 077 S3b. The whole file
+(`tickets/check-or-narrow-param.anthill`; `goNarrow` is in `check-or-narrow-param-narrow.anthill`,
+so that the first file loads):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  fact vals("i", 1)
+  fact vals("s", "a")
+
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  sort Fwd[E]
+    rule goCheck(?t) :- vals(?t, ?x), SortDomain[E].check(?x), Wrap[E].el(?x)
+    rule goNarrow(?t) :- vals(?t, ?x), narrow[E](?x, ?y), Wrap[E].el(?y)
+  end
+end
+```
+
+| clause | today |
+|---|---|
+| `goCheck` | loads; `Fwd[Int64].goCheck(?t)` answers `"i"`, and `Fwd[String].goCheck(?t)` answers `"s"` |
+| `goNarrow` | refused at load: "type mismatch in narrow._1 (rule-column): expected E, got a value of some type" |
+
+Why `goNarrow` is refused today: the build reads a type for `narrow`'s first column off its body,
+`?y <=> ?x`. So that column is an `A` today, though the rule head writes no type there. Decision 8
+takes that reading away: an untyped column has no type. Then `goNarrow` loads. That is reasoned.
+It is not built.
+
+**4. The ways.**
+
+*As built: a check proves its variable in the whole clause, wherever the check is written.* The
+table of point 2 shows what is wrong with it: `viaCheckLate`. Not offered.
+
+*Way 1: a check proves its variable in the goals written after it.* This is the draft's §3 as it
+stands. The load reads a body in order. Before the check, `?x` has no proof. After it, `?x` is an
+`Int64`. So one variable has two states in one body. That is what the user asked about in §2.25:
+"it is unclear how it have two types". Two more things follow:
+
+- The load must know one name, `SortDomain[…].check`, as the goal that proves. A check that a
+  program puts inside a rule of its own, `rule isInt(?x) :- SortDomain[Int64].check(?x)`, proves
+  nothing to a caller of `isInt`. The load reads only the head of a called rule (decision 8).
+- "Written after it" has to be said for each form of a body: a check inside one side of an `or`,
+  and a check inside `not`.
+
+*Way 2: only a typed column proves.* The draft's §3 loses its third line. A written check stays a
+goal that tests a value. The load learns nothing from it. Every variable has one state in the
+whole clause: proven, or not. A value with no type gets one by passing through a rule that has an
+untyped column and a typed column. `narrow` is the smallest such rule. It is an ordinary rule: the
+load knows no name.
+
+| clause | today (measured) | way 1 | way 2 |
+|---|---|---|---|
+| `viaNothing` | refused | refused | refused |
+| `viaCheck` | loads; `6` | loads | refused: the program writes `viaNarrow` |
+| `viaNarrow` | loads; `6` | loads | loads |
+| `viaCheckLate` | loads; `inc5` is called with `"junk"` | refused: the check is after the call | refused: `?x` has no proof |
+| `viaNarrowLate` | loads; `inc5` is called with `"junk"` | refused: `?y` is new at the call `inc5(?y)` (decision 33) | refused, for the same reason |
+| `goCheck` | loads | loads | refused: the program writes `goNarrow` |
+| `goNarrow` | refused | loads | loads |
+
+The columns "way 1" and "way 2" are reasoned. Nothing of them is built.
+
+**5. Way 2 as a change of the draft's text** (§3 there).
+
+*Draft now*, the third line of the list of proofs:
+
+> - a value tested by a written check before the call: `SortDomain[X].check(?x)`;
+
+*New:* the line is removed.
+
+*Draft now*, the last sentence of the paragraph on a variable at an untyped column:
+
+> It is passed at a typed position only after a written check.
+
+*New:*
+
+> Its value is passed at a typed position through `narrow`, which gives it to a second, typed
+> variable.
+
+*Draft now*, the last sentence of the rule:
+
+> A value with none of these has no proof. The load refuses the clause and names the check to
+> write.
+
+*New:*
+
+> A value with none of these has no proof. The load refuses the clause, and says to narrow the
+> value.
+
+*Why:* a typed column is then the only thing that gives a variable a type, and no variable
+changes inside a body.
+
+The draft's examples that write a check become the forms of §2.25, point 5: `viaSrcChecked`,
+`whichC`, `intsC` and `withRed`. Their text is shown before it is written in. *What was done,
+2026-12-21: they were written in after the decision, and each is listed old and new in §2.32. One
+form of §2.25, point 5 was wrong, and is corrected there (`intsC`).*
+
+**6. What way 2 takes back, and what it costs.**
+
+- A built rule. Today a written check is the proof at a type parameter of the clause (point 3).
+  The user approved its sentence in kernel-language §5.3 on 2026-12-19. Under way 2 the proof
+  there is a typed column: the head's bound, as today, or `narrow`. The kernel-language file is
+  changed when the rewrite is built, and not before.
+- The words of five decisions. Decision 6 is, in the user's words, "untyped column with no
+  written check -- should be refused at load". Decisions 18, 23, 24 and 26 say that the program
+  "writes the check". Under way 2 the program narrows the value instead. What each decision
+  refuses stays the same.
+- A second variable name at each use. The sign `?:` takes that away. Its exact reading is the
+  next question (§2.25, point 6).
+- What a written check can do and `narrow` cannot: I found nothing. Each use of a written check in
+  the draft has its `narrow` form. A test alone, with no second variable, stays possible:
+  `SortDomain[Int64].check(?x)` as a goal, or `narrow[Int64](?x, ?)`.
+
+**7. Recommended: way 2.** One rule: a typed column proves, and nothing else gives a variable a
+type. No variable changes inside a body. The load knows no name. Way 1 keeps what is built, and
+pays with an order of goals that the load must follow for one more kind of goal.
+
+**8. The question.** Shall a written check stop being a proof (way 2)? Then `viaCheck` is refused
+at load, and the program writes `viaNarrow`.
+
+**9. The user's three questions after "way 2" (2026-12-21).** The user answered "way 2", and then:
+"one moment", "biut when SortDomain.check is first ?", "Now,  type of x is inferred from check",
+"is narrow itself will work?". The answer "way 2" is held until these are answered. Nothing of
+way 2 is written into the draft.
+
+*9a. "but when SortDomain.check is first?"* Measured today. The whole file
+(`tickets/check-first.anthill`, without its comment lines at the top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  -- the check written first
+  rule viaCheckFirst(?r) :- SortDomain[Int64].check(?x), src2(?x), ?r <=> inc5(?x)
+  rule viaCheckFirstCall(?r) :- SortDomain[Int64].check(?x), ?r <=> inc5(?x), src2(?x)
+
+  -- `narrow` written first
+  rule viaNarrowFirst(?r) :- narrow[Int64](?x, ?y), src2(?x), ?r <=> inc5(?y)
+  rule viaNarrowFirstCall(?r) :- narrow[Int64](?x, ?y), ?r <=> inc5(?y), src2(?x)
+
+  -- `narrow` on its own
+  rule got(?y: Int64) :- src2(?x), narrow[Int64](?x, ?y)
+end
+```
+
+| clause | the order of its goals | today (measured) |
+|---|---|---|
+| `viaCheckFirst` | check, source, call | `?r = 6` |
+| `viaCheckFirstCall` | check, call, source | `?r = 6`, and `inc5` is called with `"junk"` |
+| `viaNarrowFirst` | `narrow`, source, call | `?r = 6` |
+| `viaNarrowFirstCall` | `narrow`, call, source | `?r = 6` |
+
+The same at a sort with constructors, whose check is derived (`tickets/check-first-colour.anthill`,
+with `Colour` and an operation `code`): the order check, call, source calls `code` with `"junk"`,
+and the order `narrow`, call, source does not.
+
+So a check written first is safe in one order and not in the other. In `viaCheckFirstCall` the
+check has no value to test when it is reached, so it waits. The call waits too. Then `src2` gives
+`"junk"`, and the call runs before the check. Why the written check runs second there, though it
+began to wait first, is not traced. The test of a typed column does run first:
+`viaNarrowFirstCall`.
+
+What it means for way 1. Way 1 says that a check proves its variable in the goals written after
+it. `viaCheckFirstCall` has the check before the call. So way 1 loads it, and it is not sound. Way
+1 needs one more rule: a check of a new variable proves nothing. The load cannot know which goal
+gives the value, so that rule refuses `viaCheckFirst` too. A check would then prove only in the
+order source, check, use.
+
+*9b. "Now, type of x is inferred from check."* Yes. Today the load gives `?x` one type in the
+whole clause, and it takes that type from the check, wherever the check is written. That is why
+the four orders with a check all load today: `viaCheck`, `viaCheckLate`, `viaCheckFirst` and
+`viaCheckFirstCall`. Two of them call the operation with `"junk"`. Under way 2 the load takes no
+type from a check. A variable gets a type only from a typed column: of the rule head, or of a goal.
+
+*9c. "is narrow itself will work?"* `narrow` has no check in its body. What tests is the typed
+column `?y: A` of its own head: a value that `?y` gets is tested at the moment it gets it
+(decision 29). The body's one goal, `?y <=> ?x`, passes nothing at a typed position. So the load
+has nothing to prove in `narrow`, and way 2 does not touch it.
+
+Measured today (`tickets/check-first.anthill`):
+
+| query | today |
+|---|---|
+| `got(?y)` | `?y = 5` |
+| `narrow[Int64](5, ?y)` | `?y = 5` |
+| `narrow[String]("junk", ?y)` | `?y = "junk"` |
+| `narrow[Int64]("junk", ?y)` | refused where the query is loaded: "type mismatch in narrow._1 (rule-column): expected Int64, got String" |
+
+The last line, and `goNarrow` of point 3, are refused for one reason. Today the load infers a type
+for `narrow`'s first column from its body, `?y <=> ?x`, as it infers the type of `?x` from a
+check. So today that column is an `A`, though the rule head writes no type there. Decision 8
+removes this: a column with no written type has no type.
+
+What `narrow` does when its first column has no type can be measured today, with a body that
+today's build infers nothing from. The whole file (`tickets/narrow-untyped-first.anthill`, without
+its comment lines at the top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule same(?x, ?x) :- true
+  rule narrow2[A](?x, ?y: A) :- same(?x, ?y)
+
+  rule got2(?y: Int64) :- src2(?x), narrow2[Int64](?x, ?y)
+  rule via2(?r) :- src2(?x), narrow2[Int64](?x, ?y), ?r <=> inc5(?y)
+  rule via2FirstCall(?r) :- narrow2[Int64](?x, ?y), ?r <=> inc5(?y), src2(?x)
+
+  fact vals("i", 1)
+  fact vals("s", "a")
+  sort Wrap[T]
+    rule el(?x: T) :- true
+  end
+  sort Fwd[E]
+    rule goNarrow2(?t) :- vals(?t, ?x), narrow2[E](?x, ?y), Wrap[E].el(?y)
+  end
+end
+```
+
+| query | today (measured) |
+|---|---|
+| `narrow2[Int64](5, ?y)` | `?y = 5` |
+| `narrow2[Int64]("junk", ?y)` | no solutions |
+| `got2(?y)` | `?y = 5` |
+| `via2(?r)`: source, `narrow2`, call | `?r = 6` |
+| `via2FirstCall(?r)`: `narrow2`, call, source | `?r = 6` |
+| `Fwd[Int64].goNarrow2(?t)`: at a type parameter of the calling clause | `"i"` |
+| `Fwd[String].goNarrow2(?t)` | `"s"` |
+
+No line calls the operation with `"junk"`. So `narrow` works as the draft describes it, once its
+first column has no type.
+
+One sentence of the draft is there for `narrow`'s body: a variable that the rule head types keeps
+its proof where `<=>` joins it with a variable that has no proof (written beside decision 34).
+
+*9d. Recommended: still way 2*, and now for a measured reason too. A written check does not
+protect a call in every order of the goals. A typed column does.
+
+**10. The question again.** Does "way 2" stand: a written check is no proof, and the program
+writes `narrow`?
+
+**Decided 2026-12-21: way 2** (decision 35). The user: "yes". The draft is rewritten for it; each
+passage, old and new, is in §2.32.
+
+
+### 2.32 Decision 35 written into the draft: each passage, old and new (2026-12-21)
+
+**What this section is for.** Decision 35 changes every passage of the draft that named a written
+check as a proof. In §2.31, point 5, I wrote that the examples would be shown before they were
+written in. They follow from decisions 31 and 35 word for word, so they are written in now, and
+each is listed here, old and new, to be read at one place. The draft is not approved text: the
+approval of the whole text comes after the open points.
+
+Measured: each new example loads and answers on today's build (`tickets/way2-examples.anthill`;
+the answers are in `tickets/today.txt`).
+
+| where in the draft | before | new |
+|---|---|---|
+| "The rule", item 3 | "the load refuses the clause and names the check to write" | "the load refuses the clause, and says to narrow the value (§3)" |
+| §3, the list of proofs | the line "a value tested by a written check before the call: `SortDomain[X].check(?x)`" | removed |
+| §3, a variable at an untyped column | "It is passed at a typed position only after a written check." | "Its value is passed at a typed position through `narrow`, which gives it to a second, typed variable." |
+| §3, a new paragraph | none | "**`narrow` gives a value a type.**": the rule `rule narrow[A](?x, ?y: A) :- ?y <=> ?x`, what each of its two columns does, and "A written check, `SortDomain[A].check(?x)`, is a goal that tests a value. It proves nothing to the load: after it, `?x` has no type, as before." |
+| §3, the refusal | "The load refuses the clause and names the check to write." | "The load refuses the clause, and says to narrow the value." |
+| §3, the example | `viaSrcChecked`, with a check, "-- loads" | the same clause, "-- refused at load", and `rule viaSrcNarrowed() :- src(?l), narrow[List[Int64]](?l, ?ints), isInts(?ints)`, "-- loads"; `viaSrcNarrowed()` is true |
+| §4, `whichC` | `… :- seed(?v), SortDomain[Int64].check(?v), p(?v, ?y)`, and the same at `String` | `… :- seed(?v), narrow[Int64](?v, ?n), p(?n, ?y)` and `… :- seed(?v), narrow[String](?v, ?s), p(?s, ?y)`; the answers stay `(5, "Int")` and `("a", "String")` |
+| §4, a written domain at `Figure` | "and need a written check, `SortDomain[Figure].check(?q)`" | "The clause narrows it: `narrow[Figure](?q, ?f)`." |
+| §5, `intsC` | `rule intsC(?v) :- seed(?v), SortDomain[Int64].check(?v), isInt(?v)` | `rule intsC(?v) :- seed(?v), narrow[Int64](?v, ?n), isInt(?n)`; the answer stays `5` |
+| §8, the table's third row | "no proof: the clause writes the check before the call" | "no proof: the clause narrows the value (§3)" |
+| §8, `withRed` | `rule withRed(?c: Colour) :- SortDomain[Pair].check(pair(a: red, b: ?c)), isPair(pair(a: red, b: ?c))` | `rule withRed(?c: Colour) :- narrow[Pair](pair(a: red, b: ?c), ?p), isPair(?p)`; the answers stay `green` and `blue` |
+| §8, an operation body | "**An operation body has no place for a written check.**" | "**An operation body has no goals, so it cannot narrow.**" |
+| §9, the first point | "…; a written check must still stand before the call it proves a value for." | that clause is removed, and a point is added: "**What gives a value with no type a type: a written check, or a typed column.** … Decided: a typed column, and nothing else; `narrow` is the rule that has one (§3)." |
+| §10, point 5 | "A shorter spelling of a written check. …" | "The short sign of `narrow`. …": the sign's reading is not confirmed (§2.33), and the namespace that declares `narrow` is not chosen |
+| the changes to 077: 1, 3 and 4 | "the program writes the check", three times | "the program narrows it"; change 4 names `narrow[X](?x, ?y)` |
+
+Three things in it are mine, and not asked:
+
+1. `viaSrcChecked` stays in the example of §3, now as a refused clause. It shows what decision 35
+   refuses.
+2. `intsC` keeps `?v` in its rule head. The form listed in §2.25, point 5, `rule intsC(?n) :-
+   seed(?v), narrow[Int64](?v, ?n), isInt(?n)`, was wrong. There `?n` is a column of the rule head
+   with no type. So it is not a new variable at `narrow`'s typed column, and the clause is refused.
+3. The draft says "the standard library has this rule", and names no namespace. `anthill.reflect`,
+   beside `SortDomain`, would be one place.
+
+Not changed:
+
+- The opening rule's item 5: "a value is walked only where the program writes it: a type on a head
+  column, or a written check". It says where a walk runs, and a written check still walks.
+- Kernel-language §5.3. It is changed when the rewrite is built.
+- Proposal 077 has no sentence that calls a written check a proof (searched 2026-12-21), so no
+  seventh change to 077 is needed.
+
+
+### 2.33 The sign `?:`: its exact reading (asked 2026-12-21; decided the same day: the sign is dropped, decision 36)
+
+**What this section is for.** Decision 31 gives `narrow` a short sign, `?:`. The user's words: "We
+can have `?:`  shortcut, or   ` ?x  ?: A`  for check." What the sign means exactly, and where it
+may be written, was left for when its text is shown (§2.25, point 6). This section shows it.
+Decision 35 came after decision 31: a written check proves nothing. So a sign that only checked
+`?x` would not narrow. The sign has to give the tested value, as `narrow` does.
+
+**1. The rule proposed.**
+
+> `value ?: Type` is written where a value is passed, in a clause body or in a query. It is that
+> value, tested as the type. It stands for a goal of `narrow` written in front of the goal it is
+> in, with a new variable in its place.
+
+**2. The program.** Two rules, each written with `narrow` and with the sign. With `narrow`
+(`tickets/sign-base.anthill`, the whole file without its comment lines at the top; its last two
+rules are for point 3):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule isInt(?y: Int64) :- true
+
+  rule narrow[A](?x, ?y: A) :- ?y <=> ?x
+
+  -- with `narrow`
+  rule viaNarrow(?r) :- src2(?x), narrow[Int64](?x, ?y), ?r <=> inc5(?y)
+  rule testNarrow() :- src2(?x), narrow[Int64](?x, ?y), isInt(?y)
+
+  -- for the queries on `?: T`
+  rule anyInt(?: Int64) :- true
+  rule two(?x, ?y: Int64) :- true
+end
+```
+
+With the sign (`tickets/sign-in-body.anthill`, the whole file without its comment lines at the
+top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?x) :- ?x <=> 5
+  rule src2(?x) :- ?x <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(y: Int64) -> Int64 = match y
+    case 5 -> 6
+
+  rule isInt(?y: Int64) :- true
+
+  -- with the sign
+  rule viaSign(?r) :- src2(?x), ?r <=> inc5(?x ?: Int64)
+  rule testSign() :- src2(?x), isInt(?x ?: Int64)
+end
+```
+
+`viaSign` means what `viaNarrow` says, and `testSign` means what `testNarrow` says. In all four
+rules `?x` has no type. In `viaSign`, `?x ?: Int64` is the value that `viaNarrow` names `?y`.
+
+| rule | today (measured) |
+|---|---|
+| `viaNarrow(?r)` | `?r = 6`; `inc5` is not called with `"junk"` |
+| `testNarrow()` | true |
+| `viaSign`, `testSign` | a syntax error: the sign is not built |
+
+**3. What the two texts mean today** (measured: `tickets/sign-base.anthill`,
+`tickets/anon-typed-in-body.anthill`):
+
+| the text | where | today |
+|---|---|---|
+| `?x ?: Int64` | a rule body, and a query | a syntax error. So the sign takes no meaning away. |
+| `?: Int64` | a rule head: `rule anyInt(?: Int64) :- true` | a column with a type and no name; `anyInt(5)` is true |
+| `?: Int64` | a query: `two(5, ?: Int64)` | a variable with a type and no name |
+| `?: Int64` | a goal of a rule body: `rule viaAnon() :- two(5, ?: Int64)` | refused at load: "rule-body term `typed_var` names nothing" |
+| `?x: Int64` | a query: `src2(?x: Int64)` | the type of the query's own variable: `?x = 5` |
+
+**4. What the rule says, point by point.**
+
+- *The sign is a value, and no goal.* `?x ?: Int64` as a goal of its own would only test `?x`.
+  After decision 35 a test proves nothing, so it would not narrow. As a value it does: the goal
+  around it is passed the tested value.
+- *`?x` keeps having no type.* Only `?x ?: Int64` is an `Int64`. So no variable has two types,
+  which is what `narrow` was proposed for (§2.25).
+- *One meaning in a rule body and in a query.* The query `src2(?x), isInt(?x ?: Int64)` means what
+  the body of `testSign` means. `?x: Int64` in a query stays what it is today: the type of the
+  query's own variable, as in a rule head.
+- *Not written in a rule head, in a fact, or in an operation body.* A rule head writes the type on
+  its column, `?y: Int64`. An operation body has no goals (the draft's §8).
+- *The value may be any term:* a variable, or a construction, as in the draft's `withRed`:
+  `isPair(pair(a: red, b: ?c) ?: Pair)`.
+
+**5. One thing to know.** With nothing in front of it, `?: Int64` keeps today's meaning: a
+variable with a type and no name. So in a query, `two(5, ?: Int64)` has two arguments, and
+`isInt(5 ?: Int64)` has one. They differ by one comma. The number of arguments differs too, so a
+slip is a load error, unless the program has a rule of each size. In a rule body the first is
+refused today.
+
+**6. Not offered.** The sign as a check of `?x` in place, `?x ?: Int64, isInt(?x)`, which is one
+reading of the user's "` ?x  ?: A`  for check". After decision 35 it would test and not narrow, so
+`isInt(?x)` would still be refused.
+
+**7. The question.** Is the rule of point 1 the reading of the sign `?:`?
+
+**Decided 2026-12-21: the sign is dropped** (decision 36). The user: "Let drop  ?:   (I have
+thinking,  that ?: is a lexem)". Narrowing is written with `narrow`, by its name. The rule of
+point 1 is not taken.
+
+
+### 2.34 What is left before the approval of the text (2026-12-21)
+
+**What this section is for.** The open questions of the list of 2026-12-21 are all answered
+(decisions 31 to 36). Four smaller things are left before the whole draft is put up for approval.
+Each is mine, and none is asked without its context. They are asked one at a time.
+
+**1. One sentence the draft does not have: a proven value that `<=>` joins with a new variable,
+and a part of a proven value.** Decision 34 says what `<=>` does with a value that has no proof.
+The draft says nothing of the other direction. The whole file
+(`docs/measurements/060-rewrite/tickets/join-proven.anthill`, without its comment lines at the
+top):
+
+```anthill
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  sort Colour
+    entity red
+    entity green
+  end
+  import m.Colour.{red, green}
+
+  sort Duo
+    entity duo(a: Colour, b: Colour)
+  end
+  import m.Duo.{duo}
+
+  operation inc(y: Int64) -> Int64 = y + 1
+
+  rule isColour(?c: Colour) :- true
+  rule someDuo(?d: Duo) :- ?d <=> duo(a: green, b: red)
+
+  -- a new variable that `<=>` joins with the result of an operation
+  rule twice(?n: Int64, ?z) :- ?r <=> inc(?n), ?z <=> inc(?r)
+
+  -- a part of a value that an earlier goal gives at a typed column
+  rule viaDuo() :- someDuo(?d), ?d <=> duo(a: ?a, b: ?b), isColour(?a)
+  rule firstOf(?a: Colour) :- someDuo(?d), ?d <=> duo(a: ?a, b: ?b)
+end
+```
+
+| query | today (measured) |
+|---|---|
+| `twice(5, ?z)` | `?z = 7` |
+| `viaDuo()` | true |
+| `firstOf(?a)` | `?a = green` |
+
+What the draft's §3 says of them, read word for word:
+
+- `twice`: at the call `inc(?r)`, `?r` must be proven. `?r` is a new variable, and `<=>` joins it
+  with the result of `inc(?n)`. The list of proofs has "the result of an operation with no
+  effect", and no line for a variable that `<=>` joins with it. So the text does not say that
+  `twice` loads. It must: `?r` is that result.
+- `viaDuo`: at `isColour(?a)`, `?a` must be proven. `?a` is a part of `?d`, and `someDuo` gives
+  `?d` at a typed column. The list has "or a part of one" only for the clause's own typed columns.
+
+The change:
+
+*Draft now* (§3, the first two lines of the list):
+
+> - one of the clause's own typed columns, or a part of one;
+> - a value an earlier goal of the body gives at a typed column of the same type;
+
+*New:* the first line loses "or a part of one", and two sentences follow the list:
+
+> - one of the clause's own typed columns;
+> - a value an earlier goal of the body gives at a typed column of the same type;
+> - …
+>
+> A part of a proven value is proven, at the type of its field. `<=>` makes its two sides one
+> value: a new variable that `<=>` joins with a proven value is proven.
+
+with `twice` and `viaDuo` as its example.
+
+*Why:* it is how the load types a clause body today (proposal 068), and the text of 060 should
+say it beside decision 34, which is the other direction.
+
+The question: shall the draft's §3 say this, so that `twice` and `viaDuo` load?
+
+*The user, 2026-12-21: "Yes". Then, while the two sentences were being written in: "I'm not sure,
+that we want to duplicate type deduction here. Il" (the message ends there). Held: nothing of
+this point is in the draft. The comparison with the typing that is already written is §2.35.
+Decided there (decision 37): the two sentences are not written, and `twice` and `viaDuo` load by
+the typing.*
+
+**2. A new variable inside a construction** (my note, §5, item 18).
+
+```anthill
+rule mk() :- ?p <=> duo(a: red, b: ?c), isColour(?c)
+```
+
+`?p` and `?c` are both new. `?c` stands at a typed field of `duo`. The draft gives a new variable
+its exception at a typed column of a rule, where the rule's fill gives it values. At a field
+nothing gives it a value. Here the next goal, `isColour(?c)`, does. Where the construction is a
+pattern over a proven value, point 1 covers it. I have not worked out one rule for the rest, and
+no measurement helps, because the rule is not built. Proposed: a point of the draft's §10, "not
+decided", settled when stage S1 of the build counts what the rules refuse. Not asked yet.
+
+*Checked 2026-12-21 against the decisions, after decision 37. It is no open question. Two cases.*
+
+- *The construction, `mk`.* Each position of `?p` and of `?c` declares a type, and none is an
+  untyped column. The typing gives both their types. The clause loads, and no rule is needed.
+- *A pattern over a value with no proof.* The whole file is
+  `docs/measurements/060-rewrite/tickets/field-pattern.anthill`. Its clause `rule viaPattern() :-
+  src(?x), ?x <=> square(s: ?n), isInt(?n)` has the shape of `viaPart` in §2.30, point 4, whose
+  table says "refused: `?h` is a part of `?l`". The user confirmed that sentence (decision 34). So
+  `viaPattern` is refused, and the program narrows the value first: `rule viaNarrowP() :- src(?x),
+  narrow[Square](?x, ?y), ?y <=> square(s: ?n), isInt(?n)`. Measured today: both are true.
+  Nothing is added to the draft.
+
+*A note for stage S1, mine and not asked.* The sentence of decision 34 refuses some clauses that
+pass no wrong value. A value built with `square` always holds an `Int64` at `s`, because each
+construction is checked where it is written (measured today: `fact bad(square(s: "junk"))` is
+refused at load, `field-junk-fact.anthill`). The count of stage S1 will show how many such clauses
+programs have.
+
+**3. Where `narrow` is declared.** The sign is dropped (decision 36), so a program that narrows
+writes the name, and imports it. Two places:
+
+| | the import | for it |
+|---|---|---|
+| `anthill.prelude` | `import anthill.prelude.{Int64, narrow}` | it is an everyday name, and its text uses nothing of `anthill.reflect` |
+| `anthill.reflect` | `import anthill.reflect.{narrow}` | it stands beside `SortDomain`, whose check its typed column runs |
+
+Recommended: `anthill.prelude`. Not asked yet.
+
+*2026-12-21: not asked. It stays point 5 of the draft's §10, and is chosen when the rule is
+built.*
+
+**4. The size.** A proposal is at most about 2 000 words. The draft has about 4 790, counted
+2026-12-21, without the changes to 077:
+
+| part of the draft | words |
+|---|---|
+| "The rule" | 264 |
+| §1 A typed column | 317 |
+| §2 A column with no written type | 139 |
+| §3 The caller proves what it passes | 1 072 |
+| §4 Clauses of one rule at different types | 985 |
+| §5 Facts | 162 |
+| §6 The rule head as a term | 308 |
+| §7 A requirement at a rule's type parameter | 116 |
+| §8 A value the program writes | 360 |
+| §9 What was weighed | 584 |
+| §10 Not decided | 310 |
+
+The draft's own plan was two files: 060 with "The rule", §1 to §3, §5, §7, §9 and §10, and 060.2
+with §4, §6 and §8. The first of them would have about 2 960 words. Proposed: three files, each
+with its own "what was weighed" and "not decided":
+
+| file | holds | words, about |
+|---|---|---|
+| 060 | "The rule", §1, §2, §3, §7 | 1 910, and its part of §9 and §10 |
+| 060.2 | §4, §5, §6: which clause a goal takes, facts, the rule head as a term | 1 460, and its part |
+| 060.3 | §8: a value the program writes, and the written domain | 360, and its part |
+
+060 is then at the limit, so §3 is cut where it says a thing twice. Shown with the approval. Not
+asked yet.
+
+*Counted again 2026-12-21, after decision 37. This replaces the table above.* The draft has about
+4 900 words. The two files of the draft's old plan would have about 3 180 and 1 800. Three files
+hold it with no section cut, and the draft's header now says so:
+
+| file | sections of the draft | words, about |
+|---|---|---|
+| 060 | the rule, §1, §2, §7, §8 | 1 650 |
+| 060.2 | §3 | 1 530 |
+| 060.3 | §4 to §6 | 1 910 |
+
+Each count has the file's lines of §9 and §10, and about 120 words of header. The split changes
+no sentence of a section. This is mine: the word limit is the repository's rule, and which
+section goes where is not a decision of the language.
+
+**5. Then: the approval of the whole text.** In five readings: §2.36.
+
+
+### 2.35 The draft's list of proofs says the typing a second time (the user, 2026-12-21; decided the same day: way A, decision 37)
+
+**What this section is for.** Point 1 of §2.34 proposed two more sentences for the draft's §3.
+The user answered "Yes". Then, while they were being written in: "I'm not sure, that we want to
+duplicate type deduction here. Il" (the message ends there). So the "Yes" is not recorded as a
+decision, and nothing of point 1 is in the draft. This section shows where the type deduction is
+written today, what the draft says a second time, and a text of §3 that says it once.
+
+**1. Where the type deduction is written today.** `docs/kernel-language.md`, §5.3 "Rule". Two
+paragraphs, word for word, each cut where `[…]` stands:
+
+> What a rule variable's type is at load is read off the whole clause, as an operation body's
+> variables are: one typing over the clause's variables, in any order of its goals, from every
+> position that declares a type. These are the head's bound; an operation's parameters and its
+> result, in a value slot and as the result column of `f(a₁…aₙ, ?r)`; a constructor's fields and
+> its result; an entity goal's fields; a rule goal's columns; and a field read […]
+
+> **The two sides of a `<=>`, `===` or `!==` goal are held to one type** […] So the value a typed
+> variable holds in a rule body is of its type, which is what lets a call pass on what the typer
+> knows of an argument.
+
+Proposal 068, §3, adds that an operation's call written in a rule body is typed as in an operation
+body.
+
+**2. What the draft says a second time.**
+
+| the draft's §3 | kernel-language §5.3 |
+|---|---|
+| "one of the clause's own typed columns, or a part of one" | "the head's bound"; "a constructor's fields"; "a field read" |
+| "a value an earlier goal of the body gives at a typed column of the same type" | "a rule goal's columns"; "an entity goal's fields" |
+| "the result of an operation with no effect, at its declared type" | "an operation's parameters and its result" |
+| proposed in §2.34, point 1: "A part of a proven value is proven, at the type of its field." | "a constructor's fields and its result"; "a field read" |
+| proposed in §2.34, point 1: "a new variable that `<=>` joins with a proven value is proven" | "The two sides of a `<=>` … goal are held to one type" |
+
+One line of the draft's list is not in §5.3: "a value the program writes there, if the type's
+check holds of it when the load runs it". It is this proposal's own, and the draft's §8 says it
+in full.
+
+Each gap I found in the draft's list was a thing the typing already does: the two sentences of
+§2.34, point 1, and the construction of point 2 (`?p <=> duo(a: red, b: ?c)`, where the typing
+gives `?c` the type of the field). A second list has to be kept equal to the first by hand.
+
+**3. Three ways.**
+
+| way | the draft's §3 | `twice`, `viaDuo` (§2.34, point 1) |
+|---|---|---|
+| A | has no list. One sentence says that a value is proven at the type the clause's typing gives it, and points to kernel-language §5.3. The section keeps the rules that are this proposal's own (point 4). | load: the typing gives `?r` and `?a` their types |
+| B | keeps its list of four lines, and gets no new sentence | the text does not say |
+| C | keeps its list, and gets the two sentences of §2.34, point 1. This is what the "Yes" was given to. | load: the list says so |
+
+**4. What is this proposal's own in §3.** It stays in each way.
+
+- A variable at an untyped column has no proof, wherever that goal is written (decisions 6 and
+  28). This is not the typing's rule. The typing alone gives `?l` of `rule viaSrcLate() :-
+  isInts(?l), src(?l)` the type of `isInts`'s column. This rule is what refuses the clause.
+- The same for what `<=>` joins with such a variable (decision 34).
+- A variable that the rule head types is proven in the whole body (decision 30).
+- A new variable is not passed to an operation (decision 33).
+- `narrow` gives a value a type, and a written check gives none (decisions 31 and 35).
+- A value the program writes is checked when the load runs (the draft's §8).
+
+**5. Way A: the text.** Six passages of the draft's §3 change. The examples do not.
+
+(a) The opening.
+
+*Draft now:*
+
+> In a clause body, the load proves each value passed at a typed position. A value is proven if it
+> is one of these:
+>
+> - one of the clause's own typed columns, or a part of one;
+> - a value an earlier goal of the body gives at a typed column of the same type;
+> - a value the program writes there, if the type's check holds of it when the load runs it (§8);
+> - the result of an operation with no effect, at its declared type.
+
+*New:*
+
+> In a clause body, the load proves each value passed at a typed position. The proof is the typing
+> of the clause. The load types a clause as it does today (kernel-language §5.3): one typing over
+> the whole clause, from every position that declares a type. A value is *proven* at a type if
+> that typing gives it the type. This proposal changes one thing in the typing: a column with no
+> written type declares none (§2). It adds the rules of this section. A value the program writes
+> is checked too, when the load runs (§8).
+
+*Corrected 2026-12-21, before the approval of §3:* the last three sentences. See §2.36, reading 2,
+(1).
+
+(b) In "A variable at an untyped column has no proof."
+
+*Draft now:* "The second line above does not hold for it."
+
+*New:* "It has none even where another goal has it at a typed column."
+
+(c) In "A variable that the rule head types is proven in the whole body."
+
+*Draft now:* "That is the first line above."
+
+*New:* the sentence is taken out.
+
+(d) The new variable.
+
+*Draft now:* "At a typed column of a rule it needs no proof, if no goal has it at an untyped
+column: the rule's fill gives it values."
+
+*New:* "At a typed column of a rule it has the column's type, and the rule's fill gives it
+values."
+
+*Taken back 2026-12-21, before the approval of §3:* the pushed sentence stands again. See §2.36,
+reading 2, (2).
+
+(e) In "`narrow` gives a value a type."
+
+*Draft now:* "After the goal, `?y` is proven an `A`, by the second line above."
+
+*New:* "After the goal, `?y` is proven an `A`: it stands at a typed column."
+
+(f) Before the example.
+
+*Draft now:* "A value with none of these has no proof."
+
+*New:* "A value that the typing gives no type has no proof."
+
+*As written into the draft, 2026-12-21:* "A value with no proof is not passed at a typed
+position." This differs from the line above. The line above, read with the sentence after it
+("The load refuses the clause"), says that a clause is refused for any value with no type. That
+is wrong: `?l` of `viaSrcNarrowed` has no type, and the clause loads. A clause is refused where
+such a value is passed at a typed position.
+
+**6. What way A does to the points of §2.34.**
+
+- Point 1: nothing is added to the draft. `twice` and `viaDuo` load, by the typing.
+- Point 2, the construction `rule mk() :- ?p <=> duo(a: red, b: ?c), isColour(?c)`: it loads, by
+  the typing. `?c` is a `Colour` at the field and at `isColour`'s column. No rule is needed.
+- Point 2, what is left: a pattern over a value with no type. It is one program,
+  `docs/measurements/060-rewrite/tickets/field-pattern.anthill`, with `rule viaPattern() :-
+  src(?x), ?x <=> square(s: ?n), isInt(?n)`. Measured today: `viaPattern()` is true, and so is
+  `viaNarrowP()`, which narrows `?x` first. It is asked next, on its own, with its program. Not
+  asked here.
+
+**7. What way A costs.** A reader of 060 must know the paragraph of kernel-language §5.3. And
+two sentences of that paragraph change when the rewrite is built:
+
+- "A rule goal reads the callee's columns as the callee's clauses type them, the same for a
+  written and an inferred column". After the rewrite a column has the type its rule head writes,
+  and no other (the draft's §2, decision 8).
+- "A variable no position types stays open, and a call at it is dispatched by the value when it
+  runs." After the rewrite such a variable is not passed at a typed position (decision 17).
+
+`docs/kernel-language.md` is not changed now. It changes when the rules are built.
+
+**8. What I recommend.** Way A. One place says how a type is found. The draft gets shorter. A gap
+between two lists cannot open again.
+
+**9. The question.** Is way A what you mean: the draft's §3 has no list of its own, and points to
+the typing of kernel-language §5.3?
+
+**Decided 2026-12-21: way A** (decision 37). The user: "ok". The six passages of point 5 and a
+line in §9 are in the draft.
+
+
+### 2.36 The approval of the text: five readings (2026-12-21)
+
+**What this section is for.** The questions of the list of 2026-12-21 are answered (decisions 31
+to 37). What is left of stage S0 is the approval of the text. The draft has about 4 900 words, too
+many for one reading. It is read in the order of the file, in five readings. This section says
+what each reading holds, and keeps what the user answers.
+
+The text is `docs/design/060-draft.md`. Nothing of it is in `docs/proposals/` until all five are
+approved.
+
+| reading | what is read | words | the user's answer |
+|---|---|---|---|
+| 1 | "The rule", §1 "A typed column", §2 "A column with no written type" | 740 | approved 2026-12-21: "yes, approved" |
+| 2 | §3 "The caller proves what it passes" | 1 140 | asked 2026-12-21 |
+| 3 | §4 "Clauses of one rule at different types", §5 "Facts", §6 "The rule head as a term" | 1 480 | |
+| 4 | §7 "A requirement at a rule's type parameter", §8 "A value the program writes", §9 "What was weighed", §10 "Not decided" | 1 450 | |
+| 5 | the six changes to proposal 077, after §10 | 1 080 | |
+
+**Reading 1: what changed in it since the text was pushed** (commit 5586fa5f9, 2026-12-21; read
+off `git diff`). One sentence of the text, and the note on size in the header. The sentence is
+listed, old and new, in §2.32.
+
+| where | pushed | now | decision |
+|---|---|---|---|
+| "The rule", item 3 | "If nothing proves it, the load refuses the clause and names the check to write." | "If nothing proves it, the load refuses the clause, and says to narrow the value (§3)." | 35 |
+| the header, "Size" | two files | three files, with their word counts | §2.34, point 4 |
+| §1, §2 | | no sentence changed | |
+
+**The question of reading 1.** Is the text of "The rule", §1 and §2 approved as it stands?
+
+**Approved 2026-12-21.** The user: "yes, approved".
+
+**Reading 2: §3.** Before it was asked, §3 was read once more against §4 to §6, and two sentences
+written the same day for decision 37 were corrected. Both are shown to the user as old and new
+with the question.
+
+(1) The opening.
+
+*As written for decision 37:* "This proposal changes one thing in the typing: a column with no
+written type declares none (§2). It adds the rules of this section. A value the program writes is
+checked too, when the load runs (§8)."
+
+*Now:*
+
+> This proposal changes what the typing reads of a rule that a goal calls. It reads the types that
+> the heads of the rule's clauses write, and nothing else. A column with no written type declares
+> none (§2). Where the clauses write different types at a column, the goal takes the clauses that
+> apply to it (§4).
+>
+> The rest of this section is what this proposal adds to the typing. A value the program writes is
+> checked too, when the load runs (§8).
+
+*Why:* "one thing" was wrong. §4 changes the typing too: kernel-language §5.3 says today that "a
+column's type is the join of its clauses'", and §4 has the goal take the clauses that apply.
+
+(2) The new variable.
+
+*As written for decision 37:* "At a typed column of a rule it has the column's type, and the
+rule's fill gives it values."
+
+*Now, the sentence as it was pushed:* "At a typed column of a rule it needs no proof, if no goal
+has it at an untyped column: the rule's fill gives it values."
+
+*Why:* the pushed sentence names no list, so decision 37 did not ask for a change. And the
+changed one was wrong where the clauses of a rule write different types at the column. §4 says
+that `?x` in the goal `p(?x, ?y)` "is new and has no type", and is matched with both clauses of
+`p`.
+
+**The question of reading 2.** Is the text of §3 approved as it stands?
 
 
 ## 3. What becomes problematic
@@ -4646,9 +5877,11 @@ The form of a typed head is decided too (decision 13). What it leaves open is §
 5a. A refined type over another sort (`OddInt` over `Int64`, §2.20): a proposal of its own, later.
 5b. An operation body that builds a value of a sort with a written domain from a variable part:
    decided by decision 25 (§2.22). Refused at load for now. The lasting answer is a constructor
-   with a proof, proposal 072; the note is on its ticket, WI-20261017-WPBXQ. Open: whether the
-   hand-written block at a sort with constructors is refused too until 072 is built (§2.22,
-   point 8).
+   with a proof, proposal 072; the note is on its ticket, WI-20261017-WPBXQ. Whether the
+   hand-written block at a sort with constructors is refused too until 072 is built: decided
+   2026-12-20, "reading 1" (§2.22, point 8): it is not; only the operation is refused. This line
+   still said "open" on 2026-12-21, and I listed the point to the user as open by mistake. The
+   user's "4 - yes" to that row, which was worded as an either-or, changes nothing.
 5c. `enum Circle requires Shape` says every `Circle` is a `Shape`, and `Shape`'s written domain
    lists one circle (§2.18). It follows from decisions 7, 23 and 24 (decision 26; §2.18, point 6):
    the written domain decides, and a `Circle` passed at `Shape` needs a written check.
@@ -4664,7 +5897,8 @@ The form of a typed head is decided too (decision 13). What it leaves open is §
 10. A shorter spelling of a written check (§2.24): the type on the variable at the goal,
    `src(?l: List[Int64])`, as a query reads it today, or a short relation of the standard library.
    Asked 2026-12-20; not decided. The user's `narrow[A](?x, ?y: A)` (§2.25, 2026-12-21) is such a
-   relation, and needs no addition to the decided rules; asked there.
+   relation, and needs no addition to the decided rules; asked there. Decided by decision 31:
+   `narrow`, with the short sign `?:`.
 11. Decided by decision 28 (§2.26, point 6): the order of a typed goal and an untyped goal on one
    variable does not decide. Both orders are refused.
 12. The draft's sentence on a variable that no earlier goal binds, at an operation's parameter
@@ -4678,9 +5912,30 @@ The form of a typed head is decided too (decision 13). What it leaves open is §
 15. An operation written in front of the goal that gives its argument. With an untyped source and
    a check written after the call (`lenCheckSrc`), decision 28 refuses it. With a typed goal as
    the source it loads, today too, and its run calls the operation with a wrong value (§2.27,
-   point 4). Not asked yet; it is the next question.
+   point 4). Decided by decision 33 (§2.29, way 1): the load refuses the call.
 16. `narrow` (item 10): one of its arguments, that no order of goals can make a clause unsound, is
-   measured wrong for one order (§2.27, point 5). The question of §2.25, point 7, comes after
-   item 15.
+   measured wrong for one order (§2.27, point 5); decision 33 refuses that order at load.
+   `narrow` itself is decided (decision 31). Whether a written check stays a proof once `narrow`
+   is there: decided by decision 35 (§2.31, way 2): it does not.
 17. Decided by decision 30 (§2.28): a typed column of the clause is not refused after an untyped
    goal has it. Its value is tested at the moment it gets it (decision 29).
+18. A new variable at a typed field of an entity, in a term that `<=>` builds: `?p <=> pair(a: red,
+   b: ?c)` with `?c` new. The draft's §3 names an entity's typed field a typed position, and
+   gives a new variable its exception only at a typed column of a rule. My note, 2026-12-21; not
+   examined and not asked. Proposed in §2.34, point 2: a point of the draft's §10. Checked
+   2026-12-21: the construction loads by the typing (decision 37), and a pattern over a value with
+   no proof is decision 34's `viaPart`. No open question; nothing added to the draft.
+19. The exact reading of the sign `?:` (decision 31). Asked 2026-12-21 in §2.33. Decided by
+   decision 36: the sign is dropped.
+20. The namespace of the standard library that declares `narrow`. Not chosen. The two places are
+   in §2.34, point 3. Not asked: it stays point 5 of the draft's §10, chosen when the rule is
+   built.
+21. A new variable that `<=>` joins with a proven value, `?r <=> inc(?n), ?z <=> inc(?r)`, and a
+   part of a proven value that an earlier goal gives. The draft has no sentence that says they are
+   proven; decision 34 says the other direction only. Asked 2026-12-21 in §2.34, point 1, with its
+   program. The user: "Yes", and then "I'm not sure, that we want to duplicate type deduction
+   here." §2.35 shows that kernel-language §5.3 already says both. Decided by decision 37: the
+   draft's §3 points to that typing and has no list of its own.
+22. The size of the draft, and the split into three files (§2.34, point 4). Counted 2026-12-21;
+   the plan is in the draft's header. Mine, not asked.
+23. The approval of the text, in five readings (§2.36). Reading 1 asked 2026-12-21.

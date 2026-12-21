@@ -1,0 +1,10 @@
+-- 2026-12-21: a goal that no clause applies to (the draft's §10, point 3a; 060-rewrite.md §2.1,
+-- decision 32). `p` has a clause at Int64 and a clause at String; `true` is a Bool.
+namespace m
+  import anthill.prelude.{Int64, String, Bool}
+
+  rule p(?x: Int64, ?y: String) :- ?y <=> "Int"
+  rule p(?x: String, ?y: String) :- ?y <=> "String"
+
+  rule q(?y) :- p(true, ?y)
+end

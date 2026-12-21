@@ -1,0 +1,21 @@
+-- 2026-12-21: THE program of 060-rewrite.md §2.29. An operation called with a new variable: a
+-- variable that is not in the rule head and in no earlier goal of the body. One value has one
+-- name: every rule calls it `?n`. Every rule is a typed program as a person writes it; nothing is
+-- lowered by hand. Queries: opFirst(?x), opLast(?x), opInRule(?x).
+namespace m
+  import anthill.prelude.{Int64, String}
+
+  rule src2(?n) :- ?n <=> 5
+  rule src2(?n) :- ?n <=> "junk"
+
+  -- an operation that says so when it is given a value that is not 5
+  operation inc5(n: Int64) -> Int64 = match n
+    case 5 -> 6
+
+  rule ownI(?n: Int64) :- src2(?n)
+  rule useInt(?n: Int64, ?x) :- ?x <=> inc5(?n)
+
+  rule opFirst(?x) :- ?x <=> inc5(?n), ownI(?n)
+  rule opLast(?x) :- ownI(?n), ?x <=> inc5(?n)
+  rule opInRule(?x) :- useInt(?n, ?x), ownI(?n)
+end
