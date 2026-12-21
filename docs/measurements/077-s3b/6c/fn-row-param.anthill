@@ -1,0 +1,7 @@
+namespace m
+  import anthill.prelude.{Int64, Cell, Unit, Modify}
+  operation setK(k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit effects {Modify[k]} = Cell.set(k, 5)
+  rule colKJ(?f: (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}) :- true
+  fact vals("K", setK)
+  rule atColumn(?t) :- vals(?t, ?f), colKJ(?f)
+end

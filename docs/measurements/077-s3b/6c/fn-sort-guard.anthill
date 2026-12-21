@@ -1,0 +1,13 @@
+namespace m
+  import anthill.prelude.{Int64}
+  import anthill.reflect.{SortDomain}
+  sort FH[E]
+    entity fholder(h: E)
+  end
+  operation inc(x: Int64) -> Int64 = x + 1
+  fact fholder(h: inc)
+  sort Fwd[A]
+    rule go(?t) :- SortDomain[T = A], FH[E = A].fholder(h: ?t)
+  end
+  rule atGuard(?t) :- Fwd[A = (Int64) -> Int64].go(?t)
+end

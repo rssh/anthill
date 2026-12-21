@@ -1,0 +1,23 @@
+namespace m
+  import anthill.prelude.{Int64, Cell, Unit, Modify}
+  sort FH[E]
+    entity fholder(h: E)
+  end
+  operation mkW(k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]} = lambda (u: Cell[V = Int64]) -> Cell.set(k, 5)
+  operation mkU(k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]} = lambda (u: Cell[V = Int64]) -> Cell.set(u, 5)
+  operation setK(k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit effects {Modify[k]} = Cell.set(k, 5)
+  fact fholder(h: mkW)
+  fact fholder(h: mkU)
+  fact fholder(h: setK)
+  rule atW(?t) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
+  rule atU(?t) :- FH[E = (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]}].fholder(h: ?t)
+  rule atKJ(?t) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[k]}].fholder(h: ?t)
+  rule atXY(?t) :- FH[E = (x: Cell[V = Int64], y: Cell[V = Int64]) -> Unit @ {Modify[x]}].fholder(h: ?t)
+  rule atKJj(?t) :- FH[E = (k: Cell[V = Int64], j: Cell[V = Int64]) -> Unit @ {Modify[j]}].fholder(h: ?t)
+  rule colW(?f: (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[k]}) :- true
+  rule colU(?f: (k: Cell[V = Int64]) -> (u: Cell[V = Int64]) -> Unit @ {Modify[u]}) :- true
+  fact vals("W", mkW)
+  fact vals("U", mkU)
+  rule atColumnW(?t) :- vals(?t, ?f), colW(?f)
+  rule atColumnU(?t) :- vals(?t, ?f), colU(?f)
+end

@@ -1,0 +1,58 @@
+== map-column
+-- atSI(?t): ?t = "si" residual: domain(<Map>, Map[K = String, V = Int64]) ?t = "ii" residual: domain(<Map>, Map[K = String, V = Int64]) 2 solution(s), 2 conditional (residual goals undischarged)
+== map-check
+  refused at 8:39: type mismatch in check.body (rule): expected a `SortDomain` the provisions build at the goal's bracket, `SortDomain[T = Map[K = String, V = Int64]]`, got no provider answers `anthill.reflect.SortDomain[T = anthill.prelude.Map[K = anthill.prelude.String, V = anthill.prelude.Int64]]` (`anthill.prelude.Map` has no domain, so no provider answers `anthill.reflect.SortDomain` at it: a sort with no constructors has no domain when it declares a rule, an operation that returns a `Relation`, which runs through its provider's dictionary: a value typed at it is its provider, which checks it — a test not built yet (proposal 077 question 9, refined 2026-12-05))
+== hashset-column
+-- atHS(?t): ?t = "i" ?t = "s" 2 solution(s)
+== set-column
+-- atSet(?t): no solutions
+== stream-column
+-- atStream(?t): ?t = "i" 1 solution(s)
+== cell-column
+  refused at 3:39: type mismatch in m.cI.effects (op-effects): expected declared: [], got undeclared effect: Modify[T = result]
+  refused at 4:40: type mismatch in m.cS.effects (op-effects): expected declared: [], got undeclared effect: Modify[T = result]
+== fn-fact
+-- atFn(?t): no solutions
+-- atNamed(?t): no solutions
+-- atInt(?t): ?t = 7 1 solution(s)
+== fn-params
+-- atPure(?t): no solutions
+-- atError(?t): no solutions
+-- atTwo(?t): no solutions
+-- atAB(?t): no solutions
+-- atPQ(?t): no solutions
+-- atStr(?t): no solutions
+-- atInt(?t): ?t = 7 1 solution(s)
+== fn-runtime
+-- atColumnPure(?t): no solutions
+-- atColumnTwo(?t): no solutions
+-- atColumnAB(?t): no solutions
+-- atArrowTwo(?t): no solutions
+-- atArrowAB(?t): no solutions
+-- atGuardPure(?t): no solutions
+-- atGuardError(?t): no solutions
+-- atGuardTwo(?t): no solutions
+-- atGuardAB(?t): no solutions
+-- atGuardPQ(?t): no solutions
+-- atGuardInt(?t): ?t = 7 1 solution(s)
+== fn-nested
+-- atW(?t): no solutions
+-- atU(?t): no solutions
+-- atKJ(?t): no solutions
+-- atXY(?t): no solutions
+-- atKJj(?t): no solutions
+-- atColumnW(?t): ?t = "W" 1 solution(s)
+-- atColumnU(?t): ?t = "U" 1 solution(s)
+== fn-generic
+-- atPure(?t): ?t = idf 1 solution(s)
+-- atTwo(?t): ?t = idf 1 solution(s)
+-- atStr(?t): ?t = idf 1 solution(s)
+== tuple-runtime
+-- atGuardPair(?t): ?t = (1, 2) ?t = (1, "x") ?t = (a: 1, b: 2) ?t = 5 4 solution(s)
+-- atGuardAB(?t): ?t = (1, 2) ?t = (1, "x") ?t = (a: 1, b: 2) ?t = 5 4 solution(s)
+-- atPair(?t): ?t = (1, 2) 1 solution(s)
+-- atAB(?t): ?t = (a: 1, b: 2) 1 solution(s)
+== fn-sort-guard
+  refused at 10:39: type mismatch in go.body (rule): expected a `SortDomain` the clause holds at `_`, which names the type this goal over `fholder`'s facts selects them by when it runs, got the goal is at the clause's type parameter `_`, and the clause holds no `SortDomain` there: a goal over facts selects them by their type, and reads no type off a value (proposal 060.1 §9 items 4 and 6) — write the guard, `:- SortDomain[T = _]`
+== fn-row-param
+  refused at 6:44: type mismatch in atColumn.body (rule): expected a function that performs no effect, got a function handed to `m.colKJ`, which performs `Modify[T = k]`, and a rule body performs no effect

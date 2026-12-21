@@ -215,7 +215,8 @@ pub(crate) fn fact_key_any(kb: &mut KnowledgeBase) -> TermId {
     kb.alloc(Term::Ref(sym))
 }
 
-/// The key `__fact_type(slots…)` ([`FACT_KEY_FUNCTOR`]).
+/// The key `__fact_type(slots…)` ([`FACT_KEY_FUNCTOR`]), its slots as they are: a fact's are
+/// spelled by [`canonical_fact_key`], a goal's by [`goal_fact_key_term`].
 pub(crate) fn fact_key_term(kb: &mut KnowledgeBase, slots: &[TermId]) -> TermId {
     let functor = kb.intern(FACT_KEY_FUNCTOR);
     kb.alloc(Term::Fn {
@@ -223,6 +224,219 @@ pub(crate) fn fact_key_term(kb: &mut KnowledgeBase, slots: &[TermId]) -> TermId 
         pos_args: SmallVec::from_slice(slots),
         named_args: SmallVec::new(),
     })
+}
+
+/// A goal's key ([`fact_key_term`]), each function type in a slot spelled as a key spells one
+/// ([`key_type_unnamed`]).
+fn goal_fact_key_term(kb: &mut KnowledgeBase, slots: &[TermId]) -> TermId {
+    let slots: Vec<TermId> = slots
+        .iter()
+        .map(|slot| key_type_unnamed(kb, *slot, KeySide::Goal))
+        .collect();
+    fact_key_term(kb, &slots)
+}
+
+/// Which key [`key_type_unnamed`] spells: a fact's, filed in the tree, or a goal's, which selects
+/// the facts filed under a key it matches.
+#[derive(Clone, Copy)]
+pub(crate) enum KeySide {
+    Fact,
+    Goal,
+}
+
+/// 077 S3b.6c (kernel-language §4.4) — `ty`, a type in a fact key, with each function type in it
+/// spelled as the column test relates two function types, so a goal at a function type selects
+/// the facts whose value a column of that type admits ([`key_function_type`]):
+///  * an arrow and the `Function[A, B, E]` it stands for, which a `SortDomain` dictionary names
+///    when the goal runs, are spelled alike;
+///  * no names for its parameters: two function types that differ only in their parameters'
+///    names are one type. A name the type's own parts read (`k` of `(k: Cell[V = Int64]) -> Unit
+///    @ {Modify[k]}`) is read as the parameter it names ([`key_place`]), as unification renames
+///    one arrow's parameters to another's ([`function_parts_at_one_binders`]);
+///  * a positional parameter list, its labels `_1.._n`, has a wildcard at each label
+///    ([`positional_labels_wildcarded`]): it meets any labels by position, as a list of labels
+///    meets the same labels in the same order, and no other (`unify_arrow_params`).
+///
+/// A fact's wildcard is a variable, which the tree files as one; a goal's is `__any_type`
+/// ([`key_wildcard`]). `ty` itself where no function type in it changes.
+///
+/// MEASURED before (2026-12-20, `docs/measurements/077-s3b/6c/`, the `fn-` programs): no fact
+/// that holds a function was found at a function type. `fact fholder(h: inc)`, `inc(x: Int64)`,
+/// was filed under `Arrow(…, binders: [x])`; `FH[E = (Int64) -> Int64].fholder(h: ?w)` looked up
+/// an arrow with no binders, and `FH[E = (x: Int64) -> Int64]` found nothing either; a goal at a
+/// type a type parameter names looked up `Function[A, B, E]`.
+pub(crate) fn key_type_unnamed(kb: &mut KnowledgeBase, ty: TermId, side: KeySide) -> TermId {
+    key_type_at_depth(kb, ty, side, 0)
+}
+
+/// [`key_type_unnamed`] of `ty`, inside `depth` arrows of the key.
+fn key_type_at_depth(kb: &mut KnowledgeBase, ty: TermId, side: KeySide, depth: usize) -> TermId {
+    if let Some(spelled) = key_function_type(kb, ty, side, depth) {
+        return spelled;
+    }
+    let Term::Fn {
+        functor,
+        pos_args,
+        named_args,
+    } = kb.get_term(ty).clone()
+    else {
+        return ty;
+    };
+    let pos: SmallVec<[TermId; 4]> = pos_args
+        .iter()
+        .map(|arg| key_type_at_depth(kb, *arg, side, depth))
+        .collect();
+    let named: SmallVec<[(Symbol, TermId); 2]> = named_args
+        .iter()
+        .map(|(key, arg)| (*key, key_type_at_depth(kb, *arg, side, depth)))
+        .collect();
+    if pos == pos_args && named == named_args {
+        return ty;
+    }
+    kb.alloc(Term::Fn {
+        functor,
+        pos_args: pos,
+        named_args: named,
+    })
+}
+
+/// [`key_type_unnamed`] at a function type `depth` arrows deep, in either spelling — an arrow or
+/// a `Function[A, B, E]`, read as the unifier reads them ([`arrow_parts_extracted`]) — as one
+/// arrow with no binders: each of its own parameters a part reads named by its place
+/// ([`key_place`]), its parts spelled so, and a part a `Function` leaves out, which constrains
+/// nothing, a wildcard. `None` where `ty` is no function type.
+fn key_function_type(kb: &mut KnowledgeBase, ty: TermId, side: KeySide, depth: usize) -> Option<TermId> {
+    let view = TermIdView(ty);
+    let extracted = extract_callable_type(kb, &view);
+    let (param, result, row) = arrow_parts_extracted(kb, &extracted)?;
+    let row = row.map(|row| callable_row(kb, &view, row));
+    let mut at_places: HashMap<Symbol, Symbol> = HashMap::new();
+    for (i, place) in extracted_own_binders(kb, &extracted).unwrap_or_default().into_iter().enumerate() {
+        if let Some(place) = place {
+            let name = key_place(kb, depth, i);
+            at_places.insert(place, name);
+        }
+    }
+    let spell = |kb: &mut KnowledgeBase, part: Value| -> TermId {
+        let part = substitute_ref_syms_value(kb, &part, &at_places);
+        let term = crate::kb::node_occurrence::value_to_term(kb, &part).expect("a function type's part has a term");
+        key_type_at_depth(kb, term, side, depth + 1)
+    };
+    let param = match param {
+        Some(param) => {
+            let param = spell(kb, param);
+            positional_labels_wildcarded(kb, param, side)
+        }
+        None => key_wildcard(kb, side),
+    };
+    let result = spell(kb, result);
+    let row = match row {
+        Some(row) => {
+            let row = spell(kb, row);
+            key_row_in_order(kb, row)
+        }
+        None => key_wildcard(kb, side),
+    };
+    Some(kb.make_arrow_from_effects_rows_binders(param, result, row, None))
+}
+
+/// `row`, a function type's effect row in a key, with its effects in the order a row built from
+/// them has ([`KnowledgeBase::build_canonical_effects_rows`]): a row is a set, and a row written
+/// in a type keeps the order it was written in. `row` itself where it is no row of effects and row
+/// variables. MEASURED with the written order: over `two(k: Cell[V = Int64]) -> Unit effects
+/// {Error, Modify[k]}`, `FH[E = (c: Cell[V = Int64]) -> Unit @ {Modify[c], Error}]` found nothing.
+fn key_row_in_order(kb: &mut KnowledgeBase, row: TermId) -> TermId {
+    fn named(kb: &KnowledgeBase, t: TermId, key: &str) -> Option<TermId> {
+        let key = kb.lookup_symbol(key)?;
+        match kb.get_term(t) {
+            Term::Fn { named_args, .. } => named_args.iter().find(|(k, _)| *k == key).map(|(_, a)| *a),
+            _ => None,
+        }
+    }
+    fn effects(kb: &KnowledgeBase, e: TermId, out: &mut Vec<TermId>) -> bool {
+        match kb.effect_ctor_of(&TermIdView(e)) {
+            Some(EffectCtor::Merge) => match (named(kb, e, "left"), named(kb, e, "right")) {
+                (Some(left), Some(right)) => effects(kb, left, out) && effects(kb, right, out),
+                _ => false,
+            },
+            Some(EffectCtor::Present | EffectCtor::Absent | EffectCtor::Guarded) => {
+                out.push(e);
+                true
+            }
+            Some(EffectCtor::Open) => match named(kb, e, "tail").and_then(|t| kb.row_tail_var_of(t)) {
+                Some(tail) => {
+                    out.push(tail);
+                    true
+                }
+                None => false,
+            },
+            Some(EffectCtor::EmptyRow) => true,
+            None => false,
+        }
+    }
+    let Some(expr) = named(kb, row, "effects_expr") else {
+        return row;
+    };
+    let mut parts: Vec<TermId> = Vec::new();
+    if !effects(kb, expr, &mut parts) {
+        return row;
+    }
+    kb.build_canonical_effects_rows(&parts)
+}
+
+/// The name a key gives the `i`-th parameter (from 0) of an arrow `depth` arrows deep in it. A
+/// parameter is seen in its own arrow and in the arrows inside it, so the two numbers name it
+/// there, and an inner arrow's own parameter is not an outer one's: `(k: Cell[V = Int64]) -> (u:
+/// Cell[V = Int64]) -> Unit @ {Modify[k]}` is not `… @ {Modify[u]}`. MEASURED with the position
+/// alone (`_1` at every depth): a goal at either found a fact holding the other.
+fn key_place(kb: &mut KnowledgeBase, depth: usize, i: usize) -> Symbol {
+    kb.intern(&format!("__key_place_{depth}_{i}"))
+}
+
+/// A key's wildcard: a fact's is a variable, which the tree files as one, a goal's `__any_type`
+/// ([`FACT_KEY_ANY`]).
+fn key_wildcard(kb: &mut KnowledgeBase, side: KeySide) -> TermId {
+    match side {
+        KeySide::Fact => {
+            let name = kb.intern("key_wildcard");
+            let var = kb.fresh_var(name);
+            kb.alloc(Term::Var(Var::Global(var)))
+        }
+        KeySide::Goal => fact_key_any(kb),
+    }
+}
+
+/// `param`, an arrow's parameter list, with a wildcard for each label where the list is
+/// positional, its labels `_1.._n` in order ([`key_type_unnamed`]); `param` itself otherwise.
+fn positional_labels_wildcarded(kb: &mut KnowledgeBase, param: TermId, side: KeySide) -> TermId {
+    let TypeExtractor::NamedTuple(fields) = extract_type(kb, &TermIdView(param)) else {
+        return param;
+    };
+    let positional = fields
+        .iter()
+        .enumerate()
+        .all(|(i, (label, _))| crate::intern::is_positional_label_at(kb.local_name_of(*label), i));
+    if fields.is_empty() || !positional {
+        return param;
+    }
+    let element_sym = kb.resolve_symbol("anthill.prelude.NamedTupleElement");
+    let tuple_sym = kb.resolve_symbol("anthill.prelude.TypeExtractor.NamedTuple");
+    let (fields_key, name_key, type_key) = (kb.intern("fields"), kb.intern("name"), kb.intern("type"));
+    let elements: Vec<TermId> = fields
+        .iter()
+        .map(|(_, ty)| {
+            let label = key_wildcard(kb, side);
+            let ty = crate::kb::node_occurrence::value_to_term(kb, ty).expect("a parameter's type has a term");
+            let mut args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
+            args.push((name_key, label));
+            args.push((type_key, ty));
+            kb.make_entity_term(element_sym, SmallVec::new(), args)
+        })
+        .collect();
+    let list = kb.build_list(&elements);
+    let mut args: SmallVec<[(Symbol, TermId); 2]> = SmallVec::new();
+    args.push((fields_key, list));
+    kb.make_entity_term(tuple_sym, SmallVec::new(), args)
 }
 
 /// 077 S3.4 (060.1 §8.13, §9 item 4) — THE TYPE EACH GOAL OVER A PARAMETRIZED RELATION OF FACTS
@@ -302,7 +516,7 @@ pub(super) fn settle_fact_goals(
         match open {
             None => keys.push(FactGoalKey {
                 goal: Rc::clone(&goal.goal),
-                key: fact_key_term(kb, &slots),
+                key: goal_fact_key_term(kb, &slots),
             }),
             Some((param, unfixed)) if refuse && !refused_already(disagreements, st, &goal.goal) => {
                 let own = entity_goal_type(kb, goal);
@@ -343,7 +557,7 @@ pub(super) fn settle_fact_goals(
         if unfixed.is_empty() {
             keys.push(FactGoalKey {
                 goal: Rc::clone(&cited_goal.goal),
-                key: fact_key_term(kb, &slots),
+                key: goal_fact_key_term(kb, &slots),
             });
             continue;
         }
@@ -807,6 +1021,16 @@ fn bare_fact_key(
 /// order they first stand: the key a fact is filed under, one term for one type, so a fact
 /// filed again at the same type is left where it is.
 fn canonical_fact_key(kb: &mut KnowledgeBase, parts: &[Value]) -> TermId {
+    // Each function type as a key spells one ([`key_type_unnamed`]), before the variables are
+    // numbered: a positional parameter list's wildcards are variables, numbered with the rest.
+    let parts: Vec<Value> = parts
+        .iter()
+        .map(|part| {
+            let term = crate::kb::node_occurrence::value_to_term(kb, part).expect("a fact's type has a term");
+            Value::term(key_type_unnamed(kb, term, KeySide::Fact))
+        })
+        .collect();
+    let parts = &parts[..];
     let mut vars: Vec<VarId> = Vec::new();
     let mut seen = HashSet::new();
     for part in parts {
@@ -831,8 +1055,15 @@ fn canonical_fact_key(kb: &mut KnowledgeBase, parts: &[Value]) -> TermId {
 /// type key reads it when the goal runs: its provider's carrier type, each parameter a condition
 /// covers at the type its sub-dictionary names, and each other parameter the wildcard
 /// (`__any_type`, [`FACT_KEY_ANY`]): the selection is partial there, and the column's check keeps
-/// the rest out. A dictionary whose provider has no `SortDomain` entry — a tuple's, or an
-/// absence's — names no type the key reads: the wildcard.
+/// the rest out. A dictionary whose provider has no `SortDomain` entry — an absence's — names no
+/// type the key reads: the wildcard. A tuple's names its components, as at load.
+///
+/// 077 S3b.6c — a tuple's was the wildcard too, and a clause that types no column at the tuple
+/// checks nothing after the key. MEASURED before (2026-12-20): over `fact pholder(h: (1, 2))`,
+/// `(1, "x")`, `(a: 1, b: 2)` and `5`, `rule goR[A](?t) :- SortDomain[T = A], P[T =
+/// A].pholder(h: ?t)` answered all four at `goR[A = (Int64, Int64)](?t)`, and `P[T = (Int64,
+/// Int64)].pholder(h: ?t)`, written so, answers `(1, 2)`. With function types read
+/// ([`key_type_unnamed`]), `goR[A = (Int64, Int64) -> Int64](?t)` answered `inc(x: Int64)` too.
 pub(crate) fn sort_domain_dictionary_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
@@ -863,16 +1094,16 @@ pub(crate) fn sort_domain_dictionary_carrier_type(
 /// What [`dictionary_named_type`] reads a dictionary as.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DictionaryReading {
-    /// A goal's type key ([`sort_domain_dictionary_type`]). A tuple's dictionary names no type.
+    /// A goal's type key ([`sort_domain_dictionary_type`]).
     FactKey,
-    /// The type a clause's type variable is at ([`sort_domain_dictionary_carrier_type`]). A
-    /// tuple's dictionary names its components: the tuple's `SortDomain` dictionary bundles its
-    /// components' under their labels (`typing::rules::domain_dictionary_over`).
+    /// The type a clause's type variable is at ([`sort_domain_dictionary_carrier_type`]).
     Carrier,
 }
 
 /// The walk of [`sort_domain_dictionary_type`] and [`sort_domain_dictionary_carrier_type`]: each
-/// part the dictionary names no type for is `unnamed`'s.
+/// part the dictionary names no type for is `unnamed`'s. A tuple's dictionary names its
+/// components: the tuple's `SortDomain` dictionary bundles its components' under their labels
+/// (`typing::rules::domain_dictionary_over`).
 fn dictionary_named_type(
     kb: &mut KnowledgeBase,
     dict: &crate::eval::dictionary::Dictionary,
@@ -880,9 +1111,7 @@ fn dictionary_named_type(
     unnamed: &mut dyn FnMut(&mut KnowledgeBase) -> TermId,
 ) -> TermId {
     let carrier = dict.impl_sort();
-    if reading == DictionaryReading::Carrier
-        && kb.named_tuple_sort().map(|t| kb.canonical_sort_sym(t)) == Some(kb.canonical_sort_sym(carrier))
-    {
+    if kb.named_tuple_sort().map(|t| kb.canonical_sort_sym(t)) == Some(kb.canonical_sort_sym(carrier)) {
         if let Some(parts) = tuple_component_dictionaries(dict) {
             let mut fields: Vec<(Symbol, TermId)> = Vec::with_capacity(parts.len());
             for (label, sub) in parts {

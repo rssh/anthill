@@ -1,0 +1,9 @@
+namespace m
+  import anthill.prelude.{HashSet, Int64, String}
+  operation sI() -> HashSet[T = Int64] = HashSet.insert(HashSet.insert(HashSet.empty(), 1), 2)
+  operation sS() -> HashSet[T = String] = HashSet.insert(HashSet.empty(), "a")
+  rule anySet("i", ?s) :- ?s <=> sI()
+  rule anySet("s", ?s) :- ?s <=> sS()
+  rule inHS(?s: HashSet[T = Int64]) :- true
+  rule atHS(?t) :- anySet(?t, ?s), inHS(?s)
+end

@@ -1,0 +1,16 @@
+namespace m
+  import anthill.prelude.{Int64, String}
+  import anthill.reflect.{SortDomain}
+  sort P[T]
+    entity pholder(h: T)
+  end
+  fact pholder(h: (1, 2))
+  fact pholder(h: (1, "x"))
+  fact pholder(h: (a: 1, b: 2))
+  fact pholder(h: 5)
+  rule goR[A](?t) :- SortDomain[T = A], P[T = A].pholder(h: ?t)
+  rule atGuardPair(?t) :- goR[A = (Int64, Int64)](?t)
+  rule atGuardAB(?t) :- goR[A = (a: Int64, b: Int64)](?t)
+  rule atPair(?t) :- P[T = (Int64, Int64)].pholder(h: ?t)
+  rule atAB(?t) :- P[T = (a: Int64, b: Int64)].pholder(h: ?t)
+end

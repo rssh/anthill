@@ -1,0 +1,34 @@
+namespace m
+  import anthill.prelude.{Int64, Error}
+  import anthill.reflect.{SortDomain}
+  sort FH[E]
+    entity fholder(h: E)
+  end
+  operation inc(x: Int64) -> Int64 = x + 1
+  operation boom(x: Int64) -> Int64 effects {Error} = x
+  operation add(a: Int64, b: Int64) -> Int64 = a + b
+  operation plus(c: Int64, d: Int64) -> Int64 = c + d
+  operation pairSum(p: (Int64, Int64)) -> Int64 = 0
+  fact fholder(h: inc)
+  fact fholder(h: boom)
+  fact fholder(h: add)
+  fact fholder(h: plus)
+  fact fholder(h: pairSum)
+  fact fholder(h: 7)
+  sort Fwd[A]
+    rule go(?t: A) :- FH[E = A].fholder(h: ?t)
+    rule goArrow(?t: (A) -> Int64) :- FH[E = (A) -> Int64].fholder(h: ?t)
+  end
+  rule goR[A](?t) :- SortDomain[T = A], FH[E = A].fholder(h: ?t)
+  rule atColumnPure(?t) :- Fwd[A = (Int64) -> Int64].go(?t)
+  rule atColumnTwo(?t) :- Fwd[A = (Int64, Int64) -> Int64].go(?t)
+  rule atColumnAB(?t) :- Fwd[A = (a: Int64, b: Int64) -> Int64].go(?t)
+  rule atArrowTwo(?t) :- Fwd[A = (Int64, Int64)].goArrow(?t)
+  rule atArrowAB(?t) :- Fwd[A = (a: Int64, b: Int64)].goArrow(?t)
+  rule atGuardPure(?t) :- goR[A = (Int64) -> Int64](?t)
+  rule atGuardError(?t) :- goR[A = (Int64) -> Int64 @ {Error}](?t)
+  rule atGuardTwo(?t) :- goR[A = (Int64, Int64) -> Int64](?t)
+  rule atGuardAB(?t) :- goR[A = (a: Int64, b: Int64) -> Int64](?t)
+  rule atGuardPQ(?t) :- goR[A = (p: Int64, q: Int64) -> Int64](?t)
+  rule atGuardInt(?t) :- goR[A = Int64](?t)
+end

@@ -20190,7 +20190,12 @@ fn within_requirements_carriers(kb: &KnowledgeBase, goal: &Value) -> Vec<(usize,
 fn within_fact_type(kb: &mut KnowledgeBase, marker: &Value) -> Option<TermId> {
     let label = kb.lookup_symbol(WITHIN_FACT_TYPE)?;
     let entry = marker.named_arg(kb, label)?.to_value();
-    Some(fact_type_term(kb, &entry))
+    let key = fact_type_term(kb, &entry);
+    // 077 S3b.6c — each function type in it spelled as a key spells one
+    // ([`super::typing::key_type_unnamed`]): a dictionary names `Function[A, B, E]`, and an arrow
+    // the clause writes may hold a type a dictionary names (`FH[E = (A) -> Int64]`), so the key
+    // is spelled whole, once the dictionaries are read.
+    Some(super::typing::key_type_unnamed(kb, key, super::typing::KeySide::Goal))
 }
 
 /// [`within_fact_type`]'s reading of one part of the key, rebuilt as a term.

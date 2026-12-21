@@ -1,0 +1,7 @@
+namespace m
+  import anthill.prelude.{Stream, List, Int64, String}
+  rule anyS("i", ?s) :- ?s <=> [1, 2]
+  rule anyS("s", ?s) :- ?s <=> ["a"]
+  rule inStream(?s: Stream[T = Int64, E = {}]) :- true
+  rule atStream(?t) :- anyS(?t, ?s), inStream(?s)
+end
