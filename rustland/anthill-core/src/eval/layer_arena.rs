@@ -49,10 +49,11 @@ use crate::kb::KnowledgeBase;
 ///   `loaded(…)` would answer about the wrong layer. Copying it at push time is what
 ///   makes the answer this layer's.
 ///
-/// IT IS NOT A FACT, and that is the point. A candidate can hand-write any reflect row
-/// (measured: `fact SortProvidesInfo(sort_ref: LiarTriage, spec: LiarTriage)` loads
-/// clean and sits beside the loader's own), so a gate reading a relation the candidate
-/// can also write is reading a channel its subject controls. These marks are Rust-side
+/// IT IS NOT A FACT, and that is the point. A candidate can hand-write a reflect row
+/// (measured: `fact SortProvidesInfo(sort_ref: LiarTriage, spec: LiarTriage)` loaded
+/// clean and sat beside the loader's own — refused at load since 2026-12-21, kernel-language
+/// §5.1, where `fact SortRequiresInfo(…)` still loads), so a gate reading a relation the
+/// candidate can also write is reading a channel its subject controls. These marks are Rust-side
 /// state outside the clause store, which is the whole reason they are the provenance
 /// channel rather than an emitted `SourceUnit`.
 pub(crate) struct LayerDelta {

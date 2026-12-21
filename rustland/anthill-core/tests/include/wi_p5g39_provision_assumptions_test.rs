@@ -355,12 +355,14 @@ fn the_refusal_names_the_written_condition_not_the_innermost_goal() {
     );
 }
 
-/// A `ProvidesConditionInfo` fact can be WRITTEN, and its condition need not be a spec.
-/// The loader refuses that at a `provides … :-` clause, but the decoder of the written
-/// fact checks only the `provided` head — the first cut of this ticket reached an
-/// `unreachable!` on it and crashed the load.
+/// A `ProvidesConditionInfo` fact WRITTEN by the program, its condition no spec. The first cut
+/// of this ticket reached an `unreachable!` on it in the condition decoder and crashed the
+/// load; the decoder then reported it ("has no readable spec head"). Since 2026-12-21 the
+/// loader refuses a program's own clause of either provision relation before it is stored
+/// (kernel-language §5.1, `LoadError::ClauseOfProvisionRecord`), so the decoder meets no
+/// written row: the refusal is what this load reports.
 #[test]
-fn a_written_condition_fact_with_no_spec_head_is_reported() {
+fn a_written_condition_fact_is_refused_at_load() {
     let src = format!(
         "\nnamespace p5g39.fact\n  import anthill.reflect.{{ProvidesConditionInfo}}\n{SPECS}  \
          enum Box\n    sort B = ?\n    entity bx(b: B)\n    \
@@ -369,8 +371,9 @@ fn a_written_condition_fact_with_no_spec_head_is_reported() {
     );
     let errs = load_errs(&src);
     assert!(
-        errs.iter().any(|e| e.contains("has no readable spec head")),
-        "the unreadable condition must be reported, not crash or be skipped; got {errs:?}",
+        errs.iter().any(|e| e
+            .contains("a fact whose head is `anthill.reflect.ProvidesConditionInfo` is refused")),
+        "the written condition must be refused, not crash or be skipped; got {errs:?}",
     );
 }
 

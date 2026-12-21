@@ -472,11 +472,14 @@ pub(crate) struct PredicateDeclaration {
 ///
 /// The distinction is load-bearing for a checker that loads UNTRUSTED source into a
 /// discardable layer and then asks what that source contributed
-/// (`examples/guardians/lib/gate.anthill`). Measured there: a candidate can hand-write
-/// `fact SortProvidesInfo(sort_ref: LiarTriage, spec: LiarTriage)` and it lands beside
+/// (`examples/guardians/lib/gate.anthill`). Measured there: a candidate could hand-write
+/// `fact SortProvidesInfo(sort_ref: LiarTriage, spec: LiarTriage)` and it landed beside
 /// the loader's own row for a real `provides`, structurally alike and equally
 /// believable. A containment rule over the layer's clauses must refuse the first and
-/// admit the second, and NOTHING ELSE IN THE ROW SAYS WHICH IS WHICH.
+/// admit the second, and NOTHING ELSE IN THE ROW SAYS WHICH IS WHICH. The loader refuses
+/// a program's own clause of the two provision relations itself since 2026-12-21
+/// (`LoadError::ClauseOfProvisionRecord`, kernel-language §5.1); every other row the
+/// loader writes — `fact SortRequiresInfo(…)`, measured the same day — still loads.
 ///
 /// The alternative — exempting clauses by head namespace ("not under `anthill.reflect`")
 /// — is the wrong shape and re-opens exactly the forgery it is meant to close: the

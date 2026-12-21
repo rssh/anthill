@@ -1513,11 +1513,7 @@ pub(crate) fn partial_eq_is_conditional(kb: &KnowledgeBase, carrier: Symbol, par
 /// which stage 2 of `docs/design/spec-carrier-set.md` moves (WI-20261122-CXR5B). The
 /// derivations read [`ProvisionsOfSpec`] instead (WI-20261121-JE2MT).
 fn row_about(kb: &KnowledgeBase, carrier_param: Option<Symbol>, row: &ProvidesRow) -> Symbol {
-    let about = carrier_param
-        .filter(|_| view_is_sort_view(kb, &row.spec_view))
-        .and_then(|param| provision_binding_at_param(kb, param, &row.spec_view))
-        .map_or(row.provider, |(_, base)| base);
-    kb.canonical_sort_sym(about)
+    kb.canonical_sort_sym(row.provided_at(kb, carrier_param))
 }
 
 /// WI-837 — how a spec op's impl reaches a carrier. The three routes are written in

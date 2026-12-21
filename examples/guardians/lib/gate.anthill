@@ -8,9 +8,10 @@
 -- (`KB.layer_symbols` / `KB.layer_clauses`).
 --
 -- WHY MARKS AND NOT A RELATION: a gate phrased over reflect FACTS reads a channel
--- its own subject can write. Measured — a candidate hand-writes
--- `fact SortProvidesInfo(...)` and it lands beside the loader's own row,
--- indistinguishable. So containment is asked FIRST, off marks the candidate
+-- its own subject can write. Measured — a candidate hand-wrote
+-- `fact SortProvidesInfo(...)` and it landed beside the loader's own row,
+-- indistinguishable. (The loader refuses a program's clause of the two provision
+-- relations itself now, kernel-language §5.1; any other reflect row still lands.) So containment is asked FIRST, off marks the candidate
 -- cannot reach, and only then are its reflect rows believed.
 --
 -- THE EFFECT BUDGET IS DISCHARGED BY THE LOAD, NOT HERE. The typer already bounds
@@ -71,7 +72,8 @@ namespace guardians
   --
   --   `fact guardians.TypeChecked(...)`           — the typer's verdict, about itself
   --   `rule guardians.mentions_all(?r, ?b) :- ...` — the concealment guarantee, inverted
-  --   `fact anthill.reflect.SortProvidesInfo(..)` — hand-written metadata
+  --   `fact anthill.reflect.SortProvidesInfo(..)` — hand-written metadata (refused
+  --                                                 by the load itself now, §5.1)
   --
   -- THE `rule` HALF IS NOT OPTIONAL. `mentions_all` is the `ensures` on
   -- `Triage.run` and the tier-2 obligation the whole design says no type
@@ -148,8 +150,8 @@ namespace guardians
   -- named a sort no candidate ever declares.
   --
   -- BELIEVED ONLY BECAUSE G2 PASSED. `SortProvidesInfo` is a reflect fact, and a
-  -- candidate can write one; the containment rule refuses a source-written
-  -- clause at `anthill.reflect.SortProvidesInfo` before this question is asked.
+  -- candidate could write one; the load refuses such a clause now (kernel-language
+  -- §5.1), and the containment rule would refuse it before this question is asked.
   operation provision_carrier(layer: KB, spec: Symbol) -> Option[T = Symbol] =
     match find(facts_of(layer, SortProvidesInfo[]),
                lambda row -> is_own_provision(layer, row, spec))

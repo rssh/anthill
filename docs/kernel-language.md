@@ -1690,6 +1690,17 @@ RESOLVED to a sort; with the spec unimported, the identical text minted an ordin
 fact-only predicate, emitting no provision and no warning. The author who means a
 provision writes `provides`, which refuses an unresolved spec loudly.
 
+**Nor is a clause of the relations that record one.** `anthill.reflect.SortProvidesInfo`
+and `ProvidesConditionInfo` are the loader's record of a `provides` clause and of its
+conditions, each spec written in the form the loader gives one (`SortView(Spec, T: X)`). A
+program's own `fact` or `rule` at either is refused at load, naming `provides`: a row
+written by hand skips every check a `provides` clause is held to, and its spec need not be
+in the recorded form, so two readers of one row could disagree about its carrier (MEASURED
+2026-12-21: `fact SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])` was read as a
+provision at `W` by one and at `Foo` by the other). A provision for a type declared
+elsewhere, such as a library's, is written in a secondary entry at its address or as a
+witness (above).
+
 **A clause is not headed by a sort's type application.** `fact WeakOrd[T = Red]` and
 `rule WeakOrd[T = Red] :- …` are load errors naming `provides WeakOrd[…]`: an instance of a
 sort is a provision, and the goal `WeakOrd[T = Red]` holds where type checking finds one

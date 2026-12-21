@@ -457,10 +457,7 @@ fn row_dispatches_at(
     // No carrier parameter to read ⇒ the provision's dispatch carrier IS the provider (a
     // self-provision, an instance fact, or a row that names no other sort) — the same
     // default `witness_dispatch_carrier`'s `None` stands for.
-    let dispatch_carrier = carrier_param
-        .and_then(|p| provision_binding_at_param(kb, p, &row.spec_view))
-        .map_or(row.provider, |(_, base)| base);
-    same_sort_canonical(kb, dispatch_carrier, carrier)
+    same_sort_canonical(kb, row.provided_at(kb, carrier_param), carrier)
 }
 
 impl RequirementRefusal {
