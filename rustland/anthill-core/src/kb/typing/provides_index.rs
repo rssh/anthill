@@ -1126,6 +1126,21 @@ pub(crate) struct ProvidesRow {
 }
 
 impl ProvidesRow {
+    /// The sort the row provides AT, read at its spec's carrier parameter `carrier_param`:
+    /// the sort its view binds there, or the provider where it binds none — no parameter to
+    /// read, or a bare spec, whose view binds nothing ([`Self::bindings`]). The one reading of
+    /// `row_about` (provision.rs) and `row_dispatches_at` (dict.rs). The second read a binding off a view that was
+    /// no `SortView`, which the first did not: a row written by hand, `fact
+    /// SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])`, was one at `W` to the first and at
+    /// `Foo` to the second (MEASURED 2026-12-21). Only the loader writes a row now, each spec
+    /// with bindings a `SortView` (`LoadError::ClauseOfProvisionRecord`, kernel-language §5.1).
+    pub(crate) fn provided_at(&self, kb: &KnowledgeBase, carrier_param: Option<Symbol>) -> Symbol {
+        carrier_param
+            .filter(|_| view_is_sort_view(kb, &self.spec_view))
+            .and_then(|param| provision_binding_at_param(kb, param, &self.spec_view))
+            .map_or(self.provider, |(_, base)| base)
+    }
+
     /// The view's NAMED bindings, as [`unwrap_spec_view_value`] reads them — so a bare
     /// application (`Spec[T = X]` with no `SortView` wrapper) contributes none, and the
     /// view's POSITIONAL bindings are not here either. A reader that needs either reads

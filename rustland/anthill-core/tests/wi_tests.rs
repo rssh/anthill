@@ -2307,6 +2307,8 @@ mod wi_z1q8b_occurrence_bound_type_param_test;
 mod wi_n3w68_twin_divergence_test;
 #[path = "include/wi_32xfq_found_divergences_test.rs"]
 mod wi_32xfq_found_divergences_test;
+#[path = "include/provision_record_written_by_hand_test.rs"]
+mod provision_record_written_by_hand_test;
 #[path = "include/wi_zbwmc_provision_narrowing_test.rs"]
 mod wi_zbwmc_provision_narrowing_test;
 #[path = "include/wi_snjpr_alias_in_a_name_test.rs"]

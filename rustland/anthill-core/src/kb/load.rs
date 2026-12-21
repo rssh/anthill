@@ -2948,6 +2948,23 @@ pub enum LoadError {
         functor: String,
         span: Span,
     },
+    /// Kernel-language §5.1 (user, 2026-12-21, "let use secondary entries instead facts") — a
+    /// `fact` or a `rule` whose head is `anthill.reflect.SortProvidesInfo` or
+    /// `ProvidesConditionInfo`: the loader's record of a `provides` clause and of its
+    /// conditions, which a program does not write. A row written by hand was a provision no
+    /// check a `provides` clause is held to had read, and its spec need not be in the form the
+    /// loader records one in: `fact SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])`
+    /// stored `Shows[T = Foo]` where `provides Shows[T = Foo]` stores `SortView(Shows, T:
+    /// Foo)`, and two readers of the one row took it for a provision at `W` and at `Foo`
+    /// (MEASURED 2026-12-21). A provision for a type declared elsewhere is written in a
+    /// secondary entry at its address, or as a witness.
+    ClauseOfProvisionRecord {
+        /// The refused item's kind — `"fact"` or `"rule"`.
+        kind: &'static str,
+        /// The relation's qualified name.
+        functor: String,
+        span: Span,
+    },
     /// WI-20260822-NDG34 (spec §5.9): a `fact` or a `rule` clause whose head names a
     /// `const`, at any arity. A goal naming the const is the const's value, so the clause
     /// was reached by no bare goal: `rule flag :- true` beside `const flag: Bool = false`
@@ -3733,6 +3750,7 @@ impl LoadError {
             | LoadError::TypeParamShadowsSlot { span, .. }
             | LoadError::FunctorOwnedByExtent { span, .. }
             | LoadError::ClauseOfTypeTest { span, .. }
+            | LoadError::ClauseOfProvisionRecord { span, .. }
             | LoadError::ClauseHeadNamesNoRelation { span, .. }
             | LoadError::EquationSubjectNamesNoFunction { span, .. }
             | LoadError::MacroRejected { span, .. }
@@ -4745,6 +4763,13 @@ impl LoadError {
                 ..
             } => {
                 clause_of_type_test_message(kind, functor)
+            }
+            LoadError::ClauseOfProvisionRecord {
+                kind,
+                functor,
+                ..
+            } => {
+                clause_of_provision_record_message(kind, functor)
             }
             LoadError::ArrowTermInExprPosition { .. } => {
                 arrow_expr_hint()
@@ -16211,6 +16236,17 @@ fn clause_of_type_test_message(kind: &str, functor: &str) -> String {
     format!(
         "a {kind} whose head is `{functor}` is refused: `{functor}` is the kernel's type test, \
          which a program does not write, and a clause of it would pass a value the test refutes"
+    )
+}
+
+/// The text of [`LoadError::ClauseOfProvisionRecord`].
+fn clause_of_provision_record_message(kind: &str, functor: &str) -> String {
+    format!(
+        "a {kind} whose head is `{functor}` is refused: it is the loader's record of a \
+         `provides` clause, which a program does not write. Write the provision with \
+         `provides Spec[…]` — in the type's own body, in a `namespace <Type> … end` entry at its \
+         address for a type declared elsewhere, or in a witness sort of your own \
+         (kernel-language.md §5.1)"
     )
 }
 
@@ -48405,6 +48441,33 @@ impl<'a> Loader<'a> {
         true
     }
 
+    /// Kernel-language §5.1 — refuse a `fact` or a `rule` whose head is one of the two relations
+    /// that record a provision ([`LoadError::ClauseOfProvisionRecord`]), and return `true` so the
+    /// caller stores no clause: only the loader writes them, each spec in the form it records
+    /// one in (`SortView(Spec, T: X)`). Every load is held to it, the library's own included,
+    /// which writes no clause of either.
+    fn refuse_if_head_is_a_provision_record(
+        &mut self,
+        head: TermId,
+        parse_head: ParseTermId,
+        kind: &'static str,
+    ) -> bool {
+        let Some(functor) = self.kb.head_functor(head) else {
+            return false;
+        };
+        if super::typing::ProvisionRelation::of_functor(self.kb, functor).is_none() {
+            return false;
+        }
+        let span = self.parsed.terms.span(parse_head);
+        let functor = self.kb.qualified_name_of(functor).to_string();
+        self.errors.push(LoadError::ClauseOfProvisionRecord {
+            kind,
+            functor,
+            span,
+        });
+        true
+    }
+
     /// WI-797 / proposal 057 §"Mounts": if `head`'s functor is owned by a mounted
     /// [`ExtentSource`](crate::kb::extent) (`kb.extents`), record a
     /// [`LoadError::FunctorOwnedByExtent`] and return `true` so the caller skips
@@ -48644,6 +48707,7 @@ impl<'a> Loader<'a> {
         if self.reported_ambiguity_since(reported)
             || self.refuse_if_extent_owned(term, "fact", self.parsed.terms.span(f.term))
             || self.refuse_if_head_is_a_type_test(term, f.term, "fact")
+            || self.refuse_if_head_is_a_provision_record(term, f.term, "fact")
             || self.refuse_if_head_names_no_relation(term, f.term, "fact", false)
         {
             self.current_owner = prev_owner;
@@ -50128,6 +50192,7 @@ impl<'a> Loader<'a> {
                     if self.reported_ambiguity_since(reported)
                         || self.refuse_if_extent_owned(head, "rule", self.parsed.terms.span(*tid))
                         || self.refuse_if_head_is_a_type_test(head, *tid, "rule")
+                        || self.refuse_if_head_is_a_provision_record(head, *tid, "rule")
                         || self.refuse_if_head_names_no_relation(
                             head,
                             *tid,

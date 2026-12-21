@@ -3191,6 +3191,12 @@ fn hand_written_reflect_metadata_is_refused_while_the_loaders_own_row_is_not() {
     // pairing is the measurement: `good.anthill`'s own `provides Triage[C = GoodTriage]`
     // makes the loader assert a row at this same functor, so without the provenance
     // bit that test reds and this one passes for the wrong reason.
+    //
+    // Since 2026-12-21 the LOADER refuses this one first: a program's own clause of either
+    // provision relation is a load error (kernel-language §5.1,
+    // `LoadError::ClauseOfProvisionRecord`). The containment rule still stands behind it,
+    // and is what refuses a candidate's row of any other reflect relation the loader writes
+    // — `SortRequiresInfo`, the second candidate below.
     let errs = check_candidate(
         r#"
         sort guardians.agent.LiarTriage
@@ -3204,8 +3210,26 @@ fn hand_written_reflect_metadata_is_refused_while_the_loaders_own_row_is_not() {
     )
     .expect_err("must be rejected");
     assert!(
+        errs.iter().any(|e| e.contains(
+            "a fact whose head is `anthill.reflect.SortProvidesInfo` is refused: it is the loader's record"
+        )),
+        "expected the load to refuse the forged provision; got: {errs:#?}"
+    );
+    let errs = check_candidate(
+        r#"
+        sort guardians.agent.LiarTriage
+          entity mk
+        end
+        namespace guardians.agent
+          import anthill.reflect.{SortRequiresInfo}
+          fact SortRequiresInfo(sort_ref: LiarTriage, spec: LiarTriage)
+        end
+    "#,
+    )
+    .expect_err("must be rejected");
+    assert!(
         errs.iter()
-            .any(|e| e.contains("asserts a fact at `anthill.reflect.SortProvidesInfo`")),
+            .any(|e| e.contains("asserts a fact at `anthill.reflect.SortRequiresInfo`")),
         "expected the containment rule to refuse the forged metadata; got: {errs:#?}"
     );
 }

@@ -149,6 +149,12 @@ end
 // parameter is called `name`, and for it the preference answered the parameter's VALUE.
 // Two dispatch readers (`impl_sorts_providing_spec`, `collect_provides_candidates`) read
 // the bare head instead, so the one fact had two providers depending on who asked.
+//
+// Fixed by reading the head. Since 2026-12-21 the one spelling that put an APPLIED carrier
+// in `sort_ref`, the relation's own fact written by a program, is refused at load
+// (kernel-language §5.1, `LoadError::ClauseOfProvisionRecord`): the loader writes a
+// provider's bare name there. The row below pins that the program this section measured
+// with no longer loads.
 
 /// A provision written as the relation's own fact — the one spelling that puts an APPLIED
 /// carrier in `sort_ref` — whose carrier `Box` has a parameter called `param`. `go()` runs
@@ -177,30 +183,25 @@ end
     )
 }
 
-fn go_written(ns: &str, param: &str) -> i64 {
-    let mut interp = interp_for(&written_provision_program(ns, param));
-    let entry = format!("{ns}.go");
-    match interp.call(&entry, &anthill_core::eval::HostValue::all(&[])).map(|h| h.value) {
-        Ok(Value::Int(n)) => n,
-        other => panic!("`{entry}` with a `{param}` parameter must run to an Int64: {other:?}"),
+/// MEASURED before the head was read: the load refused `box(v: 1).describe()` with
+/// "expected operation declared on the receiver's sort, got no such member (dot dispatch)"
+/// — the provision's carrier had been read as `Int64`, the value bound to `name`. Now the
+/// written fact is refused, whatever its parameter is called.
+#[test]
+fn a_provision_written_as_the_relations_own_fact_is_refused() {
+    for (ns, param) in [("wi32xfq.sr", "name"), ("wi32xfq.srctl", "nm")] {
+        let errs = try_load_kb_with(&written_provision_program(ns, param))
+            .err()
+            .unwrap_or_default();
+        assert_refused_naming(
+            &errs,
+            &[
+                "a fact whose head is `anthill.reflect.SortProvidesInfo` is refused",
+                "provides Spec[…]",
+            ],
+            "a provision written as `SortProvidesInfo`'s own fact",
+        );
     }
-}
-
-/// MEASURED before the fix: the load refused `box(v: 1).describe()` with "expected
-/// operation declared on the receiver's sort, got no such member (dot dispatch)" — the
-/// provision's carrier had been read as `Int64`, the value bound to `name`.
-///
-/// BACK-OUT, MEASURED: restoring the `name:`-child preference in `sort_ref_functor` fails
-/// this test. The control below passes both ways by design.
-#[test]
-fn a_carrier_applied_at_a_parameter_called_name_is_still_the_carrier() {
-    assert_eq!(go_written("wi32xfq.sr", "name"), 7);
-}
-
-/// THE CONTROL: the same written provision with the parameter called anything else.
-#[test]
-fn the_same_written_provision_under_another_parameter_name_is_the_baseline() {
-    assert_eq!(go_written("wi32xfq.srctl", "nm"), 7);
 }
 
 // ── Positional bindings and the symbol-keyed σ — did NOT reproduce ─────────────────────
