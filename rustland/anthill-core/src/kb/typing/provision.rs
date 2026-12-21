@@ -2384,19 +2384,20 @@ pub(super) fn requirement_goal(
     substitute: &impl Fn(&mut KnowledgeBase, &Value) -> Value,
 ) -> SortGoal {
     let required = entry.required_sort;
+    // Loud in every build: an entry's sort is read off its spec where the entry is made, so a
+    // spec that reads no head beside a sort is two decoders disagreeing, and a goal at the sort
+    // with no bindings would be a guess at the dictionary slot. Whoever wrote the row — the
+    // loader, or a host through the knowledge base's API — one whose spec reads no base is
+    // skipped where its entry is made (`stated_sort_requires`), and every spec that base
+    // reader reads, this one reads too. MEASURED 2026-12-21: never met by the suite (a debug
+    // assertion until then, on in every test build) nor by a program's own `SortRequiresInfo`
+    // row of six spec shapes — refused at load since (§5.1).
     let Some((_, entry_bindings)) = unwrap_spec_view_value(kb, &entry.spec) else {
-        debug_assert!(
-            false,
+        panic!(
             "WI-857: `requires {}` has no readable spec head — the dictionary slot \
-             for it is a bindings-free guess",
+             for it would be a bindings-free guess",
             kb.qualified_name_of(required),
         );
-        return SortGoal {
-            spec_sort: required,
-            bindings: SmallVec::new(),
-            carrier: None,
-            left_open: SmallVec::new(),
-        };
     };
     let spec_qn = kb.qualified_name_of(required).to_string();
     let mut bindings: SmallVec<[(Symbol, Value); 2]> = SmallVec::new();

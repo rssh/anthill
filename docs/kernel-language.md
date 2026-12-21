@@ -1699,7 +1699,14 @@ in the recorded form, so two readers of one row could disagree about its carrier
 2026-12-21: `fact SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])` was read as a
 provision at `W` by one and at `Foo` by the other). A provision for a type declared
 elsewhere, such as a library's, is written in a secondary entry at its address or as a
-witness (above).
+witness (above). The same holds for `SortRequiresInfo` and `SortGoalInfo`, the records of a
+sort's `requires` clause, for a clause the loader stores as a fact — a `fact`, or a `rule`
+it stores with no body, as `:- true` leaves one and a guard it folds into the head's bound
+does — which is refused, naming `requires` (MEASURED 2026-12-21: a
+`SortRequiresInfo` row whose spec was `Other[T = Int64]` or `42` loaded clean and required
+nothing). A guarded `rule SortRequiresInfo(sort_ref: S, spec: Main) :- …` is not: no
+requirement is read off a rule, and `anthill run` finds an entry point that holds only where
+its guard does through one, which `requires` cannot say.
 
 **A clause is not headed by a sort's type application.** `fact WeakOrd[T = Red]` and
 `rule WeakOrd[T = Red] :- …` are load errors naming `provides WeakOrd[…]`: an instance of a

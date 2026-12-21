@@ -477,9 +477,10 @@ pub(crate) struct PredicateDeclaration {
 /// the loader's own row for a real `provides`, structurally alike and equally
 /// believable. A containment rule over the layer's clauses must refuse the first and
 /// admit the second, and NOTHING ELSE IN THE ROW SAYS WHICH IS WHICH. The loader refuses
-/// a program's own clause of the two provision relations itself since 2026-12-21
-/// (`LoadError::ClauseOfProvisionRecord`, kernel-language §5.1); every other row the
-/// loader writes — `fact SortRequiresInfo(…)`, measured the same day — still loads.
+/// a program's own clause of the relations that record a `provides` clause, and its own fact
+/// of those that record a `requires` clause, itself since 2026-12-21
+/// (`LoadError::ClauseOfLoaderRecord`, kernel-language §5.1); every other row the loader
+/// writes — `fact DescriptionInfo(…)`, measured the same day — still loads.
 ///
 /// The alternative — exempting clauses by head namespace ("not under `anthill.reflect`")
 /// — is the wrong shape and re-opens exactly the forgery it is meant to close: the

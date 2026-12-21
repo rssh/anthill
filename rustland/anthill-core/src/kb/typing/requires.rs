@@ -643,17 +643,19 @@ pub(super) fn condition_requires_entry(
     placed: &[RequiresEntry],
 ) -> Option<RequiresEntry> {
     let spec = condition.spec();
-    // Loud, not a skip: the loader refuses a condition whose spec has no readable base
-    // (`load_provides_clause`), so reaching here is an internal disagreement between the two
-    // decoders.
+    // Loud in every build, not a skip: the loader refuses a condition whose spec has no
+    // readable base (`load_provides_clause`), and since 2026-12-21 a program's own
+    // `ProvidesConditionInfo` row (§5.1), so reaching here is an internal disagreement between
+    // the two decoders. A row a host asserts with such a spec is the provision check's to
+    // report (`coherence`, "has no readable spec head"): MEASURED before e51bdb83d, a program's
+    // `ProvidesConditionInfo(…, condition: 42, …)` was reported there, under debug assertions,
+    // and never reached this (wi_p5g39's row).
     let Some(required_sort) = spec_base_functor(kb, spec) else {
-        debug_assert!(
-            false,
+        panic!(
             "WI-869: a `provides … :- …` condition of `{}` has no readable spec head, so it \
-             conditions nothing",
+             would condition nothing",
             kb.qualified_name_of(provider),
         );
-        return None;
     };
     // Dedup STRUCTURALLY (`views_structurally_equal`, WI-486's single owner), not through
     // `RequiresEntry`'s own `PartialEq` — that one is the `resolve_cache` key and prefers a

@@ -317,8 +317,8 @@ namespace anthill.reflect
   -- a layer asks exactly these two questions of it, and the answers must not be
   -- readable from the clause store: a candidate can hand-write a reflect row
   -- (measured — `fact SortProvidesInfo(...)` landed beside the loader's own; the
-  -- two provision relations are refused at load now, kernel-language §5.1, and
-  -- `fact SortRequiresInfo(...)` still lands),
+  -- records of `provides` and `requires` are refused at load now, kernel-language
+  -- §5.1, and `fact DescriptionInfo(...)` still lands),
   -- so a gate reading a RELATION about its own subject reads a channel that
   -- subject controls. These are engine-side marks reported as VALUES.
   -- ================================================================

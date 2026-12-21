@@ -152,7 +152,7 @@ end
 //
 // Fixed by reading the head. Since 2026-12-21 the one spelling that put an APPLIED carrier
 // in `sort_ref`, the relation's own fact written by a program, is refused at load
-// (kernel-language §5.1, `LoadError::ClauseOfProvisionRecord`): the loader writes a
+// (kernel-language §5.1, `LoadError::ClauseOfLoaderRecord`): the loader writes a
 // provider's bare name there. The row below pins that the program this section measured
 // with no longer loads.
 

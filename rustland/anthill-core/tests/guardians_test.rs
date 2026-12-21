@@ -3192,11 +3192,12 @@ fn hand_written_reflect_metadata_is_refused_while_the_loaders_own_row_is_not() {
     // makes the loader assert a row at this same functor, so without the provenance
     // bit that test reds and this one passes for the wrong reason.
     //
-    // Since 2026-12-21 the LOADER refuses this one first: a program's own clause of either
-    // provision relation is a load error (kernel-language §5.1,
-    // `LoadError::ClauseOfProvisionRecord`). The containment rule still stands behind it,
-    // and is what refuses a candidate's row of any other reflect relation the loader writes
-    // — `SortRequiresInfo`, the second candidate below.
+    // Since 2026-12-21 the LOADER refuses this one first: a program's own clause of the
+    // relations that record a `provides` clause, and its own fact of those that record a
+    // `requires` clause, is a load error (kernel-language §5.1,
+    // `LoadError::ClauseOfLoaderRecord`). The containment rule still stands behind it, and is
+    // what refuses a candidate's row of any other reflect relation the loader writes —
+    // `DescriptionInfo`, the second candidate below.
     let errs = check_candidate(
         r#"
         sort guardians.agent.LiarTriage
@@ -3221,15 +3222,15 @@ fn hand_written_reflect_metadata_is_refused_while_the_loaders_own_row_is_not() {
           entity mk
         end
         namespace guardians.agent
-          import anthill.reflect.{SortRequiresInfo}
-          fact SortRequiresInfo(sort_ref: LiarTriage, spec: LiarTriage)
+          import anthill.reflect.{DescriptionInfo}
+          fact DescriptionInfo(target: LiarTriage, content: "forged", index: 0)
         end
     "#,
     )
     .expect_err("must be rejected");
     assert!(
         errs.iter()
-            .any(|e| e.contains("asserts a fact at `anthill.reflect.SortRequiresInfo`")),
+            .any(|e| e.contains("asserts a fact at `anthill.reflect.DescriptionInfo`")),
         "expected the containment rule to refuse the forged metadata; got: {errs:#?}"
     );
 }

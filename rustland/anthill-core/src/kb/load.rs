@@ -2949,20 +2949,25 @@ pub enum LoadError {
         span: Span,
     },
     /// Kernel-language §5.1 (user, 2026-12-21, "let use secondary entries instead facts") — a
-    /// `fact` or a `rule` whose head is `anthill.reflect.SortProvidesInfo` or
-    /// `ProvidesConditionInfo`: the loader's record of a `provides` clause and of its
-    /// conditions, which a program does not write. A row written by hand was a provision no
-    /// check a `provides` clause is held to had read, and its spec need not be in the form the
-    /// loader records one in: `fact SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])`
-    /// stored `Shows[T = Foo]` where `provides Shows[T = Foo]` stores `SortView(Shows, T:
-    /// Foo)`, and two readers of the one row took it for a provision at `W` and at `Foo`
-    /// (MEASURED 2026-12-21). A provision for a type declared elsewhere is written in a
-    /// secondary entry at its address, or as a witness.
-    ClauseOfProvisionRecord {
+    /// clause whose head is one of the loader's records of a clause, which a program does not
+    /// write: a `fact` or a `rule` of `anthill.reflect.SortProvidesInfo` and
+    /// `ProvidesConditionInfo`, of a `provides` clause and its conditions, and a clause stored as
+    /// a fact of `SortRequiresInfo` and `SortGoalInfo`, of a `requires` clause (a guarded `rule`
+    /// of the first is how `anthill run` finds a conditional entry point). A row written by hand was
+    /// read by no check its clause is held to, and its spec need not be in the form the loader
+    /// records one in: `fact SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])` stored
+    /// `Shows[T = Foo]` where `provides Shows[T = Foo]` stores `SortView(Shows, T: Foo)`, and two
+    /// readers of the one row took it for a provision at `W` and at `Foo`; a `SortRequiresInfo` row whose spec was `Other[T = Int64]`, or `42`,
+    /// loaded clean and required nothing (MEASURED 2026-12-21). A provision for a type declared
+    /// elsewhere is written in a secondary entry at its address, or as a witness.
+    ClauseOfLoaderRecord {
         /// The refused item's kind — `"fact"` or `"rule"`.
         kind: &'static str,
         /// The relation's qualified name.
         functor: String,
+        /// The clause the relation records, which is how the program writes it: `provides
+        /// Spec[…]`, `requires Spec[…]` or `requires <goal>`.
+        written_with: &'static str,
         span: Span,
     },
     /// WI-20260822-NDG34 (spec §5.9): a `fact` or a `rule` clause whose head names a
@@ -3750,7 +3755,7 @@ impl LoadError {
             | LoadError::TypeParamShadowsSlot { span, .. }
             | LoadError::FunctorOwnedByExtent { span, .. }
             | LoadError::ClauseOfTypeTest { span, .. }
-            | LoadError::ClauseOfProvisionRecord { span, .. }
+            | LoadError::ClauseOfLoaderRecord { span, .. }
             | LoadError::ClauseHeadNamesNoRelation { span, .. }
             | LoadError::EquationSubjectNamesNoFunction { span, .. }
             | LoadError::MacroRejected { span, .. }
@@ -4764,13 +4769,12 @@ impl LoadError {
             } => {
                 clause_of_type_test_message(kind, functor)
             }
-            LoadError::ClauseOfProvisionRecord {
+            LoadError::ClauseOfLoaderRecord {
                 kind,
                 functor,
+                written_with,
                 ..
-            } => {
-                clause_of_provision_record_message(kind, functor)
-            }
+            } => clause_of_loader_record_message(kind, functor, written_with),
             LoadError::ArrowTermInExprPosition { .. } => {
                 arrow_expr_hint()
             }
@@ -16239,14 +16243,21 @@ fn clause_of_type_test_message(kind: &str, functor: &str) -> String {
     )
 }
 
-/// The text of [`LoadError::ClauseOfProvisionRecord`].
-fn clause_of_provision_record_message(kind: &str, functor: &str) -> String {
+/// The text of [`LoadError::ClauseOfLoaderRecord`].
+fn clause_of_loader_record_message(kind: &str, functor: &str, written_with: &str) -> String {
+    let keyword = written_with.split(' ').next().unwrap_or(written_with);
+    let write = if keyword == "provides" {
+        format!(
+            "Write the provision with `{written_with}` — in the type's own body, in a `namespace \
+             <Type> … end` entry at its address for a type declared elsewhere, or in a witness \
+             sort of your own"
+        )
+    } else {
+        format!("Write the requirement with `{written_with}` in the sort's own body")
+    };
     format!(
         "a {kind} whose head is `{functor}` is refused: it is the loader's record of a \
-         `provides` clause, which a program does not write. Write the provision with \
-         `provides Spec[…]` — in the type's own body, in a `namespace <Type> … end` entry at its \
-         address for a type declared elsewhere, or in a witness sort of your own \
-         (kernel-language.md §5.1)"
+         `{keyword}` clause, which a program does not write. {write} (kernel-language.md §5.1)"
     )
 }
 
@@ -48441,28 +48452,52 @@ impl<'a> Loader<'a> {
         true
     }
 
-    /// Kernel-language §5.1 — refuse a `fact` or a `rule` whose head is one of the two relations
-    /// that record a provision ([`LoadError::ClauseOfProvisionRecord`]), and return `true` so the
-    /// caller stores no clause: only the loader writes them, each spec in the form it records
-    /// one in (`SortView(Spec, T: X)`). Every load is held to it, the library's own included,
-    /// which writes no clause of either.
-    fn refuse_if_head_is_a_provision_record(
+    /// Kernel-language §5.1 — refuse a clause whose head is one of the loader's records of a
+    /// clause ([`LoadError::ClauseOfLoaderRecord`]), and return `true` so the caller stores no
+    /// clause. The two relations that record a provision, as a `fact` or a `rule`: only the
+    /// loader writes them, each spec in the form it records one in (`SortView(Spec, T: X)`).
+    /// `SortRequiresInfo` and `SortGoalInfo`, the records of a `requires` clause, only where the
+    /// clause is stored as a fact, `stored_as_fact` (user, 2026-12-21): a `fact`, or a `rule`
+    /// whose body is empty once its guards are folded (`load_rule` asks again there) —
+    /// MEASURED, `rule SortRequiresInfo(sort_ref: MySpec, spec: Other) :- true` is stored as
+    /// one, and the typer read it as `MySpec`'s requirement. The typer reads
+    /// their facts alone, and a program's guarded `rule SortRequiresInfo(…, spec: Main) :- …` is
+    /// how `anthill run` finds an entry point that holds only where the guard does, which
+    /// `requires` cannot say. Every load is held to it, the library's own included, which writes
+    /// no such clause.
+    fn refuse_if_head_is_a_loader_record(
         &mut self,
         head: TermId,
         parse_head: ParseTermId,
         kind: &'static str,
+        stored_as_fact: bool,
     ) -> bool {
+        /// The records of a `requires` clause a program's `fact` may not write, each with the
+        /// clause that writes it.
+        const REQUIRES_RECORDS: [(&str, &str); 2] = [
+            ("anthill.reflect.SortRequiresInfo", "requires Spec[…]"),
+            ("anthill.reflect.SortGoalInfo", "requires <goal>"),
+        ];
         let Some(functor) = self.kb.head_functor(head) else {
             return false;
         };
-        if super::typing::ProvisionRelation::of_functor(self.kb, functor).is_none() {
+        let written_with = if super::typing::ProvisionRelation::of_functor(self.kb, functor).is_some() {
+            "provides Spec[…]"
+        } else if let Some(&(_, clause)) = REQUIRES_RECORDS.iter().find(|(record, _)| {
+            stored_as_fact
+                && self.kb.qualified_name_of(functor) == *record
+                && self.kb.try_resolve_symbol(record) == Some(functor)
+        }) {
+            clause
+        } else {
             return false;
-        }
+        };
         let span = self.parsed.terms.span(parse_head);
         let functor = self.kb.qualified_name_of(functor).to_string();
-        self.errors.push(LoadError::ClauseOfProvisionRecord {
+        self.errors.push(LoadError::ClauseOfLoaderRecord {
             kind,
             functor,
+            written_with,
             span,
         });
         true
@@ -48707,7 +48742,7 @@ impl<'a> Loader<'a> {
         if self.reported_ambiguity_since(reported)
             || self.refuse_if_extent_owned(term, "fact", self.parsed.terms.span(f.term))
             || self.refuse_if_head_is_a_type_test(term, f.term, "fact")
-            || self.refuse_if_head_is_a_provision_record(term, f.term, "fact")
+            || self.refuse_if_head_is_a_loader_record(term, f.term, "fact", true)
             || self.refuse_if_head_names_no_relation(term, f.term, "fact", false)
         {
             self.current_owner = prev_owner;
@@ -50192,7 +50227,10 @@ impl<'a> Loader<'a> {
                     if self.reported_ambiguity_since(reported)
                         || self.refuse_if_extent_owned(head, "rule", self.parsed.terms.span(*tid))
                         || self.refuse_if_head_is_a_type_test(head, *tid, "rule")
-                        || self.refuse_if_head_is_a_provision_record(head, *tid, "rule")
+                        // A provision record, whatever the body; a requirement record only
+                        // where the clause is stored as a fact, known once the body is
+                        // folded (below).
+                        || self.refuse_if_head_is_a_loader_record(head, *tid, "rule", false)
                         || self.refuse_if_head_names_no_relation(
                             head,
                             *tid,
@@ -50326,6 +50364,30 @@ impl<'a> Loader<'a> {
                     connective: nd.connective,
                     subject: nd.subject.clone(),
                 });
+                self.current_owner = prev_owner;
+                return;
+            }
+        }
+
+        // Kernel-language §5.1 — a rule of a REQUIREMENT record that is stored as a fact: its
+        // body empty once WI-582's guards are folded, as `:- true` is and as `:- Spec[T]`
+        // folded into a head bound is (found by /code-review: the raw body's emptiness,
+        // `rule_body_is_empty_conjunction`, let the second through, and the typer read it as a
+        // requirement). A guarded rule keeps its body and is not refused. The rule is the body
+        // the loader STORES: a goal it folds into a head bound leaves none, whatever the typer
+        // adds later (third /code-review asked; a named head column cannot be typed in the
+        // syntax, so the domain goals of a typed column do not arise here).
+        if body_nodes.is_empty() {
+            let mut refused = false;
+            for i in 0..positive_heads.len() {
+                refused |= self.refuse_if_head_is_a_loader_record(
+                    positive_heads[i],
+                    positive_head_parse_ids[i],
+                    "rule",
+                    true,
+                );
+            }
+            if refused {
                 self.current_owner = prev_owner;
                 return;
             }

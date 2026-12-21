@@ -359,7 +359,7 @@ fn the_refusal_names_the_written_condition_not_the_innermost_goal() {
 /// of this ticket reached an `unreachable!` on it in the condition decoder and crashed the
 /// load; the decoder then reported it ("has no readable spec head"). Since 2026-12-21 the
 /// loader refuses a program's own clause of either provision relation before it is stored
-/// (kernel-language §5.1, `LoadError::ClauseOfProvisionRecord`), so the decoder meets no
+/// (kernel-language §5.1, `LoadError::ClauseOfLoaderRecord`), so the decoder meets no
 /// written row: the refusal is what this load reports.
 #[test]
 fn a_written_condition_fact_is_refused_at_load() {

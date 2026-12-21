@@ -1133,7 +1133,7 @@ impl ProvidesRow {
     /// no `SortView`, which the first did not: a row written by hand, `fact
     /// SortProvidesInfo(sort_ref: W, spec: Shows[T = Foo])`, was one at `W` to the first and at
     /// `Foo` to the second (MEASURED 2026-12-21). Only the loader writes a row now, each spec
-    /// with bindings a `SortView` (`LoadError::ClauseOfProvisionRecord`, kernel-language §5.1).
+    /// with bindings a `SortView` (`LoadError::ClauseOfLoaderRecord`, kernel-language §5.1).
     pub(crate) fn provided_at(&self, kb: &KnowledgeBase, carrier_param: Option<Symbol>) -> Symbol {
         carrier_param
             .filter(|_| view_is_sort_view(kb, &self.spec_view))

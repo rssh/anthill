@@ -5656,44 +5656,50 @@ end
     /// otherwise serve the pre-load memo for a sort whose requirements the loaded file
     /// just changed.
     ///
-    /// The file writes the reflect fact DIRECTLY, which is the shape that lets a second
-    /// file change a first file's chain at all (a `requires` clause can only be written
-    /// inside its own sort's block). That is a legal source-level producer of this
-    /// relation, and one of the four enumerated in the ticket.
+    /// The second file changes the first file's chain through the relation `direct_requires`
+    /// reads beside `SortRequiresInfo` (WI-1110): a CONVERSION, `provides Bar[T = T]` in a
+    /// secondary entry at `Carrier`'s address, which gives `Carrier`'s chain a self-supplied
+    /// `Bar` slot. Until 2026-12-21 it wrote `fact SortRequiresInfo(sort_ref: Carrier, spec:
+    /// Bar)`, which a program may no longer write (kernel-language §5.1); a later file cannot
+    /// add a `requires` to an earlier sort either (a secondary entry refuses one), so a
+    /// conversion is how a later file changes that sort's chain.
     ///
-    /// `Carrier` / `Bar` BARE: two sorts with no constructor of their name, whose bare
-    /// names are their types (kernel-language.md §4.4). They were written `Carrier()` /
-    /// `Bar()` while `collect_sort_requires` skipped a `Term::Ref` `sort_ref` (it decodes
-    /// either spelling since WI-20260923-N3W68), and that spelling is refused since
-    /// WI-20260902-JB6RS — a sort names nothing to apply.
-    ///
-    /// CONTROL: back out BOTH PRE-TYPER `invalidate_requires_chain_cache()` calls in
-    /// `load_phase_inner` — the pair around `derive_forwarded_provisions`; the third one,
-    /// at the end of the pipeline, is below the `run_typer` return and never runs here —
-    /// and this fails: `requires_tree` answers from the memo warmed before the load.
-    /// MEASURED, and not what a first reading predicts: EITHER call alone keeps it green,
-    /// because the opening one clears the memo and nothing in this fixture re-warms it
-    /// during the walk. So this test drives the PAIR, not a half; the two are kept for the
-    /// two windows the pre-typer stretch would otherwise leave open, stated at their site.
-    /// (Re-measured at this door under WI-20260901-Q8NH5: the fixture reached the pair
-    /// through the retired `load::load` before Q68AK, and reaches it through
-    /// `load_phase_inner` now.)
+    /// CONTROL: back out every pre-typer `invalidate_requires_chain_cache()` the partial path
+    /// runs — the five in `load_phase_inner` above its `run_typer` stop, and the one that
+    /// closes `condition_spec_provisions_on_their_provider` (WI-20261217-R4G9V), the first of
+    /// them to run — and this fails: `requires_tree` answers from the memo warmed before the
+    /// load. MEASURED 2026-12-21 with this fixture, and with `Carrier requires Bar` asserted
+    /// through the knowledge base's API before the load instead, as a host does. Any of them
+    /// clears the memo and nothing re-warms it during the walk, so one alone keeps it green —
+    /// MEASURED, for both: the R4G9V call alone did — and this drives them as a set. This said
+    /// "the pair" around `derive_forwarded_provisions` until R4G9V put a call ahead of it.
     #[test]
     fn a_single_file_load_drops_the_chain_memo_it_invalidates() {
         use crate::kb::load::{self, NullResolver};
         use crate::kb::typing::requires_tree;
 
-        let mut kb = load_stdlib(Some(SRC));
+        let mut kb = load_stdlib(Some(
+            r#"
+namespace test.wi1112d
+  sort Bar
+    sort T = ?
+  end
+  sort Carrier
+    sort T = ?
+  end
+end
+"#,
+        ));
         let carrier = kb
-            .try_resolve_symbol("test.wi1112.Carrier")
+            .try_resolve_symbol("test.wi1112d.Carrier")
             .expect("Carrier");
-        let bar = kb.try_resolve_symbol("test.wi1112.Bar").expect("Bar");
+        let bar = kb.try_resolve_symbol("test.wi1112d.Bar").expect("Bar");
 
         // Warm the memo, as a full load does for every provider.
         let warm = requires_tree(&mut kb, carrier);
         assert!(
             !warm.iter().any(|n| n.entry.required_sort == bar),
-            "premise: Carrier does not require Bar before the second file",
+            "premise: Carrier's chain holds no Bar slot before the second file",
         );
         assert!(
             kb.requires_chain_cache_contains(carrier),
@@ -5702,10 +5708,9 @@ end
         );
 
         let src = r#"
-namespace test.wi1112c
-  import anthill.reflect.{SortRequiresInfo}
-  import test.wi1112.{Carrier, Bar}
-  fact SortRequiresInfo(sort_ref: Carrier, spec: Bar)
+namespace test.wi1112d.Carrier
+  import test.wi1112d.{Bar}
+  provides Bar[T = T]
 end
 "#;
         let parsed = crate::parse::parse(src).expect("parse fixture");
@@ -5726,7 +5731,7 @@ end
         let after = requires_tree(&mut kb, carrier);
         assert!(
             after.iter().any(|n| n.entry.required_sort == bar),
-            "the requirement the second file declares must reach the chain — the memo from \
+            "the conversion the second file writes must reach the chain — the memo from \
              before the load must not be served",
         );
     }
