@@ -3,9 +3,9 @@
 - id: WI-20261221-0H36M-debug-only-fallbacks-64-sites
 - created: 2026-12-21T11:47:16Z
 
-- status: Open
+- status: Claimed
 - status_agent: claude
-- status_at: 2026-12-21T11:47:16Z
+- status_at: 2026-12-21T18:57:23Z
 
 - acceptance: cargo-test
 
