@@ -95,8 +95,15 @@ fn oracle_hit(what: String) {
 
 /// The oracle's verdict on the typer run that is ending. A run that REFUSED the KB for
 /// changing sealed code is not judged: that refusal is the answer, and its shapes are
-/// exactly ones the oracle also sees. Any other error does not excuse a finding — a
-/// load refused for something else still changed a sealed body.
+/// exactly ones the oracle also sees. Nor is the run of a load that declares a sealed name
+/// AGAIN, which the loader refuses (`load::declares_a_sealed_name_again`): such a load loads
+/// the declaration a second time, and a KB holding two `OperationInfo` rows for one
+/// operation reads the sealed bodies' calls of it otherwise — MEASURED (WI-20261205-ZJNDG):
+/// the standard library presented again behind its seal, the five `anthill.cli.parse`
+/// bodies' `find(…)` calls, unclassified as the library typed them, came back
+/// `ConcreteApplyWithin`, and no other load of anthill-core moves them. That refusal is the
+/// answer too. Any other error does not excuse a finding — a load refused for something
+/// else still changed a sealed body.
 pub(super) fn oracle_verdict(refused_for_sealed_code: bool) {
     let hits = ORACLE_HITS.with(|h| std::mem::take(&mut *h.borrow_mut()));
     if !refused_for_sealed_code && !hits.is_empty() {

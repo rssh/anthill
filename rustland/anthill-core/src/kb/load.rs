@@ -9457,6 +9457,25 @@ fn seal_declarations_where(kb: &mut KnowledgeBase, of_the_library: impl Fn(Sourc
 /// refusal, across the two loads, naming the sealed sites and then every one of this
 /// scan's. Reads [`KnowledgeBase::scan_type_decls`], so it runs after the scan's own
 /// ledger was stored there.
+/// WI-20261205-ZJNDG — does the load in flight declare AGAIN a name a sealed load declared: a
+/// type, an operation or a const? The loader refuses each (`sealed_type_redeclarations`,
+/// [`check_duplicate_operation_declarations`], [`check_duplicate_const_declarations`]); this
+/// asks the same of the ledgers they read, for the typer oracle, which sees the typer's errors
+/// and not the loader's (`typing::sealed::oracle_verdict`).
+pub(crate) fn declares_a_sealed_name_again(kb: &KnowledgeBase) -> bool {
+    kb.scan_type_decls
+        .iter()
+        .any(|(key, ..)| kb.sealed.types.contains_key(key))
+        || kb
+            .op_decl_sites
+            .keys()
+            .any(|op| kb.sealed.ops.contains_key(op))
+        || kb
+            .decl_sites
+            .iter()
+            .any(|d| d.category == DeclCategory::Const && kb.sealed.consts.contains_key(&d.sym))
+}
+
 fn sealed_type_redeclarations(kb: &KnowledgeBase) -> Vec<LoadError> {
     if kb.sealed.types.is_empty() {
         return Vec::new(); // the universal case: nothing sealed, nothing read

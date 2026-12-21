@@ -2871,3 +2871,5 @@ mod wi_6gmcn_written_order_test;
 mod wi_zjndg_dictionary_ops_labels_test;
 #[path = "include/wi_zjndg_body_typed_again_test.rs"]
 mod wi_zjndg_body_typed_again_test;
+#[path = "include/wi_zjndg_default_body_own_instance_test.rs"]
+mod wi_zjndg_default_body_own_instance_test;

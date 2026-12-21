@@ -455,7 +455,8 @@ pub(super) fn type_check_sorts_collect(
         oracle_verdict(
             errors
                 .iter()
-                .any(|e| matches!(e, TypeError::ChangesSealedCode { .. })),
+                .any(|e| matches!(e, TypeError::ChangesSealedCode { .. }))
+                || crate::kb::load::declares_a_sealed_name_again(kb),
         );
     }
     (errors, sources)
