@@ -1733,7 +1733,13 @@ fn pack_at_type(
         Expr::Apply { functor, .. } if *functor == instance_sym => return None,
         _ => {}
     }
-    if !unpaired.is_empty() && unpaired.contains(&crate::kb::node_occurrence::occurrence_to_term(kb, arg)) {
+    // An argument with no term form (a `lambda`) is none of the terms `unpaired` and `known`
+    // name, so neither answers for it (WI-20261221-0H36M: it reified to `⊥`, and a debug build
+    // asserted).
+    if !unpaired.is_empty()
+        && crate::kb::node_occurrence::try_occurrence_to_term(kb, arg)
+            .is_some_and(|t| unpaired.contains(&t))
+    {
         return None;
     }
     if let Some(sort) = abstract_carrier_of(kb, expected) {
@@ -1742,7 +1748,7 @@ fn pack_at_type(
         // `List[T = Int64]`) is the argument's: its own stamp, or the one `known` gives its term.
         let known_ty = (!known.is_empty())
             .then(|| {
-                let term = crate::kb::node_occurrence::occurrence_to_term(kb, arg);
+                let term = crate::kb::node_occurrence::try_occurrence_to_term(kb, arg)?;
                 known.iter().find(|(t, _)| *t == term).map(|(_, ty)| ty.clone())
             })
             .flatten();

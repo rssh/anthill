@@ -8702,3 +8702,150 @@ end
         assert!(out.is_none() && visited == 0, "no arrow in it: {out:?}, {visited}");
     }
 }
+
+mod wi_0h36m_no_term_form_tests {
+    //! WI-20261221-0H36M: an occurrence with no term form, read where a term is asked for.
+    //! `occurrence_to_term` reified one to `⊥` in a release build and asserted in a debug
+    //! one. The readers of a value a program writes, or σ splices in, now ask
+    //! `try_occurrence_to_term` and answer in their own channel, and that variant is total
+    //! over a pattern; the typer's reader of a pattern's annotation, which has a term form by
+    //! its producers, panics naming that.
+    //! No program was found to reach any of them with one (MEASURED 2026-12-22: an `if` in an
+    //! effect's guard is refused at its comparison; a `lambda` passed where a guard calls the
+    //! parameter loads and reads its guard), so these drive the readers with the one such
+    //! occurrence a program does make, a `lambda` body.
+    //!
+    //! ── WHICH ROWS FAIL WHEN THE CHANGE IS BACKED OUT (measured 2026-12-22) ──────
+    //!
+    //! With `node_occurrence.rs` and `typing/effects.rs` as they were,
+    //! [`an_unreadable_guard_is_not_read_as_one_that_holds`],
+    //! [`a_pattern_with_a_sub_pattern_of_no_term_form_has_none`],
+    //! [`a_pattern_with_an_annotation_of_no_term_form_has_none`] and
+    //! [`the_typer_refuses_an_annotation_of_no_term_form_naming_its_producers`] fail — the
+    //! first three on the debug assertion (a release build, by reading the code, read the
+    //! guard as `:- true` and put `⊥` in the pattern), the fourth on its message. The two
+    //! controls pass either way, by design.
+    use super::super::guard_conjuncts;
+    use crate::eval::value::Value;
+    use crate::kb::node_occurrence::{
+        pattern_annotation_value, reassemble_pattern_subpatterns, try_occurrence_to_term,
+        with_pattern_annotation, Expr, NodeOccurrence,
+    };
+    use crate::kb::test_support::load_stdlib;
+    use crate::kb::KnowledgeBase;
+    use std::rc::Rc;
+
+    const SRC: &str = r#"
+namespace wi0h36m.noterm
+  import anthill.prelude.{Int64, List, Option}
+  import anthill.prelude.List.{cons, nil}
+  import anthill.prelude.Option.{some, none}
+  operation f() -> (x: Int64) -> Int64 = lambda (x: Int64) -> x
+  operation xs() -> List[T = Int64] = cons(1, cons(2, nil()))
+  operation l() -> Int64
+    = let x: Int64 = 1
+      x
+  operation m(o: Option[T = Int64]) -> Int64 =
+    match o case some(y) -> y case none() -> 0
+end
+"#;
+
+    fn body(kb: &KnowledgeBase, qn: &str) -> Rc<NodeOccurrence> {
+        let sym = kb
+            .try_resolve_symbol(qn)
+            .unwrap_or_else(|| panic!("{qn} not resolved"));
+        Rc::clone(
+            kb.op_body_node(sym)
+                .unwrap_or_else(|| panic!("{qn} has no body")),
+        )
+    }
+
+    fn lambda(kb: &KnowledgeBase) -> Rc<NodeOccurrence> {
+        let occ = body(kb, "wi0h36m.noterm.f");
+        assert!(
+            matches!(occ.as_expr(), Some(Expr::Lambda { .. })),
+            "the fixture's `f` must be a lambda, got {:?}",
+            occ.as_expr()
+        );
+        occ
+    }
+
+    fn let_pattern(kb: &KnowledgeBase) -> Rc<NodeOccurrence> {
+        match body(kb, "wi0h36m.noterm.l").as_expr() {
+            Some(Expr::Let { pattern, .. }) => Rc::clone(pattern),
+            other => panic!("the fixture's `l` must be a let, got {other:?}"),
+        }
+    }
+
+    /// `some(y)`, the first branch's pattern of `m`.
+    fn some_pattern(kb: &KnowledgeBase) -> Rc<NodeOccurrence> {
+        match body(kb, "wi0h36m.noterm.m").as_expr() {
+            Some(Expr::Match { branches, .. }) => Rc::clone(&branches[0].pattern),
+            other => panic!("the fixture's `m` must be a match, got {other:?}"),
+        }
+    }
+
+    /// A guard read as no conjunct at all is `:- true`, which holds wherever it is asked:
+    /// a guarded element of an operation's row would admit any effect of its label.
+    #[test]
+    fn an_unreadable_guard_is_not_read_as_one_that_holds() {
+        let mut kb = load_stdlib(Some(SRC));
+        let guard = Value::Node(lambda(&kb));
+        let read = guard_conjuncts(&mut kb, &guard);
+        assert!(
+            read.is_none(),
+            "a guard with no term form must not be read: {read:?}"
+        );
+    }
+
+    /// CONTROL: a guard on the same carrier with a term form is read, element by element.
+    #[test]
+    fn a_guard_with_a_term_form_is_read() {
+        let mut kb = load_stdlib(Some(SRC));
+        let guard = Value::Node(body(&kb, "wi0h36m.noterm.xs"));
+        let read = guard_conjuncts(&mut kb, &guard).expect("a list with a term form is read");
+        assert_eq!(read.len(), 2, "{read:?}");
+    }
+
+    /// `try_occurrence_to_term` is total over a pattern's children too: a sub-pattern with no
+    /// term form — σ splices a bound value into an Expr-kind one — makes the pattern have
+    /// none, as for any other occurrence.
+    #[test]
+    fn a_pattern_with_a_sub_pattern_of_no_term_form_has_none() {
+        let mut kb = load_stdlib(Some(SRC));
+        let rebuilt = reassemble_pattern_subpatterns(&some_pattern(&kb), &[lambda(&kb)]);
+        assert_eq!(try_occurrence_to_term(&mut kb, &rebuilt), None);
+    }
+
+    /// And an annotation with no term form, which no program was found to write: the reifier
+    /// answers for it as for any part of the pattern.
+    #[test]
+    fn a_pattern_with_an_annotation_of_no_term_form_has_none() {
+        let mut kb = load_stdlib(Some(SRC));
+        let annotated = with_pattern_annotation(&let_pattern(&kb), lambda(&kb));
+        assert_eq!(try_occurrence_to_term(&mut kb, &annotated), None);
+    }
+
+    /// CONTROL: the patterns as written have a term form.
+    #[test]
+    fn written_patterns_have_a_term_form() {
+        let mut kb = load_stdlib(Some(SRC));
+        for pattern in [some_pattern(&kb), let_pattern(&kb)] {
+            assert!(
+                try_occurrence_to_term(&mut kb, &pattern).is_some(),
+                "{pattern:?}"
+            );
+        }
+    }
+
+    /// An annotation has a term form by its producers; one without is refused by the typer's
+    /// reader, naming that — not typed at `⊥`.
+    #[test]
+    #[should_panic(expected = "a pattern's annotation has no term form")]
+    fn the_typer_refuses_an_annotation_of_no_term_form_naming_its_producers() {
+        let mut kb = load_stdlib(Some(SRC));
+        let annotated = with_pattern_annotation(&let_pattern(&kb), lambda(&kb));
+        let ann = Rc::clone(annotated.pattern_type_ann().expect("annotated above"));
+        let _ = pattern_annotation_value(&mut kb, &ann);
+    }
+}

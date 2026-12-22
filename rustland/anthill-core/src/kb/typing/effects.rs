@@ -1175,12 +1175,15 @@ fn guarded_atom_refuted(
 /// read CARRIER-AGNOSTICALLY: a GROUND-label atom (`Error[D] :- eq(b,0)`) hash-conses its
 /// guard as a `Value::Term` cons list; a DENOTED-label (Node-carried) atom (`Modify[c] :-
 /// eq(b,0)`) stores it via `build_value_list` as a `Value::Entity` value-cons spine — but
-/// its goal heads are still `Value::Term`. `None` for any other carrier.
+/// its goal heads are still `Value::Term`. `None` for any other carrier, and for an
+/// occurrence with no term form: a guard this cannot read is never shown to hold, where
+/// the `⊥` it reified to read as the empty guard, `:- true`, which always does
+/// (WI-20261221-0H36M).
 pub(super) fn guard_conjuncts(kb: &mut KnowledgeBase, guard_value: &Value) -> Option<Vec<Value>> {
     Some(match guard_value {
         Value::Term { id: t, .. } => list_to_vec(kb, *t).into_iter().map(Value::term).collect(),
         Value::Node(occ) => {
-            let t = crate::kb::node_occurrence::occurrence_to_term(kb, occ);
+            let t = crate::kb::node_occurrence::try_occurrence_to_term(kb, occ)?;
             list_to_vec(kb, t).into_iter().map(Value::term).collect()
         }
         Value::Entity { .. } => crate::kb::op_info::value_list_to_vec(kb, guard_value),

@@ -5356,29 +5356,50 @@ fn collect_type_args_vars(
 // `GoalKey` fingerprint instead — see that function, and
 // `docs/design/value-facts-carrier-agnostic-resolver.md` §Delivered.
 
-/// WI-246: reify a rule-body-atom occurrence to a hash-consed `TermId` — the
-/// reverse of [`materialize_from_handle`]. Used ONLY at genuine term/identity
-/// boundaries (the resolver's dedup `seen_goals` key and `Solution.residual`),
-/// never for goal dispatch (goals match via `TermView`). Recursion is bounded
-/// by the goal-atom structure (predicate applications over leaves); control-
-/// flow forms can't appear at a goal position and fall to `⊥`.
+/// WI-246: reify an occurrence to a hash-consed `TermId` — the reverse of
+/// [`materialize_from_handle`] — where the caller's occurrence HAS a term form by
+/// construction: the specializer's skeletons, a constructor spine over fresh variables it
+/// builds itself (`body_specialize`), and the annotation the typer reads, through
+/// [`pattern_annotation_term`]. One without is a panic in every build, naming it
+/// (WI-20261221-0H36M), where a release build reified it to `⊥` and a debug build
+/// asserted. A caller that reads a value a PROGRAM writes — a goal's argument, an effect's
+/// guard — asks [`try_occurrence_to_term`] and answers `None` in its own channel.
 pub fn occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> TermId {
-    match try_occurrence_to_term(kb, occ) {
-        Some(t) => t,
-        // A *child-bearing* control-flow / post-elaboration form can't occur at
-        // a goal position — assert (debug) so a future violation fails a test
-        // rather than silently reifying to ⊥, matching `substitute_occurrence`'s
-        // guard. Callers that legitimately may see such forms (reflection-pattern
-        // reification, WI-297) use `try_occurrence_to_term` instead.
-        None => {
-            debug_assert!(
-                false,
-                "occurrence_to_term: unexpected non-goal Expr: {:?}",
-                occ.as_expr().map(std::mem::discriminant),
-            );
-            kb.alloc(Term::Bottom)
-        }
-    }
+    try_occurrence_to_term(kb, occ).unwrap_or_else(|| {
+        panic!(
+            "occurrence_to_term: an occurrence with no term form ({:?}) reached a caller \
+             whose producer gives it one",
+            occ.as_expr().map(std::mem::discriminant),
+        )
+    })
+}
+
+/// The term of a pattern's annotation (`let p: T`, a binder's `(x: T)`) as the typer reads
+/// it ([`pattern_annotation_value`]), which has one. The slot's two producers lower a
+/// written type and `expect` its term (`Loader::lower_pattern_annotation`,
+/// [`value_to_pattern_annotation`]); a macro builds no pattern — its one builder is
+/// `make_apply`, over occurrences it was given, each with its annotation as loaded, and a
+/// macro's reflect `Expr` value is not spliced (`simp_rewrite::try_expand_macro`, proposal
+/// 043.1's open question — a conversion of one owes this slot a term form); and σ does not
+/// splice a value into one the typer reads: MEASURED
+/// 2026-12-22, the grammar refuses a rule variable written as an annotation
+/// (`lambda (y: ?v) -> y`, `let y: ?v = 1` in a `@[simp]` rule's right side), and an `if` or
+/// a `lambda` in a written type; a sort's `T` written there (`rule wrap(?x) <=>
+/// apply1(lambda (y: T) -> y, ?x) @[simp]` in `sort Box[T]`) is not in σ's domain, and the
+/// rule fired at a `lambda` argument loads clean; and what the typer binds an annotation's
+/// type parameters to is a type (`let y: T = x` at a `lambda` argument loads clean). One
+/// without is a panic in every build, naming it (WI-20261221-0H36M), where a
+/// release build typed the binder at `⊥` and a debug build asserted. The reifier,
+/// [`pattern_to_term`], answers `None` for one instead, as [`try_occurrence_to_term`]
+/// promises for any occurrence.
+fn pattern_annotation_term(kb: &mut KnowledgeBase, ann: &Rc<NodeOccurrence>) -> TermId {
+    try_occurrence_to_term(kb, ann).unwrap_or_else(|| {
+        panic!(
+            "a pattern's annotation has no term form ({:?}); both its producers lower a \
+             written type and expect one",
+            ann.as_expr().map(std::mem::discriminant),
+        )
+    })
 }
 
 /// WI-297: total variant of [`occurrence_to_term`] — returns `None` for a
@@ -5415,7 +5436,7 @@ pub fn occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> T
 /// nothing; this function is for genuine `TermId` demands only.
 pub fn try_occurrence_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Option<TermId> {
     if let NodeKind::Pattern { .. } = &occ.kind {
-        return Some(pattern_to_term(kb, occ));
+        return pattern_to_term(kb, occ);
     }
     // WI-390: a Type / EffectExpr occurrence lowers faithfully to its hash-consed
     // term twin (mirroring the `make_*_type` builders), so a denoted-bearing type
@@ -6426,7 +6447,7 @@ pub fn pattern_annotation_value(kb: &mut KnowledgeBase, ann: &Rc<NodeOccurrence>
     // ([`written_pattern_annotation`]).
     let written = match ann.as_expr() {
         Some(Expr::Spliced(written @ Value::Node(ty))) if ty.as_type().is_some() => written.clone(),
-        _ => Value::term(occurrence_to_term(kb, ann)),
+        _ => Value::term(pattern_annotation_term(kb, ann)),
     };
     (!crate::kb::typing::type_mentions_unresolved_name(kb, &written)).then_some(written)
 }
@@ -7176,17 +7197,21 @@ pub(crate) fn build_named_pattern_term(
 /// nested constructor pattern lowers to a cons-list of converted
 /// children — byte-identical to what `load_pattern_*` produced.
 ///
-/// Panics (debug) if `occ` isn't a Pattern-kind occurrence.
-pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> TermId {
+/// `None` where a part of the pattern has no term form — an Expr-kind sub-pattern, which σ
+/// may have spliced a value into, or its annotation — as [`try_occurrence_to_term`] answers
+/// for any occurrence, so that variant stays total over a pattern too (WI-20261221-0H36M:
+/// both were lowered by [`occurrence_to_term`], whose `⊥` stood in the part in a release
+/// build). Panics on a `RuleHead` or a type in the pattern's place.
+pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Option<TermId> {
     let (pat, ann) = match &occ.kind {
         NodeKind::Pattern { pattern, type_ann } => (pattern, type_ann),
         // WI-318: `term_to_param_occurrence` legitimately surfaces Expr-
         // kind occurrences for reflection meta-vars (a `lambda(param:
         // ?x, …)` body atom has param kind Expr::Var, not Pattern).
-        // Reify those back via `occurrence_to_term` instead of
+        // Reify those back via `try_occurrence_to_term` instead of
         // returning Bottom — Bottom would silently make match_pattern /
         // bind_and_label_pattern no-op without a diagnostic.
-        NodeKind::Expr { .. } => return occurrence_to_term(kb, occ),
+        NodeKind::Expr { .. } => return try_occurrence_to_term(kb, occ),
         // RuleHead in a pattern slot is genuinely unreachable — bodies
         // are GOAL positions, never RuleHead: a panic in every build (WI-20261221-0H36M),
         // where Bottom made the pattern match nothing, silently.
@@ -7208,9 +7233,12 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
     // WI-819: the annotation is lowered ONCE, for every variant, and appended as
     // a `type_ann` named arg ONLY when present — see the mirror note in
     // `term_to_param_occurrence` for why omission (not a `none()` payload) is
-    // the encoding. `occurrence_to_term` is total over the Expr-kind occurrence
-    // the slot holds.
-    let ann_tid: Option<TermId> = ann.as_ref().map(|t| occurrence_to_term(kb, t));
+    // the encoding. An annotation with no term form makes the pattern have none (the
+    // typer's reader of the same slot panics instead, [`pattern_annotation_term`]).
+    let ann_tid: Option<TermId> = match ann {
+        Some(t) => Some(try_occurrence_to_term(kb, t)?),
+        None => None,
+    };
     let with_ann =
         |kb: &mut KnowledgeBase, functor: Symbol, mut na: SmallVec<[(Symbol, TermId); 2]>| {
             if let Some(t) = ann_tid {
@@ -7222,7 +7250,7 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
                 named_args: na,
             })
         };
-    match pat {
+    Some(match pat {
         Pattern::Var { name } => {
             let name_ref = kb.alloc(Term::Ref(*name));
             let functor = kb.resolve_symbol("anthill.reflect.Pattern.var_pattern");
@@ -7249,7 +7277,10 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
             // `named` key is omitted when empty, keeping the positional form
             // byte-identical.
             let name_ref = kb.alloc(Term::Ref(*name));
-            let args: Vec<TermId> = pos_args.iter().map(|c| pattern_to_term(kb, c)).collect();
+            let args: Vec<TermId> = pos_args
+                .iter()
+                .map(|c| pattern_to_term(kb, c))
+                .collect::<Option<_>>()?;
             let args_list = kb.build_list(&args);
             let functor = kb.resolve_symbol("anthill.reflect.Pattern.constructor_pattern");
             let mut na: SmallVec<[(Symbol, TermId); 2]> =
@@ -7259,10 +7290,10 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
                 let elems: Vec<TermId> = named_args
                     .iter()
                     .map(|(field, sub)| {
-                        let sub_term = pattern_to_term(kb, sub);
-                        build_named_pattern_term(kb, *field, sub_term)
+                        let sub_term = pattern_to_term(kb, sub)?;
+                        Some(build_named_pattern_term(kb, *field, sub_term))
                     })
-                    .collect();
+                    .collect::<Option<_>>()?;
                 let named_list = kb.build_list(&elems);
                 na.push((named_key, named_list));
             }
@@ -7284,7 +7315,10 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
             // reflect entity a second conditional key anyway (`type_ann`): the
             // surface change that had "no coverage to ship with" is now paid for,
             // and the two concerns land on the same arm and the same entity.
-            let elements: Vec<TermId> = positional.iter().map(|c| pattern_to_term(kb, c)).collect();
+            let elements: Vec<TermId> = positional
+                .iter()
+                .map(|c| pattern_to_term(kb, c))
+                .collect::<Option<_>>()?;
             let elements_list = kb.build_list(&elements);
             let functor = kb.resolve_symbol("anthill.reflect.Pattern.tuple_pattern");
             let mut na: SmallVec<[(Symbol, TermId); 2]> =
@@ -7298,7 +7332,7 @@ pub fn pattern_to_term(kb: &mut KnowledgeBase, occ: &Rc<NodeOccurrence>) -> Term
             }
             with_ann(kb, functor, na)
         }
-    }
+    })
 }
 
 pub fn substitute_occurrence(

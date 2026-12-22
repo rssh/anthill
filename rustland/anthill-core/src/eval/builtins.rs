@@ -5656,7 +5656,10 @@ fn reflect_make_apply(interp: &mut Interpreter, args: &[Value]) -> Result<Value,
 /// `Bottom` for it (`⊥`, matching `occurrence_to_term`'s own sentinel). That is not
 /// an error but the documented signal to navigate such a form STRUCTURALLY via
 /// [`reflect_sub_occurrences`] instead (e.g. a `where`/`join` row lambda: read its
-/// `[param, body]` children, then `occurrence_term` the applicative body).
+/// `[param, body]` children, then `occurrence_term` the applicative body). A pattern
+/// with a part that has no term form reads `⊥` alike, the whole pattern
+/// (WI-20261221-0H36M; a debug build asserted there, and a release build put `⊥` in the
+/// part and kept the pattern's shape).
 ///
 /// Precondition: the reflect meta-constructors (`Expr.dot_apply`, `ListLiteral`,
 /// `Pattern.*`, …) `try_occurrence_to_term` resolves must be interned — the same

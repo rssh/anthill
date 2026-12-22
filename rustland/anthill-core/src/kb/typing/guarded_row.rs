@@ -155,24 +155,31 @@ pub(super) fn hold_application_to_guarded_row(
     if env.guarded_row().is_none() {
         return Ok(());
     }
-    let mut incurred: Vec<(Value, Option<Vec<Value>>)> =
-        labels.iter().map(|l| (l.clone(), None)).collect();
+    // Each label takes one guarded atom of the row, the first not yet taken. TAKEN is its own
+    // mark, not a guard read: a guard `guard_conjuncts` cannot read is `None`, never shown
+    // to hold, and its label is taken all the same — read off the guard, the next atom of an
+    // equal label would take it again and its guard stand on the wrong label
+    // (WI-20261221-0H36M, review; such a guard read as `:- true` before). No program was
+    // found to write one, so no row drives it.
+    let mut incurred: Vec<(Value, Option<Vec<Value>>, bool)> =
+        labels.iter().map(|l| (l.clone(), None, false)).collect();
     let row = arrow_parts(kb, fn_type).and_then(|(_, _, row)| row);
     for (label, guard) in row
         .map(|row| collect_guarded_atoms(kb, &Substitution::new(), &row))
         .unwrap_or_default()
     {
-        if let Some((_, slot)) = incurred
+        if let Some((_, slot, taken)) = incurred
             .iter_mut()
-            .find(|(l, g)| g.is_none() && views_structurally_equal(kb, l, &label))
+            .find(|(l, _, taken)| !*taken && views_structurally_equal(kb, l, &label))
         {
             *slot = guard_conjuncts(kb, &guard);
+            *taken = true;
         }
     }
     let incurred: Vec<(Value, Option<Vec<Value>>)> = incurred
         .into_iter()
         .zip(at_call)
-        .flat_map(|((_, guard), labels)| labels.iter().map(move |l| (l.clone(), guard.clone())))
+        .flat_map(|((_, guard, _), labels)| labels.iter().map(move |l| (l.clone(), guard.clone())))
         .collect();
     // A guard in a function's row names a binder as it is written (`eq(x, 0)` reads `x`).
     let binders: Vec<Symbol> = kb

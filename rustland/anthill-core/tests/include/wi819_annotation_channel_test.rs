@@ -194,8 +194,10 @@ fn let_annotation_separates_structural_equality_and_goal_keys() {
     };
     let (p_int, p_str) = (pat_of(&as_int), pat_of(&as_str));
     let (t_int, t_str) = (
-        node_occurrence::pattern_to_term(&mut kb, &p_int),
-        node_occurrence::pattern_to_term(&mut kb, &p_str),
+        node_occurrence::pattern_to_term(&mut kb, &p_int)
+            .expect("a pattern of written parts has a term form"),
+        node_occurrence::pattern_to_term(&mut kb, &p_str)
+            .expect("a pattern of written parts has a term form"),
     );
     assert_ne!(
         t_int, t_str,
@@ -218,7 +220,8 @@ fn the_loader_attaches_distinct_annotations_to_distinct_lets() {
     let mut kb = load_ok(&[TWO_LETS]);
     let ann_of = |kb: &mut KnowledgeBase, op: &str| -> anthill_core::kb::term::TermId {
         let pattern = let_pattern(&let_body(kb, op));
-        let twin = node_occurrence::pattern_to_term(kb, &pattern);
+        let twin = node_occurrence::pattern_to_term(kb, &pattern)
+            .expect("a pattern of written parts has a term form");
         let Term::Fn { named_args, .. } = kb.get_term(twin).clone() else {
             panic!("{op}: pattern twin should be a Fn")
         };
@@ -266,7 +269,8 @@ fn the_annotation_rides_the_pattern_term_not_the_let_term() {
     );
 
     // The pattern's term twin carries `type_ann`.
-    let twin = node_occurrence::pattern_to_term(&mut kb, &pattern);
+    let twin = node_occurrence::pattern_to_term(&mut kb, &pattern)
+        .expect("a pattern of written parts has a term form");
     let Term::Fn { named_args, .. } = kb.get_term(twin).clone() else {
         panic!("pattern twin should be a Fn, got {:?}", kb.get_term(twin));
     };
@@ -401,7 +405,8 @@ fn an_unannotated_wildcard_stays_nullary() {
     let span = SourceSpan::new(SourceId::from_raw(0), 0, 0);
 
     let bare = NodeOccurrence::new_pattern(Pattern::Wildcard, span, None);
-    let twin = node_occurrence::pattern_to_term(&mut kb, &bare);
+    let twin = node_occurrence::pattern_to_term(&mut kb, &bare)
+        .expect("a pattern of written parts has a term form");
     assert!(
         matches!(kb.get_term(twin), Term::Ref(_)),
         "an unannotated wildcard must stay the bare `Ref` form, got {:?}",
@@ -417,7 +422,8 @@ fn an_unannotated_wildcard_stays_nullary() {
         span,
         None,
     );
-    let ann_twin = node_occurrence::pattern_to_term(&mut kb, &annotated);
+    let ann_twin = node_occurrence::pattern_to_term(&mut kb, &annotated)
+        .expect("a pattern of written parts has a term form");
     assert!(
         matches!(kb.get_term(ann_twin), Term::Fn { .. }),
         "an annotated wildcard carries a `type_ann` arg, got {:?}",
@@ -480,7 +486,8 @@ fn tuple_pattern_labels_survive_the_term_round_trip() {
         span,
         None,
     );
-    let twin = node_occurrence::pattern_to_term(&mut kb, &labelled);
+    let twin = node_occurrence::pattern_to_term(&mut kb, &labelled)
+        .expect("a pattern of written parts has a term form");
     let back = node_occurrence::term_to_param_occurrence(&kb, twin, span);
     match back.as_pattern() {
         Some(Pattern::Tuple { labels, .. }) => assert_eq!(
@@ -502,7 +509,8 @@ fn tuple_pattern_labels_survive_the_term_round_trip() {
         span,
         None,
     );
-    let bare_twin = node_occurrence::pattern_to_term(&mut kb, &bare);
+    let bare_twin = node_occurrence::pattern_to_term(&mut kb, &bare)
+        .expect("a pattern of written parts has a term form");
     let Term::Fn { named_args, .. } = kb.get_term(bare_twin).clone() else {
         panic!("tuple twin should be a Fn");
     };
