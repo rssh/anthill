@@ -58,6 +58,7 @@ use std::collections::HashMap;
 use crate::intern::Symbol;
 use crate::kb::load::LoadError;
 use crate::kb::term::TermId;
+use crate::kb::term_view::{TermView, ViewHead};
 use crate::kb::typing;
 use crate::kb::KnowledgeBase;
 
@@ -768,13 +769,14 @@ fn push_row(rows: &mut Vec<DefaultRow>, row: DefaultRow) {
 /// proposal 035's `fact Covariant(sort: List, param: T)` rides, which is why 058 §3.6
 /// needs no grammar at all.
 ///
-/// A row whose fields are not both NAME-LIKE is unreachable and says so with a
-/// `debug_assert` rather than being waved through: the entity declares both as `Symbol`,
-/// so a literal or a structured value is refused by the field-type check before this pass
-/// runs, and a mark whose `provider` names a non-provider (an operation, another spec) is
-/// name-like and reaches [`LoadError::DefaultProviderDoesNotProvide`] with the candidates
-/// listed. Skipping silently here would leave an author with a default that does nothing
-/// and no diagnostic — the one outcome check 1 exists to prevent.
+/// A row whose fields are not both NAME-LIKE is refused here, [`LoadError::MalformedDefaultProvider`]:
+/// the entity declares both as `Symbol`, but the typer's field-type check that refuses a
+/// literal runs after this pass, which reached it (MEASURED, WI-20261221-0H36M: a debug
+/// assertion here crashed the debug CLI, and a release build dropped the mark). A mark whose
+/// `provider` names a non-provider (an operation, another spec) is name-like and reaches
+/// [`LoadError::DefaultProviderDoesNotProvide`] with the candidates listed. Skipping silently
+/// would leave an author with a default that does nothing and no diagnostic — the one
+/// outcome check 1 exists to prevent.
 fn declared_default_rows(kb: &KnowledgeBase) -> (Vec<(Symbol, Symbol)>, Vec<LoadError>) {
     let Some(entity) = kb.try_resolve_symbol("anthill.reflect.typing.DefaultProvider") else {
         return (Vec::new(), Vec::new());
@@ -795,26 +797,60 @@ fn declared_default_rows(kb: &KnowledgeBase) -> (Vec<(Symbol, Symbol)>, Vec<Load
             });
             continue;
         }
-        let Some(named) = kb.fact_head_named_args(rid) else {
-            continue;
+        // The mark as the author wrote it, a fact (not a type application).
+        let head = |kb: &KnowledgeBase| {
+            kb.fact_head_term(rid)
+                .map(|t| crate::persistence::print::TermPrinter::new(kb).print_term(t))
+                .unwrap_or_else(|| "DefaultProvider(…)".to_string())
         };
-        // `sort_ref_functor`, not the spec-view reader: both fields are plain SORT
-        // REFERENCES, the shape `variance_fact_params` reads for the `fact Covariant(sort:
-        // List, param: T)` precedent this entity copies. `provides_spec_base_sym` peels a
-        // `SortView` wrapper a symbol field never carries and does NOT peel the
-        // `sort_ref(name: …)` wrapper a written symbol can.
+        // A mark NAMES its fields. One written by position — `fact DefaultProvider(Desc,
+        // Rival)` — is stored as written, so the `default_provider` relation, which asks by
+        // name, does not see it. MEASURED 2026-12-22: so for the library's `DefaultProvider`
+        // and `Covariant`, in a load after the library's and in one call over both alike,
+        // where a positional fact of a program's own entity — imported or not, `Symbol`
+        // fields or not — is stored by name; the cause is the loader's, not this pass's. Read
+        // here it would be a default the relation does not know, the disagreement
+        // `DerivedDefaultProvider` refuses; read by name alone it was refused as naming no
+        // sort (found by /code-review). So it is refused as what it is.
+        // Read through the view, so a head on any carrier reads alike (review: a term-only
+        // read refused a value-carried head as naming no sort, and the read before it
+        // skipped one in silence).
+        let head_value = kb.rule_head_value(rid).clone();
+        if matches!(head_value.head(kb), ViewHead::Functor { pos_arity, .. } if pos_arity > 0) {
+            errors.push(LoadError::MalformedDefaultProvider {
+                head: head(kb),
+                why: MalformedMark::Positional,
+            });
+            continue;
+        }
+        // Both fields are plain SORT REFERENCES, the shape `variance_fact_params` reads for
+        // the `fact Covariant(sort: List, param: T)` precedent this entity copies: the head
+        // symbol of the field, as `sort_ref_functor` reads it off a term — not the spec-view
+        // reader, which peels a `SortView` wrapper a symbol field never carries.
         let field = |name: &str| {
-            typing::get_named_arg(kb, &named, name)
-                .and_then(|t| super::load::sort_ref_functor(kb, t))
+            crate::kb::op_info::head_field_value(kb, &head_value, name)
+                .and_then(|v| match v.head(kb) {
+                    ViewHead::Functor { functor, .. } | ViewHead::Ident(functor) => Some(functor),
+                    _ => None,
+                })
                 .map(|s| kb.canonical_sort_sym(s))
         };
-        let (Some(spec), Some(provider)) = (field("spec"), field("provider")) else {
-            debug_assert!(
-                false,
-                "a `DefaultProvider` fact whose `spec`/`provider` is not name-like reached \
-                 the defaults pass — the field-type check was expected to refuse it first"
-            );
-            continue;
+        // A field that names no sort — `provider: 42`, `provider: "Rival"`, a field left out
+        // (a fresh variable) — is refused here, where it is read: this pass runs before the
+        // typer's field-type check (WI-20261221-0H36M, `LoadError::MalformedDefaultProvider`).
+        let (spec, provider) = match (field("spec"), field("provider")) {
+            (Some(spec), Some(provider)) => (spec, provider),
+            (spec, _) => {
+                errors.push(LoadError::MalformedDefaultProvider {
+                    head: head(kb),
+                    why: MalformedMark::NamesNoSort(if spec.is_none() {
+                        "spec"
+                    } else {
+                        "provider"
+                    }),
+                });
+                continue;
+            }
         };
         // Two IDENTICAL marks are one mark. Deduped here rather than left to `push_row`
         // so a duplicated bad mark reports check 1 ONCE.
@@ -834,6 +870,31 @@ pub(crate) fn derived_default_provider_message(head: &str) -> String {
          staying invisible to `one_default` and to the materialized index: a default nothing \
          arbitrates. Write `fact DefaultProvider(spec: …, provider: …)`",
         head
+    )
+}
+
+/// What is wrong with a `fact DefaultProvider(…)` ([`LoadError::MalformedDefaultProvider`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MalformedMark {
+    /// Its fields are written by position, which the `default_provider` relation does not
+    /// read.
+    Positional,
+    /// The field, `spec` or `provider`, names no sort: a literal, or left out.
+    NamesNoSort(&'static str),
+}
+
+/// THE ONE OWNER of [`LoadError::MalformedDefaultProvider`]'s wording.
+pub(crate) fn malformed_default_provider_message(head: &str, why: MalformedMark) -> String {
+    let what = match why {
+        MalformedMark::Positional => "its fields are written by position, and the \
+             `default_provider` relation reads a mark by name"
+            .to_string(),
+        MalformedMark::NamesNoSort(field) => format!("its `{field}` names no sort"),
+    };
+    format!(
+        "`{head}` is no default mark: {what}. A mark names a spec and the sort its calls go to \
+         by default — `fact DefaultProvider(spec: S, provider: W)`, or `default provides S[…]` \
+         written in `W` (058 §3.6)"
     )
 }
 

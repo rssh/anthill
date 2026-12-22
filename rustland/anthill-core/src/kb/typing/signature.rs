@@ -3783,16 +3783,32 @@ pub fn check_override_refinement(kb: &mut KnowledgeBase) -> Vec<crate::kb::load:
                     // different prefix than the op's qualified name, or lost its
                     // `OpResult` kind. The consequence is the pre-fix bug verbatim —
                     // every provider of an `ensures`-carrying spec op refused — with
-                    // nothing naming the cause, so say it.
-                    (s_r, i_r) => debug_assert!(
-                        false,
-                        "override refinement: no OpResult binder for {} (spec: {:?}, impl: {:?}); \
-                         contract clauses over `result` cannot be compared and every \
-                         provider of this spec op will be refused",
-                        kb.qualified_name_of(spec_op),
-                        s_r.is_some(),
-                        i_r.is_some(),
-                    ),
+                    // nothing naming the cause, so say it: a load error naming the operation
+                    // that has none, and this pair's legs are not run unaligned
+                    // (WI-20261221-0H36M; it was a debug assertion, and a release build went
+                    // on unaligned). A LOADER INVARIANT failing, reported as one, not a
+                    // refinement the program got wrong (review). MEASURED 2026-12-22:
+                    // unreached by the suite, and by a program that names a parameter
+                    // `result`, or a spec's type parameter so — each is refused at its
+                    // declaration. Not a panic: the binder is minted where an operation is
+                    // declared, and an implementing operation that was not (a derived
+                    // member) is not ruled out here.
+                    (s_r, _) => {
+                        let unbound = if s_r.is_none() { spec_op } else { impl_op };
+                        errors.push(LoadError::Other {
+                            message: format!(
+                                "`{}` has no `result` binder, which an operation declared in \
+                                 source always has, so its contract cannot be compared with \
+                                 `{}`'s where `{}` provides `{}`. This is a loader invariant \
+                                 failing rather than a fault in the program; please report it.",
+                                kb.qualified_name_of(unbound),
+                                kb.qualified_name_of(spec_op),
+                                kb.qualified_name_of(p.carrier),
+                                kb.qualified_name_of(p.spec),
+                            ),
+                        });
+                        continue;
+                    }
                 }
             }
 

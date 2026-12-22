@@ -1831,6 +1831,18 @@ pub enum LoadError {
         /// The rule head as written, rendered.
         head: String,
     },
+    /// WI-20261221-0H36M (058 §3.6) — a `fact DefaultProvider(…)` whose `spec` or `provider`
+    /// names no sort: `provider: 42`, `provider: "Rival"`, or the field left out, which the
+    /// loader fills with a fresh variable. MEASURED 2026-12-21: each crashed the debug CLI at a
+    /// debug assertion in the defaults pass, which runs before the typer's field-type check
+    /// was expected to refuse it, and a release build dropped the mark without a word — a
+    /// default that did nothing.
+    MalformedDefaultProvider {
+        /// The fact head as written, rendered.
+        head: String,
+        /// What is wrong with it.
+        why: super::defaults::MalformedMark,
+    },
     DefaultProviderDoesNotProvide {
         spec: String,
         provider: String,
@@ -4446,6 +4458,9 @@ impl LoadError {
             } => super::defaults::ambiguous_default_message(spec, carrier, providers, *collision),
             LoadError::DerivedDefaultProvider { head } => {
                 super::defaults::derived_default_provider_message(head)
+            }
+            LoadError::MalformedDefaultProvider { head, why } => {
+                super::defaults::malformed_default_provider_message(head, *why)
             }
             LoadError::DefaultProviderDoesNotProvide {
                 spec,
@@ -17445,7 +17460,9 @@ fn load_phase_inner(
     super::typing::condition_spec_provisions_on_their_provider(kb);
     mark!("condition_spec_provisions_on_their_provider");
     kb.invalidate_requires_chain_cache();
-    super::typing::derive_forwarded_provisions(kb);
+    if let Err(e) = super::typing::derive_forwarded_provisions(kb) {
+        all_errors.push(e);
+    }
     kb.invalidate_requires_chain_cache();
     mark!("derive_forwarded_provisions (written)");
     // WI-20261020-NNQ1S — which of the providers' own members supply nothing to a same-named
@@ -17593,7 +17610,9 @@ fn load_phase_inner(
     // below is unconditional regardless, because "this particular producer happens not to
     // matter" is the reasoning that leaves a stale cache behind the next producer (WI-954).
     kb.invalidate_requires_chain_cache();
-    super::typing::derive_forwarded_provisions(kb);
+    if let Err(e) = super::typing::derive_forwarded_provisions(kb) {
+        all_errors.push(e);
+    }
     kb.invalidate_requires_chain_cache();
     mark!("derive_forwarded_provisions");
     // No operation table is refreshed over the derived rows (WI-20261216-70TBJ): a

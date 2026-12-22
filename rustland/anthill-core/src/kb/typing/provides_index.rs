@@ -1991,21 +1991,81 @@ pub(super) fn conditioned_provision_pairs(
 /// copied tail could not say. A CONDITIONAL FORWARDER still forwards nothing
 /// ([`forwarded_rows_to_derive`]): a conversion holding only under goals is not one this
 /// pass can relocate a carrier's bindings through.
-pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
-    // Bounded fixpoint, so a tower deeper than one hop still derives; the bound is a
-    // runaway guard, not a depth claim — the shipped tower needs one round and settles
-    // on the second, which is what ends the loop.
-    const ROUNDS: usize = 8;
-    for _round in 0..ROUNDS {
+pub(crate) fn derive_forwarded_provisions(
+    kb: &mut KnowledgeBase,
+) -> Result<(), crate::kb::load::LoadError> {
+    // TO THE FIXPOINT, its rounds bounded by the input and not by eight (WI-20261221-0H36M,
+    // below). It ends because the
+    // rows it can derive are finite: a derived row binds only values some row already
+    // binds — `forwarded_rows_to_derive` translates a source row's bindings to the target's
+    // parameter names and copies its operation bindings, and builds no value — at a
+    // carrier and a spec the relation already names; and a round derives only rows the
+    // relation does not cover yet, each asked for once (below). Derived rows compose within
+    // a round (a spec-to-spec forwarding is itself a row the next carrier reads), so a
+    // chain's reach about doubles each round — MEASURED 2026-12-21, chains of 3, 9, 12 and 20 specs settle and run
+    // (`C provides S1`, `S_i provides S_{i+1}[T = T]`, `S_n.op(c())`). A long chain is slow
+    // to LOAD — its derived rows grow as the square of its length, 15 s at 10 specs and 71 s
+    // at 20 in an unoptimized build — but not here: MEASURED with `ANTHILL_LOAD_TIMING=1` at
+    // 20 specs, this pass 0.1 s, `type_check_sorts` 19 s, `check_provider_requires` 11 s,
+    // over those rows. The eight rounds this was bounded by were reached at about
+    // 256 specs, and a debug assertion then panicked where a release build went on with
+    // the rows a further round would derive missing — every reader answering as though
+    // those provisions did not exist.
+    //
+    // A row is asked for ONCE: each round's are keyed by their content, the carrier, the
+    // floor and the binding keys `forwarded_rows_to_derive`'s own coverage test compares,
+    // and a key asked for again means that test did not see the row derived for it — the
+    // derivation would never end, so it is a load error. Keyed by content, not by
+    // the `RuleId` the row was stored as: a head with no dedup key is stored as a new rule
+    // each time it is asserted (review). MEASURED 2026-12-22: the forwarding suites
+    // (`wi1109`, `wi1111`, `wi_tv0pa`, `wi_dhb0c`'s operation bindings, …) pass under
+    // `ANTHILL_TEST_NODE_CARRIER=1`, where every sort a binding names rides an occurrence,
+    // so the writer and this reader agree on both carriers. And the check asks nothing the
+    // eight-round bound's assertion did not: a row asked for again is pending in every
+    // round after, so it filled all eight and tripped that debug assertion, which no test
+    // of the suite — run with debug assertions on — ever did, a binding keyed by a variable
+    // (`binding_value_key`'s `?{var}`) included (review).
+    let mut asked: std::collections::HashSet<(Symbol, Symbol, Vec<(String, String)>)> =
+        std::collections::HashSet::new();
+    // And a bound, so keys that never repeat cannot run it for ever: one round more than the
+    // provision rows it starts from. A chain needs no more rounds than the longest path its
+    // written rows make (the derived rows only shorten it), so a derivation that settles
+    // never meets the bound. Either failure is the loader's, reported as such and not a
+    // panic (review): the pass stops and the load is refused.
+    let relation = kb.try_resolve_symbol("anthill.reflect.SortProvidesInfo");
+    let bound = relation.map_or(0, |f| kb.rules_by_functor(f).len()) + 1;
+    let invariant = |what: String| crate::kb::load::LoadError::Other {
+        message: format!(
+            "{what}. This is a loader invariant failing (WI-1109, the forwarded-provision \
+             derivation) rather than a fault in the program; please report it."
+        ),
+    };
+    for _round in 0..=bound {
         let ForwardedRows { pending, routes } = forwarded_rows_to_derive(kb);
         // A row derived in an earlier round, reached through another spec now.
         for (rid, origin) in routes {
             kb.add_derived_provision_route(rid, origin);
         }
         if pending.is_empty() {
-            return;
+            return Ok(());
         }
+        FORWARDING_ROUNDS.with(|n| n.set(n.get() + 1));
         for row in pending {
+            let mut key: Vec<(String, String)> = row
+                .bindings
+                .iter()
+                .chain(&row.operations)
+                .map(|(name, value)| binding_key_named(kb, name, value))
+                .collect();
+            key.sort();
+            if !asked.insert((row.carrier, row.target, key.clone())) {
+                return Err(invariant(format!(
+                    "the provision `{}` provides `{}` at {key:?} was asked for again after a row \
+                     was derived for it, which the coverage test does not see",
+                    kb.qualified_name_of(row.carrier),
+                    kb.qualified_name_of(row.target),
+                )));
+            }
             let (rid, view) =
                 assert_forwarded_provides(kb, row.carrier, row.target, &row.bindings, &row.operations);
             // Provenance, so a later refusal against this row can say where it came
@@ -2019,32 +2079,24 @@ pub(crate) fn derive_forwarded_provisions(kb: &mut KnowledgeBase) {
             }
         }
     }
-    // ONE MORE READ BEFORE ACCUSING THE FIXPOINT (WI-1111 review). The loop returns early
-    // only when it OBSERVES an empty `pending`, so a tower whose last productive round is
-    // the `ROUNDS`th falls out of the `for` having derived everything — and the assertion
-    // below would then be raised on a COMPLETE fixpoint, with a message saying rows are
-    // missing when none are. Ask once more; only a still-non-empty set is the failure the
-    // assertion is about.
-    let ForwardedRows { pending, routes } = forwarded_rows_to_derive(kb);
-    for (rid, origin) in routes {
-        kb.add_derived_provision_route(rid, origin);
-    }
-    if pending.is_empty() {
-        return;
-    }
-    // FALLING OUT OF THE LOOP MEANS THE LAST ROUND STILL HAD WORK, so rows a further
-    // round would derive are missing — and a missing row is invisible to every reader
-    // (they simply do not find the provision), which is the silent wrong answer this
-    // pass exists to prevent. Say so rather than dropping it. `debug_assert` and not a
-    // returned error because this function has no error channel and the condition is
-    // measured unreachable: the shipped tower settles on round two, and ROUNDS is far
-    // above any forwarding depth a library could plausibly declare.
-    debug_assert!(
-        false,
-        "WI-1109: forwarded-provision derivation did not settle in {ROUNDS} rounds — \
-         rows from a further round are missing, and every reader will answer as though \
-         those provisions do not exist"
-    );
+    Err(invariant(format!(
+        "the derivation did not settle in {bound} rounds, one more than the provision rows it \
+         started from"
+    )))
+}
+
+thread_local! {
+    /// Rounds of [`derive_forwarded_provisions`] that derived a row, on this thread.
+    static FORWARDING_ROUNDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many rounds of the forwarded-provision derivation have derived a row ON THIS
+/// THREAD, ever. With the rounds bounded by the input, how many a load took is no longer a
+/// verdict, so
+/// a test of a derivation that should take one round reads this before and after its load
+/// (`nine_bindings_of_one_forwarder_all_derive`). A libtest thread runs one test.
+pub fn forwarding_rounds_by_this_thread() -> usize {
+    FORWARDING_ROUNDS.with(|n| n.get())
 }
 
 /// WI-20261217-R4G9V — `S provides X` gives `X` at the types where `S` holds, and only there
@@ -2409,9 +2461,16 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> ForwardedRows {
             // TRANSLATE, don't copy (WI-1111). Each target parameter takes the value this
             // row binds the SUBJECT parameter the forwarding sends it to. A target
             // parameter whose subject parameter this row leaves unbound is simply absent,
-            // which is what "not bound" already means everywhere else.
+            // which is what "not bound" already means everywhere else. And a parameter the
+            // target does NOT declare (`provides Low[U = T]`, `Low` having no `U`) is not
+            // asked for: `assert_forwarded_provides` keeps only the target's own, so asked it
+            // would never be covered and the derivation would ask again each round — the
+            // binding-name check refuses the written `U` (found by /code-review,
+            // WI-20261221-0H36M: past the eight-round bound it was the derivation's own refusal).
+            let target_params = kb.type_params_of_sort(*target);
             let mapped: Vec<(String, Value)> = map
                 .iter()
+                .filter(|(target_param, _)| target_params.iter().any(|p| p == target_param))
                 .filter_map(|(target_param, subject_param)| {
                     r.bindings
                         .iter()
@@ -2468,8 +2527,9 @@ pub(super) fn forwarded_rows_to_derive(kb: &KnowledgeBase) -> ForwardedRows {
             // AND THE PENDING TEST IS BINDING-AWARE, which WI-1111 measured the cost of:
             // keyed on the (carrier, target) PAIR alone it derived at most ONE binding per
             // round, so a carrier providing the forwarder at N distinct bindings needed N
-            // rounds and nine of them exhausted `ROUNDS` — tripping the settle assertion in
-            // a debug build and silently dropping rows in a release one. Driven by
+            // rounds, and nine of them exhausted the eight it was bounded by then — tripping
+            // the settle assertion in a debug build and silently dropping rows in a release
+            // one. Driven by
             // `nine_bindings_of_one_forwarder_all_derive`.
             if already {
                 continue;

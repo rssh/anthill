@@ -180,7 +180,7 @@ pub(super) fn is_conversion_row(kb: &KnowledgeBase, row: &ProvidesRow) -> bool {
 /// This function matches the goal against `SortProvidesInfo` rows whose spec base equals
 /// the goal's; multi-hop reach comes from [`derive_forwarded_provisions`], which walks the
 /// forwarding tower at load time and asserts a DIRECT row per carrier per floor. Depth is
-/// therefore free — the bounded fixpoint doubles its reach per round, and three floors
+/// therefore free — the fixpoint doubles its reach per round, and three floors
 /// settle in two. What WI-1111 measured and fixed was that the materialization was
 /// narrower than the exclusion it justifies:
 ///

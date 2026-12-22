@@ -23,11 +23,12 @@
 //! `Car provides F[A = Car]` now derives `Car provides Sp[X = Car]` and the call answers.
 //!
 //! **2. DEPTH SETTLES; BREADTH DID NOT.** Three identity hops already worked — the
-//! bounded fixpoint doubles its reach per round, so depth was never the limit. The limit
+//! fixpoint doubles its reach per round, so depth was never the limit. The limit
 //! was sideways: the per-round pending set keyed on the (carrier, target) PAIR alone, so a
 //! carrier providing one forwarder at N distinct bindings derived one per round and NINE
-//! exhausted `ROUNDS = 8` — a `debug_assert` panic in a debug build, silently missing rows
-//! in a release one. FIXED by making that test binding-aware. A RENAMING middle hop was
+//! exhausted the eight rounds it was bounded by then — a `debug_assert` panic in a debug
+//! build, silently missing rows in a release one. FIXED by making that test binding-aware.
+//! (The rounds are bounded by the input since WI-20261221-0H36M; the test counts them.) A RENAMING middle hop was
 //! question 1's defect one floor down and is fixed with it.
 //!
 //! **3. THE BINDINGS COMPOSE, AND A DERIVED SPEC-TO-SPEC ROW WAS WI-1110's DEFECT ONE
@@ -106,9 +107,9 @@
 //!     fixtures, so it established the ZERO-elsewhere half over 4886 tests; the
 //!     eight-strong list is from re-running back-out A against the finished file.)
 //!   * **B — the binding-aware pending test reverted to the (carrier, target) key**:
-//!     `nine_bindings_of_one_forwarder_all_derive` alone, and it does not merely assert —
-//!     it PANICS inside the loader, `"WI-1109: forwarded-provision derivation did not
-//!     settle in 8 rounds"`.
+//!     `nine_bindings_of_one_forwarder_all_derive` alone — it PANICKED inside the loader
+//!     while the rounds were bounded, and since WI-20261221-0H36M fails its rounds
+//!     assertion: nine, where one is asked.
 //!   * **C — the derived-origin skip in `collect_provides_candidates` removed**: THREE —
 //!     `a_derived_spec_to_spec_row_is_not_a_candidate`,
 //!     `a_two_floor_tower_answers_only_at_the_carriers_bindings`, and
@@ -659,11 +660,17 @@ end
 "#;
 
 /// BREADTH, not depth — the limit the fixpoint actually had. One carrier providing one
-/// forwarder at NINE distinct bindings derived one row per round, so `ROUNDS = 8` ran out:
-/// this fixture PANICS INSIDE THE LOADER with "did not settle in 8 rounds" when the
-/// pending test is keyed on the (carrier, target) pair again — and in a release build,
-/// where the `debug_assert` is compiled out, the ninth row is simply missing and every
-/// reader answers as though the provision does not exist.
+/// forwarder at NINE distinct bindings derived one row per round, so the eight rounds the
+/// derivation was bounded by ran out: this fixture PANICKED INSIDE THE LOADER with "did not
+/// settle in 8 rounds" when the pending test was keyed on the (carrier, target) pair — and
+/// in a release build the ninth row was simply missing.
+///
+/// The rounds are bounded by the input since WI-20261221-0H36M, so that back-out derives all nine in
+/// nine rounds and the row count alone passes either way; the test reads the rounds the
+/// load took ([`forwarding_rounds_by_this_thread`]) and asserts ONE. BACK-OUT (MEASURED
+/// 2026-12-22, the pending test keyed on the pair again): the rounds assertion fails, nine.
+///
+/// [`forwarding_rounds_by_this_thread`]: anthill_core::kb::typing::forwarding_rounds_by_this_thread
 #[test]
 fn nine_bindings_of_one_forwarder_all_derive() {
     const N: usize = 9;
@@ -681,7 +688,21 @@ fn nine_bindings_of_one_forwarder_all_derive() {
     }
     src.push_str("  end\nend\n");
 
-    let kb = crate::common::load_kb_with(&src);
+    // The program in a load of its own, after the library's, so the rounds counted are its
+    // alone whatever the recipe switch says: `load_kb_with` loads the library inside the
+    // window under the one-call and two-step recipes, and the library forwards too (review).
+    let mut kb = crate::common::load_stdlib_kb();
+    let before = anthill_core::kb::typing::forwarding_rounds_by_this_thread();
+    crate::common::expect_loaded(crate::common::load_in_a_later_call(
+        &mut kb,
+        &src,
+        anthill_core::kb::load::LoadOptions::default(),
+    ));
+    let rounds = anthill_core::kb::typing::forwarding_rounds_by_this_thread() - before;
+    assert_eq!(
+        rounds, 1,
+        "the nine bindings derive in ONE round, not one a round"
+    );
     let derived = crate::common::sort_provisions(&kb)
         .into_iter()
         .filter(|(c, s)| c == "wi1111.breadth.Multi" && s == "wi1111.breadth.Low")
@@ -689,6 +710,32 @@ fn nine_bindings_of_one_forwarder_all_derive() {
     assert_eq!(
         derived, N,
         "every binding of the forwarder must derive its own `Low` row, in ONE round",
+    );
+}
+
+/// A forwarding that binds a parameter its floor does not declare — `provides Low[U = T]`,
+/// `Low` having no `U` — is the binding-name check's to refuse, naming `U`. Found by
+/// /code-review (WI-20261221-0H36M): the derivation asked for the `U` binding, the row it
+/// wrote kept only `Low`'s own parameters, so it asked again each round — the derivation's
+/// own refusal, a loader invariant failing, beside the one the program earns. BACK-OUT
+/// (MEASURED 2026-12-22, the target-parameter filter removed): fails, the loader-invariant
+/// error reported.
+#[test]
+fn a_forwarding_binding_its_floor_does_not_declare_is_refused() {
+    let errs = crate::common::load_errors_of(
+        "namespace wi1111.typo\n  import anthill.prelude.{Int64}\n  \
+         sort Low\n    sort T = ?\n    operation probe(a: T) -> Int64 = 0\n  end\n  \
+         sort High\n    sort T = ?\n    provides Low[U = T]\n  end\n  \
+         enum C\n    entity c(v: Int64)\n    provides High[T = C]\n  end\nend\n",
+    );
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("binds `U`, which is no parameter of `wi1111.typo.Low`")),
+        "the binding-name check names `U`: {errs:#?}",
+    );
+    assert!(
+        !errs.iter().any(|e| e.contains("loader invariant")),
+        "the derivation settles: no loader-invariant error: {errs:#?}",
     );
 }
 

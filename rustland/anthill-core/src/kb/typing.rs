@@ -205,8 +205,10 @@ pub(crate) use param_defaults::*;
 use pattern::*;
 pub(crate) use projection::*;
 pub(crate) use provider_constraint::*;
-pub use provides_index::provider_index_agreement_reads_by_this_thread;
 pub(crate) use provides_index::*;
+pub use provides_index::{
+    forwarding_rounds_by_this_thread, provider_index_agreement_reads_by_this_thread,
+};
 pub use provision::positions_typed_at_a_spec_over_a_parameter;
 pub(crate) use provision::*;
 pub(crate) use relation::*;
