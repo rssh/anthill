@@ -6963,33 +6963,24 @@ fn param_occurrence(kb: &KnowledgeBase, src: &Src, span: SourceSpan) -> Rc<NodeO
     // NULLARY, which `functor_view_head` relies on to head as `Ref` on both
     // carriers — WI-436 / WI-511). The loader attaches it to the pattern before
     // this runs, so there is no second, occurrence-side channel to reconcile with.
-    let type_ann = src.field(kb, "type_ann").and_then(|t| {
-        // WI-819 changed this key's ENCODING: it used to be present-always and
-        // `Option`-WRAPPED (`type_ann: none()` / `some(value: T)`), it is now
-        // present-only-when-annotated and UNWRAPPED. A pattern still carrying the
-        // old shape would otherwise read as annotated with the TYPE `none` —
-        // an `Expr::Ref(Option.none)` annotation flowing on into the binder's
-        // type and the let's expected type. Both in-tree producers were
-        // migrated, so a wrapped payload can only come from a persisted or
-        // externally-synthesized term; refuse it loudly rather than silently
-        // mistyping the binder (CLAUDE.md: prefer a loud error over a silent
-        // skip).
-        let is_option_wrapper = t.functor(kb).is_some_and(|f| {
-            matches!(
-                kb.qualified_name_of(f),
-                "anthill.prelude.Option.none" | "anthill.prelude.Option.some"
-            )
-        });
-        if is_option_wrapper {
-            debug_assert!(
-                false,
-                "WI-819: pattern `type_ann` carries the retired Option-wrapped encoding; \
-                 it is now present-only-when-annotated and unwrapped"
-            );
-            return None;
-        }
-        Some(expr_leaf_occ(kb, &t, span))
-    });
+    //
+    // The payload is read AS WRITTEN, whatever its head. WI-819 changed this key's
+    // encoding from present-always and `Option`-wrapped (`type_ann: none()` /
+    // `some(value: T)`) to present-only-when-annotated and unwrapped, and this
+    // read used to refuse a payload headed `Option.none` / `Option.some` as the
+    // old shape — by SPELLING, which is not where it came from. WI-20261221-0H36M,
+    // MEASURED 2026-12-22: a written type headed so (`let y: none = 1`,
+    // `let y: Option.some = 1`) and a program's reflect data in a rule body
+    // (`lambda_expr(param: wildcard(type_ann: none()), …)` — `type_ann: Term`
+    // holds any term) each reached it, and a debug build panicked where a release
+    // build (by the code) dropped the annotation, the binder then read as unannotated. Neither
+    // is the retired encoding; no producer writes that one any more. A written
+    // type that names a constructor is the typer's to refuse, as it refuses
+    // `let y: nil = 1` ("expected nil, got Int64"), and a pattern in reflect data
+    // keeps the term the program put there.
+    let type_ann = src
+        .field(kb, "type_ann")
+        .map(|t| expr_leaf_occ(kb, &t, span));
     NodeOccurrence::new_pattern_annotated(pat, type_ann, span, None)
 }
 
